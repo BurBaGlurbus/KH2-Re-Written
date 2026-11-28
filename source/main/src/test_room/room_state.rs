@@ -141,6 +141,9 @@ pub struct Game {
     pub treasure: Treasure,
     /// A created attack's move builder parts while Sora plays it.
     pub move_runner: move_runner::Runner,
+    /// Code mods' attack volumes this tick (`mod_hooks`, `attack_sphere`):
+    /// instance key, ATKP row, spheres; struck as Sora's own.
+    pub mod_attacks: Vec<super::screen_compose::ActiveVolume>,
     /// The battle actors' poses, bones and centres as last shown.
     pub actor_state: ActorState,
     /// Field talk: control locked, and this tick's reaction / advance
@@ -418,6 +421,8 @@ pub struct BodyDisplay {
     pub weapon_pax_changed: bool,
     /// Slot 1's Keyblade effects (its own `obj/<model>.a.us`).
     pub weapon2_pax: Option<Arc<object_effect::Pax>>,
+    /// The slot 0 Keyblade's model name (`obj/<name>.mdlx`), for code mods.
+    pub weapon_name: String,
     pub part_indices: Vec<Vec<u32>>,
 }
 

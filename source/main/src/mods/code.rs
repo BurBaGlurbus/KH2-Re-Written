@@ -135,6 +135,25 @@ pub fn statuses() -> Vec<(String, Status)> {
     .unwrap_or_default()
 }
 
+/// The started code mods still in their start (compiling, in `kh2_init`),
+/// by name, and those turned off with why (the preload panel).
+pub fn start_progress() -> (Vec<String>, Vec<(String, String)>) {
+    with(|rt| {
+        rt.poll();
+        let mut starting = Vec::new();
+        let mut off = Vec::new();
+        for s in &rt.slots {
+            match &s.status {
+                Status::Starting => starting.push(s.name.clone()),
+                Status::Off(why) => off.push((s.name.clone(), why.clone())),
+                Status::Running { .. } => {}
+            }
+        }
+        (starting, off)
+    })
+    .unwrap_or_default()
+}
+
 /// What the running code mods ask of Sora's input this tick (read by the
 /// field's simulate, which runs after them).
 static LOCK: AtomicBool = AtomicBool::new(false);
@@ -155,15 +174,23 @@ pub fn blocked(bit: u32) -> bool {
     lock || block & bit != 0
 }
 
-/// Code mods have hidden the game's HUD.
-static HIDE_HUD: AtomicBool = AtomicBool::new(false);
+/// The parts of the game's HUD code mods have hidden
+/// (`code_mods::frame::hud` bits), and whether Sora's Keyblade is hidden.
+static HIDE_HUD: AtomicU32 = AtomicU32::new(0);
+static HIDE_WEAPON: AtomicBool = AtomicBool::new(false);
 
-pub fn set_hide_hud(on: bool) {
-    HIDE_HUD.store(on, Ordering::Relaxed);
+pub fn set_hidden(hud: u32, weapon: bool) {
+    HIDE_HUD.store(hud, Ordering::Relaxed);
+    HIDE_WEAPON.store(weapon, Ordering::Relaxed);
 }
 
-pub fn hides_hud() -> bool {
-    HIDE_HUD.load(Ordering::Relaxed)
+/// Some of the `code_mods::frame::hud` bits `parts` are hidden.
+pub fn hides_hud(parts: u32) -> bool {
+    HIDE_HUD.load(Ordering::Relaxed) & parts != 0
+}
+
+pub fn hides_weapon() -> bool {
+    HIDE_WEAPON.load(Ordering::Relaxed)
 }
 
 /// The game is closing: each running mod's `kh2_stop`.

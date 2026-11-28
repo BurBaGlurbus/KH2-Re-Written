@@ -91,7 +91,9 @@
           "world",
           "enemies",
           "needs",
-          "cache"
+          "cache",
+          "attack",
+          "models"
         ]
       }
     },

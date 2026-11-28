@@ -481,6 +481,18 @@ pub mod player {
         b.truncate(n.clamp(0, 64) as usize);
         String::from_utf8_lossy(&b).into_owned()
     }
+    /// The model name of the Keyblade in his hand (e.g. `W_EX010`, the
+    /// Kingdom Key), for [`crate::model::show`]; None when not known.
+    pub fn weapon_model() -> Option<String> {
+        let mut b = vec![0u8; 32];
+        // SAFETY: `b.len()` writable bytes.
+        let n = unsafe { crate::sys::player_weapon_model(b.as_mut_ptr(), b.len() as i32) };
+        if n <= 0 {
+            return None;
+        }
+        b.truncate((n as usize).min(32));
+        Some(String::from_utf8_lossy(&b).into_owned())
+    }
     /// His model's root in the world.
     pub fn root() -> Mat4 {
         let mut m = [0f32; 16];
@@ -539,6 +551,12 @@ pub mod control {
     /// These game buttons do nothing until changed (`block(0)` frees them).
     pub fn block(mask: u32) {
         crate::sys::control_block(mask as i32)
+    }
+    /// The Keyblade in Sora's hand (and a Drive form's second one, and its
+    /// swing trail) is not drawn until `hide_weapon(false)`. It still
+    /// strikes if he attacks.
+    pub fn hide_weapon(on: bool) {
+        crate::sys::player_hide_weapon(on as i32)
     }
     /// Puts Sora here after his move this tick.
     pub fn set_position(p: Vec3) {
@@ -760,9 +778,26 @@ pub mod hud {
         };
     }
 
+    /// Parts of the game's HUD for [`hide`].
+    /// The command menu (Attack, Magic, Items, Drive) and its submenus.
+    pub const COMMAND_MENU: u32 = 1;
+    /// Sora's HP, MP and Drive gauges, the party's and the target enemy's.
+    pub const GAUGES: u32 = 2;
+    /// The rest: radar, reticle, popups, panels, mission widgets, message
+    /// and tutorial windows, the place name.
+    pub const OTHER: u32 = 4;
+    pub const ALL: u32 = 7;
+
     /// Hides the game's own HUD (gauges, command menu) until `hide_game(false)`.
+    /// The same as `hide(ALL)` / `hide(0)`.
     pub fn hide_game(on: bool) {
         crate::sys::hud_hide_game(on as i32)
+    }
+    /// Hides these parts of the game's HUD until changed (`hide(0)` shows
+    /// them all). Only the drawing: the command menu still takes input
+    /// unless `control::block(control::COMMANDS)` or `control::lock`.
+    pub fn hide(parts: u32) {
+        crate::sys::hud_hide(parts as i32)
     }
 }
 
@@ -1157,9 +1192,122 @@ pub mod cache {
     }
 }
 
+/// Attacks of the mod's own that strike the room's enemies as Sora's do:
+/// his strength, the ATKP row's damage and reaction, the hit's spark,
+/// sound and the `HitDealt` event. Permission `attack`.
+///
+/// An attack lasts one tick: call [`sphere`] every tick it should be out.
+/// The same `key` on consecutive ticks is one attack, which strikes each
+/// enemy once (as one Keyblade swing does); leave it out for a tick, or
+/// use a new key, and it can strike again. Several spheres of one key in a
+/// tick are one attack. At most 16 spheres a tick. Hits land while the
+/// field runs.
+pub mod attack {
+    use crate::{Error, Vec3};
+
+    /// Row 0: the game's default, ATKP 126 (the Keyblade's first ground
+    /// combo hit).
+    pub const DEFAULT: u16 = 0;
+
+    /// A sphere at `centre` (field units) of `radius`, with the damage and
+    /// reaction of ATKP row `atkp` (0 for [`DEFAULT`]).
+    pub fn sphere(key: u32, atkp: u16, centre: Vec3, radius: f32) -> Result<(), Error> {
+        cylinder(key, atkp, centre, radius, 0.)
+    }
+
+    /// An upright cylinder of `radius` and `height` around `centre`, as the
+    /// game's body attack shapes; `height` 0 is a sphere.
+    pub fn cylinder(
+        key: u32,
+        atkp: u16,
+        centre: Vec3,
+        radius: f32,
+        height: f32,
+    ) -> Result<(), Error> {
+        let r = crate::sys::attack_sphere(
+            key as i32,
+            atkp as i32,
+            centre[0],
+            centre[1],
+            centre[2],
+            radius,
+            height,
+        );
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// The game's own models, drawn in the field. Permission `models`.
+///
+/// A model is `obj/<name>.mdlx` of the game's files (names of A-Z, a-z,
+/// 0-9 and _, up to 32 long, e.g. `"F_TT010"`, the Twilight Town
+/// skateboard), drawn in its bind pose. [`show`] draws it for one tick:
+/// call it every tick it should be seen. The first use reads the model on
+/// a worker thread, so it appears a few frames later. At most 4 a tick.
+pub mod model {
+    use crate::{Error, Mat4, Vec3};
+
+    /// Draws `name` this tick at `transform` (column-major, world space:
+    /// the space of the player's position; scale allowed).
+    pub fn show(name: &str, transform: &Mat4) -> Result<(), Error> {
+        // SAFETY: the name's bytes and 16 floats are readable.
+        let r =
+            unsafe { crate::sys::model_show(name.as_ptr(), name.len() as i32, transform.as_ptr()) };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The model's bounds in its own space (as [`show`] with the identity
+    /// draws it): `Ok(Some((min, max)))`; `Ok(None)` while it is being read
+    /// (asking starts the read); `Err(Error::Missing)` when the game has no
+    /// such model.
+    pub fn bounds(name: &str) -> Result<Option<(Vec3, Vec3)>, Error> {
+        let mut o = [0f32; 6];
+        // SAFETY: the name's bytes are readable, 6 floats writable.
+        let r =
+            unsafe { crate::sys::model_bounds(name.as_ptr(), name.len() as i32, o.as_mut_ptr()) };
+        match r {
+            1 => Ok(Some(([o[0], o[1], o[2]], [o[3], o[4], o[5]]))),
+            0 => Ok(None),
+            e => Err(Error::of(e as i64)),
+        }
+    }
+
+    /// A transform from a place, a yaw (radians about +Y, 0 facing +Z as
+    /// the player's) and a uniform scale.
+    pub fn place(position: Vec3, yaw: f32, scale: f32) -> Mat4 {
+        let (s, c) = yaw.sin_cos();
+        [
+            c * scale,
+            0.,
+            -s * scale,
+            0.,
+            0.,
+            scale,
+            0.,
+            0.,
+            s * scale,
+            0.,
+            c * scale,
+            0.,
+            position[0],
+            position[1],
+            position[2],
+            1.,
+        ]
+    }
+}
+
 /// Everything a mod usually needs: `use kh2mod::prelude::*;`.
 pub mod prelude {
     pub use crate::events::{self, Event};
     pub use crate::input::{self, Axis, Binding, Button, Key};
-    pub use crate::{Color, Field, Mat4, Mod, Vec3, export_mod, hud, log, player};
+    pub use crate::{Color, Field, Mat4, Mod, Vec3, attack, export_mod, hud, log, model, player};
 }

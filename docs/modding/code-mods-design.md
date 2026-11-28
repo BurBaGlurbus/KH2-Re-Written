@@ -90,9 +90,11 @@ The mod reads it by offset and length; it never learns the path.
 | `hud` | textures, textured quads and triangles, text, hiding the game's HUD |
 | `sound` | sound clips and a streamed output |
 | `world` | the area's id, its collision triangles and ray casts |
-| `enemies` | the room's enemies: position, HP, kind; damage an enemy |
+| `enemies` | the room's enemies: position, HP, kind |
 | `needs` | read the files the player chose |
 | `cache` | the mod's private cache folder |
+| `attack` | attack spheres that strike enemies as Sora's own hits (one hit per key) |
+| `models` | draw the game's own `obj/` models in the field, read their bounds |
 
 ## Runtime choice: Wasmtime
 

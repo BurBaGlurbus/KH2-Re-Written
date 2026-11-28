@@ -106,10 +106,14 @@ pub enum Group {
     Enemies,
     Needs,
     Cache,
+    /// Attack volumes that strike the room's enemies as Sora's own.
+    Attack,
+    /// The game's own models drawn in the field.
+    Models,
 }
 
 impl Group {
-    pub const LISTED: [Group; 10] = [
+    pub const LISTED: [Group; 12] = [
         Group::Input,
         Group::Player,
         Group::Control,
@@ -120,6 +124,8 @@ impl Group {
         Group::Enemies,
         Group::Needs,
         Group::Cache,
+        Group::Attack,
+        Group::Models,
     ];
 
     pub fn name(self) -> &'static str {
@@ -135,6 +141,8 @@ impl Group {
             Group::Enemies => "enemies",
             Group::Needs => "needs",
             Group::Cache => "cache",
+            Group::Attack => "attack",
+            Group::Models => "models",
         }
     }
 
@@ -152,6 +160,8 @@ impl Group {
             Group::Enemies => "read the room's enemies",
             Group::Needs => "read the files you choose for it",
             Group::Cache => "keep files in its own cache folder",
+            Group::Attack => "hit the room's enemies with its own attacks",
+            Group::Models => "show the game's own models in the field",
         }
     }
 

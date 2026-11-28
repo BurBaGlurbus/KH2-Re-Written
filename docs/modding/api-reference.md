@@ -20,7 +20,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | Time | Ticks, 60 a second. No wall clock. |
 | Sound | 48,000 Hz out. Streams are stereo interleaved `f32` −1..1. |
 | Sticky requests | Control lock, blocked buttons, hidden HUD, camera override, bone pose: hold until the mod changes them. |
-| One-tick requests | Position, facing, HP, MP: applied once, this tick. |
+| One-tick requests | Position, facing, HP, MP, attack volumes, shown models: applied once, this tick. |
 | HUD list | Replaced by each tick's draws: draw every tick. |
 
 ## What the mod exports
@@ -39,6 +39,11 @@ This page is host API **1.0**. Functions added later are marked with the version
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
+
+While any mod is still compiling or in `kh2_init`, the title screen (and the field, if
+the player starts first) shows a small "Preloading mods" panel with the mod's name from
+`mod.json`; a mod whose start fails gets a short line there for a few seconds. The
+screens under it stay usable.
 
 During `kh2_init` there is no field yet: player, camera, world and enemy functions
 return nothing (`0`, `-2` or empty), the tick count is 0, and input reads as nothing held.
@@ -187,6 +192,7 @@ Sora at the start of this tick, before he moves. Before the field starts, these 
 | `player_bones(out, first, count) -> i32` | 16 f32 each: bone matrices in the root's space, as last drawn; how many written | `player::bones()` |
 | `player_rest_bones(out, first, count) -> i32` | the same in the bind pose | `player::rest_bones()` |
 | `player_bone_parents(out, first, count) -> i32` | an i32 each: parent bone, −1 for a root | `player::bone_parents()` |
+| `player_weapon_model(out, cap) -> i32` | the model name of the Keyblade in his hand (`W_EX010` is the Kingdom Key; a Drive form's own), for `model_show`; length, `-2` none | `player::weapon_model()` |
 
 A bone's world matrix is `root × bone`. Bones are numbered in the model's own order
 (KH2 bones have no names).
@@ -209,6 +215,12 @@ holds him in a cutscene). Menus still open. SDK: `control::lock(true)`.
 Sticky. These game buttons do nothing for Sora until changed: 1 move (the stick), 2
 attack, 4 jump, 8 guard (Square), 16 commands (magic, items, shortcuts, Drive), 32 the
 reaction command. `control_block(0)` frees them. SDK: `control::block(control::ATTACK)`.
+
+### `player_hide_weapon(on: i32)`
+Sticky, like `control_lock`: until `player_hide_weapon(0)` or the mod stops, the Keyblade
+in Sora's hand is not drawn (nor a Drive form's second Keyblade, nor its swing trail). Only
+the drawing: his swings still strike. A Limit that throws the Keyblade still shows it.
+SDK: `control::hide_weapon(true)`.
 
 ### `player_set_position(x, y, z: f32) -> i32`
 Puts Sora there after his move this tick (the mod has the last word). Only while the
@@ -296,7 +308,22 @@ drawn. SDK: `hud::text(x, y, size, color, "...")`, `hud::text_with(.., align, fa
 
 ### `hud_hide_game(on: i32)`
 Sticky. Hides the game's own HUD (gauges, command menu, lock-on, mission widgets); the
-debug menu still shows. SDK: `hud::hide_game(true)`.
+debug menu still shows. The same as `hud_hide(7)` (on) or `hud_hide(0)` (off).
+SDK: `hud::hide_game(true)`.
+
+### `hud_hide(mask: i32)`
+Sticky. Hides these parts of the game's HUD until changed; `hud_hide(0)` shows them all.
+It and `hud_hide_game` set the same state: the last call wins.
+
+| Bit | Part |
+| --- | --- |
+| 1 | the command menu (Attack, Magic, Items, Drive) and its submenus |
+| 2 | gauges: Sora's HP, MP and Drive, the party's faces and gauges, the target enemy's HP |
+| 4 | the rest: radar, lock-on reticle, EXP/munny/item popups, information bar, level-up and chest panels, a party limit's and a mission's gauges, counters, timers and banners, the Light Cycle's arrows, tutorial windows, balloons and message windows, place name and exit guide, the debug status line |
+
+Only the drawing: a hidden command menu still takes its buttons. To keep them from Sora,
+use `control_block(16)` or `control_lock`. The debug menu (F3) always shows.
+SDK: `hud::hide(hud::COMMAND_MENU)`, `hud::GAUGES`, `hud::OTHER`, `hud::ALL`.
 
 ---
 
@@ -354,7 +381,7 @@ segment's box covers; keep rays short where you can.
 
 ## Enemies (`enemies`)
 
-Read-only in v1 (no damage, no spawning).
+Read-only (no spawning). To damage them, see Attack (`attack`).
 
 ### `enemy_count() -> i32`
 
@@ -403,6 +430,61 @@ SDK: `cache::read(name)`, `read_at`, `write(name, &bytes)`, `append`, `delete`, 
 
 ---
 
+## Attack (`attack`)
+
+Attack volumes of the mod's own that strike the room's enemies as Sora's attacks do:
+his strength and abilities, the ATKP row's damage, element and reaction, the hit spark,
+the hit sounds, and a `HIT_DEALT` event (`ENEMY_DEFEATED` when it finishes one). The
+hit comes from Sora's own body (not the Keyblade). Hits land only while the field runs;
+in a menu, a load or a cutscene the volumes are ignored.
+
+### `attack_sphere(key: i32, atkp: i32, x, y, z, radius, height: f32) -> i32`
+Puts one volume in the field for **this tick only**: a sphere of `radius` at `x, y, z`
+(field units, the space of `player_position` and `enemy_get`), or with `height` > 0 an
+upright cylinder of that radius and height around the point, as the game's body attack
+shapes. `atkp` is the ATKP row (1..65535); **0 is the default, row 126** (the
+Keyblade's first ground combo hit: moderate damage, a normal flinch). Rows the game
+lacks strike nothing. Use rows of Sora's side; an enemy's row behaves as that row says.
+
+`key` is the mod's own number for the attack. The same key on consecutive ticks is one
+attack, which strikes each enemy **once**, as one Keyblade swing does; call it every
+tick the attack is out. Leave the key out for a tick (or use another key) and the
+attack is over: the next one can strike the same enemy again. Several volumes with one
+key in a tick are one attack (each enemy is struck once by any of them).
+
+0, or `-1` (a row past 65535, a centre not finite, a radius not in 0 < r ≤ 5000, a
+height not in 0..5000), `-3` past 16 volumes this tick.
+
+SDK: `attack::sphere(key, atkp, centre, radius)`, `attack::cylinder(key, atkp, centre,
+radius, height)`, `attack::DEFAULT` (0).
+
+---
+
+## Models (`models`)
+
+The game's own models, `obj/<name>.mdlx` of the player's installed game (no model
+files from the mod), drawn in the field in their bind pose. Names are 1 to 32 of
+`A-Z a-z 0-9 _`, without `.mdlx`; e.g. `F_TT010`, Twilight Town's skateboard.
+
+### `model_show(name_ptr, name_len, matrix_ptr) -> i32`
+Draws the model **this tick** with the 16-`f32` column-major transform at `matrix_ptr`
+(world space, the space of `player_position`; rotation, translation and scale).
+A tick that does not call it hides it. The first call for a name reads the model on a
+worker thread; it shows up a few frames later. Twice the same name is two copies.
+0, `-1` (a bad name, a matrix not finite), `-3` past 4 models this tick. A name the
+game does not have draws nothing (the log says so).
+
+### `model_bounds(name_ptr, name_len, out) -> i32`
+The model's bounds in its own space (as drawn with the identity transform): writes
+min x, y, z, max x, y, z (6 × `f32`) and returns 1. 0 while it is being read (asking
+starts the read; ask again a later tick), `-4` when the game has no such model,
+`-1` a bad name.
+
+SDK: `model::show(name, &matrix)`, `model::bounds(name) -> Result<Option<(min, max)>>`,
+`model::place(position, yaw, scale) -> Mat4`.
+
+---
+
 ## Limits
 
 | Limit | Default | Most (`"limits"` in mod.json) | Past it |
@@ -419,8 +501,9 @@ work per tick. The Mods screen shows each mod's mean tick time.
 
 ## Not in v1
 
-Drawing models or meshes in the world, spawning objects, the game's own motions,
-effects and sound effects by id, party members, Drive forms and commands by id, damage
-to enemies, menus, saves and story flags, rebinding keys, the mouse's position, running
+Drawing the mod's own meshes in the world (the game's own models: `models`), posing or
+animating a shown model, spawning objects, the game's own motions, effects and sound
+effects by id, party members, Drive forms and commands by id, menus, saves and story
+flags, rebinding keys, the mouse's position, running
 outside the field (title, world map, Gummi Ship, minigames), networking and talking
 between mods. A function for any of these would come with a later API version.

@@ -603,6 +603,7 @@ fn weapon_volumes(
     action_started: &mut u64,
     sora_attack: &mut HashMap<u8, Vec<super::character_kit::AttackShape>>,
     move_runner: &mut super::move_runner::Runner,
+    mod_attacks: &[ActiveVolume],
 ) -> (Option<WeaponHit>, Vec<Guard>) {
     let CombatView {
         tick,
@@ -670,8 +671,10 @@ fn weapon_volumes(
             active.push(((*action_started << 7) | 2 << 5 | w as u64, atkp, spheres));
         }
     }
-    // A created move's own volumes (`move_runner`).
+    // A created move's own volumes (`move_runner`), and code mods'
+    // (`mod_hooks`).
     active.extend(move_runner.volumes.iter().cloned());
+    active.extend(mod_attacks.iter().cloned());
     for (instance, atkp, spheres) in active {
         ensure_attack_rows(rt, atkp, 0);
         // Guard types never test bodies (FUN_1403cff40).
@@ -1435,6 +1438,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
         party,
         versus,
         move_runner,
+        mod_attacks,
         ..
     } = game;
     let Some(rt) = enemy.as_mut() else { return };
@@ -1503,7 +1507,14 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
         body: &body,
         blades: &blades,
     };
-    let (mut hit, mut guards) = weapon_volumes(&view, rt, action_started, sora_attack, move_runner);
+    let (mut hit, mut guards) = weapon_volumes(
+        &view,
+        rt,
+        action_started,
+        sora_attack,
+        move_runner,
+        mod_attacks,
+    );
     spell_volumes(&view, magic, rt, &mut guards, &mut hit);
     // The enemy's record advances once a tick (FUN_1403cf4b0), like Sora's.
     let in_damage_motion = (10..=39).contains(&player.motion_id(clips));

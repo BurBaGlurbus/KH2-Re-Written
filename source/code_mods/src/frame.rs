@@ -3,6 +3,7 @@
 //! game fills one and reads the other; nothing here knows the engine.
 
 use crate::collision::Collision;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// `field_state` bits.
@@ -28,6 +29,24 @@ pub mod block {
     /// The reaction command (Triangle).
     pub const REACTION: u32 = 32;
     pub const ALL: u32 = 63;
+}
+
+/// Parts of the game's own HUD a mod can hide (`hud_hide`); only their
+/// drawing: the game still reads its input (`control_block` stops that).
+pub mod hud {
+    /// The command menu (Attack, Magic, Items, Drive) and its submenus.
+    pub const COMMAND_MENU: u32 = 1;
+    /// Sora's HP, MP and Drive gauges, the party's faces and gauges and the
+    /// target enemy's HP gauge.
+    pub const GAUGES: u32 = 2;
+    /// The rest: the radar, the lock-on reticle, EXP, munny and item
+    /// popups, the information bar, level-up and chest panels, a party
+    /// limit's and a mission's gauges, counters, timers and banners, the
+    /// Light Cycle's arrows, tutorial windows, balloons and message
+    /// windows, the place name and exit guide, and the debug status line.
+    pub const OTHER: u32 = 4;
+    /// Everything `hud_hide_game(1)` hides.
+    pub const ALL: u32 = 7;
 }
 
 /// Keys by number (the API's key codes): the order is part of API v1.
@@ -173,6 +192,9 @@ pub struct Player {
     pub action: i32,
     pub action_detail: i32,
     pub action_name: String,
+    /// The model name of the Keyblade in his hand (`obj/<name>.mdlx`,
+    /// e.g. W_EX010; empty: not known).
+    pub weapon: String,
     /// His model's root in the world (column-major).
     pub root: [f32; 16],
     /// Each bone in the root's space as last drawn, and in the bind pose.
@@ -280,6 +302,10 @@ pub struct Snapshot {
     /// The canvas the window shows: left, top, right, bottom (1280 x 720
     /// for 16:9; wider windows widen it around x 640).
     pub canvas: [f32; 4],
+    /// The game models mods have asked for (`model_show`, `model_bounds`),
+    /// by name: their bounds in their own space (min x, y, z, max x, y, z),
+    /// or None when the game has no such model. Not here yet: being read.
+    pub models: Arc<HashMap<String, Option<[f32; 6]>>>,
 }
 
 impl Snapshot {
@@ -383,6 +409,36 @@ pub enum SoundOp {
     Stop(u32),
 }
 
+/// An attack volume a mod puts in the field for one tick (`attack_sphere`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Attack {
+    /// The mod's own key: the same key on consecutive ticks is one attack,
+    /// which strikes each enemy once.
+    pub key: u32,
+    /// The ATKP row its damage and reaction come from; 0 is the game's
+    /// default (`DEFAULT_ATKP`).
+    pub atkp: u16,
+    /// Its centre in field units.
+    pub centre: [f32; 3],
+    pub radius: f32,
+    /// 0: a sphere; else an upright cylinder of this height, as the game's
+    /// body attack shapes.
+    pub height: f32,
+}
+
+/// The ATKP row a mod's attack of row 0 takes: 126, the Keyblade's first
+/// ground combo hit (W_EX010, docs/tasks/T064, T434).
+pub const DEFAULT_ATKP: u16 = 126;
+
+/// One of the game's own models drawn for one tick (`model_show`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelDraw {
+    /// Its name in the game's `obj/` folder, without `.mdlx`.
+    pub name: String,
+    /// Its transform in the field (column-major, scale included).
+    pub matrix: [f32; 16],
+}
+
 /// What one mod asks of the game. The first group holds until the mod
 /// changes it; the second applies once (cleared before each tick); the HUD
 /// list is the last tick's; the queues are taken by the game.
@@ -390,7 +446,9 @@ pub enum SoundOp {
 pub struct Requests {
     pub lock: bool,
     pub block: u32,
-    pub hide_hud: bool,
+    /// `hud` bits hidden.
+    pub hide_hud: u32,
+    pub hide_weapon: bool,
     pub camera: Option<CameraOverride>,
     pub pose: Option<Arc<Vec<[f32; 16]>>>,
 
@@ -398,6 +456,10 @@ pub struct Requests {
     pub yaw: Option<f32>,
     pub hp: Option<i32>,
     pub mp: Option<i32>,
+    pub attacks: Vec<Attack>,
+    pub models: Vec<ModelDraw>,
+    /// Models `model_bounds` asked about that the game has not read yet.
+    pub model_loads: Vec<String>,
 
     pub hud: Vec<HudDraw>,
 
@@ -411,6 +473,9 @@ impl Requests {
         self.yaw = None;
         self.hp = None;
         self.mp = None;
+        self.attacks.clear();
+        self.models.clear();
+        self.model_loads.clear();
         self.hud.clear();
     }
 }

@@ -1655,6 +1655,8 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
                         crate::game_settings::draw,
                         crate::mods::screen::draw,
                         crate::cutscene_menu::draw,
+                        // Code mods still starting, over everything.
+                        crate::mods::preload_panel::title_draw,
                         finish,
                     )
                         .chain(),
