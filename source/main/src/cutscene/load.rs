@@ -410,7 +410,12 @@ pub fn motion_path(script: &str, actor: &str, prefix: &str) -> Option<String> {
     Some(format!("anm/{prefix}/{dir}/{actor}/{file}.anb"))
 }
 
-pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded> {
+pub fn load(
+    source: &ProbeSource,
+    id: &EventId,
+    theater: bool,
+    save: Option<&save::data::SaveData>,
+) -> Result<Loaded> {
     source.verify_session()?;
     let mut library = Library::open(source)?;
     let ard = library.read(&format!("ard/{LANGUAGE}/{}{:02}.ard", id.world, id.area))?;
@@ -481,7 +486,7 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
     let mut ids: Vec<_> = actor_names.keys().copied().collect();
     ids.sort_unstable();
     // The world's party objects, for the stand-in objects of the actors.
-    let party = world_party(&mut library, &id.world, id.area, &objects);
+    let party = world_party(&mut library, &id.world, id.area, &objects, save);
     let mut actors = Vec::new();
     let mut crowd_actors: HashMap<i16, objentry::ObjectEntry> = HashMap::new();
     for id in ids {
@@ -783,6 +788,7 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
             format!("{:?}", m.frame_window().ok()))).collect::<BTreeMap<_, _>>(),
         "voices": voices.len(),
         "music": music.keys().collect::<Vec<_>>(),
+        "party": party.as_ref().map(|p| [p.player, p.second, p.third, p.high, p.keyblade, p.weapons[0], p.weapons[1]]),
         "texture_ranges": texture_ranges.iter().map(|((a, n), r)| (format!("{a}:{n}"), r.len())).collect::<BTreeMap<_, _>>(),
         "ambient": ambient,
         "messages": message_ids,
@@ -818,21 +824,18 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
 
 /// The object an actor's stand-in object is in this world (the object entry
 /// lookup FUN_1403dfeb0): 0x236 and 0x23b (ACTOR_SORA) are the player's
-/// object, `memt` member 0 (FUN_140405190) [I: the Drive form's object,
-/// members 3 + form, when the scene starts in a form, is not carried];
-/// 0x237 and 0x238 the second and third party members' (FUN_1403c32e0)
-/// [I: the member bytes taken as Donald and Goofy, 1 and 2]; 0x23c
-/// (the high-detail Sora) member 11 (FUN_140419290). Any other object, and
+/// object (FUN_140405190); 0x237 and 0x238 the second and third party
+/// members' (FUN_1403c32e0); 0x23c the high-detail Sora (FUN_140419290);
+/// see `Party`. Any other object, and
 /// a stand-in the table has nothing for, stays itself. 0x23d is the
 /// player's weapon and 0x23f / 0x240 the two members' (`Party`). 0x2c0 is
 /// not resolved here.
 fn stand_in(object: u16, party: &Party) -> u16 {
-    let members = &party.members;
     let member = match object {
-        0x236 | 0x23b => members[0],
-        0x237 => members[1],
-        0x238 => members[2],
-        0x23c => members[11],
+        0x236 | 0x23b => party.player,
+        0x237 => party.second,
+        0x238 => party.third,
+        0x23c => party.high,
         0x23d => party.keyblade,
         0x23f => party.weapons[0],
         0x240 => party.weapons[1],
@@ -841,16 +844,22 @@ fn stand_in(object: u16, party: &Party) -> u16 {
     if member != 0 { member } else { object }
 }
 
-/// The world's party for the stand-ins.
+/// The world's party for the stand-ins; an object of 0 was not found.
 struct Party {
-    members: [u16; data::member_table::MEMBERS],
-    /// The player's weapon object (stand-in 0x23d: the player entry's weapon
-    /// set, +0x4e, through FUN_1403ef8b0) [I: with the Kingdom Key
-    /// equipped; the event player has no save at hand]. 0 when not found.
+    /// The player's object: `memt` member 3 + form in a Drive form
+    /// (FUN_140405190 with the save's current form), else the member the
+    /// first party byte names.
+    player: u16,
+    /// The second and third party bytes' members (FUN_1403c32e0).
+    second: u16,
+    third: u16,
+    /// The high-detail Sora: member 11, or 11 + form (FUN_140419290).
+    high: u16,
+    /// The player's weapon object (stand-in 0x23d): the equipped Keyblade's
+    /// place in the player entry's weapon set (+0x4e, FUN_1403ef8b0).
     keyblade: u16,
     /// The second and third members' weapon objects (stand-ins 0x23f and
-    /// 0x240: `memt` +0x12 / +0x14, their entries' weapon sets) [I: the
-    /// first weapon of each set]. 0 when not found.
+    /// 0x240: `memt` +0x12 / +0x14, their entries' weapon sets).
     weapons: [u16; 2],
 }
 
@@ -858,15 +867,22 @@ struct Party {
 const KINGDOM_KEY: u16 = 0x29;
 
 /// `memt`'s member objects for the event's area (FUN_1403e2eb0): the rows
-/// of the world and of the room's variant (arif byte +0x34), every story
-/// flag counted as set [I: the event player has no save at hand, so a row
-/// waiting on a flag holds and a row for before a flag does not].
+/// of the world and of the room's variant (arif byte +0x34).
+///
+/// With the room's hand-over save, the rows are tested against its story
+/// flags, the party is the world's four member bytes (save +0x3534), the
+/// form is the save's current one and the weapons are the equipped ones.
+/// Without one (the Theater, the Cutscenes screen) every flag counts as
+/// set, the party is Sora, Donald and Goofy with no form, and the weapons
+/// are the Kingdom Key and each member's first [I].
 fn world_party(
     library: &mut Library,
     world: &str,
     area: u8,
     objects: &[objentry::ObjectEntry],
+    save: Option<&save::data::SaveData>,
 ) -> Option<Party> {
+    use data::member_table::NO_MEMBER;
     let world = ::area::progress::world_index(world)?;
     let system = library.read("03system.bin").ok()?;
     let table = bar::read_bar(&system).ok()?;
@@ -876,40 +892,81 @@ fn world_party(
     };
     let members = data::member_table::MemberTable::read(entry(b"memt")?).ok()?;
     let variant = entry(b"arif").map_or(0, |arif| crate::area::command_variant(arif, world, area));
-    let members = members.objects(world, variant, |_| true);
-    let keyblade = objects
-        .iter()
-        .find(|o| o.object_id == u32::from(members[0]))
-        .and_then(|player| {
-            let name = String::from_utf8_lossy(&player.model_name).into_owned();
-            let blades = crate::keyblade_model::Keyblades::read(
-                entry(b"went")?,
-                entry(b"item")?,
-                objects,
-                &name,
+    let members = members.objects(world, variant, |flag| {
+        save.is_none_or(|s| {
+            crate::theater::flag_in(
+                s.slice(save::state::FLAGS, save::state::FLAG_WORDS * 4),
+                flag,
             )
-            .ok()?;
-            let model = blades.model(KINGDOM_KEY)?;
-            objects
-                .iter()
-                .find(|o| o.model_name == model.as_bytes())
-                .and_then(|o| u16::try_from(o.object_id).ok())
         })
-        .unwrap_or(0);
-    let weapons = [1usize, 2].map(|k| {
+    });
+    // A world the save has no row for reads as the room does it
+    // (`game_save::world_party`).
+    let bytes = match save {
+        Some(s) => {
+            let mut table = [[0u8; 4]; 19];
+            if let Some(row) = table.get_mut(usize::from(world)) {
+                let at = save::state::PARTY_TABLE + usize::from(world) * 4;
+                *row = std::array::from_fn(|k| s.u8_at(at + k));
+            }
+            crate::test_room::game_save::world_party(&table, world)
+        }
+        None => crate::test_room::game_save::ROOM_PARTY,
+    };
+    let member = |byte: u8| {
+        if byte == NO_MEMBER {
+            0
+        } else {
+            members.get(usize::from(byte & 0x1f)).copied().unwrap_or(0)
+        }
+    };
+    let form = save.map_or(0, |s| usize::from(s.u8_at(save::state::CURRENT_FORM)));
+    let formed = |base: usize| {
+        (form != 0)
+            .then(|| members.get(base + form).copied())
+            .flatten()
+            .filter(|&o| o != 0)
+    };
+    let player = formed(3).unwrap_or_else(|| member(bytes[0]));
+    let high = formed(11).unwrap_or(members[11]);
+    // An empty slot keeps Donald's or Goofy's object [I: what FUN_1403c32e0
+    // gives an event for a member the party does not hold is not traced].
+    let or_usual = |object: u16, usual: usize| if object != 0 { object } else { members[usual] };
+    let (second, third) = (or_usual(member(bytes[1]), 1), or_usual(member(bytes[2]), 2));
+    let items = entry(b"item").and_then(|i| data::item_table::read(i).ok());
+    // An equipped weapon's object: the item's place (+4) in the weapon set
+    // the holder's object entry names.
+    let weapon_object = |holder: u16, item: Option<u16>| -> u16 {
         objects
             .iter()
-            .find(|o| o.object_id == u32::from(members[k]))
-            .and_then(|member| {
-                let set =
-                    data::weapon_entry::set(entry(b"went")?, member.neo_moveset as usize).ok()?;
-                let object = data::weapon_entry::object_id(&set, 1)?;
+            .find(|o| holder != 0 && o.object_id == u32::from(holder))
+            .and_then(|o| {
+                let set = data::weapon_entry::set(entry(b"went")?, o.neo_moveset as usize).ok()?;
+                let place = item
+                    .and_then(|id| items.as_ref()?.iter().find(|i| i.id == id))
+                    .map_or(1, |i| i.amount);
+                let object = data::weapon_entry::object_id(&set, place)
+                    .or_else(|| data::weapon_entry::object_id(&set, 1))?;
                 u16::try_from(object).ok()
             })
             .unwrap_or(0)
+    };
+    let equipped = |record: usize| {
+        save.map(|s| save::state::Record::read(s, record).weapon)
+            .filter(|&w| w != 0)
+    };
+    let keyblade = weapon_object(member(bytes[0]), equipped(0).or(Some(KINGDOM_KEY)));
+    // Donald's and Goofy's records are 1 and 2; a guest's weapon is its
+    // set's first [I].
+    let weapons = [(bytes[1], second), (bytes[2], third)].map(|(byte, holder)| {
+        let record = matches!(byte, 1 | 2).then_some(usize::from(byte));
+        weapon_object(holder, record.and_then(equipped))
     });
     Some(Party {
-        members,
+        player,
+        second,
+        third,
+        high,
         keyblade,
         weapons,
     })

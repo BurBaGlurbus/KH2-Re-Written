@@ -197,6 +197,11 @@ struct Audio {
     music_cues: Vec<MusicCue>,
     music_next: usize,
     music_slots: [BgmSlot; 2],
+    /// The field track the event started under (`load::EventId::field_bgm`)
+    /// and whether it was moved to where the field had it
+    /// (`crate::field_music`).
+    field_track: Option<i16>,
+    field_resumed: bool,
     banks: sound::Banks,
     /// The event's sound records (0x2B), in frame order.
     effects: Vec<SoundCue>,
@@ -1064,6 +1069,8 @@ fn tick(
         music_cues,
         music_next,
         music_slots,
+        field_track,
+        field_resumed,
         banks,
         effects,
         effects_started,
@@ -1256,6 +1263,32 @@ fn tick(
             }
         }
         *music_next += 1;
+    }
+    // The field track goes on from where the room had it, and its place is
+    // noted for the room that follows; a record that puts another track in
+    // slot 0 ends that (`crate::field_music`).
+    if let Some(track) = field_track.and_then(|t| u16::try_from(t).ok()) {
+        let slot = music_slots[0];
+        if slot.bgm == i16::try_from(track).ok() && slot.playing {
+            if let Some(mut mixer) = output.as_ref().and_then(|o| o.mixer.lock().ok()) {
+                if !*field_resumed {
+                    *field_resumed = true;
+                    let at = crate::field_music::resume(track);
+                    if let Some(seconds) = at {
+                        mixer.seek_seconds(MUSIC_KEY, seconds);
+                    }
+                    let tick = event.tick;
+                    event
+                        .log
+                        .push(serde_json::json!({"event":"field_track","tick":tick,
+                        "track":track,"resumed_at":at}));
+                } else if let Some(seconds) = mixer.position_seconds(MUSIC_KEY) {
+                    crate::field_music::note(track, seconds);
+                }
+            }
+        } else if slot.bgm.is_some() && slot.bgm != i16::try_from(track).ok() {
+            crate::field_music::forget();
+        }
     }
     let bg_mask = event.timeline.bg_mask(bg.initial, frame);
     fx.step(frame, &event.timeline, &event.actors, bg_mask);
@@ -2046,6 +2079,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let mut demo = false;
     let mut theater = None;
     let mut cutscenes = None;
+    let mut party_save = false;
     let mut theater_queue = None;
     let mut ending = false;
     let mut journal = None;
@@ -2075,6 +2109,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             Some("--cutscenes") => {
                 cutscenes = options.next().and_then(|v| v.to_str()).map(str::to_owned)
             }
+            // A room started the event and handed its save over: the
+            // party, the Drive form and the weapons come from it.
+            Some("--party-save") => party_save = true,
             Some("--ending") => ending = true,
             Some("--journal") => {
                 journal = options.next().and_then(|v| v.to_str()).map(str::to_owned)
@@ -2144,7 +2181,11 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         }
     }
     eprintln!("Validating the selected KH2FM source, then decoding the event...");
-    let loaded = load::load(&source, &id, theater.is_some())?;
+    let save = party_save
+        .then(|| std::fs::read(crate::save_files::handoff_path()).ok())
+        .flatten()
+        .and_then(|bytes| save::data::SaveData::from_bytes(&bytes).ok());
+    let loaded = load::load(&source, &id, theater.is_some(), save.as_ref())?;
     println!("{}", loaded.summary);
     if load_only {
         return Ok(crate::host::Part::finished());
@@ -2315,6 +2356,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                     .collect(),
                 music_next: 0,
                 music_slots: [BgmSlot::default(); 2],
+                field_track,
+                field_resumed: false,
                 banks,
                 effects,
                 effects_started: 0,

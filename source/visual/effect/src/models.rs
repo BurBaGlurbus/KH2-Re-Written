@@ -33,6 +33,8 @@ use std::sync::Arc;
 pub(crate) const VT_MIME: u32 = 49;
 pub(crate) const MATRIX_ZXY: u32 = 91;
 pub(crate) const DRAW_MATRIX: u32 = 112;
+/// pppDrawMdl (134): the draw FUN_1404c7f80 alone.
+pub(crate) const DRAW_MDL: u32 = 134;
 pub(crate) const DRAW_MDL3: u32 = 137;
 pub(crate) const DRAW_MDL_SEMI3: u32 = 138;
 pub(crate) const DRAW_MDL_TS3: u32 = 139;
@@ -131,6 +133,12 @@ pub(crate) fn update(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx)
 pub(crate) fn draw(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx) {
     match p.kind {
         VT_MIME => vt_mime_draw(p, cursor, part, ctx),
+        // FUN_1404c7f80: the model in the part's colour, with no extra
+        // matrix (descriptor +0x18 = 0) and no depth-only form.
+        DRAW_MDL => {
+            let u0 = use_val(ctx, p, 0);
+            push_draw(ctx, part, word(ctx, cursor + 4), u0, None, [0, 0], None);
+        }
         DRAW_MDL3 => {
             let u0 = use_val(ctx, p, 0);
             let b = (byte(ctx, cursor + 0xc) != 0).then(|| read_matrix(part, use_val(ctx, p, 2)));

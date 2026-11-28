@@ -15,6 +15,7 @@ pub mod cutscene_menu;
 pub mod early_renderer;
 pub mod ending;
 pub mod event_log;
+pub mod field_music;
 pub mod fx_host;
 pub mod game_settings;
 pub mod gummi_flight;

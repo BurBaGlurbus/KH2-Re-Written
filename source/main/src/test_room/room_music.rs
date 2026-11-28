@@ -112,6 +112,7 @@ pub fn music_tick(
     mut game: ResMut<Game>,
     audio: Res<Audio>,
     gallery: Res<enemy_gallery::EnemyGallery>,
+    area: Option<Res<AreaRes>>,
 ) {
     let Some(mut m) = music else { return };
     let m = &mut *m;
@@ -137,10 +138,21 @@ pub fn music_tick(
     if game.menu_asks.music_held {
         return;
     }
+    // The area's field track number (its pair's first).
+    let field_track = area.as_ref().and_then(|a| {
+        a.source.field_track(
+            a.current.world,
+            a.current.area,
+            (a.current.world, a.current.area),
+        )
+    });
     // Room entry: the field track at full level, no fade.
     if !m.started
         && let Some(field) = &m.clips[0]
     {
+        // The field track an event was playing goes on from where it was
+        // (`crate::field_music`).
+        let resumed = field_track.and_then(crate::field_music::resume);
         if let Ok(mut mixer) = output.mixer.lock() {
             mixer.play(
                 field.clip.clone(),
@@ -148,9 +160,20 @@ pub fn music_tick(
                 BGM_LEVEL * field.volume,
                 1.,
             );
+            if let Some(seconds) = resumed {
+                mixer.seek_seconds(MUSIC_KEYS[0], seconds);
+            }
         }
         m.started = true;
-        game.event(serde_json::json!({"event":"bgm_start","slot":0,"tick":tick}));
+        game.event(serde_json::json!({"event":"bgm_start","slot":0,"tick":tick,
+            "track":field_track,"resumed_at":resumed}));
+    } else if m.started
+        && let Some(track) = field_track
+        && let Ok(mixer) = output.mixer.lock()
+        && let Some(seconds) = mixer.position_seconds(MUSIC_KEYS[0])
+    {
+        // Where the field track is, for an event that starts under it.
+        crate::field_music::note(track, seconds);
     }
     // One track for field and battle: nothing switches. A forced battle
     // style (a mission's record flag bit 0, DAT_142a11404 = 2) also keeps

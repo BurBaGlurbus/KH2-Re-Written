@@ -358,6 +358,31 @@ impl Mixer {
         self.voices.iter().any(|v| v.key == key)
     }
 
+    /// Where the first voice of `key` is in its clip, in seconds.
+    pub fn position_seconds(&self, key: u32) -> Option<f32> {
+        self.voices
+            .iter()
+            .find(|v| v.key == key)
+            .map(|v| (v.position / f64::from(v.clip.rate.max(1))) as f32)
+    }
+
+    /// Moves the voices of `key` to `seconds` into their clip. Past a
+    /// looping clip's loop end the place wraps within the loop; another
+    /// clip stays at its last frame.
+    pub fn seek_seconds(&mut self, key: u32, seconds: f32) {
+        for v in self.voices.iter_mut().filter(|v| v.key == key) {
+            let frames = v.clip.frames() as f64;
+            let mut place = f64::from(seconds.max(0.)) * f64::from(v.clip.rate);
+            if let Some((start, end)) = v.clip.loop_frames {
+                let (start, end) = (f64::from(start), (f64::from(end) + 1.).min(frames));
+                if place >= end && end > start {
+                    place = start + (place - start) % (end - start);
+                }
+            }
+            v.position = place.min((frames - 1.).max(0.));
+        }
+    }
+
     pub fn voices(&self) -> usize {
         self.voices.len()
     }

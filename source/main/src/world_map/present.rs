@@ -420,6 +420,16 @@ pub(super) fn journal_model_present(
     );
 }
 
+/// The face materials `widget_faces` keeps.
+#[derive(Default)]
+pub(super) struct FaceMaterials {
+    /// A face picture's material, by (model, patch, image).
+    pictures: HashMap<(usize, usize, u16), Handle<FogMaterial>>,
+    /// A part's own material, kept from before its first face picture: a
+    /// record without an image shows the texture itself (FUN_1401bfe60).
+    own: HashMap<Entity, Handle<FogMaterial>>,
+}
+
 /// FUN_1401a8a20 and FUN_1401c0310 per tick: while the playing motion names a
 /// number, each worker whose id map holds it plays that group; the tick after
 /// none does, it returns to its idle group. Two different groups on one worker
@@ -427,10 +437,10 @@ pub(super) fn journal_model_present(
 pub(super) fn widget_faces(
     mut commands: Commands,
     mut wm: ResMut<WorldMap>,
-    parts: Query<(Entity, &WidgetPart)>,
+    parts: Query<(Entity, &WidgetPart, &MeshMaterial3d<FogMaterial>)>,
     mut materials: ResMut<Assets<FogMaterial>>,
     mut images: ResMut<Assets<Image>>,
-    mut cache: Local<HashMap<(usize, usize, u16), Handle<FogMaterial>>>,
+    mut kept: Local<FaceMaterials>,
     mut shown_tick: Local<Option<u64>>,
 ) {
     if *shown_tick == Some(wm.tick) {
@@ -438,6 +448,7 @@ pub(super) fn widget_faces(
     }
     *shown_tick = Some(wm.tick);
     let wm = &mut *wm;
+    let FaceMaterials { pictures, own } = &mut *kept;
     let tick = wm.tick;
     let archive = wm.event.as_ref().and_then(|e| wm.archives.get(&e.id));
     for (index, w) in wm.widget_models.iter_mut().enumerate() {
@@ -475,29 +486,41 @@ pub(super) fn widget_faces(
                 face.group = group;
                 face.start = tick;
             }
-            let Some(image) = group.and_then(|g| patch.image_at(g, (tick - face.start) as f32))
+            use data::model_texture_play::Shown;
+            let Some(shown) = group.and_then(|g| patch.shown_at(g, (tick - face.start) as f32))
             else {
                 continue;
+            };
+            // `face.shown` keeps the image, or NO_IMAGE for the texture.
+            const NO_IMAGE: u16 = u16::MAX;
+            let image = match shown {
+                Shown::Image(i) => i,
+                Shown::Texture => NO_IMAGE,
             };
             if face.shown == Some(image) {
                 continue;
             }
             face.shown = Some(image);
-            let material = cache.entry((index, k, image)).or_insert_with(|| {
-                let (width, height, rgba) = crate::test_room::outfit::texa_image_page(
-                    set, play, image,
-                )
-                .unwrap_or((1, 1, vec![0; 4]));
-                let texture = visual::room::static_rgba_image(width, height, rgba, &mut images);
-                materials.add_fogged(StandardMaterial {
-                    base_color: Color::WHITE,
-                    base_color_texture: Some(texture),
-                    unlit: true,
-                    cull_mode: None,
-                    ..default()
-                })
+            let material = (image != NO_IMAGE).then(|| {
+                pictures
+                    .entry((index, k, image))
+                    .or_insert_with(|| {
+                        let (width, height, rgba) =
+                            crate::test_room::outfit::texa_image_page(set, play, image)
+                                .unwrap_or((1, 1, vec![0; 4]));
+                        let texture =
+                            visual::room::static_rgba_image(width, height, rgba, &mut images);
+                        materials.add_fogged(StandardMaterial {
+                            base_color: Color::WHITE,
+                            base_color_texture: Some(texture),
+                            unlit: true,
+                            cull_mode: None,
+                            ..default()
+                        })
+                    })
+                    .clone()
             });
-            for (entity, part) in &parts {
+            for (entity, part, current) in &parts {
                 let on_page = part.model == index
                     && w.model
                         .texture_routes
@@ -505,9 +528,16 @@ pub(super) fn widget_faces(
                         .and_then(|r| r.parts.get(part.part))
                         .is_some_and(|r| r.environment_ordinal == patch.environment);
                 if on_page {
-                    commands
-                        .entity(entity)
-                        .insert(MeshMaterial3d(material.clone()));
+                    let wear = match &material {
+                        Some(picture) => {
+                            own.entry(entity).or_insert_with(|| current.0.clone());
+                            Some(picture.clone())
+                        }
+                        None => own.get(&entity).cloned(),
+                    };
+                    if let Some(wear) = wear {
+                        commands.entity(entity).insert(MeshMaterial3d(wear));
+                    }
                 }
             }
             wm.log.push(

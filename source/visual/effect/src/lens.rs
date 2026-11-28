@@ -39,6 +39,7 @@ use std::sync::{
 pub(crate) const LNS_LP_SFT: u32 = 188;
 pub(crate) const LNS_LP: u32 = 189;
 pub(crate) const LNS_CLM: u32 = 191;
+pub(crate) const LNS_FLS: u32 = 193;
 pub(crate) const LNS_LP_T: u32 = 221;
 pub(crate) const LNS_CLM_T: u32 = 223;
 pub(crate) const LNS_RAY_T: u32 = 224;
@@ -81,14 +82,14 @@ pub fn set_seen(share: f32) {
 pub(crate) fn handles(kind: u32) -> bool {
     matches!(
         kind,
-        LNS_LP_SFT | LNS_LP | LNS_CLM | LNS_LP_T | LNS_CLM_T | LNS_RAY_T | LNS_FLS_T
+        LNS_LP_SFT | LNS_LP | LNS_CLM | LNS_FLS | LNS_LP_T | LNS_CLM_T | LNS_RAY_T | LNS_FLS_T
     )
 }
 
 pub(crate) fn draws(kind: u32) -> bool {
     matches!(
         kind,
-        LNS_LP | LNS_CLM | LNS_LP_T | LNS_CLM_T | LNS_RAY_T | LNS_FLS_T
+        LNS_LP | LNS_CLM | LNS_FLS | LNS_LP_T | LNS_CLM_T | LNS_RAY_T | LNS_FLS_T
     )
 }
 
@@ -128,8 +129,9 @@ pub(crate) fn create(p: &Program, part: &mut Part, ctx: &mut Ctx) {
             part.set_i32(u0 + 4, 0);
             part.set_u8(u0 + 8, SPRITES);
         }
-        // FUN_1404d6630, FUN_1404d6a00: no lens block, no shape.
-        LNS_RAY_T | LNS_FLS_T => {
+        // FUN_1404d6630, FUN_1404d6a00, FUN_1404d6860: no lens block, no
+        // shape.
+        LNS_RAY_T | LNS_FLS_T | LNS_FLS => {
             part.set_i32(u0, 0);
             part.set_i32(u0 + 4, 0);
         }
@@ -192,7 +194,9 @@ pub(crate) fn update(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx)
         }
         // FUN_1404d65a0 and FUN_1404d6970: bind the block and the shape
         // (FUN_1404d6780, FUN_1404d6b50), then keep the key's values.
-        LNS_RAY_T | LNS_FLS_T if key(ctx, part, cursor) => {
+        // pppKeLnsFls keeps nothing of its key (FUN_1404d6b50 alone): its
+        // draw reads the key itself.
+        LNS_RAY_T | LNS_FLS_T | LNS_FLS if key(ctx, part, cursor) => {
             part.set_i32(u0, use_val(ctx, p, 1) as i32 + 1);
             let shape = word(ctx, cursor + 4);
             if shape == 0xffff {
@@ -205,6 +209,9 @@ pub(crate) fn update(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx)
                 part.set_i32(u0 + 4, shape as i32 + 1);
                 part.set_i16(u0 + 8, i16_at(&ctx.dpd.bytes, anim + 0x12).unwrap_or(0));
                 part.set_u8(u0 + 0xa, 0);
+            }
+            if p.kind == LNS_FLS {
+                return;
             }
             part.set_f32(u0 + 0x20, float(ctx, cursor + 0xc));
             let b = &ctx.dpd.bytes;
@@ -288,7 +295,25 @@ pub(crate) fn draw(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx) {
             draw_column(p, cursor, part, ctx, size, scale);
         }
         LNS_RAY_T => draw_ray(p, cursor, part, ctx),
-        LNS_FLS_T => draw_flash(p, cursor, part, ctx),
+        LNS_FLS_T => {
+            let c = use_val(ctx, p, 0);
+            let flash = Flash {
+                size: part.f32(c + 0x20),
+                reach: part.f32(c + 0x28),
+                modes: [part.u8(c + 0x2c), part.u8(c + 0x2d)],
+            };
+            draw_flash(p, cursor, part, ctx, flash);
+        }
+        // FUN_1404d6880: the same sprite, its size, reach and axis modes
+        // read from the key (+0xc, +0x10, +0x12) at the draw.
+        LNS_FLS => {
+            let flash = Flash {
+                size: float(ctx, cursor + 0xc),
+                reach: f32::from(i16_at(&ctx.dpd.bytes, cursor + 0x10).unwrap_or(0)),
+                modes: [byte(ctx, cursor + 0x12), byte(ctx, cursor + 0x13)],
+            };
+            draw_flash(p, cursor, part, ctx, flash);
+        }
         _ => {}
     }
 }
@@ -385,18 +410,27 @@ fn colour_of(ctx: &Ctx, cursor: usize) -> [u8; 4] {
     std::array::from_fn(|i| (f32::from(byte(ctx, cursor + 8 + i)) * ctx.colour[i]) as i32 as u8)
 }
 
-/// FUN_1404d6a30 → FUN_1404e2370 (pppKeLnsFlsT's draw): a sprite on the
-/// light. `fall` is 1 less the light's screen distance over +0x28; each axis
-/// is the size times `fall` (mode 1), `distance + 1` (mode 2) or 1, by the
-/// bytes at +0x2c and +0x2d; its alpha fades with `fall` and the strength.
-fn draw_flash(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx) {
+/// A flash sprite's size, the screen distance it fades out over and its two
+/// axis modes.
+struct Flash {
+    size: f32,
+    reach: f32,
+    modes: [u8; 2],
+}
+
+/// FUN_1404d6a30 and FUN_1404d6880 → FUN_1404e2370 (pppKeLnsFlsT's and
+/// pppKeLnsFls's draws): a sprite on the light. `fall` is 1 less the light's
+/// screen distance over the reach; each axis is the size times `fall` (mode
+/// 1), `distance + 1` (mode 2) or 1; its alpha fades with `fall` and the
+/// strength.
+fn draw_flash(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx, flash: Flash) {
     let c = use_val(ctx, p, 0);
     let Some((l, anim)) = bound(part, c, ctx) else {
         return;
     };
     let colour = colour_of(ctx, cursor);
-    let size = part.f32(c + 0x20);
-    let distance = part.f32(l + 0xa4) / part.f32(c + 0x28);
+    let size = flash.size;
+    let distance = part.f32(l + 0xa4) / flash.reach;
     let fall = if distance <= 1. { 1. - distance } else { 0. };
     let axis = |mode: u8| match mode {
         1 => fall * size,
@@ -404,8 +438,8 @@ fn draw_flash(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx) {
         _ => size,
     };
     let mut m = light_matrix(part, l, ctx);
-    m[0] = [axis(part.u8(c + 0x2c)), 0., 0., 0.];
-    m[1] = [0., axis(part.u8(c + 0x2d)), 0., 0.];
+    m[0] = [axis(flash.modes[0]), 0., 0., 0.];
+    m[1] = [0., axis(flash.modes[1]), 0., 0.];
     m[0] = math::scale(m[0], ctx.scales[0]);
     m[1] = math::scale(m[1], ctx.scales[1]);
     let d = math::mul(&ctx.ede0, &m);

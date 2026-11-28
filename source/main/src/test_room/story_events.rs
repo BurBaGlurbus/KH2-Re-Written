@@ -455,6 +455,7 @@ pub(super) fn leave_mode(
                     manifest,
                     "--event".into(),
                     with_field_track(ev, a),
+                    "--party-save".into(),
                     "--ending".into(),
                 ])
         }
@@ -640,6 +641,7 @@ fn start_event(
                     manifest.to_string_lossy().into_owned(),
                     "--event".into(),
                     with_field_track(event, a),
+                    "--party-save".into(),
                     if then_map {
                         "--then-map"
                     } else {
