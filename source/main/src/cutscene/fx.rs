@@ -53,18 +53,9 @@ fn actor_pose(actors: &[ActorRuntime], timeline: &Timeline, id: i16, frame: f32)
     let actor = actors.iter().find(|a| a.id == id)?;
     let state = timeline.actor_at(id, frame)?;
     let motion = actor.motions.get(&state.animation.name)?;
-    let motion_frame = state.animation.motion_start as f32 + state.elapsed;
-    let (_, end, fps, ret) = motion.frame_window().unwrap_or((0., 1., 30., 0.));
-    let motion_frame = if motion_frame > end && ret < end {
-        ret + (motion_frame - end) % (end - ret)
-    } else {
-        motion_frame.min(end)
-    };
-    let (pose, _) = actor
-        .model
-        .skinning
-        .sample_evaluated(motion, motion_frame * 60. / fps)
-        .ok()?;
+    // As the presenter poses it: the record's loop, then the file's own.
+    let sample = super::motion_sample(motion, state.animation.motion_frame(state.elapsed));
+    let (pose, _) = actor.model.skinning.sample_evaluated(motion, sample).ok()?;
     let bones = pose
         .matrix_bits
         .iter()
@@ -363,7 +354,10 @@ impl Fx {
                 .map_or(30., |w| w.2);
             let to_ticks = 60. / fps;
             let start = state.animation.motion_start as f32 * to_ticks;
-            let now = (state.animation.motion_start as f32 + state.elapsed) * to_ticks;
+            // The record's loop (`Animation::motion_frame`) winds the time
+            // back; the triggers from the loop's start fire again then.
+            let now = state.animation.motion_frame(state.elapsed) * to_ticks;
+            let loop_from = state.animation.loop_start as f32 * to_ticks;
             let key = (actor.id, state.animation.start);
             // The controller starts at the animation's first motion tick.
             let before = self.trigger_time.insert(key, now).unwrap_or(start - 1.);
@@ -372,7 +366,13 @@ impl Fx {
             };
             let due: Vec<(u8, Vec<i16>, f32)> = list
                 .iter()
-                .filter(|t| t.frame > before && t.frame <= now)
+                .filter(|t| {
+                    if now < before {
+                        t.frame > loop_from && t.frame <= now
+                    } else {
+                        t.frame > before && t.frame <= now
+                    }
+                })
                 .map(|t| (t.id, t.parameters.clone(), t.frame))
                 .collect();
             for (id, parameters, at) in due {
@@ -727,6 +727,7 @@ impl Fx {
             .values()
             .map(|r| &r.dpd)
             .chain(self.paxes.values().flat_map(|p| p.dpds.iter()))
+            .chain(self.map.iter().flat_map(|p| p.dpds.iter()))
             .chain(self.crowds.iter().map(|c| &c.dpd))
             .chain(self.common.as_ref())
             .find(|d| Arc::as_ptr(d) as usize == key.dpd)

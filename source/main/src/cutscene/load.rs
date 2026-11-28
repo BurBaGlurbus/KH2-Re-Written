@@ -480,10 +480,18 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
     visual::actor_shadow::register_objects(&objects);
     let mut ids: Vec<_> = actor_names.keys().copied().collect();
     ids.sort_unstable();
+    // The world's party objects, for the stand-in objects of the actors.
+    let party = world_party(&mut library, &id.world, id.area, &objects);
     let mut actors = Vec::new();
     let mut crowd_actors: HashMap<i16, objentry::ObjectEntry> = HashMap::new();
     for id in ids {
         let (object, name) = actor_names[&id].clone();
+        // A stand-in whose object the entry table lacks stays itself.
+        let object = party
+            .as_ref()
+            .map(|party| stand_in(object, party))
+            .filter(|&o| objects.iter().any(|e| e.object_id == u32::from(o)))
+            .unwrap_or(object);
         let entry = objects
             .iter()
             .find(|o| o.object_id == object as u32)
@@ -805,6 +813,105 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         texture_ranges,
         ambient,
         summary,
+    })
+}
+
+/// The object an actor's stand-in object is in this world (the object entry
+/// lookup FUN_1403dfeb0): 0x236 and 0x23b (ACTOR_SORA) are the player's
+/// object, `memt` member 0 (FUN_140405190) [I: the Drive form's object,
+/// members 3 + form, when the scene starts in a form, is not carried];
+/// 0x237 and 0x238 the second and third party members' (FUN_1403c32e0)
+/// [I: the member bytes taken as Donald and Goofy, 1 and 2]; 0x23c
+/// (the high-detail Sora) member 11 (FUN_140419290). Any other object, and
+/// a stand-in the table has nothing for, stays itself. 0x23d is the
+/// player's weapon and 0x23f / 0x240 the two members' (`Party`). 0x2c0 is
+/// not resolved here.
+fn stand_in(object: u16, party: &Party) -> u16 {
+    let members = &party.members;
+    let member = match object {
+        0x236 | 0x23b => members[0],
+        0x237 => members[1],
+        0x238 => members[2],
+        0x23c => members[11],
+        0x23d => party.keyblade,
+        0x23f => party.weapons[0],
+        0x240 => party.weapons[1],
+        _ => 0,
+    };
+    if member != 0 { member } else { object }
+}
+
+/// The world's party for the stand-ins.
+struct Party {
+    members: [u16; data::member_table::MEMBERS],
+    /// The player's weapon object (stand-in 0x23d: the player entry's weapon
+    /// set, +0x4e, through FUN_1403ef8b0) [I: with the Kingdom Key
+    /// equipped; the event player has no save at hand]. 0 when not found.
+    keyblade: u16,
+    /// The second and third members' weapon objects (stand-ins 0x23f and
+    /// 0x240: `memt` +0x12 / +0x14, their entries' weapon sets) [I: the
+    /// first weapon of each set]. 0 when not found.
+    weapons: [u16; 2],
+}
+
+/// The Kingdom Key's item id.
+const KINGDOM_KEY: u16 = 0x29;
+
+/// `memt`'s member objects for the event's area (FUN_1403e2eb0): the rows
+/// of the world and of the room's variant (arif byte +0x34), every story
+/// flag counted as set [I: the event player has no save at hand, so a row
+/// waiting on a flag holds and a row for before a flag does not].
+fn world_party(
+    library: &mut Library,
+    world: &str,
+    area: u8,
+    objects: &[objentry::ObjectEntry],
+) -> Option<Party> {
+    let world = ::area::progress::world_index(world)?;
+    let system = library.read("03system.bin").ok()?;
+    let table = bar::read_bar(&system).ok()?;
+    let entry = |name: &[u8; 4]| {
+        let e = table.entries.iter().find(|e| e.name_bytes == *name)?;
+        system.get(e.offset as usize..e.offset as usize + e.size as usize)
+    };
+    let members = data::member_table::MemberTable::read(entry(b"memt")?).ok()?;
+    let variant = entry(b"arif").map_or(0, |arif| crate::area::command_variant(arif, world, area));
+    let members = members.objects(world, variant, |_| true);
+    let keyblade = objects
+        .iter()
+        .find(|o| o.object_id == u32::from(members[0]))
+        .and_then(|player| {
+            let name = String::from_utf8_lossy(&player.model_name).into_owned();
+            let blades = crate::keyblade_model::Keyblades::read(
+                entry(b"went")?,
+                entry(b"item")?,
+                objects,
+                &name,
+            )
+            .ok()?;
+            let model = blades.model(KINGDOM_KEY)?;
+            objects
+                .iter()
+                .find(|o| o.model_name == model.as_bytes())
+                .and_then(|o| u16::try_from(o.object_id).ok())
+        })
+        .unwrap_or(0);
+    let weapons = [1usize, 2].map(|k| {
+        objects
+            .iter()
+            .find(|o| o.object_id == u32::from(members[k]))
+            .and_then(|member| {
+                let set =
+                    data::weapon_entry::set(entry(b"went")?, member.neo_moveset as usize).ok()?;
+                let object = data::weapon_entry::object_id(&set, 1)?;
+                u16::try_from(object).ok()
+            })
+            .unwrap_or(0)
+    });
+    Some(Party {
+        members,
+        keyblade,
+        weapons,
     })
 }
 
