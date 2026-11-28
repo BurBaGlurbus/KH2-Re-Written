@@ -81,9 +81,13 @@ pub fn frame_stats(
     }
 }
 
-/// Sora's skinned target pose, its joints and its (kit, clip, frame).
+/// Where Sora stands (position and turn, as bits) while his feet are placed.
+pub type Stand = Option<([u32; 3], [u32; 4])>;
+
+/// Sora's skinned target pose, its joints and its (kit, clip, frame, and
+/// where he stands when his feet are placed on the ground).
 pub type ShownTarget = Option<(
-    (usize, usize, usize, bool),
+    (usize, usize, usize, bool, Stand),
     ShownShape,
     Option<Vec<data::motion_eval::World>>,
     Vec<data::motion_eval::ChainTop>,
@@ -165,12 +169,61 @@ pub fn present(params: PresentParams) {
             .map(|p| p.into_iter().map(Vec3::from_array).collect())
             .unwrap_or_default()
     };
+    // His feet on the ground (FUN_1403c8070's table, FUN_1401d3b80): each
+    // leg chain's target through his placement onto the map's foot
+    // polygons, from the middle joint's length above it to the foot's
+    // height below it, kept that height above the hit. Skinned on the GPU
+    // only: the other path shows baked or raw frames.
+    // `KH2RW_NO_FOOT_IK=1` leaves the feet as the motion has them.
+    let at = Vec3::from_array(game.sora.player.position);
+    let turn = (hooks().sora_turn)(&game.sora);
+    let grounded = gpu
+        && !visual::env::is_set("KH2RW_NO_FOOT_IK")
+        && matches!(game.world, super::room_area::RoomWorld::Map(_));
+    if visual::env::is_set("KH2RW_FOOT_LOG") && game.tick % 120 == 0 {
+        let polygons = match &game.world {
+            super::room_area::RoomWorld::Map(w) => Some(w.foot_polygons()),
+            super::room_area::RoomWorld::Triangles(_) => None,
+        };
+        eprintln!(
+            "{}",
+            serde_json::json!({"event":"sora_feet_state","tick":game.tick,"skinned":gpu,
+            "foot_polygons":polygons,
+            "feet":game.clip_poses[clip].skin.as_ref().map(|s| s.feet.len())})
+        );
+    }
+    let placed_feet = std::cell::Cell::new(0u32);
+    let world = &game.world;
+    let place = |foot: &data::motion_eval::Foot, target: Vec3, shin: f32| {
+        let scene = at + turn * target;
+        let above = scene + Vec3::Y * shin;
+        let reach = if foot.down { shin + foot.offset } else { 0. };
+        let below = scene - Vec3::Y * (foot.offset + reach);
+        let hit = Vec3::from_array(world.foot_hit(above.to_array(), below.to_array())?);
+        placed_feet.set(placed_feet.get() + 1);
+        Some(turn.inverse() * (hit + Vec3::Y * foot.offset - at))
+    };
     // The skinned target is kept while the kit, clip and frame stay (the
-    // pose changes once per tick; frames between ticks reuse it).
-    let key = (game.clip_poses.as_ptr() as usize, clip, frame, gpu);
+    // pose changes once per tick; frames between ticks reuse it), and, with
+    // his feet placed, while he stands where he stood.
+    let stand = grounded.then(|| {
+        (
+            at.to_array().map(f32::to_bits),
+            turn.to_array().map(f32::to_bits),
+        )
+    });
+    let key = (game.clip_poses.as_ptr() as usize, clip, frame, gpu, stand);
     if shown_target.as_ref().is_none_or(|(k, ..)| *k != key) {
         let (shape, joints, chains) = if gpu {
-            let (bones, joints, chains) = game.clip_poses[clip].bones_with_chains(frame);
+            let (bones, joints, chains) =
+                game.clip_poses[clip].bones_with_chains_on(frame, grounded.then_some(&place as _));
+            if visual::env::is_set("KH2RW_FOOT_LOG") && grounded {
+                eprintln!(
+                    "{}",
+                    serde_json::json!({"event":"sora_feet","tick":game.tick,
+                    "on_ground":placed_feet.get()})
+                );
+            }
             (ShownShape::Bones(bones), joints, chains)
         } else {
             let (vertices, joints, chains) = game.clip_poses[clip].posed_with_chains(frame);

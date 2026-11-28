@@ -901,6 +901,23 @@ impl MapWorld {
         self.attack_line(from, to, 4).map(|(hit, _)| hit)
     }
 
+    /// FUN_1401712b0 on the map in scene coordinates: where the segment
+    /// first meets a polygon a foot is placed on (attribute bit 9).
+    /// How many of the map's polygons a foot is placed on (attribute bit 9),
+    /// and how many it has (test log).
+    pub fn foot_polygons(&self) -> (usize, usize) {
+        let all = self.world.polygons();
+        (
+            all.iter().filter(|p| p.attr >> 9 & 1 != 0).count(),
+            all.len(),
+        )
+    }
+
+    pub fn foot_hit(&self, from: [f32; 3], to: [f32; 3]) -> Option<[f32; 3]> {
+        let flip = |p: [f32; 3]| [p[0], -p[1], -p[2]];
+        self.world.foot_ray(flip(from), flip(to)).map(flip)
+    }
+
     /// FUN_1403b9090's solve for another object's body, in scene
     /// coordinates; the floor normal stays in the engine's frame and is
     /// the caller's to keep (obj+0x758). Returns the feet, CB+0x74 bit 0

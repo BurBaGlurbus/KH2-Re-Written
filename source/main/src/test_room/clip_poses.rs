@@ -22,7 +22,15 @@ pub struct Skin {
     pub weapon_joint: usize,
     /// The bones a motion drives (`motion_eval::evaluate_shared`).
     pub shared_bones: usize,
+    /// The object's foot table (FUN_1403c8070: its collision entries of
+    /// kind 10 and 11), for the leg chains' place on the ground.
+    pub feet: Vec<data::motion_eval::Foot>,
 }
+
+/// Where a chain's target goes on the ground: the foot, the target with the
+/// motion's root removed (as the pose is shown) and the middle joint's
+/// length; the placed target in the same space, or none for no ground.
+pub type PlaceFoot<'a> = &'a dyn Fn(&data::motion_eval::Foot, Vec3, f32) -> Option<Vec3>;
 
 /// A few bones' matrices at one frame, the bones shared across a clip.
 #[derive(Clone)]
@@ -181,6 +189,21 @@ impl ClipPoses {
         Option<Vec<data::motion_eval::World>>,
         Vec<data::motion_eval::ChainTop>,
     ) {
+        self.bones_with_chains_on(f, None)
+    }
+
+    /// [`Self::bones_with_chains`] with the feet placed on the ground by
+    /// `place` (`motion_eval::Ground`), for an evaluated motion.
+    #[allow(clippy::type_complexity)]
+    pub fn bones_with_chains_on(
+        &self,
+        f: usize,
+        place: Option<PlaceFoot<'_>>,
+    ) -> (
+        Vec<Mat4>,
+        Option<Vec<data::motion_eval::World>>,
+        Vec<data::motion_eval::ChainTop>,
+    ) {
         if !self.frame_bones.is_empty() {
             return (
                 self.frame_bones[f.min(self.frame_bones.len() - 1)].clone(),
@@ -194,15 +217,31 @@ impl ClipPoses {
         let f = f.min(self.root.len().saturating_sub(1));
         let bones = &skin.skinning.bones;
         let key = (self.key_start as usize + f) as f32;
-        let Ok(evaluated) =
-            data::motion_eval::evaluate_shared(bones, motion, key, skin.shared_bones)
-        else {
+        let r = self.root[f].to_array();
+        // The evaluator's targets hold the motion's root; the pose is shown
+        // without it.
+        let rooted = |foot: &data::motion_eval::Foot, target: [f32; 3], shin: f32| {
+            let on = place?(foot, Vec3::from_array(target) - self.root[f], shin)?;
+            Some((on + self.root[f]).to_array())
+        };
+        let ground = place
+            .filter(|_| !skin.feet.is_empty())
+            .map(|_| data::motion_eval::Ground {
+                feet: &skin.feet,
+                place: &rooted,
+            });
+        let Ok(evaluated) = data::motion_eval::evaluate_shared_on(
+            bones,
+            motion,
+            key,
+            skin.shared_bones,
+            ground.as_ref(),
+        ) else {
             return (Vec::new(), None, Vec::new());
         };
         let Some(joints) = evaluated.joints.get(..skin.parents.len()) else {
             return (Vec::new(), None, Vec::new());
         };
-        let r = self.root[f].to_array();
         let rootless: Vec<data::motion_eval::World> = joints
             .iter()
             .map(|w| {

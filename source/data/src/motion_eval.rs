@@ -720,6 +720,21 @@ pub fn evaluate_shared(
     frame: f32,
     shared: usize,
 ) -> io::Result<Evaluated> {
+    evaluate_shared_on(bones, m, frame, shared, None)
+}
+
+/// [`evaluate_shared`] with the leg chains placed on `ground` when one is
+/// given ([`Ground`]).
+pub fn evaluate_shared_on(
+    bones: &[BoneRecord],
+    m: &InterpolatedMotion,
+    frame: f32,
+    shared: usize,
+    ground: Option<&Ground<'_>>,
+) -> io::Result<Evaluated> {
+    let evaluate = |bones: &[BoneRecord], m: &InterpolatedMotion, frame: f32| {
+        evaluate_full(bones, m, frame, frame, true, ground)
+    };
     // A motion made for a longer skeleton than the model's (a mod's model
     // under a motion set another mod, or the game, brings): the model's
     // bones take their own joints of it and the rest of the motion's are

@@ -63,6 +63,15 @@ impl RoomWorld {
         }
     }
 
+    /// Where the segment first meets a polygon a foot is placed on (scene
+    /// coordinates; FUN_1401712b0). The room's own triangles have none.
+    pub fn foot_hit(&self, from: [f32; 3], to: [f32; 3]) -> Option<[f32; 3]> {
+        match self {
+            RoomWorld::Triangles(_) => None,
+            RoomWorld::Map(w) => w.foot_hit(from, to),
+        }
+    }
+
     /// The first point where the map crosses the segment (scene
     /// coordinates; `bghit_check_line` for the scripts).
     pub fn line_hit(&self, from: [f32; 3], to: [f32; 3]) -> Option<[f32; 3]> {

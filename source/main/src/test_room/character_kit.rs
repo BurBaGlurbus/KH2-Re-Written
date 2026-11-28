@@ -981,6 +981,10 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
     // HIT spheres (object collision type 2), for enemy attacks.
     let mut target_radius = 0f32;
     let mut target_shape = None;
+    // The foot table (FUN_1403c8070): the collision entries of kind 10,
+    // then 11, whose group is on; each names its bone's parent as the leg
+    // chain's top and its height as the distance kept above the ground.
+    let mut feet = Vec::new();
     let mut push_shapes = Vec::new();
     let mut obj_shapes = Vec::new();
     let mut head_shape = None;
@@ -994,6 +998,21 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
             let shapes = object_collision::read(super::bar_entry_typed(archive, 23)?)?;
             push_shapes = shapes.iter().filter(|c| c.kind == 4).copied().collect();
             let groups = object_collision::default_groups(super::bar_entry_typed(archive, 23)?)?;
+            for (kind, down) in [(10u8, false), (11, true)] {
+                feet.extend(
+                    shapes
+                        .iter()
+                        .filter(|c| c.kind == kind && c.group < 32 && groups >> c.group & 1 != 0)
+                        .filter_map(|c| {
+                            let bone = actor.skinning.bones.get(usize::try_from(c.bone).ok()?)?;
+                            Some(data::motion_eval::Foot {
+                                top: usize::try_from(bone.header_i32[1]).ok()?,
+                                offset: f32::from(c.height),
+                                down,
+                            })
+                        }),
+                );
+            }
             obj_shapes = shapes
                 .iter()
                 .filter(|c| c.kind == 1 && groups >> (c.group & 31) & 1 != 0)
@@ -1103,6 +1122,7 @@ pub fn load_kit(source: &ProbeSource, k: KitInputs) -> Result<Kit, Box<dyn std::
     // Precompute every frame of every clip; undefined basic-FK frames reject
     // the session instead of substituting a pose.
     let skin = Arc::new(Skin {
+        feet,
         skinning: actor.skinning.clone(),
         parents: actor
             .skinning
