@@ -163,6 +163,10 @@ pub struct EffectFiles {
     /// The map's own effect container (the map BAR's type-18 entry), whose
     /// elements play with their background groups as in the field.
     pub map: Option<object_effect::Pax>,
+    /// The room's save points (`area::SceneObjects`): each one's scene
+    /// position and its object's effects, whose element 1 plays there as
+    /// in the field (FUN_140418e30).
+    pub points: Vec<(bevy::prelude::Vec3, std::sync::Arc<object_effect::Pax>)>,
 }
 
 /// A crowd an event places (SeqMob 0x4F, FUN_1402d23b0): the actor's
@@ -792,6 +796,7 @@ pub fn load(
         triggers,
         crowds,
         map: crate::area::map_pax(&map, &replacements),
+        points: Vec::new(),
     };
     let texcommon = match object_effect::read_dpd_file(&mut library, "effect/texcommon.dpd") {
         Ok(dpd) => Some(dpd),

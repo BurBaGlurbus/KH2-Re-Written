@@ -302,6 +302,15 @@ pub struct LoadedArea {
     pub world_point_pax: Option<Arc<data::object_effect::Pax>>,
 }
 
+/// A room's objects for an event (`AreaSource::scene_objects`).
+pub struct SceneObjects {
+    /// The programs the scripts ran under.
+    pub programs: [i16; 3],
+    pub chests: Vec<crate::chests::Chest>,
+    /// Each save point's scene position and its object's effects.
+    pub save_points: Vec<(Vec3, Arc<data::object_effect::Pax>)>,
+}
+
 /// What the field and battle music slots must do on entering an area
 /// (FUN_140155840): `None` keeps the slot, `Some(None)` silences it,
 /// `Some(Some(bytes))` starts the new track.

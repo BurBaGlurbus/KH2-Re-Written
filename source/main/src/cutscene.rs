@@ -69,6 +69,36 @@ struct SecondSkin;
 struct ActorRoot(usize);
 #[derive(Component)]
 struct EventCamera;
+/// The root of one of the room's objects (a chest).
+#[derive(Component)]
+struct RoomObject;
+
+/// SeqHideObject (0x4D, FUN_1402da660): a record hides the room's objects
+/// (FUN_1403bf7a0: every object under class 2000 that is not an event
+/// actor) or shows them again (FUN_1403bf9d0); they show until one hides
+/// them. The last record at or before `frame` holds.
+fn room_objects_shown(records: &[(f32, bool)], frame: f32) -> bool {
+    records
+        .iter()
+        .rev()
+        .find(|r| r.0 <= frame)
+        .is_none_or(|r| r.1)
+}
+
+/// Shows or hides the room's objects by the event's records.
+fn room_objects(event: Res<Event>, mut roots: Query<&mut Visibility, With<RoomObject>>) {
+    let shown = room_objects_shown(&event.objects_shown, event.frame);
+    for mut visibility in &mut roots {
+        let wanted = if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *visibility != wanted {
+            *visibility = wanted;
+        }
+    }
+}
 
 struct ActorRuntime {
     id: i16,
@@ -259,6 +289,11 @@ fn actor_placement(
 struct Event {
     timeline: Timeline,
     actors: Vec<ActorRuntime>,
+    /// The room's chests (`area::SceneObjects`), drawn among the actors,
+    /// and the event's SeqHideObject records (0x4D) in frame order: the
+    /// frame and whether the room's objects show from it on.
+    chests: Vec<crate::chests::Chest>,
+    objects_shown: Vec<(f32, bool)>,
     /// Current event frame (fractional; 30 per second).
     frame: f32,
     tick: u64,
@@ -891,6 +926,27 @@ fn setup(
     let clear = room.environment.map_or(Color::BLACK, |e| {
         Color::srgb_u8(e.clear[0], e.clear[1], e.clear[2])
     });
+    // The room's chests, as the field stands them (`test_room::chest`).
+    for chest in &event.chests {
+        let root = commands
+            .spawn((
+                ChildOf(world),
+                Transform::from_translation(chest.position)
+                    .with_rotation(Quat::from_rotation_y(chest.yaw)),
+                Visibility::default(),
+                RoomObject,
+            ))
+            .id();
+        crate::test_room::spawn_model(
+            &mut commands,
+            &chest.kind.model,
+            chest.pose(),
+            root,
+            &mut meshes,
+            &mut fog_materials,
+            &mut images,
+        );
+    }
     // One image per (actor, texture environment), shared by its parts so a
     // texture animation repaints them all.
     let mut shared: HashMap<(usize, usize), (Handle<Image>, u32)> = HashMap::new();
@@ -2379,6 +2435,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let mut demo = false;
     let mut theater = None;
     let mut cutscenes = None;
+    let mut programs: Option<[i16; 3]> = None;
     let mut party_save = false;
     let mut theater_queue = None;
     let mut ending = false;
@@ -2412,6 +2469,14 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             // A room started the event and handed its save over: the
             // party, the Drive form and the weapons come from it.
             Some("--party-save") => party_save = true,
+            // The programs of the room the event plays in (map, btl, evt;
+            // -1: the story table's): its objects stand in the scene.
+            Some("--programs") => {
+                programs = options.next().and_then(|v| v.to_str()).and_then(|v| {
+                    let mut p = v.split(',').map(|n| n.parse::<i16>().ok());
+                    Some([p.next()??, p.next()??, p.next()??])
+                })
+            }
             Some("--ending") => ending = true,
             Some("--journal") => {
                 journal = options.next().and_then(|v| v.to_str()).map(str::to_owned)
@@ -2473,7 +2538,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             _ => return Err("unknown/duplicate event option".into()),
         }
     }
-    let source = ProbeSource::bind_session(&args[0], &args[1])?;
+    let source = Arc::new(ProbeSource::bind_session(&args[0], &args[1])?);
     if let Some(dir) = &autoplay {
         source.output_path(&dir.join("event-00.png"))?;
         if !dir.is_dir() || std::fs::read_dir(dir)?.next().is_some() {
@@ -2485,8 +2550,57 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         .then(|| std::fs::read(crate::save_files::handoff_path()).ok())
         .flatten()
         .and_then(|bytes| save::data::SaveData::from_bytes(&bytes).ok());
-    let loaded = load::load(&source, &id, theater.is_some(), save.as_ref())?;
+    let mut loaded = load::load(&source, &id, theater.is_some(), save.as_ref())?;
     println!("{}", loaded.summary);
+    // The room's objects the event plays among, when the room that started
+    // it named its programs.
+    let mut chests = Vec::new();
+    if let Some(request) = programs
+        && let Some(world) = ::area::progress::world_index(&id.world)
+    {
+        let objects = crate::area::AreaSource::open(source.clone(), &[])
+            .map_err(|e| e.to_string())
+            .and_then(|mut area| {
+                area.scene_objects(world, id.area, request, save.as_ref())
+                    .map_err(|e| e.to_string())
+            });
+        match objects {
+            Ok(mut objects) => {
+                // A chest the save has opened stands open.
+                for c in &mut objects.chests {
+                    let opened = c.bit != 0
+                        && save.as_ref().is_some_and(|s| {
+                            s.u8_at(save::state::CHESTS + usize::from(c.bit) / 8) >> (c.bit % 8) & 1
+                                != 0
+                        });
+                    c.state = if opened {
+                        crate::chests::ChestState::Opened
+                    } else {
+                        crate::chests::ChestState::Closed
+                    };
+                }
+                println!(
+                    "{}",
+                    serde_json::json!({"event":"event_room_objects","programs":objects.programs,
+                    "chests":objects.chests.len(),"save_points":objects.save_points.len()})
+                );
+                loaded.paxes.points = objects.save_points;
+                chests = objects.chests;
+            }
+            Err(e) => eprintln!("The room's objects were not read: {e}"),
+        }
+    }
+    let mut objects_shown: Vec<(f32, bool)> = loaded
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            data::event_script::Command::MapObjects { frame, show } => {
+                Some((f32::from(*frame), *show))
+            }
+            _ => None,
+        })
+        .collect();
+    objects_shown.sort_by(|a, b| a.0.total_cmp(&b.0));
     if load_only {
         return Ok(crate::host::Part::finished());
     }
@@ -2649,6 +2763,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             app.insert_resource(Event {
                 timeline,
                 actors,
+                chests,
+                objects_shown,
                 frame: 0.,
                 tick: 0,
                 finished: false,
@@ -2769,6 +2885,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 (
                     stage::movie_picture,
                     present,
+                    room_objects,
                     fx::present,
                     texa::animate,
                     blur::drive,

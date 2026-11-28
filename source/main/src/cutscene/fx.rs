@@ -104,6 +104,9 @@ pub struct Fx {
     map: Option<Arc<Pax>>,
     map_effects: Vec<(u8, Running)>,
     map_mask: Option<u64>,
+    /// The effect containers of the room's objects (the save points'),
+    /// whose elements run among `map_effects` under `OBJECT_GROUP`.
+    object_paxes: Vec<Arc<Pax>>,
     /// AttachEffect type 0: EffectId â†’ the actor it is bound to (+0x4c).
     bound: HashMap<i16, i16>,
     /// Actor â†’ PaxId of the container SeqEffect type 5 / 0 gave it
@@ -129,6 +132,10 @@ pub struct Fx {
     waves: Vec<(f32, f32)>,
     pub log: Vec<serde_json::Value>,
 }
+
+/// The group `map_effects` keeps a room object's effect under: no
+/// background group, so no group change ends it.
+const OBJECT_GROUP: u8 = u8::MAX;
 
 /// The event frame a script record waits for.
 fn script_frame(c: &Command) -> i16 {
@@ -166,6 +173,29 @@ impl Fx {
             .cloned()
             .collect();
         script.sort_by_key(script_frame);
+        // A save point's element 1 at its place, from the start (as the
+        // field starts it when the area loads, FUN_140418e30).
+        let mut object_paxes: Vec<Arc<Pax>> = Vec::new();
+        let mut object_effects = Vec::new();
+        for (at, pax) in &files.points {
+            let started = pax.elements.iter().find(|e| e.id == 1).and_then(|element| {
+                let dpx = pax.effect(element.effect_number)?;
+                let dpd = pax.dpds.get(dpx.dpd)?.clone();
+                let local = ::effect::instance_matrix([at.x, -at.y, -at.z], [0.; 3], element.scale);
+                let instance = Instance::new(dpd.clone(), dpx.pdata, local, element.start_wait)?;
+                Some(Running {
+                    instance,
+                    dpd,
+                    bind: None,
+                })
+            });
+            if let Some(running) = started {
+                object_effects.push((OBJECT_GROUP, running));
+            }
+            if !object_paxes.iter().any(|p| Arc::ptr_eq(p, pax)) {
+                object_paxes.push(pax.clone());
+            }
+        }
         Fx {
             paxes: files
                 .paxes
@@ -179,8 +209,9 @@ impl Fx {
             running: HashMap::new(),
             spawned_effects: Vec::new(),
             map: files.map.map(Arc::new),
-            map_effects: Vec::new(),
+            map_effects: object_effects,
             map_mask: None,
+            object_paxes,
             bound: HashMap::new(),
             containers: HashMap::new(),
             triggers: files.triggers,
@@ -728,6 +759,7 @@ impl Fx {
             .map(|r| &r.dpd)
             .chain(self.paxes.values().flat_map(|p| p.dpds.iter()))
             .chain(self.map.iter().flat_map(|p| p.dpds.iter()))
+            .chain(self.object_paxes.iter().flat_map(|p| p.dpds.iter()))
             .chain(self.crowds.iter().map(|c| &c.dpd))
             .chain(self.common.as_ref())
             .find(|d| Arc::as_ptr(d) as usize == key.dpd)
