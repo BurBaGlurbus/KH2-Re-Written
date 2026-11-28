@@ -182,6 +182,17 @@ pub fn check_manifest(bytes: &[u8]) -> Result<u32, String> {
     Ok(found)
 }
 
+/// Why a tool must not open the `mod.json` in `bytes`: only for a format
+/// this build does not read. A `mod.json` with a mistake in it is not a
+/// reason (an editor opens it so it can be put right).
+pub fn format_refusal(bytes: &[u8]) -> Option<String> {
+    let map = read_manifest(bytes).ok()?;
+    manifest_format(&map)
+        .and_then(check_format)
+        .err()
+        .map(|e| e.to_string())
+}
+
 /// A new mod's `mod.json`: the one definition the Studio and `kh2create`
 /// make mods from, in the current format.
 pub fn new_manifest(name: &str, author: &str, version: &str, description: &str) -> Value {
