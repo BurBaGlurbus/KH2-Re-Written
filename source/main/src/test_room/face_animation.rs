@@ -83,16 +83,90 @@ pub fn sora_asks(
         })
         .unwrap_or_default();
     for (entity, asks) in &mut roots {
-        match asks {
-            Some(mut asks) => {
-                if asks.0 != asked {
-                    asks.0.clone_from(&asked);
-                }
-            }
-            None => {
-                commands.entity(entity).insert(FaceAsks(asked.clone()));
+        hand(&mut commands, entity, asks, &asked);
+    }
+}
+
+/// Gives a model's root this frame's numbers.
+fn hand(commands: &mut Commands, entity: Entity, asks: Option<Mut<FaceAsks>>, asked: &[u16]) {
+    match asks {
+        Some(mut asks) => {
+            if asks.0 != asked {
+                asks.0 = asked.to_vec();
             }
         }
+        None => {
+            commands.entity(entity).insert(FaceAsks(asked.to_vec()));
+        }
+    }
+}
+
+/// The party members' faces: the numbers each one's shown motion asks for
+/// at its frame (its clip's range triggers 0x17).
+pub fn member_asks(
+    mut commands: Commands,
+    game: Res<super::Game>,
+    mut roots: Query<(Entity, &super::party_room::PartyRoot, Option<&mut FaceAsks>)>,
+) {
+    for (entity, root, asks) in &mut roots {
+        let asked: Vec<u16> = game
+            .party
+            .get(root.0)
+            .and_then(|m| m.shown())
+            .map(|(data, frame)| {
+                data.events
+                    .ranges
+                    .iter()
+                    .filter(|r| {
+                        r.kind == 0x17
+                            && usize::from(r.start) <= frame
+                            && (r.end == 0xffff || frame <= usize::from(r.end))
+                    })
+                    .filter_map(|r| r.params.first().copied())
+                    .collect()
+            })
+            .unwrap_or_default();
+        hand(&mut commands, entity, asks, &asked);
+    }
+}
+
+/// The townspeople's faces: the numbers each one's motion asks for at its
+/// frame (a talking mouth, a gesture's look).
+pub fn npc_asks(
+    mut commands: Commands,
+    area: Option<Res<super::room_area::AreaRes>>,
+    mut roots: Query<(
+        Entity,
+        &super::field_npcs::FieldNpcRoot,
+        Option<&mut FaceAsks>,
+    )>,
+) {
+    let Some(area) = area else { return };
+    for (entity, root, asks) in &mut roots {
+        let asked: Vec<u16> = area
+            .current
+            .npcs
+            .get(root.0)
+            .and_then(|npc| {
+                let anims = &area.source.kinds.get(npc.kind)?.anims;
+                let anim = anims.by_id(npc.ctl.motion).unwrap_or(&anims.idle);
+                let frame = npc.ctl.frame().max(0.) as i32;
+                let triggers = &anim.source.as_ref()?.motion.triggers;
+                Some(
+                    triggers
+                        .iter()
+                        .flat_map(|t| &t.records.ranges)
+                        .filter(|r| {
+                            r.trigger == 0x17
+                                && i32::from(r.start_frame) <= frame
+                                && (r.end_frame < 0 || frame <= i32::from(r.end_frame))
+                        })
+                        .filter_map(|r| r.parameters.first().map(|&n| n as u16))
+                        .collect(),
+                )
+            })
+            .unwrap_or_default();
+        hand(&mut commands, entity, asks, &asked);
     }
 }
 
@@ -493,7 +567,8 @@ pub fn animate(
             eprintln!(
                 "{}",
                 serde_json::json!({"event":"face_page","parent":parent.parent().to_bits(),
-                "environment":page.environment,"images":state,"picture":handle.is_some()})
+                "environment":page.environment,"images":state,"picture":handle.is_some(),
+                "asked":page.nodes.iter().any(|n| n.asked)})
             );
         }
         page.shown = state;

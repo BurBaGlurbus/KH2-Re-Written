@@ -2939,6 +2939,8 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                     outfit::crown.after(drive_room::present),
                     (
                         super::face_animation::sora_asks,
+                        super::face_animation::member_asks,
+                        super::face_animation::npc_asks,
                         super::face_animation::animate,
                     )
                         .chain()
