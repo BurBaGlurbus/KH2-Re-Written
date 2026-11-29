@@ -347,6 +347,36 @@ pub struct ModHooks {
     /// The mods' changes to the game's progress this tick (`save` group),
     /// with the slot that asked.
     save_ops: Vec<(usize, f::SaveOp)>,
+    /// The game's enemies mods may bring in (`spawn` group): catalog entry
+    /// and model name, made once per catalog; and how many mods brought.
+    kinds: Option<(usize, Vec<usize>, Arc<Vec<String>>)>,
+    spawned: u16,
+}
+
+/// Spawn serials of the enemies code mods bring in (above an area's own,
+/// below a script summoner's 0xf000).
+const MOD_SPAWN_SERIAL: u16 = 0xe000;
+/// The most enemies mods may have in the room at once.
+const MOD_SPAWN_LIVE: usize = 24;
+
+/// The catalog's entries a mod may bring in: fighters the game can make
+/// (`area_enemies::fighter`'s test), one per model name.
+fn spawn_kinds(gallery: &EnemyGallery) -> (Vec<usize>, Vec<String>) {
+    let mut entries = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for (i, e) in gallery.catalog.entries.iter().enumerate() {
+        if super::enemy_battle::supported(e)
+            && e.object_id != super::enemy_battle::SEPHIROTH
+            && e.model_available
+            && (e.motions_available || e.animation_name.is_empty())
+            && !e.model_name.is_empty()
+            && !names.contains(&e.model_name)
+        {
+            entries.push(i);
+            names.push(e.model_name.clone());
+        }
+    }
+    (entries, names)
 }
 
 /// The conditions `camp_menu::field_running` checks.
@@ -550,7 +580,7 @@ pub fn tick(
     devices: Devices,
     menus: FieldMenus,
     area: Option<Res<AreaRes>>,
-    gallery: Res<EnemyGallery>,
+    mut gallery: ResMut<EnemyGallery>,
     minigames: Option<Res<super::minigame_room::Minigames>>,
     camp: Option<Res<CampRes>>,
     camera: Query<(&Transform, &Projection), CameraOnly>,
@@ -786,6 +816,13 @@ pub fn tick(
     } else {
         f::screen::FIELD
     };
+    // The game's enemies a mod may bring in (`spawn`, host API 1.3).
+    let catalog_len = gallery.catalog.entries.len();
+    if h.kinds.as_ref().is_none_or(|k| k.0 != catalog_len) {
+        let (entries, names) = spawn_kinds(&gallery);
+        h.kinds = Some((catalog_len, entries, Arc::new(names)));
+    }
+    let enemy_kinds = h.kinds.as_ref().map(|k| k.2.clone()).unwrap_or_default();
     // The game's progress for the `save` group (host API 1.3).
     let save = Some(f::SaveView {
         munny: game.enemy.as_ref().map(|rt| rt.munny),
@@ -810,6 +847,7 @@ pub fn tick(
         field: state,
         screen,
         save,
+        enemy_kinds,
         keys,
         pad,
         player: Some(player),
@@ -834,6 +872,7 @@ pub fn tick(
     let mut mesh_draws = Vec::new();
     let mut wanted = Vec::new();
     let mut wanted_motions = Vec::new();
+    let mut spawns = Vec::new();
     code::with(|rt| {
         rt.tick(&snapshot);
         slots = rt.slots.len();
@@ -886,6 +925,7 @@ pub fn tick(
                 .extend(std::mem::take(&mut r.sounds).into_iter().map(|s| (slot, s)));
             h.save_ops
                 .extend(std::mem::take(&mut r.save).into_iter().map(|s| (slot, s)));
+            spawns.extend(std::mem::take(&mut r.spawns).into_iter().map(|s| (slot, s)));
         }
         for (i, s) in rt.slots.iter().enumerate() {
             if !rt.running(i) && matches!(s.status, code_mods::Status::Off(_)) {
@@ -900,6 +940,38 @@ pub fn tick(
     }
     for (name, slot) in &wanted_motions {
         h.models.want_motion(&gallery.source, name, *slot);
+    }
+    // The enemies mods bring in, made as an area's spawn points' are
+    // (`area_enemies` gives each its AI once it is made).
+    let live = gallery
+        .actors
+        .iter()
+        .filter(|a| a.spawn_serial & 0xf000 == MOD_SPAWN_SERIAL)
+        .filter(|a| a.battle.as_ref().is_none_or(|b| b.brain.alive()))
+        .count();
+    let mut room = MOD_SPAWN_LIVE.saturating_sub(live);
+    for (slot, s) in spawns {
+        if !running || room == 0 || gallery.actors.len() >= super::enemy_gallery::MAX_ACTORS {
+            break;
+        }
+        let Some(entry) = h.kinds.as_ref().and_then(|(_, entries, names)| {
+            names.iter().position(|n| *n == s.kind).map(|i| entries[i])
+        }) else {
+            continue;
+        };
+        h.spawned = (h.spawned + 1) & 0x0fff;
+        gallery.queue_spawn(
+            entry,
+            Vec3::from_array(s.position),
+            s.yaw,
+            MOD_SPAWN_SERIAL | h.spawned,
+        );
+        room -= 1;
+        let tick = game.tick;
+        game.event(
+            serde_json::json!({"event":"mod_spawn","tick":tick,"slot":slot,
+            "model":s.kind,"position":s.position}),
+        );
     }
     h.models.draws = draws;
     h.mesh_draws = mesh_draws;

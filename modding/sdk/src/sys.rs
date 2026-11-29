@@ -197,6 +197,12 @@ unsafe extern "C" {
 
     // settings
     /// 1.3
+    pub safe fn enemy_kind_count() -> i32;
+    /// 1.3
+    pub fn enemy_kind_name(index: i32, out: *mut u8, cap: i32) -> i32;
+    /// 1.3
+    pub fn enemy_spawn(name: *const u8, len: i32, x: f32, y: f32, z: f32, yaw: f32) -> i32;
+    /// 1.3
     pub safe fn munny() -> i32;
     /// 1.3
     pub safe fn munny_set(n: i32) -> i32;

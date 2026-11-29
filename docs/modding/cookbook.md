@@ -391,6 +391,26 @@ if over && input::key_pressed(Key::MouseLeft) {
 The pointer is in the HUD's own canvas units, so the same numbers draw the button and
 test it.
 
+## Bring in enemies (`spawn`, `player`)
+
+`mod.json`: `"permissions": ["spawn", "player"]`, `"api": "1.3"`.
+
+```rust
+// a wave of three around Sora when the player presses the mod's key
+if self.wave.pressed() {
+    let p = player::position();
+    let kind = spawn::kinds().into_iter().next().unwrap_or_default();
+    for k in 0..3 {
+        let a = k as f32 * std::f32::consts::TAU / 3.;
+        let at = [p[0] + a.sin() * 400., p[1], p[2] + a.cos() * 400.];
+        let _ = spawn::enemy(&kind, at, a + std::f32::consts::PI);
+    }
+}
+```
+
+`spawn::kinds()` lists the model names the game can bring in; keep a kind by its name, not by its
+place in the list.
+
 ## Give the player something (`save`)
 
 `mod.json`: `"permissions": ["save", ...]`, `"api": "1.3"` (the Mods screen warns about

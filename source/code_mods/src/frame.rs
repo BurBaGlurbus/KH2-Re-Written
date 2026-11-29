@@ -363,6 +363,18 @@ pub struct Snapshot {
     /// The game's progress as the field holds it (the `save` group, host
     /// API 1.3); None off the field.
     pub save: Option<SaveView>,
+    /// The game's enemies a mod may bring in (`enemy_spawn`, host API
+    /// 1.3): their model names, in the game's table order.
+    pub enemy_kinds: Arc<Vec<String>>,
+}
+
+/// One of the game's enemies a mod brings into the room (`enemy_spawn`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spawn {
+    /// Its model name (`enemy_kinds`).
+    pub kind: String,
+    pub position: [f32; 3],
+    pub yaw: f32,
 }
 
 /// What the `save` group reads (host API 1.3).
@@ -652,6 +664,8 @@ pub struct Requests {
     /// Changes to the game's progress, in the order asked (taken each
     /// field tick; off the field none can be asked).
     pub save: Vec<SaveOp>,
+    /// Enemies to bring in this tick.
+    pub spawns: Vec<Spawn>,
 }
 
 impl Requests {
@@ -720,6 +734,7 @@ impl Requests {
         self.model_loads.clear();
         self.motion_loads.clear();
         self.save.clear();
+        self.spawns.clear();
         self.mesh_draws.clear();
         self.hud.clear();
     }

@@ -117,10 +117,12 @@ pub enum Group {
     /// Read and change the game's progress: munny, items, abilities, the
     /// Drive gauge and story flags (host API 1.3). The Mods screen warns.
     Save,
+    /// Bring the game's own enemies into the room (host API 1.3).
+    Spawn,
 }
 
 impl Group {
-    pub const LISTED: [Group; 14] = [
+    pub const LISTED: [Group; 15] = [
         Group::Input,
         Group::Player,
         Group::Control,
@@ -135,6 +137,7 @@ impl Group {
         Group::Models,
         Group::Settings,
         Group::Save,
+        Group::Spawn,
     ];
 
     pub fn name(self) -> &'static str {
@@ -154,6 +157,7 @@ impl Group {
             Group::Models => "models",
             Group::Settings => "settings",
             Group::Save => "save",
+            Group::Spawn => "spawn",
         }
     }
 
@@ -175,6 +179,7 @@ impl Group {
             Group::Models => "show the game's own models in the field",
             Group::Settings => "keep its own settings, which you change in the camp menu",
             Group::Save => "change your munny, items, abilities, Drive gauge and story progress",
+            Group::Spawn => "bring the game's own enemies into the room",
         }
     }
 

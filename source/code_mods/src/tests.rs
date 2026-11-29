@@ -1198,3 +1198,54 @@ fn save_reads_and_changes() {
         ]
     );
 }
+
+/// `enemy_spawn` takes a kind the game lists while the field runs, up to
+/// four a tick; `enemy_kind_name` names the kinds.
+#[test]
+fn enemy_spawn_kinds() {
+    let wat = r#"(module
+      (import "kh2" "enemy_spawn" (func $spawn (param i32 i32 f32 f32 f32 f32) (result i32)))
+      (import "kh2" "enemy_kind_count" (func $count (result i32)))
+      (import "kh2" "enemy_kind_name" (func $name (param i32 i32 i32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "M_TEST1")
+      (data (i32.const 16) "M_NONE")
+      (func (export "kh2_tick") (local $i i32) (local $ok i32)
+        (loop $five
+          (if (i32.eqz (call $spawn (i32.const 0) (i32.const 7) (f32.const 1) (f32.const 2) (f32.const 3) (f32.const 0)))
+            (then (local.set $ok (i32.add (local.get $ok) (i32.const 1)))))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br_if $five (i32.lt_s (local.get $i) (i32.const 5))))
+        (call $hp (i32.add (i32.mul (local.get $ok) (i32.const 10))
+          (i32.eq (call $spawn (i32.const 16) (i32.const 6) (f32.const 0) (f32.const 0) (f32.const 0) (f32.const 0)) (i32.const -4))))
+        (call $mp (i32.add (i32.mul (call $count) (i32.const 100))
+          (call $name (i32.const 1) (i32.const 64) (i32.const 32))))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "spawn",
+        wat,
+        spec(&[Group::Spawn, Group::Control], 16, 16),
+    )]);
+    started(&mut rt);
+    let kinds = Arc::new(vec!["M_TEST1".to_owned(), "M_TEST22".to_owned()]);
+    rt.tick(&Arc::new(Snapshot {
+        field: frame::field::RUNNING,
+        enemy_kinds: kinds.clone(),
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    // Four taken, the unknown kind refused; two kinds, the second 8 long.
+    assert_eq!((r.hp, r.mp), (Some(41), Some(208)));
+    assert_eq!(r.spawns.len(), 4);
+    assert_eq!(r.spawns[0].position, [1., 2., 3.]);
+    // In a menu none is taken.
+    rt.tick(&Arc::new(Snapshot {
+        tick: 1,
+        field: frame::field::MENU,
+        enemy_kinds: kinds,
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    assert_eq!((r.hp, r.spawns.len()), (Some(1), 0));
+}

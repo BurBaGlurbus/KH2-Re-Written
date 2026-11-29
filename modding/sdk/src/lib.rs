@@ -1695,6 +1695,44 @@ pub mod settings {
 /// Everything a mod usually needs: `use kh2mod::prelude::*;`. Every
 /// module of the API is here by name (`camera::look_at(..)`,
 /// `mesh::Mesh::new(..)`), so a mod rarely needs another `use kh2mod::..`.
+/// The game's own enemies brought into the room (permission `spawn`, host
+/// API 1.3). A kind is the enemy's model name (its `obj/` name); [`kinds`]
+/// lists those the game can make. A brought enemy fights as the room's own
+/// do (it comes in a few frames later, with its AI once made) and shows in
+/// `enemies::all()`.
+pub mod spawn {
+    use crate::{Error, Vec3};
+
+    /// The kinds the game can bring in, in its table's order.
+    pub fn kinds() -> Vec<String> {
+        let n = crate::sys::enemy_kind_count().max(0);
+        let mut buf = [0u8; 64];
+        (0..n)
+            .filter_map(|i| {
+                // SAFETY: a writable buffer of its length.
+                let len =
+                    unsafe { crate::sys::enemy_kind_name(i, buf.as_mut_ptr(), buf.len() as i32) };
+                (len >= 0)
+                    .then(|| String::from_utf8_lossy(&buf[..(len as usize).min(64)]).into_owned())
+            })
+            .collect()
+    }
+
+    /// Brings one enemy of `kind` in at `at` (field units), facing `yaw`.
+    /// Taken while the field runs; up to 4 a tick, 24 of the mods' at once.
+    pub fn enemy(kind: &str, at: Vec3, yaw: f32) -> Result<(), Error> {
+        // SAFETY: the name's bytes are readable.
+        let r = unsafe {
+            crate::sys::enemy_spawn(kind.as_ptr(), kind.len() as i32, at[0], at[1], at[2], yaw)
+        };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+}
+
 /// The game's progress (permission `save`, host API 1.3): munny, the item
 /// stock, Sora's ability slots, the Drive gauge and story flags. Reads work
 /// in the field; changes are taken while the field runs (not in a menu or a
@@ -1779,6 +1817,6 @@ pub mod prelude {
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, enemies, export_mod,
-        hud, log, mesh, model, needs, player, save, settings, sound, world,
+        hud, log, mesh, model, needs, player, save, settings, sound, spawn, world,
     };
 }

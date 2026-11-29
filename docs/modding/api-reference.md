@@ -472,7 +472,7 @@ segment's box covers; keep rays short where you can.
 
 ## Enemies (`enemies`)
 
-Read-only (no spawning). To damage them, see Attack (`attack`).
+Read-only. To damage them, see Attack (`attack`); to bring more in, Spawn (`spawn`, 1.3).
 
 ### `enemy_count() -> i32`
 
@@ -718,6 +718,30 @@ from running, with the reason on the Mods screen.
 
 ---
 
+## Spawn (`spawn`) — 1.3
+
+The game's own enemies, brought into the room by the mod. A kind is the enemy's model
+name (as in the game's `obj/` folder); the list holds the fighters the
+game can make, one per model.
+
+### `enemy_kind_count() -> i32`, `enemy_kind_name(index, out, cap) -> i32`
+How many kinds; the name of kind `index` (its length, `-4` past the end).
+
+### `enemy_spawn(name_ptr, name_len, x, y, z, yaw: f32) -> i32`
+Brings one in at the point (field units, the space of `player_position`) facing `yaw`.
+It is made as an area's own spawn points' enemies are: it appears a few frames later and
+gets its AI then (in a room of a world; the test room's arena gives it none), shows in
+`enemy_count` / `enemy_get`, strikes and is struck, and drops what that enemy drops. 0;
+`-4` a kind the game cannot make; `-2` while the field does not run (a menu, a load,
+off the field); `-3` past 4 a tick; `-1` a bad name or a value not finite. The mods
+together keep at most 24 of their enemies alive in the room, and the room at most 64
+enemies; past that a spawn is left out (the log has each one made, `mod_spawn`). A
+changed area takes them away with the room's own.
+
+SDK: `spawn::kinds() -> Vec<String>`, `spawn::enemy(kind, at, yaw)`.
+
+---
+
 ## Save (`save`) — 1.3
 
 The game's progress: munny, the item stock, Sora's ability slots, the Drive gauge and
@@ -768,15 +792,23 @@ work per tick. The Mods screen shows each mod's mean tick time.
 
 ## Not in v1
 
-Blending two motions of a shown game model or posing its bones one by one
-(`model_play` plays one motion; a mod's own mesh can be moved vertex by vertex with
-`mesh_update`), shadows under a mod's mesh or model, model files from the mod itself (a mod builds its meshes in code, or decodes a
-file it carries or `needs`), spawning objects or enemies, the game's own motions,
-effects by id, decoding sound formats other than .wav and .ogg (a mod decodes those in
-its own code and hands `sound_create` or `stream_push` the samples), party members, Drive forms
-and commands by id, menus, saves and story flags (a mod's own settings pages are
-`settings`), rebinding keys, the mouse's position (its motion is `mouse_delta`),
-drawing, sound and control outside the field (from 1.3 mods are ticked on every screen,
-but only the field takes their draws and sounds), running other programs, networking
-and talking between mods: a mod reaches no network and no other mod, by design. A function for any of these would come
-with a later API version.
+Each of these would come with a later API version:
+
+- Blending two motions of a shown game model or posing its bones one by one
+  (`model_play` plays one motion; a mod's own mesh can be moved vertex by vertex with
+  `mesh_update`); shadows under a mod's meshes and models.
+- Model files from the mod itself: a mod builds its meshes in code, or decodes a file it
+  carries or `needs`, and hands `mesh_create` the triangles.
+- Objects other than enemies brought into the room; the game's own motions on Sora and
+  its effects by id.
+- Sound formats other than .wav and .ogg: a mod decodes those in its own code and hands
+  `sound_create` or `stream_push` the samples.
+- Party members' state and control; Drive forms, magic and commands by id.
+- Menus and the camp of the mod's own (beyond its settings pages, `settings`); save
+  files themselves (the progress in them is `save`).
+- A rebinding screen (a key option on a settings page, 1.3, sets one key).
+- Drawing, playing sound or taking control off the field: mods made for 1.3 are ticked
+  on every screen (`screen`), but only the field takes what they draw and play.
+- Running other programs on the player's PC.
+- Networking and talking between mods: a mod reaches no network and no other mod, by
+  design.

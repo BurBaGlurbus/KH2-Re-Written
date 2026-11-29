@@ -123,8 +123,13 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("drive_gauge_set", Group::Save),
     ("story_flag", Group::Save),
     ("story_flag_set", Group::Save),
+    ("enemy_kind_count", Group::Spawn),
+    ("enemy_kind_name", Group::Spawn),
+    ("enemy_spawn", Group::Spawn),
 ];
 
+/// Enemies one mod may bring in a tick.
+pub const SPAWNS: usize = 4;
 /// The most munny, of one item, Drive bars, and the ability slots (as the
 /// game keeps them).
 pub const MUNNY_MAX: i32 = 999_999;
@@ -326,6 +331,9 @@ pub const ADDED: &[(&str, u32)] = &[
     ("drive_gauge_set", 3),
     ("story_flag", 3),
     ("story_flag_set", 3),
+    ("enemy_kind_count", 3),
+    ("enemy_kind_name", 3),
+    ("enemy_spawn", 3),
 ];
 
 /// The game's own sounds a mod may play by name (`sound_game`): the system
@@ -1711,6 +1719,51 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     // The game's progress (`save`, 1.3): read from the tick's snapshot;
     // changes go in while the field runs and are applied after the tick.
     link_save(linker)?;
+    // The game's own enemies brought into the room (`spawn`, 1.3).
+    linker.func_wrap(m, "enemy_kind_count", |c: C<'_>| {
+        c.data().snapshot.enemy_kinds.len() as i32
+    })?;
+    linker.func_wrap(
+        m,
+        "enemy_kind_name",
+        |mut c: C<'_>, index: i32, out: i32, cap: i32| -> Result<i32> {
+            let kinds = c.data().snapshot.enemy_kinds.clone();
+            let Some(name) = usize::try_from(index).ok().and_then(|i| kinds.get(i)) else {
+                return Ok(ERR_MISSING);
+            };
+            let n = name.len().min(cap.max(0) as usize);
+            write_bytes(&mut c, out, &name.as_bytes()[..n], "enemy_kind_name")?;
+            Ok(name.len() as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "enemy_spawn",
+        |mut c: C<'_>, ptr: i32, len: i32, x: f32, y: f32, z: f32, yaw: f32| -> Result<i32> {
+            let Some(kind) = read_model_name(&mut c, ptr, len, "enemy_spawn")? else {
+                return Ok(ERR_ARG);
+            };
+            if ![x, y, z, yaw].iter().all(|v| v.is_finite()) {
+                return Ok(ERR_ARG);
+            }
+            let h = c.data_mut();
+            if !h.snapshot.enemy_kinds.contains(&kind) {
+                return Ok(ERR_MISSING);
+            }
+            if h.snapshot.field & frame::field::RUNNING == 0 {
+                return Ok(ERR_NONE);
+            }
+            if h.req.spawns.len() >= SPAWNS {
+                return Ok(ERR_LIMIT);
+            }
+            h.req.spawns.push(frame::Spawn {
+                kind,
+                position: [x, y, z],
+                yaw,
+            });
+            Ok(0)
+        },
+    )?;
     // Settings: the values the player chose in the camp menu (the shared
     // values, so a change shows on the mod's next tick).
     linker.func_wrap(

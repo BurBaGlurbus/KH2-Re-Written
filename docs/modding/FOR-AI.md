@@ -828,7 +828,7 @@ segment's box covers; keep rays short where you can.
 
 ### Enemies (`enemies`)
 
-Read-only (no spawning). To damage them, see Attack (`attack`).
+Read-only. To damage them, see Attack (`attack`); to bring more in, Spawn (`spawn`, 1.3).
 
 #### `enemy_count() -> i32`
 
@@ -1074,6 +1074,30 @@ from running, with the reason on the Mods screen.
 
 ---
 
+### Spawn (`spawn`) — 1.3
+
+The game's own enemies, brought into the room by the mod. A kind is the enemy's model
+name (as in the game's `obj/` folder); the list holds the fighters the
+game can make, one per model.
+
+#### `enemy_kind_count() -> i32`, `enemy_kind_name(index, out, cap) -> i32`
+How many kinds; the name of kind `index` (its length, `-4` past the end).
+
+#### `enemy_spawn(name_ptr, name_len, x, y, z, yaw: f32) -> i32`
+Brings one in at the point (field units, the space of `player_position`) facing `yaw`.
+It is made as an area's own spawn points' enemies are: it appears a few frames later and
+gets its AI then (in a room of a world; the test room's arena gives it none), shows in
+`enemy_count` / `enemy_get`, strikes and is struck, and drops what that enemy drops. 0;
+`-4` a kind the game cannot make; `-2` while the field does not run (a menu, a load,
+off the field); `-3` past 4 a tick; `-1` a bad name or a value not finite. The mods
+together keep at most 24 of their enemies alive in the room, and the room at most 64
+enemies; past that a spawn is left out (the log has each one made, `mod_spawn`). A
+changed area takes them away with the room's own.
+
+SDK: `spawn::kinds() -> Vec<String>`, `spawn::enemy(kind, at, yaw)`.
+
+---
+
 ### Save (`save`) — 1.3
 
 The game's progress: munny, the item stock, Sora's ability slots, the Drive gauge and
@@ -1124,18 +1148,26 @@ work per tick. The Mods screen shows each mod's mean tick time.
 
 ### Not in v1
 
-Blending two motions of a shown game model or posing its bones one by one
-(`model_play` plays one motion; a mod's own mesh can be moved vertex by vertex with
-`mesh_update`), shadows under a mod's mesh or model, model files from the mod itself (a mod builds its meshes in code, or decodes a
-file it carries or `needs`), spawning objects or enemies, the game's own motions,
-effects by id, decoding sound formats other than .wav and .ogg (a mod decodes those in
-its own code and hands `sound_create` or `stream_push` the samples), party members, Drive forms
-and commands by id, menus, saves and story flags (a mod's own settings pages are
-`settings`), rebinding keys, the mouse's position (its motion is `mouse_delta`),
-drawing, sound and control outside the field (from 1.3 mods are ticked on every screen,
-but only the field takes their draws and sounds), running other programs, networking
-and talking between mods: a mod reaches no network and no other mod, by design. A function for any of these would come
-with a later API version.
+Each of these would come with a later API version:
+
+- Blending two motions of a shown game model or posing its bones one by one
+  (`model_play` plays one motion; a mod's own mesh can be moved vertex by vertex with
+  `mesh_update`); shadows under a mod's meshes and models.
+- Model files from the mod itself: a mod builds its meshes in code, or decodes a file it
+  carries or `needs`, and hands `mesh_create` the triangles.
+- Objects other than enemies brought into the room; the game's own motions on Sora and
+  its effects by id.
+- Sound formats other than .wav and .ogg: a mod decodes those in its own code and hands
+  `sound_create` or `stream_push` the samples.
+- Party members' state and control; Drive forms, magic and commands by id.
+- Menus and the camp of the mod's own (beyond its settings pages, `settings`); save
+  files themselves (the progress in them is `save`).
+- A rebinding screen (a key option on a settings page, 1.3, sets one key).
+- Drawing, playing sound or taking control off the field: mods made for 1.3 are ticked
+  on every screen (`screen`), but only the field takes what they draw and play.
+- Running other programs on the player's PC.
+- Networking and talking between mods: a mod reaches no network and no other mod, by
+  design.
 
 ---
 
@@ -1535,6 +1567,26 @@ if over && input::key_pressed(Key::MouseLeft) {
 
 The pointer is in the HUD's own canvas units, so the same numbers draw the button and
 test it.
+
+### Bring in enemies (`spawn`, `player`)
+
+`mod.json`: `"permissions": ["spawn", "player"]`, `"api": "1.3"`.
+
+```rust
+// a wave of three around Sora when the player presses the mod's key
+if self.wave.pressed() {
+    let p = player::position();
+    let kind = spawn::kinds().into_iter().next().unwrap_or_default();
+    for k in 0..3 {
+        let a = k as f32 * std::f32::consts::TAU / 3.;
+        let at = [p[0] + a.sin() * 400., p[1], p[2] + a.cos() * 400.];
+        let _ = spawn::enemy(&kind, at, a + std::f32::consts::PI);
+    }
+}
+```
+
+`spawn::kinds()` lists the model names the game can bring in; keep a kind by its name, not by its
+place in the list.
 
 ### Give the player something (`save`)
 
@@ -2316,7 +2368,8 @@ bytes written by `modding/samples/make_wasm.py` (their text form is in its comme
           "attack",
           "models",
           "settings",
-          "save"
+          "save",
+          "spawn"
         ]
       }
     },
@@ -4253,6 +4306,44 @@ pub mod settings {
 /// Everything a mod usually needs: `use kh2mod::prelude::*;`. Every
 /// module of the API is here by name (`camera::look_at(..)`,
 /// `mesh::Mesh::new(..)`), so a mod rarely needs another `use kh2mod::..`.
+/// The game's own enemies brought into the room (permission `spawn`, host
+/// API 1.3). A kind is the enemy's model name (its `obj/` name); [`kinds`]
+/// lists those the game can make. A brought enemy fights as the room's own
+/// do (it comes in a few frames later, with its AI once made) and shows in
+/// `enemies::all()`.
+pub mod spawn {
+    use crate::{Error, Vec3};
+
+    /// The kinds the game can bring in, in its table's order.
+    pub fn kinds() -> Vec<String> {
+        let n = crate::sys::enemy_kind_count().max(0);
+        let mut buf = [0u8; 64];
+        (0..n)
+            .filter_map(|i| {
+                // SAFETY: a writable buffer of its length.
+                let len =
+                    unsafe { crate::sys::enemy_kind_name(i, buf.as_mut_ptr(), buf.len() as i32) };
+                (len >= 0)
+                    .then(|| String::from_utf8_lossy(&buf[..(len as usize).min(64)]).into_owned())
+            })
+            .collect()
+    }
+
+    /// Brings one enemy of `kind` in at `at` (field units), facing `yaw`.
+    /// Taken while the field runs; up to 4 a tick, 24 of the mods' at once.
+    pub fn enemy(kind: &str, at: Vec3, yaw: f32) -> Result<(), Error> {
+        // SAFETY: the name's bytes are readable.
+        let r = unsafe {
+            crate::sys::enemy_spawn(kind.as_ptr(), kind.len() as i32, at[0], at[1], at[2], yaw)
+        };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+}
+
 /// The game's progress (permission `save`, host API 1.3): munny, the item
 /// stock, Sora's ability slots, the Drive gauge and story flags. Reads work
 /// in the field; changes are taken while the field runs (not in a menu or a
@@ -4337,7 +4428,7 @@ pub mod prelude {
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, enemies, export_mod,
-        hud, log, mesh, model, needs, player, save, settings, sound, world,
+        hud, log, mesh, model, needs, player, save, settings, sound, spawn, world,
     };
 }
 ```
@@ -4543,6 +4634,12 @@ unsafe extern "C" {
     pub fn mesh_show(id: i32, matrix: *const f32, flags: i32) -> i32;
 
     // settings
+    /// 1.3
+    pub safe fn enemy_kind_count() -> i32;
+    /// 1.3
+    pub fn enemy_kind_name(index: i32, out: *mut u8, cap: i32) -> i32;
+    /// 1.3
+    pub fn enemy_spawn(name: *const u8, len: i32, x: f32, y: f32, z: f32, yaw: f32) -> i32;
     /// 1.3
     pub safe fn munny() -> i32;
     /// 1.3

@@ -95,7 +95,8 @@
           "attack",
           "models",
           "settings",
-          "save"
+          "save",
+          "spawn"
         ]
       }
     },
