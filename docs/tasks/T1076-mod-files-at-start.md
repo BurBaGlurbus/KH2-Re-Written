@@ -34,8 +34,9 @@ the Skate 3 disc image (Locate or Skip), then the MW2 folder (Locate or Skip), o
   enabled code mod (the title without its bracket, SET / OFF, the mod and state in the
   description) that chooses it again.
 - `source/main/src/launcher/menu_screens.rs`: the question in the quick start's window
-  (band "MOD FILES", the mod and need as the step); a Settings row's label stops short
-  of its tag.
+  (band "MOD FILES", the need's title as the step, the mod's name leading the
+  description so a long mod name is not cut); a Settings row's label stops short of its
+  tag.
 - `source/main/src/mods/screen.rs`: Right no longer picks a file; a need reads "the game
   asks for it when it starts" or "skipped"; turning on a mod whose files are not chosen
   says to restart, and the restart question says the game will ask for the files.

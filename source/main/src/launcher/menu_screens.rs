@@ -225,7 +225,7 @@ fn draw_quick(l: &mut Launcher, f: &mut Ui2dFrame) {
     let q = quick_layout(l);
     let (band_text, step) = match &l.screen {
         Screen::Ask(_) => ("QUICK START", "Preload all assets for less lag?".to_owned()),
-        Screen::AskNeed(_, n) => ("MOD FILES", format!("{}: {}", n.mod_name, n.need.title)),
+        Screen::AskNeed(_, n) => ("MOD FILES", n.need.title.clone()),
         _ => ("QUICK START", "Locate the game folder".to_owned()),
     };
     let rel = |a: [f32; 2]| [a[0] - q.centre[0], a[1] - q.centre[1]];

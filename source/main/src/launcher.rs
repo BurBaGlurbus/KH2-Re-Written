@@ -377,9 +377,11 @@ impl Launcher {
                     .detail("Files are read when they are first needed"),
             ],
             Screen::AskNeed(_, n) => vec![
+                // The mod's name leads its reason (the step above names
+                // only the file, which a long mod name would push out).
                 Item::new("Locate", Action::LocateNeed).detail(match &n.chosen {
                     Some(p) => format!("Now: {}", plain(p)),
-                    None => n.need.why.clone(),
+                    None => format!("{}: {}", n.mod_name, n.need.why),
                 }),
                 Item::new("Skip", Action::SkipNeed).detail(
                     "Go on without it. Choose it later in Settings (hold Shift as the game starts)",
