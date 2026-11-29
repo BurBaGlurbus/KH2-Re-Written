@@ -334,6 +334,22 @@ pub mod input {
         crate::sys::mouse_capture(on as i32)
     }
 
+    /// Where the pointer is on the HUD canvas (the space of
+    /// `hud::canvas()`, as `hud::rect` draws), None while it is outside the
+    /// window or held by `capture_mouse`. Clicks are the keys
+    /// `Key::MouseLeft`, `MouseRight`, `MouseMiddle`. Host API 1.3.
+    pub fn mouse_position() -> Option<(f32, f32)> {
+        let mut p = [0f32; 2];
+        // SAFETY: two writable floats.
+        (unsafe { crate::sys::mouse_position(p.as_mut_ptr()) } == 1).then_some((p[0], p[1]))
+    }
+
+    /// How far the wheel turned since the last tick, in lines (up
+    /// positive). Host API 1.3.
+    pub fn mouse_wheel() -> f32 {
+        crate::sys::mouse_wheel()
+    }
+
     /// Held this tick.
     pub fn key_down(k: Key) -> bool {
         crate::sys::key_down(k as i32) != 0

@@ -534,6 +534,18 @@ While on, the window holds the mouse and hides its pointer whenever the field ru
 menu gets it back), until `mouse_capture(0)`. For a first-person view turned by the
 mouse. SDK: `input::capture_mouse(on)`.
 
+#### `mouse_position(out) -> i32` — 1.3
+Writes where the pointer is on the HUD canvas (2 × `f32`, the space `hud_triangles` and
+`hud_text` draw in: 0, 0 to 1280, 720 over the 16:9 picture, beyond on a wider window)
+and returns 1; 0 (nothing written) while the pointer is outside the window or held by
+`mouse_capture`. Clicks are the key codes 91–93 (MouseLeft, MouseRight, MouseMiddle).
+For a menu of the mod's own: draw it with `hud`, test the pointer against it.
+SDK: `input::mouse_position() -> Option<(f32, f32)>`.
+
+#### `mouse_wheel() -> f32` — 1.3
+How far the wheel turned since the last tick, in lines (up positive). SDK:
+`input::mouse_wheel()`.
+
 ---
 
 ### Player (`player`)
@@ -1327,6 +1339,23 @@ camera::look_at(eye, look, 1.1);
 ```
 
 `input::capture_mouse(false)` and `camera::release()` give both back.
+
+### A button the player clicks (`input`, `hud`)
+
+```rust
+// needs "api": "1.3"
+let (x, y, w, h) = (560., 600., 160., 48.);
+let over = input::mouse_position()
+    .is_some_and(|(px, py)| px >= x && px < x + w && py >= y && py < y + h);
+hud::rect(x, y, w, h, if over { Color(90, 140, 255, 220) } else { Color(40, 40, 60, 200) });
+hud::text_with(x + w / 2., y + 12., 24., Color::WHITE, 0.5, hud::Face::Body, "Start");
+if over && input::key_pressed(Key::MouseLeft) {
+    self.started = true;
+}
+```
+
+The pointer is in the HUD's own canvas units, so the same numbers draw the button and
+test it.
 
 ### A loading step (no permission)
 
@@ -2657,6 +2686,22 @@ pub mod input {
         crate::sys::mouse_capture(on as i32)
     }
 
+    /// Where the pointer is on the HUD canvas (the space of
+    /// `hud::canvas()`, as `hud::rect` draws), None while it is outside the
+    /// window or held by `capture_mouse`. Clicks are the keys
+    /// `Key::MouseLeft`, `MouseRight`, `MouseMiddle`. Host API 1.3.
+    pub fn mouse_position() -> Option<(f32, f32)> {
+        let mut p = [0f32; 2];
+        // SAFETY: two writable floats.
+        (unsafe { crate::sys::mouse_position(p.as_mut_ptr()) } == 1).then_some((p[0], p[1]))
+    }
+
+    /// How far the wheel turned since the last tick, in lines (up
+    /// positive). Host API 1.3.
+    pub fn mouse_wheel() -> f32 {
+        crate::sys::mouse_wheel()
+    }
+
     /// Held this tick.
     pub fn key_down(k: Key) -> bool {
         crate::sys::key_down(k as i32) != 0
@@ -3190,7 +3235,8 @@ pub mod sound {
     /// loops until its voice is stopped.
     pub fn play_game(name: &str, gain: f32, pitch: f32, pan: f32) -> Option<Voice> {
         // SAFETY: the name's bytes are readable.
-        let v = unsafe { crate::sys::sound_game(name.as_ptr(), name.len() as i32, gain, pitch, pan) };
+        let v =
+            unsafe { crate::sys::sound_game(name.as_ptr(), name.len() as i32, gain, pitch, pan) };
         (v > 0).then_some(Voice(v))
     }
 
@@ -3857,6 +3903,10 @@ unsafe extern "C" {
     pub safe fn binding_pressed(handle: i32) -> i32;
     pub fn mouse_delta(out: *mut f32) -> i32;
     pub safe fn mouse_capture(on: i32);
+    /// 1.3
+    pub fn mouse_position(out: *mut f32) -> i32;
+    /// 1.3
+    pub safe fn mouse_wheel() -> f32;
 
     // player
     pub safe fn player_present() -> i32;

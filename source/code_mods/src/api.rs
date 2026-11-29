@@ -35,6 +35,8 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("binding_pressed", Group::Input),
     ("mouse_delta", Group::Input),
     ("mouse_capture", Group::Input),
+    ("mouse_position", Group::Input),
+    ("mouse_wheel", Group::Input),
     ("player_present", Group::Player),
     ("player_position", Group::Player),
     ("player_yaw", Group::Player),
@@ -158,6 +160,8 @@ pub const ADDED: &[(&str, u32)] = &[
     ("mesh_show", 2),
     ("sound_game", 3),
     ("sound_game_name", 3),
+    ("mouse_position", 3),
+    ("mouse_wheel", 3),
 ];
 
 /// The game's own sounds a mod may play by name (`sound_game`): the system
@@ -447,6 +451,18 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     linker.func_wrap(m, "mouse_capture", |mut c: C<'_>, on: i32| {
         c.data_mut().req.capture_mouse = on != 0;
     })?;
+    linker.func_wrap(
+        m,
+        "mouse_position",
+        |mut c: C<'_>, out: i32| -> Result<i32> {
+            let Some(p) = c.data().snapshot.pointer else {
+                return Ok(0);
+            };
+            write_f32s(&mut c, out, &p, "mouse_position")?;
+            Ok(1)
+        },
+    )?;
+    linker.func_wrap(m, "mouse_wheel", |c: C<'_>| c.data().snapshot.wheel)?;
 
     // Player.
     linker.func_wrap(m, "player_present", |c: C<'_>| {

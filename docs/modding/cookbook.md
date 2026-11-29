@@ -301,6 +301,23 @@ camera::look_at(eye, look, 1.1);
 
 `input::capture_mouse(false)` and `camera::release()` give both back.
 
+## A button the player clicks (`input`, `hud`)
+
+```rust
+// needs "api": "1.3"
+let (x, y, w, h) = (560., 600., 160., 48.);
+let over = input::mouse_position()
+    .is_some_and(|(px, py)| px >= x && px < x + w && py >= y && py < y + h);
+hud::rect(x, y, w, h, if over { Color(90, 140, 255, 220) } else { Color(40, 40, 60, 200) });
+hud::text_with(x + w / 2., y + 12., 24., Color::WHITE, 0.5, hud::Face::Body, "Start");
+if over && input::key_pressed(Key::MouseLeft) {
+    self.started = true;
+}
+```
+
+The pointer is in the HUD's own canvas units, so the same numbers draw the button and
+test it.
+
 ## A loading step (no permission)
 
 Work that cannot be split across ticks (building a level when the player starts

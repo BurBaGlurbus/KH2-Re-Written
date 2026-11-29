@@ -309,6 +309,11 @@ pub struct Snapshot {
     /// The mouse's motion since the last tick, in window pixels (x right,
     /// y down).
     pub mouse: [f32; 2],
+    /// The pointer on the HUD canvas (the space of `hud_canvas`), None
+    /// while it is outside the window or the window holds it.
+    pub pointer: Option<[f32; 2]>,
+    /// The wheel's turn since the last tick, in lines (up positive).
+    pub wheel: f32,
 }
 
 impl Snapshot {

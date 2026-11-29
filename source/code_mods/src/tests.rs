@@ -833,3 +833,35 @@ fn game_sounds_by_name() {
     // -4 for the unknown name, and "decide" (index 1) is 6 bytes long.
     assert_eq!(r.hp, Some(100 + 6));
 }
+
+/// `mouse_position` gives the pointer on the canvas (0 when there is
+/// none), `mouse_wheel` the wheel's turn.
+#[test]
+fn mouse_position_and_wheel() {
+    let wat = r#"(module
+      (import "kh2" "mouse_position" (func $pos (param i32) (result i32)))
+      (import "kh2" "mouse_wheel" (func $wheel (result f32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")
+        (call $hp (i32.add (i32.mul (call $pos (i32.const 0)) (i32.const 10000))
+          (i32.trunc_f32_s (f32.load (i32.const 0)))))
+        (call $mp (i32.trunc_f32_s (f32.mul (call $wheel) (f32.const 10))))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "mouse",
+        wat,
+        spec(&[Group::Input, Group::Control], 16, 16),
+    )]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    assert_eq!(rt.requests().next().expect("running").1.hp, Some(0));
+    rt.tick(&Arc::new(Snapshot {
+        tick: 1,
+        pointer: Some([640., 360.]),
+        wheel: 2.,
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    assert_eq!((r.hp, r.mp), (Some(10_640), Some(20)));
+}

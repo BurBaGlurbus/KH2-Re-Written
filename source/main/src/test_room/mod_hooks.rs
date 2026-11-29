@@ -203,6 +203,10 @@ pub struct ModHooks {
     mesh_draws: Vec<(usize, MeshDraw)>,
     /// Mouse motion gathered by the frames since the last tick.
     mouse: [f32; 2],
+    /// The pointer on the HUD canvas as last seen, and the wheel's turn
+    /// since the last tick (lines).
+    pointer: Option<[f32; 2]>,
+    wheel: f32,
     /// A mod holds the mouse (`mouse_capture`), and whether the window
     /// does now.
     capture: bool,
@@ -638,6 +642,8 @@ pub fn tick(
         canvas: [640. - 640. * widen, 0., 640. + 640. * widen, 720.],
         models: h.models.info(),
         mouse: std::mem::take(&mut h.mouse),
+        pointer: h.pointer,
+        wheel: std::mem::take(&mut h.wheel),
     });
     // Every mod's tick, then their requests merged in list order.
     let mut merged = Requests::default();
@@ -747,11 +753,23 @@ pub fn tick(
 pub fn mouse(
     mut hooks: ResMut<ModHooks>,
     motion: Res<bevy::input::mouse::AccumulatedMouseMotion>,
+    scroll: Res<bevy::input::mouse::AccumulatedMouseScroll>,
+    window: Query<&bevy::window::Window, With<bevy::window::PrimaryWindow>>,
     mut cursor: Query<&mut bevy::window::CursorOptions, With<bevy::window::PrimaryWindow>>,
 ) {
     let h = &mut *hooks;
     h.mouse[0] += motion.delta.x;
     h.mouse[1] += motion.delta.y;
+    h.wheel += match scroll.unit {
+        bevy::input::mouse::MouseScrollUnit::Line => scroll.delta.y,
+        bevy::input::mouse::MouseScrollUnit::Pixel => scroll.delta.y / 40.,
+    };
+    h.pointer = window
+        .single()
+        .ok()
+        .filter(|_| !h.captured)
+        .and_then(|w| Some((w.cursor_position()?, w.width(), w.height())))
+        .map(|(p, w, hgt)| canvas_point(p.x, p.y, w, hgt));
     if h.capture != h.captured
         && let Ok(mut c) = cursor.single_mut()
     {
@@ -763,6 +781,22 @@ pub fn mouse(
         c.visible = !h.capture;
         h.captured = h.capture;
     }
+}
+
+/// A window point (logical pixels) on the HUD canvas: the 16:9 picture in
+/// the window's centre is 1280 x 720, and the canvas widens around x 640
+/// on a wider window.
+fn canvas_point(x: f32, y: f32, width: f32, height: f32) -> [f32; 2] {
+    let (pw, ph) = if width * 9. >= height * 16. {
+        (height * 16. / 9., height)
+    } else {
+        (width, width * 9. / 16.)
+    };
+    let (left, top) = ((width - pw) / 2., (height - ph) / 2.);
+    [
+        (x - left) / pw.max(1.) * 1280.,
+        (y - top) / ph.max(1.) * 720.,
+    ]
 }
 
 /// After Sora's move: a mod's position and facing for him.

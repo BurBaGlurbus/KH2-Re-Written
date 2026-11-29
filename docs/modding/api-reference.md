@@ -178,6 +178,18 @@ While on, the window holds the mouse and hides its pointer whenever the field ru
 menu gets it back), until `mouse_capture(0)`. For a first-person view turned by the
 mouse. SDK: `input::capture_mouse(on)`.
 
+### `mouse_position(out) -> i32` — 1.3
+Writes where the pointer is on the HUD canvas (2 × `f32`, the space `hud_triangles` and
+`hud_text` draw in: 0, 0 to 1280, 720 over the 16:9 picture, beyond on a wider window)
+and returns 1; 0 (nothing written) while the pointer is outside the window or held by
+`mouse_capture`. Clicks are the key codes 91–93 (MouseLeft, MouseRight, MouseMiddle).
+For a menu of the mod's own: draw it with `hud`, test the pointer against it.
+SDK: `input::mouse_position() -> Option<(f32, f32)>`.
+
+### `mouse_wheel() -> f32` — 1.3
+How far the wheel turned since the last tick, in lines (up positive). SDK:
+`input::mouse_wheel()`.
+
 ---
 
 ## Player (`player`)

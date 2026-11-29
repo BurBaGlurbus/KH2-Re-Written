@@ -29,6 +29,10 @@ unsafe extern "C" {
     pub safe fn binding_pressed(handle: i32) -> i32;
     pub fn mouse_delta(out: *mut f32) -> i32;
     pub safe fn mouse_capture(on: i32);
+    /// 1.3
+    pub fn mouse_position(out: *mut f32) -> i32;
+    /// 1.3
+    pub safe fn mouse_wheel() -> f32;
 
     // player
     pub safe fn player_present() -> i32;
