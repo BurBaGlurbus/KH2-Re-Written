@@ -1231,6 +1231,17 @@ pub mod mesh {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Mesh(pub i32);
 
+    fn pack(vertices: &[Vertex]) -> Vec<u8> {
+        let mut b = Vec::with_capacity(vertices.len() * 36);
+        for v in vertices {
+            for f in v.position.iter().chain(&v.normal).chain(&v.uv) {
+                b.extend(f.to_le_bytes());
+            }
+            b.extend(v.color.packed().to_le_bytes());
+        }
+        b
+    }
+
     /// Draw in front of the room: a first-person weapon never sinks into a
     /// wall it is held against (and takes no fog).
     pub const FRONT: i32 = 1;
@@ -1244,13 +1255,7 @@ pub mod mesh {
             indices: &[u32],
             picture: Option<(u32, u32, &[u8])>,
         ) -> Result<Mesh, Error> {
-            let mut b = Vec::with_capacity(vertices.len() * 36);
-            for v in vertices {
-                for f in v.position.iter().chain(&v.normal).chain(&v.uv) {
-                    b.extend(f.to_le_bytes());
-                }
-                b.extend(v.color.packed().to_le_bytes());
-            }
+            let b = pack(vertices);
             let (w, h, rgba) = picture.unwrap_or((0, 0, &[]));
             if rgba.len() != (w * h * 4) as usize {
                 return Err(Error::Argument);
@@ -1280,6 +1285,19 @@ pub mod mesh {
         pub fn show(self, transform: &Mat4, flags: i32) -> Result<(), Error> {
             // SAFETY: 16 readable floats.
             let r = unsafe { crate::sys::mesh_show(self.0, transform.as_ptr(), flags) };
+            if r < 0 {
+                Err(Error::of(r as i64))
+            } else {
+                Ok(())
+            }
+        }
+
+        /// Replaces its vertices (as many as it was made with): for a mesh
+        /// the mod moves itself each tick, as a skinned one.
+        pub fn update(self, vertices: &[Vertex]) -> Result<(), Error> {
+            let b = pack(vertices);
+            // SAFETY: vertices.len() * 36 readable bytes.
+            let r = unsafe { crate::sys::mesh_update(self.0, b.as_ptr(), vertices.len() as i32) };
             if r < 0 {
                 Err(Error::of(r as i64))
             } else {

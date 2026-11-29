@@ -163,6 +163,7 @@ unsafe extern "C" {
         rgba: *const u8,
     ) -> i32;
     pub safe fn mesh_delete(id: i32) -> i32;
+    pub fn mesh_update(id: i32, vertices: *const u8, vertex_count: i32) -> i32;
     pub fn mesh_show(id: i32, matrix: *const f32, flags: i32) -> i32;
 
     // settings

@@ -954,9 +954,10 @@ pub fn mod_meshes(
                 rgba: picture,
             } => {
                 let colours: Vec<[f32; 4]> = vertices.iter().map(|v| rgba(v.rgba)).collect();
+                // Kept on the CPU too: `mesh_update` writes its vertices.
                 let mesh = Mesh::new(
                     PrimitiveTopology::TriangleList,
-                    RenderAssetUsages::RENDER_WORLD,
+                    RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
                 )
                 .with_inserted_attribute(
                     Mesh::ATTRIBUTE_POSITION,
@@ -1002,6 +1003,34 @@ pub fn mod_meshes(
                         room: materials.add_fogged(base(0.)),
                         front: materials.add_plain(base(FRONT_DEPTH_BIAS)),
                     },
+                );
+            }
+            MeshOp::Update { id, vertices } => {
+                let Some(mut mesh) = st
+                    .made
+                    .get(&(slot, id))
+                    .and_then(|m| meshes.get_mut(&m.mesh))
+                else {
+                    continue;
+                };
+                mesh.insert_attribute(
+                    Mesh::ATTRIBUTE_POSITION,
+                    vertices.iter().map(|v| v.position).collect::<Vec<_>>(),
+                );
+                mesh.insert_attribute(
+                    Mesh::ATTRIBUTE_NORMAL,
+                    vertices.iter().map(|v| v.normal).collect::<Vec<_>>(),
+                );
+                mesh.insert_attribute(
+                    Mesh::ATTRIBUTE_UV_0,
+                    vertices.iter().map(|v| v.uv).collect::<Vec<_>>(),
+                );
+                mesh.insert_attribute(
+                    Mesh::ATTRIBUTE_COLOR,
+                    vertices
+                        .iter()
+                        .map(|v| rgba(v.rgba))
+                        .collect::<Vec<[f32; 4]>>(),
                 );
             }
             MeshOp::Delete(id) => gone.push((slot, id)),

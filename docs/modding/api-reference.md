@@ -507,6 +507,11 @@ half cuts the mesh out. Both faces are drawn.
 index past the vertices; a picture over 2048 a side; a value not finite); `-3` past 32
 meshes or 400,000 vertices in all.
 
+### `mesh_update(id, vertices, vertex_count) -> i32` — 1.2
+Replaces the mesh's vertices (the same 36-byte layout, and as many as it was made with):
+for a mesh the mod moves itself each tick, as one it skins. 0, `-4` an id that is not
+there, `-1` another count or a value not finite.
+
 ### `mesh_delete(id) -> i32` — 1.2
 0, or `-4` for an id that is not there.
 
@@ -517,7 +522,7 @@ room, unfogged: a first-person weapon held against a wall is not cut by it. 0, `
 that is not there, `-1` a matrix not finite or other flags, `-3` past 32 draws this tick.
 
 SDK: `mesh::Mesh::new(&vertices, &indices, Some((width, height, &rgba)))`,
-`mesh.show(&matrix, mesh::FRONT)`, `mesh.delete()`.
+`mesh.show(&matrix, mesh::FRONT)`, `mesh.update(&vertices)`, `mesh.delete()`.
 
 ---
 
