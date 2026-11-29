@@ -65,9 +65,9 @@ pub trait Mod: Sized + 'static {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 0;
+pub const API_MINOR: u32 = 1;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.0";
+pub const API: &str = "1.1";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -317,6 +317,21 @@ pub mod input {
         /// 0 .. 1.
         L2,
         R2,
+    }
+
+    /// How far the mouse moved since the last tick, in window pixels (x
+    /// right, y down). Host API 1.1.
+    pub fn mouse_delta() -> (f32, f32) {
+        let mut d = [0f32; 2];
+        // SAFETY: two writable floats.
+        unsafe { crate::sys::mouse_delta(d.as_mut_ptr()) };
+        (d[0], d[1])
+    }
+
+    /// Holds the mouse in the window and hides its pointer while the field
+    /// runs (menus get it back), until `capture_mouse(false)`. Host API 1.1.
+    pub fn capture_mouse(on: bool) {
+        crate::sys::mouse_capture(on as i32)
     }
 
     /// Held this tick.
@@ -1306,8 +1321,49 @@ pub mod model {
 }
 
 /// Everything a mod usually needs: `use kh2mod::prelude::*;`.
+/// The mod's settings pages (`mod.json` `"settings"`; needs the
+/// `"settings"` permission, host API 1.1): the values the player chose in
+/// the camp menu's Abilities screen, by `"<page>.<option>"`. Read them each
+/// tick: a change in the menu shows on the next one.
+pub mod settings {
+    /// The value: a toggle 0 / 1, a choice's index, a number. None when the
+    /// mod has no such option.
+    pub fn get(id: &str) -> Option<i32> {
+        // SAFETY: a valid UTF-8 slice.
+        let v = unsafe { crate::sys::settings_get(id.as_ptr(), id.len() as i32) };
+        (v >= 0).then_some(v)
+    }
+
+    /// A toggle (or any option) is not 0; false when there is no such option.
+    pub fn on(id: &str) -> bool {
+        get(id).is_some_and(|v| v != 0)
+    }
+
+    /// A choice's `"value"` (its title when it has none); None when it is
+    /// not a choice or not there.
+    pub fn text(id: &str) -> Option<String> {
+        let mut buf = [0u8; 256];
+        // SAFETY: valid slices.
+        let n = unsafe {
+            crate::sys::settings_text(
+                id.as_ptr(),
+                id.len() as i32,
+                buf.as_mut_ptr(),
+                buf.len() as i32,
+            )
+        };
+        if n < 0 {
+            return None;
+        }
+        let n = (n as usize).min(buf.len());
+        Some(String::from_utf8_lossy(&buf[..n]).into_owned())
+    }
+}
+
 pub mod prelude {
     pub use crate::events::{self, Event};
     pub use crate::input::{self, Axis, Binding, Button, Key};
-    pub use crate::{Color, Field, Mat4, Mod, Vec3, attack, export_mod, hud, log, model, player};
+    pub use crate::{
+        Color, Field, Mat4, Mod, Vec3, attack, export_mod, hud, log, model, player, settings,
+    };
 }

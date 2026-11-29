@@ -9,7 +9,7 @@ use code_mods::{CodeSpec, ModStart, Runtime, Status};
 use data::mod_files::Source;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// A mod's program and what its `mod.json` says of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +45,31 @@ pub const CACHE_FOLDER: &str = "mod-cache";
 
 pub fn cache_root() -> PathBuf {
     super::state_dir().join(CACHE_FOLDER)
+}
+
+/// The folder code mods' settings values are kept in, in the data folder
+/// (`<mod folder name>.json` each).
+pub const SETTINGS_FOLDER: &str = "mod-settings";
+
+pub fn settings_file(id: &str) -> PathBuf {
+    super::state_dir()
+        .join(SETTINGS_FOLDER)
+        .join(format!("{}.json", folder_name(id)))
+}
+
+/// Each started code mod not turned off that has settings pages: its id
+/// and its values (the camp menu's rows; set there, read by the mod).
+pub fn settings() -> Vec<(String, Arc<Mutex<code_mods::settings::Values>>)> {
+    with(|rt| {
+        rt.poll();
+        rt.slots
+            .iter()
+            .filter(|s| !matches!(s.status, Status::Off(_)))
+            .filter(|s| s.settings.lock().is_ok_and(|v| !v.pages.is_empty()))
+            .map(|s| (s.id.clone(), s.settings.clone()))
+            .collect()
+    })
+    .unwrap_or_default()
 }
 
 /// A mod id as a folder name.
@@ -99,6 +124,7 @@ pub fn start(entries: &[Entry], state: &State) {
             spec,
             cache: cache_root().join(folder_name(&m.id)),
             needs,
+            settings_file: Some(settings_file(&m.id)),
         });
     }
     if starts.is_empty() {

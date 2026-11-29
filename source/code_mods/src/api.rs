@@ -33,6 +33,8 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("bind", Group::Input),
     ("binding_down", Group::Input),
     ("binding_pressed", Group::Input),
+    ("mouse_delta", Group::Input),
+    ("mouse_capture", Group::Input),
     ("player_present", Group::Player),
     ("player_position", Group::Player),
     ("player_yaw", Group::Player),
@@ -97,6 +99,8 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("attack_sphere", Group::Attack),
     ("model_show", Group::Models),
     ("model_bounds", Group::Models),
+    ("settings_get", Group::Settings),
+    ("settings_text", Group::Settings),
 ];
 
 pub fn group_of(name: &str) -> Option<Group> {
@@ -108,7 +112,12 @@ pub fn group_of(name: &str) -> Option<Group> {
 /// there since 1.0. A function is never taken out of `FUNCTIONS` or given
 /// other arguments within a major version: a change is a new function
 /// under a new name.
-pub const ADDED: &[(&str, u32)] = &[];
+pub const ADDED: &[(&str, u32)] = &[
+    ("settings_get", 1),
+    ("settings_text", 1),
+    ("mouse_delta", 1),
+    ("mouse_capture", 1),
+];
 
 /// The host API version `name` came in; None for a function the host has
 /// not got.
@@ -147,6 +156,17 @@ pub const ATTACK_SIZE: f32 = 5000.;
 /// Models one mod may show in one tick, and the longest name.
 pub const MODELS: usize = 4;
 pub const MODEL_NAME: usize = 32;
+/// The longest `"<page>.<option>"` a settings call reads.
+pub const SETTING_ADDR: usize = 2 * crate::settings::ID_LEN + 1;
+
+/// A settings call's `"<page>.<option>"`; None when it cannot be one.
+fn read_setting_addr(c: &mut C<'_>, ptr: i32, len: i32) -> Result<Option<String>> {
+    if !(3..=SETTING_ADDR as i32).contains(&len) {
+        return Ok(None);
+    }
+    let bytes = read_bytes(c, ptr, len, "settings")?;
+    Ok(String::from_utf8(bytes).ok())
+}
 
 /// A model name: 1 to `MODEL_NAME` of A-Z, a-z, 0-9 and _.
 fn model_name(bytes: &[u8]) -> Option<String> {
@@ -343,6 +363,15 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     })?;
     linker.func_wrap(m, "binding_pressed", move |c: C<'_>, h: i32| {
         flag(binding(&c, h).1)
+    })?;
+
+    linker.func_wrap(m, "mouse_delta", |mut c: C<'_>, out: i32| -> Result<i32> {
+        let d = c.data().snapshot.mouse;
+        write_f32s(&mut c, out, &d, "mouse_delta")?;
+        Ok(1)
+    })?;
+    linker.func_wrap(m, "mouse_capture", |mut c: C<'_>, on: i32| {
+        c.data_mut().req.capture_mouse = on != 0;
     })?;
 
     // Player.
@@ -1127,6 +1156,35 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                     Ok(0)
                 }
             }
+        },
+    )?;
+    // Settings: the values the player chose in the camp menu (the shared
+    // values, so a change shows on the mod's next tick).
+    linker.func_wrap(
+        m,
+        "settings_get",
+        |mut c: C<'_>, ptr: i32, len: i32| -> Result<i32> {
+            let Some(addr) = read_setting_addr(&mut c, ptr, len)? else {
+                return Ok(ERR_ARG);
+            };
+            let v = c.data().settings.lock().ok().and_then(|s| s.get(&addr));
+            Ok(v.unwrap_or(ERR_ARG))
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "settings_text",
+        |mut c: C<'_>, ptr: i32, len: i32, out: i32, cap: i32| -> Result<i32> {
+            let Some(addr) = read_setting_addr(&mut c, ptr, len)? else {
+                return Ok(ERR_ARG);
+            };
+            let text = c.data().settings.lock().ok().and_then(|s| s.text(&addr));
+            let Some(text) = text else {
+                return Ok(ERR_ARG);
+            };
+            let n = text.len().min(cap.max(0) as usize);
+            write_bytes(&mut c, out, &text.as_bytes()[..n], "settings_text")?;
+            Ok(text.len() as i32)
         },
     )?;
     Ok(())

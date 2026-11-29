@@ -389,7 +389,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.0**. Functions added later are marked with the version they
+This page is host API **1.1**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -408,7 +408,8 @@ Binding, textures, sounds, needs, the cache and logging all work.
 A module may import only module `kh2` (and wasm-bindgen's placeholder modules, whose
 functions trap if called). A module that imports a function of a group not listed in `mod.json` `"permissions"`
 is not run; the Mods screen names the function and the group. Core functions need no
-permission. A mod with `"needs"` gets `needs` automatically.
+permission. A mod with `"needs"` gets `needs` automatically; a mod with `"settings"` pages
+must list `settings` itself.
 
 ---
 
@@ -520,6 +521,16 @@ SDK: `Binding::new("Ride", Some(Key::J), Some(Button::L3))`.
 
 #### `binding_down(handle) -> i32`, `binding_pressed(handle) -> i32`
 Either of its inputs is held / went down this tick. SDK: `binding.down()`, `.pressed()`.
+
+#### `mouse_delta(out) -> i32` — 1.1
+Writes how far the mouse moved since the last tick, in window pixels (x right, y down;
+2 × `f32`), and returns 1. It counts motion while the pointer is held (below) too.
+SDK: `input::mouse_delta() -> (f32, f32)`.
+
+#### `mouse_capture(on: i32)` — 1.1
+While on, the window holds the mouse and hides its pointer whenever the field runs (a
+menu gets it back), until `mouse_capture(0)`. For a first-person view turned by the
+mouse. SDK: `input::capture_mouse(on)`.
 
 ---
 
@@ -839,6 +850,86 @@ SDK: `model::show(name, &matrix)`, `model::bounds(name) -> Result<Option<(min, m
 
 ---
 
+### Settings (`settings`) — 1.1
+
+The mod's own settings pages, declared in `mod.json` `"settings"` (below). Each page is
+a row of the camp menu's **Abilities** character list, after the party and the forms
+(only while the mod is starting or running); choosing it opens the page's options in
+the Config screen's look. Up / Down picks an option, Left / Right changes it (a choice
+wraps, a number stops at its ends), Decide flips a toggle (and steps a choice or number
+as Right does), Cancel goes back to the list. The page's `help` shows at the bottom.
+
+The game keeps the values per mod in its data folder, `mod-settings/<mod>.json`, and
+writes the file at each change. A kept value for an option the mod no longer has, or one
+out of the option's range, is dropped: the option has its default. A value changed in
+the menu is what the mod reads on its next tick; read the values each tick rather than
+once in `init`.
+
+An option is named `"<page>.<option>"` (`"skate.ride_key"`). Its value is an `i32`: a
+toggle 0 or 1, a choice the index of the chosen one (from 0, in `mod.json`'s order), a
+number its value.
+
+#### `settings_get(id_ptr, id_len) -> i32`
+The option's value; `-1` when the mod has no such option (or the name cannot be one).
+Numbers are never below 0, so `-1` is always "not there".
+
+#### `settings_text(id_ptr, id_len, out, cap) -> i32`
+For a choice: copies the chosen one's `"value"` text (its `"title"` when it has no
+`"value"`) into `out`, at most `cap` bytes, and returns its full length in bytes (0 for an
+empty value). `-1` when the option is not a choice or not there.
+
+SDK: `settings::get(id) -> Option<i32>`, `settings::on(id) -> bool` (a toggle that is
+on; false when not there), `settings::text(id) -> Option<String>` (up to 256 bytes).
+
+```rust
+let key = match kh2mod::settings::get("skate.ride_key") { Some(1) => Key::K, _ => Key::J };
+let board = kh2mod::settings::text("skate.board").filter(|m| !m.is_empty());
+```
+
+#### `mod.json` `"settings"`
+
+```json
+"permissions": ["input", "settings"],
+"settings": [
+  {
+    "id": "skate",
+    "title": "Skating",
+    "help": "Skate 3 riding. Changes apply at once.",
+    "options": [
+      { "id": "enabled", "title": "Skating", "kind": "toggle", "default": 1 },
+      { "id": "board", "title": "Board", "kind": "choice", "default": 0,
+        "choices": [ { "title": "Drawn Keyblade", "value": "" },
+                     { "title": "Kingdom Key", "value": "W_EX010" } ] },
+      { "id": "ride_key", "title": "Ride key", "kind": "choice", "default": 0,
+        "choices": ["J", "K", "G"] },
+      { "id": "volume", "title": "Skate sounds", "kind": "number",
+        "min": 0, "max": 10, "step": 1, "default": 10 }
+    ]
+  }
+]
+```
+
+| Key | Meaning |
+| --- | --- |
+| page `id` | 1 to 24 of `a-z 0-9 _`; unique in the mod. |
+| page `title` | The Abilities row and the page's tab (the id when empty). Up to 40 characters. |
+| page `help` | Optional; shown at the bottom of the page. Up to 200 characters. |
+| page `options` | 0 to 32 options. |
+| option `id` | 1 to 24 of `a-z 0-9 _`; unique on its page. |
+| option `title` | Shown on the left (the id when empty). Up to 40 characters. |
+| option `kind` | `"toggle"`, `"choice"` or `"number"`. |
+| option `default` | The value at first (and for a dropped kept value), brought into range: toggle 0 / 1 (or `true` / `false`), choice index, number. When left out: 0, or a number's `min`. |
+| `choices` | For a choice: 1 to 32, each text (its title) or `{"title", "value"}` (`value` is what `settings_text` gives, up to 64 characters). |
+| `min`, `max`, `step` | For a number: whole numbers with 0 <= `min` <= `max`, `step` 1 or more (default 1). |
+
+At most 8 pages. The menu draws the game's font: letters, digits, space and
+`! " % ' * + - . / : ? ,`; other characters show as spaces. Anything written wrong
+(a bad id, a kind not listed, a choice with no choices, a number with `min` below 0, too
+many pages, options or choices, pages without the `settings` permission) keeps the mod
+from running, with the reason on the Mods screen.
+
+---
+
 ### Limits
 
 | Limit | Default | Most (`"limits"` in mod.json) | Past it |
@@ -858,7 +949,7 @@ work per tick. The Mods screen shows each mod's mean tick time.
 Drawing the mod's own meshes in the world (the game's own models: `models`), posing or
 animating a shown model, spawning objects, the game's own motions, effects and sound
 effects by id, party members, Drive forms and commands by id, menus, saves and story
-flags, rebinding keys, the mouse's position, running
+flags (a mod's own settings pages are `settings`), rebinding keys, the mouse's position (its motion is `mouse_delta`), running
 outside the field (title, world map, Gummi Ship, minigames), networking and talking
 between mods. A function for any of these would come with a later API version.
 
@@ -1332,12 +1423,13 @@ those crates load and a mod that actually calls one is turned off.
 | Field | Needed | Meaning |
 | --- | --- | --- |
 | `code` | for a code mod | Path inside the mod of the WebAssembly module. |
-| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.0. A mod with another major version, or a higher minor, is not run (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
+| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.1. A mod with another major version, or a higher minor, is not run (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
 | `license` | no (a rule of the [terms](MOD-TERMS.md), not checked) | SPDX id of the mod's open-source license, e.g. `MIT`, `Apache-2.0`, `GPL-3.0-only`. Shown on the Mods screen. |
 | `source` | no (a rule of the terms, not checked) | Where the mod's source code is published. Shown on the Mods screen. |
 | `permissions` | yes, with `code` | The host API groups the mod uses. Shown on the Mods screen. A module that imports a function of a group it does not list is not run, with the group named. |
 | `needs` | no | Files the player supplies (another game's disc image, say). Each is picked once on the Mods screen and handed to the mod read-only. |
 | `limits` | no | Raises the default limits, up to the ceilings below. Shown on the Mods screen. |
+| `settings` | no (host API 1.1) | The mod's settings pages, shown as rows of the camp menu's Abilities screen; needs the `settings` permission. The schema is in [api-reference.md](api-reference.md#settings-settings--11). |
 
 The owner's choice (2026-11-27): a missing `license` or `source` does not stop a mod
 loading and shows no warning. The open-source and free rule lives in the
@@ -1365,6 +1457,7 @@ The mod reads it by offset and length; it never learns the path.
 | `cache` | the mod's private cache folder |
 | `attack` | attack spheres that strike enemies as Sora's own hits (one hit per key) |
 | `models` | draw the game's own `obj/` models in the field, read their bounds |
+| `settings` | read the values of its own settings pages (`mod.json` `"settings"`), which the player changes in the camp menu's Abilities screen (1.1) |
 
 ### Runtime choice: Wasmtime
 
@@ -1498,7 +1591,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.2"`) | **1.0** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.2"`) | **1.1** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -1565,7 +1658,8 @@ For a change that does need one:
 ### Code mods: the host API version (`api`)
 
 The host API (the functions of module `kh2` a code mod imports) has a version
-`major.minor`. This game has **1.0**. A mod says the version it was made for in `mod.json`:
+`major.minor`. This game has **1.1** (1.1 added `settings_get`, `settings_text`, the
+`settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`). A mod says the version it was made for in `mod.json`:
 
 ```json
 "api": 1          // the same as "1.0"; what every code mod so far says
@@ -1806,7 +1900,8 @@ bytes written by `modding/samples/make_wasm.py` (their text form is in its comme
           "needs",
           "cache",
           "attack",
-          "models"
+          "models",
+          "settings"
         ]
       }
     },
@@ -1872,6 +1967,108 @@ bytes written by `modding/samples/make_wasm.py` (their text form is in its comme
         }
       },
       "additionalProperties": false
+    },
+    "settings": {
+      "type": "array",
+      "description": "Host API 1.1: the mod's settings pages, shown as rows of the camp menu's Abilities screen. Needs the \"settings\" permission. Values are read with settings_get / settings_text by \"<page>.<option>\".",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "options"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,24}$"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "help": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "options": {
+            "type": "array",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "kind"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9_]{1,24}$"
+                },
+                "title": {
+                  "type": "string",
+                  "maxLength": 40
+                },
+                "kind": {
+                  "enum": [
+                    "toggle",
+                    "choice",
+                    "number"
+                  ]
+                },
+                "default": {
+                  "type": [
+                    "integer",
+                    "boolean"
+                  ]
+                },
+                "choices": {
+                  "type": "array",
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "items": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 40
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "type": "string",
+                            "maxLength": 40
+                          },
+                          "value": {
+                            "type": "string",
+                            "maxLength": 64
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    ]
+                  }
+                },
+                "min": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "max": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "step": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "default": 1
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      }
     },
     "screenshots": {
       "type": "array",
@@ -2009,9 +2206,9 @@ pub trait Mod: Sized + 'static {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 0;
+pub const API_MINOR: u32 = 1;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.0";
+pub const API: &str = "1.1";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -2261,6 +2458,21 @@ pub mod input {
         /// 0 .. 1.
         L2,
         R2,
+    }
+
+    /// How far the mouse moved since the last tick, in window pixels (x
+    /// right, y down). Host API 1.1.
+    pub fn mouse_delta() -> (f32, f32) {
+        let mut d = [0f32; 2];
+        // SAFETY: two writable floats.
+        unsafe { crate::sys::mouse_delta(d.as_mut_ptr()) };
+        (d[0], d[1])
+    }
+
+    /// Holds the mouse in the window and hides its pointer while the field
+    /// runs (menus get it back), until `capture_mouse(false)`. Host API 1.1.
+    pub fn capture_mouse(on: bool) {
+        crate::sys::mouse_capture(on as i32)
     }
 
     /// Held this tick.
@@ -3250,10 +3462,51 @@ pub mod model {
 }
 
 /// Everything a mod usually needs: `use kh2mod::prelude::*;`.
+/// The mod's settings pages (`mod.json` `"settings"`; needs the
+/// `"settings"` permission, host API 1.1): the values the player chose in
+/// the camp menu's Abilities screen, by `"<page>.<option>"`. Read them each
+/// tick: a change in the menu shows on the next one.
+pub mod settings {
+    /// The value: a toggle 0 / 1, a choice's index, a number. None when the
+    /// mod has no such option.
+    pub fn get(id: &str) -> Option<i32> {
+        // SAFETY: a valid UTF-8 slice.
+        let v = unsafe { crate::sys::settings_get(id.as_ptr(), id.len() as i32) };
+        (v >= 0).then_some(v)
+    }
+
+    /// A toggle (or any option) is not 0; false when there is no such option.
+    pub fn on(id: &str) -> bool {
+        get(id).is_some_and(|v| v != 0)
+    }
+
+    /// A choice's `"value"` (its title when it has none); None when it is
+    /// not a choice or not there.
+    pub fn text(id: &str) -> Option<String> {
+        let mut buf = [0u8; 256];
+        // SAFETY: valid slices.
+        let n = unsafe {
+            crate::sys::settings_text(
+                id.as_ptr(),
+                id.len() as i32,
+                buf.as_mut_ptr(),
+                buf.len() as i32,
+            )
+        };
+        if n < 0 {
+            return None;
+        }
+        let n = (n as usize).min(buf.len());
+        Some(String::from_utf8_lossy(&buf[..n]).into_owned())
+    }
+}
+
 pub mod prelude {
     pub use crate::events::{self, Event};
     pub use crate::input::{self, Axis, Binding, Button, Key};
-    pub use crate::{Color, Field, Mat4, Mod, Vec3, attack, export_mod, hud, log, model, player};
+    pub use crate::{
+        Color, Field, Mat4, Mod, Vec3, attack, export_mod, hud, log, model, player, settings,
+    };
 }
 ```
 
@@ -3289,6 +3542,8 @@ unsafe extern "C" {
     pub fn bind(name: *const u8, len: i32, key: i32, button: i32) -> i32;
     pub safe fn binding_down(handle: i32) -> i32;
     pub safe fn binding_pressed(handle: i32) -> i32;
+    pub fn mouse_delta(out: *mut f32) -> i32;
+    pub safe fn mouse_capture(on: i32);
 
     // player
     pub safe fn player_present() -> i32;
@@ -3413,6 +3668,10 @@ unsafe extern "C" {
     // models
     pub fn model_show(name: *const u8, len: i32, matrix: *const f32) -> i32;
     pub fn model_bounds(name: *const u8, len: i32, out: *mut f32) -> i32;
+
+    // settings
+    pub fn settings_get(id: *const u8, len: i32) -> i32;
+    pub fn settings_text(id: *const u8, len: i32, out: *mut u8, cap: i32) -> i32;
 }
 ```
 

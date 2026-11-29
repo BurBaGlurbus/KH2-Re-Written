@@ -196,6 +196,12 @@ pub struct ModHooks {
     dropped: Vec<usize>,
     slots: usize,
     models: ModModels,
+    /// Mouse motion gathered by the frames since the last tick.
+    mouse: [f32; 2],
+    /// A mod holds the mouse (`mouse_capture`), and whether the window
+    /// does now.
+    capture: bool,
+    captured: bool,
 }
 
 /// The conditions `camp_menu::field_running` checks.
@@ -626,6 +632,7 @@ pub fn tick(
         events,
         canvas: [640. - 640. * widen, 0., 640. + 640. * widen, 720.],
         models: h.models.info(),
+        mouse: std::mem::take(&mut h.mouse),
     });
     // Every mod's tick, then their requests merged in list order.
     let mut merged = Requests::default();
@@ -656,6 +663,7 @@ pub fn tick(
             merged.block |= r.block;
             merged.hide_hud |= r.hide_hud;
             merged.hide_weapon |= r.hide_weapon;
+            merged.capture_mouse |= r.capture_mouse;
             if r.camera.is_some() {
                 merged.camera = r.camera;
             }
@@ -692,6 +700,7 @@ pub fn tick(
     game.mod_attacks = if running { attacks } else { Vec::new() };
     h.camera = merged.camera;
     h.pose = merged.pose;
+    h.capture = merged.capture_mouse && running;
     h.move_to = merged.position.filter(|_| running);
     h.yaw = merged.yaw.filter(|_| running);
     code::set_gate(merged.lock, merged.block);
@@ -720,6 +729,29 @@ pub fn tick(
     if let Some(mp) = merged.mp {
         let mp = mp.min(game.sora.player.mp.max);
         game.sora.player.mp.cur = mp;
+    }
+}
+
+/// Each frame: the mouse's motion for the next tick, and the window holding
+/// the mouse while a mod asks (`mouse_capture`).
+pub fn mouse(
+    mut hooks: ResMut<ModHooks>,
+    motion: Res<bevy::input::mouse::AccumulatedMouseMotion>,
+    mut cursor: Query<&mut bevy::window::CursorOptions, With<bevy::window::PrimaryWindow>>,
+) {
+    let h = &mut *hooks;
+    h.mouse[0] += motion.delta.x;
+    h.mouse[1] += motion.delta.y;
+    if h.capture != h.captured
+        && let Ok(mut c) = cursor.single_mut()
+    {
+        c.grab_mode = if h.capture {
+            bevy::window::CursorGrabMode::Locked
+        } else {
+            bevy::window::CursorGrabMode::None
+        };
+        c.visible = !h.capture;
+        h.captured = h.capture;
     }
 }
 
@@ -1222,6 +1254,7 @@ pub fn add(app: &mut crate::host::PartApp) {
             Update,
             (
                 models.in_set(RoomSet::ObjectPresent),
+                mouse,
                 camera.after(RoomSet::AreaUpdate).before(RoomSet::Draw),
                 pose.after(RoomSet::Present).before(RoomSet::Finish),
                 present.after(RoomSet::Finish).before(RoomSet::GameSettings),

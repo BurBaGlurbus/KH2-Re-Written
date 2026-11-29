@@ -660,6 +660,11 @@ pub fn camp_tick(params: CampTickParams) {
                 "pressed":c.pad.pressed,"ms":wall_ms(),"frame_us":t0.elapsed().as_micros() as u64}));
         }
         game.tick += 1;
+        // [Rewrite] Steps on a code mod's settings page: the mod's values
+        // change (and are kept), and the page shows them.
+        if !menu.data.mod_steps.is_empty() {
+            apply_mod_steps(&mut menu.data);
+        }
         // The settings pages apply as they change; while the overlay is up
         // its pages hold the settings and the camp's copy follows them.
         if let Some(s) = &mut menu.data.settings {
@@ -1660,6 +1665,56 @@ pub fn camp_data(
             .journal_source
             .as_ref()
             .is_some_and(|j| journal_data(c, j, 1, 2, *journal_tour).any_new()),
+        mod_pages: mod_pages(),
+        mod_steps: Vec::new(),
+    }
+}
+
+/// [Rewrite] The running code mods' settings pages, as the Abilities
+/// character list's rows.
+pub fn mod_pages() -> Vec<pause_menu::ModPage> {
+    let mut out = Vec::new();
+    for (id, values) in crate::mods::code::settings() {
+        let Ok(v) = values.lock() else { continue };
+        for (p, page) in v.pages.iter().enumerate() {
+            out.push(pause_menu::ModPage {
+                mod_id: id.clone(),
+                page: p,
+                title: page.title.clone(),
+                help: page.help.clone(),
+                rows: mod_rows(&v, p),
+            });
+        }
+    }
+    out
+}
+
+fn mod_rows(v: &code_mods::settings::Values, page: usize) -> Vec<pause_menu::ModRow> {
+    v.pages[page]
+        .options
+        .iter()
+        .enumerate()
+        .map(|(o, opt)| pause_menu::ModRow {
+            title: opt.title.clone(),
+            value: opt.shown(v.value(page, o).unwrap_or(opt.default)),
+        })
+        .collect()
+}
+
+/// The camp's steps on mod settings rows into the mods' values (each
+/// change written to its file), then the pages' rows again.
+fn apply_mod_steps(data: &mut pause_menu::Data) {
+    let mods = crate::mods::code::settings();
+    for (page, row, forward) in std::mem::take(&mut data.mod_steps) {
+        let Some(shown) = data.mod_pages.get_mut(page) else {
+            continue;
+        };
+        let Some((_, values)) = mods.iter().find(|(id, _)| *id == shown.mod_id) else {
+            continue;
+        };
+        let Ok(mut v) = values.lock() else { continue };
+        v.step(shown.page, row, forward);
+        shown.rows = mod_rows(&v, shown.page);
     }
 }
 

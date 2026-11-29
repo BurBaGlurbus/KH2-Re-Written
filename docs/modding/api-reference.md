@@ -35,7 +35,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.0**. Functions added later are marked with the version they
+This page is host API **1.1**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -54,7 +54,8 @@ Binding, textures, sounds, needs, the cache and logging all work.
 A module may import only module `kh2` (and wasm-bindgen's placeholder modules, whose
 functions trap if called). A module that imports a function of a group not listed in `mod.json` `"permissions"`
 is not run; the Mods screen names the function and the group. Core functions need no
-permission. A mod with `"needs"` gets `needs` automatically.
+permission. A mod with `"needs"` gets `needs` automatically; a mod with `"settings"` pages
+must list `settings` itself.
 
 ---
 
@@ -166,6 +167,16 @@ SDK: `Binding::new("Ride", Some(Key::J), Some(Button::L3))`.
 
 ### `binding_down(handle) -> i32`, `binding_pressed(handle) -> i32`
 Either of its inputs is held / went down this tick. SDK: `binding.down()`, `.pressed()`.
+
+### `mouse_delta(out) -> i32` — 1.1
+Writes how far the mouse moved since the last tick, in window pixels (x right, y down;
+2 × `f32`), and returns 1. It counts motion while the pointer is held (below) too.
+SDK: `input::mouse_delta() -> (f32, f32)`.
+
+### `mouse_capture(on: i32)` — 1.1
+While on, the window holds the mouse and hides its pointer whenever the field runs (a
+menu gets it back), until `mouse_capture(0)`. For a first-person view turned by the
+mouse. SDK: `input::capture_mouse(on)`.
 
 ---
 
@@ -485,6 +496,86 @@ SDK: `model::show(name, &matrix)`, `model::bounds(name) -> Result<Option<(min, m
 
 ---
 
+## Settings (`settings`) — 1.1
+
+The mod's own settings pages, declared in `mod.json` `"settings"` (below). Each page is
+a row of the camp menu's **Abilities** character list, after the party and the forms
+(only while the mod is starting or running); choosing it opens the page's options in
+the Config screen's look. Up / Down picks an option, Left / Right changes it (a choice
+wraps, a number stops at its ends), Decide flips a toggle (and steps a choice or number
+as Right does), Cancel goes back to the list. The page's `help` shows at the bottom.
+
+The game keeps the values per mod in its data folder, `mod-settings/<mod>.json`, and
+writes the file at each change. A kept value for an option the mod no longer has, or one
+out of the option's range, is dropped: the option has its default. A value changed in
+the menu is what the mod reads on its next tick; read the values each tick rather than
+once in `init`.
+
+An option is named `"<page>.<option>"` (`"skate.ride_key"`). Its value is an `i32`: a
+toggle 0 or 1, a choice the index of the chosen one (from 0, in `mod.json`'s order), a
+number its value.
+
+### `settings_get(id_ptr, id_len) -> i32`
+The option's value; `-1` when the mod has no such option (or the name cannot be one).
+Numbers are never below 0, so `-1` is always "not there".
+
+### `settings_text(id_ptr, id_len, out, cap) -> i32`
+For a choice: copies the chosen one's `"value"` text (its `"title"` when it has no
+`"value"`) into `out`, at most `cap` bytes, and returns its full length in bytes (0 for an
+empty value). `-1` when the option is not a choice or not there.
+
+SDK: `settings::get(id) -> Option<i32>`, `settings::on(id) -> bool` (a toggle that is
+on; false when not there), `settings::text(id) -> Option<String>` (up to 256 bytes).
+
+```rust
+let key = match kh2mod::settings::get("skate.ride_key") { Some(1) => Key::K, _ => Key::J };
+let board = kh2mod::settings::text("skate.board").filter(|m| !m.is_empty());
+```
+
+### `mod.json` `"settings"`
+
+```json
+"permissions": ["input", "settings"],
+"settings": [
+  {
+    "id": "skate",
+    "title": "Skating",
+    "help": "Skate 3 riding. Changes apply at once.",
+    "options": [
+      { "id": "enabled", "title": "Skating", "kind": "toggle", "default": 1 },
+      { "id": "board", "title": "Board", "kind": "choice", "default": 0,
+        "choices": [ { "title": "Drawn Keyblade", "value": "" },
+                     { "title": "Kingdom Key", "value": "W_EX010" } ] },
+      { "id": "ride_key", "title": "Ride key", "kind": "choice", "default": 0,
+        "choices": ["J", "K", "G"] },
+      { "id": "volume", "title": "Skate sounds", "kind": "number",
+        "min": 0, "max": 10, "step": 1, "default": 10 }
+    ]
+  }
+]
+```
+
+| Key | Meaning |
+| --- | --- |
+| page `id` | 1 to 24 of `a-z 0-9 _`; unique in the mod. |
+| page `title` | The Abilities row and the page's tab (the id when empty). Up to 40 characters. |
+| page `help` | Optional; shown at the bottom of the page. Up to 200 characters. |
+| page `options` | 0 to 32 options. |
+| option `id` | 1 to 24 of `a-z 0-9 _`; unique on its page. |
+| option `title` | Shown on the left (the id when empty). Up to 40 characters. |
+| option `kind` | `"toggle"`, `"choice"` or `"number"`. |
+| option `default` | The value at first (and for a dropped kept value), brought into range: toggle 0 / 1 (or `true` / `false`), choice index, number. When left out: 0, or a number's `min`. |
+| `choices` | For a choice: 1 to 32, each text (its title) or `{"title", "value"}` (`value` is what `settings_text` gives, up to 64 characters). |
+| `min`, `max`, `step` | For a number: whole numbers with 0 <= `min` <= `max`, `step` 1 or more (default 1). |
+
+At most 8 pages. The menu draws the game's font: letters, digits, space and
+`! " % ' * + - . / : ? ,`; other characters show as spaces. Anything written wrong
+(a bad id, a kind not listed, a choice with no choices, a number with `min` below 0, too
+many pages, options or choices, pages without the `settings` permission) keeps the mod
+from running, with the reason on the Mods screen.
+
+---
+
 ## Limits
 
 | Limit | Default | Most (`"limits"` in mod.json) | Past it |
@@ -504,6 +595,6 @@ work per tick. The Mods screen shows each mod's mean tick time.
 Drawing the mod's own meshes in the world (the game's own models: `models`), posing or
 animating a shown model, spawning objects, the game's own motions, effects and sound
 effects by id, party members, Drive forms and commands by id, menus, saves and story
-flags, rebinding keys, the mouse's position, running
+flags (a mod's own settings pages are `settings`), rebinding keys, the mouse's position (its motion is `mouse_delta`), running
 outside the field (title, world map, Gummi Ship, minigames), networking and talking
 between mods. A function for any of these would come with a later API version.

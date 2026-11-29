@@ -21,7 +21,52 @@ impl Camp {
 
     /// The Settings screen is up (its pages are 1.., after the exe's).
     fn settings_pages(&self) -> bool {
-        self.settings_open && self.data.duel.is_none() && self.data.settings.is_some()
+        self.settings_open
+            && self.mod_page.is_none()
+            && self.data.duel.is_none()
+            && self.data.settings.is_some()
+    }
+
+    /// [Rewrite] The mod settings page on show, when it is one.
+    fn shown_mod_page(&self) -> Option<&ModPage> {
+        self.data.mod_pages.get(self.mod_page?)
+    }
+
+    /// [Rewrite] A mod settings page from the Abilities character list:
+    /// tab 1 names it; Cancel goes back to the list.
+    pub(super) fn enter_mod_page(&mut self, seq: &Sequence, page: usize) {
+        self.mod_page = Some(page);
+        let title = self
+            .data
+            .mod_pages
+            .get(page)
+            .map(|p| encode_text(&p.title))
+            .unwrap_or_default();
+        self.pending_tab_text[1] = Some(title);
+        self.enter_config(seq);
+        self.create_tab(seq, 1);
+    }
+
+    /// [Rewrite] The caller took the mod page's steps: the rows show the
+    /// new values.
+    pub(super) fn mod_refresh(&mut self, seq: &Sequence) {
+        if self.state != State::Config || self.substate != 1 {
+            return;
+        }
+        let Some(rows) = self.shown_mod_page().map(|p| p.rows.clone()) else {
+            return;
+        };
+        if rows == self.mod_seen {
+            return;
+        }
+        if rows.len() != self.choices.len() {
+            let cursor = self.config_list.cursor.min(rows.len().saturating_sub(1));
+            self.build_config_rows(seq, cursor);
+        } else {
+            self.config_layout(seq);
+        }
+        self.config_help(seq);
+        self.mod_seen = rows;
     }
 
     /// The first page index the screen turns through.
@@ -122,7 +167,9 @@ impl Camp {
         );
         self.closers.push((panel, CONFIG_PANEL[2]));
         self.panel = Some(panel);
-        self.config_page = if self.settings_pages() {
+        self.config_page = if self.mod_page.is_some() {
+            0
+        } else if self.settings_pages() {
             self.memory
                 .config_page
                 .clamp(1, crate::settings::PAGES.len() - 1)
@@ -138,7 +185,8 @@ impl Camp {
             let banner = self.data.banner.clone();
             self.show_banner(seq, banner);
         }
-        let cursor = if self.config_page == 0 && self.data.duel.is_none() {
+        let cursor = if self.config_page == 0 && self.data.duel.is_none() && self.mod_page.is_none()
+        {
             self.memory.config_row
         } else {
             0
@@ -147,6 +195,10 @@ impl Camp {
         self.duel_seen = self
             .duel_rows()
             .map(<[DuelRow]>::to_vec)
+            .unwrap_or_default();
+        self.mod_seen = self
+            .shown_mod_page()
+            .map(|p| p.rows.clone())
             .unwrap_or_default();
     }
 
@@ -199,6 +251,9 @@ impl Camp {
     }
 
     pub(super) fn config_row_count(&self) -> usize {
+        if let Some(p) = self.shown_mod_page() {
+            return p.rows.len();
+        }
         if let Some(rows) = self.duel_rows() {
             return rows.len();
         }
@@ -212,6 +267,16 @@ impl Camp {
     /// a longer list shows only the current one, as Game Mode does), the
     /// chosen one and its help.
     pub(super) fn config_view(&self, i: usize) -> ConfigView {
+        // A mod's option: its title and the value alone.
+        if let Some(p) = self.shown_mod_page() {
+            let r = p.rows.get(i).cloned().unwrap_or_default();
+            return ConfigView {
+                label: encode_text(&r.title),
+                shown: vec![encode_text(&r.value)],
+                selected: 0,
+                help: Some(encode_text(&p.help)),
+            };
+        }
         if let Some(r) = self.duel_rows().and_then(|rows| rows.get(i)) {
             let (shown, selected) = if r.choices.len() <= 3 {
                 (r.choices.clone(), r.selected)
@@ -270,15 +335,20 @@ impl Camp {
 
     pub(super) fn config_mask(&mut self) {
         let base = (0x73 & !0x10) | 0x3000;
-        let sides =
-            if self.data.duel.is_none() && self.config_page == 0 && self.config_list.cursor == 7 {
-                0
-            } else {
-                0xc_0000
-            };
+        let sides = if self.data.duel.is_none()
+            && self.mod_page.is_none()
+            && self.config_page == 0
+            && self.config_list.cursor == 7
+        {
+            0
+        } else {
+            0xc_0000
+        };
         let pages = if self.config_pages() > 1 { 0xc000 } else { 0 };
-        // The caller's rows and the Settings screen's also take Decide.
-        let decide = if self.data.duel.is_some() || self.settings_pages() {
+        // The caller's rows, the Settings screen's and a mod page's also
+        // take Decide.
+        let decide = if self.data.duel.is_some() || self.settings_pages() || self.mod_page.is_some()
+        {
             0x10
         } else {
             0
@@ -391,6 +461,23 @@ impl Camp {
     /// FUN_140364d70; L2 / R2 turn the settings pages.
     pub(super) fn config(&mut self, seq: &Sequence, pad: &Pad, sounds: &mut Vec<u32>) -> bool {
         let (pick, moved) = self.config_list.input(pad);
+        if self.substate == 2 && self.pending == Some(State::AbilityChars) {
+            // Back to the Abilities character list from a mod page (tab 0
+            // stays).
+            let panel_dead = self.panel.is_none_or(|p| !self.sprites.alive(p));
+            if panel_dead && !self.tab_alive(1) {
+                self.pending = None;
+                self.mod_page = None;
+                self.kill_tab(1);
+                self.enter_ability_chars(seq, None);
+            } else if pick != Pick::None || moved {
+                if let Some(p) = self.panel {
+                    self.sprites.kill(p);
+                }
+                self.kill_tab(1);
+            }
+            return false;
+        }
         if self.substate == 2 {
             let panel_dead = self.panel.is_none_or(|p| !self.sprites.alive(p));
             let banner_dead = self.banner.is_none_or(|b| !self.sprites.alive(b));
@@ -468,6 +555,30 @@ impl Camp {
             Pick::Next | Pick::Previous if picking => {
                 sounds.pop();
                 sounds.push(SOUND_INVALID);
+            }
+            Pick::Row(row) if self.mod_page.is_some() => {
+                // Decide steps a mod's option as Right does (a toggle flips).
+                if let Some(p) = self.mod_page {
+                    self.data.mod_steps.push((p, row, true));
+                }
+            }
+            Pick::Left | Pick::Right if self.mod_page.is_some() => {
+                let row = self.config_list.cursor;
+                if let Some(p) = self.mod_page {
+                    self.data.mod_steps.push((p, row, pick == Pick::Right));
+                }
+            }
+            Pick::Cancel if self.mod_page.is_some() => {
+                self.hide_help(seq);
+                self.close_tab(seq, 1);
+                if let Some(p) = self.panel {
+                    self.sprites.close(seq, p, CONFIG_PANEL[2]);
+                }
+                if let Some(f) = self.config_frame.take() {
+                    self.sprites.kill(f);
+                }
+                self.substate = 2;
+                self.pending = Some(State::AbilityChars);
             }
             Pick::Row(row) if self.settings_pages() => {
                 if (self.config_page, row) == crate::settings::KEYBOARD_ROW {
@@ -566,7 +677,7 @@ impl Camp {
     /// FUN_140365460: the values back into the save flags; the cursor row
     /// (on the exe's page) and the page are remembered.
     pub(super) fn save_config(&mut self) {
-        if self.data.duel.is_some() {
+        if self.data.duel.is_some() || self.mod_page.is_some() {
             return;
         }
         self.data.config_flags = config_flags(self.data.config_flags, &self.config_values);
