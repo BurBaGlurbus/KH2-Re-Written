@@ -66,8 +66,10 @@ screen's **MODS** screen. A code mod can carry replacement `files/` too.
 
 A code mod is a small program compiled to WebAssembly (`mod.wasm`) that the game runs
 in a sandbox, 60 times a second, while the field runs. It reads the pad, Sora, the
-camera, the room's collision and the game's events, and it can lock and move Sora,
-pose him, take the camera, draw its own HUD and play its own sound. It cannot touch
+camera, the room's collision, the room's enemies and the game's events, and it can lock
+and move Sora, pose him, take the camera, strike enemies, draw its own HUD, show the
+game's models and its own meshes in the world, play its own sound and give the player
+settings pages in the camp menu. It cannot touch
 your files, the network or other programs: it only has what the game hands it.
 
 **Every code mod must be open source and free.** Read the [terms](MOD-TERMS.md) before
@@ -976,12 +978,17 @@ work per tick. The Mods screen shows each mod's mean tick time.
 
 ### Not in v1
 
-Drawing the mod's own meshes in the world (the game's own models: `models`), posing or
-animating a shown model, spawning objects, the game's own motions, effects and sound
-effects by id, party members, Drive forms and commands by id, menus, saves and story
-flags (a mod's own settings pages are `settings`), rebinding keys, the mouse's position (its motion is `mouse_delta`), running
-outside the field (title, world map, Gummi Ship, minigames), networking and talking
-between mods. A function for any of these would come with a later API version.
+Posing or animating a shown game model (`model_show` draws its bind pose; a mod's own
+mesh can be moved vertex by vertex with `mesh_update`), lighting or shadows on a mod's
+mesh, model files from the mod itself (a mod builds its meshes in code, or decodes a
+file it carries or `needs`), spawning objects or enemies, the game's own motions,
+effects and sound effects by id, decoding compressed sound (a mod decodes in its own
+code and hands `sound_create` or `stream_push` the samples), party members, Drive forms
+and commands by id, menus, saves and story flags (a mod's own settings pages are
+`settings`), rebinding keys, the mouse's position (its motion is `mouse_delta`),
+running outside the field (title, world map, Gummi Ship, minigames), running other
+programs, networking and talking between mods. A function for any of these would come
+with a later API version.
 
 ---
 
@@ -1187,6 +1194,100 @@ fn init() -> Result<Self, String> {
 
 Prepare once in `init` (up to `limits.init_s`) and keep the result in the cache. Never
 ship data from the disc in your mod (the [terms](MOD-TERMS.md)).
+
+### Strike enemies around Sora (`attack`, `player`)
+
+```rust
+use kh2mod::attack;
+// every tick the shock wave is out; key 1 strikes each enemy once
+if self.wave_ticks > 0 {
+    let p = player::position();
+    let r = 100. + (30 - self.wave_ticks) as f32 * 10.;
+    let _ = attack::sphere(1, attack::DEFAULT, [p[0], p[1] + 80., p[2]], r);
+    self.wave_ticks -= 1;
+}
+```
+
+Leave key 1 out for a tick (or use key 2) and the next wave can strike the same enemies
+again. The damage, element and flinch are the ATKP row's; `attack::DEFAULT` is the
+Keyblade's first combo hit.
+
+### Show one of the game's models (`models`, `player`)
+
+```rust
+use kh2mod::model;
+// a skateboard under Sora's feet, turned with him
+let p = player::position();
+let board = model::place([p[0], p[1] + 5., p[2]], player::yaw(), 1.0);
+let _ = model::show("F_TT010", &board); // every tick it should be seen
+```
+
+The first `show` reads the model, so it appears a few frames later.
+`model::bounds(name)` gives its size once read (to sit it on the floor, or to scale
+it). `player::weapon_model()` names the Keyblade in his hand, to draw a copy of it
+elsewhere (with `control::hide_weapon(true)` to hide the one in his hand).
+
+### A mesh of your own (`models`)
+
+```rust
+use kh2mod::mesh::{self, Mesh, Vertex};
+// in init: one red triangle, 100 units across
+let v = |x: f32, y: f32| Vertex {
+    position: [x, y, 0.], normal: [0., 0., 1.], uv: [0., 0.], color: Color(255, 60, 60, 255),
+};
+let tri = Mesh::new(&[v(-50., 0.), v(50., 0.), v(0., 100.)], &[0, 1, 2], None)
+    .map_err(|e| format!("mesh: {e:?}"))?;
+// in tick: above Sora's head
+let p = player::position();
+let _ = tri.show(&model::place([p[0], p[1] + 200., p[2]], player::yaw(), 1.0), 0);
+```
+
+The game does not light a mod's mesh: put the shading in the vertex colours. A
+picture (`Some((width, height, &rgba))`) is multiplied with them. To move its corners
+every tick (a mesh you skin yourself), `tri.update(&vertices)` with as many as it was
+made with. `mesh::FRONT` draws it in front of the room, for a first-person weapon.
+Needs `"api": "1.2"`.
+
+### A setting the player changes (`settings`)
+
+`mod.json` (and `"settings"` in `"permissions"`, `"api": "1.1"` or later):
+
+```json
+"settings": [{ "id": "main", "title": "My Mod", "options": [
+  { "id": "enabled", "title": "Turned on", "kind": "toggle", "default": 1 },
+  { "id": "size", "title": "Size", "kind": "number", "min": 1, "max": 10, "default": 5 }
+]}]
+```
+
+```rust
+// in tick: read them every tick, a change in the menu shows on the next one
+if !settings::on("main.enabled") {
+    return;
+}
+let size = settings::get("main.size").unwrap_or(5);
+```
+
+The page is a row of the camp menu's Abilities screen.
+
+### Turn the camera with the mouse (`input`, `camera`, `player`)
+
+```rust
+// needs "api": "1.1"
+input::capture_mouse(true);               // hides and holds the pointer while the field runs
+let (dx, dy) = input::mouse_delta();      // pixels since the last tick
+self.yaw -= dx * 0.004;
+self.pitch = (self.pitch - dy * 0.004).clamp(-1.2, 1.2);
+let p = player::position();
+let eye = [p[0], p[1] + 150., p[2]];
+let look = [
+    eye[0] + self.yaw.sin() * self.pitch.cos(),
+    eye[1] + self.pitch.sin(),
+    eye[2] + self.yaw.cos() * self.pitch.cos(),
+];
+camera::look_at(eye, look, 1.1);
+```
+
+`input::capture_mouse(false)` and `camera::release()` give both back.
 
 ### A loading step (no permission)
 
@@ -1595,9 +1696,12 @@ from a later mod in the list wins.
 
 Named here so no one looks for them; each would be a later API version:
 
-- Drawing 3D models or meshes in the world, spawning game objects, playing the game's
-  own motions or effects on demand.
-- The game's own sound effects by id (a mod brings its own clips).
+- Posing a shown game model (`model_show` draws its bind pose), lighting a mod's own
+  mesh, spawning game objects, playing the game's own motions or effects on demand.
+- The game's own sound effects by id (a mod brings its own clips), and decoding
+  compressed sound for a mod (it decodes in its own code and hands over samples).
+- Running other programs: a mod cannot start a tool (a converter, a decoder) on the
+  player's PC.
 - Party members' state and control; Drive forms, magic and commands by id.
 - Menus, the camp, saves and story flags.
 - Rebinding a mod's keys from a screen (bindings are fixed by the mod).
@@ -2239,7 +2343,7 @@ pub trait Mod: Sized + 'static {
 pub const API_MAJOR: u32 = 1;
 pub const API_MINOR: u32 = 2;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.1";
+pub const API: &str = "1.2";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -3596,7 +3700,6 @@ pub mod model {
     }
 }
 
-/// Everything a mod usually needs: `use kh2mod::prelude::*;`.
 /// The mod's settings pages (`mod.json` `"settings"`; needs the
 /// `"settings"` permission, host API 1.1): the values the player chose in
 /// the camp menu's Abilities screen, by `"<page>.<option>"`. Read them each
@@ -3636,11 +3739,15 @@ pub mod settings {
     }
 }
 
+/// Everything a mod usually needs: `use kh2mod::prelude::*;`. Every
+/// module of the API is here by name (`camera::look_at(..)`,
+/// `mesh::Mesh::new(..)`), so a mod rarely needs another `use kh2mod::..`.
 pub mod prelude {
     pub use crate::events::{self, Event};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
-        Color, Field, Mat4, Mod, Vec3, attack, export_mod, hud, log, model, player, settings,
+        Color, Field, Mat4, Mod, Vec3, attack, cache, camera, control, enemies, export_mod, hud,
+        log, mesh, model, needs, player, settings, sound, world,
     };
 }
 ```

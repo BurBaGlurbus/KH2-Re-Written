@@ -735,3 +735,36 @@ fn settings_get_and_text_from_a_mod() {
     let (_, r) = rt.requests().next().expect("running");
     assert_eq!((r.hp, r.mp), (Some(6), Some(0x700)));
 }
+
+/// The SDK (modding/sdk) declares exactly the host's functions, and says
+/// the host's API version: a function added without the SDK, or a minor
+/// bump in one and not the other, fails here.
+#[test]
+fn sdk_matches_host_api() {
+    let sys = include_str!("../../../modding/sdk/src/sys.rs");
+    let mut declared: Vec<&str> = sys
+        .split("fn ")
+        .skip(1)
+        .filter_map(|s| s.split('(').next())
+        .map(str::trim)
+        .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
+        .collect();
+    declared.sort_unstable();
+    let mut host: Vec<&str> = FUNCTIONS.iter().map(|(n, _)| *n).collect();
+    host.sort_unstable();
+    assert_eq!(declared, host, "modding/sdk/src/sys.rs and api::FUNCTIONS");
+
+    let newest = ADDED.iter().map(|(_, m)| *m).max().unwrap_or(0);
+    assert_eq!(
+        newest, HOST_API.minor,
+        "the newest api::ADDED entry is HOST_API's minor"
+    );
+    let lib = include_str!("../../../modding/sdk/src/lib.rs");
+    for line in [
+        format!("pub const API_MAJOR: u32 = {};", HOST_API.major),
+        format!("pub const API_MINOR: u32 = {};", HOST_API.minor),
+        format!("pub const API: &str = \"{HOST_API}\";"),
+    ] {
+        assert!(lib.contains(&line), "modding/sdk/src/lib.rs has `{line}`");
+    }
+}

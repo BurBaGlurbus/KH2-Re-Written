@@ -197,6 +197,100 @@ fn init() -> Result<Self, String> {
 Prepare once in `init` (up to `limits.init_s`) and keep the result in the cache. Never
 ship data from the disc in your mod (the [terms](MOD-TERMS.md)).
 
+## Strike enemies around Sora (`attack`, `player`)
+
+```rust
+use kh2mod::attack;
+// every tick the shock wave is out; key 1 strikes each enemy once
+if self.wave_ticks > 0 {
+    let p = player::position();
+    let r = 100. + (30 - self.wave_ticks) as f32 * 10.;
+    let _ = attack::sphere(1, attack::DEFAULT, [p[0], p[1] + 80., p[2]], r);
+    self.wave_ticks -= 1;
+}
+```
+
+Leave key 1 out for a tick (or use key 2) and the next wave can strike the same enemies
+again. The damage, element and flinch are the ATKP row's; `attack::DEFAULT` is the
+Keyblade's first combo hit.
+
+## Show one of the game's models (`models`, `player`)
+
+```rust
+use kh2mod::model;
+// a skateboard under Sora's feet, turned with him
+let p = player::position();
+let board = model::place([p[0], p[1] + 5., p[2]], player::yaw(), 1.0);
+let _ = model::show("F_TT010", &board); // every tick it should be seen
+```
+
+The first `show` reads the model, so it appears a few frames later.
+`model::bounds(name)` gives its size once read (to sit it on the floor, or to scale
+it). `player::weapon_model()` names the Keyblade in his hand, to draw a copy of it
+elsewhere (with `control::hide_weapon(true)` to hide the one in his hand).
+
+## A mesh of your own (`models`)
+
+```rust
+use kh2mod::mesh::{self, Mesh, Vertex};
+// in init: one red triangle, 100 units across
+let v = |x: f32, y: f32| Vertex {
+    position: [x, y, 0.], normal: [0., 0., 1.], uv: [0., 0.], color: Color(255, 60, 60, 255),
+};
+let tri = Mesh::new(&[v(-50., 0.), v(50., 0.), v(0., 100.)], &[0, 1, 2], None)
+    .map_err(|e| format!("mesh: {e:?}"))?;
+// in tick: above Sora's head
+let p = player::position();
+let _ = tri.show(&model::place([p[0], p[1] + 200., p[2]], player::yaw(), 1.0), 0);
+```
+
+The game does not light a mod's mesh: put the shading in the vertex colours. A
+picture (`Some((width, height, &rgba))`) is multiplied with them. To move its corners
+every tick (a mesh you skin yourself), `tri.update(&vertices)` with as many as it was
+made with. `mesh::FRONT` draws it in front of the room, for a first-person weapon.
+Needs `"api": "1.2"`.
+
+## A setting the player changes (`settings`)
+
+`mod.json` (and `"settings"` in `"permissions"`, `"api": "1.1"` or later):
+
+```json
+"settings": [{ "id": "main", "title": "My Mod", "options": [
+  { "id": "enabled", "title": "Turned on", "kind": "toggle", "default": 1 },
+  { "id": "size", "title": "Size", "kind": "number", "min": 1, "max": 10, "default": 5 }
+]}]
+```
+
+```rust
+// in tick: read them every tick, a change in the menu shows on the next one
+if !settings::on("main.enabled") {
+    return;
+}
+let size = settings::get("main.size").unwrap_or(5);
+```
+
+The page is a row of the camp menu's Abilities screen.
+
+## Turn the camera with the mouse (`input`, `camera`, `player`)
+
+```rust
+// needs "api": "1.1"
+input::capture_mouse(true);               // hides and holds the pointer while the field runs
+let (dx, dy) = input::mouse_delta();      // pixels since the last tick
+self.yaw -= dx * 0.004;
+self.pitch = (self.pitch - dy * 0.004).clamp(-1.2, 1.2);
+let p = player::position();
+let eye = [p[0], p[1] + 150., p[2]];
+let look = [
+    eye[0] + self.yaw.sin() * self.pitch.cos(),
+    eye[1] + self.pitch.sin(),
+    eye[2] + self.yaw.cos() * self.pitch.cos(),
+];
+camera::look_at(eye, look, 1.1);
+```
+
+`input::capture_mouse(false)` and `camera::release()` give both back.
+
 ## A loading step (no permission)
 
 Work that cannot be split across ticks (building a level when the player starts

@@ -30,7 +30,7 @@ export_mod!(Hello);
 | Module | Permission | What |
 | --- | --- | --- |
 | (root), `log`, `events` | none | `api_version`, `tick`, `random_seed`, `Field`, logging, the game's events |
-| `input` | `input` | keys, mouse buttons, the pad, `Binding` |
+| `input` | `input` | keys, mouse buttons and motion, holding the mouse, the pad, `Binding` |
 | `player` | `player` | Sora's position, facing, speed, HP, MP, level, action, bones |
 | `control` | `control` | lock control, block buttons, set position, facing, pose, HP, MP |
 | `camera` | `camera` | read and override the camera |
@@ -40,6 +40,10 @@ export_mod!(Hello);
 | `enemies` | `enemies` | the room's enemies (read-only) |
 | `needs` | `needs` | files the player chose (read-only, also as `std::io::Read + Seek`) |
 | `cache` | `cache` | the mod's private cache folder |
+| `attack` | `attack` | attack volumes that strike the room's enemies as Sora's do |
+| `model` | `models` | the game's own models drawn in the field, their bounds |
+| `mesh` | `models` | meshes of the mod's own, drawn in the field (host API 1.2) |
+| `settings` | `settings` | the mod's settings pages in the camp menu (host API 1.1) |
 | `sys` | — | the raw `extern "C"` imports (the ABI) |
 
 Start with [docs/modding/tutorial.md](../../docs/modding/tutorial.md); every function is

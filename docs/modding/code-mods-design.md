@@ -204,9 +204,12 @@ from a later mod in the list wins.
 
 Named here so no one looks for them; each would be a later API version:
 
-- Drawing 3D models or meshes in the world, spawning game objects, playing the game's
-  own motions or effects on demand.
-- The game's own sound effects by id (a mod brings its own clips).
+- Posing a shown game model (`model_show` draws its bind pose), lighting a mod's own
+  mesh, spawning game objects, playing the game's own motions or effects on demand.
+- The game's own sound effects by id (a mod brings its own clips), and decoding
+  compressed sound for a mod (it decodes in its own code and hands over samples).
+- Running other programs: a mod cannot start a tool (a converter, a decoder) on the
+  player's PC.
 - Party members' state and control; Drive forms, magic and commands by id.
 - Menus, the camp, saves and story flags.
 - Rebinding a mod's keys from a screen (bindings are fixed by the mod).

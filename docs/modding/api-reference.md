@@ -622,9 +622,14 @@ work per tick. The Mods screen shows each mod's mean tick time.
 
 ## Not in v1
 
-Drawing the mod's own meshes in the world (the game's own models: `models`), posing or
-animating a shown model, spawning objects, the game's own motions, effects and sound
-effects by id, party members, Drive forms and commands by id, menus, saves and story
-flags (a mod's own settings pages are `settings`), rebinding keys, the mouse's position (its motion is `mouse_delta`), running
-outside the field (title, world map, Gummi Ship, minigames), networking and talking
-between mods. A function for any of these would come with a later API version.
+Posing or animating a shown game model (`model_show` draws its bind pose; a mod's own
+mesh can be moved vertex by vertex with `mesh_update`), lighting or shadows on a mod's
+mesh, model files from the mod itself (a mod builds its meshes in code, or decodes a
+file it carries or `needs`), spawning objects or enemies, the game's own motions,
+effects and sound effects by id, decoding compressed sound (a mod decodes in its own
+code and hands `sound_create` or `stream_push` the samples), party members, Drive forms
+and commands by id, menus, saves and story flags (a mod's own settings pages are
+`settings`), rebinding keys, the mouse's position (its motion is `mouse_delta`),
+running outside the field (title, world map, Gummi Ship, minigames), running other
+programs, networking and talking between mods. A function for any of these would come
+with a later API version.

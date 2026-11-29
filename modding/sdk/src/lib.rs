@@ -67,7 +67,7 @@ pub trait Mod: Sized + 'static {
 pub const API_MAJOR: u32 = 1;
 pub const API_MINOR: u32 = 2;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.1";
+pub const API: &str = "1.2";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -1424,7 +1424,6 @@ pub mod model {
     }
 }
 
-/// Everything a mod usually needs: `use kh2mod::prelude::*;`.
 /// The mod's settings pages (`mod.json` `"settings"`; needs the
 /// `"settings"` permission, host API 1.1): the values the player chose in
 /// the camp menu's Abilities screen, by `"<page>.<option>"`. Read them each
@@ -1464,10 +1463,14 @@ pub mod settings {
     }
 }
 
+/// Everything a mod usually needs: `use kh2mod::prelude::*;`. Every
+/// module of the API is here by name (`camera::look_at(..)`,
+/// `mesh::Mesh::new(..)`), so a mod rarely needs another `use kh2mod::..`.
 pub mod prelude {
     pub use crate::events::{self, Event};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
-        Color, Field, Mat4, Mod, Vec3, attack, export_mod, hud, log, model, player, settings,
+        Color, Field, Mat4, Mod, Vec3, attack, cache, camera, control, enemies, export_mod, hud,
+        log, mesh, model, needs, player, settings, sound, world,
     };
 }
