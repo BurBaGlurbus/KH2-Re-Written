@@ -1486,6 +1486,58 @@ pub mod model {
         }
     }
 
+    /// [`play`] flags: the motion loops (past its end it goes round from
+    /// its loop frame; else it holds its last frame).
+    pub const LOOP: i32 = 1;
+    /// [`play`] flags: lit by the area's light, as the game's characters.
+    pub const LIT: i32 = 2;
+
+    /// Draws `name` this tick posed in its own motion `motion` (the slot in
+    /// `obj/<name>.mset`), `time` ticks in (60 a second), with `flags`
+    /// [`LOOP`] and/or [`LIT`]. Its root's own move is taken out: the model
+    /// stays where `transform` puts it. Until the motion is read (a few
+    /// frames) it stands in its bind pose. Host API 1.3.
+    pub fn play(
+        name: &str,
+        transform: &Mat4,
+        motion: u32,
+        time: f32,
+        flags: i32,
+    ) -> Result<(), Error> {
+        // SAFETY: the name's bytes and 16 floats are readable.
+        let r = unsafe {
+            crate::sys::model_play(
+                name.as_ptr(),
+                name.len() as i32,
+                transform.as_ptr(),
+                motion as i32,
+                time,
+                flags,
+            )
+        };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// How long motion `motion` of `name` is, in ticks: `Ok(Some(n))`;
+    /// `Ok(None)` while it is being read (asking starts the read);
+    /// `Err(Error::Missing)` when the model has no such motion. Host API
+    /// 1.3.
+    pub fn motion_length(name: &str, motion: u32) -> Result<Option<u32>, Error> {
+        // SAFETY: the name's bytes are readable.
+        let r = unsafe {
+            crate::sys::model_motion_length(name.as_ptr(), name.len() as i32, motion as i32)
+        };
+        match r {
+            0 => Ok(None),
+            n if n > 0 => Ok(Some(n as u32)),
+            e => Err(Error::of(e as i64)),
+        }
+    }
+
     /// A transform from a place, a yaw (radians about +Y, 0 facing +Z as
     /// the player's) and a uniform scale.
     pub fn place(position: Vec3, yaw: f32, scale: f32) -> Mat4 {

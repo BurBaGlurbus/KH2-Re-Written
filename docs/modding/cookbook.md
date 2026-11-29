@@ -254,6 +254,18 @@ let board = model::place([p[0], p[1] + 5., p[2]], player::yaw(), 1.0);
 let _ = model::show("F_TT010", &board); // every tick it should be seen
 ```
 
+To animate it, play one of its own motions (`"api": "1.3"`):
+
+```rust
+// a character model of the game's obj/ folder (self.name), its motion 0 looping,
+// lit like the room's characters
+let t = self.ticks as f32;
+let _ = model::play(&self.name, &board, 0, t, model::LOOP | model::LIT);
+self.ticks += 1;
+```
+
+`model::motion_length(name, motion)` gives a motion's length in ticks once it is read.
+
 The first `show` reads the model, so it appears a few frames later.
 `model::bounds(name)` gives its size once read (to sit it on the floor, or to scale
 it). `player::weapon_model()` names the Keyblade in his hand, to draw a copy of it

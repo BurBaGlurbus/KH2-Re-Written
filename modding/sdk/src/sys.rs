@@ -160,6 +160,17 @@ unsafe extern "C" {
 
     // models
     pub fn model_show(name: *const u8, len: i32, matrix: *const f32) -> i32;
+    /// 1.3
+    pub fn model_play(
+        name: *const u8,
+        name_len: i32,
+        matrix: *const f32,
+        motion: i32,
+        time: f32,
+        flags: i32,
+    ) -> i32;
+    /// 1.3
+    pub fn model_motion_length(name: *const u8, name_len: i32, motion: i32) -> i32;
     pub fn model_bounds(name: *const u8, len: i32, out: *mut f32) -> i32;
     pub fn mesh_create(
         vertices: *const u8,

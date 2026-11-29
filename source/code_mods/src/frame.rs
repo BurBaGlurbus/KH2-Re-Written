@@ -323,6 +323,10 @@ pub struct Snapshot {
     /// by name: their bounds in their own space (min x, y, z, max x, y, z),
     /// or None when the game has no such model. Not here yet: being read.
     pub models: Arc<HashMap<String, Option<[f32; 6]>>>,
+    /// The game models' motions mods have asked for (`model_play`,
+    /// `model_motion_length`), by name and slot: its length in ticks, or
+    /// None when the model has no such motion. Not here yet: being read.
+    pub motions: Arc<HashMap<(String, u32), Option<u32>>>,
     /// The mouse's motion since the last tick, in window pixels (x right,
     /// y down).
     pub mouse: [f32; 2],
@@ -471,6 +475,22 @@ pub struct ModelDraw {
     pub name: String,
     /// Its transform in the field (column-major, scale included).
     pub matrix: [f32; 16],
+    /// Posed in one of its own motions (`model_play`, host API 1.3).
+    pub motion: Option<ModelMotion>,
+    /// Lit by the area's light (`model_play` flag 2).
+    pub lit: bool,
+}
+
+/// A game model's motion a mod plays (`model_play`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModelMotion {
+    /// The slot in the model's `obj/<name>.mset`.
+    pub slot: u32,
+    /// Ticks into it (60 a second).
+    pub time: f32,
+    /// Past its end it goes round from its loop frame; else it holds the
+    /// last frame.
+    pub looped: bool,
 }
 
 /// One corner of a mod's own mesh (`mesh_create`).
@@ -545,6 +565,9 @@ pub struct Requests {
     pub models: Vec<ModelDraw>,
     /// Models `model_bounds` asked about that the game has not read yet.
     pub model_loads: Vec<String>,
+    /// Motions `model_motion_length` asked about that are not read yet:
+    /// model name and slot.
+    pub motion_loads: Vec<(String, u32)>,
     pub mesh_draws: Vec<MeshDraw>,
 
     pub hud: Vec<HudDraw>,
@@ -563,6 +586,7 @@ impl Requests {
         self.attacks.clear();
         self.models.clear();
         self.model_loads.clear();
+        self.motion_loads.clear();
         self.mesh_draws.clear();
         self.hud.clear();
     }

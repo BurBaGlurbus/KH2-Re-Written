@@ -897,8 +897,28 @@ min x, y, z, max x, y, z (6 × `f32`) and returns 1. 0 while it is being read (a
 starts the read; ask again a later tick), `-4` when the game has no such model,
 `-1` a bad name.
 
+#### `model_play(name_ptr, name_len, matrix_ptr, motion, time: f32, flags) -> i32` — 1.3
+Draws the model this tick as `model_show` does, posed in one of its own motions:
+`motion` is the slot in the model's `obj/<name>.mset` (0 is usually its idle), `time` how
+far in, in ticks (60 a second). `flags` 1 loops it (past its end it goes round from the
+motion's own loop frame; without 1 it holds its last frame), 2 lights it by the area's
+light under it, as the game's characters are lit. The model's own root move is taken
+out: it stays where the matrix puts it. The first use of a motion reads it on a worker
+thread; until then (and for a motion the model does not have, which the log names) the
+model stands in its bind pose. Posing needs the GPU skinning path (the default; with
+`KH2RW_CPU_SKIN` set, or for a model whose corners follow more than one bone, it stays
+in its bind pose). It counts toward the 4 models a tick. 0, `-1` (a bad name, a matrix or
+time not finite, a slot past 1023, other flags), `-3` past 4 models.
+
+#### `model_motion_length(name_ptr, name_len, motion) -> i32` — 1.3
+How many ticks motion `motion` of the model lasts. 0 while it is being read (asking starts
+the read: ask again a later tick), `-4` when the model has no such motion, `-1` a bad
+name or slot.
+
 SDK: `model::show(name, &matrix)`, `model::bounds(name) -> Result<Option<(min, max)>>`,
-`model::place(position, yaw, scale) -> Mat4`.
+`model::place(position, yaw, scale) -> Mat4`, `model::play(name, &matrix, motion, time,
+model::LOOP | model::LIT)` (1.3), `model::motion_length(name, motion) -> Result<Option<u32>>`
+(1.3).
 
 #### `mesh_create(vertices, vertex_count, indices, index_count, width, height, rgba) -> i32` — 1.2
 A mesh of the mod's own: `vertex_count` vertices of 36 bytes each (position x, y, z,
@@ -1040,9 +1060,9 @@ work per tick. The Mods screen shows each mod's mean tick time.
 
 ### Not in v1
 
-Posing or animating a shown game model (`model_show` draws its bind pose; a mod's own
-mesh can be moved vertex by vertex with `mesh_update`), lighting or shadows on a mod's
-mesh, model files from the mod itself (a mod builds its meshes in code, or decodes a
+Blending two motions of a shown game model or posing its bones one by one
+(`model_play` plays one motion; a mod's own mesh can be moved vertex by vertex with
+`mesh_update`), shadows under a mod's mesh or model, model files from the mod itself (a mod builds its meshes in code, or decodes a
 file it carries or `needs`), spawning objects or enemies, the game's own motions,
 effects and sound effects by id, decoding compressed sound (a mod decodes in its own
 code and hands `sound_create` or `stream_push` the samples), party members, Drive forms
@@ -1313,6 +1333,18 @@ let p = player::position();
 let board = model::place([p[0], p[1] + 5., p[2]], player::yaw(), 1.0);
 let _ = model::show("F_TT010", &board); // every tick it should be seen
 ```
+
+To animate it, play one of its own motions (`"api": "1.3"`):
+
+```rust
+// a character model of the game's obj/ folder (self.name), its motion 0 looping,
+// lit like the room's characters
+let t = self.ticks as f32;
+let _ = model::play(&self.name, &board, 0, t, model::LOOP | model::LIT);
+self.ticks += 1;
+```
+
+`model::motion_length(name, motion)` gives a motion's length in ticks once it is read.
 
 The first `show` reads the model, so it appears a few frames later.
 `model::bounds(name)` gives its size once read (to sit it on the floor, or to scale
@@ -1820,8 +1852,9 @@ from a later mod in the list wins.
 
 Named here so no one looks for them; each would be a later API version:
 
-- Posing a shown game model (`model_show` draws its bind pose), lighting a mod's own
-  mesh, spawning game objects, playing the game's own motions or effects on demand.
+- Blending a shown game model's motions or posing its bones one by one (`model_play`
+  plays one of its motions), shadows under a mod's meshes, playing the game's effects on
+  demand.
 - The game's own sound effects by id (a mod brings its own clips), and decoding
   compressed sound for a mod (it decodes in its own code and hands over samples).
 - Running other programs: a mod cannot start a tool (a converter, a decoder) on the
@@ -3896,6 +3929,58 @@ pub mod model {
         }
     }
 
+    /// [`play`] flags: the motion loops (past its end it goes round from
+    /// its loop frame; else it holds its last frame).
+    pub const LOOP: i32 = 1;
+    /// [`play`] flags: lit by the area's light, as the game's characters.
+    pub const LIT: i32 = 2;
+
+    /// Draws `name` this tick posed in its own motion `motion` (the slot in
+    /// `obj/<name>.mset`), `time` ticks in (60 a second), with `flags`
+    /// [`LOOP`] and/or [`LIT`]. Its root's own move is taken out: the model
+    /// stays where `transform` puts it. Until the motion is read (a few
+    /// frames) it stands in its bind pose. Host API 1.3.
+    pub fn play(
+        name: &str,
+        transform: &Mat4,
+        motion: u32,
+        time: f32,
+        flags: i32,
+    ) -> Result<(), Error> {
+        // SAFETY: the name's bytes and 16 floats are readable.
+        let r = unsafe {
+            crate::sys::model_play(
+                name.as_ptr(),
+                name.len() as i32,
+                transform.as_ptr(),
+                motion as i32,
+                time,
+                flags,
+            )
+        };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// How long motion `motion` of `name` is, in ticks: `Ok(Some(n))`;
+    /// `Ok(None)` while it is being read (asking starts the read);
+    /// `Err(Error::Missing)` when the model has no such motion. Host API
+    /// 1.3.
+    pub fn motion_length(name: &str, motion: u32) -> Result<Option<u32>, Error> {
+        // SAFETY: the name's bytes are readable.
+        let r = unsafe {
+            crate::sys::model_motion_length(name.as_ptr(), name.len() as i32, motion as i32)
+        };
+        match r {
+            0 => Ok(None),
+            n if n > 0 => Ok(Some(n as u32)),
+            e => Err(Error::of(e as i64)),
+        }
+    }
+
     /// A transform from a place, a yaw (radians about +Y, 0 facing +Z as
     /// the player's) and a uniform scale.
     pub fn place(position: Vec3, yaw: f32, scale: f32) -> Mat4 {
@@ -4163,6 +4248,17 @@ unsafe extern "C" {
 
     // models
     pub fn model_show(name: *const u8, len: i32, matrix: *const f32) -> i32;
+    /// 1.3
+    pub fn model_play(
+        name: *const u8,
+        name_len: i32,
+        matrix: *const f32,
+        motion: i32,
+        time: f32,
+        flags: i32,
+    ) -> i32;
+    /// 1.3
+    pub fn model_motion_length(name: *const u8, name_len: i32, motion: i32) -> i32;
     pub fn model_bounds(name: *const u8, len: i32, out: *mut f32) -> i32;
     pub fn mesh_create(
         vertices: *const u8,

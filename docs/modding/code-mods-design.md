@@ -204,8 +204,9 @@ from a later mod in the list wins.
 
 Named here so no one looks for them; each would be a later API version:
 
-- Posing a shown game model (`model_show` draws its bind pose), lighting a mod's own
-  mesh, spawning game objects, playing the game's own motions or effects on demand.
+- Blending a shown game model's motions or posing its bones one by one (`model_play`
+  plays one of its motions), shadows under a mod's meshes, playing the game's effects on
+  demand.
 - The game's own sound effects by id (a mod brings its own clips), and decoding
   compressed sound for a mod (it decodes in its own code and hands over samples).
 - Running other programs: a mod cannot start a tool (a converter, a decoder) on the

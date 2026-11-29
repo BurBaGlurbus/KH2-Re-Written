@@ -103,6 +103,8 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("attack_sphere", Group::Attack),
     ("model_show", Group::Models),
     ("model_bounds", Group::Models),
+    ("model_play", Group::Models),
+    ("model_motion_length", Group::Models),
     ("mesh_create", Group::Models),
     ("mesh_delete", Group::Models),
     ("mesh_update", Group::Models),
@@ -162,6 +164,8 @@ pub const ADDED: &[(&str, u32)] = &[
     ("sound_game_name", 3),
     ("mouse_position", 3),
     ("mouse_wheel", 3),
+    ("model_play", 3),
+    ("model_motion_length", 3),
 ];
 
 /// The game's own sounds a mod may play by name (`sound_game`): the system
@@ -221,6 +225,11 @@ pub const IO_CHUNK: usize = 64 << 20;
 /// Attack volumes one mod may put in one tick, and their largest size.
 pub const ATTACKS: usize = 16;
 pub const ATTACK_SIZE: f32 = 5000.;
+/// `model_play` flags: 1 loops the motion, 2 lights the model by the
+/// area's light (1.3). The highest motion slot a set may hold.
+pub const MODEL_LOOP: i32 = 1;
+pub const MODEL_LIT: i32 = 2;
+pub const MOTION_SLOTS: i32 = 1024;
 /// Models one mod may show in one tick, and the longest name.
 pub const MODELS: usize = 4;
 pub const MODEL_NAME: usize = 32;
@@ -1264,8 +1273,77 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
             if req.models.len() >= MODELS {
                 return Ok(ERR_LIMIT);
             }
-            req.models.push(frame::ModelDraw { name, matrix });
+            req.models.push(frame::ModelDraw {
+                name,
+                matrix,
+                motion: None,
+                lit: false,
+            });
             Ok(0)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "model_play",
+        |mut c: C<'_>,
+         ptr: i32,
+         len: i32,
+         matrix: i32,
+         slot: i32,
+         time: f32,
+         flags: i32|
+         -> Result<i32> {
+            let Some(name) = read_model_name(&mut c, ptr, len, "model_play")? else {
+                return Ok(ERR_ARG);
+            };
+            let b = read_bytes(&mut c, matrix, 64, "model_play")?;
+            let matrix: [f32; 16] = std::array::from_fn(|i| f32_at(&b, i * 4));
+            if matrix.iter().any(|v| !v.is_finite())
+                || !(0..MOTION_SLOTS).contains(&slot)
+                || !time.is_finite()
+                || flags & !(MODEL_LOOP | MODEL_LIT) != 0
+            {
+                return Ok(ERR_ARG);
+            }
+            let req = &mut c.data_mut().req;
+            if req.models.len() >= MODELS {
+                return Ok(ERR_LIMIT);
+            }
+            req.models.push(frame::ModelDraw {
+                name,
+                matrix,
+                motion: Some(frame::ModelMotion {
+                    slot: slot as u32,
+                    time: time.max(0.),
+                    looped: flags & MODEL_LOOP != 0,
+                }),
+                lit: flags & MODEL_LIT != 0,
+            });
+            Ok(0)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "model_motion_length",
+        |mut c: C<'_>, ptr: i32, len: i32, slot: i32| -> Result<i32> {
+            let Some(name) = read_model_name(&mut c, ptr, len, "model_motion_length")? else {
+                return Ok(ERR_ARG);
+            };
+            if !(0..MOTION_SLOTS).contains(&slot) {
+                return Ok(ERR_ARG);
+            }
+            let key = (name, slot as u32);
+            match c.data().snapshot.motions.get(&key).copied() {
+                Some(Some(ticks)) => Ok(ticks.min(i32::MAX as u32) as i32),
+                Some(None) => Ok(ERR_MISSING),
+                None => {
+                    let req = &mut c.data_mut().req;
+                    if req.motion_loads.len() < MODELS && !req.motion_loads.contains(&key) {
+                        req.motion_loads.push(key);
+                    }
+                    Ok(0)
+                }
+            }
         },
     )?;
     // A mod's own meshes.

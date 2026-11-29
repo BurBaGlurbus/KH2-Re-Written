@@ -9,7 +9,7 @@ use super::debug_menu::DebugMenu;
 use super::enemy_gallery::EnemyGallery;
 use super::room_area::{AreaRes, SceneRoot};
 use super::room_sound::Audio;
-use super::room_spawn::{SoraRig, spawn_model};
+use super::room_spawn::{SoraRig, spawn_model, spawn_skinned_unshadowed};
 use super::room_state::{CameraOnly, Game, SoraRoot};
 use super::{game_over, mission_choice, tutorial_pause};
 use crate::launcher::paint::{Face, Paint};
@@ -71,7 +71,31 @@ const MODEL_NAMES: usize = 64;
 
 /// A game model a code mod shows: read once on a worker thread, posed in
 /// its bind pose, with its bounds (None: the game has no such model).
-type ModelRead = Option<(Arc<super::skateboard_room::PosedModel>, [f32; 6])>;
+type ModelRead = Option<Arc<ReadModel>>;
+
+struct ReadModel {
+    posed: Arc<super::skateboard_room::PosedModel>,
+    bounds: [f32; 6],
+    /// Every vertex as (bone, place in its space) when each follows one
+    /// bone (GPU skinning), and the bind pose's bone matrices.
+    rigid: Option<Vec<(u16, [f32; 3])>>,
+    bind: Vec<Mat4>,
+}
+
+/// One of a game model's motions a mod plays (`model_play`): its bone
+/// matrices for each tick (its root's move taken out, as the field's
+/// townspeople are), and the tick a loop goes back to.
+struct ModMotion {
+    frames: Vec<Vec<Mat4>>,
+    loop_start: usize,
+}
+
+type MotionRead = Option<Arc<ModMotion>>;
+
+/// The most motions code mods may have read in one session, and the most
+/// ticks of one kept.
+const MOTIONS: usize = 64;
+const MOTION_TICKS: u32 = 60 * 60;
 
 /// The game models code mods use (`model_show`, `model_bounds`).
 #[derive(Default)]
@@ -80,10 +104,16 @@ struct ModModels {
     /// What the snapshot tells the mods, and how many reads it counts.
     info: Arc<HashMap<String, Option<[f32; 6]>>>,
     counted: usize,
-    /// This tick's draws: slot, name, transform (column-major).
-    draws: Vec<(usize, String, [f32; 16])>,
-    /// The drawn models: by slot, name and which of that name.
-    holders: HashMap<(usize, String, usize), Entity>,
+    /// The motions read for `model_play`, by model and slot, and what the
+    /// snapshot tells of them.
+    motions: HashMap<(String, u32), Arc<std::sync::OnceLock<MotionRead>>>,
+    motion_info: Arc<HashMap<(String, u32), Option<u32>>>,
+    motions_counted: usize,
+    /// This tick's draws, by slot.
+    draws: Vec<(usize, f::ModelDraw)>,
+    /// The drawn models: by slot, name, which of that name, and whether
+    /// it is skinned (a `model_play` draw).
+    holders: HashMap<(usize, String, usize, bool), Entity>,
 }
 
 /// `obj/<name>.mdlx` from the game's files, in its bind pose.
@@ -98,24 +128,76 @@ fn read_model(source: &data::probe_source::ProbeSource, name: &str) -> ModelRead
     }
     let mut model = models.remove(0);
     model.merge_parts_by_texture();
-    let pose: Vec<Vec3> = model
+    let bind_pose = model
         .skinning
         .bind_pose(data::model_pose::PoseProfile::Legacy)
-        .ok()?
+        .ok()?;
+    let pose: Vec<Vec3> = bind_pose
         .position_bits
         .iter()
         .map(|p| Vec3::from_array(p.map(f32::from_bits)))
         .collect();
+    let bind = bind_pose
+        .matrix_bits
+        .iter()
+        .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
+        .collect();
+    let rigid = model.skinning.rigid();
     let (lo, hi) = pose.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| {
         (lo.min(*p), hi.max(*p))
     });
     if pose.is_empty() || !lo.is_finite() || !hi.is_finite() {
         return None;
     }
-    Some((
-        Arc::new(super::skateboard_room::PosedModel { model, pose }),
-        [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z],
-    ))
+    Some(Arc::new(ReadModel {
+        posed: Arc::new(super::skateboard_room::PosedModel { model, pose }),
+        bounds: [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z],
+        rigid,
+        bind,
+    }))
+}
+
+/// Motion `slot` of `obj/<name>.mset`, for the model `obj/<name>.mdlx`:
+/// its bone matrices for each tick (as the field's townspeople's,
+/// `field_npcs::load_npc`).
+fn read_motion(source: &data::probe_source::ProbeSource, name: &str, slot: u32) -> MotionRead {
+    let model = read_model(source, name)?;
+    let library = data::path_lookup::Library::open(source).ok()?;
+    let found = library.find(&format!("obj/{name}.mset"))?;
+    let selected = data::motion::read_slots(
+        source,
+        found.index,
+        found.ordinal,
+        found.name_hash,
+        &[slot as usize],
+    )
+    .ok()?;
+    let sel = selected.first()?;
+    let (clip, key_start) = super::clip_poses::clip_for(sel).ok()?;
+    let mut frames = Vec::new();
+    for offset in 0..=clip.end.min(MOTION_TICKS) {
+        let (pose, evaluated) = model
+            .posed
+            .model
+            .skinning
+            .sample_evaluated(&sel.motion, (key_start + offset) as f32)
+            .ok()?;
+        let r = Vec3::from_array(evaluated.root_translation).extend(0.);
+        frames.push(
+            pose.matrix_bits
+                .iter()
+                .map(|m| {
+                    let mut m = Mat4::from_cols_array(&m.map(f32::from_bits));
+                    m.w_axis -= r;
+                    m
+                })
+                .collect(),
+        );
+    }
+    Some(Arc::new(ModMotion {
+        loop_start: (clip.loop_start as usize).min(frames.len().saturating_sub(1)),
+        frames,
+    }))
 }
 
 impl ModModels {
@@ -132,10 +214,10 @@ impl ModModels {
             .spawn(move || {
                 let read = read_model(&source, &owned);
                 match &read {
-                    Some((m, b)) => eprintln!(
+                    Some(m) => eprintln!(
                         "Code mods: model obj/{owned}.mdlx read ({} vertices, bounds {:?}).",
-                        m.pose.len(),
-                        b
+                        m.posed.pose.len(),
+                        m.bounds
                     ),
                     None => {
                         eprintln!("Code mods: obj/{owned}.mdlx is not a model in the game's files.")
@@ -150,6 +232,57 @@ impl ModModels {
         }
     }
 
+    /// Starts reading motion `slot` of `name` once.
+    fn want_motion(
+        &mut self,
+        source: &Arc<data::probe_source::ProbeSource>,
+        name: &str,
+        slot: u32,
+    ) {
+        let key = (name.to_owned(), slot);
+        if self.motions.contains_key(&key) || self.motions.len() >= MOTIONS {
+            return;
+        }
+        let cell = Arc::new(std::sync::OnceLock::new());
+        self.motions.insert(key.clone(), cell.clone());
+        let (source, owned) = (source.clone(), name.to_owned());
+        let spawned = std::thread::Builder::new()
+            .name(format!("mod motion {name} {slot}"))
+            .spawn(move || {
+                let read = read_motion(&source, &owned, slot);
+                match &read {
+                    Some(m) => eprintln!(
+                        "Code mods: motion {slot} of obj/{owned}.mset read ({} ticks).",
+                        m.frames.len()
+                    ),
+                    None => eprintln!("Code mods: obj/{owned}.mset has no motion {slot}."),
+                }
+                let _ = cell.set(read);
+            });
+        if spawned.is_err()
+            && let Some(cell) = self.motions.get(&key)
+        {
+            let _ = cell.set(None);
+        }
+    }
+
+    /// The snapshot's motion list, rebuilt when a read has ended.
+    fn motion_info(&mut self) -> Arc<HashMap<(String, u32), Option<u32>>> {
+        let done = self.motions.values().filter(|c| c.get().is_some()).count();
+        if done != self.motions_counted {
+            self.motions_counted = done;
+            self.motion_info = Arc::new(
+                self.motions
+                    .iter()
+                    .filter_map(|(k, c)| {
+                        Some((k.clone(), c.get()?.as_ref().map(|m| m.frames.len() as u32)))
+                    })
+                    .collect(),
+            );
+        }
+        self.motion_info.clone()
+    }
+
     /// The snapshot's model list, rebuilt when a read has ended.
     fn info(&mut self) -> Arc<HashMap<String, Option<[f32; 6]>>> {
         let done = self.reads.values().filter(|c| c.get().is_some()).count();
@@ -158,7 +291,7 @@ impl ModModels {
             self.info = Arc::new(
                 self.reads
                     .iter()
-                    .filter_map(|(n, c)| Some((n.clone(), c.get()?.as_ref().map(|r| r.1))))
+                    .filter_map(|(n, c)| Some((n.clone(), c.get()?.as_ref().map(|r| r.bounds))))
                     .collect(),
             );
         }
@@ -656,6 +789,7 @@ pub fn tick(
         events,
         canvas: [640. - 640. * widen, 0., 640. + 640. * widen, 720.],
         models: h.models.info(),
+        motions: h.models.motion_info(),
         mouse: std::mem::take(&mut h.mouse),
         pointer: h.pointer,
         wheel: std::mem::take(&mut h.wheel),
@@ -668,6 +802,7 @@ pub fn tick(
     let mut draws = Vec::new();
     let mut mesh_draws = Vec::new();
     let mut wanted = Vec::new();
+    let mut wanted_motions = Vec::new();
     code::with(|rt| {
         rt.tick(&snapshot);
         slots = rt.slots.len();
@@ -683,9 +818,15 @@ pub fn tick(
                     None => attacks.push((key, atkp, vec![sphere])),
                 }
             }
-            draws.extend(r.models.iter().map(|m| (slot, m.name.clone(), m.matrix)));
+            draws.extend(r.models.iter().map(|m| (slot, m.clone())));
             wanted.extend(r.models.iter().map(|m| m.name.clone()));
             wanted.extend(r.model_loads.iter().cloned());
+            wanted_motions.extend(
+                r.models
+                    .iter()
+                    .filter_map(|m| Some((m.name.clone(), m.motion?.slot))),
+            );
+            wanted_motions.extend(r.motion_loads.iter().cloned());
             mesh_draws.extend(r.mesh_draws.iter().map(|d| (slot, *d)));
             h.meshes
                 .extend(std::mem::take(&mut r.meshes).into_iter().map(|m| (slot, m)));
@@ -723,6 +864,9 @@ pub fn tick(
     h.hud = hud;
     for name in &wanted {
         h.models.want(&gallery.source, name);
+    }
+    for (name, slot) in &wanted_motions {
+        h.models.want_motion(&gallery.source, name, *slot);
     }
     h.models.draws = draws;
     h.mesh_draws = mesh_draws;
@@ -882,6 +1026,8 @@ pub fn models(
     mut images: ResMut<Assets<Image>>,
     root: Option<Res<SceneRoot>>,
     mut holders: Query<(&mut Transform, &mut Visibility), With<ModModel>>,
+    mut skins: Query<&mut visual::skin::SkinPose, With<ModModel>>,
+    lit: Query<(), (With<ModModel>, With<visual::actor_light::LitActor>)>,
 ) {
     let m = &mut hooks.models;
     if m.draws.is_empty() && m.holders.is_empty() {
@@ -890,15 +1036,21 @@ pub fn models(
     // Holders gone with a room's reload are made again.
     m.holders.retain(|_, e| holders.contains(*e));
     let mut used = std::collections::HashSet::new();
-    let mut nth: HashMap<(usize, &str), usize> = HashMap::new();
-    for (slot, name, matrix) in &m.draws {
-        let n = nth.entry((*slot, name.as_str())).or_default();
-        let id = (*slot, name.clone(), *n);
-        *n += 1;
-        let Some(Some((model, _))) = m.reads.get(name).and_then(|c| c.get()) else {
+    let mut nth: HashMap<(usize, &str, bool), usize> = HashMap::new();
+    for (slot, draw) in &m.draws {
+        let name = &draw.name;
+        let Some(Some(read)) = m.reads.get(name).and_then(|c| c.get()) else {
             continue;
         };
-        let transform = Transform::from_matrix(Mat4::from_cols_array(matrix));
+        // A played motion is skinned on the GPU; without GPU skinning (or
+        // for a model whose vertices follow several bones) it stands in
+        // its bind pose.
+        let rigid = read.rigid.as_ref().filter(|_| visual::skin::enabled());
+        let skinned = draw.motion.is_some() && rigid.is_some();
+        let n = nth.entry((*slot, name.as_str(), skinned)).or_default();
+        let id = (*slot, name.clone(), *n, skinned);
+        *n += 1;
+        let transform = Transform::from_matrix(Mat4::from_cols_array(&draw.matrix));
         let entity = match m.holders.get(&id) {
             Some(&e) => {
                 if let Ok((mut t, mut v)) = holders.get_mut(e) {
@@ -912,19 +1064,74 @@ pub fn models(
                 let holder = commands
                     .spawn((ModModel, ChildOf(root.0), transform, Visibility::Visible))
                     .id();
-                spawn_model(
-                    &mut commands,
-                    &model.model,
-                    &model.pose,
-                    holder,
-                    &mut meshes,
-                    &mut materials,
-                    &mut images,
-                );
+                match rigid.filter(|_| skinned) {
+                    Some(rigid) => {
+                        commands
+                            .entity(holder)
+                            .insert(visual::skin::SkinPose::new(read.bind.clone()));
+                        spawn_skinned_unshadowed(
+                            &mut commands,
+                            &read.posed.model,
+                            rigid,
+                            holder,
+                            &mut meshes,
+                            &mut materials,
+                            &mut images,
+                        );
+                    }
+                    None => {
+                        spawn_model(
+                            &mut commands,
+                            &read.posed.model,
+                            &read.posed.pose,
+                            holder,
+                            &mut meshes,
+                            &mut materials,
+                            &mut images,
+                        );
+                    }
+                }
                 m.holders.insert(id, holder);
                 holder
             }
         };
+        // Lit by the area's light (`model_play` flag 2), as the game's
+        // characters are; the others keep their own colours.
+        if draw.lit && !lit.contains(entity) {
+            commands
+                .entity(entity)
+                .insert(visual::actor_light::LitActor::default());
+        }
+        // This tick's frame of its motion (the bind pose until it is read).
+        if let Some(motion) = draw.motion.filter(|_| skinned)
+            && let Ok(mut skin) = skins.get_mut(entity)
+        {
+            let played = m
+                .motions
+                .get(&(name.clone(), motion.slot))
+                .and_then(|c| c.get())
+                .and_then(|r| r.clone());
+            let frame = match &played {
+                Some(p) if !p.frames.is_empty() => {
+                    let last = p.frames.len() - 1;
+                    let t = motion.time as usize;
+                    let i = if t <= last {
+                        t
+                    } else if motion.looped {
+                        let span = last + 1 - p.loop_start;
+                        p.loop_start + (t - p.loop_start) % span.max(1)
+                    } else {
+                        last
+                    };
+                    &p.frames[i]
+                }
+                _ => &read.bind,
+            };
+            if skin.matrices.len() == frame.len() && skin.matrices != *frame {
+                skin.matrices.clone_from(frame);
+                skin.revision = skin.revision.wrapping_add(1);
+            }
+        }
         used.insert(entity);
     }
     for &e in m.holders.values() {

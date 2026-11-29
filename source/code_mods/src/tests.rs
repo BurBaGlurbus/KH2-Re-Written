@@ -940,3 +940,56 @@ fn hit_event_fields() {
     // kind 7 + c (-3) × -10 = 37; x 40 + guarded 1 = 41.
     assert_eq!((r.hp, r.mp), (Some(37), Some(41)));
 }
+
+/// `model_play` asks for a posed draw (its motion, time, loop and light);
+/// `model_motion_length` asks for the read, then gives the length.
+#[test]
+fn model_play_and_motion_length() {
+    let wat = r#"(module
+      (import "kh2" "model_play" (func $play (param i32 i32 i32 i32 f32 i32) (result i32)))
+      (import "kh2" "model_motion_length" (func $len (param i32 i32 i32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "P_EX100")
+      (data (i32.const 100) "\00\00\80\3f\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\80\3f\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\80\3f\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\80\3f")
+      (func (export "kh2_tick")
+        (call $hp (i32.sub
+          (call $play (i32.const 0) (i32.const 7) (i32.const 100) (i32.const 3) (f32.const 12.5) (i32.const 3))
+          (i32.mul (call $play (i32.const 0) (i32.const 7) (i32.const 100) (i32.const 3) (f32.const 0) (i32.const 4)) (i32.const 10))))
+        (call $mp (i32.add (i32.const 1000) (call $len (i32.const 0) (i32.const 7) (i32.const 3))))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "play",
+        wat,
+        spec(&[Group::Models, Group::Control], 16, 16),
+    )]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    let (_, r) = rt.requests().next().expect("running");
+    // 0 - (-1 × 10): the second call's flag 4 is refused.
+    assert_eq!((r.hp, r.mp), (Some(10), Some(1000)));
+    assert_eq!(r.models.len(), 1);
+    let m = &r.models[0];
+    assert_eq!(
+        (m.name.as_str(), m.lit, m.motion),
+        (
+            "P_EX100",
+            true,
+            Some(frame::ModelMotion {
+                slot: 3,
+                time: 12.5,
+                looped: true
+            })
+        )
+    );
+    assert_eq!(r.motion_loads, [("P_EX100".to_owned(), 3)]);
+    let motions = [(("P_EX100".to_owned(), 3), Some(90))]
+        .into_iter()
+        .collect();
+    rt.tick(&Arc::new(Snapshot {
+        tick: 1,
+        motions: Arc::new(motions),
+        ..Default::default()
+    }));
+    assert_eq!(rt.requests().next().expect("running").1.mp, Some(1090));
+}

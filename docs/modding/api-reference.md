@@ -541,8 +541,28 @@ min x, y, z, max x, y, z (6 × `f32`) and returns 1. 0 while it is being read (a
 starts the read; ask again a later tick), `-4` when the game has no such model,
 `-1` a bad name.
 
+### `model_play(name_ptr, name_len, matrix_ptr, motion, time: f32, flags) -> i32` — 1.3
+Draws the model this tick as `model_show` does, posed in one of its own motions:
+`motion` is the slot in the model's `obj/<name>.mset` (0 is usually its idle), `time` how
+far in, in ticks (60 a second). `flags` 1 loops it (past its end it goes round from the
+motion's own loop frame; without 1 it holds its last frame), 2 lights it by the area's
+light under it, as the game's characters are lit. The model's own root move is taken
+out: it stays where the matrix puts it. The first use of a motion reads it on a worker
+thread; until then (and for a motion the model does not have, which the log names) the
+model stands in its bind pose. Posing needs the GPU skinning path (the default; with
+`KH2RW_CPU_SKIN` set, or for a model whose corners follow more than one bone, it stays
+in its bind pose). It counts toward the 4 models a tick. 0, `-1` (a bad name, a matrix or
+time not finite, a slot past 1023, other flags), `-3` past 4 models.
+
+### `model_motion_length(name_ptr, name_len, motion) -> i32` — 1.3
+How many ticks motion `motion` of the model lasts. 0 while it is being read (asking starts
+the read: ask again a later tick), `-4` when the model has no such motion, `-1` a bad
+name or slot.
+
 SDK: `model::show(name, &matrix)`, `model::bounds(name) -> Result<Option<(min, max)>>`,
-`model::place(position, yaw, scale) -> Mat4`.
+`model::place(position, yaw, scale) -> Mat4`, `model::play(name, &matrix, motion, time,
+model::LOOP | model::LIT)` (1.3), `model::motion_length(name, motion) -> Result<Option<u32>>`
+(1.3).
 
 ### `mesh_create(vertices, vertex_count, indices, index_count, width, height, rgba) -> i32` — 1.2
 A mesh of the mod's own: `vertex_count` vertices of 36 bytes each (position x, y, z,
@@ -684,9 +704,9 @@ work per tick. The Mods screen shows each mod's mean tick time.
 
 ## Not in v1
 
-Posing or animating a shown game model (`model_show` draws its bind pose; a mod's own
-mesh can be moved vertex by vertex with `mesh_update`), lighting or shadows on a mod's
-mesh, model files from the mod itself (a mod builds its meshes in code, or decodes a
+Blending two motions of a shown game model or posing its bones one by one
+(`model_play` plays one motion; a mod's own mesh can be moved vertex by vertex with
+`mesh_update`), shadows under a mod's mesh or model, model files from the mod itself (a mod builds its meshes in code, or decodes a
 file it carries or `needs`), spawning objects or enemies, the game's own motions,
 effects and sound effects by id, decoding compressed sound (a mod decodes in its own
 code and hands `sound_create` or `stream_push` the samples), party members, Drive forms
