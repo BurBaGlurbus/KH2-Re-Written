@@ -212,7 +212,8 @@ Named here so no one looks for them; each would be a later API version:
 - Running other programs: a mod cannot start a tool (a converter, a decoder) on the
   player's PC.
 - Party members' state and control; Drive forms, magic and commands by id.
-- Menus, the camp, saves and story flags.
+- Menus and the camp; save files themselves (the progress in them is the `save` group,
+  1.3).
 - Rebinding a mod's keys from a screen (bindings are fixed by the mod).
 - Drawing, playing sound or taking control on the title, the world map, cutscenes or
   the Gummi Ship: mods are ticked there (1.3, `screen`), but only the field takes what

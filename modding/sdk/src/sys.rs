@@ -196,6 +196,26 @@ unsafe extern "C" {
     pub fn mesh_show(id: i32, matrix: *const f32, flags: i32) -> i32;
 
     // settings
+    /// 1.3
+    pub safe fn munny() -> i32;
+    /// 1.3
+    pub safe fn munny_set(n: i32) -> i32;
+    /// 1.3
+    pub safe fn item_count(id: i32) -> i32;
+    /// 1.3
+    pub safe fn item_set(id: i32, count: i32) -> i32;
+    /// 1.3
+    pub fn ability_slots(out: *mut u16, cap: i32) -> i32;
+    /// 1.3
+    pub safe fn ability_slot_set(index: i32, value: i32) -> i32;
+    /// 1.3
+    pub fn drive_gauge(out: *mut i32) -> i32;
+    /// 1.3
+    pub safe fn drive_gauge_set(level: i32, max: i32) -> i32;
+    /// 1.3
+    pub safe fn story_flag(flag: i32) -> i32;
+    /// 1.3
+    pub safe fn story_flag_set(flag: i32, on: i32) -> i32;
     pub fn settings_get(id: *const u8, len: i32) -> i32;
     pub fn settings_text(id: *const u8, len: i32, out: *mut u8, cap: i32) -> i32;
 }

@@ -391,6 +391,25 @@ if over && input::key_pressed(Key::MouseLeft) {
 The pointer is in the HUD's own canvas units, so the same numbers draw the button and
 test it.
 
+## Give the player something (`save`)
+
+`mod.json`: `"permissions": ["save", ...]`, `"api": "1.3"` (the Mods screen warns about
+this permission: a save keeps what the mod changed).
+
+```rust
+// a reward for a challenge the mod runs
+if self.won && !self.paid {
+    if let Some(m) = save::munny() {
+        self.paid = save::set_munny(m + 500).is_ok();
+    }
+    let potions = save::item_count(self.potion_id).unwrap_or(0);
+    let _ = save::set_item(self.potion_id, potions.saturating_add(1).min(99));
+}
+```
+
+A change is taken only while the field runs; in a menu it returns `Err`, so try again a
+later tick.
+
 ## A loading step (no permission)
 
 Work that cannot be split across ticks (building a level when the player starts

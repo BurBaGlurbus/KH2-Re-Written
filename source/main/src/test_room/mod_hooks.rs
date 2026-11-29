@@ -344,6 +344,9 @@ pub struct ModHooks {
     /// does now.
     capture: bool,
     captured: bool,
+    /// The mods' changes to the game's progress this tick (`save` group),
+    /// with the slot that asked.
+    save_ops: Vec<(usize, f::SaveOp)>,
 }
 
 /// The conditions `camp_menu::field_running` checks.
@@ -549,6 +552,7 @@ pub fn tick(
     area: Option<Res<AreaRes>>,
     gallery: Res<EnemyGallery>,
     minigames: Option<Res<super::minigame_room::Minigames>>,
+    camp: Option<Res<CampRes>>,
     camera: Query<(&Transform, &Projection), CameraOnly>,
     root: Query<&Transform, With<SoraRoot>>,
     rig: Option<Res<SoraRig>>,
@@ -782,10 +786,30 @@ pub fn tick(
     } else {
         f::screen::FIELD
     };
+    // The game's progress for the `save` group (host API 1.3).
+    let save = Some(f::SaveView {
+        munny: game.enemy.as_ref().map(|rt| rt.munny),
+        items: Arc::new(
+            game.items
+                .as_ref()
+                .map(|i| i.stock.clone())
+                .or_else(|| camp.as_ref().map(|c| c.stock.clone()))
+                .unwrap_or_default(),
+        ),
+        abilities: Arc::new(game.sora_record.ability_slots.clone()),
+        drive: {
+            let d = &game.sora.player.drive;
+            [d.partial, d.level, d.max]
+        },
+        story: area
+            .as_ref()
+            .map(|a| Arc::new(a.source.progress().words().to_vec())),
+    });
     let snapshot = Arc::new(Snapshot {
         tick: game.tick,
         field: state,
         screen,
+        save,
         keys,
         pad,
         player: Some(player),
@@ -860,6 +884,8 @@ pub fn tick(
             );
             h.sounds
                 .extend(std::mem::take(&mut r.sounds).into_iter().map(|s| (slot, s)));
+            h.save_ops
+                .extend(std::mem::take(&mut r.save).into_iter().map(|s| (slot, s)));
         }
         for (i, s) in rt.slots.iter().enumerate() {
             if !rt.running(i) && matches!(s.status, code_mods::Status::Off(_)) {
@@ -911,6 +937,86 @@ pub fn tick(
     if let Some(mp) = merged.mp {
         let mp = mp.min(game.sora.player.mp.max);
         game.sora.player.mp.cur = mp;
+    }
+}
+
+/// [Rewrite] The mods' changes to the game's progress (`save` group, host
+/// API 1.3), after their tick, in the order asked: munny, the stock (the
+/// room's and the camp's), Sora's ability slots (then his abilities are
+/// rebuilt, as the camp does when it closes), the Drive gauge and story
+/// flags (a flag set runs its script, as when the game sets it). Each is
+/// logged. A save made later keeps them.
+pub fn apply_save(
+    mut hooks: ResMut<ModHooks>,
+    mut game: ResMut<Game>,
+    mut camp: Option<ResMut<CampRes>>,
+    mut area: Option<ResMut<AreaRes>>,
+) {
+    if hooks.save_ops.is_empty() {
+        return;
+    }
+    let names: Vec<String> =
+        code::with(|rt| rt.slots.iter().map(|s| s.id.clone()).collect()).unwrap_or_default();
+    let mut abilities = false;
+    for (slot, op) in std::mem::take(&mut hooks.save_ops) {
+        match op {
+            f::SaveOp::Munny(n) => {
+                if let Some(rt) = game.enemy.as_mut() {
+                    rt.munny = n;
+                }
+            }
+            f::SaveOp::Item(id, n) => {
+                let put = |stock: &mut std::collections::BTreeMap<u16, u8>| {
+                    if n == 0 {
+                        stock.remove(&id);
+                    } else {
+                        stock.insert(id, n);
+                    }
+                };
+                if let Some(i) = game.items.as_mut() {
+                    put(&mut i.stock);
+                }
+                if let Some(c) = camp.as_mut() {
+                    put(&mut c.stock);
+                }
+            }
+            f::SaveOp::AbilitySlot(i, v) => {
+                let i = i as usize;
+                let slots = &mut game.sora_record.ability_slots;
+                if slots.len() < code_mods::frame::ABILITY_SLOTS {
+                    slots.resize(code_mods::frame::ABILITY_SLOTS, 0);
+                }
+                slots[i] = v;
+                if let Some(c) = camp.as_mut() {
+                    if c.ability_slots.len() <= i {
+                        c.ability_slots.resize(i + 1, 0);
+                    }
+                    c.ability_slots[i] = v;
+                }
+                abilities = true;
+            }
+            f::SaveOp::Drive(level, max) => {
+                let d = &mut game.sora.player.drive;
+                d.max = max;
+                d.level = level.min(max);
+            }
+            f::SaveOp::StoryFlag(flag, on) => {
+                if let Some(a) = area.as_mut() {
+                    let p = a.source.progress_mut();
+                    if on { p.set(flag) } else { p.clear(flag) }
+                }
+            }
+        }
+        let tick = game.tick;
+        let name = names.get(slot).cloned().unwrap_or_default();
+        game.event(
+            serde_json::json!({"event":"mod_save","tick":tick,"mod":name,
+            "change":format!("{op:?}")}),
+        );
+    }
+    if abilities {
+        let slots = game.sora_record.ability_slots.clone();
+        super::drive_room::rebuild_abilities(&mut game, Some(&slots));
     }
 }
 
@@ -1916,6 +2022,7 @@ pub fn add(app: &mut crate::host::PartApp) {
             FixedUpdate,
             (
                 tick.after(RoomSet::ReadPad).before(RoomSet::CampTick),
+                apply_save.after(tick).before(RoomSet::CampTick),
                 after_move
                     .after(RoomSet::SoraMove)
                     .before(RoomSet::SummonTick),

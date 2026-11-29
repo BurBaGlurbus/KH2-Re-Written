@@ -94,7 +94,8 @@
           "cache",
           "attack",
           "models",
-          "settings"
+          "settings",
+          "save"
         ]
       }
     },

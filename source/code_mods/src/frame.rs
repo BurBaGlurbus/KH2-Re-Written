@@ -360,6 +360,55 @@ pub struct Snapshot {
     pub pointer: Option<[f32; 2]>,
     /// The wheel's turn since the last tick, in lines (up positive).
     pub wheel: f32,
+    /// The game's progress as the field holds it (the `save` group, host
+    /// API 1.3); None off the field.
+    pub save: Option<SaveView>,
+}
+
+/// What the `save` group reads (host API 1.3).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SaveView {
+    /// None in a room with no battle state (the test room's arena).
+    pub munny: Option<u32>,
+    /// The item stock: item number and count.
+    pub items: Arc<std::collections::BTreeMap<u16, u8>>,
+    /// Sora's 80 ability slots: the ability number, 0x8000 when equipped.
+    pub abilities: Arc<Vec<u16>>,
+    /// The Drive gauge: the part of a bar filled (0..100), full bars, bars.
+    pub drive: [u8; 3],
+    /// The story flags' words (`story_flag`), None without an area.
+    pub story: Option<Arc<Vec<u32>>>,
+}
+
+impl SaveView {
+    /// A story flag, as the game tests it (area::progress::Progress::test:
+    /// the flag's world in bits 10 up, eight words a world).
+    pub fn story_flag(&self, flag: u32) -> Option<bool> {
+        let words = self.story.as_ref()?;
+        if flag == 0xffff {
+            return Some(false);
+        }
+        let w = (flag as i32 >> 10) as usize * 8 + ((flag & 0x3ff) >> 5) as usize;
+        Some(words.get(w).is_some_and(|v| v & (1 << (flag & 0x1f)) != 0))
+    }
+}
+
+/// Sora's ability slots, as the game keeps them.
+pub const ABILITY_SLOTS: usize = 80;
+
+/// A change to the game's progress a mod asks for (`save` group).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveOp {
+    Munny(u32),
+    /// Item number, count (0 takes it out of the stock).
+    Item(u16, u8),
+    /// Ability slot (0..80), its value (ability number | 0x8000 equipped).
+    AbilitySlot(u8, u16),
+    /// Full bars, bars (the part of a bar filled stays).
+    Drive(u8, u8),
+    /// A story flag set (its script runs, as when the game sets it) or
+    /// cleared.
+    StoryFlag(u32, bool),
 }
 
 impl Snapshot {
@@ -600,6 +649,9 @@ pub struct Requests {
     pub textures: Vec<TextureOp>,
     pub sounds: Vec<SoundOp>,
     pub meshes: Vec<MeshOp>,
+    /// Changes to the game's progress, in the order asked (taken each
+    /// field tick; off the field none can be asked).
+    pub save: Vec<SaveOp>,
 }
 
 impl Requests {
@@ -667,6 +719,7 @@ impl Requests {
         self.models.clear();
         self.model_loads.clear();
         self.motion_loads.clear();
+        self.save.clear();
         self.mesh_draws.clear();
         self.hud.clear();
     }

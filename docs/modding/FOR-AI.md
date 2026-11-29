@@ -1074,6 +1074,40 @@ from running, with the reason on the Mods screen.
 
 ---
 
+### Save (`save`) — 1.3
+
+The game's progress: munny, the item stock, Sora's ability slots, the Drive gauge and
+story flags. **A save the player makes afterwards keeps what a mod changed**, so the Mods
+screen shows a mod with this permission with a warning in its colour. Reads answer in the
+field (`-2` off it, or in a room without that state, such as the test room's arena for
+munny). Changes are taken only while the field runs (`-2` in a menu, a load, a cutscene or
+off the field), applied after the mod's tick in the order asked, and written to the log
+(`mod_save`).
+
+| Function | Does |
+| --- | --- |
+| `munny() -> i32` | munny, `-2` none |
+| `munny_set(n) -> i32` | sets it (kept to 0..999,999) |
+| `item_count(id) -> i32` | how many of item `id` (the game's item number) the stock holds |
+| `item_set(id, count) -> i32` | sets that (0..99; 0 takes the item out); the room's stock and the camp's |
+| `ability_slots(out, cap) -> i32` | writes Sora's 80 ability slots (`u16` each: the ability number, bit 15 equipped, 0 empty); how many written |
+| `ability_slot_set(index, value) -> i32` | writes slot `index` (0..79); his abilities are rebuilt from the slots as when the camp menu closes |
+| `drive_gauge(out) -> i32` | writes 3 × `i32`: the part of a bar filled, full bars, bars; returns 1 |
+| `drive_gauge_set(level, max) -> i32` | full bars and bars (`level` ≤ `max` ≤ 9; `-1` else) |
+| `story_flag(flag) -> i32` | 1 set, 0 not, `-2` without an area |
+| `story_flag_set(flag, on) -> i32` | sets a story flag (its script runs, as when the game sets it) or clears it (nothing runs) |
+
+Changing story flags can put a world in a state the game never reaches on its own: change
+only flags whose meaning you know. Numbers are the game's own (item numbers, ability
+numbers, flag numbers); the API does not name them.
+
+SDK: `save::munny()`, `save::set_munny(n)`, `save::item_count(id)`, `save::set_item(id,
+n)`, `save::ability_slots()`, `save::set_ability_slot(i, v)`, `save::EQUIPPED`,
+`save::drive_gauge()`, `save::set_drive_gauge(level, max)`, `save::story_flag(f)`,
+`save::set_story_flag(f, on)`.
+
+---
+
 ### Limits
 
 | Limit | Default | Most (`"limits"` in mod.json) | Past it |
@@ -1502,6 +1536,25 @@ if over && input::key_pressed(Key::MouseLeft) {
 The pointer is in the HUD's own canvas units, so the same numbers draw the button and
 test it.
 
+### Give the player something (`save`)
+
+`mod.json`: `"permissions": ["save", ...]`, `"api": "1.3"` (the Mods screen warns about
+this permission: a save keeps what the mod changed).
+
+```rust
+// a reward for a challenge the mod runs
+if self.won && !self.paid {
+    if let Some(m) = save::munny() {
+        self.paid = save::set_munny(m + 500).is_ok();
+    }
+    let potions = save::item_count(self.potion_id).unwrap_or(0);
+    let _ = save::set_item(self.potion_id, potions.saturating_add(1).min(99));
+}
+```
+
+A change is taken only while the field runs; in a menu it returns `Err`, so try again a
+later tick.
+
 ### A loading step (no permission)
 
 Work that cannot be split across ticks (building a level when the player starts
@@ -1917,7 +1970,8 @@ Named here so no one looks for them; each would be a later API version:
 - Running other programs: a mod cannot start a tool (a converter, a decoder) on the
   player's PC.
 - Party members' state and control; Drive forms, magic and commands by id.
-- Menus, the camp, saves and story flags.
+- Menus and the camp; save files themselves (the progress in them is the `save` group,
+  1.3).
 - Rebinding a mod's keys from a screen (bindings are fixed by the mod).
 - Drawing, playing sound or taking control on the title, the world map, cutscenes or
   the Gummi Ship: mods are ticked there (1.3, `screen`), but only the field takes what
@@ -2261,7 +2315,8 @@ bytes written by `modding/samples/make_wasm.py` (their text form is in its comme
           "cache",
           "attack",
           "models",
-          "settings"
+          "settings",
+          "save"
         ]
       }
     },
@@ -4198,12 +4253,91 @@ pub mod settings {
 /// Everything a mod usually needs: `use kh2mod::prelude::*;`. Every
 /// module of the API is here by name (`camera::look_at(..)`,
 /// `mesh::Mesh::new(..)`), so a mod rarely needs another `use kh2mod::..`.
+/// The game's progress (permission `save`, host API 1.3): munny, the item
+/// stock, Sora's ability slots, the Drive gauge and story flags. Reads work
+/// in the field; changes are taken while the field runs (not in a menu or a
+/// load) and applied after the tick. A save the player makes afterwards
+/// keeps them, so the Mods screen warns about this permission. `Err(None)`
+/// is "not now" (off the field, a menu, a room without that state).
+pub mod save {
+    use crate::Error;
+
+    fn done(r: i32) -> Result<(), Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Munny; None in a room with no battle state.
+    pub fn munny() -> Option<u32> {
+        let n = crate::sys::munny();
+        (n >= 0).then_some(n as u32)
+    }
+    /// Sets munny (kept to 0..999,999).
+    pub fn set_munny(n: u32) -> Result<(), Error> {
+        done(crate::sys::munny_set(n.min(i32::MAX as u32) as i32))
+    }
+    /// How many of item `id` (the game's item number) the stock holds.
+    pub fn item_count(id: u16) -> Option<u8> {
+        let n = crate::sys::item_count(id as i32);
+        (n >= 0).then_some(n as u8)
+    }
+    /// Sets how many of item `id` the stock holds (0..99; 0 takes it out).
+    pub fn set_item(id: u16, count: u8) -> Result<(), Error> {
+        done(crate::sys::item_set(id as i32, count as i32))
+    }
+    /// Sora's 80 ability slots: the ability number, [`EQUIPPED`] set when
+    /// it is equipped, 0 for an empty slot.
+    pub fn ability_slots() -> Option<Vec<u16>> {
+        let mut out = vec![0u16; 80];
+        // SAFETY: 80 writable u16.
+        let n = unsafe { crate::sys::ability_slots(out.as_mut_ptr(), out.len() as i32) };
+        (n >= 0).then(|| {
+            out.truncate(n as usize);
+            out
+        })
+    }
+    /// An ability slot's bit for "equipped".
+    pub const EQUIPPED: u16 = 0x8000;
+    /// Writes ability slot `index` (0..80); Sora's abilities are rebuilt
+    /// from the slots, as when the camp menu closes.
+    pub fn set_ability_slot(index: u8, value: u16) -> Result<(), Error> {
+        done(crate::sys::ability_slot_set(index as i32, value as i32))
+    }
+    /// The Drive gauge: (the part of a bar filled, full bars, bars).
+    pub fn drive_gauge() -> Option<(u8, u8, u8)> {
+        let mut d = [0i32; 3];
+        // SAFETY: three writable i32.
+        (unsafe { crate::sys::drive_gauge(d.as_mut_ptr()) } == 1)
+            .then_some((d[0] as u8, d[1] as u8, d[2] as u8))
+    }
+    /// Sets the gauge's full bars and its bars (`level` <= `max` <= 9).
+    pub fn set_drive_gauge(level: u8, max: u8) -> Result<(), Error> {
+        done(crate::sys::drive_gauge_set(level as i32, max as i32))
+    }
+    /// A story flag (the game's flag number); None without an area.
+    pub fn story_flag(flag: u32) -> Option<bool> {
+        match crate::sys::story_flag(flag as i32) {
+            n if n < 0 => None,
+            n => Some(n != 0),
+        }
+    }
+    /// Sets (its script runs, as when the game sets it) or clears a story
+    /// flag. Changing the story can leave a world in a state the game never
+    /// reaches by itself: change only flags you know.
+    pub fn set_story_flag(flag: u32, on: bool) -> Result<(), Error> {
+        done(crate::sys::story_flag_set(flag as i32, on as i32))
+    }
+}
+
 pub mod prelude {
     pub use crate::events::{self, Event, Who};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, enemies, export_mod,
-        hud, log, mesh, model, needs, player, settings, sound, world,
+        hud, log, mesh, model, needs, player, save, settings, sound, world,
     };
 }
 ```
@@ -4409,6 +4543,26 @@ unsafe extern "C" {
     pub fn mesh_show(id: i32, matrix: *const f32, flags: i32) -> i32;
 
     // settings
+    /// 1.3
+    pub safe fn munny() -> i32;
+    /// 1.3
+    pub safe fn munny_set(n: i32) -> i32;
+    /// 1.3
+    pub safe fn item_count(id: i32) -> i32;
+    /// 1.3
+    pub safe fn item_set(id: i32, count: i32) -> i32;
+    /// 1.3
+    pub fn ability_slots(out: *mut u16, cap: i32) -> i32;
+    /// 1.3
+    pub safe fn ability_slot_set(index: i32, value: i32) -> i32;
+    /// 1.3
+    pub fn drive_gauge(out: *mut i32) -> i32;
+    /// 1.3
+    pub safe fn drive_gauge_set(level: i32, max: i32) -> i32;
+    /// 1.3
+    pub safe fn story_flag(flag: i32) -> i32;
+    /// 1.3
+    pub safe fn story_flag_set(flag: i32, on: i32) -> i32;
     pub fn settings_get(id: *const u8, len: i32) -> i32;
     pub fn settings_text(id: *const u8, len: i32, out: *mut u8, cap: i32) -> i32;
 }

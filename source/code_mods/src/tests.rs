@@ -1137,3 +1137,64 @@ fn screen_and_requests_kept_for_the_field() {
         r.sounds
     );
 }
+
+/// The `save` group reads the snapshot's progress; changes are taken only
+/// while the field runs, and a flag reads as the game tests it.
+#[test]
+fn save_reads_and_changes() {
+    let wat = r#"(module
+      (import "kh2" "munny" (func $munny (result i32)))
+      (import "kh2" "munny_set" (func $set (param i32) (result i32)))
+      (import "kh2" "item_set" (func $item (param i32 i32) (result i32)))
+      (import "kh2" "story_flag" (func $flag (param i32) (result i32)))
+      (import "kh2" "story_flag_set" (func $flag_set (param i32 i32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")
+        (call $hp (call $munny))
+        (call $mp (i32.add (i32.add
+          (i32.mul (call $flag (i32.const 0x412)) (i32.const 100))
+          (i32.mul (i32.eq (call $set (i32.add (call $munny) (i32.const 50))) (i32.const -2)) (i32.const 10)))
+          (i32.eq (call $item (i32.const 1) (i32.const 500)) (i32.const 0))))
+        (drop (call $flag_set (i32.const 0x412) (i32.const 0)))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "save",
+        wat,
+        spec(&[Group::Save, Group::Control], 16, 16),
+    )]);
+    started(&mut rt);
+    // Flag 0x412: world 1, word 8 + 0, bit 18.
+    let mut words = vec![0u32; 16];
+    words[8] = 1 << 18;
+    let view = frame::SaveView {
+        munny: Some(250),
+        story: Some(Arc::new(words)),
+        ..Default::default()
+    };
+    // In a menu: read, but nothing changed.
+    rt.tick(&Arc::new(Snapshot {
+        field: frame::field::MENU,
+        save: Some(view.clone()),
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    assert_eq!((r.hp, r.mp, r.save.len()), (Some(250), Some(110), 0));
+    // Running: the changes come back, the count kept to 99.
+    rt.tick(&Arc::new(Snapshot {
+        tick: 1,
+        field: frame::field::RUNNING,
+        save: Some(view),
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    assert_eq!(r.mp, Some(101));
+    assert_eq!(
+        r.save,
+        [
+            frame::SaveOp::Munny(300),
+            frame::SaveOp::Item(1, 99),
+            frame::SaveOp::StoryFlag(0x412, false)
+        ]
+    );
+}

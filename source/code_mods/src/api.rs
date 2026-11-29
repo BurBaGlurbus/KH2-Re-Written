@@ -113,7 +113,153 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("mesh_show", Group::Models),
     ("settings_get", Group::Settings),
     ("settings_text", Group::Settings),
+    ("munny", Group::Save),
+    ("munny_set", Group::Save),
+    ("item_count", Group::Save),
+    ("item_set", Group::Save),
+    ("ability_slots", Group::Save),
+    ("ability_slot_set", Group::Save),
+    ("drive_gauge", Group::Save),
+    ("drive_gauge_set", Group::Save),
+    ("story_flag", Group::Save),
+    ("story_flag_set", Group::Save),
 ];
+
+/// The most munny, of one item, Drive bars, and the ability slots (as the
+/// game keeps them).
+pub const MUNNY_MAX: i32 = 999_999;
+pub const ITEM_MAX: i32 = 99;
+pub const DRIVE_BARS: i32 = 9;
+pub const ABILITY_SLOTS: usize = frame::ABILITY_SLOTS;
+
+/// A change to the game's progress, accepted while the field runs.
+fn save_op(c: &mut C<'_>, op: frame::SaveOp) -> i32 {
+    let h = c.data_mut();
+    let running = h.snapshot.field & frame::field::RUNNING != 0;
+    if h.snapshot.save.is_none() || !running {
+        return ERR_NONE;
+    }
+    if h.req.save.len() >= 256 {
+        return ERR_LIMIT;
+    }
+    h.req.save.push(op);
+    0
+}
+
+fn link_save(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
+    let m = "kh2";
+    linker.func_wrap(m, "munny", |c: C<'_>| {
+        match c.data().snapshot.save.as_ref().and_then(|s| s.munny) {
+            Some(n) => n.min(i32::MAX as u32) as i32,
+            None => ERR_NONE,
+        }
+    })?;
+    linker.func_wrap(m, "munny_set", |mut c: C<'_>, n: i32| {
+        let has = c
+            .data()
+            .snapshot
+            .save
+            .as_ref()
+            .is_some_and(|s| s.munny.is_some());
+        if !has {
+            return ERR_NONE;
+        }
+        save_op(&mut c, frame::SaveOp::Munny(n.clamp(0, MUNNY_MAX) as u32))
+    })?;
+    linker.func_wrap(m, "item_count", |c: C<'_>, id: i32| {
+        let Ok(id) = u16::try_from(id) else {
+            return ERR_ARG;
+        };
+        match c.data().snapshot.save.as_ref() {
+            Some(s) => s.items.get(&id).copied().unwrap_or(0) as i32,
+            None => ERR_NONE,
+        }
+    })?;
+    linker.func_wrap(m, "item_set", |mut c: C<'_>, id: i32, count: i32| {
+        let (Ok(id), true) = (u16::try_from(id), id > 0) else {
+            return ERR_ARG;
+        };
+        save_op(
+            &mut c,
+            frame::SaveOp::Item(id, count.clamp(0, ITEM_MAX) as u8),
+        )
+    })?;
+    linker.func_wrap(
+        m,
+        "ability_slots",
+        |mut c: C<'_>, out: i32, cap: i32| -> Result<i32> {
+            let Some(slots) = c.data().snapshot.save.as_ref().map(|s| s.abilities.clone()) else {
+                return Ok(ERR_NONE);
+            };
+            let n = slots.len().min(cap.max(0) as usize);
+            let bytes: Vec<u8> = slots[..n].iter().flat_map(|v| v.to_le_bytes()).collect();
+            write_bytes(&mut c, out, &bytes, "ability_slots")?;
+            Ok(n as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "ability_slot_set",
+        |mut c: C<'_>, index: i32, value: i32| {
+            let (Ok(index), Ok(value)) = (u8::try_from(index), u16::try_from(value)) else {
+                return ERR_ARG;
+            };
+            if index as usize >= ABILITY_SLOTS {
+                return ERR_ARG;
+            }
+            save_op(&mut c, frame::SaveOp::AbilitySlot(index, value))
+        },
+    )?;
+    linker.func_wrap(m, "drive_gauge", |mut c: C<'_>, out: i32| -> Result<i32> {
+        let Some(d) = c.data().snapshot.save.as_ref().map(|s| s.drive) else {
+            return Ok(ERR_NONE);
+        };
+        let bytes: Vec<u8> = d.iter().flat_map(|v| (*v as i32).to_le_bytes()).collect();
+        write_bytes(&mut c, out, &bytes, "drive_gauge")?;
+        Ok(1)
+    })?;
+    linker.func_wrap(
+        m,
+        "drive_gauge_set",
+        |mut c: C<'_>, level: i32, max: i32| {
+            if !(0..=DRIVE_BARS).contains(&max) || !(0..=max).contains(&level) {
+                return ERR_ARG;
+            }
+            save_op(&mut c, frame::SaveOp::Drive(level as u8, max as u8))
+        },
+    )?;
+    linker.func_wrap(m, "story_flag", |c: C<'_>, flag: i32| {
+        let Ok(flag) = u32::try_from(flag) else {
+            return ERR_ARG;
+        };
+        match c
+            .data()
+            .snapshot
+            .save
+            .as_ref()
+            .and_then(|s| s.story_flag(flag))
+        {
+            Some(on) => on as i32,
+            None => ERR_NONE,
+        }
+    })?;
+    linker.func_wrap(m, "story_flag_set", |mut c: C<'_>, flag: i32, on: i32| {
+        let Ok(flag) = u32::try_from(flag) else {
+            return ERR_ARG;
+        };
+        let has = c
+            .data()
+            .snapshot
+            .save
+            .as_ref()
+            .is_some_and(|s| s.story_flag(flag).is_some());
+        if !has {
+            return ERR_NONE;
+        }
+        save_op(&mut c, frame::SaveOp::StoryFlag(flag, on != 0))
+    })?;
+    Ok(())
+}
 
 /// `count` mesh vertices from the mod's memory; None when one is not finite.
 fn mesh_vertices(
@@ -170,6 +316,16 @@ pub const ADDED: &[(&str, u32)] = &[
     ("model_motion_length", 3),
     ("sound_load", 3),
     ("screen", 3),
+    ("munny", 3),
+    ("munny_set", 3),
+    ("item_count", 3),
+    ("item_set", 3),
+    ("ability_slots", 3),
+    ("ability_slot_set", 3),
+    ("drive_gauge", 3),
+    ("drive_gauge_set", 3),
+    ("story_flag", 3),
+    ("story_flag_set", 3),
 ];
 
 /// The game's own sounds a mod may play by name (`sound_game`): the system
@@ -1552,6 +1708,9 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
             }
         },
     )?;
+    // The game's progress (`save`, 1.3): read from the tick's snapshot;
+    // changes go in while the field runs and are applied after the tick.
+    link_save(linker)?;
     // Settings: the values the player chose in the camp menu (the shared
     // values, so a change shows on the mod's next tick).
     linker.func_wrap(

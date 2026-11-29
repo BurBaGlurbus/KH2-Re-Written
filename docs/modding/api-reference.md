@@ -718,6 +718,40 @@ from running, with the reason on the Mods screen.
 
 ---
 
+## Save (`save`) — 1.3
+
+The game's progress: munny, the item stock, Sora's ability slots, the Drive gauge and
+story flags. **A save the player makes afterwards keeps what a mod changed**, so the Mods
+screen shows a mod with this permission with a warning in its colour. Reads answer in the
+field (`-2` off it, or in a room without that state, such as the test room's arena for
+munny). Changes are taken only while the field runs (`-2` in a menu, a load, a cutscene or
+off the field), applied after the mod's tick in the order asked, and written to the log
+(`mod_save`).
+
+| Function | Does |
+| --- | --- |
+| `munny() -> i32` | munny, `-2` none |
+| `munny_set(n) -> i32` | sets it (kept to 0..999,999) |
+| `item_count(id) -> i32` | how many of item `id` (the game's item number) the stock holds |
+| `item_set(id, count) -> i32` | sets that (0..99; 0 takes the item out); the room's stock and the camp's |
+| `ability_slots(out, cap) -> i32` | writes Sora's 80 ability slots (`u16` each: the ability number, bit 15 equipped, 0 empty); how many written |
+| `ability_slot_set(index, value) -> i32` | writes slot `index` (0..79); his abilities are rebuilt from the slots as when the camp menu closes |
+| `drive_gauge(out) -> i32` | writes 3 × `i32`: the part of a bar filled, full bars, bars; returns 1 |
+| `drive_gauge_set(level, max) -> i32` | full bars and bars (`level` ≤ `max` ≤ 9; `-1` else) |
+| `story_flag(flag) -> i32` | 1 set, 0 not, `-2` without an area |
+| `story_flag_set(flag, on) -> i32` | sets a story flag (its script runs, as when the game sets it) or clears it (nothing runs) |
+
+Changing story flags can put a world in a state the game never reaches on its own: change
+only flags whose meaning you know. Numbers are the game's own (item numbers, ability
+numbers, flag numbers); the API does not name them.
+
+SDK: `save::munny()`, `save::set_munny(n)`, `save::item_count(id)`, `save::set_item(id,
+n)`, `save::ability_slots()`, `save::set_ability_slot(i, v)`, `save::EQUIPPED`,
+`save::drive_gauge()`, `save::set_drive_gauge(level, max)`, `save::story_flag(f)`,
+`save::set_story_flag(f, on)`.
+
+---
+
 ## Limits
 
 | Limit | Default | Most (`"limits"` in mod.json) | Past it |

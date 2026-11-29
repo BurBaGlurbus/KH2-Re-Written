@@ -1695,11 +1695,90 @@ pub mod settings {
 /// Everything a mod usually needs: `use kh2mod::prelude::*;`. Every
 /// module of the API is here by name (`camera::look_at(..)`,
 /// `mesh::Mesh::new(..)`), so a mod rarely needs another `use kh2mod::..`.
+/// The game's progress (permission `save`, host API 1.3): munny, the item
+/// stock, Sora's ability slots, the Drive gauge and story flags. Reads work
+/// in the field; changes are taken while the field runs (not in a menu or a
+/// load) and applied after the tick. A save the player makes afterwards
+/// keeps them, so the Mods screen warns about this permission. `Err(None)`
+/// is "not now" (off the field, a menu, a room without that state).
+pub mod save {
+    use crate::Error;
+
+    fn done(r: i32) -> Result<(), Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Munny; None in a room with no battle state.
+    pub fn munny() -> Option<u32> {
+        let n = crate::sys::munny();
+        (n >= 0).then_some(n as u32)
+    }
+    /// Sets munny (kept to 0..999,999).
+    pub fn set_munny(n: u32) -> Result<(), Error> {
+        done(crate::sys::munny_set(n.min(i32::MAX as u32) as i32))
+    }
+    /// How many of item `id` (the game's item number) the stock holds.
+    pub fn item_count(id: u16) -> Option<u8> {
+        let n = crate::sys::item_count(id as i32);
+        (n >= 0).then_some(n as u8)
+    }
+    /// Sets how many of item `id` the stock holds (0..99; 0 takes it out).
+    pub fn set_item(id: u16, count: u8) -> Result<(), Error> {
+        done(crate::sys::item_set(id as i32, count as i32))
+    }
+    /// Sora's 80 ability slots: the ability number, [`EQUIPPED`] set when
+    /// it is equipped, 0 for an empty slot.
+    pub fn ability_slots() -> Option<Vec<u16>> {
+        let mut out = vec![0u16; 80];
+        // SAFETY: 80 writable u16.
+        let n = unsafe { crate::sys::ability_slots(out.as_mut_ptr(), out.len() as i32) };
+        (n >= 0).then(|| {
+            out.truncate(n as usize);
+            out
+        })
+    }
+    /// An ability slot's bit for "equipped".
+    pub const EQUIPPED: u16 = 0x8000;
+    /// Writes ability slot `index` (0..80); Sora's abilities are rebuilt
+    /// from the slots, as when the camp menu closes.
+    pub fn set_ability_slot(index: u8, value: u16) -> Result<(), Error> {
+        done(crate::sys::ability_slot_set(index as i32, value as i32))
+    }
+    /// The Drive gauge: (the part of a bar filled, full bars, bars).
+    pub fn drive_gauge() -> Option<(u8, u8, u8)> {
+        let mut d = [0i32; 3];
+        // SAFETY: three writable i32.
+        (unsafe { crate::sys::drive_gauge(d.as_mut_ptr()) } == 1)
+            .then_some((d[0] as u8, d[1] as u8, d[2] as u8))
+    }
+    /// Sets the gauge's full bars and its bars (`level` <= `max` <= 9).
+    pub fn set_drive_gauge(level: u8, max: u8) -> Result<(), Error> {
+        done(crate::sys::drive_gauge_set(level as i32, max as i32))
+    }
+    /// A story flag (the game's flag number); None without an area.
+    pub fn story_flag(flag: u32) -> Option<bool> {
+        match crate::sys::story_flag(flag as i32) {
+            n if n < 0 => None,
+            n => Some(n != 0),
+        }
+    }
+    /// Sets (its script runs, as when the game sets it) or clears a story
+    /// flag. Changing the story can leave a world in a state the game never
+    /// reaches by itself: change only flags you know.
+    pub fn set_story_flag(flag: u32, on: bool) -> Result<(), Error> {
+        done(crate::sys::story_flag_set(flag as i32, on as i32))
+    }
+}
+
 pub mod prelude {
     pub use crate::events::{self, Event, Who};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, enemies, export_mod,
-        hud, log, mesh, model, needs, player, settings, sound, world,
+        hud, log, mesh, model, needs, player, save, settings, sound, world,
     };
 }
