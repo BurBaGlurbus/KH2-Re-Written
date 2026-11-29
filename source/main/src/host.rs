@@ -411,7 +411,8 @@ fn app(boot: &Boot) -> App {
         use crate::test_room::mod_hooks as mods;
         app.init_resource::<mods::OutsideMods>()
             .add_systems(FixedUpdate, mods::outside_tick.run_if(mods::off_field))
-            .add_systems(Update, mods::outside_mouse.run_if(mods::off_field));
+            .add_systems(Update, mods::outside_mouse.run_if(mods::off_field))
+            .add_systems(Update, mods::present_outside);
     }
     app.insert_resource(Time::<Fixed>::from_hz(60.))
         .insert_resource(ClearColor(Color::BLACK))

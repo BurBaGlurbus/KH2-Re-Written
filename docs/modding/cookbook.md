@@ -29,8 +29,15 @@ match Screen::now() {
 }
 ```
 
-Off the field the mod's draws and sounds are left out; textures and clips it makes
-there are kept for the field.
+On the title screen and the world map the mod's HUD is drawn and its own sound plays:
+
+```rust
+if Screen::now() == Screen::Title {
+    hud::text(40., 680., 20., Color::WHITE, "My Mod 1.0 is on");
+}
+```
+
+Elsewhere off the field (cutscenes, the Gummi Ship) nothing of it is drawn.
 
 ## Do nothing in menus and loads
 

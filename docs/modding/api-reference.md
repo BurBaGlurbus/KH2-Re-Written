@@ -93,11 +93,15 @@ it was made for). Off
 the field (screens other than 4 and 8) the tick count is the mod's own count of those
 ticks, `field_state` is 0, and as during `kh2_init` the player, camera, world and enemy
 functions answer nothing (`0`, `-2` or empty). Input, the mouse, `screen`, settings, the
-cache, needs and logging work. What the mod asks of the field (HUD drawing, models,
-meshes, attacks, sound playing, the camera, Sora, hidden HUD parts, the held mouse) is
-left out there; the textures, sound clips and meshes it makes are kept (the last change
-of each) and reach the field when it starts. Check `screen` (or `field_state`) before
-acting.
+cache, needs and logging work everywhere. On the **title screen and the world map** the
+mod's HUD (`hud_triangles`, `hud_text`, its textures) is drawn over the screen's own, as
+in the field, and its own sound plays (`sound_play` of its clips, `stream_push`) at the
+settings' volumes; the HUD is hidden while the Game Settings overlay or a load is up.
+Elsewhere off the field (the launcher, cutscenes, the ending, the Gummi Ship) nothing of
+the mod is drawn or played. Field-only everywhere off the field: the game's own sounds by
+name (`sound_game`), models and meshes, attacks, the camera, Sora, hidden HUD parts, the
+held mouse, `save` and `spawn`. Textures, clips and meshes a mod makes anywhere are kept
+and reach every screen that shows them. Check `screen` (or `field_state`) before acting.
 
 ### `event_next(out: i32) -> i32`
 Takes the oldest event into 32 bytes at `out`; returns 1, or 0 when none is left. Events
@@ -807,8 +811,9 @@ Each of these would come with a later API version:
 - Menus and the camp of the mod's own (beyond its settings pages, `settings`); save
   files themselves (the progress in them is `save`).
 - A rebinding screen (a key option on a settings page, 1.3, sets one key).
-- Drawing, playing sound or taking control off the field: mods made for 1.3 are ticked
-  on every screen (`screen`), but only the field takes what they draw and play.
+- Models, meshes and control off the field, and drawing or sound in cutscenes, the
+  ending, the Gummi Ship and the launcher (the title screen and the world map draw a
+  mod's HUD and play its sound).
 - Running other programs on the player's PC.
 - Networking and talking between mods: a mod reaches no network and no other mod, by
   design.

@@ -60,10 +60,11 @@ pub trait Mod: Sized + 'static {
 }
 
 /// What the game is showing (host API 1.3). A mod whose `mod.json` says
-/// `"api": "1.3"` or later is ticked on every screen; off the field it has input, the mouse, settings, the cache,
-/// needs and logging, the field's functions answer nothing, and what it
-/// asks of the field (drawing, sound, Sora, the camera) is left out, but
-/// for the textures, sounds and meshes it makes, which wait for the field.
+/// `"api": "1.3"` or later is ticked on every screen. Off the field it has
+/// input, the mouse, settings, the cache, needs and logging, and the
+/// field's functions answer nothing; on the title screen and the world map
+/// its HUD is drawn and its own sound plays, elsewhere neither. Sora, the
+/// camera, models, meshes and the game's sounds by name are the field's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Unknown,

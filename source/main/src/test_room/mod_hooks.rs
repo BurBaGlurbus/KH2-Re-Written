@@ -587,6 +587,7 @@ pub fn tick(
     root: Query<&Transform, With<SoraRoot>>,
     rig: Option<Res<SoraRig>>,
     frame: Res<Ui2dFrame>,
+    mut outside: ResMut<OutsideMods>,
 ) {
     if code::with(|_| ()).is_none() {
         return;
@@ -916,11 +917,17 @@ pub fn tick(
             merged.hp = r.hp.or(merged.hp);
             merged.mp = r.mp.or(merged.mp);
             hud.push((slot, r.hud.clone()));
+            for t in &r.textures {
+                outside.know(slot, t);
+            }
             h.textures.extend(
                 std::mem::take(&mut r.textures)
                     .into_iter()
                     .map(|t| (slot, t)),
             );
+            for s in &r.sounds {
+                outside.know_sound(slot, s);
+            }
             h.sounds
                 .extend(std::mem::take(&mut r.sounds).into_iter().map(|s| (slot, s)));
             h.save_ops
@@ -1148,12 +1155,44 @@ fn canvas_point(x: f32, y: f32, width: f32, height: f32) -> [f32; 2] {
 /// part's `ModHooks` ticks the mods while it runs.
 #[derive(Resource, Default)]
 pub struct OutsideMods {
+    /// For `present_outside`: this tick's HUD lists, every texture change
+    /// still waiting for the field, the sounds (clips made, this tick's
+    /// plays), and how many mods there are.
+    hud: Vec<(usize, Vec<HudDraw>)>,
+    /// Every texture the mods have made and not deleted, wherever they
+    /// made it (the field's tick tells this too), by slot and id.
+    textures: HashMap<(usize, u32), TextureOp>,
+    sounds: Vec<(usize, SoundOp)>,
+    /// Every clip the mods have made, wherever they made it.
+    clips: HashMap<(usize, u32), SoundOp>,
+    slots: usize,
     tick: u64,
     keys: u128,
     pad: u32,
     mouse: [f32; 2],
     wheel: f32,
     pointer: Option<[f32; 2]>,
+}
+
+impl OutsideMods {
+    /// A mod's clip made, for the off-field presentation.
+    fn know_sound(&mut self, slot: usize, op: &SoundOp) {
+        if let SoundOp::Create { id, .. } = op {
+            self.clips.insert((slot, *id), op.clone());
+        }
+    }
+
+    /// A mod's texture change, for the off-field presentation.
+    fn know(&mut self, slot: usize, op: &TextureOp) {
+        match op {
+            TextureOp::Put { id, .. } => {
+                self.textures.insert((slot, *id), op.clone());
+            }
+            TextureOp::Delete(id) => {
+                self.textures.remove(&(slot, *id));
+            }
+        }
+    }
 }
 
 /// The screen a host part shows (`f::screen`), by its program name.
@@ -1237,12 +1276,32 @@ pub fn outside_tick(
         wheel: std::mem::take(&mut st.wheel),
         ..Default::default()
     });
-    code::with(|rt| {
+    let (mut hud, mut textures, mut sounds) = (Vec::new(), Vec::new(), Vec::new());
+    let slots = code::with(|rt| {
         rt.tick_off_field(&snapshot);
-        for (_, r) in rt.requests() {
+        for (slot, r) in rt.requests() {
+            hud.push((slot, r.hud.clone()));
+            textures.extend(r.textures.iter().map(|t| (slot, t.clone())));
+            sounds.extend(r.sounds.iter().map(|s| (slot, s.clone())));
             r.keep_for_field();
         }
-    });
+        rt.slots.len()
+    })
+    .unwrap_or(0);
+    st.hud = hud;
+    for (slot, t) in &textures {
+        st.know(*slot, t);
+    }
+    for (slot, s) in &sounds {
+        st.know_sound(*slot, s);
+    }
+    // Plays wait for the next frame's presentation; a tick that comes
+    // before it adds to them.
+    st.sounds.extend(sounds);
+    if st.sounds.len() > 4096 {
+        st.sounds.clear();
+    }
+    st.slots = slots;
 }
 
 /// The outside tick runs while no field part does.
@@ -1740,29 +1799,205 @@ fn image(width: u32, height: u32, rgba: Vec<u8>) -> Image {
     )
 }
 
+/// What one presentation of the mods draws and plays: their HUD lists,
+/// their texture and sound changes, the mods turned off, whether the HUD is
+/// hidden (a menu over the field), how many mods there are, and whether the
+/// preload panel is drawn here (the field; the title draws its own).
+struct Presented<'a> {
+    hud: &'a [(usize, Vec<HudDraw>)],
+    textures: Vec<(usize, TextureOp)>,
+    sounds: Vec<(usize, SoundOp)>,
+    dropped: Vec<usize>,
+    hidden: bool,
+    slots: usize,
+    panel: bool,
+}
+
+/// The 2D layer and the asset stores a presentation draws with.
+#[derive(SystemParam)]
+pub struct HudDraws<'w, 's> {
+    commands: Commands<'w, 's>,
+    images: ResMut<'w, Assets<Image>>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<LayoutMaterial>>,
+    frame: ResMut<'w, Ui2dFrame>,
+    shown: Query<'w, 's, &'static mut Visibility, With<ModHudMesh>>,
+    time: Res<'w, Time>,
+}
+
 /// The mods' HUD (their triangles on the 2D layer, under its menus; their
-/// text over those) and their sounds.
-#[allow(clippy::too_many_arguments)]
+/// text over those) and their sounds, in the field.
 pub fn present(
     mut hooks: ResMut<ModHooks>,
     mut state: Local<HudState>,
-    mut commands: Commands,
-    mut images: ResMut<Assets<Image>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<LayoutMaterial>>,
-    mut frame: ResMut<Ui2dFrame>,
-    mut shown: Query<&mut Visibility, With<ModHudMesh>>,
+    draws: HudDraws,
     mut audio: Option<ResMut<Audio>>,
-    time: Res<Time>,
 ) {
-    let st = &mut *state;
     let h = &mut *hooks;
+    // The game's own sounds (`sound_game`) resolve through the field's
+    // banks first, as its sound requests do.
+    let mut game_sounds = Vec::new();
+    if let Some(a) = audio.as_mut() {
+        for (slot, op) in &h.sounds {
+            if let SoundOp::Game { sound, voice, .. } = op
+                && let Ok(Some(r)) = a.banks.request(*sound)
+            {
+                game_sounds.push(((*slot, *voice), r));
+            }
+        }
+    }
+    let mixer = audio
+        .as_ref()
+        .and_then(|a| a.output.as_ref())
+        .map(|o| o.mixer.clone());
+    let input = Presented {
+        hud: &h.hud,
+        textures: std::mem::take(&mut h.textures),
+        sounds: std::mem::take(&mut h.sounds),
+        dropped: std::mem::take(&mut h.dropped),
+        hidden: h.menu,
+        slots: h.slots,
+        panel: true,
+    };
+    present_mods(input, &mut state, draws, mixer, game_sounds);
+}
+
+/// [Rewrite] The mods' HUD and sound off the field (host API 1.3): on the
+/// title screen and the world map, over the screen's own drawing, through
+/// the same presentation as the field's; hidden while the Game Settings
+/// overlay or a load is up. Their sound plays on an output of its own at
+/// the settings' effects volume (the game's own sounds by name are the
+/// field's). Other screens draw nothing of the mods.
+pub fn present_outside(
+    mut st: ResMut<OutsideMods>,
+    hooks: Option<Res<ModHooks>>,
+    mut state: Local<OutsidePresent>,
+    draws: HudDraws,
+    view: Option<Res<crate::host::HostView>>,
+    overlay: Option<Res<crate::game_settings::GameSettings>>,
+    settings: Option<Res<super::settings_room::SettingsRes>>,
+) {
+    let out = &mut *state;
+    // The field presents its own; this output's stream must not take the
+    // mods' sound from the field's.
+    if hooks.is_some() {
+        out.output = None;
+        out.hud.stream_set = false;
+        st.hud.clear();
+        st.sounds.clear();
+        return;
+    }
+    let screen = screen_of(view.as_deref());
+    let draws_here = matches!(screen, f::screen::TITLE | f::screen::WORLD_MAP);
+    let hidden = !draws_here || overlay.as_ref().is_some_and(|g| g.up());
+    // What the outside tick left: draws, every texture the mods hold
+    // (uploaded here when new or changed, by the pixels' place; dropped
+    // when deleted), the clips made and this tick's sounds.
+    let mut textures: Vec<(usize, TextureOp)> = Vec::new();
+    for (&(slot, id), op) in &st.textures {
+        if let TextureOp::Put { rgba, .. } = op {
+            let at = Arc::as_ptr(rgba) as usize;
+            if out.uploaded.insert((slot, id), at) != Some(at) {
+                textures.push((slot, op.clone()));
+            }
+        }
+    }
+    out.uploaded.retain(|&(slot, id), _| {
+        let keep = st.textures.contains_key(&(slot, id));
+        if !keep {
+            textures.push((slot, TextureOp::Delete(id)));
+        }
+        keep
+    });
+    // Clips: each made once on this output; this tick's plays and stops.
+    let mut sounds: Vec<(usize, SoundOp)> = st
+        .clips
+        .iter()
+        .filter(|(k, _)| out.clips.insert(**k))
+        .map(|(&(slot, _), op)| (slot, op.clone()))
+        .collect();
+    sounds.extend(
+        std::mem::take(&mut st.sounds)
+            .into_iter()
+            .filter(|(_, s)| !matches!(s, SoundOp::Create { .. })),
+    );
+    if draws_here && out.output.is_none() && !out.failed && st.slots > 0 {
+        match audio::Output::open() {
+            Ok(o) => out.output = Some(o),
+            Err(e) => {
+                eprintln!("Code mods' sound off the field: no output ({e}).");
+                out.failed = true;
+            }
+        }
+    }
+    let mixer = out
+        .output
+        .as_ref()
+        .filter(|_| draws_here)
+        .map(|o| o.mixer.clone());
+    if let (Some(m), Some(s)) = (mixer.as_ref(), settings.as_ref())
+        && let Ok(mut m) = m.lock()
+    {
+        let s = &s.current;
+        m.set_gains(s.music_gain(), s.effects_gain(), s.voices_gain(), &[]);
+    }
+    let hud = std::mem::take(&mut st.hud);
+    let input = Presented {
+        hud: &hud,
+        textures,
+        sounds,
+        dropped: Vec::new(),
+        hidden,
+        slots: st.slots,
+        panel: false,
+    };
+    present_mods(input, &mut out.hud, draws, mixer, Vec::new());
+}
+
+/// What the off-field presentation keeps: its own HUD state, the
+/// textures it has uploaded (by the pixels' place, as the outside tick
+/// hands every pending one each tick), and its sound output.
+#[derive(Default)]
+pub struct OutsidePresent {
+    hud: HudState,
+    uploaded: HashMap<(usize, u32), usize>,
+    /// The clips made on this presentation's mixer list.
+    clips: std::collections::HashSet<(usize, u32)>,
+    output: Option<audio::Output>,
+    failed: bool,
+}
+
+/// One presentation of the mods' HUD and sound (`present`,
+/// `present_outside`).
+fn present_mods(
+    input: Presented<'_>,
+    st: &mut HudState,
+    draws: HudDraws,
+    mixer: Option<Arc<std::sync::Mutex<audio::Mixer>>>,
+    mut game_sounds: Vec<((usize, u32), visual::sound::Request)>,
+) {
+    let HudDraws {
+        mut commands,
+        mut images,
+        mut meshes,
+        mut materials,
+        mut frame,
+        mut shown,
+        time,
+    } = draws;
+    // HUD meshes gone with a screen's change (the host despawns a part's
+    // entities) are made again from the first one missing.
+    if let Some(first) = st.meshes.iter().position(|(e, _)| !shown.contains(*e)) {
+        for (_, handle) in st.meshes.drain(first..) {
+            meshes.remove(&handle);
+        }
+    }
     // Mods turned off: their textures and sounds go.
-    for slot in std::mem::take(&mut h.dropped) {
+    for slot in input.dropped {
         st.textures.retain(|(s, _), _| *s != slot);
         st.clips.retain(|(s, _), _| *s != slot);
     }
-    for (slot, op) in std::mem::take(&mut h.textures) {
+    for (slot, op) in input.textures {
         match op {
             TextureOp::Put {
                 id,
@@ -1778,26 +2013,11 @@ pub fn present(
             }
         }
     }
-    // Sounds. The game's own (`sound_game`) resolve through its banks
-    // first, as the field's sound requests do.
-    let mut game_sounds = Vec::new();
-    if let Some(a) = audio.as_mut() {
-        for (slot, op) in &h.sounds {
-            if let SoundOp::Game { sound, voice, .. } = op
-                && let Ok(Some(r)) = a.banks.request(*sound)
-            {
-                game_sounds.push(((*slot, *voice), r));
-            }
-        }
-    }
-    let mixer = audio
-        .as_ref()
-        .and_then(|a| a.output.as_ref())
-        .map(|o| o.mixer.clone());
+    // Sounds.
     if let Some(mixer) = mixer.as_ref()
         && let Ok(mut m) = mixer.lock()
     {
-        for (slot, op) in std::mem::take(&mut h.sounds) {
+        for (slot, op) in input.sounds {
             match op {
                 SoundOp::Create {
                     id,
@@ -1853,7 +2073,7 @@ pub fn present(
         }
         // The mods' streams, mixed over the room's voices while nothing
         // else (a cutscene's sound) holds the stream.
-        if h.slots > 0 && (!st.stream_set || !m.has_stream()) && !m.has_stream() {
+        if input.slots > 0 && (!st.stream_set || !m.has_stream()) && !m.has_stream() {
             let streams = code::with(|rt| {
                 rt.slots
                     .iter()
@@ -1870,11 +2090,9 @@ pub fn present(
             })));
             st.stream_set = true;
         }
-    } else {
-        h.sounds.clear();
     }
     // While a menu is over the field, the mods' HUD is not drawn.
-    let hidden = h.menu;
+    let hidden = input.hidden;
     // Every draw as (texture, blend, vertices in the 2D layer's space).
     let white = st
         .white
@@ -1891,37 +2109,41 @@ pub fn present(
     let mut glyphs: Vec<(usize, data::sprite_sequence::Quad)> = Vec::new();
     // Code mods still starting: the preload panel, over the mods' HUD.
     let right = 640. + 640. * frame.widen.max(1.);
-    let panel: Vec<HudDraw> =
+    let pieces = if input.panel {
         crate::mods::preload_panel::pieces(&mut st.panel, time.elapsed_secs(), right)
-            .into_iter()
-            .map(|p| match p {
-                Piece::Rect([x, y, w, hh], rgba) => {
-                    let v = |x, y| f::Vertex {
-                        x,
-                        y,
-                        u: 0.5,
-                        v: 0.5,
-                        rgba,
-                    };
-                    let (a, b, c, d) = (v(x, y), v(x + w, y), v(x, y + hh), v(x + w, y + hh));
-                    HudDraw::Triangles {
-                        texture: 0,
-                        blend: 0,
-                        vertices: vec![a, b, c, b, d, c],
-                    }
-                }
-                Piece::Text([x, y], size, rgba, text) => HudDraw::Text {
+    } else {
+        Vec::new()
+    };
+    let panel: Vec<HudDraw> = pieces
+        .into_iter()
+        .map(|p| match p {
+            Piece::Rect([x, y, w, hh], rgba) => {
+                let v = |x, y| f::Vertex {
                     x,
                     y,
-                    size,
+                    u: 0.5,
+                    v: 0.5,
                     rgba,
-                    align: 0.,
-                    face: 0,
-                    text,
-                },
-            })
-            .collect();
-    let lists = h
+                };
+                let (a, b, c, d) = (v(x, y), v(x + w, y), v(x, y + hh), v(x + w, y + hh));
+                HudDraw::Triangles {
+                    texture: 0,
+                    blend: 0,
+                    vertices: vec![a, b, c, b, d, c],
+                }
+            }
+            Piece::Text([x, y], size, rgba, text) => HudDraw::Text {
+                x,
+                y,
+                size,
+                rgba,
+                align: 0.,
+                face: 0,
+                text,
+            },
+        })
+        .collect();
+    let lists = input
         .hud
         .iter()
         .filter(|_| !hidden)

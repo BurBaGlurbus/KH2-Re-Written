@@ -215,9 +215,9 @@ Named here so no one looks for them; each would be a later API version:
 - Menus and the camp; save files themselves (the progress in them is the `save` group,
   1.3).
 - Rebinding a mod's keys from a screen (bindings are fixed by the mod).
-- Drawing, playing sound or taking control on the title, the world map, cutscenes or
-  the Gummi Ship: mods are ticked there (1.3, `screen`), but only the field takes what
-  they draw and play.
+- Models, meshes and control off the field, and drawing or sound in cutscenes, the
+  ending and the Gummi Ship: mods are ticked there (1.3, `screen`); the title and the
+  world map draw their HUD and play their sound.
 - Networking of any kind, and talking between mods: by design (burba, 2026-11-29),
   not a gap.
 - A file picker on Linux and Android: there the `needs` path is written into
