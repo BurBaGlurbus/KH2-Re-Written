@@ -25,11 +25,12 @@
 use data::mod_files::{Change, ModFiles, Source, Target};
 use data::{mod_format, zip_archive};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub mod code;
 pub mod creator;
@@ -166,6 +167,10 @@ pub struct State {
     /// The files chosen for code mods' `needs`: mod id -> need id -> path.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub needs: BTreeMap<String, BTreeMap<String, PathBuf>>,
+    /// The needs the player skipped when the game asked for them at its
+    /// start: mod id -> need ids (asked again only from Settings).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skipped: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl State {
@@ -175,6 +180,97 @@ impl State {
             .copied()
             .unwrap_or(m.enabled_by_default)
     }
+
+    /// The file chosen for a mod's need.
+    pub fn chosen(&self, mod_id: &str, need: &str) -> Option<&PathBuf> {
+        self.needs.get(mod_id).and_then(|n| n.get(need))
+    }
+
+    pub fn skipped(&self, mod_id: &str, need: &str) -> bool {
+        self.skipped.get(mod_id).is_some_and(|s| s.contains(need))
+    }
+
+    /// Remembers the file chosen for a need (no longer skipped).
+    pub fn choose(&mut self, mod_id: &str, need: &str, path: PathBuf) {
+        self.needs
+            .entry(mod_id.to_owned())
+            .or_default()
+            .insert(need.to_owned(), path);
+        if let Some(s) = self.skipped.get_mut(mod_id) {
+            s.remove(need);
+            if s.is_empty() {
+                self.skipped.remove(mod_id);
+            }
+        }
+    }
+
+    /// Remembers that the player went on without the need's file.
+    pub fn skip(&mut self, mod_id: &str, need: &str) {
+        if let Some(n) = self.needs.get_mut(mod_id) {
+            n.remove(need);
+            if n.is_empty() {
+                self.needs.remove(mod_id);
+            }
+        }
+        self.skipped
+            .entry(mod_id.to_owned())
+            .or_default()
+            .insert(need.to_owned());
+    }
+}
+
+/// One file an enabled code mod needs, and what the player answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModNeed {
+    pub mod_id: String,
+    pub mod_name: String,
+    pub need: code_mods::Need,
+    pub chosen: Option<PathBuf>,
+    pub skipped: bool,
+}
+
+impl ModNeed {
+    /// Chosen or skipped: not asked again as the game starts.
+    pub fn answered(&self) -> bool {
+        self.chosen.is_some() || self.skipped
+    }
+}
+
+/// The needs of the enabled code mods, in the mods' order.
+pub fn mod_needs(entries: &[Entry], state: &State) -> Vec<ModNeed> {
+    let mut out = Vec::new();
+    for e in entries {
+        let Entry::Mod(m) = e else { continue };
+        let Some(code) = m.code.as_ref().filter(|_| state.on(m)) else {
+            continue;
+        };
+        for n in &code.spec.needs {
+            out.push(ModNeed {
+                mod_id: m.id.clone(),
+                mod_name: m.name.clone(),
+                need: n.clone(),
+                chosen: state.chosen(&m.id, &n.id).cloned(),
+                skipped: state.skipped(&m.id, &n.id),
+            });
+        }
+    }
+    out
+}
+
+/// The enabled code mods' needs, read from the mods folder now.
+pub fn current_needs() -> Vec<ModNeed> {
+    mod_needs(&scan(&mods_dir()), &load_state(&state_dir()))
+}
+
+/// Saves the player's answer to a need: a file, or None (skipped).
+pub fn answer_need(mod_id: &str, need: &str, path: Option<PathBuf>) -> io::Result<()> {
+    let dir = state_dir();
+    let mut state = load_state(&dir);
+    match path {
+        Some(p) => state.choose(mod_id, need, p),
+        None => state.skip(mod_id, need),
+    }
+    save_state(&dir, &state)
 }
 
 pub fn load_state(dir: &Path) -> State {
@@ -1182,7 +1278,26 @@ pub fn known_files(source: &data::probe_source::ProbeSource) -> Option<HashSet<[
 /// Reads the mods folder and hands the enabled mods' files to the package
 /// reader, once, before the first part loads. An unattended run stays on
 /// the installed files unless `KH2RW_MODS_DIR` is set.
-pub fn apply_at_start(unattended: bool) {
+/// The code mods wait for the launcher's questions about their files
+/// (`start_code_mods`).
+static CODE_WAITS: AtomicBool = AtomicBool::new(false);
+
+/// The code mods are held back for the launcher's questions.
+pub fn code_mods_wait() -> bool {
+    CODE_WAITS.load(Ordering::Relaxed)
+}
+
+/// Starts the code mods the game's start held back for the launcher's
+/// questions about their files (each need chosen or skipped by now). Once.
+pub fn start_code_mods() {
+    if CODE_WAITS.swap(false, Ordering::Relaxed) {
+        code::start(&scan(&mods_dir()), &load_state(&state_dir()));
+    }
+}
+
+/// `launcher`: the launcher is the first part, so it asks for the code
+/// mods' files before they start (`start_code_mods`).
+pub fn apply_at_start(unattended: bool, launcher: bool) {
     if APPLIED.get().is_some() {
         return;
     }
@@ -1225,7 +1340,11 @@ pub fn apply_at_start(unattended: bool) {
         );
     }
     data::mod_files::set(Some(files));
-    code::start(&entries, &state);
+    if launcher && !unattended {
+        CODE_WAITS.store(true, Ordering::Relaxed);
+    } else {
+        code::start(&entries, &state);
+    }
     let _ = APPLIED.set(names);
 }
 

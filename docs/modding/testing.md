@@ -17,7 +17,8 @@
 | License / Source | As written in `mod.json` (shown for players; never checked). |
 | It may ... | The `permissions` you listed, in words. |
 | Limits: ... | Shown only when you raised them. |
-| Needs ...: press Right to choose it | A `needs` file the player has not chosen. |
+| Needs ...: the game asks for it when it starts | A `needs` file the player has not been asked for yet. |
+| Needs ...: skipped | The player skipped it when asked (Settings changes it). |
 | Runs from the next start | On, and will start at the next start. |
 | Starting... | Compiling, or in `kh2_init`. |
 | Running (0.4 ms a tick) | Running; the mean time of its last 60 ticks. |

@@ -66,7 +66,7 @@ those crates load and a mod that actually calls one is turned off.
 | `license` | no (a rule of the [terms](MOD-TERMS.md), not checked) | SPDX id of the mod's open-source license, e.g. `MIT`, `Apache-2.0`, `GPL-3.0-only`. Shown on the Mods screen. |
 | `source` | no (a rule of the terms, not checked) | Where the mod's source code is published. Shown on the Mods screen. |
 | `permissions` | yes, with `code` | The host API groups the mod uses. Shown on the Mods screen. A module that imports a function of a group it does not list is not run, with the group named. |
-| `needs` | no | Files the player supplies (another game's disc image, say). Each is picked once on the Mods screen and handed to the mod read-only. |
+| `needs` | no | Files the player supplies (another game's disc image, say). The launcher asks for each as the game starts (Locate or Skip, before the code mods start; Settings changes it later) and hands it to the mod read-only. |
 | `limits` | no | Raises the default limits, up to the ceilings below. Shown on the Mods screen. |
 | `settings` | no (host API 1.1) | The mod's settings pages, shown as rows of the camp menu's Abilities screen; needs the `settings` permission. The schema is in [api-reference.md](api-reference.md#settings-settings--11). |
 

@@ -52,7 +52,8 @@ const KEY_CURSOR: u32 = 3000;
 
 /// Whether this screen is the quick start's, on the first-run menu.
 pub(super) fn quick(l: &Launcher) -> bool {
-    matches!(l.screen, Screen::Ask(_)) || (l.quick && matches!(l.screen, Screen::Pick))
+    matches!(l.screen, Screen::Ask(_) | Screen::AskNeed(..))
+        || (l.quick && matches!(l.screen, Screen::Pick))
 }
 
 /// The row slots of the current screen: their anchors (logical) and the
@@ -222,9 +223,10 @@ pub(super) fn across(l: &Launcher) -> bool {
 /// 20 frames), and the key help (node 3).
 fn draw_quick(l: &mut Launcher, f: &mut Ui2dFrame) {
     let q = quick_layout(l);
-    let step = match l.screen {
-        Screen::Ask(_) => "Preload all assets for less lag?",
-        _ => "Locate the game folder",
+    let (band_text, step) = match &l.screen {
+        Screen::Ask(_) => ("QUICK START", "Preload all assets for less lag?".to_owned()),
+        Screen::AskNeed(_, n) => ("MOD FILES", format!("{}: {}", n.mod_name, n.need.title)),
+        _ => ("QUICK START", "Locate the game folder".to_owned()),
     };
     let rel = |a: [f32; 2]| [a[0] - q.centre[0], a[1] - q.centre[1]];
     let (_, root) = l.menu.sequence(
@@ -301,12 +303,13 @@ fn draw_quick(l: &mut Launcher, f: &mut Ui2dFrame) {
     let white = [1., 1., 1., fade];
     let cyan = [QUICK_CYAN[0], QUICK_CYAN[1], QUICK_CYAN[2], fade];
     if let Some(t) = band.first() {
-        art.text(f, "QUICK START", t.at, QUICK_TEXT, 3, cyan, 1);
+        art.text(f, band_text, t.at, QUICK_TEXT, 3, cyan, 1);
     }
     let [mid_top, foot_top] = tops.map(|y| y + q.centre[1]);
+    let step = fit(art, &step, QUICK_TEXT, collection_menu::PANEL_WIDTH - 24.);
     art.text(
         f,
-        step,
+        &step,
         [0., q.top[1] + QUICK_HEADER / 2. - QUICK_TEXT / 2.],
         QUICK_TEXT,
         3,
@@ -331,6 +334,8 @@ fn draw_quick(l: &mut Launcher, f: &mut Ui2dFrame) {
     }
     let help = if q.across {
         "Left / Right  Choose      Enter  Decide      Esc  Back"
+    } else if matches!(l.screen, Screen::AskNeed(..)) {
+        "Enter  Decide      Esc  Skip"
     } else {
         "Enter  Decide      Esc  Back      F1  Controls"
     };
@@ -368,7 +373,8 @@ fn draw_settings(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         Screen::Guide(_) => "Controls".into(),
         Screen::Pick => "Game folder".into(),
         Screen::Browse(None) => browse_heading().into(),
-        Screen::Browse(Some(_)) => "Browse".into(),
+        Screen::Browse(Some(_)) | Screen::BrowseNeed(Some(_), ..) => "Browse".into(),
+        Screen::BrowseNeed(None, ..) => browse_heading().into(),
         Screen::Preloading(..) => "Preloading".into(),
         Screen::Check(_) => "Checking the game".into(),
         Screen::Tests(_) => "Tests".into(),
@@ -377,7 +383,7 @@ fn draw_settings(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         Screen::Problem { title, .. } => title.clone(),
         Screen::Storage { up: true, .. } => String::new(),
         Screen::Storage { .. } => "Game files".into(),
-        Screen::Ask(_) | Screen::Boot => String::new(),
+        Screen::Ask(_) | Screen::AskNeed(..) | Screen::Boot => String::new(),
     };
     // The screen's own text fades with its panel.
     let fade = panel.map_or(1., |b| b.c[3].clamp(0., 1.));
@@ -424,7 +430,12 @@ fn draw_settings(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         );
         let Some(art) = &l.menu.art else { return };
         if let Some(t) = texts.first() {
-            let label = fit(art, &item.label, ROW_TEXT.1, 180.);
+            // A long label stops short of the row's tag.
+            let width = item
+                .tag
+                .as_deref()
+                .map_or(180., |tag| 180. - art.measure(tag, ROW_TEXT.1) - 8.);
+            let label = fit(art, &item.label, ROW_TEXT.1, width);
             art.text(f, &label, t.at, ROW_TEXT.1, 0, t.color, 1);
         }
         if let Some(tag) = item.tag.as_deref() {
@@ -512,7 +523,9 @@ fn body(l: &Launcher, p: &Paint, f: &mut Ui2dFrame, fade: f32) {
                 say(f, &mut y, t, white);
             }
         }
-        Screen::Browse(Some(path)) => say(f, &mut y, &plain(path), grey),
+        Screen::Browse(Some(path)) | Screen::BrowseNeed(Some(path), ..) => {
+            say(f, &mut y, &plain(path), grey)
+        }
         Screen::Pick => say(
             f,
             &mut y,

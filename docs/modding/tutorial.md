@@ -157,8 +157,10 @@ floor with a ray.
 
 ## Writing the path of a needed file by hand (Linux, Android)
 
-A mod that reads a file you own (a disc image) lists it in `"needs"`. On Windows you
-choose it on the Mods screen with **Right**. Elsewhere, write it into `mods.json` in the
+A mod that reads a file you own (a disc image) lists it in `"needs"`. The game asks for
+each one as it starts (Locate or Skip; turning such a mod on asks for a restart), and the
+launcher's Settings (hold Shift as the game starts) changes it later. Where no file
+picker opens, the launcher browses in its own window; you can also write the path into `mods.json` in the
 game's data folder (`~/.local/share/KH2FinalRewrite` on Linux,
 `Internal storage/KH2RW/KH2FinalRewrite` on Android):
 

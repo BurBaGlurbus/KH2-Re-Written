@@ -43,7 +43,7 @@ and keep it free.
   textures, no sounds, no executables, no disc images, no data extracted from them.
 - When your mod works with another game the player owns (riding from a skateboarding
   game, say), the player supplies **their own legally obtained copy** through your
-  mod's `"needs"`: they choose the file on the Mods screen, and your mod reads it there.
+  mod's `"needs"`: the game asks them for the file as it starts, and your mod reads it there.
   Prepared data your mod makes from it stays in the mod's cache folder on the player's
   computer, and is never shared.
 

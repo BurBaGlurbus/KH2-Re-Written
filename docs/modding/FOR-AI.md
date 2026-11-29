@@ -148,7 +148,7 @@ and keep it free.
   textures, no sounds, no executables, no disc images, no data extracted from them.
 - When your mod works with another game the player owns (riding from a skateboarding
   game, say), the player supplies **their own legally obtained copy** through your
-  mod's `"needs"`: they choose the file on the Mods screen, and your mod reads it there.
+  mod's `"needs"`: the game asks them for the file as it starts, and your mod reads it there.
   Prepared data your mod makes from it stays in the mod's cache folder on the player's
   computer, and is never shared.
 
@@ -332,8 +332,10 @@ floor with a ray.
 
 ### Writing the path of a needed file by hand (Linux, Android)
 
-A mod that reads a file you own (a disc image) lists it in `"needs"`. On Windows you
-choose it on the Mods screen with **Right**. Elsewhere, write it into `mods.json` in the
+A mod that reads a file you own (a disc image) lists it in `"needs"`. The game asks for
+each one as it starts (Locate or Skip; turning such a mod on asks for a restart), and the
+launcher's Settings (hold Shift as the game starts) changes it later. Where no file
+picker opens, the launcher browses in its own window; you can also write the path into `mods.json` in the
 game's data folder (`~/.local/share/KH2FinalRewrite` on Linux,
 `Internal storage/KH2RW/KH2FinalRewrite` on Android):
 
@@ -762,7 +764,7 @@ Its object's name in the game's table. SDK: `enemies::all() -> Vec<Enemy>`.
 
 ### Needs (`needs`)
 
-Files the player chose for the mod's `"needs"` on the Mods screen, read-only. The mod
+Files the player chose for the mod's `"needs"` when the game asked as it started (or in the launcher's Settings), read-only. The mod
 never learns the path. Name a need by its id; for a folder need, a file inside it as
 `"<id>/<path>"` (plain parts only).
 
@@ -1174,7 +1176,7 @@ use std::io::{Read, Seek, SeekFrom};
 
 fn init() -> Result<Self, String> {
     if cache::size("prepared/table.bin").is_none() {
-        let mut disc = needs::File::open("disc").map_err(|e| format!("Choose your disc image on the Mods screen ({e})"))?;
+        let mut disc = needs::File::open("disc").map_err(|e| format!("Choose your disc image in the launcher's Settings ({e})"))?;
         disc.seek(SeekFrom::Start(0x10000)).map_err(|e| e.to_string())?;
         let mut table = vec![0; 4096];
         disc.read_exact(&mut table).map_err(|e| e.to_string())?;
@@ -1250,7 +1252,8 @@ for WebAssembly (clang) to build at all.
 | License / Source | As written in `mod.json` (shown for players; never checked). |
 | It may ... | The `permissions` you listed, in words. |
 | Limits: ... | Shown only when you raised them. |
-| Needs ...: press Right to choose it | A `needs` file the player has not chosen. |
+| Needs ...: the game asks for it when it starts | A `needs` file the player has not been asked for yet. |
+| Needs ...: skipped | The player skipped it when asked (Settings changes it). |
 | Runs from the next start | On, and will start at the next start. |
 | Starting... | Compiling, or in `kh2_init`. |
 | Running (0.4 ms a tick) | Running; the mean time of its last 60 ticks. |
@@ -1457,7 +1460,7 @@ those crates load and a mod that actually calls one is turned off.
 | `license` | no (a rule of the [terms](MOD-TERMS.md), not checked) | SPDX id of the mod's open-source license, e.g. `MIT`, `Apache-2.0`, `GPL-3.0-only`. Shown on the Mods screen. |
 | `source` | no (a rule of the terms, not checked) | Where the mod's source code is published. Shown on the Mods screen. |
 | `permissions` | yes, with `code` | The host API groups the mod uses. Shown on the Mods screen. A module that imports a function of a group it does not list is not run, with the group named. |
-| `needs` | no | Files the player supplies (another game's disc image, say). Each is picked once on the Mods screen and handed to the mod read-only. |
+| `needs` | no | Files the player supplies (another game's disc image, say). The launcher asks for each as the game starts (Locate or Skip, before the code mods start; Settings changes it later) and hands it to the mod read-only. |
 | `limits` | no | Raises the default limits, up to the ceilings below. Shown on the Mods screen. |
 | `settings` | no (host API 1.1) | The mod's settings pages, shown as rows of the camp menu's Abilities screen; needs the `settings` permission. The schema is in [api-reference.md](api-reference.md#settings-settings--11). |
 
