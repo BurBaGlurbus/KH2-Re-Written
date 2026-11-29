@@ -768,3 +768,32 @@ fn sdk_matches_host_api() {
         assert!(lib.contains(&line), "modding/sdk/src/lib.rs has `{line}`");
     }
 }
+
+/// Only another major version refuses a mod: a newer minor is a warning,
+/// and a function the game lacks still keeps the module from running.
+#[test]
+fn newer_minor_runs_missing_function_refused() {
+    let read_api = |api: &str| {
+        let map: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&format!(r#"{{"code": "mod.wasm", "api": {api}}}"#)).unwrap();
+        let mut warnings = Vec::new();
+        let spec = read(&map, &mut warnings).expect("a code mod");
+        (spec.problems, warnings)
+    };
+    let (problems, warnings) = read_api(r#""1.999""#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(warnings.iter().any(|w| w.contains("newer")), "{warnings:?}");
+    assert_eq!(read_api(r#""2.0""#).0.len(), 1);
+    // kh2_api says 1.999 too: the module runs while it imports what is here.
+    let newer = r#"(module
+      (import "kh2" "tick_count" (func (result i64)))
+      (memory (export "memory") 1)
+      (func (export "kh2_api") (result i32) (i32.const 0x103e7))
+      (func (export "kh2_tick")))"#;
+    let mut spec = spec(&[], 16, 16);
+    spec.api = ApiVersion::new(1, 999);
+    assert!(check(newer.as_bytes(), &spec).is_ok());
+    let missing = newer.replace("tick_count\" (func (result i64))", "not_yet_a_function\" (func)");
+    let why = check(missing.as_bytes(), &spec).expect_err("refused");
+    assert!(why.contains("not_yet_a_function"), "{why}");
+}

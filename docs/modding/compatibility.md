@@ -89,13 +89,20 @@ version it was built against in `kh2mod::API_MAJOR`, `kh2mod::API_MINOR` and `kh
 and its `export_mod!` exports it from the module as `kh2_api`, so the game checks the
 module itself as well as `mod.json`.
 
-The game runs a mod when the **major versions are the same** and the mod's **minor is at
-most the game's**. Otherwise the mod's files still load and its code does not run, and the
-Mods screen says why:
+The game runs a mod when the **major versions are the same** and **every function the
+mod imports is in the game** (below). A mod made for a newer minor than the game's (its
+`mod.json` `"api"`, or the SDK's `kh2_api`) is not refused for that alone: a mod built
+with a newer SDK that still uses only older functions runs, and the Mods screen warns
+that it was made for a newer API. Otherwise the mod's files still load and its code does
+not run, and the Mods screen says why:
 
-- made for a newer API: *"This mod needs a newer Kingdom Hearts II Re:Written: it was
-  made for host API 1.3, and this build has 1.0. Update the game."*
+- a function it uses that the game lacks (below).
+- made for a newer major version: *"This mod needs a newer Kingdom Hearts II
+  Re:Written: it was made for host API 2.0, and this build has 1.3. Update the game."*
 - made for an older major version: the mod must be rebuilt with the newer SDK.
+
+A newer minor's `mod.json` key that an older game does not know is left out with a
+warning, as other unknown keys are.
 
 Before a module is started, every import is checked:
 

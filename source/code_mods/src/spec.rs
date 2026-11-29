@@ -6,8 +6,8 @@ use serde_json::{Map, Value};
 /// A host API version, `major.minor` (docs/modding/compatibility.md):
 /// a minor version only adds (new functions under new names, new event
 /// kinds, new groups); a major version may change or remove what was
-/// there. A mod made for `M.n` runs on a game whose API is `M.m` with
-/// `m >= n`.
+/// there. A mod made for `M.n` runs on a game whose API is `M.m` when the
+/// game has every function it imports (for `m < n` the Mods screen warns).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ApiVersion {
     pub major: u32,
@@ -57,14 +57,16 @@ impl ApiVersion {
     }
 
     /// Why a mod made for this version cannot run on `host`; None when it
-    /// can.
+    /// can. Only another major version refuses: a newer minor of the same
+    /// major runs while the game has every function it imports
+    /// (`check_imports` names any it lacks), as burba chose (T1076).
     pub fn refused_by(self, host: ApiVersion) -> Option<String> {
         if self.major == 0 {
             return Some(format!(
                 "\"api\" {self} is not a host API version (this game has {host})."
             ));
         }
-        if self.major > host.major || (self.major == host.major && self.minor > host.minor) {
+        if self.major > host.major {
             return Some(format!(
                 "This mod needs a newer Kingdom Hearts II Re:Written: it was made for host API \
                  {self}, and this build has {host}. Update the game."
@@ -289,6 +291,11 @@ pub fn read(map: &Map<String, Value>, warnings: &mut Vec<String>) -> Option<Code
             Some(api) => {
                 if let Some(why) = api.refused_by(HOST_API) {
                     problems.push(why);
+                } else if api > HOST_API {
+                    warnings.push(format!(
+                        "It was made for host API {api}, newer than this game's {HOST_API}: it \
+                         runs while every function it uses is here (updating the game is best)."
+                    ));
                 }
                 if matches!(v, Value::Number(n) if !n.is_u64()) {
                     warnings.push(format!(

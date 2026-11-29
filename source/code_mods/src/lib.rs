@@ -400,7 +400,8 @@ fn prepare(
         return Err("It exports no \"memory\".".to_owned());
     }
     // The API its SDK was built for, when the SDK says (`kh2_api`, which
-    // the SDK's `export_mod!` adds): checked as the mod.json's `"api"` is.
+    // the SDK's `export_mod!` adds): checked as the mod.json's `"api"` is,
+    // so only another major version refuses it.
     if let Ok(built) = instance.get_typed_func::<(), i32>(&mut store, "kh2_api") {
         let built = built
             .call(&mut store, ())
