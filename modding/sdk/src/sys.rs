@@ -153,6 +153,17 @@ unsafe extern "C" {
     // models
     pub fn model_show(name: *const u8, len: i32, matrix: *const f32) -> i32;
     pub fn model_bounds(name: *const u8, len: i32, out: *mut f32) -> i32;
+    pub fn mesh_create(
+        vertices: *const u8,
+        vertex_count: i32,
+        indices: *const u32,
+        index_count: i32,
+        width: i32,
+        height: i32,
+        rgba: *const u8,
+    ) -> i32;
+    pub safe fn mesh_delete(id: i32) -> i32;
+    pub fn mesh_show(id: i32, matrix: *const f32, flags: i32) -> i32;
 
     // settings
     pub fn settings_get(id: *const u8, len: i32) -> i32;

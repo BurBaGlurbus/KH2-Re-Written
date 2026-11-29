@@ -22,13 +22,14 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use code_mods::frame::{
-    self as f, CameraOverride, HudDraw, Requests, SoundOp, TextureOp, block, event, field,
+    self as f, CameraOverride, HudDraw, MeshDraw, MeshOp, Requests, SoundOp, TextureOp, block,
+    event, field,
 };
 use code_mods::{Collision, Snapshot};
 use player::Action;
 use std::collections::HashMap;
 use std::sync::Arc;
-use visual::area_fog::FogMaterial;
+use visual::area_fog::{AddFogged, FogMaterial};
 use visual::overlay::{HEIGHT, LayoutMaterial, Ui2dFrame, WIDE_WIDTH};
 
 /// World letters by number, for an area's short name.
@@ -196,6 +197,10 @@ pub struct ModHooks {
     dropped: Vec<usize>,
     slots: usize,
     models: ModModels,
+    /// The mods' own meshes: made and deleted (taken by the frame's
+    /// presentation), and this tick's draws.
+    meshes: Vec<(usize, MeshOp)>,
+    mesh_draws: Vec<(usize, MeshDraw)>,
     /// Mouse motion gathered by the frames since the last tick.
     mouse: [f32; 2],
     /// A mod holds the mouse (`mouse_capture`), and whether the window
@@ -640,6 +645,7 @@ pub fn tick(
     let mut slots = 0;
     let mut attacks: Vec<super::screen_compose::ActiveVolume> = Vec::new();
     let mut draws = Vec::new();
+    let mut mesh_draws = Vec::new();
     let mut wanted = Vec::new();
     code::with(|rt| {
         rt.tick(&snapshot);
@@ -659,6 +665,9 @@ pub fn tick(
             draws.extend(r.models.iter().map(|m| (slot, m.name.clone(), m.matrix)));
             wanted.extend(r.models.iter().map(|m| m.name.clone()));
             wanted.extend(r.model_loads.iter().cloned());
+            mesh_draws.extend(r.mesh_draws.iter().map(|d| (slot, *d)));
+            h.meshes
+                .extend(std::mem::take(&mut r.meshes).into_iter().map(|m| (slot, m)));
             merged.lock |= r.lock;
             merged.block |= r.block;
             merged.hide_hud |= r.hide_hud;
@@ -695,6 +704,7 @@ pub fn tick(
         h.models.want(&gallery.source, name);
     }
     h.models.draws = draws;
+    h.mesh_draws = mesh_draws;
     // The mods' attacks strike while the field runs (enemy_battle_hits,
     // room_enemy); a key left out this tick ends its attack.
     game.mod_attacks = if running { attacks } else { Vec::new() };
@@ -871,6 +881,191 @@ pub fn models(
     for &e in m.holders.values() {
         if !used.contains(&e)
             && let Ok((_, mut v)) = holders.get_mut(e)
+        {
+            v.set_if_neq(Visibility::Hidden);
+        }
+    }
+}
+
+/// A code mod's own mesh in the field (`mesh_show`).
+#[derive(Component)]
+pub struct ModMesh;
+
+/// A mod's mesh as the game holds it: the mesh and its material in the
+/// room (fogged as the room's models) and in front of it (unfogged, with a
+/// depth bias: a first-person weapon).
+struct MadeMesh {
+    mesh: Handle<Mesh>,
+    room: Handle<FogMaterial>,
+    front: Handle<FogMaterial>,
+}
+
+/// What the mods' meshes keep between frames.
+#[derive(Default)]
+pub struct MeshState {
+    made: HashMap<(usize, u32), MadeMesh>,
+    /// The drawn meshes: by slot, mesh and which draw of that mesh.
+    holders: HashMap<(usize, u32, usize), Entity>,
+}
+
+/// How far a mesh drawn "in front" is pulled toward the camera in depth
+/// units (StandardMaterial's depth bias): enough that a weapon held at
+/// arm's length is never behind a wall Sora stands against.
+const FRONT_DEPTH_BIAS: f32 = 4.0e6;
+
+/// The mods' own meshes: made when asked, drawn where this tick's
+/// `mesh_show` calls put them, the rest hidden.
+#[allow(clippy::too_many_arguments)]
+pub fn mod_meshes(
+    mut hooks: ResMut<ModHooks>,
+    mut state: Local<MeshState>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    root: Option<Res<SceneRoot>>,
+    mut holders: Query<
+        (
+            &mut Transform,
+            &mut Visibility,
+            &mut MeshMaterial3d<FogMaterial>,
+        ),
+        With<ModMesh>,
+    >,
+) {
+    let st = &mut *state;
+    let h = &mut *hooks;
+    if h.meshes.is_empty() && h.mesh_draws.is_empty() && st.made.is_empty() {
+        return;
+    }
+    let mut gone: Vec<(usize, u32)> = Vec::new();
+    // Mods turned off: their meshes go (`present` takes the list later).
+    for &slot in &h.dropped {
+        gone.extend(st.made.keys().filter(|(s, _)| *s == slot).copied());
+    }
+    for (slot, op) in std::mem::take(&mut h.meshes) {
+        match op {
+            MeshOp::Put {
+                id,
+                vertices,
+                indices,
+                width,
+                height,
+                rgba: picture,
+            } => {
+                let colours: Vec<[f32; 4]> = vertices.iter().map(|v| rgba(v.rgba)).collect();
+                let mesh = Mesh::new(
+                    PrimitiveTopology::TriangleList,
+                    RenderAssetUsages::RENDER_WORLD,
+                )
+                .with_inserted_attribute(
+                    Mesh::ATTRIBUTE_POSITION,
+                    vertices.iter().map(|v| v.position).collect::<Vec<_>>(),
+                )
+                .with_inserted_attribute(
+                    Mesh::ATTRIBUTE_NORMAL,
+                    vertices.iter().map(|v| v.normal).collect::<Vec<_>>(),
+                )
+                .with_inserted_attribute(
+                    Mesh::ATTRIBUTE_UV_0,
+                    vertices.iter().map(|v| v.uv).collect::<Vec<_>>(),
+                )
+                .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colours)
+                .with_inserted_indices(Indices::U32(indices.to_vec()));
+                // The picture in gamma space, as the game's own textures.
+                let texture = (width > 0).then(|| {
+                    images.add(Image::new(
+                        Extent3d {
+                            width,
+                            height,
+                            depth_or_array_layers: 1,
+                        },
+                        TextureDimension::D2,
+                        picture.to_vec(),
+                        TextureFormat::Rgba8UnormSrgb,
+                        RenderAssetUsages::RENDER_WORLD,
+                    ))
+                });
+                let base = |depth_bias: f32| StandardMaterial {
+                    base_color: Color::WHITE,
+                    base_color_texture: texture.clone(),
+                    unlit: true,
+                    cull_mode: None,
+                    alpha_mode: AlphaMode::Mask(0.5),
+                    depth_bias,
+                    ..default()
+                };
+                st.made.insert(
+                    (slot, id),
+                    MadeMesh {
+                        mesh: meshes.add(mesh),
+                        room: materials.add_fogged(base(0.)),
+                        front: materials.add_plain(base(FRONT_DEPTH_BIAS)),
+                    },
+                );
+            }
+            MeshOp::Delete(id) => gone.push((slot, id)),
+        }
+    }
+    for key in gone {
+        if let Some(m) = st.made.remove(&key) {
+            meshes.remove(&m.mesh);
+            materials.remove(&m.room);
+            materials.remove(&m.front);
+        }
+        st.holders.retain(|(s, id, _), e| {
+            let keep = (*s, *id) != key;
+            if !keep {
+                commands.entity(*e).try_despawn();
+            }
+            keep
+        });
+    }
+    // Holders gone with a room's reload are made again.
+    st.holders.retain(|_, e| holders.contains(*e));
+    let mut used = std::collections::HashSet::new();
+    let mut nth: HashMap<(usize, u32), usize> = HashMap::new();
+    for (slot, draw) in &h.mesh_draws {
+        let Some(made) = st.made.get(&(*slot, draw.id)) else {
+            continue;
+        };
+        let n = nth.entry((*slot, draw.id)).or_default();
+        let key = (*slot, draw.id, *n);
+        *n += 1;
+        let transform = Transform::from_matrix(Mat4::from_cols_array(&draw.matrix));
+        let material = if draw.front { &made.front } else { &made.room };
+        let entity = match st.holders.get(&key) {
+            Some(&e) => {
+                if let Ok((mut t, mut v, mut m)) = holders.get_mut(e) {
+                    *t = transform;
+                    v.set_if_neq(Visibility::Visible);
+                    if m.0 != *material {
+                        m.0 = material.clone();
+                    }
+                }
+                e
+            }
+            None => {
+                let Some(root) = root.as_ref() else { continue };
+                let e = commands
+                    .spawn((
+                        ModMesh,
+                        ChildOf(root.0),
+                        Mesh3d(made.mesh.clone()),
+                        MeshMaterial3d(material.clone()),
+                        transform,
+                        Visibility::Visible,
+                    ))
+                    .id();
+                st.holders.insert(key, e);
+                e
+            }
+        };
+        used.insert(entity);
+    }
+    for &e in st.holders.values() {
+        if !used.contains(&e)
+            && let Ok((_, mut v, _)) = holders.get_mut(e)
         {
             v.set_if_neq(Visibility::Hidden);
         }
@@ -1254,6 +1449,7 @@ pub fn add(app: &mut crate::host::PartApp) {
             Update,
             (
                 models.in_set(RoomSet::ObjectPresent),
+                mod_meshes.in_set(RoomSet::ObjectPresent),
                 mouse,
                 camera.after(RoomSet::AreaUpdate).before(RoomSet::Draw),
                 pose.after(RoomSet::Present).before(RoomSet::Finish),

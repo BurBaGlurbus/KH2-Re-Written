@@ -442,6 +442,45 @@ pub struct ModelDraw {
     pub matrix: [f32; 16],
 }
 
+/// One corner of a mod's own mesh (`mesh_create`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshVertex {
+    /// In the mesh's own space (field units once drawn with a matrix).
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    /// Texture position, 0..1 across the mesh's picture.
+    pub uv: [f32; 2],
+    /// Its colour, multiplied with the picture (0xRRGGBBAA): the mod's own
+    /// lighting goes here.
+    pub rgba: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MeshOp {
+    /// Made: triangles (three indices each) and the picture they wear
+    /// (straight RGBA, gamma space; `width` 0: none, plain white).
+    Put {
+        id: u32,
+        vertices: Arc<Vec<MeshVertex>>,
+        indices: Arc<Vec<u32>>,
+        width: u32,
+        height: u32,
+        rgba: Arc<Vec<u8>>,
+    },
+    Delete(u32),
+}
+
+/// One of a mod's meshes drawn for one tick (`mesh_show`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MeshDraw {
+    pub id: u32,
+    /// Its transform in the field (column-major, scale included).
+    pub matrix: [f32; 16],
+    /// Drawn in front of the room (a first-person weapon never sinks into
+    /// a wall it is held against).
+    pub front: bool,
+}
+
 /// What one mod asks of the game. The first group holds until the mod
 /// changes it; the second applies once (cleared before each tick); the HUD
 /// list is the last tick's; the queues are taken by the game.
@@ -466,11 +505,13 @@ pub struct Requests {
     pub models: Vec<ModelDraw>,
     /// Models `model_bounds` asked about that the game has not read yet.
     pub model_loads: Vec<String>,
+    pub mesh_draws: Vec<MeshDraw>,
 
     pub hud: Vec<HudDraw>,
 
     pub textures: Vec<TextureOp>,
     pub sounds: Vec<SoundOp>,
+    pub meshes: Vec<MeshOp>,
 }
 
 impl Requests {
@@ -482,6 +523,7 @@ impl Requests {
         self.attacks.clear();
         self.models.clear();
         self.model_loads.clear();
+        self.mesh_draws.clear();
         self.hud.clear();
     }
 }

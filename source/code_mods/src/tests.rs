@@ -301,6 +301,74 @@ fn attack_sphere_checks_and_caps() {
     assert!(r.attacks.is_empty());
 }
 
+/// A mod's own mesh: made from 36-byte vertices, u32 indices and a
+/// picture, drawn with a finite matrix, deleted; bad counts, an index past
+/// the vertices and unknown ids are refused.
+#[test]
+fn mesh_create_show_delete() {
+    let wat = r#"(module
+      (import "kh2" "mesh_create" (func $create (param i32 i32 i32 i32 i32 i32 i32) (result i32)))
+      (import "kh2" "mesh_show" (func $show (param i32 i32 i32) (result i32)))
+      (import "kh2" "mesh_delete" (func $delete (param i32) (result i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (import "kh2" "tick_count" (func $tick (result i64)))
+      (memory (export "memory") 1)
+      ;; Three vertices at 1000 (all zero but the second's x = 1.0, the third's y = 1.0).
+      (data (i32.const 1036) "\00\00\80\3f")
+      (data (i32.const 1076) "\00\00\80\3f")
+      ;; Indices 0 1 2, then a bad triple 0 1 3.
+      (data (i32.const 2000) "\00\00\00\00\01\00\00\00\02\00\00\00\00\00\00\00\01\00\00\00\03\00\00\00")
+      ;; A 1 x 1 picture and the identity matrix.
+      (data (i32.const 2100) "\ff\80\40\ff")
+      (data (i32.const 2200) "\00\00\80\3f\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\80\3f\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\80\3f\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\80\3f")
+      (func (export "kh2_tick") (local $bits i32) (local $id i32)
+        (if (i64.ne (call $tick) (i64.const 0)) (then (return)))
+        (if (i32.eq (call $create (i32.const 1000) (i32.const 2) (i32.const 2000) (i32.const 3) (i32.const 0) (i32.const 0) (i32.const 0)) (i32.const -1))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 1)))))
+        (if (i32.eq (call $create (i32.const 1000) (i32.const 3) (i32.const 2012) (i32.const 3) (i32.const 0) (i32.const 0) (i32.const 0)) (i32.const -1))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 2)))))
+        (local.set $id (call $create (i32.const 1000) (i32.const 3) (i32.const 2000) (i32.const 3) (i32.const 1) (i32.const 1) (i32.const 2100)))
+        (if (i32.gt_s (local.get $id) (i32.const 0))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 4)))))
+        (if (i32.eqz (call $show (local.get $id) (i32.const 2200) (i32.const 1)))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 8)))))
+        (if (i32.eq (call $show (i32.const 99) (i32.const 2200) (i32.const 0)) (i32.const -4))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 16)))))
+        (if (i32.eq (call $show (local.get $id) (i32.const 2200) (i32.const 2)) (i32.const -1))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 32)))))
+        (if (i32.eq (call $delete (i32.const 99)) (i32.const -4))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 64)))))
+        (call $mp (local.get $bits))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "mesh",
+        wat,
+        spec(&[Group::Models, Group::Control], 16, 16),
+    )]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    let (_, r) = rt.requests().next().expect("running");
+    assert_eq!(r.mp, Some(127));
+    assert_eq!(r.mesh_draws.len(), 1);
+    assert!(r.mesh_draws[0].front);
+    match &r.meshes[..] {
+        [
+            frame::MeshOp::Put {
+                vertices,
+                indices,
+                width,
+                rgba,
+                ..
+            },
+        ] => {
+            assert_eq!(vertices.len(), 3);
+            assert_eq!(vertices[1].position, [1., 0., 0.]);
+            assert_eq!(indices[..], [0, 1, 2]);
+            assert_eq!((*width, &rgba[..]), (1, &[0xff, 0x80, 0x40, 0xff][..]));
+        }
+        other => panic!("one mesh made, got {other:?}"),
+    }
+}
+
 /// Models: names of A-Z, a-z, 0-9 and _ up to 32 long, a finite matrix, at
 /// most `MODELS` a tick; `model_bounds` reads the snapshot's bounds, says a
 /// missing model is missing and asks for one not read yet.
