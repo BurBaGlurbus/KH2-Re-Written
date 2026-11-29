@@ -231,6 +231,10 @@ pub const MESH_VERTICES: usize = 65_536;
 pub const MESH_INDICES: usize = 262_144;
 pub const MESH_VERTICES_ALL: usize = 400_000;
 pub const MESH_DRAWS: usize = 32;
+/// `mesh_show` flags: 1 in front of the room (1.2), 2 lit by the area's
+/// light as the game's characters are (1.3).
+pub const MESH_LIT: i32 = 2;
+const MESH_FLAGS: i32 = 1 | MESH_LIT;
 /// The bytes of one mesh vertex: position, normal, texture position (8
 /// f32) and its colour.
 pub const MESH_VERTEX: usize = 36;
@@ -1373,7 +1377,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
             }
             let b = read_bytes(&mut c, matrix, 64, "mesh_show")?;
             let matrix: [f32; 16] = std::array::from_fn(|i| f32_at(&b, i * 4));
-            if matrix.iter().any(|v| !v.is_finite()) || flags & !1 != 0 {
+            if matrix.iter().any(|v| !v.is_finite()) || flags & !MESH_FLAGS != 0 {
                 return Ok(ERR_ARG);
             }
             let req = &mut c.data_mut().req;
@@ -1384,6 +1388,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                 id: id as u32,
                 matrix,
                 front: flags & 1 != 0,
+                lit: flags & MESH_LIT != 0,
             });
             Ok(0)
         },

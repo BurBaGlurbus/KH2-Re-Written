@@ -499,6 +499,9 @@ pub struct MeshDraw {
     /// Drawn in front of the room (a first-person weapon never sinks into
     /// a wall it is held against).
     pub front: bool,
+    /// Lit by the area's light where it stands, as the game's characters
+    /// are (`actor_light`; host API 1.3).
+    pub lit: bool,
 }
 
 /// What one mod asks of the game. The first group holds until the mod

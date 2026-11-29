@@ -254,7 +254,8 @@ let p = player::position();
 let _ = tri.show(&model::place([p[0], p[1] + 200., p[2]], player::yaw(), 1.0), 0);
 ```
 
-The game does not light a mod's mesh: put the shading in the vertex colours. A
+The game adds no shading: put it in the vertex colours. `mesh::LIT` in `show`'s flags
+(`"api": "1.3"`) also takes the room's light, as Sora does: `tri.show(&m, mesh::LIT)`. A
 picture (`Some((width, height, &rgba))`) is multiplied with them. To move its corners
 every tick (a mesh you skin yourself), `tri.update(&vertices)` with as many as it was
 made with. `mesh::FRONT` draws it in front of the room, for a first-person weapon.

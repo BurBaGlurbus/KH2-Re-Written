@@ -1286,6 +1286,10 @@ pub mod mesh {
     /// Draw in front of the room: a first-person weapon never sinks into a
     /// wall it is held against (and takes no fog).
     pub const FRONT: i32 = 1;
+    /// Lit by the area's light where it stands, as the game's characters
+    /// are (a warm room warms it). Add it to [`FRONT`] or use it alone.
+    /// Host API 1.3.
+    pub const LIT: i32 = 2;
 
     impl Mesh {
         /// `indices`: three for each triangle. `picture`: width, height and

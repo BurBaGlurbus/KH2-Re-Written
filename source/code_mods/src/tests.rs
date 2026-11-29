@@ -334,8 +334,10 @@ fn mesh_create_show_delete() {
           (then (local.set $bits (i32.or (local.get $bits) (i32.const 8)))))
         (if (i32.eq (call $show (i32.const 99) (i32.const 2200) (i32.const 0)) (i32.const -4))
           (then (local.set $bits (i32.or (local.get $bits) (i32.const 16)))))
-        (if (i32.eq (call $show (local.get $id) (i32.const 2200) (i32.const 2)) (i32.const -1))
+        (if (i32.eq (call $show (local.get $id) (i32.const 2200) (i32.const 4)) (i32.const -1))
           (then (local.set $bits (i32.or (local.get $bits) (i32.const 32)))))
+        (if (i32.eqz (call $show (local.get $id) (i32.const 2200) (i32.const 3)))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 128)))))
         (if (i32.eq (call $delete (i32.const 99)) (i32.const -4))
           (then (local.set $bits (i32.or (local.get $bits) (i32.const 64)))))
         (call $mp (local.get $bits))))"#;
@@ -347,9 +349,11 @@ fn mesh_create_show_delete() {
     started(&mut rt);
     rt.tick(&Arc::new(Snapshot::default()));
     let (_, r) = rt.requests().next().expect("running");
-    assert_eq!(r.mp, Some(127));
-    assert_eq!(r.mesh_draws.len(), 1);
-    assert!(r.mesh_draws[0].front);
+    assert_eq!(r.mp, Some(255));
+    assert_eq!(r.mesh_draws.len(), 2);
+    assert!(r.mesh_draws[0].front && !r.mesh_draws[0].lit);
+    // Flag 2 (1.3): lit by the area's light.
+    assert!(r.mesh_draws[1].front && r.mesh_draws[1].lit);
     match &r.meshes[..] {
         [
             frame::MeshOp::Put {

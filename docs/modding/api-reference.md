@@ -540,8 +540,9 @@ A mesh of the mod's own: `vertex_count` vertices of 36 bytes each (position x, y
 normal x, y, z, texture u, v as 8 × `f32`, then the colour as a `u32` 0xRRGGBBAA),
 `index_count` indices (`u32`, three a triangle), and the picture it wears (`width` ×
 `height` × 4 bytes of straight RGBA, rows top to bottom; `width` and `height` 0 for none).
-Returns its id (above 0). The game does not light it: each vertex's colour is multiplied
-with the picture, so a mod's own lighting goes into the colours. A picture's alpha under a
+Returns its id (above 0). Each vertex's colour is multiplied with the picture; the game
+adds no shading of its own, so a mod's shading goes into the colours, and `mesh_show`
+flag 2 (1.3) adds the area's light as the game's characters take it. A picture's alpha under a
 half cuts the mesh out. Both faces are drawn.
 
 `-1` for counts out of range (3 to 65,536 vertices; 3 to 262,144 indices in threes; an
@@ -559,7 +560,10 @@ there, `-1` another count or a value not finite.
 ### `mesh_show(id, matrix_ptr, flags) -> i32` — 1.2
 Draws the mesh this tick with a column-major 4 × 4 transform (16 × `f32`) in world space,
 as `model_show`; call it every tick it should be seen. `flags` 1 draws it in front of the
-room, unfogged: a first-person weapon held against a wall is not cut by it. 0, `-4` an id
+room, unfogged: a first-person weapon held against a wall is not cut by it. `flags` 2
+(1.3, alone or with 1) lights it as the game lights its characters: its colours are
+multiplied with the area's light under the mesh (a warm-lit room warms it, a dark corner
+darkens it), easing as the mesh moves. Without 2 it is drawn with its own colours only. 0, `-4` an id
 that is not there, `-1` a matrix not finite or other flags, `-3` past 32 draws this tick.
 
 SDK: `mesh::Mesh::new(&vertices, &indices, Some((width, height, &rgba)))`,

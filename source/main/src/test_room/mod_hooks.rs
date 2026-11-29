@@ -942,6 +942,10 @@ pub struct MeshState {
     made: HashMap<(usize, u32), MadeMesh>,
     /// The drawn meshes: by slot, mesh and which draw of that mesh.
     holders: HashMap<(usize, u32, usize), Entity>,
+    /// Lit draws (`mesh_show` flag 2): each its own material (the area's
+    /// light where it stands), whether that is the front one, and the
+    /// eased light colour.
+    lit: HashMap<(usize, u32, usize), (Handle<FogMaterial>, bool, Option<[u8; 4]>)>,
 }
 
 /// How far a mesh drawn "in front" is pulled toward the camera in depth
@@ -960,6 +964,8 @@ pub fn mod_meshes(
     mut materials: ResMut<Assets<FogMaterial>>,
     mut images: ResMut<Assets<Image>>,
     root: Option<Res<SceneRoot>>,
+    area_light: Option<Res<visual::actor_light::AreaLight>>,
+    globals: Query<&GlobalTransform>,
     mut holders: Query<
         (
             &mut Transform,
@@ -1078,6 +1084,13 @@ pub fn mod_meshes(
             materials.remove(&m.room);
             materials.remove(&m.front);
         }
+        st.lit.retain(|(s, id, _), (handle, ..)| {
+            let keep = (*s, *id) != key;
+            if !keep {
+                materials.remove(&*handle);
+            }
+            keep
+        });
         st.holders.retain(|(s, id, _), e| {
             let keep = (*s, *id) != key;
             if !keep {
@@ -1098,7 +1111,44 @@ pub fn mod_meshes(
         let key = (*slot, draw.id, *n);
         *n += 1;
         let transform = Transform::from_matrix(Mat4::from_cols_array(&draw.matrix));
-        let material = if draw.front { &made.front } else { &made.room };
+        let mut material = if draw.front { &made.front } else { &made.room };
+        // A lit draw: its own copy of the material, tinted with the area's
+        // light under it (`actor_light`, as the game's characters).
+        if draw.lit {
+            let entry = st.lit.get(&key).filter(|e| e.1 == draw.front).cloned();
+            let (handle, _, colour) = match entry {
+                Some(e) => e,
+                None => {
+                    let copy = materials.get(material).cloned();
+                    let handle = copy.map_or_else(|| material.clone(), |m| materials.add(m));
+                    (handle, draw.front, None)
+                }
+            };
+            let mut colour = colour;
+            if let (Some(area), Some(root)) = (area_light.as_ref(), root.as_ref())
+                && let Ok(g) = globals.get(root.0)
+            {
+                let at = g.transform_point(transform.translation);
+                let target = area.colour(area.index_at([at.x, -at.y, -at.z]));
+                let c = colour.map_or(target, |c| visual::actor_light::ease(c, target));
+                colour = Some(c);
+                let tint = Vec4::new(
+                    c[0] as f32 / 128.,
+                    c[1] as f32 / 128.,
+                    c[2] as f32 / 128.,
+                    1.,
+                );
+                if materials
+                    .get(&handle)
+                    .is_some_and(|m| m.extension.tint != tint)
+                    && let Some(mut m) = materials.get_mut(&handle)
+                {
+                    m.extension.tint = tint;
+                }
+            }
+            st.lit.insert(key, (handle, draw.front, colour));
+            material = &st.lit[&key].0;
+        }
         let entity = match st.holders.get(&key) {
             Some(&e) => {
                 if let Ok((mut t, mut v, mut m)) = holders.get_mut(e) {
