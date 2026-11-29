@@ -19,6 +19,7 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("log", Group::Core),
     ("tick_count", Group::Core),
     ("field_state", Group::Core),
+    ("screen", Group::Core),
     ("event_next", Group::Core),
     ("random_seed", Group::Core),
     ("tick_budget", Group::Core),
@@ -168,6 +169,7 @@ pub const ADDED: &[(&str, u32)] = &[
     ("model_play", 3),
     ("model_motion_length", 3),
     ("sound_load", 3),
+    ("screen", 3),
 ];
 
 /// The game's own sounds a mod may play by name (`sound_game`): the system
@@ -370,6 +372,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     )?;
     linker.func_wrap(m, "tick_count", |c: C<'_>| c.data().snapshot.tick as i64)?;
     linker.func_wrap(m, "field_state", |c: C<'_>| c.data().snapshot.field as i32)?;
+    linker.func_wrap(m, "screen", |c: C<'_>| c.data().snapshot.screen as i32)?;
     linker.func_wrap(m, "event_next", |mut c: C<'_>, out: i32| -> Result<i32> {
         let Some(e) = c.data_mut().events.pop_front() else {
             return Ok(0);

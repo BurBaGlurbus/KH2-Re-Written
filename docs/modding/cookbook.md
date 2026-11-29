@@ -18,6 +18,20 @@ if self.toggle.pressed() {
 `pressed()` is true on the one tick the key went down. Mouse buttons are keys too
 (`Key::MouseLeft`).
 
+## Know the screen (no permission)
+
+```rust
+// needs "api": "1.3": such mods are ticked on every screen
+match Screen::now() {
+    Screen::Title => { /* count the time on the title, read input */ }
+    s if s.in_field() => self.field_tick(),
+    _ => {}
+}
+```
+
+Off the field the mod's draws and sounds are left out; textures and clips it makes
+there are kept for the field.
+
 ## Do nothing in menus and loads
 
 ```rust

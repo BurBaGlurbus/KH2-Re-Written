@@ -214,7 +214,10 @@ Named here so no one looks for them; each would be a later API version:
 - Party members' state and control; Drive forms, magic and commands by id.
 - Menus, the camp, saves and story flags.
 - Rebinding a mod's keys from a screen (bindings are fixed by the mod).
-- Running in the title, world map, Gummi Ship or minigames.
-- Networking of any kind, and talking between mods.
+- Drawing, playing sound or taking control on the title, the world map, cutscenes or
+  the Gummi Ship: mods are ticked there (1.3, `screen`), but only the field takes what
+  they draw and play.
+- Networking of any kind, and talking between mods: by design (burba, 2026-11-29),
+  not a gap.
 - A file picker on Linux and Android: there the `needs` path is written into
   `mods.json` by hand (the docs say how).

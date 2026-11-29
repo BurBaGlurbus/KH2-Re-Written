@@ -401,7 +401,7 @@ the player starts first) shows a small "Preloading mods" panel with the mod's na
 `mod.json`; a mod whose start fails gets a short line there for a few seconds. The
 screens under it stay usable.
 
-During `kh2_init` there is no field yet: player, camera, world and enemy functions
+During `kh2_init` (and off the field, `screen`) there is no field: player, camera, world and enemy functions
 return nothing (`0`, `-2` or empty), the tick count is 0, and input reads as nothing held.
 Binding, textures, sounds, needs, the cache and logging all work.
 
@@ -436,6 +436,24 @@ The game's field tick (60 a second); 0 during `kh2_init`. SDK: `kh2mod::tick()`.
 Bits: 1 running (Sora moves this tick), 2 a menu is open (camp, shop, game over,
 settings, the debug menu), 8 the area is changing. A mod is ticked in all of these; check
 before acting. SDK: `Field::now().running() / .menu() / .loading()`.
+
+#### `screen() -> i32` — 1.3
+What the game is showing: 1 the launcher, 2 the title screen, 3 the world map, 4 the field
+(a room, Sora on foot), 5 a cutscene played on its own (the Theater, a story scene between
+rooms), 6 the ending, 7 the Gummi Ship, 8 a minigame in a room (the field's functions
+still answer), 9 loading, 0 not known. SDK: `Screen::now()`, `.in_field()`.
+
+A mod whose `mod.json` says `"api": "1.3"` or later is ticked on every screen, 60 times a
+second, not only in the field (a mod made for an older API is ticked in the field only, as
+it was made for). Off
+the field (screens other than 4 and 8) the tick count is the mod's own count of those
+ticks, `field_state` is 0, and as during `kh2_init` the player, camera, world and enemy
+functions answer nothing (`0`, `-2` or empty). Input, the mouse, `screen`, settings, the
+cache, needs and logging work. What the mod asks of the field (HUD drawing, models,
+meshes, attacks, sound playing, the camera, Sora, hidden HUD parts, the held mouse) is
+left out there; the textures, sound clips and meshes it makes are kept (the last change
+of each) and reach the field when it starts. Check `screen` (or `field_state`) before
+acting.
 
 #### `event_next(out: i32) -> i32`
 Takes the oldest event into 32 bytes at `out`; returns 1, or 0 when none is left. Events
@@ -1080,8 +1098,9 @@ effects by id, decoding sound formats other than .wav and .ogg (a mod decodes th
 its own code and hands `sound_create` or `stream_push` the samples), party members, Drive forms
 and commands by id, menus, saves and story flags (a mod's own settings pages are
 `settings`), rebinding keys, the mouse's position (its motion is `mouse_delta`),
-running outside the field (title, world map, Gummi Ship, minigames), running other
-programs, networking and talking between mods. A function for any of these would come
+drawing, sound and control outside the field (from 1.3 mods are ticked on every screen,
+but only the field takes their draws and sounds), running other programs, networking
+and talking between mods: a mod reaches no network and no other mod, by design. A function for any of these would come
 with a later API version.
 
 ---
@@ -1109,6 +1128,20 @@ if self.toggle.pressed() {
 
 `pressed()` is true on the one tick the key went down. Mouse buttons are keys too
 (`Key::MouseLeft`).
+
+### Know the screen (no permission)
+
+```rust
+// needs "api": "1.3": such mods are ticked on every screen
+match Screen::now() {
+    Screen::Title => { /* count the time on the title, read input */ }
+    s if s.in_field() => self.field_tick(),
+    _ => {}
+}
+```
+
+Off the field the mod's draws and sounds are left out; textures and clips it makes
+there are kept for the field.
 
 ### Do nothing in menus and loads
 
@@ -1886,8 +1919,11 @@ Named here so no one looks for them; each would be a later API version:
 - Party members' state and control; Drive forms, magic and commands by id.
 - Menus, the camp, saves and story flags.
 - Rebinding a mod's keys from a screen (bindings are fixed by the mod).
-- Running in the title, world map, Gummi Ship or minigames.
-- Networking of any kind, and talking between mods.
+- Drawing, playing sound or taking control on the title, the world map, cutscenes or
+  the Gummi Ship: mods are ticked there (1.3, `screen`), but only the field takes what
+  they draw and play.
+- Networking of any kind, and talking between mods: by design (burba, 2026-11-29),
+  not a gap.
 - A file picker on Linux and Android: there the `needs` path is written into
   `mods.json` by hand (the docs say how).
 
@@ -2524,6 +2560,53 @@ pub trait Mod: Sized + 'static {
     fn tick(&mut self);
     /// When the game closes normally (100 ms). Not called after a crash.
     fn stop(&mut self) {}
+}
+
+/// What the game is showing (host API 1.3). A mod whose `mod.json` says
+/// `"api": "1.3"` or later is ticked on every screen; off the field it has input, the mouse, settings, the cache,
+/// needs and logging, the field's functions answer nothing, and what it
+/// asks of the field (drawing, sound, Sora, the camera) is left out, but
+/// for the textures, sounds and meshes it makes, which wait for the field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Unknown,
+    /// The launcher's screens before the game.
+    Launcher,
+    Title,
+    WorldMap,
+    /// A room of a world, Sora on foot.
+    Field,
+    /// A cutscene played on its own (the Theater, a story scene).
+    Cutscene,
+    Ending,
+    GummiShip,
+    /// A minigame in a room (the field's functions still answer).
+    Minigame,
+    /// The next screen is loading.
+    Loading,
+}
+
+impl Screen {
+    pub fn now() -> Screen {
+        match crate::sys::screen() {
+            1 => Screen::Launcher,
+            2 => Screen::Title,
+            3 => Screen::WorldMap,
+            4 => Screen::Field,
+            5 => Screen::Cutscene,
+            6 => Screen::Ending,
+            7 => Screen::GummiShip,
+            8 => Screen::Minigame,
+            9 => Screen::Loading,
+            _ => Screen::Unknown,
+        }
+    }
+
+    /// The field or a minigame in it: the player, camera, world and enemy
+    /// functions answer, and drawing and sound reach the game.
+    pub fn in_field(self) -> bool {
+        matches!(self, Screen::Field | Screen::Minigame)
+    }
 }
 
 /// The host API version this SDK is built against (docs/modding/compatibility.md).
@@ -4119,8 +4202,8 @@ pub mod prelude {
     pub use crate::events::{self, Event, Who};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
-        Color, Field, Mat4, Mod, Vec3, attack, cache, camera, control, enemies, export_mod, hud,
-        log, mesh, model, needs, player, settings, sound, world,
+        Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, enemies, export_mod,
+        hud, log, mesh, model, needs, player, settings, sound, world,
     };
 }
 ```
@@ -4140,6 +4223,8 @@ unsafe extern "C" {
     pub safe fn api_version() -> i32;
     pub fn log(level: i32, ptr: *const u8, len: i32);
     pub safe fn tick_count() -> i64;
+    /// 1.3
+    pub safe fn screen() -> i32;
     pub safe fn field_state() -> i32;
     pub fn event_next(out: *mut u8) -> i32;
     pub safe fn random_seed() -> i64;

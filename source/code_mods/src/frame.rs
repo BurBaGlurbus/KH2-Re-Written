@@ -7,6 +7,29 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// `field_state` bits.
+/// What the game is showing (`screen`, host API 1.3). Mods are ticked on
+/// every one; outside the field they have input, the mouse, settings, the
+/// cache, needs and logging, and what they ask of the field waits.
+pub mod screen {
+    pub const UNKNOWN: u32 = 0;
+    /// The launcher (the folder and start screens before the game).
+    pub const LAUNCHER: u32 = 1;
+    pub const TITLE: u32 = 2;
+    pub const WORLD_MAP: u32 = 3;
+    /// A room of a world: Sora on foot (the field).
+    pub const FIELD: u32 = 4;
+    /// A cutscene played on its own (the Theater, a story scene between
+    /// rooms).
+    pub const CUTSCENE: u32 = 5;
+    pub const ENDING: u32 = 6;
+    pub const GUMMI_SHIP: u32 = 7;
+    /// A minigame in a room (a course, a ride, a Pooh game): the field's
+    /// functions still answer.
+    pub const MINIGAME: u32 = 8;
+    /// The next screen is loading.
+    pub const LOADING: u32 = 9;
+}
+
 pub mod field {
     /// The field is running: Sora moves this tick.
     pub const RUNNING: u32 = 1;
@@ -308,6 +331,8 @@ pub struct Event {
 pub struct Snapshot {
     pub tick: u64,
     pub field: u32,
+    /// `screen::*`.
+    pub screen: u32,
     pub keys: Keys,
     pub pad: Pad,
     pub player: Option<Player>,
@@ -578,6 +603,61 @@ pub struct Requests {
 }
 
 impl Requests {
+    /// Outside the field nothing takes the requests: what makes or changes
+    /// a texture, a sound or a mesh is kept for the field (only the last
+    /// change of each), and sounds asked to play, which cannot, are left
+    /// out, so a mod ticked on the title screen for minutes holds no more
+    /// than it made. [rewrite design: the original has no mods]
+    pub fn keep_for_field(&mut self) {
+        let last = |ids: &mut Vec<u32>, id: u32| -> bool {
+            if ids.contains(&id) {
+                return false;
+            }
+            ids.push(id);
+            true
+        };
+        // Textures: the last op of each id (ids are never reused).
+        let mut seen = Vec::new();
+        let mut kept: Vec<TextureOp> = Vec::new();
+        for op in std::mem::take(&mut self.textures).into_iter().rev() {
+            let id = match &op {
+                TextureOp::Put { id, .. } | TextureOp::Delete(id) => *id,
+            };
+            if last(&mut seen, id) {
+                kept.push(op);
+            }
+        }
+        kept.reverse();
+        self.textures = kept;
+        // Sounds: the clips made; plays and stops are dropped.
+        self.sounds
+            .retain(|op| matches!(op, SoundOp::Create { .. }));
+        // Meshes: a mesh made then deleted goes; else its making and its
+        // last update.
+        let deleted: Vec<u32> = self
+            .meshes
+            .iter()
+            .filter_map(|op| match op {
+                MeshOp::Delete(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        let mut updated = Vec::new();
+        let mut kept: Vec<MeshOp> = Vec::new();
+        for op in std::mem::take(&mut self.meshes).into_iter().rev() {
+            match &op {
+                MeshOp::Delete(_) => kept.push(op),
+                MeshOp::Put { id, .. } if !deleted.contains(id) => kept.push(op),
+                MeshOp::Update { id, .. } if !deleted.contains(id) && last(&mut updated, *id) => {
+                    kept.push(op)
+                }
+                _ => {}
+            }
+        }
+        kept.reverse();
+        self.meshes = kept;
+    }
+
     pub(crate) fn begin_tick(&mut self) {
         self.position = None;
         self.yaw = None;

@@ -59,6 +59,53 @@ pub trait Mod: Sized + 'static {
     fn stop(&mut self) {}
 }
 
+/// What the game is showing (host API 1.3). A mod whose `mod.json` says
+/// `"api": "1.3"` or later is ticked on every screen; off the field it has input, the mouse, settings, the cache,
+/// needs and logging, the field's functions answer nothing, and what it
+/// asks of the field (drawing, sound, Sora, the camera) is left out, but
+/// for the textures, sounds and meshes it makes, which wait for the field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Unknown,
+    /// The launcher's screens before the game.
+    Launcher,
+    Title,
+    WorldMap,
+    /// A room of a world, Sora on foot.
+    Field,
+    /// A cutscene played on its own (the Theater, a story scene).
+    Cutscene,
+    Ending,
+    GummiShip,
+    /// A minigame in a room (the field's functions still answer).
+    Minigame,
+    /// The next screen is loading.
+    Loading,
+}
+
+impl Screen {
+    pub fn now() -> Screen {
+        match crate::sys::screen() {
+            1 => Screen::Launcher,
+            2 => Screen::Title,
+            3 => Screen::WorldMap,
+            4 => Screen::Field,
+            5 => Screen::Cutscene,
+            6 => Screen::Ending,
+            7 => Screen::GummiShip,
+            8 => Screen::Minigame,
+            9 => Screen::Loading,
+            _ => Screen::Unknown,
+        }
+    }
+
+    /// The field or a minigame in it: the player, camera, world and enemy
+    /// functions answer, and drawing and sound reach the game.
+    pub fn in_field(self) -> bool {
+        matches!(self, Screen::Field | Screen::Minigame)
+    }
+}
+
 /// The host API version this SDK is built against (docs/modding/compatibility.md).
 /// Write it as the mod's `mod.json` `"api"`: `1` (which is 1.0, and what
 /// games from before minor versions read too) or `"1.N"` once a mod uses
@@ -1652,7 +1699,7 @@ pub mod prelude {
     pub use crate::events::{self, Event, Who};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
-        Color, Field, Mat4, Mod, Vec3, attack, cache, camera, control, enemies, export_mod, hud,
-        log, mesh, model, needs, player, settings, sound, world,
+        Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, enemies, export_mod,
+        hud, log, mesh, model, needs, player, settings, sound, world,
     };
 }

@@ -45,7 +45,7 @@ the player starts first) shows a small "Preloading mods" panel with the mod's na
 `mod.json`; a mod whose start fails gets a short line there for a few seconds. The
 screens under it stay usable.
 
-During `kh2_init` there is no field yet: player, camera, world and enemy functions
+During `kh2_init` (and off the field, `screen`) there is no field: player, camera, world and enemy functions
 return nothing (`0`, `-2` or empty), the tick count is 0, and input reads as nothing held.
 Binding, textures, sounds, needs, the cache and logging all work.
 
@@ -80,6 +80,24 @@ The game's field tick (60 a second); 0 during `kh2_init`. SDK: `kh2mod::tick()`.
 Bits: 1 running (Sora moves this tick), 2 a menu is open (camp, shop, game over,
 settings, the debug menu), 8 the area is changing. A mod is ticked in all of these; check
 before acting. SDK: `Field::now().running() / .menu() / .loading()`.
+
+### `screen() -> i32` — 1.3
+What the game is showing: 1 the launcher, 2 the title screen, 3 the world map, 4 the field
+(a room, Sora on foot), 5 a cutscene played on its own (the Theater, a story scene between
+rooms), 6 the ending, 7 the Gummi Ship, 8 a minigame in a room (the field's functions
+still answer), 9 loading, 0 not known. SDK: `Screen::now()`, `.in_field()`.
+
+A mod whose `mod.json` says `"api": "1.3"` or later is ticked on every screen, 60 times a
+second, not only in the field (a mod made for an older API is ticked in the field only, as
+it was made for). Off
+the field (screens other than 4 and 8) the tick count is the mod's own count of those
+ticks, `field_state` is 0, and as during `kh2_init` the player, camera, world and enemy
+functions answer nothing (`0`, `-2` or empty). Input, the mouse, `screen`, settings, the
+cache, needs and logging work. What the mod asks of the field (HUD drawing, models,
+meshes, attacks, sound playing, the camera, Sora, hidden HUD parts, the held mouse) is
+left out there; the textures, sound clips and meshes it makes are kept (the last change
+of each) and reach the field when it starts. Check `screen` (or `field_state`) before
+acting.
 
 ### `event_next(out: i32) -> i32`
 Takes the oldest event into 32 bytes at `out`; returns 1, or 0 when none is left. Events
@@ -724,6 +742,7 @@ effects by id, decoding sound formats other than .wav and .ogg (a mod decodes th
 its own code and hands `sound_create` or `stream_push` the samples), party members, Drive forms
 and commands by id, menus, saves and story flags (a mod's own settings pages are
 `settings`), rebinding keys, the mouse's position (its motion is `mouse_delta`),
-running outside the field (title, world map, Gummi Ship, minigames), running other
-programs, networking and talking between mods. A function for any of these would come
+drawing, sound and control outside the field (from 1.3 mods are ticked on every screen,
+but only the field takes their draws and sounds), running other programs, networking
+and talking between mods: a mod reaches no network and no other mod, by design. A function for any of these would come
 with a later API version.

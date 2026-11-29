@@ -1017,14 +1017,31 @@ fn wave(tag: u16, channels: u16, rate: u32, bits: u16, data: &[u8]) -> Vec<u8> {
 #[test]
 fn sound_load_wav() {
     use crate::decode::decode;
-    let pcm16 = wave(1, 2, 22_050, 16, &[0x00, 0x80, 0xff, 0x7f, 0x01, 0x00, 0x00, 0x00]);
+    let pcm16 = wave(
+        1,
+        2,
+        22_050,
+        16,
+        &[0x00, 0x80, 0xff, 0x7f, 0x01, 0x00, 0x00, 0x00],
+    );
     let d = decode(&pcm16).expect("16-bit");
-    assert_eq!((d.channels, d.rate, &d.samples[..]), (2, 22_050, &[-32768, 32767, 1, 0][..]));
+    assert_eq!(
+        (d.channels, d.rate, &d.samples[..]),
+        (2, 22_050, &[-32768, 32767, 1, 0][..])
+    );
     let d = decode(&wave(1, 1, 8000, 8, &[0, 128, 255])).expect("8-bit");
     assert_eq!(d.samples, [-32768, 0, 32512]);
     let float: Vec<u8> = [1f32, -0.5].iter().flat_map(|f| f.to_le_bytes()).collect();
-    assert_eq!(decode(&wave(3, 1, 48_000, 32, &float)).expect("float").samples, [32767, -16384]);
-    assert!(decode(&wave(1, 6, 48_000, 16, &[0; 12])).is_err(), "six channels");
+    assert_eq!(
+        decode(&wave(3, 1, 48_000, 32, &float))
+            .expect("float")
+            .samples,
+        [32767, -16384]
+    );
+    assert!(
+        decode(&wave(1, 6, 48_000, 16, &[0; 12])).is_err(),
+        "six channels"
+    );
     assert!(decode(b"MThd....").is_err());
 
     let hex: String = pcm16.iter().map(|b| format!("\\{b:02x}")).collect();
@@ -1054,6 +1071,69 @@ fn sound_load_wav() {
     assert_eq!((r.hp, r.mp), (Some(1), Some(210)));
     assert!(matches!(
         &r.sounds[..],
-        [frame::SoundOp::Create { id: 1, channels: 2, rate: 22_050, looped: Some((0, 2)), .. }]
+        [frame::SoundOp::Create {
+            id: 1,
+            channels: 2,
+            rate: 22_050,
+            looped: Some((0, 2)),
+            ..
+        }]
     ));
+}
+
+/// Off the field (`screen`): the mod sees which screen, and what it makes
+/// waits for the field while its plays are dropped.
+#[test]
+fn screen_and_requests_kept_for_the_field() {
+    let wat = r#"(module
+      (import "kh2" "screen" (func $screen (result i32)))
+      (import "kh2" "texture_create" (func $tex (param i32 i32 i32 i32) (result i32)))
+      (import "kh2" "texture_update" (func $upd (param i32 i32 i32) (result i32)))
+      (import "kh2" "sound_create" (func $snd (param i32 i32 i32 i32 i32 i32) (result i32)))
+      (import "kh2" "sound_play" (func $play (param i32 f32 f32 f32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "tick_count" (func $tick (result i64)))
+      (memory (export "memory") 1)
+      (global $t (mut i32) (i32.const 0))
+      (func (export "kh2_tick")
+        (call $hp (call $screen))
+        (if (i64.eq (call $tick) (i64.const 1))
+          (then
+            (global.set $t (call $tex (i32.const 1) (i32.const 1) (i32.const 0) (i32.const 4)))
+            (drop (call $snd (i32.const 1) (i32.const 8000) (i32.const 0) (i32.const 2) (i32.const -1) (i32.const -1)))))
+        (drop (call $upd (global.get $t) (i32.const 0) (i32.const 4)))
+        (drop (call $play (i32.const 1) (f32.const 1) (f32.const 1) (f32.const 0)))))"#;
+    let mut new = spec(&[Group::Hud, Group::Sound, Group::Control], 16, 16);
+    new.api = EVERY_SCREEN;
+    let old = spec(&[Group::Hud, Group::Sound, Group::Control], 16, 16);
+    let mut rt = Runtime::start(vec![
+        start("outside", wat, new),
+        start("field-only", wat, old),
+    ]);
+    started(&mut rt);
+    for tick in 1..=5 {
+        rt.tick_off_field(&Arc::new(Snapshot {
+            tick,
+            screen: frame::screen::TITLE,
+            ..Default::default()
+        }));
+        for (_, r) in rt.requests() {
+            r.keep_for_field();
+        }
+    }
+    let seen: Vec<_> = rt
+        .requests()
+        .map(|(_, r)| (r.hp, r.textures.len()))
+        .collect();
+    // A mod made for 1.2 or before is ticked in the field only.
+    assert_eq!(seen[1], (None, 0));
+    let (_, r) = rt.requests().next().expect("running");
+    assert_eq!(r.hp, Some(frame::screen::TITLE as i32));
+    // One texture op (its last update), the clip made, no plays.
+    assert_eq!(r.textures.len(), 1, "{:?}", r.textures);
+    assert!(
+        matches!(r.sounds[..], [frame::SoundOp::Create { id: 1, .. }]),
+        "{:?}",
+        r.sounds
+    );
 }

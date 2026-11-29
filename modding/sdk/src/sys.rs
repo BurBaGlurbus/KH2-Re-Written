@@ -10,6 +10,8 @@ unsafe extern "C" {
     pub safe fn api_version() -> i32;
     pub fn log(level: i32, ptr: *const u8, len: i32);
     pub safe fn tick_count() -> i64;
+    /// 1.3
+    pub safe fn screen() -> i32;
     pub safe fn field_state() -> i32;
     pub fn event_next(out: *mut u8) -> i32;
     pub safe fn random_seed() -> i64;

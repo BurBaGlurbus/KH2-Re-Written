@@ -405,6 +405,14 @@ fn app(boot: &Boot) -> App {
     ACTIVE.store(true, Ordering::Relaxed);
     let early_renderer = crate::early_renderer::EarlyRenderer::start();
     let mut app = App::new();
+    // [Rewrite] Code mods tick off the field too (host API 1.3); the field
+    // part ticks them itself while it runs.
+    {
+        use crate::test_room::mod_hooks as mods;
+        app.init_resource::<mods::OutsideMods>()
+            .add_systems(FixedUpdate, mods::outside_tick.run_if(mods::off_field))
+            .add_systems(Update, mods::outside_mouse.run_if(mods::off_field));
+    }
     app.insert_resource(Time::<Fixed>::from_hz(60.))
         .insert_resource(ClearColor(Color::BLACK))
         .add_plugins(

@@ -548,6 +548,7 @@ pub fn tick(
     menus: FieldMenus,
     area: Option<Res<AreaRes>>,
     gallery: Res<EnemyGallery>,
+    minigames: Option<Res<super::minigame_room::Minigames>>,
     camera: Query<(&Transform, &Projection), CameraOnly>,
     root: Query<&Transform, With<SoraRoot>>,
     rig: Option<Res<SoraRig>>,
@@ -776,9 +777,15 @@ pub fn tick(
         },
     });
     let widen = frame.widen.max(1.);
+    let screen = if minigames.as_ref().is_some_and(|m| m.running()) {
+        f::screen::MINIGAME
+    } else {
+        f::screen::FIELD
+    };
     let snapshot = Arc::new(Snapshot {
         tick: game.tick,
         field: state,
+        screen,
         keys,
         pad,
         player: Some(player),
@@ -956,6 +963,113 @@ fn canvas_point(x: f32, y: f32, width: f32, height: f32) -> [f32; 2] {
         (x - left) / pw.max(1.) * 1280.,
         (y - top) / ph.max(1.) * 720.,
     ]
+}
+
+/// [Rewrite] The code mods off the field (host API 1.3): what the outside
+/// ticks keep between them. Host-wide (kept across the parts); the field
+/// part's `ModHooks` ticks the mods while it runs.
+#[derive(Resource, Default)]
+pub struct OutsideMods {
+    tick: u64,
+    keys: u128,
+    pad: u32,
+    mouse: [f32; 2],
+    wheel: f32,
+    pointer: Option<[f32; 2]>,
+}
+
+/// The screen a host part shows (`f::screen`), by its program name.
+fn screen_of(view: Option<&crate::host::HostView>) -> u32 {
+    let Some(view) = view else {
+        return f::screen::UNKNOWN;
+    };
+    if view.loading {
+        return f::screen::LOADING;
+    }
+    match view.program.as_str() {
+        "launcher" => f::screen::LAUNCHER,
+        "title" => f::screen::TITLE,
+        "wm" => f::screen::WORLD_MAP,
+        "event" => f::screen::CUTSCENE,
+        "ending" => f::screen::ENDING,
+        "gummi" => f::screen::GUMMI_SHIP,
+        "room" | "talk" | "play" | "tt" | "eh" => f::screen::FIELD,
+        _ => f::screen::UNKNOWN,
+    }
+}
+
+/// Each frame off the field: the mouse for the next outside tick.
+pub fn outside_mouse(
+    mut st: ResMut<OutsideMods>,
+    motion: Res<bevy::input::mouse::AccumulatedMouseMotion>,
+    scroll: Res<bevy::input::mouse::AccumulatedMouseScroll>,
+    window: Query<&bevy::window::Window, With<bevy::window::PrimaryWindow>>,
+) {
+    st.mouse[0] += motion.delta.x;
+    st.mouse[1] += motion.delta.y;
+    st.wheel += match scroll.unit {
+        bevy::input::mouse::MouseScrollUnit::Line => scroll.delta.y,
+        bevy::input::mouse::MouseScrollUnit::Pixel => scroll.delta.y / 40.,
+    };
+    st.pointer = window
+        .single()
+        .ok()
+        .and_then(|w| Some((w.cursor_position()?, w.width(), w.height())))
+        .map(|(p, w, h)| canvas_point(p.x, p.y, w, h));
+}
+
+/// [Rewrite] The code mods' tick off the field (host API 1.3): on the
+/// title screen, the world map, a cutscene or the ending, the Gummi Ship,
+/// the launcher and while a part loads, 60 times a second. They have the
+/// screen, input, the mouse, settings, the cache, needs and logging; the
+/// field's answers are empty (as during `kh2_init`). What they ask of the
+/// field is left out, but for the textures, sounds and meshes they make,
+/// which wait for it (`Requests::keep_for_field`).
+pub fn outside_tick(
+    mut st: ResMut<OutsideMods>,
+    view: Option<Res<crate::host::HostView>>,
+    devices: Devices,
+    frame: Option<Res<Ui2dFrame>>,
+) {
+    if code::with(|_| ()).is_none() {
+        return;
+    }
+    let down = read_keys(&devices);
+    let keys = f::Keys {
+        down,
+        pressed: down & !st.keys,
+        released: st.keys & !down,
+    };
+    st.keys = down;
+    let mut pad = read_pad(&devices);
+    pad.pressed = pad.down & !st.pad;
+    pad.released = st.pad & !pad.down;
+    st.pad = pad.down;
+    st.tick += 1;
+    let widen = frame.map_or(1., |f| f.widen.max(1.));
+    let snapshot = Arc::new(Snapshot {
+        tick: st.tick,
+        field: 0,
+        screen: screen_of(view.as_deref()),
+        keys,
+        pad,
+        canvas: [640. - 640. * widen, 0., 640. + 640. * widen, 720.],
+        mouse: std::mem::take(&mut st.mouse),
+        pointer: st.pointer,
+        wheel: std::mem::take(&mut st.wheel),
+        ..Default::default()
+    });
+    code::with(|rt| {
+        rt.tick_off_field(&snapshot);
+        for (_, r) in rt.requests() {
+            r.keep_for_field();
+        }
+    });
+}
+
+/// The outside tick runs while no field part does.
+pub fn off_field(hooks: Option<Res<ModHooks>>) -> bool {
+    hooks.is_none()
 }
 
 /// After Sora's move: a mod's position and facing for him.
