@@ -62,7 +62,7 @@ those crates load and a mod that actually calls one is turned off.
 | Field | Needed | Meaning |
 | --- | --- | --- |
 | `code` | for a code mod | Path inside the mod of the WebAssembly module. |
-| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.1. A mod with another major version, or a higher minor, is not run (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
+| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.2. A mod with another major version, or a higher minor, is not run (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
 | `license` | no (a rule of the [terms](MOD-TERMS.md), not checked) | SPDX id of the mod's open-source license, e.g. `MIT`, `Apache-2.0`, `GPL-3.0-only`. Shown on the Mods screen. |
 | `source` | no (a rule of the terms, not checked) | Where the mod's source code is published. Shown on the Mods screen. |
 | `permissions` | yes, with `code` | The host API groups the mod uses. Shown on the Mods screen. A module that imports a function of a group it does not list is not run, with the group named. |
@@ -95,7 +95,7 @@ The mod reads it by offset and length; it never learns the path.
 | `needs` | read the files the player chose |
 | `cache` | the mod's private cache folder |
 | `attack` | attack spheres that strike enemies as Sora's own hits (one hit per key) |
-| `models` | draw the game's own `obj/` models in the field, read their bounds |
+| `models` | draw the game's own `obj/` models in the field, read their bounds; make and draw meshes of the mod's own (1.2) |
 | `settings` | read the values of its own settings pages (`mod.json` `"settings"`), which the player changes in the camp menu's Abilities screen (1.1) |
 
 ## Runtime choice: Wasmtime

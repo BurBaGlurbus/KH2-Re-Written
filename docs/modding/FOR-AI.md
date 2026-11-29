@@ -389,7 +389,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.1**. Functions added after 1.0 are marked with the version they
+This page is host API **1.2**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -847,6 +847,31 @@ starts the read; ask again a later tick), `-4` when the game has no such model,
 
 SDK: `model::show(name, &matrix)`, `model::bounds(name) -> Result<Option<(min, max)>>`,
 `model::place(position, yaw, scale) -> Mat4`.
+
+#### `mesh_create(vertices, vertex_count, indices, index_count, width, height, rgba) -> i32` — 1.2
+A mesh of the mod's own: `vertex_count` vertices of 36 bytes each (position x, y, z,
+normal x, y, z, texture u, v as 8 × `f32`, then the colour as a `u32` 0xRRGGBBAA),
+`index_count` indices (`u32`, three a triangle), and the picture it wears (`width` ×
+`height` × 4 bytes of straight RGBA, rows top to bottom; `width` and `height` 0 for none).
+Returns its id (above 0). The game does not light it: each vertex's colour is multiplied
+with the picture, so a mod's own lighting goes into the colours. A picture's alpha under a
+half cuts the mesh out. Both faces are drawn.
+
+`-1` for counts out of range (3 to 65,536 vertices; 3 to 262,144 indices in threes; an
+index past the vertices; a picture over 2048 a side; a value not finite); `-3` past 32
+meshes or 400,000 vertices in all.
+
+#### `mesh_delete(id) -> i32` — 1.2
+0, or `-4` for an id that is not there.
+
+#### `mesh_show(id, matrix_ptr, flags) -> i32` — 1.2
+Draws the mesh this tick with a column-major 4 × 4 transform (16 × `f32`) in world space,
+as `model_show`; call it every tick it should be seen. `flags` 1 draws it in front of the
+room, unfogged: a first-person weapon held against a wall is not cut by it. 0, `-4` an id
+that is not there, `-1` a matrix not finite or other flags, `-3` past 32 draws this tick.
+
+SDK: `mesh::Mesh::new(&vertices, &indices, Some((width, height, &rgba)))`,
+`mesh.show(&matrix, mesh::FRONT)`, `mesh.delete()`.
 
 ---
 
@@ -1423,7 +1448,7 @@ those crates load and a mod that actually calls one is turned off.
 | Field | Needed | Meaning |
 | --- | --- | --- |
 | `code` | for a code mod | Path inside the mod of the WebAssembly module. |
-| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.1. A mod with another major version, or a higher minor, is not run (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
+| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.2. A mod with another major version, or a higher minor, is not run (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
 | `license` | no (a rule of the [terms](MOD-TERMS.md), not checked) | SPDX id of the mod's open-source license, e.g. `MIT`, `Apache-2.0`, `GPL-3.0-only`. Shown on the Mods screen. |
 | `source` | no (a rule of the terms, not checked) | Where the mod's source code is published. Shown on the Mods screen. |
 | `permissions` | yes, with `code` | The host API groups the mod uses. Shown on the Mods screen. A module that imports a function of a group it does not list is not run, with the group named. |
@@ -1456,7 +1481,7 @@ The mod reads it by offset and length; it never learns the path.
 | `needs` | read the files the player chose |
 | `cache` | the mod's private cache folder |
 | `attack` | attack spheres that strike enemies as Sora's own hits (one hit per key) |
-| `models` | draw the game's own `obj/` models in the field, read their bounds |
+| `models` | draw the game's own `obj/` models in the field, read their bounds; make and draw meshes of the mod's own (1.2) |
 | `settings` | read the values of its own settings pages (`mod.json` `"settings"`), which the player changes in the camp menu's Abilities screen (1.1) |
 
 ### Runtime choice: Wasmtime
@@ -1591,7 +1616,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.2"`) | **1.1** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.2"`) | **1.2** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -1658,8 +1683,9 @@ For a change that does need one:
 ### Code mods: the host API version (`api`)
 
 The host API (the functions of module `kh2` a code mod imports) has a version
-`major.minor`. This game has **1.1** (1.1 added `settings_get`, `settings_text`, the
-`settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`). A mod says the version it was made for in `mod.json`:
+`major.minor`. This game has **1.2** (1.1 added `settings_get`, `settings_text`, the
+`settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`; 1.2 added
+`mesh_create`, `mesh_delete` and `mesh_show`, a mod's own meshes). A mod says the version it was made for in `mod.json`:
 
 ```json
 "api": 1          // the same as "1.0"; what every code mod so far says
@@ -2206,7 +2232,7 @@ pub trait Mod: Sized + 'static {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 1;
+pub const API_MINOR: u32 = 2;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
 pub const API: &str = "1.1";
 
@@ -3348,6 +3374,92 @@ pub mod cache {
     }
 }
 
+/// Meshes of the mod's own (host API 1.2): triangles with a picture, made
+/// once and drawn each tick where the mod puts them. Permission `models`.
+///
+/// Up to 32 meshes, 65,536 vertices and 262,144 indices each (400,000
+/// vertices in all), 32 draws a tick. The game does not light them: a
+/// vertex's colour is multiplied with the picture, so the mod's own
+/// lighting goes into the colours.
+pub mod mesh {
+    use crate::{Color, Error, Mat4, Vec3};
+
+    /// One corner: its place in the mesh's own space, its normal, its
+    /// place on the picture (0..1) and its colour.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Vertex {
+        pub position: Vec3,
+        pub normal: Vec3,
+        pub uv: [f32; 2],
+        pub color: Color,
+    }
+
+    /// A mesh the game holds.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Mesh(pub i32);
+
+    /// Draw in front of the room: a first-person weapon never sinks into a
+    /// wall it is held against (and takes no fog).
+    pub const FRONT: i32 = 1;
+
+    impl Mesh {
+        /// `indices`: three for each triangle. `picture`: width, height and
+        /// straight RGBA rows top to bottom (None: plain white), up to 2048
+        /// a side; its alpha under a half cuts the mesh out.
+        pub fn new(
+            vertices: &[Vertex],
+            indices: &[u32],
+            picture: Option<(u32, u32, &[u8])>,
+        ) -> Result<Mesh, Error> {
+            let mut b = Vec::with_capacity(vertices.len() * 36);
+            for v in vertices {
+                for f in v.position.iter().chain(&v.normal).chain(&v.uv) {
+                    b.extend(f.to_le_bytes());
+                }
+                b.extend(v.color.packed().to_le_bytes());
+            }
+            let (w, h, rgba) = picture.unwrap_or((0, 0, &[]));
+            if rgba.len() != (w * h * 4) as usize {
+                return Err(Error::Argument);
+            }
+            // SAFETY: the slices are readable for the lengths given.
+            let id = unsafe {
+                crate::sys::mesh_create(
+                    b.as_ptr(),
+                    vertices.len() as i32,
+                    indices.as_ptr(),
+                    indices.len() as i32,
+                    w as i32,
+                    h as i32,
+                    rgba.as_ptr(),
+                )
+            };
+            if id > 0 {
+                Ok(Mesh(id))
+            } else {
+                Err(Error::of(id as i64))
+            }
+        }
+
+        /// Draws it this tick at `transform` (column-major, world space:
+        /// the space of the player's position; scale allowed). `flags`: 0
+        /// or [`FRONT`].
+        pub fn show(self, transform: &Mat4, flags: i32) -> Result<(), Error> {
+            // SAFETY: 16 readable floats.
+            let r = unsafe { crate::sys::mesh_show(self.0, transform.as_ptr(), flags) };
+            if r < 0 {
+                Err(Error::of(r as i64))
+            } else {
+                Ok(())
+            }
+        }
+
+        pub fn delete(self) {
+            crate::sys::mesh_delete(self.0);
+        }
+    }
+}
+
 /// Attacks of the mod's own that strike the room's enemies as Sora's do:
 /// his strength, the ATKP row's damage and reaction, the hit's spark,
 /// sound and the `HitDealt` event. Permission `attack`.
@@ -3668,6 +3780,17 @@ unsafe extern "C" {
     // models
     pub fn model_show(name: *const u8, len: i32, matrix: *const f32) -> i32;
     pub fn model_bounds(name: *const u8, len: i32, out: *mut f32) -> i32;
+    pub fn mesh_create(
+        vertices: *const u8,
+        vertex_count: i32,
+        indices: *const u32,
+        index_count: i32,
+        width: i32,
+        height: i32,
+        rgba: *const u8,
+    ) -> i32;
+    pub safe fn mesh_delete(id: i32) -> i32;
+    pub fn mesh_show(id: i32, matrix: *const f32, flags: i32) -> i32;
 
     // settings
     pub fn settings_get(id: *const u8, len: i32) -> i32;

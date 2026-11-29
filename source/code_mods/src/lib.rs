@@ -84,6 +84,9 @@ pub struct Host {
     bindings: Vec<(String, Option<i32>, Option<i32>)>,
     textures: HashMap<u32, (u32, u32)>,
     next_texture: u32,
+    /// The mod's meshes (`mesh_create`) and how many vertices each has.
+    meshes: HashMap<u32, usize>,
+    next_mesh: u32,
     sounds: u32,
     sound_samples: usize,
     next_voice: u32,
@@ -372,6 +375,8 @@ fn prepare(
         bindings: Vec::new(),
         textures: HashMap::new(),
         next_texture: 1,
+        meshes: HashMap::new(),
+        next_mesh: 1,
         sounds: 0,
         sound_samples: 0,
         next_voice: 0,

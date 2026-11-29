@@ -99,6 +99,9 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("attack_sphere", Group::Attack),
     ("model_show", Group::Models),
     ("model_bounds", Group::Models),
+    ("mesh_create", Group::Models),
+    ("mesh_delete", Group::Models),
+    ("mesh_show", Group::Models),
     ("settings_get", Group::Settings),
     ("settings_text", Group::Settings),
 ];
@@ -117,6 +120,9 @@ pub const ADDED: &[(&str, u32)] = &[
     ("settings_text", 1),
     ("mouse_delta", 1),
     ("mouse_capture", 1),
+    ("mesh_create", 2),
+    ("mesh_delete", 2),
+    ("mesh_show", 2),
 ];
 
 /// The host API version `name` came in; None for a function the host has
@@ -156,6 +162,16 @@ pub const ATTACK_SIZE: f32 = 5000.;
 /// Models one mod may show in one tick, and the longest name.
 pub const MODELS: usize = 4;
 pub const MODEL_NAME: usize = 32;
+/// A mod's own meshes: how many it may hold, the most vertices and indices
+/// of one and of all together, and how many it may draw in one tick.
+pub const MESHES: usize = 32;
+pub const MESH_VERTICES: usize = 65_536;
+pub const MESH_INDICES: usize = 262_144;
+pub const MESH_VERTICES_ALL: usize = 400_000;
+pub const MESH_DRAWS: usize = 32;
+/// The bytes of one mesh vertex: position, normal, texture position (8
+/// f32) and its colour.
+pub const MESH_VERTEX: usize = 36;
 /// The longest `"<page>.<option>"` a settings call reads.
 pub const SETTING_ADDR: usize = 2 * crate::settings::ID_LEN + 1;
 
@@ -1131,6 +1147,124 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                 return Ok(ERR_LIMIT);
             }
             req.models.push(frame::ModelDraw { name, matrix });
+            Ok(0)
+        },
+    )?;
+    // A mod's own meshes.
+    linker.func_wrap(
+        m,
+        "mesh_create",
+        |mut c: C<'_>,
+         vertices: i32,
+         vertex_count: i32,
+         indices: i32,
+         index_count: i32,
+         width: i32,
+         height: i32,
+         rgba: i32|
+         -> Result<i32> {
+            let (vn, inn) = (vertex_count as usize, index_count as usize);
+            if vertex_count < 3
+                || vn > MESH_VERTICES
+                || index_count < 3
+                || inn > MESH_INDICES
+                || inn % 3 != 0
+            {
+                return Ok(ERR_ARG);
+            }
+            let side = 0..=TEXTURE_SIDE as i32;
+            if !side.contains(&width) || !side.contains(&height) || (width == 0) != (height == 0) {
+                return Ok(ERR_ARG);
+            }
+            {
+                let h = c.data();
+                if h.meshes.len() >= MESHES
+                    || h.meshes.values().sum::<usize>() + vn > MESH_VERTICES_ALL
+                {
+                    return Ok(ERR_LIMIT);
+                }
+            }
+            let vb = read_bytes(&mut c, vertices, (vn * MESH_VERTEX) as i32, "mesh_create")?;
+            let ib = read_bytes(&mut c, indices, (inn * 4) as i32, "mesh_create")?;
+            let verts: Vec<frame::MeshVertex> = vb
+                .as_chunks::<MESH_VERTEX>()
+                .0
+                .iter()
+                .map(|v| frame::MeshVertex {
+                    position: [f32_at(v, 0), f32_at(v, 4), f32_at(v, 8)],
+                    normal: [f32_at(v, 12), f32_at(v, 16), f32_at(v, 20)],
+                    uv: [f32_at(v, 24), f32_at(v, 28)],
+                    rgba: u32::from_le_bytes([v[32], v[33], v[34], v[35]]),
+                })
+                .collect();
+            let finite = |v: &frame::MeshVertex| {
+                v.position
+                    .iter()
+                    .chain(&v.normal)
+                    .chain(&v.uv)
+                    .all(|f| f.is_finite())
+            };
+            if !verts.iter().all(finite) {
+                return Ok(ERR_ARG);
+            }
+            let idx: Vec<u32> = ib
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b))
+                .collect();
+            if idx.iter().any(|&i| i as usize >= vn) {
+                return Ok(ERR_ARG);
+            }
+            let picture = if width > 0 {
+                read_bytes(&mut c, rgba, width * height * 4, "mesh_create")?
+            } else {
+                Vec::new()
+            };
+            let h = c.data_mut();
+            let id = h.next_mesh;
+            h.next_mesh += 1;
+            h.meshes.insert(id, vn);
+            h.req.meshes.push(frame::MeshOp::Put {
+                id,
+                vertices: Arc::new(verts),
+                indices: Arc::new(idx),
+                width: width as u32,
+                height: height as u32,
+                rgba: Arc::new(picture),
+            });
+            Ok(id as i32)
+        },
+    )?;
+    linker.func_wrap(m, "mesh_delete", |mut c: C<'_>, id: i32| -> i32 {
+        let h = c.data_mut();
+        if h.meshes.remove(&(id as u32)).is_none() {
+            return ERR_MISSING;
+        }
+        h.req.meshes.push(frame::MeshOp::Delete(id as u32));
+        0
+    })?;
+    linker.func_wrap(
+        m,
+        "mesh_show",
+        |mut c: C<'_>, id: i32, matrix: i32, flags: i32| -> Result<i32> {
+            if !c.data().meshes.contains_key(&(id as u32)) {
+                return Ok(ERR_MISSING);
+            }
+            let b = read_bytes(&mut c, matrix, 64, "mesh_show")?;
+            let matrix: [f32; 16] = std::array::from_fn(|i| f32_at(&b, i * 4));
+            if matrix.iter().any(|v| !v.is_finite()) || flags & !1 != 0 {
+                return Ok(ERR_ARG);
+            }
+            let req = &mut c.data_mut().req;
+            if req.mesh_draws.len() >= MESH_DRAWS {
+                return Ok(ERR_LIMIT);
+            }
+            req.mesh_draws.push(frame::MeshDraw {
+                id: id as u32,
+                matrix,
+                front: flags & 1 != 0,
+            });
             Ok(0)
         },
     )?;

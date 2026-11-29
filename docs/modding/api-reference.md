@@ -35,7 +35,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.1**. Functions added after 1.0 are marked with the version they
+This page is host API **1.2**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -493,6 +493,31 @@ starts the read; ask again a later tick), `-4` when the game has no such model,
 
 SDK: `model::show(name, &matrix)`, `model::bounds(name) -> Result<Option<(min, max)>>`,
 `model::place(position, yaw, scale) -> Mat4`.
+
+### `mesh_create(vertices, vertex_count, indices, index_count, width, height, rgba) -> i32` — 1.2
+A mesh of the mod's own: `vertex_count` vertices of 36 bytes each (position x, y, z,
+normal x, y, z, texture u, v as 8 × `f32`, then the colour as a `u32` 0xRRGGBBAA),
+`index_count` indices (`u32`, three a triangle), and the picture it wears (`width` ×
+`height` × 4 bytes of straight RGBA, rows top to bottom; `width` and `height` 0 for none).
+Returns its id (above 0). The game does not light it: each vertex's colour is multiplied
+with the picture, so a mod's own lighting goes into the colours. A picture's alpha under a
+half cuts the mesh out. Both faces are drawn.
+
+`-1` for counts out of range (3 to 65,536 vertices; 3 to 262,144 indices in threes; an
+index past the vertices; a picture over 2048 a side; a value not finite); `-3` past 32
+meshes or 400,000 vertices in all.
+
+### `mesh_delete(id) -> i32` — 1.2
+0, or `-4` for an id that is not there.
+
+### `mesh_show(id, matrix_ptr, flags) -> i32` — 1.2
+Draws the mesh this tick with a column-major 4 × 4 transform (16 × `f32`) in world space,
+as `model_show`; call it every tick it should be seen. `flags` 1 draws it in front of the
+room, unfogged: a first-person weapon held against a wall is not cut by it. 0, `-4` an id
+that is not there, `-1` a matrix not finite or other flags, `-3` past 32 draws this tick.
+
+SDK: `mesh::Mesh::new(&vertices, &indices, Some((width, height, &rgba)))`,
+`mesh.show(&matrix, mesh::FRONT)`, `mesh.delete()`.
 
 ---
 

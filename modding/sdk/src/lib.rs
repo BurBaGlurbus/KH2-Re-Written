@@ -65,7 +65,7 @@ pub trait Mod: Sized + 'static {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 1;
+pub const API_MINOR: u32 = 2;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
 pub const API: &str = "1.1";
 
@@ -1204,6 +1204,92 @@ pub mod cache {
     }
     pub fn limit() -> u64 {
         crate::sys::cache_limit().max(0) as u64
+    }
+}
+
+/// Meshes of the mod's own (host API 1.2): triangles with a picture, made
+/// once and drawn each tick where the mod puts them. Permission `models`.
+///
+/// Up to 32 meshes, 65,536 vertices and 262,144 indices each (400,000
+/// vertices in all), 32 draws a tick. The game does not light them: a
+/// vertex's colour is multiplied with the picture, so the mod's own
+/// lighting goes into the colours.
+pub mod mesh {
+    use crate::{Color, Error, Mat4, Vec3};
+
+    /// One corner: its place in the mesh's own space, its normal, its
+    /// place on the picture (0..1) and its colour.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Vertex {
+        pub position: Vec3,
+        pub normal: Vec3,
+        pub uv: [f32; 2],
+        pub color: Color,
+    }
+
+    /// A mesh the game holds.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Mesh(pub i32);
+
+    /// Draw in front of the room: a first-person weapon never sinks into a
+    /// wall it is held against (and takes no fog).
+    pub const FRONT: i32 = 1;
+
+    impl Mesh {
+        /// `indices`: three for each triangle. `picture`: width, height and
+        /// straight RGBA rows top to bottom (None: plain white), up to 2048
+        /// a side; its alpha under a half cuts the mesh out.
+        pub fn new(
+            vertices: &[Vertex],
+            indices: &[u32],
+            picture: Option<(u32, u32, &[u8])>,
+        ) -> Result<Mesh, Error> {
+            let mut b = Vec::with_capacity(vertices.len() * 36);
+            for v in vertices {
+                for f in v.position.iter().chain(&v.normal).chain(&v.uv) {
+                    b.extend(f.to_le_bytes());
+                }
+                b.extend(v.color.packed().to_le_bytes());
+            }
+            let (w, h, rgba) = picture.unwrap_or((0, 0, &[]));
+            if rgba.len() != (w * h * 4) as usize {
+                return Err(Error::Argument);
+            }
+            // SAFETY: the slices are readable for the lengths given.
+            let id = unsafe {
+                crate::sys::mesh_create(
+                    b.as_ptr(),
+                    vertices.len() as i32,
+                    indices.as_ptr(),
+                    indices.len() as i32,
+                    w as i32,
+                    h as i32,
+                    rgba.as_ptr(),
+                )
+            };
+            if id > 0 {
+                Ok(Mesh(id))
+            } else {
+                Err(Error::of(id as i64))
+            }
+        }
+
+        /// Draws it this tick at `transform` (column-major, world space:
+        /// the space of the player's position; scale allowed). `flags`: 0
+        /// or [`FRONT`].
+        pub fn show(self, transform: &Mat4, flags: i32) -> Result<(), Error> {
+            // SAFETY: 16 readable floats.
+            let r = unsafe { crate::sys::mesh_show(self.0, transform.as_ptr(), flags) };
+            if r < 0 {
+                Err(Error::of(r as i64))
+            } else {
+                Ok(())
+            }
+        }
+
+        pub fn delete(self) {
+            crate::sys::mesh_delete(self.0);
+        }
     }
 }
 
