@@ -272,6 +272,23 @@ pub mod event {
     /// The field started running (a = 1) or stopped (a = 0): a menu, an
     /// event, a load.
     pub const FIELD: u32 = 6;
+    /// One hit as it lands (host API 1.3): a = damage (0 for one that did
+    /// none), b = who was struck, c = who struck (`who`), x, y, z = where,
+    /// w = 1 when it was guarded (no damage), else 0.
+    pub const HIT: u32 = 7;
+
+    /// Who struck or was struck in a `HIT` event: an enemy is its id (as
+    /// `enemy_get` gives it); these are the others.
+    pub mod who {
+        pub const SORA: i32 = -1;
+        /// A party member: `PARTY - n` (Donald -2, Goofy -3, a world's
+        /// guest -4).
+        pub const PARTY: i32 = -2;
+        /// A code mod's own attack (`attack_sphere`).
+        pub const MOD: i32 = -32;
+        /// The game cannot say.
+        pub const UNKNOWN: i32 = -100;
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

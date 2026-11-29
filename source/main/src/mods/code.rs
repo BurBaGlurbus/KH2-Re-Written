@@ -146,6 +146,43 @@ pub fn take_key_captured() -> bool {
     CAPTURED.swap(false, Ordering::Relaxed)
 }
 
+/// A hit as the field's battle code lands it, for the mods' `HIT` events
+/// (host API 1.3): damage, struck, striker (`code_mods::frame::event::who`
+/// or an enemy id), where, and whether it was guarded.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HitNote {
+    pub damage: i32,
+    pub target: i32,
+    pub attacker: i32,
+    pub at: [f32; 3],
+    pub guarded: bool,
+}
+
+static HITS: Mutex<Vec<HitNote>> = Mutex::new(Vec::new());
+/// Code mods were started: only then are hits noted.
+static RUNNING: AtomicBool = AtomicBool::new(false);
+/// The most hits kept between two mod ticks.
+const HITS_KEPT: usize = 256;
+
+/// Notes a hit for the code mods (nothing when none run).
+pub fn note_hit(hit: HitNote) {
+    if !RUNNING.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Ok(mut h) = HITS.lock()
+        && h.len() < HITS_KEPT
+    {
+        h.push(hit);
+    }
+}
+
+/// The hits noted since the last call.
+pub fn take_hits() -> Vec<HitNote> {
+    HITS.lock()
+        .map(|mut h| std::mem::take(&mut *h))
+        .unwrap_or_default()
+}
+
 /// A mod id as a folder name.
 fn folder_name(id: &str) -> String {
     id.chars()
@@ -214,6 +251,7 @@ pub fn start(entries: &[Entry], state: &State) {
     );
     if let Ok(mut rt) = RUNTIME.lock() {
         *rt = Some(Runtime::start(starts));
+        RUNNING.store(true, Ordering::Relaxed);
     }
 }
 

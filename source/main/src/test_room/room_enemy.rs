@@ -982,6 +982,18 @@ fn enemy_takes_hit(
                 }
             }
             rt.hits_landed += 1;
+            // [Rewrite] The code mods' HIT event (host API 1.3).
+            crate::mods::code::note_hit(crate::mods::code::HitNote {
+                damage,
+                target: super::mod_hooks::OWN_SHADOW as i32,
+                attacker: if instance & super::mod_hooks::MOD_ATTACK_KEY != 0 {
+                    code_mods::frame::event::who::MOD
+                } else {
+                    code_mods::frame::event::who::SORA
+                },
+                at: attack_centre.to_array(),
+                guarded: false,
+            });
             let record = serde_json::json!({"event":"hit","tick":tick,"atkp":atkp,"sub":sub,"damage":damage,
                 "step":row,"combo":player.combo.step,"enemy_hp":rt.enemy.hp,"reaction":format!("{:?}", rt.enemy.reaction),
                 "act":format!("{:?}", rt.enemy.current_act()),"high":high});
@@ -1215,6 +1227,13 @@ fn clash_lands(
                 claw_row.reflect_hit_back as f32,
             );
         }
+        crate::mods::code::note_hit(crate::mods::code::HitNote {
+            damage: 0,
+            target: code_mods::frame::event::who::SORA,
+            attacker: super::mod_hooks::OWN_SHADOW as i32,
+            at: contact.to_array(),
+            guarded: true,
+        });
         let record = serde_json::json!({"event":"guard","tick":tick,"outcome":outcome,
             "guard_atkp":guard,"claw_atkp":claw,"reflect_motion":claw_row.reflect_motion,
             "contact":contact.to_array()});
@@ -1363,6 +1382,15 @@ fn sora_takes_claw(
         // FUN_140404d60: HP 0 plays DEAD.
         if vitals.hp == 0 && player.die(clips).is_some() {
             *action_started = tick;
+        }
+        if counted {
+            crate::mods::code::note_hit(crate::mods::code::HitNote {
+                damage,
+                target: code_mods::frame::event::who::SORA,
+                attacker: super::mod_hooks::OWN_SHADOW as i32,
+                at: claw_at.to_array(),
+                guarded: false,
+            });
         }
         let record = serde_json::json!({"event":"sora_hit","tick":tick,"atkp":atkp,"damage":damage,
             "counted":counted,"step":row,"sora_hp":vitals.hp,"reaction":format!("{started:?}")});

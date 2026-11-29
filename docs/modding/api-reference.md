@@ -90,8 +90,8 @@ queue across ticks (the newest 256 are kept).
 | 0 | i32 | kind |
 | 4 | i32 | a |
 | 8 | i32 | b |
-| 12 | i32 | c (0 in v1) |
-| 16..32 | 4 × f32 | x, y, z, w (0 in v1) |
+| 12 | i32 | c (kind 7: who struck; else 0) |
+| 16..32 | 4 × f32 | x, y, z, w (kind 7: where, guarded; else 0) |
 
 | Kind | Name | a | b |
 | --- | --- | --- | --- |
@@ -101,12 +101,21 @@ queue across ticks (the newest 256 are kept).
 | 4 | Sora knocked out (HP reached 0) | — | — |
 | 5 | enemy defeated | — | enemy id |
 | 6 | field started (a = 1) or stopped (a = 0) | running | — |
+| 7 | a hit landed (1.3) | damage (0 for none) | who was struck; c = who struck; x, y, z = where; w = 1 guarded, 0 not |
+
+Who, in a kind-7 event: an enemy's id (as `enemy_get` gives it), or −1 Sora, −2 − n
+party member n (−2 Donald, −3 Goofy, −4 a world's guest), −32 a code mod's own attack,
+−100 not known. Kind 7 comes for each hit as the game lands it: Sora's, the party's and
+mods' hits on the room's enemies, the enemies' hits on Sora and the party, and Sora's
+guards (w = 1, damage 0). A hit an attack already landed on that target (the same swing
+again) is not a new event. Kinds 2 and 3 stay as they were.
 
 Hits are seen as HP going down between ticks, so a guarded hit (no damage) is not an
 event, and two hits in one tick are one event with their sum.
 SDK: `events::next()`, `events::all()` → `Event::AreaChanged { world, area }`, `HitTaken
 { damage, hp_left }`, `HitDealt { damage, enemy }`, `PlayerKo`, `EnemyDefeated { enemy }`,
-`Field { running }`, `Other { .. }`.
+`Field { running }`, `Hit { damage, target, attacker, at, guarded }` (1.3; `Who::Sora`,
+`Party(n)`, `Enemy(id)`, `Mod`, `Unknown`), `Other { .. }`.
 
 ### `random_seed() -> i64`
 A number that differs each start (there is no clock). SDK: `kh2mod::random_seed()`.

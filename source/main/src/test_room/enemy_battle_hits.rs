@@ -852,6 +852,21 @@ fn actor_takes_hit(
         } else {
             None
         };
+        // [Rewrite] The code mods' HIT event (host API 1.3).
+        if counted {
+            use code_mods::frame::event::who;
+            crate::mods::code::note_hit(crate::mods::code::HitNote {
+                damage: damage.unwrap_or(0),
+                target: actor.id as u32 as i32,
+                attacker: match v.member {
+                    Some(i) => who::PARTY - i as i32,
+                    None if v.key & super::mod_hooks::MOD_ATTACK_KEY != 0 => who::MOD,
+                    None => who::SORA,
+                },
+                at: centre.to_array(),
+                guarded: false,
+            });
+        }
         if !gate.ignores {
             hit_feedback(
                 &v,
@@ -1374,6 +1389,14 @@ fn attack_contacts(
                             log,
                             serde_json::json!({"event":"gallery_guard","tick":tick,"actor":actor.id,"atkp":w_id,"guard_atkp":guard.atkp}),
                         );
+                        // [Rewrite] The code mods' HIT event, guarded.
+                        crate::mods::code::note_hit(crate::mods::code::HitNote {
+                            damage: 0,
+                            target: code_mods::frame::event::who::SORA,
+                            attacker: actor.id as u32 as i32,
+                            at: contact.to_array(),
+                            guarded: true,
+                        });
                         break;
                     }
                     if reflected {
@@ -1634,6 +1657,16 @@ fn sora_takes_hit(
             log,
             serde_json::json!({"event":"gallery_sora_hit","tick":tick,"actor":actor.id,"atkp":atkp,"damage":damage,"counted":counted,"hp":vitals.hp,"step":row,"group":group,"script":script_slot.is_some()}),
         );
+        // [Rewrite] The code mods' HIT event (host API 1.3).
+        if counted {
+            crate::mods::code::note_hit(crate::mods::code::HitNote {
+                damage,
+                target: code_mods::frame::event::who::SORA,
+                attacker: actor.id as u32 as i32,
+                at: claw_at.to_array(),
+                guarded: false,
+            });
+        }
         // FUN_1403d1730 ends with the owner's vt+0xe0 (OBJ_ATTACK).
         if !direct {
             battle.brain.attack_reached_player(script_slot, atkp);

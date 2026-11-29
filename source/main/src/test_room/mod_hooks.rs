@@ -39,7 +39,7 @@ const WORLDS: [&str; 19] = [
 ];
 
 /// The test room's own Shadow's enemy id (the area's enemies count from 0).
-const OWN_SHADOW: u32 = 0xFFFF_0000;
+pub(crate) const OWN_SHADOW: u32 = 0xFFFF_0000;
 
 /// A mod's voices in the mixer: this base, the slot and the voice.
 const VOICE_BASE: u32 = 0xC0DE_0000;
@@ -60,7 +60,7 @@ type Rest = (usize, Arc<Vec<[f32; 16]>>, Arc<Vec<i32>>);
 /// slot (bits 40..47) and its own key (bits 8..40), with 2 in bits 5..7 so
 /// the hit comes from Sora's own object (`enemy_battle_hits::container_of`)
 /// and never meets another volume's key. [rewrite design]
-const MOD_ATTACK_KEY: u64 = 1 << 55;
+pub(crate) const MOD_ATTACK_KEY: u64 = 1 << 55;
 
 fn attack_key(slot: usize, key: u32) -> u64 {
     MOD_ATTACK_KEY | (slot as u64 & 0x7f) << 40 | (key as u64) << 8 | 2 << 5
@@ -621,6 +621,19 @@ pub fn tick(
     if h.enemies.len() > enemies.len() * 2 + 64 {
         let live: std::collections::HashSet<u32> = enemies.iter().map(|e| e.id).collect();
         h.enemies.retain(|id, _| live.contains(id));
+    }
+    // Each hit as it landed since the last tick (host API 1.3).
+    for hit in crate::mods::code::take_hits() {
+        events.push(f::Event {
+            kind: event::HIT,
+            a: hit.damage,
+            b: hit.target,
+            c: hit.attacker,
+            x: hit.at[0],
+            y: hit.at[1],
+            z: hit.at[2],
+            w: hit.guarded as i32 as f32,
+        });
     }
     let camera = camera.single().ok().map(|(t, proj)| f::Camera {
         matrix: cols(t.to_matrix()),

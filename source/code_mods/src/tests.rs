@@ -907,3 +907,36 @@ fn key_settings() {
         bad.problems
     );
 }
+
+/// A `HIT` event reaches the mod with who struck (c) and whether it was
+/// guarded (w).
+#[test]
+fn hit_event_fields() {
+    let wat = r#"(module
+      (import "kh2" "event_next" (func $next (param i32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")
+        (if (call $next (i32.const 0))
+          (then
+            (call $hp (i32.add (i32.load (i32.const 0)) (i32.mul (i32.load (i32.const 12)) (i32.const -10))))
+            (call $mp (i32.trunc_f32_s (f32.add (f32.load (i32.const 16)) (f32.load (i32.const 28)))))))))"#;
+    let mut rt = Runtime::start(vec![start("hits", wat, spec(&[Group::Control], 16, 16))]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot {
+        events: vec![frame::Event {
+            kind: frame::event::HIT,
+            a: 12,
+            b: frame::event::who::SORA,
+            c: frame::event::who::PARTY - 1,
+            x: 40.,
+            w: 1.,
+            ..Default::default()
+        }],
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    // kind 7 + c (-3) × -10 = 37; x 40 + guarded 1 = 41.
+    assert_eq!((r.hp, r.mp), (Some(37), Some(41)));
+}

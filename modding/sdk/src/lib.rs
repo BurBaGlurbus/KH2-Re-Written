@@ -226,6 +226,16 @@ pub mod events {
         Field {
             running: bool,
         },
+        /// One hit as it landed (host API 1.3): its damage (0 for none),
+        /// who was struck and who struck, where (field units), and whether
+        /// it was guarded. Hits on Sora, the party and the room's enemies.
+        Hit {
+            damage: i32,
+            target: Who,
+            attacker: Who,
+            at: crate::Vec3,
+            guarded: bool,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -234,6 +244,31 @@ pub mod events {
             c: i32,
             xyzw: [f32; 4],
         },
+    }
+
+    /// Who struck or was struck in an [`Event::Hit`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Who {
+        Sora,
+        /// A party member: 0 Donald, 1 Goofy, 2 a world's guest.
+        Party(u8),
+        /// An enemy, by its id (as `enemies::all()` gives it).
+        Enemy(u32),
+        /// A code mod's own attack (`attack::sphere`).
+        Mod,
+        Unknown,
+    }
+
+    impl Who {
+        fn of(n: i32) -> Who {
+            match n {
+                -1 => Who::Sora,
+                -31..=-2 => Who::Party((-2 - n) as u8),
+                -32 => Who::Mod,
+                -100 => Who::Unknown,
+                n => Who::Enemy(n as u32),
+            }
+        }
     }
 
     /// Takes the next event, oldest first.
@@ -262,6 +297,13 @@ pub mod events {
             4 => Event::PlayerKo,
             5 => Event::EnemyDefeated { enemy: bb as u32 },
             6 => Event::Field { running: a != 0 },
+            7 => Event::Hit {
+                damage: a,
+                target: Who::of(bb),
+                attacker: Who::of(c),
+                at: [f(16), f(20), f(24)],
+                guarded: f(28) != 0.,
+            },
             _ => Event::Other {
                 kind,
                 a,
@@ -1537,7 +1579,7 @@ pub mod settings {
 /// module of the API is here by name (`camera::look_at(..)`,
 /// `mesh::Mesh::new(..)`), so a mod rarely needs another `use kh2mod::..`.
 pub mod prelude {
-    pub use crate::events::{self, Event};
+    pub use crate::events::{self, Event, Who};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
         Color, Field, Mat4, Mod, Vec3, attack, cache, camera, control, enemies, export_mod, hud,

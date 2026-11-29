@@ -59,6 +59,26 @@ for e in events::all() {
 
 Full example: `modding/examples/hud-counter`.
 
+## Each hit, with who and where (no permission)
+
+```rust
+// needs "api": "1.3"
+for e in events::all() {
+    if let Event::Hit { damage, target, attacker, at, guarded } = e {
+        match (attacker, target) {
+            (Who::Sora, Who::Enemy(_)) => self.combo_damage += damage,
+            (Who::Enemy(_), Who::Sora) if guarded => self.blocks += 1,
+            (_, Who::Party(n)) => self.party_hits[n as usize % 3] += 1,
+            _ => {}
+        }
+        self.last_hit_at = at;
+    }
+}
+```
+
+`Event::HitDealt` and `Event::HitTaken` still come too (one per tick, from HP going
+down); `Event::Hit` is one per hit as the game lands it, guards included.
+
 ## Stop Sora attacking (`player`, `control`)
 
 ```rust

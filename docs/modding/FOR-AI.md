@@ -446,8 +446,8 @@ queue across ticks (the newest 256 are kept).
 | 0 | i32 | kind |
 | 4 | i32 | a |
 | 8 | i32 | b |
-| 12 | i32 | c (0 in v1) |
-| 16..32 | 4 × f32 | x, y, z, w (0 in v1) |
+| 12 | i32 | c (kind 7: who struck; else 0) |
+| 16..32 | 4 × f32 | x, y, z, w (kind 7: where, guarded; else 0) |
 
 | Kind | Name | a | b |
 | --- | --- | --- | --- |
@@ -457,12 +457,21 @@ queue across ticks (the newest 256 are kept).
 | 4 | Sora knocked out (HP reached 0) | — | — |
 | 5 | enemy defeated | — | enemy id |
 | 6 | field started (a = 1) or stopped (a = 0) | running | — |
+| 7 | a hit landed (1.3) | damage (0 for none) | who was struck; c = who struck; x, y, z = where; w = 1 guarded, 0 not |
+
+Who, in a kind-7 event: an enemy's id (as `enemy_get` gives it), or −1 Sora, −2 − n
+party member n (−2 Donald, −3 Goofy, −4 a world's guest), −32 a code mod's own attack,
+−100 not known. Kind 7 comes for each hit as the game lands it: Sora's, the party's and
+mods' hits on the room's enemies, the enemies' hits on Sora and the party, and Sora's
+guards (w = 1, damage 0). A hit an attack already landed on that target (the same swing
+again) is not a new event. Kinds 2 and 3 stay as they were.
 
 Hits are seen as HP going down between ticks, so a guarded hit (no damage) is not an
 event, and two hits in one tick are one event with their sum.
 SDK: `events::next()`, `events::all()` → `Event::AreaChanged { world, area }`, `HitTaken
 { damage, hp_left }`, `HitDealt { damage, enemy }`, `PlayerKo`, `EnemyDefeated { enemy }`,
-`Field { running }`, `Other { .. }`.
+`Field { running }`, `Hit { damage, target, attacker, at, guarded }` (1.3; `Who::Sora`,
+`Party(n)`, `Enemy(id)`, `Mod`, `Unknown`), `Other { .. }`.
 
 #### `random_seed() -> i64`
 A number that differs each start (there is no clock). SDK: `kh2mod::random_seed()`.
@@ -1109,6 +1118,26 @@ for e in events::all() {
 ```
 
 Full example: `modding/examples/hud-counter`.
+
+### Each hit, with who and where (no permission)
+
+```rust
+// needs "api": "1.3"
+for e in events::all() {
+    if let Event::Hit { damage, target, attacker, at, guarded } = e {
+        match (attacker, target) {
+            (Who::Sora, Who::Enemy(_)) => self.combo_damage += damage,
+            (Who::Enemy(_), Who::Sora) if guarded => self.blocks += 1,
+            (_, Who::Party(n)) => self.party_hits[n as usize % 3] += 1,
+            _ => {}
+        }
+        self.last_hit_at = at;
+    }
+}
+```
+
+`Event::HitDealt` and `Event::HitTaken` still come too (one per tick, from HP going
+down); `Event::Hit` is one per hit as the game lands it, guards included.
 
 ### Stop Sora attacking (`player`, `control`)
 
@@ -2607,6 +2636,16 @@ pub mod events {
         Field {
             running: bool,
         },
+        /// One hit as it landed (host API 1.3): its damage (0 for none),
+        /// who was struck and who struck, where (field units), and whether
+        /// it was guarded. Hits on Sora, the party and the room's enemies.
+        Hit {
+            damage: i32,
+            target: Who,
+            attacker: Who,
+            at: crate::Vec3,
+            guarded: bool,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -2615,6 +2654,31 @@ pub mod events {
             c: i32,
             xyzw: [f32; 4],
         },
+    }
+
+    /// Who struck or was struck in an [`Event::Hit`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Who {
+        Sora,
+        /// A party member: 0 Donald, 1 Goofy, 2 a world's guest.
+        Party(u8),
+        /// An enemy, by its id (as `enemies::all()` gives it).
+        Enemy(u32),
+        /// A code mod's own attack (`attack::sphere`).
+        Mod,
+        Unknown,
+    }
+
+    impl Who {
+        fn of(n: i32) -> Who {
+            match n {
+                -1 => Who::Sora,
+                -31..=-2 => Who::Party((-2 - n) as u8),
+                -32 => Who::Mod,
+                -100 => Who::Unknown,
+                n => Who::Enemy(n as u32),
+            }
+        }
     }
 
     /// Takes the next event, oldest first.
@@ -2643,6 +2707,13 @@ pub mod events {
             4 => Event::PlayerKo,
             5 => Event::EnemyDefeated { enemy: bb as u32 },
             6 => Event::Field { running: a != 0 },
+            7 => Event::Hit {
+                damage: a,
+                target: Who::of(bb),
+                attacker: Who::of(c),
+                at: [f(16), f(20), f(24)],
+                guarded: f(28) != 0.,
+            },
             _ => Event::Other {
                 kind,
                 a,
@@ -3918,7 +3989,7 @@ pub mod settings {
 /// module of the API is here by name (`camera::look_at(..)`,
 /// `mesh::Mesh::new(..)`), so a mod rarely needs another `use kh2mod::..`.
 pub mod prelude {
-    pub use crate::events::{self, Event};
+    pub use crate::events::{self, Event, Who};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
         Color, Field, Mat4, Mod, Vec3, attack, cache, camera, control, enemies, export_mod, hud,

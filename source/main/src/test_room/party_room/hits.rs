@@ -307,6 +307,18 @@ pub fn receive<W: player::World>(
         if !taken.counted {
             return None;
         }
+        // [Rewrite] The code mods' HIT event (host API 1.3).
+        crate::mods::code::note_hit(crate::mods::code::HitNote {
+            damage: taken.damage,
+            target: code_mods::frame::event::who::PARTY - index as i32,
+            attacker: if src.key == SHADOW_KEY {
+                crate::test_room::mod_hooks::OWN_SHADOW as i32
+            } else {
+                src.key.wrapping_sub(1) as u32 as i32
+            },
+            at: blow.claw.to_array(),
+            guarded: false,
+        });
         for n in &taken.voices {
             m.say(*n);
         }
