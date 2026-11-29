@@ -1457,8 +1457,12 @@ pub struct MeshState {
     /// Lit draws (`mesh_show` flag 2): each its own material (the area's
     /// light where it stands), whether that is the front one, and the
     /// eased light colour.
-    lit: HashMap<(usize, u32, usize), (Handle<FogMaterial>, bool, Option<[u8; 4]>)>,
+    lit: HashMap<(usize, u32, usize), LitDraw>,
 }
+
+/// A lit mesh draw's own material, whether it is the front one, and its
+/// eased light colour.
+type LitDraw = (Handle<FogMaterial>, bool, Option<[u8; 4]>);
 
 /// How far a mesh drawn "in front" is pulled toward the camera in depth
 /// units (StandardMaterial's depth bias): enough that a weapon held at
