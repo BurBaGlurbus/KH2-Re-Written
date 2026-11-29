@@ -195,6 +195,18 @@ if self.toggle.pressed() {
 
 `sound::game_names()` lists the names (`cursor`, `cannot`, `chest_open`, ...).
 
+A sound file of your own (`"api": "1.3"`), decoded by the game:
+
+```rust
+// in init: a .ogg or .wav that is part of the mod
+static JUMP: &[u8] = include_bytes!("../sounds/jump.ogg");
+let (jump, _frames) = Sound::load(JUMP, None).ok_or("jump.ogg did not load")?;
+// in tick
+jump.play(1.0, 1.0, 0.0);
+```
+
+Load in `init`: decoding a long file takes longer than a tick has.
+
 For generated audio, push about 800 stereo frames a tick with `sound::stream_push`, and
 keep `sound::stream_queued()` between one and three ticks' worth.
 

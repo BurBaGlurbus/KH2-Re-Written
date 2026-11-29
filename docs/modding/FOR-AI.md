@@ -722,6 +722,18 @@ Uploads 16-bit PCM (1 or 2 channels interleaved, 8,000–96,000 Hz); returns its
 from `loop_start` to `loop_end` (frames, end exclusive) when `loop_start >= 0`. Up to 256
 clips and 64 M samples per mod. SDK: `sound::Sound::new(channels, rate, &samples, loop)`.
 
+#### `sound_load(file_ptr, len, loop_start, loop_end, info_out) -> i32` — 1.3
+The same as `sound_create` for a sound file the mod hands over, which the game decodes: a
+`.wav` (RIFF WAVE of 8, 16, 24 or 32-bit integer PCM, or 32-bit float) or an `.ogg` (Ogg
+Vorbis, decoded as the game's own music is), mono or stereo, 8,000–96,000 Hz, up to ten
+minutes and 64 MiB. Writes 3 × `i32` at `info_out`: channels, rate, frames. The loop is in
+frames, as `sound_create`'s. Returns the clip's id, `-1` for a file the game cannot read
+(the log says why), `-3` past the clip limits. Decoding runs inside the call and counts
+against the mod's time: a few milliseconds for each second of Vorbis, so load sounds in
+`kh2_init`, or ask for a long tick with `tick_budget` first. The file can be part of the
+module (`include_bytes!`), the mod's cache, or a `need`.
+SDK: `sound::Sound::load(&bytes, loop) -> Option<(Sound, frames)>`.
+
 #### `sound_play(id, gain, pitch, pan: f32) -> i32`
 Starts it; returns the voice. `gain` 1 as recorded (0..4), `pitch` 1 as recorded
 (0.125..8, also the speed), `pan` −1 left .. 1 right. Plays on the effects volume; the
@@ -1064,8 +1076,8 @@ Blending two motions of a shown game model or posing its bones one by one
 (`model_play` plays one motion; a mod's own mesh can be moved vertex by vertex with
 `mesh_update`), shadows under a mod's mesh or model, model files from the mod itself (a mod builds its meshes in code, or decodes a
 file it carries or `needs`), spawning objects or enemies, the game's own motions,
-effects and sound effects by id, decoding compressed sound (a mod decodes in its own
-code and hands `sound_create` or `stream_push` the samples), party members, Drive forms
+effects by id, decoding sound formats other than .wav and .ogg (a mod decodes those in
+its own code and hands `sound_create` or `stream_push` the samples), party members, Drive forms
 and commands by id, menus, saves and story flags (a mod's own settings pages are
 `settings`), rebinding keys, the mouse's position (its motion is `mouse_delta`),
 running outside the field (title, world map, Gummi Ship, minigames), running other
@@ -1274,6 +1286,18 @@ if self.toggle.pressed() {
 ```
 
 `sound::game_names()` lists the names (`cursor`, `cannot`, `chest_open`, ...).
+
+A sound file of your own (`"api": "1.3"`), decoded by the game:
+
+```rust
+// in init: a .ogg or .wav that is part of the mod
+static JUMP: &[u8] = include_bytes!("../sounds/jump.ogg");
+let (jump, _frames) = Sound::load(JUMP, None).ok_or("jump.ogg did not load")?;
+// in tick
+jump.play(1.0, 1.0, 0.0);
+```
+
+Load in `init`: decoding a long file takes longer than a tick has.
 
 For generated audio, push about 800 stereo frames a tick with `sound::stream_push`, and
 keep `sound::stream_queued()` between one and three ticks' worth.
@@ -1855,8 +1879,8 @@ Named here so no one looks for them; each would be a later API version:
 - Blending a shown game model's motions or posing its bones one by one (`model_play`
   plays one of its motions), shadows under a mod's meshes, playing the game's effects on
   demand.
-- The game's own sound effects by id (a mod brings its own clips), and decoding
-  compressed sound for a mod (it decodes in its own code and hands over samples).
+- Sound formats other than .wav and .ogg (`sound_load`): a mod decodes those itself
+  and hands over samples.
 - Running other programs: a mod cannot start a tool (a converter, a decoder) on the
   player's PC.
 - Party members' state and control; Drive forms, magic and commands by id.
@@ -3350,6 +3374,24 @@ pub mod sound {
             };
             (id > 0).then_some(Sound(id))
         }
+        /// A `.wav` (8, 16, 24 or 32-bit PCM, or 32-bit float) or `.ogg` (Ogg
+        /// Vorbis) file's bytes, decoded by the game (host API 1.3): mono or
+        /// stereo, 8,000 to 96,000 Hz, up to ten minutes. `looped`: a loop
+        /// from frame to frame (end exclusive). Returns the clip and its
+        /// length in frames, or None for a file the game cannot read (the
+        /// log says why) or past the clip limits. Decoding takes time (a
+        /// few milliseconds a second of Vorbis): load in `init`, or ask for
+        /// a long tick first (`tick_budget`).
+        pub fn load(file: &[u8], looped: Option<(u32, u32)>) -> Option<(Sound, u32)> {
+            let (a, b) = looped.map_or((-1, -1), |(a, b)| (a as i32, b as i32));
+            let mut info = [0i32; 3];
+            // SAFETY: the file's bytes are readable; three writable i32.
+            let id = unsafe {
+                crate::sys::sound_load(file.as_ptr(), file.len() as i32, a, b, info.as_mut_ptr())
+            };
+            (id > 0).then_some((Sound(id), info[2].max(0) as u32))
+        }
+
         /// `gain` 1 as recorded; `pitch` 1 as recorded; `pan` -1 left .. 1 right.
         pub fn play(self, gain: f32, pitch: f32, pan: f32) -> Voice {
             Voice(crate::sys::sound_play(self.0, gain, pitch, pan))
@@ -4195,6 +4237,14 @@ unsafe extern "C" {
         frames: i32,
         loop_start: i32,
         loop_end: i32,
+    ) -> i32;
+    /// 1.3
+    pub fn sound_load(
+        file: *const u8,
+        len: i32,
+        loop_start: i32,
+        loop_end: i32,
+        info: *mut i32,
     ) -> i32;
     pub safe fn sound_play(id: i32, gain: f32, pitch: f32, pan: f32) -> i32;
     pub safe fn sound_stop(voice: i32);

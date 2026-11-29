@@ -366,6 +366,18 @@ Uploads 16-bit PCM (1 or 2 channels interleaved, 8,000–96,000 Hz); returns its
 from `loop_start` to `loop_end` (frames, end exclusive) when `loop_start >= 0`. Up to 256
 clips and 64 M samples per mod. SDK: `sound::Sound::new(channels, rate, &samples, loop)`.
 
+### `sound_load(file_ptr, len, loop_start, loop_end, info_out) -> i32` — 1.3
+The same as `sound_create` for a sound file the mod hands over, which the game decodes: a
+`.wav` (RIFF WAVE of 8, 16, 24 or 32-bit integer PCM, or 32-bit float) or an `.ogg` (Ogg
+Vorbis, decoded as the game's own music is), mono or stereo, 8,000–96,000 Hz, up to ten
+minutes and 64 MiB. Writes 3 × `i32` at `info_out`: channels, rate, frames. The loop is in
+frames, as `sound_create`'s. Returns the clip's id, `-1` for a file the game cannot read
+(the log says why), `-3` past the clip limits. Decoding runs inside the call and counts
+against the mod's time: a few milliseconds for each second of Vorbis, so load sounds in
+`kh2_init`, or ask for a long tick with `tick_budget` first. The file can be part of the
+module (`include_bytes!`), the mod's cache, or a `need`.
+SDK: `sound::Sound::load(&bytes, loop) -> Option<(Sound, frames)>`.
+
 ### `sound_play(id, gain, pitch, pan: f32) -> i32`
 Starts it; returns the voice. `gain` 1 as recorded (0..4), `pitch` 1 as recorded
 (0.125..8, also the speed), `pan` −1 left .. 1 right. Plays on the effects volume; the
@@ -708,8 +720,8 @@ Blending two motions of a shown game model or posing its bones one by one
 (`model_play` plays one motion; a mod's own mesh can be moved vertex by vertex with
 `mesh_update`), shadows under a mod's mesh or model, model files from the mod itself (a mod builds its meshes in code, or decodes a
 file it carries or `needs`), spawning objects or enemies, the game's own motions,
-effects and sound effects by id, decoding compressed sound (a mod decodes in its own
-code and hands `sound_create` or `stream_push` the samples), party members, Drive forms
+effects by id, decoding sound formats other than .wav and .ogg (a mod decodes those in
+its own code and hands `sound_create` or `stream_push` the samples), party members, Drive forms
 and commands by id, menus, saves and story flags (a mod's own settings pages are
 `settings`), rebinding keys, the mouse's position (its motion is `mouse_delta`),
 running outside the field (title, world map, Gummi Ship, minigames), running other

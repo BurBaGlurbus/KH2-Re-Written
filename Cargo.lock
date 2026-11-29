@@ -1748,6 +1748,8 @@ dependencies = [
 name = "code_mods"
 version = "1.0.0"
 dependencies = [
+ "data",
+ "lewton",
  "serde_json",
  "wasmtime",
 ]

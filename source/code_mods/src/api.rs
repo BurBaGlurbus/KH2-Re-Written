@@ -78,6 +78,7 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("hud_hide_game", Group::Hud),
     ("hud_hide", Group::Hud),
     ("sound_create", Group::Sound),
+    ("sound_load", Group::Sound),
     ("sound_play", Group::Sound),
     ("sound_stop", Group::Sound),
     ("sound_game", Group::Sound),
@@ -166,6 +167,7 @@ pub const ADDED: &[(&str, u32)] = &[
     ("mouse_wheel", 3),
     ("model_play", 3),
     ("model_motion_length", 3),
+    ("sound_load", 3),
 ];
 
 /// The game's own sounds a mod may play by name (`sound_game`): the system
@@ -215,6 +217,8 @@ pub const TEXTURES: usize = 64;
 pub const TEXTURE_SIDE: u32 = 2048;
 pub const SOUNDS: usize = 256;
 pub const SOUND_SAMPLES: usize = 64 << 20;
+/// The largest file `sound_load` decodes (64 MiB).
+pub const SOUND_FILE: usize = 64 << 20;
 pub const BINDINGS: usize = 64;
 pub const LOG_PER_SECOND: u32 = 200;
 pub const LOG_CHARS: usize = 1000;
@@ -906,6 +910,56 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                 channels: channels as u16,
                 rate: rate as u32,
                 samples: pcm,
+                looped,
+            });
+            Ok(id as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "sound_load",
+        |mut c: C<'_>,
+         ptr: i32,
+         len: i32,
+         loop_start: i32,
+         loop_end: i32,
+         info: i32|
+         -> Result<i32> {
+            if !(1..=SOUND_FILE as i32).contains(&len) {
+                return Ok(ERR_ARG);
+            }
+            let bytes = read_bytes(&mut c, ptr, len, "sound_load")?;
+            let decoded = match crate::decode::decode(&bytes) {
+                Ok(d) => d,
+                Err(why) => {
+                    let name = c.data().name.clone();
+                    eprintln!("[mod {name}] sound_load: {why}.");
+                    return Ok(ERR_ARG);
+                }
+            };
+            let channels = decoded.channels as usize;
+            let frames = decoded.samples.len() / channels;
+            let h = c.data();
+            if h.sounds >= SOUNDS as u32 || h.sound_samples + decoded.samples.len() > SOUND_SAMPLES
+            {
+                return Ok(ERR_LIMIT);
+            }
+            let mut out = [0u8; 12];
+            out[..4].copy_from_slice(&(channels as i32).to_le_bytes());
+            out[4..8].copy_from_slice(&(decoded.rate as i32).to_le_bytes());
+            out[8..].copy_from_slice(&(frames as i32).to_le_bytes());
+            write_bytes(&mut c, info, &out, "sound_load")?;
+            let looped = (loop_start >= 0 && loop_end > loop_start && loop_end as usize <= frames)
+                .then_some((loop_start as u32, loop_end as u32));
+            let h = c.data_mut();
+            h.sounds += 1;
+            h.sound_samples += decoded.samples.len();
+            let id = h.sounds;
+            h.req.sounds.push(SoundOp::Create {
+                id,
+                channels: decoded.channels,
+                rate: decoded.rate,
+                samples: decoded.samples.into(),
                 looped,
             });
             Ok(id as i32)

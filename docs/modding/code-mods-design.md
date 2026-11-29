@@ -207,8 +207,8 @@ Named here so no one looks for them; each would be a later API version:
 - Blending a shown game model's motions or posing its bones one by one (`model_play`
   plays one of its motions), shadows under a mod's meshes, playing the game's effects on
   demand.
-- The game's own sound effects by id (a mod brings its own clips), and decoding
-  compressed sound for a mod (it decodes in its own code and hands over samples).
+- Sound formats other than .wav and .ogg (`sound_load`): a mod decodes those itself
+  and hands over samples.
 - Running other programs: a mod cannot start a tool (a converter, a decoder) on the
   player's PC.
 - Party members' state and control; Drive forms, magic and commands by id.

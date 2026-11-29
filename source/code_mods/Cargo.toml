@@ -12,6 +12,9 @@ description = "Code mods: sandboxed WebAssembly programs in a .kh2mod, and host 
 # model, no on-disk cache.
 wasmtime = { version = "=50.0.3", default-features = false, features = ["runtime", "cranelift", "std", "parallel-compilation", "backtrace"] }
 serde_json.workspace = true
+# `sound_load`: Ogg Vorbis through the game's own Ogg reader and decoder.
+data = { path = "../data" }
+lewton = { version = "=0.10.2", default-features = false }
 
 [dev-dependencies]
 # Tests write their modules as WebAssembly text.

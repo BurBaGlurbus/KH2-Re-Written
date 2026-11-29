@@ -993,3 +993,67 @@ fn model_play_and_motion_length() {
     }));
     assert_eq!(rt.requests().next().expect("running").1.mp, Some(1090));
 }
+
+/// A synthetic RIFF WAVE: `tag`, channels, rate, bits and the data bytes.
+fn wave(tag: u16, channels: u16, rate: u32, bits: u16, data: &[u8]) -> Vec<u8> {
+    let mut b = b"RIFF\0\0\0\0WAVE".to_vec();
+    b.extend(b"LIST\x02\0\0\0xx"); // a chunk the reader skips
+    b.extend(b"fmt \x10\0\0\0");
+    b.extend(tag.to_le_bytes());
+    b.extend(channels.to_le_bytes());
+    b.extend(rate.to_le_bytes());
+    b.extend((rate * channels as u32 * bits as u32 / 8).to_le_bytes());
+    b.extend((channels * bits / 8).to_le_bytes());
+    b.extend(bits.to_le_bytes());
+    b.extend(b"data");
+    b.extend((data.len() as u32).to_le_bytes());
+    b.extend(data);
+    b
+}
+
+/// `sound_load` decodes a .wav into a clip (16-bit, 8-bit and float
+/// samples), writes channels, rate and frames, and refuses what it cannot
+/// read.
+#[test]
+fn sound_load_wav() {
+    use crate::decode::decode;
+    let pcm16 = wave(1, 2, 22_050, 16, &[0x00, 0x80, 0xff, 0x7f, 0x01, 0x00, 0x00, 0x00]);
+    let d = decode(&pcm16).expect("16-bit");
+    assert_eq!((d.channels, d.rate, &d.samples[..]), (2, 22_050, &[-32768, 32767, 1, 0][..]));
+    let d = decode(&wave(1, 1, 8000, 8, &[0, 128, 255])).expect("8-bit");
+    assert_eq!(d.samples, [-32768, 0, 32512]);
+    let float: Vec<u8> = [1f32, -0.5].iter().flat_map(|f| f.to_le_bytes()).collect();
+    assert_eq!(decode(&wave(3, 1, 48_000, 32, &float)).expect("float").samples, [32767, -16384]);
+    assert!(decode(&wave(1, 6, 48_000, 16, &[0; 12])).is_err(), "six channels");
+    assert!(decode(b"MThd....").is_err());
+
+    let hex: String = pcm16.iter().map(|b| format!("\\{b:02x}")).collect();
+    let wat = format!(
+        r#"(module
+      (import "kh2" "sound_load" (func $load (param i32 i32 i32 i32 i32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 1000) "{hex}")
+      (data (i32.const 2000) "junk")
+      (func (export "kh2_tick")
+        (call $hp (call $load (i32.const 1000) (i32.const {len}) (i32.const 0) (i32.const 2) (i32.const 0)))
+        (call $mp (i32.add (i32.mul (i32.load (i32.const 8)) (i32.const 100))
+          (i32.mul (i32.eq (call $load (i32.const 2000) (i32.const 4) (i32.const -1) (i32.const -1) (i32.const 100)) (i32.const -1)) (i32.const 10))))))"#,
+        len = pcm16.len()
+    );
+    let mut rt = Runtime::start(vec![start(
+        "load",
+        &wat,
+        spec(&[Group::Sound, Group::Control], 16, 16),
+    )]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    let (_, r) = rt.requests().next().expect("running");
+    // Clip 1; 2 frames × 100, + 10 for the refused junk.
+    assert_eq!((r.hp, r.mp), (Some(1), Some(210)));
+    assert!(matches!(
+        &r.sounds[..],
+        [frame::SoundOp::Create { id: 1, channels: 2, rate: 22_050, looped: Some((0, 2)), .. }]
+    ));
+}

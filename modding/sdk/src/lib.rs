@@ -907,6 +907,24 @@ pub mod sound {
             };
             (id > 0).then_some(Sound(id))
         }
+        /// A `.wav` (8, 16, 24 or 32-bit PCM, or 32-bit float) or `.ogg` (Ogg
+        /// Vorbis) file's bytes, decoded by the game (host API 1.3): mono or
+        /// stereo, 8,000 to 96,000 Hz, up to ten minutes. `looped`: a loop
+        /// from frame to frame (end exclusive). Returns the clip and its
+        /// length in frames, or None for a file the game cannot read (the
+        /// log says why) or past the clip limits. Decoding takes time (a
+        /// few milliseconds a second of Vorbis): load in `init`, or ask for
+        /// a long tick first (`tick_budget`).
+        pub fn load(file: &[u8], looped: Option<(u32, u32)>) -> Option<(Sound, u32)> {
+            let (a, b) = looped.map_or((-1, -1), |(a, b)| (a as i32, b as i32));
+            let mut info = [0i32; 3];
+            // SAFETY: the file's bytes are readable; three writable i32.
+            let id = unsafe {
+                crate::sys::sound_load(file.as_ptr(), file.len() as i32, a, b, info.as_mut_ptr())
+            };
+            (id > 0).then_some((Sound(id), info[2].max(0) as u32))
+        }
+
         /// `gain` 1 as recorded; `pitch` 1 as recorded; `pan` -1 left .. 1 right.
         pub fn play(self, gain: f32, pitch: f32, pan: f32) -> Voice {
             Voice(crate::sys::sound_play(self.0, gain, pitch, pan))

@@ -12,6 +12,7 @@
 mod api;
 mod cache;
 pub mod collision;
+mod decode;
 pub mod frame;
 pub mod settings;
 mod spec;
