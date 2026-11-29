@@ -101,10 +101,40 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("model_bounds", Group::Models),
     ("mesh_create", Group::Models),
     ("mesh_delete", Group::Models),
+    ("mesh_update", Group::Models),
     ("mesh_show", Group::Models),
     ("settings_get", Group::Settings),
     ("settings_text", Group::Settings),
 ];
+
+/// `count` mesh vertices from the mod's memory; None when one is not finite.
+fn mesh_vertices(
+    c: &mut C<'_>,
+    ptr: i32,
+    count: usize,
+    what: &str,
+) -> Result<Option<Vec<frame::MeshVertex>>> {
+    let b = read_bytes(c, ptr, (count * MESH_VERTEX) as i32, what)?;
+    let verts: Vec<frame::MeshVertex> = b
+        .as_chunks::<MESH_VERTEX>()
+        .0
+        .iter()
+        .map(|v| frame::MeshVertex {
+            position: [f32_at(v, 0), f32_at(v, 4), f32_at(v, 8)],
+            normal: [f32_at(v, 12), f32_at(v, 16), f32_at(v, 20)],
+            uv: [f32_at(v, 24), f32_at(v, 28)],
+            rgba: u32::from_le_bytes([v[32], v[33], v[34], v[35]]),
+        })
+        .collect();
+    let finite = verts.iter().all(|v| {
+        v.position
+            .iter()
+            .chain(&v.normal)
+            .chain(&v.uv)
+            .all(|f| f.is_finite())
+    });
+    Ok(finite.then_some(verts))
+}
 
 pub fn group_of(name: &str) -> Option<Group> {
     FUNCTIONS.iter().find(|(n, _)| *n == name).map(|(_, g)| *g)
@@ -122,6 +152,7 @@ pub const ADDED: &[(&str, u32)] = &[
     ("mouse_capture", 1),
     ("mesh_create", 2),
     ("mesh_delete", 2),
+    ("mesh_update", 2),
     ("mesh_show", 2),
 ];
 
@@ -1184,29 +1215,10 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                     return Ok(ERR_LIMIT);
                 }
             }
-            let vb = read_bytes(&mut c, vertices, (vn * MESH_VERTEX) as i32, "mesh_create")?;
-            let ib = read_bytes(&mut c, indices, (inn * 4) as i32, "mesh_create")?;
-            let verts: Vec<frame::MeshVertex> = vb
-                .as_chunks::<MESH_VERTEX>()
-                .0
-                .iter()
-                .map(|v| frame::MeshVertex {
-                    position: [f32_at(v, 0), f32_at(v, 4), f32_at(v, 8)],
-                    normal: [f32_at(v, 12), f32_at(v, 16), f32_at(v, 20)],
-                    uv: [f32_at(v, 24), f32_at(v, 28)],
-                    rgba: u32::from_le_bytes([v[32], v[33], v[34], v[35]]),
-                })
-                .collect();
-            let finite = |v: &frame::MeshVertex| {
-                v.position
-                    .iter()
-                    .chain(&v.normal)
-                    .chain(&v.uv)
-                    .all(|f| f.is_finite())
-            };
-            if !verts.iter().all(finite) {
+            let Some(verts) = mesh_vertices(&mut c, vertices, vn, "mesh_create")? else {
                 return Ok(ERR_ARG);
-            }
+            };
+            let ib = read_bytes(&mut c, indices, (inn * 4) as i32, "mesh_create")?;
             let idx: Vec<u32> = ib
                 .as_chunks::<4>()
                 .0
@@ -1234,6 +1246,31 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                 rgba: Arc::new(picture),
             });
             Ok(id as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "mesh_update",
+        |mut c: C<'_>, id: i32, vertices: i32, vertex_count: i32| -> Result<i32> {
+            let Some(&made) = c.data().meshes.get(&(id as u32)) else {
+                return Ok(ERR_MISSING);
+            };
+            if vertex_count < 0 || vertex_count as usize != made {
+                return Ok(ERR_ARG);
+            }
+            let Some(verts) = mesh_vertices(&mut c, vertices, made, "mesh_update")? else {
+                return Ok(ERR_ARG);
+            };
+            // The last update of a tick is the one that counts.
+            let ops = &mut c.data_mut().req.meshes;
+            ops.retain(
+                |op| !matches!(op, frame::MeshOp::Update { id: other, .. } if *other == id as u32),
+            );
+            ops.push(frame::MeshOp::Update {
+                id: id as u32,
+                vertices: Arc::new(verts),
+            });
+            Ok(0)
         },
     )?;
     linker.func_wrap(m, "mesh_delete", |mut c: C<'_>, id: i32| -> i32 {

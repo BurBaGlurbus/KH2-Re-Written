@@ -467,6 +467,12 @@ pub enum MeshOp {
         height: u32,
         rgba: Arc<Vec<u8>>,
     },
+    /// Its vertices replaced (as many as it was made with): a mesh the mod
+    /// moves itself, as a skinned one.
+    Update {
+        id: u32,
+        vertices: Arc<Vec<MeshVertex>>,
+    },
     Delete(u32),
 }
 

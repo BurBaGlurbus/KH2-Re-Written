@@ -861,6 +861,11 @@ half cuts the mesh out. Both faces are drawn.
 index past the vertices; a picture over 2048 a side; a value not finite); `-3` past 32
 meshes or 400,000 vertices in all.
 
+#### `mesh_update(id, vertices, vertex_count) -> i32` — 1.2
+Replaces the mesh's vertices (the same 36-byte layout, and as many as it was made with):
+for a mesh the mod moves itself each tick, as one it skins. 0, `-4` an id that is not
+there, `-1` another count or a value not finite.
+
 #### `mesh_delete(id) -> i32` — 1.2
 0, or `-4` for an id that is not there.
 
@@ -871,7 +876,7 @@ room, unfogged: a first-person weapon held against a wall is not cut by it. 0, `
 that is not there, `-1` a matrix not finite or other flags, `-3` past 32 draws this tick.
 
 SDK: `mesh::Mesh::new(&vertices, &indices, Some((width, height, &rgba)))`,
-`mesh.show(&matrix, mesh::FRONT)`, `mesh.delete()`.
+`mesh.show(&matrix, mesh::FRONT)`, `mesh.update(&vertices)`, `mesh.delete()`.
 
 ---
 
@@ -1685,7 +1690,7 @@ For a change that does need one:
 The host API (the functions of module `kh2` a code mod imports) has a version
 `major.minor`. This game has **1.2** (1.1 added `settings_get`, `settings_text`, the
 `settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`; 1.2 added
-`mesh_create`, `mesh_delete` and `mesh_show`, a mod's own meshes). A mod says the version it was made for in `mod.json`:
+`mesh_create`, `mesh_update`, `mesh_delete` and `mesh_show`, a mod's own meshes). A mod says the version it was made for in `mod.json`:
 
 ```json
 "api": 1          // the same as "1.0"; what every code mod so far says
@@ -3398,6 +3403,17 @@ pub mod mesh {
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Mesh(pub i32);
 
+    fn pack(vertices: &[Vertex]) -> Vec<u8> {
+        let mut b = Vec::with_capacity(vertices.len() * 36);
+        for v in vertices {
+            for f in v.position.iter().chain(&v.normal).chain(&v.uv) {
+                b.extend(f.to_le_bytes());
+            }
+            b.extend(v.color.packed().to_le_bytes());
+        }
+        b
+    }
+
     /// Draw in front of the room: a first-person weapon never sinks into a
     /// wall it is held against (and takes no fog).
     pub const FRONT: i32 = 1;
@@ -3411,13 +3427,7 @@ pub mod mesh {
             indices: &[u32],
             picture: Option<(u32, u32, &[u8])>,
         ) -> Result<Mesh, Error> {
-            let mut b = Vec::with_capacity(vertices.len() * 36);
-            for v in vertices {
-                for f in v.position.iter().chain(&v.normal).chain(&v.uv) {
-                    b.extend(f.to_le_bytes());
-                }
-                b.extend(v.color.packed().to_le_bytes());
-            }
+            let b = pack(vertices);
             let (w, h, rgba) = picture.unwrap_or((0, 0, &[]));
             if rgba.len() != (w * h * 4) as usize {
                 return Err(Error::Argument);
@@ -3447,6 +3457,19 @@ pub mod mesh {
         pub fn show(self, transform: &Mat4, flags: i32) -> Result<(), Error> {
             // SAFETY: 16 readable floats.
             let r = unsafe { crate::sys::mesh_show(self.0, transform.as_ptr(), flags) };
+            if r < 0 {
+                Err(Error::of(r as i64))
+            } else {
+                Ok(())
+            }
+        }
+
+        /// Replaces its vertices (as many as it was made with): for a mesh
+        /// the mod moves itself each tick, as a skinned one.
+        pub fn update(self, vertices: &[Vertex]) -> Result<(), Error> {
+            let b = pack(vertices);
+            // SAFETY: vertices.len() * 36 readable bytes.
+            let r = unsafe { crate::sys::mesh_update(self.0, b.as_ptr(), vertices.len() as i32) };
             if r < 0 {
                 Err(Error::of(r as i64))
             } else {
@@ -3790,6 +3813,7 @@ unsafe extern "C" {
         rgba: *const u8,
     ) -> i32;
     pub safe fn mesh_delete(id: i32) -> i32;
+    pub fn mesh_update(id: i32, vertices: *const u8, vertex_count: i32) -> i32;
     pub fn mesh_show(id: i32, matrix: *const f32, flags: i32) -> i32;
 
     // settings
