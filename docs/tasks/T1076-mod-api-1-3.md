@@ -30,6 +30,18 @@ Host API is 1.3 (`HOST_API`, SDK `API_MINOR` 3, every new function in `api::ADDE
 minor 3). Docs: api-reference, compatibility, code-mods-design, cookbook (a recipe for
 each), schema, FOR-AI regenerated.
 
+## Follow-ups (burba, 2026-11-29: "1, 2 yes")
+
+| Item | Change | Commit |
+| --- | --- | --- |
+| 1 | The field's HUD/sound presentation is shared (`present_mods`); a host-wide `present_outside` draws 1.3 mods' HUD over the title screen and the world map (hidden under the Game Settings overlay and loads) and plays their clips and stream on an output of its own at the settings' volumes. Textures and clips made anywhere are known host-wide. Other screens stay run-only; models, meshes, the game's sounds by name and control stay field-only | `b0804e4c` |
+| 2 | `item_name`, `item_find`, `item_kind` (core, 1.3): the game's item names (abilities are items) read once from the install (`03system.bin` item table, `msg/us/sys.bar`), never stored in the repo; SDK `names` module. Story flags have no names in the game's data, so none are given | see the log |
+
+Checks for these: title run with a capture (the probe's panel and text drawn, its beep
+started), world map run (the panel drawn over the map), unit test `item_names_and_find`,
+a room run reading 533 names (`Potion` = 1, Sora's first abilities named), clippy on
+`main` and `code_mods`.
+
 ## Checks
 
 | Check | Result |

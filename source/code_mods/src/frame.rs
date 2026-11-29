@@ -366,6 +366,20 @@ pub struct Snapshot {
     /// The game's enemies a mod may bring in (`enemy_spawn`, host API
     /// 1.3): their model names, in the game's table order.
     pub enemy_kinds: Arc<Vec<String>>,
+    /// The game's item names (abilities are items), as the install's text
+    /// has them (`item_name`, `item_find`, host API 1.3); empty until the
+    /// field first reads them.
+    pub item_names: Arc<Vec<ItemName>>,
+}
+
+/// One item of the game's item table with a name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemName {
+    /// The item number (what `item_count` and the ability slots use).
+    pub id: u16,
+    /// Its category (0 consumable, ..., 0x13 ability).
+    pub kind: u8,
+    pub name: String,
 }
 
 /// One of the game's enemies a mod brings into the room (`enemy_spawn`).

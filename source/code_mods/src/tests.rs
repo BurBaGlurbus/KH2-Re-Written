@@ -1249,3 +1249,47 @@ fn enemy_spawn_kinds() {
     let (_, r) = rt.requests().next().expect("running");
     assert_eq!((r.hp, r.spawns.len()), (Some(1), 0));
 }
+
+/// `item_name`, `item_find` and `item_kind` answer from the snapshot's
+/// names (`-2` before they are read).
+#[test]
+fn item_names_and_find() {
+    let wat = r#"(module
+      (import "kh2" "item_name" (func $name (param i32 i32 i32) (result i32)))
+      (import "kh2" "item_find" (func $find (param i32 i32) (result i32)))
+      (import "kh2" "item_kind" (func $kind (param i32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "potion")
+      (func (export "kh2_tick")
+        (call $hp (i32.add (i32.mul (call $find (i32.const 0) (i32.const 6)) (i32.const 100))
+          (call $name (i32.const 0x188) (i32.const 100) (i32.const 32))))
+        (call $mp (i32.add (call $kind (i32.const 0x188)) (i32.const 1000)))))"#;
+    let mut rt = Runtime::start(vec![start("names", wat, spec(&[Group::Control], 16, 16))]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    let (_, r) = rt.requests().next().expect("running");
+    // Not read yet: -2 each (hp kept to 0).
+    assert_eq!((r.hp, r.mp), (Some(0), Some(998)));
+    let names = vec![
+        frame::ItemName {
+            id: 1,
+            kind: 0,
+            name: "Potion".into(),
+        },
+        frame::ItemName {
+            id: 0x188,
+            kind: 0x13,
+            name: "Combo Plus".into(),
+        },
+    ];
+    rt.tick(&Arc::new(Snapshot {
+        tick: 1,
+        item_names: Arc::new(names),
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    // Potion is item 1 (100), "Combo Plus" is 10 long; an ability.
+    assert_eq!((r.hp, r.mp), (Some(110), Some(1019)));
+}

@@ -146,6 +146,27 @@ pub fn take_key_captured() -> bool {
     CAPTURED.swap(false, Ordering::Relaxed)
 }
 
+/// The game's item names (abilities are items) for the mods, read once
+/// from the install's English text when the field first runs (host API
+/// 1.3: `item_name`, `item_find`); every screen's snapshot then has them.
+static ITEM_NAMES: OnceLock<Arc<Vec<code_mods::frame::ItemName>>> = OnceLock::new();
+static ITEM_NAMES_ASKED: AtomicBool = AtomicBool::new(false);
+
+/// The item names when read (empty before).
+pub fn item_names() -> Arc<Vec<code_mods::frame::ItemName>> {
+    ITEM_NAMES.get().cloned().unwrap_or_default()
+}
+
+/// Whether the item names should be read now (once, while code mods run);
+/// the reader then hands them to `set_item_names`.
+pub fn ask_item_names() -> bool {
+    RUNNING.load(Ordering::Relaxed) && !ITEM_NAMES_ASKED.swap(true, Ordering::Relaxed)
+}
+
+pub fn set_item_names(names: Vec<code_mods::frame::ItemName>) {
+    let _ = ITEM_NAMES.set(Arc::new(names));
+}
+
 /// A hit as the field's battle code lands it, for the mods' `HIT` events
 /// (host API 1.3): damage, struck, striker (`code_mods::frame::event::who`
 /// or an enemy id), where, and whether it was guarded.

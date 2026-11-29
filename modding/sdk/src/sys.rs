@@ -12,6 +12,12 @@ unsafe extern "C" {
     pub safe fn tick_count() -> i64;
     /// 1.3
     pub safe fn screen() -> i32;
+    /// 1.3
+    pub fn item_name(id: i32, out: *mut u8, cap: i32) -> i32;
+    /// 1.3
+    pub fn item_find(name: *const u8, len: i32) -> i32;
+    /// 1.3
+    pub safe fn item_kind(id: i32) -> i32;
     pub safe fn field_state() -> i32;
     pub fn event_next(out: *mut u8) -> i32;
     pub safe fn random_seed() -> i64;

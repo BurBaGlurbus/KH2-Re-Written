@@ -1696,6 +1696,44 @@ pub mod settings {
 /// Everything a mod usually needs: `use kh2mod::prelude::*;`. Every
 /// module of the API is here by name (`camera::look_at(..)`,
 /// `mesh::Mesh::new(..)`), so a mod rarely needs another `use kh2mod::..`.
+/// The game's item and ability names (no permission, host API 1.3), as the
+/// player's own install has them (its English text): a mod names a
+/// "Potion" or "Combo Plus" instead of keeping the game's numbers. The
+/// names are read once the field first runs; before that these answer
+/// None. Abilities are items: an ability slot's number (without
+/// `save::EQUIPPED`) is its item number.
+pub mod names {
+    /// Item category of an ability ([`kind`]).
+    pub const ABILITY: u8 = 0x13;
+
+    /// Item `id`'s name ("Potion").
+    pub fn item(id: u16) -> Option<String> {
+        let mut buf = [0u8; 128];
+        // SAFETY: a writable buffer of its length.
+        let n = unsafe { crate::sys::item_name(id as i32, buf.as_mut_ptr(), buf.len() as i32) };
+        (n >= 0).then(|| String::from_utf8_lossy(&buf[..(n as usize).min(128)]).into_owned())
+    }
+
+    /// The item number of a name, ignoring case ("potion"); None for a
+    /// name the game does not have.
+    pub fn find(name: &str) -> Option<u16> {
+        // SAFETY: the name's bytes are readable.
+        let n = unsafe { crate::sys::item_find(name.as_ptr(), name.len() as i32) };
+        (n >= 0).then_some(n as u16)
+    }
+
+    /// Item `id`'s category (0 consumable, ..., [`ABILITY`]).
+    pub fn kind(id: u16) -> Option<u8> {
+        let n = crate::sys::item_kind(id as i32);
+        (n >= 0).then_some(n as u8)
+    }
+
+    /// The ability's name for an ability slot's value (equipped or not).
+    pub fn ability(slot_value: u16) -> Option<String> {
+        item(slot_value & 0x7fff)
+    }
+}
+
 /// The game's own enemies brought into the room (permission `spawn`, host
 /// API 1.3). A kind is the enemy's model name (its `obj/` name); [`kinds`]
 /// lists those the game can make. A brought enemy fights as the room's own
@@ -1818,6 +1856,6 @@ pub mod prelude {
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, enemies, export_mod,
-        hud, log, mesh, model, needs, player, save, settings, sound, spawn, world,
+        hud, log, mesh, model, names, needs, player, save, settings, sound, spawn, world,
     };
 }

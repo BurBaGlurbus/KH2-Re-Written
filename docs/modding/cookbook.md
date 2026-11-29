@@ -429,8 +429,22 @@ if self.won && !self.paid {
     if let Some(m) = save::munny() {
         self.paid = save::set_munny(m + 500).is_ok();
     }
-    let potions = save::item_count(self.potion_id).unwrap_or(0);
-    let _ = save::set_item(self.potion_id, potions.saturating_add(1).min(99));
+    if let Some(potion) = names::find("Potion") {
+        let n = save::item_count(potion).unwrap_or(0);
+        let _ = save::set_item(potion, n.saturating_add(1).min(99));
+    }
+}
+```
+
+`names::find` gives the game's number for an item or ability name, from the player's own
+install; `names::ability(slot)` names an ability slot:
+
+```rust
+for slot in save::ability_slots().unwrap_or_default() {
+    if let Some(name) = names::ability(slot) {
+        let on = slot & save::EQUIPPED != 0;
+        kh2mod::info!("{name}: {}", if on { "equipped" } else { "off" });
+    }
 }
 ```
 

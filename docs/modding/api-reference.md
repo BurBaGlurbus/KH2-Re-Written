@@ -103,6 +103,20 @@ name (`sound_game`), models and meshes, attacks, the camera, Sora, hidden HUD pa
 held mouse, `save` and `spawn`. Textures, clips and meshes a mod makes anywhere are kept
 and reach every screen that shows them. Check `screen` (or `field_state`) before acting.
 
+### `item_name(id, out, cap) -> i32`, `item_find(name_ptr, len) -> i32`, `item_kind(id) -> i32` — 1.3
+The game's item names, from the player's own install (its English text, read once when
+the field first runs; `-2` before that). Abilities are items: an ability slot's number
+(without bit 15, equipped) is its item number. `item_name` writes item `id`'s name
+("Potion") and returns its length (`-4` an item with no name); `item_find` gives the
+item number of a name, ignoring case (`-4` none; of names the table has twice, the last);
+`item_kind` its category (0 consumable, 1 boost, 2–13 weapons, 14 armor, 15 accessory,
+16 material, 17 key item, 0x13 ability, ...). For the `save` group's numbers.
+SDK: `names::item(id)`, `names::find("Potion")`, `names::kind(id)`, `names::ABILITY`,
+`names::ability(slot_value)`.
+
+Story flags have no names in the game's data (they are numbers its scripts test), so the
+API names none.
+
 ### `event_next(out: i32) -> i32`
 Takes the oldest event into 32 bytes at `out`; returns 1, or 0 when none is left. Events
 queue across ticks (the newest 256 are kept).
@@ -770,8 +784,8 @@ off the field), applied after the mod's tick in the order asked, and written to 
 | `story_flag_set(flag, on) -> i32` | sets a story flag (its script runs, as when the game sets it) or clears it (nothing runs) |
 
 Changing story flags can put a world in a state the game never reaches on its own: change
-only flags whose meaning you know. Numbers are the game's own (item numbers, ability
-numbers, flag numbers); the API does not name them.
+only flags whose meaning you know. Numbers are the game's own; items and abilities have
+names through `item_find` / `item_name` (1.3), story flags have none.
 
 SDK: `save::munny()`, `save::set_munny(n)`, `save::item_count(id)`, `save::set_item(id,
 n)`, `save::ability_slots()`, `save::set_ability_slot(i, v)`, `save::EQUIPPED`,

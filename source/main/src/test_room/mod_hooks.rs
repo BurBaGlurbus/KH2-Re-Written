@@ -824,6 +824,9 @@ pub fn tick(
         h.kinds = Some((catalog_len, entries, Arc::new(names)));
     }
     let enemy_kinds = h.kinds.as_ref().map(|k| k.2.clone()).unwrap_or_default();
+    if code::ask_item_names() {
+        read_item_names(gallery.source.clone());
+    }
     // The game's progress for the `save` group (host API 1.3).
     let save = Some(f::SaveView {
         munny: game.enemy.as_ref().map(|rt| rt.munny),
@@ -849,6 +852,7 @@ pub fn tick(
         screen,
         save,
         enemy_kinds,
+        item_names: code::item_names(),
         keys,
         pad,
         player: Some(player),
@@ -1195,6 +1199,49 @@ impl OutsideMods {
     }
 }
 
+/// The game's item names (abilities are items) for the mods, on a worker
+/// thread: the item table of `03system.bin` and the names in
+/// `msg/us/sys.bar`, as the install has them (host API 1.3).
+fn read_item_names(source: Arc<data::probe_source::ProbeSource>) {
+    let _ = std::thread::Builder::new()
+        .name("mod item names".into())
+        .spawn(move || {
+            let read = || -> Result<Vec<f::ItemName>, String> {
+                let mut library = data::path_lookup::Library::open(&source)
+                    .map_err(|x| format!("the library: {x}"))?;
+                let system = library
+                    .read("03system.bin")
+                    .map_err(|x| format!("03system.bin: {x}"))?;
+                let table = super::room_load::bar_entry(&system, b"item")
+                    .map_err(|x| format!("its item table: {x}"))?;
+                let items =
+                    data::item_table::read(table).map_err(|x| format!("the item table: {x}"))?;
+                let sys = library
+                    .read("msg/us/sys.bar")
+                    .map_err(|x| format!("msg/us/sys.bar: {x}"))?;
+                let texts =
+                    data::creations::message_texts(&sys).map_err(|x| format!("its texts: {x}"))?;
+                Ok(items
+                    .iter()
+                    .filter_map(|i| {
+                        let name = texts.get(&(i.name & 0x7fff))?.trim();
+                        (!name.is_empty()).then(|| f::ItemName {
+                            id: i.id,
+                            kind: i.kind,
+                            name: name.to_owned(),
+                        })
+                    })
+                    .collect())
+            };
+            let names = read().unwrap_or_else(|why| {
+                eprintln!("Code mods: the item names could not be read ({why}).");
+                Vec::new()
+            });
+            eprintln!("Code mods: {} item names read.", names.len());
+            code::set_item_names(names);
+        });
+}
+
 /// The screen a host part shows (`f::screen`), by its program name.
 fn screen_of(view: Option<&crate::host::HostView>) -> u32 {
     let Some(view) = view else {
@@ -1274,6 +1321,7 @@ pub fn outside_tick(
         mouse: std::mem::take(&mut st.mouse),
         pointer: st.pointer,
         wheel: std::mem::take(&mut st.wheel),
+        item_names: code::item_names(),
         ..Default::default()
     });
     let (mut hud, mut textures, mut sounds) = (Vec::new(), Vec::new(), Vec::new());

@@ -459,6 +459,20 @@ name (`sound_game`), models and meshes, attacks, the camera, Sora, hidden HUD pa
 held mouse, `save` and `spawn`. Textures, clips and meshes a mod makes anywhere are kept
 and reach every screen that shows them. Check `screen` (or `field_state`) before acting.
 
+#### `item_name(id, out, cap) -> i32`, `item_find(name_ptr, len) -> i32`, `item_kind(id) -> i32` — 1.3
+The game's item names, from the player's own install (its English text, read once when
+the field first runs; `-2` before that). Abilities are items: an ability slot's number
+(without bit 15, equipped) is its item number. `item_name` writes item `id`'s name
+("Potion") and returns its length (`-4` an item with no name); `item_find` gives the
+item number of a name, ignoring case (`-4` none; of names the table has twice, the last);
+`item_kind` its category (0 consumable, 1 boost, 2–13 weapons, 14 armor, 15 accessory,
+16 material, 17 key item, 0x13 ability, ...). For the `save` group's numbers.
+SDK: `names::item(id)`, `names::find("Potion")`, `names::kind(id)`, `names::ABILITY`,
+`names::ability(slot_value)`.
+
+Story flags have no names in the game's data (they are numbers its scripts test), so the
+API names none.
+
 #### `event_next(out: i32) -> i32`
 Takes the oldest event into 32 bytes at `out`; returns 1, or 0 when none is left. Events
 queue across ticks (the newest 256 are kept).
@@ -1126,8 +1140,8 @@ off the field), applied after the mod's tick in the order asked, and written to 
 | `story_flag_set(flag, on) -> i32` | sets a story flag (its script runs, as when the game sets it) or clears it (nothing runs) |
 
 Changing story flags can put a world in a state the game never reaches on its own: change
-only flags whose meaning you know. Numbers are the game's own (item numbers, ability
-numbers, flag numbers); the API does not name them.
+only flags whose meaning you know. Numbers are the game's own; items and abilities have
+names through `item_find` / `item_name` (1.3), story flags have none.
 
 SDK: `save::munny()`, `save::set_munny(n)`, `save::item_count(id)`, `save::set_item(id,
 n)`, `save::ability_slots()`, `save::set_ability_slot(i, v)`, `save::EQUIPPED`,
@@ -1611,8 +1625,22 @@ if self.won && !self.paid {
     if let Some(m) = save::munny() {
         self.paid = save::set_munny(m + 500).is_ok();
     }
-    let potions = save::item_count(self.potion_id).unwrap_or(0);
-    let _ = save::set_item(self.potion_id, potions.saturating_add(1).min(99));
+    if let Some(potion) = names::find("Potion") {
+        let n = save::item_count(potion).unwrap_or(0);
+        let _ = save::set_item(potion, n.saturating_add(1).min(99));
+    }
+}
+```
+
+`names::find` gives the game's number for an item or ability name, from the player's own
+install; `names::ability(slot)` names an ability slot:
+
+```rust
+for slot in save::ability_slots().unwrap_or_default() {
+    if let Some(name) = names::ability(slot) {
+        let on = slot & save::EQUIPPED != 0;
+        kh2mod::info!("{name}: {}", if on { "equipped" } else { "off" });
+    }
 }
 ```
 
@@ -4319,6 +4347,44 @@ pub mod settings {
 /// Everything a mod usually needs: `use kh2mod::prelude::*;`. Every
 /// module of the API is here by name (`camera::look_at(..)`,
 /// `mesh::Mesh::new(..)`), so a mod rarely needs another `use kh2mod::..`.
+/// The game's item and ability names (no permission, host API 1.3), as the
+/// player's own install has them (its English text): a mod names a
+/// "Potion" or "Combo Plus" instead of keeping the game's numbers. The
+/// names are read once the field first runs; before that these answer
+/// None. Abilities are items: an ability slot's number (without
+/// `save::EQUIPPED`) is its item number.
+pub mod names {
+    /// Item category of an ability ([`kind`]).
+    pub const ABILITY: u8 = 0x13;
+
+    /// Item `id`'s name ("Potion").
+    pub fn item(id: u16) -> Option<String> {
+        let mut buf = [0u8; 128];
+        // SAFETY: a writable buffer of its length.
+        let n = unsafe { crate::sys::item_name(id as i32, buf.as_mut_ptr(), buf.len() as i32) };
+        (n >= 0).then(|| String::from_utf8_lossy(&buf[..(n as usize).min(128)]).into_owned())
+    }
+
+    /// The item number of a name, ignoring case ("potion"); None for a
+    /// name the game does not have.
+    pub fn find(name: &str) -> Option<u16> {
+        // SAFETY: the name's bytes are readable.
+        let n = unsafe { crate::sys::item_find(name.as_ptr(), name.len() as i32) };
+        (n >= 0).then_some(n as u16)
+    }
+
+    /// Item `id`'s category (0 consumable, ..., [`ABILITY`]).
+    pub fn kind(id: u16) -> Option<u8> {
+        let n = crate::sys::item_kind(id as i32);
+        (n >= 0).then_some(n as u8)
+    }
+
+    /// The ability's name for an ability slot's value (equipped or not).
+    pub fn ability(slot_value: u16) -> Option<String> {
+        item(slot_value & 0x7fff)
+    }
+}
+
 /// The game's own enemies brought into the room (permission `spawn`, host
 /// API 1.3). A kind is the enemy's model name (its `obj/` name); [`kinds`]
 /// lists those the game can make. A brought enemy fights as the room's own
@@ -4441,7 +4507,7 @@ pub mod prelude {
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, enemies, export_mod,
-        hud, log, mesh, model, needs, player, save, settings, sound, spawn, world,
+        hud, log, mesh, model, names, needs, player, save, settings, sound, spawn, world,
     };
 }
 ```
@@ -4463,6 +4529,12 @@ unsafe extern "C" {
     pub safe fn tick_count() -> i64;
     /// 1.3
     pub safe fn screen() -> i32;
+    /// 1.3
+    pub fn item_name(id: i32, out: *mut u8, cap: i32) -> i32;
+    /// 1.3
+    pub fn item_find(name: *const u8, len: i32) -> i32;
+    /// 1.3
+    pub safe fn item_kind(id: i32) -> i32;
     pub safe fn field_state() -> i32;
     pub fn event_next(out: *mut u8) -> i32;
     pub safe fn random_seed() -> i64;

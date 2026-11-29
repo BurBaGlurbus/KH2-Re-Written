@@ -20,6 +20,9 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("tick_count", Group::Core),
     ("field_state", Group::Core),
     ("screen", Group::Core),
+    ("item_name", Group::Core),
+    ("item_find", Group::Core),
+    ("item_kind", Group::Core),
     ("event_next", Group::Core),
     ("random_seed", Group::Core),
     ("tick_budget", Group::Core),
@@ -321,6 +324,9 @@ pub const ADDED: &[(&str, u32)] = &[
     ("model_motion_length", 3),
     ("sound_load", 3),
     ("screen", 3),
+    ("item_name", 3),
+    ("item_find", 3),
+    ("item_kind", 3),
     ("munny", 3),
     ("munny_set", 3),
     ("item_count", 3),
@@ -537,6 +543,58 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     linker.func_wrap(m, "tick_count", |c: C<'_>| c.data().snapshot.tick as i64)?;
     linker.func_wrap(m, "field_state", |c: C<'_>| c.data().snapshot.field as i32)?;
     linker.func_wrap(m, "screen", |c: C<'_>| c.data().snapshot.screen as i32)?;
+    // The game's item (and ability) names, from the install's own text.
+    linker.func_wrap(
+        m,
+        "item_name",
+        |mut c: C<'_>, id: i32, out: i32, cap: i32| -> Result<i32> {
+            let names = c.data().snapshot.item_names.clone();
+            if names.is_empty() {
+                return Ok(ERR_NONE);
+            }
+            let Some(item) = u16::try_from(id)
+                .ok()
+                .and_then(|id| names.iter().find(|i| i.id == id))
+            else {
+                return Ok(ERR_MISSING);
+            };
+            let n = item.name.len().min(cap.max(0) as usize);
+            write_bytes(&mut c, out, &item.name.as_bytes()[..n], "item_name")?;
+            Ok(item.name.len() as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "item_find",
+        |mut c: C<'_>, ptr: i32, len: i32| -> Result<i32> {
+            if !(1..=64).contains(&len) {
+                return Ok(ERR_ARG);
+            }
+            let want = String::from_utf8_lossy(&read_bytes(&mut c, ptr, len, "item_find")?)
+                .trim()
+                .to_lowercase();
+            let names = &c.data().snapshot.item_names;
+            if names.is_empty() {
+                return Ok(ERR_NONE);
+            }
+            // The last of a name: the table's dummies come first.
+            Ok(names
+                .iter()
+                .rev()
+                .find(|i| i.name.to_lowercase() == want)
+                .map_or(ERR_MISSING, |i| i.id as i32))
+        },
+    )?;
+    linker.func_wrap(m, "item_kind", |c: C<'_>, id: i32| {
+        let names = &c.data().snapshot.item_names;
+        if names.is_empty() {
+            return ERR_NONE;
+        }
+        u16::try_from(id)
+            .ok()
+            .and_then(|id| names.iter().find(|i| i.id == id))
+            .map_or(ERR_MISSING, |i| i.kind as i32)
+    })?;
     linker.func_wrap(m, "event_next", |mut c: C<'_>, out: i32| -> Result<i32> {
         let Some(e) = c.data_mut().events.pop_front() else {
             return Ok(0);
