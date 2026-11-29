@@ -35,7 +35,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.2**. Functions added after 1.0 are marked with the version they
+This page is host API **1.3**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -362,7 +362,36 @@ volume, while no cutscene holds the game's stream. SDK: `sound::stream_push(&fra
 ### `stream_queued() -> i32`
 Frames waiting. SDK: `sound::stream_queued()`.
 
-The game's own sound effects by id are not in v1.
+### `sound_game(name_ptr, name_len, gain, pitch, pan: f32) -> i32` — 1.3
+Plays one of the game's own sounds by name; returns its voice (for `sound_stop`), `-4`
+for a name the game does not have, `-1` a value not finite. `gain`, `pitch` and `pan`
+as `sound_play`. The names (the system sounds the field and its menus play):
+
+| Name | Sound |
+| --- | --- |
+| `cursor` | a menu cursor moves |
+| `decide` | a choice is made |
+| `menu_open`, `menu_close` | a field submenu opens / closes |
+| `cannot` | something cannot be done |
+| `lock_on`, `lock_off` | the manual lock-on engages / is released |
+| `low_hp` | the low-HP alarm |
+| `window` | a treasure / information window opens |
+| `camp_open` | the camp menu opens |
+| `deck_swap` | the command deck changes |
+| `chest_open` | a chest opens |
+| `tutorial_page` | a tutorial page turns |
+| `save_point` | the save point's hum (it loops: stop its voice) |
+| `info_bar` | the information bar appears |
+| `item_used` | an item is used |
+
+Names are only ever added; a later version may add more. SDK:
+`sound::play_game("decide", 1., 1., 0.) -> Option<Voice>`.
+
+### `sound_game_name(index, out, cap) -> i32` — 1.3
+The name at `index` (0, 1, ...) of that list, written to `out` (at most `cap` bytes);
+its full length, or `-4` past the end. SDK: `sound::game_names()`.
+
+Other sounds of the game (a Keyblade's hits, a world's sounds) are not offered.
 
 ---
 

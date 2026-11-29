@@ -62,7 +62,7 @@ those crates load and a mod that actually calls one is turned off.
 | Field | Needed | Meaning |
 | --- | --- | --- |
 | `code` | for a code mod | Path inside the mod of the WebAssembly module. |
-| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.2. A mod with another major version, or a higher minor, is not run (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
+| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.3. A mod with another major version is not run, nor one that uses a function the game lacks (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
 | `license` | no (a rule of the [terms](MOD-TERMS.md), not checked) | SPDX id of the mod's open-source license, e.g. `MIT`, `Apache-2.0`, `GPL-3.0-only`. Shown on the Mods screen. |
 | `source` | no (a rule of the terms, not checked) | Where the mod's source code is published. Shown on the Mods screen. |
 | `permissions` | yes, with `code` | The host API groups the mod uses. Shown on the Mods screen. A module that imports a function of a group it does not list is not run, with the group named. |

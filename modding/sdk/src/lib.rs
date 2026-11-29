@@ -65,9 +65,9 @@ pub trait Mod: Sized + 'static {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 2;
+pub const API_MINOR: u32 = 3;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.2";
+pub const API: &str = "1.3";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -859,6 +859,31 @@ pub mod sound {
         pub fn stop(self) {
             crate::sys::sound_stop(self.0)
         }
+    }
+
+    /// Plays one of the game's own sounds by name (host API 1.3), e.g.
+    /// `"decide"`, `"cursor"`, `"cannot"`, `"chest_open"`: [`game_names`]
+    /// lists them. None for a name the game does not have. `"save_point"`
+    /// loops until its voice is stopped.
+    pub fn play_game(name: &str, gain: f32, pitch: f32, pan: f32) -> Option<Voice> {
+        // SAFETY: the name's bytes are readable.
+        let v =
+            unsafe { crate::sys::sound_game(name.as_ptr(), name.len() as i32, gain, pitch, pan) };
+        (v > 0).then_some(Voice(v))
+    }
+
+    /// The names [`play_game`] takes, in the game's order.
+    pub fn game_names() -> Vec<String> {
+        let mut names = Vec::new();
+        let mut buf = [0u8; 64];
+        // SAFETY: a writable buffer of its length.
+        while let n @ 0.. = unsafe {
+            crate::sys::sound_game_name(names.len() as i32, buf.as_mut_ptr(), buf.len() as i32)
+        } {
+            let n = (n as usize).min(buf.len());
+            names.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+        }
+        names
     }
 
     /// Adds stereo frames (interleaved, -1..1) to the mod's stream; returns

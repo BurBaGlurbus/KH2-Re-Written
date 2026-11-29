@@ -793,7 +793,43 @@ fn newer_minor_runs_missing_function_refused() {
     let mut spec = spec(&[], 16, 16);
     spec.api = ApiVersion::new(1, 999);
     assert!(check(newer.as_bytes(), &spec).is_ok());
-    let missing = newer.replace("tick_count\" (func (result i64))", "not_yet_a_function\" (func)");
+    let missing = newer.replace(
+        "tick_count\" (func (result i64))",
+        "not_yet_a_function\" (func)",
+    );
     let why = check(missing.as_bytes(), &spec).expect_err("refused");
     assert!(why.contains("not_yet_a_function"), "{why}");
+}
+
+/// `sound_game` plays a named game sound (its se000 number) and refuses a
+/// name the game does not have; `sound_game_name` lists the names.
+#[test]
+fn game_sounds_by_name() {
+    let wat = r#"(module
+      (import "kh2" "sound_game" (func $play (param i32 i32 f32 f32 f32) (result i32)))
+      (import "kh2" "sound_game_name" (func $name (param i32 i32 i32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "decide")
+      (data (i32.const 16) "no_such_sound")
+      (func (export "kh2_tick")
+        (drop (call $play (i32.const 0) (i32.const 6) (f32.const 1) (f32.const 1) (f32.const 0)))
+        (call $hp (i32.add
+          (i32.mul (i32.eq (call $play (i32.const 16) (i32.const 13) (f32.const 1) (f32.const 1) (f32.const 0)) (i32.const -4)) (i32.const 100))
+          (call $name (i32.const 1) (i32.const 64) (i32.const 32))))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "sounds",
+        wat,
+        spec(&[Group::Sound, Group::Control], 16, 16),
+    )]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    let (_, r) = rt.requests().next().expect("running");
+    assert!(
+        matches!(r.sounds[..], [frame::SoundOp::Game { sound: 2, .. }]),
+        "{:?}",
+        r.sounds
+    );
+    // -4 for the unknown name, and "decide" (index 1) is 6 bytes long.
+    assert_eq!(r.hp, Some(100 + 6));
 }

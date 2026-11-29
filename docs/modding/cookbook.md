@@ -165,6 +165,16 @@ if self.toggle.pressed() {
 }
 ```
 
+The game's own menu and field sounds play by name (`"api": "1.3"`):
+
+```rust
+if self.toggle.pressed() {
+    sound::play_game("decide", 1.0, 1.0, 0.0);
+}
+```
+
+`sound::game_names()` lists the names (`cursor`, `cannot`, `chest_open`, ...).
+
 For generated audio, push about 800 stereo frames a tick with `sound::stream_push`, and
 keep `sound::stream_queued()` between one and three ticks' worth.
 

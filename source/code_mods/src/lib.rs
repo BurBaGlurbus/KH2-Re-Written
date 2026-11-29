@@ -16,7 +16,7 @@ pub mod frame;
 pub mod settings;
 mod spec;
 
-pub use api::{ADDED, FUNCTIONS, group_of, since};
+pub use api::{ADDED, FUNCTIONS, GAME_SOUNDS, group_of, since};
 pub use collision::Collision;
 pub use frame::{Requests, Snapshot};
 pub use spec::{

@@ -391,7 +391,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.2**. Functions added after 1.0 are marked with the version they
+This page is host API **1.3**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -718,7 +718,36 @@ volume, while no cutscene holds the game's stream. SDK: `sound::stream_push(&fra
 #### `stream_queued() -> i32`
 Frames waiting. SDK: `sound::stream_queued()`.
 
-The game's own sound effects by id are not in v1.
+#### `sound_game(name_ptr, name_len, gain, pitch, pan: f32) -> i32` — 1.3
+Plays one of the game's own sounds by name; returns its voice (for `sound_stop`), `-4`
+for a name the game does not have, `-1` a value not finite. `gain`, `pitch` and `pan`
+as `sound_play`. The names (the system sounds the field and its menus play):
+
+| Name | Sound |
+| --- | --- |
+| `cursor` | a menu cursor moves |
+| `decide` | a choice is made |
+| `menu_open`, `menu_close` | a field submenu opens / closes |
+| `cannot` | something cannot be done |
+| `lock_on`, `lock_off` | the manual lock-on engages / is released |
+| `low_hp` | the low-HP alarm |
+| `window` | a treasure / information window opens |
+| `camp_open` | the camp menu opens |
+| `deck_swap` | the command deck changes |
+| `chest_open` | a chest opens |
+| `tutorial_page` | a tutorial page turns |
+| `save_point` | the save point's hum (it loops: stop its voice) |
+| `info_bar` | the information bar appears |
+| `item_used` | an item is used |
+
+Names are only ever added; a later version may add more. SDK:
+`sound::play_game("decide", 1., 1., 0.) -> Option<Voice>`.
+
+#### `sound_game_name(index, out, cap) -> i32` — 1.3
+The name at `index` (0, 1, ...) of that list, written to `out` (at most `cap` bytes);
+its full length, or `-4` past the end. SDK: `sound::game_names()`.
+
+Other sounds of the game (a Keyblade's hits, a world's sounds) are not offered.
 
 ---
 
@@ -1163,6 +1192,16 @@ if self.toggle.pressed() {
 }
 ```
 
+The game's own menu and field sounds play by name (`"api": "1.3"`):
+
+```rust
+if self.toggle.pressed() {
+    sound::play_game("decide", 1.0, 1.0, 0.0);
+}
+```
+
+`sound::game_names()` lists the names (`cursor`, `cannot`, `chest_open`, ...).
+
 For generated audio, push about 800 stereo frames a tick with `sound::stream_push`, and
 keep `sound::stream_queued()` between one and three ticks' worth.
 
@@ -1554,7 +1593,7 @@ those crates load and a mod that actually calls one is turned off.
 | Field | Needed | Meaning |
 | --- | --- | --- |
 | `code` | for a code mod | Path inside the mod of the WebAssembly module. |
-| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.2. A mod with another major version, or a higher minor, is not run (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
+| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.3. A mod with another major version is not run, nor one that uses a function the game lacks (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
 | `license` | no (a rule of the [terms](MOD-TERMS.md), not checked) | SPDX id of the mod's open-source license, e.g. `MIT`, `Apache-2.0`, `GPL-3.0-only`. Shown on the Mods screen. |
 | `source` | no (a rule of the terms, not checked) | Where the mod's source code is published. Shown on the Mods screen. |
 | `permissions` | yes, with `code` | The host API groups the mod uses. Shown on the Mods screen. A module that imports a function of a group it does not list is not run, with the group named. |
@@ -1725,7 +1764,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.2"`) | **1.2** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.3"`) | **1.3** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -1792,9 +1831,10 @@ For a change that does need one:
 ### Code mods: the host API version (`api`)
 
 The host API (the functions of module `kh2` a code mod imports) has a version
-`major.minor`. This game has **1.2** (1.1 added `settings_get`, `settings_text`, the
+`major.minor`. This game has **1.3** (1.1 added `settings_get`, `settings_text`, the
 `settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`; 1.2 added
-`mesh_create`, `mesh_update`, `mesh_delete` and `mesh_show`, a mod's own meshes). A mod says the version it was made for in `mod.json`:
+`mesh_create`, `mesh_update`, `mesh_delete` and `mesh_show`, a mod's own meshes; 1.3's
+additions are listed in [api-reference.md](api-reference.md), each marked "1.3"). A mod says the version it was made for in `mod.json`:
 
 ```json
 "api": 1          // the same as "1.0"; what every code mod so far says
@@ -1807,13 +1847,20 @@ version it was built against in `kh2mod::API_MAJOR`, `kh2mod::API_MINOR` and `kh
 and its `export_mod!` exports it from the module as `kh2_api`, so the game checks the
 module itself as well as `mod.json`.
 
-The game runs a mod when the **major versions are the same** and the mod's **minor is at
-most the game's**. Otherwise the mod's files still load and its code does not run, and the
-Mods screen says why:
+The game runs a mod when the **major versions are the same** and **every function the
+mod imports is in the game** (below). A mod made for a newer minor than the game's (its
+`mod.json` `"api"`, or the SDK's `kh2_api`) is not refused for that alone: a mod built
+with a newer SDK that still uses only older functions runs, and the Mods screen warns
+that it was made for a newer API. Otherwise the mod's files still load and its code does
+not run, and the Mods screen says why:
 
-- made for a newer API: *"This mod needs a newer Kingdom Hearts II Re:Written: it was
-  made for host API 1.3, and this build has 1.0. Update the game."*
+- a function it uses that the game lacks (below).
+- made for a newer major version: *"This mod needs a newer Kingdom Hearts II
+  Re:Written: it was made for host API 2.0, and this build has 1.3. Update the game."*
 - made for an older major version: the mod must be rebuilt with the newer SDK.
+
+A newer minor's `mod.json` key that an older game does not know is left out with a
+warning, as other unknown keys are.
 
 Before a module is started, every import is checked:
 
@@ -2341,9 +2388,9 @@ pub trait Mod: Sized + 'static {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 2;
+pub const API_MINOR: u32 = 3;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.2";
+pub const API: &str = "1.3";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -3137,6 +3184,30 @@ pub mod sound {
         }
     }
 
+    /// Plays one of the game's own sounds by name (host API 1.3), e.g.
+    /// `"decide"`, `"cursor"`, `"cannot"`, `"chest_open"`: [`game_names`]
+    /// lists them. None for a name the game does not have. `"save_point"`
+    /// loops until its voice is stopped.
+    pub fn play_game(name: &str, gain: f32, pitch: f32, pan: f32) -> Option<Voice> {
+        // SAFETY: the name's bytes are readable.
+        let v = unsafe { crate::sys::sound_game(name.as_ptr(), name.len() as i32, gain, pitch, pan) };
+        (v > 0).then_some(Voice(v))
+    }
+
+    /// The names [`play_game`] takes, in the game's order.
+    pub fn game_names() -> Vec<String> {
+        let mut names = Vec::new();
+        let mut buf = [0u8; 64];
+        // SAFETY: a writable buffer of its length.
+        while let n @ 0.. = unsafe {
+            crate::sys::sound_game_name(names.len() as i32, buf.as_mut_ptr(), buf.len() as i32)
+        } {
+            let n = (n as usize).min(buf.len());
+            names.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+        }
+        names
+    }
+
     /// Adds stereo frames (interleaved, -1..1) to the mod's stream; returns
     /// how many fit (the buffer holds one second).
     pub fn stream_push(frames: &[[f32; 2]]) -> usize {
@@ -3863,6 +3934,10 @@ unsafe extern "C" {
     ) -> i32;
     pub safe fn sound_play(id: i32, gain: f32, pitch: f32, pan: f32) -> i32;
     pub safe fn sound_stop(voice: i32);
+    /// 1.3
+    pub fn sound_game(name: *const u8, name_len: i32, gain: f32, pitch: f32, pan: f32) -> i32;
+    /// 1.3
+    pub fn sound_game_name(index: i32, out: *mut u8, cap: i32) -> i32;
     pub fn stream_push(samples: *const f32, frames: i32) -> i32;
     pub safe fn stream_queued() -> i32;
 

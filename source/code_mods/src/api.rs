@@ -78,6 +78,8 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("sound_create", Group::Sound),
     ("sound_play", Group::Sound),
     ("sound_stop", Group::Sound),
+    ("sound_game", Group::Sound),
+    ("sound_game_name", Group::Sound),
     ("stream_push", Group::Sound),
     ("stream_queued", Group::Sound),
     ("area_id", Group::World),
@@ -154,6 +156,31 @@ pub const ADDED: &[(&str, u32)] = &[
     ("mesh_delete", 2),
     ("mesh_update", 2),
     ("mesh_show", 2),
+    ("sound_game", 3),
+    ("sound_game_name", 3),
+];
+
+/// The game's own sounds a mod may play by name (`sound_game`): the system
+/// bank's (se000) sounds the field and its menus play, by their se000
+/// number (the field's sound requests, `room_sound`). Names only ever join
+/// this list; one never changes its sound.
+pub const GAME_SOUNDS: &[(&str, u32)] = &[
+    ("cursor", 1),
+    ("decide", 2),
+    ("menu_open", 3),
+    ("menu_close", 4),
+    ("cannot", 5),
+    ("lock_on", 7),
+    ("lock_off", 8),
+    ("low_hp", 9),
+    ("window", 10),
+    ("camp_open", 11),
+    ("deck_swap", 20),
+    ("chest_open", 22),
+    ("tutorial_page", 24),
+    ("save_point", 29),
+    ("info_bar", 34),
+    ("item_used", 37),
 ];
 
 /// The host API version `name` came in; None for a function the host has
@@ -880,6 +907,46 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     linker.func_wrap(m, "sound_stop", |mut c: C<'_>, voice: i32| {
         c.data_mut().req.sounds.push(SoundOp::Stop(voice as u32));
     })?;
+    linker.func_wrap(
+        m,
+        "sound_game",
+        |mut c: C<'_>, ptr: i32, len: i32, gain: f32, pitch: f32, pan: f32| -> Result<i32> {
+            if !(1..=32).contains(&len) {
+                return Ok(ERR_ARG);
+            }
+            let name = read_bytes(&mut c, ptr, len, "sound_game")?;
+            let Some(&(_, sound)) = GAME_SOUNDS.iter().find(|(n, _)| n.as_bytes() == name) else {
+                return Ok(ERR_MISSING);
+            };
+            if ![gain, pitch, pan].iter().all(|v| v.is_finite()) {
+                return Ok(ERR_ARG);
+            }
+            let h = c.data_mut();
+            h.next_voice = h.next_voice.wrapping_add(1).max(1);
+            let voice = h.next_voice;
+            h.req.sounds.push(SoundOp::Game {
+                sound,
+                voice,
+                gain: gain.clamp(0., 4.),
+                pitch: pitch.clamp(0.125, 8.),
+                pan: pan.clamp(-1., 1.),
+            });
+            Ok(voice as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "sound_game_name",
+        |mut c: C<'_>, index: i32, out: i32, cap: i32| -> Result<i32> {
+            let Some(&(name, _)) = usize::try_from(index).ok().and_then(|i| GAME_SOUNDS.get(i))
+            else {
+                return Ok(ERR_MISSING);
+            };
+            let n = name.len().min(cap.max(0) as usize);
+            write_bytes(&mut c, out, &name.as_bytes()[..n], "sound_game_name")?;
+            Ok(name.len() as i32)
+        },
+    )?;
     linker.func_wrap(
         m,
         "stream_push",

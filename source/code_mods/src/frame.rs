@@ -409,6 +409,15 @@ pub enum SoundOp {
         pitch: f32,
         pan: f32,
     },
+    /// One of the game's own sounds (`api::GAME_SOUNDS`): its se000
+    /// number.
+    Game {
+        sound: u32,
+        voice: u32,
+        gain: f32,
+        pitch: f32,
+        pan: f32,
+    },
     Stop(u32),
 }
 

@@ -87,7 +87,7 @@ impl ApiVersion {
 /// function its version in `api::ADDED`); raise `major` only for a change
 /// that breaks a mod made before, which the stability rules forbid unless
 /// nothing else can be done.
-pub const HOST_API: ApiVersion = ApiVersion::new(1, 2);
+pub const HOST_API: ApiVersion = ApiVersion::new(1, 3);
 
 /// The host API's major version (what `api_version` gives a mod; older code
 /// names it so).

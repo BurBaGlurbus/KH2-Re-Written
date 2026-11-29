@@ -1150,7 +1150,7 @@ pub fn present(
     mut materials: ResMut<Assets<LayoutMaterial>>,
     mut frame: ResMut<Ui2dFrame>,
     mut shown: Query<&mut Visibility, With<ModHudMesh>>,
-    audio: Option<Res<Audio>>,
+    mut audio: Option<ResMut<Audio>>,
     time: Res<Time>,
 ) {
     let st = &mut *state;
@@ -1176,7 +1176,18 @@ pub fn present(
             }
         }
     }
-    // Sounds.
+    // Sounds. The game's own (`sound_game`) resolve through its banks
+    // first, as the field's sound requests do.
+    let mut game_sounds = Vec::new();
+    if let Some(a) = audio.as_mut() {
+        for (slot, op) in &h.sounds {
+            if let SoundOp::Game { sound, voice, .. } = op
+                && let Ok(Some(r)) = a.banks.request(*sound)
+            {
+                game_sounds.push(((*slot, *voice), r));
+            }
+        }
+    }
     let mixer = audio
         .as_ref()
         .and_then(|a| a.output.as_ref())
@@ -1215,6 +1226,22 @@ pub fn present(
                         let key = VOICE_BASE | (slot as u32 & 0xf) << 12 | (voice & 0xfff);
                         let pan = [(1. - pan).min(1.), (1. + pan).min(1.)];
                         m.play_panned(clip.clone(), key, gain, pitch, pan);
+                    }
+                }
+                SoundOp::Game {
+                    voice,
+                    gain,
+                    pitch,
+                    pan,
+                    ..
+                } => {
+                    let key = VOICE_BASE | (slot as u32 & 0xf) << 12 | (voice & 0xfff);
+                    let pan = [(1. - pan).min(1.), (1. + pan).min(1.)];
+                    if let Some(i) = game_sounds.iter().position(|(k, _)| *k == (slot, voice)) {
+                        let (_, r) = game_sounds.swap_remove(i);
+                        for layer in r.layers {
+                            m.play_panned(layer, key, r.volume * gain, pitch, pan);
+                        }
                     }
                 }
                 SoundOp::Stop(voice) => {

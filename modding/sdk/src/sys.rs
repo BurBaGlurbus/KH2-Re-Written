@@ -106,6 +106,10 @@ unsafe extern "C" {
     ) -> i32;
     pub safe fn sound_play(id: i32, gain: f32, pitch: f32, pan: f32) -> i32;
     pub safe fn sound_stop(voice: i32);
+    /// 1.3
+    pub fn sound_game(name: *const u8, name_len: i32, gain: f32, pitch: f32, pan: f32) -> i32;
+    /// 1.3
+    pub fn sound_game_name(index: i32, out: *mut u8, cap: i32) -> i32;
     pub fn stream_push(samples: *const f32, frames: i32) -> i32;
     pub safe fn stream_queued() -> i32;
 
