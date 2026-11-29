@@ -584,7 +584,13 @@ once in `init`.
 
 An option is named `"<page>.<option>"` (`"skate.ride_key"`). Its value is an `i32`: a
 toggle 0 or 1, a choice the index of the chosen one (from 0, in `mod.json`'s order), a
-number its value.
+number its value, a key (1.3) the key code of the Input section (1–93, mouse buttons
+included) or 100 + a pad button (100 South .. 115 Right), 0 for none.
+
+A key option (1.3) shows its key's name ("J", "Space", "Pad South"). Decide on it shows
+"Press a key" and the next key, mouse button or pad button pressed becomes its value
+(the camp takes no other press meanwhile); Escape leaves the old one. Left and Right do
+nothing to it.
 
 ### `settings_get(id_ptr, id_len) -> i32`
 The option's value; `-1` when the mod has no such option (or the name cannot be one).
@@ -596,7 +602,9 @@ For a choice: copies the chosen one's `"value"` text (its `"title"` when it has 
 empty value). `-1` when the option is not a choice or not there.
 
 SDK: `settings::get(id) -> Option<i32>`, `settings::on(id) -> bool` (a toggle that is
-on; false when not there), `settings::text(id) -> Option<String>` (up to 256 bytes).
+on; false when not there), `settings::text(id) -> Option<String>` (up to 256 bytes),
+`settings::key_down(id)` / `settings::key_pressed(id)` (the key option's key or button is
+held / went down this tick; these also need the `input` permission).
 
 ```rust
 let key = match kh2mod::settings::get("skate.ride_key") { Some(1) => Key::K, _ => Key::J };
@@ -634,8 +642,8 @@ let board = kh2mod::settings::text("skate.board").filter(|m| !m.is_empty());
 | page `options` | 0 to 32 options. |
 | option `id` | 1 to 24 of `a-z 0-9 _`; unique on its page. |
 | option `title` | Shown on the left (the id when empty). Up to 40 characters. |
-| option `kind` | `"toggle"`, `"choice"` or `"number"`. |
-| option `default` | The value at first (and for a dropped kept value), brought into range: toggle 0 / 1 (or `true` / `false`), choice index, number. When left out: 0, or a number's `min`. |
+| option `kind` | `"toggle"`, `"choice"`, `"number"` or `"key"` (1.3). |
+| option `default` | The value at first (and for a dropped kept value), brought into range: toggle 0 / 1 (or `true` / `false`), choice index, number, key as its value or its name (`"J"`, `"Space"`, `"Left Shift"`, `"Mouse Left"`, `"Pad South"`, `"None"`; spaces and case do not matter). When left out: 0, or a number's `min`. |
 | `choices` | For a choice: 1 to 32, each text (its title) or `{"title", "value"}` (`value` is what `settings_text` gives, up to 64 characters). |
 | `min`, `max`, `step` | For a number: whole numbers with 0 <= `min` <= `max`, `step` 1 or more (default 1). |
 

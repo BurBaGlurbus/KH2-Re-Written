@@ -602,7 +602,12 @@ pub fn camp_tick(params: CampTickParams) {
     // (FUN_140103440): the camp under it takes no press, and a button held
     // when it closes is no new press.
     let overlay_up = game_settings.is_some_and(|g| g.up());
-    if overlay_up {
+    // [Rewrite] While a mod's key option waits for a press, the camp takes
+    // none (the press is the key).
+    if overlay_up
+        || crate::mods::code::key_capture().is_some()
+        || crate::mods::code::key_captured_pending()
+    {
         c.pad.pressed = 0;
         c.pad.repeat = 0;
         c.pad.released = 0;
@@ -664,6 +669,9 @@ pub fn camp_tick(params: CampTickParams) {
         // change (and are kept), and the page shows them.
         if !menu.data.mod_steps.is_empty() {
             apply_mod_steps(&mut menu.data);
+        }
+        if crate::mods::code::take_key_captured() {
+            menu.data.mod_pages = mod_pages();
         }
         // The settings pages apply as they change; while the overlay is up
         // its pages hold the settings and the camp's copy follows them.
@@ -1713,6 +1721,16 @@ fn apply_mod_steps(data: &mut pause_menu::Data) {
             continue;
         };
         let Ok(mut v) = values.lock() else { continue };
+        if v.kind(shown.page, row) == Some(&code_mods::settings::Kind::Key) {
+            // A key option waits for the next press (taken by the field's
+            // mod tick, `mods::code::feed_key_capture`).
+            crate::mods::code::start_key_capture(&shown.mod_id, shown.page, row);
+            shown.rows = mod_rows(&v, shown.page);
+            if let Some(r) = shown.rows.get_mut(row) {
+                r.value = "Press a key".to_owned();
+            }
+            continue;
+        }
         v.step(shown.page, row, forward);
         shown.rows = mod_rows(&v, shown.page);
     }

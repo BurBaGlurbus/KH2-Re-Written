@@ -281,6 +281,20 @@ let size = settings::get("main.size").unwrap_or(5);
 
 The page is a row of the camp menu's Abilities screen.
 
+A key the player picks (`"api": "1.3"`, and `"input"` in `"permissions"`):
+
+```json
+{ "id": "ride", "title": "Ride key", "kind": "key", "default": "J" }
+```
+
+```rust
+if settings::key_pressed("main.ride") {
+    self.riding = !self.riding;
+}
+```
+
+On the page, Decide on "Ride key" and press any key, mouse button or pad button.
+
 ## Turn the camera with the mouse (`input`, `camera`, `player`)
 
 ```rust

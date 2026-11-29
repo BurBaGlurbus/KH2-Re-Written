@@ -865,3 +865,41 @@ fn mouse_position_and_wheel() {
     let (_, r) = rt.requests().next().expect("running");
     assert_eq!((r.hp, r.mp), (Some(10_640), Some(20)));
 }
+
+/// A `"key"` option: its default from a key or pad button name, shown by
+/// name, set to any key code or pad button, not stepped.
+#[test]
+fn key_settings() {
+    let spec = read_spec(
+        r#"{"code": "mod.wasm", "api": "1.3", "permissions": ["settings"], "settings": [
+          {"id": "keys", "options": [
+            {"id": "ride", "kind": "key", "default": "J"},
+            {"id": "jump", "kind": "key", "default": "pad south"},
+            {"id": "none", "kind": "key"}]}]}"#,
+    );
+    assert!(spec.problems.is_empty(), "{:?}", spec.problems);
+    let mut v = settings::Values::new(spec.settings.clone());
+    assert_eq!(
+        (v.get("keys.ride"), v.get("keys.jump"), v.get("keys.none")),
+        (Some(10), Some(settings::PAD), Some(0))
+    );
+    let opt = &spec.settings[0].options[1];
+    assert_eq!(opt.shown(settings::PAD), "Pad South");
+    assert_eq!(v.step(0, 0, true), Some(10));
+    v.set(0, 0, 53);
+    assert_eq!(
+        v.pages[0].options[0].shown(v.get("keys.ride").unwrap()),
+        "Space"
+    );
+    v.set(0, 0, 999);
+    assert_eq!(v.get("keys.ride"), Some(0));
+    let bad = read_spec(
+        r#"{"code": "mod.wasm", "api": "1.3", "permissions": ["settings"], "settings": [
+          {"id": "keys", "options": [{"id": "ride", "kind": "key", "default": "Jay"}]}]}"#,
+    );
+    assert!(
+        bad.problems.iter().any(|p| p.contains("Jay")),
+        "{:?}",
+        bad.problems
+    );
+}

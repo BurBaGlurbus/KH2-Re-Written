@@ -35,6 +35,145 @@ pub enum Kind {
     Choice(Vec<Choice>),
     /// A whole number from `min` to `max` (`min` ≥ 0) in steps of `step`.
     Number { min: i32, max: i32, step: i32 },
+    /// A key or button the player sets by pressing it (host API 1.3): a key
+    /// code of the API (1 to 93, keys and mouse buttons), `PAD` + a pad
+    /// button (0 to 15), or 0 for none.
+    Key,
+}
+
+/// A pad button's value in a `Kind::Key` option: `PAD` + its number.
+pub const PAD: i32 = 100;
+
+/// The API's key codes' names (code 1 first), as a key option shows them
+/// and `mod.json` writes its default.
+const KEY_NAMES: [&str; 93] = [
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H",
+    "I",
+    "J",
+    "K",
+    "L",
+    "M",
+    "N",
+    "O",
+    "P",
+    "Q",
+    "R",
+    "S",
+    "T",
+    "U",
+    "V",
+    "W",
+    "X",
+    "Y",
+    "Z",
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "F1",
+    "F2",
+    "F3",
+    "F4",
+    "F5",
+    "F6",
+    "F7",
+    "F8",
+    "F9",
+    "F10",
+    "F11",
+    "F12",
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+    "Space",
+    "Enter",
+    "Escape",
+    "Tab",
+    "Backspace",
+    "Left Shift",
+    "Right Shift",
+    "Left Ctrl",
+    "Right Ctrl",
+    "Left Alt",
+    "Right Alt",
+    "Insert",
+    "Delete",
+    "Home",
+    "End",
+    "Page Up",
+    "Page Down",
+    "Minus",
+    "Equal",
+    "Left Bracket",
+    "Right Bracket",
+    "Semicolon",
+    "Quote",
+    "Comma",
+    "Period",
+    "Slash",
+    "Backslash",
+    "Backquote",
+    "Num 0",
+    "Num 1",
+    "Num 2",
+    "Num 3",
+    "Num 4",
+    "Num 5",
+    "Num 6",
+    "Num 7",
+    "Num 8",
+    "Num 9",
+    "Mouse Left",
+    "Mouse Right",
+    "Mouse Middle",
+];
+
+/// The pad's buttons' names (Xbox names, as the API's).
+const BUTTON_NAMES: [&str; 16] = [
+    "South", "East", "West", "North", "L1", "R1", "L2", "R2", "Select", "Start", "L3", "R3", "Up",
+    "Down", "Left", "Right",
+];
+
+/// A key option's value as the menu shows it ("J", "Space", "Pad South";
+/// "None" for 0).
+pub fn key_name(v: i32) -> String {
+    match v {
+        1..=93 => KEY_NAMES[v as usize - 1].to_owned(),
+        _ if (PAD..PAD + 16).contains(&v) => format!("Pad {}", BUTTON_NAMES[(v - PAD) as usize]),
+        _ => "None".to_owned(),
+    }
+}
+
+/// A key option's value from its name (`key_name`'s, spaces and case
+/// ignored, "pad " before a button); None for a name that is none of them.
+pub fn key_code(name: &str) -> Option<i32> {
+    let plain = |s: &str| s.replace(' ', "").to_ascii_lowercase();
+    let want = plain(name);
+    if want == "none" {
+        return Some(0);
+    }
+    if let Some(i) = KEY_NAMES.iter().position(|k| plain(k) == want) {
+        return Some(i as i32 + 1);
+    }
+    let button = want.strip_prefix("pad")?;
+    BUTTON_NAMES
+        .iter()
+        .position(|b| plain(b) == button)
+        .map(|i| PAD + i as i32)
 }
 
 impl Kind {
@@ -44,6 +183,7 @@ impl Kind {
             Kind::Toggle => (0..=1).contains(&v),
             Kind::Choice(c) => (0..c.len() as i32).contains(&v),
             Kind::Number { min, max, .. } => (*min..=*max).contains(&v),
+            Kind::Key => (0..=93).contains(&v) || (PAD..PAD + 16).contains(&v),
         }
     }
 
@@ -53,6 +193,8 @@ impl Kind {
             Kind::Toggle => v.clamp(0, 1),
             Kind::Choice(c) => v.clamp(0, c.len() as i32 - 1),
             Kind::Number { min, max, .. } => v.clamp(*min, *max),
+            Kind::Key if self.holds(v) => v,
+            Kind::Key => 0,
         }
     }
 
@@ -68,6 +210,8 @@ impl Kind {
             Kind::Number { step, .. } => {
                 self.clamp(v.saturating_add(if forward { *step } else { -*step }))
             }
+            // Set by a press (the camp waits for one), not by steps.
+            Kind::Key => v,
         }
     }
 }
@@ -90,6 +234,7 @@ impl Setting {
                 .map(|c| c.title.clone())
                 .unwrap_or_default(),
             Kind::Number { .. } => v.to_string(),
+            Kind::Key => key_name(v),
         }
     }
 }
@@ -214,6 +359,15 @@ fn read_options(page: &str, list: &[Value], problems: &mut Vec<String>) -> Vec<S
                 _ => 0,
             },
             Some(Value::Bool(b)) if kind == Kind::Toggle => *b as i32,
+            Some(Value::String(s)) if kind == Kind::Key => match key_code(s) {
+                Some(v) => v,
+                None => {
+                    problems.push(format!(
+                        "\"{at}\" \"default\" \"{s}\" is not a key or pad button name                          (\"J\", \"Space\", \"Pad South\", ...)."
+                    ));
+                    continue;
+                }
+            },
             d => match whole(d) {
                 Some(n) => kind.clamp(n),
                 None => {
@@ -237,6 +391,7 @@ fn read_options(page: &str, list: &[Value], problems: &mut Vec<String>) -> Vec<S
 fn read_kind(at: &str, o: &Map<String, Value>, problems: &mut Vec<String>) -> Option<Kind> {
     match o.get("kind").and_then(Value::as_str) {
         Some("toggle") => Some(Kind::Toggle),
+        Some("key") => Some(Kind::Key),
         Some("choice") => {
             let Some(Value::Array(list)) = o.get("choices") else {
                 problems.push(format!(
@@ -303,7 +458,7 @@ fn read_kind(at: &str, o: &Map<String, Value>, problems: &mut Vec<String>) -> Op
         }
         k => {
             problems.push(format!(
-                "\"{at}\" \"kind\" must be \"toggle\", \"choice\" or \"number\" ({}).",
+                "\"{at}\" \"kind\" must be \"toggle\", \"choice\", \"number\" or \"key\" ({}).",
                 k.map_or("none given".to_owned(), |k| format!("\"{k}\""))
             ));
             None
@@ -356,6 +511,11 @@ impl Values {
         let p = self.pages.iter().position(|p| p.id == page)?;
         let o = self.pages[p].options.iter().position(|o| o.id == option)?;
         Some((p, o))
+    }
+
+    /// The option's kind.
+    pub fn kind(&self, page: usize, option: usize) -> Option<&Kind> {
+        Some(&self.pages.get(page)?.options.get(option)?.kind)
     }
 
     pub fn value(&self, page: usize, option: usize) -> Option<i32> {

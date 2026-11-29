@@ -437,6 +437,8 @@ pub fn tick(
     pad.pressed = pad.down & !h.pad;
     pad.released = h.pad & !pad.down;
     h.pad = pad.down;
+    // A mod's key option in the camp menu waiting for a press.
+    crate::mods::code::feed_key_capture(keys.pressed, pad.pressed);
     // The field's state.
     let loading = area.as_ref().is_some_and(|a| a.transition.is_some());
     let menu = menus.up(&game);

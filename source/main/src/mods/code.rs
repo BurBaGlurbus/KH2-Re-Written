@@ -72,6 +72,80 @@ pub fn settings() -> Vec<(String, Arc<Mutex<code_mods::settings::Values>>)> {
     .unwrap_or_default()
 }
 
+/// A key option the camp menu waits on (`"kind": "key"`, host API 1.3):
+/// the mod, page and option, and whether a tick has passed since it began
+/// (so the press that chose the row is not taken as the key).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyCapture {
+    pub mod_id: String,
+    pub page: usize,
+    pub option: usize,
+    pub armed: bool,
+}
+
+static CAPTURE: Mutex<Option<KeyCapture>> = Mutex::new(None);
+/// A capture ended since the camp last looked (its rows show the new key).
+static CAPTURED: AtomicBool = AtomicBool::new(false);
+
+/// The camp menu waits for the next key or pad press for this option.
+pub fn start_key_capture(mod_id: &str, page: usize, option: usize) {
+    if let Ok(mut c) = CAPTURE.lock() {
+        *c = Some(KeyCapture {
+            mod_id: mod_id.to_owned(),
+            page,
+            option,
+            armed: false,
+        });
+    }
+}
+
+/// The option the camp waits on, if any.
+pub fn key_capture() -> Option<KeyCapture> {
+    CAPTURE.lock().ok()?.clone()
+}
+
+/// The field tick's presses for a waiting key option: the first arms it,
+/// later ones end it (Escape keeps the old key; any other key, mouse
+/// button or pad button is set). `keys` are the API's key bits, `pad` its
+/// button bits, both pressed this tick.
+pub fn feed_key_capture(keys: u128, pad: u32) {
+    let Ok(mut c) = CAPTURE.lock() else { return };
+    let Some(cap) = c.as_mut() else { return };
+    if !cap.armed {
+        cap.armed = true;
+        return;
+    }
+    const ESCAPE: u32 = 55;
+    let value = if keys & (1 << ESCAPE) != 0 {
+        None
+    } else if keys != 0 {
+        Some(keys.trailing_zeros() as i32)
+    } else if pad != 0 {
+        Some(code_mods::settings::PAD + pad.trailing_zeros() as i32)
+    } else {
+        return;
+    };
+    if let Some(v) = value
+        && let Some((_, values)) = settings().into_iter().find(|(id, _)| *id == cap.mod_id)
+        && let Ok(mut values) = values.lock()
+    {
+        values.set(cap.page, cap.option, v);
+    }
+    *c = None;
+    CAPTURED.store(true, Ordering::Relaxed);
+}
+
+/// A capture ended and the camp has not yet looked (its press is still
+/// the key's, not the camp's).
+pub fn key_captured_pending() -> bool {
+    CAPTURED.load(Ordering::Relaxed)
+}
+
+/// A capture ended since the last call.
+pub fn take_key_captured() -> bool {
+    CAPTURED.swap(false, Ordering::Relaxed)
+}
+
 /// A mod id as a folder name.
 fn folder_name(id: &str) -> String {
     id.chars()

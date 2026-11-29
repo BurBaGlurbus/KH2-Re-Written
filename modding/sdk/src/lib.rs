@@ -1483,6 +1483,31 @@ pub mod settings {
         get(id).is_some_and(|v| v != 0)
     }
 
+    /// A `"key"` option's pad buttons are `PAD` + the button's number
+    /// (`input::Button as i32`); keys and mouse buttons are their
+    /// `input::Key` codes; 0 is none. Host API 1.3.
+    pub const PAD: i32 = 100;
+
+    /// The key or pad button a `"key"` option holds is held this tick
+    /// (also needs the `"input"` permission). Host API 1.3.
+    pub fn key_down(id: &str) -> bool {
+        match get(id) {
+            Some(v @ 1..=93) => crate::sys::key_down(v) != 0,
+            Some(v @ PAD..=115) => crate::sys::pad_down(v - PAD) != 0,
+            _ => false,
+        }
+    }
+
+    /// The key or pad button a `"key"` option holds went down this tick
+    /// (also needs the `"input"` permission). Host API 1.3.
+    pub fn key_pressed(id: &str) -> bool {
+        match get(id) {
+            Some(v @ 1..=93) => crate::sys::key_pressed(v) != 0,
+            Some(v @ PAD..=115) => crate::sys::pad_pressed(v - PAD) != 0,
+            _ => false,
+        }
+    }
+
     /// A choice's `"value"` (its title when it has none); None when it is
     /// not a choice or not there.
     pub fn text(id: &str) -> Option<String> {
