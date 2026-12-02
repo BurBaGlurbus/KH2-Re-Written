@@ -56,7 +56,7 @@ pub fn unattended_backend(root: &Path) -> Result<FileBackend, Box<dyn std::error
 /// A test of the chain between programs: with `KH2RW_CHAIN=1` an unattended
 /// run hands over as a person's would.
 pub fn chain_test() -> bool {
-    std::env::var_os("KH2RW_CHAIN").is_some()
+    visual::env::is_set("KH2RW_CHAIN")
 }
 
 /// What such a test adds to the next run of `program`

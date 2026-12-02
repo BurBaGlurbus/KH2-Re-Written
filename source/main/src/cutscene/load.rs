@@ -19,11 +19,38 @@ use visual::room::{self, LoadedRoom};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// A motion range that asks for a texture animation: first and last motion
+/// tick, and the animation's number.
+pub type TextureRange = (i16, i16, u16);
+
 /// Which event to play: `ard/<lang>/<world><area>.ard`, entry `name`.
 pub struct EventId {
     pub world: String,
     pub area: u8,
     pub name: String,
+    /// The field track playing as the event starts (BGM slot 0): the event's
+    /// PlayBgm records fade or replace it. `--event <w>:<a>:<name>@<bgm>`.
+    pub field_bgm: Option<i16>,
+}
+
+impl EventId {
+    /// `<world>:<area>:<name>`, with an optional `@<field track>`.
+    pub fn parse(spec: &str) -> Result<Self> {
+        let (spec, bgm) = match spec.split_once('@') {
+            Some((s, b)) => (s, Some(b.parse::<i16>()?)),
+            None => (spec, None),
+        };
+        let parts: Vec<_> = spec.split(':').collect();
+        let [world, area, name] = parts[..] else {
+            return Err("--event wants <world>:<area>:<name>[@<bgm>]".into());
+        };
+        Ok(Self {
+            world: world.into(),
+            area: area.parse()?,
+            name: name.into(),
+            field_bgm: bgm.filter(|&b| b > 0),
+        })
+    }
 }
 
 pub struct Actor {
@@ -44,6 +71,38 @@ pub struct Actor {
     pub tilt: Option<[data::object_collision::Entry; 2]>,
     /// Its motion set's motions 5 and 0, for a landing (`super::landing`).
     pub landing: Option<(InterpolatedMotion, Option<InterpolatedMotion>)>,
+    /// Its foot table (`foot_table`), for SeqIk (0x1C).
+    pub feet: Vec<data::motion_eval::Foot>,
+}
+
+/// The foot table of an object (FUN_1403c8070): one entry for each object
+/// collision entry of kind 10, then of kind 11, whose group is on
+/// (FUN_1403b4f10 -> FUN_1403ba550), naming the parent of the entry's bone
+/// as the chain's top (FUN_1401a8670: the bone record's +4) and the entry's
+/// height (+0x12) as the distance kept above the ground. A kind-11 entry's
+/// cast also reaches below the target.
+fn foot_table(
+    collision: &[u8],
+    entries: &[data::object_collision::Entry],
+    bones: &[data::model_skeleton::BoneRecord],
+) -> Vec<data::motion_eval::Foot> {
+    let groups = data::object_collision::default_groups(collision).unwrap_or(0);
+    [(10u8, false), (11, true)]
+        .into_iter()
+        .flat_map(|(kind, down)| {
+            entries
+                .iter()
+                .filter(move |e| e.kind == kind && e.group < 32 && groups >> e.group & 1 != 0)
+                .filter_map(move |e| {
+                    let bone = bones.get(usize::try_from(e.bone).ok()?)?;
+                    Some(data::motion_eval::Foot {
+                        top: usize::try_from(bone.header_i32[1]).ok()?,
+                        offset: f32::from(e.height),
+                        down,
+                    })
+                })
+        })
+        .collect()
 }
 
 /// An mdlx's look bone, from its object collision (BAR type 23).
@@ -101,6 +160,13 @@ pub struct EffectFiles {
     pub triggers: HashMap<(i16, String), Vec<FrameTrigger>>,
     /// The crowds the event's SeqMob records make.
     pub crowds: Vec<EventCrowd>,
+    /// The map's own effect container (the map BAR's type-18 entry), whose
+    /// elements play with their background groups as in the field.
+    pub map: Option<object_effect::Pax>,
+    /// The room's save points (`area::SceneObjects`): each one's scene
+    /// position and its object's effects, whose element 1 plays there as
+    /// in the field (FUN_140418e30).
+    pub points: Vec<(bevy::prelude::Vec3, std::sync::Arc<object_effect::Pax>)>,
 }
 
 /// A crowd an event places (SeqMob 0x4F, FUN_1402d23b0): the actor's
@@ -166,6 +232,14 @@ pub struct Loaded {
     /// SeqBgcol (0x0C) puts in map collision.
     pub map_collision: Option<collision::World>,
     pub fall_max: f32,
+    /// Range trigger 0x17 of the event's motions, by (actor id, script
+    /// animation path): `(start, end, number)` in motion ticks. While the
+    /// motion is in the range, texture animation `number` plays in place
+    /// of the idle one (FUN_14040d810 case 0x17 -> FUN_1403cd890).
+    pub texture_ranges: HashMap<(i16, String), Vec<TextureRange>>,
+    /// The area's ambient bed (its request id), from the world's
+    /// 12soundinfo row; its bank is among `banks`.
+    pub ambient: Option<u32>,
     pub summary: serde_json::Value,
 }
 
@@ -372,7 +446,12 @@ pub fn motion_path(script: &str, actor: &str, prefix: &str) -> Option<String> {
     Some(format!("anm/{prefix}/{dir}/{actor}/{file}.anb"))
 }
 
-pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded> {
+pub fn load(
+    source: &ProbeSource,
+    id: &EventId,
+    theater: bool,
+    save: Option<&save::data::SaveData>,
+) -> Result<Loaded> {
     source.verify_session()?;
     let mut library = Library::open(source)?;
     let ard = library.read(&format!("ard/{LANGUAGE}/{}{:02}.ard", id.world, id.area))?;
@@ -442,10 +521,18 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
     visual::actor_shadow::register_objects(&objects);
     let mut ids: Vec<_> = actor_names.keys().copied().collect();
     ids.sort_unstable();
+    // The world's party objects, for the stand-in objects of the actors.
+    let party = world_party(&mut library, &id.world, id.area, &objects, save);
     let mut actors = Vec::new();
     let mut crowd_actors: HashMap<i16, objentry::ObjectEntry> = HashMap::new();
     for id in ids {
         let (object, name) = actor_names[&id].clone();
+        // A stand-in whose object the entry table lacks stays itself.
+        let object = party
+            .as_ref()
+            .map(|party| stand_in(object, party))
+            .filter(|&o| objects.iter().any(|e| e.object_id == u32::from(o)))
+            .unwrap_or(object);
         let entry = objects
             .iter()
             .find(|o| o.object_id == object as u32)
@@ -465,6 +552,7 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
                 body: None,
                 root_motion: false,
                 tilt: None,
+                feet: Vec::new(),
                 landing: None,
             });
             continue;
@@ -478,13 +566,16 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
                 name_hash,
             }],
             &options,
-        )?;
+        )
+        .map_err(|e| format!("obj/{model_name}.mdlx: {e}"))?;
         let archive = library.read(&format!("obj/{model_name}.mdlx")).ok();
         let look = archive.as_deref().and_then(look_bone);
-        let entries = archive
-            .as_deref()
-            .and_then(object_collision)
+        let collision = archive.as_deref().and_then(object_collision);
+        let entries = collision
             .and_then(|b| data::object_collision::read(b).ok())
+            .unwrap_or_default();
+        let feet = collision
+            .map(|b| foot_table(b, &entries, &models[0].skinning.bones))
             .unwrap_or_default();
         let body = super::collide::event_body(&entries, entry.object_type);
         let tilt = super::slope_tilt::entries(&entries, entry.object_type);
@@ -511,11 +602,13 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
             root_motion: !matches!(entry.object_type, 7 | 0x16 | 0x18),
             tilt,
             landing,
+            feet,
         });
     }
 
     let mut motions = HashMap::new();
     let mut triggers: HashMap<(i16, String), Vec<FrameTrigger>> = HashMap::new();
+    let mut texture_ranges: HashMap<(i16, String), Vec<TextureRange>> = HashMap::new();
     for (actor, script) in motion_requests {
         if motions.contains_key(&(actor, script.clone())) {
             continue;
@@ -542,6 +635,17 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
                 if !list.is_empty() {
                     triggers.insert((actor, script.clone()), list);
                 }
+                let ranges: Vec<TextureRange> = entries
+                    .iter()
+                    .flat_map(|e| e.records.ranges.iter())
+                    .filter(|r| r.trigger == 0x17)
+                    .filter_map(|r| {
+                        Some((r.start_frame, r.end_frame, *r.parameters.first()? as u16))
+                    })
+                    .collect();
+                if !ranges.is_empty() {
+                    texture_ranges.insert((actor, script.clone()), ranges);
+                }
             }
             Err(e) => eprintln!("{path}: motion triggers unreadable: {e}"),
         }
@@ -554,6 +658,7 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         voices.insert(name, bytes);
     }
     let mut music = HashMap::new();
+    music_ids.extend(id.field_bgm);
     for id in music_ids {
         if let std::collections::hash_map::Entry::Vacant(e) = music.entry(id) {
             e.insert(library.read(&format!("bgm/music{id:03}.win32.scd"))?);
@@ -606,6 +711,19 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         bank_numbers.push(0);
     }
     let mut banks = Vec::new();
+    // The area's ambient bed (FUN_140155380: row +6 bank, +8 number) is
+    // started by the field with the area, so it plays under the area's
+    // events. Its bank is a long stream bank, read past the 32 MiB default.
+    let ambient = ambient_bed(&mut library, &id.world, id.area);
+    if let Some(bed) = ambient {
+        let bank = (bed / 1000) as i16;
+        if !bank_numbers.contains(&bank) {
+            match library.read_limited(&format!("se/se{bank:03}.win32.scd"), AMBIENT_BANK_LIMIT) {
+                Ok(bytes) => banks.push(bytes),
+                Err(e) => eprintln!("Ambient bank se{bank:03} not read: {e}"),
+            }
+        }
+    }
     for bank in bank_numbers {
         banks.push(library.read(&format!("se/se{bank:03}.win32.scd"))?);
     }
@@ -677,6 +795,8 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         paxes: pax_files,
         triggers,
         crowds,
+        map: crate::area::map_pax(&map, &replacements),
+        points: Vec::new(),
     };
     let texcommon = match object_effect::read_dpd_file(&mut library, "effect/texcommon.dpd") {
         Ok(dpd) => Some(dpd),
@@ -710,6 +830,9 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
             format!("{:?}", m.frame_window().ok()))).collect::<BTreeMap<_, _>>(),
         "voices": voices.len(),
         "music": music.keys().collect::<Vec<_>>(),
+        "party": party.as_ref().map(|p| [p.player, p.second, p.third, p.high, p.keyblade, p.weapons[0], p.weapons[1], p.guest_weapon]),
+        "texture_ranges": texture_ranges.iter().map(|((a, n), r)| (format!("{a}:{n}"), r.len())).collect::<BTreeMap<_, _>>(),
+        "ambient": ambient,
         "messages": message_ids,
         "room_models": room.rooms.len(),
         "effect_paxes": paxes.paxes.iter().map(|(i, p)| (*i, p.name.clone(), p.elements.len())).collect::<Vec<_>>(),
@@ -735,8 +858,186 @@ pub fn load(source: &ProbeSource, id: &EventId, theater: bool) -> Result<Loaded>
         layouts,
         map_collision,
         fall_max,
+        texture_ranges,
+        ambient,
         summary,
     })
+}
+
+/// The object an actor's stand-in object is in this world (the object entry
+/// lookup FUN_1403dfeb0): 0x236 and 0x23b (ACTOR_SORA) are the player's
+/// object (FUN_140405190); 0x237 and 0x238 the second and third party
+/// members' (FUN_1403c32e0); 0x23c the high-detail Sora (FUN_140419290);
+/// see `Party`. Any other object, and
+/// a stand-in the table has nothing for, stays itself. 0x23d is the
+/// player's weapon and 0x23f / 0x240 the two members' (`Party`); 0x2c0 is
+/// the weapon of object 0x65 (Hercules). 0x62a and 0x62b are objects 0x40b
+/// and 0x40c, swapped when `DAT_142ae7d40` is 0x40b [I: taken as not, its
+/// writer is not traced]. 0x319, 0x31a and 0x3ee (FUN_1403c3320) are in no
+/// installed event and stay themselves.
+fn stand_in(object: u16, party: &Party) -> u16 {
+    let member = match object {
+        0x236 | 0x23b => party.player,
+        0x237 => party.second,
+        0x238 => party.third,
+        0x23c => party.high,
+        0x23d => party.keyblade,
+        0x23f => party.weapons[0],
+        0x240 => party.weapons[1],
+        0x2c0 => party.guest_weapon,
+        0x62a => 0x40b,
+        0x62b => 0x40c,
+        _ => 0,
+    };
+    if member != 0 { member } else { object }
+}
+
+/// The world's party for the stand-ins; an object of 0 was not found.
+struct Party {
+    /// The player's object: `memt` member 3 + form in a Drive form
+    /// (FUN_140405190 with the save's current form), else the member the
+    /// first party byte names.
+    player: u16,
+    /// The second and third party bytes' members (FUN_1403c32e0).
+    second: u16,
+    third: u16,
+    /// The high-detail Sora: member 11, or 11 + form (FUN_140419290).
+    high: u16,
+    /// The player's weapon object (stand-in 0x23d): the equipped Keyblade's
+    /// place in the player entry's weapon set (+0x4e, FUN_1403ef8b0).
+    keyblade: u16,
+    /// The second and third members' weapon objects (stand-ins 0x23f and
+    /// 0x240: `memt` +0x12 / +0x14, their entries' weapon sets).
+    weapons: [u16; 2],
+    /// Object 0x65's weapon object (stand-in 0x2c0), from its weapon set.
+    guest_weapon: u16,
+}
+
+/// The Kingdom Key's item id.
+const KINGDOM_KEY: u16 = 0x29;
+
+/// `memt`'s member objects for the event's area (FUN_1403e2eb0): the rows
+/// of the world and of the room's variant (arif byte +0x34).
+///
+/// With the room's hand-over save, the rows are tested against its story
+/// flags, the party is the world's four member bytes (save +0x3534), the
+/// form is the save's current one and the weapons are the equipped ones.
+/// Without one (the Theater, the Cutscenes screen) every flag counts as
+/// set, the party is Sora, Donald and Goofy with no form, and the weapons
+/// are the Kingdom Key and each member's first [I].
+fn world_party(
+    library: &mut Library,
+    world: &str,
+    area: u8,
+    objects: &[objentry::ObjectEntry],
+    save: Option<&save::data::SaveData>,
+) -> Option<Party> {
+    use data::member_table::NO_MEMBER;
+    let world = ::area::progress::world_index(world)?;
+    let system = library.read("03system.bin").ok()?;
+    let table = bar::read_bar(&system).ok()?;
+    let entry = |name: &[u8; 4]| {
+        let e = table.entries.iter().find(|e| e.name_bytes == *name)?;
+        system.get(e.offset as usize..e.offset as usize + e.size as usize)
+    };
+    let members = data::member_table::MemberTable::read(entry(b"memt")?).ok()?;
+    let variant = entry(b"arif").map_or(0, |arif| crate::area::command_variant(arif, world, area));
+    let members = members.objects(world, variant, |flag| {
+        save.is_none_or(|s| {
+            crate::theater::flag_in(
+                s.slice(save::state::FLAGS, save::state::FLAG_WORDS * 4),
+                flag,
+            )
+        })
+    });
+    // A world the save has no row for reads as the room does it
+    // (`game_save::world_party`).
+    let bytes = match save {
+        Some(s) => {
+            let mut table = [[0u8; 4]; 19];
+            if let Some(row) = table.get_mut(usize::from(world)) {
+                let at = save::state::PARTY_TABLE + usize::from(world) * 4;
+                *row = std::array::from_fn(|k| s.u8_at(at + k));
+            }
+            crate::test_room::game_save::world_party(&table, world)
+        }
+        None => crate::test_room::game_save::ROOM_PARTY,
+    };
+    let member = |byte: u8| {
+        if byte == NO_MEMBER {
+            0
+        } else {
+            members.get(usize::from(byte & 0x1f)).copied().unwrap_or(0)
+        }
+    };
+    let form = save.map_or(0, |s| usize::from(s.u8_at(save::state::CURRENT_FORM)));
+    let formed = |base: usize| {
+        (form != 0)
+            .then(|| members.get(base + form).copied())
+            .flatten()
+            .filter(|&o| o != 0)
+    };
+    let player = formed(3).unwrap_or_else(|| member(bytes[0]));
+    let high = formed(11).unwrap_or(members[11]);
+    // An empty slot keeps Donald's or Goofy's object [I: what FUN_1403c32e0
+    // gives an event for a member the party does not hold is not traced].
+    let or_usual = |object: u16, usual: usize| if object != 0 { object } else { members[usual] };
+    let (second, third) = (or_usual(member(bytes[1]), 1), or_usual(member(bytes[2]), 2));
+    let items = entry(b"item").and_then(|i| data::item_table::read(i).ok());
+    // An equipped weapon's object: the item's place (+4) in the weapon set
+    // the holder's object entry names.
+    let weapon_object = |holder: u16, item: Option<u16>| -> u16 {
+        objects
+            .iter()
+            .find(|o| holder != 0 && o.object_id == u32::from(holder))
+            .and_then(|o| {
+                let set = data::weapon_entry::set(entry(b"went")?, o.neo_moveset as usize).ok()?;
+                let place = item
+                    .and_then(|id| items.as_ref()?.iter().find(|i| i.id == id))
+                    .map_or(1, |i| i.amount);
+                let object = data::weapon_entry::object_id(&set, place)
+                    .or_else(|| data::weapon_entry::object_id(&set, 1))?;
+                u16::try_from(object).ok()
+            })
+            .unwrap_or(0)
+    };
+    let equipped = |record: usize| {
+        save.map(|s| save::state::Record::read(s, record).weapon)
+            .filter(|&w| w != 0)
+    };
+    let keyblade = weapon_object(member(bytes[0]), equipped(0).or(Some(KINGDOM_KEY)));
+    // Donald's and Goofy's records are 1 and 2; a guest's weapon is its
+    // set's first [I].
+    let weapons = [(bytes[1], second), (bytes[2], third)].map(|(byte, holder)| {
+        let record = matches!(byte, 1 | 2).then_some(usize::from(byte));
+        weapon_object(holder, record.and_then(equipped))
+    });
+    Some(Party {
+        player,
+        second,
+        third,
+        high,
+        keyblade,
+        weapons,
+        guest_weapon: weapon_object(0x65, None),
+    })
+}
+
+/// Largest ambient bank read whole (as `test_room::room_sound`'s
+/// SOUND_BANK_LIMIT).
+const AMBIENT_BANK_LIMIT: u32 = 256 * 1024 * 1024;
+
+/// The ambient bed of `area` in `world`: its 12soundinfo row's bank and
+/// sound number as a request id (bank * 1000 + number), None without a row
+/// or a bed.
+fn ambient_bed(library: &mut Library, world: &str, area: u8) -> Option<u32> {
+    let code = world.as_bytes().get(..2)?;
+    let bytes = library.read("12soundinfo.bar").ok()?;
+    let table = bar::read_bar(&bytes).ok()?;
+    let entry = table.entries.iter().find(|e| e.name_bytes[..2] == *code)?;
+    let start = entry.offset as usize;
+    let row = bytes.get(start..start.checked_add(entry.size as usize)?)?;
+    visual::footsteps::WorldInfo::read(row)?.ambient(area)
 }
 
 /// `pause.2ld`, pause definition 4 with its messages and the system font.

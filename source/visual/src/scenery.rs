@@ -37,7 +37,13 @@ impl BobAnim {
             return None;
         }
         let frame = self.frame_start + (tick % self.ticks) as f32 / self.scale;
-        let (_, evaluated) = model.skinning.sample_evaluated(&self.motion, frame).ok()?;
+        // Only the skeleton: the vertices are skinned once a tick by
+        // `positions`, not again here every frame for the root alone.
+        let (matrices, evaluated) = model
+            .skinning
+            .evaluated_matrices(&self.motion, frame)
+            .ok()?;
+        model.skinning.bones_match(&matrices).then_some(())?;
         Some(Vec3::from_array(evaluated.root_translation))
     }
 

@@ -78,6 +78,32 @@ pub fn read_original_limited<R: Read + Seek>(
     limit: u32,
 ) -> io::Result<DecodedOriginal> {
     let invalid = |message| io::Error::new(io::ErrorKind::InvalidData, message);
+    // A file an enabled mod adds to the game (`ProbeSource::open_index`
+    // lists it): the mod's bytes, with every change made; no package
+    // holds anything for it.
+    if crate::mod_files::is_added(&entry.name_hash) {
+        let bytes = crate::mod_files::added(&entry.name_hash, limit)
+            .ok_or_else(|| invalid("the mod's new file could not be read"))?;
+        return Ok(DecodedOriginal {
+            header: AssetHeader {
+                decompressed_length: bytes.len() as u32,
+                remastered_asset_count: 0,
+                compression_tag: -1,
+                creation_date: -1,
+            },
+            bytes,
+            compressed_bytes_consumed: None,
+        });
+    }
+    // Its record with every mod set aside (`mod_files::as_installed`): the
+    // installed game has no such file. (The record sits on another file's
+    // bytes, which are not this one.)
+    if crate::mod_files::listed_added(&entry.name_hash) {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "the installed game has no such file (a mod adds it)",
+        ));
+    }
     let package_end = reader.seek(SeekFrom::End(0))?;
     if entry.stored_length < 16
         || entry
@@ -91,6 +117,23 @@ pub fn read_original_limited<R: Read + Seek>(
     let mut seed = [0; 16];
     reader.read_exact(&mut seed)?;
     let header = read_asset_header(&seed, entry.stored_length)?;
+    // An enabled mod's file in place of the installed bytes (`mod_files`),
+    // with the mods' edits inside it; the entry's own header is kept for
+    // its remastered pictures.
+    if let Some(mut bytes) = crate::mod_files::original(&entry.name_hash, limit) {
+        if let Some(edited) = crate::mod_files::edited(&entry.name_hash, &bytes, limit) {
+            bytes = edited;
+        }
+        return Ok(DecodedOriginal {
+            header: AssetHeader {
+                decompressed_length: bytes.len() as u32,
+                compression_tag: -1,
+                ..header
+            },
+            bytes,
+            compressed_bytes_consumed: None,
+        });
+    }
     let stored = if header.compression_tag >= 0 {
         header.compression_tag as u32
     } else {
@@ -113,6 +156,18 @@ pub fn read_original_limited<R: Read + Seek>(
         bytes,
         limit,
     )?;
+    // The enabled mods' edits inside the installed file.
+    if let Some(bytes) = crate::mod_files::edited(&entry.name_hash, &bytes, limit) {
+        return Ok(DecodedOriginal {
+            header: AssetHeader {
+                decompressed_length: bytes.len() as u32,
+                compression_tag: -1,
+                ..header
+            },
+            bytes,
+            compressed_bytes_consumed: None,
+        });
+    }
     Ok(DecodedOriginal {
         header,
         bytes,

@@ -1,0 +1,408 @@
+//! A code mod's part of `mod.json`: `code`, `api`, `license`, `source`,
+//! `permissions`, `needs`, `limits` and `settings` (docs/modding/code-mods-design.md).
+
+use serde_json::{Map, Value};
+
+/// A host API version, `major.minor` (docs/modding/compatibility.md):
+/// a minor version only adds (new functions under new names, new event
+/// kinds, new groups); a major version may change or remove what was
+/// there. A mod made for `M.n` runs on a game whose API is `M.m` with
+/// `m >= n`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ApiVersion {
+    pub major: u32,
+    pub minor: u32,
+}
+
+impl std::fmt::Display for ApiVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}", self.major, self.minor)
+    }
+}
+
+impl ApiVersion {
+    pub const fn new(major: u32, minor: u32) -> Self {
+        ApiVersion { major, minor }
+    }
+
+    /// `"api"` as a mod writes it: a whole number (`1`, the major version:
+    /// `1.0`), text (`"1.2"`), or a number with a fraction (`1.2`, read as
+    /// its digits).
+    pub fn parse(value: &Value) -> Option<ApiVersion> {
+        let text = match value {
+            Value::Number(n) => n.to_string(),
+            Value::String(s) => s.trim().to_owned(),
+            _ => return None,
+        };
+        let (major, minor) = match text.split_once('.') {
+            Some((major, minor)) => (major, minor),
+            None => (text.as_str(), "0"),
+        };
+        let number = |part: &str| {
+            (!part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+                .then(|| part.parse::<u32>().ok())
+                .flatten()
+        };
+        Some(ApiVersion::new(number(major)?, number(minor)?))
+    }
+
+    /// The same as a number (`major << 16 | minor`): what the SDK's
+    /// `kh2_api` export gives.
+    pub fn packed(self) -> u32 {
+        (self.major << 16) | (self.minor & 0xffff)
+    }
+
+    pub fn unpacked(n: u32) -> ApiVersion {
+        ApiVersion::new(n >> 16, n & 0xffff)
+    }
+
+    /// Why a mod made for this version cannot run on `host`; None when it
+    /// can.
+    pub fn refused_by(self, host: ApiVersion) -> Option<String> {
+        if self.major == 0 {
+            return Some(format!(
+                "\"api\" {self} is not a host API version (this game has {host})."
+            ));
+        }
+        if self.major > host.major || (self.major == host.major && self.minor > host.minor) {
+            return Some(format!(
+                "This mod needs a newer Kingdom Hearts II Re:Written: it was made for host API \
+                 {self}, and this build has {host}. Update the game."
+            ));
+        }
+        if self.major < host.major {
+            return Some(format!(
+                "This mod was made for host API {self}, which this build no longer has (it has \
+                 {host}). Ask its author for a version built with the newer SDK."
+            ));
+        }
+        None
+    }
+}
+
+/// The host API this game offers (docs/modding/compatibility.md). Raise
+/// `minor` with each function, event or group added (and give each new
+/// function its version in `api::ADDED`); raise `major` only for a change
+/// that breaks a mod made before, which the stability rules forbid unless
+/// nothing else can be done.
+pub const HOST_API: ApiVersion = ApiVersion::new(1, 2);
+
+/// The host API's major version (what `api_version` gives a mod; older code
+/// names it so).
+pub const API_VERSION: u32 = HOST_API.major;
+
+/// The host API's groups, one bit each. A mod lists the ones it uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Group {
+    /// Logging, the tick count, field state, events: every mod has these.
+    Core,
+    Input,
+    Player,
+    Control,
+    Camera,
+    Hud,
+    Sound,
+    World,
+    Enemies,
+    Needs,
+    Cache,
+    /// Attack volumes that strike the room's enemies as Sora's own.
+    Attack,
+    /// The game's own models drawn in the field.
+    Models,
+    /// Its own settings pages in the camp menu (`mod.json` `"settings"`).
+    Settings,
+}
+
+impl Group {
+    pub const LISTED: [Group; 13] = [
+        Group::Input,
+        Group::Player,
+        Group::Control,
+        Group::Camera,
+        Group::Hud,
+        Group::Sound,
+        Group::World,
+        Group::Enemies,
+        Group::Needs,
+        Group::Cache,
+        Group::Attack,
+        Group::Models,
+        Group::Settings,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Group::Core => "core",
+            Group::Input => "input",
+            Group::Player => "player",
+            Group::Control => "control",
+            Group::Camera => "camera",
+            Group::Hud => "hud",
+            Group::Sound => "sound",
+            Group::World => "world",
+            Group::Enemies => "enemies",
+            Group::Needs => "needs",
+            Group::Cache => "cache",
+            Group::Attack => "attack",
+            Group::Models => "models",
+            Group::Settings => "settings",
+        }
+    }
+
+    /// What the Mods screen says the group lets a mod do.
+    pub fn meaning(self) -> &'static str {
+        match self {
+            Group::Core => "log and hear the game's events",
+            Group::Input => "read the keyboard and controller",
+            Group::Player => "read Sora's position, health and pose",
+            Group::Control => "take over Sora's control, move and pose him",
+            Group::Camera => "move the camera",
+            Group::Hud => "draw on the screen and hide the game's HUD",
+            Group::Sound => "play its own sounds",
+            Group::World => "read the room's walls and floors",
+            Group::Enemies => "read the room's enemies",
+            Group::Needs => "read the files you choose for it",
+            Group::Cache => "keep files in its own cache folder",
+            Group::Attack => "hit the room's enemies with its own attacks",
+            Group::Models => "show the game's own models in the field",
+            Group::Settings => "keep its own settings, which you change in the camp menu",
+        }
+    }
+
+    pub fn bit(self) -> u32 {
+        1 << self as u32
+    }
+
+    fn of(name: &str) -> Option<Group> {
+        Group::LISTED.into_iter().find(|g| g.name() == name)
+    }
+}
+
+/// A file the player supplies for the mod (another game's disc image, say).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Need {
+    pub id: String,
+    pub title: String,
+    /// A folder rather than one file.
+    pub folder: bool,
+    pub why: String,
+}
+
+/// What a mod may use. Defaults and ceilings are in the design doc's table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub memory_mb: u32,
+    pub tick_ms: u32,
+    pub init_s: u32,
+    pub cache_mb: u32,
+}
+
+impl Limits {
+    pub const DEFAULT: Limits = Limits {
+        memory_mb: 256,
+        tick_ms: 16,
+        init_s: 60,
+        cache_mb: 512,
+    };
+    pub const CEILING: Limits = Limits {
+        memory_mb: 2048,
+        tick_ms: 50,
+        init_s: 300,
+        cache_mb: 8192,
+    };
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits::DEFAULT
+    }
+}
+
+/// The largest `mod.wasm` read.
+pub const MODULE_LIMIT: u64 = 64 << 20;
+
+/// A code mod's description, read from its `mod.json`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodeSpec {
+    /// The module's path inside the mod.
+    pub code: String,
+    pub api: ApiVersion,
+    /// As written (shown, never checked: the terms are in the docs).
+    pub license: String,
+    pub source: String,
+    /// Bits of [`Group::bit`].
+    pub permissions: u32,
+    pub needs: Vec<Need>,
+    pub limits: Limits,
+    /// Its settings pages (`"settings"`; crate::settings).
+    pub settings: Vec<crate::settings::Page>,
+    /// Why the code cannot run (empty: it can). Its files still load.
+    pub problems: Vec<String>,
+}
+
+impl CodeSpec {
+    pub fn allows(&self, group: Group) -> bool {
+        group == Group::Core || self.permissions & group.bit() != 0
+    }
+
+    pub fn groups(&self) -> impl Iterator<Item = Group> + '_ {
+        Group::LISTED.into_iter().filter(|g| self.allows(*g))
+    }
+}
+
+fn text(value: Option<&Value>, limit: usize) -> String {
+    match value {
+        Some(Value::String(s)) => s.chars().filter(|c| !c.is_control()).take(limit).collect(),
+        _ => String::new(),
+    }
+}
+
+fn plain_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 40
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// The code mod `map` describes; None when it has no `"code"`. `warnings`
+/// gets what was written wrong but does not stop it.
+pub fn read(map: &Map<String, Value>, warnings: &mut Vec<String>) -> Option<CodeSpec> {
+    let code = match map.get("code") {
+        None | Some(Value::Null) => return None,
+        Some(Value::String(s)) => s.trim().to_owned(),
+        Some(_) => String::new(),
+    };
+    let mut problems = Vec::new();
+    if code.is_empty() {
+        problems.push("\"code\" must name the mod's .wasm file.".to_owned());
+    }
+    let api = match map.get("api") {
+        None | Some(Value::Null) => {
+            problems.push(format!(
+                "\"api\" must say which host API the mod was made for (this game has {HOST_API}; write \"api\": \"{HOST_API}\")."
+            ));
+            ApiVersion::new(0, 0)
+        }
+        Some(v) => match ApiVersion::parse(v) {
+            Some(api) => {
+                if let Some(why) = api.refused_by(HOST_API) {
+                    problems.push(why);
+                }
+                if matches!(v, Value::Number(n) if !n.is_u64()) {
+                    warnings.push(format!(
+                        "\"api\" is best written as text, \"{api}\" (a number like 1.10 reads as 1.1)."
+                    ));
+                }
+                api
+            }
+            None => {
+                problems.push(format!(
+                    "\"api\" is {v}; it must be a host API version like \"{HOST_API}\" or {}.",
+                    HOST_API.major
+                ));
+                ApiVersion::new(0, 0)
+            }
+        },
+    };
+    let mut permissions = 0;
+    match map.get("permissions") {
+        Some(Value::Array(list)) => {
+            for v in list {
+                match v.as_str().and_then(Group::of) {
+                    Some(g) => permissions |= g.bit(),
+                    None => warnings.push(format!(
+                        "\"permissions\" has {v}, which is not a group of this game; it was left out."
+                    )),
+                }
+            }
+        }
+        None | Some(Value::Null) => {}
+        Some(_) => warnings.push("\"permissions\" must be a list of group names.".to_owned()),
+    }
+    let mut needs = Vec::new();
+    if let Some(list) = map.get("needs") {
+        match list {
+            Value::Array(list) => {
+                for v in list {
+                    let Some(n) = v.as_object() else {
+                        warnings.push("Each of \"needs\" must be one { ... } block.".to_owned());
+                        continue;
+                    };
+                    let id = text(n.get("id"), 41);
+                    if !plain_id(&id) {
+                        warnings.push(format!(
+                            "A \"needs\" id must be letters, digits, - or _ (up to 40): \"{id}\" was left out."
+                        ));
+                        continue;
+                    }
+                    if needs.iter().any(|x: &Need| x.id == id) {
+                        warnings.push(format!("\"needs\" names \"{id}\" twice."));
+                        continue;
+                    }
+                    let kind = text(n.get("kind"), 20);
+                    needs.push(Need {
+                        title: Some(text(n.get("title"), 80))
+                            .filter(|t| !t.is_empty())
+                            .unwrap_or_else(|| id.clone()),
+                        id,
+                        folder: kind.eq_ignore_ascii_case("folder"),
+                        why: text(n.get("why"), 200),
+                    });
+                }
+            }
+            Value::Null => {}
+            _ => warnings.push("\"needs\" must be a list.".to_owned()),
+        }
+    }
+    let mut limits = Limits::DEFAULT;
+    if let Some(Value::Object(l)) = map.get("limits") {
+        let mut take = |key: &str, slot: &mut u32, ceiling: u32| {
+            if let Some(v) = l.get(key) {
+                match v.as_u64() {
+                    Some(n) if n >= 1 => {
+                        if n > ceiling as u64 {
+                            warnings.push(format!(
+                                "\"limits\".\"{key}\" is {n}; the most a mod may have is {ceiling}, which it gets."
+                            ));
+                        }
+                        *slot = n.min(ceiling as u64) as u32;
+                    }
+                    _ => warnings.push(format!(
+                        "\"limits\".\"{key}\" must be a whole number of 1 or more."
+                    )),
+                }
+            }
+        };
+        take(
+            "memory_mb",
+            &mut limits.memory_mb,
+            Limits::CEILING.memory_mb,
+        );
+        take("tick_ms", &mut limits.tick_ms, Limits::CEILING.tick_ms);
+        take("init_s", &mut limits.init_s, Limits::CEILING.init_s);
+        take("cache_mb", &mut limits.cache_mb, Limits::CEILING.cache_mb);
+    }
+    let settings = crate::settings::read(map.get("settings"), &mut problems);
+    if !settings.is_empty() && permissions & Group::Settings.bit() == 0 {
+        problems.push(
+            "It has \"settings\" pages, so its \"permissions\" must list \"settings\".".to_owned(),
+        );
+    }
+    if !needs.is_empty() && permissions & Group::Needs.bit() == 0 {
+        // A mod that asks for files reads them: the group goes with it.
+        permissions |= Group::Needs.bit();
+    }
+    Some(CodeSpec {
+        code,
+        api,
+        license: text(map.get("license"), 60),
+        source: text(map.get("source"), 300),
+        permissions,
+        needs,
+        limits,
+        settings,
+        problems,
+    })
+}

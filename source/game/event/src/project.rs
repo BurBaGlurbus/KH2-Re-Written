@@ -7,7 +7,8 @@
 //! - a name containing one of `TELOP` gives 0x20, or 0x21 when it starts
 //!   `lm_`;
 //! - a name containing one of `SUMMARY` (the story recaps) gives 0x130,
-//!   and fades the field's music out over 0x1e0 (FUN_140155260);
+//!   and fades the area's ambient bed out over 0x1e0 (FUN_140155260; the
+//!   bed handle DAT_1407176dc of FUN_140155380, not the music);
 //! - anything else gives 0.
 //!
 //! Bit 0x100 is the recap subtitle: the subtitle window (WINDOW_CREDIT,

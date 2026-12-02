@@ -8,10 +8,13 @@
 //! h6 = animation count, h7 = image count, h8/h9 = destination x/y in the
 //! texture, h10/h11 = image size. Frame record (8 bytes): `i16 flags,
 //! u16 dur_min, u16 dur_max, u16 image`; low nibble of flags 0 = show the
-//! image for `dur_min` ticks, 1 = show it for a random time in
-//! `dur_min..=dur_max` (the exe draws from the unseeded CRT `rand`, so a
-//! blink's period is not reproducible; the midpoint stands in), 2 = jump
-//! `flags >> 4` records, 3 = stop.
+//! image, 1 = show no image: the draw patches the texture only for a record
+//! whose nibble is 0 (FUN_1401bfe60 gives no pixels otherwise), so the
+//! texture's own pixels show; 2 = jump `flags >> 4` records, 3 = stop.
+//! Either lasts a random time in `dur_min..=dur_max` (FUN_14019bed0 in
+//! FUN_1401c0310 and FUN_1401c0750; the exe draws from the unseeded CRT
+//! `rand`, so a blink's period is not reproducible; the midpoint stands
+//! in).
 use crate::model_texture;
 use std::io;
 
@@ -26,6 +29,15 @@ pub struct Record {
     pub min_ticks: u16,
     pub max_ticks: u16,
     pub image: u16,
+}
+
+/// What a texture animation node shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// Image `n` of the patch's strip over the texture.
+    Image(u16),
+    /// No patch: the texture's own pixels.
+    Texture,
 }
 
 /// One TEXA chunk: a patch rectangle of one texture and its animations.
@@ -51,9 +63,10 @@ fn invalid(message: &str) -> io::Error {
 }
 
 fn u16_at(body: &[u8], offset: usize) -> io::Result<u16> {
-    body.get(offset..offset + 2)
-        .map(|b| u16::from_le_bytes([b[0], b[1]]))
-        .ok_or_else(|| invalid("TEXA field outside its chunk"))
+    crate::bytes::or_invalid(
+        crate::bytes::u16_le(body, offset),
+        "TEXA field outside its chunk",
+    )
 }
 
 fn offset_at(body: &[u8], at: usize) -> io::Result<usize> {
@@ -83,7 +96,10 @@ pub fn read_body(body: &[u8]) -> io::Result<Option<Patch>> {
     let id_map_at = offset_at(body, 24)?;
     let animations_at = offset_at(body, 28)?;
     let pixels_at = offset_at(body, 32)?;
-    let default = i32::from_le_bytes(body[36..40].try_into().unwrap());
+    let default = crate::bytes::or_invalid(
+        crate::bytes::i32_le(body, 36),
+        "TEXA field outside its chunk",
+    )?;
     let id_map = (0..=(max_id - min_id) as usize)
         .map(|i| u16_at(body, id_map_at + i * 2))
         .collect::<io::Result<Vec<_>>>()?;
@@ -170,8 +186,148 @@ impl Patch {
         .filter(|&a| a < self.animations.len())
     }
 
+    /// What an animation shows `ticks` after it started: a patch image, or
+    /// the texture's own pixels for a record that carries none. Random
+    /// durations take their midpoint.
+    pub fn shown_at(&self, animation: usize, ticks: f32) -> Option<Shown> {
+        self.shown_with(animation, ticks, |r, _| {
+            (r.min_ticks as f32 + r.max_ticks as f32) / 2.
+        })
+    }
+
+    /// `shown_at` with each record's duration drawn from its range: the
+    /// same `seed` gives the same durations at any `ticks`, so a time can be
+    /// asked in any order. (The exe draws from the CRT `rand` as it plays.)
+    pub fn shown_at_seeded(&self, animation: usize, ticks: f32, seed: u64) -> Option<Shown> {
+        self.shown_with(animation, ticks, |r, step| {
+            let (low, high) = (r.min_ticks.min(r.max_ticks), r.min_ticks.max(r.max_ticks));
+            // splitmix64 of the seed and the step.
+            let mut z = seed.wrapping_add(step.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^= z >> 31;
+            (u64::from(low) + z % (u64::from(high - low) + 1)) as f32
+        })
+    }
+
+    fn shown_with(
+        &self,
+        animation: usize,
+        ticks: f32,
+        mut duration: impl FnMut(&Record, u64) -> f32,
+    ) -> Option<Shown> {
+        let records = self.animations.get(animation)?;
+        let (mut index, mut t) = (0usize, 0f32);
+        let mut shown = None;
+        let mut idle_steps = 0usize;
+        for step in 0..1_000_000u64 {
+            let r = records.get(index)?;
+            match r.control {
+                0 | 1 => {
+                    let d = duration(r, step);
+                    shown = Some(if r.control == 0 {
+                        Shown::Image(r.image)
+                    } else {
+                        Shown::Texture
+                    });
+                    if d > 0. {
+                        idle_steps = 0;
+                        if ticks < t + d {
+                            return shown;
+                        }
+                        t += d;
+                    } else {
+                        idle_steps += 1;
+                        if idle_steps > records.len() * 2 {
+                            return shown;
+                        }
+                    }
+                    index += 1;
+                }
+                2 => {
+                    let next = index as i64 + r.jump as i64;
+                    if next < 0 || next as usize >= records.len() {
+                        return shown;
+                    }
+                    idle_steps += 1;
+                    if idle_steps > records.len() * 2 {
+                        return shown;
+                    }
+                    index = next as usize;
+                }
+                _ => return shown,
+            }
+        }
+        shown
+    }
+
+    /// The patch's rectangle of a decoded RGBA texture of `texture_width`,
+    /// row by row: the texture's own pixels there, kept so `restore` can put
+    /// them back.
+    pub fn copy_texture(&self, rgba: &[u8], texture_width: u32) -> Vec<u8> {
+        self.copy_texture_at(rgba, texture_width, 1)
+    }
+
+    /// `copy_texture` on a texture `scale` times the original's size.
+    pub fn copy_texture_at(&self, rgba: &[u8], texture_width: u32, scale: u32) -> Vec<u8> {
+        let line = (self.width * scale * 4) as usize;
+        let mut out = Vec::with_capacity(line * (self.height * scale) as usize);
+        for row in 0..self.height * scale {
+            let from = (((self.y * scale + row) * texture_width + self.x * scale) * 4) as usize;
+            match rgba.get(from..from + line) {
+                Some(pixels) => out.extend_from_slice(pixels),
+                None => out.resize(out.len() + line, 0),
+            }
+        }
+        out
+    }
+
+    /// Puts `copy_texture`'s pixels back.
+    pub fn restore(&self, rgba: &mut [u8], texture_width: u32, own: &[u8]) {
+        self.restore_at(rgba, texture_width, own, 1);
+    }
+
+    /// Paints image `image` of a strip: the patch's images below one
+    /// another, each `scale` times the patch, onto a texture `scale` times
+    /// the original's size (the remaster's form of a node's images).
+    pub fn paint_strip(
+        &self,
+        rgba: &mut [u8],
+        texture_width: u32,
+        image: u16,
+        strip: &[u8],
+        scale: u32,
+    ) {
+        let (width, height) = (self.width * scale, self.height * scale);
+        let line = (width * 4) as usize;
+        for row in 0..height {
+            let from = ((u32::from(image) * height + row) * width * 4) as usize;
+            let to = (((self.y * scale + row) * texture_width + self.x * scale) * 4) as usize;
+            if let (Some(dst), Some(src)) =
+                (rgba.get_mut(to..to + line), strip.get(from..from + line))
+            {
+                dst.copy_from_slice(src);
+            }
+        }
+    }
+
+    /// `restore` for `copy_texture_at`'s pixels.
+    pub fn restore_at(&self, rgba: &mut [u8], texture_width: u32, own: &[u8], scale: u32) {
+        let line = (self.width * scale * 4) as usize;
+        for row in 0..self.height * scale {
+            let to = (((self.y * scale + row) * texture_width + self.x * scale) * 4) as usize;
+            let from = row as usize * line;
+            if let (Some(dst), Some(src)) =
+                (rgba.get_mut(to..to + line), own.get(from..from + line))
+            {
+                dst.copy_from_slice(src);
+            }
+        }
+    }
+
     /// The image index an animation shows `ticks` after it started
-    /// (random durations take their midpoint).
+    /// (random durations take their midpoint). A record without an image
+    /// counts as its image field here; `shown_at` tells the two apart.
     pub fn image_at(&self, animation: usize, ticks: f32) -> Option<u16> {
         let records = self.animations.get(animation)?;
         let (mut index, mut t) = (0usize, 0f32);

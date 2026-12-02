@@ -33,7 +33,22 @@ pub struct GeometryPart {
     /// Each strip entry's vertex colour (VPU header words 8 / 9, one per
     /// strip entry like the UVs; 0x80 = 1.0), white where a packet has none.
     pub colours: Vec<[u8; 4]>,
+    /// Each strip entry's normal, for a packet that has them (its header's
+    /// vertex offset is past the strips and colours; count and offset at
+    /// +0x40); empty otherwise.
+    #[serde(skip)]
+    pub normals: Vec<CornerNormal>,
     pub triangles: Vec<[VertexRef; 3]>,
+}
+
+/// A strip entry's normal: a direction in the space of one bone. The
+/// record's fourth word is four times the bone's place in the packet's
+/// matrix list (0, 4, 8... on the installed models, whose entries on one
+/// matrix carry 0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CornerNormal {
+    pub direction: [f32; 3],
+    pub bone: u16,
 }
 #[derive(Debug, Serialize)]
 pub struct Geometry {
@@ -47,9 +62,14 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 fn assignments(data: &VpuData, matrices: &[i32]) -> io::Result<Vec<Vec<PositionBinding>>> {
-    if matrices.len() != data.matrix_counts.len() || matrices.iter().any(|&m| m < 0) {
-        return Err(invalid("matrix-list/range disagreement"));
-    }
+    // The packet's own header says how many bones it uses; entries of its
+    // list past that are not read (tool-made models end a group's last
+    // list with a spare one; OpenKH's Kkdf2MdlxParser indexes the list by
+    // the packet's count the same way).
+    let matrices = matrices
+        .get(..data.matrix_counts.len())
+        .filter(|used| used.iter().all(|&m| m >= 0))
+        .ok_or_else(|| invalid("matrix-list/range disagreement"))?;
     let mut flat = Vec::new();
     for (&matrix_index, &count) in matrices.iter().zip(&data.matrix_counts) {
         if count < 0 || flat.len() + count as usize > data.vertex_bits.len() {
@@ -205,8 +225,22 @@ fn assemble_block(
                 assignments,
                 uv_bits: Vec::new(),
                 colours: Vec::new(),
+                normals: Vec::new(),
                 triangles: Vec::new(),
             };
+            if data.normal_bits.len() == data.strips.len() {
+                part.normals = data
+                    .normal_bits
+                    .iter()
+                    .map(|n| CornerNormal {
+                        direction: [n[0], n[1], n[2]].map(f32::from_bits),
+                        bone: matrices
+                            .get((n[3] / 4) as usize)
+                            .and_then(|&m| u16::try_from(m).ok())
+                            .unwrap_or(0),
+                    })
+                    .collect();
+            }
             for (strip_ordinal, &[u, v, index, flag]) in data.strips.iter().enumerate() {
                 if index < 0 || index as usize >= part.assignments.len() {
                     return Err(invalid("strip vertex index out of range"));

@@ -21,7 +21,8 @@
 //! 5 Final and 6 Antiform (a Valor request with Light & Darkness, chance
 //! 100 in battle, FUN_140421d60). Events: `drive_tour_*` in the log;
 //! screenshots as each form comes, mid-fight and at the revert.
-use super::*;
+use super::area_enemies;
+use super::room_state::Game;
 use std::sync::Mutex;
 use visual::field_command_menu::{Buttons, CommandMenu};
 
@@ -78,8 +79,8 @@ static TOUR: Mutex<Option<Tour>> = Mutex::new(None);
 
 /// The forms the run asks for, in order.
 pub fn forms() -> Vec<u8> {
-    std::env::var("KH2RW_TOUR_DRIVE")
-        .ok()
+    visual::env::var("KH2RW_TOUR_DRIVE")
+        .map(str::to_owned)
         .map(|v| {
             v.split(',')
                 .filter_map(|f| f.trim().parse::<u8>().ok())
@@ -92,7 +93,7 @@ pub fn forms() -> Vec<u8> {
 /// `KH2RW_TOUR_DRIVE_FILL=1`: the first form also starts from a refill
 /// [tour setup], for runs that check the forms rather than the fill.
 fn fill_first() -> bool {
-    std::env::var_os("KH2RW_TOUR_DRIVE_FILL").is_some()
+    visual::env::is_set("KH2RW_TOUR_DRIVE_FILL")
 }
 
 pub fn enabled() -> bool {
@@ -102,7 +103,7 @@ pub fn enabled() -> bool {
 /// The tour drives the menu this tick: its presses (empty on a waiting
 /// tick); `None` while Sora fights (the area run's presses).
 pub fn press(game: &mut Game, menu: Option<&CommandMenu>) -> Option<Buttons> {
-    if !game.enemy_battle_tour || !enabled() {
+    if !game.tours.enemy_battle || !enabled() {
         return None;
     }
     let mut guard = TOUR.lock().ok()?;
@@ -114,8 +115,8 @@ pub fn press(game: &mut Game, menu: Option<&CommandMenu>) -> Option<Buttons> {
         last_press: 0,
         // `KH2RW_TOUR_LIMIT_FROM=<n>`: the first limit taken (0 Sonic Rave ..
         // 3 Infinity).
-        limit: std::env::var("KH2RW_TOUR_LIMIT_FROM")
-            .ok()
+        limit: visual::env::var("KH2RW_TOUR_LIMIT_FROM")
+            .map(str::to_owned)
             .and_then(|v| v.parse().ok())
             .unwrap_or(0),
         limit_started: None,
@@ -139,9 +140,12 @@ fn log(game: &mut Game, event: &str, form: u8, extra: serde_json::Value) {
 
 /// One screenshot at `at` (or the next tick it can).
 fn shot(game: &mut Game, at: u64) {
-    let from = game.captures_taken.min(game.captures.len());
-    let k = from + game.captures[from..].partition_point(|&t| t <= at);
-    game.captures.insert(k, at.max(game.tick + 1));
+    let from = game
+        .unattended
+        .captures_taken
+        .min(game.unattended.captures.len());
+    let k = from + game.unattended.captures[from..].partition_point(|&t| t <= at);
+    game.unattended.captures.insert(k, at.max(game.tick + 1));
 }
 
 fn step(tour: &mut Tour, game: &mut Game, menu: Option<&CommandMenu>) -> Option<Buttons> {
@@ -149,7 +153,7 @@ fn step(tour: &mut Tour, game: &mut Game, menu: Option<&CommandMenu>) -> Option<
     let Some(&want) = tour.forms.get(tour.index) else {
         if tour.phase != Phase::Done {
             tour.phase = Phase::Done;
-            game.autoplay_end = tick + END_AFTER;
+            game.unattended.autoplay_end = tick + END_AFTER;
             log(game, "drive_tour_done", 0, serde_json::json!({}));
         }
         return None;
@@ -168,7 +172,7 @@ fn step(tour: &mut Tour, game: &mut Game, menu: Option<&CommandMenu>) -> Option<
         .iter()
         .any(|&(f, _, colour)| f == ask && colour < 4);
     let form_row = d.menu_forms.iter().position(|&f| f == ask);
-    let limit_running = d.limit_running || game.party_limit.is_some();
+    let limit_running = d.limit_running || game.limits.party_limit.is_some();
     let revert_usable = d.revert_usable();
     // Antiform is rolled only in battle (FUN_140421d60 reads the battle
     // flag): its request waits for the battle state.

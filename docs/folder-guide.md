@@ -2,8 +2,9 @@
 
 Start with the part of the game you want to change. These folders name what the
 code does, so you do not need the task history to find it. This guide covers
-editing the rewrite; a stable public mod API and mod package format are not yet
-established.
+editing the rewrite. To change the game without editing code, make a mod: a
+`.kh2mod` file of replacement files the player turns on from the title screen
+([mods.md](mods.md)).
 
 ## Choose a folder
 
@@ -17,6 +18,8 @@ established.
 | Cutscene timing and camera state | [source/game/event/src/](../source/game/event/src/) |
 | Gummi Ship records and result rules | [source/game/gummi/src/](../source/game/gummi/src/) |
 | The launcher window | [source/main/src/launcher.rs](../source/main/src/launcher.rs), [launcher/](../source/main/src/launcher/) |
+| Mods: `.kh2mod` files, the title's Mods screen, replaced files | [source/main/src/mods.rs](../source/main/src/mods.rs), [mods/screen.rs](../source/main/src/mods/screen.rs), [source/data/src/mod_files.rs](../source/data/src/mod_files.rs), [zip_archive.rs](../source/data/src/zip_archive.rs); guide [mods.md](mods.md) |
+| Code mods: the WebAssembly sandbox and host API, the field's hooks, the SDK | [source/code_mods/](../source/code_mods/), [source/main/src/mods/code.rs](../source/main/src/mods/code.rs), [test_room/mod_hooks.rs](../source/main/src/test_room/mod_hooks.rs), [modding/](../modding/); guide [modding/README.md](modding/README.md) |
 | One window for every part, hand-overs and the loading screen | [source/main/src/host.rs](../source/main/src/host.rs), [loading_screen.rs](../source/main/src/loading_screen.rs) |
 | The test room or debug menu | [source/main/src/test_room.rs](../source/main/src/test_room.rs) (module list), then `test_room/room_*.rs` by subject: `room_launch` (arguments, schedule), `room_load`, `room_spawn`, `room_state` (`Game`), `room_simulate`, `room_present`, `room_sound`, `room_hud`, `camp_menu`; [debug_menu.rs](../source/main/src/test_room/debug_menu.rs) |
 | Pause menu, equipment or journal | [source/visual/src/pause_menu/](../source/visual/src/pause_menu/), [pause_menu.rs](../source/visual/src/pause_menu.rs) |
@@ -94,8 +97,6 @@ Use these current names after `cargo ... -p`:
 | `crates/source_identity` | `validation` (`validation`), scanner executable `validation.exe` |
 | `main/`, `visual/`, `game/` (before T130) | `source/main/`, `source/visual/`, `source/game/` |
 | `source/` validator folder (before T130) | `validation/` (package and executable `validation`) |
-| `crates/skate_source` | `source/extras/skateboard/source` (package name unchanged) |
-| `crates/skate3` | `source/extras/skateboard/engine` (upstream package names unchanged) |
 
 File renames (T130, same pattern as the display renames): `data/src/effect.rs` to
 `object_effect.rs`, `named.rs` to `path_lookup.rs`, `original.rs` to

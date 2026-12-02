@@ -2,6 +2,13 @@
 //! clips, and replacing members (the reserve, notices, keeping actors).
 
 use super::*;
+use crate::test_room::camp_menu::{CampRes, party_source};
+use crate::test_room::room_load::{bar_entry, bar_entry_typed};
+use data::probe_source::ProbeSource;
+use data::{model_inspection, motion, object_collision, objentry, party_records, sklt};
+use player::{actor_physics, combat};
+use std::collections::HashMap;
+use visual::pause_menu;
 
 /// One motion, sampled per tick (60 Hz).
 pub struct MotionData {
@@ -1269,7 +1276,7 @@ pub fn load(
     // The member's own object script runs its acts (Goofy's Bash, the
     // guests' specials) on the object-script engine.
     let script = if acts {
-        super::enemy_script::script_payload(source, name).ok()
+        crate::test_room::enemy_script::script_payload(source, name).ok()
     } else {
         None
     };
@@ -1417,12 +1424,13 @@ pub fn make_reserve(
 /// as its reserve (a door's preset, a load, a swap with no field object). A
 /// reserve leaving this place writes its record to the save first.
 pub fn keep_reserve(game: &mut Game, objects: &[u16], world: u8) {
-    let Some(src) = game.party_reload.clone() else {
+    let Some(src) = game.party_state.party_reload.clone() else {
         return;
     };
     let row = game_save::world_party(&game.save.party_table, world);
     let want = game_save::party_type(row[3]);
     let held = game
+        .party_state
         .reserve
         .as_ref()
         .map(|r| game_save::character_type(r.character));
@@ -1430,15 +1438,15 @@ pub fn keep_reserve(game: &mut Game, objects: &[u16], world: u8) {
     if held == want {
         return;
     }
-    if let Some(old) = game.reserve.take() {
+    if let Some(old) = game.party_state.reserve.take() {
         game_save::store_reserve(&old, &mut game.save.base);
     }
     let object = want.and_then(|t| objects.get(t as usize).copied());
-    game.reserve = object
+    game.party_state.reserve = object
         .filter(|&o| o != 0)
         .and_then(|o| make_reserve(&src, &game.save.base, o));
     let tick = game.tick;
-    let character = game.reserve.as_ref().map(|r| r.character);
+    let character = game.party_state.reserve.as_ref().map(|r| r.character);
     game.event(
         serde_json::json!({"event":"party_reserve","tick":tick,"row":row,"character":character}),
     );
@@ -1448,7 +1456,10 @@ pub fn keep_reserve(game: &mut Game, objects: &[u16], world: u8) {
 /// (FUN_1403e90e0). The newcomer takes the leaver's list index, so its follow
 /// angle and gauge; `swap_weapons` finishes it.
 pub fn start_replace(game: &mut Game, i: usize, new: Reserve) {
-    let (Some(src), limits) = (game.party_reload.clone(), game.party_limits.clone()) else {
+    let (Some(src), limits) = (
+        game.party_state.party_reload.clone(),
+        game.limits.party_limits.clone(),
+    ) else {
         return;
     };
     let Some(entry) = src
@@ -1518,6 +1529,7 @@ pub fn notice_texts(
     let character = |t: u8| -> Option<u8> {
         let o = *objects.get(t as usize)?;
         let e = game
+            .party_state
             .party_reload
             .as_ref()?
             .objects
@@ -1581,8 +1593,8 @@ pub fn notice_texts(
 /// replacement (the row starting empty changes nothing). `KH2RW_PARTY` picks
 /// the party by hand.
 pub fn keep_actors(game: &mut Game, objects: &[u16], world: u8) {
-    if std::env::var_os("KH2RW_PARTY").is_some()
-        || game.party_reload.is_none()
+    if visual::env::is_set("KH2RW_PARTY")
+        || game.party_state.party_reload.is_none()
         || game.party.iter().any(|m| m.reload.is_some() || m.stored)
         || game
             .save
@@ -1612,7 +1624,7 @@ pub fn keep_actors(game: &mut Game, objects: &[u16], world: u8) {
     else {
         return;
     };
-    let Some(src) = game.party_reload.clone() else {
+    let Some(src) = game.party_state.party_reload.clone() else {
         return;
     };
     let Some(new) = objects
@@ -1654,9 +1666,9 @@ pub(super) fn finish_replace(game: &mut Game, i: usize) {
     };
     let gear = {
         let m = &game.party[i];
-        game_save::member_gear(&game.ability_source, &m.save)
+        game_save::member_gear(&game.sora_record.ability_source, &m.save)
     };
-    let abilities = member_abilities(&game.ability_source, &game.party[i].save);
+    let abilities = member_abilities(&game.sora_record.ability_source, &game.party[i].save);
     let tick = game.tick;
     let m = &mut game.party[i];
     m.follower.position = place;

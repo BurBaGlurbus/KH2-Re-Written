@@ -63,8 +63,27 @@ impl Player {
         let x = input.direction[0] * c - input.direction[1] * s;
         let side = crate::player_class::light_cycle_request(x, 1.);
         let ended = self.frame >= self.clip(clips).end;
-        if current == motion::START && ended {
+        if (current == motion::START || motion::COMMANDS.contains(&current)) && ended {
             self.start(Action::Idle, &mut step);
+        }
+        // The button rows (mode 9): Cross 0x191, Square 0x192, Jump 0x193,
+        // each a motion of the rider's (FUN_1403c86a0, no blend) while no
+        // other command motion runs.
+        if current != motion::START && !motion::COMMANDS.contains(&self.motion_id(clips)) {
+            let pressed = light_cycle::BUTTON_ROWS
+                .iter()
+                .find(|&&(_, button)| match button {
+                    4 => input.attack,
+                    3 => input.guard,
+                    _ => input.jump,
+                });
+            if let Some(m) = pressed
+                .and_then(|&(command, _)| light_cycle::command_motion(command, x))
+                .filter(|&m| clips.scripted_clip(m).is_some())
+            {
+                self.start(Action::Scripted(m), &mut step);
+                self.blend = 0.;
+            }
         }
         let v = self.cycle.speed;
         let mut lean = None;
@@ -81,6 +100,7 @@ impl Player {
         }
         if let Some(m) = lean
             && current != motion::START
+            && !motion::COMMANDS.contains(&self.motion_id(clips))
             && self.command_window(clips)
         {
             let action = match m {
@@ -404,7 +424,11 @@ impl Player {
                 let root = self.root_delta(clips);
                 disp[0] += root[0];
                 disp[2] += root[2];
-                if root[1] > 0. {
+                // A created attack's rising push lifts him the same way
+                // (`move_hover`; the ground mode would turn it into the
+                // floor plane, where an upward push is nothing).
+                let pushed_up = self.move_hover && self.push[1] > 0.;
+                if root[1] > 0. || pushed_up {
                     // A root that climbs (Finishing Leap, motion 167: 150 up
                     // under a no-gravity range from tick 1) lifts Sora off
                     // the floor: FUN_1403b7ca0 adds the root's Y in every
@@ -414,7 +438,7 @@ impl Player {
                     self.arc = actor_physics::Arc::fall(self.position[1], 0.);
                     self.air_velocity = [0.; 2];
                     self.sampler.reset();
-                    disp[1] += root[1];
+                    disp[1] += root[1].max(0.);
                 }
                 let recovery = self.frame >= clip.blend_to_idle.unwrap_or(clip.end);
                 let ready = self.command_window(clips);
@@ -672,25 +696,50 @@ impl Player {
                 None => self.knock = None,
             }
         }
+        // FUN_1403b9090's own move (param_2): before the push and the ride.
+        let own = disp;
         let push = std::mem::take(&mut self.push);
         disp[0] += push[0];
         disp[1] += push[1];
         disp[2] += push[2];
+        let carry = std::mem::take(&mut self.ride_carry);
         let airborne = self.in_air();
         // FUN_1403b89a0 clears the head bump before each move.
         self.head_bump = false;
-        // A ride's vertical carry (FUN_14040a0a0) moves a body that stands.
-        if airborne || disp[0] != 0. || disp[2] != 0. || push[1] != 0. {
+        // A ride's carry (FUN_14040a0a0) moves a body that stands still,
+        // vertically as well; a still body on an object's mesh is solved
+        // all the same (FUN_1403b9090 runs every tick), which starts the
+        // ride the tick after a landing.
+        if airborne
+            || disp[0] != 0.
+            || disp[2] != 0.
+            || push[1] != 0.
+            || carry != [0.; 3]
+            || self.on_object
+        {
             let body = Body {
                 radius: p.radius,
                 height: p.height,
                 step: p.step_height,
             };
-            let moved = world.collide(self.position, disp, airborne, &body);
+            // FUN_1403bab20 for the body itself: range 0x1d, or the knock-slide
+            // still running (a battle object, +0x6c8 bit 1, whose +0xd30 is
+            // above 0 after this tick's step; Sora is one, FUN_1403d5840 ->
+            // FUN_1403d2da0). The leader's objentry type never refuses.
+            let refuse_edges =
+                Clip::within(&self.clip(clips).no_edge, self.frame) || self.knock.is_some();
+            let moved =
+                world.collide_riding(self.position, disp, carry, airborne, refuse_edges, &body);
+            self.on_object = world.last_floor_on_object();
+            // A refused edge ends a battle object's knock-slide.
+            if world.last_edge_refused() {
+                self.knock = None;
+            }
             // FUN_1403b89a0: a rising move (engine y < 0) that kept less than
-            // SSTM +0x00 of its rise bumped the head.
-            self.head_bump = disp[1] > 0.
-                && (moved.position[1] - self.position[1]) / disp[1] < self.ceiling_stop;
+            // SSTM +0x00 of its rise bumped the head; the ride counts in both.
+            let rise = disp[1] + carry[1];
+            self.head_bump =
+                rise > 0. && (moved.position[1] - self.position[1]) / rise < self.ceiling_stop;
             self.position = moved.position;
             // An attack that hops from the ground (FUN_1403d78d0 → the
             // mode's jump slot) enters mode 1 at the arc's start; the mode's
@@ -701,7 +750,9 @@ impl Player {
             // holds (obj+0x18c & 0x1000020, bit 6): Finishing Leap's hop
             // comes back to the floor at tick 28 and strikes from there
             // before its leap.
-            let frozen = Clip::within(&self.clip(clips).no_gravity, self.frame);
+            // A created attack's held height (`move_hover`) skips it too, so
+            // a push back down to the floor does not cut the move short.
+            let frozen = Clip::within(&self.clip(clips).no_gravity, self.frame) || self.move_hover;
             if airborne && moved.on_floor && !took_off && !frozen {
                 // Landing switches to the ground mode and plays the land
                 // motion (FUN_1403cb940: obj+0x11c = 5, which FUN_1403d78d0
@@ -737,15 +788,17 @@ impl Player {
                 }
             } else if !airborne && !moved.on_floor {
                 // Walked off a ledge: fall keeping this tick's horizontal
-                // displacement, capped at 8 per tick, as the velocity.
-                let h = disp[0].hypot(disp[2]);
+                // own move, capped at 8 per tick, as the velocity
+                // (FUN_1403b9090's leave branch reads param_2, without the
+                // push or the ride).
+                let h = own[0].hypot(own[2]);
                 let k = if h > WALK_OFF_SPEED {
                     WALK_OFF_SPEED / h
                 } else {
                     1.
                 };
                 let dashing = self.lion.is_some();
-                self.drop_off([disp[0] * k, disp[2] * k], &mut step);
+                self.drop_off([own[0] * k, own[2] * k], &mut step);
                 // FUN_1404240e0: off a ledge in the dash, ACTION_LKDASH_JUMP
                 // with the fall motion.
                 if dashing && let Some(l) = self.lion.as_mut() {

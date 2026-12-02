@@ -15,7 +15,10 @@
 //! that script asks, the ride holds its first section, as the exe's does.
 //! The 100 Acre Wood games start their base only (their rules are not in
 //! yet); the room logs that.
-use super::*;
+use super::room_area::{AreaRes, from_world, to_world};
+use super::room_state::{CameraRig, Game};
+use super::{boss, enemy_battle, enemy_gallery};
+use bevy::prelude::*;
 use minigame::agrabah::escape::{self, Escape};
 use minigame::course::{
     data::{read_mpop, read_tiaf},
@@ -24,6 +27,7 @@ use minigame::course::{
 use minigame::sidecar::ride::{Ride, RideEvent, RideInput};
 use minigame::sidecar::vehicle::{self, Shot, Sidecar, SidecarEvent};
 use minigame::{Base, Game as MiniGameKind};
+use visual::controller;
 
 /// The escape's camera: 60 degrees in the game's 4:3 horizontal sense
 /// (`escape` module), converted as the talk camera's.
@@ -48,6 +52,8 @@ pub enum Play {
         vehicle: Sidecar,
         shots: Vec<(u64, Shot)>,
         next_shot: u64,
+        /// Frames the Drain's effect 6 has left (`vehicle::DRAIN_LIFE`).
+        drain_left: f32,
     },
     /// A game whose rules are not in yet: only its base runs.
     BaseOnly,
@@ -83,12 +89,83 @@ pub fn course_points() -> Vec<(i32, i32)> {
     COURSE_POINTS.lock().map(|p| p.clone()).unwrap_or_default()
 }
 
-/// The escape's carpet node this tick: position and rotation (game space).
-static ESCAPE_CARPET: std::sync::Mutex<Option<([f32; 3], [f32; 4])>> = std::sync::Mutex::new(None);
+/// The room starts with no course: the course camera and the ride's
+/// sections, which the enemy scripts read through `course_camera` and
+/// `course_points` (statics, as the script host reads them), do not carry
+/// over from a room left earlier in the same run.
+pub fn reset_course() {
+    if let Ok(mut c) = COURSE_CAMERA.lock() {
+        *c = None;
+    }
+    if let Ok(mut p) = COURSE_POINTS.lock() {
+        p.clear();
+    }
+}
 
-/// Where the escape puts its carpet object (carpet_room.rs draws it).
-pub fn escape_carpet() -> Option<([f32; 3], [f32; 4])> {
-    ESCAPE_CARPET.lock().ok().and_then(|c| *c)
+/// What the minigames share with the field's movement, the command menu,
+/// the camp check, the carpet and the 100 Acre Wood games. It goes with the
+/// room's resources, so it starts empty each time the room does.
+#[derive(Resource, Default)]
+pub struct MinigameLink {
+    /// The escape's carpet node this tick: position and rotation (game
+    /// space).
+    escape_carpet: Option<([f32; 3], [f32; 4])>,
+    vehicle_menu_on: bool,
+    vehicle_chosen: Option<u16>,
+    /// The vehicle's shots this tick.
+    vehicle_volumes: Vec<VehicleVolume>,
+    /// The Megalaser (655) on record 1 while the gauge is full and the shot
+    /// is armed (B_EX270_SIDECAR word 2606, `command_override(1, 655)`),
+    /// and whether the offered one was taken.
+    mega_offer: bool,
+    mega_taken: bool,
+    /// The running minigame's start and the tick it started (its identity).
+    current: Option<(minigame::Start, u64)>,
+    holds_sora: bool,
+}
+
+impl MinigameLink {
+    /// Where the escape puts its carpet object (carpet_room.rs draws it).
+    pub fn escape_carpet(&self) -> Option<([f32; 3], [f32; 4])> {
+        self.escape_carpet
+    }
+
+    /// The vehicle's shots as attack volumes (enemy_battle_hits.rs).
+    pub fn vehicle_volumes(&self) -> &[VehicleVolume] {
+        &self.vehicle_volumes
+    }
+
+    /// The ride's offer on the manager's record 1 this tick
+    /// (reaction_command.rs).
+    pub fn ride_offer(&self) -> Option<u16> {
+        self.mega_offer.then_some(vehicle::CMD_MEGALASER)
+    }
+
+    /// The offered Megalaser was taken.
+    pub fn ride_taken(&mut self) {
+        self.mega_taken = true;
+    }
+
+    /// The ride's command rows while it runs.
+    pub fn vehicle_menu(&self) -> Option<[u16; 3]> {
+        self.vehicle_menu_on.then_some(VEHICLE_MENU)
+    }
+
+    /// A ride command was chosen.
+    pub fn vehicle_choose(&mut self, command: u16) {
+        self.vehicle_chosen = Some(command);
+    }
+
+    /// The minigame the area started, if any, and the tick it started.
+    pub fn current(&self) -> Option<(minigame::Start, u64)> {
+        self.current
+    }
+
+    /// A running course game (the escape, the ride) or a 100 Acre Wood game
+    /// places Sora itself: the field's own movement leaves the pad alone.
+    pub fn holds_sora(&self, pooh: &super::pooh_room::PoohLink) -> bool {
+        self.holds_sora || pooh.active()
+    }
 }
 
 /// Keys of the vehicle's shots among the attack volumes.
@@ -99,49 +176,13 @@ const VEHICLE_MENU: [u16; 3] = [vehicle::CMD_LASER, vehicle::CMD_DRAIN, 1];
 const SHOT_ATTACK: u16 = 1342;
 const SHOT_RADIUS: f32 = 150.;
 
-/// The vehicle's shots this tick: key, attack, scene centre, radius.
-static VEHICLE_VOLUMES: std::sync::Mutex<Vec<(u64, u16, Vec3, f32)>> =
-    std::sync::Mutex::new(Vec::new());
-static VEHICLE_MENU_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static VEHICLE_CHOSEN: std::sync::Mutex<Option<u16>> = std::sync::Mutex::new(None);
-
-/// The vehicle's shots as attack volumes (enemy_battle_hits.rs).
-pub fn vehicle_volumes() -> Vec<(u64, u16, Vec3, f32)> {
-    VEHICLE_VOLUMES
-        .lock()
-        .map(|v| v.clone())
-        .unwrap_or_default()
-}
-
-/// The ride's command rows while it runs.
-pub fn vehicle_menu() -> Option<[u16; 3]> {
-    VEHICLE_MENU_ON
-        .load(std::sync::atomic::Ordering::Relaxed)
-        .then_some(VEHICLE_MENU)
-}
-
-/// A ride command was chosen.
-pub fn vehicle_choose(command: u16) {
-    if let Ok(mut c) = VEHICLE_CHOSEN.lock() {
-        *c = Some(command);
-    }
-}
-
-/// The running minigame's start and the tick it started (its identity).
-static CURRENT: std::sync::Mutex<Option<(minigame::Start, u64)>> = std::sync::Mutex::new(None);
-
-/// The minigame the area started, if any, and the tick it started.
-pub fn current() -> Option<(minigame::Start, u64)> {
-    CURRENT.lock().ok().and_then(|c| *c)
-}
-
-static HOLDS_SORA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// A running course game (the escape, the ride) places Sora itself: the
-/// field's own movement leaves the pad alone.
-pub fn holds_sora() -> bool {
-    HOLDS_SORA.load(std::sync::atomic::Ordering::Relaxed) || super::pooh_room::active()
-}
+/// The vehicle's attacks this tick: key, attack, scene spheres (centre,
+/// radius). A Laser shot is one sphere; a Megalaser line is a row of them.
+pub type VehicleVolume = (u64, u16, Vec<(Vec3, f32)>);
+/// Keys of the Megalaser's lines (beam k, line l: `MEGA_KEY + 2k + l`).
+const MEGA_KEY: u64 = 0x8000_0000;
+/// The owner the reaction command manager hands a taken Megalaser back to.
+pub const RIDE_OWNER: u32 = 0xffff_0700;
 
 #[derive(Resource, Default)]
 pub struct Minigames {
@@ -198,6 +239,7 @@ fn start(
                 vehicle: Sidecar::default(),
                 shots: Vec::new(),
                 next_shot: 0,
+                drain_left: 0.,
             }
         }
         _ => Play::BaseOnly,
@@ -237,6 +279,7 @@ pub(super) fn vertical(degrees: f32) -> f32 {
 /// where he is.
 pub fn tick(
     mut games: ResMut<Minigames>,
+    mut link: ResMut<MinigameLink>,
     mut game: ResMut<Game>,
     area: Option<Res<AreaRes>>,
     mut gallery: ResMut<enemy_gallery::EnemyGallery>,
@@ -245,19 +288,14 @@ pub fn tick(
     let Some(area) = area else { return };
     let tick = game.tick;
     // The ride sets these again while it runs.
-    VEHICLE_MENU_ON.store(false, std::sync::atomic::Ordering::Relaxed);
-    if let Ok(mut v) = VEHICLE_VOLUMES.lock() {
-        v.clear();
-    }
+    link.vehicle_menu_on = false;
+    link.mega_offer = false;
+    link.vehicle_volumes.clear();
     if games.seen_loads != Some(area.loads) {
         games.seen_loads = Some(area.loads);
         games.run = None;
-        if let Ok(mut c) = CURRENT.lock() {
-            *c = None;
-        }
-        if let Ok(mut c) = ESCAPE_CARPET.lock() {
-            *c = None;
-        }
+        link.current = None;
+        link.escape_carpet = None;
         let missions = area.current.state.setup.missions.clone();
         let at = to_world(game.sora.player.position);
         for (id, name) in missions {
@@ -282,9 +320,7 @@ pub fn tick(
             if matches!(run.as_ref().map(|r| &r.play), Some(Play::Ride { .. })) {
                 vehicle_names(&mut game, &area, &gallery.source);
             }
-            if let Ok(mut c) = CURRENT.lock() {
-                *c = run.as_ref().map(|r| (s, r.started));
-            }
+            link.current = run.as_ref().map(|r| (s, r.started));
             games.run = run;
             break;
         }
@@ -293,7 +329,7 @@ pub fn tick(
         .run
         .as_ref()
         .is_some_and(|r| !matches!(r.play, Play::BaseOnly));
-    HOLDS_SORA.store(holds, std::sync::atomic::Ordering::Relaxed);
+    link.holds_sora = holds;
     if let Ok(mut c) = COURSE_CAMERA.lock() {
         *c = games.run.as_ref().and_then(|r| r.camera_world);
     }
@@ -304,7 +340,7 @@ pub fn tick(
         return;
     }
     run.base.camera_task();
-    let [x, y, magnitude] = controller::analog(game.pad_data.left);
+    let [x, y, magnitude] = controller::analog(game.input_queues.pad_data.left);
     let stick = Vec2::new(x, -y).normalize_or_zero() * magnitude;
     let mut signals = Vec::new();
     match &mut run.play {
@@ -334,9 +370,7 @@ pub fn tick(
             run.camera = Some(view(&camera, vertical(ESCAPE_FOV)));
             run.camera_world = Some(camera);
             game.sora.player.position = from_world(sora.pos).to_array();
-            if let Ok(mut c) = ESCAPE_CARPET.lock() {
-                *c = Some((carpet.pos, carpet.rot));
-            }
+            link.escape_carpet = Some((carpet.pos, carpet.rot));
         }
         Play::Ride {
             ride,
@@ -345,6 +379,7 @@ pub fn tick(
             vehicle,
             shots,
             next_shot,
+            drain_left,
         } => {
             // The dragon's script moves the rail (traps 5:28..5:32 on its
             // world's walker, the MG object's +0x110..+0x128): a move it
@@ -383,45 +418,104 @@ pub fn tick(
                         run.camera_world = Some(c.world);
                     }
                     RideEvent::SectionDone { section } => {
-                        // The host ends the walker's move once it arrived.
-                        for a in gallery.actors.iter_mut() {
-                            if let Some(b) = a.battle.as_mut()
-                                && let enemy_battle::Brain::Script(script) = &mut b.brain
-                            {
-                                let walker = script.eh22_mut();
-                                walker.moving = 0;
-                                walker.value = ride.time;
-                            }
-                        }
                         game.event(serde_json::json!({"event":"minigame_section_done",
                             "tick":tick,"section":section}));
                     }
                     _ => {}
                 }
             }
+            // The traps read the ride object itself (DAT_142b59840):
+            // `eh22_path_is_moving` its state +0x120 (FUN_140553ef0),
+            // `eh22_path_get_point` +0x118 (FUN_140553ec0). A play the
+            // script asks for (`eh22_path_play`, FUN_1405540d0) is only
+            // recorded until task A starts it, so the walker mirrors the
+            // ride after each tick instead of keeping its own copy.
+            for a in gallery.actors.iter_mut() {
+                if let Some(b) = a.battle.as_mut()
+                    && let enemy_battle::Brain::Script(script) = &mut b.brain
+                {
+                    let walker = script.eh22_mut();
+                    walker.moving = ride.state as i32;
+                    walker.current = ride.next_index;
+                    walker.next = ride.section;
+                    walker.value = ride.time;
+                }
+            }
             game.sora.player.position = from_world(*position).to_array();
             // The vehicle (B_EX270_SIDECAR's script rules): the deck's
             // command, the Laser volley's shots homing on the dragon.
-            VEHICLE_MENU_ON.store(true, std::sync::atomic::Ordering::Relaxed);
-            // `KH2RW_RIDE_TOUR=1` (unattended): Laser every 40 ticks from
-            // tick 100. [Tour setup.]
-            if std::env::var_os("KH2RW_RIDE_TOUR").is_some()
-                && tick >= 100
-                && tick.is_multiple_of(40)
+            link.vehicle_menu_on = true;
+            // `KH2RW_RIDE_TOUR=1` (unattended): from tick 100 Drain every 80
+            // ticks (as its effect ends) and a Laser volley between, which
+            // clears the spent gauge enemies so their point sends the next
+            // wave; an offered Megalaser is taken. [Tour setup.]
+            let tour = std::env::var_os("KH2RW_RIDE_TOUR").is_some();
+            // `KH2RW_RIDE_TOUR_BREAK=<ticks>`: every so many ticks the
+            // dragon's next part is left at 1 HP and struck once on its own
+            // target shape, so the break runs through the script's
+            // OBJ_DAMAGE (`sheet_hp(n) == 0` while W4256 is that part's
+            // phase) without the gauge. [Tour setup.]
+            let mut tour_hit = None;
+            if let Some(every) = std::env::var("KH2RW_RIDE_TOUR_BREAK")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+                .filter(|&n| n > 0)
+                && tick > 0
+                && tick.is_multiple_of(every)
             {
-                vehicle_choose(vehicle::CMD_LASER);
+                for a in gallery.actors.iter_mut() {
+                    let Some(b) = a.battle.as_mut() else { continue };
+                    let enemy_battle::Brain::Script(s) = &mut b.brain else {
+                        continue;
+                    };
+                    // The dragon: the boss whose sheet has the five parts.
+                    if !s.boss() || !s.part_pools().get(4).is_some_and(|p| p.1 > 0) {
+                        continue;
+                    }
+                    let Some(part) = s.wear_next_part() else {
+                        continue;
+                    };
+                    // Pool p is `sheet_hp(p + 1)`; its shape carries parts p + 1.
+                    let shape = b
+                        .pose
+                        .targets
+                        .iter()
+                        .find(|t| t.parts as usize == part + 1)
+                        .map(|t| (t.centre, t.radius));
+                    tour_hit = tour_hit.or(shape);
+                    game.event(serde_json::json!({"event":"ride_tour_break",
+                        "tick":tick,"actor":a.id,"pool":part,"shape":shape.is_some()}));
+                }
+            }
+            if tour && tick >= 100 {
+                match tick % 80 {
+                    0 => link.vehicle_choose(vehicle::CMD_DRAIN),
+                    40 => link.vehicle_choose(vehicle::CMD_LASER),
+                    _ => {}
+                }
             }
             let mut fired = Vec::new();
-            if let Some(cmd) = VEHICLE_CHOSEN.lock().ok().and_then(|mut c| c.take()) {
+            let mut chosen = link.vehicle_chosen.take();
+            if std::mem::take(&mut link.mega_taken) {
+                chosen = Some(vehicle::CMD_MEGALASER);
+            }
+            if let Some(cmd) = chosen {
                 fired.extend(vehicle.command(cmd));
                 game.event(
                     serde_json::json!({"event":"vehicle_command","tick":tick,"command":cmd}),
                 );
             }
-            fired.extend(vehicle.step(0., 1.));
+            // `trap_mission_get_gauge_ratio(0)` (word 2784): the mission's
+            // Energy gauge, which the enemies' shots the Drain takes fill
+            // (EH_G_EX290 word 4434, `mission_add_gauge(5, 0)`).
+            let team = super::enemy_script::fighters_teamwork();
+            let ratio = team.lock().map_or(0., |t| t.gauge_ratio(0));
+            fired.extend(vehicle.step(ratio, 1.));
+            // Sora's facing (`obj_dir(player)`: his yaw from the rail's z
+            // column, ACTION_EH_SIDECAR slot 7), level.
             let forward = {
                 let m = ride.cur;
-                Vec3::new(m[2][0], m[2][1], m[2][2]).normalize_or(Vec3::Z)
+                Vec3::new(m[2][0], 0., m[2][2]).normalize_or(Vec3::Z)
             };
             for e in fired {
                 match e {
@@ -432,27 +526,86 @@ pub fn tick(
                         // a fixed spread over the volley.
                         let k = (*next_shot % 3) as f32 / 2.;
                         let jitter = lo + (hi - lo) * k;
-                        let dir = Quat::from_rotation_y(jitter) * forward;
+                        // Word 297: `-obj_dir(player)` turned by the jitter;
+                        // the shot then turns to its target (word 1105).
+                        let dir = Quat::from_rotation_y(jitter) * -forward;
                         let shot = Shot::new(*position, dir.to_array());
                         shots.push((*next_shot, shot));
                         *next_shot += 1;
                         game.event(serde_json::json!({"event":"vehicle_shot","tick":tick}));
                     }
+                    SidecarEvent::OfferMegalaser => {
+                        link.mega_offer = true;
+                        if tour {
+                            link.ride_taken();
+                        }
+                    }
+                    SidecarEvent::DrainStart => {
+                        *drain_left = vehicle::DRAIN_LIFE;
+                        game.event(serde_json::json!({"event":"vehicle_event",
+                            "tick":tick,"what":"DrainStart"}));
+                    }
+                    // L2536: `mission_set_gauge_ratio(0.0, 0)`.
+                    SidecarEvent::GaugeReset => {
+                        if let Ok(mut t) = team.lock()
+                            && t.gauge(0).is_some()
+                        {
+                            t.set_gauge(0, 0.);
+                        }
+                        game.event(serde_json::json!({"event":"vehicle_event",
+                            "tick":tick,"what":"GaugeReset"}));
+                    }
                     other => game.event(serde_json::json!({"event":"vehicle_event",
                         "tick":tick,"what":format!("{other:?}")})),
                 }
             }
-            // The shots home on the nearest target shape of the battle
-            // actors (the dragon's parts, posed this tick) [I: the script's
-            // homing target is not traced].
+            // The shared block's Drain flag (+32) while effect 6 lives; a
+            // shot it took (+36) is cleared as the vehicle's OBJ_MAIN does
+            // (word 2808) [its effects 7 and 8 are not drawn].
+            if let Ok(mut t) = team.lock() {
+                let on = u32::from(*drain_left > 0.);
+                let bytes = vehicle::SHARED_BYTES + 1;
+                if let Some(w) = t.block_word(vehicle::SHARED_KEY, bytes, vehicle::DRAIN_FLAG) {
+                    *w = on;
+                }
+                // Word 5263: the vehicle copies its own object reference to
+                // +16, on which the enemies start their absorb effect 14
+                // (EH_G_EX290 word 4382). The vehicle is no object of the
+                // scripts' world here, so Sora's reference stands in [I: the
+                // machine shares his place, ACTION_EH_SIDECAR_MACHINE slot 7;
+                // effect 14 has no container of his to come from].
+                if let Some(w) = t.block_word(vehicle::SHARED_KEY, bytes, vehicle::VEHICLE_REF + 4)
+                {
+                    *w = enemy::world::PLAYER_HANDLE;
+                }
+                let took = t
+                    .block_word(vehicle::SHARED_KEY, bytes, vehicle::ABSORBED_FLAG)
+                    .filter(|w| on == 1 && **w != 0)
+                    .map(|w| *w = 0)
+                    .is_some();
+                if took {
+                    game.event(serde_json::json!({"event":"vehicle_absorbed","tick":tick,
+                        "gauge":t.gauge(0).map(|g| g.value)}));
+                }
+            }
+            *drain_left = (*drain_left - 1.).max(0.);
+            // The Laser's searcher (word 393, type 3, 500..5000): the
+            // nearest target shape of a battle actor in range [I: the
+            // searcher's own order and its angle test are not read]; with
+            // none, the shot aims at the vehicle's position + its facing
+            // x 100000 (words 686..723), the machine's yaw being pi
+            // (ACTION_EH_SIDECAR_MACHINE slot 7): engine -Z.
             let here = from_world(*position);
+            let (lo, hi) = vehicle::SEARCH_RANGE;
             let dragon = gallery
                 .actors
                 .iter()
                 .filter_map(|a| a.battle.as_ref())
                 .flat_map(|b| b.pose.targets.iter().map(|t| t.centre))
+                .filter(|c| (lo..=hi).contains(&c.distance(here)))
                 .min_by(|a, b| a.distance(here).total_cmp(&b.distance(here)))
-                .map(|p| to_world(p.to_array()));
+                .map(|p| to_world(p.to_array()))
+                .or(Some([position[0], position[1], position[2] - 100_000.]));
             // `step` wants the unit vector to the target; it says when the
             // shot ends (90 frames, or a hit).
             shots.retain_mut(|(_, s)| {
@@ -470,12 +623,76 @@ pub fn tick(
                 game.event(serde_json::json!({"event":"vehicle_shot_at","tick":tick,
                     "pos":s.pos,"age":s.age,"speed":s.speed,"to_dragon":d,"dragon":dragon,"sora":*position}));
             }
-            if let Ok(mut v) = VEHICLE_VOLUMES.lock() {
-                *v = shots
+            // `KH2RW_RIDE_LOOK=1` (debug): the view turns from the rail's eye
+            // to the dragon's tail shape, to see whether it draws.
+            if std::env::var_os("KH2RW_RIDE_LOOK").is_some()
+                && let Some(t) = gallery
+                    .actors
                     .iter()
-                    .map(|(k, s)| (*k, SHOT_ATTACK, from_world(s.pos), SHOT_RADIUS))
-                    .collect();
+                    .filter_map(|a| a.battle.as_ref())
+                    .flat_map(|b| b.pose.targets.iter())
+                    .find(|t| t.parts == 1)
+                && let Some(v) = run.camera.as_mut()
+            {
+                v.target = t.centre;
             }
+            if std::env::var_os("KH2RW_RIDE_DEBUG").is_some() && tick.is_multiple_of(10) {
+                let eye = from_world([ride.cur[3][0], ride.cur[3][1], ride.cur[3][2]]);
+                let actors: Vec<_> = gallery
+                    .actors
+                    .iter()
+                    .filter(|a| a.battle.is_some())
+                    .map(|a| {
+                        let b = a.battle.as_ref().unwrap();
+                        let near = b
+                            .pose
+                            .targets
+                            .iter()
+                            .map(|t| (t.centre.distance(here), t.centre.distance(eye)))
+                            .fold((f32::MAX, f32::MAX), |m, d| (m.0.min(d.0), m.1.min(d.1)));
+                        let pools = match &b.brain {
+                            enemy_battle::Brain::Script(s) => s.part_pools(),
+                            _ => Vec::new(),
+                        };
+                        serde_json::json!({"id":a.id,"entry":a.entry,"pos":a.position.to_array(),"pools":pools,
+                        "yaw":a.yaw,"motion":a.motion_choice,"frame":a.frame,
+                        "near_sora":near.0,"near_eye":near.1,
+                        "targets":b.pose.targets.iter().map(|t| (t.centre.to_array(),t.radius,t.parts,t.height,t.shape,t.group)).collect::<Vec<_>>()})
+                    })
+                    .collect();
+                game.event(
+                    serde_json::json!({"event":"ride_debug","tick":tick,"here":here.to_array(),
+                    "rail_x":ride.cur[0],"rail_y":ride.cur[1],"rail_z":ride.cur[2],
+                    "eye":eye.to_array(),"section":ride.section,"time":ride.time,"actors":actors}),
+                );
+            }
+            // The Megalaser's two beams (word 2226 each): from the vehicle
+            // [I: effect 10's place on it is not read; Sora's, which the
+            // machine shares], along Sora's facing turned by the sweep.
+            let mut beams = Vec::new();
+            if let Some(turns) = vehicle.beam_turns() {
+                for (k, turn) in turns.into_iter().enumerate() {
+                    let dir = Quat::from_rotation_y(turn) * forward;
+                    let lines = Sidecar::beam_lines(*position, dir.to_array());
+                    for (l, (from, to, radius, atkp)) in lines.into_iter().enumerate() {
+                        let (a, b) = (from_world(from), from_world(to));
+                        let n = ((a.distance(b) / (radius * 0.5)).ceil() as usize).max(1);
+                        let spheres = (0..=n)
+                            .map(|i| (a.lerp(b, i as f32 / n as f32), radius))
+                            .collect();
+                        beams.push((MEGA_KEY + 2 * k as u64 + l as u64, atkp, spheres));
+                    }
+                }
+            }
+            link.vehicle_volumes = shots
+                .iter()
+                .map(|(k, s)| (*k, SHOT_ATTACK, vec![(from_world(s.pos), SHOT_RADIUS)]))
+                .chain(beams)
+                .chain(
+                    tour_hit
+                        .map(|(c, r)| (MEGA_KEY + 16, vehicle::ATK_MEGALASER_BEAM.0, vec![(c, r)])),
+                )
+                .collect();
         }
         Play::BaseOnly => {}
     }
@@ -486,7 +703,7 @@ pub fn tick(
     // The escape raises 0x15 every second tick past its last frame, and the
     // course keeps running until the mission hands the area on.
     for signal in signals {
-        game.mission_signals.push((signal as i32, 0));
+        game.world_signals.mission_signals.push((signal as i32, 0));
         if run.ended {
             continue;
         }

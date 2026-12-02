@@ -1,7 +1,14 @@
 //! Skinned poses: skins, bone matrices, the clip poses evaluated when shown,
 //! the motion clip lookup and the Keyblade's held pose.
 
-use super::*;
+use super::character_kit;
+use super::room_sound::WEAPON_BANK;
+use super::room_spawn::world_matrices;
+use super::room_state::Game;
+use bevy::prelude::*;
+use data::motion;
+use player::Clip;
+use std::sync::Arc;
 
 /// What a joint-space blend of two shown poses needs: the actor's skinning
 /// and parents, and the joint carrying the Keyblade.
@@ -15,7 +22,15 @@ pub struct Skin {
     pub weapon_joint: usize,
     /// The bones a motion drives (`motion_eval::evaluate_shared`).
     pub shared_bones: usize,
+    /// The object's foot table (FUN_1403c8070: its collision entries of
+    /// kind 10 and 11), for the leg chains' place on the ground.
+    pub feet: Vec<data::motion_eval::Foot>,
 }
+
+/// Where a chain's target goes on the ground: the foot, the target with the
+/// motion's root removed (as the pose is shown) and the middle joint's
+/// length; the placed target in the same space, or none for no ground.
+pub type PlaceFoot<'a> = &'a dyn Fn(&data::motion_eval::Foot, Vec3, f32) -> Option<Vec3>;
 
 /// A few bones' matrices at one frame, the bones shared across a clip.
 #[derive(Clone)]
@@ -86,6 +101,9 @@ pub struct ClipPoses {
     /// The same for slot 1's Keyblade (a form's second), gated by its own
     /// bank (`form_blade_sound`).
     pub sounds2: Vec<(u32, u32)>,
+    /// The actor motion's range trigger 0x17: (start, end, texture animation
+    /// number), in clip ticks (`face_animation`).
+    pub faces: Vec<(u32, u32, u16)>,
 }
 
 impl ClipPoses {
@@ -171,6 +189,21 @@ impl ClipPoses {
         Option<Vec<data::motion_eval::World>>,
         Vec<data::motion_eval::ChainTop>,
     ) {
+        self.bones_with_chains_on(f, None)
+    }
+
+    /// [`Self::bones_with_chains`] with the feet placed on the ground by
+    /// `place` (`motion_eval::Ground`), for an evaluated motion.
+    #[allow(clippy::type_complexity)]
+    pub fn bones_with_chains_on(
+        &self,
+        f: usize,
+        place: Option<PlaceFoot<'_>>,
+    ) -> (
+        Vec<Mat4>,
+        Option<Vec<data::motion_eval::World>>,
+        Vec<data::motion_eval::ChainTop>,
+    ) {
         if !self.frame_bones.is_empty() {
             return (
                 self.frame_bones[f.min(self.frame_bones.len() - 1)].clone(),
@@ -184,15 +217,31 @@ impl ClipPoses {
         let f = f.min(self.root.len().saturating_sub(1));
         let bones = &skin.skinning.bones;
         let key = (self.key_start as usize + f) as f32;
-        let Ok(evaluated) =
-            data::motion_eval::evaluate_shared(bones, motion, key, skin.shared_bones)
-        else {
+        let r = self.root[f].to_array();
+        // The evaluator's targets hold the motion's root; the pose is shown
+        // without it.
+        let rooted = |foot: &data::motion_eval::Foot, target: [f32; 3], shin: f32| {
+            let on = place?(foot, Vec3::from_array(target) - self.root[f], shin)?;
+            Some((on + self.root[f]).to_array())
+        };
+        let ground = place
+            .filter(|_| !skin.feet.is_empty())
+            .map(|_| data::motion_eval::Ground {
+                feet: &skin.feet,
+                place: &rooted,
+            });
+        let Ok(evaluated) = data::motion_eval::evaluate_shared_on(
+            bones,
+            motion,
+            key,
+            skin.shared_bones,
+            ground.as_ref(),
+        ) else {
             return (Vec::new(), None, Vec::new());
         };
         let Some(joints) = evaluated.joints.get(..skin.parents.len()) else {
             return (Vec::new(), None, Vec::new());
         };
-        let r = self.root[f].to_array();
         let rootless: Vec<data::motion_eval::World> = joints
             .iter()
             .map(|w| {
@@ -289,8 +338,9 @@ pub fn clip_for(
             }
             0 | 1 => clip.actionable.push((start, stop)),
             // Script windows (16..19), reaction offers (20), the partner's
-            // command (25) and the state (26).
-            16..=20 | 25 | 26 => {
+            // command (25), the state (26) and the hold (13, +0x18c bit 15:
+            // what is attached to him with flag 1 stays, FUN_1403b4980).
+            13 | 16..=20 | 25 | 26 => {
                 let p = record.parameters.first().copied().unwrap_or(0);
                 clip.windows.push((start, stop, record.trigger, p));
             }
@@ -302,6 +352,9 @@ pub fn clip_for(
             42 => clip.inertia.push((start, stop)),
             44 => clip.heavy.push((start, stop)),
             31 => clip.fixed.push((start, stop)),
+            // obj+0x18c bit 23 (FUN_14040d810 case 0x1d): no stepping off
+            // an edge (FUN_1403bab20).
+            29 => clip.no_edge.push((start, stop)),
             // 28 turns toward the lock-on target, 22 toward the command
             // target; one enemy here, so they are the same.
             28 | 22 => {
@@ -399,7 +452,11 @@ pub fn clip_for(
 /// The Keyblade's pose: its own motion while a limit has thrown it
 /// (Strike Raid's motion 235), else its holder's clip's at `frame`.
 pub fn keyblade_pose(game: &Game, clip: usize, frame: usize) -> Option<Vec<Vec3>> {
-    if let Some((slot, tick)) = game.party_limit.as_ref().and_then(|r| r.thrown_motion())
+    if let Some((slot, tick)) = game
+        .limits
+        .party_limit
+        .as_ref()
+        .and_then(|r| r.thrown_motion())
         && slot == usize::from(character_kit::THROWN_MOTION)
         && let Some(t) = game
             .drive
@@ -413,7 +470,11 @@ pub fn keyblade_pose(game: &Game, clip: usize, frame: usize) -> Option<Vec<Vec3>
 
 /// `keyblade_pose`'s bone matrices, for a Keyblade skinned on the GPU.
 pub fn keyblade_bones(game: &Game, clip: usize, frame: usize) -> Option<Vec<Mat4>> {
-    if let Some((slot, tick)) = game.party_limit.as_ref().and_then(|r| r.thrown_motion())
+    if let Some((slot, tick)) = game
+        .limits
+        .party_limit
+        .as_ref()
+        .and_then(|r| r.thrown_motion())
         && slot == usize::from(character_kit::THROWN_MOTION)
         && let Some(t) = game
             .drive
@@ -423,20 +484,4 @@ pub fn keyblade_bones(game: &Game, clip: usize, frame: usize) -> Option<Vec<Mat4
         return t.bones(tick);
     }
     game.clip_poses[clip].weapon_bones(0, frame)
-}
-
-/// The Keyblade's own pose at the end of this tick, which the next tick's
-/// effects anchor at its top (`spell_fx::Frames`). It was kept by `present`,
-/// so at frame rates under 60 a tick could read a pose two or more ticks
-/// old; kept here, every tick reads its predecessor's, as at 60 FPS.
-pub fn keep_weapon_pose(mut game: ResMut<Game>) {
-    let Some(&clip) = game.poses.get(&game.sora.player.pose_key()) else {
-        return;
-    };
-    let frame = game.sora.player.motion_frame(&game.clips) as usize;
-    if let Some(pose) = keyblade_pose(&game, clip, frame)
-        && pose != game.weapon_display
-    {
-        game.weapon_display = pose;
-    }
 }

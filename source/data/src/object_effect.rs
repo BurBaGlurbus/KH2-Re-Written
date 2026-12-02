@@ -18,17 +18,13 @@ fn invalid(m: &str) -> io::Error {
 }
 
 pub fn u32_at(b: &[u8], at: usize) -> io::Result<u32> {
-    b.get(at..at + 4)
-        .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
-        .ok_or_else(|| invalid("effect data truncated"))
+    crate::bytes::or_invalid(crate::bytes::u32_le(b, at), "effect data truncated")
 }
 pub fn i32_at(b: &[u8], at: usize) -> io::Result<i32> {
     u32_at(b, at).map(|v| v as i32)
 }
 pub fn i16_at(b: &[u8], at: usize) -> io::Result<i16> {
-    b.get(at..at + 2)
-        .map(|w| i16::from_le_bytes([w[0], w[1]]))
-        .ok_or_else(|| invalid("effect data truncated"))
+    crate::bytes::or_invalid(crate::bytes::i16_le(b, at), "effect data truncated")
 }
 pub fn f32_at(b: &[u8], at: usize) -> io::Result<f32> {
     u32_at(b, at).map(f32::from_bits)
@@ -748,6 +744,9 @@ pub fn read_dpd_file(library: &mut crate::path_lookup::Library, name: &str) -> i
 /// The GS pixel formats a DPD texture's header word +6 names.
 pub const PSMCT32: i16 = 0x00;
 pub const PSMT8: i16 = 0x13;
+/// Sixteen colours, two pixels a byte (low half first). No installed effect
+/// has one; effects brought over from the PS2 game by mods do.
+pub const PSMT4: i16 = 0x14;
 
 /// "TEX@" texture: 0x20-byte header, then the texels. PSMT8: w·h indices and
 /// a 256-colour CSM1 palette; PSMCT32 (eh_event_140.pax): w·h RGBA words,
@@ -759,10 +758,36 @@ fn read_texture(b: &[u8], t: usize) -> io::Result<DpdTexture> {
     let psm = i16_at(b, t + 6)?;
     let w = i16_at(b, t + 12)? as usize;
     let h = i16_at(b, t + 14)? as usize;
-    if !matches!(psm, PSMT8 | PSMCT32) || w == 0 || h == 0 || w > 1024 || h > 1024 {
-        return Err(invalid("DPD texture outside the PSMT8/PSMCT32 profile"));
+    if w == 0 || h == 0 || w > 1024 || h > 1024 {
+        return Err(invalid("DPD texture size outside 1..1024"));
     }
-    let (rgba, indices, palette) = if psm == PSMCT32 {
+    let (rgba, indices, palette) = if psm == PSMT4 {
+        let packed = b
+            .get(t + 0x20..t + 0x20 + (w * h).div_ceil(2))
+            .ok_or_else(|| invalid("DPD texture truncated"))?;
+        let colours = b
+            .get(t + 0x20 + packed.len()..t + 0x20 + packed.len() + 64)
+            .ok_or_else(|| invalid("DPD palette truncated"))?;
+        // One index a byte, and the sixteen colours where `decode_psmt8`
+        // looks them up (its index bits 3 and 4 swapped), so the picture
+        // reads as an 8-bit one from here on.
+        let pixels: Vec<u8> = packed
+            .iter()
+            .flat_map(|&byte| [byte & 15, byte >> 4])
+            .take(w * h)
+            .collect();
+        let mut palette = vec![0u8; 1024];
+        for (i, colour) in colours.as_chunks::<4>().0.iter().enumerate() {
+            let at = (i & 7) | ((i & 8) << 1);
+            palette[at * 4..at * 4 + 4].copy_from_slice(colour);
+        }
+        (decode_psmt8(&pixels, &palette), pixels, palette)
+    } else if !matches!(psm, PSMT8 | PSMCT32) {
+        // A format this reader has no decoder for: the PC game binds the
+        // remaster page by the texels' offset whatever the format word
+        // says, so the effect still reads; without a page it draws clear.
+        (vec![0u8; w * h * 4], Vec::new(), Vec::new())
+    } else if psm == PSMCT32 {
         let texels = b
             .get(t + 0x20..t + 0x20 + w * h * 4)
             .ok_or_else(|| invalid("DPD texture truncated"))?;

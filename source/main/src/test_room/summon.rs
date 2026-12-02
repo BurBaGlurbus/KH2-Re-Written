@@ -285,6 +285,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         .and_then(|s| s.rows.iter().find(|r| r.command == command).copied())
         .ok_or("no sumn row for the command")?;
     let cost = game
+        .limits
         .second_deck
         .as_ref()
         .and_then(|d| d.commands.get(&command))
@@ -314,10 +315,10 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
             // [I] The generator's state is the process's; the room's starts
             // at 1 for each summon.
             let mut rng = ScriptRandom::default();
-            game.summon_form = genie_pick(&mut rng, &forms);
+            game.summon_asks.summon_form = genie_pick(&mut rng, &forms);
         }
     } else if command == PETER_PAN {
-        game.summon_form = 1;
+        game.summon_asks.summon_form = 1;
     }
     // FUN_1403de610: the Summon Effects option (FUN_1402e4fa0); 2 plays the
     // event once per summon (DAT_142a24ed8, keyed by DAT_1409acdd5, read as
@@ -327,20 +328,20 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         .as_ref()
         .and_then(|s| s.rows.iter().position(|r| r.command == command))
         .unwrap_or(0) as u32;
-    let seen = game.summons_seen & 1 << index != 0;
+    let seen = game.summon_asks.summons_seen & 1 << index != 0;
     let appear = match game.config_flags >> 9 & 3 {
         1 => true,
         2 => !seen,
         _ => false,
     };
     if appear {
-        game.summons_seen |= 1 << index;
+        game.summon_asks.summons_seen |= 1 << index;
     }
     let wait = game
         .summons
         .as_ref()
         .map_or(0., |s| if appear { s.appear_wait } else { s.wait });
-    game.summon_serial += 1;
+    game.summon_asks.summon_serial += 1;
     game.summon = Some(Summoned {
         state: state::OUT,
         command,
@@ -353,7 +354,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         aside: None,
         stored: stored.clone(),
         called: tick,
-        serial: game.summon_serial,
+        serial: game.summon_asks.summon_serial,
         camera: None,
         view: None,
         task_over: false,
@@ -416,11 +417,12 @@ pub fn decide(game: &mut Game, tick: u64, record: Option<usize>) {
         return;
     }
     let time = game
+        .limits
         .second_deck
         .as_ref()
         .and_then(|d| d.commands.get(&cmd))
         .map_or(180., |c| f32::from(c.time));
-    let known = game.second_deck.as_ref().is_some_and(|d| {
+    let known = game.limits.second_deck.as_ref().is_some_and(|d| {
         d.limits
             .iter()
             .any(|l| l.command == cmd && l.members[1].wrapping_add(0x38) < 5)
@@ -446,6 +448,7 @@ pub fn decide(game: &mut Game, tick: u64, record: Option<usize>) {
 pub fn hud_values(game: &Game) -> Option<(usize, u16, f32, i32)> {
     let l = game.summon.as_ref()?.actor.as_ref()?.brain.limit_state()?;
     let k = game
+        .limits
         .party_limits
         .limits
         .iter()
@@ -806,18 +809,18 @@ pub fn tick(
     let game = &mut *game;
     let tick = game.tick.saturating_sub(1);
     // [Tour setup] Each summon of the tour starts from a full gauge.
-    if game.summon_tour {
+    if game.tours.summon {
         if let Some(k) = super::summon_tour::request(tick)
             && let Some(row) = game.summons.as_ref().and_then(|s| s.rows.get(k)).copied()
         {
             game.sora.player.drive.level = game.sora.player.drive.max;
-            game.summon_request = Some(row.command);
+            game.summon_asks.summon_request = Some(row.command);
         }
         if super::summon_tour::dismiss(tick) {
-            game.summon_dismiss = true;
+            game.summon_asks.summon_dismiss = true;
         }
     }
-    if let Some(cmd) = game.summon_request.take() {
+    if let Some(cmd) = game.summon_asks.summon_request.take() {
         // The summon decodes while Sora calls it (`prepare_ahead`).
         if let Some(row) = game
             .summons
@@ -830,7 +833,7 @@ pub fn tick(
             // FUN_140405440: element 0x13 of the system container
             // (FUN_1403f6590, 00effect) starts on Sora with the call
             // (FUN_1402c6b30) and is kept at his +0xe08.
-            Ok(()) => game.fx_calls.push(super::spell_fx::Call {
+            Ok(()) => game.fx_state.fx_calls.push(super::spell_fx::Call {
                 pax: fx.as_ref().and_then(|f| f.system.clone()),
                 fx: player::magic::Fx::Start {
                     key: CALL_FX_KEY,
@@ -844,7 +847,7 @@ pub fn tick(
             ),
         }
     }
-    if std::mem::take(&mut game.summon_dismiss) {
+    if std::mem::take(&mut game.summon_asks.summon_dismiss) {
         dismiss(game, tick);
     }
     let Some(mut s) = game.summon.take() else {
@@ -869,7 +872,7 @@ pub fn tick(
                     // FUN_1403de610: the call's effect ends at once before
                     // the `appear` event (FUN_1402be8a0), else it is let
                     // run out (FUN_1402be8f0 -> FUN_1402c2830).
-                    game.fx_calls.push(super::spell_fx::Call {
+                    game.fx_state.fx_calls.push(super::spell_fx::Call {
                         pax: fx.as_ref().and_then(|f| f.system.clone()),
                         fx: if s.appear {
                             player::magic::Fx::Kill(CALL_FX_KEY)
@@ -901,6 +904,8 @@ pub fn tick(
         let velocity = a.sora_velocity(game.sora.player.position);
         a.brain.facts = super::enemy_script::HostFacts {
             battle: super::second_deck::battle(game),
+            balloons: [(0, 0); 4],
+            area_cost_rest: game.world_signals.area_cost_rest,
             drive_time: game.sora.player.drive.time,
             // FUN_1403de460 sets DAT_1409acdd7 for Peter Pan (0x132).
             tink: s.command == 0x132,
@@ -922,14 +927,17 @@ pub fn tick(
             enemy_radius: super::party_limit::room_enemy_radius(game).unwrap_or(0.),
             player_air: game.sora.player.in_air(),
             player_star: false,
+            lock_range: None,
             player_centre: super::SORA_OBJ[2],
-            player_zone: game.sora_zone,
+            player_zone: game.world_signals.sora_zone,
             // The limit scene plays its own stand-in of Sora.
             player_ranges: None,
+            player_holds: None,
             player_motion: None,
             player_obj: None,
             partner_obj: None,
             partner: None,
+            party_rest: [None; 2],
             tutorial_open: false,
             event_running: super::mickey::event_current(game),
             player_pulses: None,
@@ -962,13 +970,14 @@ pub fn tick(
         }
         a.sora_hp = hp;
         // A form picked from the deck goes to Genie (trigger 11).
-        if let Some(cmd) = game.genie_command.take() {
+        if let Some(cmd) = game.summon_asks.genie_command.take() {
             a.brain.command(cmd, 0, None);
             game.event(serde_json::json!({"event":"genie_command","tick":tick,"command":cmd}));
         }
         // The room's effect update as the script's effect tests see it.
         a.brain.fx.tick = tick;
         a.brain.fx.live = game
+            .fx_state
             .fx_live
             .iter()
             .filter(|(k, _)| **k >> 56 == 1)
@@ -994,7 +1003,7 @@ pub fn tick(
         start_cameras(game, a, &mut s.camera, tick);
         play_sounds(game, a, s.serial, tick);
         if let Some(form) = a.brain.genie_form.take() {
-            game.summon_form = form;
+            game.summon_asks.summon_form = form;
             game.event(serde_json::json!({"event":"genie_form","tick":tick,"form":form}));
         }
         // `reraise` captures Sora: motion 252, then idle.
@@ -1058,12 +1067,12 @@ pub fn tick(
                     .and_then(|rt| super::enemy_targets(rt).first().map(|t| t.centre))
                     .unwrap_or(feet)
             });
-            let lock =
-                game.pad.pressed & 0x800 != 0 || game.summon_tour && super::summon_tour::lock(tick);
+            let lock = game.input_queues.pad.pressed & 0x800 != 0
+                || game.tours.summon && super::summon_tour::lock(tick);
             if lock {
                 a.aim_lock = enemy.is_some();
                 a.aim_recenter = a.aim_lock;
-            } else if game.pad.held & 0x3c_0000 != 0 {
+            } else if game.input_queues.pad.held & 0x3c_0000 != 0 {
                 a.aim_lock = false;
             }
             let aim = match enemy.filter(|_| a.aim_lock) {
@@ -1181,7 +1190,8 @@ pub fn tick(
     // The camera event's frame: its base follows its object, and at its
     // EndFrame the field camera has the view again.
     if let Some(c) = s.camera.as_mut() {
-        let step = crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.game_speed;
+        let step = crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32
+            * game.battle_rules.game_speed;
         let sora = (
             game.sora.player.yaw,
             Vec3::from_array(game.sora.player.position),
@@ -1293,11 +1303,13 @@ fn carry_out_requests(
         match name {
             "func_screen_whiteout" => {
                 let n = (f32::from_bits(words[0]) / 2.0) as i32;
-                game.screen_fade.fade_out(n.max(0) as u32, true);
+                game.screen_state
+                    .screen_fade
+                    .fade_out(n.max(0) as u32, true);
             }
             "func_screen_whitein" => {
                 let n = (f32::from_bits(words[0]) / 2.0) as i32;
-                game.screen_fade.fade_in(n.max(0) as u32, true);
+                game.screen_state.screen_fade.fade_in(n.max(0) as u32, true);
             }
             "camera_reset" => rig.recenter_queued = true,
             "obj_show_picture" => {
@@ -1518,18 +1530,21 @@ fn want_archives(game: &Game, objects: &[u32]) {
 fn play_sounds(game: &mut Game, a: &mut Actor, serial: u64, tick: u64) {
     let key = VOICE_KEY | serial;
     let (position, yaw) = (a.position(), a.yaw());
-    game.actor_poses.insert(key, (position, yaw));
+    game.actor_state.actor_poses.insert(key, (position, yaw));
     let reports = a.brain.take_reports();
     // The place is given in the engine's frame (y down).
     for &(id, [x, y, z]) in &reports.sounds {
         if let Ok(id) = u32::try_from(id) {
-            game.sound_at.push((id, "summon_script_se", [x, -y, -z]));
+            game.sound_requests
+                .sound_at
+                .push((id, "summon_script_se", [x, -y, -z]));
         }
     }
-    let bank = game.enemy_voice_banks.get(&a.entry).copied();
+    let bank = game.sound_requests.enemy_voice_banks.get(&a.entry).copied();
     for &(id, priority) in &reports.voices {
         let taken = match (bank, u32::try_from(id)) {
             (Some(bank), Ok(line)) => game
+                .sound_requests
                 .enemy_voice_slots
                 .entry(key)
                 .or_default()
@@ -1612,7 +1627,9 @@ fn play_effects(game: &mut Game, a: &mut Actor) {
                 super::drive_room::object_pax(&mut library, name).map(Arc::new)
             })
             .clone();
-        game.fx_calls.push(super::spell_fx::Call { pax, fx });
+        game.fx_state
+            .fx_calls
+            .push(super::spell_fx::Call { pax, fx });
     }
 }
 
@@ -1661,7 +1678,7 @@ fn spawn(
             &game.world,
             game.sora.player.position,
             &mut rng,
-            &mut game.summon_octant,
+            &mut game.summon_asks.summon_octant,
         )
     };
     let yaw = (game.sora.player.position[0] - at[0]).atan2(game.sora.player.position[2] - at[2]);
@@ -1706,7 +1723,7 @@ fn spawn(
         );
     }
     brain.set_capture_holds(holds.clone());
-    if let Some(d) = game.second_deck.as_ref() {
+    if let Some(d) = game.limits.second_deck.as_ref() {
         brain.set_commands(
             d.commands
                 .iter()
@@ -1715,9 +1732,9 @@ fn spawn(
         );
     }
     if command == GENIE {
-        brain.set_genie_form(genie_form_command(game.summon_form));
+        brain.set_genie_form(genie_form_command(game.summon_asks.summon_form));
     }
-    if std::env::var_os("KH2_SUMMON_TRACE").is_some() {
+    if visual::env::is_set("KH2_SUMMON_TRACE") {
         brain.trace();
     }
     brain.player_yaw = game.sora.player.yaw;
@@ -1764,7 +1781,7 @@ fn spawn(
         sound_scan: None,
         entry: object.object_id,
         in_limit: false,
-        traced: std::env::var_os("KH2_SUMMON_TRACE").is_some(),
+        traced: visual::env::is_set("KH2_SUMMON_TRACE"),
         made: Default::default(),
         made_absent: Default::default(),
         flight_spec: flight.map(|w| {
@@ -2014,6 +2031,7 @@ fn land_attacks(game: &mut Game, a: &mut Actor, tick: u64) {
                 slot,
                 id,
                 extra,
+                group: -1,
                 serial,
                 position: enemy_at,
                 previous: None,
@@ -2066,7 +2084,7 @@ fn land_attacks(game: &mut Game, a: &mut Actor, tick: u64) {
             key,
             facing,
             tick,
-            (&mut game.sound_at, None),
+            (&mut game.sound_requests.sound_at, None),
             &mut game.log,
         );
         if landed.is_some() {
@@ -2167,7 +2185,7 @@ fn land_swings(game: &mut Game, a: &mut Actor, tick: u64) {
                 key,
                 facing,
                 tick,
-                (&mut game.sound_at, None),
+                (&mut game.sound_requests.sound_at, None),
                 &mut game.log,
             );
             if landed.is_some() {
@@ -2235,7 +2253,7 @@ fn finish(game: &mut Game, s: Summoned, tick: u64) {
     let key = VOICE_KEY | s.serial;
     game.clear_slot_sounds(super::motion_sound::Owner::Summon);
     game.forget_actor(key);
-    game.actor_poses.remove(&key);
+    game.actor_state.actor_poses.remove(&key);
     game.event(serde_json::json!({"event":"summon_end","tick":tick,"command":s.command}));
 }
 

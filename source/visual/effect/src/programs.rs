@@ -98,6 +98,7 @@ pub(crate) fn has_update(kind: u32) -> bool {
                 | KE_TH_RES16
                 | KE_TH_RES16X4
                 | KE_TH_RES32
+                | models::DRAW_MDL
                 | models::DRAW_MDL3
                 | models::DRAW_MDL_SEMI3
                 | models::SNO_MDL_DTT_NORM
@@ -116,6 +117,7 @@ pub(crate) fn has_draw(kind: u32) -> bool {
                 | MEGA_BIRTH_MODEL
                 | crate::model_filter::KIND
                 | models::VT_MIME
+                | models::DRAW_MDL
                 | models::DRAW_MDL3
                 | models::DRAW_MDL_TS3
                 | models::DRAW_MDL_SEMI3
@@ -486,6 +488,7 @@ pub(crate) fn draw(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx) {
         k if crate::lens::draws(k) => crate::lens::draw(p, cursor, part, ctx),
         k if crate::refraction::handles(k) => crate::refraction::draw(p, cursor, part, ctx),
         models::VT_MIME
+        | models::DRAW_MDL
         | models::DRAW_MDL3
         | models::DRAW_MDL_TS3
         | models::DRAW_MDL_SEMI3

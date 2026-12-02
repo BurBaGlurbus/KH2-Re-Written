@@ -207,8 +207,11 @@ impl Catalog {
             // boss type as proof of Heartless/Nobody species.
             // The objects a boss's fight searches for only in such a fight
             // (`enemy_battle::supported`).
-            let gimmick =
-                matches!(object.object_type, 8 | 13 | 23) && super::enemy_battle::fight_objects();
+            let gimmick = matches!(object.object_type, 8 | 13 | 23)
+                && (super::enemy_battle::fight_objects()
+                    || super::enemy_battle::field_gimmick(&String::from_utf8_lossy(
+                        &object.model_name,
+                    )));
             if !matches!(object.object_type, 3 | 4 | 12 | 21)
                 && !gimmick
                 && !journal.iter().any(|j| j.object == object.object_id)
@@ -346,14 +349,11 @@ pub fn load_entry_kind(source: &ProbeSource, entry: &Entry) -> Result<Kind> {
         .iter()
         .filter(|e| e.entry_type == 7)
         .collect();
-    let material_issue = if textures.is_empty() {
+    // A container whose first word is -1 holds two skins (Hades, the Dark
+    // Thorn, M_EX500, Hercules' battle models): the texture reader takes the
+    // first (T990), so such a model loads textured like any other.
+    let material_issue: Option<String> = if textures.is_empty() {
         Some("Source has no type-7 tim_ material; geometry-only preview".into())
-    } else if textures.len() == 1
-        && textures[0].name_bytes == *b"tim_"
-        && textures[0].size >= 36
-        && payload(&archive, textures[0])?[..4] == (-1i32).to_le_bytes()
-    {
-        Some("Source tim_ uses the disabled/custom -1 profile; its texture decoding is unsupported; geometry-only preview".into())
     } else {
         None
     };

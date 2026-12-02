@@ -11,34 +11,22 @@
 //! (cutscene::frame).
 use super::ActorRuntime;
 use super::load::{EffectFiles, EventCrowd, FrameTrigger};
+use crate::fx_host::layer_rank;
+use crate::fx_host::{Batch, BatchKey, ParsedModel};
 use ::effect::{Instance, ModelDraw, Quad, Rng, math::Mat};
 use bevy::prelude::*;
 use data::{
     event_script::Command,
-    object_effect::{self, Dpd, OmdHeader, OmdMesh, Pax},
+    object_effect::{Dpd, Pax},
 };
 use event::{Timeline, event_camera};
 use std::{collections::HashMap, sync::Arc};
-use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, model_alpha, report_missing};
-use visual::effect_mesh::{EffectMesh, EffectMeshes, Vertices, clear_batches};
+use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, report_missing};
+use visual::effect_mesh::{EffectMesh, EffectMeshes, clear_batches};
 
 /// An instance's draws of one kind with its DPD, PDATA texture mask and
 /// layer rank.
 type Drawn<T> = (Arc<Dpd>, [u8; 16], i8, Vec<T>);
-
-type ParsedModel = (OmdHeader, Vec<OmdMesh>);
-
-/// A batch's vertices, kept between ticks.
-type Batch = Vertices;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct BatchKey {
-    texture: Option<TexKey>,
-    blend: Blend,
-    repeat: bool,
-    /// Draw layer rank (pppRyjMngFlag): negative behind, positive in front.
-    layer: i8,
-}
 
 /// An effect that follows an actor: its bone's matrix (or the actor's own
 /// for bone 0x4000) times the element's local transform, every tick.
@@ -60,33 +48,14 @@ struct Pose {
     bones: Vec<Mat4>,
 }
 
-/// The exe's draw order key (FUN_1402c2720/c27a0, direction inferred):
-/// odd layers behind everything, even layers in front, 0 by depth.
-fn layer_rank(layer: u8) -> i8 {
-    match layer {
-        0 => 0,
-        v if v % 2 == 1 => -((v as i8 + 1) / 2),
-        v => (v / 2) as i8,
-    }
-}
-
 /// An actor's scene-space pose at `frame`, as the presenter poses it.
 fn actor_pose(actors: &[ActorRuntime], timeline: &Timeline, id: i16, frame: f32) -> Option<Pose> {
     let actor = actors.iter().find(|a| a.id == id)?;
     let state = timeline.actor_at(id, frame)?;
     let motion = actor.motions.get(&state.animation.name)?;
-    let motion_frame = state.animation.motion_start as f32 + state.elapsed;
-    let (_, end, fps, ret) = motion.frame_window().unwrap_or((0., 1., 30., 0.));
-    let motion_frame = if motion_frame > end && ret < end {
-        ret + (motion_frame - end) % (end - ret)
-    } else {
-        motion_frame.min(end)
-    };
-    let (pose, _) = actor
-        .model
-        .skinning
-        .sample_evaluated(motion, motion_frame * 60. / fps)
-        .ok()?;
+    // As the presenter poses it: the record's loop, then the file's own.
+    let sample = super::motion_sample(motion, state.animation.motion_frame(state.elapsed));
+    let (pose, _) = actor.model.skinning.sample_evaluated(motion, sample).ok()?;
     let bones = pose
         .matrix_bits
         .iter()
@@ -130,6 +99,14 @@ pub struct Fx {
     running: HashMap<i16, Running>,
     /// Effects the actors' motion triggers spawned (no EffectId handle).
     spawned_effects: Vec<Running>,
+    /// The map's effect container, its running elements by background
+    /// group, and the group mask they were last matched to.
+    map: Option<Arc<Pax>>,
+    map_effects: Vec<(u8, Running)>,
+    map_mask: Option<u64>,
+    /// The effect containers of the room's objects (the save points'),
+    /// whose elements run among `map_effects` under `OBJECT_GROUP`.
+    object_paxes: Vec<Arc<Pax>>,
     /// AttachEffect type 0: EffectId â†’ the actor it is bound to (+0x4c).
     bound: HashMap<i16, i16>,
     /// Actor â†’ PaxId of the container SeqEffect type 5 / 0 gave it
@@ -155,6 +132,10 @@ pub struct Fx {
     waves: Vec<(f32, f32)>,
     pub log: Vec<serde_json::Value>,
 }
+
+/// The group `map_effects` keeps a room object's effect under: no
+/// background group, so no group change ends it.
+const OBJECT_GROUP: u8 = u8::MAX;
 
 /// The event frame a script record waits for.
 fn script_frame(c: &Command) -> i16 {
@@ -192,6 +173,29 @@ impl Fx {
             .cloned()
             .collect();
         script.sort_by_key(script_frame);
+        // A save point's element 1 at its place, from the start (as the
+        // field starts it when the area loads, FUN_140418e30).
+        let mut object_paxes: Vec<Arc<Pax>> = Vec::new();
+        let mut object_effects = Vec::new();
+        for (at, pax) in &files.points {
+            let started = pax.elements.iter().find(|e| e.id == 1).and_then(|element| {
+                let dpx = pax.effect(element.effect_number)?;
+                let dpd = pax.dpds.get(dpx.dpd)?.clone();
+                let local = ::effect::instance_matrix([at.x, -at.y, -at.z], [0.; 3], element.scale);
+                let instance = Instance::new(dpd.clone(), dpx.pdata, local, element.start_wait)?;
+                Some(Running {
+                    instance,
+                    dpd,
+                    bind: None,
+                })
+            });
+            if let Some(running) = started {
+                object_effects.push((OBJECT_GROUP, running));
+            }
+            if !object_paxes.iter().any(|p| Arc::ptr_eq(p, pax)) {
+                object_paxes.push(pax.clone());
+            }
+        }
         Fx {
             paxes: files
                 .paxes
@@ -204,6 +208,10 @@ impl Fx {
             declared: HashMap::new(),
             running: HashMap::new(),
             spawned_effects: Vec::new(),
+            map: files.map.map(Arc::new),
+            map_effects: object_effects,
+            map_mask: None,
+            object_paxes,
             bound: HashMap::new(),
             containers: HashMap::new(),
             triggers: files.triggers,
@@ -377,7 +385,10 @@ impl Fx {
                 .map_or(30., |w| w.2);
             let to_ticks = 60. / fps;
             let start = state.animation.motion_start as f32 * to_ticks;
-            let now = (state.animation.motion_start as f32 + state.elapsed) * to_ticks;
+            // The record's loop (`Animation::motion_frame`) winds the time
+            // back; the triggers from the loop's start fire again then.
+            let now = state.animation.motion_frame(state.elapsed) * to_ticks;
+            let loop_from = state.animation.loop_start as f32 * to_ticks;
             let key = (actor.id, state.animation.start);
             // The controller starts at the animation's first motion tick.
             let before = self.trigger_time.insert(key, now).unwrap_or(start - 1.);
@@ -386,7 +397,13 @@ impl Fx {
             };
             let due: Vec<(u8, Vec<i16>, f32)> = list
                 .iter()
-                .filter(|t| t.frame > before && t.frame <= now)
+                .filter(|t| {
+                    if now < before {
+                        t.frame > loop_from && t.frame <= now
+                    } else {
+                        t.frame > before && t.frame <= now
+                    }
+                })
                 .map(|t| (t.id, t.parameters.clone(), t.frame))
                 .collect();
             for (id, parameters, at) in due {
@@ -407,9 +424,73 @@ impl Fx {
         }
     }
 
+    /// The map's elements follow the background groups (FUN_1402c7010 per
+    /// group bit, as `test_room::room_effects::start_map_effects`): a group
+    /// that comes on starts its elements, in table order, each at its own
+    /// placement; one that goes off loses them [I: at once; the field's
+    /// visibility tests and tints are not applied here].
+    fn map_groups(&mut self, mask: u64, frame: f32) {
+        let before = self.map_mask.unwrap_or(0);
+        if self.map_mask == Some(mask) {
+            return;
+        }
+        self.map_mask = Some(mask);
+        let Some(pax) = self.map.clone() else {
+            return;
+        };
+        let (mut started, mut ended) = (0usize, 0usize);
+        for bit in 0..64u8 {
+            let (was, on) = (before >> bit & 1 != 0, mask >> bit & 1 != 0);
+            if was && !on {
+                let count = self.map_effects.len();
+                self.map_effects.retain(|(group, _)| *group != bit);
+                ended += count - self.map_effects.len();
+            }
+            if on && !was {
+                for element in pax.elements.iter().filter(|e| e.group == bit) {
+                    let Some(dpx) = pax.effect(element.effect_number) else {
+                        continue;
+                    };
+                    let local = ::effect::instance_matrix(
+                        element.translation,
+                        element.rotation,
+                        element.scale,
+                    );
+                    let dpd = pax.dpds[dpx.dpd].clone();
+                    if let Some(instance) =
+                        Instance::new(dpd.clone(), dpx.pdata, local, element.start_wait)
+                    {
+                        self.map_effects.push((
+                            bit,
+                            Running {
+                                instance,
+                                dpd,
+                                bind: None,
+                            },
+                        ));
+                        started += 1;
+                    }
+                }
+            }
+        }
+        if started + ended > 0 {
+            self.log
+                .push(serde_json::json!({"event":"map_effects","frame":frame,
+                "started":started,"ended":ended,"running":self.map_effects.len(),
+                "elements":pax.elements.len()}));
+        }
+    }
+
     /// One 60 Hz tick: due script records and motion triggers, then every
     /// instance one game frame, converted to scene-space triangles.
-    pub(super) fn step(&mut self, frame: f32, timeline: &Timeline, actors: &[ActorRuntime]) {
+    pub(super) fn step(
+        &mut self,
+        frame: f32,
+        timeline: &Timeline,
+        actors: &[ActorRuntime],
+        bg_mask: u64,
+    ) {
+        self.map_groups(bg_mask, frame);
         while let Some(c) = self.script.get(self.next).cloned() {
             if script_frame(&c) as f32 > frame {
                 break;
@@ -495,6 +576,13 @@ impl Fx {
             }
         }
         self.spawned_effects = alive;
+        let mut alive = Vec::new();
+        for (group, mut r) in std::mem::take(&mut self.map_effects) {
+            if !step_one(&mut r, -2, &mut self.rng) {
+                alive.push((group, r));
+            }
+        }
+        self.map_effects = alive;
         // Each crowd stands from its SeqMob to the SeqLeave on its actor; a
         // crowd made again takes that make's fresh places (crowd_shots.rs).
         for c in &mut self.crowds {
@@ -547,11 +635,14 @@ impl Fx {
             );
         }
         self.waves.retain(|w| w.1 >= 0.);
+        // FUN_1404d7ed0's depth rule: a group whose +0xb byte is 0xff writes
+        // depth (all six of the townspeople's groups do).
+        let mut depth_quads = Vec::new();
         for c in &mut self.crowds {
             if !c.standing {
                 continue;
             }
-            let mut list = Vec::new();
+            let (mut list, mut deep) = (Vec::new(), Vec::new());
             for m in &mut c.members {
                 enemy::crowd::event_follow(m, c.at, c.yaw);
                 if m.alpha == 0 {
@@ -566,7 +657,12 @@ impl Fx {
                 m.frame = next;
                 let p = m.position;
                 let v = ::effect::math::apply(&view, [p[0], p[1], p[2], 1.]);
-                list.extend(
+                let sink = if c.sprites.writes_depth(m.sprite) {
+                    &mut deep
+                } else {
+                    &mut list
+                };
+                sink.extend(
                     c.sprites
                         .quads(&c.dpd, m.sprite, at, [v[0], v[1], v[2]], m.alpha),
                 );
@@ -575,12 +671,15 @@ impl Fx {
                 c.shown = true;
                 self.log
                     .push(serde_json::json!({"event":"event_crowd","actor":c.actor,
-                    "frame":frame,"made":c.frame,"spans":c.spans.len(),"members":c.members.len(),"quads":list.len(),
+                    "frame":frame,"made":c.frame,"spans":c.spans.len(),"members":c.members.len(),"quads":list.len() + deep.len(),
                     "at":c.at,"first":c.members.first().map(|m| m.position),
                     "draw_flags":c.sprites.flags,"depth_writers":c.sprites.depth_writers()}));
             }
             if !list.is_empty() {
                 quads.push((c.dpd.clone(), [0xff; 16], 0, list));
+            }
+            if !deep.is_empty() {
+                depth_quads.push((c.dpd.clone(), [0xff; 16], 0, deep));
             }
         }
         visual::refraction::publish(
@@ -589,10 +688,14 @@ impl Fx {
             self.running
                 .values()
                 .chain(&self.spawned_effects)
+                .chain(self.map_effects.iter().map(|(_, r)| r))
                 .map(|r| &r.instance),
         );
         let scene = |p: [f32; 3]| to_scene.transform_point3(Vec3::from_array(p)).to_array();
-        for (dpd, mask, layer, list) in quads {
+        let lists = quads.into_iter().map(|d| (d, false));
+        for ((dpd, mask, layer, list), depth_write) in
+            lists.chain(depth_quads.into_iter().map(|d| (d, true)))
+        {
             for q in list {
                 let Some(key) = TexKey::pick(&dpd, &mask, self.common.as_ref(), q.tex0) else {
                     let at = Arc::as_ptr(&dpd) as usize;
@@ -608,6 +711,7 @@ impl Fx {
                         blend,
                         repeat: true,
                         layer,
+                        depth_write,
                     })
                     .or_default();
                 let grade = |c: [f32; 4]| c.map(|v| v.clamp(0., 1.99));
@@ -636,76 +740,14 @@ impl Fx {
         layer: i8,
         scene: &impl Fn([f32; 3]) -> [f32; 3],
     ) {
-        // A depth-only draw writes no colour.
-        if d.depth_only {
-            return;
-        }
-        let cached = self
-            .models
-            .entry((Arc::as_ptr(dpd) as usize, d.model))
-            .or_insert_with(|| {
-                let m = dpd.models.get(&d.model)?;
-                let header = object_effect::omd_header(&dpd.bytes, m.hdr).ok()?;
-                let meshes = object_effect::omd_meshes(&dpd.bytes, m.hdr).ok()?;
-                Some((header, meshes))
-            });
-        let Some((header, meshes)) = cached.as_ref() else {
-            return;
+        let target = crate::fx_host::ModelTarget {
+            models: &mut self.models,
+            batches: &mut self.batches,
+            missing: &mut self.missing,
+            common: self.common.as_ref(),
+            label: "cutscene model",
         };
-        let vertex = |i: u16| -> Option<[f32; 3]> {
-            let v = match &d.vertices {
-                Some(o) => o.get(i as usize).copied(),
-                None => dpd.vertex(d.model, i),
-            }?;
-            let p = ::effect::math::apply(&d.a, [v[0] as f32, v[1] as f32, v[2] as f32, 1.]);
-            Some(scene([p[0], p[1], p[2]]))
-        };
-        let blend = Blend::of(model_alpha(header.alpha, d.mode));
-        let repeat = header.flags & 4 != 0;
-        let part = d.rgba.map(|c| c as f32 / 128.);
-        for mesh in meshes {
-            let texture = if mesh.textured {
-                let Some(t) = TexKey::pick(dpd, mask, self.common.as_ref(), mesh.tex0) else {
-                    let at = Arc::as_ptr(dpd) as usize;
-                    report_missing(&mut self.missing, at, mesh.tex0, "cutscene model");
-                    continue;
-                };
-                Some(t)
-            } else {
-                None
-            };
-            let shift = texture.map_or(4, |t| t.tw as u32 + 4).min(31);
-            let batch = self
-                .batches
-                .entry(BatchKey {
-                    texture,
-                    blend,
-                    repeat,
-                    layer,
-                })
-                .or_default();
-            for t in &mesh.triangles {
-                let [Some(a), Some(b), Some(c)] = t.index.map(vertex) else {
-                    continue;
-                };
-                for (k, point) in [a, b, c].iter().enumerate() {
-                    batch.positions.push(*point);
-                    let (u, v) = (t.uv[k][0] as i32, t.uv[k][1] as i32);
-                    let su = d.scroll[0] >> shift;
-                    let sv = d.scroll[1] >> (texture.map_or(4, |t| t.th as u32 + 4).min(31));
-                    batch.uvs.push([
-                        u.wrapping_add(su) as f32 / 4096.,
-                        v.wrapping_add(sv) as f32 / 4096.,
-                    ]);
-                    // VS 005: sat(vertex/255 Â· part/128) Â· 255/128.
-                    let c = t.colour[k];
-                    let out: [f32; 4] = std::array::from_fn(|i| {
-                        ((c[i] as f32 / 255.) * part[i]).min(1.) * (255. / 128.)
-                    });
-                    batch.colors.push(out);
-                }
-            }
-        }
+        crate::fx_host::model(target, dpd, mask, d, layer, scene);
     }
 
     fn image(&mut self, key: TexKey, repeat: bool, images: &mut Assets<Image>) -> Handle<Image> {
@@ -716,6 +758,8 @@ impl Fx {
             .values()
             .map(|r| &r.dpd)
             .chain(self.paxes.values().flat_map(|p| p.dpds.iter()))
+            .chain(self.map.iter().flat_map(|p| p.dpds.iter()))
+            .chain(self.object_paxes.iter().flat_map(|p| p.dpds.iter()))
             .chain(self.crowds.iter().map(|c| &c.dpd))
             .chain(self.common.as_ref())
             .find(|d| Arc::as_ptr(d) as usize == key.dpd)
@@ -748,12 +792,10 @@ pub fn present(
             Some(m) => m.clone(),
             None => {
                 let texture = key.texture.map(|t| fx.image(t, key.repeat, &mut images));
-                let m = materials.add(EffectMaterial::new(
-                    key.blend,
-                    texture,
-                    key.layer as f32 * 500.,
-                    true,
-                ));
+                let m = materials.add(
+                    EffectMaterial::new(key.blend, texture, key.layer as f32 * 500., true)
+                        .writing_depth(key.depth_write),
+                );
                 fx.materials.insert(*key, m.clone());
                 m
             }

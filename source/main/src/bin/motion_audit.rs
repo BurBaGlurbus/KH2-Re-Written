@@ -111,7 +111,7 @@ fn audit_motion(bones: &[model_skeleton::BoneRecord], m: &motion::InterpolatedMo
             _ => 0.,
         }
     };
-    let detail = std::env::var("AUDIT_DETAIL").ok();
+    let detail = visual::env::var("AUDIT_DETAIL").map(str::to_owned);
     let half = |b: &[u8], at: usize| i16::from_le_bytes([b[at], b[at + 1]]);
     let tables = detail.is_some().then(|| {
         json!({
@@ -206,7 +206,7 @@ fn run() -> Result<(), Error> {
             continue;
         }
         // UNIQUE_SETS=1: audit each motion set once, with its first model.
-        if std::env::var_os("UNIQUE_SETS").is_some() && !seen_sets.insert(anim.clone()) {
+        if visual::env::is_set("UNIQUE_SETS") && !seen_sets.insert(anim.clone()) {
             continue;
         }
         let model_bytes = match library.read(&format!("obj/{model}.mdlx")) {

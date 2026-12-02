@@ -7,12 +7,16 @@ use super::{
     enemy_catalog::{Catalog, Kind},
     spawn_model, spawn_skinned_model,
 };
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use data::{model_pose::ModelPose, motion, motion_eval, probe_source::ProbeSource};
 use std::sync::Arc;
 use visual::area_fog::{AddFogged, FogMaterial};
 
-pub const MAX_ACTORS: usize = 32;
+/// How many actors the gallery holds at once. [rewrite design: the engine's
+/// object list has no such cap; 64 fits the final ride's last phase, its
+/// gauge enemies beside the 20 EH_G_EX120 each napalm makes (#171)]
+pub const MAX_ACTORS: usize = 64;
 /// The playback speeds the preview steps through.
 pub const SPEEDS: [f32; 9] = [0.1, 0.25, 0.5, 0.75, 1., 1.5, 2., 3., 4.];
 const MAX_PENDING: usize = 32;
@@ -132,7 +136,7 @@ impl GalleryActor {
         let weight = battle
             .brain
             .blend_weight()
-            .filter(|_| std::env::var_os("KH2RW_ENEMY_NO_BLEND").is_none());
+            .filter(|_| !visual::env::is_set("KH2RW_ENEMY_NO_BLEND"));
         let serial = battle.brain.serial();
         let sampled = if forward_kinematics_only {
             self.shown_joints.clear();
@@ -578,6 +582,36 @@ impl EnemyGallery {
         self.status = "Inspection actor removed".into();
     }
 
+    /// The area's battle actors whose object is gone leave the list, as the
+    /// engine frees them (FUN_1403bfd30: a leaving object whose fade ran out
+    /// goes to its class's vt+0x38 and is marked for removal, `+0x120` bit
+    /// 28), so the list's places come back for later waves. Returns their
+    /// ids. Actors the area did not place (spawn serial 0) stay.
+    pub fn reap_gone(&mut self) -> Vec<u64> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < self.actors.len() {
+            let a = &self.actors[i];
+            if a.spawn_serial == 0 || !a.battle.as_ref().is_some_and(|b| b.brain.gone()) {
+                i += 1;
+                continue;
+            }
+            let actor = self.actors.remove(i);
+            self.pending.retain(
+                |request| !matches!(request, Request::Motion { actor: id, .. } if *id == actor.id),
+            );
+            self.garbage.push((actor.id, actor.root));
+            out.push(actor.id);
+        }
+        if self
+            .selected
+            .is_some_and(|s| !self.actors.iter().any(|a| a.id == s))
+        {
+            self.selected = self.actors.last().map(|a| a.id);
+        }
+        out
+    }
+
     pub fn clear(&mut self) {
         self.pending.clear();
         self.garbage
@@ -595,21 +629,52 @@ impl EnemyGallery {
     }
 }
 
+/// `service`'s system parameters.
+#[derive(SystemParam)]
+pub struct ServiceParams<'w, 's> {
+    commands: Commands<'w, 's>,
+    gallery: ResMut<'w, EnemyGallery>,
+    world: Option<Res<'w, SceneRoot>>,
+    area: Option<Res<'w, AreaRes>>,
+    parts: Query<
+        'w,
+        's,
+        (
+            &'static GalleryPart,
+            &'static Mesh3d,
+            &'static MeshMaterial3d<FogMaterial>,
+        ),
+    >,
+    skeletons: Query<
+        'w,
+        's,
+        (
+            &'static GallerySkeleton,
+            &'static Mesh3d,
+            &'static MeshMaterial3d<FogMaterial>,
+        ),
+    >,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<FogMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+    game: Option<ResMut<'w, super::Game>>,
+}
+
 /// Load requests run on the app thread through the validated source reader.
 /// Each spawn gets independent meshes; live actors of a kind share CPU data.
-#[allow(clippy::too_many_arguments)]
-pub fn service(
-    mut commands: Commands,
-    mut gallery: ResMut<EnemyGallery>,
-    world: Option<Res<SceneRoot>>,
-    area: Option<Res<AreaRes>>,
-    parts: Query<(&GalleryPart, &Mesh3d, &MeshMaterial3d<FogMaterial>)>,
-    skeletons: Query<(&GallerySkeleton, &Mesh3d, &MeshMaterial3d<FogMaterial>)>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<FogMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    mut game: Option<ResMut<super::Game>>,
-) {
+pub fn service(params: ServiceParams) {
+    let ServiceParams {
+        mut commands,
+        mut gallery,
+        world,
+        area,
+        parts,
+        skeletons,
+        mut meshes,
+        mut materials,
+        mut images,
+        mut game,
+    } = params;
     if let Some(world) = world.as_ref() {
         gallery.observe_location((
             world.0,

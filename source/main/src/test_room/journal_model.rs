@@ -2,9 +2,21 @@
 //! FUN_1402feb20): the page's object and its `_MEMO` motion are read off the
 //! main thread, posed each frame and rendered alone into their own target,
 //! which the journal pastes.
-use super::*;
+use super::camp_load::JournalSource;
+use super::camp_menu::CampRes;
+use super::outfit;
+use super::room_spawn::spawn_model;
+use bevy::camera::visibility::RenderLayers;
+use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+use bevy::prelude::*;
+use bevy::render::render_resource::TextureFormat;
+use bevy::render::view::NoIndirectDrawing;
+use data::probe_source::ProbeSource;
+use data::{model_inspection, motion, objentry};
 use data::{model_inspection::InspectionModel, motion::SelectedMotion, path_lookup::Library};
 use std::{sync::Arc, thread::JoinHandle};
+use visual::area_fog::{AddFogged, FogMaterial};
+use visual::overlay::Ui2dFrame;
 use visual::pause_menu::journal::{MODEL_REACH, MODEL_TARGET};
 
 /// Free of the camp's (3..6), the overlay's (7), the blur's (8..) and the

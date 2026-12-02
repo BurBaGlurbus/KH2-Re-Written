@@ -677,6 +677,9 @@ pub struct Follower {
     pub reaction: Option<party_hit::Reaction>,
     /// A knock-slide that has no reaction motion (reaction class 1).
     slide: Option<Knock>,
+    /// This tick's ground displacement so far (the walk, a knock-slide, the
+    /// motion's root delta), solved once at the tick's end.
+    ground_disp: [f32; 3],
     /// The jump of an air attack (and the fall after it).
     air: Option<party_hit::Airborne>,
     /// KO: the revive timer (obj+0xdc0) while the dead bit (obj+0x9b8 bit
@@ -790,6 +793,7 @@ impl Follower {
             fall: 0.,
             reaction: None,
             slide: None,
+            ground_disp: [0.; 3],
             air: None,
             down: None,
             laid: false,
@@ -838,6 +842,13 @@ impl Follower {
             item: None,
             hold: 0,
         });
+    }
+
+    /// A script's motion start on the member (its stand-in's): the
+    /// controller plays `motion` of the member's set with `blend`; the
+    /// member's own choices go on after it.
+    pub fn play_motion(&mut self, motion: u16, blend: f32) {
+        self.request = Some(Request::start(motion, blend, None));
     }
 
     /// The personality's follow distances and the member's highest jump
@@ -1396,6 +1407,17 @@ impl Follower {
         self.laid = false;
     }
 
+    /// An act script of this member's runs (a special with a script act):
+    /// what FUN_1403c5bd0 finds in the running acts' list (DAT_142a23a70,
+    /// filled by FUN_1403c5170 for a special) for a live party-class object.
+    /// [I] A KO'd member is taken as +0x6c8 bit 22 or not live.
+    pub fn act_running(&self) -> bool {
+        self.down.is_none()
+            && self
+                .attack
+                .is_some_and(|a| a.spell.is_some_and(|s| s.act().is_some()))
+    }
+
     /// One tick: finish or continue an attack, else choose one against the
     /// target, else approach the target or follow the leader; then the
     /// motion controller.
@@ -1406,6 +1428,27 @@ impl Follower {
         }
         self.step(records, scene);
         self.animate(scene);
+        self.solve_ground(scene);
+    }
+
+    /// Adds to this tick's ground displacement.
+    fn add_ground(&mut self, d: [f32; 3]) {
+        for (sum, v) in self.ground_disp.iter_mut().zip(d) {
+            *sum += v;
+        }
+    }
+
+    /// FUN_1403b9090's one solve a tick: the mode's ground displacement (the
+    /// walk, a knock-slide) and the motion's root delta, which FUN_1403b89a0
+    /// adds to the mode's, go through the map together.
+    fn solve_ground<W: World>(&mut self, scene: &Scene<W>) {
+        let d = std::mem::take(&mut self.ground_disp);
+        if d != [0.; 3] {
+            self.position = scene
+                .world
+                .collide(self.position, d, false, &scene.body)
+                .position;
+        }
     }
 
     /// The member's state for one tick (the think and the movement).
@@ -1416,12 +1459,7 @@ impl Follower {
         }
         if let Some(k) = self.slide.as_mut() {
             match k.step() {
-                Some(d) => {
-                    self.position = scene
-                        .world
-                        .collide(self.position, d, false, &scene.body)
-                        .position
-                }
+                Some(d) => self.add_ground(d),
                 None => self.slide = None,
             }
         }
@@ -1711,9 +1749,7 @@ impl Follower {
             let (x, z) = (wish[0] / len, wish[2] / len);
             let delta = wrap(x.atan2(z) - self.yaw);
             self.yaw = wrap(self.yaw + delta.clamp(-TURN, TURN));
-            let disp = [x * speed, 0., z * speed];
-            let moved = scene.world.collide(self.position, disp, false, &scene.body);
-            self.position = moved.position;
+            self.add_ground([x * speed, 0., z * speed]);
         }
     }
 
@@ -1797,7 +1833,7 @@ impl Follower {
     }
 
     /// The root translation of `motion` between two clock values, turned
-    /// by the facing and moved through the map.
+    /// by the facing, added to the tick's ground displacement.
     fn root_motion<W: World>(&mut self, motion: u16, from: f32, to: f32, scene: &Scene<W>) {
         let (s, c) = self.yaw.sin_cos();
         let m = (scene.root)(motion, to.max(0.) as u32);
@@ -1806,9 +1842,7 @@ impl Follower {
         if dx == 0. && dz == 0. {
             return;
         }
-        let disp = [dx * c + dz * s, 0., -dx * s + dz * c];
-        let moved = scene.world.collide(self.position, disp, false, &scene.body);
-        self.position = moved.position;
+        self.add_ground([dx * c + dz * s, 0., -dx * s + dz * c]);
     }
 
     /// The motion controller's tick (obj+0x158): the motion this tick's

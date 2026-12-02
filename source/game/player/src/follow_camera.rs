@@ -358,6 +358,9 @@ pub fn sphere_hit(spheres: &[Sphere], start: Vec3, end: Vec3) -> Option<Vec3> {
     hit
 }
 
+/// [Log] How many camera clips a dynamic sphere has cut since start.
+pub static SPHERE_CUTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// FUN_140164940 with the default push-off: the segment `from` -> `to` is
 /// first cut at the dynamic spheres (empty when no actor has any), then cast
 /// against the camera collision; on a hit the end moves to the hit point plus
@@ -382,6 +385,9 @@ pub fn clip_push(
     push: f32,
 ) -> Option<Vec3> {
     let cut = sphere_hit(spheres, from, to);
+    if cut.is_some() {
+        SPHERE_CUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
     let to = cut.unwrap_or(to);
     let Some(hit) = cast(from, to) else {
         return cut;
@@ -500,6 +506,10 @@ pub struct FollowCamera {
     pub aim_yaw: f32,
     /// Mode 5 or 8, started by the room's camera kind.
     pub special: Special,
+    /// The main camera's +0x40 (`camera_warp`, 1:193, FUN_140165bc0): on
+    /// the next update the view takes its goals at once (FUN_140166100 ->
+    /// FUN_140164d70), with nothing left to ease.
+    pub warp: bool,
 }
 
 /// The executable's angle wrap into [-pi, pi].
@@ -597,6 +607,7 @@ impl FollowCamera {
             aiming: false,
             aim_yaw: 0.,
             special: Special::None,
+            warp: false,
         };
         camera.place_targets(input.player_position, true);
         camera
@@ -759,10 +770,13 @@ impl FollowCamera {
     /// here). The eye target is placed from the anchor (FUN_1401772c0) and
     /// clipped with the 30 push-off; on a hit the frame's radius and yaw
     /// target go back and it is placed and clipped once more. Then the common
-    /// spring and mode 0's collision (FUN_140165700). [I] The update's
-    /// follow-object gate (class vt+0x78, FUN_1403a8e90 for Sora: mission,
-    /// event and object locks) is taken as open.
+    /// spring and mode 0's collision (FUN_140165700). The update first asks
+    /// the follow object's gate (class vt+0x78, FUN_1403a8e90 for Sora) and
+    /// does nothing while it is shut ([`CameraInput::follow_closed`]).
     fn tick_hang(&mut self, input: &CameraInput, gain: f32, cast: Cast, spheres: &[Sphere]) {
+        if input.follow_closed {
+            return;
+        }
         let Special::Hang { first, anchor } = self.special else {
             return;
         };
@@ -1261,6 +1275,16 @@ impl FollowCamera {
 
     /// FUN_140165700: the current look-at and eye ease toward their targets.
     fn spring_to_targets(&mut self, gain: f32) {
+        // FUN_140164d70: a warp takes the goals as they are (and their last
+        // values), so nothing eases this update or the next.
+        if self.warp {
+            self.warp = false;
+            self.look_at = self.look_at_target;
+            self.look_at_target_prev = self.look_at_target;
+            self.eye = self.eye_target;
+            self.eye_target_prev = self.eye_target;
+            return;
+        }
         self.look_at = spring(
             self.look_at,
             self.look_at_target,

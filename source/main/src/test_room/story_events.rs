@@ -20,9 +20,14 @@
 //! An event over a running field (`evtp` flags bit 0 clear) plays the same
 //! way [I]: the field stops while the event program runs and comes back in
 //! place, without 0x4c. In the game the field keeps running beneath it.
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_area::{AreaRes, Transition, start_area_job_with};
+use super::room_state::Game;
+use super::{Stage, game_save, party_room};
 use crate::area::{Fired, SignalJump};
+use bevy::prelude::*;
 use save::slots::field;
+use visual::fade::Fade;
 
 /// `evtp` rows whose flags bit 0 is clear play over the running field.
 const OVER_THE_FIELD: [i16; 6] = [11, 12, 13, 14, 15, 17];
@@ -52,7 +57,12 @@ fn event_name(name: u32) -> String {
 fn playable(jump: &Option<SignalJump>) -> bool {
     matches!(
         jump,
-        Some(SignalJump::Field { .. } | SignalJump::WorldMap(_)) | None
+        Some(
+            SignalJump::Field { .. }
+                | SignalJump::WorldMap(_)
+                | SignalJump::Ending
+                | SignalJump::EndMode
+        ) | None
     )
 }
 
@@ -101,7 +111,7 @@ pub fn tick(
     if *arrived == Some(a.loads) {
         // Signals raised in the area (FUN_1403aabe0 step 4), the mission
         // having had them first.
-        for (code, arg) in std::mem::take(&mut game.story_signals) {
+        for (code, arg) in std::mem::take(&mut game.world_signals.story_signals) {
             if a.transition.is_some() || OTHER_HANDLERS.contains(&code) {
                 continue;
             }
@@ -113,16 +123,16 @@ pub fn tick(
         }
         return;
     }
-    game.story_signals.clear();
+    game.world_signals.story_signals.clear();
     *arrived = Some(a.loads);
     // An event with no jump ended: the field is back in place (here a reload
     // at the place it left), Sora where he stood, and FUN_1403ac000's 0x4c
     // stands for the arrival's signal 0.
-    if let Some((position, yaw, end)) = game.story_resume.take() {
+    if let Some((position, yaw, end)) = game.world_signals.story_resume.take() {
         game.sora.player.position = position;
         game.sora.player.yaw = yaw;
         if end {
-            game.story_signals.push((EVENT_END, 0));
+            game.world_signals.story_signals.push((EVENT_END, 0));
         }
         let record = serde_json::json!({"event":"story_resume","tick":game.tick,
             "world":a.current.world,"area":a.current.area,"position":position});
@@ -140,18 +150,18 @@ pub fn tick(
         }
     }
     let Some(index) = ::area::script::find_entry(&a.current.state.setup.events, 0, 0) else {
-        game.event_skipped = false;
+        game.world_signals.event_skipped = false;
         return;
     };
     // FUN_1403a55b0: after a skipped event, an entry of mode 2 or 3 without
     // bits 0x40 and 0x80, in an area with no mission, fires with no event and
     // its jump follows at once; the chain stops at the first that can't.
-    let skip = game.event_skipped
+    let skip = game.world_signals.event_skipped
         && a.current.state.setup.missions.is_empty()
         && a.current.state.setup.events[index]
             .event
             .is_some_and(|(_, mode)| matches!(mode & 0x3f, 2 | 3) && mode & 0xc0 == 0);
-    game.event_skipped = skip;
+    game.world_signals.event_skipped = skip;
     run_entry(&mut game, &camp, a, index, 0, None, skip);
 }
 
@@ -238,6 +248,7 @@ fn run_entry(
         );
     }
     let name = event.filter(|_| !skip).map(|(name, _)| event_name(name));
+    let kept = entry.event.is_some_and(|(_, mode)| !takes_field(mode));
     // The jump is read when the event ends (FUN_1403ac750 case 9), after the
     // entry's flag: FUN_1403a46e0's redirect sees it.
     let jump = resolve(a);
@@ -299,7 +310,21 @@ fn run_entry(
             notice,
             Some(resume),
             false,
+            kept,
         );
+        return true;
+    }
+    // Kinds 5 and 6 leave the field for good: the ending screen, or the
+    // end of the game mode.
+    if let Some(j @ (SignalJump::Ending | SignalJump::EndMode)) = jump {
+        let event = name.map(|name| {
+            let code = ::area::progress::WORLDS
+                .get(here.0 as usize)
+                .copied()
+                .unwrap_or("zz");
+            format!("{code}:{}:{name}", here.1)
+        });
+        leave_mode(game, camp, a, j, event);
         return true;
     }
     // Kind 4: the world map beside its world (FUN_140154e20), after the
@@ -321,10 +346,11 @@ fn run_entry(
                     notice,
                     None,
                     true,
+                    kept,
                 );
             }
             None => {
-                game.party_notice = notice;
+                game.party_state.party_notice = notice;
                 game_save::jump_to_world_map(game, camp, Some(&*a));
             }
         }
@@ -355,13 +381,14 @@ fn run_entry(
                 notice,
                 None,
                 false,
+                kept,
             );
         }
         // No event: the jump as a gate's (FUN_1403a46e0 → FUN_140152990).
         None => {
             // [I] FUN_140152a90 waits for the camp: the notice opens as the
             // next room starts here, where no camp waits for the jump.
-            game.party_notice = notice;
+            game.party_state.party_notice = notice;
             // FUN_1403a46e0's mode from the jump's fade word (s5), then
             // FUN_140156520: bit 31 only stores the arrival, 1 fades out to
             // black and 2 to white over 15, 0 closes the iris.
@@ -393,6 +420,87 @@ fn run_entry(
         }
     }
     true
+}
+
+/// FUN_1403a46e0's kinds 5 and 6, after the entry's event when it has one
+/// (FUN_1403ac750 state 9 reads the jump as the event ends):
+/// - kind 5, FUN_1402e4950(0xf, -1): menu mode 0x0F, the ending screen
+///   (the `ending` part, on the hand-off save);
+/// - kind 6, FUN_140154dd0(0) -> FUN_140154ee0: the screen fades out over
+///   15 frames (FUN_140156ce0(fade, 0xf)), the task waits for the fade
+///   (state 4) and ends the game mode (FUN_140150a90's vtable +8): here the
+///   launcher's title.
+pub(super) fn leave_mode(
+    game: &mut Game,
+    c: &CampRes,
+    a: &AreaRes,
+    jump: SignalJump,
+    event: Option<String>,
+) {
+    let tick = game.tick;
+    let mut image = game_save::capture(game, c, Some(a));
+    image.seal();
+    let args = game.save.args.clone();
+    let unattended = game.unattended.autoplay.is_some() && !crate::save_files::chain_test();
+    let (root, manifest) = match (args.first(), args.get(1)) {
+        (Some(r), Some(m)) => (
+            r.to_string_lossy().into_owned(),
+            m.to_string_lossy().into_owned(),
+        ),
+        _ => (String::new(), String::new()),
+    };
+    let started = match (&jump, &event) {
+        _ if unattended || root.is_empty() => false,
+        (SignalJump::Ending, Some(ev)) => {
+            crate::save_files::write_handoff(&image).is_ok()
+                && crate::save_files::start_next(vec![
+                    "event".into(),
+                    root,
+                    manifest,
+                    "--event".into(),
+                    with_field_track(ev, a),
+                    "--party-save".into(),
+                    "--ending".into(),
+                ])
+        }
+        (SignalJump::Ending, None) => {
+            crate::save_files::write_handoff(&image).is_ok()
+                && crate::save_files::start_next(vec![
+                    "ending".into(),
+                    root,
+                    manifest,
+                    "--load-image".into(),
+                    crate::save_files::handoff_path()
+                        .to_string_lossy()
+                        .into_owned(),
+                ])
+        }
+        // [I] An event before kind 6 plays, then the title.
+        (_, Some(ev)) => crate::save_files::start_next(vec![
+            "event".into(),
+            root,
+            manifest,
+            "--event".into(),
+            with_field_track(ev, a),
+            "--then-title".into(),
+            String::new(),
+        ]),
+        (_, None) => {
+            game.screen_state.screen_fade.fade_out(15, false);
+            crate::host::handoff("Title")
+        }
+    };
+    if started {
+        // Kind 6's fade runs its 15 frames before the room closes.
+        let wait = if matches!(jump, SignalJump::EndMode) && event.is_none() {
+            15
+        } else {
+            0
+        };
+        game.limits.limit = Some(tick + wait);
+    }
+    game.event(serde_json::json!({"event":"story_leave_mode","tick":tick,
+        "jump":format!("{jump:?}"),"event_name":event,"started":started}));
 }
 
 /// How a jump leaves the field (FUN_140156520 by the mode).
@@ -431,6 +539,50 @@ fn jump_mode(word: i16) -> (Leave, Option<u8>) {
     (leave, arrival)
 }
 
+/// The event player's `--event` for `event` (`<world>:<area>:<name>`),
+/// with the field track that plays as it starts (`@<bgm>`).
+fn with_field_track(event: &str, a: &AreaRes) -> String {
+    let mut parts = event.split(':');
+    let world = parts
+        .next()
+        .and_then(|code| ::area::progress::WORLDS.iter().position(|w| *w == code));
+    let area = parts.next().and_then(|n| n.parse::<u8>().ok());
+    let here = (a.current.world, a.current.area);
+    match (world, area) {
+        (Some(w), Some(n)) => match a.source.field_track(w as u8, n, here) {
+            Some(bgm) => format!("{event}@{bgm}"),
+            None => event.to_owned(),
+        },
+        _ => event.to_owned(),
+    }
+}
+
+/// The programs of the room an event plays in, for the room's objects that
+/// stand in it (`--programs`): this room's own when the event is here (the
+/// entry's event starts in the room as it is, FUN_1403ac350; its jump is
+/// read when the event ends), the jump's for an event at the jump's place,
+/// none for an event somewhere else.
+fn event_programs(
+    event: &str,
+    a: &AreaRes,
+    jump: (u8, u8),
+    programs: [i16; 3],
+) -> Option<[i16; 3]> {
+    let mut parts = event.split(':');
+    let world = parts
+        .next()
+        .and_then(|code| ::area::progress::WORLDS.iter().position(|w| *w == code))?
+        as u8;
+    let area = parts.next().and_then(|n| n.parse::<u8>().ok())?;
+    if (world, area) == (a.current.world, a.current.area) {
+        Some(a.current.programs)
+    } else if (world, area) == jump {
+        Some(programs)
+    } else {
+        None
+    }
+}
+
 /// The image at the jump's place, and the event program, which starts the next
 /// field when it ends (`--then-room`).
 #[allow(clippy::too_many_arguments)]
@@ -444,6 +596,9 @@ fn start_event(
     notice: Option<([u8; 4], i16)>,
     resume: Option<String>,
     then_map: bool,
+    // The event plays over the running field (`takes_field` false): the
+    // room's save points stay in it (`--field-kept`).
+    kept: bool,
 ) {
     let mut image = game_save::capture(game, c, Some(a));
     // The last fight's jump to es program 51 (eh20 evt 74, signal 7): the
@@ -451,7 +606,7 @@ fn start_event(
     if (world, programs[0]) == crate::ending::CHAIN_START {
         image.seal();
         let args = game.save.args.clone();
-        let started = (game.autoplay.is_none() || crate::save_files::chain_test())
+        let started = (game.unattended.autoplay.is_none() || crate::save_files::chain_test())
             && crate::save_files::write_handoff(&image).is_ok()
             && match (args.first(), args.get(1)) {
                 (Some(root), Some(manifest)) => {
@@ -467,7 +622,7 @@ fn start_event(
                 _ => false,
             };
         if started {
-            game.limit = Some(game.tick);
+            game.limits.limit = Some(game.tick);
         }
         let tick = game.tick;
         game.event(
@@ -509,7 +664,7 @@ fn start_event(
             })
     };
     // An unattended run stops at the hand-over: its captures are the room's.
-    let started = (game.autoplay.is_none() || crate::save_files::chain_test())
+    let started = (game.unattended.autoplay.is_none() || crate::save_files::chain_test())
         && crate::save_files::write_handoff(&image).is_ok()
         && match (args.first(), args.get(1), &config) {
             (Some(root), Some(manifest), Some(config)) => crate::save_files::start_next(
@@ -518,7 +673,22 @@ fn start_event(
                     root.to_string_lossy().into_owned(),
                     manifest.to_string_lossy().into_owned(),
                     "--event".into(),
-                    event.to_owned(),
+                    with_field_track(event, a),
+                    "--party-save".into(),
+                ]
+                .into_iter()
+                .chain(
+                    event_programs(event, a, (world, number), programs)
+                        .into_iter()
+                        .flat_map(|p| {
+                            [
+                                "--programs".to_owned(),
+                                format!("{},{},{}", p[0], p[1], p[2]),
+                            ]
+                        }),
+                )
+                .chain(kept.then(|| "--field-kept".to_owned()))
+                .chain([
                     if then_map {
                         "--then-map"
                     } else {
@@ -526,8 +696,7 @@ fn start_event(
                     }
                     .into(),
                     config.to_string_lossy().into_owned(),
-                ]
-                .into_iter()
+                ])
                 .chain(notice.into_iter().flat_map(|(old, mode)| {
                     [
                         "--party-notice".to_owned(),
@@ -544,7 +713,7 @@ fn start_event(
             _ => false,
         };
     if started {
-        game.limit = Some(tick);
+        game.limits.limit = Some(tick);
     }
     game.event(
         serde_json::json!({"event":"story_event","tick":tick,"name":event,

@@ -1,0 +1,108 @@
+//! The clear sequence's first half: gb::GOAL_EVENT (object 0x14072bfe0,
+//! update FUN_140210730), from the battle phase 0xe that FUN_1402104b0
+//! starts when the stage reaches its goal (FUN_1401e8c80), up to the
+//! result screen (state 4), which the world map's result panel plays here.
+//!
+//! - State 0: the goal's effect (element 0x33 of the battle container,
+//!   FUN_1402c6b30) starts 3000 units ahead of the rail; the goal sound
+//!   (se997 #39, 0xf36af) plays.
+//! - States 1..3 carry the effect along the rail's frame each tick
+//!   (FUN_140210d30): its place is (0, 0, `ahead`) in the frame, its turn the
+//!   frame's, its scale 0.5; `ahead` falls by 20 a tick.
+//! - State 1, after 60 ticks: the ship takes its goal state (FUN_1401ffc00:
+//!   state 3) and the goal's HUD task starts (FUN_140231aa0).
+//! - State 2, when the timer passes 120 (it is not restarted on leaving
+//!   state 1, so 60 ticks after the ship's goal): the screen fades out over
+//!   60 ticks (FUN_14020f580).
+//! - State 3, after 30 ticks: the result screen's set-up (FUN_140210f20, the
+//!   field reset) and state 4.
+//!
+//! The timer (+0x18) counts `dt` and restarts at 0 on each change of state
+//! but the first.
+
+/// DAT_140623bd4, DAT_1405b5330, DAT_140623bcc: the waits of states 1, 2, 3.
+const SHIP_WAIT: f32 = 60.;
+const FADE_WAIT: f32 = 120.;
+const RESULT_WAIT: f32 = 30.;
+/// 0x453b8000: where the effect starts along the rail.
+pub const EFFECT_AHEAD: f32 = 3000.;
+/// DAT_1405b541c: its fall per tick; DAT_140623a4c its scale.
+const EFFECT_STEP: f32 = -20.;
+pub const EFFECT_SCALE: f32 = 0.5;
+/// The goal's element in the battle container.
+pub const EFFECT_ELEMENT: u16 = 0x33;
+/// FUN_140212650(0xf36af).
+pub const SOUND: u32 = 997_039;
+/// FUN_14020f580(DAT_140623bd4, 0, 1): the fade-out's ticks.
+pub const FADE_TICKS: f32 = 60.;
+
+/// What a tick of the sequence asks of the flight.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Step {
+    /// State 0: start the effect and play the sound.
+    Start,
+    /// States 1..3: the effect's place along the rail frame (before this
+    /// tick's fall).
+    Carry { ahead: f32 },
+    /// State 1 done: the ship's goal state and the goal HUD.
+    ShipGoal,
+    /// State 2 done: fade the screen out over [`FADE_TICKS`].
+    FadeOut,
+    /// State 3 done: the result screen takes over.
+    Result,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GoalEvent {
+    /// +0x1c.
+    pub state: u8,
+    /// +0x18.
+    pub timer: f32,
+    /// +0x10: the effect's distance ahead along the rail.
+    pub ahead: f32,
+}
+
+impl GoalEvent {
+    /// One update (FUN_140210730), states 0..3.
+    pub fn tick(&mut self, dt: f32) -> Vec<Step> {
+        let mut steps = Vec::new();
+        let changed = match self.state {
+            0 => {
+                self.ahead = EFFECT_AHEAD;
+                self.state = 1;
+                steps.push(Step::Start);
+                true
+            }
+            1..=3 => {
+                steps.push(Step::Carry { ahead: self.ahead });
+                self.ahead += dt * EFFECT_STEP;
+                let (wait, next, step) = match self.state {
+                    1 => (SHIP_WAIT, 2, Step::ShipGoal),
+                    2 => (FADE_WAIT, 3, Step::FadeOut),
+                    _ => (RESULT_WAIT, 4, Step::Result),
+                };
+                // Each moves on once the timer is past its wait. State 1's
+                // change keeps the timer running (it leaves through the
+                // default branch), so state 2 waits until 120 overall.
+                if wait < self.timer {
+                    self.state = next;
+                    steps.push(step);
+                    next != 2
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        if changed {
+            self.timer = 0.;
+        }
+        self.timer += dt;
+        steps
+    }
+
+    /// The result screen has taken over (state 4).
+    pub fn done(&self) -> bool {
+        self.state >= 4
+    }
+}

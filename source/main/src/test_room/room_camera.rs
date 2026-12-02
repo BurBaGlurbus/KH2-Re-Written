@@ -1,7 +1,17 @@
 //! The field camera: first-person and zoom rules, the ledge-hang camera,
 //! camera input and control, and the first-person fade.
 
-use super::*;
+use super::extension::hooks;
+use super::field_npcs::{TALK_FOV, Talk};
+use super::room_area::{from_world, to_world};
+use super::room_state::{CameraOnly, CameraRig, Game, SoraOrWeapon, WeaponPart};
+use super::{carpet_room, drive_room, settings_room, summon};
+use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::prelude::*;
+use player::follow_camera::CameraInput;
+use player::{Action, Clips, Player, follow_camera};
+use visual::area_fog::FogMaterial;
+use visual::input;
 
 /// FUN_1403ba300: first person is possible in a physics mode with flag bit 7
 /// (ground, air; not Quick Run's mode 0x10 or the glides' 0x11 / 0x12), with
@@ -40,7 +50,7 @@ pub(super) fn tour_zoom(tick: u64) -> bool {
     static RANGE: std::sync::OnceLock<Option<(u64, u64)>> = std::sync::OnceLock::new();
     RANGE
         .get_or_init(|| {
-            let v = std::env::var("KH2RW_TOUR_ZOOM").ok()?;
+            let v = visual::env::var("KH2RW_TOUR_ZOOM").map(str::to_owned)?;
             let (a, b) = v.split_once('-')?;
             Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
         })
@@ -60,7 +70,7 @@ pub(super) struct TourHang {
 pub(super) fn tour_hang() -> Option<TourHang> {
     static HANG: std::sync::OnceLock<Option<TourHang>> = std::sync::OnceLock::new();
     *HANG.get_or_init(|| {
-        let v = std::env::var("KH2RW_TOUR_HANG").ok()?;
+        let v = visual::env::var("KH2RW_TOUR_HANG").map(str::to_owned)?;
         let n: Vec<f32> = v
             .split(',')
             .map(|s| s.trim().parse().ok())
@@ -77,17 +87,118 @@ pub(super) fn tour_hang() -> Option<TourHang> {
     })
 }
 
+/// `KH2RW_TOUR_VIEWS` [tour aid]: places to drop Sora, `[x, y, z, yaw]`.
+fn tour_views() -> &'static [[f32; 4]] {
+    static VIEWS: std::sync::OnceLock<Vec<[f32; 4]>> = std::sync::OnceLock::new();
+    VIEWS.get_or_init(|| {
+        std::env::var("KH2RW_TOUR_VIEWS")
+            .unwrap_or_default()
+            .split(';')
+            .filter_map(|v| {
+                let n: Vec<f32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+                n.try_into().ok()
+            })
+            .collect()
+    })
+}
+
+/// `KH2RW_TOUR_RIDE=<tick>,<actor>[,<stick from>]` [tour aid]: when the
+/// ride tour drops Sora onto an actor's meshes, which actor, and from when
+/// the stick pushes forward.
+pub(super) fn tour_ride() -> Option<(u64, u64, Option<u64>)> {
+    static RIDE: std::sync::OnceLock<Option<(u64, u64, Option<u64>)>> = std::sync::OnceLock::new();
+    *RIDE.get_or_init(|| {
+        let v = visual::env::var("KH2RW_TOUR_RIDE").map(str::to_owned)?;
+        let n: Vec<u64> = v
+            .split(',')
+            .map(|s| s.trim().parse().ok())
+            .collect::<Option<_>>()?;
+        match n[..] {
+            [tick, actor] => Some((tick, actor, None)),
+            [tick, actor, from] => Some((tick, actor, Some(from))),
+            _ => None,
+        }
+    })
+}
+
+/// [Tour aid] A ride tour (`KH2RW_TOUR_RIDE`) has dropped Sora: from then on
+/// the enemy-combat tour neither attacks, casts, guards nor places him.
+pub(super) fn ride_tour_holds(tick: u64) -> bool {
+    tour_ride().is_some_and(|(at, _, _)| tick >= at)
+}
+
+/// FUN_1403b58c0 for Sora: the centre of the first live HEAD entry (kind
+/// 0x11) of his collision list, else that of his TARGET entry
+/// (FUN_1403bdde0), scene side, placed by FUN_1403c9c00
+/// ([`drive_fx::sora_entry_point`]). Only asked for while Sora hangs.
+pub(super) fn hang_point(game: &Game) -> Option<Vec3> {
+    if !game.sora.player.hang_camera() {
+        return None;
+    }
+    let centre = |e: &data::object_collision::Entry| super::drive_fx::sora_entry_point(game, e);
+    game.target_state
+        .player_head_shape
+        .as_ref()
+        .and_then(centre)
+        .or_else(|| {
+            game.target_state
+                .player_target_shape
+                .as_ref()
+                .and_then(centre)
+        })
+        .filter(|p| p.is_finite())
+}
+
 /// Camera mode 6 follows Sora's ledge hang (FUN_14040efa0 enters it,
 /// FUN_14040ee70 / FUN_14040ef20 end it), with a `ledge_hang` log event at
 /// each change.
 pub(super) fn follow_hang(game: &mut Game, camera: &mut follow_camera::FollowCamera) {
+    // [Tour aid] after the hang tour's drop the camera swings behind Sora,
+    // so a run can frame one spot the same way each time.
+    // `KH2RW_TOUR_VIEWS=x,y,z,yaw;...` drops him at each place in turn,
+    // every 120 ticks from tick 100 (capture 100 ticks after each drop).
+    let views = tour_views();
+    // With them, `KH2RW_TOUR_BODY=<model>` (P_EX110: Roxas) puts Sora in that
+    // body at tick 5.
+    if game.tick == 5
+        && !views.is_empty()
+        && let Ok(model) = std::env::var("KH2RW_TOUR_BODY")
+        && let Some(id) = game.drive.as_ref().and_then(|d| {
+            d.src
+                .outfits
+                .iter()
+                .find(|o| o.model == model)
+                .map(|o| o.object_id)
+        })
+    {
+        drive_room::set_outfit(game, Some(id));
+    }
+    let at = game.tick.checked_sub(100).filter(|t| t % 120 == 0);
+    if let Some(v) = at.and_then(|t| views.get((t / 120) as usize)) {
+        game.sora.player.tour_drop(v[..3].try_into().unwrap(), v[3]);
+    }
+    let dropped = tour_hang().map(|t| t.drop).or_else(|| {
+        (!views.is_empty() && game.tick >= 100).then(|| game.tick - (game.tick - 100) % 120)
+    });
+    if let Some(drop) = dropped
+        && (drop + 1..drop + 30).contains(&game.tick)
+    {
+        let yaw = game.sora.player.yaw;
+        let behind = follow_camera::behind(to_world([yaw.sin(), 0., yaw.cos()]));
+        camera.yaw = behind;
+        camera.yaw_target = behind;
+    }
     let hanging = game.sora.player.hang_camera();
     let was = matches!(camera.special, follow_camera::Special::Hang { .. });
     if hanging == was {
         if was && game.tick.is_multiple_of(30) {
+            let anchor = match camera.special {
+                follow_camera::Special::Hang { anchor, .. } => Some(anchor),
+                _ => None,
+            };
             let record = serde_json::json!({"event":"camera_mode","tick":game.tick,
                 "mode":camera.mode_number(),"eye":camera.eye,"look_at":camera.look_at,
-                "radius":camera.radius,"yaw":camera.yaw});
+                "radius":camera.radius,"yaw":camera.yaw,"anchor":anchor});
             game.event(record);
         }
         return;
@@ -97,11 +208,12 @@ pub(super) fn follow_hang(game: &mut Game, camera: &mut follow_camera::FollowCam
     } else {
         camera.leave_hang();
     }
+    let point = hang_point(game).map(|v| v.to_array());
     let p = &game.sora.player;
     let record = serde_json::json!({"event":"ledge_hang","tick":game.tick,
         "hanging":hanging,"climbing":p.hang.is_some_and(|h| h.climbing),
         "polygon":p.hang.map(|h| h.polygon),"action":format!("{:?}", p.action),
-        "position":p.position,"yaw":p.yaw,"camera_mode":camera.mode_number()});
+        "position":p.position,"yaw":p.yaw,"camera_mode":camera.mode_number(),"point":point,"head_bone":game.target_state.player_head_shape.map(|e| e.bone)});
     game.event(record);
 }
 
@@ -192,7 +304,7 @@ pub fn camera_control(
     rig.mouse_gain = controls.bindings.mouse_gain() * settings.current.camera_factor();
     // The party-animation tour frames Donald and Goofy from the follow
     // camera's side, close enough to see their motions.
-    let party_view = (game.party_anim_tour && game.party.len() >= 2).then(|| {
+    let party_view = (game.tours.party_anim && game.party.len() >= 2).then(|| {
         let a = Vec3::from_array(game.party[0].follower.position);
         let b = Vec3::from_array(game.party[1].follower.position);
         let centre = (a + b) * 0.5 + Vec3::Y * 60.;
@@ -226,10 +338,11 @@ pub fn camera_control(
     let extra_view = (hooks().camera_view)(&game, fov).or(rig.extra_view);
 
     let (pose, fov) = match game
+        .screen_state
         .overlay_camera
-        .or(game.mickey_camera)
-        .or(game.chest_camera)
-        .or(game.limit_camera)
+        .or(game.screen_state.mickey_camera)
+        .or(game.screen_state.chest_camera)
+        .or(game.screen_state.limit_camera)
         .or_else(|| summon::camera_view(&game))
         .or(extra_view)
     {
@@ -248,10 +361,32 @@ pub fn camera_control(
             pose.rotate_local_z(v.roll);
             (pose, v.fov)
         }
-        None => (
-            Transform::from_translation(eye).looking_at(look_at, Vec3::Y),
-            fov,
-        ),
+        None => {
+            // A created move's camera (`move_runner`): turned toward the
+            // locked target, shaken across the view. [rewrite design]
+            let (turn, shake) = game.screen_state.move_camera;
+            let mut look = look_at;
+            let mut eye = eye;
+            if turn > 0.
+                && let Some(t) = game.target_state.selected_target.or_else(|| {
+                    let e = &game.enemy.as_ref()?.enemy;
+                    Some([e.position[0], e.position[1] + 60., e.position[2]])
+                })
+            {
+                look = look.lerp(Vec3::from_array(t), turn);
+            }
+            if shake != [0.; 2] {
+                let forward = (look - eye).normalize_or(Vec3::Z);
+                let side = forward.cross(Vec3::Y).normalize_or(Vec3::X);
+                let by = side * shake[0] + Vec3::Y * shake[1];
+                eye += by;
+                look += by;
+            }
+            (
+                Transform::from_translation(eye).looking_at(look, Vec3::Y),
+                fov,
+            )
+        }
     };
     if let Ok((mut transform, mut projection)) = camera.single_mut() {
         *transform = pose;

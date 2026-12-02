@@ -16,7 +16,10 @@
 //! The heal (FUN_1403c04c0 for characters 1 to 15, FUN_1403c2040,
 //! FUN_1403c0860): MP back to its maximum with any MP Charge dropped, and HP
 //! back to its maximum.
-use super::*;
+use super::drive_room;
+use super::room_area::AreaRes;
+use super::room_state::Game;
+use bevy::prelude::*;
 
 /// Antiform's form index (`DAT_1409acdd4`).
 const ANTIFORM: u8 = 6;

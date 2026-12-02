@@ -387,6 +387,17 @@ pub trait Env {
     fn pick_target(&self, _kind: i32, _from: Vec3) -> Option<u32> {
         None
     }
+    /// SSTM +0x4c (DAT_142ae5760): the lock-on range target search kind 4
+    /// measures in (FUN_1403bea30). `None`: the host has no SSTM.
+    fn lock_range(&self) -> Option<f32> {
+        None
+    }
+    /// The object's automatic-target parameters (its obj+0x150 record,
+    /// +0x5c..+0x70) for target search kind 6 (FUN_1403be4b0). `None`: the
+    /// host gives none for the object.
+    fn target_params(&self, _object: u32) -> Option<player::targeting::Params> {
+        None
+    }
     fn is_culled(&self, _position: Vec3) -> bool {
         false
     }
@@ -408,6 +419,12 @@ pub trait Env {
     }
     fn tutorial_open(&self) -> bool {
         false
+    }
+    /// A message window's state (its +0xa0: 3 when its last page has been
+    /// read), by the handle `message_open` gave; `None` when the host keeps
+    /// no such window.
+    fn message_state(&self, _handle: u32) -> Option<u8> {
+        None
     }
     fn area_world(&self) -> i32 {
         0
@@ -448,6 +465,11 @@ pub trait Env {
     fn player_motion_ranges(&self) -> Option<(u8, Option<u16>)> {
         None
     }
+    /// Whether Sora's motion holds range 13 on this tick's frame (+0x18c
+    /// bit 15), when the host plays him.
+    fn player_motion_holds(&self) -> Option<bool> {
+        None
+    }
     /// Sora's motion id (+0x180; a captured motion's is the captor's slot)
     /// and whether it has played out, when the host plays him.
     fn player_motion(&self) -> Option<(u32, bool)> {
@@ -463,6 +485,11 @@ pub trait Env {
     /// character id (objentry +0x4c; Riku is 13).
     fn partner(&self) -> Option<(crate::sysobj::Vec3, f32, u16)> {
         None
+    }
+    /// Party list entry `n` (FUN_1403c3270(n)), as [`Self::partner`] is
+    /// entry 0.
+    fn party_member(&self, n: u32) -> Option<(crate::sysobj::Vec3, f32, u16)> {
+        if n == 0 { self.partner() } else { None }
     }
     /// How many ticks the camera `name` of object entry `entry` runs (its
     /// archive's BAR type 22 entry, to its EndFrame), when the host has it.

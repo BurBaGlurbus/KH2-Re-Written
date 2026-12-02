@@ -39,6 +39,8 @@ pub struct PlayerParam {
     pub lock_step: f32,
     /// +0x6c: invincibility after a hit.
     pub hit_invincible: f32,
+    /// +0x64: a heal prize's HP (FUN_1401ffc60).
+    pub heal: i32,
 }
 
 fn f32_at(b: &[u8], o: usize) -> Option<f32> {
@@ -77,6 +79,7 @@ impl PlayerParam {
             dodge_roll: f(0x48)?,
             lock_step: f(0x60)?,
             hit_invincible: f(0x6c)?,
+            heal: i32_at(r, 0x64)?,
         })
     }
 
@@ -187,6 +190,71 @@ pub struct Ship {
     /// Flag 0x4000: rolling; 0x80: a dodge runs.
     pub rolling: bool,
     pub dodging: bool,
+    /// Enemy shots that struck, and their damage in all ([U] the ship's HP,
+    /// FUN_14052e5d0 over the chosen ship's blocks into obj+0x570, is not
+    /// read).
+    pub hits_taken: u32,
+    pub damage_taken: i32,
+    /// obj+0x570: the HP, when the ship's blueprint was read.
+    pub hp: Option<Hp>,
+    /// Flag 0x400000, set at the goal: enemy shots do nothing.
+    pub goal_guard: bool,
+}
+
+/// The ship's HP (obj+0x570 + 8 / +0xc).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Hp {
+    pub hp: f32,
+    pub max: i32,
+    /// +0x50: the last hit's kind (FUN_140225e60: 2 light, 3, 4 heavy).
+    pub kind: u8,
+}
+
+/// DAT_1406239f8, DAT_1405b1d8c and DAT_140623a28: the hit kinds' and the
+/// low-HP warning's shares of the maximum.
+pub const HIT_LIGHT: f32 = 0.1;
+pub const HIT_HEAVY: f32 = 0.4;
+pub const LOW_HP: f32 = 0.3;
+
+impl Hp {
+    /// FUN_140225d00 from zero: at least 1.
+    pub fn new(sum: i32) -> Self {
+        let max = sum.max(1);
+        Hp {
+            hp: max as f32,
+            max,
+            kind: 0,
+        }
+    }
+
+    /// FUN_140225e60: false once the HP is gone.
+    pub fn damage(&mut self, damage: i32) -> bool {
+        let light = (self.max as f32 * HIT_LIGHT) as i32;
+        self.kind = if damage < light {
+            2
+        } else {
+            3 + u8::from((self.max as f32 * HIT_HEAVY) as i32 <= damage)
+        };
+        self.hp -= damage as f32;
+        if self.hp <= 0. {
+            self.hp = 0.;
+            return false;
+        }
+        true
+    }
+
+    /// FUN_1402265e0: HP back (at least 1), to the maximum; the last
+    /// change's kind (+0x50) is 1.
+    pub fn heal(&mut self, amount: f32) {
+        let amount = if amount <= 0. { 1. } else { amount };
+        self.hp = (self.hp + amount).min(self.max as f32);
+        self.kind = 1;
+    }
+
+    /// FUN_140226260.
+    pub fn low(&self) -> bool {
+        self.hp <= self.max as f32 * LOW_HP
+    }
 }
 
 /// FUN_140225f10 / FUN_140226120: a stat's factor, `stat / 100 + 1`
@@ -211,15 +279,43 @@ impl Ship {
         self.state = State::Playing;
     }
 
+    /// FUN_1402104b0 at the goal: unless the ship is destroyed, flags
+    /// 0x400000 (hits do nothing, FUN_1401ff340) and 0x200000
+    /// (FUN_1401ff830).
+    pub fn guard_for_goal(&mut self) {
+        if self.state != State::Dead {
+            self.goal_guard = true;
+        }
+    }
+
+    /// FUN_1401ffc00: the goal state (3). [U] A ship in the knock-back's
+    /// state 5 first recovers (FUN_140200150); the rewrite has no state 5.
+    pub fn reach_goal(&mut self) {
+        if self.state == State::Playing {
+            self.state = State::Goal;
+        }
+    }
+
     /// FUN_1401fd1e0 case 2 for one tick with default stats (speed and
     /// dodge stat 0, no slow-down source) in field mode 0: the dodge
     /// (FUN_1401fe860), the move (FUN_1401ffe80) into the box
     /// (FUN_1401e9b00), the bank (FUN_1401fd930), the roll (FUN_1401fda40)
     /// and the invincibility clock; then the field's z decay (FUN_1401e94a0).
+    ///
+    /// In the goal state (case 3) the stick and buttons are not read; the
+    /// ship first glides back toward the box's middle (field +0x80 negated,
+    /// normalised, times dt · min(1.5, length / 50), through FUN_1401e9b00),
+    /// then the dodge's fall-off, the bank and the roll run as in play.
     pub fn tick(&mut self, p: &PlayerParam, pad: &Pad, dt: f32) {
-        if self.state != State::Playing {
-            return;
-        }
+        let idle = Pad::default();
+        let pad = match self.state {
+            State::Playing => pad,
+            State::Goal => {
+                self.glide_home(dt);
+                &idle
+            }
+            _ => return,
+        };
         // FUN_1401fe860: a dodge starts on the back button.
         if pad.pressed & button::DODGE != 0 && !self.dodging {
             let k = stat_factor(0., 0., 3.);
@@ -300,6 +396,65 @@ impl Ship {
         }
         // FUN_1401e94a0: the offset's z falls back into the plane.
         self.offset[2] += (0. - self.offset[2]) * 0.2;
+    }
+
+    /// FUN_1401fd7e0 (3:106): the ship is knocked along a way in the rail's
+    /// screen plane (FUN_1401e9f80, the depth dropped, normalised: +0x458).
+    /// The push is the dodge's (FUN_1401ffe80): +0x5e0 the speed
+    /// (playerparam +0x1c), +0x5e4 / +0x5e8 its ticks (+0x20), falling off
+    /// with the ticks left. The invincibility starts (+0x6c) unless it runs.
+    /// [U] The tumble FUN_140200440 starts (an axis across the way, a spin
+    /// from +0x24, flags 0x6000) is not drawn. True when it knocked.
+    pub fn knock(&mut self, p: &PlayerParam, direction: [f32; 2]) -> bool {
+        if self.state != State::Playing {
+            return false;
+        }
+        let l = (direction[0] * direction[0] + direction[1] * direction[1]).sqrt();
+        if l <= 0. {
+            return false;
+        }
+        self.dodge_dir = [direction[0] / l, direction[1] / l];
+        self.dodge_v0 = p.knock_speed;
+        self.dodge_total = p.knock_time;
+        self.dodge_left = p.knock_time;
+        if self.invincible <= 0. {
+            self.invincible = p.hit_invincible;
+        }
+        true
+    }
+
+    /// FUN_1401ff340: an enemy shot's hit. While the invincibility runs
+    /// (flag 0x20) it does nothing; else the invincibility starts
+    /// (playerparam +0x6c) and the damage lands (FUN_140225e60 on the HP).
+    /// [U] The shield blocks (FUN_1401ffae0/af0), flags 0x400000 / 0x40000
+    /// / 0x10 and the HP's hit kinds are not modelled. True when it struck.
+    pub fn hit(&mut self, p: &PlayerParam, damage: i32) -> bool {
+        if self.invincible > 0. || self.goal_guard {
+            return false;
+        }
+        self.invincible = p.hit_invincible;
+        self.hits_taken += 1;
+        self.damage_taken += damage;
+        // Flag 0x10 and FUN_14020fdc0(6): the ship is destroyed.
+        if let Some(hp) = self.hp.as_mut()
+            && !hp.damage(damage)
+        {
+            self.state = State::Dead;
+        }
+        true
+    }
+
+    /// FUN_1401fd1e0 case 3's glide (DAT_1405b532c 50, DAT_1405b22e0 1.5).
+    fn glide_home(&mut self, dt: f32) {
+        let v = self.offset.map(|c| -c);
+        let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if length == 0. {
+            return;
+        }
+        let s = (length / 50.).clamp(0., 1.5) * dt / length;
+        self.offset[0] = (self.offset[0] + v[0] * s).clamp(-BOX_X, BOX_X);
+        self.offset[1] = (self.offset[1] + v[1] * s).clamp(-BOX_Y, BOX_Y);
+        self.offset[2] += v[2] * s;
     }
 
     /// The ship's roll about its forward axis: bank plus barrel roll
@@ -388,6 +543,75 @@ pub struct Shot {
     pub accel: f32,
     pub life: f32,
     pub damage: i32,
+    /// The kind FUN_1401f0c50 made it as (0x21..0x28), and the flight's
+    /// number for it (its effect's handle).
+    pub kind: u8,
+    pub serial: u32,
+    /// An enemy shot's entry look in its pool's effect list (alpha, frame,
+    /// turn, size; [`enemy_look`]); the draw steps the frame and the flight
+    /// copies it back, as the exe's draw writes into the list.
+    pub look: [u8; 4],
+    /// +0x9c of a laser (its roll, radians) or a ring laser (its growth
+    /// angle); 0 at the start (FUN_14021f410 / FUN_140220690).
+    pub turn: f32,
+    /// +0x80 bit 5 (set by the enemy shots' makers FUN_14021e660,
+    /// FUN_14021f410, FUN_140220690): the shot is held at the end of its
+    /// life while near the rail; bit 13 once it has been let go.
+    pub hold: bool,
+    pub released: bool,
+    /// +0x7c: the life left over the last [`FADE_LIFE`] ticks (1 to 0),
+    /// the entry's alpha · 128 from then on.
+    pub fade: f32,
+}
+
+/// DAT_140623bb4: the ticks a shot fades over at the end of its life.
+pub const FADE_LIFE: f32 = 10.;
+/// DAT_1405b6438: a held shot is let go once this far (squared) from the
+/// rail's place.
+pub const HOLD_REACH_SQ: f32 = 9_000_000.;
+/// DAT_1405b2300: a laser's roll per tick (10 degrees).
+const LASER_ROLL: f32 = 0.174_532_92;
+/// DAT_1405b5398 and DAT_140623ab0: a ring laser's growth angle per tick
+/// and its end (a quarter turn); DAT_1405b5574 the size byte at the end.
+const RING_STEP: f32 = 0.087_266_46;
+const RING_END: f32 = std::f32::consts::FRAC_PI_2;
+const RING_SIZE: f32 = 25.;
+
+/// The first look an enemy shot's maker writes in its list (FUN_14021f2a0
+/// 0x5000080, FUN_14021fdd0 0x4000080, FUN_140220e90 0x80): alpha 0x80,
+/// size 0.5 / 0.4 / 0 (tenths). Kinds without a pool list keep 0x80.
+pub fn enemy_look(kind: u8) -> [u8; 4] {
+    match kind {
+        0x21 => [0x80, 0, 0, 5],
+        0x22 => [0x80, 0, 0, 4],
+        _ => [0x80, 0, 0, 0],
+    }
+}
+
+/// Whether an enemy shot's maker sets the hold bit (+0x80 bit 5): the
+/// shot (0x21), laser (0x22) and ring laser (0x24) makers do; the bomb
+/// (0x23) and homing (0x25) makers are not traced.
+pub fn enemy_holds(kind: u8) -> bool {
+    matches!(kind, 0x21 | 0x22 | 0x24)
+}
+
+/// A 0x40-byte entry of a laser pool's matrix list: the first two axes, the
+/// direction, the place and the look (+0x3c).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Beam {
+    pub axes: [[f32; 3]; 2],
+    pub direction: [f32; 3],
+    pub at: [f32; 3],
+    pub look: [u8; 4],
+}
+
+/// FUN_140142120: `a` × `b`.
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 /// FUN_14023e060: a shot starts this far along its direction from the
@@ -404,7 +628,102 @@ impl Shot {
             accel: m.accel,
             life: m.life,
             damage,
+            kind: 0x26,
+            serial: 0,
+            look: [0; 4],
+            turn: 0.,
+            hold: false,
+            released: false,
+            fade: 0.,
         }
+    }
+
+    /// FUN_14023d8d0, the enemy shots' update: the move, then the life; at
+    /// the last [`FADE_LIFE`] ticks a held shot stays at full life while
+    /// within reach of the rail's place `anchor`, and is let go (and fades)
+    /// once out of it. False once the life is out.
+    pub fn tick_enemy(&mut self, dt: f32, anchor: [f32; 3]) -> bool {
+        for k in 0..3 {
+            self.position[k] += self.direction[k] * dt * self.speed;
+        }
+        self.speed += dt * self.accel;
+        self.life -= dt;
+        if self.life <= FADE_LIFE {
+            if self.hold && !self.released {
+                let d: f32 = (0..3).map(|k| (self.position[k] - anchor[k]).powi(2)).sum();
+                if d >= HOLD_REACH_SQ {
+                    self.released = true;
+                } else {
+                    self.life = FADE_LIFE;
+                }
+            }
+            self.fade = self.life / FADE_LIFE;
+        }
+        self.life >= 0.
+    }
+
+    /// The entry's alpha while the shot fades (FUN_14021f140, FUN_14021fad0,
+    /// FUN_140220c60: `(int)(+0x7c · 128)` into the look's first byte).
+    fn faded(&self, mut look: [u8; 4]) -> [u8; 4] {
+        if self.life <= FADE_LIFE {
+            look[0] = (self.fade * 128.) as i32 as u8;
+        }
+        look
+    }
+
+    /// FUN_14021f140: kind 0x21's point entry (its place and look).
+    pub fn point_look(&mut self) -> [u8; 4] {
+        self.look = self.faded(self.look);
+        self.look
+    }
+
+    /// FUN_14021fad0: a laser's matrix entry. The axes come from the
+    /// direction and the world's up, rolled by `turn` about the direction;
+    /// the roll then grows by [`LASER_ROLL`] a tick.
+    pub fn laser_beam(&mut self, dt: f32) -> Beam {
+        let (side, up) = self.axes();
+        let (s, c) = self.turn.sin_cos();
+        // FUN_1401aadc0 / FUN_140141320: rows (c, s) and (-s, c) times the
+        // matrix (FUN_14013f850).
+        let axes = [
+            std::array::from_fn(|k| c * side[k] + s * up[k]),
+            std::array::from_fn(|k| -s * side[k] + c * up[k]),
+        ];
+        self.turn = wrap(dt * LASER_ROLL + self.turn);
+        self.look = self.faded(self.look);
+        Beam {
+            axes,
+            direction: self.direction,
+            at: self.position,
+            look: self.look,
+        }
+    }
+
+    /// FUN_140220c60: a ring laser's matrix entry; its size byte is
+    /// sin(`turn`) · 25, the angle growing by [`RING_STEP`] a tick up to a
+    /// quarter turn.
+    pub fn ring_beam(&mut self, dt: f32) -> Beam {
+        let (side, up) = self.axes();
+        let mut look = self.faded(self.look);
+        look[3] = (self.turn.sin() * RING_SIZE) as i32 as u8;
+        self.look = look;
+        let mut t = self.turn;
+        if t < RING_END {
+            t += dt * RING_STEP;
+        }
+        self.turn = t.min(RING_END);
+        Beam {
+            axes: [side, up],
+            direction: self.direction,
+            at: self.position,
+            look,
+        }
+    }
+
+    /// The beam's first two axes: direction × up, then that × direction.
+    fn axes(&self) -> ([f32; 3], [f32; 3]) {
+        let side = cross(self.direction, [0., 1., 0.]);
+        (side, cross(side, self.direction))
     }
 
     /// FUN_1402228b0 with no target: false once its life is out.

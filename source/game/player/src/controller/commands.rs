@@ -93,6 +93,7 @@ impl Player {
         let frame = self.motion_frame(clips);
         let state = ptya::State {
             abilities: &self.abilities,
+            blocked: &self.blocked_records,
             airborne: self.in_air(),
             mp_charging: self.mp_charging,
             combo_window: Clip::within(&clip.combo_windows, frame),
@@ -184,6 +185,7 @@ impl Player {
         let frame = self.motion_frame(clips);
         let state = ptya::State {
             abilities: &self.abilities,
+            blocked: &self.blocked_records,
             airborne: self.in_air(),
             mp_charging: self.mp_charging,
             combo_window: Clip::within(&clip.combo_windows, frame),
@@ -260,6 +262,7 @@ impl Player {
         let frame = self.motion_frame(clips);
         let state = ptya::State {
             abilities: &self.abilities,
+            blocked: &self.blocked_records,
             airborne: self.in_air(),
             mp_charging: self.mp_charging,
             combo_window: Clip::within(&clip.combo_windows, frame),
@@ -404,6 +407,7 @@ impl Player {
         let frame = self.motion_frame(clips);
         let state = ptya::State {
             abilities: &self.abilities,
+            blocked: &self.blocked_records,
             airborne: self.in_air(),
             mp_charging: self.mp_charging,
             combo_window: Clip::within(&clip.combo_windows, frame),

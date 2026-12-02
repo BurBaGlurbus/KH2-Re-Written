@@ -17,6 +17,7 @@ use super::motion_sound::{self, Owner};
 /// line `id` at `priority`. Returns whether it was taken.
 pub fn request(game: &mut Game, owner: Owner, id: u32, priority: i32) -> bool {
     let taken = game
+        .sound_state
         .party_voices
         .entry(owner)
         .or_default()
@@ -32,9 +33,9 @@ pub fn request(game: &mut Game, owner: Owner, id: u32, priority: i32) -> bool {
 /// with 0); the new lines start at their speaker as owned voice requests.
 pub fn update(game: &mut Game, playing: impl Fn(u32) -> bool) -> Vec<u32> {
     let mut stops = Vec::new();
-    let mut slots = std::mem::take(&mut game.party_voices);
+    let mut slots = std::mem::take(&mut game.sound_state.party_voices);
     for (&owner, slot) in slots.iter_mut() {
-        let counter = &mut game.sound_keys;
+        let counter = &mut game.sound_requests.sound_keys;
         let (stop, play) = slot.update(&playing, || motion_sound::next_key(counter));
         stops.extend(stop);
         let Some((line, key)) = play else {
@@ -47,7 +48,7 @@ pub fn update(game: &mut Game, playing: impl Fn(u32) -> bool) -> Vec<u32> {
             ),
             _ => (Some(game.sora.player.position), "voice"),
         };
-        game.sound_owned.push(motion_sound::Request {
+        game.sound_requests.sound_owned.push(motion_sound::Request {
             key,
             id: line,
             cause,
@@ -56,6 +57,6 @@ pub fn update(game: &mut Game, playing: impl Fn(u32) -> bool) -> Vec<u32> {
             at: at.unwrap_or_default(),
         });
     }
-    game.party_voices = slots;
+    game.sound_state.party_voices = slots;
     stops
 }

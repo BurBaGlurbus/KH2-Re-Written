@@ -15,7 +15,7 @@ fn slot(game: &Game, k: usize) -> (u16, usize) {
     let Some(mg) = game.magic.as_ref() else {
         return (0, 5);
     };
-    let cmd = game.shortcuts[k];
+    let cmd = game.sora_record.shortcuts[k];
     let record = mg.src.commands.get(&cmd);
     let drive = game.drive.as_ref();
     let (shown, colour) = match record {
@@ -62,7 +62,7 @@ pub fn rows(game: &Game) -> Vec<Item> {
     let Some(mg) = game.magic.as_ref() else {
         return Vec::new();
     };
-    (0..game.shortcuts.len())
+    (0..game.sora_record.shortcuts.len())
         .map(|k| {
             let (cmd, colour) = slot(game, k);
             let names = game
@@ -86,19 +86,19 @@ pub fn rows(game: &Game) -> Vec<Item> {
 /// closes with no sound; its release puts the deck back with the cursor on the
 /// first row (FUN_1403b1b70). `free`: nothing else owns the deck.
 pub fn update(game: &mut Game, menu: &mut CommandMenu, was_up: bool, free: bool) {
-    let tour = game.deck_tour;
+    let tour = game.tours.deck;
     let held = if tour {
         deck_tour::shortcut_held(game.tick)
     } else {
-        game.pad.held & 0x80_0000 != 0
+        game.input_queues.pad.held & 0x80_0000 != 0
     };
     if tour && deck_tour::shortcut_press(game.tick) {
-        game.shortcut_queued |= 1;
+        game.input_queues.shortcut_queued |= 1;
     }
     if held && free {
         if !was_up {
             menu.close_sub();
-            game.cure_pick = None;
+            game.party_state.cure_pick = None;
         }
         menu.shortcut = rows(game);
         menu.list = Some(SHORTCUT_SELECTORS.to_vec());

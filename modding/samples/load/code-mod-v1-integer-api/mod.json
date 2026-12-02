@@ -1,0 +1,10 @@
+{
+  "name": "Sample: code mod before minor versions",
+  "author": "KH2 Re:Written samples",
+  "version": "1.0",
+  "description": "A code mod as they were first written: no format_version, \"api\": 1, no kh2_api export.",
+  "code": "mod.wasm",
+  "api": 1,
+  "license": "Apache-2.0",
+  "source": "modding/samples in the Kingdom Hearts II Re:Written repository"
+}

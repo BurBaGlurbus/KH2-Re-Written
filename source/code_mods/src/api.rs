@@ -1,0 +1,1362 @@
+//! Host API v1: every function a code mod can import from module `kh2`
+//! (docs/modding/api-reference.md is the contract). Each reads the tick's
+//! snapshot or records a request; none reaches the game directly.
+//!
+//! Pointers are offsets into the mod's exported `memory`. A pointer or
+//! length outside it is a bug in the mod: the call traps and the mod is
+//! turned off. Other failures return a negative code (`ERR_*`).
+
+use crate::frame::{self, CameraOverride, HudDraw, SoundOp, TextureOp, Vertex};
+use crate::spec::Group;
+use crate::{ERR_ARG, ERR_IO, ERR_LIMIT, ERR_MISSING, ERR_NONE, Host};
+use std::io::{Read, Seek, SeekFrom};
+use std::sync::Arc;
+use wasmtime::{Caller, Linker, Memory, Result, bail};
+
+/// Every function and the group it belongs to.
+pub const FUNCTIONS: &[(&str, Group)] = &[
+    ("api_version", Group::Core),
+    ("log", Group::Core),
+    ("tick_count", Group::Core),
+    ("field_state", Group::Core),
+    ("event_next", Group::Core),
+    ("random_seed", Group::Core),
+    ("tick_budget", Group::Core),
+    ("key_down", Group::Input),
+    ("key_pressed", Group::Input),
+    ("key_released", Group::Input),
+    ("pad_connected", Group::Input),
+    ("pad_down", Group::Input),
+    ("pad_pressed", Group::Input),
+    ("pad_released", Group::Input),
+    ("pad_axis", Group::Input),
+    ("bind", Group::Input),
+    ("binding_down", Group::Input),
+    ("binding_pressed", Group::Input),
+    ("mouse_delta", Group::Input),
+    ("mouse_capture", Group::Input),
+    ("player_present", Group::Player),
+    ("player_position", Group::Player),
+    ("player_yaw", Group::Player),
+    ("player_velocity", Group::Player),
+    ("player_grounded", Group::Player),
+    ("player_hp", Group::Player),
+    ("player_max_hp", Group::Player),
+    ("player_mp", Group::Player),
+    ("player_max_mp", Group::Player),
+    ("player_level", Group::Player),
+    ("player_action", Group::Player),
+    ("player_action_detail", Group::Player),
+    ("player_action_name", Group::Player),
+    ("player_root", Group::Player),
+    ("player_bone_count", Group::Player),
+    ("player_bones", Group::Player),
+    ("player_rest_bones", Group::Player),
+    ("player_bone_parents", Group::Player),
+    ("player_weapon_model", Group::Player),
+    ("control_lock", Group::Control),
+    ("control_block", Group::Control),
+    ("player_hide_weapon", Group::Control),
+    ("player_set_position", Group::Control),
+    ("player_set_yaw", Group::Control),
+    ("player_set_pose", Group::Control),
+    ("player_set_hp", Group::Control),
+    ("player_set_mp", Group::Control),
+    ("camera_get", Group::Camera),
+    ("camera_fov", Group::Camera),
+    ("camera_set_look", Group::Camera),
+    ("camera_set_matrix", Group::Camera),
+    ("camera_release", Group::Camera),
+    ("hud_canvas", Group::Hud),
+    ("texture_create", Group::Hud),
+    ("texture_update", Group::Hud),
+    ("texture_delete", Group::Hud),
+    ("hud_triangles", Group::Hud),
+    ("hud_text", Group::Hud),
+    ("hud_hide_game", Group::Hud),
+    ("hud_hide", Group::Hud),
+    ("sound_create", Group::Sound),
+    ("sound_play", Group::Sound),
+    ("sound_stop", Group::Sound),
+    ("stream_push", Group::Sound),
+    ("stream_queued", Group::Sound),
+    ("area_id", Group::World),
+    ("area_name", Group::World),
+    ("collision_count", Group::World),
+    ("collision_triangles", Group::World),
+    ("raycast", Group::World),
+    ("enemy_count", Group::Enemies),
+    ("enemy_get", Group::Enemies),
+    ("enemy_name", Group::Enemies),
+    ("need_size", Group::Needs),
+    ("need_read", Group::Needs),
+    ("cache_size", Group::Cache),
+    ("cache_read", Group::Cache),
+    ("cache_write", Group::Cache),
+    ("cache_delete", Group::Cache),
+    ("cache_used", Group::Cache),
+    ("cache_limit", Group::Cache),
+    ("attack_sphere", Group::Attack),
+    ("model_show", Group::Models),
+    ("model_bounds", Group::Models),
+    ("mesh_create", Group::Models),
+    ("mesh_delete", Group::Models),
+    ("mesh_update", Group::Models),
+    ("mesh_show", Group::Models),
+    ("settings_get", Group::Settings),
+    ("settings_text", Group::Settings),
+];
+
+/// `count` mesh vertices from the mod's memory; None when one is not finite.
+fn mesh_vertices(
+    c: &mut C<'_>,
+    ptr: i32,
+    count: usize,
+    what: &str,
+) -> Result<Option<Vec<frame::MeshVertex>>> {
+    let b = read_bytes(c, ptr, (count * MESH_VERTEX) as i32, what)?;
+    let verts: Vec<frame::MeshVertex> = b
+        .as_chunks::<MESH_VERTEX>()
+        .0
+        .iter()
+        .map(|v| frame::MeshVertex {
+            position: [f32_at(v, 0), f32_at(v, 4), f32_at(v, 8)],
+            normal: [f32_at(v, 12), f32_at(v, 16), f32_at(v, 20)],
+            uv: [f32_at(v, 24), f32_at(v, 28)],
+            rgba: u32::from_le_bytes([v[32], v[33], v[34], v[35]]),
+        })
+        .collect();
+    let finite = verts.iter().all(|v| {
+        v.position
+            .iter()
+            .chain(&v.normal)
+            .chain(&v.uv)
+            .all(|f| f.is_finite())
+    });
+    Ok(finite.then_some(verts))
+}
+
+pub fn group_of(name: &str) -> Option<Group> {
+    FUNCTIONS.iter().find(|(n, _)| *n == name).map(|(_, g)| *g)
+}
+
+/// The functions added after host API 1.0, with the minor version each
+/// came in (docs/modding/compatibility.md). A function not listed has been
+/// there since 1.0. A function is never taken out of `FUNCTIONS` or given
+/// other arguments within a major version: a change is a new function
+/// under a new name.
+pub const ADDED: &[(&str, u32)] = &[
+    ("settings_get", 1),
+    ("settings_text", 1),
+    ("mouse_delta", 1),
+    ("mouse_capture", 1),
+    ("mesh_create", 2),
+    ("mesh_delete", 2),
+    ("mesh_update", 2),
+    ("mesh_show", 2),
+];
+
+/// The host API version `name` came in; None for a function the host has
+/// not got.
+pub fn since(name: &str) -> Option<crate::ApiVersion> {
+    group_of(name)?;
+    let minor = ADDED
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map_or(0, |(_, minor)| *minor);
+    Some(crate::ApiVersion::new(crate::HOST_API.major, minor))
+}
+
+/// `tick_budget`: the longest one tick may ask for, and how many ticks
+/// apart two asks must be.
+pub const LONG_TICK_MS: u64 = 5000;
+pub const LONG_TICK_EVERY: u64 = 60;
+
+/// Per-tick and per-mod caps (the design doc's table).
+pub const HUD_VERTICES: usize = 20_000;
+pub const HUD_TEXTS: usize = 200;
+pub const TEXT_CHARS: usize = 500;
+pub const TEXTURES: usize = 64;
+pub const TEXTURE_SIDE: u32 = 2048;
+pub const SOUNDS: usize = 256;
+pub const SOUND_SAMPLES: usize = 64 << 20;
+pub const BINDINGS: usize = 64;
+pub const LOG_PER_SECOND: u32 = 200;
+pub const LOG_CHARS: usize = 1000;
+/// Stream buffer: one second of 48 kHz stereo.
+pub const STREAM_FRAMES: usize = 48_000;
+/// The most bytes one cache or needs call moves.
+pub const IO_CHUNK: usize = 64 << 20;
+/// Attack volumes one mod may put in one tick, and their largest size.
+pub const ATTACKS: usize = 16;
+pub const ATTACK_SIZE: f32 = 5000.;
+/// Models one mod may show in one tick, and the longest name.
+pub const MODELS: usize = 4;
+pub const MODEL_NAME: usize = 32;
+/// A mod's own meshes: how many it may hold, the most vertices and indices
+/// of one and of all together, and how many it may draw in one tick.
+pub const MESHES: usize = 32;
+pub const MESH_VERTICES: usize = 65_536;
+pub const MESH_INDICES: usize = 262_144;
+pub const MESH_VERTICES_ALL: usize = 400_000;
+pub const MESH_DRAWS: usize = 32;
+/// The bytes of one mesh vertex: position, normal, texture position (8
+/// f32) and its colour.
+pub const MESH_VERTEX: usize = 36;
+/// The longest `"<page>.<option>"` a settings call reads.
+pub const SETTING_ADDR: usize = 2 * crate::settings::ID_LEN + 1;
+
+/// A settings call's `"<page>.<option>"`; None when it cannot be one.
+fn read_setting_addr(c: &mut C<'_>, ptr: i32, len: i32) -> Result<Option<String>> {
+    if !(3..=SETTING_ADDR as i32).contains(&len) {
+        return Ok(None);
+    }
+    let bytes = read_bytes(c, ptr, len, "settings")?;
+    Ok(String::from_utf8(bytes).ok())
+}
+
+/// A model name: 1 to `MODEL_NAME` of A-Z, a-z, 0-9 and _.
+fn model_name(bytes: &[u8]) -> Option<String> {
+    (!bytes.is_empty()
+        && bytes.len() <= MODEL_NAME
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_'))
+    .then(|| String::from_utf8_lossy(bytes).into_owned())
+}
+
+fn read_model_name(c: &mut C<'_>, ptr: i32, len: i32, what: &str) -> Result<Option<String>> {
+    if !(1..=MODEL_NAME as i32).contains(&len) {
+        return Ok(None);
+    }
+    let bytes = read_bytes(c, ptr, len, what)?;
+    Ok(model_name(&bytes))
+}
+
+type C<'a> = Caller<'a, Host>;
+
+fn memory(c: &mut C<'_>) -> Result<Memory> {
+    match c.get_export("memory").and_then(|e| e.into_memory()) {
+        Some(m) => Ok(m),
+        None => bail!("the mod exports no memory"),
+    }
+}
+
+fn span(ptr: i32, len: i32, size: usize, what: &str) -> Result<std::ops::Range<usize>> {
+    let (p, l) = (ptr as u32 as usize, len as u32 as usize);
+    if len < 0 || p.checked_add(l).is_none_or(|end| end > size) {
+        bail!("{what}: pointer {p} and length {l} are outside the mod's memory ({size} bytes)");
+    }
+    Ok(p..p + l)
+}
+
+fn read_bytes(c: &mut C<'_>, ptr: i32, len: i32, what: &str) -> Result<Vec<u8>> {
+    let m = memory(c)?;
+    let data = m.data(&*c);
+    Ok(data[span(ptr, len, data.len(), what)?].to_vec())
+}
+
+fn read_str(c: &mut C<'_>, ptr: i32, len: i32, what: &str) -> Result<String> {
+    let bytes = read_bytes(c, ptr, len, what)?;
+    match String::from_utf8(bytes) {
+        Ok(s) => Ok(s),
+        Err(_) => bail!("{what}: the text is not UTF-8"),
+    }
+}
+
+fn write_bytes(c: &mut C<'_>, ptr: i32, bytes: &[u8], what: &str) -> Result<()> {
+    let m = memory(c)?;
+    let data = m.data_mut(&mut *c);
+    let r = span(ptr, bytes.len() as i32, data.len(), what)?;
+    data[r].copy_from_slice(bytes);
+    Ok(())
+}
+
+fn f32s(values: &[f32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+fn write_f32s(c: &mut C<'_>, ptr: i32, values: &[f32], what: &str) -> Result<()> {
+    write_bytes(c, ptr, &f32s(values), what)
+}
+
+fn f32_at(b: &[u8], i: usize) -> f32 {
+    f32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]])
+}
+
+fn flag(b: bool) -> i32 {
+    b as i32
+}
+
+/// A slice of matrices out to the mod: how many were written.
+fn write_mats(
+    c: &mut C<'_>,
+    out: i32,
+    first: i32,
+    count: i32,
+    mats: &[[f32; 16]],
+    what: &str,
+) -> Result<i32> {
+    if first < 0 || count < 0 {
+        return Ok(ERR_ARG);
+    }
+    let from = (first as usize).min(mats.len());
+    let to = (from + count as usize).min(mats.len());
+    let flat: Vec<f32> = mats[from..to].iter().flatten().copied().collect();
+    write_f32s(c, out, &flat, what)?;
+    Ok((to - from) as i32)
+}
+
+pub fn link(linker: &mut Linker<Host>) -> Result<()> {
+    let m = "kh2";
+    // Core.
+    linker.func_wrap(m, "api_version", |_: C<'_>| crate::API_VERSION as i32)?;
+    linker.func_wrap(
+        m,
+        "log",
+        |mut c: C<'_>, level: i32, ptr: i32, len: i32| -> Result<()> {
+            let text = read_str(&mut c, ptr, len.min(LOG_CHARS as i32 * 4), "log")?;
+            c.data_mut().log(level, &text);
+            Ok(())
+        },
+    )?;
+    linker.func_wrap(m, "tick_count", |c: C<'_>| c.data().snapshot.tick as i64)?;
+    linker.func_wrap(m, "field_state", |c: C<'_>| c.data().snapshot.field as i32)?;
+    linker.func_wrap(m, "event_next", |mut c: C<'_>, out: i32| -> Result<i32> {
+        let Some(e) = c.data_mut().events.pop_front() else {
+            return Ok(0);
+        };
+        let mut b = Vec::with_capacity(32);
+        for v in [e.kind as i32, e.a, e.b, e.c] {
+            b.extend(v.to_le_bytes());
+        }
+        b.extend(f32s(&[e.x, e.y, e.z, e.w]));
+        write_bytes(&mut c, out, &b, "event_next")?;
+        Ok(1)
+    })?;
+    linker.func_wrap(m, "random_seed", |c: C<'_>| c.data().seed as i64)?;
+    linker.func_wrap(m, "tick_budget", |mut c: C<'_>, ms: i32| -> i32 {
+        let h = c.data_mut();
+        let most = (h.init_ms).min(LONG_TICK_MS);
+        let tick = h.snapshot.tick;
+        if ms < 1 || ms as u64 > most {
+            return ERR_ARG;
+        }
+        if h.long_tick_at.is_some_and(|at| tick < at + LONG_TICK_EVERY) {
+            return ERR_LIMIT;
+        }
+        h.long_tick_at = Some(tick);
+        h.next_budget = Some(ms as u32);
+        0
+    })?;
+
+    // Input.
+    linker.func_wrap(m, "key_down", |c: C<'_>, k: i32| {
+        flag(c.data().snapshot.key(k).0)
+    })?;
+    linker.func_wrap(m, "key_pressed", |c: C<'_>, k: i32| {
+        flag(c.data().snapshot.key(k).1)
+    })?;
+    linker.func_wrap(m, "key_released", |c: C<'_>, k: i32| {
+        flag(c.data().snapshot.key(k).2)
+    })?;
+    linker.func_wrap(m, "pad_connected", |c: C<'_>| {
+        flag(c.data().snapshot.pad.connected)
+    })?;
+    linker.func_wrap(m, "pad_down", |c: C<'_>, b: i32| {
+        flag(c.data().snapshot.button(b).0)
+    })?;
+    linker.func_wrap(m, "pad_pressed", |c: C<'_>, b: i32| {
+        flag(c.data().snapshot.button(b).1)
+    })?;
+    linker.func_wrap(m, "pad_released", |c: C<'_>, b: i32| {
+        flag(c.data().snapshot.button(b).2)
+    })?;
+    linker.func_wrap(m, "pad_axis", |c: C<'_>, a: i32| {
+        usize::try_from(a)
+            .ok()
+            .and_then(|a| c.data().snapshot.pad.axes.get(a).copied())
+            .unwrap_or(0.)
+    })?;
+    linker.func_wrap(
+        m,
+        "bind",
+        |mut c: C<'_>, ptr: i32, len: i32, key: i32, button: i32| -> Result<i32> {
+            let name = read_str(&mut c, ptr, len.min(256), "bind")?;
+            let h = c.data_mut();
+            if h.bindings.len() >= BINDINGS {
+                return Ok(ERR_LIMIT);
+            }
+            let key = Some(key).filter(|k| (1..frame::KEYS.len() as i32).contains(k));
+            let button = Some(button).filter(|b| (0..frame::BUTTONS.len() as i32).contains(b));
+            h.bindings
+                .push((name.chars().take(40).collect(), key, button));
+            Ok(h.bindings.len() as i32 - 1)
+        },
+    )?;
+    let binding = |c: &C<'_>, h: i32| -> (bool, bool) {
+        let host = c.data();
+        let Some((_, key, button)) = usize::try_from(h).ok().and_then(|h| host.bindings.get(h))
+        else {
+            return (false, false);
+        };
+        let s = &host.snapshot;
+        let k = key.map_or((false, false, false), |k| s.key(k));
+        let b = button.map_or((false, false, false), |b| s.button(b));
+        (k.0 || b.0, k.1 || b.1)
+    };
+    linker.func_wrap(m, "binding_down", move |c: C<'_>, h: i32| {
+        flag(binding(&c, h).0)
+    })?;
+    linker.func_wrap(m, "binding_pressed", move |c: C<'_>, h: i32| {
+        flag(binding(&c, h).1)
+    })?;
+
+    linker.func_wrap(m, "mouse_delta", |mut c: C<'_>, out: i32| -> Result<i32> {
+        let d = c.data().snapshot.mouse;
+        write_f32s(&mut c, out, &d, "mouse_delta")?;
+        Ok(1)
+    })?;
+    linker.func_wrap(m, "mouse_capture", |mut c: C<'_>, on: i32| {
+        c.data_mut().req.capture_mouse = on != 0;
+    })?;
+
+    // Player.
+    linker.func_wrap(m, "player_present", |c: C<'_>| {
+        flag(c.data().snapshot.player.is_some())
+    })?;
+    linker.func_wrap(
+        m,
+        "player_position",
+        |mut c: C<'_>, out: i32| -> Result<i32> {
+            let Some(p) = c.data().snapshot.player.as_ref().map(|p| p.position) else {
+                return Ok(0);
+            };
+            write_f32s(&mut c, out, &p, "player_position")?;
+            Ok(1)
+        },
+    )?;
+    linker.func_wrap(m, "player_yaw", |c: C<'_>| {
+        c.data().snapshot.player.as_ref().map_or(0., |p| p.yaw)
+    })?;
+    linker.func_wrap(
+        m,
+        "player_velocity",
+        |mut c: C<'_>, out: i32| -> Result<i32> {
+            let Some(v) = c.data().snapshot.player.as_ref().map(|p| p.velocity) else {
+                return Ok(0);
+            };
+            write_f32s(&mut c, out, &v, "player_velocity")?;
+            Ok(1)
+        },
+    )?;
+    fn player_i32(c: &C<'_>, f: impl Fn(&frame::Player) -> i32) -> i32 {
+        c.data().snapshot.player.as_ref().map_or(ERR_NONE, f)
+    }
+    linker.func_wrap(m, "player_grounded", |c: C<'_>| {
+        player_i32(&c, |p| flag(p.grounded))
+    })?;
+    linker.func_wrap(m, "player_hp", |c: C<'_>| player_i32(&c, |p| p.hp))?;
+    linker.func_wrap(m, "player_max_hp", |c: C<'_>| player_i32(&c, |p| p.max_hp))?;
+    linker.func_wrap(m, "player_mp", |c: C<'_>| player_i32(&c, |p| p.mp))?;
+    linker.func_wrap(m, "player_max_mp", |c: C<'_>| player_i32(&c, |p| p.max_mp))?;
+    linker.func_wrap(m, "player_level", |c: C<'_>| player_i32(&c, |p| p.level))?;
+    linker.func_wrap(m, "player_action", |c: C<'_>| player_i32(&c, |p| p.action))?;
+    linker.func_wrap(m, "player_action_detail", |c: C<'_>| {
+        player_i32(&c, |p| p.action_detail)
+    })?;
+    linker.func_wrap(
+        m,
+        "player_action_name",
+        |mut c: C<'_>, out: i32, cap: i32| -> Result<i32> {
+            let Some(name) = c
+                .data()
+                .snapshot
+                .player
+                .as_ref()
+                .map(|p| p.action_name.clone())
+            else {
+                return Ok(ERR_NONE);
+            };
+            let n = name.len().min(cap.max(0) as usize);
+            write_bytes(&mut c, out, &name.as_bytes()[..n], "player_action_name")?;
+            Ok(name.len() as i32)
+        },
+    )?;
+    linker.func_wrap(m, "player_root", |mut c: C<'_>, out: i32| -> Result<i32> {
+        let Some(r) = c.data().snapshot.player.as_ref().map(|p| p.root) else {
+            return Ok(0);
+        };
+        write_f32s(&mut c, out, &r, "player_root")?;
+        Ok(1)
+    })?;
+    linker.func_wrap(m, "player_bone_count", |c: C<'_>| {
+        player_i32(&c, |p| p.bones.len() as i32)
+    })?;
+    linker.func_wrap(
+        m,
+        "player_bones",
+        |mut c: C<'_>, out: i32, first: i32, count: i32| -> Result<i32> {
+            let Some(b) = c.data().snapshot.player.as_ref().map(|p| p.bones.clone()) else {
+                return Ok(ERR_NONE);
+            };
+            write_mats(&mut c, out, first, count, &b, "player_bones")
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "player_rest_bones",
+        |mut c: C<'_>, out: i32, first: i32, count: i32| -> Result<i32> {
+            let Some(b) = c.data().snapshot.player.as_ref().map(|p| p.rest.clone()) else {
+                return Ok(ERR_NONE);
+            };
+            write_mats(&mut c, out, first, count, &b, "player_rest_bones")
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "player_bone_parents",
+        |mut c: C<'_>, out: i32, first: i32, count: i32| -> Result<i32> {
+            let Some(p) = c.data().snapshot.player.as_ref().map(|p| p.parents.clone()) else {
+                return Ok(ERR_NONE);
+            };
+            if first < 0 || count < 0 {
+                return Ok(ERR_ARG);
+            }
+            let from = (first as usize).min(p.len());
+            let to = (from + count as usize).min(p.len());
+            let b: Vec<u8> = p[from..to].iter().flat_map(|v| v.to_le_bytes()).collect();
+            write_bytes(&mut c, out, &b, "player_bone_parents")?;
+            Ok((to - from) as i32)
+        },
+    )?;
+
+    linker.func_wrap(
+        m,
+        "player_weapon_model",
+        |mut c: C<'_>, out: i32, cap: i32| -> Result<i32> {
+            let Some(name) = c
+                .data()
+                .snapshot
+                .player
+                .as_ref()
+                .map(|p| p.weapon.clone())
+                .filter(|w| !w.is_empty())
+            else {
+                return Ok(ERR_NONE);
+            };
+            let n = name.len().min(cap.max(0) as usize);
+            write_bytes(&mut c, out, &name.as_bytes()[..n], "player_weapon_model")?;
+            Ok(name.len() as i32)
+        },
+    )?;
+
+    // Control.
+    linker.func_wrap(m, "control_lock", |mut c: C<'_>, on: i32| {
+        c.data_mut().req.lock = on != 0;
+    })?;
+    linker.func_wrap(m, "player_hide_weapon", |mut c: C<'_>, on: i32| {
+        c.data_mut().req.hide_weapon = on != 0;
+    })?;
+    linker.func_wrap(m, "control_block", |mut c: C<'_>, mask: i32| {
+        c.data_mut().req.block = mask as u32 & frame::block::ALL;
+    })?;
+    linker.func_wrap(
+        m,
+        "player_set_position",
+        |mut c: C<'_>, x: f32, y: f32, z: f32| -> i32 {
+            if !(x.is_finite() && y.is_finite() && z.is_finite()) {
+                return ERR_ARG;
+            }
+            c.data_mut().req.position = Some([x, y, z]);
+            0
+        },
+    )?;
+    linker.func_wrap(m, "player_set_yaw", |mut c: C<'_>, yaw: f32| -> i32 {
+        if !yaw.is_finite() {
+            return ERR_ARG;
+        }
+        c.data_mut().req.yaw = Some(yaw);
+        0
+    })?;
+    linker.func_wrap(
+        m,
+        "player_set_pose",
+        |mut c: C<'_>, ptr: i32, count: i32| -> Result<i32> {
+            if count <= 0 {
+                c.data_mut().req.pose = None;
+                return Ok(0);
+            }
+            if count > 1024 {
+                return Ok(ERR_LIMIT);
+            }
+            let b = read_bytes(&mut c, ptr, count * 64, "player_set_pose")?;
+            let mats: Vec<[f32; 16]> = b
+                .as_chunks::<64>()
+                .0
+                .iter()
+                .map(|m| std::array::from_fn(|i| f32_at(m, i * 4)))
+                .collect();
+            if mats.iter().flatten().any(|v| !v.is_finite()) {
+                return Ok(ERR_ARG);
+            }
+            c.data_mut().req.pose = Some(Arc::new(mats));
+            Ok(0)
+        },
+    )?;
+    linker.func_wrap(m, "player_set_hp", |mut c: C<'_>, hp: i32| {
+        c.data_mut().req.hp = Some(hp.max(0));
+    })?;
+    linker.func_wrap(m, "player_set_mp", |mut c: C<'_>, mp: i32| {
+        c.data_mut().req.mp = Some(mp.max(0));
+    })?;
+
+    // Camera.
+    linker.func_wrap(m, "camera_get", |mut c: C<'_>, out: i32| -> Result<i32> {
+        let Some(cam) = c.data().snapshot.camera else {
+            return Ok(0);
+        };
+        write_f32s(&mut c, out, &cam.matrix, "camera_get")?;
+        Ok(1)
+    })?;
+    linker.func_wrap(m, "camera_fov", |c: C<'_>| {
+        c.data().snapshot.camera.map_or(0., |cam| cam.fov)
+    })?;
+    linker.func_wrap(
+        m,
+        "camera_set_look",
+        |mut c: C<'_>, ex: f32, ey: f32, ez: f32, tx: f32, ty: f32, tz: f32, fov: f32| -> i32 {
+            let all = [ex, ey, ez, tx, ty, tz, fov];
+            if all.iter().any(|v| !v.is_finite()) || !(0.01..3.1).contains(&fov) {
+                return ERR_ARG;
+            }
+            c.data_mut().req.camera = Some(CameraOverride::Look {
+                eye: [ex, ey, ez],
+                target: [tx, ty, tz],
+                fov,
+            });
+            0
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "camera_set_matrix",
+        |mut c: C<'_>, ptr: i32, fov: f32| -> Result<i32> {
+            let b = read_bytes(&mut c, ptr, 64, "camera_set_matrix")?;
+            let matrix: [f32; 16] = std::array::from_fn(|i| f32_at(&b, i * 4));
+            if matrix.iter().any(|v| !v.is_finite()) || !(0.01..3.1).contains(&fov) {
+                return Ok(ERR_ARG);
+            }
+            c.data_mut().req.camera = Some(CameraOverride::Matrix { matrix, fov });
+            Ok(0)
+        },
+    )?;
+    linker.func_wrap(m, "camera_release", |mut c: C<'_>| {
+        c.data_mut().req.camera = None;
+    })?;
+
+    // HUD.
+    linker.func_wrap(m, "hud_canvas", |mut c: C<'_>, out: i32| -> Result<()> {
+        let canvas = c.data().snapshot.canvas;
+        write_f32s(&mut c, out, &canvas, "hud_canvas")
+    })?;
+    let texture_put = |c: &mut C<'_>, id: u32, w: i32, h: i32, ptr: i32, len: i32| -> Result<i32> {
+        if !(1..=TEXTURE_SIDE as i32).contains(&w) || !(1..=TEXTURE_SIDE as i32).contains(&h) {
+            return Ok(ERR_ARG);
+        }
+        if len != w * h * 4 {
+            return Ok(ERR_ARG);
+        }
+        let rgba = read_bytes(c, ptr, len, "texture")?;
+        c.data_mut().req.textures.push(TextureOp::Put {
+            id,
+            width: w as u32,
+            height: h as u32,
+            rgba: Arc::new(rgba),
+        });
+        Ok(id as i32)
+    };
+    linker.func_wrap(
+        m,
+        "texture_create",
+        move |mut c: C<'_>, w: i32, h: i32, ptr: i32, len: i32| -> Result<i32> {
+            let h_ = c.data_mut();
+            if h_.textures.len() >= TEXTURES {
+                return Ok(ERR_LIMIT);
+            }
+            let id = h_.next_texture;
+            let made = texture_put(&mut c, id, w, h, ptr, len)?;
+            if made > 0 {
+                let host = c.data_mut();
+                host.next_texture += 1;
+                host.textures.insert(id, (w as u32, h as u32));
+            }
+            Ok(made)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "texture_update",
+        move |mut c: C<'_>, id: i32, ptr: i32, len: i32| -> Result<i32> {
+            let Some(&(w, h)) = c.data().textures.get(&(id as u32)) else {
+                return Ok(ERR_MISSING);
+            };
+            texture_put(&mut c, id as u32, w as i32, h as i32, ptr, len).map(|r| r.min(0))
+        },
+    )?;
+    linker.func_wrap(m, "texture_delete", |mut c: C<'_>, id: i32| -> i32 {
+        let h = c.data_mut();
+        if h.textures.remove(&(id as u32)).is_none() {
+            return ERR_MISSING;
+        }
+        h.req.textures.push(TextureOp::Delete(id as u32));
+        0
+    })?;
+    linker.func_wrap(
+        m,
+        "hud_triangles",
+        |mut c: C<'_>, texture: i32, ptr: i32, count: i32, blend: i32| -> Result<i32> {
+            if count < 0 || count % 3 != 0 {
+                return Ok(ERR_ARG);
+            }
+            let used: usize = c
+                .data()
+                .req
+                .hud
+                .iter()
+                .map(|d| match d {
+                    HudDraw::Triangles { vertices, .. } => vertices.len(),
+                    HudDraw::Text { .. } => 0,
+                })
+                .sum();
+            if used + count as usize > HUD_VERTICES {
+                return Ok(ERR_LIMIT);
+            }
+            if texture != 0 && !c.data().textures.contains_key(&(texture as u32)) {
+                return Ok(ERR_MISSING);
+            }
+            let b = read_bytes(&mut c, ptr, count * 20, "hud_triangles")?;
+            let vertices: Vec<Vertex> = b
+                .as_chunks::<20>()
+                .0
+                .iter()
+                .map(|v| Vertex {
+                    x: f32_at(v, 0),
+                    y: f32_at(v, 4),
+                    u: f32_at(v, 8),
+                    v: f32_at(v, 12),
+                    rgba: u32::from_le_bytes([v[16], v[17], v[18], v[19]]),
+                })
+                .collect();
+            if vertices
+                .iter()
+                .any(|v| ![v.x, v.y, v.u, v.v].iter().all(|f| f.is_finite()))
+            {
+                return Ok(ERR_ARG);
+            }
+            c.data_mut().req.hud.push(HudDraw::Triangles {
+                texture: texture as u32,
+                blend: (blend == 1) as u8,
+                vertices,
+            });
+            Ok(0)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "hud_text",
+        |mut c: C<'_>,
+         x: f32,
+         y: f32,
+         size: f32,
+         rgba: i32,
+         align: f32,
+         face: i32,
+         ptr: i32,
+         len: i32|
+         -> Result<i32> {
+            let texts = c
+                .data()
+                .req
+                .hud
+                .iter()
+                .filter(|d| matches!(d, HudDraw::Text { .. }))
+                .count();
+            if texts >= HUD_TEXTS {
+                return Ok(ERR_LIMIT);
+            }
+            if ![x, y, size, align].iter().all(|v| v.is_finite()) || !(1. ..=400.).contains(&size) {
+                return Ok(ERR_ARG);
+            }
+            let text: String = read_str(&mut c, ptr, len.min(TEXT_CHARS as i32 * 4), "hud_text")?
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(TEXT_CHARS)
+                .collect();
+            c.data_mut().req.hud.push(HudDraw::Text {
+                x,
+                y,
+                size,
+                rgba: rgba as u32,
+                align: align.clamp(0., 1.),
+                face: face.clamp(0, 4) as u8,
+                text,
+            });
+            Ok(0)
+        },
+    )?;
+    linker.func_wrap(m, "hud_hide_game", |mut c: C<'_>, on: i32| {
+        c.data_mut().req.hide_hud = if on != 0 { frame::hud::ALL } else { 0 };
+    })?;
+    linker.func_wrap(m, "hud_hide", |mut c: C<'_>, mask: i32| {
+        c.data_mut().req.hide_hud = mask as u32 & frame::hud::ALL;
+    })?;
+
+    // Sound.
+    linker.func_wrap(
+        m,
+        "sound_create",
+        |mut c: C<'_>,
+         channels: i32,
+         rate: i32,
+         ptr: i32,
+         frames: i32,
+         loop_start: i32,
+         loop_end: i32|
+         -> Result<i32> {
+            if !(1..=2).contains(&channels) || !(8000..=96_000).contains(&rate) || frames <= 0 {
+                return Ok(ERR_ARG);
+            }
+            let samples = frames as usize * channels as usize;
+            let h = c.data();
+            if h.sounds >= SOUNDS as u32 || h.sound_samples + samples > SOUND_SAMPLES {
+                return Ok(ERR_LIMIT);
+            }
+            let b = read_bytes(&mut c, ptr, (samples * 2) as i32, "sound_create")?;
+            let pcm: Arc<[i16]> = b
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|s| i16::from_le_bytes(*s))
+                .collect();
+            let looped = (loop_start >= 0 && loop_end > loop_start && loop_end <= frames)
+                .then_some((loop_start as u32, loop_end as u32));
+            let h = c.data_mut();
+            h.sounds += 1;
+            h.sound_samples += samples;
+            let id = h.sounds;
+            h.req.sounds.push(SoundOp::Create {
+                id,
+                channels: channels as u16,
+                rate: rate as u32,
+                samples: pcm,
+                looped,
+            });
+            Ok(id as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "sound_play",
+        |mut c: C<'_>, id: i32, gain: f32, pitch: f32, pan: f32| -> i32 {
+            let h = c.data_mut();
+            if !(1..=h.sounds as i32).contains(&id)
+                || ![gain, pitch, pan].iter().all(|v| v.is_finite())
+            {
+                return ERR_ARG;
+            }
+            h.next_voice = h.next_voice.wrapping_add(1).max(1);
+            let voice = h.next_voice;
+            h.req.sounds.push(SoundOp::Play {
+                id: id as u32,
+                voice,
+                gain: gain.clamp(0., 4.),
+                pitch: pitch.clamp(0.125, 8.),
+                pan: pan.clamp(-1., 1.),
+            });
+            voice as i32
+        },
+    )?;
+    linker.func_wrap(m, "sound_stop", |mut c: C<'_>, voice: i32| {
+        c.data_mut().req.sounds.push(SoundOp::Stop(voice as u32));
+    })?;
+    linker.func_wrap(
+        m,
+        "stream_push",
+        |mut c: C<'_>, ptr: i32, frames: i32| -> Result<i32> {
+            if frames < 0 {
+                return Ok(ERR_ARG);
+            }
+            let room = {
+                let s = c.data().stream.lock().map_or(0, |s| s.room());
+                s.min(frames as usize)
+            };
+            let b = read_bytes(&mut c, ptr, (room * 8) as i32, "stream_push")?;
+            if let Ok(mut s) = c.data().stream.lock() {
+                s.push(b.as_chunks::<4>().0.iter().map(|v| f32::from_le_bytes(*v)));
+            }
+            Ok(room as i32)
+        },
+    )?;
+    linker.func_wrap(m, "stream_queued", |c: C<'_>| {
+        c.data().stream.lock().map_or(0, |s| s.queued()) as i32
+    })?;
+
+    // World.
+    linker.func_wrap(m, "area_id", |c: C<'_>| {
+        c.data()
+            .snapshot
+            .area
+            .as_ref()
+            .map_or(ERR_NONE, |a| (a.world as i32) << 8 | a.area as i32)
+    })?;
+    linker.func_wrap(
+        m,
+        "area_name",
+        |mut c: C<'_>, out: i32, cap: i32| -> Result<i32> {
+            let Some(name) = c.data().snapshot.area.as_ref().map(|a| a.name.clone()) else {
+                return Ok(ERR_NONE);
+            };
+            let n = name.len().min(cap.max(0) as usize);
+            write_bytes(&mut c, out, &name.as_bytes()[..n], "area_name")?;
+            Ok(name.len() as i32)
+        },
+    )?;
+    linker.func_wrap(m, "collision_count", |c: C<'_>| {
+        c.data().snapshot.collision.triangles.len() as i32
+    })?;
+    linker.func_wrap(
+        m,
+        "collision_triangles",
+        |mut c: C<'_>, out: i32, first: i32, count: i32| -> Result<i32> {
+            if first < 0 || count < 0 {
+                return Ok(ERR_ARG);
+            }
+            let col = c.data().snapshot.collision.clone();
+            let t = &col.triangles;
+            let from = (first as usize).min(t.len());
+            let to = (from + count as usize).min(t.len());
+            let flat: Vec<f32> = t[from..to].iter().flatten().flatten().copied().collect();
+            write_f32s(&mut c, out, &flat, "collision_triangles")?;
+            Ok((to - from) as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "raycast",
+        |mut c: C<'_>,
+         fx: f32,
+         fy: f32,
+         fz: f32,
+         tx: f32,
+         ty: f32,
+         tz: f32,
+         out: i32|
+         -> Result<i32> {
+            if ![fx, fy, fz, tx, ty, tz].iter().all(|v| v.is_finite()) {
+                return Ok(ERR_ARG);
+            }
+            let col = c.data().snapshot.collision.clone();
+            let Some(hit) = col.raycast([fx, fy, fz], [tx, ty, tz]) else {
+                return Ok(0);
+            };
+            let [px, py, pz] = hit.point;
+            let [nx, ny, nz] = hit.normal;
+            write_f32s(&mut c, out, &[px, py, pz, nx, ny, nz, hit.t], "raycast")?;
+            Ok(1)
+        },
+    )?;
+
+    // Enemies.
+    linker.func_wrap(m, "enemy_count", |c: C<'_>| {
+        c.data().snapshot.enemies.len() as i32
+    })?;
+    linker.func_wrap(
+        m,
+        "enemy_get",
+        |mut c: C<'_>, index: i32, out: i32| -> Result<i32> {
+            let Some(e) = usize::try_from(index)
+                .ok()
+                .and_then(|i| c.data().snapshot.enemies.get(i).cloned())
+            else {
+                return Ok(0);
+            };
+            let mut b = Vec::with_capacity(32);
+            for v in [e.id as i32, e.alive as i32, e.hp, e.max_hp] {
+                b.extend(v.to_le_bytes());
+            }
+            b.extend(f32s(&[e.position[0], e.position[1], e.position[2], e.yaw]));
+            write_bytes(&mut c, out, &b, "enemy_get")?;
+            Ok(1)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "enemy_name",
+        |mut c: C<'_>, index: i32, out: i32, cap: i32| -> Result<i32> {
+            let Some(name) = usize::try_from(index)
+                .ok()
+                .and_then(|i| c.data().snapshot.enemies.get(i).map(|e| e.name.clone()))
+            else {
+                return Ok(ERR_MISSING);
+            };
+            let n = name.len().min(cap.max(0) as usize);
+            write_bytes(&mut c, out, &name.as_bytes()[..n], "enemy_name")?;
+            Ok(name.len() as i32)
+        },
+    )?;
+
+    // Needs.
+    linker.func_wrap(
+        m,
+        "need_size",
+        |mut c: C<'_>, ptr: i32, len: i32| -> Result<i64> {
+            let id = read_str(&mut c, ptr, len.min(512), "need_size")?;
+            Ok(match c.data().need_path(&id) {
+                Ok(p) => std::fs::metadata(p)
+                    .ok()
+                    .filter(|m| m.is_file())
+                    .map_or(ERR_MISSING as i64, |m| m.len() as i64),
+                Err(e) => e as i64,
+            })
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "need_read",
+        |mut c: C<'_>, ptr: i32, len: i32, offset: i64, out: i32, out_len: i32| -> Result<i32> {
+            let id = read_str(&mut c, ptr, len.min(512), "need_read")?;
+            if offset < 0 || out_len < 0 || out_len as usize > IO_CHUNK {
+                return Ok(ERR_ARG);
+            }
+            let path = match c.data().need_path(&id) {
+                Ok(p) => p,
+                Err(e) => return Ok(e),
+            };
+            let mut buf = vec![0; out_len as usize];
+            let n = {
+                let host = c.data_mut();
+                let file = match host.open_needs.entry(path.clone()) {
+                    std::collections::hash_map::Entry::Occupied(f) => f.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(v) => {
+                        match std::fs::File::open(&path) {
+                            Ok(f) => v.insert(f),
+                            Err(_) => return Ok(ERR_MISSING),
+                        }
+                    }
+                };
+                if file.seek(SeekFrom::Start(offset as u64)).is_err() {
+                    return Ok(ERR_IO);
+                }
+                let mut n = 0;
+                while n < buf.len() {
+                    match file.read(&mut buf[n..]) {
+                        Ok(0) => break,
+                        Ok(k) => n += k,
+                        Err(_) => return Ok(ERR_IO),
+                    }
+                }
+                n
+            };
+            write_bytes(&mut c, out, &buf[..n], "need_read")?;
+            Ok(n as i32)
+        },
+    )?;
+
+    // Cache.
+    linker.func_wrap(
+        m,
+        "cache_size",
+        |mut c: C<'_>, ptr: i32, len: i32| -> Result<i64> {
+            let name = read_str(&mut c, ptr, len.min(512), "cache_size")?;
+            Ok(c.data()
+                .cache
+                .size(&name)
+                .map_or(ERR_MISSING as i64, |s| s as i64))
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "cache_read",
+        |mut c: C<'_>, ptr: i32, len: i32, offset: i64, out: i32, out_len: i32| -> Result<i32> {
+            let name = read_str(&mut c, ptr, len.min(512), "cache_read")?;
+            if offset < 0 || out_len < 0 || out_len as usize > IO_CHUNK {
+                return Ok(ERR_ARG);
+            }
+            let mut buf = vec![0; out_len as usize];
+            match c.data().cache.read(&name, offset as u64, &mut buf) {
+                Ok(n) => {
+                    write_bytes(&mut c, out, &buf[..n], "cache_read")?;
+                    Ok(n as i32)
+                }
+                Err(e) => Ok(e),
+            }
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "cache_write",
+        |mut c: C<'_>, ptr: i32, len: i32, data: i32, data_len: i32, append: i32| -> Result<i32> {
+            let name = read_str(&mut c, ptr, len.min(512), "cache_write")?;
+            if data_len < 0 || data_len as usize > IO_CHUNK {
+                return Ok(ERR_ARG);
+            }
+            let bytes = read_bytes(&mut c, data, data_len, "cache_write")?;
+            Ok(match c.data_mut().cache.write(&name, &bytes, append != 0) {
+                Ok(()) => 0,
+                Err(e) => e,
+            })
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "cache_delete",
+        |mut c: C<'_>, ptr: i32, len: i32| -> Result<i32> {
+            let name = read_str(&mut c, ptr, len.min(512), "cache_delete")?;
+            Ok(match c.data_mut().cache.delete(&name) {
+                Ok(()) => 0,
+                Err(e) => e,
+            })
+        },
+    )?;
+    linker.func_wrap(m, "cache_used", |mut c: C<'_>| {
+        c.data_mut().cache.used() as i64
+    })?;
+    linker.func_wrap(m, "cache_limit", |c: C<'_>| c.data().cache.limit() as i64)?;
+
+    // Attack.
+    linker.func_wrap(
+        m,
+        "attack_sphere",
+        |mut c: C<'_>,
+         key: i32,
+         atkp: i32,
+         x: f32,
+         y: f32,
+         z: f32,
+         radius: f32,
+         height: f32|
+         -> i32 {
+            let size = 0. ..=ATTACK_SIZE;
+            if !(0..=u16::MAX as i32).contains(&atkp)
+                || ![x, y, z].iter().all(|v| v.is_finite())
+                || !(radius > 0. && size.contains(&radius))
+                || !size.contains(&height)
+            {
+                return ERR_ARG;
+            }
+            let req = &mut c.data_mut().req;
+            if req.attacks.len() >= ATTACKS {
+                return ERR_LIMIT;
+            }
+            req.attacks.push(frame::Attack {
+                key: key as u32,
+                atkp: atkp as u16,
+                centre: [x, y, z],
+                radius,
+                height,
+            });
+            0
+        },
+    )?;
+
+    // Models.
+    linker.func_wrap(
+        m,
+        "model_show",
+        |mut c: C<'_>, ptr: i32, len: i32, matrix: i32| -> Result<i32> {
+            let Some(name) = read_model_name(&mut c, ptr, len, "model_show")? else {
+                return Ok(ERR_ARG);
+            };
+            let b = read_bytes(&mut c, matrix, 64, "model_show")?;
+            let matrix: [f32; 16] = std::array::from_fn(|i| f32_at(&b, i * 4));
+            if matrix.iter().any(|v| !v.is_finite()) {
+                return Ok(ERR_ARG);
+            }
+            let req = &mut c.data_mut().req;
+            if req.models.len() >= MODELS {
+                return Ok(ERR_LIMIT);
+            }
+            req.models.push(frame::ModelDraw { name, matrix });
+            Ok(0)
+        },
+    )?;
+    // A mod's own meshes.
+    linker.func_wrap(
+        m,
+        "mesh_create",
+        |mut c: C<'_>,
+         vertices: i32,
+         vertex_count: i32,
+         indices: i32,
+         index_count: i32,
+         width: i32,
+         height: i32,
+         rgba: i32|
+         -> Result<i32> {
+            let (vn, inn) = (vertex_count as usize, index_count as usize);
+            if vertex_count < 3
+                || vn > MESH_VERTICES
+                || index_count < 3
+                || inn > MESH_INDICES
+                || inn % 3 != 0
+            {
+                return Ok(ERR_ARG);
+            }
+            let side = 0..=TEXTURE_SIDE as i32;
+            if !side.contains(&width) || !side.contains(&height) || (width == 0) != (height == 0) {
+                return Ok(ERR_ARG);
+            }
+            {
+                let h = c.data();
+                if h.meshes.len() >= MESHES
+                    || h.meshes.values().sum::<usize>() + vn > MESH_VERTICES_ALL
+                {
+                    return Ok(ERR_LIMIT);
+                }
+            }
+            let Some(verts) = mesh_vertices(&mut c, vertices, vn, "mesh_create")? else {
+                return Ok(ERR_ARG);
+            };
+            let ib = read_bytes(&mut c, indices, (inn * 4) as i32, "mesh_create")?;
+            let idx: Vec<u32> = ib
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b))
+                .collect();
+            if idx.iter().any(|&i| i as usize >= vn) {
+                return Ok(ERR_ARG);
+            }
+            let picture = if width > 0 {
+                read_bytes(&mut c, rgba, width * height * 4, "mesh_create")?
+            } else {
+                Vec::new()
+            };
+            let h = c.data_mut();
+            let id = h.next_mesh;
+            h.next_mesh += 1;
+            h.meshes.insert(id, vn);
+            h.req.meshes.push(frame::MeshOp::Put {
+                id,
+                vertices: Arc::new(verts),
+                indices: Arc::new(idx),
+                width: width as u32,
+                height: height as u32,
+                rgba: Arc::new(picture),
+            });
+            Ok(id as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "mesh_update",
+        |mut c: C<'_>, id: i32, vertices: i32, vertex_count: i32| -> Result<i32> {
+            let Some(&made) = c.data().meshes.get(&(id as u32)) else {
+                return Ok(ERR_MISSING);
+            };
+            if vertex_count < 0 || vertex_count as usize != made {
+                return Ok(ERR_ARG);
+            }
+            let Some(verts) = mesh_vertices(&mut c, vertices, made, "mesh_update")? else {
+                return Ok(ERR_ARG);
+            };
+            // The last update of a tick is the one that counts.
+            let ops = &mut c.data_mut().req.meshes;
+            ops.retain(
+                |op| !matches!(op, frame::MeshOp::Update { id: other, .. } if *other == id as u32),
+            );
+            ops.push(frame::MeshOp::Update {
+                id: id as u32,
+                vertices: Arc::new(verts),
+            });
+            Ok(0)
+        },
+    )?;
+    linker.func_wrap(m, "mesh_delete", |mut c: C<'_>, id: i32| -> i32 {
+        let h = c.data_mut();
+        if h.meshes.remove(&(id as u32)).is_none() {
+            return ERR_MISSING;
+        }
+        h.req.meshes.push(frame::MeshOp::Delete(id as u32));
+        0
+    })?;
+    linker.func_wrap(
+        m,
+        "mesh_show",
+        |mut c: C<'_>, id: i32, matrix: i32, flags: i32| -> Result<i32> {
+            if !c.data().meshes.contains_key(&(id as u32)) {
+                return Ok(ERR_MISSING);
+            }
+            let b = read_bytes(&mut c, matrix, 64, "mesh_show")?;
+            let matrix: [f32; 16] = std::array::from_fn(|i| f32_at(&b, i * 4));
+            if matrix.iter().any(|v| !v.is_finite()) || flags & !1 != 0 {
+                return Ok(ERR_ARG);
+            }
+            let req = &mut c.data_mut().req;
+            if req.mesh_draws.len() >= MESH_DRAWS {
+                return Ok(ERR_LIMIT);
+            }
+            req.mesh_draws.push(frame::MeshDraw {
+                id: id as u32,
+                matrix,
+                front: flags & 1 != 0,
+            });
+            Ok(0)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "model_bounds",
+        |mut c: C<'_>, ptr: i32, len: i32, out: i32| -> Result<i32> {
+            let Some(name) = read_model_name(&mut c, ptr, len, "model_bounds")? else {
+                return Ok(ERR_ARG);
+            };
+            let known = c.data().snapshot.models.get(&name).copied();
+            match known {
+                Some(Some(bounds)) => {
+                    write_f32s(&mut c, out, &bounds, "model_bounds")?;
+                    Ok(1)
+                }
+                Some(None) => Ok(ERR_MISSING),
+                None => {
+                    let req = &mut c.data_mut().req;
+                    if req.model_loads.len() < MODELS && !req.model_loads.contains(&name) {
+                        req.model_loads.push(name);
+                    }
+                    Ok(0)
+                }
+            }
+        },
+    )?;
+    // Settings: the values the player chose in the camp menu (the shared
+    // values, so a change shows on the mod's next tick).
+    linker.func_wrap(
+        m,
+        "settings_get",
+        |mut c: C<'_>, ptr: i32, len: i32| -> Result<i32> {
+            let Some(addr) = read_setting_addr(&mut c, ptr, len)? else {
+                return Ok(ERR_ARG);
+            };
+            let v = c.data().settings.lock().ok().and_then(|s| s.get(&addr));
+            Ok(v.unwrap_or(ERR_ARG))
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "settings_text",
+        |mut c: C<'_>, ptr: i32, len: i32, out: i32, cap: i32| -> Result<i32> {
+            let Some(addr) = read_setting_addr(&mut c, ptr, len)? else {
+                return Ok(ERR_ARG);
+            };
+            let text = c.data().settings.lock().ok().and_then(|s| s.text(&addr));
+            let Some(text) = text else {
+                return Ok(ERR_ARG);
+            };
+            let n = text.len().min(cap.max(0) as usize);
+            write_bytes(&mut c, out, &text.as_bytes()[..n], "settings_text")?;
+            Ok(text.len() as i32)
+        },
+    )?;
+    Ok(())
+}

@@ -1,7 +1,18 @@
 //! The 3D models shown in camp menus (party members and their slots) and
 //! their camera.
 
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_spawn::{SoraRig, spawn_model, spawn_skinned_unshadowed};
+use super::room_state::Game;
+use super::{game_over, menu_friend, settings_room};
+use bevy::camera::visibility::RenderLayers;
+use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureFormat};
+use bevy::render::view::NoIndirectDrawing;
+use data::model_inspection;
+use visual::area_fog::FogMaterial;
+use visual::overlay::Ui2dFrame;
 
 /// The camp menu's member model (Tz::MenuObj) and its off-screen target.
 pub const MENU_LAYER: usize = 3;

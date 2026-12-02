@@ -78,6 +78,56 @@ pub fn load_images(
         .iter()
         .filter(|e| e.entry_type == IMGD)
         .collect();
+    // A mod's archive with fewer HD pictures than images (made for the PS2
+    // game, or with some pictures only): each image takes the HD picture
+    // that names it, else its own pixels, as the PC game draws one.
+    if hd.len() < images.len()
+        && (data::mod_files::provides(&name_hash) || data::mod_files::is_added(&name_hash))
+    {
+        return images
+            .iter()
+            .map(|e| {
+                let imgd = archive
+                    .get(e.offset as usize..e.offset as usize + e.size as usize)
+                    .ok_or("2LD entry exceeds archive")?;
+                let own = hd.iter().find(|r| {
+                    let at = u64::from(r.metadata.original_asset_offset as u32 & 0x0fff_ffff);
+                    let (from, size) = (e.offset as u32 as u64, u64::from(e.size));
+                    (from..from + size).contains(&at)
+                });
+                let header = image_structure::read_imgd_header(imgd)?;
+                let (w, h) = (header.width as u32, header.height as u32);
+                if let Some(d) = own.and_then(|r| {
+                    hd_image::decode_hd_image(
+                        &r.bytes,
+                        r.metadata.declared_decompressed_length as usize,
+                    )
+                    .ok()
+                }) && w > 0
+                    && h > 0
+                {
+                    let scale = ((d.width as f32 / w as f32).round() as u32).clamp(1, 16);
+                    return Ok(Texture {
+                        size: [w * scale, h * scale],
+                        rgba: crate::hud::resample(
+                            &d.pixels_rgba,
+                            d.width,
+                            d.height,
+                            w * scale,
+                            h * scale,
+                        ),
+                        texel_scale: scale as f32,
+                    });
+                }
+                let (width, height, rgba) = data::imgd_write::rgba(imgd)?;
+                Ok(Texture {
+                    size: [width, height],
+                    rgba,
+                    texel_scale: 1.0,
+                })
+            })
+            .collect();
+    }
     let first = hd
         .len()
         .checked_sub(images.len())
@@ -108,9 +158,26 @@ pub fn load_images(
                 &r.bytes,
                 r.metadata.declared_decompressed_length as usize,
             )?;
+            if w == 0 || h == 0 {
+                return Err("2LD image has no size".into());
+            }
             let scale = d.width / w;
             if scale == 0 || d.width != w * scale || d.height != h * scale {
-                return Err("2LD HD image is not an integer upscale".into());
+                // A mod's HD picture of another size (the game scales it
+                // to the original's frame): resampled to the nearest whole
+                // multiple, as the field HUD's are (`hud::load_nth`).
+                let scale = ((d.width as f32 / w as f32).round() as u32).clamp(1, 16);
+                return Ok(Texture {
+                    size: [w * scale, h * scale],
+                    rgba: crate::hud::resample(
+                        &d.pixels_rgba,
+                        d.width,
+                        d.height,
+                        w * scale,
+                        h * scale,
+                    ),
+                    texel_scale: scale as f32,
+                });
             }
             Ok(Texture {
                 size: [d.width, d.height],
@@ -194,12 +261,34 @@ pub fn load_imgd(
             .ok_or("IMGD exceeds its file")?
     };
     let h = image_structure::read_imgd_header(imgd)?;
-    let r = hd.last().ok_or("IMGD without HD replacement")?;
+    // A mod's picture with no HD one (made for the PS2 game, or a new item's
+    // picture brought alone): its own pixels, as the PC game draws it.
+    let Some(r) = hd.last() else {
+        if data::mod_files::provides(&hash) || data::mod_files::is_added(&hash) {
+            let (width, height, rgba) = data::imgd_write::rgba(imgd)?;
+            return Ok(Some(Texture {
+                size: [width, height],
+                rgba,
+                texel_scale: 1.0,
+            }));
+        }
+        return Err("IMGD without HD replacement".into());
+    };
     let d = hd_image::decode_hd_image(&r.bytes, r.metadata.declared_decompressed_length as usize)?;
     let w = h.width as u32;
+    if w == 0 || h.height == 0 {
+        return Err("IMGD has no size".into());
+    }
     let scale = d.width / w;
     if scale == 0 || d.width != w * scale || d.height != h.height as u32 * scale {
-        return Err("IMGD HD image is not an integer upscale".into());
+        // (A mod's HD picture of another size, resampled as a 2LD's is.)
+        let scale = ((d.width as f32 / w as f32).round() as u32).clamp(1, 16);
+        let to = [w * scale, h.height as u32 * scale];
+        return Ok(Some(Texture {
+            size: to,
+            rgba: crate::hud::resample(&d.pixels_rgba, d.width, d.height, to[0], to[1]),
+            texel_scale: scale as f32,
+        }));
     }
     Ok(Some(Texture {
         size: [d.width, d.height],
@@ -461,8 +550,13 @@ fn build_with(
         if text.starts_with("US_") {
             us.push(n);
         }
-        let decoded =
-            hd_image::decode_hd_image(&r.bytes, r.metadata.declared_decompressed_length as usize)?;
+        // (A picture that does not decode leaves its image to its own
+        // pixels, below.)
+        let Ok(decoded) =
+            hd_image::decode_hd_image(&r.bytes, r.metadata.declared_decompressed_length as usize)
+        else {
+            continue;
+        };
         if replacements.len() <= n {
             replacements.resize_with(n + 1, || None);
         }
@@ -488,6 +582,24 @@ fn build_with(
             }
         }
     }
+    // An image with no HD picture kept for it (a mod's menu made for the
+    // PS2 game) draws from its own pixels, as the PC game draws one.
+    if !originals {
+        if replacements.len() < image_sizes.len() {
+            replacements.resize_with(image_sizes.len(), || None);
+        }
+        for (k, imgd) in imgds.iter().enumerate() {
+            if replacements[k].is_none()
+                && let Ok((width, height, rgba)) = data::imgd_write::rgba(imgd)
+            {
+                replacements[k] = Some(Texture {
+                    size: [width, height],
+                    rgba,
+                    texel_scale: 1.,
+                });
+            }
+        }
+    }
     for (k, size) in image_sizes.iter().enumerate() {
         if originals && replacements.get(k).is_none_or(Option::is_none) {
             continue;
@@ -504,7 +616,16 @@ fn build_with(
                 t.texel_scale = t.size[0] as f32 / size[0] as f32;
                 continue;
             }
-            return Err("2LD HD image is not an integer upscale".into());
+            if size[0] == 0 || size[1] == 0 {
+                return Err("2LD image has no size".into());
+            }
+            // (A mod's picture of another size, as above.)
+            let scale = ((t.size[0] as f32 / size[0] as f32).round() as u32).clamp(1, 16);
+            let to = [size[0] * scale, size[1] * scale];
+            t.rgba = crate::hud::resample(&t.rgba, t.size[0], t.size[1], to[0], to[1]);
+            t.size = to;
+            t.texel_scale = scale as f32;
+            continue;
         }
         t.texel_scale = scale as f32;
     }

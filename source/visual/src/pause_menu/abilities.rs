@@ -458,6 +458,18 @@ impl Camp {
         self.data.panels.members.len().max(1) + self.data.abilities.forms.len()
     }
 
+    /// [Rewrite] The character list's rows with the code mods' settings
+    /// pages after the characters.
+    fn ability_char_rows(&self) -> usize {
+        self.ability_rows() + self.data.mod_pages.len()
+    }
+
+    /// [Rewrite] The row's mod settings page, when it is one.
+    pub(super) fn row_mod(&self, row: usize) -> Option<usize> {
+        row.checked_sub(self.ability_rows())
+            .filter(|&p| p < self.data.mod_pages.len())
+    }
+
     /// The row's form, when it is one (`isForm` of camp-06 §1.3).
     fn row_form(&self, row: usize) -> Option<usize> {
         (1..=self.data.abilities.forms.len())
@@ -467,6 +479,9 @@ impl Camp {
 
     /// The row's party slot: Sora for a form's row.
     fn row_member(&self, row: usize) -> usize {
+        if self.row_mod(row).is_some() {
+            return 0;
+        }
         match self.row_form(row) {
             Some(_) => 0,
             None if row == 0 => 0,
@@ -490,6 +505,9 @@ impl Camp {
 
     /// The row's name (FUN_14035f130's tab text).
     fn ability_row_name(&self, row: usize) -> Vec<u8> {
+        if let Some(p) = self.row_mod(row) {
+            return encode_text(&self.data.mod_pages[p].title);
+        }
         match self.row_form(row) {
             Some(f) => self.data.abilities.forms[f].name.clone(),
             None => self.data.panels.members[self.row_member(row)].name.clone(),
@@ -539,7 +557,7 @@ impl Camp {
         self.state = State::AbilityChars;
         self.substate = 0;
         self.create_tab(seq, 0);
-        let n = self.ability_rows();
+        let n = self.ability_char_rows();
         if let Some(m) = member {
             let row = self.ability_row_of(m);
             if row != self.memory.ability_char {
@@ -566,6 +584,7 @@ impl Camp {
         self.ability_ui.char_badges.clear();
         for (i, &r) in rows.iter().enumerate() {
             let marks = match self.row_form(i) {
+                _ if self.row_mod(i).is_some() => None,
                 Some(f) => self.data.abilities.forms[f].own.any_badge(),
                 None => self
                     .data
@@ -639,6 +658,10 @@ impl Camp {
     fn ability_preview(&mut self, seq: &Sequence) {
         self.select_ability_row(self.ability_ui.chars.cursor);
         self.rebuild_entries();
+        // A mod settings row has no abilities to show.
+        if self.row_mod(self.ability_ui.chars.cursor).is_some() {
+            self.ability_ui.entries.clear();
+        }
         for k in 0..self.ability_ui.bars.len() {
             let (l, v) = (self.ability_ui.bars[k], self.ability_ui.texts[k]);
             self.sprites.set(seq, l, BLANK, None);
@@ -680,6 +703,11 @@ impl Camp {
 
     /// FUN_140363770 in 0xf: 0xbb8c on a form's row, else 0xbb8b.
     fn ability_chars_help(&mut self, seq: &Sequence) {
+        if let Some(p) = self.row_mod(self.ability_ui.chars.cursor) {
+            let h = encode_text(&self.data.mod_pages[p].help);
+            self.show_help(seq, h);
+            return;
+        }
         let form = self.row_form(self.ability_ui.chars.cursor).is_some();
         let h = self.data.abilities.texts.help[form as usize].clone();
         self.show_help(seq, h);
@@ -718,6 +746,10 @@ impl Camp {
                         let slot = self.row_member(self.memory.ability_char);
                         self.enter_items(seq, Some(slot));
                     }
+                    Some(State::Config) => match self.row_mod(self.memory.ability_char) {
+                        Some(page) => self.enter_mod_page(seq, page),
+                        None => self.enter_ability_chars(seq, None),
+                    },
                     _ => self.enter_ability_list(seq),
                 }
             } else if pad.trig != 0 {
@@ -784,6 +816,14 @@ impl Camp {
                 self.substate = 2;
             }
             Pick::Start => self.exit = true,
+            // [Rewrite] A mod's settings page.
+            Pick::Row(r) if self.row_mod(r).is_some() => {
+                self.hide_help(seq);
+                self.close_banner(seq);
+                self.close_ability_chars(seq);
+                self.pending = Some(State::Config);
+                self.substate = 2;
+            }
             Pick::Row(r) => {
                 self.hide_help(seq);
                 self.close_ability_chars(seq);

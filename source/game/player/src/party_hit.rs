@@ -409,8 +409,18 @@ impl Reaction {
             Phase::Flinch | Phase::Bounce | Phase::Land | Phase::GetUp => {
                 if let Some(k) = self.knock.as_mut() {
                     match k.step() {
+                        // FUN_1403bab20: a member is a battle object (its class
+                        // setup FUN_1403c2db0 -> FUN_1403d5840 -> FUN_1403d2da0
+                        // sets +0x6c8 bit 1), so its running knock-slide
+                        // refuses edges, and a refused probe ends the slide.
                         Some(d) => {
-                            position = env.world.collide(position, d, false, &env.body).position
+                            position = env
+                                .world
+                                .collide_riding(position, d, [0.; 3], false, true, &env.body)
+                                .position;
+                            if env.world.last_edge_refused() {
+                                self.knock = None;
+                            }
                         }
                         None => self.knock = None,
                     }

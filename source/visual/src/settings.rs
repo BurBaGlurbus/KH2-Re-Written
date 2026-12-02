@@ -54,6 +54,73 @@ pub const LANGUAGES: [(&str, &str); 6] = [
 /// exclusive fullscreen.
 pub const DISPLAY_MODES: [&str; 3] = ["Window", "Borderless", "Fullscreen"];
 
+/// CResolution's list when the monitor names no mode (FUN_140517ee0): the
+/// 4:3 1600 x 1200 and the 21:9 2560 x 1080 only outside Window mode.
+const RESOLUTION_FALLBACK: [([u32; 2], bool); 7] = [
+    ([1280, 720], true),
+    ([1600, 900], true),
+    ([1600, 1200], false),
+    ([1920, 1080], true),
+    ([2560, 1080], false),
+    ([2560, 1440], true),
+    ([3840, 2160], true),
+];
+
+/// The monitor's video modes, as the window host last read them.
+static MONITOR_MODES: std::sync::Mutex<Vec<[u32; 2]>> = std::sync::Mutex::new(Vec::new());
+
+/// The window host hands over the monitor's video modes. True when they
+/// changed.
+pub fn set_monitor_modes(modes: Vec<[u32; 2]>) -> bool {
+    let Ok(mut m) = MONITOR_MODES.lock() else {
+        return false;
+    };
+    let changed = *m != modes;
+    *m = modes;
+    changed
+}
+
+/// CResolution's list (FUN_140517ee0 -> FUN_14011c970): the monitor's
+/// modes (EnumDisplaySettingsA) of at least 800 x 600, only 16:9 ones in
+/// Window mode (the exe's screen mode 2), each size once, largest first;
+/// without any, the fixed list.
+pub fn resolution_list(windowed: bool) -> Vec<[u32; 2]> {
+    let mut modes: Vec<[u32; 2]> = MONITOR_MODES
+        .lock()
+        .map(|m| m.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|&[w, h]| w > 799 && h > 599 && (!windowed || w * 9 == h * 16))
+        .collect();
+    modes.sort();
+    modes.dedup();
+    if modes.is_empty() {
+        return RESOLUTION_FALLBACK
+            .iter()
+            .filter(|(_, sixteen_nine)| *sixteen_nine || !windowed)
+            .map(|(r, _)| *r)
+            .collect();
+    }
+    modes.reverse();
+    modes
+}
+
+/// FUN_140517ee0's pick: the size nearest `target`, else 1920 x 1080, else
+/// the first.
+pub fn nearest_resolution(list: &[[u32; 2]], target: [u32; 2]) -> usize {
+    let distance = |r: &[u32; 2]| {
+        let dx = r[0] as f32 - target[0] as f32;
+        let dy = r[1] as f32 - target[1] as f32;
+        (dx * dx + dy * dy).sqrt()
+    };
+    list.iter()
+        .enumerate()
+        .min_by(|a, b| distance(a.1).total_cmp(&distance(b.1)))
+        .map(|(i, _)| i)
+        .or_else(|| list.iter().position(|&r| r == [1920, 1080]))
+        .unwrap_or(0)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -61,6 +128,13 @@ pub struct Settings {
     pub display: u8,
     /// Index into `WINDOW_SIZES`: the window's size in Window mode.
     pub window_size: u8,
+    /// The Game Settings' Display Resolution (CResolution): the window's
+    /// size in Window mode, the video mode in Fullscreen. None: the
+    /// camp's Window Size.
+    pub resolution: Option<[u32; 2]>,
+    /// Button Calibration's maps, one per generic pad by its name.
+    #[serde(default)]
+    pub pad_maps: Vec<crate::pad_map::PadMap>,
     /// A window wider than 16:9 shows more of the scene at the sides
     /// (true) or the 16:9 picture with black bars (false).
     pub wide_fill: bool,
@@ -83,6 +157,8 @@ pub struct Settings {
     pub master_volume: u8,
     pub music_volume: u8,
     pub effects_volume: u8,
+    /// Voices (bus 3, the Game Settings' fourth Sound row).
+    pub voice_volume: u8,
     /// Keep sound playing while the window is not focused.
     pub background_audio: bool,
     /// A `LANGUAGES` code.
@@ -164,6 +240,8 @@ impl Default for Settings {
         Self {
             display: 0,
             window_size: 0,
+            resolution: None,
+            pad_maps: Vec::new(),
             wide_fill: true,
             vsync: false,
             frame_cap: DEFAULT_FRAME_CAP,
@@ -176,6 +254,7 @@ impl Default for Settings {
             master_volume: 10,
             music_volume: 10,
             effects_volume: 10,
+            voice_volume: 10,
             background_audio: true,
             language: "us".into(),
             show_hud: true,
@@ -254,6 +333,7 @@ impl Settings {
         self.master_volume = self.master_volume.min(10);
         self.music_volume = self.music_volume.min(10);
         self.effects_volume = self.effects_volume.min(10);
+        self.voice_volume = self.voice_volume.min(10);
         self.camera_speed = self.camera_speed.clamp(1, 10);
         self.screen_brightness = self.screen_brightness.clamp(-50, 50);
         self.vision_type = self.vision_type.min(3);
@@ -394,6 +474,11 @@ impl Settings {
                     "The volume of sound effects.",
                 ),
                 row(
+                    "Voice Volume",
+                    numbers(0..=10, self.voice_volume),
+                    "The volume of spoken lines.",
+                ),
+                row(
                     "Background Sound",
                     on_off(self.background_audio),
                     "Keep sound on while the window is inactive.",
@@ -501,7 +586,12 @@ impl Settings {
         };
         match (page, row) {
             (1, 0) => self.display = cycle(self.display as usize, DISPLAY_MODES.len()) as u8,
-            (1, 1) => self.window_size = bump(self.window_size, 0, WINDOW_SIZES.len() as u8 - 1),
+            (1, 1) => {
+                self.window_size = bump(self.window_size, 0, WINDOW_SIZES.len() as u8 - 1);
+                // The camp's Window Size takes over from the Game
+                // Settings' Display Resolution.
+                self.resolution = None;
+            }
             (1, 2) => self.wide_fill = !self.wide_fill,
             (1, 3) => {
                 let n = frame_rate_choices().len();
@@ -536,7 +626,8 @@ impl Settings {
             (2, 0) => self.master_volume = bump(self.master_volume, 0, 10),
             (2, 1) => self.music_volume = bump(self.music_volume, 0, 10),
             (2, 2) => self.effects_volume = bump(self.effects_volume, 0, 10),
-            (2, 3) => self.background_audio = !self.background_audio,
+            (2, 3) => self.voice_volume = bump(self.voice_volume, 0, 10),
+            (2, 4) => self.background_audio = !self.background_audio,
             (3, 0) => {
                 let swap = !self.swap_confirm();
                 if let Some(k) = self.own_keys() {
@@ -646,14 +737,18 @@ impl Settings {
         0.5 + self.brightness as f32 * 0.1
     }
 
-    /// Mixer gains (master × bus); volumes are squared so each step is a
-    /// similar loudness change.
+    /// Mixer gains: master × bus, each level v/10 as CSoundMenu sets them
+    /// (the table DAT_1405ab960 = 0, 0.1, .., 1.0, a linear amplitude).
     pub fn music_gain(&self) -> f32 {
         gain(self.master_volume) * gain(self.music_volume)
     }
 
     pub fn effects_gain(&self) -> f32 {
         gain(self.master_volume) * gain(self.effects_volume)
+    }
+
+    pub fn voices_gain(&self) -> f32 {
+        gain(self.master_volume) * gain(self.voice_volume)
     }
 
     /// Mouse-look's multiplier: 1 at 5, the PC version's speed.
@@ -684,8 +779,7 @@ fn frame_rate_choices() -> Vec<String> {
 }
 
 fn gain(v: u8) -> f32 {
-    let x = v as f32 / 10.;
-    x * x
+    f32::from(v.min(10)) / 10.
 }
 
 /// The shown name of a language code (the code itself when unknown).

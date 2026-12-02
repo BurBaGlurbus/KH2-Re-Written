@@ -5,7 +5,9 @@
 //! rescans from the start. A script brain whose effects are drawn has its
 //! engine start the type-1 effects instead (on the tracked path, where its
 //! script's handles and the bone codes reach them).
-use super::*;
+use super::room_effects::EffectRequest;
+use super::room_state::Game;
+use super::{enemy_battle, enemy_gallery, motion_sound};
 
 /// Fires the triggers of `actor`'s current motion reached since the last
 /// scan.
@@ -15,16 +17,21 @@ pub fn scan(game: &mut Game, actor: &enemy_gallery::GalleryActor) {
     };
     let frame = battle.frame;
     let serial = battle.serial;
-    game.actor_poses
+    game.actor_state
+        .actor_poses
         .insert(actor.id, (actor.position, actor.yaw));
-    game.actor_bones.insert(actor.id, battle.bones.clone());
-    game.actor_centres.insert(actor.id, battle.assets.centres);
+    game.actor_state
+        .actor_bones
+        .insert(actor.id, battle.bones.clone());
+    game.actor_state
+        .actor_centres
+        .insert(actor.id, battle.assets.centres);
     // FUN_1403baad0: an object with stop requests is stopped; its slot
     // sounds are muted while it is.
     if battle.brain.stopped() {
-        game.actor_stopped.insert(actor.id);
+        game.sound_state.actor_stopped.insert(actor.id);
     } else {
-        game.actor_stopped.remove(&actor.id);
+        game.sound_state.actor_stopped.remove(&actor.id);
     }
     // What an effect started with it reads (FUN_1402c5f70, FUN_1402c58f0):
     // its motion, its hidden bit [I: a script's class hide is taken as
@@ -43,7 +50,7 @@ pub fn scan(game: &mut Game, actor: &enemy_gallery::GalleryActor) {
         },
     );
     let owner = motion_sound::Owner::Actor(actor.id);
-    let scanned = game.actor_scan.get(&actor.id).copied();
+    let scanned = game.actor_state.actor_scan.get(&actor.id).copied();
     // A new motion (FUN_1403c8a40 -> FUN_1403c7300) fades the last one's
     // slot sounds first.
     if scanned.is_some_and(|(s, _)| s != serial) {
@@ -53,7 +60,9 @@ pub fn scan(game: &mut Game, actor: &enemy_gallery::GalleryActor) {
         Some((s, f)) if s == serial && f <= frame => Some(f),
         _ => None,
     };
-    game.actor_scan.insert(actor.id, (serial, frame));
+    game.actor_state
+        .actor_scan
+        .insert(actor.id, (serial, frame));
     let object = battle.assets.object_id;
     // A script brain whose effects are drawn starts its own type-1 effects
     // on the tracked path (`Event::MotionEffect`), under the handle its
@@ -74,11 +83,13 @@ pub fn scan(game: &mut Game, actor: &enemy_gallery::GalleryActor) {
                     game.play_slot_sound(id, "enemy_motion", owner, actor.position.to_array());
                 }
                 (1, &[id, ..]) if id >= 0 && !engine_effects => {
-                    game.effect_queue.push(EffectRequest::ActorElement {
-                        object,
-                        actor: actor.id,
-                        id: id as u16,
-                    });
+                    game.fx_state
+                        .effect_queue
+                        .push(EffectRequest::ActorElement {
+                            object,
+                            actor: actor.id,
+                            id: id as u16,
+                        });
                 }
                 _ => {}
             }

@@ -1,0 +1,9 @@
+{
+  "format_version": 1,
+  "name": "Sample: code mod using a missing function",
+  "description": "Imports a host function the game does not have: refused, with the function named.",
+  "code": "mod.wasm",
+  "api": "1.0",
+  "license": "Apache-2.0",
+  "source": "modding/samples"
+}

@@ -1,6 +1,9 @@
 //! The members' weapons: their objects, re-arming and swapping.
 
 use super::*;
+use crate::test_room::party_limit;
+use crate::test_room::room_load::bar_entry;
+use visual::area_fog::FogMaterial;
 
 /// FUN_1403ef8b0: the weapon object of `item` in the WENT set of the
 /// member object `member` (objentry +0x4e), by the item record's +4.
@@ -68,7 +71,10 @@ pub fn start_reweapon(
 /// page); `swap_weapons` puts it in place. Its records and level stay the
 /// member's.
 pub fn wear(game: &mut Game, character: u8, model: &str) {
-    let (Some(src), limits) = (game.party_reload.clone(), game.party_limits.clone()) else {
+    let (Some(src), limits) = (
+        game.party_state.party_reload.clone(),
+        game.limits.party_limits.clone(),
+    ) else {
         return;
     };
     let Some(m) = game

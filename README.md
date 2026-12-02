@@ -28,6 +28,11 @@ To play it you need your own Steam copy of Kingdom Hearts HD 1.5 + 2.5 ReMIX, wh
 
 The keyboard, mouse and controller follow the PC version. The full list is in [docs/controls.md](docs/controls.md).
 
+## Mods
+
+Put a mod's `.kh2mod` file in the `mods` folder and choose **MODS** on the title screen to turn it on or off.
+How to install one, and how to make and export one from the template, is in [docs/mods.md](docs/mods.md).
+
 ## More
 
 - [Building, checks and contributing](CONTRIBUTING.md)
@@ -38,7 +43,6 @@ The keyboard, mouse and controller follow the PC version. The full list is in [d
 
 Made by TheGlurbus ([@BurBaGlurbus](https://github.com/BurBaGlurbus)).
 The game's file formats are read following [OpenKH](https://git.openkh.dev/).
-The optional skateboard mode uses [SK8-ENGINE/skate-3-rust-engine](https://github.com/SK8-ENGINE/skate-3-rust-engine).
 Everyone else whose work helped is in [CREDITS.md](CREDITS.md).
 
 ## Disclaimer
@@ -56,4 +60,3 @@ If you are a rights holder and have a concern about this project, please open an
 ## License
 
 Apache-2.0, see [LICENSE](LICENSE). Third-party notices are in [NOTICE](NOTICE).
-The skateboard crates in `source/extras/skateboard/engine/` are GPL-3.0, so a build with the `skate3` feature (the default `build.bat` build) is GPL-3.0 as a whole.

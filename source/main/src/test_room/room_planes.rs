@@ -4,7 +4,9 @@
 //! tt04 / tt05 / tt14 8), the far plane 4,000,000 unless the room sets a
 //! nearer one, and the sky models (flag 0x20) are scaled about the origin by
 //! the room's `DAT_14071c6cc` (FUN_1401a1610, FUN_1401a0d10; tt14 0.01).
-use super::*;
+use super::room_area::AreaRes;
+use super::room_state::CameraOnly;
+use bevy::prelude::*;
 
 /// A map chunk of a sky model (SK0 / SK1), scaled by the room's sky scale.
 #[derive(Component)]

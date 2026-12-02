@@ -1,9 +1,22 @@
 //! The Config page's settings in the room (visual::settings): the
 //! window, the 3D scene, the mixer and the menu language follow them while
 //! the camp is open. They are kept beside the room's configuration.
-use super::*;
+use super::camp_load::{MENU_MESSAGES, MenuSources, load_camp_source, load_journal};
+use super::camp_menu::{CampRes, JournalSheets, upload_camp_sheets};
+use super::room_config::{JournalConfig, Locator};
+use super::room_load::read_archive;
+use super::room_music::MUSIC_KEYS;
+use super::room_sound::Audio;
+use super::room_state::Hud;
+use bevy::prelude::*;
 use bevy::window::{MonitorSelection, PresentMode, VideoModeSelection, WindowMode};
+use data::probe_source::ProbeSource;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
 use visual::frame_limit::{FrameLimit, ORIGINAL_FPS};
+use visual::hud;
+use visual::overlay::Ui2dFrame;
 use visual::settings::{LANGUAGES, Settings};
 use visual::smoothing::Smoothing;
 
@@ -397,7 +410,21 @@ pub fn apply_settings(
     mut smoothing: ResMut<Smoothing>,
     mut cameras: Query<(&Camera, &mut Msaa), With<Camera3d>>,
     audio: Res<Audio>,
+    monitors: Query<&bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
 ) {
+    // Button Calibration's maps, for the device read.
+    visual::pad_map::set_maps(&settings.current.pad_maps);
+    // The monitor's video modes, for the Game Settings' Display Resolution
+    // (CResolution's EnumDisplaySettingsA list).
+    let monitor = monitors.single().ok();
+    if let Some(m) = monitor {
+        visual::settings::set_monitor_modes(
+            m.video_modes
+                .iter()
+                .map(|v| [v.physical_size.x, v.physical_size.y])
+                .collect(),
+        );
+    }
     let focused = windows.single().map(|w| w.focused).unwrap_or(true);
     // (Compared before cloning: this runs every frame.)
     if settings
@@ -411,7 +438,19 @@ pub fn apply_settings(
     let key = (s.clone(), focused);
     visual::overlay::set_wide_fill(s.wide_fill);
     if let Ok(mut w) = windows.single_mut() {
-        let (mode, present) = window_look(&s);
+        let (mut mode, present) = window_look(&s);
+        // Fullscreen at the Display Resolution: the monitor's mode of that
+        // size with the highest refresh.
+        if let (WindowMode::Fullscreen(m, _), Some(size), Some(monitor)) =
+            (mode, s.resolution, monitor)
+            && let Some(v) = monitor
+                .video_modes
+                .iter()
+                .filter(|v| [v.physical_size.x, v.physical_size.y] == size)
+                .max_by_key(|v| v.refresh_rate_millihertz)
+        {
+            mode = WindowMode::Fullscreen(m, VideoModeSelection::Specific(*v));
+        }
         if w.mode != mode {
             w.mode = mode;
         }
@@ -420,9 +459,13 @@ pub fn apply_settings(
         let was = settings
             .applied
             .as_ref()
-            .map(|(a, _)| (a.window_size, a.display));
-        if s.display == 0 && was.is_none_or(|w| w != (s.window_size, s.display)) {
-            let [width, height] = visual::settings::WINDOW_SIZES[s.window_size as usize];
+            .map(|(a, _)| (a.window_size, a.display, a.resolution));
+        if s.display == 0 && was.is_none_or(|w| w != (s.window_size, s.display, s.resolution)) {
+            // The Game Settings' Display Resolution, else the camp's
+            // Window Size.
+            let [width, height] = s
+                .resolution
+                .unwrap_or(visual::settings::WINDOW_SIZES[s.window_size as usize]);
             w.resolution.set_physical_resolution(width, height);
         }
         if w.present_mode != present {
@@ -431,7 +474,7 @@ pub fn apply_settings(
     }
     // A measuring run with a settings file (`KH2RW_SETTINGS_FILE`) keeps
     // its cap behind other windows, as an unattended run does.
-    let unattended = settings.path.is_none() || std::env::var_os("KH2RW_SETTINGS_FILE").is_some();
+    let unattended = settings.path.is_none() || visual::env::is_set("KH2RW_SETTINGS_FILE");
     limit.fps = frame_limit(&s, focused, unattended);
     smoothing.on = s.motion_smoothing;
     // The scene camera (order -2); the menu model and snapshot stay plain.
@@ -449,12 +492,12 @@ pub fn apply_settings(
         && let Ok(mut mixer) = output.mixer.lock()
     {
         let quiet = !focused && !s.background_audio;
-        let (music, effects) = if quiet {
-            (0., 0.)
+        let (music, effects, voices) = if quiet {
+            (0., 0., 0.)
         } else {
-            (s.music_gain(), s.effects_gain())
+            (s.music_gain(), s.effects_gain(), s.voices_gain())
         };
-        mixer.set_gains(music, effects, &MUSIC_KEYS);
+        mixer.set_gains(music, effects, voices, &MUSIC_KEYS);
     }
     settings.applied = Some(key);
 }

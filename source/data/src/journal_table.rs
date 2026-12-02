@@ -50,7 +50,8 @@ fn records(bytes: &[u8], size: usize) -> io::Result<impl Iterator<Item = &[u8]>>
 }
 
 fn u16_at(r: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes([r[at], r[at + 1]])
+    // Records are exact-size chunks, so this is in range.
+    crate::bytes::u16_le(r, at).unwrap_or_default()
 }
 
 pub fn read_worlds(bytes: &[u8]) -> io::Result<Vec<World>> {

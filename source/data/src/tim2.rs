@@ -19,15 +19,11 @@ fn invalid(why: impl Into<String>) -> io::Error {
 }
 
 fn u16_at(b: &[u8], o: usize) -> io::Result<u16> {
-    b.get(o..o + 2)
-        .map(|s| u16::from_le_bytes([s[0], s[1]]))
-        .ok_or_else(|| invalid("TIM2 header past the end"))
+    crate::bytes::or_invalid(crate::bytes::u16_le(b, o), "TIM2 header past the end")
 }
 
 fn u32_at(b: &[u8], o: usize) -> io::Result<u32> {
-    b.get(o..o + 4)
-        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-        .ok_or_else(|| invalid("TIM2 header past the end"))
+    crate::bytes::or_invalid(crate::bytes::u32_le(b, o), "TIM2 header past the end")
 }
 
 /// Largest side accepted.

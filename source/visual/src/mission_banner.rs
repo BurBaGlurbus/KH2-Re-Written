@@ -13,7 +13,7 @@ use data::sprite_sequence::{Modifiers, Player, Quad, Sequence};
 const DIGIT: usize = 7;
 const HIDDEN: usize = 0x11;
 
-/// Frames a player is stepped at most (the banner holds after its entrance).
+/// Frames a player is stepped at most (past it a looping banner holds).
 const MAX_AGE: u32 = 600;
 
 fn player(seq: &Sequence, group: usize, age: u32) -> Player {
@@ -52,6 +52,13 @@ pub fn quads(seq: &Sequence, mode: usize, round: Option<u32>, age: u32) -> Vec<Q
     }
     let m = Modifiers::default();
     let banner = player(seq, mode, age);
+    // The COUNTDOWN's update (vtable +8, FUN_1402dbb60) steps its sprite
+    // (FUN_14016b3c0) and, once the sprite has played out (FUN_140166e90),
+    // has its owner delete it: a group that ends leaves the screen (one that
+    // loops stays).
+    if banner.finished() {
+        return Vec::new();
+    }
     let mut out = seq.quads(&banner, [0., 0.], &m);
     let Some(round) = round else {
         return out;

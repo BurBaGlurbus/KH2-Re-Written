@@ -1,0 +1,11 @@
+{
+  "name": "Stamina",
+  "author": "KH2 Re:Written examples",
+  "version": "1.0",
+  "description": "Attacks cost stamina; at zero Sora cannot attack until it refills.",
+  "code": "mod.wasm",
+  "api": 1,
+  "license": "Apache-2.0",
+  "source": "modding/examples/stamina in the Kingdom Hearts II Re:Written repository",
+  "permissions": ["player", "control", "hud"]
+}

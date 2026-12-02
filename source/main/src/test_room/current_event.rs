@@ -30,11 +30,13 @@
 //!   field.
 //!
 //! A summon's own object camera (1:157, object_camera.rs) is current for
-//! the room while it plays. [Not built] Another script's object camera
-//! (1:157 / 1:164 / 1:219) counts only in its own script world
-//! (`World::camera_event`), not for the other scripts; the mission's
-//! failure overlay is not read.
-use super::*;
+//! the room while it plays. Any other script's object camera (1:157 /
+//! 1:164 / 1:219, `World::camera_event`) counts for every script, gathered
+//! once a tick ([`Holds::script_camera`]); a script that starts one sees it
+//! at once, the others from the next tick.
+use super::room_state::Game;
+use super::{boss, summon};
+use bevy::prelude::*;
 
 /// The current events the room keeps apart from the objects that run them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -43,8 +45,14 @@ pub struct Holds {
     pub game_over: bool,
     /// A limit's camera plays (`Game::limit_event`).
     pub limit_camera: bool,
+    /// A script's object camera (1:157 / 1:164 / 1:219) is the current
+    /// event: DAT_142a11478 is one slot for the whole game, so the other
+    /// scripts see it too. Gathered from every script world each tick.
+    pub script_camera: bool,
     /// What [`is_current`] said at the last tick (for the log).
     was: bool,
+    /// Whether a talk ran at the last tick.
+    was_talking: bool,
 }
 
 /// Once a tick (after Sora's): the limit camera's time runs, and a change
@@ -52,6 +60,27 @@ pub struct Holds {
 pub fn tick(game: &mut Game) {
     limit_camera_tick(game);
     let now = is_current(game);
+    // The engine's own control-off setters (DAT_142a171e8, FUN_1403bf2c0 /
+    // FUN_1403bf2e0): an event's start (FUN_1403ad2d0) turns bits 0 and 1
+    // off and its end (FUN_1403acde0) back on; a talk's start
+    // (FUN_140401410) turns bit 0 off and its end (FUN_140400da0) back on
+    // unless an event is current (FUN_1403ac220). [U] The event record's
+    // +2 bit 3 and the end's flag bit 5, which skip these, are taken as
+    // clear.
+    if now != game.current_event.was {
+        enemy::world::set_control_off(0, now);
+        enemy::world::set_control_off(1, now);
+    }
+    let talking = game.talking;
+    if talking != game.current_event.was_talking {
+        game.current_event.was_talking = talking;
+        if talking || !now {
+            enemy::world::set_control_off(0, talking);
+        }
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"control_off","tick":tick,
+            "cause":"talk","off":talking,"bit0":enemy::world::control_off_test(0)}));
+    }
     if now != game.current_event.was {
         game.current_event.was = now;
         let tick = game.tick;
@@ -61,21 +90,22 @@ pub fn tick(game: &mut Game) {
             .is_some_and(boss::Mission::overlay_running);
         let h = game.current_event;
         let mickey = game
+            .mickey_state
             .mickey_event
             .as_ref()
             .is_some_and(|(o, _)| o.is_running());
-        let chest = game.chest_camera.is_some();
+        let chest = game.screen_state.chest_camera.is_some();
         game.event(
             serde_json::json!({"event":"current_event","tick":tick,"on":now,
             "mickey":mickey,"chest":chest,"mission":mission,"game_over":h.game_over,
-            "limit_camera":h.limit_camera}),
+            "limit_camera":h.limit_camera,"script_camera":h.script_camera}),
         );
     }
 }
 
 impl Holds {
     fn any(&self) -> bool {
-        self.game_over || self.limit_camera
+        self.game_over || self.limit_camera || self.script_camera
     }
 }
 
@@ -93,12 +123,12 @@ pub fn start_limit_camera(
     yaw: f32,
     place: Vec3,
 ) -> bool {
-    game.limit_event = cameras
+    game.limits.limit_event = cameras
         .iter()
         .find(|(n, _)| *n == name)
         .and_then(|(_, script)| boss::Overlay::at(script, yaw + std::f32::consts::PI, place));
-    game.limit_camera = None;
-    game.current_event.limit_camera = game.limit_event.is_some();
+    game.screen_state.limit_camera = None;
+    game.current_event.limit_camera = game.limits.limit_event.is_some();
     game.current_event.limit_camera
 }
 
@@ -109,18 +139,19 @@ pub fn start_limit_camera(
 /// with FUN_140177f20(1), which keeps the event's last view for the field
 /// camera to come back from): the field camera takes over at once.
 fn limit_camera_tick(game: &mut Game) {
-    let step = crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.game_speed;
+    let step =
+        crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.battle_rules.game_speed;
     let tick = game.tick;
-    let Some(o) = game.limit_event.as_mut() else {
-        game.limit_camera = None;
+    let Some(o) = game.limits.limit_event.as_mut() else {
+        game.screen_state.limit_camera = None;
         game.current_event.limit_camera = false;
         return;
     };
     let view = o.step(step);
     let running = o.is_running();
-    game.limit_camera = view;
+    game.screen_state.limit_camera = view;
     if !running {
-        game.limit_event = None;
+        game.limits.limit_event = None;
         game.current_event.limit_camera = false;
         game.event(serde_json::json!({"event":"limit_camera_end","tick":tick}));
     } else if tick.is_multiple_of(30)
@@ -133,10 +164,11 @@ fn limit_camera_tick(game: &mut Game) {
 
 /// FUN_1403ac220 for the room.
 pub fn is_current(game: &Game) -> bool {
-    game.mickey_event
+    game.mickey_state
+        .mickey_event
         .as_ref()
         .is_some_and(|(o, _)| o.is_running())
-        || game.chest_camera.is_some()
+        || game.screen_state.chest_camera.is_some()
         || game
             .mission
             .as_ref()

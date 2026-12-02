@@ -1,7 +1,23 @@
 //! Townspeople: field NPC spawning, their tick and presentation, NPC
 //! loading, talks with their camera and the dissolve.
 
-use super::*;
+use super::clip_poses::clip_for;
+use super::room_area::{AreaRes, RoomPart, SceneRoot};
+use super::room_config::{Config, Locator, NpcConfig};
+use super::room_input::AUTOPLAY_ADVANCE;
+use super::room_load::{bar_entry_typed, read_archive};
+use super::room_spawn::{spawn_model, spawn_skinned_unshadowed};
+use super::room_state::{CameraOnly, Game, SoraRoot, WeaponRoot};
+use super::{npc_motion, reaction_command};
+use crate::area::{AreaSource, LoadedArea};
+use bevy::prelude::*;
+use data::probe_source::ProbeSource;
+use data::{model_inspection, motion, object_collision};
+use std::collections::HashMap;
+use std::path::Path;
+use visual::area_fog::FogMaterial;
+use visual::hud;
+use visual::hud::{Sheet, SystemFont};
 
 /// Component marking a townsperson's root and its mesh parts.
 #[derive(Component)]
@@ -100,7 +116,7 @@ pub fn field_npc_tick(
     // The `--npc-tour`: at tick 30 Sora is put 30 units from the first
     // townsperson with a talk (else the first), so the push shows and the
     // autoplay's Talk finds someone.
-    if game.npc_tour
+    if game.tours.npc
         && game.tick == 30
         && let Some(n) = current
             .npcs
@@ -274,7 +290,7 @@ pub fn field_npc_tick(
         n.update_look(kind, sora);
         // The tour's motion log: the clock wrapping shows the loop, and the
         // furthest a vertex moved since the last tick shows any pop.
-        if game.npc_tour {
+        if game.tours.npc {
             // (A pose baked as bones is skinned here for the log.)
             let skinned;
             let pose = match n.pose(&kind.anims) {
@@ -546,8 +562,8 @@ pub fn load_npc(
         .ok_or("an NPC needs the menu sources")?;
     let mut models =
         model_inspection::read_selected_models(source, &base.join(&npc.model_selection))?;
-    if models.len() != 1 {
-        return Err("NPC selection requires exactly one model".into());
+    if models.is_empty() {
+        return Err("the NPC's archive holds no model".into());
     }
     let mut model = models.remove(0);
     model.merge_parts_by_texture();
@@ -676,14 +692,14 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
     use visual::dialogue::{Op, TalkWindow};
     let Some(mut talk) = talk else { return };
     let tick = game.tick;
-    let autoplay = game.autoplay.is_some();
+    let autoplay = game.unattended.autoplay.is_some();
     // Talk taken from the reaction slot this tick (reaction_command.rs: the
     // NPC's sphere, cmd 31, through the command manager's search).
     let rc = game.reaction.pressed_on(reaction_command::TALK).is_some();
     // The townspeople's tour pages on through longer talks.
-    let advance = std::mem::take(&mut game.advance_queued)
+    let advance = std::mem::take(&mut game.input_queues.advance_queued)
         || (autoplay && AUTOPLAY_ADVANCE.contains(&tick))
-        || (game.npc_tour && tick > AUTOPLAY_ADVANCE[0] && tick.is_multiple_of(60));
+        || (game.tours.npc && tick > AUTOPLAY_ADVANCE[0] && tick.is_multiple_of(60));
     // The talk motion (0x32) is absent from Axel's set, so he keeps idling.
     talk.tick += 1;
     // FUN_1403c6740: the clock wraps on reaching the motion's length.
@@ -747,6 +763,10 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
                         let mut w = talk.current.take().unwrap();
                         w.close();
                         talk.closing.push(w);
+                        // The talk window's vt+0x38 (FUN_1403bc170).
+                        game.world_signals
+                            .mission_signals
+                            .push((super::field_tutorial::WINDOW_CLOSED, id as i32));
                         i += 1;
                     }
                     Some(_) => break,
@@ -767,7 +787,7 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
                 // helmsman).
                 Op::Signal(n) => {
                     if visual::world_menu::for_signal(n as i32).is_some() {
-                        game.world_menu_wanted = Some(n as i32);
+                        game.world_signals.world_menu_wanted = Some(n as i32);
                     }
                     i += 1;
                 }
@@ -787,7 +807,7 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
     }
     talk.closing.retain(|w| !w.deleted());
     for s in sounds {
-        game.sound_queue.push((s, "talk"));
+        game.sound_requests.sound_queue.push((s, "talk"));
     }
 }
 

@@ -2,8 +2,9 @@
 //! (FUN_1403b9090 → FUN_14040ad70, `player::body_push`): each object's
 //! kind-1 collision shapes placed around it, its objentry weight, and the
 //! motion ranges that make it heavy (44) or immovable (31).
-use super::*;
+use data::object_collision;
 use player::body_push::{Body, HEAVY, Shape};
+use player::{Clips, Player};
 
 /// An object's kind-1 shapes around `at` (Y-up, facing `yaw`). The table's
 /// offsets are Y-down model units; `position_height` lifts the centre.

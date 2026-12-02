@@ -1,9 +1,12 @@
 //! The camp's Status rows for the Drive forms and the Summons (camp-04 §2.2,
 //! §2.4: FUN_140353020, FUN_140352350, FUN_140354340) and the numbers Sora's
 //! own row shows only once a form is obtained.
-use super::*;
-use pause_menu::abilities::{FormAbilities, MemberAbilities, new_marks};
+use super::camp_menu::CampRes;
+use super::room_state::Game;
 use player::forms::{self, FormLevel};
+use std::collections::HashMap;
+use visual::pause_menu;
+use visual::pause_menu::abilities::{FormAbilities, MemberAbilities, new_marks};
 
 /// Message tables at 0x1405bc0c0, 0x1405bc0a0 and 0x1405bbf88 and following.
 const FORM_NAMES: [u32; 5] = [0x845d, 0xb353, 0xce9f, 0x845f, 0x8461];
@@ -185,7 +188,10 @@ pub fn numbers(game: &Game, c: &CampRes, world: u8) -> Numbers {
             let weapon = matches!(form, forms::VALOR | forms::MASTER | forms::FINAL)
                 .then_some(r.keyblade)
                 .filter(|&k| k != 0);
-            let gear = game.ability_source.gear(&game.equipment, weapon);
+            let gear = game
+                .sora_record
+                .ability_source
+                .gear(&game.sora_record.equipment, weapon);
             out.forms.push(FormNumbers {
                 form,
                 level: r.level,
@@ -243,7 +249,12 @@ pub fn ability_forms(game: &Game, c: &CampRes, world: u8) -> Vec<FormAbilities> 
             if let (true, Some(r)) = (d.forms.owned[form as usize], d.forms.record(form)) {
                 // FUN_1402fc860: these three hold a Keyblade of their own.
                 let weapon = matches!(form, forms::VALOR | forms::MASTER | forms::FINAL)
-                    .then(|| game.ability_source.equipment_abilities.get(&r.keyblade))
+                    .then(|| {
+                        game.sora_record
+                            .ability_source
+                            .equipment_abilities
+                            .get(&r.keyblade)
+                    })
                     .flatten();
                 rows.push((form, r.abilities.to_vec(), weapon.copied().unwrap_or(0)));
             }

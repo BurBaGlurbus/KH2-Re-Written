@@ -1,0 +1,6 @@
+{
+  "name": "Sample: before format versions",
+  "author": "KH2 Re:Written samples",
+  "version": "1.0",
+  "description": "The same mod as a mod.json was written before format_version existed: read as format 1."
+}

@@ -3,9 +3,16 @@
 //! opens the screen over the paused field; when it is gone FUN_1402f5e50
 //! raises its answer, which the area's event entries turn into a jump as a
 //! gate's signal does.
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_area::AreaRes;
+use super::room_sound::Audio;
+use super::room_state::Game;
+use bevy::prelude::*;
+use data::probe_source::ProbeSource;
 use std::collections::BTreeMap;
+use visual::overlay::Ui2dFrame;
 use visual::world_menu::{self, Kind, Screen};
+use visual::{field_command_menu, hud, menu_screen};
 
 /// save+0x49d8: the screens' NEW bits.
 const SEEN: usize = 0x49d8;
@@ -64,14 +71,20 @@ fn load(
     let msgs = library
         .find(&bar_path)
         .ok_or(format!("{bar_path} is not in the installed packages"))?;
-    let texts = hud::load_messages(
+    // A screen may name lines its world's file does not have: the job
+    // board's third description lines (0xb51, 0xb54, 0xb57 in the US
+    // tt.bar). [I] Such a line is drawn empty.
+    let texts = hud::load_messages_optional(
         source,
         msgs.index,
         msgs.ordinal,
         msgs.name_hash,
         &ids.iter().map(|&i| u32::from(i)).collect::<Vec<_>>(),
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| e.to_string())?
+    .into_iter()
+    .map(Option::unwrap_or_default)
+    .collect::<Vec<_>>();
     Ok((menu, sheets, ids.iter().copied().zip(texts).collect()))
 }
 
@@ -96,16 +109,16 @@ pub fn open(
     let Some(mut c) = camp else { return };
     let c = &mut *c;
     if let Some(signal) = tour_request(game.tick) {
-        game.world_menu_wanted = Some(signal);
+        game.world_signals.world_menu_wanted = Some(signal);
     }
-    let Some(signal) = game.world_menu_wanted else {
+    let Some(signal) = game.world_signals.world_menu_wanted else {
         return;
     };
     // FUN_1401515c0: nothing opens over another menu.
     if c.menu_up() {
         return;
     }
-    game.world_menu_wanted = None;
+    game.world_signals.world_menu_wanted = None;
     let Some(kind) = world_menu::for_signal(signal) else {
         return;
     };
@@ -209,9 +222,9 @@ pub fn tick(c: &mut CampRes, game: &mut Game, audio: &mut Audio) -> bool {
         // FUN_1402f5e50: the answer is raised once the screen is gone.
         let answer = state.answer;
         if answer != 0 {
-            game.answer_signal = Some(answer);
+            game.world_signals.answer_signal = Some(answer);
         }
-        game.answer_jump = state.jump;
+        game.world_signals.answer_jump = state.jump;
         // FUN_1403e68f0 after the cup's jump: the world work's score (+4),
         // best combo (+0xc) and +0x14..+0x1b start again, and reset kind
         // 0xc heals the party and ends a form (FUN_1403a5650). The kill

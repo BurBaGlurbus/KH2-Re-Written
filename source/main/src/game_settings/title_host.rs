@@ -124,7 +124,7 @@ pub fn tick(
     mut gs: ResMut<GameSettings>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
-    pads: Query<&Gamepad>,
+    pads: Query<(&Gamepad, Option<&Name>)>,
     mut settings: ResMut<SettingsRes>,
     mut controls: ResMut<Controls>,
     mut filter: ResMut<ScreenFilterSettings>,
@@ -142,7 +142,11 @@ pub fn tick(
     let input = Input {
         keys: &keys,
         mouse: &mouse,
-        pads: pads.iter().collect(),
+        pads: pads.iter().map(|(g, _)| g).collect(),
+        pad_names: pads
+            .iter()
+            .map(|(_, n)| n.map(|n| n.as_str().to_owned()).unwrap_or_default())
+            .collect(),
     };
     let allowed = host.allowed;
     run(

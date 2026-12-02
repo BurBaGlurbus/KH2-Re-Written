@@ -1,0 +1,1473 @@
+//! # kh2mod: code mods for Kingdom Hearts II Re:Written
+//!
+//! **Terms.** Every code mod for this game must publish its source code under
+//! an open-source license and must be free: never sold, never paywalled,
+//! never early access for money. Post it anywhere you like (GameBanana, Game
+//! Jolt, Nexus Mods, GitHub, ...). A mod never includes another game's files;
+//! the player supplies their own legally obtained copy through `needs`.
+//! The full terms: docs/modding/MOD-TERMS.md.
+//!
+//! A code mod is a Rust library compiled to `wasm32-unknown-unknown`, put in a
+//! `.kh2mod` with a `mod.json`. The game calls it once at start
+//! ([`Mod::init`]) and 60 times a second while the field runs
+//! ([`Mod::tick`]). Everything it can see or change goes through this crate's
+//! functions, which wrap host API v1 (module `kh2`, see [`sys`]).
+//!
+//! ```ignore
+//! use kh2mod::prelude::*;
+//!
+//! struct Hello;
+//!
+//! impl Mod for Hello {
+//!     fn init() -> Result<Self, String> {
+//!         log::info("Hello from a code mod");
+//!         Ok(Hello)
+//!     }
+//!     fn tick(&mut self) {
+//!         hud::text(40., 40., 24., Color::WHITE, "Hello!");
+//!     }
+//! }
+//!
+//! export_mod!(Hello);
+//! ```
+//!
+//! Units: positions in field units (Y up; Sora is about 171 tall), angles in
+//! radians, time in ticks (1/60 s), the HUD canvas 1280 x 720 (y down).
+//! Matrices are 16 floats, column-major. Every function that needs a
+//! permission says which; list it in `mod.json` `"permissions"` or the game
+//! will not run the mod.
+
+pub mod sys;
+
+/// 3D vector `[x, y, z]`.
+pub type Vec3 = [f32; 3];
+/// 4x4 matrix, column-major.
+pub type Mat4 = [f32; 16];
+
+/// What the game calls. Implement it and name the type in [`export_mod!`].
+pub trait Mod: Sized + 'static {
+    /// Once, before the first tick, on a worker thread with a long time
+    /// limit (`limits.init_s`, default 60 s). Bind keys, make textures and
+    /// sounds, prepare data. The field is not running yet: player and world
+    /// functions return nothing. An `Err` keeps the mod off, with the text
+    /// on the Mods screen.
+    fn init() -> Result<Self, String>;
+    /// Every field tick (60 a second), within `limits.tick_ms` (default
+    /// 16 ms).
+    fn tick(&mut self);
+    /// When the game closes normally (100 ms). Not called after a crash.
+    fn stop(&mut self) {}
+}
+
+/// The host API version this SDK is built against (docs/modding/compatibility.md).
+/// Write it as the mod's `mod.json` `"api"`: `1` (which is 1.0, and what
+/// games from before minor versions read too) or `"1.N"` once a mod uses
+/// something added in 1.N. A game whose host API has the same major version
+/// and the same or a higher minor runs the mod.
+pub const API_MAJOR: u32 = 1;
+pub const API_MINOR: u32 = 2;
+/// `API_MAJOR.API_MINOR` as `mod.json` takes it.
+pub const API: &str = "1.1";
+
+/// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
+/// logs any panic before the mod stops. It also exports `kh2_api`, the
+/// host API version this SDK was built against, which the game checks
+/// beside `mod.json`'s `"api"`.
+#[macro_export]
+macro_rules! export_mod {
+    ($t:ty) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn kh2_api() -> i32 {
+            (($crate::API_MAJOR << 16) | $crate::API_MINOR) as i32
+        }
+        ::std::thread_local! {
+            static __KH2MOD_STATE: ::core::cell::RefCell<::core::option::Option<$t>> =
+                const { ::core::cell::RefCell::new(::core::option::Option::None) };
+        }
+        #[unsafe(no_mangle)]
+        pub extern "C" fn kh2_init() -> i32 {
+            $crate::__panic_to_log();
+            match <$t as $crate::Mod>::init() {
+                ::core::result::Result::Ok(m) => {
+                    __KH2MOD_STATE.with(|s| *s.borrow_mut() = ::core::option::Option::Some(m));
+                    0
+                }
+                ::core::result::Result::Err(why) => {
+                    $crate::log::error(&why);
+                    1
+                }
+            }
+        }
+        #[unsafe(no_mangle)]
+        pub extern "C" fn kh2_tick() {
+            __KH2MOD_STATE.with(|s| {
+                if let ::core::option::Option::Some(m) = s.borrow_mut().as_mut() {
+                    <$t as $crate::Mod>::tick(m);
+                }
+            });
+        }
+        #[unsafe(no_mangle)]
+        pub extern "C" fn kh2_stop() {
+            __KH2MOD_STATE.with(|s| {
+                if let ::core::option::Option::Some(m) = s.borrow_mut().as_mut() {
+                    <$t as $crate::Mod>::stop(m);
+                }
+            });
+        }
+    };
+}
+
+#[doc(hidden)]
+pub fn __panic_to_log() {
+    std::panic::set_hook(Box::new(|info| log::error(&format!("panic: {info}"))));
+}
+
+/// The host API's major version the game offers (1). The minor version is
+/// not given at run time: a function the game lacks keeps the mod from
+/// starting, with its name on the Mods screen.
+pub fn api_version() -> i32 {
+    sys::api_version()
+}
+
+/// Ticks since the game started (60 a second). Counts on while menus are
+/// open; 0 during `init`.
+pub fn tick() -> u64 {
+    sys::tick_count() as u64
+}
+
+/// A number different each start (there is no clock). Seed your own
+/// random generator with it.
+pub fn random_seed() -> u64 {
+    sys::random_seed() as u64
+}
+
+/// Asks for a longer time limit for the next tick only (up to 5000 ms and
+/// the mod's `limits.init_s`), for loading work that cannot be split. The
+/// game waits for that tick: players see a pause, so keep it rare. At most
+/// once every 60 ticks; false when refused.
+pub fn tick_budget(ms: u32) -> bool {
+    sys::tick_budget(ms.min(i32::MAX as u32) as i32) == 0
+}
+
+/// The field's state this tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Field(pub u32);
+
+impl Field {
+    pub fn now() -> Field {
+        Field(sys::field_state() as u32)
+    }
+    /// Sora moves this tick: no menu, no loading.
+    pub fn running(self) -> bool {
+        self.0 & 1 != 0
+    }
+    /// A menu is open over the field (camp, shop, game over, settings).
+    pub fn menu(self) -> bool {
+        self.0 & 2 != 0
+    }
+    /// The area is changing.
+    pub fn loading(self) -> bool {
+        self.0 & 8 != 0
+    }
+}
+
+/// Writing to the game's log (and its console). 200 lines a second at most.
+pub mod log {
+    fn write(level: i32, text: &str) {
+        // SAFETY: a valid UTF-8 slice of this module's memory.
+        unsafe { crate::sys::log(level, text.as_ptr(), text.len() as i32) }
+    }
+    pub fn debug(text: &str) {
+        write(0, text)
+    }
+    pub fn info(text: &str) {
+        write(1, text)
+    }
+    pub fn warn(text: &str) {
+        write(2, text)
+    }
+    pub fn error(text: &str) {
+        write(3, text)
+    }
+}
+
+/// Formats and logs at info level: `kh2mod::info!("hp {}", hp)`.
+#[macro_export]
+macro_rules! info {
+    ($($t:tt)*) => { $crate::log::info(&::std::format!($($t)*)) };
+}
+
+/// The game's events since the last tick.
+pub mod events {
+    /// One event. Numbers: docs/modding/api-reference.md, "Events".
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub enum Event {
+        /// Sora entered an area.
+        AreaChanged {
+            world: u8,
+            area: u8,
+        },
+        /// Sora lost HP.
+        HitTaken {
+            damage: i32,
+            hp_left: i32,
+        },
+        /// An enemy lost HP (to anyone's hit).
+        HitDealt {
+            damage: i32,
+            enemy: u32,
+        },
+        /// Sora's HP reached 0.
+        PlayerKo,
+        EnemyDefeated {
+            enemy: u32,
+        },
+        /// The field started (true) or stopped (false) running.
+        Field {
+            running: bool,
+        },
+        /// A kind this SDK does not know (a newer game).
+        Other {
+            kind: u32,
+            a: i32,
+            b: i32,
+            c: i32,
+            xyzw: [f32; 4],
+        },
+    }
+
+    /// Takes the next event, oldest first.
+    pub fn next() -> Option<Event> {
+        let mut b = [0u8; 32];
+        // SAFETY: 32 writable bytes.
+        if unsafe { crate::sys::event_next(b.as_mut_ptr()) } == 0 {
+            return None;
+        }
+        let i = |k: usize| i32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+        let f = |k: usize| f32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+        let (kind, a, bb, c) = (i(0) as u32, i(4), i(8), i(12));
+        Some(match kind {
+            1 => Event::AreaChanged {
+                world: a as u8,
+                area: bb as u8,
+            },
+            2 => Event::HitTaken {
+                damage: a,
+                hp_left: bb,
+            },
+            3 => Event::HitDealt {
+                damage: a,
+                enemy: bb as u32,
+            },
+            4 => Event::PlayerKo,
+            5 => Event::EnemyDefeated { enemy: bb as u32 },
+            6 => Event::Field { running: a != 0 },
+            _ => Event::Other {
+                kind,
+                a,
+                b: bb,
+                c,
+                xyzw: [f(16), f(20), f(24), f(28)],
+            },
+        })
+    }
+
+    /// Every event waiting, oldest first.
+    pub fn all() -> impl Iterator<Item = Event> {
+        std::iter::from_fn(next)
+    }
+}
+
+/// Keyboard, mouse buttons and the controller. Permission `input`.
+pub mod input {
+    /// Key codes (the API's numbers).
+    #[rustfmt::skip]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[repr(i32)]
+    pub enum Key {
+        A = 1, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+        Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+        F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
+        Up, Down, Left, Right, Space, Enter, Escape, Tab, Backspace,
+        ShiftLeft, ShiftRight, ControlLeft, ControlRight, AltLeft, AltRight,
+        Insert, Delete, Home, End, PageUp, PageDown, Minus, Equal, BracketLeft, BracketRight,
+        Semicolon, Quote, Comma, Period, Slash, Backslash, Backquote,
+        Numpad0, Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9,
+        MouseLeft, MouseRight, MouseMiddle,
+    }
+
+    /// Pad buttons, named as on an Xbox pad (South is A / Cross).
+    #[rustfmt::skip]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[repr(i32)]
+    pub enum Button {
+        South = 0, East, West, North, L1, R1, L2, R2, Select, Start, L3, R3,
+        Up, Down, Left, Right,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[repr(i32)]
+    pub enum Axis {
+        /// -1 left .. 1 right.
+        LeftX = 0,
+        /// -1 down .. 1 up.
+        LeftY,
+        RightX,
+        RightY,
+        /// 0 .. 1.
+        L2,
+        R2,
+    }
+
+    /// How far the mouse moved since the last tick, in window pixels (x
+    /// right, y down). Host API 1.1.
+    pub fn mouse_delta() -> (f32, f32) {
+        let mut d = [0f32; 2];
+        // SAFETY: two writable floats.
+        unsafe { crate::sys::mouse_delta(d.as_mut_ptr()) };
+        (d[0], d[1])
+    }
+
+    /// Holds the mouse in the window and hides its pointer while the field
+    /// runs (menus get it back), until `capture_mouse(false)`. Host API 1.1.
+    pub fn capture_mouse(on: bool) {
+        crate::sys::mouse_capture(on as i32)
+    }
+
+    /// Held this tick.
+    pub fn key_down(k: Key) -> bool {
+        crate::sys::key_down(k as i32) != 0
+    }
+    /// Went down since the last tick.
+    pub fn key_pressed(k: Key) -> bool {
+        crate::sys::key_pressed(k as i32) != 0
+    }
+    pub fn key_released(k: Key) -> bool {
+        crate::sys::key_released(k as i32) != 0
+    }
+    pub fn pad_connected() -> bool {
+        crate::sys::pad_connected() != 0
+    }
+    pub fn button_down(b: Button) -> bool {
+        crate::sys::pad_down(b as i32) != 0
+    }
+    pub fn button_pressed(b: Button) -> bool {
+        crate::sys::pad_pressed(b as i32) != 0
+    }
+    pub fn button_released(b: Button) -> bool {
+        crate::sys::pad_released(b as i32) != 0
+    }
+    pub fn axis(a: Axis) -> f32 {
+        crate::sys::pad_axis(a as i32)
+    }
+
+    /// A named action on a key and/or a button (up to 64).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Binding(i32);
+
+    impl Binding {
+        pub fn new(name: &str, key: Option<Key>, button: Option<Button>) -> Option<Binding> {
+            let k = key.map_or(0, |k| k as i32);
+            let b = button.map_or(-1, |b| b as i32);
+            // SAFETY: a valid UTF-8 slice.
+            let h = unsafe { crate::sys::bind(name.as_ptr(), name.len() as i32, k, b) };
+            (h >= 0).then_some(Binding(h))
+        }
+        pub fn down(self) -> bool {
+            crate::sys::binding_down(self.0) != 0
+        }
+        pub fn pressed(self) -> bool {
+            crate::sys::binding_pressed(self.0) != 0
+        }
+    }
+}
+
+/// Sora, as he was at the start of this tick. Permission `player`.
+pub mod player {
+    use crate::{Mat4, Vec3};
+
+    /// What Sora is doing (`player_action`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Action {
+        Idle,
+        Walk,
+        Run,
+        Jump,
+        Fall,
+        Land,
+        /// A ground attack; the number is its attack record.
+        Attack(i32),
+        AirAttack(i32),
+        Cast(i32),
+        AirCast(i32),
+        Hurt(i32),
+        StanceSwitch,
+        Guard,
+        GuardRecoil,
+        WallRecoil,
+        Item,
+        Drive,
+        DriveIn,
+        HighJump,
+        /// Aerial Dodge, Quick Run, Glide, Dodge Roll: the motion number.
+        Growth(i32),
+        /// A motion a script started.
+        Scripted(i32),
+        Unknown(i32),
+    }
+
+    impl Action {
+        pub fn is_attack(self) -> bool {
+            matches!(self, Action::Attack(_) | Action::AirAttack(_))
+        }
+    }
+
+    /// False before the field has started.
+    pub fn present() -> bool {
+        crate::sys::player_present() != 0
+    }
+    pub fn position() -> Vec3 {
+        let mut v = [0f32; 3];
+        // SAFETY: three writable floats.
+        unsafe { crate::sys::player_position(v.as_mut_ptr()) };
+        v
+    }
+    /// Radians about +Y; forward is `(sin yaw, 0, cos yaw)`.
+    pub fn yaw() -> f32 {
+        crate::sys::player_yaw()
+    }
+    /// Movement since the last tick, units per tick.
+    pub fn velocity() -> Vec3 {
+        let mut v = [0f32; 3];
+        // SAFETY: three writable floats.
+        unsafe { crate::sys::player_velocity(v.as_mut_ptr()) };
+        v
+    }
+    pub fn grounded() -> bool {
+        crate::sys::player_grounded() == 1
+    }
+    pub fn hp() -> i32 {
+        crate::sys::player_hp()
+    }
+    pub fn max_hp() -> i32 {
+        crate::sys::player_max_hp()
+    }
+    pub fn mp() -> i32 {
+        crate::sys::player_mp()
+    }
+    pub fn max_mp() -> i32 {
+        crate::sys::player_max_mp()
+    }
+    pub fn level() -> i32 {
+        crate::sys::player_level()
+    }
+    pub fn action() -> Action {
+        let d = crate::sys::player_action_detail();
+        match crate::sys::player_action() {
+            0 => Action::Idle,
+            1 => Action::Walk,
+            2 => Action::Run,
+            3 => Action::Jump,
+            4 => Action::Fall,
+            5 => Action::Land,
+            6 => Action::Attack(d),
+            7 => Action::AirAttack(d),
+            8 => Action::Cast(d),
+            9 => Action::AirCast(d),
+            10 => Action::Hurt(d),
+            11 => Action::StanceSwitch,
+            12 => Action::Guard,
+            13 => Action::GuardRecoil,
+            14 => Action::WallRecoil,
+            15 => Action::Item,
+            16 => Action::Drive,
+            17 => Action::DriveIn,
+            18 => Action::HighJump,
+            19 => Action::Growth(d),
+            20 => Action::Scripted(d),
+            n => Action::Unknown(n),
+        }
+    }
+    /// The action as the game names it, e.g. `Attack(3)`.
+    pub fn action_name() -> String {
+        let mut b = vec![0u8; 64];
+        // SAFETY: `b.len()` writable bytes.
+        let n = unsafe { crate::sys::player_action_name(b.as_mut_ptr(), b.len() as i32) };
+        b.truncate(n.clamp(0, 64) as usize);
+        String::from_utf8_lossy(&b).into_owned()
+    }
+    /// The model name of the Keyblade in his hand (e.g. `W_EX010`, the
+    /// Kingdom Key), for [`crate::model::show`]; None when not known.
+    pub fn weapon_model() -> Option<String> {
+        let mut b = vec![0u8; 32];
+        // SAFETY: `b.len()` writable bytes.
+        let n = unsafe { crate::sys::player_weapon_model(b.as_mut_ptr(), b.len() as i32) };
+        if n <= 0 {
+            return None;
+        }
+        b.truncate((n as usize).min(32));
+        Some(String::from_utf8_lossy(&b).into_owned())
+    }
+    /// His model's root in the world.
+    pub fn root() -> Mat4 {
+        let mut m = [0f32; 16];
+        // SAFETY: sixteen writable floats.
+        unsafe { crate::sys::player_root(m.as_mut_ptr()) };
+        m
+    }
+    pub fn bone_count() -> usize {
+        crate::sys::player_bone_count().max(0) as usize
+    }
+    fn mats(f: unsafe extern "C" fn(*mut f32, i32, i32) -> i32) -> Vec<Mat4> {
+        let n = bone_count();
+        let mut out = vec![[0f32; 16]; n];
+        // SAFETY: n * 16 writable floats.
+        let got = unsafe { f(out.as_mut_ptr() as *mut f32, 0, n as i32) };
+        out.truncate(got.max(0) as usize);
+        out
+    }
+    /// Each bone in the root's space, as last drawn.
+    pub fn bones() -> Vec<Mat4> {
+        mats(crate::sys::player_bones)
+    }
+    /// Each bone in the bind pose (the model's rest).
+    pub fn rest_bones() -> Vec<Mat4> {
+        mats(crate::sys::player_rest_bones)
+    }
+    /// Each bone's parent (-1 for a root).
+    pub fn bone_parents() -> Vec<i32> {
+        let n = bone_count();
+        let mut out = vec![0i32; n];
+        // SAFETY: n writable ints.
+        let got = unsafe { crate::sys::player_bone_parents(out.as_mut_ptr(), 0, n as i32) };
+        out.truncate(got.max(0) as usize);
+        out
+    }
+}
+
+/// Taking over Sora. Permission `control`.
+pub mod control {
+    use crate::{Mat4, Vec3};
+
+    /// Game buttons for [`block`].
+    pub const MOVE: u32 = 1;
+    pub const ATTACK: u32 = 2;
+    pub const JUMP: u32 = 4;
+    pub const GUARD: u32 = 8;
+    /// Magic, items, shortcuts and Drive.
+    pub const COMMANDS: u32 = 16;
+    pub const REACTION: u32 = 32;
+    pub const ALL: u32 = 63;
+
+    /// No stick or button reaches Sora until `lock(false)`.
+    pub fn lock(on: bool) {
+        crate::sys::control_lock(on as i32)
+    }
+    /// These game buttons do nothing until changed (`block(0)` frees them).
+    pub fn block(mask: u32) {
+        crate::sys::control_block(mask as i32)
+    }
+    /// The Keyblade in Sora's hand (and a Drive form's second one, and its
+    /// swing trail) is not drawn until `hide_weapon(false)`. It still
+    /// strikes if he attacks.
+    pub fn hide_weapon(on: bool) {
+        crate::sys::player_hide_weapon(on as i32)
+    }
+    /// Puts Sora here after his move this tick.
+    pub fn set_position(p: Vec3) {
+        crate::sys::player_set_position(p[0], p[1], p[2]);
+    }
+    pub fn set_yaw(yaw: f32) {
+        crate::sys::player_set_yaw(yaw);
+    }
+    /// Draws Sora in this pose (each bone in the root's space, as
+    /// [`crate::player::bones`] gives them) until [`clear_pose`]. Must hold
+    /// every bone.
+    pub fn set_pose(bones: &[Mat4]) -> bool {
+        // SAFETY: bones.len() * 16 readable floats.
+        unsafe {
+            crate::sys::player_set_pose(bones.as_ptr() as *const f32, bones.len() as i32) == 0
+        }
+    }
+    pub fn clear_pose() {
+        // SAFETY: count 0 reads nothing.
+        unsafe { crate::sys::player_set_pose(std::ptr::null(), 0) };
+    }
+    pub fn set_hp(hp: i32) {
+        crate::sys::player_set_hp(hp)
+    }
+    pub fn set_mp(mp: i32) {
+        crate::sys::player_set_mp(mp)
+    }
+}
+
+/// The camera. Permission `camera`.
+pub mod camera {
+    use crate::{Mat4, Vec3};
+
+    /// The camera's transform in the world (it looks along its -Z).
+    pub fn matrix() -> Mat4 {
+        let mut m = [0f32; 16];
+        // SAFETY: sixteen writable floats.
+        unsafe { crate::sys::camera_get(m.as_mut_ptr()) };
+        m
+    }
+    pub fn position() -> Vec3 {
+        let m = matrix();
+        [m[12], m[13], m[14]]
+    }
+    /// Vertical field of view, radians.
+    pub fn fov() -> f32 {
+        crate::sys::camera_fov()
+    }
+    /// Holds the camera at `eye` looking at `target` until [`release`].
+    pub fn look_at(eye: Vec3, target: Vec3, fov: f32) {
+        crate::sys::camera_set_look(eye[0], eye[1], eye[2], target[0], target[1], target[2], fov);
+    }
+    pub fn set_matrix(m: &Mat4, fov: f32) {
+        // SAFETY: sixteen readable floats.
+        unsafe { crate::sys::camera_set_matrix(m.as_ptr(), fov) };
+    }
+    /// Gives the camera back to the game.
+    pub fn release() {
+        crate::sys::camera_release()
+    }
+}
+
+/// A colour, 0..255 a channel, straight alpha.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Color(pub u8, pub u8, pub u8, pub u8);
+
+impl Color {
+    pub const WHITE: Color = Color(255, 255, 255, 255);
+    pub const BLACK: Color = Color(0, 0, 0, 255);
+    pub fn rgb(r: u8, g: u8, b: u8) -> Color {
+        Color(r, g, b, 255)
+    }
+    pub fn with_alpha(self, a: u8) -> Color {
+        Color(self.0, self.1, self.2, a)
+    }
+    pub fn packed(self) -> u32 {
+        u32::from_be_bytes([self.0, self.1, self.2, self.3])
+    }
+}
+
+/// Drawing over the game: a 1280 x 720 canvas, y down. Redraw every tick;
+/// each tick's list replaces the last. Permission `hud`.
+pub mod hud {
+    use crate::Color;
+
+    /// One vertex: canvas position, texture position (0..1), colour.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Vertex {
+        pub x: f32,
+        pub y: f32,
+        pub u: f32,
+        pub v: f32,
+        pub color: Color,
+    }
+
+    /// The canvas the window shows: left, top, right, bottom (0, 0, 1280,
+    /// 720 at 16:9; a wider window widens it around x 640).
+    pub fn canvas() -> [f32; 4] {
+        let mut c = [0f32; 4];
+        // SAFETY: four writable floats.
+        unsafe { crate::sys::hud_canvas(c.as_mut_ptr()) };
+        c
+    }
+
+    /// A picture uploaded once and drawn by id (up to 64, 2048 a side).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Texture(pub i32);
+
+    impl Texture {
+        /// `rgba` is width x height x 4 bytes, rows top to bottom.
+        pub fn new(width: u32, height: u32, rgba: &[u8]) -> Option<Texture> {
+            // SAFETY: a readable slice.
+            let id = unsafe {
+                crate::sys::texture_create(
+                    width as i32,
+                    height as i32,
+                    rgba.as_ptr(),
+                    rgba.len() as i32,
+                )
+            };
+            (id > 0).then_some(Texture(id))
+        }
+        pub fn update(self, rgba: &[u8]) -> bool {
+            // SAFETY: a readable slice.
+            unsafe { crate::sys::texture_update(self.0, rgba.as_ptr(), rgba.len() as i32) == 0 }
+        }
+        pub fn delete(self) {
+            crate::sys::texture_delete(self.0);
+        }
+    }
+
+    fn pack(vertices: &[Vertex]) -> Vec<u8> {
+        let mut b = Vec::with_capacity(vertices.len() * 20);
+        for v in vertices {
+            for f in [v.x, v.y, v.u, v.v] {
+                b.extend(f.to_le_bytes());
+            }
+            b.extend(v.color.packed().to_le_bytes());
+        }
+        b
+    }
+
+    /// Triangles (3 vertices each) of a texture (None: plain white).
+    /// `additive` adds light instead of covering.
+    pub fn triangles(texture: Option<Texture>, vertices: &[Vertex], additive: bool) -> bool {
+        let b = pack(vertices);
+        // SAFETY: vertices.len() * 20 readable bytes.
+        unsafe {
+            crate::sys::hud_triangles(
+                texture.map_or(0, |t| t.0),
+                b.as_ptr(),
+                vertices.len() as i32,
+                additive as i32,
+            ) == 0
+        }
+    }
+
+    fn quad(x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], c: Color) -> [Vertex; 6] {
+        let v = |x, y, u, v| Vertex {
+            x,
+            y,
+            u,
+            v,
+            color: c,
+        };
+        let (a, b, cc, d) = (
+            v(x, y, uv[0], uv[1]),
+            v(x + w, y, uv[2], uv[1]),
+            v(x, y + h, uv[0], uv[3]),
+            v(x + w, y + h, uv[2], uv[3]),
+        );
+        [a, b, cc, b, d, cc]
+    }
+
+    /// A filled rectangle.
+    pub fn rect(x: f32, y: f32, w: f32, h: f32, color: Color) {
+        triangles(None, &quad(x, y, w, h, [0., 0., 1., 1.], color), false);
+    }
+
+    /// A whole texture in a rectangle, tinted by `tint`.
+    pub fn image(t: Texture, x: f32, y: f32, w: f32, h: f32, tint: Color) {
+        triangles(Some(t), &quad(x, y, w, h, [0., 0., 1., 1.], tint), false);
+    }
+
+    /// Part of a texture (`uv` = left, top, right, bottom in 0..1).
+    pub fn image_part(t: Texture, x: f32, y: f32, w: f32, h: f32, uv: [f32; 4], tint: Color) {
+        triangles(Some(t), &quad(x, y, w, h, uv, tint), false);
+    }
+
+    /// Font faces for [`text_with`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Face {
+        Body = 0,
+        Heading = 1,
+        Plain = 2,
+        Bold = 3,
+        Mono = 4,
+    }
+
+    /// Text with its top-left at (x, y), `size` canvas units tall.
+    pub fn text(x: f32, y: f32, size: f32, color: Color, text: &str) {
+        text_with(x, y, size, color, 0., Face::Body, text);
+    }
+
+    /// `align` 0 puts the text right of x, 0.5 centres it, 1 left of x.
+    pub fn text_with(x: f32, y: f32, size: f32, color: Color, align: f32, face: Face, text: &str) {
+        // SAFETY: a valid UTF-8 slice.
+        unsafe {
+            crate::sys::hud_text(
+                x,
+                y,
+                size,
+                color.packed() as i32,
+                align,
+                face as i32,
+                text.as_ptr(),
+                text.len() as i32,
+            )
+        };
+    }
+
+    /// Parts of the game's HUD for [`hide`].
+    /// The command menu (Attack, Magic, Items, Drive) and its submenus.
+    pub const COMMAND_MENU: u32 = 1;
+    /// Sora's HP, MP and Drive gauges, the party's and the target enemy's.
+    pub const GAUGES: u32 = 2;
+    /// The rest: radar, reticle, popups, panels, mission widgets, message
+    /// and tutorial windows, the place name.
+    pub const OTHER: u32 = 4;
+    pub const ALL: u32 = 7;
+
+    /// Hides the game's own HUD (gauges, command menu) until `hide_game(false)`.
+    /// The same as `hide(ALL)` / `hide(0)`.
+    pub fn hide_game(on: bool) {
+        crate::sys::hud_hide_game(on as i32)
+    }
+    /// Hides these parts of the game's HUD until changed (`hide(0)` shows
+    /// them all). Only the drawing: the command menu still takes input
+    /// unless `control::block(control::COMMANDS)` or `control::lock`.
+    pub fn hide(parts: u32) {
+        crate::sys::hud_hide(parts as i32)
+    }
+}
+
+/// Sounds the mod brings. Permission `sound`. 48 kHz output.
+pub mod sound {
+    /// A clip uploaded once (16-bit PCM, mono or stereo interleaved).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Sound(i32);
+
+    /// A playing clip.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Voice(i32);
+
+    impl Sound {
+        /// `looped`: a loop from frame to frame (end exclusive).
+        pub fn new(
+            channels: u16,
+            rate: u32,
+            samples: &[i16],
+            looped: Option<(u32, u32)>,
+        ) -> Option<Sound> {
+            let frames = samples.len() / channels.max(1) as usize;
+            let (a, b) = looped.map_or((-1, -1), |(a, b)| (a as i32, b as i32));
+            // SAFETY: a readable slice of `frames * channels` samples.
+            let id = unsafe {
+                crate::sys::sound_create(
+                    channels as i32,
+                    rate as i32,
+                    samples.as_ptr(),
+                    frames as i32,
+                    a,
+                    b,
+                )
+            };
+            (id > 0).then_some(Sound(id))
+        }
+        /// `gain` 1 as recorded; `pitch` 1 as recorded; `pan` -1 left .. 1 right.
+        pub fn play(self, gain: f32, pitch: f32, pan: f32) -> Voice {
+            Voice(crate::sys::sound_play(self.0, gain, pitch, pan))
+        }
+    }
+
+    impl Voice {
+        pub fn stop(self) {
+            crate::sys::sound_stop(self.0)
+        }
+    }
+
+    /// Adds stereo frames (interleaved, -1..1) to the mod's stream; returns
+    /// how many fit (the buffer holds one second).
+    pub fn stream_push(frames: &[[f32; 2]]) -> usize {
+        // SAFETY: frames.len() * 2 readable floats.
+        unsafe {
+            crate::sys::stream_push(frames.as_ptr() as *const f32, frames.len() as i32).max(0)
+                as usize
+        }
+    }
+    /// Frames waiting to play.
+    pub fn stream_queued() -> usize {
+        crate::sys::stream_queued().max(0) as usize
+    }
+}
+
+/// The area and its collision. Permission `world`.
+pub mod world {
+    use crate::Vec3;
+
+    /// (world, area) numbers, None before the field starts.
+    pub fn area() -> Option<(u8, u8)> {
+        let id = crate::sys::area_id();
+        (id >= 0).then_some(((id >> 8) as u8, id as u8))
+    }
+    /// The area's short name, e.g. `"tt07"`.
+    pub fn area_name() -> String {
+        let mut b = vec![0u8; 16];
+        // SAFETY: 16 writable bytes.
+        let n = unsafe { crate::sys::area_name(b.as_mut_ptr(), 16) };
+        b.truncate(n.clamp(0, 16) as usize);
+        String::from_utf8_lossy(&b).into_owned()
+    }
+    /// Every collision triangle of the area (walls and floors).
+    pub fn triangles() -> Vec<[Vec3; 3]> {
+        let n = crate::sys::collision_count().max(0) as usize;
+        let mut out = vec![[[0f32; 3]; 3]; n];
+        // SAFETY: n * 9 writable floats.
+        let got =
+            unsafe { crate::sys::collision_triangles(out.as_mut_ptr() as *mut f32, 0, n as i32) };
+        out.truncate(got.max(0) as usize);
+        out
+    }
+
+    /// Where a ray hit.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Hit {
+        pub point: Vec3,
+        /// Facing back along the ray.
+        pub normal: Vec3,
+        /// 0 at `from`, 1 at `to`.
+        pub t: f32,
+    }
+
+    /// The first collision triangle on the segment `from`..`to`.
+    pub fn raycast(from: Vec3, to: Vec3) -> Option<Hit> {
+        let mut o = [0f32; 7];
+        // SAFETY: seven writable floats.
+        let hit = unsafe {
+            crate::sys::raycast(
+                from[0],
+                from[1],
+                from[2],
+                to[0],
+                to[1],
+                to[2],
+                o.as_mut_ptr(),
+            )
+        };
+        (hit == 1).then_some(Hit {
+            point: [o[0], o[1], o[2]],
+            normal: [o[3], o[4], o[5]],
+            t: o[6],
+        })
+    }
+}
+
+/// The room's enemies, read-only. Permission `enemies`.
+pub mod enemies {
+    use crate::Vec3;
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Enemy {
+        pub id: u32,
+        pub alive: bool,
+        pub hp: i32,
+        /// -1 when the game does not keep it for this enemy.
+        pub max_hp: i32,
+        pub position: Vec3,
+        pub yaw: f32,
+        pub name: String,
+    }
+
+    pub fn all() -> Vec<Enemy> {
+        let n = crate::sys::enemy_count().max(0);
+        (0..n)
+            .filter_map(|i| {
+                let mut b = [0u8; 32];
+                // SAFETY: 32 writable bytes.
+                if unsafe { crate::sys::enemy_get(i, b.as_mut_ptr()) } != 1 {
+                    return None;
+                }
+                let w = |k: usize| [b[k], b[k + 1], b[k + 2], b[k + 3]];
+                let mut name = vec![0u8; 64];
+                // SAFETY: 64 writable bytes.
+                let len = unsafe { crate::sys::enemy_name(i, name.as_mut_ptr(), 64) };
+                name.truncate(len.clamp(0, 64) as usize);
+                Some(Enemy {
+                    id: u32::from_le_bytes(w(0)),
+                    alive: i32::from_le_bytes(w(4)) != 0,
+                    hp: i32::from_le_bytes(w(8)),
+                    max_hp: i32::from_le_bytes(w(12)),
+                    position: [
+                        f32::from_le_bytes(w(16)),
+                        f32::from_le_bytes(w(20)),
+                        f32::from_le_bytes(w(24)),
+                    ],
+                    yaw: f32::from_le_bytes(w(28)),
+                    name: String::from_utf8_lossy(&name).into_owned(),
+                })
+            })
+            .collect()
+    }
+}
+
+/// Error codes the game returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// A bad argument (a name with `..`, a size out of range).
+    Argument,
+    /// Nothing to give now.
+    Unavailable,
+    /// Past a limit (the cache's size, a count).
+    Limit,
+    /// Not there: no such file, or the player has not chosen the need.
+    Missing,
+    /// Reading or writing failed.
+    Io,
+    Other(i64),
+}
+
+impl Error {
+    fn of(code: i64) -> Error {
+        match code {
+            -1 => Error::Argument,
+            -2 => Error::Unavailable,
+            -3 => Error::Limit,
+            -4 => Error::Missing,
+            -5 => Error::Io,
+            n => Error::Other(n),
+        }
+    }
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = match self {
+            Error::Argument => "bad argument",
+            Error::Unavailable => "not available now",
+            Error::Limit => "past a limit",
+            Error::Missing => "not there",
+            Error::Io => "reading or writing failed",
+            Error::Other(n) => return write!(f, "error {n}"),
+        };
+        f.write_str(s)
+    }
+}
+
+/// Files the player chose for the mod's `needs`, read-only. Permission
+/// `needs`. For a folder need, name a file inside it as `"<id>/<path>"`.
+pub mod needs {
+    use crate::Error;
+
+    /// The file's size; `Error::Missing` until the player chooses it.
+    pub fn size(id: &str) -> Result<u64, Error> {
+        // SAFETY: a valid UTF-8 slice.
+        let n = unsafe { crate::sys::need_size(id.as_ptr(), id.len() as i32) };
+        if n < 0 {
+            Err(Error::of(n))
+        } else {
+            Ok(n as u64)
+        }
+    }
+    /// Fills `out` from `offset`; how many bytes were read (fewer at the end).
+    pub fn read(id: &str, offset: u64, out: &mut [u8]) -> Result<usize, Error> {
+        // SAFETY: valid slices.
+        let n = unsafe {
+            crate::sys::need_read(
+                id.as_ptr(),
+                id.len() as i32,
+                offset as i64,
+                out.as_mut_ptr(),
+                out.len() as i32,
+            )
+        };
+        if n < 0 {
+            Err(Error::of(n as i64))
+        } else {
+            Ok(n as usize)
+        }
+    }
+
+    /// A need as `std::io::Read + Seek`, for code that wants a file.
+    pub struct File {
+        id: String,
+        at: u64,
+        len: u64,
+    }
+
+    impl File {
+        pub fn open(id: &str) -> Result<File, Error> {
+            Ok(File {
+                id: id.to_owned(),
+                at: 0,
+                len: size(id)?,
+            })
+        }
+        pub fn len(&self) -> u64 {
+            self.len
+        }
+        pub fn is_empty(&self) -> bool {
+            self.len == 0
+        }
+    }
+
+    impl std::io::Read for File {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let take = buf.len().min(64 << 20);
+            let n = read(&self.id, self.at, &mut buf[..take])
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+            self.at += n as u64;
+            Ok(n)
+        }
+    }
+
+    impl std::io::Seek for File {
+        fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+            let to = match pos {
+                std::io::SeekFrom::Start(n) => n as i128,
+                std::io::SeekFrom::End(d) => self.len as i128 + d as i128,
+                std::io::SeekFrom::Current(d) => self.at as i128 + d as i128,
+            };
+            if to < 0 {
+                return Err(std::io::Error::other("seek before the start"));
+            }
+            self.at = to as u64;
+            Ok(self.at)
+        }
+    }
+}
+
+/// The mod's private cache folder (prepared data that outlives the
+/// session), within `limits.cache_mb`. Names are relative paths of letters,
+/// digits, `-`, `_` and `.` (no part starting with `.`). Permission `cache`.
+pub mod cache {
+    use crate::Error;
+
+    pub fn size(name: &str) -> Option<u64> {
+        // SAFETY: a valid UTF-8 slice.
+        let n = unsafe { crate::sys::cache_size(name.as_ptr(), name.len() as i32) };
+        (n >= 0).then_some(n as u64)
+    }
+    pub fn read_at(name: &str, offset: u64, out: &mut [u8]) -> Result<usize, Error> {
+        // SAFETY: valid slices.
+        let n = unsafe {
+            crate::sys::cache_read(
+                name.as_ptr(),
+                name.len() as i32,
+                offset as i64,
+                out.as_mut_ptr(),
+                out.len() as i32,
+            )
+        };
+        if n < 0 {
+            Err(Error::of(n as i64))
+        } else {
+            Ok(n as usize)
+        }
+    }
+    /// The whole file.
+    pub fn read(name: &str) -> Result<Vec<u8>, Error> {
+        let len = size(name).ok_or(Error::Missing)? as usize;
+        let mut out = vec![0u8; len];
+        let mut at = 0;
+        while at < len {
+            let end = (at + (64 << 20)).min(len);
+            let n = read_at(name, at as u64, &mut out[at..end])?;
+            if n == 0 {
+                break;
+            }
+            at += n;
+        }
+        out.truncate(at);
+        Ok(out)
+    }
+    fn put(name: &str, bytes: &[u8], append: bool) -> Result<(), Error> {
+        for (i, chunk) in bytes.chunks(64 << 20).enumerate() {
+            // SAFETY: valid slices.
+            let r = unsafe {
+                crate::sys::cache_write(
+                    name.as_ptr(),
+                    name.len() as i32,
+                    chunk.as_ptr(),
+                    chunk.len() as i32,
+                    (append || i > 0) as i32,
+                )
+            };
+            if r < 0 {
+                return Err(Error::of(r as i64));
+            }
+        }
+        if bytes.is_empty() && !append {
+            // SAFETY: valid slices.
+            let r = unsafe {
+                crate::sys::cache_write(name.as_ptr(), name.len() as i32, bytes.as_ptr(), 0, 0)
+            };
+            if r < 0 {
+                return Err(Error::of(r as i64));
+            }
+        }
+        Ok(())
+    }
+    /// Writes the whole file (folders are made as needed).
+    pub fn write(name: &str, bytes: &[u8]) -> Result<(), Error> {
+        put(name, bytes, false)
+    }
+    pub fn append(name: &str, bytes: &[u8]) -> Result<(), Error> {
+        put(name, bytes, true)
+    }
+    /// A file, or a folder with everything in it.
+    pub fn delete(name: &str) -> Result<(), Error> {
+        // SAFETY: a valid UTF-8 slice.
+        let r = unsafe { crate::sys::cache_delete(name.as_ptr(), name.len() as i32) };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+    pub fn used() -> u64 {
+        crate::sys::cache_used().max(0) as u64
+    }
+    pub fn limit() -> u64 {
+        crate::sys::cache_limit().max(0) as u64
+    }
+}
+
+/// Meshes of the mod's own (host API 1.2): triangles with a picture, made
+/// once and drawn each tick where the mod puts them. Permission `models`.
+///
+/// Up to 32 meshes, 65,536 vertices and 262,144 indices each (400,000
+/// vertices in all), 32 draws a tick. The game does not light them: a
+/// vertex's colour is multiplied with the picture, so the mod's own
+/// lighting goes into the colours.
+pub mod mesh {
+    use crate::{Color, Error, Mat4, Vec3};
+
+    /// One corner: its place in the mesh's own space, its normal, its
+    /// place on the picture (0..1) and its colour.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Vertex {
+        pub position: Vec3,
+        pub normal: Vec3,
+        pub uv: [f32; 2],
+        pub color: Color,
+    }
+
+    /// A mesh the game holds.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Mesh(pub i32);
+
+    fn pack(vertices: &[Vertex]) -> Vec<u8> {
+        let mut b = Vec::with_capacity(vertices.len() * 36);
+        for v in vertices {
+            for f in v.position.iter().chain(&v.normal).chain(&v.uv) {
+                b.extend(f.to_le_bytes());
+            }
+            b.extend(v.color.packed().to_le_bytes());
+        }
+        b
+    }
+
+    /// Draw in front of the room: a first-person weapon never sinks into a
+    /// wall it is held against (and takes no fog).
+    pub const FRONT: i32 = 1;
+
+    impl Mesh {
+        /// `indices`: three for each triangle. `picture`: width, height and
+        /// straight RGBA rows top to bottom (None: plain white), up to 2048
+        /// a side; its alpha under a half cuts the mesh out.
+        pub fn new(
+            vertices: &[Vertex],
+            indices: &[u32],
+            picture: Option<(u32, u32, &[u8])>,
+        ) -> Result<Mesh, Error> {
+            let b = pack(vertices);
+            let (w, h, rgba) = picture.unwrap_or((0, 0, &[]));
+            if rgba.len() != (w * h * 4) as usize {
+                return Err(Error::Argument);
+            }
+            // SAFETY: the slices are readable for the lengths given.
+            let id = unsafe {
+                crate::sys::mesh_create(
+                    b.as_ptr(),
+                    vertices.len() as i32,
+                    indices.as_ptr(),
+                    indices.len() as i32,
+                    w as i32,
+                    h as i32,
+                    rgba.as_ptr(),
+                )
+            };
+            if id > 0 {
+                Ok(Mesh(id))
+            } else {
+                Err(Error::of(id as i64))
+            }
+        }
+
+        /// Draws it this tick at `transform` (column-major, world space:
+        /// the space of the player's position; scale allowed). `flags`: 0
+        /// or [`FRONT`].
+        pub fn show(self, transform: &Mat4, flags: i32) -> Result<(), Error> {
+            // SAFETY: 16 readable floats.
+            let r = unsafe { crate::sys::mesh_show(self.0, transform.as_ptr(), flags) };
+            if r < 0 {
+                Err(Error::of(r as i64))
+            } else {
+                Ok(())
+            }
+        }
+
+        /// Replaces its vertices (as many as it was made with): for a mesh
+        /// the mod moves itself each tick, as a skinned one.
+        pub fn update(self, vertices: &[Vertex]) -> Result<(), Error> {
+            let b = pack(vertices);
+            // SAFETY: vertices.len() * 36 readable bytes.
+            let r = unsafe { crate::sys::mesh_update(self.0, b.as_ptr(), vertices.len() as i32) };
+            if r < 0 {
+                Err(Error::of(r as i64))
+            } else {
+                Ok(())
+            }
+        }
+
+        pub fn delete(self) {
+            crate::sys::mesh_delete(self.0);
+        }
+    }
+}
+
+/// Attacks of the mod's own that strike the room's enemies as Sora's do:
+/// his strength, the ATKP row's damage and reaction, the hit's spark,
+/// sound and the `HitDealt` event. Permission `attack`.
+///
+/// An attack lasts one tick: call [`sphere`] every tick it should be out.
+/// The same `key` on consecutive ticks is one attack, which strikes each
+/// enemy once (as one Keyblade swing does); leave it out for a tick, or
+/// use a new key, and it can strike again. Several spheres of one key in a
+/// tick are one attack. At most 16 spheres a tick. Hits land while the
+/// field runs.
+pub mod attack {
+    use crate::{Error, Vec3};
+
+    /// Row 0: the game's default, ATKP 126 (the Keyblade's first ground
+    /// combo hit).
+    pub const DEFAULT: u16 = 0;
+
+    /// A sphere at `centre` (field units) of `radius`, with the damage and
+    /// reaction of ATKP row `atkp` (0 for [`DEFAULT`]).
+    pub fn sphere(key: u32, atkp: u16, centre: Vec3, radius: f32) -> Result<(), Error> {
+        cylinder(key, atkp, centre, radius, 0.)
+    }
+
+    /// An upright cylinder of `radius` and `height` around `centre`, as the
+    /// game's body attack shapes; `height` 0 is a sphere.
+    pub fn cylinder(
+        key: u32,
+        atkp: u16,
+        centre: Vec3,
+        radius: f32,
+        height: f32,
+    ) -> Result<(), Error> {
+        let r = crate::sys::attack_sphere(
+            key as i32,
+            atkp as i32,
+            centre[0],
+            centre[1],
+            centre[2],
+            radius,
+            height,
+        );
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// The game's own models, drawn in the field. Permission `models`.
+///
+/// A model is `obj/<name>.mdlx` of the game's files (names of A-Z, a-z,
+/// 0-9 and _, up to 32 long, e.g. `"F_TT010"`, the Twilight Town
+/// skateboard), drawn in its bind pose. [`show`] draws it for one tick:
+/// call it every tick it should be seen. The first use reads the model on
+/// a worker thread, so it appears a few frames later. At most 4 a tick.
+pub mod model {
+    use crate::{Error, Mat4, Vec3};
+
+    /// Draws `name` this tick at `transform` (column-major, world space:
+    /// the space of the player's position; scale allowed).
+    pub fn show(name: &str, transform: &Mat4) -> Result<(), Error> {
+        // SAFETY: the name's bytes and 16 floats are readable.
+        let r =
+            unsafe { crate::sys::model_show(name.as_ptr(), name.len() as i32, transform.as_ptr()) };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The model's bounds in its own space (as [`show`] with the identity
+    /// draws it): `Ok(Some((min, max)))`; `Ok(None)` while it is being read
+    /// (asking starts the read); `Err(Error::Missing)` when the game has no
+    /// such model.
+    pub fn bounds(name: &str) -> Result<Option<(Vec3, Vec3)>, Error> {
+        let mut o = [0f32; 6];
+        // SAFETY: the name's bytes are readable, 6 floats writable.
+        let r =
+            unsafe { crate::sys::model_bounds(name.as_ptr(), name.len() as i32, o.as_mut_ptr()) };
+        match r {
+            1 => Ok(Some(([o[0], o[1], o[2]], [o[3], o[4], o[5]]))),
+            0 => Ok(None),
+            e => Err(Error::of(e as i64)),
+        }
+    }
+
+    /// A transform from a place, a yaw (radians about +Y, 0 facing +Z as
+    /// the player's) and a uniform scale.
+    pub fn place(position: Vec3, yaw: f32, scale: f32) -> Mat4 {
+        let (s, c) = yaw.sin_cos();
+        [
+            c * scale,
+            0.,
+            -s * scale,
+            0.,
+            0.,
+            scale,
+            0.,
+            0.,
+            s * scale,
+            0.,
+            c * scale,
+            0.,
+            position[0],
+            position[1],
+            position[2],
+            1.,
+        ]
+    }
+}
+
+/// Everything a mod usually needs: `use kh2mod::prelude::*;`.
+/// The mod's settings pages (`mod.json` `"settings"`; needs the
+/// `"settings"` permission, host API 1.1): the values the player chose in
+/// the camp menu's Abilities screen, by `"<page>.<option>"`. Read them each
+/// tick: a change in the menu shows on the next one.
+pub mod settings {
+    /// The value: a toggle 0 / 1, a choice's index, a number. None when the
+    /// mod has no such option.
+    pub fn get(id: &str) -> Option<i32> {
+        // SAFETY: a valid UTF-8 slice.
+        let v = unsafe { crate::sys::settings_get(id.as_ptr(), id.len() as i32) };
+        (v >= 0).then_some(v)
+    }
+
+    /// A toggle (or any option) is not 0; false when there is no such option.
+    pub fn on(id: &str) -> bool {
+        get(id).is_some_and(|v| v != 0)
+    }
+
+    /// A choice's `"value"` (its title when it has none); None when it is
+    /// not a choice or not there.
+    pub fn text(id: &str) -> Option<String> {
+        let mut buf = [0u8; 256];
+        // SAFETY: valid slices.
+        let n = unsafe {
+            crate::sys::settings_text(
+                id.as_ptr(),
+                id.len() as i32,
+                buf.as_mut_ptr(),
+                buf.len() as i32,
+            )
+        };
+        if n < 0 {
+            return None;
+        }
+        let n = (n as usize).min(buf.len());
+        Some(String::from_utf8_lossy(&buf[..n]).into_owned())
+    }
+}
+
+pub mod prelude {
+    pub use crate::events::{self, Event};
+    pub use crate::input::{self, Axis, Binding, Button, Key};
+    pub use crate::{
+        Color, Field, Mat4, Mod, Vec3, attack, export_mod, hud, log, model, player, settings,
+    };
+}

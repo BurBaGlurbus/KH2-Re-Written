@@ -504,7 +504,23 @@ pub fn read_devices(
         Devices::Pad(Some(n)) => pads.iter().nth(usize::from(n)),
         Devices::Pad(None) | Devices::Both => pads.iter().next(),
     };
-    if let Some((g, name)) = pad {
+    // A pad Button Calibration named: its own map (`pad_map`).
+    let calibrated =
+        pad.and_then(|(_, name)| name.and_then(|n| crate::pad_map::map_for(n.as_str())));
+    if let (Some((g, name)), Some(map)) = (pad, calibrated.as_ref()) {
+        let (b, ls, rs) = crate::pad_map::read(g, map);
+        let active = b != 0 || ls != [0x80; 2] || rs != [0x80; 2];
+        p.buttons |= b;
+        if ls != [0x80; 2] {
+            p.left = ls;
+        }
+        if rs != [0x80; 2] || p.right == [0x80; 2] {
+            p.right = rs;
+        }
+        if active {
+            glyph = Some(family(name));
+        }
+    } else if let Some((g, name)) = pad {
         let map = [
             (GamepadButton::DPadUp, button::UP),
             (GamepadButton::DPadDown, button::DOWN),

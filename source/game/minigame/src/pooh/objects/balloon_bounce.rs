@@ -75,10 +75,10 @@ pub struct HopTuning {
 }
 
 fn f(rec: &[u8], o: usize) -> Option<f32> {
-    Some(f32::from_le_bytes(rec.get(o..o + 4)?.try_into().ok()?))
+    data::bytes::f32_le(rec, o)
 }
 fn i(rec: &[u8], o: usize) -> Option<i32> {
-    Some(i32::from_le_bytes(rec.get(o..o + 4)?.try_into().ok()?))
+    data::bytes::i32_le(rec, o)
 }
 
 impl JumpTuning {

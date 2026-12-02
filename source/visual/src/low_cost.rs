@@ -11,6 +11,7 @@ use bevy::ecs::resource::Resource;
 use bevy::ecs::schedule::{Schedules, SingleThreadedExecutor};
 use bevy::ecs::system::ResMut;
 use bevy::light::cluster::GlobalClusterSettings;
+use bevy::light::{DirectionalLightShadowMap, PointLightShadowMap};
 use bevy::render::RenderApp;
 
 pub struct LowCostPlugin;
@@ -61,6 +62,12 @@ impl Plugin for LowCostPlugin {
         app.insert_resource(WorkingSetTrim {
             in_frames: Some(TRIM_AFTER_START),
         })
+        // No light casts a shadow (none exists; the game draws its own
+        // character shadows), but Bevy keeps a shadow map for each light
+        // kind all the same: 16 MiB directional and 24 MiB point at the
+        // default sizes, on the GPU and in the driver's commit.
+        .insert_resource(DirectionalLightShadowMap { size: 1 })
+        .insert_resource(PointLightShadowMap { size: 1 })
         .add_systems(Last, trim_when_due);
     }
 

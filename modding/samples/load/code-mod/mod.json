@@ -1,0 +1,12 @@
+{
+  "format_version": 1,
+  "name": "Sample: code mod",
+  "author": "KH2 Re:Written samples",
+  "version": "1.0",
+  "description": "A code mod in the current format: host API 1.0 written as text, and kh2_api exported as the SDK does.",
+  "code": "mod.wasm",
+  "api": "1.0",
+  "license": "Apache-2.0",
+  "source": "modding/samples in the Kingdom Hearts II Re:Written repository",
+  "permissions": []
+}

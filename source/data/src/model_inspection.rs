@@ -53,6 +53,22 @@ pub struct InspectionPart {
     /// Each corner's vertex colour (in `indices` order; 0x80 = 1.0).
     #[serde(skip)]
     pub corner_colours: Vec<[u8; 4]>,
+    /// Each corner's normal (in `indices` order) when the part's packets
+    /// carry normals, else empty. A corner from a packet without them, in a
+    /// part merged from several, has a direction of no length.
+    #[serde(skip)]
+    pub corner_normals: Vec<crate::model_geometry::CornerNormal>,
+}
+
+/// `corner_normals` brought to the length of `indices`.
+fn pad_normals(part: &mut InspectionPart) {
+    part.corner_normals.resize(
+        part.indices.len(),
+        crate::model_geometry::CornerNormal {
+            direction: [0.; 3],
+            bone: 0,
+        },
+    );
 }
 pub struct InspectionModel {
     pub index: String,
@@ -105,6 +121,15 @@ fn merge_by_texture(parts: &mut Vec<InspectionPart>, routes: &mut [UvRoutes]) {
         let key = part_key(routes, i);
         match first.iter().find(|(k, _)| *k == key).map(|f| f.1) {
             Some(into) => {
+                // Normals stay in step with the corners.
+                let lit =
+                    !parts[i].corner_normals.is_empty() || !parts[into].corner_normals.is_empty();
+                if lit {
+                    pad_normals(&mut parts[i]);
+                    pad_normals(&mut parts[into]);
+                }
+                let normals = std::mem::take(&mut parts[i].corner_normals);
+                parts[into].corner_normals.extend(normals);
                 let indices = std::mem::take(&mut parts[i].indices);
                 parts[into].indices.extend(indices);
                 let colours = std::mem::take(&mut parts[i].corner_colours);
@@ -186,6 +211,7 @@ fn parts(geometry: &Geometry, poses: &[ModelPose]) -> io::Result<Vec<InspectionP
         let end = vertex_base + part.assignments.len();
         let mut indices = Vec::new();
         let mut corner_colours = Vec::new();
+        let mut corner_normals = Vec::new();
         let mut cross_part_corners = 0;
         for triangle in &part.triangles {
             for vertex in triangle {
@@ -193,6 +219,19 @@ fn parts(geometry: &Geometry, poses: &[ModelPose]) -> io::Result<Vec<InspectionP
                     return Err(invalid("global triangle position out of range"));
                 }
                 indices.push(vertex.vertex_index as u32);
+                if !part.normals.is_empty() {
+                    corner_normals.push(
+                        vertex
+                            .uv_index
+                            .checked_sub(part.uv_base)
+                            .and_then(|i| part.normals.get(i))
+                            .copied()
+                            .unwrap_or(crate::model_geometry::CornerNormal {
+                                direction: [0.; 3],
+                                bone: 0,
+                            }),
+                    );
+                }
                 corner_colours.push(
                     vertex
                         .uv_index
@@ -219,6 +258,7 @@ fn parts(geometry: &Geometry, poses: &[ModelPose]) -> io::Result<Vec<InspectionP
             cross_part_corners,
             mesh_group: 0,
             corner_colours,
+            corner_normals,
         });
         vertex_base = end;
     }
@@ -404,7 +444,34 @@ pub fn read_models(
     read_models_profile(source, items, options, true)
 }
 
+/// The models of `items`. When a mod's model, its textures or its HD
+/// pictures cannot be loaded, the game's own are (`mod_files::or_installed`).
 fn read_models_profile(
+    source: &ProbeSource,
+    items: &[ModelItem],
+    options: &ModelOptions,
+    include_replacements: bool,
+) -> Result<Vec<InspectionModel>, Box<dyn std::error::Error>> {
+    let files: Vec<[u8; 16]> = items.iter().map(|item| item.name_hash).collect();
+    // (A mod's archive with no model in it is a mod taking an object out
+    // of sight: that is its answer, and the game's own model does not
+    // stand in for it.)
+    let first = read_models_profile_as_read(source, items, options, include_replacements);
+    if first
+        .as_ref()
+        .is_err_and(|e| e.to_string() == "no admitted inspection models")
+    {
+        return first;
+    }
+    if first.is_ok() {
+        return first;
+    }
+    crate::mod_files::or_installed_any(&files, "model", || {
+        read_models_profile_as_read(source, items, options, include_replacements)
+    })
+}
+
+fn read_models_profile_as_read(
     source: &ProbeSource,
     items: &[ModelItem],
     options: &ModelOptions,
@@ -435,10 +502,20 @@ fn read_models_profile(
                 .ok_or("model entry identity differs from HED")?;
             let original = crate::original_payload::read_original(&mut checked.reader, entry)?;
             storage_bytes += original.bytes.len();
-            if storage_bytes > 128 * 1024 * 1024 {
-                return Err("model storage exceeds 128 MiB".into());
+            if storage_bytes > 1024 * 1024 * 1024 {
+                return Err("model storage exceeds 1 GiB".into());
             }
             let bar = crate::bar::read_bar(&original.bytes)?;
+            // An object archive with no model (the game has some; a mod
+            // makes one to take an object out of sight) has nothing to
+            // load, textures included.
+            if !bar
+                .entries
+                .iter()
+                .any(|e| e.entry_type == 4 && e.offset >= 0 && e.size != 0)
+            {
+                continue;
+            }
             let textures = if options.textures {
                 let replacements = if include_replacements {
                     crate::replacement_payload::read_all_replacements(&mut checked.reader, entry)?
@@ -446,25 +523,29 @@ fn read_models_profile(
                     Vec::new()
                 };
                 storage_bytes += replacements.iter().map(|r| r.bytes.len()).sum::<usize>();
-                if storage_bytes > 128 * 1024 * 1024 {
-                    return Err("model/replacement storage exceeds 128 MiB".into());
+                if storage_bytes > 1024 * 1024 * 1024 {
+                    return Err("model/replacement storage exceeds 1 GiB".into());
                 }
                 let entries: Vec<_> = bar
                     .entries
                     .iter()
                     .enumerate()
-                    .filter(|(_, e)| e.entry_type == 7)
+                    .filter(|(_, e)| e.entry_type == 7 && e.offset >= 0 && e.size != 0)
                     .collect();
-                if entries.len() != 1
-                    || entries[0].1.name_bytes != *b"tim_"
-                    || entries[0].1.offset < 0
-                    || entries[0].1.size == 0
-                {
+                // The archive's first texture entry with bytes, as the game
+                // finds one by type. The installed models each hold one,
+                // named `tim_`; a mod's can be named otherwise, or have a
+                // second from another mod after it.
+                if entries.is_empty() {
                     return Err(format!(
-                        "textured inspection requires exactly one nonempty tim_ BAR/type-7 entry; found {:?}",
+                        "textured inspection requires a nonempty BAR/type-7 entry; found {:?}",
                         bar.entries
                             .iter()
-                            .map(|e| (e.entry_type, String::from_utf8_lossy(&e.name_bytes).into_owned(), e.size))
+                            .map(|e| (
+                                e.entry_type,
+                                String::from_utf8_lossy(&e.name_bytes).into_owned(),
+                                e.size
+                            ))
                             .collect::<Vec<_>>()
                     )
                     .into());

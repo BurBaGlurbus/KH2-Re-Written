@@ -1,7 +1,11 @@
 //! The test room's launch configuration: the JSON config file's shape (area,
 //! journal, NPC, effect, enemy and arena sections) and their defaults.
 
-use super::*;
+use super::camp_load::MenuSources;
+use super::room_effects::BankSource;
+use bevy::prelude::*;
+use serde::Deserialize;
+use std::path::PathBuf;
 
 #[derive(Clone, Deserialize)]
 pub struct Locator {

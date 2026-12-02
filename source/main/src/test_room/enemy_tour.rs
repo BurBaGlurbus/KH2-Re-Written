@@ -1,6 +1,8 @@
 //! Bounded renderer check. Source action candidates and motion ordinals are inspection samples;
 //! this does not execute the enemy scripts or assert their action semantics.
-use super::*;
+use super::room_state::Game;
+use super::{debug_menu, enemy_catalog, enemy_gallery};
+use bevy::prelude::*;
 
 /// The field stops when the debug menu opens at `END`, so the menu's pages
 /// are captured at that same tick, one per capture after `FIRST_PAGE_CAPTURE`.
@@ -36,7 +38,7 @@ pub fn tick(
     mut gallery: ResMut<enemy_gallery::EnemyGallery>,
     mut debug: ResMut<debug_menu::DebugMenu>,
 ) {
-    if !game.enemy_tour {
+    if !game.tours.enemy {
         return;
     }
     let tick = game.tick;
@@ -49,7 +51,7 @@ pub fn tick(
                 let at = Vec3::from_array(game.sora.player.position) + Vec3::new(x, 0., 350.);
                 gallery.queue_summon(index, at, std::f32::consts::PI);
             } else {
-                game.autoplay_failed = true;
+                game.unattended.autoplay_failed = true;
             }
         }
     }
@@ -84,7 +86,7 @@ pub fn tick(
                     "actor":id,"choice":choice,"source_action_candidate":source_action,
                     "semantic_action":"NOT QUALIFIED"}));
             } else {
-                game.autoplay_failed = true;
+                game.unattended.autoplay_failed = true;
             }
         }
     }

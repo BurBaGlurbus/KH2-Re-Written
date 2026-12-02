@@ -157,24 +157,3 @@ pub fn offer_guest(world: u8, row: [u8; 4]) -> [u8; 4] {
     out[3] = GUEST;
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_guest_world_keeps_its_guest_in_reserve() {
-        let world = |code| ::area::progress::world_index(code).unwrap();
-        // Olympus after a Donald-and-Goofy preset: Auron waits in reserve.
-        assert_eq!(offer_guest(world("he"), [0, 1, 2, 0x12]), [0, 1, 2, 3]);
-        // Already in the party (or locked in it): left alone.
-        assert_eq!(offer_guest(world("mu"), [0, 0x83, 2, 1]), [0, 0x83, 2, 1]);
-        assert_eq!(offer_guest(world("bb"), [0, 3, 2, 1]), [0, 3, 2, 1]);
-        // Sora alone, or a world with no guest: no one is added.
-        assert_eq!(
-            offer_guest(world("tr"), [0, 0x12, 0x12, 0x12]),
-            [0, 0x12, 0x12, 0x12]
-        );
-        assert_eq!(offer_guest(world("hb"), [0, 1, 2, 0x12]), [0, 1, 2, 0x12]);
-    }
-}

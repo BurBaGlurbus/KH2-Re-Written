@@ -5,11 +5,14 @@
 //! frame, so it is not shown. It is
 //! drawn by the 2D layer over everything, so the HUD canvas never changes
 //! for it, and it costs a flag test per frame while it is off.
-use super::*;
+use super::room_state::{Game, Hud};
 use bevy::diagnostic::{DiagnosticPath, DiagnosticsStore};
 use bevy::ecs::entity::Entities;
+use bevy::prelude::*;
 use bevy::render::renderer::RenderAdapterInfo;
 use std::collections::VecDeque;
+use visual::overlay::Ui2dFrame;
+use visual::{field_command_menu, pause_menu};
 
 /// Frame times kept for the statistics (about two seconds at 120 FPS).
 const SAMPLES: usize = 240;
@@ -74,8 +77,8 @@ pub fn sample(
     adapter: Option<Res<RenderAdapterInfo>>,
     store: Option<Res<DiagnosticsStore>>,
 ) {
-    if overlay.on != game.perf_overlay {
-        overlay.on = game.perf_overlay;
+    if overlay.on != game.unattended.perf_overlay {
+        overlay.on = game.unattended.perf_overlay;
     }
     if !overlay.on {
         if !overlay.samples.is_empty() {
@@ -119,7 +122,7 @@ pub fn sample(
     overlay.lines = lines;
     // [Test] An unattended run logs the numbers once a second.
     overlay.logged += 1;
-    if game.autoplay.is_some() && overlay.logged >= (1. / REFRESH) as u32 {
+    if game.unattended.autoplay.is_some() && overlay.logged >= (1. / REFRESH) as u32 {
         overlay.logged = 0;
         let tick = game.tick;
         game.event(

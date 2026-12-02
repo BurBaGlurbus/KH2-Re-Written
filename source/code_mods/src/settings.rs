@@ -1,0 +1,453 @@
+//! A code mod's settings pages (`mod.json` `"settings"`): pages of options
+//! the player changes in the camp menu's Abilities screen, and their values,
+//! kept per mod in the state folder. A mod reads a value with
+//! `settings_get` / `settings_text` by `"<page>.<option>"`.
+//! [rewrite design: the original has no mods]
+
+use serde_json::{Map, Value};
+use std::path::{Path, PathBuf};
+
+/// The most pages a mod may have, options on a page, and choices of an
+/// option.
+pub const PAGES: usize = 8;
+pub const OPTIONS: usize = 32;
+pub const CHOICES: usize = 32;
+/// The longest page or option id.
+pub const ID_LEN: usize = 24;
+/// The longest title, help text and choice value kept.
+const TITLE_LEN: usize = 40;
+const HELP_LEN: usize = 200;
+const VALUE_LEN: usize = 64;
+
+/// One of a choice option's choices: what the menu shows, and the text
+/// `settings_text` gives (None: the title).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub title: String,
+    pub value: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// 0 off, 1 on.
+    Toggle,
+    /// The chosen one's index.
+    Choice(Vec<Choice>),
+    /// A whole number from `min` to `max` (`min` ≥ 0) in steps of `step`.
+    Number { min: i32, max: i32, step: i32 },
+}
+
+impl Kind {
+    /// `v` is a value this option can hold.
+    pub fn holds(&self, v: i32) -> bool {
+        match self {
+            Kind::Toggle => (0..=1).contains(&v),
+            Kind::Choice(c) => (0..c.len() as i32).contains(&v),
+            Kind::Number { min, max, .. } => (*min..=*max).contains(&v),
+        }
+    }
+
+    /// `v` brought into range.
+    pub fn clamp(&self, v: i32) -> i32 {
+        match self {
+            Kind::Toggle => v.clamp(0, 1),
+            Kind::Choice(c) => v.clamp(0, c.len() as i32 - 1),
+            Kind::Number { min, max, .. } => v.clamp(*min, *max),
+        }
+    }
+
+    /// One step from `v`: a toggle flips, a choice wraps, a number moves by
+    /// its step and stops at its ends.
+    pub fn step(&self, v: i32, forward: bool) -> i32 {
+        match self {
+            Kind::Toggle => 1 - v.clamp(0, 1),
+            Kind::Choice(c) => {
+                let n = c.len() as i32;
+                (v + if forward { 1 } else { n - 1 }).rem_euclid(n)
+            }
+            Kind::Number { step, .. } => {
+                self.clamp(v.saturating_add(if forward { *step } else { -*step }))
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Setting {
+    pub id: String,
+    pub title: String,
+    pub kind: Kind,
+    pub default: i32,
+}
+
+impl Setting {
+    /// What the menu shows for `v`: On / Off, the choice's title, the number.
+    pub fn shown(&self, v: i32) -> String {
+        match &self.kind {
+            Kind::Toggle => if v != 0 { "On" } else { "Off" }.to_owned(),
+            Kind::Choice(c) => c
+                .get(v.max(0) as usize)
+                .map(|c| c.title.clone())
+                .unwrap_or_default(),
+            Kind::Number { .. } => v.to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Page {
+    pub id: String,
+    pub title: String,
+    pub help: String,
+    pub options: Vec<Setting>,
+}
+
+fn settings_id(id: &str) -> bool {
+    (1..=ID_LEN).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+fn text(value: Option<&Value>, limit: usize) -> String {
+    match value {
+        Some(Value::String(s)) => s.chars().filter(|c| !c.is_control()).take(limit).collect(),
+        _ => String::new(),
+    }
+}
+
+fn whole(value: Option<&Value>) -> Option<i32> {
+    let v = value?.as_i64()?;
+    i32::try_from(v).ok()
+}
+
+/// `"settings"` of a `mod.json`: its pages, with `problems` for what is
+/// written wrong (a mod with any does not run: its code would ask for
+/// options the game does not have).
+pub fn read(value: Option<&Value>, problems: &mut Vec<String>) -> Vec<Page> {
+    let list = match value {
+        None | Some(Value::Null) => return Vec::new(),
+        Some(Value::Array(list)) => list,
+        Some(_) => {
+            problems.push("\"settings\" must be a list of pages.".to_owned());
+            return Vec::new();
+        }
+    };
+    if list.len() > PAGES {
+        problems.push(format!(
+            "\"settings\" has {} pages; a mod may have at most {PAGES}.",
+            list.len()
+        ));
+    }
+    let mut pages: Vec<Page> = Vec::new();
+    for v in list.iter().take(PAGES) {
+        let Some(p) = v.as_object() else {
+            problems.push("Each of \"settings\" must be one { ... } page.".to_owned());
+            continue;
+        };
+        let id = text(p.get("id"), ID_LEN + 1);
+        if !settings_id(&id) {
+            problems.push(format!(
+                "A settings page id must be 1 to {ID_LEN} of a-z, 0-9 and _: \"{id}\" is not."
+            ));
+            continue;
+        }
+        if pages.iter().any(|x| x.id == id) {
+            problems.push(format!("\"settings\" has the page \"{id}\" twice."));
+            continue;
+        }
+        let title = Some(text(p.get("title"), TITLE_LEN))
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| id.clone());
+        let options = match p.get("options") {
+            Some(Value::Array(o)) => read_options(&id, o, problems),
+            _ => {
+                problems.push(format!(
+                    "The settings page \"{id}\" must have \"options\", a list."
+                ));
+                Vec::new()
+            }
+        };
+        pages.push(Page {
+            title,
+            help: text(p.get("help"), HELP_LEN),
+            options,
+            id,
+        });
+    }
+    pages
+}
+
+fn read_options(page: &str, list: &[Value], problems: &mut Vec<String>) -> Vec<Setting> {
+    if list.len() > OPTIONS {
+        problems.push(format!(
+            "The settings page \"{page}\" has {} options; a page may have at most {OPTIONS}.",
+            list.len()
+        ));
+    }
+    let mut out: Vec<Setting> = Vec::new();
+    for v in list.iter().take(OPTIONS) {
+        let Some(o) = v.as_object() else {
+            problems.push(format!(
+                "Each option of the settings page \"{page}\" must be one {{ ... }} block."
+            ));
+            continue;
+        };
+        let id = text(o.get("id"), ID_LEN + 1);
+        let at = format!("{page}.{id}");
+        if !settings_id(&id) {
+            problems.push(format!(
+                "A setting id must be 1 to {ID_LEN} of a-z, 0-9 and _: \"{at}\" is not."
+            ));
+            continue;
+        }
+        if out.iter().any(|x| x.id == id) {
+            problems.push(format!("The setting \"{at}\" is there twice."));
+            continue;
+        }
+        let Some(kind) = read_kind(&at, o, problems) else {
+            continue;
+        };
+        let default = match o.get("default") {
+            None | Some(Value::Null) => match &kind {
+                Kind::Number { min, .. } => *min,
+                _ => 0,
+            },
+            Some(Value::Bool(b)) if kind == Kind::Toggle => *b as i32,
+            d => match whole(d) {
+                Some(n) => kind.clamp(n),
+                None => {
+                    problems.push(format!("\"{at}\" \"default\" must be a whole number."));
+                    continue;
+                }
+            },
+        };
+        out.push(Setting {
+            title: Some(text(o.get("title"), TITLE_LEN))
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| id.clone()),
+            id,
+            kind,
+            default,
+        });
+    }
+    out
+}
+
+fn read_kind(at: &str, o: &Map<String, Value>, problems: &mut Vec<String>) -> Option<Kind> {
+    match o.get("kind").and_then(Value::as_str) {
+        Some("toggle") => Some(Kind::Toggle),
+        Some("choice") => {
+            let Some(Value::Array(list)) = o.get("choices") else {
+                problems.push(format!(
+                    "The choice \"{at}\" must have \"choices\", a list."
+                ));
+                return None;
+            };
+            if list.is_empty() || list.len() > CHOICES {
+                problems.push(format!(
+                    "The choice \"{at}\" must have 1 to {CHOICES} \"choices\" ({} given).",
+                    list.len()
+                ));
+                return None;
+            }
+            let mut choices = Vec::new();
+            for c in list {
+                let choice = match c {
+                    Value::String(_) => Choice {
+                        title: text(Some(c), TITLE_LEN),
+                        value: None,
+                    },
+                    Value::Object(m) => {
+                        let value = m.get("value").map(|v| text(Some(v), VALUE_LEN));
+                        let title = Some(text(m.get("title"), TITLE_LEN))
+                            .filter(|t| !t.trim().is_empty())
+                            .or_else(|| value.clone())
+                            .unwrap_or_default();
+                        Choice { title, value }
+                    }
+                    _ => {
+                        problems.push(format!(
+                            "Each of \"{at}\" \"choices\" must be text or {{\"title\", \"value\"}}."
+                        ));
+                        return None;
+                    }
+                };
+                choices.push(choice);
+            }
+            Some(Kind::Choice(choices))
+        }
+        Some("number") => {
+            let (Some(min), Some(max)) = (whole(o.get("min")), whole(o.get("max"))) else {
+                problems.push(format!(
+                    "The number \"{at}\" must have \"min\" and \"max\", whole numbers."
+                ));
+                return None;
+            };
+            let step = match o.get("step") {
+                None | Some(Value::Null) => Some(1),
+                s => whole(s),
+            };
+            if min < 0 || max < min || step.is_none_or(|s| s < 1) {
+                problems.push(format!(
+                    "The number \"{at}\" needs 0 <= \"min\" <= \"max\" and a \"step\" of 1 or more \
+                     (a value below 0 would read as \"no such setting\")."
+                ));
+                return None;
+            }
+            Some(Kind::Number {
+                min,
+                max,
+                step: step.unwrap_or(1),
+            })
+        }
+        k => {
+            problems.push(format!(
+                "\"{at}\" \"kind\" must be \"toggle\", \"choice\" or \"number\" ({}).",
+                k.map_or("none given".to_owned(), |k| format!("\"{k}\""))
+            ));
+            None
+        }
+    }
+}
+
+/// A mod's setting values, each page's options in order, and the file they
+/// are kept in (None: not kept, as in a check).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Values {
+    pub pages: Vec<Page>,
+    values: Vec<Vec<i32>>,
+    file: Option<PathBuf>,
+}
+
+impl Values {
+    /// Every option at its default.
+    pub fn new(pages: Vec<Page>) -> Values {
+        let values = pages
+            .iter()
+            .map(|p| p.options.iter().map(|o| o.default).collect())
+            .collect();
+        Values {
+            pages,
+            values,
+            file: None,
+        }
+    }
+
+    /// Defaults, then what `file` keeps (a value for an option the mod no
+    /// longer has, or one out of its range, is left at the default); later
+    /// changes are written there.
+    pub fn kept(pages: Vec<Page>, file: PathBuf) -> Values {
+        let mut v = Values::new(pages);
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            v.load_json(&text);
+        }
+        v.file = Some(file);
+        v
+    }
+
+    pub fn file(&self) -> Option<&Path> {
+        self.file.as_deref()
+    }
+
+    /// `"<page>.<option>"`'s page and option index.
+    pub fn find(&self, addr: &str) -> Option<(usize, usize)> {
+        let (page, option) = addr.split_once('.')?;
+        let p = self.pages.iter().position(|p| p.id == page)?;
+        let o = self.pages[p].options.iter().position(|o| o.id == option)?;
+        Some((p, o))
+    }
+
+    pub fn value(&self, page: usize, option: usize) -> Option<i32> {
+        self.values.get(page)?.get(option).copied()
+    }
+
+    /// `settings_get`: the value, None when there is no such option.
+    pub fn get(&self, addr: &str) -> Option<i32> {
+        let (p, o) = self.find(addr)?;
+        self.value(p, o)
+    }
+
+    /// `settings_text`: a choice's value text (its title when it has none);
+    /// None when it is not a choice or not there.
+    pub fn text(&self, addr: &str) -> Option<String> {
+        let (p, o) = self.find(addr)?;
+        let Kind::Choice(choices) = &self.pages[p].options[o].kind else {
+            return None;
+        };
+        let c = choices.get(self.value(p, o)?.max(0) as usize)?;
+        Some(c.value.clone().unwrap_or_else(|| c.title.clone()))
+    }
+
+    /// Sets an option (brought into range); true when it changed, and then
+    /// the file is written.
+    pub fn set(&mut self, page: usize, option: usize, v: i32) -> bool {
+        let Some(kind) = self
+            .pages
+            .get(page)
+            .and_then(|p| p.options.get(option))
+            .map(|o| &o.kind)
+        else {
+            return false;
+        };
+        let v = kind.clamp(v);
+        let slot = &mut self.values[page][option];
+        if *slot == v {
+            return false;
+        }
+        *slot = v;
+        if let Err(e) = self.save() {
+            eprintln!("Mod settings could not be kept: {e}");
+        }
+        true
+    }
+
+    /// One step of an option (`Kind::step`); its new value.
+    pub fn step(&mut self, page: usize, option: usize, forward: bool) -> Option<i32> {
+        let o = self.pages.get(page)?.options.get(option)?;
+        let next = o.kind.step(self.value(page, option)?, forward);
+        self.set(page, option, next);
+        self.value(page, option)
+    }
+
+    /// The values as the file keeps them: `{"<page>.<option>": value}`.
+    pub fn to_json(&self) -> String {
+        let mut m = Map::new();
+        for (p, page) in self.pages.iter().enumerate() {
+            for (o, opt) in page.options.iter().enumerate() {
+                m.insert(
+                    format!("{}.{}", page.id, opt.id),
+                    Value::from(self.values[p][o]),
+                );
+            }
+        }
+        serde_json::to_string_pretty(&Value::Object(m)).unwrap_or_default()
+    }
+
+    /// Takes the kept values that still fit; the rest stay as they are.
+    pub fn load_json(&mut self, text: &str) {
+        let Ok(Value::Object(m)) = serde_json::from_str::<Value>(text) else {
+            return;
+        };
+        for (addr, v) in &m {
+            let (Some((p, o)), Some(v)) = (self.find(addr), whole(Some(v))) else {
+                continue;
+            };
+            if self.pages[p].options[o].kind.holds(v) {
+                self.values[p][o] = v;
+            }
+        }
+    }
+
+    fn save(&self) -> std::io::Result<()> {
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
+        if let Some(dir) = file.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let tmp = file.with_extension("json.tmp");
+        std::fs::write(&tmp, self.to_json())?;
+        std::fs::rename(&tmp, file)
+    }
+}

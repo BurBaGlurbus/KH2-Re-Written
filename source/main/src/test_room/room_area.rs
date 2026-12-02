@@ -2,7 +2,31 @@
 //! texture animation (TEXA) and UV scrolling, background models (BOB), the
 //! glow and visibility of map parts.
 
-use super::*;
+use super::field_npcs::spawn_field_npcs;
+use super::room_camera::camera_input;
+use super::room_simulate::{FLOOR_MIN_NORMAL_Y, PARTY_STAND};
+use super::room_sound::{room_ambient, room_rate, step_room_bank};
+use super::room_spawn::{Parts, spawn_parts, spawn_room};
+use super::room_state::{CameraCollision, CameraOnly, CameraRig, Game, Hud};
+use super::{
+    Stage, boss, chest, cleanup, enemy_prepare, game_save, outfit, party_room, piece, spot_sounds,
+    struggle_orbs,
+};
+use crate::area;
+use crate::area::{AreaSource, LoadedArea, MapWorld};
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use data::sprite_sequence;
+use player::follow_camera::FollowCamera;
+use player::{Player, TriangleWorld, World, follow_camera, shadow};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+use visual::area_fog::FogMaterial;
+use visual::fade::Fade;
+use visual::hud::{Sheet, SystemFont};
+use visual::room::{CollisionTriangle, LoadedRoom};
+use visual::{fade, hud};
 
 /// The room collision the controller and the enemy read: the generated
 /// arena's triangles, or a game map's COCT through the exe's routines.
@@ -15,12 +39,36 @@ pub enum RoomWorld {
 }
 
 impl RoomWorld {
+    /// The collision triangles in scene coordinates (code mods' `world`
+    /// group).
+    pub fn mod_triangles(&self) -> Vec<[Vec3; 3]> {
+        match self {
+            RoomWorld::Triangles(w) => w.triangles().map(|t| t.map(Vec3::from_array)).collect(),
+            RoomWorld::Map(w) => w.triangles(),
+        }
+    }
+
     /// An attack volume's segment against the map's attack polygons (scene
     /// coordinates in and out); the room's own triangles have none.
     pub fn attack_hit(&self, from: Vec3, to: Vec3) -> Option<::collision::AttackHit> {
+        self.attack_hit_mesh(from, to).map(|(hit, _)| hit)
+    }
+
+    /// [`RoomWorld::attack_hit`] and the object mesh it crossed (0: the
+    /// map; FUN_140171090 tries the objects' meshes first).
+    pub fn attack_hit_mesh(&self, from: Vec3, to: Vec3) -> Option<(::collision::AttackHit, u32)> {
         match self {
             RoomWorld::Triangles(_) => None,
-            RoomWorld::Map(w) => w.attack_hit(from.to_array(), to.to_array()),
+            RoomWorld::Map(w) => w.attack_line(from.to_array(), to.to_array(), 4),
+        }
+    }
+
+    /// Where the segment first meets a polygon a foot is placed on (scene
+    /// coordinates; FUN_1401712b0). The room's own triangles have none.
+    pub fn foot_hit(&self, from: [f32; 3], to: [f32; 3]) -> Option<[f32; 3]> {
+        match self {
+            RoomWorld::Triangles(_) => None,
+            RoomWorld::Map(w) => w.foot_hit(from, to),
         }
     }
 
@@ -30,14 +78,6 @@ impl RoomWorld {
         match self {
             RoomWorld::Triangles(w) => w.segment_hit(from, to),
             RoomWorld::Map(w) => w.line_hit(from, to),
-        }
-    }
-
-    /// The collision triangles in scene coordinates (for the skateboard).
-    pub fn skate_triangles(&self) -> Vec<[Vec3; 3]> {
-        match self {
-            RoomWorld::Triangles(w) => w.triangles().map(|t| t.map(Vec3::from_array)).collect(),
-            RoomWorld::Map(w) => w.triangles(),
         }
     }
 }
@@ -71,6 +111,33 @@ impl World for RoomWorld {
         match self {
             RoomWorld::Triangles(w) => w.collide(start, displacement, airborne, body),
             RoomWorld::Map(w) => w.collide(start, displacement, airborne, body),
+        }
+    }
+    fn collide_riding(
+        &self,
+        start: player::Vec3,
+        displacement: player::Vec3,
+        carry: player::Vec3,
+        airborne: bool,
+        refuse_edges: bool,
+        body: &player::Body,
+    ) -> player::Collided {
+        let (s, d, c, a, e) = (start, displacement, carry, airborne, refuse_edges);
+        match self {
+            RoomWorld::Triangles(w) => w.collide_riding(s, d, c, a, e, body),
+            RoomWorld::Map(w) => w.collide_riding(s, d, c, a, e, body),
+        }
+    }
+    fn last_floor_on_object(&self) -> bool {
+        match self {
+            RoomWorld::Triangles(_) => false,
+            RoomWorld::Map(w) => w.last_floor_on_object(),
+        }
+    }
+    fn last_edge_refused(&self) -> bool {
+        match self {
+            RoomWorld::Triangles(_) => false,
+            RoomWorld::Map(w) => w.last_edge_refused(),
         }
     }
 }
@@ -530,23 +597,39 @@ pub fn transition_time(area: Option<Res<AreaRes>>, mut time: ResMut<Time<Virtual
     }
 }
 
+/// `area_transition`'s system parameters.
+#[derive(SystemParam)]
+pub struct AreaTransitionParams<'w, 's> {
+    commands: Commands<'w, 's>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<FogMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+    game: ResMut<'w, Game>,
+    rig: ResMut<'w, CameraRig>,
+    area: Option<ResMut<'w, AreaRes>>,
+    root: Option<Res<'w, SceneRoot>>,
+    parts: Query<'w, 's, Entity, With<RoomPart>>,
+    hud: Option<Res<'w, Hud>>,
+    trim: ResMut<'w, visual::low_cost::WorkingSetTrim>,
+}
+
 /// Loads the area an exit asked for and swaps the room, the collision, the
 /// camera collision and Sora's placement (FUN_140152a90 → FUN_140152be0 →
 /// FUN_140152680; the iris presentation is not drawn yet).
-#[allow(clippy::too_many_arguments)]
-pub fn area_transition(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<FogMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    mut game: ResMut<Game>,
-    mut rig: ResMut<CameraRig>,
-    area: Option<ResMut<AreaRes>>,
-    root: Option<Res<SceneRoot>>,
-    parts: Query<Entity, With<RoomPart>>,
-    hud: Option<Res<Hud>>,
-    mut trim: ResMut<visual::low_cost::WorkingSetTrim>,
-) {
+pub fn area_transition(params: AreaTransitionParams) {
+    let AreaTransitionParams {
+        mut commands,
+        mut meshes,
+        mut materials,
+        mut images,
+        mut game,
+        mut rig,
+        area,
+        root,
+        parts,
+        hud,
+        mut trim,
+    } = params;
     let (Some(mut area), Some(root)) = (area, root) else {
         return;
     };
@@ -554,7 +637,7 @@ pub fn area_transition(
         return;
     };
     // A door to another world starts a new program instead.
-    if game.door_out.is_some() {
+    if game.world_signals.door_out.is_some() {
         return;
     }
     // The screen stays black until the worker has decoded the area.
@@ -599,7 +682,7 @@ pub fn area_transition(
         // (A part's parent may be going in the same pass.)
         commands.entity(part).try_despawn();
     }
-    let show = game.show_collision;
+    let show = game.unattended.show_collision;
     spawn_room(
         &mut commands,
         &mut meshes,
@@ -649,24 +732,29 @@ pub fn area_transition(
     let collision = next.take_collision();
     // FUN_140172a30 at collision load: the flagged polygons' spot sounds.
     let spot = game
+        .sound_state
         .step_info
         .as_ref()
         .filter(|(w, _)| *w == next.world)
         .and_then(|(_, i)| i.spot(next.area));
-    game.spots = spot_sounds::collect(&collision, spot);
-    game.reverb_wet = audio::reverb::PRESET_WET
+    game.sound_requests.spots = spot_sounds::collect(&collision, spot);
+    game.sound_state.reverb_wet = audio::reverb::PRESET_WET
         * audio::reverb::level(
-            game.step_info
+            game.sound_state
+                .step_info
                 .as_ref()
                 .filter(|(w, _)| *w == next.world)
                 .map_or(-1, |(_, i)| i.reverb(next.area)),
         );
     game.world = RoomWorld::Map(MapWorld::new(collision));
-    game.step_bank = step_room_bank(&game.step_info, next.world, next.area);
-    game.ambient = room_ambient(&game.step_info, next.world, next.area);
-    game.warm_sounds = neighbour_ambients(&game.step_info, &next);
-    game.sound_range =
-        audio::spatial::silence_range(room_rate(&game.step_info, next.world, next.area));
+    game.sound_state.step_bank = step_room_bank(&game.sound_state.step_info, next.world, next.area);
+    game.sound_state.ambient = room_ambient(&game.sound_state.step_info, next.world, next.area);
+    game.sound_state.warm_sounds = neighbour_ambients(&game.sound_state.step_info, &next);
+    game.sound_state.sound_range = audio::spatial::silence_range(room_rate(
+        &game.sound_state.step_info,
+        next.world,
+        next.area,
+    ));
     let (position, yaw) = next.player;
     // A new object in the new room; what belongs to Sora stays his.
     let mut fresh = Player::new(position.to_array(), yaw);
@@ -763,22 +851,24 @@ pub fn area_transition(
         entrance: next.state.entrance,
         programs: next.programs,
     });
-    game.colosseum_prize = boss::has_colosseum_prize(&next.state);
-    game.struggle_prize = struggle_orbs::has_prize(&next.state);
-    game.struggle_orbs.clear();
-    game.no_gameover_raised = false;
+    game.battle_rules.colosseum_prize = boss::has_colosseum_prize(&next.state);
+    game.battle_rules.struggle_prize = struggle_orbs::has_prize(&next.state);
+    game.battle_rules.struggle_orbs.clear();
+    game.mission_state.no_gameover_raised = false;
+    // FUN_14039ca10 -> FUN_1403bf810: the control-off bits start clear.
+    enemy::world::clear_control_off();
     area.current = next;
     area.loads += 1;
     // The old place's mission goes with it (FUN_1403a3460); the new place
     // loads its own (FUN_1403a3fa0), as a cup's next round does.
     game.mission = None;
-    game.mission_tried = false;
-    game.mission_cleared = false;
-    game.mission_failed = false;
+    game.mission_state.mission_tried = false;
+    game.mission_state.mission_cleared = false;
+    game.mission_state.mission_failed = false;
     // The old area's effects end with it; the new area's start next tick.
-    game.fx_clear_map.push(None);
-    game.map_fx_pending = true;
-    game.cleanups.push(cleanup::Scope::RoomChange);
+    game.fx_state.fx_clear_map.push(None);
+    game.fx_state.map_fx_pending = true;
+    game.fx_state.cleanups.push(cleanup::Scope::RoomChange);
     party_room::room_loaded(&mut game);
     // FUN_140405630 with spawn reason 0: an object an area load builds while
     // Sora is in a form plays the arrival motion 0x35 and its elements.

@@ -12,7 +12,9 @@
 //! of its own (FUN_1403fb100 -> FUN_14017b660 -> FUN_14018d490: +0x1ea0 =
 //! the watch's value as it is shown), so it shows that time and never the
 //! last seconds' numerals (FUN_14018d830 plays them only for -1).
-use super::*;
+use super::room_state::{Game, Hud};
+use super::{boss, enemy_script};
+use std::sync::Arc;
 use visual::hud_slots::HudSlots;
 use visual::mission_timer::{self, Side};
 
@@ -29,6 +31,18 @@ pub struct Readout {
     fixed: Option<u32>,
     /// Shown this frame and not yet placed.
     fresh: bool,
+    /// The mission timer's warning calls as of the last frame
+    /// ([`enemy::world::Timer::warn_looks`]); calls made before this readout
+    /// was shown do not reach it (its show sets the usual look).
+    warn_seen: u32,
+    /// Frames since the clock's warning look was set (FUN_14018d0e0); the
+    /// stopwatch's readout never takes it.
+    warned: Option<u32>,
+    /// +0x1e90: the last seconds' numerals already made (bit 0 for 3, 1 for
+    /// 2, 2 for 1, 3 for 0); cleared by a show.
+    numeral_bits: u8,
+    /// The numerals playing: group and frames since it was made.
+    numerals: Vec<(usize, u32)>,
 }
 
 fn side_of(side: u8) -> Side {
@@ -62,6 +76,10 @@ impl Readout {
             whole,
             fixed,
             fresh: true,
+            warn_seen: 0,
+            warned: None,
+            numeral_bits: 0,
+            numerals: Vec::new(),
         }
     }
 
@@ -75,18 +93,66 @@ impl Readout {
         let target = slots.stack(self.slot, self.side as usize);
         visual::hud_slots::ease(&mut self.y, &mut self.whole, target);
         self.age = self.age.saturating_add(1);
+        if let Some(a) = self.warned.as_mut() {
+            *a = a.saturating_add(1);
+        }
+        let seq = &self.sheet.sequence;
+        self.numerals.retain_mut(|(group, age)| {
+            *age += 1;
+            !mission_timer::group_done(seq, *group, *age)
+        });
+    }
+
+    /// FUN_14018d830's last seconds, for the clock counting down
+    /// (FUN_1401570d0: DAT_140abb868 == 1) with no hours or minutes left:
+    /// 2, 1 and 0 whole seconds left make the numerals 3, 2 and 1 (groups
+    /// 0x1f, 0x1e, 0x1d) with se000 0x2b each (FUN_1401dd170), the end
+    /// makes 0 (0x1c) silently. Each once a show, only while that numeral
+    /// is not already playing, one a frame (the tests are chained). The
+    /// numerals hang from the readout's root, not its frame, so their groups
+    /// place themselves. Returns the sound to play.
+    fn last_seconds(&mut self, frames: i32, down: bool) -> Option<u32> {
+        if self.fixed.is_some() || !down {
+            return None;
+        }
+        let (index, _) = mission_timer::numeral(frames.max(0) as u32)?;
+        let bit = 1u8 << (3 - index);
+        let group = mission_timer::NUMERAL[index];
+        if self.numeral_bits & bit != 0 || self.numerals.iter().any(|&(g, _)| g == group) {
+            return None;
+        }
+        self.numeral_bits |= bit;
+        self.numerals.push((group, 0));
+        (index != 0).then_some(mission_timer::NUMERAL_SOUND)
+    }
+
+    /// FUN_14017aef0: each call of the mission timer's warning slot puts the
+    /// clock's readout in its warning look, from the look's first frame.
+    fn follow_warning(&mut self, calls: u32) -> bool {
+        if self.fixed.is_some() || calls == self.warn_seen {
+            return false;
+        }
+        self.warn_seen = calls;
+        self.warned = Some(0);
+        true
     }
 
     /// The sprites, the clock's `frames` unless it is the stopwatch.
     pub fn quads(&self, frames: i32) -> Vec<data::sprite_sequence::Quad> {
         let ticks = self.fixed.unwrap_or(frames.max(0) as u32);
-        mission_timer::quads_at(
-            &self.sheet.sequence,
+        let seq = &self.sheet.sequence;
+        let mut out = mission_timer::quads_at(
+            seq,
             self.side,
             ticks,
             self.age,
             self.whole as f32,
-        )
+            self.warned,
+        );
+        for &(group, age) in &self.numerals {
+            out.extend(mission_timer::group_quads(seq, group, age, [0.; 2]));
+        }
+        out
     }
 
     pub fn y(&self) -> i32 {
@@ -159,7 +225,13 @@ pub fn update(game: &mut Game, hud: &mut Hud) {
         slots,
         ..
     } = hud;
+    let clock = enemy_script::fighters_teamwork()
+        .lock()
+        .map(|t| t.timer)
+        .unwrap_or_default();
+    let warn_looks = clock.warn_looks;
     let mut shown = Vec::new();
+    let mut warned = false;
     for (kind, r) in [("timer", mission_timer), ("watch", mission_watch)] {
         let Some(r) = r.as_mut() else {
             continue;
@@ -167,13 +239,24 @@ pub fn update(game: &mut Game, hud: &mut Hud) {
         if std::mem::take(&mut r.fresh) {
             r.whole = slots.stack(r.slot, r.side as usize);
             r.y = r.whole as f32;
+            r.warn_seen = warn_looks;
             shown.push(
                 serde_json::json!({"kind":kind,"slot":r.slot,"side":r.side as u8,
                 "y":r.whole,"frames":r.fixed}),
             );
         } else {
             r.step(slots);
+            warned |= r.follow_warning(warn_looks);
+            if let Some(sound) = r.last_seconds(clock.shown_frames, clock.down) {
+                game.sound_requests
+                    .sound_queue
+                    .push((sound, "timer_numeral"));
+            }
         }
+    }
+    if warned {
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"mission_timer_warning_look","tick":tick}));
     }
     for s in shown {
         let tick = game.tick;

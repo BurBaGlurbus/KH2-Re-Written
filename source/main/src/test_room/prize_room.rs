@@ -1,8 +1,14 @@
 //! What a kill gives in the test room: EXP and level-ups (FUN_140410af0,
 //! FUN_1403ecf30), the prizes scattered on the ground (FUN_1403dc170) and
 //! their pickup effects (FUN_1403dca50).
-use super::*;
+use super::fighter::{Fighter, Vitals};
+use super::room_area::RoomWorld;
+use super::room_enemy::EnemyRuntime;
+use super::room_state::Game;
+use super::{game_save, party_room, spell_fx};
+use bevy::prelude::*;
 use player::enemy_prizes::{self, Orb};
+use player::{Player, World, abilities, combat, shadow};
 
 /// The owner the prize heal effect (system element 6) runs under, so its
 /// release ends only it.
@@ -12,10 +18,7 @@ const BOX_RADIUS: f32 = 30.;
 
 /// One line of the unattended log.
 pub fn log_event(log: &mut Option<std::fs::File>, record: serde_json::Value) {
-    if let Some(file) = log.as_mut() {
-        let _ = serde_json::to_writer(&mut *file, &record);
-        let _ = std::io::Write::write_all(file, b"\n");
-    }
+    crate::event_log::write_to(log, &record);
 }
 
 /// The unattended `--prize-tour`: one prize of every kind lands in a ring
@@ -60,7 +63,7 @@ pub fn tour(game: &mut Game) {
         orb.landed = true;
         rt.orbs.push(orb);
     }
-    if game.badge_tour {
+    if game.tours.badge {
         if tick == 20 {
             let id = rt.next_drop;
             rt.next_drop += 1;
@@ -160,22 +163,26 @@ pub fn tour(game: &mut Game) {
 pub fn tick(game: &mut Game, tick: u64) {
     let Game {
         sora: Fighter { player, vitals, .. },
+        hit_state: crate::test_room::room_state::HitState { defeated_keys, .. },
+        fx_state:
+            crate::test_room::room_state::FxState {
+                fx_queue,
+                fx_release,
+                fx_calls,
+                ..
+            },
         enemy,
+        magic,
         world,
         log,
-        autoplay,
+        party_state: crate::test_room::room_state::PartyState { prize_drain, .. },
+        sound_requests: crate::test_room::room_state::SoundRequests { sound_at, .. },
+        unattended: crate::test_room::room_state::Unattended { autoplay, .. },
         drive,
-        sound_at,
-        fx_queue,
-        fx_release,
         items,
         save,
-        magic,
-        treasure_items,
+        treasure: super::room_state::Treasure { treasure_items, .. },
         party,
-        fx_calls,
-        defeated_keys,
-        prize_drain,
         ..
     } = game;
     let drained = std::mem::take(prize_drain);

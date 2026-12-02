@@ -16,7 +16,9 @@
 //! speed) and `party_pose_jump` (a shown vertex moving more than
 //! [`POSE_JUMP`] in the tick of a motion switch, the mark of a switch that
 //! does not blend, or more than three times that at any time).
-use super::*;
+use super::party_room;
+use super::room_state::Game;
+use bevy::prelude::*;
 
 /// The run's end.
 pub const END: u64 = 3100;
@@ -104,11 +106,11 @@ pub fn drive(game: &mut Game, tick: u64) {
         rt.enabled = true;
         rt.enemy.position = at.to_array();
         rt.enemy.spawn = at.to_array();
-        game.party_spells = true;
+        game.party_state.party_spells = true;
         game.event(serde_json::json!({"event":"party_anim_tour","tick":tick,"step":"enemy_on"}));
     }
     if tick == ENEMY_FIGHTS {
-        game.cheats.enemy_frozen = false;
+        game.unattended.cheats.enemy_frozen = false;
         game.event(
             serde_json::json!({"event":"party_anim_tour","tick":tick,"step":"enemy_fights"}),
         );
@@ -117,7 +119,7 @@ pub fn drive(game: &mut Game, tick: u64) {
         if let Some(rt) = game.enemy.as_mut() {
             rt.enabled = false;
         }
-        game.party_spells = false;
+        game.party_state.party_spells = false;
         for m in game.party.iter_mut() {
             m.hp = m.max_hp;
         }
@@ -130,7 +132,7 @@ pub fn drive(game: &mut Game, tick: u64) {
                 "step":"order","member":member,"spell":spell.map(|s| format!("{s:?}"))}));
         }
     }
-    let mut state = std::mem::take(&mut game.party_anim_state);
+    let mut state = std::mem::take(&mut game.party_state.party_anim_state);
     state
         .seen
         .resize(game.party.len(), (u16::MAX, 0, 0, false, false));
@@ -160,5 +162,5 @@ pub fn drive(game: &mut Game, tick: u64) {
     for r in records {
         game.event(r);
     }
-    game.party_anim_state = state;
+    game.party_state.party_anim_state = state;
 }

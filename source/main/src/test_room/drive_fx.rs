@@ -9,16 +9,32 @@
 //! ends) or 0x40 (it fades); 0x800 takes its alpha from what it is bound to.
 //! An element's own sound plays at its start.
 //!
+//! An element started with an object (Sora, another Sora, a battle actor,
+//! a party member) keeps that object as the element record does
+//! (`bound_object`): each tick it reads whether the object is still there,
+//! hidden or stopped, and ends, is let go or fades as the object's motion
+//! and state say (FUN_1402c5f70, FUN_1402c58f0).
+//!
 //! The drawing follows the event player's effect presenter
 //! (`cutscene/fx.rs`): the PC's texture for each TEX0
 //! ([`visual::effect_draw`]; the element's own textures shadow the
 //! resident `effect/texcommon.dpd`), OMD model draws, blend and layer
 //! batches.
-use super::*;
+use super::clip_poses::ClipPoses;
+use super::room_area::{AreaRes, SceneRoot, from_world, to_world};
+use super::room_simulate::game_view;
+use super::room_state::{CameraOnly, CameraRig, Game};
+use crate::fx_host::{Batch, BatchKey, ParsedModel};
+use crate::fx_host::{layer_rank, scene_to_effect as to_game, unit_axes};
 use ::effect::{Instance, ModelDraw, Quad, Rng, math::Mat};
-use data::object_effect::{Dpd, OmdHeader, OmdMesh, Pax};
-use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, model_alpha, report_missing};
-use visual::effect_mesh::{EffectMesh, EffectMeshes, Vertices, clear_batches};
+use bevy::prelude::*;
+use data::object_effect;
+use data::object_effect::{Dpd, Pax};
+use player::Action;
+use std::collections::HashMap;
+use std::sync::Arc;
+use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, report_missing};
+use visual::effect_mesh::{EffectMesh, EffectMeshes, clear_batches};
 
 /// A start request: the PAX, the element id, and whether it binds to Sora.
 pub struct FxRequest {
@@ -30,7 +46,7 @@ pub struct FxRequest {
 }
 
 /// Where an element starts, when it is not Sora's own.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Anchor {
     /// Sora's own object (his bones, for bound elements).
     Sora,
@@ -106,6 +122,8 @@ fn bullet_at(game: &Game, key: u64) -> Option<([f32; 3], [f32; 3])> {
             let p = game.mickey.as_ref()?.pearls.iter().find(|p| p.fx == key)?;
             Some((p.pos, p.dir))
         })
+        // A created move's effect that follows its anchor (`move_runner`).
+        .or_else(|| game.move_runner.point(key))
 }
 
 /// An instance's world matrix at `at` turned to `dir` (scene coordinates),
@@ -154,7 +172,15 @@ fn model_bone(game: &Game, pose: &SoraPose, bone: usize) -> Option<Mat4> {
 /// takes his position. [I] A plain-bone entry also needs obj+0x9b8 bit 10,
 /// taken as set for a posed player.
 pub fn sora_item_point(game: &Game) -> Option<Vec3> {
-    let c = game.sora_item_point?;
+    sora_entry_point(game, &game.target_state.sora_item_point?)
+}
+
+/// FUN_1403c9c00's centre of any of Sora's collision entries in scene
+/// coordinates this frame, as [`sora_item_point`] places his item point:
+/// a skeleton bone's entry through that bone (obj+0x9b8 bit 10, which the
+/// motion calculation FUN_1403beec0 / FUN_1403bfab0 sets for every posed
+/// object), an origin code's through the object's own matrix.
+pub fn sora_entry_point(game: &Game, c: &data::object_collision::Entry) -> Option<Vec3> {
     let pose = sora_pose(game);
     let m = match usize::try_from(c.bone) {
         Ok(b) if b < 0x4000 => {
@@ -269,19 +295,6 @@ fn tinted(c: [f32; 4], tint: [f32; 4]) -> [f32; 4] {
 /// layer rank.
 type Drawn<T> = (Arc<Dpd>, [u8; 16], i8, Vec<T>);
 
-type ParsedModel = (OmdHeader, Vec<OmdMesh>);
-
-/// A batch's vertices, kept between ticks.
-type Batch = Vertices;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct BatchKey {
-    texture: Option<TexKey>,
-    blend: Blend,
-    repeat: bool,
-    layer: i8,
-}
-
 struct Bind {
     bone: i16,
     /// The element's translation, rotation and scale.
@@ -303,9 +316,16 @@ struct Running {
     /// Flag 0x20000 (FUN_1402c4da0): the element's own matrix under the
     /// camera's.
     camera: Option<Mat>,
-    /// Flag 0x20 (FUN_1403c8000): the motion it ends with, with how it ends.
-    motion: Option<(u64, Action)>,
-    end: MotionEnd,
+    /// The element's flags and fade frames (PAX +5).
+    flags: u32,
+    fade_frames: f32,
+    /// Ticks left of its start wait: a BindOnlyStart element (flag 2)
+    /// follows an actor or member only until it has passed.
+    follow_wait: f32,
+    /// The object it was started with and the element record's side of it
+    /// (`bound_object`): its motion list (flag 0x20, FUN_1403c8000), let go,
+    /// ended, hidden and stopped.
+    object: Option<(Anchor, super::bound_object::Bound)>,
     /// The element, when it follows the room enemy's object.
     enemy_element: Option<object_effect::Element>,
     /// The battle actor an element follows, with the element.
@@ -352,11 +372,7 @@ pub(super) enum MotionEnd {
 }
 
 impl MotionEnd {
-    pub(super) fn of(element: &object_effect::Element) -> Self {
-        Self::of_flags(element.flags, f32::from(element.fadeout_frame))
-    }
-
-    /// The same from the element's flags and fade frames.
+    /// From the element's flags and fade frames.
     pub(super) fn of_flags(flags: u32, fade: f32) -> Self {
         if flags & 0x80 != 0 {
             Self::Release
@@ -366,22 +382,6 @@ impl MotionEnd {
             Self::Stay
         }
     }
-}
-
-/// Odd layers behind everything, even layers in front, 0 by depth
-/// (FUN_1402c2720 / FUN_1402c27a0, as the event presenter ranks them).
-fn layer_rank(layer: u8) -> i8 {
-    match layer {
-        0 => 0,
-        v if v % 2 == 1 => -((v as i8 + 1) / 2),
-        v => (v / 2) as i8,
-    }
-}
-
-/// Scene matrix into the test room's game space (scene = (x, −y, −z)).
-fn to_game(m: Mat4) -> Mat {
-    let flip = Mat4::from_diagonal(Vec4::new(1., -1., -1., 1.));
-    (flip * m * flip).to_cols_array_2d()
 }
 
 #[derive(Resource, Default)]
@@ -633,7 +633,7 @@ pub fn sora_pose(game: &Game) -> SoraPose {
         bones,
         slots,
         hand,
-        motion: (game.action_started, game.sora.player.action),
+        motion: (game.hit_state.action_started, game.sora.player.action),
         body_lift,
         heal_lift,
     }
@@ -657,16 +657,6 @@ pub fn slot_matrix(bone: Mat4, reach: f32, code: i16) -> Mat4 {
     let mut m = bone;
     m.w_axis = bone.transform_point3(Vec3::X * along).extend(1.);
     m
-}
-
-/// Axes without their scale.
-fn unit_axes(m: &Mat) -> Mat {
-    let mut out = *m;
-    for axis in out.iter_mut().take(3) {
-        let v = Vec3::new(axis[0], axis[1], axis[2]).normalize_or_zero();
-        *axis = [v.x, v.y, v.z, axis[3]];
-    }
-    out
 }
 
 impl SoraPose {
@@ -730,68 +720,61 @@ fn bound_world(pose: &SoraPose, bind: &Bind) -> Mat {
     world
 }
 
-/// One tick: start the queued elements, follow Sora, step every instance
-/// and batch what it drew.
-pub fn tick(
-    mut game: ResMut<Game>,
-    rig: Res<CameraRig>,
-    mut fx: ResMut<DriveFx>,
-    mut sparks: ResMut<super::SparkRing>,
-    mut area: Option<ResMut<AreaRes>>,
-    projection: Query<&Projection, CameraOnly>,
-) {
-    let view = game_view(rig.camera.eye, rig.camera.look_at);
-    let hidden = map_visibility(&rig, &view, area.as_deref(), projection.single().ok());
-    let mut held = 0usize;
-    let view_inverse = Mat4::from_cols_array_2d(&view).inverse();
-    let camera_matrix = view_inverse.to_cols_array_2d();
-    let mut requests: Vec<(Placed, Style)> = std::mem::take(&mut game.fx_queue)
-        .into_iter()
-        .map(|p| (p, Style::default()))
-        .collect();
-    requests.append(&mut game.fx_styled);
-    // Objects replaced this tick: the Sora (None the room's) and the kit.
-    let mut swapped: Vec<(Option<u8>, u8)> = Vec::new();
-    if let Some(d) = game.drive.as_mut() {
-        requests.extend(std::mem::take(&mut d.fx_requests).into_iter().map(|req| {
-            (
-                Placed {
-                    req,
-                    anchor: Anchor::Sora,
-                },
-                Style::default(),
-            )
-        }));
-        swapped.extend(d.fx_owner_left.take().map(|old| (None, old)));
+/// The anchors that are an object an element keeps (FUN_1402c6b30's +0x50).
+/// [I] The room enemy's death element, hit sparks at a contact, map
+/// elements, trails and bullets are not taken as kept objects here.
+fn is_object(anchor: Anchor) -> bool {
+    matches!(
+        anchor,
+        Anchor::Sora | Anchor::Rival(_) | Anchor::Actor(_) | Anchor::Member(_)
+    )
+}
+
+/// What an element started with `anchor` reads of its object this tick
+/// (FUN_1403ba720: None when it is gone or withdrawn). [I] Sora and the
+/// other Soras are never hidden, stopped or in range 0x27 here (as in
+/// `spell_fx`).
+fn object_held(
+    game: &Game,
+    pose: &SoraPose,
+    rival_poses: &[(u8, SoraPose)],
+    anchor: Anchor,
+) -> Option<super::bound_object::Held> {
+    use super::bound_object::{Held, MotionKey};
+    let sora = |p: &SoraPose| Held::plain(MotionKey::Sora(p.motion.0, p.motion.1));
+    match anchor {
+        Anchor::Sora => Some(sora(pose)),
+        Anchor::Rival(slot) => rival_poses.iter().find(|p| p.0 == slot).map(|p| sora(&p.1)),
+        Anchor::Actor(id) => game.actor_held.get(&id).copied(),
+        // A member a Drive form or the summon took is withdrawn; its motion
+        // is its controller's start count.
+        Anchor::Member(i) => game
+            .party
+            .get(i)
+            .filter(|m| !m.stored)
+            .map(|m| Held::plain(MotionKey::Serial(u64::from(m.follower.ctl.serial)))),
+        _ => None,
     }
-    for r in &mut game.rivals {
-        let old = r.own.drive.as_mut().and_then(|d| d.fx_owner_left.take());
-        swapped.extend(old.map(|old| (Some(r.slot), old)));
-    }
-    // A Sora who left takes his effects with him.
-    {
-        let rivals = &game.rivals;
-        fx.running
-            .retain(|r| r.rival.is_none_or(|s| rivals.iter().any(|o| o.slot == s)));
-    }
-    let enemy_at = game
-        .enemy
-        .as_ref()
-        .map(|rt| (rt.enemy.position, rt.enemy.yaw));
+}
+
+/// The effects this tick ends or fades: an owner's release or fade, the
+/// Wisdom bullets' and Pearl's orbs' ends, the hit-effect ring's
+/// displaced sparks and a background group's map elements.
+fn end_effects(game: &mut Game, fx: &mut DriveFx, sparks: &mut super::SparkRing) {
     // Effects an owner ends (the weapon trail's window closing: FUN_1402be8e0
     // sets the instance's end flag, a looping effect then drains).
-    for owner in std::mem::take(&mut game.fx_release) {
+    for owner in std::mem::take(&mut game.fx_state.fx_release) {
         for r in fx.running.iter_mut().filter(|r| r.owner == owner) {
             r.instance.release();
             // The save point's loop (se000 #29) ends with its element.
             if let Some(id) = r.sound_id.take() {
-                game.sound_stops.push(id);
+                game.sound_state.sound_stops.push(id);
             }
         }
     }
     // Effects an owner fades out (a victim element replaced by the next,
     // FUN_1402be6a0); a new one asked for this tick starts after this.
-    for (owner, frames) in std::mem::take(&mut game.fx_fade) {
+    for (owner, frames) in std::mem::take(&mut game.fx_state.fx_fade) {
         for r in fx.running.iter_mut().filter(|r| r.owner == owner) {
             r.instance.fade_out(frames);
         }
@@ -852,43 +835,56 @@ pub fn tick(
         }
     }
     // Map elements leave with their background group (FUN_1402c65a0).
-    for group in std::mem::take(&mut game.fx_clear_map) {
+    for group in std::mem::take(&mut game.fx_state.fx_clear_map) {
         for r in fx
             .running
             .iter()
             .filter(|r| r.group.is_some() && group.is_none_or(|g| r.group == Some(g)))
         {
             if let Some(id) = r.sound_id {
-                game.sound_stops.push(id);
+                game.sound_state.sound_stops.push(id);
             }
         }
         fx.running
             .retain(|r| !(r.group.is_some() && group.is_none_or(|g| r.group == Some(g))));
     }
-    let pose = sora_pose(&game);
-    let rival_poses = rival_poses(&mut game);
-    let mut sounds = Vec::new();
-    let mut log = Vec::new();
-    let tick = game.tick;
-    // Waiting effect sounds count down one tick at a time, as the instance's
-    // start wait does, and play when their element starts.
-    for r in fx.running.iter_mut() {
-        if let Some(id) = r.sound
-            && r.sound_wait > 0.
-        {
-            r.sound_wait -= 1.;
-            if r.sound_wait <= 0. {
-                sounds.push((id, effect_point(&r.instance.world)));
-                r.sound = None;
-                r.followed = Some(id);
-            }
-        }
-    }
-    // An object's effects fade with it when it is replaced (the swap
-    // re-points only elements with flag 0x200, FUN_1402c4480).
-    for (sora, old) in swapped {
-        fx.fade_owner(sora, old);
-    }
+}
+
+/// What the steps of `tick` read of this frame and leave unchanged.
+#[derive(Clone, Copy)]
+struct FrameView<'a> {
+    tick: u64,
+    /// The camera's view matrix and its inverse as columns.
+    view: [[f32; 4]; 4],
+    camera_matrix: [[f32; 4]; 4],
+    /// Where the room's enemy stands and its height (an effect's target).
+    enemy_at: Option<([f32; 3], f32)>,
+    /// Sora's place, turn and bones for bound effects.
+    pose: &'a SoraPose,
+    /// Each rival's Sora pose, by the rival's index.
+    rival_poses: &'a [(u8, SoraPose)],
+}
+
+/// The effects asked for this tick start: each request's anchor, place and
+/// turn, its instance (or a held start), its sound and its record.
+#[allow(clippy::too_many_arguments)]
+fn start_requests(
+    frame: &FrameView<'_>,
+    requests: Vec<(Placed, Style)>,
+    game: &mut ResMut<Game>,
+    fx: &mut ResMut<DriveFx>,
+    sparks: &mut ResMut<super::SparkRing>,
+    sounds: &mut Vec<(u32, [f32; 3])>,
+    log: &mut Vec<serde_json::Value>,
+) {
+    let FrameView {
+        tick,
+        camera_matrix,
+        enemy_at,
+        pose,
+        rival_poses,
+        ..
+    } = *frame;
     for (Placed { req, anchor }, style) in requests {
         let element = match anchor {
             Anchor::Map { index } => req.pax.elements.get(index),
@@ -930,7 +926,12 @@ pub fn tick(
         let mut bullet = None;
         let mut rival = None;
         let mut camera = None;
-        let mut motion = None;
+        // FUN_1402c6b30: the element keeps its object; a bound one with
+        // flag 0x20 joins the object's motion list.
+        let object = is_object(anchor).then(|| {
+            let held = object_held(game, pose, rival_poses, anchor);
+            (anchor, super::bound_object::Bound::new(element.flags, held))
+        });
         let (bind, world) = match anchor {
             Anchor::Sora | Anchor::Rival(_) => {
                 let pose = match anchor {
@@ -941,9 +942,8 @@ pub fn tick(
                             None => continue,
                         }
                     }
-                    _ => &pose,
+                    _ => pose,
                 };
-                motion = (element.flags & 0x21 == 0x21).then_some(pose.motion);
                 if element.flags & 0x20000 != 0 {
                     camera = Some(local);
                     (None, ::effect::math::mul(&camera_matrix, &local))
@@ -965,7 +965,7 @@ pub fn tick(
                 (None, ::effect::math::IDENTITY)
             }
             Anchor::Actor(id) => {
-                let Some(&(position, yaw)) = game.actor_poses.get(&id) else {
+                let Some(&(position, yaw)) = game.actor_state.actor_poses.get(&id) else {
                     continue;
                 };
                 let position = position.to_array();
@@ -987,7 +987,7 @@ pub fn tick(
                 ::effect::instance_matrix(to_world(at.to_array()), [pitch, yaw, 0.], scale),
             ),
             Anchor::Bullet(key) => {
-                let Some((pos, dir)) = bullet_at(&game, key) else {
+                let Some((pos, dir)) = bullet_at(game, key) else {
                     continue;
                 };
                 bullet = Some((key, scale));
@@ -1059,8 +1059,10 @@ pub fn tick(
                 spark,
                 owner: req.owner,
                 camera,
-                motion,
-                end: MotionEnd::of(element),
+                flags: element.flags,
+                fade_frames: f32::from(element.fadeout_frame),
+                follow_wait: wait,
+                object,
                 enemy_element,
                 actor_element,
                 member_element,
@@ -1089,54 +1091,81 @@ pub fn tick(
             });
         }
     }
-    let evicted = fx.cap_running();
-    if evicted > 0 {
-        game.event(
-            serde_json::json!({"event":"effect_ceiling","tick":tick,"kind":"drive",
-            "evicted":evicted}),
-        );
-    }
-    // FUN_1402c58f0 -> FUN_1401de150: the element's sound is a request
-    // at the instance's place (FUN_1402be970).
-    for (s, at) in sounds {
-        game.sound_at.push((s, "drive_effect_se", at));
-    }
-    for v in log {
-        game.event(v);
-    }
-    let pose = sora_pose(&game);
-    let fx = &mut *fx;
-    clear_batches(&mut fx.batches);
-    fx.dirty = true;
-    let mut quads: Vec<Drawn<Quad>> = Vec::new();
-    let mut draws: Vec<Drawn<ModelDraw>> = Vec::new();
-    let mut triangles: Vec<(i8, Vec<::effect::Triangle>)> = Vec::new();
-    let mut unsupported = Vec::new();
-    // The rivals' trails' points (each rival's state swapped in).
-    let mut rival_trails = Vec::new();
-    let mut rivals = std::mem::take(&mut game.rivals);
-    for rv in &mut rivals {
-        super::rival::swap(&mut game, rv);
-        for (i, r) in fx.running.iter().enumerate() {
-            if r.rival == Some(rv.slot)
-                && let Some((slot, bone)) = &r.trail
-            {
-                rival_trails.push((i, super::weapon_trail::points(&game, bone, *slot)));
-            }
-        }
-        super::rival::swap(&mut game, rv);
-    }
-    game.rivals = rivals;
-    let black_switch = map_black_switch(&mut fx.map_black, game.scene_tint);
-    if let Some(hidden) = black_switch {
-        game.event(serde_json::json!({"event":"map_fx_black","tick":tick,"hidden":hidden}));
-    }
+}
+
+/// Each running effect's frame: its place follows its anchor, it steps,
+/// and its quads, models, triangles and sounds join the frame's lists.
+#[allow(clippy::too_many_arguments)]
+fn draw_running(
+    frame: &FrameView<'_>,
+    fx: &mut DriveFx,
+    rig: &Res<CameraRig>,
+    game: &mut ResMut<Game>,
+    rival_trails: Vec<(usize, Option<[[f32; 3]; 2]>)>,
+    black_switch: Option<bool>,
+    hidden: &Option<(::effect::occlusion::Clip, Vec<::effect::occlusion::Frustum>)>,
+    held: &mut usize,
+    unsupported: &mut Vec<u32>,
+    quads: &mut Vec<Drawn<Quad>>,
+    draws: &mut Vec<Drawn<ModelDraw>>,
+    triangles: &mut Vec<(i8, Vec<::effect::Triangle>)>,
+) {
+    let FrameView {
+        view,
+        camera_matrix,
+        enemy_at,
+        pose,
+        rival_poses,
+        ..
+    } = *frame;
     for (i, r) in fx.running.iter_mut().enumerate() {
         let own = match r.rival {
             Some(slot) => rival_poses.iter().find(|p| p.0 == slot).map(|p| &p.1),
-            None => Some(&pose),
+            None => Some(pose),
         };
-        if let (Some(b), Some(own)) = (r.bind.as_mut(), own) {
+        // FUN_1402c58f0 → FUN_1402c5f70: the bind step reads the element's
+        // object (let go when it is gone or withdrawn; its hidden bit and
+        // stop); then the end its flags ask for (the object's next motion,
+        // FUN_1403c7300's mark; flag 0x200 once let go; flag 0x400 when it
+        // is gone or in range 0x27) through FUN_1402c7300.
+        let binding = r.flags & 2 == 0 || r.follow_wait > 0.;
+        r.follow_wait -= 1.;
+        let stepped = r.object.as_mut().map(|(anchor, b)| {
+            let held = object_held(game, pose, rival_poses, *anchor);
+            (*anchor, b.step(r.flags, r.fade_frames, binding, held))
+        });
+        if let Some((anchor, t)) = stepped {
+            let anchor = format!("{anchor:?}");
+            if let Some((end, motion)) = t.end {
+                match end {
+                    MotionEnd::Release => r.instance.release(),
+                    MotionEnd::Fade(frames) => r.instance.fade_out(frames),
+                    MotionEnd::Stay => {}
+                }
+                let event = if motion {
+                    "drive_effect_motion_end"
+                } else {
+                    "drive_effect_object_end"
+                };
+                let tick = game.tick;
+                game.event(
+                    serde_json::json!({"event":event,"tick":tick,"owner":r.owner,
+                    "anchor":anchor,"end":format!("{end:?}")}),
+                );
+            }
+            if t.let_go {
+                let tick = game.tick;
+                game.event(
+                    serde_json::json!({"event":"drive_effect_let_go","tick":tick,
+                    "owner":r.owner,"anchor":anchor}),
+                );
+            }
+        }
+        let let_go = r.object.is_some_and(|(_, b)| b.let_go);
+        let (object_hidden, object_stopped) = r
+            .object
+            .map_or((false, false), |(_, b)| (b.hidden, b.stopped));
+        if let (Some(b), Some(own), false) = (r.bind.as_mut(), own, let_go) {
             // FUN_1402c58f0: flag 2 binds only until the start wait has
             // passed; the element then stays where it was.
             if b.flags & 2 == 0 || b.wait > 0. {
@@ -1147,18 +1176,6 @@ pub fn tick(
         if let Some(local) = &r.camera {
             r.instance.world = ::effect::math::mul(&camera_matrix, local);
         }
-        // FUN_1403c7300 marks a motion's elements when the next motion starts
-        // (+0xc bit 25); FUN_1402c58f0 → FUN_1402c7300 ends them.
-        if let (Some(started), Some(own)) = (r.motion, own)
-            && started != own.motion
-        {
-            r.motion = None;
-            match r.end {
-                MotionEnd::Release => r.instance.release(),
-                MotionEnd::Fade(frames) => r.instance.fade_out(frames),
-                MotionEnd::Stay => {}
-            }
-        }
         // Flag 0x800 (FUN_1402c58f0): the alpha of what it is bound to: a
         // weapon slot's, none when it is not there, or Sora's fade.
         let faded = match r.bind.as_ref().filter(|b| b.flags & 0x800 != 0) {
@@ -1168,12 +1185,17 @@ pub fn tick(
             Some(_) if r.rival.is_none() => Some(rig.fade.value),
             _ => None,
         };
+        // A let-go element stays where it was; a BindOnlyStart one only
+        // follows until its start wait has passed.
+        let follows = binding && !let_go;
         if let Some((id, element)) = &r.actor_element
-            && let Some(&(position, yaw)) = game.actor_poses.get(id)
+            && follows
+            && let Some(&(position, yaw)) = game.actor_state.actor_poses.get(id)
         {
             r.instance.world = super::bound_world(position.to_array(), yaw, element);
         }
         if let Some((i, element)) = &r.member_element
+            && follows
             && let Some(m) = game.party.get(*i)
         {
             r.instance.world = super::bound_world(m.follower.position, m.follower.yaw, element);
@@ -1183,12 +1205,12 @@ pub fn tick(
         }
         if let Some((slot, bone)) = &r.trail {
             r.instance.trail = match r.rival {
-                None => super::weapon_trail::points(&game, bone, *slot),
+                None => super::weapon_trail::points(game, bone, *slot),
                 Some(_) => rival_trails.iter().find(|t| t.0 == i).and_then(|t| t.1),
             };
         }
         if let Some((key, scale)) = r.bullet
-            && let Some((pos, dir)) = bullet_at(&game, key)
+            && let Some((pos, dir)) = bullet_at(game, key)
         {
             r.instance.world = aimed(pos, dir, scale);
         }
@@ -1204,16 +1226,18 @@ pub fn tick(
         // not drawn (+0xc bit 23, FUN_1402be7b0 -> FUN_1401df020): the map's
         // elements at a black tint.
         if let Some(id) = r.followed {
-            if r.hidden {
-                game.sound_mute.push(id);
+            if r.hidden || object_hidden || object_stopped {
+                game.sound_state.sound_mute.push(id);
             } else {
-                game.sound_follow
+                game.sound_state
+                    .sound_follow
                     .push((id, effect_point(&r.instance.world)));
             }
         }
         // The crowd of lasers' lists, in the scene's frame (FUN_1402bebf0).
         let laser = r.owner.wrapping_sub(super::LASER_FX);
         let shown = game
+            .screen_state
             .laser_show
             .as_ref()
             .filter(|_| laser < 4)
@@ -1234,7 +1258,7 @@ pub fn tick(
         // the map's container (DAT_140abcc08) takes the scene tint as its
         // instance colour (+0x30; x DAT_1405a9c98 = 1/128), alpha untouched.
         if r.group.is_some() {
-            map_tint_colour(&mut r.instance.colour, game.scene_tint);
+            map_tint_colour(&mut r.instance.colour, game.screen_state.scene_tint);
             if let Some(hide) = black_switch {
                 r.hidden = hide;
             }
@@ -1246,12 +1270,14 @@ pub fn tick(
         {
             r.instance.occluded = ::effect::occlusion::occluded(clip, frusta, &r.instance.bounds());
             if r.instance.occluded && r.instance.view_clip_stop() {
-                held += 1;
+                *held += 1;
             }
         }
+        // FUN_1402bd190: a stopped object holds its element's start wait.
+        r.instance.held = object_stopped;
         let mut q = r.instance.frame(&view, &mut fx.rng);
         if let Some(fresh) = shown {
-            let looks = game.laser_looks.get_or_insert(fresh);
+            let looks = game.screen_state.laser_looks.get_or_insert(fresh);
             let user = std::mem::take(&mut r.instance.user);
             match laser {
                 0 => looks.beams = user.segments.iter().map(|s| s.look).collect(),
@@ -1286,8 +1312,9 @@ pub fn tick(
             }
         }
         // A program this translation lacks: stepped, not shown; a hidden
-        // element is stepped and not drawn either (FUN_1402bd830).
-        let complete = r.instance.unsupported.is_empty() && !r.hidden;
+        // element (the map's at a black tint, or one whose object is hidden,
+        // +0xc bit 23) is stepped and not drawn either (FUN_1402bd830).
+        let complete = r.instance.unsupported.is_empty() && !r.hidden && !object_hidden;
         let d = std::mem::take(&mut r.instance.model_draws);
         let layer = layer_rank(r.instance.layer());
         let mask = r.instance.use_texture();
@@ -1302,6 +1329,364 @@ pub fn tick(
             triangles.push((layer, t));
         }
     }
+}
+
+/// One program 203 draw's points split by FUN_1404d7ed0's depth rule:
+/// the quads of groups whose +0xb byte is 0xff write depth.
+#[derive(Default)]
+struct Points {
+    flat: Vec<Quad>,
+    deep: Vec<Quad>,
+}
+
+impl Points {
+    fn add(
+        &mut self,
+        prize: &::effect::prize::Prize,
+        dpd: &Dpd,
+        kind: u8,
+        frame: usize,
+        centre: [f32; 3],
+        alpha: u8,
+    ) {
+        let list = if prize.writes_depth(kind) {
+            &mut self.deep
+        } else {
+            &mut self.flat
+        };
+        list.extend(prize.quads(dpd, kind, frame, centre, alpha));
+    }
+
+    fn len(&self) -> usize {
+        self.flat.len() + self.deep.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    fn push(self, dpd: Arc<Dpd>, quads: &mut Vec<Drawn<Quad>>, depth: &mut Vec<Drawn<Quad>>) {
+        if !self.flat.is_empty() {
+            quads.push((dpd.clone(), [0xff; 16], 0, self.flat));
+        }
+        if !self.deep.is_empty() {
+            depth.push((dpd, [0xff; 16], 0, self.deep));
+        }
+    }
+}
+
+/// The point-drawn objects: prizes on the ground and in flight, Balloon
+/// Bounce's thrown prizes, the Struggle's orbs, the area's crowds and a
+/// limit's shot pool, each as program 203 quads. Returns the lists that
+/// write depth (the crowds' groups whose +0xb byte is 0xff).
+fn prize_points(
+    tick: u64,
+    view: [[f32; 4]; 4],
+    fx: &mut DriveFx,
+    game: &mut ResMut<Game>,
+    pooh: &Res<super::pooh_room::PoohLink>,
+    area: &mut Option<ResMut<AreaRes>>,
+    quads: &mut Vec<Drawn<Quad>>,
+) -> Vec<Drawn<Quad>> {
+    let mut depth_quads = Vec::new();
+    // The prizes on the ground and in flight (obj/PRIZE.mdlx, program 203):
+    // billboards at each prize's centre.
+    if let (Some((dpd, prize)), Some(rt)) = (&fx.prize, game.enemy.as_ref()) {
+        let mut list = Points::default();
+        let store = super::enemy_script::fighters_teamwork();
+        let team = store.lock();
+        let medals = team
+            .iter()
+            .flat_map(|t| t.medals.prizes.iter().map(|m| &m.orb));
+        for orb in rt.orbs.iter().chain(medals) {
+            let Some(frame) = prize.frame(orb.kind, orb.age, orb.seed) else {
+                continue;
+            };
+            let centre = to_world(orb.centre());
+            let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
+            // The alpha byte (+0x16, 0xff full) as the draw's 0x80 scale.
+            let alpha = (u16::from(orb.alpha) * 0x80 / 0xff) as u8;
+            list.add(prize, dpd, orb.kind, frame, [v[0], v[1], v[2]], alpha);
+        }
+        if !list.is_empty() {
+            list.push(dpd.clone(), quads, &mut depth_quads);
+        }
+    }
+    // Balloon Bounce's thrown prizes (obj/PRIZE_PO.mdlx): group = the kind
+    // (+0x14, the descriptor's first byte), at the prize's place, already in
+    // game space (pooh_room.rs).
+    if let Some((dpd, prize)) = &fx.prize_po {
+        let mut list = Points::default();
+        for &(kind, at, age, alpha) in pooh.prizes() {
+            let Some(frame) = prize.frame(kind, age, 0.) else {
+                continue;
+            };
+            let v = ::effect::math::apply(&view, [at[0], at[1], at[2], 1.]);
+            list.add(prize, dpd, kind, frame, [v[0], v[1], v[2]], alpha);
+        }
+        if !list.is_empty() {
+            let (tick, n) = (game.tick, list.len());
+            if tick.is_multiple_of(10) {
+                game.event(
+                    serde_json::json!({"event":"balloon_bounce_prizes_drawn","tick":tick,
+                    "quads":n}),
+                );
+            }
+            list.push(dpd.clone(), quads, &mut depth_quads);
+        }
+    }
+    // The Struggle's orbs (obj/PRIZE_TT.mdlx): group = the orb's template,
+    // at its pickup centre.
+    if let Some((dpd, prize)) = &fx.prize_tt
+        && !game.battle_rules.struggle_orbs.is_empty()
+    {
+        let mut list = Points::default();
+        for s in &game.battle_rules.struggle_orbs {
+            let Some(frame) = prize.frame(s.template, s.orb.age, s.orb.seed) else {
+                continue;
+            };
+            let centre = to_world([
+                s.orb.position[0],
+                s.orb.position[1] + super::struggle_orbs::CENTRE,
+                s.orb.position[2],
+            ]);
+            let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
+            let alpha = (u16::from(s.orb.alpha) * 0x80 / 0xff) as u8;
+            list.add(prize, dpd, s.template, frame, [v[0], v[1], v[2]], alpha);
+        }
+        if !list.is_empty() {
+            let (tick, n) = (game.tick, list.len());
+            if tick.is_multiple_of(30) {
+                game.event(
+                    serde_json::json!({"event":"struggle_orbs_drawn","tick":tick,
+                    "quads":n}),
+                );
+            }
+            list.push(dpd.clone(), quads, &mut depth_quads);
+        }
+    }
+    // The area's crowds (crate::crowds): each pool's records are points of
+    // its object's own program 203 groups (FUN_140412450 → FUN_1404d7ed0),
+    // drawn as the shots below are.
+    if let Some(area) = area.as_mut() {
+        let started = std::time::Instant::now();
+        let (mut drawn, mut deep) = (0, 0);
+        for c in &mut area.current.crowds {
+            let (Some(dpd), Some(sprites)) = (c.dpd.clone(), c.sprites.clone()) else {
+                continue;
+            };
+            if !fx.dpds.iter().any(|x| Arc::ptr_eq(x, &dpd)) {
+                fx.dpds.push(dpd.clone());
+            }
+            let mut list = Points::default();
+            for m in &mut c.members {
+                if m.alpha == 0 {
+                    continue;
+                }
+                let Some((frame, next)) = sprites.point_frame(m.sprite, m.frame, fx.rng.unit())
+                else {
+                    continue;
+                };
+                m.frame = next;
+                // Members are in the game's own frame, as the view is.
+                let centre = m.position;
+                let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
+                list.add(&sprites, &dpd, m.sprite, frame, [v[0], v[1], v[2]], m.alpha);
+            }
+            drawn += list.len();
+            deep += list.deep.len();
+            if !list.is_empty() {
+                list.push(dpd, quads, &mut depth_quads);
+            }
+        }
+        if drawn > 0 && (tick.is_multiple_of(60) || game.tours.crowd) {
+            let micros = started.elapsed().as_micros() as u64;
+            game.event(serde_json::json!({"event":"crowd_draw","tick":tick,
+                "quads":drawn,"depth_writing":deep,"micros":micros}));
+        }
+    }
+    // A limit's shot pool (Trinity Limit: FUN_140541a00 on object 0x5c3,
+    // PRIZE): FUN_140411b90 hands the records' points to the same program
+    // 203 draw (FUN_1404d7ed0), which skips a point of alpha 0 and steps its
+    // flip-book frame.
+    if let (Some((dpd, prize)), Some(run)) = (&fx.prize, game.limits.party_limit.as_mut()) {
+        let mut list = Points::default();
+        for p in run.shot_points() {
+            if p.alpha == 0 {
+                continue;
+            }
+            let Some((frame, next)) = prize.point_frame(p.group, p.frame, fx.rng.unit()) else {
+                continue;
+            };
+            run.set_shot_frame(p.base, next);
+            let centre = to_world(p.position);
+            let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
+            list.add(prize, dpd, p.group, frame, [v[0], v[1], v[2]], p.alpha);
+        }
+        if !list.is_empty() {
+            list.push(dpd.clone(), quads, &mut depth_quads);
+        }
+    }
+    depth_quads
+}
+
+/// One tick: start the queued elements, follow Sora, step every instance
+/// and batch what it drew.
+pub fn tick(
+    mut game: ResMut<Game>,
+    rig: Res<CameraRig>,
+    mut fx: ResMut<DriveFx>,
+    mut sparks: ResMut<super::SparkRing>,
+    mut area: Option<ResMut<AreaRes>>,
+    projection: Query<&Projection, CameraOnly>,
+    pooh: Res<super::pooh_room::PoohLink>,
+) {
+    let view = game_view(rig.camera.eye, rig.camera.look_at);
+    let hidden = map_visibility(&rig, &view, area.as_deref(), projection.single().ok());
+    let mut held = 0usize;
+    let view_inverse = Mat4::from_cols_array_2d(&view).inverse();
+    let camera_matrix = view_inverse.to_cols_array_2d();
+    let mut requests: Vec<(Placed, Style)> = std::mem::take(&mut game.fx_state.fx_queue)
+        .into_iter()
+        .map(|p| (p, Style::default()))
+        .collect();
+    requests.append(&mut game.fx_state.fx_styled);
+    // Objects replaced this tick: the Sora (None the room's) and the kit.
+    let mut swapped: Vec<(Option<u8>, u8)> = Vec::new();
+    if let Some(d) = game.drive.as_mut() {
+        requests.extend(std::mem::take(&mut d.fx_requests).into_iter().map(|req| {
+            (
+                Placed {
+                    req,
+                    anchor: Anchor::Sora,
+                },
+                Style::default(),
+            )
+        }));
+        swapped.extend(d.fx_owner_left.take().map(|old| (None, old)));
+    }
+    for r in &mut game.rivals {
+        let old = r.own.drive.as_mut().and_then(|d| d.fx_owner_left.take());
+        swapped.extend(old.map(|old| (Some(r.slot), old)));
+    }
+    // A Sora who left takes his effects with him.
+    {
+        let rivals = &game.rivals;
+        fx.running
+            .retain(|r| r.rival.is_none_or(|s| rivals.iter().any(|o| o.slot == s)));
+    }
+    let enemy_at = game
+        .enemy
+        .as_ref()
+        .map(|rt| (rt.enemy.position, rt.enemy.yaw));
+    end_effects(&mut game, &mut fx, &mut sparks);
+    let pose = sora_pose(&game);
+    let rival_poses = rival_poses(&mut game);
+    let mut sounds = Vec::new();
+    let mut log = Vec::new();
+    let tick = game.tick;
+    // Waiting effect sounds count down one tick at a time, as the instance's
+    // start wait does, and play when their element starts.
+    for r in fx.running.iter_mut() {
+        if let Some(id) = r.sound
+            && r.sound_wait > 0.
+        {
+            r.sound_wait -= 1.;
+            if r.sound_wait <= 0. {
+                sounds.push((id, effect_point(&r.instance.world)));
+                r.sound = None;
+                r.followed = Some(id);
+            }
+        }
+    }
+    // An object's effects fade with it when it is replaced (the swap
+    // re-points only elements with flag 0x200, FUN_1402c4480).
+    for (sora, old) in swapped {
+        fx.fade_owner(sora, old);
+    }
+    let frame = FrameView {
+        tick,
+        view,
+        camera_matrix,
+        enemy_at,
+        pose: &pose,
+        rival_poses: &rival_poses,
+    };
+    start_requests(
+        &frame,
+        requests,
+        &mut game,
+        &mut fx,
+        &mut sparks,
+        &mut sounds,
+        &mut log,
+    );
+    let evicted = fx.cap_running();
+    if evicted > 0 {
+        game.event(
+            serde_json::json!({"event":"effect_ceiling","tick":tick,"kind":"drive",
+            "evicted":evicted}),
+        );
+    }
+    // FUN_1402c58f0 -> FUN_1401de150: the element's sound is a request
+    // at the instance's place (FUN_1402be970).
+    for (s, at) in sounds {
+        game.sound_requests
+            .sound_at
+            .push((s, "drive_effect_se", at));
+    }
+    for v in log {
+        game.event(v);
+    }
+    let pose = sora_pose(&game);
+    let fx = &mut *fx;
+    clear_batches(&mut fx.batches);
+    fx.dirty = true;
+    let mut quads: Vec<Drawn<Quad>> = Vec::new();
+    let mut draws: Vec<Drawn<ModelDraw>> = Vec::new();
+    let mut triangles: Vec<(i8, Vec<::effect::Triangle>)> = Vec::new();
+    let mut unsupported = Vec::new();
+    // The rivals' trails' points (each rival's state swapped in).
+    let mut rival_trails = Vec::new();
+    let mut rivals = std::mem::take(&mut game.rivals);
+    for rv in &mut rivals {
+        super::rival::swap(&mut game, rv);
+        for (i, r) in fx.running.iter().enumerate() {
+            if r.rival == Some(rv.slot)
+                && let Some((slot, bone)) = &r.trail
+            {
+                rival_trails.push((i, super::weapon_trail::points(&game, bone, *slot)));
+            }
+        }
+        super::rival::swap(&mut game, rv);
+    }
+    game.rivals = rivals;
+    let black_switch = map_black_switch(&mut fx.map_black, game.screen_state.scene_tint);
+    if let Some(hidden) = black_switch {
+        game.event(serde_json::json!({"event":"map_fx_black","tick":tick,"hidden":hidden}));
+    }
+    let frame = FrameView {
+        tick,
+        view,
+        camera_matrix,
+        enemy_at,
+        pose: &pose,
+        rival_poses: &rival_poses,
+    };
+    draw_running(
+        &frame,
+        fx,
+        &rig,
+        &mut game,
+        rival_trails,
+        black_switch,
+        &hidden,
+        &mut held,
+        &mut unsupported,
+        &mut quads,
+        &mut draws,
+        &mut triangles,
+    );
     if tick.is_multiple_of(60)
         && let Some((_, frusta)) = &hidden
     {
@@ -1332,10 +1717,10 @@ pub fn tick(
     super::cleanup::end_element_loops(
         ended,
         |id| fx.running.iter().any(|r| r.followed == Some(id)),
-        &mut game.loop_stops,
+        &mut game.sound_state.loop_stops,
     );
     for (slot, owner) in super::weapon_trail::OWNERS.into_iter().enumerate() {
-        game.trail_live[slot] = fx
+        game.fx_state.trail_live[slot] = fx
             .running
             .iter()
             .any(|r| r.owner == owner && !r.instance.is_released());
@@ -1349,143 +1734,7 @@ pub fn tick(
                 .any(|r| r.owner == owner && !r.instance.is_released());
         }
     }
-    // The prizes on the ground and in flight (obj/PRIZE.mdlx, program 203):
-    // billboards at each prize's centre.
-    if let (Some((dpd, prize)), Some(rt)) = (&fx.prize, game.enemy.as_ref()) {
-        let mut list = Vec::new();
-        let store = super::enemy_script::fighters_teamwork();
-        let team = store.lock();
-        let medals = team
-            .iter()
-            .flat_map(|t| t.medals.prizes.iter().map(|m| &m.orb));
-        for orb in rt.orbs.iter().chain(medals) {
-            let Some(frame) = prize.frame(orb.kind, orb.age, orb.seed) else {
-                continue;
-            };
-            let centre = to_world(orb.centre());
-            let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
-            // The alpha byte (+0x16, 0xff full) as the draw's 0x80 scale.
-            let alpha = (u16::from(orb.alpha) * 0x80 / 0xff) as u8;
-            list.extend(prize.quads(dpd, orb.kind, frame, [v[0], v[1], v[2]], alpha));
-        }
-        if !list.is_empty() {
-            quads.push((dpd.clone(), [0xff; 16], 0, list));
-        }
-    }
-    // Balloon Bounce's thrown prizes (obj/PRIZE_PO.mdlx): group = the kind
-    // (+0x14, the descriptor's first byte), at the prize's place, already in
-    // game space (pooh_room.rs).
-    if let Some((dpd, prize)) = &fx.prize_po {
-        let mut list = Vec::new();
-        for (kind, at, age, alpha) in super::pooh_room::prizes() {
-            let Some(frame) = prize.frame(kind, age, 0.) else {
-                continue;
-            };
-            let v = ::effect::math::apply(&view, [at[0], at[1], at[2], 1.]);
-            list.extend(prize.quads(dpd, kind, frame, [v[0], v[1], v[2]], alpha));
-        }
-        if !list.is_empty() {
-            let (tick, n) = (game.tick, list.len());
-            if tick.is_multiple_of(10) {
-                game.event(
-                    serde_json::json!({"event":"balloon_bounce_prizes_drawn","tick":tick,
-                    "quads":n}),
-                );
-            }
-            quads.push((dpd.clone(), [0xff; 16], 0, list));
-        }
-    }
-    // The Struggle's orbs (obj/PRIZE_TT.mdlx): group = the orb's template,
-    // at its pickup centre.
-    if let Some((dpd, prize)) = &fx.prize_tt
-        && !game.struggle_orbs.is_empty()
-    {
-        let mut list = Vec::new();
-        for s in &game.struggle_orbs {
-            let Some(frame) = prize.frame(s.template, s.orb.age, s.orb.seed) else {
-                continue;
-            };
-            let centre = to_world([
-                s.orb.position[0],
-                s.orb.position[1] + super::struggle_orbs::CENTRE,
-                s.orb.position[2],
-            ]);
-            let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
-            let alpha = (u16::from(s.orb.alpha) * 0x80 / 0xff) as u8;
-            list.extend(prize.quads(dpd, s.template, frame, [v[0], v[1], v[2]], alpha));
-        }
-        if !list.is_empty() {
-            let (tick, n) = (game.tick, list.len());
-            if tick.is_multiple_of(30) {
-                game.event(
-                    serde_json::json!({"event":"struggle_orbs_drawn","tick":tick,
-                    "quads":n}),
-                );
-            }
-            quads.push((dpd.clone(), [0xff; 16], 0, list));
-        }
-    }
-    // The area's crowds (crate::crowds): each pool's records are points of
-    // its object's own program 203 groups (FUN_140412450 → FUN_1404d7ed0),
-    // drawn as the shots below are.
-    if let Some(area) = area.as_mut() {
-        let started = std::time::Instant::now();
-        let mut drawn = 0;
-        for c in &mut area.current.crowds {
-            let (Some(dpd), Some(sprites)) = (c.dpd.clone(), c.sprites.clone()) else {
-                continue;
-            };
-            if !fx.dpds.iter().any(|x| Arc::ptr_eq(x, &dpd)) {
-                fx.dpds.push(dpd.clone());
-            }
-            let mut list = Vec::new();
-            for m in &mut c.members {
-                if m.alpha == 0 {
-                    continue;
-                }
-                let Some((frame, next)) = sprites.point_frame(m.sprite, m.frame, fx.rng.unit())
-                else {
-                    continue;
-                };
-                m.frame = next;
-                // Members are in the game's own frame, as the view is.
-                let centre = m.position;
-                let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
-                list.extend(sprites.quads(&dpd, m.sprite, frame, [v[0], v[1], v[2]], m.alpha));
-            }
-            drawn += list.len();
-            if !list.is_empty() {
-                quads.push((dpd, [0xff; 16], 0, list));
-            }
-        }
-        if drawn > 0 && (tick.is_multiple_of(60) || game.crowd_tour) {
-            let micros = started.elapsed().as_micros() as u64;
-            game.event(serde_json::json!({"event":"crowd_draw","tick":tick,
-                "quads":drawn,"micros":micros}));
-        }
-    }
-    // A limit's shot pool (Trinity Limit: FUN_140541a00 on object 0x5c3,
-    // PRIZE): FUN_140411b90 hands the records' points to the same program
-    // 203 draw (FUN_1404d7ed0), which skips a point of alpha 0 and steps its
-    // flip-book frame.
-    if let (Some((dpd, prize)), Some(run)) = (&fx.prize, game.party_limit.as_mut()) {
-        let mut list = Vec::new();
-        for p in run.shot_points() {
-            if p.alpha == 0 {
-                continue;
-            }
-            let Some((frame, next)) = prize.point_frame(p.group, p.frame, fx.rng.unit()) else {
-                continue;
-            };
-            run.set_shot_frame(p.base, next);
-            let centre = to_world(p.position);
-            let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
-            list.extend(prize.quads(dpd, p.group, frame, [v[0], v[1], v[2]], p.alpha));
-        }
-        if !list.is_empty() {
-            quads.push((dpd.clone(), [0xff; 16], 0, list));
-        }
-    }
+    let depth_quads = prize_points(tick, view, fx, &mut game, &pooh, &mut area, &mut quads);
     visual::refraction::publish(
         visual::refraction::Host::Drive,
         visual::refraction::room_scene(&view),
@@ -1502,7 +1751,10 @@ pub fn tick(
         )
         .to_array()
     };
-    for (dpd, mask, layer, list) in quads {
+    let lists = quads.into_iter().map(|d| (d, false));
+    for ((dpd, mask, layer, list), depth_write) in
+        lists.chain(depth_quads.into_iter().map(|d| (d, true)))
+    {
         for q in list {
             let Some(key) = TexKey::pick(&dpd, &mask, fx.common.as_ref(), q.tex0) else {
                 report_missing(
@@ -1522,6 +1774,7 @@ pub fn tick(
                     blend,
                     repeat: true,
                     layer,
+                    depth_write,
                 })
                 .or_default();
             let grade = |c: [f32; 4]| c.map(|v| v.clamp(0., 1.99));
@@ -1547,6 +1800,7 @@ pub fn tick(
                     blend,
                     repeat: false,
                     layer,
+                    depth_write: false,
                 })
                 .or_default();
             for i in 0..3 {
@@ -1573,81 +1827,14 @@ fn model(
     layer: i8,
     scene: &impl Fn([f32; 3]) -> [f32; 3],
 ) {
-    // A depth-only draw writes no colour.
-    if d.depth_only {
-        return;
-    }
-    let DriveFx {
-        models,
-        batches,
-        missing,
-        common,
-        ..
-    } = fx;
-    let cached = models
-        .entry((Arc::as_ptr(dpd) as usize, d.model))
-        .or_insert_with(|| {
-            let m = dpd.models.get(&d.model)?;
-            let header = object_effect::omd_header(&dpd.bytes, m.hdr).ok()?;
-            let meshes = object_effect::omd_meshes(&dpd.bytes, m.hdr).ok()?;
-            Some((header, meshes))
-        });
-    let Some((header, meshes)) = cached.as_ref() else {
-        return;
+    let target = crate::fx_host::ModelTarget {
+        models: &mut fx.models,
+        batches: &mut fx.batches,
+        missing: &mut fx.missing,
+        common: fx.common.as_ref(),
+        label: "drive model",
     };
-    let vertex = |i: u16| -> Option<[f32; 3]> {
-        let v = match &d.vertices {
-            Some(o) => o.get(i as usize).copied(),
-            None => dpd.vertex(d.model, i),
-        }?;
-        let p = ::effect::math::apply(&d.a, [v[0] as f32, v[1] as f32, v[2] as f32, 1.]);
-        Some(scene([p[0], p[1], p[2]]))
-    };
-    let blend = Blend::of(model_alpha(header.alpha, d.mode));
-    let repeat = header.flags & 4 != 0;
-    let part = d.rgba.map(|c| c as f32 / 128.);
-    for mesh in meshes {
-        let texture = if mesh.textured {
-            let Some(t) = TexKey::pick(dpd, mask, common.as_ref(), mesh.tex0) else {
-                report_missing(missing, Arc::as_ptr(dpd) as usize, mesh.tex0, "drive model");
-                continue;
-            };
-            Some(t)
-        } else {
-            None
-        };
-        let shift = texture.map_or(4, |t| t.tw as u32 + 4).min(31);
-        // The mesh's triangles follow the batch's earlier ones, as they did
-        // when each mesh made its own batch first.
-        let batch = batches
-            .entry(BatchKey {
-                texture,
-                blend,
-                repeat,
-                layer,
-            })
-            .or_default();
-        for t in &mesh.triangles {
-            let [Some(a), Some(b), Some(c)] = t.index.map(vertex) else {
-                continue;
-            };
-            for (k, point) in [a, b, c].iter().enumerate() {
-                batch.positions.push(*point);
-                let (u, v) = (t.uv[k][0] as i32, t.uv[k][1] as i32);
-                let su = d.scroll[0] >> shift;
-                let sv = d.scroll[1] >> (texture.map_or(4, |t| t.th as u32 + 4).min(31));
-                batch.uvs.push([
-                    u.wrapping_add(su) as f32 / 4096.,
-                    v.wrapping_add(sv) as f32 / 4096.,
-                ]);
-                let c = t.colour[k];
-                let out: [f32; 4] = std::array::from_fn(|i| {
-                    ((c[i] as f32 / 255.) * part[i]).min(1.) * (255. / 128.)
-                });
-                batch.colors.push(out);
-            }
-        }
-    }
+    crate::fx_host::model(target, dpd, mask, d, layer, scene);
 }
 
 fn image(fx: &mut DriveFx, key: TexKey, repeat: bool, images: &mut Assets<Image>) -> Handle<Image> {
@@ -1691,12 +1878,10 @@ pub fn present(
                 let texture = key
                     .texture
                     .map(|t| image(&mut fx, t, key.repeat, &mut images));
-                let m = materials.add(EffectMaterial::new(
-                    key.blend,
-                    texture,
-                    key.layer as f32 * 500.,
-                    true,
-                ));
+                let m = materials.add(
+                    EffectMaterial::new(key.blend, texture, key.layer as f32 * 500., true)
+                        .writing_depth(key.depth_write),
+                );
                 fx.materials.insert(key, m.clone());
                 m
             }
@@ -1722,6 +1907,8 @@ fn laser_lists(crowd: &enemy::traps::laser::Crowd, list: u8) -> ::effect::UserLi
                     .beams
                     .iter()
                     .map(|b| ::effect::UserSegment {
+                        // 242 reads only the direction and place.
+                        axes: [[0.; 3]; 2],
                         direction: scene(b.velocity),
                         at: scene(b.position),
                         look: b.look(),

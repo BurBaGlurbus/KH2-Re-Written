@@ -267,6 +267,10 @@ pub struct Shadow {
     /// its reactions (flinch, blow, knock-down, getting up) are the
     /// Shadow's own.
     pub dummy: bool,
+    /// [Test] Its HP fills again when it runs out, so it is never defeated
+    /// (Mythril Studio's test room, `KH2RW_ENDLESS_SHADOW`); it fights as
+    /// any Shadow.
+    pub endless: bool,
     /// [Test] The dummy's count of hits taken, the last hit's damage, the
     /// damage of the run of hits now going (it starts over after
     /// `DUMMY_RUN_GAP` ticks without one) and the ticks since the last.
@@ -313,6 +317,7 @@ impl Shadow {
             attacker_pos: None,
             tracks_attacker: false,
             dummy: false,
+            endless: false,
             dummy_hits: 0,
             dummy_last: 0,
             dummy_run: 0,
@@ -355,9 +360,10 @@ impl Shadow {
     /// Test-room aid (debug menu): a fresh Shadow at its spawn point, as the
     /// respawn after `RESPAWN_TICKS` makes it.
     pub fn respawn(&mut self) {
-        let dummy = self.dummy;
+        let (dummy, endless) = (self.dummy, self.endless);
         *self = Shadow::new(self.spawn, self.yaw, self.stats, self.sstm);
         self.dummy = dummy;
+        self.endless = endless;
     }
 
     fn act_start(&mut self, kind: ActKind) {
@@ -463,6 +469,9 @@ impl Shadow {
             return None;
         }
         self.hp = (self.hp - dmg).max(0);
+        if self.endless && self.hp <= 0 {
+            self.hp = self.stats.max_hp;
+        }
         if self.dummy {
             if self.hp <= 0 {
                 self.hp = self.stats.max_hp;

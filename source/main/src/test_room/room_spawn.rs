@@ -1,7 +1,40 @@
 //! Spawning the scene: the startup resource, Sora's body, models and their
 //! texture cache, map chunks, and the room's `setup` system.
 
-use super::*;
+use super::camp_load::HudSource;
+use super::clip_poses::ClipPoses;
+use super::field_npcs::{NpcRoot, SnapshotCamera, Talk, spawn_field_npcs};
+use super::menu_models::{MenuFriendView, MenuModel, MenuPose, spawn_menu_slot};
+use super::room_area::{
+    AreaRes, ArenaFloor, RoomPart, TexaWorker, TexaWorkers, UvScroll, spawn_bobs,
+};
+use super::room_effects::EffectMesh;
+use super::room_enemy::EnemyRoot;
+use super::room_simulate::{FLOOR_MIN_NORMAL_Y, PARTY_COLLIDE, PARTY_STAND};
+use super::room_state::{CollisionOverlay, Game, Hud, MenuState, SoraRoot, WeaponRoot};
+use super::screen_compose::{Afterimage, Compose};
+use super::{
+    BgChunk, EnemyPart, NpcPart, SceneRoot, SoraPart, SpellVolume, WeaponPart, chest, hud_compare,
+    journal_model, menu_friend, party_room, piece, room_planes, shop_room,
+};
+use bevy::asset::RenderAssetUsages;
+use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+use bevy::ecs::system::SystemParam;
+use bevy::image::ImageSampler;
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::view::NoIndirectDrawing;
+use data::model_inspection;
+use player::follow_camera::{CameraInput, FollowCamera};
+use player::{Action, follow_camera};
+use std::collections::HashMap;
+use std::sync::Arc;
+use visual::area_fog::{AddFogged, FogMaterial};
+use visual::enemy_gauge::EnemyGauge;
+use visual::field_command_menu::{CommandMenu, Item};
+use visual::gauge::{Gauge, GaugeStats};
+use visual::overlay::Ui2dFrame;
+use visual::room::{LoadedRoom, mesh, rgba_image};
 
 #[derive(Resource)]
 pub struct Startup {
@@ -243,11 +276,13 @@ pub fn spawn_skinned_model(
     materials: &mut Assets<FogMaterial>,
     images: &mut Assets<Image>,
 ) -> Vec<(usize, Option<Entity>)> {
-    // The field draws its shadow model under it (visual::actor_shadow).
+    // The field draws its shadow model under it (visual::actor_shadow) and
+    // lights it with the area's light under its feet (visual::actor_light).
     if let Some(shadow) = &model.skinning.shadow {
-        commands
-            .entity(parent)
-            .insert(visual::actor_shadow::ShadowCaster::new(shadow.clone()));
+        commands.entity(parent).insert((
+            visual::actor_shadow::ShadowCaster::new(shadow.clone()),
+            visual::actor_light::LitActor::default(),
+        ));
     }
     spawn_parts(
         commands,
@@ -311,6 +346,8 @@ pub(super) fn spawn_parts(
     // material: writes to a model's materials (fades, tints) go to all its
     // parts alike.
     let mut shared: HashMap<MaterialKey, Handle<FogMaterial>> = HashMap::new();
+    // The pages with texture animation (`face_animation`).
+    let mut faces = super::face_animation::Spawning::default();
     for (ordinal, part) in model.parts.iter().enumerate() {
         // A shade that answers None leaves the part out of this pass.
         let alpha = match shade {
@@ -408,13 +445,20 @@ pub(super) fn spawn_parts(
         let mut entity = commands.spawn((
             ChildOf(parent),
             Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(material),
+            MeshMaterial3d(material.clone()),
             Transform::default(),
         ));
         if let Parts::Skinned(_) = &vertices {
             entity.insert(visual::skin::SkinnedPart(parent));
         }
+        if let Some(set) = &model.textures {
+            let environment = model.texture_routes[0].parts[ordinal].environment_ordinal;
+            faces.part(set, environment, entity.id(), &material);
+        }
         spawned.push((ordinal, Some(entity.id())));
+    }
+    if let Some(set) = &model.textures {
+        faces.finish(commands, set, parent);
     }
     spawned
 }
@@ -475,6 +519,11 @@ pub fn spawn_room(
     let mut shadow_receivers = visual::actor_shadow::ShadowReceivers::default();
     // The area's type-14 record: screen clear colour and fog (draw-01 §8.1).
     visual::area_fog::set_current(room.environment.map(|e| e.fog));
+    // Its light table and COL_ floor light the characters (FUN_140170c10).
+    commands.insert_resource(visual::actor_light::AreaLight::new(
+        room.environment.map_or([[0x80; 4]; 16], |e| e.lights),
+        room.light_floor.as_ref(),
+    ));
     if let Some(e) = &room.environment {
         commands.insert_resource(ClearColor(Color::srgb_u8(
             e.clear[0], e.clear[1], e.clear[2],
@@ -623,6 +672,8 @@ pub fn spawn_room(
                 0
             } else if chunk.header_words[3] & 0x40 != 0 {
                 1
+            } else if chunk.header_words[3] & 0x80 != 0 {
+                3
             } else {
                 2
             };
@@ -637,10 +688,13 @@ pub fn spawn_room(
                 cull_mode: None,
                 // GS TEST: opaque pass keeps alpha > 31.5/255
                 // (AREF 0x10); the alpha pass blends, additive when
-                // the descriptor's fc bit 6 is set (draw-01 §3-4).
+                // the descriptor's fc bit 6 is set, subtractive when
+                // only bit 7 is (FUN_1401cf5e0, draw-01 §3-4; Multiply
+                // stands for it: `area_fog`).
                 alpha_mode: match blend {
                     0 => AlphaMode::Mask(31.5 / 255.),
                     1 => AlphaMode::Add,
+                    3 => AlphaMode::Multiply,
                     _ => AlphaMode::Blend,
                 },
                 ..default()
@@ -811,21 +865,38 @@ pub fn spawn_room(
     ));
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn setup(
-    mut commands: Commands,
-    mut startup: ResMut<Startup>,
-    mut game: ResMut<Game>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<FogMaterial>>,
-    mut plain_materials: ResMut<Assets<StandardMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    talk: Option<ResMut<Talk>>,
-    mut frame: ResMut<Ui2dFrame>,
-    windows: Query<&Window>,
-    area: Option<Res<AreaRes>>,
-    mut layout_materials: ResMut<Assets<visual::overlay::LayoutMaterial>>,
-) {
+/// `setup`'s system parameters.
+#[derive(SystemParam)]
+pub struct SetupParams<'w, 's> {
+    commands: Commands<'w, 's>,
+    startup: ResMut<'w, Startup>,
+    game: ResMut<'w, Game>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<FogMaterial>>,
+    plain_materials: ResMut<'w, Assets<StandardMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+    talk: Option<ResMut<'w, Talk>>,
+    frame: ResMut<'w, Ui2dFrame>,
+    windows: Query<'w, 's, &'static Window>,
+    area: Option<Res<'w, AreaRes>>,
+    layout_materials: ResMut<'w, Assets<visual::overlay::LayoutMaterial>>,
+}
+
+pub fn setup(params: SetupParams) {
+    let SetupParams {
+        mut commands,
+        mut startup,
+        mut game,
+        mut meshes,
+        mut materials,
+        mut plain_materials,
+        mut images,
+        talk,
+        mut frame,
+        windows,
+        area,
+        mut layout_materials,
+    } = params;
     let room = startup.room.take().expect("room retained for setup");
     let mut compose = Compose {
         scene: Handle::default(),
@@ -841,7 +912,7 @@ pub fn setup(
         sheets,
         friend_faces,
         field,
-        iris,
+        mut iris,
         stats: (hp, mp),
         menu,
     }) = startup.hud.take()
@@ -883,10 +954,12 @@ pub fn setup(
         // The 16:9 HUD canvas over the whole window, composed in gamma space
         // after the scene.
         compose.hud_sheet = Some(frame.add_image(image.clone(), [width, height], true));
-        if let Some(i) = &iris {
+        // (Afterwards only the iris's sequence is read: its picture lives
+        // on the GPU.)
+        if let Some(i) = iris.as_mut() {
             compose.iris_sheet = Some(frame.add_sheet(
                 &mut images,
-                i.texture_rgba.clone(),
+                std::mem::take(&mut i.texture_rgba),
                 i.texture_size,
                 i.texel_scale as f32,
             ));
@@ -995,7 +1068,7 @@ pub fn setup(
         &mut images,
         &room,
         world,
-        game.show_collision,
+        game.unattended.show_collision,
         area.as_ref().map_or(!0, |a| a.current.state.setup.bg_mask),
     );
     if let Some(a) = &area {
@@ -1076,7 +1149,7 @@ pub fn setup(
         &mut materials,
         &mut images,
     );
-    game.sora_skinned = skinned;
+    game.body_display.sora_skinned = skinned;
     // Tz::MenuObj's member 0: Sora's walk (motion 0x8b = slot 6) rendered
     // off-screen on layer 3 and pasted into the camp (camp-03 spec). Menu
     // space: (mx, my, mz + 100) seen from (0, 50, 800) toward (0, 0, -55),
@@ -1148,24 +1221,8 @@ pub fn setup(
         last_time: None,
         steps: 0,
     };
-    // Sora's skeleton for the skateboard's rider retarget.
     let skinning = std::mem::take(&mut actor.skinning);
-    let rig = skinning
-        .bind_pose(data::model_pose::PoseProfile::Legacy)
-        .ok()
-        .and_then(|bind| {
-            let bind = bind
-                .matrix_bits
-                .iter()
-                .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
-                .collect();
-            let parents = skinning.bones.iter().map(|b| b.header_i32[1]).collect();
-            crate::skate_rig::Rig::new(bind, parents)
-        });
-    if rig.is_none() {
-        eprintln!("Sora's skeleton is not the one the skateboard pose expects");
-    }
-    commands.insert_resource(SoraRig { skinning, rig });
+    commands.insert_resource(SoraRig { skinning });
     let hand = commands
         .spawn((
             WeaponRoot,
@@ -1204,15 +1261,15 @@ pub fn setup(
         &mut materials,
         &mut images,
     );
-    game.weapon_skinned = weapon_skinned.is_some();
-    game.weapon_rigid = weapon_skinned.unwrap_or_default();
+    game.body_display.weapon_skinned = weapon_skinned.is_some();
+    game.body_display.weapon_rigid = weapon_skinned.unwrap_or_default();
     for (ordinal, entity) in weapon_parts {
         weapon_indices.push(weapon.parts[ordinal].indices.clone());
         if let Some(entity) = entity {
             commands.entity(entity).insert(WeaponPart(ordinal));
         }
     }
-    game.weapon_indices = weapon_indices;
+    game.body_display.weapon_indices = weapon_indices;
     if let (Some(model), Some(rt)) = (&enemy_model, game.enemy.as_mut()) {
         let e = &rt.enemy;
         let pose = &rt.clips.0[&e.motion].frames[0];
@@ -1283,7 +1340,7 @@ pub fn setup(
         .iter()
         .map(|m| serde_json::json!([m.kind.name, party_room::skinned(&m.kind)]))
         .collect();
-    let sora_skinned = game.sora_skinned;
+    let sora_skinned = game.body_display.sora_skinned;
     game.event(serde_json::json!({"event":"gpu_skin","sora":sora_skinned,"party":skinned}));
     if let (Some(model), Some(mut talk)) = (startup.npc_model.take(), talk) {
         let root = commands
@@ -1338,8 +1395,7 @@ pub fn setup(
         ));
         compose.snapshot_sheet = Some(frame.add_image(snapshot, [1280, 720], true));
     }
-    game.weapon_display = weapon_pose;
-    game.part_indices = part_indices;
+    game.body_display.part_indices = part_indices;
     game.display = pose;
     // Base Sora's model and Keyblade, respawned on a revert; the camp's Sora
     // is this body until the field's changes (`menu_friend::sync`).
@@ -1432,4 +1488,10 @@ pub fn setup(
         step: None,
     });
     commands.insert_resource(compose);
+}
+
+/// Sora's skinning (the game-over and menu poses are evaluated on it).
+#[derive(Resource)]
+pub struct SoraRig {
+    pub skinning: data::model_pose::Skinning,
 }

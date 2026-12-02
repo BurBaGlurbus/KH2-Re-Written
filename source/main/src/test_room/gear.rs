@@ -1,8 +1,11 @@
 //! Sora's equipment in the test room: the stat rows each item adds to his
 //! status totals (FUN_1403c1d90 / FUN_1403c1190, rebuilt whenever the equipment
 //! or the active Drive form's weapon changes, FUN_1402fc760).
-use super::*;
+use super::camp_load::KINGDOM_KEY;
+use super::room_state::Game;
 use player::equipment_stats::{Row, Totals};
+use std::collections::HashMap;
+use visual::pause_menu;
 
 /// The stat row of every weapon, armor and accessory item, keyed by item id
 /// (FUN_1403e3ef0 selects the table key by category).
@@ -85,9 +88,10 @@ impl Game {
     /// status totals and moves the combat numbers by what changed.
     pub fn refresh_gear(&mut self) {
         let new = self
+            .sora_record
             .ability_source
-            .gear(&self.equipment, self.form_weapon());
-        let old = self.gear;
+            .gear(&self.sora_record.equipment, self.form_weapon());
+        let old = self.sora_record.gear;
         if new == old {
             return;
         }
@@ -98,7 +102,7 @@ impl Game {
             v.target.defense += i32::from(new.defense) - i32::from(old.defense);
             v.target.weakness = new.resist.map(i32::from);
         }
-        self.gear = new;
+        self.sora_record.gear = new;
         self.event(
             serde_json::json!({"event":"equipment_stats","strength":new.strength,
             "magic":new.magic,"defense":new.defense,"ap":new.ap,"resist":new.resist}),

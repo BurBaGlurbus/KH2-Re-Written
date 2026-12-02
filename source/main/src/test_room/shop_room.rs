@@ -1,9 +1,21 @@
 //! The shop's host side: FUN_1403aabe0's signal opens the mode (FUN_1401518e0,
 //! FUN_14029b600) over the paused field, as the camp does, and the screen's
 //! trades go back to the stock and the save when it closes.
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_area::{AreaRes, RoomPart, SceneRoot};
+use super::room_input::PICTURE_INDEX;
+use super::room_sound::Audio;
+use super::room_spawn::spawn_model;
+use super::room_state::Game;
+use super::{game_save, journal_model};
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
 use std::collections::BTreeMap;
+use std::collections::HashMap;
+use visual::area_fog::FogMaterial;
+use visual::overlay::Ui2dFrame;
 use visual::pause_menu::shop::{self, Shop};
+use visual::{field_command_menu, menu_screen, pause_menu};
 
 /// `save+0x49e0` goods seen, `save+0x49f0` the notices shown.
 const SEEN: usize = 0x49e0;
@@ -231,19 +243,19 @@ pub fn open(
         }
     }
     if let Some((signal, munny)) = tour_request(game.tick) {
-        game.shop_wanted = Some(signal);
+        game.menu_asks.shop_wanted = Some(signal);
         if let (Some(m), Some(rt)) = (munny, game.enemy.as_mut()) {
             rt.munny = m;
         }
     }
-    let Some(signal) = game.shop_wanted else {
+    let Some(signal) = game.menu_asks.shop_wanted else {
         return;
     };
     // FUN_1401515c0: refused while an overlay is up.
     if c.menu_up() {
         return;
     }
-    game.shop_wanted = None;
+    game.menu_asks.shop_wanted = None;
     if let Err(e) = load_art(c, &mut frame, &mut images) {
         game.event(serde_json::json!({"event":"shop_refused","signal":signal,"error":e}));
         return;
@@ -483,19 +495,34 @@ pub struct ShopPointPart {
     ordinal: usize,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn shop_points(
-    mut commands: Commands,
-    mut points: ResMut<ShopPoints>,
-    game: Res<Game>,
-    camp: Option<Res<CampRes>>,
-    area: Option<Res<AreaRes>>,
-    world: Option<Res<SceneRoot>>,
-    parts: Query<(&ShopPointPart, &Mesh3d)>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<FogMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-) {
+/// `shop_points`'s system parameters.
+#[derive(SystemParam)]
+pub struct ShopPointsParams<'w, 's> {
+    commands: Commands<'w, 's>,
+    points: ResMut<'w, ShopPoints>,
+    game: Res<'w, Game>,
+    camp: Option<Res<'w, CampRes>>,
+    area: Option<Res<'w, AreaRes>>,
+    world: Option<Res<'w, SceneRoot>>,
+    parts: Query<'w, 's, (&'static ShopPointPart, &'static Mesh3d)>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<FogMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+}
+
+pub fn shop_points(params: ShopPointsParams) {
+    let ShopPointsParams {
+        mut commands,
+        mut points,
+        game,
+        camp,
+        area,
+        world,
+        parts,
+        mut meshes,
+        mut materials,
+        mut images,
+    } = params;
     let (Some(area), Some(camp), Some(world)) = (area, camp, world) else {
         return;
     };

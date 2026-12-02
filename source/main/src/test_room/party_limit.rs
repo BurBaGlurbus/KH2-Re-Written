@@ -781,7 +781,8 @@ impl Env for RoomEnv<'_> {
 /// The bone matrix (FUN_1403b50f0) is taken as Sora's origin unrotated;
 /// his only entry has no offset.
 fn push_shapes(game: &Game) -> Vec<FlareShape> {
-    game.player_push_shapes
+    game.target_state
+        .player_push_shapes
         .iter()
         .filter(|e| e.bone as u16 & 0x4000 != 0)
         .map(|e| FlareShape {
@@ -982,7 +983,7 @@ fn limit_target(game: &Game) -> Option<Foe> {
             radius: room_enemy_radius(game).unwrap_or(0.),
             reach: rt.target_reach,
         });
-    let actors = game.gallery_targets.iter().map(|t| Foe {
+    let actors = game.party_state.gallery_targets.iter().map(|t| Foe {
         centre: t.centre.to_array(),
         radius: t.radius,
         reach: t.radius + own,
@@ -998,7 +999,7 @@ fn limit_target(game: &Game) -> Option<Foe> {
             d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
         }
     };
-    let Some(held) = game.selected_target else {
+    let Some(held) = game.target_state.selected_target else {
         let at = near(game.sora.player.position);
         all.sort_by(|a, b| at(a).total_cmp(&at(b)));
         return all.first().copied();
@@ -1083,7 +1084,7 @@ impl Running {
 
 /// FUN_1403d8b40 for a party limit's command.
 pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
-    let source = game.party_limits.clone();
+    let source = game.limits.party_limits.clone();
     let (k, l) = source
         .limits
         .iter()
@@ -1220,6 +1221,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         }
     }
     let row = game
+        .limits
         .second_deck
         .as_ref()
         .and_then(|d| d.commands.get(&command));
@@ -1231,6 +1233,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         super::boss::limit_cost(game.mission.as_ref().and_then(|m| m.limit_cost), cost)
     };
     let chains: HashMap<u16, (u16, u8, u32)> = game
+        .limits
         .second_deck
         .as_ref()
         .map(|d| {
@@ -1252,12 +1255,12 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         player_yaw: game.sora.player.yaw,
         pose: super::drive_fx::sora_pose(game),
         target_lift: sora_lift(game),
-        selected: game.selected_target.is_some(),
+        selected: game.target_state.selected_target.is_some(),
         can_command: true,
         chains: &chains,
         pushers: &pushers,
         effects: &HashMap::new(),
-        fx_live: &game.fx_live,
+        fx_live: &game.fx_state.fx_live,
         records: &game.clips.records,
         specs: &source.movement,
         fall_max: game.params.fall_max,
@@ -1270,7 +1273,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
     scene.player_events = l.own;
     scene.set_spawner(Box::new(Props));
     // KH2_LIMIT_TRACE: the end event lists every trap the scene called.
-    if std::env::var_os("KH2_LIMIT_TRACE").is_some() {
+    if visual::env::is_set("KH2_LIMIT_TRACE") {
         scene.trace();
     }
     // FUN_1403d8b40: a Limit Form limit (FUN_1403e8300) costs the form's
@@ -1318,7 +1321,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         "file":l.row.file_name(),"time":time,"cost":cost,
         "members":members.iter().map(|m| m.0).collect::<Vec<_>>(),"faded":faded}),
     );
-    game.party_limit = Some(Running {
+    game.limits.party_limit = Some(Running {
         scene,
         limit: k,
         views,
@@ -1355,10 +1358,10 @@ pub fn tick(
     decide: Option<usize>,
     stick: V3,
 ) -> player::Step {
-    let Some(mut run) = game.party_limit.take() else {
+    let Some(mut run) = game.limits.party_limit.take() else {
         return player::Step::default();
     };
-    let source = game.party_limits.clone();
+    let source = game.limits.party_limits.clone();
     let l = &source.limits[run.limit];
     // Limit Form's: a hit outside the motions' invulnerable windows plays his
     // damage motion, which fails the limit's motion test (`limitform` trigger
@@ -1370,6 +1373,7 @@ pub fn tick(
     }
     // The attack objects that landed on the battle enemies last tick.
     let landed: Vec<u64> = game
+        .party_state
         .party_struck
         .iter()
         .filter(|s| s.1 & super::party_room::SCENE_VOLUME == super::party_room::SCENE_VOLUME)
@@ -1378,6 +1382,7 @@ pub fn tick(
     // A participant's own swing that landed (`obj_is_hit_attack`, +0x640):
     // a friend's by its volumes, Sora's by the hits the room counted.
     for &(member, _) in game
+        .party_state
         .party_struck
         .iter()
         .filter(|s| s.1 & super::party_room::SCENE_VOLUME != super::party_room::SCENE_VOLUME)
@@ -1395,7 +1400,8 @@ pub fn tick(
     {
         run.scene.player_mut().attack_hit = true;
     }
-    game.party_struck
+    game.party_state
+        .party_struck
         .retain(|s| s.1 & super::party_room::SCENE_VOLUME != super::party_room::SCENE_VOLUME);
     for key in landed {
         if let Some(&slot) = run.volume_slots.get(&key) {
@@ -1416,12 +1422,12 @@ pub fn tick(
             player_yaw: game.sora.player.yaw,
             pose: super::drive_fx::sora_pose(game),
             target_lift: sora_lift(game),
-            selected: game.selected_target.is_some(),
+            selected: game.target_state.selected_target.is_some(),
             can_command,
             chains: &run.chains,
             pushers: &run.pushers,
             effects: &run.effects,
-            fx_live: &game.fx_live,
+            fx_live: &game.fx_state.fx_live,
             records: &game.clips.records,
             specs: &source.movement,
             fall_max: game.params.fall_max,
@@ -1527,7 +1533,7 @@ pub fn tick(
                         position.or_else(|| run.scene.object(WEAPONS).map(|o| o.sys.position)),
                     )
                 };
-                game.fx_calls.push(super::spell_fx::Call {
+                game.fx_state.fx_calls.push(super::spell_fx::Call {
                     pax: pax.clone(),
                     fx: player::magic::Fx::Start {
                         key,
@@ -1547,7 +1553,7 @@ pub fn tick(
             } => {
                 let key = FX_KEY | u64::from(handle);
                 run.effects.insert(handle, (key, tick));
-                game.fx_calls.push(super::spell_fx::Call {
+                game.fx_state.fx_calls.push(super::spell_fx::Call {
                     pax: pax.clone(),
                     fx: player::magic::Fx::Start {
                         key,
@@ -1576,7 +1582,7 @@ pub fn tick(
                     (52, _) => player::magic::Fx::Fade(key, f32::from_bits(words[0])),
                     _ => continue,
                 };
-                game.fx_calls.push(super::spell_fx::Call {
+                game.fx_state.fx_calls.push(super::spell_fx::Call {
                     pax: pax.clone(),
                     fx,
                 });
@@ -1654,7 +1660,7 @@ pub fn tick(
                 name: "prize_drain",
                 ..
             } => {
-                game.prize_drain = true;
+                game.party_state.prize_drain = true;
                 game.event(serde_json::json!({"event":"party_limit_prize_drain","tick":tick}));
             }
             Event::Service { name, words, .. } if name != "player_set_exec_rc" => {
@@ -1669,7 +1675,7 @@ pub fn tick(
     // What 1:149 bound to the Keyblade follows it.
     if let Some(at) = run.scene.object(WEAPONS).map(|o| o.sys.position) {
         for &key in &run.weapon_effects {
-            game.fx_calls.push(super::spell_fx::Call {
+            game.fx_state.fx_calls.push(super::spell_fx::Call {
                 pax: pax.clone(),
                 fx: player::magic::Fx::Pos(key, at),
             });
@@ -1746,7 +1752,7 @@ pub fn tick(
     // (their hit records are the motion's, FUN_1403c88c0).
     if proxy.motion.serial != run.motion_serial {
         run.motion_serial = proxy.motion.serial;
-        game.action_started = tick;
+        game.hit_state.action_started = tick;
     }
     for &(i, id) in &run.members {
         let Some(o) = run.scene.object(id) else {
@@ -1815,7 +1821,7 @@ pub fn tick(
     if status == Status::Over {
         end(game, run, tick, false);
     } else {
-        game.party_limit = Some(run);
+        game.limits.party_limit = Some(run);
     }
     player::Step::default()
 }
@@ -1842,7 +1848,7 @@ fn land_attacks(game: &mut Game, run: &mut Running, strikes: &[Strike], tick: u6
     // bit 1) is the limit file's, unless its `limt` row needs no ability
     // (+0x2a = 0, FUN_1403e82b0), which leaves Sora's (+0x80).
     let container = {
-        let l = &game.party_limits.limits[run.limit];
+        let l = &game.limits.party_limits.limits[run.limit];
         if l.row.ability == 0 {
             None
         } else {
@@ -1941,7 +1947,7 @@ fn land_attacks(game: &mut Game, run: &mut Running, strikes: &[Strike], tick: u6
             key,
             facing,
             tick,
-            (&mut game.sound_at, weapon),
+            (&mut game.sound_requests.sound_at, weapon),
             &mut game.log,
         );
         if let Some((at, direction, effect)) = landed {
@@ -1952,13 +1958,15 @@ fn land_attacks(game: &mut Game, run: &mut Running, strikes: &[Strike], tick: u6
             rt.last_attacker = super::party_room::Attacker::Sora;
             let row = rt.steps.get(&(v.atkp, v.sub)).map(|r| r[0]);
             let Some(row) = row else { continue };
-            game.effect_queue.push(super::EffectRequest::VictimSound {
-                object: 0,
-                reaction: row.reaction,
-                key: 0,
-            });
+            game.fx_state
+                .effect_queue
+                .push(super::EffectRequest::VictimSound {
+                    object: 0,
+                    reaction: row.reaction,
+                    key: 0,
+                });
             if effect != 0 {
-                game.effect_queue.push(super::EffectRequest::Hit {
+                game.fx_state.effect_queue.push(super::EffectRequest::Hit {
                     effect,
                     random: row.hit_effect_random,
                     contact: at,
@@ -1986,9 +1994,9 @@ fn land_attacks(game: &mut Game, run: &mut Running, strikes: &[Strike], tick: u6
 /// The attacks of this tick go to the battle enemies with the party's
 /// volumes (after `party_room::tick` empties those).
 pub fn hand_over(game: &mut Game) {
-    if let Some(run) = game.party_limit.as_mut() {
+    if let Some(run) = game.limits.party_limit.as_mut() {
         let volumes = std::mem::take(&mut run.volumes);
-        game.party_volumes.extend(volumes);
+        game.party_state.party_volumes.extend(volumes);
     }
 }
 
@@ -2035,7 +2043,7 @@ fn end(game: &mut Game, run: Running, tick: u64, interrupted: bool) {
     // A limit cut short leaves no thread to end the effects it started.
     if player::limit_form::LIMITS.contains(&run.command) {
         for &(key, _) in run.effects.values() {
-            game.fx_calls.push(super::spell_fx::Call {
+            game.fx_state.fx_calls.push(super::spell_fx::Call {
                 pax: None,
                 fx: player::magic::Fx::LoopEnd(key),
             });

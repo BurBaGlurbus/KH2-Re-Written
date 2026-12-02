@@ -4,9 +4,17 @@
 //! opening motion, Sora the capture motion from the chest's slot 252, and on
 //! that tick FUN_1403a1b60 gives the item and sets the bit. The small chest's
 //! window shows 60 ticks later (dk::TREASURE_BOX_INFO).
-use super::*;
+use super::camp_menu::CampRes;
+use super::field_npcs::SORA_OBJ;
+use super::room_area::{AreaRes, RoomPart};
+use super::room_spawn::spawn_model;
+use super::room_state::Game;
+use super::{boss, drive_fx, game_save, party_room};
+use crate::area::LoadedArea;
 use crate::chests::{Chest, ChestState};
+use bevy::prelude::*;
 use save::state;
+use visual::area_fog::FogMaterial;
 
 /// Sora's captured motion in the chest's set (FUN_1404025c0).
 const CAPTURE_SLOT: i32 = 252;
@@ -132,8 +140,8 @@ pub fn count_journal(
     area: Option<Res<AreaRes>>,
     camp: Option<ResMut<CampRes>>,
 ) {
-    let kills = std::mem::take(&mut game.defeated_keys);
-    let presses = std::mem::take(&mut game.command_presses);
+    let kills = std::mem::take(&mut game.hit_state.defeated_keys);
+    let presses = std::mem::take(&mut game.hit_state.command_presses);
     if kills.is_empty() && presses.is_empty() {
         return;
     }
@@ -170,13 +178,14 @@ pub fn tick(
 ) {
     let Some(mut area) = area else { return };
     let tick = game.tick;
-    let wanted = game.chest_wanted.take();
-    if game.chest_tour {
+    let wanted = game.treasure.chest_wanted.take();
+    if game.tours.chest {
         tour(&mut game, &area, tick);
     }
     let sora = Vec3::from_array(game.sora.player.position);
     let mut at = sora;
-    game.chest_camera = None;
+    let mut carried = false;
+    game.screen_state.chest_camera = None;
     for k in 0..area.current.chests.len() {
         let chest = &area.current.chests[k];
         if chest.state == ChestState::Unread {
@@ -195,14 +204,14 @@ pub fn tick(
         if let ChestState::Opening(t) = chest.state {
             for &(frame, id) in &chest.kind.sounds {
                 if frame == t {
-                    game.sound_queue.push((id, "chest"));
+                    game.sound_requests.sound_queue.push((id, "chest"));
                 }
             }
             for &(frame, id) in &chest.kind.effects {
                 if frame == t
                     && let Some(pax) = chest.kind.pax.clone()
                 {
-                    game.fx_queue.push(drive_fx::Placed {
+                    game.fx_state.fx_queue.push(drive_fx::Placed {
                         req: drive_fx::FxRequest {
                             pax,
                             id,
@@ -220,13 +229,51 @@ pub fn tick(
             if chest.kind.big
                 && let Some(view) = event_view(chest, t)
             {
-                game.chest_camera = Some(view);
+                game.screen_state.chest_camera = Some(view);
             }
             if chest.kind.big
                 && t == EVENT_WINDOW_TICK
                 && let Some(item) = chest.item
             {
-                game.treasure_events.push(item);
+                game.treasure.treasure_events.push(item);
+            }
+            // FUN_1403d9fe0(sora, chest, 0x4002, 1): a big chest carries
+            // Sora on its model matrix while its opening motion's range 13
+            // holds (FUN_1403b4980 lets go after). Without flag bit 1 his
+            // own offset and turn are cleared, so he stands on the chest's
+            // +0x808 frame, and his capture motion's root places his body
+            // there: his place is his model matrix plus the root, as
+            // FUN_1403cca30 has it (+0x808 = place less root). +0x808 is the
+            // matrix the chest itself is drawn with, so it carries the
+            // chest's own yaw (the event camera's half turn is the camera
+            // event's base, not this matrix's). The chest holds its last
+            // frame once the motion ends, and the carry ends with the motion;
+            // [I] a capture that ends first leaves him where it put him.
+            let running = t + 1 < chest.kind.opening.frames.len() as u32;
+            let capturing = boss::capture_slot(game.sora.player.motion_id(&game.clips)).is_some();
+            if chest.kind.big
+                && running
+                && capturing
+                && chest.kind.carry.is_some_and(|(a, b)| (a..=b).contains(&t))
+            {
+                let frame = game.sora.player.motion_frame(&game.clips) as usize;
+                let root = game
+                    .poses
+                    .get(&game.sora.player.pose_key())
+                    .and_then(|&c| game.clip_poses.get(c))
+                    .and_then(|c| c.root.get(frame.min(c.root.len().saturating_sub(1))))
+                    .copied()
+                    .unwrap_or(Vec3::ZERO);
+                let yaw = chest.yaw;
+                let (sin, cos) = yaw.sin_cos();
+                at = chest.position
+                    + Vec3::new(
+                        root.x * cos + root.z * sin,
+                        root.y,
+                        -root.x * sin + root.z * cos,
+                    );
+                game.sora.player.yaw = yaw;
+                carried = true;
             }
             if t < TURN_TICKS && !chest.kind.big {
                 let to = chest.position - sora;
@@ -240,9 +287,19 @@ pub fn tick(
         }
         // [I] The kind-1 shape is the chest's solid body, as the townspeople's.
         let body = chest.kind.body;
-        if let Some((_, back)) = crate::npcs::push(at, SORA_OBJ, chest.position, body, false) {
+        if !carried
+            && let Some((_, back)) = crate::npcs::push(at, SORA_OBJ, chest.position, body, false)
+        {
             at.x += back[0];
             at.z += back[1];
+        }
+    }
+    if carried {
+        game.sora.player.position = at.to_array();
+        if game.tick.is_multiple_of(30) {
+            let (tick, yaw) = (game.tick, game.sora.player.yaw);
+            game.event(serde_json::json!({"event":"chest_carry","tick":tick,
+                "at":at.to_array(),"yaw":yaw}));
         }
     }
     game.sora.player.position[0] = at.x;
@@ -269,7 +326,7 @@ fn open(game: &mut Game, chest: &mut Chest, camp: Option<&mut CampRes>) {
         .is_some_and(|clip| game.sora.player.capture_motion(clip, blend, &game.clips));
     if played {
         game.sora.player.queue_motion(0, 0.);
-        game.action_started = tick;
+        game.hit_state.action_started = tick;
     }
     // A chest without a row gives Land of Dragons' first and closes again
     // (FUN_1404025c0's fallback); no such row is modelled here.
@@ -306,7 +363,7 @@ fn open(game: &mut Game, chest: &mut Chest, camp: Option<&mut CampRes>) {
     // FUN_1403a1b20 hands it to the box window, which waits out Sora's motion.
     // A big chest's waits in the ring for its event's op 0x3b.
     if !big {
-        game.treasure_boxes.push(item);
+        game.treasure.treasure_boxes.push(item);
     }
     game.event(
         serde_json::json!({"event":"chest_open","tick":tick,"object":chest.object,
@@ -329,7 +386,7 @@ fn tour(game: &mut Game, area: &AreaRes, tick: u64) {
             .iter()
             .map(|c| {
                 serde_json::json!({"object":c.object,"item":c.item,"bit":c.bit,
-                "at":c.position.to_array(),"yaw":c.yaw,"big":c.kind.big})
+                "at":c.position.to_array(),"yaw":c.yaw,"big":c.kind.big,"carry":c.kind.carry})
             })
             .collect();
         game.event(serde_json::json!({"event":"chests","list":chests}));
@@ -342,7 +399,7 @@ fn tour(game: &mut Game, area: &AreaRes, tick: u64) {
             game.sora.player.yaw = (-front.x).atan2(-front.z);
         }
         if (TOUR_PRESS..TOUR_PRESS + 3).contains(&tick) {
-            game.rc_queued = true;
+            game.input_queues.rc_queued = true;
         }
     }
 }

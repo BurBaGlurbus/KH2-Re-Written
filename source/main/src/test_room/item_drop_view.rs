@@ -2,7 +2,14 @@
 //! (`player::enemy_prizes::box_style`, objects 0x3b8..0x3bb = the yellow,
 //! red, blue and green `PRIZE_BOX_*` models), shown at the drop's place
 //! until it is picked up.
-use super::*;
+use super::room_area::SceneRoot;
+use super::room_spawn::spawn_model;
+use super::room_state::Game;
+use bevy::prelude::*;
+use data::model_inspection;
+use data::probe_source::ProbeSource;
+use std::collections::HashMap;
+use visual::area_fog::FogMaterial;
 
 const BOXES: [(u32, &str); 4] = [
     (0x3b8, "PRIZE_BOX_YELLOW"),

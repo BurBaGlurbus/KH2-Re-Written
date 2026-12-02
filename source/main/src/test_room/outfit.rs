@@ -17,11 +17,20 @@
 //! A gauge's face is the object's own (FUN_14017e980 → FUN_1403b57b0: the type
 //! 0x18 image named `face` in the object's archive), so a form or a costume
 //! changes the HUD's icon with the object (`hud_faces`).
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_area::AreaRes;
+use super::room_state::{Game, Hud, SoraPart};
+use super::{debug_menu, drive_room, party_room};
+use bevy::prelude::*;
 use data::model_inspection_textures::{
     ImageIdentity, InspectionTextures, TextureMode, TexturePlay,
 };
 use data::objentry::ObjectEntry;
+use data::probe_source::ProbeSource;
+use std::collections::HashMap;
+use std::sync::Arc;
+use visual::area_fog::{AddFogged, FogMaterial};
+use visual::hud;
 
 /// DAT_1405c4c98: Proof of Connection, Nonexistence and Peace.
 pub const PROOFS: [u16; 3] = [0x251, 0x252, 0x253];
@@ -385,7 +394,7 @@ pub fn crown(
 
 /// The crown shown now, 0..=3: the menu's choice, else FUN_1403a9e20's count.
 pub fn crown_level(game: &Game, camp: Option<&CampRes>) -> usize {
-    if let Some(choice) = game.cheats.crown {
+    if let Some(choice) = game.unattended.cheats.crown {
         return usize::from(choice).min(3);
     }
     let stock = game
@@ -497,7 +506,7 @@ pub fn wears_crown(game: &Game) -> bool {
 /// starts, so a member who is not here stays out.
 pub fn enter_place(game: &mut Game, members: &crate::area::Members) {
     drive_room::wear_place(game, members.player);
-    let Some(src) = game.party_reload.clone() else {
+    let Some(src) = game.party_state.party_reload.clone() else {
         return;
     };
     for &object in &members.friends {
@@ -629,7 +638,7 @@ fn place_tour(game: &mut Game, area: &mut AreaRes, step: usize) {
 pub fn tour(game: &mut Game, area: Option<&mut AreaRes>) -> Option<usize> {
     let t = game.tick.checked_sub(TOUR_START)?;
     let step = game.outfit_tour?;
-    let length = if game.place_tour {
+    let length = if game.tours.place {
         PLACE_STEP
     } else {
         TOUR_STEP
@@ -639,7 +648,7 @@ pub fn tour(game: &mut Game, area: Option<&mut AreaRes>) -> Option<usize> {
         return None;
     }
     game.outfit_tour = Some(step + 1);
-    if game.place_tour {
+    if game.tours.place {
         if let Some(area) = area {
             place_tour(game, area, step);
         }
@@ -657,7 +666,7 @@ pub fn tour(game: &mut Game, area: Option<&mut AreaRes>) -> Option<usize> {
         if level == 0 {
             drive_room::set_outfit(game, None);
         }
-        game.cheats.crown = Some(level as u8);
+        game.unattended.cheats.crown = Some(level as u8);
         game.event(serde_json::json!({"event":"outfit_tour_crown","tick":tick,"level":level}));
     } else if step == outfits.len() + TOUR_CROWNS {
         // A real Drive: the gauge's face follows the form.

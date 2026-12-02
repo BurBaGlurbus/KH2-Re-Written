@@ -56,6 +56,15 @@ impl Player {
         self.scripted_air = true;
     }
 
+    /// `obj_sysjump` (1:128): leave the ground into a fall that starts at
+    /// `vertical_up` (Y up), from where he is, with no horizontal speed.
+    pub fn script_fall(&mut self, vertical_up: f32) {
+        self.arc = actor_physics::Arc::fall(self.position[1], vertical_up);
+        self.sampler.reset();
+        self.air_velocity = [0.; 2];
+        self.scripted_air = true;
+    }
+
     /// BDX trap 1,4 (FUN_1403b65c0) with the facing reversed: turn round.
     pub fn turn_round(&mut self) {
         self.yaw = wrap_angle(self.yaw + std::f32::consts::PI);
@@ -384,6 +393,7 @@ impl Player {
             self.combo = ptya::Combo { step: 1, finish: 1 };
             let state = ptya::State {
                 abilities: &self.abilities,
+                blocked: &self.blocked_records,
                 airborne: true,
                 mp_charging: self.mp_charging,
                 combo_window: false,

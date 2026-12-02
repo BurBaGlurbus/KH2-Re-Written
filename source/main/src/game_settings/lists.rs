@@ -21,10 +21,8 @@
 //!   opens the browser).
 //!
 //! The words are the menus' own (`<lang>/ctd/ct00100.ctd`). The rewrite's
-//! rows are fewer than the exe's: Display has no Display Resolution (the
-//! rewrite keeps no resolution: its window takes any size and fullscreen
-//! keeps the desktop's mode) and Sound no Voices (the rewrite's mixer has
-//! no voice bus); its rows take the first anchors [rewrite]. Gamepad's
+//! rows are the exe's, Display Resolution among them (the window's size in
+//! Window mode, the video mode in Fullscreen). Gamepad's
 //! Confirm is a layout-800 row with the decide button's glyph. The rows
 //! open their panels and slider edits (`choices`).
 use super::{GameSettings, Page};
@@ -184,6 +182,11 @@ fn page_rows(art: Option<&Art>, page: Page, s: &Settings, custom: bool, live: Li
                     m(mode),
                 ),
                 row(
+                    (0x330002, "Display Resolution"),
+                    (0x330102, "Set display resolution."),
+                    super::choices::resolution_text(super::choices::resolution(s)),
+                ),
+                row(
                     (0x330003, "Frame Rate"),
                     (0x330103, "Set frame rate limit."),
                     rate,
@@ -220,6 +223,12 @@ fn page_rows(art: Option<&Art>, page: Page, s: &Settings, custom: bool, live: Li
                 (0x338003, "Sound Effects"),
                 (0x338103, "Adjust the volume of sound effects."),
                 s.effects_volume,
+            ),
+            // [I] The help line's id follows the other rows' pattern.
+            volume(
+                (0x338004, "Voices"),
+                (0x338104, "Adjust the volume of voices."),
+                s.voice_volume,
             ),
         ],
         Page::Gamepad => {

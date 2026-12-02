@@ -430,11 +430,13 @@ impl AreaSource {
         })
     }
 
-    /// FUN_1403a46e0's kind 4: with 0x8cd clear and 0x3834 or 0x1c1c set,
-    /// program 0x40 of world 0x12 in place of the world map, unless 0x1071
-    /// is set, 0x1072 clear and one of 0x140f, 0x1822, 0x200b set, which
-    /// picks world 4 with area and entrance 0xff. [U] That target's meaning
-    /// isn't traced, so the world map stays for it.
+    /// FUN_1403a46e0's kind 4: when 0x1071 is set, 0x1072 clear and one of
+    /// 0x140f, 0x1822, 0x200b set, Hollow Bastion area 0 entrance 0 in place
+    /// of the world map (0x1403a47cd: the place's word is 4 and its entrance
+    /// R15B, 0; the decompiler's CONCAT53 hid the area and entrance);
+    /// otherwise, with 0x8cd clear and 0x3834 or 0x1c1c set, program 0x40 of
+    /// world 0x12. [U] The exe also keeps the jump's world in DAT_142a0ffc0
+    /// for the next kind-4 jump's map; the rewrite does not.
     pub(super) fn world_map_place(&self, jump: Option<SignalJump>) -> Option<SignalJump> {
         let Some(SignalJump::WorldMap(_)) = jump else {
             return jump;
@@ -443,7 +445,15 @@ impl AreaSource {
         let hollow = p.test(0x1071)
             && !p.test(0x1072)
             && (p.test(0x140f) || p.test(0x1822) || p.test(0x200b));
-        if hollow || p.test(0x8cd) || !(p.test(0x3834) || p.test(0x1c1c)) {
+        if hollow {
+            return Some(SignalJump::Field {
+                world: 4,
+                area: 0,
+                entrance: 0,
+                programs: [-1; 3],
+            });
+        }
+        if p.test(0x8cd) || !(p.test(0x3834) || p.test(0x1c1c)) {
             return jump;
         }
         let t = world_state::resolve_program(&self.program_areas, 0x12, 0x40)?;
@@ -541,6 +551,17 @@ impl AreaSource {
     /// The installed copy of `name`, and the source to read it from.
     pub fn find(&self, name: &str) -> Option<(data::path_lookup::Found, &ProbeSource)> {
         Some((self.library.find(name)?, &self.source))
+    }
+
+    /// The field track (BGM slot 0) playing as an event of `world`/`area`
+    /// starts: the pair playing now when that is the area here, else the
+    /// arif row's [I: without that area's ARD override]. None for silence.
+    pub fn field_track(&self, world: u8, area: u8, here: (u8, u8)) -> Option<u16> {
+        let pair = match self.last_pair {
+            Some(p) if here == (world, area) => p,
+            _ => self.bgm_pair(world, area, None),
+        };
+        (pair[0] != 0).then_some(pair[0])
     }
 
     /// The BGM pair of a room: the ARD override, else the arif row's pair

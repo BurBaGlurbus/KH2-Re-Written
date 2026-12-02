@@ -1,7 +1,23 @@
 //! Presenting the simulated state each frame (`present`), the frame's end
 //! (`finish`: captures, autoplay exit) and frame statistics.
 
-use super::*;
+use super::clip_poses::{keyblade_bones, keyblade_pose};
+use super::extension::hooks;
+use super::room_area::AreaRes;
+use super::room_input::{AUTOPLAY_WARMUP_FRAMES, POSE_JUMP_LOG};
+use super::room_music::MusicRes;
+use super::room_spawn::world_matrices;
+use super::room_state::{
+    CollisionOverlay, Game, SoraPart, SoraRoot, WeaponOnly, WeaponPart, WeaponRoot,
+};
+use super::screen_compose::Compose;
+use super::{enemy_gallery, enemy_tour, party_camp_tour, summon};
+use bevy::app::AppExit;
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+use std::fs::OpenOptions;
+use std::time::Instant;
 
 /// Frame pacing for the run log: one record per 600 frames (mean, worst
 /// and frames over 20 ms) and one per frame slower than 50 ms.
@@ -65,9 +81,13 @@ pub fn frame_stats(
     }
 }
 
-/// Sora's skinned target pose, its joints and its (kit, clip, frame).
+/// Where Sora stands (position and turn, as bits) while his feet are placed.
+pub type Stand = Option<([u32; 3], [u32; 4])>;
+
+/// Sora's skinned target pose, its joints and its (kit, clip, frame, and
+/// where he stands when his feet are placed on the ground).
 pub type ShownTarget = Option<(
-    (usize, usize, usize, bool),
+    (usize, usize, usize, bool, Stand),
     ShownShape,
     Option<Vec<data::motion_eval::World>>,
     Vec<data::motion_eval::ChainTop>,
@@ -80,45 +100,68 @@ pub enum ShownShape {
     Bones(Vec<Mat4>),
 }
 
+/// `present`'s system parameters.
+#[derive(SystemParam)]
+pub struct PresentParams<'w, 's> {
+    fixed: Res<'w, Time<Fixed>>,
+    virt: Res<'w, Time<Virtual>>,
+    game: ResMut<'w, Game>,
+    roots: Query<'w, 's, &'static mut Transform, (With<SoraRoot>, Without<WeaponRoot>)>,
+    hands: Query<'w, 's, (&'static mut Transform, &'static mut Visibility), WeaponOnly>,
+    parts: Query<'w, 's, (&'static SoraPart, &'static Mesh3d)>,
+    weapon_parts: Query<'w, 's, (Entity, &'static WeaponPart, &'static Mesh3d)>,
+    skins: Query<'w, 's, &'static mut visual::skin::SkinPose, With<SoraRoot>>,
+    weapon_skins: Query<'w, 's, &'static mut visual::skin::SkinPose, WeaponOnly>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    shown_target: Local<'s, ShownTarget>,
+}
+
 // Bevy systems take each resource as a parameter.
-#[allow(clippy::too_many_arguments)]
-pub fn present(
-    fixed: Res<Time<Fixed>>,
-    virt: Res<Time<Virtual>>,
-    mut game: ResMut<Game>,
-    mut roots: Query<&mut Transform, (With<SoraRoot>, Without<WeaponRoot>)>,
-    mut hands: Query<(&mut Transform, &mut Visibility), WeaponOnly>,
-    parts: Query<(&SoraPart, &Mesh3d)>,
-    weapon_parts: Query<(Entity, &WeaponPart, &Mesh3d)>,
-    mut skins: Query<&mut visual::skin::SkinPose, With<SoraRoot>>,
-    mut weapon_skins: Query<&mut visual::skin::SkinPose, WeaponOnly>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut shown_target: Local<ShownTarget>,
-) {
+pub fn present(params: PresentParams) {
+    let PresentParams {
+        fixed,
+        virt,
+        mut game,
+        mut roots,
+        mut hands,
+        parts,
+        weapon_parts,
+        mut skins,
+        mut weapon_skins,
+        mut meshes,
+        mut shown_target,
+    } = params;
     if (hooks().draws_soras)(&game) {
         return;
     }
     let action = game.sora.player.action;
-    let started = game.action_started;
-    let previous = game.shown_action;
-    if game.shown_action != Some((action, started)) {
-        if game.shown_action.is_some() {
-            game.blend_from = Some((game.display.clone(), game.display_hand, game.action_started));
+    let started = game.hit_state.action_started;
+    let previous = game.pose_display.shown_action;
+    if game.pose_display.shown_action != Some((action, started)) {
+        if game.pose_display.shown_action.is_some() {
+            game.pose_display.blend_from = Some((
+                game.display.clone(),
+                game.body_display.display_hand,
+                game.hit_state.action_started,
+            ));
             // (`display_bones` is written again below before anything reads it.)
-            game.blend_from_bones = std::mem::take(&mut game.display_bones);
-            game.blend_from_joints = std::mem::take(&mut game.display_joints);
-            game.blend_from_chains = std::mem::take(&mut game.display_chains);
+            game.pose_display.blend_from_bones =
+                std::mem::take(&mut game.pose_display.display_bones);
+            game.pose_display.blend_from_joints =
+                std::mem::take(&mut game.pose_display.display_joints);
+            game.pose_display.blend_from_chains =
+                std::mem::take(&mut game.pose_display.display_chains);
         }
-        game.shown_action = Some((action, started));
+        game.pose_display.shown_action = Some((action, started));
     }
     let frame = game.sora.player.motion_frame(&game.clips) as usize;
     let clip = game.poses[&game.sora.player.pose_key()];
     let skin = game.clip_poses[clip].skin.clone();
     // Skinned on the GPU, the pose is its bones' matrices; the vertices are
     // made only for the unattended logs.
-    let gpu = game.sora_skinned;
+    let gpu = game.body_display.sora_skinned;
     // `KH2RW_NO_POSE_LOG` leaves them out, for cost comparisons.
-    let logging = game.autoplay.is_some() && !visual::env::is_set("KH2RW_NO_POSE_LOG");
+    let logging = game.unattended.autoplay.is_some() && !visual::env::is_set("KH2RW_NO_POSE_LOG");
     let vertices_of = |bones: &[Mat4]| -> Vec<Vec3> {
         let rows: Vec<[[f32; 4]; 4]> = bones.iter().map(Mat4::to_cols_array_2d).collect();
         skin.as_ref()
@@ -126,12 +169,61 @@ pub fn present(
             .map(|p| p.into_iter().map(Vec3::from_array).collect())
             .unwrap_or_default()
     };
+    // His feet on the ground (FUN_1403c8070's table, FUN_1401d3b80): each
+    // leg chain's target through his placement onto the map's foot
+    // polygons, from the middle joint's length above it to the foot's
+    // height below it, kept that height above the hit. Skinned on the GPU
+    // only: the other path shows baked or raw frames.
+    // `KH2RW_NO_FOOT_IK=1` leaves the feet as the motion has them.
+    let at = Vec3::from_array(game.sora.player.position);
+    let turn = (hooks().sora_turn)(&game.sora);
+    let grounded = gpu
+        && !visual::env::is_set("KH2RW_NO_FOOT_IK")
+        && matches!(game.world, super::room_area::RoomWorld::Map(_));
+    if visual::env::is_set("KH2RW_FOOT_LOG") && game.tick % 120 == 0 {
+        let polygons = match &game.world {
+            super::room_area::RoomWorld::Map(w) => Some(w.foot_polygons()),
+            super::room_area::RoomWorld::Triangles(_) => None,
+        };
+        eprintln!(
+            "{}",
+            serde_json::json!({"event":"sora_feet_state","tick":game.tick,"skinned":gpu,
+            "foot_polygons":polygons,
+            "feet":game.clip_poses[clip].skin.as_ref().map(|s| s.feet.len())})
+        );
+    }
+    let placed_feet = std::cell::Cell::new(0u32);
+    let world = &game.world;
+    let place = |foot: &data::motion_eval::Foot, target: Vec3, shin: f32| {
+        let scene = at + turn * target;
+        let above = scene + Vec3::Y * shin;
+        let reach = if foot.down { shin + foot.offset } else { 0. };
+        let below = scene - Vec3::Y * (foot.offset + reach);
+        let hit = Vec3::from_array(world.foot_hit(above.to_array(), below.to_array())?);
+        placed_feet.set(placed_feet.get() + 1);
+        Some(turn.inverse() * (hit + Vec3::Y * foot.offset - at))
+    };
     // The skinned target is kept while the kit, clip and frame stay (the
-    // pose changes once per tick; frames between ticks reuse it).
-    let key = (game.clip_poses.as_ptr() as usize, clip, frame, gpu);
+    // pose changes once per tick; frames between ticks reuse it), and, with
+    // his feet placed, while he stands where he stood.
+    let stand = grounded.then(|| {
+        (
+            at.to_array().map(f32::to_bits),
+            turn.to_array().map(f32::to_bits),
+        )
+    });
+    let key = (game.clip_poses.as_ptr() as usize, clip, frame, gpu, stand);
     if shown_target.as_ref().is_none_or(|(k, ..)| *k != key) {
         let (shape, joints, chains) = if gpu {
-            let (bones, joints, chains) = game.clip_poses[clip].bones_with_chains(frame);
+            let (bones, joints, chains) =
+                game.clip_poses[clip].bones_with_chains_on(frame, grounded.then_some(&place as _));
+            if visual::env::is_set("KH2RW_FOOT_LOG") && grounded {
+                eprintln!(
+                    "{}",
+                    serde_json::json!({"event":"sora_feet","tick":game.tick,
+                    "on_ground":placed_feet.get()})
+                );
+            }
             (ShownShape::Bones(bones), joints, chains)
         } else {
             let (vertices, joints, chains) = game.clip_poses[clip].posed_with_chains(frame);
@@ -142,7 +234,7 @@ pub fn present(
     let (_, target, target_joints, target_chains) =
         shown_target.as_ref().expect("target pose kept");
     // The bones go into last frame's buffer (it is written back below).
-    let mut bones = std::mem::take(&mut game.display_bones);
+    let mut bones = std::mem::take(&mut game.pose_display.display_bones);
     bones.clear();
     let target = match target {
         ShownShape::Vertices(v) => v.clone(),
@@ -154,7 +246,7 @@ pub fn present(
     // Unattended runs log how far each switch of action moves the shown
     // pose when it is not blended (the first frame of the new motion
     // against the pose left behind).
-    let switched = if game.autoplay.is_some()
+    let switched = if game.unattended.autoplay.is_some()
         && let Some((from, _)) = previous
         && previous != Some((action, started))
         && game.display.len() == target.len()
@@ -164,7 +256,7 @@ pub fn present(
             .zip(&game.display)
             .map(|(a, b)| a.distance(*b))
             .fold(0f32, f32::max);
-        Some((format!("{from:?}"), jump, game.display_frame))
+        Some((format!("{from:?}"), jump, game.pose_display.display_frame))
     } else {
         None
     };
@@ -177,14 +269,14 @@ pub fn present(
     // (FUN_1403c8a40, FUN_1403c6740), and takes durations of 2 or less as no
     // blend; the weight is that clock over the duration.
     // Into last frame's buffers (written back below).
-    let mut shown_joints = std::mem::take(&mut game.display_joints);
+    let mut shown_joints = std::mem::take(&mut game.pose_display.display_joints);
     shown_joints.clear();
     if let Some(joints) = target_joints {
         shown_joints.extend_from_slice(joints);
     }
-    let mut shown_chains = std::mem::take(&mut game.display_chains);
+    let mut shown_chains = std::mem::take(&mut game.pose_display.display_chains);
     shown_chains.clone_from(target_chains);
-    if let Some((from, from_hand, start)) = &game.blend_from {
+    if let Some((from, from_hand, start)) = &game.pose_display.blend_from {
         // A held clock (an unattended capture) shows the tick itself.
         let overstep = if virt.is_paused() {
             0.
@@ -199,22 +291,22 @@ pub fn present(
             1.
         };
         if weight >= 1. {
-            game.blend_from = None;
-            game.blend_from_joints.clear();
-            game.blend_from_chains.clear();
-            game.blend_from_bones.clear();
+            game.pose_display.blend_from = None;
+            game.pose_display.blend_from_joints.clear();
+            game.pose_display.blend_from_chains.clear();
+            game.pose_display.blend_from_bones.clear();
         } else if let (Some(skin), Some(to)) = (&skin, target_joints)
-            && game.blend_from_joints.len() == to.len()
+            && game.pose_display.blend_from_joints.len() == to.len()
             && let Ok(pose) = {
                 shown_joints = data::motion_eval::blend_poses_with_chains(
                     &skin.parents,
                     &skin.helpers,
                     &data::motion_eval::ChainBlend {
                         lengths: &skin.lengths,
-                        from: &game.blend_from_chains,
+                        from: &game.pose_display.blend_from_chains,
                         to: target_chains,
                     },
-                    &game.blend_from_joints,
+                    &game.pose_display.blend_from_joints,
                     to,
                     weight,
                 );
@@ -257,8 +349,8 @@ pub fn present(
             if gpu {
                 // Each vertex follows one bone, so its point between the
                 // two poses is its bone's matrix between them.
-                if game.blend_from_bones.len() == bones.len() {
-                    for (b, f) in bones.iter_mut().zip(&game.blend_from_bones) {
+                if game.pose_display.blend_from_bones.len() == bones.len() {
+                    for (b, f) in bones.iter_mut().zip(&game.pose_display.blend_from_bones) {
                         *b = *f + (*b - *f) * weight;
                     }
                 }
@@ -285,13 +377,14 @@ pub fn present(
     if summon::sora_camera_pose(&game).is_some() {
         hand = Transform::IDENTITY;
     }
-    game.display_joints = shown_joints;
-    game.display_chains = shown_chains;
-    game.display_hand = hand;
+    game.pose_display.display_joints = shown_joints;
+    game.pose_display.display_chains = shown_chains;
+    game.body_display.display_hand = hand;
     if let Ok((mut transform, mut visibility)) = hands.single_mut() {
         *transform = hand;
-        // FUN_1403efa60's state, kept by `keyblade_tick`.
-        *visibility = if game.sora.player.weapon.shown {
+        // FUN_1403efa60's state, kept by `keyblade_tick`; a code mod may
+        // hide it (`player_hide_weapon`).
+        *visibility = if game.sora.player.weapon.shown && !crate::mods::code::hides_weapon() {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -306,7 +399,7 @@ pub fn present(
         }
     } else {
         for (part, handle) in &parts {
-            let positions = game.part_indices[part.0]
+            let positions = game.body_display.part_indices[part.0]
                 .iter()
                 .map(|&i| display[i as usize].to_array());
             visual::room::set_positions(&mut meshes, &handle.0, positions);
@@ -319,7 +412,7 @@ pub fn present(
     }
     // Unattended runs log every sudden change of the shown pose, with the
     // action, its frame and the blend, to find abrupt motion ends.
-    if game.autoplay.is_some() && game.display.len() == display.len() {
+    if game.unattended.autoplay.is_some() && game.display.len() == display.len() {
         let jump = display
             .iter()
             .zip(&game.display)
@@ -334,11 +427,11 @@ pub fn present(
         }
     }
     game.display = display;
-    game.display_bones = bones;
-    game.display_frame = frame;
+    game.pose_display.display_bones = bones;
+    game.pose_display.display_frame = frame;
     // The Keyblade's own motion (key chain and blade) at the same frame:
     // its bones' matrices when it is skinned on the GPU, else its vertices.
-    if game.weapon_skinned {
+    if game.body_display.weapon_skinned {
         if let Some(bones) = keyblade_bones(&game, clip, frame)
             && let Ok(mut pose) = weapon_skins.single_mut()
             && pose.matrices.len() == bones.len()
@@ -351,8 +444,8 @@ pub fn present(
                     handle.0.id(),
                     entity,
                     visual::skin::posed_centre(
-                        &game.weapon_indices[part.0],
-                        &game.weapon_rigid,
+                        &game.body_display.weapon_indices[part.0],
+                        &game.body_display.weapon_rigid,
                         &bones,
                     ),
                 );
@@ -361,7 +454,7 @@ pub fn present(
         }
     } else if let Some(pose) = keyblade_pose(&game, clip, frame) {
         for (_, part, handle) in &weapon_parts {
-            let positions = game.weapon_indices[part.0]
+            let positions = game.body_display.weapon_indices[part.0]
                 .iter()
                 .map(|&i| pose[i as usize].to_array());
             visual::room::set_positions(&mut meshes, &handle.0, positions);
@@ -379,21 +472,37 @@ pub fn present(
     }
 }
 
+/// `finish`'s system parameters.
+#[derive(SystemParam)]
+pub struct FinishParams<'w, 's> {
+    commands: Commands<'w, 's>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    overlay: Query<'w, 's, &'static mut Visibility, With<CollisionOverlay>>,
+    game: ResMut<'w, Game>,
+    time: ResMut<'w, Time<Virtual>>,
+    closed: MessageReader<'w, 's, bevy::window::WindowCloseRequested>,
+    exit: MessageWriter<'w, AppExit>,
+    music: Option<Res<'w, MusicRes>>,
+    compose: Option<Res<'w, Compose>>,
+    gallery: Res<'w, enemy_gallery::EnemyGallery>,
+    game_settings: Option<Res<'w, crate::game_settings::GameSettings>>,
+}
+
 // Bevy systems take each resource as a parameter.
-#[allow(clippy::too_many_arguments)]
-pub fn finish(
-    mut commands: Commands,
-    keys: Res<ButtonInput<KeyCode>>,
-    mut overlay: Query<&mut Visibility, With<CollisionOverlay>>,
-    mut game: ResMut<Game>,
-    mut time: ResMut<Time<Virtual>>,
-    mut closed: MessageReader<bevy::window::WindowCloseRequested>,
-    mut exit: MessageWriter<AppExit>,
-    music: Option<Res<MusicRes>>,
-    compose: Option<Res<Compose>>,
-    gallery: Res<enemy_gallery::EnemyGallery>,
-    game_settings: Option<Res<crate::game_settings::GameSettings>>,
-) {
+pub fn finish(params: FinishParams) {
+    let FinishParams {
+        mut commands,
+        keys,
+        mut overlay,
+        mut game,
+        mut time,
+        mut closed,
+        mut exit,
+        music,
+        compose,
+        gallery,
+        game_settings,
+    } = params;
     // Unattended runs warm up once the music decodes have finished (they
     // compete with the first pipeline compiles).
     let music_ready = music.is_none_or(|m| {
@@ -404,24 +513,24 @@ pub fn finish(
     });
     let settled = compose.is_none_or(|c| c.stable_frames >= AUTOPLAY_WARMUP_FRAMES);
     if music_ready && settled {
-        game.rendered_frames += 1;
+        game.unattended.rendered_frames += 1;
     }
-    if game.autoplay.is_some()
+    if game.unattended.autoplay.is_some()
         && time.is_paused()
-        && !game.capture_pending
-        && game.rendered_frames >= AUTOPLAY_WARMUP_FRAMES
+        && !game.unattended.capture_pending
+        && game.unattended.rendered_frames >= AUTOPLAY_WARMUP_FRAMES
     {
         time.unpause();
     }
-    if let Some(dir) = game.autoplay.clone()
-        && !game.capture_pending
-        && let Some(&at) = game.captures.get(game.captures_taken)
+    if let Some(dir) = game.unattended.autoplay.clone()
+        && !game.unattended.capture_pending
+        && let Some(&at) = game.unattended.captures.get(game.unattended.captures_taken)
         && game.tick >= at
     {
-        game.capture_pending = true;
+        game.unattended.capture_pending = true;
         // Hold simulation time so the capture shows exactly this tick.
         time.pause();
-        let index = game.captures_taken;
+        let index = game.unattended.captures_taken;
         let path = dir.join(format!("test-room-{index:02}.png"));
         let action = format!("{:?}", game.sora.player.action);
         let tick = game.tick;
@@ -440,7 +549,7 @@ pub fn finish(
                 });
                 let uniform = high.saturating_sub(low) < 8;
                 if uniform {
-                    game.autoplay_failed = true;
+                    game.unattended.autoplay_failed = true;
                 }
                 // A minimized window captures as 1x1 transparent, not as a
                 // rendered black frame.
@@ -454,8 +563,8 @@ pub fn finish(
                     .write_to(&mut file, image::ImageFormat::Png)
                     .expect("capture encode");
                 file.sync_all().expect("capture flush");
-                game.capture_pending = false;
-                game.captures_taken += 1;
+                game.unattended.capture_pending = false;
+                game.unattended.captures_taken += 1;
                 time.unpause();
                 game.event(
                     serde_json::json!({"event":"capture","index":index,"tick":tick,"action":action,
@@ -465,20 +574,20 @@ pub fn finish(
         );
     }
     if keys.just_pressed(KeyCode::F1) {
-        game.show_collision = !game.show_collision;
+        game.unattended.show_collision = !game.unattended.show_collision;
     }
     // F1 and the debug menu's View tab both switch the overlay.
     if let Ok(mut visibility) = overlay.single_mut() {
-        visibility.set_if_neq(if game.show_collision {
+        visibility.set_if_neq(if game.unattended.show_collision {
             Visibility::Visible
         } else {
             Visibility::Hidden
         });
     }
-    let autoplay_done = game.autoplay.is_some()
-        && game.tick >= game.autoplay_end
-        && game.captures_taken == game.captures.len();
-    if autoplay_done && game.exit_code.is_none() && game.enemy_tour {
+    let autoplay_done = game.unattended.autoplay.is_some()
+        && game.tick >= game.unattended.autoplay_end
+        && game.unattended.captures_taken == game.unattended.captures.len();
+    if autoplay_done && game.unattended.exit_code.is_none() && game.tours.enemy {
         let pass = gallery.actors.len() == enemy_tour::MODELS.len()
             && gallery
                 .actors
@@ -489,7 +598,7 @@ pub fn finish(
                         && a.error.is_none()
                         && a.motion_choice.is_some()
                 });
-        game.autoplay_failed |= !pass;
+        game.unattended.autoplay_failed |= !pass;
         game.event(serde_json::json!({"event":"enemy_tour_verdict","pass":pass,
             "actors":gallery.actors.iter().map(|a| serde_json::json!({"id":a.id,
                 "model":gallery.catalog.entries[a.entry].model_name,
@@ -500,28 +609,29 @@ pub fn finish(
     // The badge and journal tours (their Sora has the unattended run's extra
     // ability) have no ability verdict.
     if autoplay_done
-        && game.exit_code.is_none()
-        && !game.badge_tour
-        && !game.journal_tour
+        && game.unattended.exit_code.is_none()
+        && !game.tours.badge
+        && !game.tours.journal
         && let Some(tour) = &game.ability_tour
     {
         let expected = game
+            .sora_record
             .ability_source
-            .build(&tour.expected_slots, &game.equipment);
+            .build(&tour.expected_slots, &game.sora_record.equipment);
         let pass = game.sora.player.abilities == expected;
-        game.autoplay_failed |= !pass;
+        game.unattended.autoplay_failed |= !pass;
         let verdict = serde_json::json!({"event":"ability_tour_verdict","pass":pass,
             "growth":game.sora.player.abilities.growth,"ground_combo":game.sora.player.abilities.ground_combo,
             "air_combo":game.sora.player.abilities.air_combo,"finishers":game.sora.player.abilities.finishers});
         game.event(verdict);
     }
-    if autoplay_done && game.exit_code.is_none() && game.party_camp_tour {
+    if autoplay_done && game.unattended.exit_code.is_none() && game.tours.party_camp {
         let pass = game
             .party
             .iter()
             .find(|m| m.kind.character == 2)
             .is_some_and(|m| party_camp_tour::donald_passes(&m.save));
-        game.autoplay_failed |= !pass;
+        game.unattended.autoplay_failed |= !pass;
         game.event(serde_json::json!({"event":"party_camp_verdict","pass":pass}));
     }
     let window_closed = closed.read().count() > 0;
@@ -531,20 +641,20 @@ pub fn finish(
         Some(g) => g.quit,
         None => keys.just_pressed(KeyCode::Escape),
     };
-    if quit || window_closed || autoplay_done || game.limit.is_some_and(|n| game.tick >= n) {
+    if quit || window_closed || autoplay_done || game.limits.limit.is_some_and(|n| game.tick >= n) {
         // A chain test's hand-over (`KH2RW_CHAIN`, e.g. the last fight into
         // the ending) ends the tour as a success so the next part starts.
         let handed_over = crate::save_files::chain_test() && crate::host::next_pending();
-        let code = if game.autoplay.is_some()
-            && (!autoplay_done || game.autoplay_failed)
+        let code = if game.unattended.autoplay.is_some()
+            && (!autoplay_done || game.unattended.autoplay_failed)
             && !handed_over
         {
             1
         } else {
             0
         };
-        if game.exit_code.is_none() {
-            game.exit_code = Some(code);
+        if game.unattended.exit_code.is_none() {
+            game.unattended.exit_code = Some(code);
             let tick = game.tick;
             game.event(serde_json::json!({"event":"exit","tick":tick,"code":code,"window_closed":window_closed}));
             exit.write(if code == 0 {

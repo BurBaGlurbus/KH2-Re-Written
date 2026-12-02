@@ -690,10 +690,12 @@ impl Limiter {
 }
 
 fn half(b: &[u8], at: usize) -> i16 {
-    i16::from_le_bytes([b[at], b[at + 1]])
+    // A short read panics, as the slice index did.
+    crate::bytes::i16_le(b, at).expect("motion data in range")
 }
 fn word(b: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+    // A short read panics, as the slice index did.
+    crate::bytes::u32_le(b, at).expect("motion data in range")
 }
 fn float(b: &[u8], at: usize) -> f32 {
     f32::from_bits(word(b, at))
@@ -718,6 +720,60 @@ pub fn evaluate_shared(
     frame: f32,
     shared: usize,
 ) -> io::Result<Evaluated> {
+    evaluate_shared_on(bones, m, frame, shared, None)
+}
+
+/// [`evaluate_shared`] with the leg chains placed on `ground` when one is
+/// given ([`Ground`]).
+pub fn evaluate_shared_on(
+    bones: &[BoneRecord],
+    m: &InterpolatedMotion,
+    frame: f32,
+    shared: usize,
+    ground: Option<&Ground<'_>>,
+) -> io::Result<Evaluated> {
+    let evaluate = |bones: &[BoneRecord], m: &InterpolatedMotion, frame: f32| {
+        evaluate_full(bones, m, frame, frame, true, ground)
+    };
+    // A motion made for a longer skeleton than the model's (a mod's model
+    // under a motion set another mod, or the game, brings): the model's
+    // bones take their own joints of it and the rest of the motion's are
+    // dropped, in place of refusing the pose.
+    // [rewrite design: the original writes the extra joints past the
+    // model's own with nothing to draw them]
+    if m.raw.is_none() && m.bone_count > bones.len() {
+        let mut longer = bones.to_vec();
+        longer.resize_with(m.bone_count, || BoneRecord {
+            header_i32: [0, -1, 0, 0],
+            header_i16: [0; 8],
+            transform_bits: [
+                1f32.to_bits(),
+                1f32.to_bits(),
+                1f32.to_bits(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ],
+        });
+        let mut evaluated = evaluate(&longer, m, frame)?;
+        let helpers = evaluated.joints.split_off(m.bone_count);
+        evaluated.joints.truncate(bones.len());
+        evaluated.chains.retain(|c| c.joint + 1 < bones.len());
+        evaluated.joints.extend(helpers);
+        return Ok(evaluated);
+    }
+    // A motion for a shorter skeleton drives the bones it has.
+    let shared = if m.raw.is_none() {
+        shared.min(m.bone_count)
+    } else {
+        shared
+    };
     if shared >= bones.len() {
         return evaluate(bones, m, frame);
     }
@@ -755,6 +811,54 @@ pub fn evaluate(bones: &[BoneRecord], m: &InterpolatedMotion, frame: f32) -> io:
     evaluate_with_clock(bones, m, frame, frame, true)
 }
 
+/// One entry of the foot table the object hands the evaluator
+/// (FUN_1403c8070 from the object collision's entries of kind 10 and 11,
+/// FUN_1401a8670): a leg chain whose target goes onto the ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Foot {
+    /// The chain's top joint: the parent of the entry's bone (+0x1c).
+    pub top: usize,
+    /// The entry's height (+0x18, flag 0x80000): how far the target stays
+    /// above the ground met.
+    pub offset: f32,
+    /// A kind-11 entry (flag 0x100000): the cast also reaches below the
+    /// target.
+    pub down: bool,
+}
+
+/// The ground placement of leg chains (FUN_1401d3b80 / FUN_1401d60f0 before
+/// the chain's solve): `place(foot, target, shin)` is given a chain's target
+/// in character space and the middle joint's length times its scale, and
+/// answers the target on the ground met, or None for no ground. The caller
+/// owns the object's matrix and the map: the exe takes the target into the
+/// world, casts from `shin` above it to `offset` below it (and a further
+/// `shin + offset` for a `down` foot, FUN_1401712b0), and puts the target
+/// `offset` above the hit.
+pub struct Ground<'a> {
+    pub feet: &'a [Foot],
+    pub place: &'a dyn Fn(&Foot, Vec3, f32) -> Option<Vec3>,
+}
+
+impl Ground<'_> {
+    fn placed(&self, top: usize, target: Vec3, shin: f32) -> Vec3 {
+        self.feet
+            .iter()
+            .find(|f| f.top == top)
+            .and_then(|foot| (self.place)(foot, target, shin))
+            .unwrap_or(target)
+    }
+}
+
+/// [`evaluate`] with the leg chains placed on the ground.
+pub fn evaluate_on_ground(
+    bones: &[BoneRecord],
+    m: &InterpolatedMotion,
+    frame: f32,
+    ground: &Ground<'_>,
+) -> io::Result<Evaluated> {
+    evaluate_full(bones, m, frame, frame, true, Some(ground))
+}
+
 /// [`evaluate`] with the expression time node (kind 30) reading `clock`
 /// instead of `frame`. The exe passes its motion clock there (FUN_1401d2c80,
 /// context +0x30); the local PS2 reference adapter never sets that clock, so
@@ -767,6 +871,17 @@ pub fn evaluate_with_clock(
     frame: f32,
     clock: f32,
     timed_activations: bool,
+) -> io::Result<Evaluated> {
+    evaluate_full(bones, m, frame, clock, timed_activations, None)
+}
+
+fn evaluate_full(
+    bones: &[BoneRecord],
+    m: &InterpolatedMotion,
+    frame: f32,
+    clock: f32,
+    timed_activations: bool,
+    ground: Option<&Ground<'_>>,
 ) -> io::Result<Evaluated> {
     if m.raw.is_some() {
         return Err(invalid(
@@ -1087,6 +1202,8 @@ pub fn evaluate_with_clock(
                     lengths[j] * world[j].scale[0],
                     lengths[mid] * world[mid].scale[0],
                 ];
+                // A foot of the caller's table goes onto the ground.
+                let target = ground.map_or(target, |g| g.placed(j, target, reach[1]));
                 solve_two_joint(
                     &mut world,
                     &locals,
@@ -1164,6 +1281,8 @@ pub fn evaluate_with_clock(
                             lengths[top as usize] * world[top as usize].scale[0],
                             lengths[mid as usize] * world[mid as usize].scale[0],
                         ];
+                        let target =
+                            ground.map_or(target, |g| g.placed(top as usize, target, reach[1]));
                         solve_two_joint(
                             &mut world,
                             &locals,
@@ -1535,8 +1654,12 @@ pub fn blend_poses(parents: &[i32], from: &[World], to: &[World], weight: f32) -
 /// relative to its own parent with FUN_1401c6150, which mixes the two axes
 /// that agree most between the poses and rebuilds the third and then the
 /// second by cross products. `helpers[j]` marks the helpers (missing entries
-/// are not). No IK chain is re-solved ([`blend_poses_with_chains`] with no
-/// chains).
+/// are not). The re-expression multiplies the helpers' unscaled local
+/// matrices, so a helper's scale does not reach the joints under it there.
+/// Scales blend per joint: each joint's own scale is mixed and multiplied by
+/// its parent's blended product (FUN_1401c3a30's first loop), and a joint's
+/// translation goes through its anchor's blended scale. No IK chain is
+/// re-solved ([`blend_poses_with_chains`] with no chains).
 pub fn blend_poses_with_helpers(
     parents: &[i32],
     helpers: &[bool],
@@ -1647,13 +1770,51 @@ pub fn blend_poses_with_chains(
     };
     let lerp =
         |a: Vec3, b: Vec3| -> Vec3 { std::array::from_fn(|k| a[k] + (b[k] - a[k]) * weight) };
-    // A pose's anchor-relative rotation and translation of joint `j`.
-    let local = |pose: &[World], j: usize| -> (Quat, Vec3) {
-        let p = frame(pose, anchor(j));
+    // A pose's parent-relative local of joint `j` as the snapshot keeps it
+    // (FUN_1401c5d00 copies the evaluator's unscaled local matrices and
+    // local scales): rotation, translation and the joint's own scale.
+    let parent_local = |pose: &[World], j: usize| -> (Quat, Vec3, Vec3) {
+        let p = frame(pose, parent_of(j));
         let inv = qconj(p.rotation);
         let t = rotate(inv, sub(pose[j].translation, p.translation));
-        (qnorm(qmul(inv, pose[j].rotation)), unscale(t, p.scale))
+        (
+            qnorm(qmul(inv, pose[j].rotation)),
+            unscale(t, p.scale),
+            unscale(pose[j].scale, p.scale),
+        )
     };
+    // A pose's anchor-relative rotation and translation of joint `j`. A
+    // helper keeps its parent-relative local; FUN_1401c55e0 takes every other
+    // joint through its helper ancestors by multiplying their unscaled local
+    // matrices, so the helpers' scales never reach the product.
+    let local = |pose: &[World], j: usize| -> (Quat, Vec3) {
+        let (mut q, mut t, _) = parent_local(pose, j);
+        if !helper(j) {
+            let mut p = parent_of(j);
+            while p >= 0 && (p as usize) < n && helper(p as usize) {
+                let (hq, ht, _) = parent_local(pose, p as usize);
+                t = add(ht, rotate(hq, t));
+                q = qnorm(qmul(hq, q));
+                p = parents[p as usize];
+            }
+        }
+        (q, t)
+    };
+    // The blended scales (the first loop of FUN_1401c3a30): each joint's own
+    // scale is mixed, then multiplied by its parent's blended product
+    // (FUN_14013fc80), parents first.
+    let mut scales = vec![[1.; 3]; n];
+    for j in 0..n {
+        let (_, _, sa) = parent_local(from, j);
+        let (_, _, sb) = parent_local(to, j);
+        let own = lerp(sa, sb);
+        let p = parent_of(j);
+        scales[j] = if p >= 0 && (p as usize) < j {
+            std::array::from_fn(|k| scales[p as usize][k] * own[k])
+        } else {
+            own
+        };
+    }
     let length_of = |j: usize| chains.lengths.get(j).copied().unwrap_or(0.);
     // An ancestor search that finds no non-helper joint falls back to the
     // joint's parent (both FUN_1401d2810 and FUN_1401c3a30).
@@ -1750,10 +1911,7 @@ pub fn blend_poses_with_chains(
                     z_up()
                 };
                 let pole = add(start, up);
-                let (sa, sm) = (
-                    lerp(from[j].scale, to[j].scale),
-                    lerp(from[mid].scale, to[mid].scale),
-                );
+                let (sa, sm) = (scales[j], scales[mid]);
                 let roll = mix_angle(roll_a, roll_b, weight);
                 if let Some((upper, bend)) = two_joint_turns(
                     aim,
@@ -1807,7 +1965,7 @@ pub fn blend_poses_with_chains(
             out[j] = World {
                 rotation: qnorm(qmul(p.rotation, rotation)),
                 translation: add(p.translation, rotate(p.rotation, scaled)),
-                scale: lerp(from[j].scale, to[j].scale),
+                scale: scales[j],
             };
             done[j] = true;
             remaining -= 1;

@@ -602,8 +602,8 @@ impl Journal {
         self.files.panel = Some(p0);
         // A check of the model pages: `KH2RW_JOURNAL_MODEL_ROW` shows this
         // `char` row, seen or not.
-        if let Some(row) = std::env::var("KH2RW_JOURNAL_MODEL_ROW")
-            .ok()
+        if let Some(row) = crate::env::var("KH2RW_JOURNAL_MODEL_ROW")
+            .map(str::to_owned)
             .and_then(|v| v.parse().ok())
             && let Some(e) = self.files.entries.get_mut(self.files.cur)
         {

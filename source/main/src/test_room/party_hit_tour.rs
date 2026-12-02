@@ -22,7 +22,9 @@
 //! all that is fixed. The run's log carries `party_hit_tour` (each case's
 //! steps), `party_cast`, `party_release`, `party_hit_taken`, `party_guard`,
 //! `party_ko`, `party_revive` and `party_heal` events.
-use super::*;
+use super::party_room;
+use super::room_state::Game;
+use bevy::prelude::*;
 use player::party_members::Spell;
 
 const DONALD: usize = 0;
@@ -227,7 +229,8 @@ fn equip_supports(game: &mut Game, member: usize, on: bool) {
             *s = 0;
         }
     }
-    let abilities = party_room::member_abilities(&game.ability_source, &game.party[member].save);
+    let abilities =
+        party_room::member_abilities(&game.sora_record.ability_source, &game.party[member].save);
     game.party[member].abilities = abilities;
 }
 
@@ -252,8 +255,8 @@ fn free(game: &Game, member: usize) -> bool {
 fn capture(game: &mut Game, tick: u64, after: &[u64]) {
     for a in after {
         let at = tick + a;
-        if game.captures.last().is_none_or(|l| *l < at) {
-            game.captures.push(at);
+        if game.unattended.captures.last().is_none_or(|l| *l < at) {
+            game.unattended.captures.push(at);
         }
     }
 }
@@ -283,13 +286,16 @@ pub fn drive(game: &mut Game, tick: u64) {
                 "cast":m.cast.is_some(),"forced":m.forced.is_some(),"motion":m.follower.motion()})
             })
             .collect();
-        let at = (game.party_hit_state.case, game.party_hit_state.stage);
+        let at = (
+            game.party_state.party_hit_state.case,
+            game.party_state.party_hit_state.stage,
+        );
         game.event(
             serde_json::json!({"event":"party_hit_tour_progress","tick":tick,
             "case":at.0,"stage":at.1,"members":members}),
         );
     }
-    let mut state = std::mem::take(&mut game.party_hit_state);
+    let mut state = std::mem::take(&mut game.party_state.party_hit_state);
     // `KH2RW_PARTY_TOUR_FROM=bash|air|items|supports` starts a one-off run at
     // that case.
     if tick == 1
@@ -309,7 +315,7 @@ pub fn drive(game: &mut Game, tick: u64) {
         }
     }
     let Some(&case) = CASES.get(state.case) else {
-        game.party_hit_state = state;
+        game.party_state.party_hit_state = state;
         return;
     };
     let index = state.case;
@@ -569,7 +575,7 @@ pub fn drive(game: &mut Game, tick: u64) {
                     let (s, c) = m.follower.yaw.sin_cos();
                     let p = m.follower.position;
                     let at = Vec3::new(p[0] + s * 300., p[1] + 90., p[2] + c * 300.);
-                    game.enemy_guards.push((at, 80.));
+                    game.party_state.enemy_guards.push((at, 80.));
                 }
                 if (tick > state.mark + 8 && free(game, member)) || tick > state.mark + PATIENCE {
                     done = true;
@@ -611,7 +617,7 @@ pub fn drive(game: &mut Game, tick: u64) {
             }
             1 => {
                 // The use queues an item; the heal lands 30 ticks later.
-                if !game.party_items.is_empty() {
+                if !game.party_state.party_items.is_empty() {
                     capture(game, tick, &[15, 30, 45]);
                     state.stage = 2;
                     state.mark = tick;
@@ -619,7 +625,7 @@ pub fn drive(game: &mut Game, tick: u64) {
                     done = true;
                 }
             }
-            2 if game.party_items.is_empty() && tick > state.mark + 40 => done = true,
+            2 if game.party_state.party_items.is_empty() && tick > state.mark + 40 => done = true,
             _ => {}
         },
         Case::Bash => match state.stage {
@@ -672,7 +678,7 @@ pub fn drive(game: &mut Game, tick: u64) {
                         let (s, c) = m.follower.yaw.sin_cos();
                         let p = m.follower.position;
                         let at = Vec3::new(p[0] + s * 150., p[1] + 200., p[2] + c * 150.);
-                        game.party_fixed_target = Some(party_room::GalleryTarget {
+                        game.party_state.party_fixed_target = Some(party_room::GalleryTarget {
                             key: party_room::FIXED_KEY,
                             position: at,
                             centre: at + Vec3::Y * 40.,
@@ -701,7 +707,7 @@ pub fn drive(game: &mut Game, tick: u64) {
                     if state.stage == 1 && record_seen(game, member) {
                         state.stage = 2;
                         // One attack is enough: the target goes away.
-                        game.party_fixed_target = None;
+                        game.party_state.party_fixed_target = None;
                     } else if state.stage == 1 && tick > state.mark + 600 {
                         done = true;
                     }
@@ -715,13 +721,13 @@ pub fn drive(game: &mut Game, tick: u64) {
                 _ => {}
             }
             if done {
-                game.party_fixed_target = None;
+                game.party_state.party_fixed_target = None;
             }
         }
         Case::Fight => {
             if state.stage == 0 {
-                game.cheats.enemy_frozen = false;
-                game.party_spells = true;
+                game.unattended.cheats.enemy_frozen = false;
+                game.party_state.party_spells = true;
                 log(game, tick, index, "fight", serde_json::json!({}));
                 state.stage = 1;
                 state.mark = tick;
@@ -748,8 +754,8 @@ pub fn drive(game: &mut Game, tick: u64) {
         state.case += 1;
         state.stage = 0;
         if state.case >= CASES.len() {
-            game.autoplay_end = tick + 2;
+            game.unattended.autoplay_end = tick + 2;
         }
     }
-    game.party_hit_state = state;
+    game.party_state.party_hit_state = state;
 }

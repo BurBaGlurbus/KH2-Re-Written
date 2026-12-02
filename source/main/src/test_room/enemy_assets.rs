@@ -4,7 +4,15 @@
 //! only for `enemy_battle::SUPPORTED`; the motion sounds (frame event 8), the
 //! victim sounds, the voices and the frame-1 effects of every other enemy
 //! resolve through the same maps once its archive is in.
-use super::*;
+use super::room_effects::Effects;
+use super::room_sound::Audio;
+use super::room_state::Game;
+use super::{drive_room, enemy_gallery};
+use bevy::prelude::*;
+use data::object_effect;
+use data::probe_source::ProbeSource;
+use std::sync::Arc;
+use visual::sound;
 
 /// Its sound bank, its voice bank and its effect container.
 type Read = (Option<Vec<u8>>, Option<Vec<u8>>, Option<object_effect::Pax>);
@@ -45,7 +53,7 @@ pub fn service(
         .unwrap_or_default();
     for (object, model) in wanted {
         if fx.enemy_banks.contains_key(&object)
-            || game.enemy_voice_banks.contains_key(&object)
+            || game.sound_requests.enemy_voice_banks.contains_key(&object)
             || !pending.asked.insert(object)
         {
             continue;
@@ -96,7 +104,7 @@ pub fn service(
             fx.enemy_banks.insert(object, n);
         }
         if let Some(n) = voice {
-            game.enemy_voice_banks.insert(object, n);
+            game.sound_requests.enemy_voice_banks.insert(object, n);
         }
         let effects = pax.is_some();
         if let Some(p) = pax {

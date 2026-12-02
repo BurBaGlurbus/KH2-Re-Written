@@ -171,7 +171,7 @@ impl Object {
             entry,
             args,
         );
-        run_thread(world, env, self, &mut t);
+        crate::world::run_trigger(world, env, self, &mut t);
     }
 
     /// An attack's hit callback (`attack_set_hit_callback`): `entry` runs on a
@@ -482,23 +482,26 @@ impl Object {
     /// The attach test at the head of every class's pre-update
     /// (FUN_1403b4980): an attachment made with flag bit 0 lasts only while
     /// its holder is there and the holder's motion has range 13 (+0x18c bit
-    /// 15); otherwise the object is let go. [I] Run for the friends'
-    /// objects only (Peter Pan rides Sora's captured motions in his limit):
-    /// the other objects' flag-1 attachments are kept as they were.
+    /// 15); otherwise the object is let go. Every class's object: Peter
+    /// Pan rides Sora's captured motions in his limit, and M_EX770's Snag
+    /// (`obj_attach(robot, Sora, 0x4002, 1)`) lasts while Sora's captures
+    /// 253-256 hold their range-13 windows.
     pub fn hold_or_let_go(&mut self, world: &mut World, env: &dyn Env) {
         let Some(a) = self.sys.attached else {
             return;
         };
-        if self.friend.is_none() || a.flags & 1 == 0 {
+        if a.flags & 1 == 0 {
             return;
         }
         let range = |s: &Sysobj| !s.gone && s.motion.flags.word & 0x8000 != 0;
         let held = if a.to == crate::world::PLAYER_OBJECT {
-            // Sora's captured motions are his kit's: their range 13 is the
-            // host's table (`World::capture_holds`).
-            world.player_proxy.as_deref().is_some_and(|p| {
-                range(&p.sys) || p.sys.capture.is_some_and(|c| world.capture_holds_now(&c))
-            })
+            // Sora's captured motions are his kit's: the host says whether
+            // his motion holds the range now, or (a limit's stand-in) their
+            // range 13 is its table (`World::capture_holds`).
+            env.player_motion_holds().unwrap_or(false)
+                || world.player_proxy.as_deref().is_some_and(|p| {
+                    range(&p.sys) || p.sys.capture.is_some_and(|c| world.capture_holds_now(&c))
+                })
         } else {
             world
                 .objects

@@ -12,7 +12,8 @@ use bevy::{
     },
     prelude::*,
     render::render_resource::{
-        AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+        AsBindGroup, BlendComponent, BlendFactor, BlendOperation, BlendState,
+        RenderPipelineDescriptor, SpecializedMeshPipelineError,
     },
     shader::ShaderRef,
 };
@@ -73,6 +74,10 @@ pub struct FogExt {
     pub param: Vec4,
     #[uniform(100)]
     pub colour: Vec4,
+    /// A character's light (`actor_light`): rgb multiplies the stored
+    /// colour (0x80 = 1.0, cbShaderParam[1]) when w is set.
+    #[uniform(100)]
+    pub tint: Vec4,
     /// The base material is unlit (copied from it by [`material`]): its
     /// pipeline is built without Bevy's lighting code, which an unlit draw
     /// never runs but whose registers slowed every fragment (T713: the
@@ -121,8 +126,30 @@ impl MaterialExtension for FogExt {
         {
             fragment.shader_defs.push("FOG_UNLIT".into());
         }
+        let blend = key.mesh_key & MeshPipelineKey::BLEND_RESERVED_BITS;
+        if blend == MeshPipelineKey::BLEND_MULTIPLY
+            && let Some(fragment) = descriptor.fragment.as_mut()
+        {
+            // `AlphaMode::Multiply` stands for the GS's subtractive ALPHA_1
+            // 0x8000000042, Cd - Cs·As (D3D REV_SUBTRACT): a map chunk with
+            // descriptor fc bit 7 and not bit 6 (FUN_1401cf5e0). The shader
+            // hands Cs·As.
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = Some(BlendState {
+                    color: BlendComponent {
+                        src_factor: BlendFactor::One,
+                        dst_factor: BlendFactor::One,
+                        operation: BlendOperation::ReverseSubtract,
+                    },
+                    alpha: BlendComponent {
+                        src_factor: BlendFactor::Zero,
+                        dst_factor: BlendFactor::One,
+                        operation: BlendOperation::Add,
+                    },
+                });
+            }
+        }
         if crate::glow::keeps_alpha(key.mesh_key) {
-            let blend = key.mesh_key & MeshPipelineKey::BLEND_RESERVED_BITS;
             if blend == MeshPipelineKey::BLEND_OPAQUE {
                 if let Some(fragment) = descriptor.fragment.as_mut() {
                     fragment.shader_defs.push("GLOW_STENCIL".into());
@@ -150,6 +177,7 @@ impl FogExt {
                         p.colour[2] as f32 / 255.,
                         1.,
                     ),
+                    tint: Vec4::ZERO,
                     unlit: false,
                 }
             }

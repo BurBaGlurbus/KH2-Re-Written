@@ -1,0 +1,11 @@
+{
+  "name": "My Code Mod",
+  "author": "Your name",
+  "version": "1.0",
+  "description": "Hold F7 to see Sora's HP.",
+  "code": "mod.wasm",
+  "api": 1,
+  "license": "Apache-2.0",
+  "source": "https://example.org/where-your-source-is",
+  "permissions": ["input", "player", "hud"]
+}

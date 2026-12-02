@@ -8,8 +8,11 @@
 //! An entry executed from a list closes the menu (as the original queues the
 //! command) and is logged; a limit, a summon, a Genie form and a member's
 //! party change (`party_change`) then run.
-use super::*;
+use super::game_save;
+use super::room_load::bar_entry;
+use super::room_state::Game;
 use data::{command_table::Command, item_table};
+use std::collections::HashMap;
 use visual::field_command_menu::{Decision, Item, SECOND_DECK};
 
 pub const SUMMON: u16 = 0x48;
@@ -426,7 +429,7 @@ impl SecondDeck {
 
 /// The room's state for the rules.
 pub fn room(game: &Game, world: Option<u8>) -> Room {
-    let Some(sd) = game.second_deck.as_ref() else {
+    let Some(sd) = game.limits.second_deck.as_ref() else {
         return Room::default();
     };
     // Menu 8 reads the row, so a swap shows here at once (FUN_1403f29e0).
@@ -502,12 +505,12 @@ pub fn room(game: &Game, world: Option<u8>) -> Room {
 
 /// The battle flag as the room keeps it (party room or Drive state).
 pub fn battle(game: &Game) -> bool {
-    game.party_battle.on || game.drive.as_ref().is_some_and(|d| d.battle.on)
+    game.party_state.party_battle.on || game.drive.as_ref().is_some_and(|d| d.battle.on)
 }
 
 /// This frame's second-deck rows, and the open list's colours.
 pub fn refresh(game: &Game, menu: &mut visual::field_command_menu::CommandMenu, room: &Room) {
-    let Some(sd) = game.second_deck.as_ref() else {
+    let Some(sd) = game.limits.second_deck.as_ref() else {
         return;
     };
     let attack = menu.items.first().cloned().unwrap_or(Item {
@@ -541,7 +544,7 @@ pub fn decide(
     room: &Room,
 ) -> Decision {
     let tick = game.tick;
-    let Some(sd) = game.second_deck.as_mut() else {
+    let Some(sd) = game.limits.second_deck.as_mut() else {
         return decision;
     };
     match decision {
@@ -574,17 +577,17 @@ pub fn decide(
                 "built":limit || summon || genie || member.is_some()}),
             );
             if member.is_some() {
-                game.party_change_request = member;
+                game.party_state.party_change_request = member;
             }
             // A party limit starts with the tick's Sora update (party_limit);
             // a summon with the summon tick (summon.rs).
             if limit {
-                game.limit_request = command;
+                game.limits.limit_request = command;
             } else if summon {
-                game.summon_request = command;
+                game.summon_asks.summon_request = command;
             } else if genie {
                 // FUN_1403a8b10: the command goes to its target, Genie.
-                game.genie_command = command;
+                game.summon_asks.genie_command = command;
             }
             Decision::None
         }
@@ -594,7 +597,7 @@ pub fn decide(
                 serde_json::json!({"event":"second_deck_command","tick":tick,
                 "row":1,"command":DISMISS,"built":true}),
             );
-            game.summon_dismiss = true;
+            game.summon_asks.summon_dismiss = true;
             Decision::None
         }
         Decision::Execute(row) if row > 0 => {

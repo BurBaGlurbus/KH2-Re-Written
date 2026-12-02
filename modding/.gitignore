@@ -1,0 +1,5 @@
+# Build output and packed mods.
+/target/
+out/
+# Your own mods while you make them (add them to Cargo.toml members).
+/mods/

@@ -147,8 +147,14 @@ pub fn read_model_structure(bytes: &[u8]) -> io::Result<ModelStructure> {
         }
         let header = range(bytes, offset, 32)?;
         let header_words = words::<8>(header);
-        if (blocks.is_empty() && header_words[0] != 3) || !matches!(header_words[0], 3 | 4) {
+        if blocks.is_empty() && header_words[0] != 3 {
             return Err(invalid("unqualified model type for explicit profile"));
+        }
+        // A linked block that is neither a body (3) nor a shadow (4) is no
+        // model: models made with modding tools link a blanked block where
+        // the shadow was. The installed models link shadows only.
+        if !matches!(header_words[0], 3 | 4) {
+            break;
         }
         let count = i16::from_le_bytes(header[16..18].try_into().unwrap());
         let group_count = header_words[7];
@@ -161,7 +167,12 @@ pub fn read_model_structure(bytes: &[u8]) -> io::Result<ModelStructure> {
         let groups = range(bytes, offset + 32, group_count as usize * 32)?;
         // Legacy ReadSubModel reads this fixed region, including when offset=0.
         // Its SHA preserves the observation without assigning skeleton semantics.
-        let unknown = range(bytes, relative(offset, header_words[6])?, 0x120)?;
+        // (A tool-made shadow block with no offset can end the file before
+        // the region does; what is there is taken.)
+        let unknown_at = relative(offset, header_words[6])?;
+        let unknown = bytes
+            .get(unknown_at..(unknown_at + 0x120).min(bytes.len()))
+            .ok_or_else(|| invalid("model range exceeds payload"))?;
         let mut bones = Vec::new();
         if header_words[5] != 0 {
             let bone_bytes = range(

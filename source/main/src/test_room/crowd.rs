@@ -4,7 +4,10 @@
 //! (`area_enemies`, on with `KH2RW_AREA_ENEMIES=1`), and each of those that
 //! falls is the crowd's message 0x4b. The unattended `--crowd-tour` stands
 //! Sora in the first group and turns the view.
-use super::*;
+use super::room_area::{AreaRes, RoomWorld, to_world};
+use super::room_state::{CameraRig, Game};
+use super::{area_enemies, enemy_battle, enemy_gallery, enemy_script};
+use bevy::prelude::*;
 use enemy::crowd::{Floor, Host, Sora, View};
 
 /// The tour: Sora stands 1000 out from the first crowd's first group from
@@ -19,8 +22,8 @@ const END: u64 = 300;
 /// The tour's last tick: 300, or `KH2RW_TOUR_CROWD_END` [tour aid] for a
 /// longer stand in the group (so a made M_EX770 has time to strike).
 pub fn end() -> u64 {
-    std::env::var("KH2RW_TOUR_CROWD_END")
-        .ok()
+    visual::env::var("KH2RW_TOUR_CROWD_END")
+        .map(str::to_owned)
         .and_then(|v| v.parse().ok())
         .unwrap_or(END)
 }
@@ -32,7 +35,7 @@ pub fn end() -> u64 {
 /// (`sora_capture`).
 pub fn sweep_aid() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("KH2RW_TOUR_CROWD_SWEEP").is_some())
+    *ON.get_or_init(|| visual::env::is_set("KH2RW_TOUR_CROWD_SWEEP"))
 }
 /// M_EX770's Snag, the command that starts its capture (trigger 11 case 27).
 pub const SNAG: u16 = 27;
@@ -221,7 +224,7 @@ impl Host for Field<'_> {
     }
 
     fn signal(&mut self, signal: i32) {
-        self.game.mission_signals.push((signal, 0));
+        self.game.world_signals.mission_signals.push((signal, 0));
         let tick = self.game.tick;
         self.game
             .event(serde_json::json!({"event":"crowd_signal","tick":tick,"signal":signal}));
@@ -237,7 +240,7 @@ pub fn tick(
 ) {
     let Some(mut area) = area else { return };
     let tick = game.tick;
-    if game.crowd_tour {
+    if game.tours.crowd {
         tour(&mut game, &mut rig, &area, tick);
     }
     if area.current.crowds.is_empty() {
@@ -276,13 +279,13 @@ pub fn tick(
     // the count of the fallen shows in the run.
     // `KH2RW_TOUR_CROWD_DEFEAT_EVERY=<n>` [tour aid]: one more each n ticks
     // after that, so a charge can run to its last member.
-    let every = std::env::var("KH2RW_TOUR_CROWD_DEFEAT_EVERY")
-        .ok()
+    let every = visual::env::var("KH2RW_TOUR_CROWD_DEFEAT_EVERY")
+        .map(str::to_owned)
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|&n| n > 0);
     let defeat_now = tick == TOUR_DEFEAT
         || every.is_some_and(|n| tick > TOUR_DEFEAT && (tick - TOUR_DEFEAT).is_multiple_of(n));
-    if game.crowd_tour
+    if game.tours.crowd
         && defeat_now
         && let Some(g) = gallery.as_deref_mut()
     {
@@ -388,7 +391,7 @@ pub fn tick(
     for id in std::mem::take(&mut field.culled) {
         alive.remove(&id);
     }
-    if tick.is_multiple_of(60) || game.crowd_tour {
+    if tick.is_multiple_of(60) || game.tours.crowd {
         let micros = started.elapsed().as_micros() as u64;
         let counts: Vec<_> = area
             .current

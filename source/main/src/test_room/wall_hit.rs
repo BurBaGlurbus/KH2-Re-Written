@@ -22,7 +22,14 @@
 //! meshes (`FUN_140163fc0`'s list) are tried before the map
 //! (`area::MapWorld::attack_line`); the surface and normal are then the
 //! mesh's polygon's (FUN_1403d1960).
-use super::*;
+use super::character_kit;
+use super::room_area::RoomWorld;
+use super::room_effects::EffectRequest;
+use super::room_sound::keyblade_origin;
+use super::room_state::Game;
+use bevy::prelude::*;
+use player::actor_physics;
+use std::collections::HashMap;
 use std::collections::HashSet;
 
 /// The weapon's clank on the map (`0x7a12a` = 500010, FUN_1403dadf0 swaps the
@@ -65,6 +72,9 @@ pub struct Contact {
     pub pitch: f32,
     pub yaw: f32,
     pub material: u32,
+    /// The object mesh hit (`area::MapWorld::attack_line`'s token; 0 the
+    /// map).
+    pub mesh: u32,
 }
 
 impl WallHit {
@@ -126,10 +136,10 @@ pub fn map_contact(world: &RoomWorld, row: Row, previous: Vec3, current: Vec3) -
     if !row.env {
         return None;
     }
-    let hit = world.attack_hit(previous, current).or_else(|| {
+    let (hit, mesh) = world.attack_hit_mesh(previous, current).or_else(|| {
         // The second segment: straight down by the row's reach.
         (row.reach != 0)
-            .then(|| world.attack_hit(current, current - Vec3::Y * row.reach as f32))
+            .then(|| world.attack_hit_mesh(current, current - Vec3::Y * row.reach as f32))
             .flatten()
     })?;
     // FUN_1403b7710: the pitch and yaw of the polygon's normal.
@@ -139,6 +149,7 @@ pub fn map_contact(world: &RoomWorld, row: Row, previous: Vec3, current: Vec3) -
         pitch: (-n[1]).atan2(n[0].hypot(n[2])),
         yaw: n[0].atan2(n[2]),
         material: hit.material,
+        mesh,
     })
 }
 
@@ -185,7 +196,7 @@ pub fn tick(game: &mut Game, tick: u64) {
                 continue;
             };
             let current = at + turn * to_model.transform_point3(offset);
-            let instance = (game.action_started << 7) | (hand as u64) << 5 | w as u64;
+            let instance = (game.hit_state.action_started << 7) | (hand as u64) << 5 | w as u64;
             seen.push(instance);
             let previous = game.wall.previous.insert(instance, current);
             if found.is_some() {
@@ -208,7 +219,7 @@ pub fn tick(game: &mut Game, tick: u64) {
         return;
     };
     if row.effect != 0 {
-        game.effect_queue.push(EffectRequest::Wall {
+        game.fx_state.effect_queue.push(EffectRequest::Wall {
             second: hand == 1,
             container: None,
             effect: row.effect,
@@ -224,12 +235,12 @@ pub fn tick(game: &mut Game, tick: u64) {
     let slot = usize::from(hand == 1);
     let at = keyblade_origin(game, slot).unwrap_or(game.sora.player.position);
     let (id, at) = super::object_sound(CLANK_SOUND, at, super::keyblade_sound_weapon(game, slot));
-    game.sound_at.push((id, "wall_hit", at));
+    game.sound_requests.sound_at.push((id, "wall_hit", at));
     let recoil = game.sora.player.wall_recoil(&game.wall.sstm, &game.clips);
     if recoil.is_some() {
-        game.action_started = tick;
+        game.hit_state.action_started = tick;
     }
     game.event(serde_json::json!({"event":"wall_hit","tick":tick,
-        "position":contact.point.to_array(),"material":contact.material,
+        "position":contact.point.to_array(),"material":contact.material,"mesh":contact.mesh,
         "effect":row.effect,"recoil":recoil.map(|a| format!("{a:?}"))}));
 }

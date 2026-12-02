@@ -10,9 +10,14 @@
 //! `--survey-settle`): every installed room in turn (or the rooms named),
 //! standing at its first entrance with the camera turning, one `room_survey`
 //! line per room with its frame times and what it holds.
-use super::*;
+use super::room_area::{AreaRes, BobRoot, Transition, start_area_job};
+use super::room_state::Game;
+use super::{Stage, enemy_gallery};
+use crate::area;
 use bevy::ecs::entity::Entities;
+use bevy::prelude::*;
 use player::forms;
+use visual::fade::Fade;
 
 /// The forms the soak takes in turn.
 const FORMS: [u8; 5] = [
@@ -196,7 +201,15 @@ pub fn survey(
         for (m, v) in &mesh_entities {
             if v.get() {
                 drawn += 1;
-                vertices += meshes.get(&m.0).map_or(0, Mesh::count_vertices);
+                // (GPU-only meshes, such as map chunks, keep no vertices
+                // here to count.)
+                vertices += meshes
+                    .get(&m.0)
+                    .filter(|m| {
+                        m.asset_usage
+                            .contains(bevy::asset::RenderAssetUsages::MAIN_WORLD)
+                    })
+                    .map_or(0, Mesh::count_vertices);
             } else {
                 hidden += 1;
             }
@@ -224,6 +237,6 @@ pub fn survey(
             survey.loads += 1;
             start_warp(&mut area, room);
         }
-        None => game.autoplay_end = tick,
+        None => game.unattended.autoplay_end = tick,
     }
 }

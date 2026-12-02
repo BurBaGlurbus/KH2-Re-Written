@@ -19,12 +19,14 @@
 //! room's object effects (`test_room/drive_fx.rs`): the PC's texture for
 //! each TEX0 ([`visual::effect_draw`]; the element's own textures shadow
 //! `effect/texcommon.dpd`), OMD model draws, and blend and layer batches.
+use crate::fx_host::{Batch, BatchKey, ParsedModel};
+use crate::fx_host::{layer_rank, unit_axes};
 use ::effect::{Instance, ModelDraw, Quad, Rng, math::Mat};
 use bevy::prelude::*;
-use data::object_effect::{self, Dpd, OmdHeader, OmdMesh, Pax};
+use data::object_effect::{self, Dpd, Pax};
 use std::{collections::HashMap, sync::Arc};
-use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, model_alpha, report_missing};
-use visual::effect_mesh::{EffectMesh, EffectMeshes, Vertices, clear_batches};
+use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, report_missing};
+use visual::effect_mesh::{EffectMesh, EffectMeshes, clear_batches};
 
 /// The particle heap's size (FUN_1402bdb50's allocation, 0x80000 bytes at
 /// start-up; the area start may pass another, which is not traced).
@@ -79,16 +81,6 @@ struct Bind {
 /// `DAT_1406239f8`).
 const BOUND_WAIT: f32 = 0.1;
 
-/// Axes without their scale.
-fn unit_axes(m: &Mat) -> Mat {
-    let mut out = *m;
-    for axis in out.iter_mut().take(3) {
-        let v = Vec3::new(axis[0], axis[1], axis[2]).normalize_or_zero();
-        *axis = [v.x, v.y, v.z, axis[3]];
-    }
-    out
-}
-
 /// FUN_1402c49d0: a bound element's matrix on its bone's (engine space).
 /// The element's translation goes through the bone; the rotation follows
 /// the bone's unless only its position binds (flag 4); the element's own
@@ -113,19 +105,6 @@ fn bound_world(bone: &Mat, b: &Bind) -> Mat {
 /// layer rank.
 type Drawn<T> = (Arc<Dpd>, [u8; 16], i8, Vec<T>);
 
-type ParsedModel = (OmdHeader, Vec<OmdMesh>);
-
-/// A batch's vertices, kept between ticks.
-type Batch = Vertices;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct BatchKey {
-    texture: Option<TexKey>,
-    blend: Blend,
-    repeat: bool,
-    layer: i8,
-}
-
 struct Running {
     handle: u64,
     /// The PAX and element, for the log.
@@ -147,16 +126,6 @@ struct Running {
     sound_started: bool,
     /// +0xc bit 23 (FUN_1402bebb0): stepped, not drawn, its sound muted.
     hidden: bool,
-}
-
-/// Odd layers behind everything, even layers in front, 0 by depth
-/// (FUN_1402c2720 / FUN_1402c27a0).
-fn layer_rank(layer: u8) -> i8 {
-    match layer {
-        0 => 0,
-        v if v % 2 == 1 => -((v as i8 + 1) / 2),
-        v => (v / 2) as i8,
-    }
 }
 
 /// The camera's view matrix in engine world space (Y down), in the effect
@@ -197,6 +166,9 @@ pub struct Effects {
     models: HashMap<(usize, i16), Option<ParsedModel>>,
     batches: HashMap<BatchKey, Batch>,
     dirty: bool,
+    /// Sprites an owner drew itself this tick (a program the owner runs,
+    /// as the prizes' 203), batched with the next step's.
+    extra: Vec<Drawn<Quad>>,
     images: PageCache,
     materials: HashMap<BatchKey, Handle<EffectMaterial>>,
     missing: Vec<(usize, u16)>,
@@ -207,12 +179,24 @@ pub struct Effects {
     pub map_mask: u64,
     /// The map's elements were hidden when the event's widgets came.
     pub map_hidden: bool,
+    /// A colour over every draw, [red, green, blue, opacity] (none: as
+    /// drawn), as the room's styled effects take a look's tint
+    /// (`drive_fx::Style::tint`). [rewrite design: Mythril Studio's preview]
+    pub tint: Option<[f32; 4]>,
 }
 
 impl Effects {
     pub fn new(common: Option<Dpd>) -> Self {
         Effects {
             common: common.map(Arc::new),
+            ..Default::default()
+        }
+    }
+
+    /// The same with shared pictures already read.
+    pub fn with_common(common: Option<Arc<Dpd>>) -> Self {
+        Effects {
+            common,
             ..Default::default()
         }
     }
@@ -298,6 +282,28 @@ impl Effects {
                 hidden: false,
             });
         }
+    }
+
+    /// Sprites the owner drew (effect view space) with their DPD, texture
+    /// mask and layer rank, batched at the next [`Self::step`].
+    pub fn add_quads(&mut self, dpd: Arc<Dpd>, mask: [u8; 16], layer: i8, quads: Vec<Quad>) {
+        if quads.is_empty() {
+            return;
+        }
+        // Its pictures are looked up by the DPD (`image`).
+        if !self.dpds.iter().any(|x| Arc::ptr_eq(x, &dpd)) {
+            self.dpds.push(dpd.clone());
+        }
+        self.extra.push((dpd, mask, layer, quads));
+    }
+
+    /// The running instance of `handle` (the first), for an owner that
+    /// moves it or hands it lists.
+    pub fn instance_mut(&mut self, handle: u64) -> Option<&mut Instance> {
+        self.running
+            .iter_mut()
+            .find(|r| r.handle == handle)
+            .map(|r| &mut r.instance)
     }
 
     /// FUN_1402be8a0: the element is freed at once.
@@ -440,7 +446,7 @@ impl Effects {
         let mut draws: Vec<Drawn<ModelDraw>> = Vec::new();
         let mut triangles: Vec<(i8, Vec<::effect::Triangle>)> = Vec::new();
         for r in self.running.iter_mut() {
-            let q = r.instance.frame(view, &mut self.rng);
+            let mut q = r.instance.frame(view, &mut self.rng);
             for &k in &r.instance.unsupported {
                 if !self.reported.contains(&k) {
                     self.reported.push(k);
@@ -451,8 +457,26 @@ impl Effects {
             // A program this translation lacks: stepped, not shown; a
             // hidden element is stepped and not drawn either (FUN_1402bd830).
             let complete = r.instance.unsupported.is_empty() && !r.hidden;
-            let d = std::mem::take(&mut r.instance.model_draws);
-            let t = std::mem::take(&mut r.instance.triangles);
+            let mut d = std::mem::take(&mut r.instance.model_draws);
+            let mut t = std::mem::take(&mut r.instance.triangles);
+            if let Some(tint) = self.tint.filter(|t| *t != [1.; 4]) {
+                let mul = |c: [f32; 4]| -> [f32; 4] { std::array::from_fn(|i| c[i] * tint[i]) };
+                let byte = |c: [u8; 4]| -> [u8; 4] {
+                    std::array::from_fn(|i| (f32::from(c[i]) * tint[i]).clamp(0., 255.) as u8)
+                };
+                for quad in &mut q {
+                    quad.colour = mul(quad.colour);
+                    if let Some(c) = quad.corner_colours.as_mut() {
+                        *c = c.map(mul);
+                    }
+                }
+                for m in &mut d {
+                    m.rgba = byte(m.rgba);
+                }
+                for x in &mut t {
+                    x.colours = x.colours.map(byte);
+                }
+            }
             let layer = layer_rank(r.instance.layer());
             let mask = r.instance.use_texture();
             if complete && !q.is_empty() {
@@ -466,6 +490,7 @@ impl Effects {
             }
         }
         self.running.retain(|r| !r.instance.finished());
+        quads.append(&mut self.extra);
         let to_scene = |p: [f32; 3]| {
             scene(
                 view_inverse
@@ -490,6 +515,7 @@ impl Effects {
                         blend,
                         repeat: true,
                         layer,
+                        depth_write: false,
                     })
                     .or_default();
                 for i in [0, 1, 2, 0, 2, 3] {
@@ -514,6 +540,7 @@ impl Effects {
                         blend,
                         repeat: false,
                         layer,
+                        depth_write: false,
                     })
                     .or_default();
                 for i in 0..3 {
@@ -541,82 +568,14 @@ impl Effects {
         layer: i8,
         to_scene: &impl Fn([f32; 3]) -> [f32; 3],
     ) {
-        // A depth-only draw writes no colour.
-        if d.depth_only {
-            return;
-        }
-        let Self {
-            models,
-            batches,
-            missing,
-            common,
-            ..
-        } = self;
-        let cached = models
-            .entry((Arc::as_ptr(dpd) as usize, d.model))
-            .or_insert_with(|| {
-                let m = dpd.models.get(&d.model)?;
-                let header = object_effect::omd_header(&dpd.bytes, m.hdr).ok()?;
-                let meshes = object_effect::omd_meshes(&dpd.bytes, m.hdr).ok()?;
-                Some((header, meshes))
-            });
-        let Some((header, meshes)) = cached.as_ref() else {
-            return;
+        let target = crate::fx_host::ModelTarget {
+            models: &mut self.models,
+            batches: &mut self.batches,
+            missing: &mut self.missing,
+            common: self.common.as_ref(),
+            label: "world map model",
         };
-        let vertex = |i: u16| -> Option<[f32; 3]> {
-            let v = match &d.vertices {
-                Some(o) => o.get(i as usize).copied(),
-                None => dpd.vertex(d.model, i),
-            }?;
-            let p = ::effect::math::apply(&d.a, [v[0] as f32, v[1] as f32, v[2] as f32, 1.]);
-            Some(to_scene([p[0], p[1], p[2]]))
-        };
-        let blend = Blend::of(model_alpha(header.alpha, d.mode));
-        let repeat = header.flags & 4 != 0;
-        let part = d.rgba.map(|c| c as f32 / 128.);
-        for mesh in meshes {
-            let texture = if mesh.textured {
-                let Some(t) = TexKey::pick(dpd, mask, common.as_ref(), mesh.tex0) else {
-                    let at = Arc::as_ptr(dpd) as usize;
-                    report_missing(missing, at, mesh.tex0, "world map model");
-                    continue;
-                };
-                Some(t)
-            } else {
-                None
-            };
-            let shift = texture.map_or(4, |t| t.tw as u32 + 4).min(31);
-            // The mesh's triangles follow the batch's earlier ones, as they
-            // did when each mesh made its own batch first.
-            let batch = batches
-                .entry(BatchKey {
-                    texture,
-                    blend,
-                    repeat,
-                    layer,
-                })
-                .or_default();
-            for t in &mesh.triangles {
-                let [Some(a), Some(b), Some(c)] = t.index.map(vertex) else {
-                    continue;
-                };
-                for (k, point) in [a, b, c].iter().enumerate() {
-                    batch.positions.push(*point);
-                    let (u, v) = (t.uv[k][0] as i32, t.uv[k][1] as i32);
-                    let su = d.scroll[0] >> shift;
-                    let sv = d.scroll[1] >> (texture.map_or(4, |t| t.th as u32 + 4).min(31));
-                    batch.uvs.push([
-                        u.wrapping_add(su) as f32 / 4096.,
-                        v.wrapping_add(sv) as f32 / 4096.,
-                    ]);
-                    let c = t.colour[k];
-                    let o: [f32; 4] = std::array::from_fn(|i| {
-                        ((c[i] as f32 / 255.) * part[i]).min(1.) * (255. / 128.)
-                    });
-                    batch.colors.push(o);
-                }
-            }
-        }
+        crate::fx_host::model(target, dpd, mask, d, layer, to_scene);
     }
 
     fn image(&mut self, key: TexKey, repeat: bool, images: &mut Assets<Image>) -> Handle<Image> {

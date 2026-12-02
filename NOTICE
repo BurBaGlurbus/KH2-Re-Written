@@ -156,6 +156,34 @@ No code or data from that project is copied. It was reviewed and used only as a
 cross-check for the variable-height jump and the Square-button moves (T105).
 The ported behaviour follows the decompiled exe routines cited in the code.
 
+Reading OpenKH mods (main/src/mods/openkh.rs, the BAR entry type names and
+the entry edits in data/src/mod_files.rs) follows OpenKH Metadata.cs,
+PatcherProcessor.cs (PatchBinarc, CopyFile and the asset filters) and Bar.cs
+at commit 41ac7b5fc542e92aa56b6b9b89973360877a5d96 under Apache-2.0 (T731).
+The code is written for this project in Rust, and no OpenKH mod or data is
+included. Writing messages for the `kh2msg` method (data/src/message_write.rs:
+the text syntax, the command names with their argument forms and the icon
+names) follows MsgSerializer.Text.cs, MsgSerializer.cs,
+InternationalSystemEncode.cs and Msg.cs at the same commit (T732).
+The game tables changed by the `listpatch` method (data/src/game_lists.rs:
+record layouts, field and enum member names, merge rules) follow BaseTable.cs,
+the record classes under OpenKh.Kh2/SystemData and OpenKh.Kh2/Battle, and
+PatchList in PatcherProcessor.cs at the same commit (T733).
+The other list types, the synthesis lists and spawn sets (data/src/game_lists.rs)
+follow the remaining record classes under OpenKh.Kh2 (SystemData, Pref, Battle,
+Mixdata, Ard/SpawnPoint.cs, Objentry, Slct, Localset, Jigsaw, Place, Soundinfo,
+Libretto) with PatchList, PatchSynth and PatchSpawnPoint; area scripts
+(data/src/area_script_write.rs) follow Ard/AreaDataScript.cs; the AI script
+assembler (data/src/bdscript_write.rs, its instruction table generated from
+BdxInstructionDescs.cs) follows OpenKh.Command.Bdxio (BdxScript.g4,
+BdxEncoder.cs, BdxAsciiModel.cs, BdxHeader.cs, BdxInstruction.cs); the picture
+writer (data/src/imgd_write.rs, with the PS2 swizzle tables) follows
+OpenKh.Imaging/PngImage.cs, Imgd.cs, Imgd.Create.cs, Imgz.cs and
+Ps2.Reform{4,8,32}.cs and Ps2.Repl.cs, all at the same commit (T734, T735).
+Where a changed file's HD pictures belong (data/src/hd_asset_scan.rs, and
+patched_pictures in data/src/mod_files.rs) follows OpenKh.Egs/EgsTools.cs
+(SDasset and ReplaceRemasteredAssets) at the same commit (T747).
+
 Multiplayer and everything from KINGDOM HEARTS III moved to the project
 Kingdom Hearts: Connected (T309), with their notices. This repository holds no
 code ported from kingdom-hearts-x-elden-ring and no KH3 data. Its earlier local

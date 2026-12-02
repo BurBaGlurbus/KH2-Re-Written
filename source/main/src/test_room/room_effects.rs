@@ -2,7 +2,18 @@
 //! victim rings, the effect sources read at load, the per-tick effect runner
 //! (`effects_tick`) and its presentation, and Sora's footstep dust.
 
-use super::*;
+use super::room_area::{RoomWorld, from_world, to_world};
+use super::room_config::{EffectConfig, Locator};
+use super::room_simulate::{bound_world, game_view};
+use super::room_state::{CameraRig, Game};
+use super::{drive_fx, drive_room, enemy_battle, rival, victim_hit, wall_hit, weapon_trail};
+use bevy::prelude::*;
+use data::object_effect;
+use data::probe_source::ProbeSource;
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::sync::Arc;
+use visual::sound;
 
 pub struct EffectSources {
     pub weapon: object_effect::Pax,
@@ -275,7 +286,7 @@ pub fn start_map_effects(
         }
         for (index, element) in pax.elements.iter().enumerate() {
             if element.group == bit {
-                game.fx_queue.push(drive_fx::Placed {
+                game.fx_state.fx_queue.push(drive_fx::Placed {
                     req: drive_fx::FxRequest {
                         pax: pax.clone(),
                         id: element.id,
@@ -363,20 +374,24 @@ pub fn effects_tick(
     mut sparks: ResMut<SparkRing>,
 ) {
     let tick = game.tick;
-    if std::mem::take(&mut game.weapon_pax_changed)
-        && let Some(pax) = game.weapon_pax.clone()
+    if std::mem::take(&mut game.body_display.weapon_pax_changed)
+        && let Some(pax) = game.body_display.weapon_pax.clone()
     {
         fx.weapon = Some(pax);
     }
     weapon_trail::tick(&mut game, fx.weapon.as_ref(), 0, None);
-    let second = game.weapon2_pax.clone();
+    let second = game.body_display.weapon2_pax.clone();
     weapon_trail::tick(&mut game, second.as_ref(), 1, None);
     // Another Sora swings his own trails (his state swapped in).
     let mut rivals = std::mem::take(&mut game.rivals);
     for r in &mut rivals {
         rival::swap(&mut game, r);
-        let first = game.weapon_pax.clone().or_else(|| fx.room_weapon.clone());
-        let second = game.weapon2_pax.clone();
+        let first = game
+            .body_display
+            .weapon_pax
+            .clone()
+            .or_else(|| fx.room_weapon.clone());
+        let second = game.body_display.weapon2_pax.clone();
         weapon_trail::tick(&mut game, first.as_ref(), 0, Some(r.slot));
         weapon_trail::tick(&mut game, second.as_ref(), 1, Some(r.slot));
         rival::swap(&mut game, r);
@@ -384,17 +399,19 @@ pub fn effects_tick(
     game.rivals = rivals;
     // The crowd of lasers' elements (FUN_14053a3f0 starts them as the crowd
     // is built, FUN_1403b6630 on its owner); they end with the crowd [I].
-    let crowd = game.laser_show.as_ref().map(|s| (s.0, s.1));
-    if crowd.map(|c| c.0) != game.laser_fx {
-        if game.laser_fx.take().is_some() {
-            game.fx_release.extend((0..4).map(|k| LASER_FX + k));
+    let crowd = game.screen_state.laser_show.as_ref().map(|s| (s.0, s.1));
+    if crowd.map(|c| c.0) != game.screen_state.laser_fx {
+        if game.screen_state.laser_fx.take().is_some() {
+            game.fx_state
+                .fx_release
+                .extend((0..4).map(|k| LASER_FX + k));
         }
         if let Some((actor, object)) = crowd
             && let Some(pax) = fx.enemy_paxes.get(&object).cloned()
         {
-            game.laser_fx = Some(actor);
+            game.screen_state.laser_fx = Some(actor);
             for (k, id) in LASER_ELEMENTS.into_iter().enumerate() {
-                game.fx_queue.push(drive_fx::Placed {
+                game.fx_state.fx_queue.push(drive_fx::Placed {
                     req: drive_fx::FxRequest {
                         pax: pax.clone(),
                         id,
@@ -411,7 +428,7 @@ pub fn effects_tick(
         }
     }
     let view = game_view(rig.camera.eye, rig.camera.look_at);
-    for request in std::mem::take(&mut game.effect_queue) {
+    for request in std::mem::take(&mut game.fx_state.effect_queue) {
         let (pax, element, world, label, bound) = match request {
             EffectRequest::Hit {
                 effect,
@@ -447,9 +464,11 @@ pub fn effects_tick(
                             .drive
                             .as_ref()
                             .and_then(|d| d.paxes.get(&d.shown).cloned()),
-                        HitContainer::Second => {
-                            game.weapon2_pax.clone().or_else(|| fx.weapon.clone())
-                        }
+                        HitContainer::Second => game
+                            .body_display
+                            .weapon2_pax
+                            .clone()
+                            .or_else(|| fx.weapon.clone()),
                         HitContainer::Weapon => fx.weapon.clone(),
                         HitContainer::Pax(p) => Some(p),
                     };
@@ -504,16 +523,18 @@ pub fn effects_tick(
                 // sound. It plays at the victim's origin.
                 if object != PLAYER_OBJECT
                     && let Some(&bank) = fx.enemy_banks.get(&object)
-                    && let Some(id) = victim_hit::sound(bank, reaction, &mut game.victim_hits, key)
+                    && let Some(id) =
+                        victim_hit::sound(bank, reaction, &mut game.hit_state.victim_hits, key)
                 {
                     let at = game
+                        .actor_state
                         .actor_poses
                         .get(&key)
                         .map(|p| p.0.to_array())
                         .or(game.enemy.as_ref().map(|rt| rt.enemy.position));
                     match at {
-                        Some(at) => game.sound_at.push((id, "victim_hit", at)),
-                        None => game.sound_queue.push((id, "victim_hit")),
+                        Some(at) => game.sound_requests.sound_at.push((id, "victim_hit", at)),
+                        None => game.sound_requests.sound_queue.push((id, "victim_hit")),
                     }
                 }
                 continue;
@@ -530,7 +551,10 @@ pub fn effects_tick(
                 let pax = if container.is_some() {
                     container
                 } else if second {
-                    game.weapon2_pax.clone().or_else(|| fx.weapon.clone())
+                    game.body_display
+                        .weapon2_pax
+                        .clone()
+                        .or_else(|| fx.weapon.clone())
                 } else {
                     fx.weapon.clone()
                 };
@@ -577,8 +601,8 @@ pub fn effects_tick(
                 if effect != 0
                     && let Some(row) = pax.by_category((1u64 << (32 + effect as u64 - 1)) | class)
                 {
-                    game.fx_fade.push((owner, VICTIM_FADE));
-                    game.fx_queue.push(drive_fx::Placed {
+                    game.fx_state.fx_fade.push((owner, VICTIM_FADE));
+                    game.fx_state.fx_queue.push(drive_fx::Placed {
                         req: drive_fx::FxRequest {
                             pax: pax.clone(),
                             id: row.id,
@@ -598,7 +622,7 @@ pub fn effects_tick(
                     continue;
                 };
                 let d = to_world(direction.to_array());
-                game.fx_queue.push(drive_fx::Placed {
+                game.fx_state.fx_queue.push(drive_fx::Placed {
                     req: drive_fx::FxRequest {
                         pax: pax.clone(),
                         id: element.id,
@@ -619,7 +643,7 @@ pub fn effects_tick(
                     fx.enemy_paxes.get(&object).cloned()
                 };
                 let Some(pax) = pax else { continue };
-                game.fx_queue.push(drive_fx::Placed {
+                game.fx_state.fx_queue.push(drive_fx::Placed {
                     req: drive_fx::FxRequest {
                         pax,
                         id,
@@ -636,7 +660,7 @@ pub fn effects_tick(
                     fx.enemy_paxes.get(&object).cloned()
                 };
                 let Some(pax) = pax else { continue };
-                game.fx_queue.push(drive_fx::Placed {
+                game.fx_state.fx_queue.push(drive_fx::Placed {
                     req: drive_fx::FxRequest {
                         pax,
                         id,
@@ -656,7 +680,7 @@ pub fn effects_tick(
                 let Some(pax) = fx.enemy.clone() else {
                     continue;
                 };
-                game.fx_queue.push(drive_fx::Placed {
+                game.fx_state.fx_queue.push(drive_fx::Placed {
                     req: drive_fx::FxRequest {
                         pax,
                         id: 2,
@@ -691,7 +715,7 @@ pub fn effects_tick(
                 });
                 let sparked = row.is_some();
                 if let Some((pax, id)) = row {
-                    game.fx_queue.push(drive_fx::Placed {
+                    game.fx_state.fx_queue.push(drive_fx::Placed {
                         req: drive_fx::FxRequest {
                             pax,
                             id,
@@ -718,7 +742,7 @@ pub fn effects_tick(
                     Some((pax, row, owner, guard_own))
                 });
                 if let Some((pax, row, owner, guard_own)) = guard_row {
-                    game.fx_queue.push(drive_fx::Placed {
+                    game.fx_state.fx_queue.push(drive_fx::Placed {
                         req: drive_fx::FxRequest {
                             pax,
                             id: row,
@@ -768,7 +792,7 @@ pub fn effects_tick(
         // positive id plays; 0 is "no sound". These sparks start with no
         // wait and stay where they start.
         if element.sound > 0 {
-            game.sound_at.push((
+            game.sound_requests.sound_at.push((
                 element.sound as u32,
                 "effect_se",
                 [world[3][0], world[3][1], world[3][2]],
@@ -820,6 +844,8 @@ pub fn effects_tick(
         reported,
         ..
     } = &mut *fx;
+    // The spread is only reported in the log's `effects_state` line.
+    let report = tick.is_multiple_of(10) && game.logging();
     let mut spread: Vec<(&'static str, f32)> = Vec::new();
     quads.clear();
     for r in running.iter_mut() {
@@ -827,17 +853,19 @@ pub fn effects_tick(
             r.instance.world = bound_world(position, yaw, element);
         }
         let drawn = r.instance.frame(&view, rng);
-        // Farthest quad centre from the instance origin (view space).
-        let o = ::effect::math::apply(&view, r.instance.world[3]);
-        let far = drawn
-            .iter()
-            .map(|q| {
-                let c: [f32; 3] =
-                    std::array::from_fn(|i| q.corners.iter().map(|p| p[i]).sum::<f32>() / 4.);
-                ((c[0] - o[0]).powi(2) + (c[1] - o[1]).powi(2) + (c[2] - o[2]).powi(2)).sqrt()
-            })
-            .fold(0f32, f32::max);
-        spread.push((r.label, far));
+        if report {
+            // Farthest quad centre from the instance origin (view space).
+            let o = ::effect::math::apply(&view, r.instance.world[3]);
+            let far = drawn
+                .iter()
+                .map(|q| {
+                    let c: [f32; 3] =
+                        std::array::from_fn(|i| q.corners.iter().map(|p| p[i]).sum::<f32>() / 4.);
+                    ((c[0] - o[0]).powi(2) + (c[1] - o[1]).powi(2) + (c[2] - o[2]).powi(2)).sqrt()
+                })
+                .fold(0f32, f32::max);
+            spread.push((r.label, far));
+        }
         quads.extend(drawn);
         for &kind in &r.instance.unsupported {
             if !reported.contains(&kind) {
@@ -853,7 +881,7 @@ pub fn effects_tick(
     );
     running.retain(|r| !r.instance.finished());
     *view_inverse = Mat4::from_cols_array_2d(&view).inverse();
-    if tick.is_multiple_of(10) && !running.is_empty() && game.logging() {
+    if report && !running.is_empty() {
         game.event(serde_json::json!({"event":"effects_state","tick":tick,"running":running.len(),
             "parts":running.iter().map(|r| r.instance.live_parts()).sum::<usize>(),"quads":quads.len(),
             "spread":spread}));
@@ -865,10 +893,16 @@ pub fn effects_tick(
 /// Colours are PS2 gamma-space multipliers, converted to linear.
 pub fn present_effects(
     fx: Res<Effects>,
-    targets: Query<(&EffectMesh, &Mesh3d)>,
+    targets: Query<(Ref<EffectMesh>, &Mesh3d)>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
+    // The quads change once a tick: frames between ticks (over 60 FPS)
+    // would rebuild the same meshes.
+    let changed = fx.is_changed();
     for (target, handle) in &targets {
+        if !changed && !target.is_added() {
+            continue;
+        }
         let mut positions = Vec::new();
         let mut uvs = Vec::new();
         let mut colors = Vec::new();
@@ -917,14 +951,14 @@ pub fn dust_ground_bit(ground: u8) -> u8 {
 /// Frame trigger 19 (FUN_140424c60): the map's category element for this
 /// ground and foot starts at the foot, turned along Sora's heading.
 pub fn sora_dust(game: &mut Game) {
-    let key = (game.action_started, game.sora.player.action);
+    let key = (game.hit_state.action_started, game.sora.player.action);
     let looped = game.sora.player.motion_frame(&game.clips);
-    let from = match game.dust_scan {
+    let from = match game.sound_state.dust_scan {
         Some((s, a, f)) if (s, a) == key && f <= looped => Some(f),
         _ => None,
     };
-    game.dust_scan = Some((key.0, key.1, looped));
-    let (Some(pax), RoomWorld::Map(map)) = (game.map_pax.clone(), &game.world) else {
+    game.sound_state.dust_scan = Some((key.0, key.1, looped));
+    let (Some(pax), RoomWorld::Map(map)) = (game.fx_state.map_pax.clone(), &game.world) else {
         return;
     };
     let bit = dust_ground_bit(map.floor_ground());
@@ -941,7 +975,7 @@ pub fn sora_dust(game: &mut Game) {
             continue;
         };
         let heading = to_world([game.sora.player.yaw.sin(), 0., game.sora.player.yaw.cos()]);
-        game.fx_queue.push(drive_fx::Placed {
+        game.fx_state.fx_queue.push(drive_fx::Placed {
             req: drive_fx::FxRequest {
                 pax: pax.clone(),
                 id: element.id,

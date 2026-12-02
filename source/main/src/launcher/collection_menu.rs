@@ -62,7 +62,7 @@ pub enum Cue {
 /// `KH2RW_MENU_SOUND_LOG`: each menu sound played and the output's peak.
 fn sound_log() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("KH2RW_MENU_SOUND_LOG").is_some())
+    *ON.get_or_init(|| visual::env::is_set("KH2RW_MENU_SOUND_LOG"))
 }
 
 /// Which layout file.
@@ -75,6 +75,9 @@ pub enum Sheet {
     /// `win_count.l2d`: the Game Settings overlay's countdown question
     /// (CResolutionConfirmMenu), read with the extras.
     Count,
+    /// `calibration.l2d`: Button Calibration (CPadCalibration,
+    /// FUN_1404ed550), read with the extras.
+    Calibration,
 }
 
 /// A sheet that was not read: no layouts, so nothing is drawn from it.
@@ -109,6 +112,7 @@ struct Loaded {
     settings: L2d,
     initial: L2d,
     count: Option<L2d>,
+    calibration: Option<L2d>,
     pages: Vec<((Sheet, usize), Page)>,
     font: MenuFont,
     font_page: Page,
@@ -128,6 +132,7 @@ pub struct Art {
     pub settings: L2d,
     pub initial: L2d,
     pub count: Option<L2d>,
+    pub calibration: Option<L2d>,
     sheets: HashMap<(Sheet, usize), usize>,
     font: MenuFont,
     font_sheet: usize,
@@ -228,6 +233,7 @@ impl CollectionMenu {
                 settings: loaded.settings,
                 initial: loaded.initial,
                 count: loaded.count.take(),
+                calibration: loaded.calibration.take(),
                 sheets,
                 font: loaded.font,
                 font_sheet,
@@ -587,6 +593,7 @@ impl Art {
             Sheet::Settings => &self.settings,
             Sheet::Initial => &self.initial,
             Sheet::Count => self.count.as_ref().unwrap_or(&NO_SHEET),
+            Sheet::Calibration => self.calibration.as_ref().unwrap_or(&NO_SHEET),
         }
     }
 
@@ -855,6 +862,15 @@ fn read(root: &Path, lang: &str, extras: bool) -> Result<Loaded, String> {
     } else {
         None
     };
+    // Button Calibration's page (CPadCalibration's `calibration.l2d`), with
+    // the extras.
+    let calibration = if extras {
+        layout("calibration.l2d", Sheet::Calibration, &[0])
+            .inspect_err(|e| eprintln!("Settings menu calibration unavailable: {e}"))
+            .ok()
+    } else {
+        None
+    };
     let inf = payload(&format!("{lang}/font/menufont.inf"))?;
     let cod = payload(&format!("{lang}/font/menufont.cod"))?;
     let font = data::menu_font::read(&inf, &cod).map_err(|e| format!("menufont: {e}"))?;
@@ -887,6 +903,7 @@ fn read(root: &Path, lang: &str, extras: bool) -> Result<Loaded, String> {
                         rate: pcm.rate,
                         samples: pcm.samples.into(),
                         loop_frames: None,
+                        bus: sound.bus,
                     },
                     sound.volume,
                 ))
@@ -924,6 +941,7 @@ fn read(root: &Path, lang: &str, extras: bool) -> Result<Loaded, String> {
         settings,
         initial,
         count,
+        calibration,
         pages,
         font,
         font_page,

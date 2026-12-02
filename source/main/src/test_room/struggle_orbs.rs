@@ -5,7 +5,10 @@
 //! FUN_14040ff50), whose count gains one. Count 0 is Sora's, count 1 the
 //! opponent's (`~(+0x6c8 >> 7) & 1`: the leader bit). [Not built] The orbs
 //! are not drawn.
-use super::*;
+use super::room_area::RoomWorld;
+use super::room_state::Game;
+use super::{enemy_gallery, enemy_script};
+use player::World;
 use player::enemy_prizes::Orb;
 
 /// The objentry of `PRIZE_TT`.
@@ -150,7 +153,7 @@ fn tick_orbs(
 /// The room's step for the orbs, after the hits: Sora reaches them unless he
 /// is down or reeling (motions 10..=39); then the opponents still standing.
 pub fn step(game: &mut Game, actors: &[enemy_gallery::GalleryActor], tick: u64) {
-    if !game.struggle_prize || game.struggle_orbs.is_empty() {
+    if !game.battle_rules.struggle_prize || game.battle_rules.struggle_orbs.is_empty() {
         return;
     }
     let player = &game.sora.player;
@@ -166,12 +169,12 @@ pub fn step(game: &mut Game, actors: &[enemy_gallery::GalleryActor], tick: u64) 
         .filter(|b| b.brain.alive())
         .map(|b| b.brain.position())
         .collect();
-    let mut orbs = std::mem::take(&mut game.struggle_orbs);
+    let mut orbs = std::mem::take(&mut game.battle_rules.struggle_orbs);
     let mut sounds = Vec::new();
     let lift = game.magic.as_ref().map_or(85., |m| m.src.body_lift);
     let taken = tick_orbs(&mut orbs, &game.world, sora, &opponents, lift, &mut sounds);
-    game.sound_at.extend(sounds);
-    game.struggle_orbs = orbs;
+    game.sound_requests.sound_at.extend(sounds);
+    game.battle_rules.struggle_orbs = orbs;
     for side in taken {
         game.event(serde_json::json!({"event":"struggle_orb_taken","tick":tick,"side":side}));
     }

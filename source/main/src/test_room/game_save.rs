@@ -6,15 +6,25 @@
 //!
 //! The room keeps the same numbers on its own objects (Sora's vitals, the
 //! camp, the party's records), so each is written out and read back here.
-use super::*;
+use super::camp_load::ELEMENT_ITEMS;
+use super::camp_menu::CampRes;
+use super::room_area::AreaRes;
+use super::room_state::Game;
+use super::{drive_room, party_room, second_deck};
 use ::area::progress::Progress;
 use ::area::world_state::WorldRecord;
+use bevy::prelude::*;
 use data::item_table::Item;
+use player::combat;
 use save::{
     data::SaveData,
     slots::field,
     state::{self, FormRecord, Persistent, Record, read_bits, write_bits},
 };
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use visual::pause_menu;
+use visual::pause_menu::journal;
 
 /// What the room keeps for the save: the image it started from, the item
 /// table a stock is stored by, the play time up to this run and the world
@@ -183,7 +193,7 @@ pub fn strip_departing(game: &mut Game, old: &[u8; 4], new: &[u8; 4]) {
             strip(&mut m.save);
         }
     }
-    if let Some(r) = game.reserve.as_mut()
+    if let Some(r) = game.party_state.reserve.as_mut()
         && left.contains(&character_type(r.character))
     {
         strip(&mut r.save);
@@ -696,8 +706,8 @@ fn world_map_request(game: &Game) -> Option<Vec<String>> {
 /// enters), so choosing it does not wait for the load.
 pub fn world_map_ahead(game: &Game, c: &CampRes, area: Option<&AreaRes>) {
     if !crate::host::active()
-        || (game.autoplay.is_some() && !crate::save_files::chain_test())
-        || std::env::var_os("KH2RW_WM_NO_AHEAD").is_some()
+        || (game.unattended.autoplay.is_some() && !crate::save_files::chain_test())
+        || visual::env::is_set("KH2RW_WM_NO_AHEAD")
     {
         return;
     }
@@ -728,8 +738,8 @@ pub fn jump_to_world_map(game: &mut Game, c: &CampRes, area: Option<&AreaRes>) {
     {
         eprintln!("Save dump rejected: {e}");
     }
-    game.limit = Some(tick);
-    if game.autoplay.is_some() && !crate::save_files::chain_test() {
+    game.limits.limit = Some(tick);
+    if game.unattended.autoplay.is_some() && !crate::save_files::chain_test() {
         return;
     }
     if let Err(e) = crate::save_files::write_handoff(&image) {
@@ -751,7 +761,7 @@ pub fn jump_to_field(
     area: Option<&AreaRes>,
     (world, number, entrance): (u8, u8, u8),
 ) {
-    game.door_out = None;
+    game.world_signals.door_out = None;
     let mut image = capture(game, c, area);
     image.set_u8(field::WORLD, world);
     image.set_u8(field::AREA, number);
@@ -763,7 +773,7 @@ pub fn jump_to_field(
     {
         eprintln!("Save dump rejected: {e}");
     }
-    game.limit = Some(tick);
+    game.limits.limit = Some(tick);
     let args = game.save.args.clone();
     let config = ::area::progress::WORLDS
         .get(world as usize)
@@ -773,7 +783,7 @@ pub fn jump_to_field(
                 .map_err(|e| eprintln!("The next world could not start: {e}"))
                 .ok()
         });
-    let started = (game.autoplay.is_none() || crate::save_files::chain_test())
+    let started = (game.unattended.autoplay.is_none() || crate::save_files::chain_test())
         && crate::save_files::write_handoff(&image).is_ok()
         && match (args.first(), args.get(1), &config) {
             (Some(root), Some(manifest), Some(config)) => crate::save_files::start_next(vec![
@@ -799,7 +809,7 @@ pub fn jump_to_field(
 /// (`jump_to_field`): the save image, stock and all, goes to `--save-dump`
 /// and the run stops, so a later run can start there with `--load-image`.
 pub fn tour_field_jump(tick: u64) -> Option<(u8, u8, u8)> {
-    let v = std::env::var("KH2RW_TOUR_FIELD_JUMP").ok()?;
+    let v = visual::env::var("KH2RW_TOUR_FIELD_JUMP").map(str::to_owned)?;
     let mut parts = v.split(':').map(|p| p.trim().parse::<u64>().ok());
     if parts.next()?? != tick {
         return None;
@@ -819,7 +829,7 @@ pub fn capture(game: &Game, c: &CampRes, area: Option<&AreaRes>) -> SaveData {
         write_progress(a.source.progress(), &mut p, &mut d);
     }
     // FUN_1403a8b10 case 0x37: the save point's own world and area.
-    if let Some((world, area)) = game.save_place {
+    if let Some((world, area)) = game.menu_asks.save_place {
         p.world = world;
         p.area = area;
     }
@@ -862,7 +872,7 @@ pub fn capture(game: &Game, c: &CampRes, area: Option<&AreaRes>) -> SaveData {
         record.max_hp = v.target.max_hp.clamp(0, 255) as u8;
     }
     if let Some(r) = row {
-        let gear = game.gear;
+        let gear = game.sora_record.gear;
         record.strength = over(v.attacker.strength - i32::from(gear.strength), r.strength);
         record.magic = over(v.attacker.magic - i32::from(gear.magic), r.magic);
         record.defense = over(v.target.defense - i32::from(gear.defense), r.defense);
@@ -898,7 +908,7 @@ pub fn capture(game: &Game, c: &CampRes, area: Option<&AreaRes>) -> SaveData {
             };
         }
     }
-    if let Some(m) = &game.reserve
+    if let Some(m) = &game.party_state.reserve
         && let Some(r) = p.records.get_mut(m.character as usize - 1)
     {
         let level = r.level.max(1);
@@ -1204,10 +1214,10 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
         return;
     }
     game.config_flags = p.config;
-    game.shortcuts = p.shortcuts;
+    game.sora_record.shortcuts = p.shortcuts;
     let r = p.records[0];
     let equipment = equipment_of(&r);
-    game.ability_slots = r.abilities.to_vec();
+    game.sora_record.ability_slots = r.abilities.to_vec();
     game.sora.vitals.level = r.level.max(1);
     let row = level_row(game, r.level);
     let g = &mut *game;
@@ -1247,8 +1257,8 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
     player.drive.max = max;
     sandbox_drive(&mut player.drive, story_max);
     // The numbers above stand without the equipment: `refresh_gear` adds it.
-    g.gear = player::equipment_stats::Totals::start(0, 0, 0, 0);
-    g.equipment = equipment.clone();
+    g.sora_record.gear = player::equipment_stats::Totals::start(0, 0, 0, 0);
+    g.sora_record.equipment = equipment.clone();
     if let Some(d) = g.drive.as_mut() {
         for f in 1..=6u8 {
             let saved = p.forms[f as usize - 1];
@@ -1285,13 +1295,13 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
         }
         m.dont_charge = p.no_charge as u8;
         // FUN_1403f2290 after the levels' rebuild.
-        g.shortcuts = m.current_shortcuts(g.shortcuts);
+        g.sora_record.shortcuts = m.current_shortcuts(g.sora_record.shortcuts);
     }
     let Game {
         party,
-        ability_source,
-        party_reload,
-        party_limits,
+        limits: crate::test_room::room_state::Limits { party_limits, .. },
+        sora_record: crate::test_room::room_state::SoraRecord { ability_source, .. },
+        party_state: crate::test_room::room_state::PartyState { party_reload, .. },
         ..
     } = g;
     for m in party.iter_mut() {
@@ -1309,7 +1319,7 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
             party_room::start_reweapon(src, party_limits, m);
         }
     }
-    let slots = game.ability_slots.clone();
+    let slots = game.sora_record.ability_slots.clone();
     drive_room::rebuild_abilities(game, Some(&slots));
     party_room::follow_party_table(game, p.world);
     let event = serde_json::json!({"event":"save_applied","world":p.world,"area":p.area,
@@ -1350,8 +1360,8 @@ impl<'a> CampContext<'a> {
         Self {
             items: &game.save.items,
             levels: game.enemy.as_ref().map_or(&[], |rt| &rt.sora_levels),
-            weapon_abilities: &game.ability_source.equipment_abilities,
-            limits: game.second_deck.as_ref().map_or(&[], |d| &d.limits),
+            weapon_abilities: &game.sora_record.ability_source.equipment_abilities,
+            limits: game.limits.second_deck.as_ref().map_or(&[], |d| &d.limits),
             exp: game
                 .enemy
                 .as_ref()

@@ -29,15 +29,11 @@ fn invalid(why: &str) -> io::Error {
 }
 
 fn u16_at(b: &[u8], o: usize) -> io::Result<u16> {
-    b.get(o..o + 2)
-        .map(|s| u16::from_le_bytes([s[0], s[1]]))
-        .ok_or_else(|| invalid("CTD record short"))
+    crate::bytes::or_invalid(crate::bytes::u16_le(b, o), "CTD record short")
 }
 
 fn u32_at(b: &[u8], o: usize) -> io::Result<u32> {
-    b.get(o..o + 4)
-        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
-        .ok_or_else(|| invalid("CTD record short"))
+    crate::bytes::or_invalid(crate::bytes::u32_le(b, o), "CTD record short")
 }
 
 pub fn read(bytes: &[u8]) -> io::Result<Ctd> {

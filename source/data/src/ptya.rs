@@ -31,10 +31,7 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 fn u32_at(bytes: &[u8], at: usize) -> io::Result<u32> {
-    bytes
-        .get(at..at + 4)
-        .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
-        .ok_or_else(|| invalid("truncated PTYA word"))
+    crate::bytes::or_invalid(crate::bytes::u32_le(bytes, at), "truncated PTYA word")
 }
 
 pub fn read_table(bytes: &[u8]) -> io::Result<PtyaTable> {

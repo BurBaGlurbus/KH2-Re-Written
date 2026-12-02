@@ -30,6 +30,18 @@ struct BrainEnv<'a> {
     fx: &'a BrainFx,
     /// The object's own collider id (its collision meshes, CB+0x80).
     own_collider: Option<u32>,
+    /// The object and its posed bones, place and heading (`OwnPose`).
+    own_pose: Option<(u32, &'a OwnPose)>,
+}
+
+/// A battle actor's bones as the host last posed them (one tick old when
+/// the script runs), with the place and heading they were posed at: what
+/// FUN_1403b50f0 reads of the object's own skeleton.
+#[derive(Clone, Debug)]
+pub struct OwnPose {
+    pub bones: super::enemy_combat::ActorBones,
+    pub position: glam::Vec3,
+    pub yaw: f32,
 }
 
 /// Effect keys of a summon's script effects (above the limits' and the
@@ -51,6 +63,13 @@ pub struct BrainFx {
     pub key_base: u64,
     /// Handle -> (effect key, tick asked for).
     handles: std::collections::HashMap<u32, (u64, u64)>,
+    /// Handle -> the object whose effect list (obj+0x80, FUN_1402c6b30's
+    /// container) holds it, until `obj_effect_kill_all` empties the list.
+    lists: std::collections::HashMap<u32, u32>,
+    /// Handle -> where the effect started (scene frame): its position
+    /// until the room's effect update tracks it (the exe places an effect
+    /// as it starts it, so `effect_pos` a frame later is already there).
+    starts: std::collections::HashMap<u32, Vec3>,
     /// This brain's running effects after the room's last effect update.
     pub live: std::collections::HashMap<u64, player::magic::FxLive>,
     pub tick: u64,
@@ -59,6 +78,11 @@ pub struct BrainFx {
     /// The effect calls for the host, each with the object whose script
     /// made it.
     pub calls: Vec<(u32, player::magic::Fx)>,
+    /// Effects this script started on another object (no anchor of their
+    /// own): the key and this script's own anchor. FUN_1402c6b30 keeps the
+    /// caller's object (+0x50) on every element, bound or not, and its end
+    /// rule (flag 0x400: the object gone) reads it.
+    pub owners: Vec<(u64, player::magic::Anchor)>,
 }
 
 impl BrainFx {
@@ -80,7 +104,10 @@ impl BrainFx {
     }
     fn position(&self, handle: u32) -> Option<Vec3> {
         let &(key, _) = self.handles.get(&handle)?;
-        self.live.get(&key).filter(|l| l.tracked).map(|l| l.pos)
+        match self.live.get(&key) {
+            Some(l) if l.tracked => Some(l.pos),
+            _ => self.starts.get(&handle).copied(),
+        }
     }
 }
 
@@ -138,6 +165,11 @@ impl EnemyClips for NoClips {
 pub struct HostFacts {
     /// The battle flag (DAT_142a11404).
     pub battle: bool,
+    /// The scripts' message balloons and their states (handle 0: none),
+    /// for `method_message_is_end` (1:48).
+    pub balloons: [(u32, u8); 4],
+    /// The area's object budget left (`area_cost_rest`, 1:197).
+    pub area_cost_rest: f32,
     /// Sora is off the ground (`obj_is_air` on him).
     pub player_air: bool,
     /// Sora's form or summon time (sheet +0x1b4).
@@ -161,6 +193,8 @@ pub struct HostFacts {
     pub enemy_radius: f32,
     /// Sora cannot be damaged now (`obj_is_star`).
     pub player_star: bool,
+    /// SSTM +0x4c, the lock-on range (target search kind 4).
+    pub lock_range: Option<f32>,
     /// How far above his feet the centre of Sora's OBJ shape is (his
     /// bone 0x4001).
     pub player_centre: f32,
@@ -168,6 +202,8 @@ pub struct HostFacts {
     pub player_zone: Option<u32>,
     /// Sora's script window bits and range-26 state on this tick's frame.
     pub player_ranges: Option<(u8, Option<u16>)>,
+    /// Sora's motion holds range 13 on this tick's frame.
+    pub player_holds: Option<bool>,
     /// Sora's motion id (a capture's is the captor's slot) and whether it
     /// has played out.
     pub player_motion: Option<(u32, bool)>,
@@ -183,6 +219,9 @@ pub struct HostFacts {
     /// The first party member: where it stands, its heading and its
     /// character id ([`Env::partner`]).
     pub partner: Option<(Vec3, f32, u16)>,
+    /// The party members after the first, in the list's order (entries 1
+    /// and 2, [`Env::party_member`]).
+    pub party_rest: [Option<(Vec3, f32, u16)>; 2],
     /// A system tutorial window is open (DAT_142a16328, native 1:301).
     pub tutorial_open: bool,
     /// An event is current (DAT_142a11478, FUN_1403ac220): `event_is_exec`
@@ -217,14 +256,30 @@ impl Env for BrainEnv<'_> {
     fn tutorial_open(&self) -> bool {
         self.facts.tutorial_open
     }
+    fn service_value(&self, name: &'static str, _argument: i32) -> i32 {
+        match name {
+            // 1:197 FUN_14042e4d0: `(int)` the budget left.
+            "area_cost_rest" => self.facts.area_cost_rest as i32,
+            _ => 0,
+        }
+    }
+    fn message_state(&self, handle: u32) -> Option<u8> {
+        self.facts
+            .balloons
+            .iter()
+            .find(|(h, _)| *h == handle && handle != 0)
+            .map(|&(_, s)| s)
+    }
     fn event_running(&self) -> bool {
         self.facts.event_running
     }
     fn effect_active(&self, handle: u32) -> bool {
         self.fx.active(handle)
     }
+    /// The room keeps effects in its scene frame; scripts read the
+    /// engine's, (x, -y, -z), as `effect_set_pos` writes it the other way.
     fn effect_position(&self, handle: u32) -> Option<Vec3> {
-        self.fx.position(handle)
+        self.fx.position(handle).map(|p| [p[0], -p[1], -p[2]])
     }
     fn drive_time(&self) -> f32 {
         self.facts.drive_time
@@ -240,6 +295,9 @@ impl Env for BrainEnv<'_> {
     }
     fn player_motion_ranges(&self) -> Option<(u8, Option<u16>)> {
         self.facts.player_ranges
+    }
+    fn player_motion_holds(&self) -> Option<bool> {
+        self.facts.player_holds
     }
     fn player_motion(&self) -> Option<(u32, bool)> {
         self.facts.player_motion
@@ -383,6 +441,12 @@ impl Env for BrainEnv<'_> {
     fn partner(&self) -> Option<(Vec3, f32, u16)> {
         self.facts.partner
     }
+    fn party_member(&self, n: u32) -> Option<(Vec3, f32, u16)> {
+        match n {
+            0 => self.facts.partner,
+            n => *self.facts.party_rest.get(n as usize - 1)?,
+        }
+    }
     fn player_motion_pulses(&self) -> Option<u8> {
         self.facts.player_pulses
     }
@@ -483,11 +547,22 @@ impl Env for BrainEnv<'_> {
     fn player_invulnerable(&self) -> bool {
         self.facts.player_star
     }
+    fn lock_range(&self) -> Option<f32> {
+        self.facts.lock_range
+    }
     /// FUN_1403b50f0 for Sora: 0x4000 his origin, 0x4001 the centre of his
     /// first enabled OBJ shape, both with his rotation, in the script's
     /// (engine) frame: the scene's (x, -y, -z) and the engine heading
     /// pi - yaw. [U] His skeleton's own bones are not handed over.
     fn bone_matrix(&self, object: u32, bone: u32) -> Option<[f32; 16]> {
+        // The object's own skeleton: its origin (0x4000) or a posed bone.
+        if let Some((own, pose)) = self.own_pose
+            && own == object
+            && object != PLAYER_OBJECT
+        {
+            let code = i32::try_from(bone).ok()?;
+            return super::enemy_combat::mesh_matrix(code, &pose.bones, pose.position, pose.yaw);
+        }
         let lift = match (object, bone) {
             (PLAYER_OBJECT, 0x4000) => 0.,
             (PLAYER_OBJECT, 0x4001) => self.facts.player_centre,
@@ -526,6 +601,9 @@ pub struct ScriptAttack {
     pub serial: u64,
     pub id: i32,
     pub extra: i32,
+    /// The combo group the script gave `attack_new` (its third argument,
+    /// often one `attack_new_combo_group` handed out); negative for none.
+    pub group: i32,
     pub position: Vec3,
     pub previous: Option<Vec3>,
     pub radius: f32,
@@ -632,6 +710,7 @@ pub fn script_attacks(world: &EnemyWorld) -> Vec<ScriptAttack> {
                 serial: a.serial,
                 id: a.param_id,
                 extra: a.param_extra,
+                group: a.group,
                 position: v(a.position),
                 previous: Some(v(a.previous)),
                 radius: a.current_radius(),
@@ -835,7 +914,19 @@ pub struct ScriptBrain {
     /// (`obj_reset_pos` / `obj_set_dir` on him; Marluxia's Lob Scythe
     /// puts him at the arena's centre before its capture).
     pub sora_placed: Option<Vec3>,
+    /// Party members the script placed (`obj_set_pos` and the like on a
+    /// member's stand-in): party list entry and place, for the host to
+    /// stand the member there.
+    pub members_placed: Vec<(u32, Vec3)>,
+    /// Their headings, and the motions the script started on them (entry,
+    /// slot, blend), told by each stand-in's motion serial against the one
+    /// it had before the tick.
+    pub members_faced: Vec<(u32, f32)>,
+    pub members_motions: Vec<(u32, usize, f32)>,
+    member_serials: Vec<(u32, enemy::world::ObjId, u64)>,
     pub sora_faced: Option<f32>,
+    /// `obj_sysjump` on Sora: the upward speeds of the falls to start.
+    pub sora_sysjumps: Vec<f32>,
     proxy_falling: bool,
     /// HP changes (`obj_add_hp`: delta) and MP charges
     /// (`obj_start_mpdrive`: the factor) the script made on Sora.
@@ -859,6 +950,8 @@ pub struct ScriptBrain {
     /// Its own collider id once its meshes joined the map (the host sets
     /// it): its body never meets them.
     pub collider: Option<u32>,
+    /// Its bones as the host last posed them (`set_own_pose`).
+    own_pose: Option<OwnPose>,
     /// What the host last logged the object riding (obj+0x9d8).
     pub ride_seen: Option<enemy::env::Riding>,
 }
@@ -1095,6 +1188,7 @@ impl ScriptBrain {
         }
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -1134,6 +1228,7 @@ impl ScriptBrain {
         self.world.rng.0 = rng.0;
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -1180,6 +1275,7 @@ impl ScriptBrain {
         self.world.rng.0 = rng.0;
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -1242,7 +1338,12 @@ impl ScriptBrain {
             sora_falls: Vec::new(),
             sora_jumps: Vec::new(),
             sora_placed: None,
+            members_placed: Vec::new(),
+            members_faced: Vec::new(),
+            members_motions: Vec::new(),
+            member_serials: Vec::new(),
             sora_faced: None,
+            sora_sysjumps: Vec::new(),
             proxy_falling: false,
             sora_hp: Vec::new(),
             sora_mpdrive: Vec::new(),
@@ -1253,6 +1354,7 @@ impl ScriptBrain {
             command_image: None,
             occ: Vec::new(),
             collider: None,
+            own_pose: None,
             ride_seen: None,
         }
     }
@@ -1273,6 +1375,7 @@ impl ScriptBrain {
         self.world.rng.0 = rng.0;
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -1385,6 +1488,7 @@ impl ScriptBrain {
         self.fx.fresh = self.world.effect_watermark();
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: Some(room),
             clips: ClipView {
                 base: &self.clips,
@@ -1428,6 +1532,24 @@ impl ScriptBrain {
         {
             self.world.partner_stand_in(at, yaw, character);
         }
+        for (n, _) in self.world.member_proxies.clone() {
+            if let Some(Some((at, yaw, character))) =
+                self.facts.party_rest.get(n as usize - 1).copied()
+            {
+                self.world.member_stand_in(n, at, yaw, character);
+            }
+        }
+        self.member_serials = self
+            .world
+            .partner_proxy
+            .map(|id| (0, id))
+            .into_iter()
+            .chain(self.world.member_proxies.iter().copied())
+            .filter_map(|(n, id)| {
+                let o = self.world.objects.get(id as usize)?.as_ref()?;
+                Some((n, id, o.sys.motion.serial))
+            })
+            .collect();
         self.object.tick(&mut self.world, &env);
         Self::keep_out_of_walls(&mut self.object, self.wall_radius, room);
         Self::tick_made(&mut self.world, &mut self.object, &env);
@@ -1529,6 +1651,7 @@ impl ScriptBrain {
     pub fn mark_attack_hit(&mut self, slot: usize) {
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -1669,14 +1792,25 @@ impl ScriptBrain {
         std::mem::take(&mut self.enemy_strikes)
     }
 
+    /// `attack_new_combo_group`'s counter (DAT_142a24afc): one counter in
+    /// the game for every attack's new group (FUN_1403cf490), so the room
+    /// hands its own in before the script runs and takes it back after.
+    pub fn combo_counter(&self) -> i32 {
+        self.world.combo_group as i32
+    }
+    pub fn set_combo_counter(&mut self, counter: i32) {
+        self.world.combo_group = counter as u32;
+    }
+
     /// The attacks the script applied to Sora directly, with their parameter
-    /// ids (an attack freed since is dropped).
-    pub fn take_strikes(&mut self) -> Vec<(usize, i32, i32, combat::StrikeFrom)> {
+    /// ids and combo group (an attack freed since is dropped).
+    pub fn take_strikes(&mut self) -> Vec<(usize, [i32; 3], combat::StrikeFrom)> {
         std::mem::take(&mut self.strikes)
             .into_iter()
             .filter_map(|slot| {
                 let a = self.world.attacks.get(slot)?.as_ref()?;
-                Some((slot, a.param_id, a.param_extra, attack_strike_from(a)))
+                let key = [a.param_id, a.param_extra, a.group];
+                Some((slot, key, attack_strike_from(a)))
             })
             .collect()
     }
@@ -1686,6 +1820,7 @@ impl ScriptBrain {
     pub fn mark_attack_reflected(&mut self, slot: usize) {
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -1888,6 +2023,7 @@ impl ScriptBrain {
         };
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -1932,6 +2068,7 @@ impl ScriptBrain {
                         } else {
                             let key = self.fx.key_base | u64::from(handle);
                             self.fx.handles.insert(handle, (key, self.fx.tick));
+                            self.fx.lists.insert(handle, object);
                             // [I] Bound to the brain's own root when it or its
                             // own object starts it; another object's effect
                             // starts where that object stands.
@@ -1939,8 +2076,14 @@ impl ScriptBrain {
                             let (bound, at) = if by == self.object.id {
                                 (self.fx.anchor, position)
                             } else {
+                                if let Some(own) = self.fx.anchor {
+                                    self.fx.owners.push((key, own));
+                                }
                                 (None, position.or_else(|| self.object_position(by)))
                             };
+                            if let Some(p) = at.or_else(|| self.object_position(by)) {
+                                self.fx.starts.insert(handle, p);
+                            }
                             self.fx
                                 .calls
                                 .push((object, player::magic::Fx::Start { key, id, bound, at }));
@@ -1955,6 +2098,7 @@ impl ScriptBrain {
                 Event::MotionEffect { object, id, handle } if self.fx.drawn => {
                     let key = self.fx.key_base | u64::from(handle);
                     self.fx.handles.insert(handle, (key, self.fx.tick));
+                    self.fx.lists.insert(handle, object);
                     let (bound, at) = if object == self.object.id {
                         (self.fx.anchor, None)
                     } else {
@@ -1983,6 +2127,47 @@ impl ScriptBrain {
                         _ => continue,
                     };
                     self.fx.calls.push((self.object.id, fx));
+                }
+                // 1:169 FUN_14042d650 -> FUN_1402c7340: the effect (its
+                // handle, the second argument) leaves the object's list.
+                Event::Service {
+                    name: "obj_effect_unbind",
+                    words,
+                    ..
+                } if self.fx.drawn => {
+                    if let Some(&(key, _)) = self.fx.handles.get(&words[1]) {
+                        self.fx
+                            .calls
+                            .push((self.object.id, player::magic::Fx::Unbind(key)));
+                    }
+                }
+                // 1:349 FUN_14042d690 -> FUN_1402c6490: every element of the
+                // object's effect list is killed (FUN_1402be8a0, as 0:51
+                // kills one) and the list emptied; an unbound element
+                // (obj_effect_unbind clears only its bit 0) is still in it.
+                // [U] The fade of an element's sound (+0x60, FUN_1401de500
+                // over 0x78 frames) is not carried out.
+                Event::Service {
+                    name: "obj_effect_kill_all",
+                    object: Some(object),
+                    ..
+                } if self.fx.drawn => {
+                    let mut listed: Vec<u32> = self
+                        .fx
+                        .lists
+                        .iter()
+                        .filter(|&(_, &by)| by == object)
+                        .map(|(&h, _)| h)
+                        .collect();
+                    listed.sort_unstable();
+                    for handle in listed {
+                        self.fx.lists.remove(&handle);
+                        if let Some(&(key, _)) = self.fx.handles.get(&handle) {
+                            self.fx
+                                .calls
+                                .push((self.object.id, player::magic::Fx::Kill(key)));
+                        }
+                    }
                 }
                 Event::Voice { id, arg, .. } => self.voices.push((id, arg)),
                 // FUN_1403b6170: the prize table row the script scatters
@@ -2111,8 +2296,18 @@ impl ScriptBrain {
                         name @ ("camera_watch"
                         | "func_screen_whiteout"
                         | "func_screen_whitein"
+                        | "screen_fadeout"
+                        | "screen_fadein"
                         | "camera_reset"
-                        | "obj_show_picture"),
+                        | "obj_show_picture"
+                        | "message_open"
+                        | "message_close"
+                        | "obj_star"
+                        | "camera_warp"
+                        | "friend_set_target"
+                        | "friend_add_warp_point"
+                        | "friend_invalidate_warp_point"
+                        | "friend_force_warp"),
                     object,
                     words,
                     ..
@@ -2140,6 +2335,15 @@ impl ScriptBrain {
                     object,
                     ..
                 } if object == Some(self.object.id) => self.occ.push(Occ::Clear),
+                // 6:0 camera_shake (FUN_1402c7b70 / FUN_1402c78b0) writes
+                // only two sine offsets, DAT_140abc620 / 624 (FUN_14015efb0).
+                // No code in the PC build reads them (T852: whole-code
+                // instruction and reference searches find only the writes),
+                // so the shake shows nothing on PC.
+                Event::Service {
+                    name: "camera_shake",
+                    ..
+                } => {}
                 Event::Service { name, .. } => {
                     self.services.insert(name);
                 }
@@ -2227,6 +2431,11 @@ impl ScriptBrain {
 
     pub fn position(&self) -> Vec3 {
         self.object.sys.position
+    }
+    /// An object camera of this script's world is the current event
+    /// (`World::camera_event`, FUN_1403db2f0 -> FUN_1403ad2d0).
+    pub fn camera_event_running(&self) -> bool {
+        self.world.camera_event.is_some()
     }
     /// The object has stop requests (+0x64c, FUN_1403baad0).
     pub fn stopped(&self) -> bool {
@@ -2360,6 +2569,11 @@ impl ScriptBrain {
             })
             .collect()
     }
+    /// The `unit_enable` / `unit_disable` calls since the last take, in
+    /// order: (spawn point id, enabled).
+    pub fn take_unit_requests(&mut self) -> Vec<(u32, bool)> {
+        std::mem::take(&mut self.world.unit_requests)
+    }
     /// Objects the script made of an entry `enemy_summon_entry` drew: each
     /// leaves this script's world (their entry, place and heading) to fight
     /// as an actor of its own.
@@ -2426,12 +2640,46 @@ impl ScriptBrain {
     pub fn yaw(&self) -> f32 {
         self.object.sys.yaw
     }
+    /// The host's pose of the object this tick, for the script's bone
+    /// queries next tick (`trap_obj_apply_bone_matrix`).
+    pub fn set_own_pose(&mut self, pose: OwnPose) {
+        self.own_pose = Some(pose);
+    }
+    /// Reaction class 5 (FUN_14040fbf0): the object is held by the pulling
+    /// volume `key` (see [`enemy::sysobj::Sysobj::magnet_hold`]).
+    pub fn magnet_hold(&mut self, key: u64, centre: Vec3, hold_spin: (f32, f32), body: Vec3) {
+        let clips = ClipView {
+            base: &self.clips,
+            captured: &self.captured,
+        };
+        self.object
+            .sys
+            .magnet_hold(key, centre, hold_spin, body, &clips);
+    }
+
+    /// The holding volume's centre this frame, or its end (FUN_1403d22d0):
+    /// the release in mode 0xe draws its rise from the engine's generator
+    /// (DAT_140783ca0 x 0x10dcd, `rand / 2^32 x 20`, FUN_14040fb60).
+    pub fn magnet_follow(&mut self, volumes: &[player::magic::Volume]) {
+        let Some(key) = self.object.sys.magnet.and_then(|m| m.key) else {
+            return;
+        };
+        match volumes.iter().find(|v| v.key == key) {
+            Some(v) => self.object.sys.magnet_follow(Some(v.centre), 0.),
+            None => {
+                let rise = self.world.engine_rng.step() as f32 * 2.328_306_4e-10 * 20.;
+                self.object.sys.magnet_follow(None, rise);
+            }
+        }
+    }
+
     /// FUN_1403d1730's last step for a hit on Sora: the attack's owner's
     /// OBJ_ATTACK (FUN_140410ce0) with Sora and the attack: a script attack
     /// object (`slot`) or a motion window's attack `param_id`.
     pub fn attack_reached_player(&mut self, slot: Option<usize>, param_id: i32) {
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2456,11 +2704,24 @@ impl ScriptBrain {
         if self.limit.is_some() || self.world.limit.is_some() {
             return;
         }
+        self.members_placed.append(&mut self.world.members_placed);
+        self.members_faced.append(&mut self.world.members_faced);
+        for (n, id, serial) in std::mem::take(&mut self.member_serials) {
+            if let Some(Some(o)) = self.world.objects.get(id as usize)
+                && o.sys.motion.serial != serial
+            {
+                self.members_motions
+                    .push((n, o.sys.motion.slot, o.sys.motion.blend));
+            }
+        }
         if let Some(p) = self.world.player_placed.take() {
             self.sora_placed = Some(p);
         }
         if let Some(y) = self.world.player_faced.take() {
             self.sora_faced = Some(y);
+        }
+        if let Some(up) = self.world.player_sysjump.take() {
+            self.sora_sysjumps.push(up);
         }
         if let Some(p) = self.world.player_proxy.as_mut() {
             self.sora_pushed.append(&mut p.sys.motion_queue);
@@ -2544,6 +2805,24 @@ impl ScriptBrain {
     /// The ENMP row `btlobj_set_sheet` bound (0 before any).
     pub fn sheet(&self) -> i32 {
         self.object.sys.sheet
+    }
+    /// The sheet's pools above pool 0 as (hp, max): the parts a boss's
+    /// `sheet_hp(n)` reads (the final ride's dragon breaks a part at 0).
+    pub fn part_pools(&self) -> Vec<(i32, i32)> {
+        self.object
+            .sys
+            .extra_pools
+            .iter()
+            .map(|p| (p.hp, p.max))
+            .collect()
+    }
+    /// [Tour setup] Leave the first part pool that still has HP at 1, for
+    /// one hit to break.
+    pub fn wear_next_part(&mut self) -> Option<usize> {
+        let pools = &mut self.object.sys.extra_pools;
+        let p = pools.iter().position(|p| p.hp > 0)?;
+        pools[p].hp = 1;
+        Some(p)
     }
     pub fn alive(&self) -> bool {
         !self.object.sys.gone && !self.object.acts.locked()
@@ -2633,6 +2912,7 @@ impl ScriptBrain {
     ) -> Option<i32> {
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2721,6 +3001,7 @@ impl ScriptBrain {
     pub fn hit_made(&mut self, id: u32, hit: &enemy::damage::Hit<'_>) -> Option<i32> {
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2746,6 +3027,7 @@ impl ScriptBrain {
     pub fn reflect(&mut self, motion: usize, back: f32) {
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2812,6 +3094,7 @@ impl ScriptBrain {
     pub fn mark_attack_hit_on(&mut self, slot: usize, target: u32) {
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2851,6 +3134,7 @@ impl ScriptBrain {
         }
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2917,6 +3201,7 @@ impl ScriptBrain {
     pub fn start_act(&mut self, name: &[u8]) {
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,
@@ -2959,6 +3244,7 @@ impl ScriptBrain {
         self.object.sys.hp = 0;
         let env = BrainEnv {
             own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
             room: None,
             clips: ClipView {
                 base: &self.clips,

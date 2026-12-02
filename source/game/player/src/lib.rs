@@ -33,6 +33,7 @@ pub mod party_motion;
 pub mod party_roster;
 pub mod party_spell;
 pub mod party_style;
+pub mod party_warp;
 pub mod pearl;
 pub mod player_class;
 pub mod ptya;
@@ -148,6 +149,9 @@ pub struct Clip {
     /// Range trigger 31 (obj+0x18c bit 25): the object cannot be pushed
     /// (FUN_1403ba7d0).
     pub fixed: Vec<(u32, u32)>,
+    /// Range trigger 29 (obj+0x18c bit 23): the object may not step off an
+    /// edge (FUN_1403bab20).
+    pub no_edge: Vec<(u32, u32)>,
     /// Range trigger 28: turn toward the target by up to `deg` per tick.
     pub turn_to_target: Vec<(u32, u32, f32)>,
     /// Frame trigger 21: turn toward the target by up to `deg` at a tick.
@@ -566,6 +570,44 @@ pub trait World {
             on_floor: false,
         }
     }
+
+    /// [`World::collide`] for a body standing on an object's mesh:
+    /// FUN_1403b9090 takes the ride's displacement (FUN_14040a0a0, `carry`)
+    /// apart from the move and the push, and adds it only after a grounded
+    /// move is turned into the floor plane. A world without object meshes
+    /// adds it to the move. `refuse_edges`: FUN_1403bab20 answers yes for
+    /// the body itself (a motion range 0x1d, a battle object's knock-slide);
+    /// a world without the executable's solver ignores it.
+    #[allow(clippy::too_many_arguments)]
+    fn collide_riding(
+        &self,
+        start: Vec3,
+        displacement: Vec3,
+        carry: Vec3,
+        airborne: bool,
+        refuse_edges: bool,
+        body: &Body,
+    ) -> Collided {
+        let _ = refuse_edges;
+        let d = [0, 1, 2].map(|i| displacement[i] + carry[i]);
+        self.collide(start, d, airborne, body)
+    }
+
+    /// The last solve's floor came from an object's mesh (CB+0x78), the
+    /// landing's included. FUN_1403b9090 runs every tick, so a body standing
+    /// still there is still solved: that solve names the mesh ridden
+    /// (FUN_140409e70) and carries the body on the next one. A world without
+    /// object meshes never has one.
+    fn last_floor_on_object(&self) -> bool {
+        false
+    }
+
+    /// The last solve's edge probe (FUN_1403bab20 -> FUN_1403ba750) found no
+    /// floor, so the move was dropped and only the ride kept; a battle
+    /// object's knock-slide then ends (+0xd24..+0xd30 cleared).
+    fn last_edge_refused(&self) -> bool {
+        false
+    }
 }
 
 /// The ledge hang in progress (`YS::ACTION_HANG`).
@@ -622,6 +664,8 @@ pub struct Player {
     pub blend: f32,
     /// Combo counters obj+0xd74 / +0xd75.
     pub combo: ptya::Combo,
+    /// Attack records the rewrite holds back (`ptya::State::blocked`).
+    pub blocked_records: Vec<u8>,
     /// obj+0x120 bit 25: the last attack connected (set by a hit or a
     /// clash, cleared when an attack starts).
     pub connected: bool,
@@ -694,6 +738,21 @@ pub struct Player {
     /// summed into the movement by FUN_1403b89a0 before collision); taken
     /// once.
     pub push: [f32; 3],
+    /// The rewrite's move runner holds Sora's height: a created attack with
+    /// an up or down push plays, from its first such push to its motion's
+    /// end. A rising push then lifts a ground attack off the floor as a
+    /// climbing root does, and gravity holds as under a no-gravity range.
+    /// The game's own moves never set it. [rewrite design]
+    pub move_hover: bool,
+    /// The ridden mesh's carry for the next tick (FUN_14040a0a0, the fourth
+    /// argument of FUN_1403b9090): kept apart from the move and the push so
+    /// that it joins the move after the floor projection and stays out of
+    /// a walk-off's velocity; taken once.
+    pub ride_carry: [f32; 3],
+    /// The last solve stood the body on an object's mesh
+    /// ([`World::last_floor_on_object`]): a still body there is solved
+    /// every tick.
+    pub(crate) on_object: bool,
     /// Lion Sora's dash numbers: set while the body is kind 7 (P_LK100),
     /// None otherwise.
     pub lion_tuning: Option<lion::Tuning>,
@@ -852,6 +911,7 @@ impl Player {
             played_armed: false,
             blend: 0.,
             combo: ptya::Combo::default(),
+            blocked_records: Vec::new(),
             connected: false,
             abilities: abilities::Abilities::default(),
             mp_charging: false,
@@ -880,6 +940,9 @@ impl Player {
             scripted_air: false,
             hang: None,
             push: [0.; 3],
+            move_hover: false,
+            ride_carry: [0.; 3],
+            on_object: false,
             lion_tuning: None,
             lion: None,
             merman_tuning: None,
@@ -1089,6 +1152,17 @@ impl Player {
             .iter()
             .filter(|w| (16..=19).contains(&w.2) && (w.0..=w.1).contains(&frame))
             .fold(0, |bits, w| bits | 1 << (w.2 - 16))
+    }
+
+    /// Motion range 13 on the current frame (+0x18c bit 15): an object
+    /// attached to him with flag bit 0 stays only while it holds
+    /// (FUN_1403b4980). M_EX770's robot rides his captures 253-256 on it.
+    pub fn holds_attached(&self, clips: &Clips) -> bool {
+        let frame = self.motion_frame(clips);
+        self.clip(clips)
+            .windows
+            .iter()
+            .any(|w| w.2 == 13 && (w.0..=w.1).contains(&frame))
     }
 
     /// Motion range 20 (FUN_14040d810 case 0x14): a command offered on the

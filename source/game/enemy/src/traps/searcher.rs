@@ -114,6 +114,11 @@ pub(super) fn shapes(ctx: &mut Ctx<'_>, id: ObjId) -> Vec<(u32, Vec3)> {
         .collect()
 }
 
+/// [`posed`] for the target searches: group, centre and radius.
+pub(super) fn posed_shapes(ctx: &mut Ctx<'_>, id: ObjId) -> Vec<(u32, Vec3, f32)> {
+    posed(ctx, id)
+}
+
 /// The TARGET shapes of an object with their radii: the host's posed ones
 /// (FUN_1403c9c00), else one at the position with no radius.
 fn posed(ctx: &mut Ctx<'_>, id: ObjId) -> Vec<(u32, Vec3, f32)> {

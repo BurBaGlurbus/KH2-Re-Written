@@ -2,6 +2,8 @@
 //! heals and the claw probe.
 
 use super::*;
+use crate::test_room::room_effects::HitVictim;
+use player::combat;
 
 /// What a hit did to a member, for the log.
 pub(super) struct Taken {
@@ -174,7 +176,8 @@ pub fn receive<W: player::World>(
     effect_queue: &mut Vec<EffectRequest>,
     log: &mut Option<File>,
 ) -> Option<Reflect> {
-    if m.stored {
+    // FUN_1403d65a0: no hit while the guard frames (+0xd70) run.
+    if m.stored || m.guard_frames > 0. {
         return None;
     }
     let bodies = m.bodies();
@@ -235,10 +238,13 @@ pub fn receive<W: player::World>(
                 effect: rows[0].hit_effect,
                 own: rows[0].refact_self == 2,
                 guard: Some((guarding.hit_effect, guarding.refact_self == 2)),
-                member: kind
-                    .pax
-                    .clone()
-                    .map(|pax| (pax, super::MEMBER_VICTIM_OWNER.wrapping_add(index as u8))),
+                member: kind.pax.clone().map(|pax| {
+                    (
+                        pax,
+                        crate::test_room::room_effects::MEMBER_VICTIM_OWNER
+                            .wrapping_add(index as u8),
+                    )
+                }),
                 element: if recoil { 12 } else { 13 },
                 at: contact,
             });

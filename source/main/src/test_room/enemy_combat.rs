@@ -30,7 +30,8 @@ pub struct EnmpSheets {
 
 impl enemy::world::SheetSource for EnmpSheets {
     fn sheet(&self, id: i32) -> Option<enemy::world::Sheet> {
-        let e = battle_tables::enemy_or_fallback(&self.enmp, u16::try_from(id).ok()?).ok()?;
+        let id = crate::mods::enemy_stand_in(u16::try_from(id).ok()?);
+        let e = battle_tables::enemy_or_fallback(&self.enmp, id).ok()?;
         let level = if e.level == 0 {
             self.battle_level
         } else {
@@ -422,10 +423,11 @@ impl EnemyCombat {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let spheres = camera_spheres(&collision);
+        let spheres = camera_spheres(&collision, bones);
         let battle = super::enemy_prepare::read(source, "00battle.bin")?;
-        let enemy = battle_tables::enemy(payload(&battle, b"enmp")?, binding.enmp_id)
-            .map_err(|e| e.to_string())?;
+        let enmp_id = crate::mods::enemy_stand_in(binding.enmp_id);
+        let enemy =
+            battle_tables::enemy(payload(&battle, b"enmp")?, enmp_id).map_err(|e| e.to_string())?;
         let level = if enemy.level == 0 {
             battle_level
         } else {
@@ -618,16 +620,17 @@ impl EnemyCombat {
         if !position.is_finite() || !yaw.is_finite() || !frame.is_finite() {
             return Err("combat pose inputs must be finite".into());
         }
-        let (pose, evaluated) = kind
+        // The shapes follow the bones only: the skeleton is evaluated without
+        // skinning the model's vertices, which nothing here reads.
+        let (matrices, evaluated) = kind
             .model
             .skinning
-            .sample_evaluated(&motion.motion, frame)
+            .evaluated_matrices(&motion.motion, frame)
             .map_err(|e| e.to_string())?;
-        let matrices: Vec<_> = pose
-            .matrix_bits
-            .iter()
-            .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
-            .collect();
+        if !kind.model.skinning.bones_match(&matrices) {
+            return Err("skin matrix count mismatch".into());
+        }
+        let matrices: Vec<_> = matrices.iter().map(Mat4::from_cols_array_2d).collect();
         let root = if apply_root {
             Vec3::ZERO
         } else {
@@ -724,8 +727,10 @@ impl EnemyCombat {
 }
 
 /// The REACTION shapes (kinds 5 and 14, FUN_1403b6250 with mask 0x4020)
-/// on a bone of the skeleton or the actor's origin. [U] Other attachments
-/// (0x4001..) are left out.
+/// on a bone of the skeleton or the actor's origin. No collision table of
+/// the source uses FUN_1403b50f0's other codes (0x4001..0x4009, or a bone
+/// through the alias table, bit 15): T1001's census
+/// (`collision_bone_census`) found only 0x4000 among 13908 entries.
 fn reaction_shapes(entries: &[object_collision::Entry], bones: usize) -> Vec<(HitShape, u8, i16)> {
     entries
         .iter()
@@ -764,20 +769,28 @@ pub fn origin_offset(offset: Vec3) -> Vec3 {
     Vec3::new(-offset.x, -offset.y, offset.z)
 }
 
-/// The kind-18 entries that are live without script help: FUN_1403c9c00
-/// zeroes a sphere unless its bone field carries bit 14 (or the actor's flag
-/// +0x9b8 bit 10 is set, which no supported actor sets), and only the plain
-/// actor-origin attachment (0x4000) is modelled; the other 0x4001..0x4009
-/// attachments need the executable's bone-pair anchors (FUN_1403b5450).
-fn camera_spheres(entries: &[object_collision::Entry]) -> Vec<HitShape> {
+/// The kind-18 camera-collision spheres FUN_140167c20 collects through
+/// FUN_1403b3e90 -> FUN_1403c9c00, on the actor's origin (0x4000) or on a
+/// bone of its skeleton; FUN_1403ba550's group test is made each time the
+/// camera clips ([`super::enemy_target::camera_spheres`]). FUN_1403c9c00 zeroes a skeleton-bone centre only
+/// while the actor's +0x9b8 bit 10 is clear, and the motion calculation
+/// (FUN_1403beec0 / FUN_1403bfab0) sets that bit on every object it poses,
+/// so a posed actor's bone spheres are live: the Groundshaker's back and
+/// legs carry two dozen. FUN_1403b50f0's other codes (0x4001..0x4009) are
+/// used by no collision table (T1001's census), so none is left out.
+fn camera_spheres(entries: &[object_collision::Entry], bones: usize) -> Vec<HitShape> {
     entries
         .iter()
         .enumerate()
-        .filter(|(_, e)| e.kind == 18 && e.bone == 0x4000 && e.radius > 0)
+        .filter(|(_, e)| {
+            e.kind == 18
+                && (e.bone == 0x4000 || (0..bones as i16).contains(&e.bone))
+                && e.radius > 0
+        })
         .map(|(ordinal, e)| HitShape {
             ordinal,
             group: e.group,
-            bone: 0x4000,
+            bone: e.bone as usize,
             offset: Vec3::from_array(e.position.map(f32::from)),
             position_height: e.position_height as f32,
             radius: e.radius as f32,

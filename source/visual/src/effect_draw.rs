@@ -284,6 +284,7 @@ impl Blend {
 /// the blend of the draw's ALPHA byte. Untextured draws take the vertex
 /// colour alone.
 #[derive(Asset, AsBindGroup, TypePath, Clone, Debug)]
+#[bind_group_data(EffectKey)]
 pub struct EffectMaterial {
     /// x: blend mode (0 alpha, 1 add, 2 replace, 3 subtract), y: 1 when
     /// textured, z: 1 when the camera composites in sRGB space (else the
@@ -296,6 +297,25 @@ pub struct EffectMaterial {
     pub blend: Blend,
     /// The draw layer's depth bias.
     pub bias: f32,
+    /// The draw writes depth: the GS ZBUF with ZMSK clear (DAT_142b1f190)
+    /// that FUN_1404ae220 hangs on a packet of draw flag 0x100 (a program
+    /// 203 group whose +0xb byte is 0xff). Every other effect draw takes
+    /// DAT_142b1f100 (ZMSK set): depth tested, not written.
+    pub depth_write: bool,
+}
+
+/// The pipeline variant of an effect draw: whether it writes depth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct EffectKey {
+    depth_write: bool,
+}
+
+impl From<&EffectMaterial> for EffectKey {
+    fn from(m: &EffectMaterial) -> Self {
+        EffectKey {
+            depth_write: m.depth_write,
+        }
+    }
 }
 
 impl EffectMaterial {
@@ -310,7 +330,14 @@ impl EffectMaterial {
             texture,
             blend,
             bias,
+            depth_write: false,
         }
+    }
+
+    /// The same draw, writing depth when `on` (see [`Self::depth_write`]).
+    pub fn writing_depth(mut self, on: bool) -> Self {
+        self.depth_write = on;
+        self
     }
 }
 
@@ -344,6 +371,13 @@ impl Material for EffectMaterial {
         key: MaterialPipelineKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
         descriptor.primitive.cull_mode = None;
+        if key.bind_group_data.depth_write
+            && let Some(depth) = descriptor.depth_stencil.as_mut()
+        {
+            // The pixels the alpha test keeps (alpha > 0, the shader's
+            // discard) write their depth (FUN_1404733d0).
+            depth.depth_write_enabled = Some(true);
+        }
         let mesh_key = key.mesh_key;
         if crate::glow::keeps_alpha(mesh_key) {
             crate::glow::keep_alpha(descriptor);

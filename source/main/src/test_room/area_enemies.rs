@@ -10,7 +10,12 @@
 //! within its radius (FUN_1403f3fa0, or FUN_1403f4080 for an objentry with
 //! +0x48 bit 3). [I] The ring search draws from this module's own engine
 //! generator; the room holds 32 actors at most.
-use super::*;
+use super::room_area::{AreaRes, RoomWorld};
+use super::room_state::Game;
+use super::{enemy_battle, enemy_gallery};
+use crate::area::AreaSource;
+use bevy::prelude::*;
+use player::World;
 
 /// How long the tour stays in one group point's zone.
 const TOUR_ZONE_TICKS: u64 = 450;
@@ -415,6 +420,29 @@ fn place(
     )
 }
 
+/// `KH2RW_FIELD_GIMMICKS` [Test]: each gimmick actor's place, motion and
+/// fault every 60 frames, to see which of them move (#164's riding check).
+fn gimmick_trace(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, tick: u64) {
+    if !tick.is_multiple_of(60) || visual::env::var("KH2RW_FIELD_GIMMICKS").is_none() {
+        return;
+    }
+    let gimmicks: Vec<_> = gallery
+        .actors
+        .iter()
+        .filter_map(|a| {
+            let e = &gallery.catalog.entries[a.entry];
+            e.model_name.starts_with("F_").then(|| {
+                serde_json::json!({"actor":a.id,"model":e.model_name,
+                    "position":a.position.to_array(),"yaw":a.yaw,
+                    "motion":a.motion_choice,"error":a.error})
+            })
+        })
+        .collect();
+    if !gimmicks.is_empty() {
+        game.event(serde_json::json!({"event":"field_gimmicks","tick":tick,"actors":gimmicks}));
+    }
+}
+
 pub fn tick(
     mut game: ResMut<Game>,
     mut gallery: ResMut<enemy_gallery::EnemyGallery>,
@@ -429,6 +457,32 @@ pub fn tick(
     };
     super::enemy_target::tour_scan(&mut game);
     let tick = game.tick;
+    gimmick_trace(&mut game, &gallery, tick);
+    // FUN_1403a1f50: the area's budget (DAT_142a0f7dc, ARD op 4, default
+    // 10000) less what its objects use (DAT_142a0f830): each object adds its
+    // objentry +0x54 as it is made (FUN_1403b3200) and takes it off as it
+    // goes (FUN_1403b2e10 / FUN_1403b4700). [U] The magic threads' costs
+    // (2:68 `trap_magic_set_cost`, FUN_1403c6130) are not counted, and only
+    // the room's battle actors are (not Sora or the party).
+    let used: u32 = gallery
+        .actors
+        .iter()
+        .filter(|a| {
+            a.battle
+                .as_ref()
+                .is_some_and(|b| b.brain.alive() && !b.brain.gone())
+        })
+        .map(|a| {
+            let id = gallery.catalog.entries[a.entry].object_id;
+            u32::from(area.source.object(id).map_or(0, |o| o.spawn_limit))
+        })
+        .sum();
+    game.world_signals.area_cost_rest = area.current.state.setup.capacity - used as f32;
+    if tick.is_multiple_of(300) {
+        game.event(serde_json::json!({"event":"area_cost","tick":tick,
+            "capacity":area.current.state.setup.capacity,"used":used,
+            "rest":area.current.state.setup.capacity - used as f32}));
+    }
     let here = (area.current.world, area.current.area);
     let load = area.loads;
     if state.placed != Some((here.0, here.1, load)) {
@@ -454,7 +508,7 @@ pub fn tick(
         // [Tour setup] Points that start disabled wait for a mission or event
         // signal the room does not send (hb25's 1000 Heartless); the tour
         // opens the group points itself.
-        if game.enemy_battle_tour {
+        if game.tours.enemy_battle {
             for o in &mut area.current.state.objects {
                 if o.point.kind == 2 {
                     o.flags &= !1;
@@ -523,7 +577,7 @@ pub fn tick(
     }
     // [Tour setup] The unattended tour walks no route: Sora is put in the
     // group points' zones, one after another, as if he had walked in.
-    if game.enemy_battle_tour
+    if game.tours.enemy_battle
         && tick >= 40
         && state.tour_moved.is_none_or(|t| tick >= t + TOUR_ZONE_TICKS)
     {
@@ -549,7 +603,12 @@ pub fn tick(
     }
     // [Tour setup] And he goes to the nearest enemy still fighting, so its
     // close-range acts and its reaction commands come up.
-    if game.enemy_battle_tour && tick >= 60 && tick.is_multiple_of(TOUR_CLOSE_TICKS) {
+    // A ride tour (`KH2RW_TOUR_RIDE`) keeps Sora where it dropped him.
+    if game.tours.enemy_battle
+        && tick >= 60
+        && tick.is_multiple_of(TOUR_CLOSE_TICKS)
+        && super::room_camera::tour_ride().is_none()
+    {
         let sora = Vec3::from_array(game.sora.player.position);
         let fighting = || {
             gallery.actors.iter().filter(|a| {
@@ -597,14 +656,53 @@ pub fn tick(
                 (near && offered).then_some([at.x, floor, at.z])
             })
         });
-        if let Some(at) = offered {
-            game.sora.player.position = at;
+        let to = if let Some(at) = offered {
+            Some(at)
         } else if let Some(at) = nearest
             && at.distance(sora) > 300.
         {
             let away = (sora - at) * Vec3::new(1., 0., 1.);
-            let to = at + away.normalize_or_zero() * 150.;
-            game.sora.player.position = to.to_array();
+            Some((at + away.normalize_or_zero() * 150.).to_array())
+        } else {
+            None
+        };
+        if let Some(to) = to {
+            game.sora.player.position = to;
+            game.event(
+                serde_json::json!({"event":"area_enemies_sora_moved","tick":tick,
+                "to":to,"authored_debug_placement":true,"close":true}),
+            );
+        }
+    }
+    // The scripts' `unit_enable` / `unit_disable` (the eh22 dragon opens and
+    // closes its gauge enemies' points 98.. this way) switch the points.
+    for a in gallery.actors.iter_mut() {
+        let Some(enemy_battle::Brain::Script(s)) = a.battle.as_mut().map(|b| &mut b.brain) else {
+            continue;
+        };
+        for (id, enabled) in s.take_unit_requests() {
+            let found = area.current.state.set_unit(id, enabled);
+            let sora = game.sora.player.position;
+            // The point as it stands: its kind, flags, wave and timer, its
+            // zones, the wave header bytes +0x22..+0x24 (weight cap, end,
+            // restart), and each entity's object, spawn type, serial,
+            // required count and respawn delay.
+            let point = area
+                .current
+                .state
+                .objects
+                .iter()
+                .find(|o| u32::from(o.point.id) == id)
+                .map(|o| {
+                    serde_json::json!({"kind":o.point.kind,"flags":o.flags,"wave":o.wave,
+                    "timer":o.timer,"zones":o.zones.iter().map(|z| (z.center, z.half, z.option)).collect::<Vec<_>>(),"header":&o.point.header[0x22..0x25],
+                    "entities":o.point.entities.iter().map(|e| (e.object, e.spawn_type,
+                        e.serial, e.required_count, e.respawn_delay)).collect::<Vec<_>>()})
+                });
+            game.event(
+                serde_json::json!({"event":"area_unit","tick":tick,"unit":id,
+                "enabled":enabled,"found":found,"point":point,"sora":sora}),
+            );
         }
     }
     let groups = std::mem::take(&mut area.groups);
@@ -618,6 +716,37 @@ pub fn tick(
             };
             area.current.state.group_spawn(object, &mut census)
         };
+        // `KH2RW_AREA_DEBUG=1` [Test]: once a second, a group point that made
+        // nothing, with its wave, timer and each entity's (serial, required
+        // count, listed, alive).
+        if made.is_empty()
+            && tick.is_multiple_of(60)
+            && visual::env::is_set("KH2RW_AREA_DEBUG")
+            && let Some(o) = area.current.state.objects.get(object)
+        {
+            use ::area::Census as _;
+            let census = Census {
+                gallery: &gallery,
+                listed: &mut state.listed,
+                source: &area.source,
+            };
+            let entities: Vec<_> = o
+                .point
+                .entities
+                .iter()
+                .map(|e| {
+                    (
+                        e.serial,
+                        e.required_count,
+                        census.listed(e.serial),
+                        census.alive(e.serial),
+                    )
+                })
+                .collect();
+            game.event(serde_json::json!({"event":"area_group_idle","tick":tick,
+                "point":o.point.id,"wave":o.wave,"timer":o.timer,"flags":o.flags,
+                "entities":entities}));
+        }
         let env = MapEnv {
             room: &game.world,
             player: game.sora.player.position,
@@ -634,6 +763,11 @@ pub fn tick(
             if let Some(p) = place(&mut gallery, &g.spawn, Some(at), game.sephiroth, world) {
                 join_unit(&mut state, &area.source, &g.spawn);
                 placed.push(p);
+            } else {
+                // Not made (the list is full): off the made list again, so a
+                // later round makes it. [rewrite design: the engine's list
+                // has no such cap]
+                state.listed.remove(g.spawn.entity.serial);
             }
         }
         if !placed.is_empty() {
@@ -663,6 +797,13 @@ pub fn tick(
             state.kept.insert(a.spawn_serial);
         }
     }
+    // Then the gone leave the list (the list holds at most
+    // `enemy_gallery::MAX_ACTORS`; the final ride's later waves need the
+    // places of the earlier ones, #171).
+    let reaped = gallery.reap_gone();
+    if !reaped.is_empty() {
+        game.event(serde_json::json!({"event":"area_actors_reaped","tick":tick,"actors":reaped}));
+    }
     let mut signals = Vec::new();
     units_tick(
         &mut state,
@@ -676,7 +817,7 @@ pub fn tick(
             "arg":arg}),
         );
     }
-    game.mission_signals.extend(signals);
+    game.world_signals.mission_signals.extend(signals);
     // A summoner's call (M_EX740, `enemy_summon_entry`) adds a fighter of its
     // own, with a serial past the area's.
     let summoned: Vec<_> = gallery

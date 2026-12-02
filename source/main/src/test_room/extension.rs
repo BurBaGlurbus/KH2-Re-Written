@@ -7,9 +7,13 @@
 //! hook kept inside it could not. The table is set once, before the room is
 //! built.
 
-use super::*;
+use super::room_state::Game;
+use super::{boss, drive_fx, fighter, magic_room, rival};
+use bevy::prelude::*;
+use player::Input;
 use std::any::Any;
 use std::error::Error;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use visual::pause_menu::{DuelPages, Entry};
 
@@ -204,23 +208,46 @@ pub trait RoomExtension {
     fn build_app(&mut self, app: &mut App, args: &[PathBuf]);
 }
 
-/// The room's systems an extension can order its own around.
+/// The room's systems an extension can order its own around. The sets only
+/// name places: the order itself comes from `room_systems`' chains.
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RoomSet {
     ReadPad,
     CampTick,
     MissionTick,
+    /// The field's fixed step (everything that runs while the field does).
+    Field,
     ReactionCommand,
+    /// Sora's update, then the minigames, which have the last word on
+    /// where he is.
+    SoraMove,
     Simulate,
     SummonTick,
+    /// Townspeople, chests, pieces, story flags and the party change.
+    FieldObjects,
     EffectsTick,
     DriveFxTick,
     HudTick,
     PlaySounds,
     MusicTick,
     KeepWeaponPose,
+    /// The frame's area work: loads, transitions, scrolling, the camera.
+    AreaUpdate,
+    /// The enemy and capture loaders' services.
+    EnemyService,
+    /// The field objects' presentation (townspeople, chests, boards, ...).
+    ObjectPresent,
+    /// The frame's drawing, after the area work.
+    Draw,
     Present,
     ThrownKeyblade,
+    PartyPresent,
+    MenuModels,
+    /// The camp, game over, tutorial and mission screens and the perf
+    /// overlay.
+    MenuPresent,
     PerfPresent,
     Finish,
+    /// The settings overlay, over everything the room draws.
+    GameSettings,
 }

@@ -100,7 +100,7 @@ fn build_kind_anim(
 
 /// `build_anim` with each tick's bone matrices (root removed) in place of
 /// its vertices: the matrices `sample_evaluated` skins them with.
-fn build_anim_bones(
+pub(crate) fn build_anim_bones(
     model: &InspectionModel,
     selected: &Arc<motion::SelectedMotion>,
     bone: Option<usize>,
@@ -195,7 +195,7 @@ impl Clips for Anims {
 }
 
 impl Anims {
-    fn by_id(&self, motion: u16) -> Option<&Anim> {
+    pub fn by_id(&self, motion: u16) -> Option<&Anim> {
         match motion {
             MOTION_IDLE => Some(&self.idle),
             MOTION_WALK => self.walk.as_ref(),

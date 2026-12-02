@@ -2,8 +2,15 @@
 //! init's owned check (FUN_14041b1a0), the take within reach each tick
 //! (FUN_14041b070), and the native `jigsaw_get` (1:364, FUN_140431820),
 //! which sets a piece's owned bit for a script.
-use super::*;
+use super::camp_menu::CampRes;
+use super::drive_fx;
+use super::room_area::{AreaRes, RoomPart};
+use super::room_spawn::spawn_model;
+use super::room_state::Game;
+use crate::area::LoadedArea;
 use crate::pieces::{EFFECT_IDLE, EFFECT_TAKEN, FADE_FRAMES, FieldPiece, PieceState, in_reach};
+use bevy::prelude::*;
+use visual::area_fog::FogMaterial;
 
 /// The effect owners of the area's pieces (one each, so a take fades only
 /// its own piece's effect 0).
@@ -45,7 +52,7 @@ pub fn tick(
     mut camp: Option<ResMut<CampRes>>,
 ) {
     // FUN_140431820: `jigsaw_get(puzzle, piece)` sets the owned bit alone.
-    for got in std::mem::take(&mut game.jigsaw_got) {
+    for got in std::mem::take(&mut game.treasure.jigsaw_got) {
         if let Some(c) = camp.as_mut() {
             c.puzzles.owned.insert(got);
         }
@@ -55,7 +62,7 @@ pub fn tick(
     }
     let Some(mut area) = area else { return };
     let tick = game.tick;
-    if game.piece_tour {
+    if game.tours.piece {
         tour(&mut game, &area, tick);
     }
     let sora = Vec3::from_array(game.sora.player.position);
@@ -72,7 +79,7 @@ pub fn tick(
                 }
                 p.state = PieceState::Waiting;
                 if let Some(pax) = p.kind.pax.clone() {
-                    game.fx_queue.push(drive_fx::Placed {
+                    game.fx_state.fx_queue.push(drive_fx::Placed {
                         req: drive_fx::FxRequest {
                             pax,
                             id: EFFECT_IDLE,
@@ -103,13 +110,13 @@ fn take(game: &mut Game, p: &mut FieldPiece, k: usize, camp: Option<&mut CampRes
         // FUN_1403e7570, then FUN_1403ad9a0(name) → FUN_1401595d0.
         c.puzzles.owned.insert((r.puzzle, r.piece));
         if let Some(name) = c.journal_source.as_ref().and_then(|j| j.texts.get(&r.name)) {
-            game.treasure_texts.push(name.clone());
+            game.treasure.treasure_texts.push(name.clone());
         }
     }
     // FUN_1402be6a0(handle, 8.0), then effect 1 and the object's removal.
-    game.fx_fade.push((owner(k), FADE_FRAMES));
+    game.fx_state.fx_fade.push((owner(k), FADE_FRAMES));
     if let Some(pax) = p.kind.pax.clone() {
-        game.fx_queue.push(drive_fx::Placed {
+        game.fx_state.fx_queue.push(drive_fx::Placed {
             req: drive_fx::FxRequest {
                 pax,
                 id: EFFECT_TAKEN,

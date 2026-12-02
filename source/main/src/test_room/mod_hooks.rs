@@ -1,0 +1,1496 @@
+//! Code mods in the field (docs/modding/code-mods-design.md, "The tick"):
+//! each fixed tick the field's state is put in a snapshot and handed to the
+//! running code mods (`crate::mods::code`); what they ask is applied here.
+//! Input locks and blocks before Sora moves, his position after; the
+//! camera, his pose and the mods' HUD each drawn frame.
+
+use super::camp_menu::CampRes;
+use super::debug_menu::DebugMenu;
+use super::enemy_gallery::EnemyGallery;
+use super::room_area::{AreaRes, SceneRoot};
+use super::room_sound::Audio;
+use super::room_spawn::{SoraRig, spawn_model};
+use super::room_state::{CameraOnly, Game, SoraRoot};
+use super::{game_over, mission_choice, tutorial_pause};
+use crate::launcher::paint::{Face, Paint};
+use crate::mods::code;
+use crate::mods::preload_panel::Piece;
+use bevy::asset::RenderAssetUsages;
+use bevy::camera::visibility::RenderLayers;
+use bevy::ecs::system::SystemParam;
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use code_mods::frame::{
+    self as f, CameraOverride, HudDraw, MeshDraw, MeshOp, Requests, SoundOp, TextureOp, block,
+    event, field,
+};
+use code_mods::{Collision, Snapshot};
+use player::Action;
+use std::collections::HashMap;
+use std::sync::Arc;
+use visual::area_fog::{AddFogged, FogMaterial};
+use visual::overlay::{HEIGHT, LayoutMaterial, Ui2dFrame, WIDE_WIDTH};
+
+/// World letters by number, for an area's short name.
+const WORLDS: [&str; 19] = [
+    "zz", "es", "tt", "di", "hb", "bb", "he", "al", "mu", "po", "lk", "lm", "dc", "wi", "nm", "wm",
+    "ca", "tr", "eh",
+];
+
+/// The test room's own Shadow's enemy id (the area's enemies count from 0).
+const OWN_SHADOW: u32 = 0xFFFF_0000;
+
+/// A mod's voices in the mixer: this base, the slot and the voice.
+const VOICE_BASE: u32 = 0xC0DE_0000;
+
+/// A HUD vertex in the 2D layer: position (centred layout units), texture
+/// position (0..1), colour.
+type Corner = ([f32; 2], [f32; 2], [f32; 4]);
+/// Draws sharing a texture and blend, in order.
+type Run = (Handle<Image>, u8, Vec<Corner>);
+/// The layout's centre x (`visual::overlay`'s CENTRE_X).
+const LAYOUT_CENTRE_X: f32 = 256.;
+/// The mods' HUD lies over the whole 2D layer.
+const MOD_HUD_Z: f32 = 500.;
+/// Sora's bind pose and bone parents, for the bone count they were made for.
+type Rest = (usize, Arc<Vec<[f32; 16]>>, Arc<Vec<i32>>);
+
+/// A code mod's attack instance key (`attack_sphere`): this bit, the mod's
+/// slot (bits 40..47) and its own key (bits 8..40), with 2 in bits 5..7 so
+/// the hit comes from Sora's own object (`enemy_battle_hits::container_of`)
+/// and never meets another volume's key. [rewrite design]
+const MOD_ATTACK_KEY: u64 = 1 << 55;
+
+fn attack_key(slot: usize, key: u32) -> u64 {
+    MOD_ATTACK_KEY | (slot as u64 & 0x7f) << 40 | (key as u64) << 8 | 2 << 5
+}
+
+/// The most game models code mods may have read in one session.
+const MODEL_NAMES: usize = 64;
+
+/// A game model a code mod shows: read once on a worker thread, posed in
+/// its bind pose, with its bounds (None: the game has no such model).
+type ModelRead = Option<(Arc<super::skateboard_room::PosedModel>, [f32; 6])>;
+
+/// The game models code mods use (`model_show`, `model_bounds`).
+#[derive(Default)]
+struct ModModels {
+    reads: HashMap<String, Arc<std::sync::OnceLock<ModelRead>>>,
+    /// What the snapshot tells the mods, and how many reads it counts.
+    info: Arc<HashMap<String, Option<[f32; 6]>>>,
+    counted: usize,
+    /// This tick's draws: slot, name, transform (column-major).
+    draws: Vec<(usize, String, [f32; 16])>,
+    /// The drawn models: by slot, name and which of that name.
+    holders: HashMap<(usize, String, usize), Entity>,
+}
+
+/// `obj/<name>.mdlx` from the game's files, in its bind pose.
+fn read_model(source: &data::probe_source::ProbeSource, name: &str) -> ModelRead {
+    let library = data::path_lookup::Library::open(source).ok()?;
+    let found = library.find(&format!("obj/{name}.mdlx"))?;
+    let mut models =
+        data::model_inspection::read_model_at(source, found.index, found.ordinal, found.name_hash)
+            .ok()?;
+    if models.is_empty() {
+        return None;
+    }
+    let mut model = models.remove(0);
+    model.merge_parts_by_texture();
+    let pose: Vec<Vec3> = model
+        .skinning
+        .bind_pose(data::model_pose::PoseProfile::Legacy)
+        .ok()?
+        .position_bits
+        .iter()
+        .map(|p| Vec3::from_array(p.map(f32::from_bits)))
+        .collect();
+    let (lo, hi) = pose.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| {
+        (lo.min(*p), hi.max(*p))
+    });
+    if pose.is_empty() || !lo.is_finite() || !hi.is_finite() {
+        return None;
+    }
+    Some((
+        Arc::new(super::skateboard_room::PosedModel { model, pose }),
+        [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z],
+    ))
+}
+
+impl ModModels {
+    /// Starts reading `name` once.
+    fn want(&mut self, source: &Arc<data::probe_source::ProbeSource>, name: &str) {
+        if self.reads.contains_key(name) || self.reads.len() >= MODEL_NAMES {
+            return;
+        }
+        let cell = Arc::new(std::sync::OnceLock::new());
+        self.reads.insert(name.to_owned(), cell.clone());
+        let (source, owned) = (source.clone(), name.to_owned());
+        let spawned = std::thread::Builder::new()
+            .name(format!("mod model {name}"))
+            .spawn(move || {
+                let read = read_model(&source, &owned);
+                match &read {
+                    Some((m, b)) => eprintln!(
+                        "Code mods: model obj/{owned}.mdlx read ({} vertices, bounds {:?}).",
+                        m.pose.len(),
+                        b
+                    ),
+                    None => {
+                        eprintln!("Code mods: obj/{owned}.mdlx is not a model in the game's files.")
+                    }
+                }
+                let _ = cell.set(read);
+            });
+        if spawned.is_err()
+            && let Some(cell) = self.reads.get(name)
+        {
+            let _ = cell.set(None);
+        }
+    }
+
+    /// The snapshot's model list, rebuilt when a read has ended.
+    fn info(&mut self) -> Arc<HashMap<String, Option<[f32; 6]>>> {
+        let done = self.reads.values().filter(|c| c.get().is_some()).count();
+        if done != self.counted {
+            self.counted = done;
+            self.info = Arc::new(
+                self.reads
+                    .iter()
+                    .filter_map(|(n, c)| Some((n.clone(), c.get()?.as_ref().map(|r| r.1))))
+                    .collect(),
+            );
+        }
+        self.info.clone()
+    }
+}
+
+/// What the code mods asked, merged, and what the field keeps between
+/// ticks to make the next snapshot.
+#[derive(Resource, Default)]
+pub struct ModHooks {
+    keys: u128,
+    pad: u32,
+    /// The area the collision was made for (None: not made yet; the test
+    /// room's own arena has no area).
+    area: Option<Option<(u8, u8)>>,
+    collision: Arc<Collision>,
+    hp: Option<i32>,
+    position: Option<[f32; 3]>,
+    enemies: HashMap<u32, (i32, bool)>,
+    running: bool,
+    /// A menu is over the field (the mods' HUD is not drawn).
+    menu: bool,
+    rest: Option<Rest>,
+    /// Applied after Sora's move.
+    move_to: Option<[f32; 3]>,
+    yaw: Option<f32>,
+    /// Held each frame until changed.
+    camera: Option<CameraOverride>,
+    pose: Option<Arc<Vec<[f32; 16]>>>,
+    hud: Vec<(usize, Vec<HudDraw>)>,
+    /// Taken by the frame's presentation.
+    textures: Vec<(usize, TextureOp)>,
+    sounds: Vec<(usize, SoundOp)>,
+    /// Gone off since the last frame: their textures and voices go.
+    dropped: Vec<usize>,
+    slots: usize,
+    models: ModModels,
+    /// The mods' own meshes: made and deleted (taken by the frame's
+    /// presentation), and this tick's draws.
+    meshes: Vec<(usize, MeshOp)>,
+    mesh_draws: Vec<(usize, MeshDraw)>,
+    /// Mouse motion gathered by the frames since the last tick.
+    mouse: [f32; 2],
+    /// A mod holds the mouse (`mouse_capture`), and whether the window
+    /// does now.
+    capture: bool,
+    captured: bool,
+}
+
+/// The conditions `camp_menu::field_running` checks.
+#[derive(SystemParam)]
+pub struct FieldMenus<'w> {
+    camp: Option<Res<'w, CampRes>>,
+    debug: Res<'w, DebugMenu>,
+    game_over: Option<Res<'w, game_over::GameOverRes>>,
+    tutorial: Option<Res<'w, tutorial_pause::TutorialPause>>,
+    mission: Option<Res<'w, mission_choice::MissionChoice>>,
+    settings: Option<Res<'w, crate::game_settings::GameSettings>>,
+}
+
+impl FieldMenus<'_> {
+    fn up(&self, game: &Game) -> bool {
+        !(game.battle_rules.field_step
+            && (game.versus
+                || self.camp.as_ref().is_none_or(|c| !c.menu_up())
+                    && self.tutorial.as_ref().is_none_or(|p| !p.up())
+                    && self.mission.as_ref().is_none_or(|p| !p.up())
+                    && self.settings.as_ref().is_none_or(|g| !g.up())
+                    && (!self.debug.open || game.outfit_tour.is_some())
+                    && self.game_over.as_ref().is_none_or(|g| g.field_runs())))
+    }
+}
+
+#[derive(SystemParam)]
+pub struct Devices<'w, 's> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+    pads: Query<'w, 's, &'static Gamepad>,
+}
+
+fn key_codes() -> [(KeyCode, u8); 90] {
+    use KeyCode::*;
+    let letters = [
+        KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO,
+        KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
+    ];
+    let digits = [
+        Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+    ];
+    let fkeys = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
+    let rest = [
+        ArrowUp,
+        ArrowDown,
+        ArrowLeft,
+        ArrowRight,
+        Space,
+        Enter,
+        Escape,
+        Tab,
+        Backspace,
+        ShiftLeft,
+        ShiftRight,
+        ControlLeft,
+        ControlRight,
+        AltLeft,
+        AltRight,
+        Insert,
+        Delete,
+        Home,
+        End,
+        PageUp,
+        PageDown,
+        Minus,
+        Equal,
+        BracketLeft,
+        BracketRight,
+        Semicolon,
+        Quote,
+        Comma,
+        Period,
+        Slash,
+        Backslash,
+        Backquote,
+        Numpad0,
+        Numpad1,
+        Numpad2,
+        Numpad3,
+        Numpad4,
+        Numpad5,
+        Numpad6,
+        Numpad7,
+        Numpad8,
+        Numpad9,
+    ];
+    let mut out = [(KeyA, 0u8); 90];
+    for (i, k) in letters
+        .into_iter()
+        .chain(digits)
+        .chain(fkeys)
+        .chain(rest)
+        .enumerate()
+    {
+        out[i] = (k, i as u8 + 1);
+    }
+    out
+}
+
+fn read_keys(d: &Devices) -> u128 {
+    let mut down = 0u128;
+    for (k, i) in key_codes() {
+        if d.keys.pressed(k) {
+            down |= 1 << i;
+        }
+    }
+    for (b, i) in [
+        (MouseButton::Left, 91),
+        (MouseButton::Right, 92),
+        (MouseButton::Middle, 93),
+    ] {
+        if d.mouse.pressed(b) {
+            down |= 1 << i;
+        }
+    }
+    down
+}
+
+fn read_pad(d: &Devices) -> f::Pad {
+    let Some(pad) = d.pads.iter().next() else {
+        return f::Pad::default();
+    };
+    use GamepadButton::*;
+    let buttons = [
+        South,
+        East,
+        West,
+        North,
+        LeftTrigger,
+        RightTrigger,
+        LeftTrigger2,
+        RightTrigger2,
+        Select,
+        Start,
+        LeftThumb,
+        RightThumb,
+        DPadUp,
+        DPadDown,
+        DPadLeft,
+        DPadRight,
+    ];
+    let down = buttons
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| pad.pressed(**b))
+        .fold(0u32, |m, (i, _)| m | 1 << i);
+    let axis = |a| pad.get(a).unwrap_or(0.);
+    f::Pad {
+        connected: true,
+        down,
+        pressed: 0,
+        released: 0,
+        axes: [
+            axis(GamepadAxis::LeftStickX),
+            axis(GamepadAxis::LeftStickY),
+            axis(GamepadAxis::RightStickX),
+            axis(GamepadAxis::RightStickY),
+            pad.get(GamepadButton::LeftTrigger2).unwrap_or(0.),
+            pad.get(GamepadButton::RightTrigger2).unwrap_or(0.),
+        ],
+    }
+}
+
+fn action_of(a: Action) -> (i32, i32) {
+    match a {
+        Action::Idle => (0, -1),
+        Action::Walk | Action::LoweredWalk => (1, -1),
+        Action::Run | Action::LoweredRun => (2, -1),
+        Action::Jump => (3, -1),
+        Action::Fall => (4, -1),
+        Action::Land => (5, -1),
+        Action::Attack(i) => (6, i as i32),
+        Action::AirAttack(i) => (7, i as i32),
+        Action::Cast(i) => (8, i as i32),
+        Action::AirCast(i) => (9, i as i32),
+        Action::Hurt(i) => (10, i as i32),
+        Action::StanceSwitch => (11, -1),
+        Action::Guard => (12, -1),
+        Action::GuardRecoil => (13, -1),
+        Action::WallRecoil => (14, -1),
+        Action::Item => (15, -1),
+        Action::Drive => (16, -1),
+        Action::DriveIn => (17, -1),
+        Action::HighJump => (18, -1),
+        Action::Growth(m) => (19, m as i32),
+        Action::Scripted(m) => (20, m as i32),
+    }
+}
+
+fn cols(m: Mat4) -> [f32; 16] {
+    m.to_cols_array()
+}
+
+/// The field's tick for code mods: the snapshot, every mod's tick, and what
+/// must apply before Sora moves (control, blocked buttons, HP and MP).
+#[allow(clippy::too_many_arguments)]
+pub fn tick(
+    mut hooks: ResMut<ModHooks>,
+    mut game: ResMut<Game>,
+    devices: Devices,
+    menus: FieldMenus,
+    area: Option<Res<AreaRes>>,
+    gallery: Res<EnemyGallery>,
+    camera: Query<(&Transform, &Projection), CameraOnly>,
+    root: Query<&Transform, With<SoraRoot>>,
+    rig: Option<Res<SoraRig>>,
+    frame: Res<Ui2dFrame>,
+) {
+    if code::with(|_| ()).is_none() {
+        return;
+    }
+    let h = &mut *hooks;
+    let mut events = Vec::new();
+    // Input, with presses and releases from tick to tick.
+    let down = read_keys(&devices);
+    let keys = f::Keys {
+        down,
+        pressed: down & !h.keys,
+        released: h.keys & !down,
+    };
+    h.keys = down;
+    let mut pad = read_pad(&devices);
+    pad.pressed = pad.down & !h.pad;
+    pad.released = h.pad & !pad.down;
+    h.pad = pad.down;
+    // The field's state.
+    let loading = area.as_ref().is_some_and(|a| a.transition.is_some());
+    let menu = menus.up(&game);
+    let running = !menu && !loading;
+    let state = (if running { field::RUNNING } else { 0 })
+        | (if menu { field::MENU } else { 0 })
+        | (if loading { field::LOADING } else { 0 });
+    h.menu = menu;
+    if running != h.running {
+        h.running = running;
+        events.push(f::Event {
+            kind: event::FIELD,
+            a: running as i32,
+            ..Default::default()
+        });
+    }
+    // The area, and its collision once per area.
+    let area_view = area.as_ref().map(|a| {
+        let (w, n) = (a.current.world, a.current.area);
+        f::Area {
+            world: w,
+            area: n,
+            name: format!("{}{:02}", WORLDS.get(w as usize).unwrap_or(&"xx"), n),
+        }
+    });
+    let key = area_view.as_ref().map(|a| (a.world, a.area));
+    if h.area != Some(key) && !loading {
+        h.area = Some(key);
+        let triangles = game
+            .world
+            .mod_triangles()
+            .into_iter()
+            .map(|t| t.map(|v| v.to_array()))
+            .collect();
+        h.collision = Arc::new(Collision::new(triangles));
+        if let Some((w, n)) = key {
+            events.push(f::Event {
+                kind: event::AREA_CHANGED,
+                a: w as i32,
+                b: n as i32,
+                ..Default::default()
+            });
+        }
+    }
+    // Sora.
+    let p = &game.sora.player;
+    let v = &game.sora.vitals;
+    let position = p.position;
+    let velocity = h.position.map_or([0.; 3], |q| {
+        [position[0] - q[0], position[1] - q[1], position[2] - q[2]]
+    });
+    h.position = Some(position);
+    if let Some(rig) = rig.as_ref()
+        && h.rest
+            .as_ref()
+            .is_none_or(|r| r.0 != rig.skinning.bones.len())
+    {
+        let rest = rig
+            .skinning
+            .bind_pose(data::model_pose::PoseProfile::Legacy)
+            .map(|pose| {
+                pose.matrix_bits
+                    .iter()
+                    .map(|b| b.map(f32::from_bits))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let parents = rig.skinning.bones.iter().map(|b| b.header_i32[1]).collect();
+        h.rest = Some((rig.skinning.bones.len(), Arc::new(rest), Arc::new(parents)));
+    }
+    let (action, action_detail) = action_of(p.action);
+    let (rest, parents) = h
+        .rest
+        .as_ref()
+        .map(|r| (r.1.clone(), r.2.clone()))
+        .unwrap_or_default();
+    let player = f::Player {
+        position,
+        yaw: p.yaw,
+        velocity,
+        grounded: !p.action.airborne(),
+        hp: v.hp,
+        max_hp: v.target.max_hp,
+        mp: p.mp.cur,
+        max_mp: p.mp.max,
+        level: v.level as i32,
+        action,
+        action_detail,
+        action_name: format!("{:?}", p.action),
+        weapon: game.body_display.weapon_name.clone(),
+        root: cols(root.single().map_or(Mat4::IDENTITY, |t| t.to_matrix())),
+        bones: Arc::new(
+            game.pose_display
+                .display_bones
+                .iter()
+                .map(|m| cols(*m))
+                .collect(),
+        ),
+        rest,
+        parents,
+    };
+    if let Some(before) = h.hp
+        && player.hp < before
+    {
+        events.push(f::Event {
+            kind: event::HIT_TAKEN,
+            a: before - player.hp,
+            b: player.hp,
+            ..Default::default()
+        });
+        if player.hp <= 0 {
+            events.push(f::Event {
+                kind: event::PLAYER_KO,
+                ..Default::default()
+            });
+        }
+    }
+    h.hp = Some(player.hp);
+    // The room's enemies: the field's own Shadow (the test room's), then
+    // the area's.
+    let mut enemies = Vec::new();
+    let own = game.enemy.as_ref().filter(|rt| rt.enabled).map(|rt| {
+        let e = &rt.enemy;
+        (
+            OWN_SHADOW,
+            e.hp,
+            e.alive(),
+            e.stats.max_hp,
+            e.position,
+            e.yaw,
+            "Shadow".to_owned(),
+        )
+    });
+    let area_enemies = gallery.actors.iter().filter_map(|a| {
+        let b = a.battle.as_ref()?;
+        Some((
+            a.id as u32,
+            b.brain.hp(),
+            b.brain.alive(),
+            b.brain.pool(0).map_or(-1, |p| p.1),
+            b.brain.position(),
+            b.brain.yaw(),
+            gallery
+                .catalog
+                .entries
+                .get(a.entry)
+                .map(|e| e.name.clone())
+                .unwrap_or_default(),
+        ))
+    });
+    for (id, hp, alive, max_hp, position, yaw, name) in own.into_iter().chain(area_enemies) {
+        if let Some(&(before, was_alive)) = h.enemies.get(&id) {
+            if hp < before {
+                events.push(f::Event {
+                    kind: event::HIT_DEALT,
+                    a: before - hp,
+                    b: id as i32,
+                    ..Default::default()
+                });
+            }
+            if was_alive && !alive {
+                events.push(f::Event {
+                    kind: event::ENEMY_DEFEATED,
+                    b: id as i32,
+                    ..Default::default()
+                });
+            }
+        }
+        h.enemies.insert(id, (hp, alive));
+        enemies.push(f::Enemy {
+            id,
+            alive,
+            hp,
+            max_hp,
+            position,
+            yaw,
+            name,
+        });
+    }
+    if h.enemies.len() > enemies.len() * 2 + 64 {
+        let live: std::collections::HashSet<u32> = enemies.iter().map(|e| e.id).collect();
+        h.enemies.retain(|id, _| live.contains(id));
+    }
+    let camera = camera.single().ok().map(|(t, proj)| f::Camera {
+        matrix: cols(t.to_matrix()),
+        fov: match proj {
+            Projection::Perspective(p) => p.fov,
+            _ => 0.,
+        },
+    });
+    let widen = frame.widen.max(1.);
+    let snapshot = Arc::new(Snapshot {
+        tick: game.tick,
+        field: state,
+        keys,
+        pad,
+        player: Some(player),
+        camera,
+        area: area_view,
+        collision: h.collision.clone(),
+        enemies,
+        events,
+        canvas: [640. - 640. * widen, 0., 640. + 640. * widen, 720.],
+        models: h.models.info(),
+        mouse: std::mem::take(&mut h.mouse),
+    });
+    // Every mod's tick, then their requests merged in list order.
+    let mut merged = Requests::default();
+    let mut hud = Vec::new();
+    let mut slots = 0;
+    let mut attacks: Vec<super::screen_compose::ActiveVolume> = Vec::new();
+    let mut draws = Vec::new();
+    let mut mesh_draws = Vec::new();
+    let mut wanted = Vec::new();
+    code::with(|rt| {
+        rt.tick(&snapshot);
+        slots = rt.slots.len();
+        for (slot, r) in rt.requests() {
+            // Attack spheres of one key are one attack (one hit an enemy).
+            for a in &r.attacks {
+                let key = attack_key(slot, a.key);
+                let atkp = if a.atkp == 0 { f::DEFAULT_ATKP } else { a.atkp };
+                let height = if a.height > 0. { a.height } else { a.radius };
+                let sphere = (Vec3::from_array(a.centre), a.radius, height);
+                match attacks.iter_mut().find(|v| v.0 == key) {
+                    Some(v) => v.2.push(sphere),
+                    None => attacks.push((key, atkp, vec![sphere])),
+                }
+            }
+            draws.extend(r.models.iter().map(|m| (slot, m.name.clone(), m.matrix)));
+            wanted.extend(r.models.iter().map(|m| m.name.clone()));
+            wanted.extend(r.model_loads.iter().cloned());
+            mesh_draws.extend(r.mesh_draws.iter().map(|d| (slot, *d)));
+            h.meshes
+                .extend(std::mem::take(&mut r.meshes).into_iter().map(|m| (slot, m)));
+            merged.lock |= r.lock;
+            merged.block |= r.block;
+            merged.hide_hud |= r.hide_hud;
+            merged.hide_weapon |= r.hide_weapon;
+            merged.capture_mouse |= r.capture_mouse;
+            if r.camera.is_some() {
+                merged.camera = r.camera;
+            }
+            if r.pose.is_some() {
+                merged.pose = r.pose.clone();
+            }
+            merged.position = r.position.or(merged.position);
+            merged.yaw = r.yaw.or(merged.yaw);
+            merged.hp = r.hp.or(merged.hp);
+            merged.mp = r.mp.or(merged.mp);
+            hud.push((slot, r.hud.clone()));
+            h.textures.extend(
+                std::mem::take(&mut r.textures)
+                    .into_iter()
+                    .map(|t| (slot, t)),
+            );
+            h.sounds
+                .extend(std::mem::take(&mut r.sounds).into_iter().map(|s| (slot, s)));
+        }
+        for (i, s) in rt.slots.iter().enumerate() {
+            if !rt.running(i) && matches!(s.status, code_mods::Status::Off(_)) {
+                h.dropped.push(i);
+            }
+        }
+    });
+    h.slots = slots;
+    h.hud = hud;
+    for name in &wanted {
+        h.models.want(&gallery.source, name);
+    }
+    h.models.draws = draws;
+    h.mesh_draws = mesh_draws;
+    // The mods' attacks strike while the field runs (enemy_battle_hits,
+    // room_enemy); a key left out this tick ends its attack.
+    game.mod_attacks = if running { attacks } else { Vec::new() };
+    h.camera = merged.camera;
+    h.pose = merged.pose;
+    h.capture = merged.capture_mouse && running;
+    h.move_to = merged.position.filter(|_| running);
+    h.yaw = merged.yaw.filter(|_| running);
+    code::set_gate(merged.lock, merged.block);
+    code::set_hidden(merged.hide_hud, merged.hide_weapon);
+    // This tick's presses of blocked buttons do not reach Sora.
+    let q = &mut game.input_queues;
+    if code::blocked(block::ATTACK) {
+        q.attack_queued = false;
+    }
+    if code::blocked(block::JUMP) {
+        q.jump_queued = false;
+    }
+    if code::blocked(block::GUARD) {
+        q.guard_queued = false;
+    }
+    if code::blocked(block::REACTION) {
+        q.rc_queued = false;
+    }
+    if code::blocked(block::COMMANDS) {
+        q.shortcut_queued = 0;
+    }
+    if let Some(hp) = merged.hp {
+        let max = game.sora.vitals.target.max_hp.max(1);
+        game.sora.vitals.hp = hp.min(max);
+    }
+    if let Some(mp) = merged.mp {
+        let mp = mp.min(game.sora.player.mp.max);
+        game.sora.player.mp.cur = mp;
+    }
+}
+
+/// Each frame: the mouse's motion for the next tick, and the window holding
+/// the mouse while a mod asks (`mouse_capture`).
+pub fn mouse(
+    mut hooks: ResMut<ModHooks>,
+    motion: Res<bevy::input::mouse::AccumulatedMouseMotion>,
+    mut cursor: Query<&mut bevy::window::CursorOptions, With<bevy::window::PrimaryWindow>>,
+) {
+    let h = &mut *hooks;
+    h.mouse[0] += motion.delta.x;
+    h.mouse[1] += motion.delta.y;
+    if h.capture != h.captured
+        && let Ok(mut c) = cursor.single_mut()
+    {
+        c.grab_mode = if h.capture {
+            bevy::window::CursorGrabMode::Locked
+        } else {
+            bevy::window::CursorGrabMode::None
+        };
+        c.visible = !h.capture;
+        h.captured = h.capture;
+    }
+}
+
+/// After Sora's move: a mod's position and facing for him.
+pub fn after_move(mut hooks: ResMut<ModHooks>, mut game: ResMut<Game>) {
+    if let Some(p) = hooks.move_to.take() {
+        game.sora.player.position = p;
+    }
+    if let Some(y) = hooks.yaw.take() {
+        game.sora.player.yaw = y;
+    }
+}
+
+/// A mod's camera in place of the game's, every frame it holds one.
+pub fn camera(
+    hooks: Res<ModHooks>,
+    mut camera: Query<(&mut Transform, &mut Projection), CameraOnly>,
+) {
+    let Some(over) = hooks.camera else { return };
+    let Ok((mut t, mut proj)) = camera.single_mut() else {
+        return;
+    };
+    let fov = match over {
+        CameraOverride::Look { eye, target, fov } => {
+            let (eye, target) = (Vec3::from_array(eye), Vec3::from_array(target));
+            if eye.distance_squared(target) > 1e-6 {
+                *t = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+            }
+            fov
+        }
+        CameraOverride::Matrix { matrix, fov } => {
+            *t = Transform::from_matrix(Mat4::from_cols_array(&matrix));
+            fov
+        }
+    };
+    if let Projection::Perspective(p) = proj.as_mut() {
+        p.fov = fov;
+    }
+}
+
+/// A mod's pose for Sora, over the game's (GPU-skinned bodies).
+pub fn pose(hooks: Res<ModHooks>, mut skins: Query<&mut visual::skin::SkinPose, With<SoraRoot>>) {
+    let Some(pose) = hooks.pose.as_ref() else {
+        return;
+    };
+    if let Ok(mut skin) = skins.single_mut()
+        && skin.matrices.len() == pose.len()
+    {
+        for (m, p) in skin.matrices.iter_mut().zip(pose.iter()) {
+            *m = Mat4::from_cols_array(p);
+        }
+        skin.revision = skin.revision.wrapping_add(1);
+    }
+}
+
+/// A game model a code mod shows (its children are the model's parts).
+#[derive(Component)]
+pub struct ModModel;
+
+/// The models the mods showed this tick, where they asked; the rest hidden.
+/// Each is made the first frame it is shown after its read ends, under the
+/// field's root (the place Sora's position is in).
+#[allow(clippy::too_many_arguments)]
+pub fn models(
+    mut hooks: ResMut<ModHooks>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    root: Option<Res<SceneRoot>>,
+    mut holders: Query<(&mut Transform, &mut Visibility), With<ModModel>>,
+) {
+    let m = &mut hooks.models;
+    if m.draws.is_empty() && m.holders.is_empty() {
+        return;
+    }
+    // Holders gone with a room's reload are made again.
+    m.holders.retain(|_, e| holders.contains(*e));
+    let mut used = std::collections::HashSet::new();
+    let mut nth: HashMap<(usize, &str), usize> = HashMap::new();
+    for (slot, name, matrix) in &m.draws {
+        let n = nth.entry((*slot, name.as_str())).or_default();
+        let id = (*slot, name.clone(), *n);
+        *n += 1;
+        let Some(Some((model, _))) = m.reads.get(name).and_then(|c| c.get()) else {
+            continue;
+        };
+        let transform = Transform::from_matrix(Mat4::from_cols_array(matrix));
+        let entity = match m.holders.get(&id) {
+            Some(&e) => {
+                if let Ok((mut t, mut v)) = holders.get_mut(e) {
+                    *t = transform;
+                    v.set_if_neq(Visibility::Visible);
+                }
+                e
+            }
+            None => {
+                let Some(root) = root.as_ref() else { continue };
+                let holder = commands
+                    .spawn((ModModel, ChildOf(root.0), transform, Visibility::Visible))
+                    .id();
+                spawn_model(
+                    &mut commands,
+                    &model.model,
+                    &model.pose,
+                    holder,
+                    &mut meshes,
+                    &mut materials,
+                    &mut images,
+                );
+                m.holders.insert(id, holder);
+                holder
+            }
+        };
+        used.insert(entity);
+    }
+    for &e in m.holders.values() {
+        if !used.contains(&e)
+            && let Ok((_, mut v)) = holders.get_mut(e)
+        {
+            v.set_if_neq(Visibility::Hidden);
+        }
+    }
+}
+
+/// A code mod's own mesh in the field (`mesh_show`).
+#[derive(Component)]
+pub struct ModMesh;
+
+/// A mod's mesh as the game holds it: the mesh and its material in the
+/// room (fogged as the room's models) and in front of it (unfogged, with a
+/// depth bias: a first-person weapon).
+struct MadeMesh {
+    mesh: Handle<Mesh>,
+    room: Handle<FogMaterial>,
+    front: Handle<FogMaterial>,
+}
+
+/// What the mods' meshes keep between frames.
+#[derive(Default)]
+pub struct MeshState {
+    made: HashMap<(usize, u32), MadeMesh>,
+    /// The drawn meshes: by slot, mesh and which draw of that mesh.
+    holders: HashMap<(usize, u32, usize), Entity>,
+}
+
+/// How far a mesh drawn "in front" is pulled toward the camera in depth
+/// units (StandardMaterial's depth bias): enough that a weapon held at
+/// arm's length is never behind a wall Sora stands against.
+const FRONT_DEPTH_BIAS: f32 = 4.0e6;
+
+/// The mods' own meshes: made when asked, drawn where this tick's
+/// `mesh_show` calls put them, the rest hidden.
+#[allow(clippy::too_many_arguments)]
+pub fn mod_meshes(
+    mut hooks: ResMut<ModHooks>,
+    mut state: Local<MeshState>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    root: Option<Res<SceneRoot>>,
+    mut holders: Query<
+        (
+            &mut Transform,
+            &mut Visibility,
+            &mut MeshMaterial3d<FogMaterial>,
+        ),
+        With<ModMesh>,
+    >,
+) {
+    let st = &mut *state;
+    let h = &mut *hooks;
+    if h.meshes.is_empty() && h.mesh_draws.is_empty() && st.made.is_empty() {
+        return;
+    }
+    let mut gone: Vec<(usize, u32)> = Vec::new();
+    // Mods turned off: their meshes go (`present` takes the list later).
+    for &slot in &h.dropped {
+        gone.extend(st.made.keys().filter(|(s, _)| *s == slot).copied());
+    }
+    for (slot, op) in std::mem::take(&mut h.meshes) {
+        match op {
+            MeshOp::Put {
+                id,
+                vertices,
+                indices,
+                width,
+                height,
+                rgba: picture,
+            } => {
+                let colours: Vec<[f32; 4]> = vertices.iter().map(|v| rgba(v.rgba)).collect();
+                // Kept on the CPU too: `mesh_update` writes its vertices.
+                let mesh = Mesh::new(
+                    PrimitiveTopology::TriangleList,
+                    RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+                )
+                .with_inserted_attribute(
+                    Mesh::ATTRIBUTE_POSITION,
+                    vertices.iter().map(|v| v.position).collect::<Vec<_>>(),
+                )
+                .with_inserted_attribute(
+                    Mesh::ATTRIBUTE_NORMAL,
+                    vertices.iter().map(|v| v.normal).collect::<Vec<_>>(),
+                )
+                .with_inserted_attribute(
+                    Mesh::ATTRIBUTE_UV_0,
+                    vertices.iter().map(|v| v.uv).collect::<Vec<_>>(),
+                )
+                .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colours)
+                .with_inserted_indices(Indices::U32(indices.to_vec()));
+                // The picture in gamma space, as the game's own textures.
+                let texture = (width > 0).then(|| {
+                    images.add(Image::new(
+                        Extent3d {
+                            width,
+                            height,
+                            depth_or_array_layers: 1,
+                        },
+                        TextureDimension::D2,
+                        picture.to_vec(),
+                        TextureFormat::Rgba8UnormSrgb,
+                        RenderAssetUsages::RENDER_WORLD,
+                    ))
+                });
+                let base = |depth_bias: f32| StandardMaterial {
+                    base_color: Color::WHITE,
+                    base_color_texture: texture.clone(),
+                    unlit: true,
+                    cull_mode: None,
+                    alpha_mode: AlphaMode::Mask(0.5),
+                    depth_bias,
+                    ..default()
+                };
+                st.made.insert(
+                    (slot, id),
+                    MadeMesh {
+                        mesh: meshes.add(mesh),
+                        room: materials.add_fogged(base(0.)),
+                        front: materials.add_plain(base(FRONT_DEPTH_BIAS)),
+                    },
+                );
+            }
+            MeshOp::Update { id, vertices } => {
+                let Some(mut mesh) = st
+                    .made
+                    .get(&(slot, id))
+                    .and_then(|m| meshes.get_mut(&m.mesh))
+                else {
+                    continue;
+                };
+                mesh.insert_attribute(
+                    Mesh::ATTRIBUTE_POSITION,
+                    vertices.iter().map(|v| v.position).collect::<Vec<_>>(),
+                );
+                mesh.insert_attribute(
+                    Mesh::ATTRIBUTE_NORMAL,
+                    vertices.iter().map(|v| v.normal).collect::<Vec<_>>(),
+                );
+                mesh.insert_attribute(
+                    Mesh::ATTRIBUTE_UV_0,
+                    vertices.iter().map(|v| v.uv).collect::<Vec<_>>(),
+                );
+                mesh.insert_attribute(
+                    Mesh::ATTRIBUTE_COLOR,
+                    vertices
+                        .iter()
+                        .map(|v| rgba(v.rgba))
+                        .collect::<Vec<[f32; 4]>>(),
+                );
+            }
+            MeshOp::Delete(id) => gone.push((slot, id)),
+        }
+    }
+    for key in gone {
+        if let Some(m) = st.made.remove(&key) {
+            meshes.remove(&m.mesh);
+            materials.remove(&m.room);
+            materials.remove(&m.front);
+        }
+        st.holders.retain(|(s, id, _), e| {
+            let keep = (*s, *id) != key;
+            if !keep {
+                commands.entity(*e).try_despawn();
+            }
+            keep
+        });
+    }
+    // Holders gone with a room's reload are made again.
+    st.holders.retain(|_, e| holders.contains(*e));
+    let mut used = std::collections::HashSet::new();
+    let mut nth: HashMap<(usize, u32), usize> = HashMap::new();
+    for (slot, draw) in &h.mesh_draws {
+        let Some(made) = st.made.get(&(*slot, draw.id)) else {
+            continue;
+        };
+        let n = nth.entry((*slot, draw.id)).or_default();
+        let key = (*slot, draw.id, *n);
+        *n += 1;
+        let transform = Transform::from_matrix(Mat4::from_cols_array(&draw.matrix));
+        let material = if draw.front { &made.front } else { &made.room };
+        let entity = match st.holders.get(&key) {
+            Some(&e) => {
+                if let Ok((mut t, mut v, mut m)) = holders.get_mut(e) {
+                    *t = transform;
+                    v.set_if_neq(Visibility::Visible);
+                    if m.0 != *material {
+                        m.0 = material.clone();
+                    }
+                }
+                e
+            }
+            None => {
+                let Some(root) = root.as_ref() else { continue };
+                let e = commands
+                    .spawn((
+                        ModMesh,
+                        ChildOf(root.0),
+                        Mesh3d(made.mesh.clone()),
+                        MeshMaterial3d(material.clone()),
+                        transform,
+                        Visibility::Visible,
+                    ))
+                    .id();
+                st.holders.insert(key, e);
+                e
+            }
+        };
+        used.insert(entity);
+    }
+    for &e in st.holders.values() {
+        if !used.contains(&e)
+            && let Ok((_, mut v, _)) = holders.get_mut(e)
+        {
+            v.set_if_neq(Visibility::Hidden);
+        }
+    }
+}
+
+#[derive(Component)]
+pub struct ModHudMesh;
+
+/// What the HUD presentation keeps: the mods' textures, their meshes and
+/// the text painter; the mods' sounds.
+#[derive(Default)]
+pub struct HudState {
+    white: Option<Handle<Image>>,
+    textures: HashMap<(usize, u32), Handle<Image>>,
+    materials: HashMap<(AssetId<Image>, u8), Handle<LayoutMaterial>>,
+    meshes: Vec<(Entity, Handle<Mesh>)>,
+    paint: Option<Paint>,
+    paint_failed: bool,
+    clips: HashMap<(usize, u32), audio::Clip>,
+    stream_set: bool,
+    panel: crate::mods::preload_panel::PanelState,
+}
+
+fn rgba(c: u32) -> [f32; 4] {
+    let b = |s: u32| ((c >> s) & 0xff) as f32 / 255.;
+    [b(24), b(16), b(8), b(0)]
+}
+
+fn image(width: u32, height: u32, rgba: Vec<u8>) -> Image {
+    Image::new(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        rgba,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+}
+
+/// The mods' HUD (their triangles on the 2D layer, under its menus; their
+/// text over those) and their sounds.
+#[allow(clippy::too_many_arguments)]
+pub fn present(
+    mut hooks: ResMut<ModHooks>,
+    mut state: Local<HudState>,
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<LayoutMaterial>>,
+    mut frame: ResMut<Ui2dFrame>,
+    mut shown: Query<&mut Visibility, With<ModHudMesh>>,
+    audio: Option<Res<Audio>>,
+    time: Res<Time>,
+) {
+    let st = &mut *state;
+    let h = &mut *hooks;
+    // Mods turned off: their textures and sounds go.
+    for slot in std::mem::take(&mut h.dropped) {
+        st.textures.retain(|(s, _), _| *s != slot);
+        st.clips.retain(|(s, _), _| *s != slot);
+    }
+    for (slot, op) in std::mem::take(&mut h.textures) {
+        match op {
+            TextureOp::Put {
+                id,
+                width,
+                height,
+                rgba,
+            } => {
+                let handle = images.add(image(width, height, (*rgba).clone()));
+                st.textures.insert((slot, id), handle);
+            }
+            TextureOp::Delete(id) => {
+                st.textures.remove(&(slot, id));
+            }
+        }
+    }
+    // Sounds.
+    let mixer = audio
+        .as_ref()
+        .and_then(|a| a.output.as_ref())
+        .map(|o| o.mixer.clone());
+    if let Some(mixer) = mixer.as_ref()
+        && let Ok(mut m) = mixer.lock()
+    {
+        for (slot, op) in std::mem::take(&mut h.sounds) {
+            match op {
+                SoundOp::Create {
+                    id,
+                    channels,
+                    rate,
+                    samples,
+                    looped,
+                } => {
+                    st.clips.insert(
+                        (slot, id),
+                        audio::Clip {
+                            channels,
+                            rate,
+                            samples,
+                            loop_frames: looped,
+                            bus: 0,
+                        },
+                    );
+                }
+                SoundOp::Play {
+                    id,
+                    voice,
+                    gain,
+                    pitch,
+                    pan,
+                } => {
+                    if let Some(clip) = st.clips.get(&(slot, id)) {
+                        let key = VOICE_BASE | (slot as u32 & 0xf) << 12 | (voice & 0xfff);
+                        let pan = [(1. - pan).min(1.), (1. + pan).min(1.)];
+                        m.play_panned(clip.clone(), key, gain, pitch, pan);
+                    }
+                }
+                SoundOp::Stop(voice) => {
+                    m.stop(VOICE_BASE | (slot as u32 & 0xf) << 12 | (voice & 0xfff));
+                }
+            }
+        }
+        // The mods' streams, mixed over the room's voices while nothing
+        // else (a cutscene's sound) holds the stream.
+        if h.slots > 0 && (!st.stream_set || !m.has_stream()) && !m.has_stream() {
+            let streams = code::with(|rt| {
+                rt.slots
+                    .iter()
+                    .map(|s| s.stream.clone())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+            m.set_stream(Some(Box::new(move |out: &mut [f32]| {
+                for s in &streams {
+                    if let Ok(mut s) = s.lock() {
+                        s.mix_into(out);
+                    }
+                }
+            })));
+            st.stream_set = true;
+        }
+    } else {
+        h.sounds.clear();
+    }
+    // While a menu is over the field, the mods' HUD is not drawn.
+    let hidden = h.menu;
+    // Every draw as (texture, blend, vertices in the 2D layer's space).
+    let white = st
+        .white
+        .get_or_insert_with(|| images.add(image(4, 4, vec![255; 64])))
+        .clone();
+    let (sx, sy) = (WIDE_WIDTH / 1280., HEIGHT / 720.);
+    let mut runs: Vec<Run> = Vec::new();
+    let push = |runs: &mut Vec<Run>, image: Handle<Image>, blend: u8, v: &[Corner]| match runs
+        .last_mut()
+    {
+        Some(r) if r.0 == image && r.1 == blend => r.2.extend_from_slice(v),
+        _ => runs.push((image, blend, v.to_vec())),
+    };
+    let mut glyphs: Vec<(usize, data::sprite_sequence::Quad)> = Vec::new();
+    // Code mods still starting: the preload panel, over the mods' HUD.
+    let right = 640. + 640. * frame.widen.max(1.);
+    let panel: Vec<HudDraw> =
+        crate::mods::preload_panel::pieces(&mut st.panel, time.elapsed_secs(), right)
+            .into_iter()
+            .map(|p| match p {
+                Piece::Rect([x, y, w, hh], rgba) => {
+                    let v = |x, y| f::Vertex {
+                        x,
+                        y,
+                        u: 0.5,
+                        v: 0.5,
+                        rgba,
+                    };
+                    let (a, b, c, d) = (v(x, y), v(x + w, y), v(x, y + hh), v(x + w, y + hh));
+                    HudDraw::Triangles {
+                        texture: 0,
+                        blend: 0,
+                        vertices: vec![a, b, c, b, d, c],
+                    }
+                }
+                Piece::Text([x, y], size, rgba, text) => HudDraw::Text {
+                    x,
+                    y,
+                    size,
+                    rgba,
+                    align: 0.,
+                    face: 0,
+                    text,
+                },
+            })
+            .collect();
+    let lists = h
+        .hud
+        .iter()
+        .filter(|_| !hidden)
+        .map(|(slot, draws)| (slot, draws.as_slice()))
+        .chain(std::iter::once((&usize::MAX, panel.as_slice())));
+    for (slot, draws) in lists {
+        for d in draws {
+            match d {
+                HudDraw::Triangles {
+                    texture,
+                    blend,
+                    vertices,
+                } => {
+                    let image = if *texture == 0 {
+                        white.clone()
+                    } else {
+                        match st.textures.get(&(*slot, *texture)) {
+                            Some(t) => t.clone(),
+                            None => continue,
+                        }
+                    };
+                    let corners: Vec<Corner> = vertices
+                        .iter()
+                        .map(|v| {
+                            (
+                                [(v.x - 640.) * sx, (360. - v.y) * sy],
+                                [v.u, v.v],
+                                rgba(v.rgba),
+                            )
+                        })
+                        .collect();
+                    push(&mut runs, image, *blend, &corners);
+                }
+                HudDraw::Text {
+                    x,
+                    y,
+                    size,
+                    rgba: c,
+                    align,
+                    face,
+                    text,
+                } => {
+                    // Text through the painter the launcher and settings
+                    // use; its glyph quads are taken back out of the 2D
+                    // layer's list and drawn here, in the mod's order.
+                    if st.paint.is_none() && !st.paint_failed {
+                        match Paint::new(&mut images, &mut frame) {
+                            Ok(p) => st.paint = Some(p),
+                            Err(e) => {
+                                eprintln!("Code mods' text cannot be drawn: {e}");
+                                st.paint_failed = true;
+                            }
+                        }
+                    }
+                    let Some(paint) = st.paint.as_mut() else {
+                        continue;
+                    };
+                    let face = match face {
+                        1 => Face::Heading,
+                        2 => Face::Plain,
+                        3 => Face::Bold,
+                        4 => Face::Mono,
+                        _ => Face::Body,
+                    };
+                    let c = rgba(*c);
+                    let start = frame.draws.len();
+                    paint.text(&mut frame, face, *size, [*x, *y], *align, text, [c, c], 0.);
+                    // An empty run keeps the text's place in the order.
+                    runs.push((Handle::default(), 0, Vec::new()));
+                    let at = runs.len() - 1;
+                    for (_, quads) in frame.draws.drain(start..) {
+                        glyphs.extend(quads.into_iter().map(|q| (at, q)));
+                    }
+                }
+            }
+        }
+    }
+    // The glyph atlas as it stands after this frame's new glyphs.
+    if let Some(paint) = st.paint.as_mut() {
+        paint.flush(&mut images, &mut frame);
+        if let Some(sheet) = frame.sheets.get(paint.atlas_sheet()) {
+            let [w, h] = sheet.size.map(|v| v as f32);
+            for (at, q) in glyphs {
+                let [u0, v0, u1, v1] = q.uv.map(|v| v as f32);
+                let corner = |k: usize| -> Corner {
+                    let [x, y] = q.corners[k];
+                    (
+                        [x - LAYOUT_CENTRE_X, HEIGHT / 2. - y],
+                        [
+                            if k.is_multiple_of(2) { u0 / w } else { u1 / w },
+                            if k < 2 { v0 / h } else { v1 / h },
+                        ],
+                        q.colors[k],
+                    )
+                };
+                let run = &mut runs[at];
+                run.0 = sheet.image.clone();
+                run.2.extend([0, 1, 2, 1, 3, 2].map(corner));
+            }
+        }
+    }
+    runs.retain(|r| !r.2.is_empty());
+    for (i, (texture, blend, corners)) in runs.iter().enumerate() {
+        let positions: Vec<[f32; 3]> = corners.iter().map(|c| [c.0[0], c.0[1], 0.]).collect();
+        let uvs: Vec<[f32; 2]> = corners.iter().map(|c| c.1).collect();
+        let colors: Vec<[f32; 4]> = corners.iter().map(|c| c.2).collect();
+        let indices: Vec<u32> = (0..corners.len() as u32).collect();
+        let mesh = Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        .with_inserted_indices(Indices::U32(indices));
+        let material = st
+            .materials
+            .entry((texture.id(), *blend))
+            .or_insert_with(|| {
+                materials.add(LayoutMaterial {
+                    texture: texture.clone(),
+                    blend: *blend,
+                    srgb_source: false,
+                })
+            })
+            .clone();
+        // Over the whole 2D layer (its own draws stack upward from z 0).
+        let z = MOD_HUD_Z + i as f32 * 0.001;
+        match st.meshes.get(i) {
+            Some((entity, handle)) => {
+                if let Some(mut m) = meshes.get_mut(handle) {
+                    *m = mesh;
+                }
+                commands.entity(*entity).insert((
+                    MeshMaterial2d(material),
+                    Transform::from_xyz(0., 0., z),
+                    Visibility::Visible,
+                ));
+            }
+            None => {
+                let handle = meshes.add(mesh);
+                let entity = commands
+                    .spawn((
+                        ModHudMesh,
+                        Mesh2d(handle.clone()),
+                        MeshMaterial2d(material),
+                        Transform::from_xyz(0., 0., z),
+                        Visibility::Visible,
+                        RenderLayers::layer(visual::overlay::LAYER),
+                    ))
+                    .id();
+                st.meshes.push((entity, handle));
+            }
+        }
+    }
+    for (entity, _) in st.meshes.iter().skip(runs.len()) {
+        if let Ok(mut v) = shown.get_mut(*entity) {
+            v.set_if_neq(Visibility::Hidden);
+        }
+    }
+    // Materials of textures gone (a mod off, an atlas replaced).
+    if st.materials.len() > 256 {
+        let live: std::collections::HashSet<AssetId<Image>> =
+            runs.iter().map(|r| r.0.id()).collect();
+        st.materials.retain(|(id, _), _| live.contains(id));
+    }
+}
+
+/// The room's systems for code mods (added by `room_systems`).
+pub fn add(app: &mut crate::host::PartApp) {
+    use super::RoomSet;
+    app.init_resource::<ModHooks>()
+        .add_systems(
+            FixedUpdate,
+            (
+                tick.after(RoomSet::ReadPad).before(RoomSet::CampTick),
+                after_move
+                    .after(RoomSet::SoraMove)
+                    .before(RoomSet::SummonTick),
+            ),
+        )
+        .add_systems(
+            Update,
+            (
+                models.in_set(RoomSet::ObjectPresent),
+                mod_meshes.in_set(RoomSet::ObjectPresent),
+                mouse,
+                camera.after(RoomSet::AreaUpdate).before(RoomSet::Draw),
+                pose.after(RoomSet::Present).before(RoomSet::Finish),
+                present.after(RoomSet::Finish).before(RoomSet::GameSettings),
+            ),
+        )
+        .add_systems(Last, stop_on_exit);
+}
+
+/// The window closing: each mod's `kh2_stop`.
+fn stop_on_exit(mut exits: MessageReader<AppExit>) {
+    if exits.read().next().is_some() {
+        code::stop();
+    }
+}

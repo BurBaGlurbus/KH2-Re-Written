@@ -21,13 +21,29 @@
 //! goes on to the ordinary list above (GAMEOVER.mset, state 8).
 //!
 //! What this does not reproduce is listed in the task record.
-use super::*;
+use super::menu_models::MenuModel;
+use super::room_area::AreaRes;
+use super::room_camera::camera_input;
+use super::room_spawn::SoraRig;
+use super::room_state::{CameraOnly, CameraRig, Game};
+use super::{enemy_gallery, summon};
+use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use data::path_lookup::Library;
 use data::pause_definition::{self, Definition};
+use data::probe_source::ProbeSource;
+use data::{bar, motion};
 use event::{Timeline, event_camera};
+use player::follow_camera::FollowCamera;
+use std::fs::OpenOptions;
+use visual::fade::Fade;
 use visual::fade::State as FadeState;
+use visual::hud::SystemFont;
+use visual::menu_screen::Menu2ld;
+use visual::overlay::Ui2dFrame;
 use visual::pause_definition::{self as list, Menu as List};
 use visual::sprite_player::Sheet as SpriteSheet;
+use visual::{field_command_menu, hud, menu_screen, pause_menu};
 
 /// se000 sound 0x13 (`FUN_1401dd170(0x13)`) at the task's creation.
 const GAME_OVER_SOUND: u32 = 0x13;
@@ -475,12 +491,12 @@ pub fn tick(
         // the fall (a form's KO is a different task, FUN_14040caa0).
         let hp = game.enemy.as_ref().map(|_| game.sora.vitals.hp);
         let in_form = game.drive.as_ref().is_some_and(|d| d.shown != 0);
-        if hp == Some(0) && game.sora.player.dead() && !in_form && game.no_gameover {
+        if hp == Some(0) && game.sora.player.dead() && !in_form && game.mission_state.no_gameover {
             // FUN_140403300: with no game over the fall raises 0x5a (a
             // Coliseum round's mission fails on it).
-            if !game.no_gameover_raised {
-                game.no_gameover_raised = true;
-                game.mission_signals.push((0x5a, 0));
+            if !game.mission_state.no_gameover_raised {
+                game.mission_state.no_gameover_raised = true;
+                game.world_signals.mission_signals.push((0x5a, 0));
                 let tick = game.tick;
                 game.event(serde_json::json!({"event":"no_gameover_fall","tick":tick}));
             }
@@ -496,7 +512,9 @@ pub fn tick(
             res.rt = Some(r);
             let tick = game.tick;
             game.event(serde_json::json!({"event":"game_over_start","tick":tick}));
-            game.sound_queue.push((GAME_OVER_SOUND, "game_over"));
+            game.sound_requests
+                .sound_queue
+                .push((GAME_OVER_SOUND, "game_over"));
         }
         return;
     }
@@ -520,7 +538,7 @@ pub fn tick(
         // Unattended: Continue once the list has been up for two seconds.
         (u64::from(r.screen_ticks == 150) * 0x4, 0)
     } else {
-        (game.pad.pressed, game.pad.repeat)
+        (game.input_queues.pad.pressed, game.input_queues.pad.repeat)
     };
     match r.phase {
         Phase::Event => {
@@ -567,7 +585,9 @@ pub fn tick(
                 *last = Some(menu.cursor());
             }
             for sound in out.sounds {
-                game.sound_queue.push((sound, "game_over_menu"));
+                game.sound_requests
+                    .sound_queue
+                    .push((sound, "game_over_menu"));
             }
             // Result 2 is Continue (FUN_1403fcbe0); result 1 is Load Game,
             // which needs the save screens (issue #32).
@@ -666,7 +686,7 @@ fn continue_reload(
         s => s,
     };
     rig.previous_position = game.sora.player.position;
-    game.action_started = game.tick;
+    game.hit_state.action_started = game.tick;
     let tick = game.tick;
     game.event(serde_json::json!({"event":"game_over_continue","tick":tick}));
 }
@@ -797,7 +817,7 @@ const MODEL_OFFSET: [f32; 2] = [0., 0.];
 /// The unattended tour's captures by ticks since the fall.
 pub fn snap(mut commands: Commands, res: Option<ResMut<GameOverRes>>, game: Res<Game>) {
     let Some(mut res) = res else { return };
-    let (Some(i), Some(dir)) = (res.snap.take(), game.autoplay.clone()) else {
+    let (Some(i), Some(dir)) = (res.snap.take(), game.unattended.autoplay.clone()) else {
         return;
     };
     let path = dir.join(format!("game-over-{i:02}.png"));

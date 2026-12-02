@@ -12,8 +12,20 @@
 //! own motion set. Member 0 (0x236) resolves to the current player object
 //! (`DAT_142a24fa0`, else `FUN_140405190(form)`), so Sora's Drive form or
 //! outfit: `sync_sora` follows the field's body.
-use super::*;
+use super::menu_models::{
+    MenuFrames, MenuFriendView, MenuModel, MenuPose, MenuSlot, spawn_menu_parts, spawn_menu_slot,
+};
+use super::party_room;
+use super::room_state::Game;
+use bevy::prelude::*;
 use data::path_lookup::Library;
+use data::probe_source::ProbeSource;
+use data::{model_inspection, motion, objentry};
+use player::Action;
+use std::sync::Arc;
+use visual::area_fog::FogMaterial;
+use visual::overlay::Ui2dFrame;
+use visual::pause_menu;
 
 /// The camp walk's motion id (`FUN_1402feb20(…, 0x8b, 2, …)`).
 const MOTION: u16 = 0x8b;
@@ -194,7 +206,7 @@ pub fn sync(
 ) {
     let Some(mut model) = model else { return };
     sync_sora(&mut commands, &game, &mut model, &roots, &mut spawn);
-    let Some(src) = game.party_reload.clone() else {
+    let Some(src) = game.party_state.party_reload.clone() else {
         return;
     };
     if loading.as_ref().is_some_and(|l| l.2.is_finished())
@@ -223,7 +235,8 @@ pub fn sync(
         .enumerate()
         .map(|(i, m)| (i + 1, Wanted::Field(m.kind.clone())))
         .chain(
-            game.reserve
+            game.party_state
+                .reserve
                 .as_ref()
                 .filter(|r| r.object != 0)
                 .map(|r| (3, Wanted::Object(r.object))),

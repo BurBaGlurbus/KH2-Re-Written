@@ -13,10 +13,21 @@
 //! below 0.8 of the stick and the run speed above (FUN_1403a8fa0), the jump
 //! arc is the board's (rise sqrt(2h/g)), and being hit (CARPETBLOW) is not
 //! wired.
-use super::*;
+use super::room_area::{AreaRes, RoomPart, RoomWorld, SceneRoot, from_world, to_world};
+use super::room_load::bar_entry;
+use super::room_spawn::spawn_model;
+use super::room_state::{CameraRig, Game};
+use super::{drive_room, enemy_gallery, minigame_room, skateboard_room};
+use bevy::prelude::*;
+use data::objentry;
 use minigame::agrabah::carpet::{
     self, Arc as JumpArc, CarpetSstm, RideEvent, RideParams, Rider, State,
 };
+use player::actor_physics;
+use std::collections::HashMap;
+use std::sync::Arc;
+use visual::area_fog::FogMaterial;
+use visual::controller;
 
 /// The carpet body's objentry id.
 pub const CARPET_BODY: u32 = 0x4ff;
@@ -137,7 +148,7 @@ pub fn tick(
         Rider::new(to_world(game.sora.player.position))
     });
     // The stick on the camera's ground plane (game space: x, -z).
-    let [x, y, magnitude] = controller::analog(game.pad_data.left);
+    let [x, y, magnitude] = controller::analog(game.input_queues.pad_data.left);
     let stick = if tour() {
         Vec2::new(0., if tick >= 120 { 1. } else { 0. })
     } else {
@@ -159,7 +170,7 @@ pub fn tick(
     let dir = d.normalize_or_zero();
     rider.wish = [dir.x, 0., -dir.y, speed];
     let facing = [game.sora.player.yaw.sin(), 0., -game.sora.player.yaw.cos()];
-    let jump_pressed = game.pad.pressed & JUMP_BIT != 0 || tour() && tick == 300;
+    let jump_pressed = game.input_queues.pad.pressed & JUMP_BIT != 0 || tour() && tick == 300;
     let mut events = Vec::new();
     let world = &game.world;
     let floor_y = player::World::floor(
@@ -300,9 +311,10 @@ pub fn present(
     gallery: Res<enemy_gallery::EnemyGallery>,
     root: Option<Res<SceneRoot>>,
     mut parts: Query<(&CarpetPart, &mut Transform, &mut Visibility)>,
+    minigames: Res<minigame_room::MinigameLink>,
 ) {
     let Some(root) = root else { return };
-    let wanted = if let Some((pos, rot)) = minigame_room::escape_carpet() {
+    let wanted = if let Some((pos, rot)) = minigames.escape_carpet() {
         // The exe's frame to the scene's: a half turn about x.
         let q = Quat::from_xyzw(rot[0], -rot[1], -rot[2], rot[3]);
         Some((ESCAPE_CARPET, from_world(pos), q))

@@ -67,7 +67,7 @@ impl ChangeIn {
 
 /// A limit runs (FUN_1403d8ad0: the limit object, DAT_142a24cc0).
 pub fn limit_running(game: &Game) -> bool {
-    game.party_limit.is_some() || game.drive.as_ref().is_some_and(|d| d.limit_running)
+    game.limits.party_limit.is_some() || game.drive.as_ref().is_some_and(|d| d.limit_running)
 }
 
 /// FUN_1403e8f30: no limit running, a reserve in the world's row, and no
@@ -75,8 +75,12 @@ pub fn limit_running(game: &Game) -> bool {
 pub fn can_start(game: &Game, world: u8) -> bool {
     let row = game_save::world_party(&game.save.party_table, world);
     let reserve = game_save::party_type(row[3]) != NO_MEMBER
-        && game.reserve.as_ref().is_some_and(|r| r.object != 0);
-    !limit_running(game) && reserve && game.change_in.is_none() && game.summon.is_none()
+        && game
+            .party_state
+            .reserve
+            .as_ref()
+            .is_some_and(|r| r.object != 0);
+    !limit_running(game) && reserve && game.party_state.change_in.is_none() && game.summon.is_none()
 }
 
 /// FUN_1403c3950 with FUN_1403e37f0 for member `i`: in the field, out of a
@@ -109,9 +113,9 @@ pub fn member_ready(game: &Game, i: usize, world: u8) -> bool {
 
 /// FUN_1403e8f80: the change task starts for member `i`.
 fn start(game: &mut Game, i: usize, ko: bool, tick: u64) {
-    game.change_in = Some(ChangeIn::new(i, ko));
+    game.party_state.change_in = Some(ChangeIn::new(i, ko));
     let character = game.party.get(i).map(|m| m.kind.character);
-    let reserve = game.reserve.as_ref().map(|r| r.character);
+    let reserve = game.party_state.reserve.as_ref().map(|r| r.character);
     game.event(serde_json::json!({"event":"party_change_start","tick":tick,
         "member":character,"reserve":reserve,"ko":ko}));
 }
@@ -120,7 +124,7 @@ fn start(game: &mut Game, i: usize, ko: bool, tick: u64) {
 fn call(game: &mut Game, i: usize, tick: u64) {
     game.sora.player.play_motion(CALL_MOTION, 0., &game.clips);
     game.sora.player.queue_motion(0, 0.);
-    if let Some(r) = game.reserve.as_ref().map(|r| r.character) {
+    if let Some(r) = game.party_state.reserve.as_ref().map(|r| r.character) {
         sora_calls(game, r);
     }
     start(game, i, false, tick);
@@ -155,7 +159,7 @@ pub fn row_out(row: &mut [u8; 4], t: u8) {
 /// room's reserve follows the row every tick (`keep_reserve`). [I] The
 /// executable writes it after the load (FUN_1403e9090).
 fn swap(game: &mut Game, i: usize, object: u16, world: u8) -> bool {
-    let Some(new) = game.reserve.take() else {
+    let Some(new) = game.party_state.reserve.take() else {
         return false;
     };
     let m = &game.party[i];
@@ -171,7 +175,7 @@ fn swap(game: &mut Game, i: usize, object: u16, world: u8) -> bool {
     party_room::start_replace(game, i, new.clone());
     if game.party[i].replacing.is_none() {
         // Nothing to load it from: the change is dropped.
-        game.reserve = Some(new);
+        game.party_state.reserve = Some(new);
         return false;
     }
     let mut row = game_save::world_party(&game.save.party_table, world);
@@ -179,7 +183,7 @@ fn swap(game: &mut Game, i: usize, object: u16, world: u8) -> bool {
     if let Some(to) = game.save.party_table.get_mut(world as usize) {
         *to = row;
     }
-    game.reserve = Some(old);
+    game.party_state.reserve = Some(old);
     let m = &mut game.party[i];
     // The newcomer is a new object: no KO, act or effect carries over.
     let (position, yaw, slot) = (m.follower.position, m.follower.yaw, m.follower.slot);
@@ -205,7 +209,7 @@ pub fn tick(mut game: ResMut<Game>, area: Option<Res<AreaRes>>) {
     if super::guest_limit_tour::on() {
         super::guest_limit_tour::step(game, world, tick);
     }
-    if let Some(character) = game.party_change_request.take() {
+    if let Some(character) = game.party_state.party_change_request.take() {
         let i = game
             .party
             .iter()
@@ -228,7 +232,7 @@ pub fn tick(mut game: ResMut<Game>, area: Option<Res<AreaRes>>) {
             start(game, i, true, tick);
         }
     }
-    let Some(mut c) = game.change_in.take() else {
+    let Some(mut c) = game.party_state.change_in.take() else {
         return;
     };
     if c.member >= game.party.len() {
@@ -256,12 +260,12 @@ pub fn tick(mut game: ResMut<Game>, area: Option<Res<AreaRes>>) {
             }
             c.loading = true;
         }
-        game.change_in = Some(c);
+        game.party_state.change_in = Some(c);
         return;
     }
     let m = &game.party[c.member];
     if m.replacing.is_some() || m.reload.is_some() {
-        game.change_in = Some(c);
+        game.party_state.change_in = Some(c);
         return;
     }
     // FUN_1403e9090: the newcomer stands in the field and the flag clears.
@@ -270,7 +274,7 @@ pub fn tick(mut game: ResMut<Game>, area: Option<Res<AreaRes>>) {
     m.stored = false;
     m.away = false;
     let row = game_save::world_party(&game.save.party_table, world);
-    let left = game.reserve.as_ref().map(|r| r.character);
+    let left = game.party_state.reserve.as_ref().map(|r| r.character);
     game.event(serde_json::json!({"event":"party_change_end","tick":tick,
         "member":newcomer,"left":left,"row":row,"ko":c.ko}));
 }

@@ -20,6 +20,14 @@ impl Sysobj {
             return;
         }
         m.flags.word &= !0x102;
+        // FUN_1403c6cc0 plays a captured slot in the victim's own motion
+        // state (+0x158, the captor's set at +0x2b8): its own clip stops
+        // until the capture ends, and the end bit is the capture's
+        // ([`crate::world::World::tick_captures`]). [U] The captured clip's
+        // frame events and ranges are not dispatched on a script object.
+        if self.capture.is_some() {
+            return;
+        }
         if clips.length(m.slot) == 0 {
             return;
         }
@@ -147,6 +155,9 @@ impl Sysobj {
         // A carried object does not move by itself (physics mode 3); the
         // world places it on its holder. Nor does one in camera space.
         if self.attached.is_some() || self.camera_space || self.limit_stand.is_some() {
+            return;
+        }
+        if self.update_magnet(clips, env) {
             return;
         }
         if let Some(f) = self.limit_flight {

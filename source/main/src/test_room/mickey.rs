@@ -26,8 +26,24 @@
 //! (`friends_fade`); the scripts' `event_is_exec` sees his events
 //! ([`event_current`]); his list deck and its `comd` art are
 //! `mickey_deck.rs`.
-use super::*;
+use super::clip_poses::ClipPoses;
+use super::room_area::{AreaRes, SceneRoot};
+use super::room_effects::EffectRequest;
+use super::room_enemy::enemy_targets;
+use super::room_spawn::{spawn_model, spawn_skinned_model};
+use super::room_state::Game;
+use super::{
+    boss, drive_fx, drive_room, enemy_prepare, fighter, game_save, magic_room, mickey_deck,
+    party_room, spell_fx, wall_hit,
+};
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use data::{bar, model_inspection};
+use player::Action;
 use player::mickey::{self, Requests, Turn};
+use std::sync::Arc;
+use visual::area_fog::FogMaterial;
+use visual::hud::Sheet;
 
 /// The reaction search's owner for Mickey's offers.
 pub const OWNER: u32 = 0xffff_0003;
@@ -183,7 +199,7 @@ pub fn roll(game: &mut Game, area: Option<&AreaRes>) -> bool {
     let (Some(base), Some(least)) = (sstm(game, 0xd8), sstm(game, 0xdc)) else {
         return false;
     };
-    let roll = game.mickey_rng.step();
+    let roll = game.mickey_state.mickey_rng.step();
     let tick = game.tick;
     // [I] With no Mickey object for the place (memt's slot 10, which
     // FUN_140415880 loads) there is nothing to make, so no prompt.
@@ -248,7 +264,10 @@ fn mickey_stats(game: &Game) -> Option<(i32, i32, i32, [i32; 7], u8)> {
         .mickey_levels
         .get(usize::from(r.level.max(1)) - 1)
         .copied()?;
-    let gear = game.ability_source.gear(&game_save::equipment_of(&r), None);
+    let gear = game
+        .sora_record
+        .ability_source
+        .gear(&game_save::equipment_of(&r), None);
     Some((
         i32::from(row.strength) + i32::from(r.strength) + i32::from(gear.strength),
         i32::from(row.magic) + i32::from(r.magic) + i32::from(gear.magic),
@@ -269,6 +288,7 @@ fn mickey_abilities(game: &Game) -> Option<(player::abilities::Abilities, Vec<u1
         .map(|&a| a & 0x7fff)
         .collect();
     let built = game
+        .sora_record
         .ability_source
         .build(&r.abilities, &game_save::equipment_of(&r));
     Some((built, equipped))
@@ -322,8 +342,8 @@ fn start_event(game: &mut Game, events: &[([u8; 4], Vec<u8>)], name: [u8; 4], ba
         .find(|(n, _)| *n == name)
         .and_then(|(_, b)| boss::Overlay::at(b, yaw, at));
     let started = overlay.is_some();
-    game.mickey_event = overlay.map(|o| (o, base));
-    game.mickey_camera = None;
+    game.mickey_state.mickey_event = overlay.map(|o| (o, base));
+    game.screen_state.mickey_camera = None;
     game.event(serde_json::json!({"event":"mickey_event","tick":tick,
         "name":String::from_utf8_lossy(&name).trim_end_matches('\0'),
         "base":format!("{base:?}"),"started":started,"yaw":yaw,"at":at.to_array()}));
@@ -335,12 +355,13 @@ fn start_event(game: &mut Game, events: &[([u8; 4], Vec<u8>)], name: [u8; 4], ba
 /// view (`camera_control`). It ends at its EndFrame (op 0x31's frame 0
 /// gives the field camera back).
 fn event_tick(game: &mut Game) {
-    let step = crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.game_speed;
+    let step =
+        crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.battle_rules.game_speed;
     let at = Vec3::from_array(game.sora.player.position);
     let sora = (game.sora.player.yaw, at);
     let tick = game.tick;
-    let Some((o, _)) = game.mickey_event.as_mut() else {
-        game.mickey_camera = None;
+    let Some((o, _)) = game.mickey_state.mickey_event.as_mut() else {
+        game.screen_state.mickey_camera = None;
         return;
     };
     // Its Tags go through FUN_1403ac630 as every camera event's: [I] no
@@ -349,14 +370,14 @@ fn event_tick(game: &mut Game) {
     for tag in tags {
         game.event(serde_json::json!({"event":"mickey_event_tag","tick":tick,"tag":tag}));
     }
-    let Some((o, base)) = game.mickey_event.as_mut() else {
+    let Some((o, base)) = game.mickey_state.mickey_event.as_mut() else {
         return;
     };
     let base = *base;
     let running = o.is_running();
-    game.mickey_camera = view;
+    game.screen_state.mickey_camera = view;
     if !running {
-        game.mickey_event = None;
+        game.mickey_state.mickey_event = None;
         game.event(serde_json::json!({"event":"mickey_event_end","tick":tick,
             "base":format!("{base:?}")}));
     } else if tick.is_multiple_of(30)
@@ -484,14 +505,14 @@ pub fn arrive(game: &mut Game, area: Option<&AreaRes>) -> bool {
         .as_ref()
         .is_some_and(|d| d.outfit == Some(u32::from(object)) && !d.outfit_pending);
     let lying_drawn = lying.is_some();
-    game.mickey_lying = lying;
+    game.mickey_state.mickey_lying = lying;
     // FUN_1404158c0: his ring starts with 0xbbc2 (FUN_14042af30).
     let mut messages = mickey::messages::Messages::default();
     messages.restart(mickey::messages::ARRIVAL, mickey::messages::FRAMES);
     // FUN_1404158c0: system element 0x11 plays on Sora where he lies (and
     // ends when he gets up).
     let system_pax = game.drive.as_ref().and_then(|d| d.src.system_pax.clone());
-    game.fx_calls.push(spell_fx::Call {
+    game.fx_state.fx_calls.push(spell_fx::Call {
         pax: system_pax,
         fx: player::magic::Fx::Start {
             key: ARRIVAL_FX,
@@ -561,7 +582,7 @@ fn start(game: &mut Game, m: &mut MickeyTurn) {
         .capture_motion(ARRIVAL_MOTION, 0., &game.clips);
     if played {
         game.sora.player.queue_motion(0, 0.);
-        game.action_started = tick;
+        game.hit_state.action_started = tick;
     }
     game.event(serde_json::json!({"event":"mickey_init","tick":tick,
         "deck_mode":DECK_MODE,"motion":ARRIVAL_MOTION,"played":played}));
@@ -579,7 +600,7 @@ fn hand_back(game: &mut Game, m: &MickeyTurn) {
     game.sora.vitals.hp = hp;
     game.sora.player.mp = m.sora_mp;
     game.sora.player.abilities = m.sora_abilities.clone();
-    game.mickey_lying = None;
+    game.mickey_state.mickey_lying = None;
     for &i in &m.left {
         if let Some(member) = game.party.get_mut(i) {
             member.stored = false;
@@ -647,10 +668,10 @@ pub fn tick(mut game: ResMut<Game>) {
     // [Tour aid] `KH2RW_TOUR_MICKEY=1`: Triangle every 20 ticks of his turn,
     // and Square (Pearl) at ticks 10 and 70 of each 300.
     if tour && tick.is_multiple_of(20) && !(0..120).contains(&(tick % 300)) {
-        game.rc_queued = true;
+        game.input_queues.rc_queued = true;
     }
     if tour && matches!(tick % 300, 10 | 70) {
-        game.face_queued |= mickey::PEARL_FACE_BIT;
+        game.input_queues.face_queued |= mickey::PEARL_FACE_BIT;
     }
     // [I] FUN_1403c7e70 (a motion of his runs) is taken to hold while the
     // light motion's time runs.
@@ -727,7 +748,7 @@ fn show_message(game: &mut Game, m: &mut MickeyTurn) {
     game.event(serde_json::json!({"event":"mickey_message","tick":tick,
         "id":id,"found":text.is_some(),"bytes":text.as_ref().map(Vec::len)}));
     if let Some(t) = text {
-        game.info_texts.push(t);
+        game.unattended.info_texts.push(t);
     }
 }
 
@@ -735,12 +756,14 @@ fn show_message(game: &mut Game, m: &mut MickeyTurn) {
 fn step_friends_fade(game: &mut Game) {
     let tick = game.tick;
     let mut shown = Vec::new();
-    for (i, f) in &mut game.mickey_friends_fade {
+    for (i, f) in &mut game.mickey_state.mickey_friends_fade {
         if f.step(1.) && f.rate == 0. {
             shown.push(*i);
         }
     }
-    game.mickey_friends_fade.retain(|(_, f)| f.rate != 0.);
+    game.mickey_state
+        .mickey_friends_fade
+        .retain(|(_, f)| f.rate != 0.);
     for i in shown {
         game.event(serde_json::json!({"event":"mickey_friend_shown","tick":tick,"member":i}));
     }
@@ -757,12 +780,18 @@ pub fn friends_fade(
     parts: Query<(&party_room::PartyPart, &MeshMaterial3d<FogMaterial>)>,
     mut faded: Local<Vec<usize>>,
 ) {
-    let now: Vec<usize> = game.mickey_friends_fade.iter().map(|(i, _)| *i).collect();
+    let now: Vec<usize> = game
+        .mickey_state
+        .mickey_friends_fade
+        .iter()
+        .map(|(i, _)| *i)
+        .collect();
     if now.is_empty() && faded.is_empty() {
         return;
     }
     for (part, material) in &parts {
         let alpha = match game
+            .mickey_state
             .mickey_friends_fade
             .iter()
             .find(|(i, _)| *i == part.member)
@@ -804,6 +833,7 @@ pub fn press(game: &mut Game, command: u16) {
     // the MP the command is not taken.
     if command == mickey::command::PEARL {
         let cost = game
+            .limits
             .second_deck
             .as_ref()
             .and_then(|d| d.commands.get(&command))
@@ -854,7 +884,7 @@ fn revive(game: &mut Game, m: &MickeyTurn) {
         .and_then(|p| p.by_id(REVIVE_ELEMENT))
         .is_some();
     if let Some(pax) = mickey_pax.filter(|_| element) {
-        game.fx_queue.push(drive_fx::Placed {
+        game.fx_state.fx_queue.push(drive_fx::Placed {
             req: drive_fx::FxRequest {
                 pax,
                 id: REVIVE_ELEMENT,
@@ -880,7 +910,7 @@ fn revive(game: &mut Game, m: &MickeyTurn) {
         member.mp = player::magic::Mp::new(member.mp.max);
     }
     friends_back(game, &m.left);
-    game.fx_calls.push(spell_fx::Call {
+    game.fx_state.fx_calls.push(spell_fx::Call {
         pax: None,
         fx: player::magic::Fx::Kill(ARRIVAL_FX),
     });
@@ -891,7 +921,7 @@ fn revive(game: &mut Game, m: &MickeyTurn) {
     // FUN_140416100: Mickey's slot 0xfd on Sora, then his event "10" based
     // on Sora. The stand-up waits for Sora's own kit when it was not built
     // ahead (`stand_up`).
-    game.mickey_stand_up = Some(m.object);
+    game.mickey_state.mickey_stand_up = Some(m.object);
     stand_up(game);
     start_event(game, &m.events, REVIVE_EVENT, EventBase::Sora);
 }
@@ -909,8 +939,10 @@ fn friends_back(game: &mut Game, left: &[usize]) {
     for &i in left {
         let mut f = enemy::sysobj::Fade::default();
         f.start(0., 1., FRIEND_FADE_FRAMES);
-        game.mickey_friends_fade.retain(|(k, _)| *k != i);
-        game.mickey_friends_fade.push((i, f));
+        game.mickey_state
+            .mickey_friends_fade
+            .retain(|(k, _)| *k != i);
+        game.mickey_state.mickey_friends_fade.push((i, f));
     }
     let sora = Vec3::from_array(game.sora.player.position);
     let yaw = game.sora.player.yaw;
@@ -940,7 +972,7 @@ fn friends_back(game: &mut Game, left: &[usize]) {
 /// holding Sora's rig "0010"), then motion 0. [I] It plays once Sora's own
 /// kit is back, a few frames after the hand-back here, not on the frame.
 fn stand_up(game: &mut Game) {
-    let Some(object) = game.mickey_stand_up else {
+    let Some(object) = game.mickey_state.mickey_stand_up else {
         return;
     };
     if !game
@@ -950,13 +982,13 @@ fn stand_up(game: &mut Game) {
     {
         return;
     }
-    game.mickey_stand_up = None;
+    game.mickey_state.mickey_stand_up = None;
     let tick = game.tick;
     let clip = boss::capture_clip(u32::from(object), STAND_UP_SLOT);
     let played = clip.is_some_and(|c| game.sora.player.capture_motion(c, 0., &game.clips));
     if played {
         game.sora.player.queue_motion(0, 0.);
-        game.action_started = tick;
+        game.hit_state.action_started = tick;
     }
     game.event(serde_json::json!({"event":"mickey_stand_up","tick":tick,
         "object":object,"clip":clip,"played":played}));
@@ -972,7 +1004,7 @@ fn apply(game: &mut Game, r: &Requests) {
         if let Some(next) = r.then {
             sora.player.queue_motion(next as u16, BLEND);
         }
-        game.action_started = game.tick;
+        game.hit_state.action_started = game.tick;
     }
     let tick = game.tick;
     game.event(
@@ -993,7 +1025,7 @@ fn pearl_candidates(game: &Game) -> Vec<player::pearl::Candidate> {
             centre: t.centre,
         });
     }
-    for g in &game.gallery_targets {
+    for g in &game.party_state.gallery_targets {
         out.push(player::pearl::Candidate {
             key: g.key,
             centre: g.centre.to_array(),
@@ -1059,8 +1091,9 @@ fn pearl(game: &mut Game, m: &mut MickeyTurn) {
         let muzzle =
             drive_fx::blade_tip(game, 0).map_or([p[0], p[1] + 100., p[2]], |t| t.to_array());
         let lock = game
+            .target_state
             .selected_target
-            .filter(|_| game.target_locked)
+            .filter(|_| game.target_state.target_locked)
             .and_then(|at| {
                 list.iter()
                     .min_by(|a, b| {
@@ -1082,7 +1115,7 @@ fn pearl(game: &mut Game, m: &mut MickeyTurn) {
             && let Some(pax) = d.paxes.get(&d.shown).cloned()
         {
             let owner = d.shown;
-            game.fx_queue.push(drive_fx::Placed {
+            game.fx_state.fx_queue.push(drive_fx::Placed {
                 req: drive_fx::FxRequest {
                     pax,
                     id: pearl::ORB_ELEMENT,
@@ -1143,7 +1176,7 @@ fn pearl(game: &mut Game, m: &mut MickeyTurn) {
         .and_then(|d| d.paxes.get(&d.shown).cloned());
     for (key, effect, c) in on_map {
         if effect != 0 && mickey_pax.is_some() {
-            game.effect_queue.push(EffectRequest::Wall {
+            game.fx_state.effect_queue.push(EffectRequest::Wall {
                 second: false,
                 container: mickey_pax.clone(),
                 effect,
@@ -1192,27 +1225,48 @@ pub struct LyingRoot;
 #[derive(Component)]
 pub struct LyingPart(usize);
 
+/// `present`'s system parameters.
+#[derive(SystemParam)]
+pub struct PresentParams<'w, 's> {
+    commands: Commands<'w, 's>,
+    game: Res<'w, Game>,
+    world: Option<Res<'w, SceneRoot>>,
+    roots: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static mut Transform,
+            Option<&'static mut visual::skin::SkinPose>,
+        ),
+        With<LyingRoot>,
+    >,
+    parts: Query<'w, 's, (&'static LyingPart, &'static Mesh3d)>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<FogMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+    shown: Local<'s, Option<(u64, u64)>>,
+    indices: Local<'s, Vec<Vec<u32>>>,
+}
+
 /// Draws Sora's body lying in Mickey's slot 0xfc while Mickey plays: spawned
 /// from base Sora's model when the turn starts (skinned on the GPU as his
 /// own body is, when it can be), posed by the capture clip each tick, and
 /// freed when he gets up or Mickey falls.
-#[allow(clippy::too_many_arguments)]
-pub fn present(
-    mut commands: Commands,
-    game: Res<Game>,
-    world: Option<Res<SceneRoot>>,
-    mut roots: Query<
-        (Entity, &mut Transform, Option<&mut visual::skin::SkinPose>),
-        With<LyingRoot>,
-    >,
-    parts: Query<(&LyingPart, &Mesh3d)>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<FogMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-    mut shown: Local<Option<(u64, u64)>>,
-    mut indices: Local<Vec<Vec<u32>>>,
-) {
-    let Some(l) = game.mickey_lying.as_ref() else {
+pub fn present(params: PresentParams) {
+    let PresentParams {
+        mut commands,
+        game,
+        world,
+        mut roots,
+        parts,
+        mut meshes,
+        mut materials,
+        mut images,
+        mut shown,
+        mut indices,
+    } = params;
+    let Some(l) = game.mickey_state.mickey_lying.as_ref() else {
         for (e, ..) in &roots {
             commands.entity(e).despawn();
         }

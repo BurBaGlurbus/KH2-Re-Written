@@ -39,16 +39,30 @@ pub fn to_layout(x: f32, y: f32) -> [f32; 2] {
     [LEFT + x * SX, y * SY]
 }
 
+/// The layout rectangle (left, top, width, height) a design canvas `w` x
+/// `h` from the origin covers: what a window laid out at any shape shows
+/// (`visual::overlay::WholeWindow`).
+pub fn layout_rect(w: f32, h: f32) -> [f32; 4] {
+    [LEFT, 0., w * SX, h * SY]
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Face {
     /// Headings: Trebuchet MS Bold Italic (close to KH2's menu lettering).
     Heading,
     /// Menu rows and body text: Segoe UI Semibold.
     Body,
+    /// Plain interface text (Mythril Studio): Segoe UI. Falls back to
+    /// `Body` where the system lacks it.
+    Plain,
+    /// Bold interface headings (Mythril Studio): Segoe UI Bold.
+    Bold,
+    /// Raw data and code: Consolas. Falls back to `Body`.
+    Mono,
 }
 
 /// The Windows names first, then the usual Linux packages' closest faces.
-const FACES: [(Face, &[&str]); 2] = [
+const FACES: [(Face, &[&str]); 5] = [
     (
         Face::Heading,
         &[
@@ -85,7 +99,37 @@ const FACES: [(Face, &[&str]); 2] = [
             "DroidSans.ttf",
         ],
     ),
+    (
+        Face::Plain,
+        &[
+            "segoeui.ttf",
+            "LiberationSans-Regular.ttf",
+            "NotoSans-Regular.ttf",
+            "DejaVuSans.ttf",
+        ],
+    ),
+    (
+        Face::Bold,
+        &[
+            "segoeuib.ttf",
+            "LiberationSans-Bold.ttf",
+            "NotoSans-Bold.ttf",
+            "DejaVuSans-Bold.ttf",
+        ],
+    ),
+    (
+        Face::Mono,
+        &[
+            "consola.ttf",
+            "cascadiamono.ttf",
+            "LiberationMono-Regular.ttf",
+            "DejaVuSansMono.ttf",
+        ],
+    ),
 ];
+
+/// Faces that may be missing: they fall back to `Body`.
+const OPTIONAL: [Face; 3] = [Face::Plain, Face::Bold, Face::Mono];
 
 /// How deep and how many files the search through Linux's font folders goes.
 const FONT_SEARCH_DEPTH: u32 = 6;
@@ -109,6 +153,10 @@ pub struct Paint {
     dirty: bool,
     fonts: HashMap<Face, fontdue::Font>,
     glyphs: HashMap<(Face, u16, char), Option<Glyph>>,
+    /// Glyph raster pixels per design pixel, and whether glyphs sit on that
+    /// pixel grid (a window drawn at one design pixel per logical pixel).
+    raster: f32,
+    snap: bool,
 }
 
 fn sheet_from(
@@ -222,11 +270,15 @@ impl Paint {
         let atlas = sheet_from(images, frame, pixels.clone(), ATLAS);
         let mut fonts = HashMap::new();
         for (face, _) in FACES {
+            if OPTIONAL.contains(&face) {
+                continue;
+            }
             let font = load_font(face).ok_or(
                 "no usable system font found (on Linux, install the DejaVu or Liberation fonts)",
             )?;
             fonts.insert(face, font);
         }
+
         Ok(Self {
             white,
             round,
@@ -236,7 +288,35 @@ impl Paint {
             dirty: false,
             fonts,
             glyphs: HashMap::new(),
+            raster: RASTER,
+            snap: false,
         })
+    }
+
+    /// Glyphs rastered at `per_design` window pixels per design pixel and
+    /// placed on those pixels, so text is sharp at the monitor's own scale
+    /// (Mythril Studio). The glyphs made so far are dropped when it changes.
+    pub fn set_raster(&mut self, per_design: f32) {
+        let r = per_design.clamp(1., 4.);
+        if self.snap && (self.raster - r).abs() < 0.001 {
+            return;
+        }
+        self.raster = r;
+        self.snap = true;
+        self.glyphs.clear();
+        self.shelf = [1, 1, 0];
+        self.pixels.fill(0);
+        self.dirty = true;
+    }
+
+    /// An optional face is read the first time it is drawn with (the
+    /// launcher never does), else the body face stands in for it.
+    fn ensure(&mut self, face: Face) {
+        if !self.fonts.contains_key(&face)
+            && let Some(font) = load_font(face).or_else(|| self.fonts.get(&Face::Body).cloned())
+        {
+            self.fonts.insert(face, font);
+        }
     }
 
     fn glyph(&mut self, face: Face, size: f32, c: char) -> Option<Glyph> {
@@ -244,8 +324,10 @@ impl Paint {
         if let Some(g) = self.glyphs.get(&key) {
             return *g;
         }
+        self.ensure(face);
         let font = &self.fonts[&face];
-        let (m, coverage) = font.rasterize(c, size * RASTER);
+        let raster = self.raster;
+        let (m, coverage) = font.rasterize(c, size * raster);
         let (w, h) = (m.width as u32, m.height as u32);
         let glyph = (font.lookup_glyph_index(c) != 0 || c == ' ').then_some(());
         let glyph = glyph.and_then(|()| {
@@ -268,13 +350,19 @@ impl Paint {
             self.dirty |= w * h > 0;
             Some(Glyph {
                 uv: [x as i32, y as i32, (x + w) as i32, (y + h) as i32],
-                left: m.xmin as f32 / RASTER,
-                top: -(m.ymin as f32 + h as f32) / RASTER,
-                advance: m.advance_width / RASTER,
+                left: m.xmin as f32 / raster,
+                top: -(m.ymin as f32 + h as f32) / raster,
+                advance: m.advance_width / raster,
             })
         });
         self.glyphs.insert(key, glyph);
         glyph
+    }
+
+    /// The glyph atlas's sheet in the 2D frame (code mods draw its quads
+    /// themselves).
+    pub fn atlas_sheet(&self) -> usize {
+        self.atlas
     }
 
     /// Re-uploads the glyph atlas after new glyphs (once per frame).
@@ -335,6 +423,7 @@ impl Paint {
         shadow: f32,
     ) -> f32 {
         let width = self.measure(face, size, text);
+        self.ensure(face);
         let ascent = self.fonts[&face]
             .horizontal_line_metrics(size)
             .map_or(size * 0.8, |m| m.ascent);
@@ -347,11 +436,15 @@ impl Paint {
                 continue;
             };
             let (gw, gh) = (
-                (g.uv[2] - g.uv[0]) as f32 / RASTER,
-                (g.uv[3] - g.uv[1]) as f32 / RASTER,
+                (g.uv[2] - g.uv[0]) as f32 / self.raster,
+                (g.uv[3] - g.uv[1]) as f32 / self.raster,
             );
             if gw > 0. {
-                let (l, t) = (pen + g.left, base + g.top);
+                let (mut l, mut t) = (pen + g.left, base + g.top);
+                if self.snap {
+                    l = (l * self.raster).round() / self.raster;
+                    t = (t * self.raster).round() / self.raster;
+                }
                 // Vertical gradient: colors[0] at the cap, colors[1] at the base.
                 let top = mix(colors[0], colors[1], ((t - y) / size).clamp(0., 1.));
                 let bottom = mix(colors[0], colors[1], ((t + gh - y) / size).clamp(0., 1.));

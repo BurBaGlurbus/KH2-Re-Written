@@ -100,7 +100,8 @@ fn name(bytes: &[u8]) -> String {
 }
 
 fn int(r: &[u8], at: usize) -> i32 {
-    i32::from_le_bytes(r[at..at + 4].try_into().unwrap())
+    // A short read panics, as the slice index did.
+    crate::bytes::i32_le(r, at).expect("gummi record in range")
 }
 
 impl MenuEntry {
@@ -201,4 +202,119 @@ pub fn read_digit_styles(bar: &[u8]) -> Option<Vec<DigitStyle>> {
             })
         })
         .collect()
+}
+
+/// One `gumibattle/enemyparam.bin` record (64 bytes, "1i 1s 2c 1i 4c 1f 4c
+/// 2f 1i 28c"; FUN_1401f27b0 loads it, FUN_1401f2720 finds a record by id).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnemyParam {
+    /// +0: the enemy's object id.
+    pub object: i32,
+    /// +0x10: the size scale (FUN_140212f80 scales the object by it).
+    pub scale: f32,
+    /// +0x20: the HP (obj+0x450): 0 never takes damage (FUN_140214190).
+    pub hp: i32,
+    /// The whole record (the scripts read bytes of it through obj+0x448).
+    pub raw: [u8; 64],
+}
+
+pub fn read_enemyparam(bytes: &[u8]) -> Option<Vec<EnemyParam>> {
+    records(bytes, 0x40)?
+        .map(|r| {
+            Some(EnemyParam {
+                object: i32::from_le_bytes(r.get(0..4)?.try_into().ok()?),
+                scale: f32::from_le_bytes(r.get(0x10..0x14)?.try_into().ok()?),
+                hp: i32::from_le_bytes(r.get(0x20..0x24)?.try_into().ok()?),
+                raw: r.get(..0x40)?.try_into().ok()?,
+            })
+        })
+        .collect()
+}
+
+/// FUN_1401fb8b0's sum over a blueprint's blocks of one stat: each block's
+/// kind (as `blueprint_hp` finds it) looks up its record of
+/// `decogumiparam.bin` (FUN_1402064c0; "2i 11s 2c": the kind at +0, then
+/// the stats), whose short at `offset` it adds. +0x12 is the pick-up reach
+/// (FUN_140225ce0 into the HP's +0x48). The record size is the file's own
+/// ((length - 8) / count). `None` when a block is outside the tables.
+pub fn blueprint_stat(
+    blueprint: &[u8],
+    blockdata: &[u8],
+    deco: &[u8],
+    offset: usize,
+) -> Option<i32> {
+    let short = |b: &[u8], at: usize| -> Option<i16> {
+        Some(i16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
+    };
+    let count = usize::try_from(short(blueprint, 8)?).ok()?
+        + usize::try_from(short(blueprint, 0xa)?).ok()?;
+    let at = u32::from_le_bytes(blueprint.get(0xd8..0xdc)?.try_into().ok()?) as usize;
+    let blocks = u32::from_le_bytes(blockdata.get(..4)?.try_into().ok()?) as usize;
+    let rows = u32::from_le_bytes(deco.get(4..8)?.try_into().ok()?) as usize;
+    let size = deco.len().checked_sub(8)?.checked_div(rows)?;
+    let stats: Vec<(i32, i16)> = records(deco, size)?
+        .map(|r| {
+            Some((
+                i32::from_le_bytes(r.get(..4)?.try_into().ok()?),
+                short(r, offset)?,
+            ))
+        })
+        .collect::<Option<_>>()?;
+    let mut sum = 0i32;
+    for k in 0..count {
+        let index = usize::from(*blueprint.get(at + 4 * k)?);
+        if index >= blocks {
+            return None;
+        }
+        let record = blockdata.get(4 + 0x80 * index..4 + 0x80 * (index + 1))?;
+        let kind = i32::from(u16::from_le_bytes(record.get(2..4)?.try_into().ok()?));
+        sum += stats
+            .iter()
+            .find(|r| r.0 == kind)
+            .map_or(0, |r| i32::from(r.1));
+    }
+    Some(sum)
+}
+
+/// FUN_14052e5d0: a ship blueprint's HP. The blueprint (a `gumimenu/
+/// planset.bin` entry, or a saved ship) counts its blocks at +8 and +0xa
+/// and keeps them 4 bytes each from +0xd8's offset; each block's first byte
+/// is a record of `gumimenu/gumiblockdata.bin` (0x80 bytes after a u32
+/// count; FUN_1405293d0), whose +2 is the block's kind. The kind's
+/// `gumibattle/decogumiparam.bin` record (0x40 bytes, FUN_140528c90) has
+/// the HP at +4. A block of kind 0x269 makes the HP 1. `None` when a block
+/// is outside the tables.
+pub fn blueprint_hp(blueprint: &[u8], blockdata: &[u8], deco: &[u8]) -> Option<i32> {
+    let short = |b: &[u8], at: usize| -> Option<i16> {
+        Some(i16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
+    };
+    let count = usize::try_from(short(blueprint, 8)?).ok()?
+        + usize::try_from(short(blueprint, 0xa)?).ok()?;
+    let at = u32::from_le_bytes(blueprint.get(0xd8..0xdc)?.try_into().ok()?) as usize;
+    let blocks = u32::from_le_bytes(blockdata.get(..4)?.try_into().ok()?) as usize;
+    let kinds: Vec<(i32, i16)> = records(deco, 0x40)?
+        .map(|r| {
+            Some((
+                i32::from_le_bytes(r.get(..4)?.try_into().ok()?),
+                short(r, 4)?,
+            ))
+        })
+        .collect::<Option<_>>()?;
+    let mut hp = 0i32;
+    for k in 0..count {
+        let index = usize::from(*blueprint.get(at + 4 * k)?);
+        if index >= blocks {
+            return None;
+        }
+        let record = blockdata.get(4 + 0x80 * index..4 + 0x80 * (index + 1))?;
+        let kind = i32::from(u16::from_le_bytes(record.get(2..4)?.try_into().ok()?));
+        if kind == 0x269 {
+            return Some(1);
+        }
+        hp += kinds
+            .iter()
+            .find(|r| r.0 == kind)
+            .map_or(0, |r| i32::from(r.1));
+    }
+    Some(hp)
 }

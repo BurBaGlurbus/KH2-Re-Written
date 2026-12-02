@@ -309,3 +309,21 @@ T713 (after), two alternating unattended runs each, `KH2RW_GPU_PASSES=1`. Sum of
 The glow's alpha reset (0.14 to 0.28 ms) is gone, and unlit room materials skip Bevy's lighting code. At 240 FPS
 the field used under one core before and after. Captures match within the run-to-run noise of the old build.
 See [the task record](../tasks/T713-lighter-gpu-frame.md).
+
+## GPU memory and thrown-away work (T1066)
+
+Measured 2026-11-27, release `perf-diag` builds of `main` `0dea111b` (before) and of T1066 on it (after), 1920x1080 window, 100% scale, no anti-aliasing, the 60 FPS cap (settings file), alternating, three runs each, medians. CPU is the share of all 8 cores over the run; memory in MiB: commit (private bytes, the median of the run's once-a-second readings), the GPU Process Memory counter's peak, and the heap at the end. The PC was 15 to 100% busy with other programs, so CPU moves within the spread.
+
+| Scene | Commit before → after | GPU memory before → after | Heap before → after | CPU before → after |
+|---|---|---|---|---|
+| Test room autoplay | 1,406 → 1,258 | 912 → 655 | 572 → 556 | 7.2% → 6.4% |
+| Twilight Town (Station Plaza, one door) | 1,570 → 1,398 | 780 → 591 | 643 → 626 | 8.4% → 8.0% |
+| Party battle (tt13) | 1,623 → 1,460 | 714 → 580 | 698 → 681 | 11.3% → 11.1% |
+| World map autoplay | 1,811 → 1,717 | 761 → 691 | 775 → 775 | 9.9% → 9.6% |
+| Event player autoplay | 791 → 704 | 273 → 195 | 304 → 303 | 8.0% → 8.0% |
+| Title | 725 → 667 | 339 → 307 | 171 → 172 | 4.8% → 4.8% |
+| Survey of the eight slow rooms (one run) | 1,801 → 1,631 | 1,051 → 965 | 667 → 649 | 17.2% → 17.2% |
+
+- Most of the commit a field scene holds beyond the heap is the GPU driver's mirror of the GPU allocator's blocks. Before, the allocator reserved up to 64 MiB a block and a third of what it reserved held nothing after a load (Twilight Town: 418 MiB in use, 604 reserved); with 4 to 8 MiB blocks it reserves 430 to 475 MiB there. The unused Bevy shadow maps were 40 MiB more.
+- The eight rooms an earlier all-room run found over 50 ms a frame (ca01, ca14, he01, hb24, hb26, hb27, nm00, tt37) all hold 60 FPS (median 16.67 ms) on `main` already, after GPU skinning.
+- Frame busy time, allocations a frame and hitches stay within the spread. A `perf-trace` run of Twilight Town puts the largest stalls left at the start (a 2 s blocking wait for the blit pipeline behind the queued pipelines, window surfaces), the working-set trim (70 to 190 ms), and first-tick reads in an area (capture clips, the tutorial's ARD, a first sound decode); see [the task record](../tasks/T1066-gpu-memory-and-thrown-away-work.md).

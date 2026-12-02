@@ -17,12 +17,19 @@
 //! The drawing follows the Drive effects' presenter (`drive_fx.rs`): the
 //! PC's texture for each TEX0 ([`visual::effect_draw`]), OMD model draws,
 //! blend and layer batches.
-use super::*;
+use super::room_area::{SceneRoot, from_world};
+use super::room_simulate::game_view;
+use super::room_state::{CameraRig, Game};
+use crate::fx_host::{Batch, BatchKey, ParsedModel};
+use crate::fx_host::{layer_rank, scene_to_effect as to_effect};
 use ::effect::{Instance, ModelDraw, Quad, Rng, math::Mat};
-use data::object_effect::{Dpd, OmdHeader, OmdMesh, Pax};
+use bevy::prelude::*;
+use data::object_effect::{Dpd, Pax};
 use player::magic::{Anchor, Fx, FxLive};
-use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, model_alpha, report_missing};
-use visual::effect_mesh::{EffectMesh, EffectMeshes, Vertices, clear_batches};
+use std::collections::HashMap;
+use std::sync::Arc;
+use visual::effect_draw::{Blend, EffectMaterial, PageCache, TexKey, report_missing};
+use visual::effect_mesh::{EffectMesh, EffectMeshes, clear_batches};
 
 /// A script's effect call with the PAX of the spell it belongs to.
 pub struct Call {
@@ -33,35 +40,6 @@ pub struct Call {
 /// An instance's draws of one kind with its DPD, PDATA texture mask and
 /// layer rank.
 type Drawn<T> = (Arc<Dpd>, [u8; 16], i8, Vec<T>);
-
-type ParsedModel = (OmdHeader, Vec<OmdMesh>);
-
-/// A batch's vertices, kept between ticks.
-type Batch = Vertices;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct BatchKey {
-    texture: Option<TexKey>,
-    blend: Blend,
-    repeat: bool,
-    layer: i8,
-}
-
-/// Odd layers behind everything, even layers in front, 0 by depth
-/// (FUN_1402c2720 / FUN_1402c27a0).
-fn layer_rank(layer: u8) -> i8 {
-    match layer {
-        0 => 0,
-        v if v % 2 == 1 => -((v as i8 + 1) / 2),
-        v => (v / 2) as i8,
-    }
-}
-
-/// Scene matrix into the effect space (x, −y, −z).
-fn to_effect(m: Mat4) -> Mat {
-    let flip = Mat4::from_diagonal(Vec4::new(1., -1., -1., 1.));
-    (flip * m * flip).to_cols_array_2d()
-}
 
 /// A simulation position in the effect space.
 fn point_to_effect(p: [f32; 3]) -> [f32; 3] {
@@ -93,6 +71,10 @@ struct Running {
     flags: u32,
     local: ([f32; 3], [f32; 3], [f32; 3]),
     anchor: Option<Anchor>,
+    /// The object the element keeps for its end rule (+0x50): its anchor,
+    /// or for an effect a script started on another object, that script's
+    /// own object (it never follows it).
+    owner: Option<Anchor>,
     /// `effect_set_pos` (simulation space), `effect_set_dir` and
     /// `effect_set_scale` (effect space).
     pos: Option<[f32; 3]>,
@@ -115,7 +97,7 @@ struct Running {
 /// FUN_1402c58f0 for an element started with an object: the bind step's
 /// reading of it, then the end its flags ask for. Returns what the tick did.
 fn step_bound(r: &mut Running, frames: &Frames) -> Option<super::bound_object::Tick> {
-    let anchor = r.anchor?;
+    let anchor = r.owner?;
     let b = r.held.as_mut()?;
     let t = b.step(
         r.flags,
@@ -229,10 +211,16 @@ impl Frames {
         // (`actor_bones`) and its own OBJ and kind-9 centres for the
         // body-centre codes (`actor_centres`).
         let actors = game
+            .actor_state
             .actor_poses
             .iter()
             .map(|(&id, &(pos, yaw))| {
-                let [body, heal] = game.actor_centres.get(&id).copied().unwrap_or_default();
+                let [body, heal] = game
+                    .actor_state
+                    .actor_centres
+                    .get(&id)
+                    .copied()
+                    .unwrap_or_default();
                 (
                     id,
                     MemberFrame {
@@ -248,7 +236,10 @@ impl Frames {
             .collect();
         Frames {
             root,
-            own: super::bound_object::MotionKey::Sora(game.action_started, game.sora.player.action),
+            own: super::bound_object::MotionKey::Sora(
+                game.hit_state.action_started,
+                game.sora.player.action,
+            ),
             slots,
             bones,
             body_lift: game.magic.as_ref().map_or(85., |m| m.src.body_lift),
@@ -256,7 +247,7 @@ impl Frames {
             members,
             summon,
             actors,
-            actor_bones: game.actor_bones.clone(),
+            actor_bones: game.actor_state.actor_bones.clone(),
             rivals: Vec::new(),
         }
     }
@@ -512,7 +503,8 @@ impl SpellFx {
 
 /// One tick: the scripts' calls, then every instance steps and batches.
 pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>) {
-    let calls = std::mem::take(&mut game.fx_calls);
+    let calls = std::mem::take(&mut game.fx_state.fx_calls);
+    let owners = std::mem::take(&mut game.fx_state.fx_owners);
     let tick = game.tick;
     // The bound objects' poses, read only by effects: none to start and none
     // running (the calls below are what start them) needs no snapshot.
@@ -575,6 +567,8 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                     flags: element.flags,
                     local,
                     anchor: bound,
+                    owner: bound
+                        .or_else(|| owners.iter().find(|&&(k, _)| k == key).map(|&(_, a)| a)),
                     pos: at,
                     rot: None,
                     scl: None,
@@ -582,12 +576,14 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                     sound: (element.sound > 0).then_some(element.sound as u32),
                     sound_wait: wait,
                     followed: None,
-                    held: bound.map(|a| {
-                        super::bound_object::Bound::new(
-                            element.flags,
-                            frames.as_ref().expect("frames while effects start").held(a),
-                        )
-                    }),
+                    held: bound
+                        .or_else(|| owners.iter().find(|&&(k, _)| k == key).map(|&(_, a)| a))
+                        .map(|a| {
+                            super::bound_object::Bound::new(
+                                element.flags,
+                                frames.as_ref().expect("frames while effects start").held(a),
+                            )
+                        }),
                     fade_frames: f32::from(element.fadeout_frame),
                 };
                 r.instance.world = r.world(frames.as_ref().expect("frames while effects start"));
@@ -644,6 +640,16 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                     r.instance.release();
                 }
             }
+            // FUN_1402c7340: the binding's +0x70 bit 0 and +0x50 cleared,
+            // FUN_1402be1c0(e, 0): the element keeps its last place, as a
+            // let-go one does.
+            Fx::Unbind(key) => {
+                for r in fx.running.iter_mut().filter(|r| r.key == key) {
+                    if let Some(b) = r.held.as_mut() {
+                        b.let_go = true;
+                    }
+                }
+            }
         }
     }
     let evicted = fx.cap_running();
@@ -655,7 +661,9 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
     }
     // FUN_1402c58f0 -> FUN_1401de150: placed at the instance (FUN_1402be970).
     for (s, at) in sounds {
-        game.sound_at.push((s, "spell_effect_se", at));
+        game.sound_requests
+            .sound_at
+            .push((s, "spell_effect_se", at));
     }
     let view = game_view(rig.camera.eye, rig.camera.look_at);
     let view_inverse = Mat4::from_cols_array_2d(&view).inverse();
@@ -701,11 +709,13 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
         let muted = bound.is_some_and(|t| t.muted);
         if let Some(id) = r.followed {
             if muted {
-                game.sound_mute.push(id);
+                game.sound_state.sound_mute.push(id);
             } else {
-                game.sound_follow.push((id, w3(&world)));
+                game.sound_state.sound_follow.push((id, w3(&world)));
             }
         }
+        // FUN_1402bd190: a stopped object holds its element's start wait.
+        r.instance.held = r.held.is_some_and(|b| b.stopped);
         let q = r.instance.frame(&view, &mut fx.rng);
         for &k in &r.instance.unsupported {
             if !fx.reported.contains(&k) {
@@ -766,10 +776,10 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
     super::cleanup::end_element_loops(
         ended,
         |id| fx.running.iter().any(|r| r.followed == Some(id)),
-        &mut game.loop_stops,
+        &mut game.sound_state.loop_stops,
     );
     // A finished effect stays known as dead for one tick so the loops see it.
-    game.fx_live = live;
+    game.fx_state.fx_live = live;
     visual::refraction::publish(
         visual::refraction::Host::Spells,
         visual::refraction::room_scene(&view),
@@ -809,6 +819,7 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                     blend,
                     repeat: true,
                     layer,
+                    depth_write: false,
                 })
                 .or_default();
             let colour = q.colour.map(|c| c.clamp(0., 1.99));
@@ -831,6 +842,7 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                     blend,
                     repeat: false,
                     layer,
+                    depth_write: false,
                 })
                 .or_default();
             for i in 0..3 {
@@ -857,81 +869,14 @@ fn model(
     layer: i8,
     scene: &impl Fn([f32; 3]) -> [f32; 3],
 ) {
-    // A depth-only draw writes no colour.
-    if d.depth_only {
-        return;
-    }
-    let SpellFx {
-        models,
-        batches,
-        missing,
-        common,
-        ..
-    } = fx;
-    let cached = models
-        .entry((Arc::as_ptr(dpd) as usize, d.model))
-        .or_insert_with(|| {
-            let m = dpd.models.get(&d.model)?;
-            let header = object_effect::omd_header(&dpd.bytes, m.hdr).ok()?;
-            let meshes = object_effect::omd_meshes(&dpd.bytes, m.hdr).ok()?;
-            Some((header, meshes))
-        });
-    let Some((header, meshes)) = cached.as_ref() else {
-        return;
+    let target = crate::fx_host::ModelTarget {
+        models: &mut fx.models,
+        batches: &mut fx.batches,
+        missing: &mut fx.missing,
+        common: fx.common.as_ref(),
+        label: "spell model",
     };
-    let vertex = |i: u16| -> Option<[f32; 3]> {
-        let v = match &d.vertices {
-            Some(o) => o.get(i as usize).copied(),
-            None => dpd.vertex(d.model, i),
-        }?;
-        let p = ::effect::math::apply(&d.a, [v[0] as f32, v[1] as f32, v[2] as f32, 1.]);
-        Some(scene([p[0], p[1], p[2]]))
-    };
-    let blend = Blend::of(model_alpha(header.alpha, d.mode));
-    let repeat = header.flags & 4 != 0;
-    let part = d.rgba.map(|c| c as f32 / 128.);
-    for mesh in meshes {
-        let texture = if mesh.textured {
-            let Some(t) = TexKey::pick(dpd, mask, common.as_ref(), mesh.tex0) else {
-                report_missing(missing, Arc::as_ptr(dpd) as usize, mesh.tex0, "spell model");
-                continue;
-            };
-            Some(t)
-        } else {
-            None
-        };
-        let shift = texture.map_or(4, |t| t.tw as u32 + 4).min(31);
-        // The mesh's triangles follow the batch's earlier ones, as they did
-        // when each mesh made its own batch first.
-        let batch = batches
-            .entry(BatchKey {
-                texture,
-                blend,
-                repeat,
-                layer,
-            })
-            .or_default();
-        for t in &mesh.triangles {
-            let [Some(a), Some(b), Some(c)] = t.index.map(vertex) else {
-                continue;
-            };
-            for (k, point) in [a, b, c].iter().enumerate() {
-                batch.positions.push(*point);
-                let (u, v) = (t.uv[k][0] as i32, t.uv[k][1] as i32);
-                let su = d.scroll[0] >> shift;
-                let sv = d.scroll[1] >> (texture.map_or(4, |t| t.th as u32 + 4).min(31));
-                batch.uvs.push([
-                    u.wrapping_add(su) as f32 / 4096.,
-                    v.wrapping_add(sv) as f32 / 4096.,
-                ]);
-                let c = t.colour[k];
-                let out: [f32; 4] = std::array::from_fn(|i| {
-                    ((c[i] as f32 / 255.) * part[i]).min(1.) * (255. / 128.)
-                });
-                batch.colors.push(out);
-            }
-        }
-    }
+    crate::fx_host::model(target, dpd, mask, d, layer, scene);
 }
 
 fn image(fx: &mut SpellFx, key: TexKey, repeat: bool, images: &mut Assets<Image>) -> Handle<Image> {

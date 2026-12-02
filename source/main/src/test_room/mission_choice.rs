@@ -6,10 +6,19 @@
 //! area's entry for 0x8b (result 3; a Coliseum mission's world work starts
 //! again, FUN_1403e68f0) or 0x8d (result 4, after reset kind 9). The list is
 //! exclusive: only a choice closes it.
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_state::Game;
+use super::{area_reset, enemy_gallery, enemy_script};
+use bevy::prelude::*;
+use data::bar;
 use data::pause_definition::{self, Definition};
+use data::probe_source::ProbeSource;
+use visual::hud::SystemFont;
+use visual::menu_screen::Menu2ld;
+use visual::overlay::Ui2dFrame;
 use visual::pause_definition::Menu as List;
 use visual::sprite_player::Sheet as SpriteSheet;
+use visual::{field_command_menu, hud, menu_screen};
 
 /// The definition a repeat clear opens.
 pub const REPEAT_CLEAR_MENU: u16 = 0x1a;
@@ -91,7 +100,7 @@ pub fn result_signal(result: u16) -> Option<i32> {
 /// `KH2RW_MISSION_CHOICE=<tick>:<down presses>`: an unattended run moves
 /// down that many rows and decides at the tick.
 fn autoplay_choice(tick: u64) -> Option<u64> {
-    let v = std::env::var("KH2RW_MISSION_CHOICE").ok()?;
+    let v = visual::env::var("KH2RW_MISSION_CHOICE").map(str::to_owned)?;
     let (at, downs) = v.split_once(':')?;
     let at: u64 = at.trim().parse().ok()?;
     let downs: u64 = downs.trim().parse().ok()?;
@@ -124,7 +133,7 @@ pub fn tick(
     let choice = &mut *choice;
     let tick = game.tick;
     if choice.open.is_none() {
-        let Some((id, coliseum)) = game.choice_wanted.take() else {
+        let Some((id, coliseum)) = game.mission_state.choice_wanted.take() else {
             return;
         };
         if choice.src.is_none() && !choice.failed {
@@ -178,7 +187,7 @@ pub fn tick(
     let (Some(open), Some(src)) = (choice.open.as_mut(), choice.src.as_ref()) else {
         return;
     };
-    let pressed = match (game.autoplay.is_some(), autoplay_choice(tick)) {
+    let pressed = match (game.unattended.autoplay.is_some(), autoplay_choice(tick)) {
         (true, Some(p)) => p,
         _ => camp.as_ref().map_or(0, |c| c.pad.pressed),
     };
@@ -189,7 +198,7 @@ pub fn tick(
     // The field stands still under it.
     game.tick += 1;
     for n in out.sounds {
-        game.sound_queue.push((n, "mission_choice"));
+        game.sound_requests.sound_queue.push((n, "mission_choice"));
     }
     let Some(result) = out.picked else {
         return;
@@ -215,7 +224,7 @@ pub fn tick(
         _ => {}
     }
     if let Some(signal) = signal {
-        game.story_signals.push((signal, -1));
+        game.world_signals.story_signals.push((signal, -1));
     }
 }
 

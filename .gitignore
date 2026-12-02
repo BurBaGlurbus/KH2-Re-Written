@@ -27,6 +27,9 @@
 !/validation/src/**/*.rs
 !/source/data/Cargo.toml
 !/source/data/src/**/*.rs
+# A mod's recipes for new things, read by the game (Mythril Studio writes them).
+!/source/creator/Cargo.toml
+!/source/creator/src/**/*.rs
 !/source/audio/Cargo.toml
 !/source/audio/src/**/*.rs
 !/source/movie/Cargo.toml
@@ -35,10 +38,6 @@
 !/source/visual/effect/src/**/*.rs
 !/source/game/*/Cargo.toml
 !/source/game/*/src/**/*.rs
-!/source/extras/skateboard/source/Cargo.toml
-!/source/extras/skateboard/source/src/**/*.rs
-!/source/extras/skateboard/engine/*/Cargo.toml
-!/source/extras/skateboard/engine/*/src/**/*.rs
 # The Android app: its native library and the manifest the APK is linked from.
 !/source/android/Cargo.toml
 !/source/android/AndroidManifest.xml
@@ -57,7 +56,6 @@
 !/source/main/src/**/*.wgsl
 !/source/data/examples/*.rs
 !/source/game/*/examples/*.rs
-!/source/extras/skateboard/source/examples/*.rs
 !/source/visual/src/**/*.wgsl
 # Criterion benchmarks on generated inputs.
 !/source/*/benches/*.rs
@@ -68,16 +66,16 @@
 !/source/data/README.md
 !/source/audio/README.md
 !/source/visual/effect/README.md
-!/source/extras/README.md
-# Preserve the optional extension's source attribution, license and name dictionary.
-!/source/extras/skateboard/engine/README.md
-!/source/extras/skateboard/engine/LICENSE
-!/source/extras/skateboard/engine/skate-disc/src/names.txt
 # Authored development image, title banner and project logo only.
 !/source/main/assets/development-checker.bmp
 !/source/visual/assets/final-rewrite-text.png
 !/source/visual/assets/kingdom-hearts-final-rewrite-logo.png
 !/docs/**/*.md
+# The mod template (docs/mods.md): an authored mod.json and a generated logo;
+# and the mods folder's own note. Mods put in /mods/ stay out of Git.
+!/docs/mod-template/mod.json
+!/docs/mod-template/logo.png
+!/mods/README.md
 !/docs/research/*.csv
 !/docs/release/dependency-inventory.csv
 !/docs/release/*-LICENSE.txt
@@ -98,8 +96,40 @@
 !/tools/census_report.py
 !/tools/room_survey_report.py
 !/tools/trace_summary.py
+!/tools/enemy_service_gaps.py
+# Writes docs/modding/FOR-AI.md from the code mod docs and kit.
+!/tools/modding_manual.py
 !/docs/progress/coverage.json
 !/docs/progress/summary.json
+# Code mods (docs/modding): the sandbox runtime, the mod.json schema, and the
+# SDK, template and examples (a WebAssembly workspace of their own).
+!/source/code_mods/Cargo.toml
+!/source/code_mods/src/**/*.rs
+!/docs/modding/*.json
+!/modding/.gitignore
+!/modding/Cargo.toml
+!/modding/Cargo.lock
+!/modding/rust-toolchain.toml
+!/modding/.cargo/config.toml
+!/modding/pack.ps1
+!/modding/pack.sh
+!/modding/**/*.md
+!/modding/sdk/Cargo.toml
+!/modding/sdk/src/**/*.rs
+!/modding/template/code-mod/Cargo.toml
+!/modding/template/code-mod/mod.json
+!/modding/template/code-mod/src/**/*.rs
+!/modding/examples/*/Cargo.toml
+!/modding/examples/*/mod.json
+!/modding/examples/*/src/**/*.rs
+# The compatibility samples (docs/modding/compatibility.md): synthetic mods
+# written here, no game data; the modules come from make_wasm.py.
+!/modding/samples/make_wasm.py
+!/modding/samples/**/mod.json
+!/modding/samples/**/mod.yml
+!/modding/samples/**/mod.wasm
+!/modding/samples/*/*/files/**
+!/modding/samples/*/*/create/**/*.json
 /target/
 /.local/
 /private/

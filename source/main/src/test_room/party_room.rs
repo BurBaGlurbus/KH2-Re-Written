@@ -11,7 +11,15 @@
 //! interrupts it, and HP 0 lays the member down until the timer or a Cure
 //! revives it. Air attacks, items, Limits and Goofy's Bash follow the specs
 //! under `party-01`.
-use super::*;
+use super::fighter::Fighter;
+use super::menu_models::MenuModel;
+use super::room_area::RoomWorld;
+use super::room_effects::EffectRequest;
+use super::room_enemy::EnemyRuntime;
+use super::room_load::{AbilitySource, ensure_attack_rows, params_of};
+use super::room_state::{Game, Hud};
+use super::{drive_room, game_save, party_blade, spell_fx};
+use bevy::prelude::*;
 use data::motion_eval::{ChainTop, World as Joint};
 use data::path_lookup::Library;
 use player::party_hit;
@@ -19,7 +27,10 @@ use player::party_members::{self, Follower, Target};
 use player::party_motion;
 use player::party_roster;
 use player::party_spell;
+use player::{World, combat};
+use std::fs::File;
 use std::sync::Arc;
+use visual::pause_menu;
 
 mod bodies;
 pub use bodies::{
@@ -136,6 +147,9 @@ pub struct MemberRt {
     pub bash_keys: Vec<(u64, usize)>,
     /// A party limit's scene drives the member this tick (party_limit).
     pub limit: Option<party_members::Scripted>,
+    /// obj+0xd70: frames no attack can hit it (FUN_1403d65a0), set by a
+    /// warp (FUN_1403d7e40, 30) and run down a frame at a time.
+    pub guard_frames: f32,
     /// The battle style's targeting (FUN_1401b8910) and the enemy that hit
     /// the member last (obj+0xf88), by candidate key.
     pub targeting: player::party_style::Targeting,
@@ -784,6 +798,7 @@ pub fn room_loaded(game: &mut Game) {
         m.weapon_draw = Default::default();
     }
     game.sora.player.room_loaded();
+    super::party_warp::room_loaded(game);
 }
 
 /// The members stand in the order of `world`'s table (FUN_1403e3680: party
@@ -946,8 +961,8 @@ pub fn push_party(game: &mut Game, tick: u64) {
         let mut pushes = Vec::new();
         if !game.sora.player.dead() {
             let mut sora = super::actor_push::sora(
-                &game.sora_obj_shapes,
-                game.sora_weight,
+                &game.target_state.sora_obj_shapes,
+                game.sora_record.sora_weight,
                 &game.sora.player,
                 &game.clips,
             );
@@ -993,9 +1008,1097 @@ pub fn push_party(game: &mut Game, tick: u64) {
 }
 
 fn log_event(log: &mut Option<File>, record: serde_json::Value) {
-    if let Some(file) = log.as_mut() {
-        let _ = serde_json::to_writer(&mut *file, &record);
-        let _ = std::io::Write::write_all(file, b"\n");
+    crate::event_log::write_to(log, &record);
+}
+
+/// What every member's frame reads of this tick and leaves unchanged.
+#[derive(Clone, Copy)]
+struct MemberView<'a> {
+    tick: u64,
+    /// The member volumes that struck last tick: member, attack key.
+    struck_last: &'a [(usize, u64)],
+    body: player::Body,
+    spells: bool,
+    hp: [Option<(i32, i32)>; 3],
+    mp_all: [Option<(i32, i32)>; 3],
+    battle: bool,
+    /// A boss's pull on each member this tick (`boss::requests`).
+    party_push: &'a [[f32; 3]],
+    /// Each party slot's character, the partner a -3 voice sound names.
+    slot_chars: &'a [u8],
+    /// The system effect container (items, the KO marker).
+    system_pax: &'a Option<Arc<data::object_effect::Pax>>,
+    /// The live effects by key, as the spell acts read them.
+    fx_live: &'a std::collections::HashMap<u64, player::magic::FxLive>,
+    /// The guard spheres made last tick (a super guard reflects a shot).
+    enemy_guards: &'a [(Vec3, f32)],
+}
+
+/// The member's own script act (Goofy's Bash, a guest's special): started,
+/// last tick's struck volumes run their hit callbacks, then its tick, which
+/// gives the motion the member follows and the act's attack volumes.
+#[allow(clippy::too_many_arguments)]
+fn member_act(
+    view: &MemberView<'_>,
+    m: &mut MemberRt,
+    index: usize,
+    kind: &PartyKind,
+    bashing: bool,
+    acting: Option<&str>,
+    centre: Option<[f32; 3]>,
+    world: &RoomWorld,
+    player: &player::Player,
+    fx_calls: &mut Vec<spell_fx::Call>,
+    log: &mut Option<File>,
+) -> (
+    Option<party_members::Scripted>,
+    Vec<super::enemy_script::ScriptAttack>,
+) {
+    let MemberView {
+        tick, struck_last, ..
+    } = *view;
+    let mut scripted = None;
+    let mut bash_attacks = Vec::new();
+    let mut finished = false;
+    if bashing {
+        if m.blade.is_none()
+            && let Some(payload) = kind.script.as_ref()
+        {
+            m.started = tick;
+            m.blade = party_blade::Blade::start(
+                payload,
+                kind.blade_clips.clone(),
+                world,
+                party_blade::Start {
+                    position: m.follower.position,
+                    yaw: m.follower.yaw,
+                    stats: m.target(),
+                    sstm: kind.sstm,
+                    target: centre,
+                    records: kind.records,
+                },
+                acting.unwrap_or("blade"),
+            )
+            .map_err(|e| {
+                eprintln!(
+                    "{}: the act {} could not start: {e}",
+                    kind.name,
+                    acting.unwrap_or("blade")
+                )
+            })
+            .ok();
+        }
+        // Volumes that struck last tick run their hit callbacks.
+        if let Some(b) = m.blade.as_mut() {
+            for (member, key) in struck_last {
+                if *member == index
+                    && let Some(&(_, slot)) = m.bash_keys.iter().find(|(k, _)| k == key)
+                {
+                    b.struck(world, slot, centre);
+                }
+            }
+        }
+        if let (Some(b), Some(a)) = (m.blade.as_mut(), m.follower.attack) {
+            let hand = kind
+                .motions
+                .get(&a.motion)
+                .and_then(|d| d.hand.get(a.tick as usize).copied())
+                .unwrap_or(Mat4::IDENTITY);
+            let f = b.tick(world, player.position, centre, hand);
+            if f.spent_mp {
+                m.mp.change(-10, CHARGE);
+            }
+            for id in &f.effects {
+                fx_calls.push(spell_fx::Call {
+                    pax: kind.pax.clone(),
+                    fx: player::magic::Fx::Start {
+                        key: FX_BASE
+                            | (index as u64) << 40
+                            | 1 << 36
+                            | (tick << 4)
+                            | *id as u64 & 15,
+                        id: *id,
+                        bound: Some(player::magic::Anchor::Party(index + 1)),
+                        at: None,
+                    },
+                });
+            }
+            if !f.unsupported.is_empty() {
+                log_event(
+                    log,
+                    serde_json::json!({"event":"party_act_unsupported","tick":tick,
+                    "member":kind.name,"act":acting,"traps":f.unsupported}),
+                );
+            }
+            if tick.is_multiple_of(30) || f.done || tick == m.started + 1 {
+                log_event(
+                    log,
+                    serde_json::json!({"event":"party_bash","tick":tick,"member":kind.name,"act":acting,
+                    "motion":f.motion,"motion_tick":f.tick,"position":f.position,
+                    "shield":f.shield.map(|s| s.position),"attacks":f.attacks.len(),
+                    "done":f.done}),
+                );
+            }
+            m.shield = f.shield;
+            scripted = Some(party_members::Scripted {
+                motion: f.motion,
+                tick: f.tick,
+                serial: f.serial,
+                blend: f.blend,
+                queue: [f.queue.first().copied(), f.queue.get(1).copied()],
+                position: f.position,
+                yaw: f.yaw,
+                done: f.done,
+            });
+            bash_attacks = f.attacks;
+            finished = f.done;
+        }
+        // A finished act's runner is dropped: the next act (often begun
+        // the following tick) starts a fresh one.
+        if finished {
+            m.blade = None;
+        }
+    }
+    (scripted, bash_attacks)
+}
+
+/// The member's step: its scene (leader, target, motions, battle state),
+/// the carry of what it stood on, the controller's tick (or the limit's
+/// script), then what it rides now. Gives whether it was attacking before.
+#[allow(clippy::too_many_arguments)]
+fn member_step(
+    view: &MemberView<'_>,
+    m: &mut MemberRt,
+    kind: &PartyKind,
+    target: Option<Target>,
+    centre: Option<[f32; 3]>,
+    scripted: Option<party_members::Scripted>,
+    world: &RoomWorld,
+    player: &player::Player,
+    log: &mut Option<File>,
+) -> bool {
+    let MemberView {
+        tick,
+        body,
+        spells,
+        hp,
+        mp_all,
+        battle,
+        ..
+    } = *view;
+    let length = |id: u16| kind.motions.get(&id).map(|d| d.end() + 1);
+    let root = |id: u16, t: u32| {
+        kind.motions
+            .get(&id)
+            .and_then(|d| d.root.get(t as usize))
+            .map_or([0.; 3], |r| r.to_array())
+    };
+    let range = |id: u16| kind.motions.get(&id).and_then(|d| d.range16);
+    let actionable = |id: u16| kind.motions.get(&id).and_then(|d| d.actionable);
+    // The members' floor test also finds the objects' meshes.
+    let member_world = super::member_floor::MemberWorld(world);
+    let scene = party_members::Scene {
+        leader: player.position,
+        leader_yaw: player.yaw,
+        target,
+        world: &member_world,
+        body,
+        length: &length,
+        root: &root,
+        centre,
+        leader_y: player.position[1],
+        range: &range,
+        busy: m.cast.is_some() || m.forced.is_some(),
+        mp: Some((m.mp.cur, m.mp.max, m.mp.charging())),
+        spells,
+        hp,
+        mp_all,
+        save: &m.save,
+        actionable: &actionable,
+        sstm: kind.sstm,
+        rates: kind.rates,
+        battle,
+        scripted,
+        can_bash: kind.script.is_some(),
+        clips: Some(&KindClips(kind, m.weapon_draw.shown)),
+    };
+    // FUN_1403b89a0 -> FUN_14040a0a0: what the member stood on after its
+    // last move carries it and turns it first; its moves this tick go
+    // through the shared solver, which keeps what it stands on after
+    // them. [I] The carry is a solve of its own before the controller's
+    // moves: the controller has no single move a tick to put it into.
+    let map = match world {
+        RoomWorld::Map(map) => Some(map),
+        RoomWorld::Triangles(_) => None,
+    };
+    if let Some(map) = map {
+        map.set_riding(m.riding);
+        if m.limit.is_none()
+            && let Some((feet, turn)) = map.ride_body(m.follower.position)
+        {
+            // [Log] Each carry: the feet before and after, the turn, and
+            // CB+0x84's snap (DAT_14074b064) the carry solve used.
+            log_event(
+                log,
+                serde_json::json!({"event":"member_carried","tick":tick,"member":kind.name,
+                "on":m.riding,"from":m.follower.position,"to":feet,"turn":turn,
+                "snap":enemy::env::RIDE_SNAP}),
+            );
+            m.follower.position = feet;
+            m.follower.yaw += turn;
+        } else if m.limit.is_none() && super::member_floor::stands_on_mesh(map, m.follower.position)
+        {
+            // FUN_1403b89a0 solves every object every tick: a member
+            // standing on a mesh with no move of its own (just landed,
+            // or still) names it ridden, as T641 does for Sora.
+            m.follower.position = map.stand_body(m.follower.position);
+        }
+    }
+    let was = m.follower.attack.is_some();
+    match m.limit {
+        Some(s) => m.follower.follow_script(s),
+        None => m.follower.tick(kind.records, &scene),
+    }
+    if let Some(map) = map {
+        let now = map.riding();
+        if now != m.riding {
+            log_event(
+                log,
+                serde_json::json!({"event":"member_rides","tick":tick,"member":kind.name,
+                "on":now,"position":m.follower.position}),
+            );
+        }
+        m.riding = now;
+    }
+    was
+}
+
+/// After the step: the weapon's own update (drawn, put away, its effect),
+/// the leash cleared at the member's spot, a boss's pull, the voice partner,
+/// the motion's voices and sounds, and the motion's frame-trigger effects.
+#[allow(clippy::too_many_arguments)]
+fn member_weapon_and_voices(
+    view: &MemberView<'_>,
+    m: &mut MemberRt,
+    index: usize,
+    kind: &PartyKind,
+    target: Option<Target>,
+    bashing: bool,
+    world: &RoomWorld,
+    fx_calls: &mut Vec<spell_fx::Call>,
+    log: &mut Option<File>,
+) {
+    let MemberView {
+        tick,
+        body,
+        battle,
+        party_push,
+        slot_chars,
+        ..
+    } = *view;
+    // FUN_1403efa60, the weapon's own update. A limit's scene shows its
+    // motion past the controller; the owner stays on the battle variant.
+    let variant = m.follower.ctl.clip.map_or(0, |c| c.slot & 3);
+    let weapon_motion = m.shield.is_some() || m.shown().is_some_and(|(d, _)| d.weapon_slot);
+    let was_shown = m.weapon_draw.shown;
+    // [User request, not the executable] The owner chose to have party
+    // weapons put away after a battle: once the flag and the stance are
+    // down and the put-away motion (6) is over, on a field variant, the
+    // weapon fades out. The executable keeps it in hand here.
+    let put_away = !battle
+        && !m.follower.battle_stance
+        && m.follower.ctl.motion != party_motion::STANCE_SWITCH
+        && variant >= 2
+        && m.limit.is_none()
+        && m.shield.is_none();
+    if m.weapon_draw.tick(weapon_motion, variant, put_away)
+        && kind
+            .weapon_pax
+            .as_ref()
+            .is_some_and(|p| p.by_id(0).is_some())
+    {
+        // FUN_1403b6670: element 0 of the weapon's own container. [I] Bound
+        // to the member: effects have no weapon object to bind to yet.
+        fx_calls.push(spell_fx::Call {
+            pax: kind.weapon_pax.clone(),
+            fx: player::magic::Fx::Start {
+                key: FX_BASE | (index as u64) << 40 | 3 << 36 | (tick << 4),
+                id: 0,
+                bound: Some(player::magic::Anchor::Party(index + 1)),
+                at: None,
+            },
+        });
+    }
+    if m.weapon_draw.shown != was_shown {
+        log_event(
+            log,
+            serde_json::json!({"event":"party_weapon_draw","tick":tick,"member":kind.name,
+            "shown":m.weapon_draw.shown,"motion":m.follower.ctl.motion,
+            "slot":m.follower.ctl.clip.map(|c| c.slot)}),
+        );
+    }
+    // FUN_1401b41a0: standing at its spot behind Sora clears the leash.
+    if m.targeting.far
+        && target.is_none()
+        && m.follower.gait == party_members::Gait::Stand
+        && m.follower.attack.is_none()
+    {
+        m.targeting.settled();
+    }
+    // A boss's vacuum pull (boss::requests) joins the member's movement
+    // for this tick. [I] Applied after its own step, as one more slide
+    // against the walls.
+    if let Some(&pull) = party_push.get(index)
+        && (pull[0] != 0. || pull[2] != 0.)
+        && m.follower.down.is_none()
+    {
+        let moved = world.collide(m.follower.position, [pull[0], 0., pull[2]], false, &body);
+        m.follower.position = moved.position;
+    }
+    let partner = m.voices.as_ref().map(|v| v.partner);
+    super::voice_partner::aim_member(m, index, slot_chars);
+    if m.voices.as_ref().map(|v| v.partner) != partner {
+        log_event(
+            log,
+            serde_json::json!({"event":"voice_partner","tick":tick,"member":kind.name,
+            "partner":m.voices.as_ref().map(|v| v.partner),
+            "attack":m.follower.attack.map(|a| (format!("{:?}", a.spell), a.heal, a.item))}),
+        );
+    }
+    m.motion_voices();
+    super::member_sound::scan(m);
+    // Frame trigger 1 of the motion playing (FUN_14040dd70 case 1): an
+    // element of the member's own container, bound to it. The Bash's
+    // act runs on the engine, which starts its own.
+    if !bashing {
+        for id in m.motion_elements() {
+            fx_calls.push(spell_fx::Call {
+                pax: kind.pax.clone(),
+                fx: player::magic::Fx::Start {
+                    key: FX_BASE | (index as u64) << 40 | 2 << 36 | (tick << 4) | id as u64 & 15,
+                    id,
+                    bound: Some(player::magic::Anchor::Party(index + 1)),
+                    at: None,
+                },
+            });
+            log_event(
+                log,
+                serde_json::json!({"event":"party_motion_effect","tick":tick,
+                "member":kind.name,"motion":m.follower.ctl.motion,"id":id}),
+            );
+        }
+    }
+}
+
+/// The member's item use at its trigger, the KO timer's revive, the DEAD
+/// marker, the tour's ordered act, and the spell act the act manager starts.
+#[allow(clippy::too_many_arguments)]
+fn member_items_and_acts(
+    view: &MemberView<'_>,
+    m: &mut MemberRt,
+    index: usize,
+    kind: &PartyKind,
+    target: Option<Target>,
+    was: bool,
+    party_items: &mut Vec<PendingItem>,
+    fx_calls: &mut Vec<spell_fx::Call>,
+    log: &mut Option<File>,
+) {
+    let MemberView {
+        tick,
+        system_pax,
+        slot_chars,
+        ..
+    } = *view;
+    // FUN_1403f6790 at the item-use trigger: the item leaves the member's
+    // own slots (FUN_1403c49c0 with its character) and its heal is
+    // queued; a hit before the trigger uses nothing.
+    match m.follower.attack.and_then(|a| a.item.map(|i| (a, i))) {
+        Some((a, (item, target)))
+            if !m.item_fired
+                && kind
+                    .motions
+                    .get(&a.motion)
+                    .and_then(|d| d.item_use)
+                    .is_some_and(|f| a.tick >= f) =>
+        {
+            m.item_fired = true;
+            if m.save.take(item) {
+                // The user's Item Boost (abilities +0x54).
+                party_items.push(PendingItem {
+                    delay: ITEM_DELAY,
+                    item,
+                    target,
+                    boost: m.abilities.item_boost,
+                });
+                // FUN_1403f6b30's first update: system element 0 at the
+                // user.
+                fx_calls.push(spell_fx::Call {
+                    pax: system_pax.clone(),
+                    fx: player::magic::Fx::Start {
+                        key: ITEM_FX | (index as u64) << 20 | tick,
+                        id: 0,
+                        bound: Some(player::magic::Anchor::Party(index + 1)),
+                        at: None,
+                    },
+                });
+                log_event(
+                    log,
+                    serde_json::json!({"event":"party_item_use","tick":tick,
+                    "member":kind.name,"item":item,"target":target}),
+                );
+            }
+        }
+        None => m.item_fired = false,
+        _ => {}
+    }
+    // FUN_1403c3660: the KO timer ran out; FUN_1403c3bd0 heals through
+    // FUN_1403d2eb0, which revives the member.
+    if m.follower.revive_due() {
+        let amount = kind.rates.timer_heal(m.max_hp);
+        heal_member(m, amount);
+        log_event(
+            log,
+            serde_json::json!({"event":"party_revive","tick":tick,"member":kind.name,
+            "hp":m.hp,"by":"timer"}),
+        );
+    }
+    // The DEAD motion's marker (00effect element 14, FUN_1403c3660):
+    // started with the motion, killed when another one plays.
+    let laid = m.follower.motion() == party_hit::motion::DEAD;
+    if laid && !m.ko_fx {
+        m.ko_fx = true;
+        fx_calls.push(spell_fx::Call {
+            pax: system_pax.clone(),
+            fx: player::magic::Fx::Start {
+                key: KO_FX | index as u64,
+                id: 14,
+                bound: Some(player::magic::Anchor::Party(index + 1)),
+                at: None,
+            },
+        });
+    } else if !laid && m.ko_fx {
+        m.ko_fx = false;
+        fx_calls.push(spell_fx::Call {
+            pax: None,
+            fx: player::magic::Fx::Kill(KO_FX | index as u64),
+        });
+    }
+    // The tour's order starts the act as the AI's pick would.
+    if m.follower.attack.is_none()
+        && m.follower.reaction.is_none()
+        && !m.down()
+        && m.cast.is_none()
+        && let Some((record, heal)) = m.forced.take()
+    {
+        // With no enemy to face the act goes straight ahead.
+        let ahead = Target {
+            position: [
+                m.follower.position[0] + m.follower.yaw.sin() * 300.,
+                m.follower.position[1],
+                m.follower.position[2] + m.follower.yaw.cos() * 300.,
+            ],
+            radius: 40.,
+        };
+        m.follower.begin(&record, &target.unwrap_or(ahead), heal);
+        m.started = tick;
+        // The Bash has no cast of its own: the engine runs the act.
+        m.armed = record.spell.is_none_or(|s| s.act().is_none());
+    }
+    let now = m.follower.attack;
+    if !was
+        && !m.armed
+        && let Some(a) = now
+    {
+        m.started = tick;
+        // The Bash has no cast: the engine runs its own act.
+        m.armed = a.spell.is_some_and(|s| s.act().is_none());
+    }
+    // The act manager starts the spell's act (FUN_1403caa90).
+    if m.armed
+        && let Some(a) = now
+        && let Some(spell) = a.spell
+    {
+        m.armed = false;
+        m.casts += 1;
+        // The motion's blend holds its first frame: the act's wait for the
+        // release counts those ticks too.
+        let release = kind
+            .motions
+            .get(&a.motion)
+            .and_then(|d| d.release)
+            .unwrap_or(26)
+            + a.hold;
+        let key = FX_BASE | (index as u64) << 40 | m.casts << 8;
+        m.cast = Some(
+            party_spell::Cast::new(spell, index + 1, a.heal as usize, key, release)
+                .with_range(kind.motions.get(&a.motion).and_then(|d| d.range16)),
+        );
+        m.cast_motion = a.motion;
+        m.reflected = false;
+        // The act first call, trap (1,262): 6 for Donald attack spells,
+        // 21 when Cure heals himself and 3 for another member, whom
+        // the act's target struct names (FUN_1401b7e50, `voice_partner`).
+        super::voice_partner::aim_member(m, index, slot_chars);
+        match spell {
+            party_members::Spell::Cure => m.say(if a.heal as usize == index + 1 { 21 } else { 3 }),
+            party_members::Spell::Fire
+            | party_members::Spell::Blizzard
+            | party_members::Spell::Thunder => m.say(6),
+            _ => {}
+        }
+        log_event(
+            log,
+            serde_json::json!({"event":"party_cast","tick":tick,"member":kind.name,
+            "spell":format!("{spell:?}"),"motion":a.motion,"release":release,
+            "motion_end":kind.motions.get(&a.motion).map(|d| d.end()),
+            "heal":a.heal,"mp":m.mp.cur,"charging":m.mp.charging(),
+            "voice_partner":m.voices.as_ref().map(|v| v.partner)}),
+        );
+    }
+    if let Some(a) = m.follower.attack
+        && matches!(
+            a.spell,
+            Some(party_members::Spell::Tornado | party_members::Spell::Turbo)
+        )
+        && a.tick % 30 == 0
+    {
+        log_event(
+            log,
+            serde_json::json!({"event":"party_special","tick":tick,"member":kind.name,
+            "motion_tick":a.tick,"position":m.follower.position,"yaw":m.follower.yaw,
+            "enemy":target.map(|t| t.position)}),
+        );
+    }
+}
+
+/// The script act's attack objects (the shield's, ATKP 1161): offered to
+/// the gallery and landed on the Shadow; a landed hit runs the script's hit
+/// callback next tick.
+#[allow(clippy::too_many_arguments)]
+fn member_bash_volumes(
+    view: &MemberView<'_>,
+    m: &mut MemberRt,
+    index: usize,
+    kind: &PartyKind,
+    bash_attacks: &[super::enemy_script::ScriptAttack],
+    enemy: &mut Option<EnemyRuntime>,
+    party_volumes: &mut Vec<OutVolume>,
+    party_struck: &mut Vec<(usize, u64)>,
+    sound_at: &mut Vec<(u32, &'static str, [f32; 3])>,
+    fx_calls: &mut Vec<spell_fx::Call>,
+    log: &mut Option<File>,
+) {
+    let tick = view.tick;
+    m.bash_keys.clear();
+    for a in bash_attacks {
+        let key = KEY_BASE | 1 << 46 | (index as u64) << 40 | a.serial;
+        m.bash_keys.push((key, a.slot));
+        let v = player::magic::Volume {
+            key,
+            atkp: a.id as u16,
+            sub: a.extra as u8,
+            centre: a.position,
+            radius: a.radius,
+            height: a.radius,
+            previous: a.previous,
+            moving: None,
+            role: player::magic::Role::Damage,
+        };
+        party_volumes.push(OutVolume {
+            member: index,
+            key,
+            atkp: v.atkp,
+            sub: v.sub,
+            spheres: vec![(
+                Vec3::from_array(v.centre),
+                v.radius,
+                v.height,
+                v.previous.map(Vec3::from_array),
+            )],
+            moving: None,
+            stats: attacker(kind, &m.gear, &m.abilities),
+            origin: Vec3::from_array(m.follower.position),
+            spell: true,
+            pax: kind.pax.clone(),
+            container: None,
+        });
+        if let Some(rt) = enemy.as_mut() {
+            let stats = attacker(kind, &m.gear, &m.abilities);
+            if let Some((at, dir, effect)) = land_volume(
+                rt,
+                index,
+                kind.name,
+                &stats,
+                &v,
+                key,
+                Vec3::new(m.follower.yaw.sin(), 0., m.follower.yaw.cos()),
+                tick,
+                (sound_at, m.sound_weapon()),
+                log,
+            ) {
+                // The next tick's callback keeps the shield on it.
+                party_struck.push((index, key));
+                if effect != 0
+                    && let Some(pax) = &kind.pax
+                    && let Some(calls) = spell_spark(
+                        pax,
+                        effect,
+                        at.to_array(),
+                        dir.to_array(),
+                        1 << 62 | tick << 8 | (index as u64) << 4 | 8,
+                        1,
+                    )
+                {
+                    fx_calls.extend(calls);
+                }
+            }
+        }
+    }
+}
+
+/// The member's spell act this tick (FUN_1403ca7c0): its waits end when the
+/// motion changes and it pauses while a damage motion plays; its effects,
+/// MP, heals and volumes, offered to the gallery, checked against a super
+/// guard, and landed on the Shadow.
+#[allow(clippy::too_many_arguments)]
+fn member_cast(
+    view: &MemberView<'_>,
+    m: &mut MemberRt,
+    index: usize,
+    kind: &PartyKind,
+    centre: Option<[f32; 3]>,
+    world: &RoomWorld,
+    enemy: &mut Option<EnemyRuntime>,
+    party_volumes: &mut Vec<OutVolume>,
+    heals: &mut Vec<(usize, u16, usize)>,
+    sound_at: &mut Vec<(u32, &'static str, [f32; 3])>,
+    fx_calls: &mut Vec<spell_fx::Call>,
+    log: &mut Option<File>,
+) {
+    let MemberView {
+        tick,
+        fx_live,
+        enemy_guards,
+        ..
+    } = *view;
+    let over = m.follower.attack.is_none();
+    // The waits of the acts end when the member's motion changes, and
+    // the act thread pauses while a damage motion plays (FUN_1403ca7c0).
+    let same = m.follower.attack.is_some_and(|a| a.motion == m.cast_motion);
+    let suspended = m
+        .follower
+        .reaction
+        .is_some_and(|r| party_hit::motion::suspends_acts(r.motion));
+    let reflected = std::mem::take(&mut m.reflected);
+    if let Some(cast) = m.cast.as_mut() {
+        let pos = m.follower.position;
+        let facing = [m.follower.yaw.sin(), m.follower.yaw.cos()];
+        let ground = |from: [f32; 3], max: f32| -> Option<[f32; 3]> {
+            world
+                .floor(from[0], from[2], from[1])
+                .filter(|h| from[1] - h <= max)
+                .map(|h| [from[0], h, from[2]])
+        };
+        let bg = |p: [f32; 3], _r: f32| -> bool {
+            world.floor(p[0], p[2], p[1]).is_none() || {
+                let w = world.resolve_walls([p[0], p[2]], 1., p[1] - 1., p[1] + 1.);
+                (w[0] - p[0]).abs() > 1e-3 || (w[1] - p[2]).abs() > 1e-3
+            }
+        };
+        let effect = |k: u64| fx_live.get(&k).copied();
+        let ctx = party_spell::Context {
+            caster: pos,
+            facing,
+            centre: [pos[0], pos[1] + kind.body_lift, pos[2]],
+            target: centre,
+            effect: &effect,
+            ground: &ground,
+            bg_hit: &bg,
+            over,
+            same,
+            suspended,
+            reflected,
+        };
+        let out = cast.tick(&ctx);
+        let spell = cast.spell;
+        if cast.finished() {
+            m.cast = None;
+        }
+        for fx in out.fx {
+            let pax = match &fx {
+                player::magic::Fx::Start { .. } => kind.pax.clone(),
+                _ => None,
+            };
+            fx_calls.push(spell_fx::Call { pax, fx });
+        }
+        if let Some(cost) = out.spend {
+            m.mp.change(-(cost as i32), CHARGE);
+            log_event(
+                log,
+                serde_json::json!({"event":"party_release","tick":tick,"member":kind.name,
+                "spell":format!("{spell:?}"),"mp":m.mp.cur,"charging":m.mp.charging()}),
+            );
+        }
+        for strike in out.strikes {
+            heals.push((strike.party, strike.atkp, index));
+        }
+        // The same volumes, offered to the gallery enemies.
+        for v in out
+            .volumes
+            .iter()
+            .filter(|v| v.role == player::magic::Role::Damage)
+        {
+            party_volumes.push(OutVolume {
+                member: index,
+                key: KEY_BASE | 1 << 47 | (v.key & 0x7fff_ffff_ffff),
+                atkp: v.atkp,
+                sub: v.sub,
+                spheres: vec![(
+                    Vec3::from_array(v.centre),
+                    v.radius,
+                    v.height,
+                    v.previous.map(Vec3::from_array),
+                )],
+                moving: v.moving.map(Vec3::from_array),
+                stats: attacker(kind, &m.gear, &m.abilities),
+                origin: Vec3::from_array(pos),
+                spell: true,
+                pax: kind.pax.clone(),
+                container: None,
+            });
+        }
+        // FUN_1403d08e0: the shot (Type 1) clashes with another team's
+        // super guard (Type 3); attack_is_reflect ends it next tick.
+        for v in out
+            .volumes
+            .iter()
+            .filter(|v| v.atkp == party_spell::BLIZZARD_ATKP)
+        {
+            let hit = combat::swept_volume(v.centre, v.previous, v.radius, v.height)
+                .into_iter()
+                .any(|c| {
+                    enemy_guards
+                        .iter()
+                        .any(|(g, gr)| combat::spheres_overlap(c, v.radius, g.to_array(), *gr))
+                });
+            if hit {
+                m.reflected = true;
+                log_event(
+                    log,
+                    serde_json::json!({"event":"party_reflect","tick":tick,"member":kind.name,
+                    "atkp":v.atkp}),
+                );
+            }
+        }
+        if let Some(rt) = enemy.as_mut() {
+            let stats = attacker(kind, &m.gear, &m.abilities);
+            for v in &out.volumes {
+                let key = KEY_BASE | 1 << 47 | (v.key & 0x7fff_ffff_ffff);
+                if let Some((at, dir, effect)) = land_volume(
+                    rt,
+                    index,
+                    kind.name,
+                    &stats,
+                    v,
+                    key,
+                    Vec3::new(facing[0], 0., facing[1]),
+                    tick,
+                    (sound_at, m.sound_weapon()),
+                    log,
+                ) && effect != 0
+                    && let Some(pax) = &kind.pax
+                    && let Some(calls) = spell_spark(
+                        pax,
+                        effect,
+                        at.to_array(),
+                        dir.to_array(),
+                        1 << 62 | tick << 8 | (index as u64) << 4,
+                        1,
+                    )
+                {
+                    fx_calls.extend(calls);
+                }
+            }
+        }
+    }
+}
+
+/// The enemy's claws against the member (FUN_1401b0290), then the member's
+/// weapon windows offered to the gallery enemies.
+#[allow(clippy::too_many_arguments)]
+fn member_claws_and_windows(
+    view: &MemberView<'_>,
+    m: &mut MemberRt,
+    index: usize,
+    kind: &PartyKind,
+    world: &RoomWorld,
+    enemy: &mut Option<EnemyRuntime>,
+    party_volumes: &mut Vec<OutVolume>,
+    effect_queue: &mut Vec<EffectRequest>,
+    log: &mut Option<File>,
+) {
+    let tick = view.tick;
+    // The enemy's claws against this member (FUN_1401b0290).
+    if let Some(rt) = enemy.as_mut() {
+        for id in m.window_atkps() {
+            ensure_attack_rows(rt, id, 0);
+        }
+        let reflect = {
+            let src = Source {
+                samples: &rt.claws_now,
+                attacker: &rt.shadow_attacker,
+                difficulty: rt.difficulty,
+                from: Vec3::from_array(rt.enemy.position),
+                object: 0,
+                key: SHADOW_KEY,
+            };
+            let row = |id: u16| rt.steps.get(&(id, 0)).map(|v| v[0]);
+            receive(&src, &row, m, index, world, tick, effect_queue, log)
+        };
+        if let Some(r) = reflect {
+            rt.enemy.reflect(r.motion as usize, r.hit_back as f32);
+        }
+    }
+    // The weapon's attack windows, offered to the gallery enemies.
+    if let Some(a) = m.follower.attack
+        && let Some(data) = kind.motions.get(&a.motion)
+    {
+        let turn = Quat::from_rotation_y(m.follower.yaw);
+        let at = Vec3::from_array(m.follower.position);
+        for (w, atkp, list) in kind.open_windows(data, a.tick) {
+            party_volumes.push(OutVolume {
+                member: index,
+                key: KEY_BASE | (index as u64) << 48 | m.started << 4 | w,
+                atkp,
+                sub: 0,
+                spheres: list
+                    .iter()
+                    .map(|&(c, radius)| (at + turn * c, radius, radius, None))
+                    .collect(),
+                moving: None,
+                stats: attacker(kind, &m.gear, &m.abilities),
+                origin: at,
+                spell: false,
+                pax: kind.weapon_pax.clone(),
+                container: None,
+            });
+        }
+    }
+}
+
+/// The member's weapon windows against the enemy's body: each window's
+/// first sphere to touch it lands one counted hit (damage, sounds, spark).
+#[allow(clippy::too_many_arguments)]
+fn member_weapon_hits(
+    view: &MemberView<'_>,
+    m: &mut MemberRt,
+    index: usize,
+    kind: &PartyKind,
+    enemy: &mut Option<EnemyRuntime>,
+    sound_at: &mut Vec<(u32, &'static str, [f32; 3])>,
+    effect_queue: &mut Vec<EffectRequest>,
+    fx_calls: &mut Vec<spell_fx::Call>,
+    log: &mut Option<File>,
+) {
+    let tick = view.tick;
+    // The weapon's attack windows against the enemy's body.
+    let (Some(a), Some(rt)) = (m.follower.attack, enemy.as_mut()) else {
+        return;
+    };
+    let Some(data) = kind.motions.get(&a.motion) else {
+        return;
+    };
+    if !rt.enabled || !rt.enemy.targetable() {
+        return;
+    }
+    let turn = Quat::from_rotation_y(m.follower.yaw);
+    let at = Vec3::from_array(m.follower.position);
+    let enemy_at = Vec3::from_array(rt.enemy.position);
+    let bodies = enemy_bodies(rt);
+    for (w, atkp, list) in kind.open_windows(data, a.tick) {
+        let key = KEY_BASE | (index as u64) << 48 | m.started << 4 | w;
+        rt.instance_seen.insert(key, tick);
+        let (aid, grp) = *rt.instance_ids.entry(key).or_insert_with(|| {
+            (
+                rt.ids.allocate(),
+                combat::allocate_group(&mut rt.next_group),
+            )
+        });
+        if rt.enemy.record.has(aid) || !ensure_attack_rows(rt, atkp, 0) {
+            continue;
+        }
+        let mut hit = None;
+        for &(local, radius) in &list {
+            let c = at + turn * local;
+            if let Some(&(b, r, high)) = bodies
+                .iter()
+                .find(|(b, r, _)| combat::spheres_overlap(c.to_array(), radius, b.to_array(), *r))
+            {
+                hit = Some((high, c, b, r));
+                break;
+            }
+        }
+        let Some((high, centre, body, body_radius)) = hit else {
+            continue;
+        };
+        let rows = rt.steps[&(atkp, 0)].clone();
+        let cure = matches!(rows[0].kind, 5 | 6);
+        let (counted, row) = rt.enemy.record.hit(aid, grp, cure, |count| {
+            let r = data::battle_tables::step_index(&rows, count);
+            (r, rows[r].interval)
+        });
+        if !counted {
+            continue;
+        }
+        let attack = params_of(&rows[row]);
+        let dir = ((enemy_at - at) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::new(
+            m.follower.yaw.sin(),
+            0.,
+            m.follower.yaw.cos(),
+        ));
+        let stats = attacker(kind, &m.gear, &m.abilities);
+        if let Some(damage) =
+            rt.enemy
+                .hit_by(dir.to_array(), high, &attack, &stats, rt.difficulty, false)
+        {
+            rt.last_attacker = Attacker::Member(index);
+            rt.hits_landed += 1;
+            // FUN_1403dadf0: at the struck target; a 500xxx id from a
+            // party-class attacker plays at its weapon.
+            if let Some(&id) = rt.hit_sounds.get(&atkp)
+                && id >= 0
+            {
+                let (id, from) =
+                    super::object_sound(id as u32, rt.enemy.position, m.sound_weapon());
+                sound_at.push((id, "party_hit", from));
+            }
+            // The victim's own hit sound (FUN_140410d60).
+            effect_queue.push(EffectRequest::VictimSound {
+                object: 0,
+                reaction: rows[row].reaction,
+                key: 0,
+            });
+            // The spark at the contact point on the Shadow's hit sphere
+            // (FUN_1403d1b40), from the weapon's own container.
+            let effect = rows[row].hit_effect;
+            if effect != 0
+                && let Some(pax) = &kind.weapon_pax
+            {
+                let v = centre - body;
+                let y = v.y.clamp(-body_radius, body_radius);
+                let across = Vec3::new(v.x, 0., v.z).normalize_or_zero()
+                    * body_radius
+                    * (1. - (y / body_radius).powi(2)).max(0.).sqrt();
+                let contact = body + across + Vec3::Y * y;
+                if let Some(calls) = spell_spark(
+                    pax,
+                    effect,
+                    contact.to_array(),
+                    dir.to_array(),
+                    1 << 62 | tick << 8 | (index as u64) << 4 | 9,
+                    1,
+                ) {
+                    fx_calls.extend(calls);
+                }
+            }
+            log_event(
+                log,
+                serde_json::json!({"event":"party_hit","tick":tick,
+                "member":kind.name,"atkp":atkp,"damage":damage,"enemy_hp":rt.enemy.hp,
+                "spark":effect}),
+            );
+        }
+    }
+}
+
+/// FUN_1403f6960: the members' queued items count down and heal when due
+/// (FUN_1403c4ab0: the whole party for 5-7, else the one target), each with
+/// the item's own element on its target.
+#[allow(clippy::too_many_arguments)]
+fn items_due(
+    tick: u64,
+    party_items: &mut Vec<PendingItem>,
+    items: &Option<super::item_room::ItemRt>,
+    party: &mut [MemberRt],
+    enemy: &Option<EnemyRuntime>,
+    vitals: &mut super::fighter::Vitals,
+    player: &mut player::Player,
+    system_pax: &Option<Arc<data::object_effect::Pax>>,
+    fx_calls: &mut Vec<spell_fx::Call>,
+    log: &mut Option<File>,
+) {
+    let mut due = Vec::new();
+    party_items.retain_mut(|p| {
+        p.delay -= 1.;
+        if p.delay <= 0. {
+            due.push((p.item, p.target, p.boost));
+        }
+        p.delay > 0.
+    });
+    for (item, target, boost) in due {
+        let Some(info) = items
+            .as_ref()
+            .and_then(|rt| rt.src.items.get(&item).copied())
+        else {
+            continue;
+        };
+        let slots: Vec<usize> = if heals_all(item) {
+            (0..=party.len().min(2)).collect()
+        } else {
+            vec![target as usize]
+        };
+        for slot in slots {
+            // FUN_1403c4b80: a share of the maxima, the user's Item Boost
+            // added to 100%.
+            let pct = 100 + i32::from(boost);
+            let share = |max: i32| (max * info.amount as i32 * pct + 9999) / 10000;
+            let (hp_max, mp_max) = if slot == 0 {
+                (enemy.as_ref().map(|_| vitals.target.max_hp), player.mp.max)
+            } else if let Some(m) = party.get(slot - 1) {
+                (Some(m.max_hp), m.mp.max)
+            } else {
+                continue;
+            };
+            let heal_hp = match item {
+                1 | 2 | 5 | 4 | 7 => hp_max.map_or(0, share),
+                _ => 0,
+            };
+            let heal_mp = match item {
+                3 | 6 | 4 | 7 => share(mp_max),
+                _ => 0,
+            };
+            let record = if slot == 0 {
+                if enemy.is_some() {
+                    vitals.hp = (vitals.hp + heal_hp).min(vitals.target.max_hp);
+                }
+                player.mp.add(heal_mp);
+                serde_json::json!({"event":"party_item_heal","tick":tick,"item":item,
+                    "target":"Sora","hp":heal_hp,"mp":heal_mp,
+                    "sora_hp":enemy.as_ref().map(|_| vitals.hp),"mp_now":player.mp.cur})
+            } else if let Some(m) = party.get_mut(slot - 1) {
+                let was_down = heal_member(m, heal_hp);
+                if heal_mp > 0 {
+                    m.mp.add(heal_mp);
+                }
+                serde_json::json!({"event":"party_item_heal","tick":tick,"item":item,
+                    "target":m.kind.name,"hp":heal_hp,"mp":heal_mp,"member_hp":m.hp,
+                    "mp_now":m.mp.cur,"was_down":was_down})
+            } else {
+                continue;
+            };
+            log_event(log, record);
+            // The item's own element on the target.
+            fx_calls.push(spell_fx::Call {
+                pax: system_pax.clone(),
+                fx: player::magic::Fx::Start {
+                    key: ITEM_FX | 1 << 30 | (slot as u64) << 20 | tick,
+                    id: info.effect,
+                    bound: Some(player::magic::Anchor::Party(slot)),
+                    at: None,
+                },
+            });
+        }
     }
 }
 
@@ -1007,29 +2110,46 @@ pub fn tick(game: &mut Game, tick: u64) {
         params,
         world,
         party,
+        target_state:
+            crate::test_room::room_state::TargetState {
+                selected_target,
+                target_locked,
+                party_forced,
+                ..
+            },
+        fx_state:
+            crate::test_room::room_state::FxState {
+                effect_queue,
+                fx_calls,
+                fx_live,
+                ..
+            },
         enemy,
+        party_state:
+            crate::test_room::room_state::PartyState {
+                party_spells,
+                party_battle,
+                enemy_guards,
+                party_volumes,
+                gallery_targets,
+                party_fixed_target,
+                party_items,
+                party_struck,
+                party_push,
+                ..
+            },
+        unattended: crate::test_room::room_state::Unattended { magic_shift, .. },
+        sound_requests: crate::test_room::room_state::SoundRequests { sound_at, .. },
         log,
-        sound_at,
-        effect_queue,
-        fx_calls,
-        fx_live,
-        magic_tour,
-        magic_shift,
-        party_spells,
-        party_battle,
-        party_hit_tour,
-        party_anim_tour,
+        tours:
+            super::room_state::Tours {
+                magic: magic_tour,
+                party_hit: party_hit_tour,
+                party_anim: party_anim_tour,
+                ..
+            },
         drive,
-        enemy_guards,
-        party_volumes,
-        gallery_targets,
-        party_fixed_target,
-        party_items,
-        party_struck,
         items,
-        party_push,
-        selected_target,
-        target_locked,
         ..
     } = game;
     let struck_last = std::mem::take(party_struck);
@@ -1121,6 +2241,20 @@ pub fn tick(game: &mut Game, tick: u64) {
     let mut heals: Vec<(usize, u16, usize)> = Vec::new();
     // Each party slot's character, the partner a -3 voice sound names.
     let slot_chars = super::voice_partner::slot_characters(party);
+    let view = MemberView {
+        tick,
+        struck_last: &struck_last,
+        body,
+        spells,
+        hp,
+        mp_all,
+        battle,
+        party_push,
+        slot_chars: &slot_chars,
+        system_pax: &system_pax,
+        fx_live,
+        enemy_guards,
+    };
     for (index, m) in party.iter_mut().enumerate() {
         if m.stored {
             continue;
@@ -1155,10 +2289,19 @@ pub fn tick(game: &mut Game, tick: u64) {
             );
         }
         let chosen = key.and_then(|k| enemies.iter().find(|e| e.key == k));
-        let target = chosen.map(|e| Target {
+        let mut target = chosen.map(|e| Target {
             position: e.position.to_array(),
             radius: e.radius,
         });
+        // `friend_set_target` (10:14) mode 1 holds the member's target at
+        // the script's place (FUN_1401b8070, +0xbf8).
+        let forced = party_forced.get(index).copied().flatten();
+        if let Some(p) = forced {
+            target = Some(Target {
+                position: p,
+                radius: 0.,
+            });
+        }
         let centre = chosen.map(|e| e.centre.to_array());
         // The Bash: the engine runs the `blade` act of Goofy's own script, and
         // the member follows what it says.
@@ -1175,890 +2318,91 @@ pub fn tick(game: &mut Game, tick: u64) {
             m.shield = None;
             m.bash_keys.clear();
         }
-        let mut scripted = None;
-        let mut bash_attacks = Vec::new();
-        let mut finished = false;
-        if bashing {
-            if m.blade.is_none()
-                && let Some(payload) = kind.script.as_ref()
-            {
-                m.started = tick;
-                m.blade = party_blade::Blade::start(
-                    payload,
-                    kind.blade_clips.clone(),
-                    &*world,
-                    party_blade::Start {
-                        position: m.follower.position,
-                        yaw: m.follower.yaw,
-                        stats: m.target(),
-                        sstm: kind.sstm,
-                        target: centre,
-                        records: kind.records,
-                    },
-                    acting.unwrap_or("blade"),
-                )
-                .map_err(|e| {
-                    eprintln!(
-                        "{}: the act {} could not start: {e}",
-                        kind.name,
-                        acting.unwrap_or("blade")
-                    )
-                })
-                .ok();
-            }
-            // Volumes that struck last tick run their hit callbacks.
-            if let Some(b) = m.blade.as_mut() {
-                for (member, key) in &struck_last {
-                    if *member == index
-                        && let Some(&(_, slot)) = m.bash_keys.iter().find(|(k, _)| k == key)
-                    {
-                        b.struck(&*world, slot, centre);
-                    }
-                }
-            }
-            if let (Some(b), Some(a)) = (m.blade.as_mut(), m.follower.attack) {
-                let hand = kind
-                    .motions
-                    .get(&a.motion)
-                    .and_then(|d| d.hand.get(a.tick as usize).copied())
-                    .unwrap_or(Mat4::IDENTITY);
-                let f = b.tick(&*world, player.position, centre, hand);
-                if f.spent_mp {
-                    m.mp.change(-10, CHARGE);
-                }
-                for id in &f.effects {
-                    fx_calls.push(spell_fx::Call {
-                        pax: kind.pax.clone(),
-                        fx: player::magic::Fx::Start {
-                            key: FX_BASE
-                                | (index as u64) << 40
-                                | 1 << 36
-                                | (tick << 4)
-                                | *id as u64 & 15,
-                            id: *id,
-                            bound: Some(player::magic::Anchor::Party(index + 1)),
-                            at: None,
-                        },
-                    });
-                }
-                if !f.unsupported.is_empty() {
-                    log_event(
-                        log,
-                        serde_json::json!({"event":"party_act_unsupported","tick":tick,
-                        "member":kind.name,"act":acting,"traps":f.unsupported}),
-                    );
-                }
-                if tick.is_multiple_of(30) || f.done || tick == m.started + 1 {
-                    log_event(
-                        log,
-                        serde_json::json!({"event":"party_bash","tick":tick,"member":kind.name,"act":acting,
-                        "motion":f.motion,"motion_tick":f.tick,"position":f.position,
-                        "shield":f.shield.map(|s| s.position),"attacks":f.attacks.len(),
-                        "done":f.done}),
-                    );
-                }
-                m.shield = f.shield;
-                scripted = Some(party_members::Scripted {
-                    motion: f.motion,
-                    tick: f.tick,
-                    serial: f.serial,
-                    blend: f.blend,
-                    queue: [f.queue.first().copied(), f.queue.get(1).copied()],
-                    position: f.position,
-                    yaw: f.yaw,
-                    done: f.done,
-                });
-                bash_attacks = f.attacks;
-                finished = f.done;
-            }
-            // A finished act's runner is dropped: the next act (often begun
-            // the following tick) starts a fresh one.
-            if finished {
-                m.blade = None;
-            }
-        }
-        let length = |id: u16| kind.motions.get(&id).map(|d| d.end() + 1);
-        let root = |id: u16, t: u32| {
-            kind.motions
-                .get(&id)
-                .and_then(|d| d.root.get(t as usize))
-                .map_or([0.; 3], |r| r.to_array())
-        };
-        let range = |id: u16| kind.motions.get(&id).and_then(|d| d.range16);
-        let actionable = |id: u16| kind.motions.get(&id).and_then(|d| d.actionable);
-        // The members' floor test also finds the objects' meshes.
-        let member_world = super::member_floor::MemberWorld(&*world);
-        let scene = party_members::Scene {
-            leader: player.position,
-            leader_yaw: player.yaw,
+        let (scripted, bash_attacks) = member_act(
+            &view, m, index, &kind, bashing, acting, centre, world, player, fx_calls, log,
+        );
+        let was = member_step(
+            &view, m, &kind, target, centre, scripted, world, player, log,
+        );
+        member_weapon_and_voices(
+            &view, m, index, &kind, target, bashing, world, fx_calls, log,
+        );
+        member_items_and_acts(
+            &view,
+            m,
+            index,
+            &kind,
             target,
-            world: &member_world,
-            body,
-            length: &length,
-            root: &root,
+            was,
+            party_items,
+            fx_calls,
+            log,
+        );
+        member_bash_volumes(
+            &view,
+            m,
+            index,
+            &kind,
+            &bash_attacks,
+            enemy,
+            party_volumes,
+            party_struck,
+            sound_at,
+            fx_calls,
+            log,
+        );
+        member_cast(
+            &view,
+            m,
+            index,
+            &kind,
             centre,
-            leader_y: player.position[1],
-            range: &range,
-            busy: m.cast.is_some() || m.forced.is_some(),
-            mp: Some((m.mp.cur, m.mp.max, m.mp.charging())),
-            spells,
-            hp,
-            mp_all,
-            save: &m.save,
-            actionable: &actionable,
-            sstm: kind.sstm,
-            rates: kind.rates,
-            battle,
-            scripted,
-            can_bash: kind.script.is_some(),
-            clips: Some(&KindClips(&kind, m.weapon_draw.shown)),
-        };
-        // FUN_1403b89a0 -> FUN_14040a0a0: what the member stood on after its
-        // last move carries it and turns it first; its moves this tick go
-        // through the shared solver, which keeps what it stands on after
-        // them. [I] The carry is a solve of its own before the controller's
-        // moves: the controller has no single move a tick to put it into.
-        let map = match &*world {
-            RoomWorld::Map(map) => Some(map),
-            RoomWorld::Triangles(_) => None,
-        };
-        if let Some(map) = map {
-            map.set_riding(m.riding);
-            if m.limit.is_none()
-                && let Some((feet, turn)) = map.ride_body(m.follower.position)
-            {
-                // [Log] Each carry: the feet before and after, the turn, and
-                // CB+0x84's snap (DAT_14074b064) the carry solve used.
-                log_event(
-                    log,
-                    serde_json::json!({"event":"member_carried","tick":tick,"member":kind.name,
-                    "on":m.riding,"from":m.follower.position,"to":feet,"turn":turn,
-                    "snap":enemy::env::RIDE_SNAP}),
-                );
-                m.follower.position = feet;
-                m.follower.yaw += turn;
-            } else if m.limit.is_none()
-                && super::member_floor::stands_on_mesh(map, m.follower.position)
-            {
-                // FUN_1403b89a0 solves every object every tick: a member
-                // standing on a mesh with no move of its own (just landed,
-                // or still) names it ridden, as T641 does for Sora.
-                m.follower.position = map.stand_body(m.follower.position);
-            }
-        }
-        let was = m.follower.attack.is_some();
-        match m.limit {
-            Some(s) => m.follower.follow_script(s),
-            None => m.follower.tick(kind.records, &scene),
-        }
-        if let Some(map) = map {
-            let now = map.riding();
-            if now != m.riding {
-                log_event(
-                    log,
-                    serde_json::json!({"event":"member_rides","tick":tick,"member":kind.name,
-                    "on":now,"position":m.follower.position}),
-                );
-            }
-            m.riding = now;
-        }
-        // FUN_1403efa60, the weapon's own update. A limit's scene shows its
-        // motion past the controller; the owner stays on the battle variant.
-        let variant = m.follower.ctl.clip.map_or(0, |c| c.slot & 3);
-        let weapon_motion = m.shield.is_some() || m.shown().is_some_and(|(d, _)| d.weapon_slot);
-        let was_shown = m.weapon_draw.shown;
-        // [User request, not the executable] The owner chose to have party
-        // weapons put away after a battle: once the flag and the stance are
-        // down and the put-away motion (6) is over, on a field variant, the
-        // weapon fades out. The executable keeps it in hand here.
-        let put_away = !battle
-            && !m.follower.battle_stance
-            && m.follower.ctl.motion != party_motion::STANCE_SWITCH
-            && variant >= 2
-            && m.limit.is_none()
-            && m.shield.is_none();
-        if m.weapon_draw.tick(weapon_motion, variant, put_away)
-            && kind
-                .weapon_pax
-                .as_ref()
-                .is_some_and(|p| p.by_id(0).is_some())
-        {
-            // FUN_1403b6670: element 0 of the weapon's own container. [I] Bound
-            // to the member: effects have no weapon object to bind to yet.
-            fx_calls.push(spell_fx::Call {
-                pax: kind.weapon_pax.clone(),
-                fx: player::magic::Fx::Start {
-                    key: FX_BASE | (index as u64) << 40 | 3 << 36 | (tick << 4),
-                    id: 0,
-                    bound: Some(player::magic::Anchor::Party(index + 1)),
-                    at: None,
-                },
-            });
-        }
-        if m.weapon_draw.shown != was_shown {
-            log_event(
-                log,
-                serde_json::json!({"event":"party_weapon_draw","tick":tick,"member":kind.name,
-                "shown":m.weapon_draw.shown,"motion":m.follower.ctl.motion,
-                "slot":m.follower.ctl.clip.map(|c| c.slot)}),
-            );
-        }
-        // FUN_1401b41a0: standing at its spot behind Sora clears the leash.
-        if m.targeting.far
-            && target.is_none()
-            && m.follower.gait == party_members::Gait::Stand
-            && m.follower.attack.is_none()
-        {
-            m.targeting.settled();
-        }
-        // A boss's vacuum pull (boss::requests) joins the member's movement
-        // for this tick. [I] Applied after its own step, as one more slide
-        // against the walls.
-        if let Some(&pull) = party_push.get(index)
-            && (pull[0] != 0. || pull[2] != 0.)
-            && m.follower.down.is_none()
-        {
-            let moved = world.collide(m.follower.position, [pull[0], 0., pull[2]], false, &body);
-            m.follower.position = moved.position;
-        }
-        let partner = m.voices.as_ref().map(|v| v.partner);
-        super::voice_partner::aim_member(m, index, &slot_chars);
-        if m.voices.as_ref().map(|v| v.partner) != partner {
-            log_event(
-                log,
-                serde_json::json!({"event":"voice_partner","tick":tick,"member":kind.name,
-                "partner":m.voices.as_ref().map(|v| v.partner),
-                "attack":m.follower.attack.map(|a| (format!("{:?}", a.spell), a.heal, a.item))}),
-            );
-        }
-        m.motion_voices();
-        super::member_sound::scan(m);
-        // Frame trigger 1 of the motion playing (FUN_14040dd70 case 1): an
-        // element of the member's own container, bound to it. The Bash's
-        // act runs on the engine, which starts its own.
-        if !bashing {
-            for id in m.motion_elements() {
-                fx_calls.push(spell_fx::Call {
-                    pax: kind.pax.clone(),
-                    fx: player::magic::Fx::Start {
-                        key: FX_BASE
-                            | (index as u64) << 40
-                            | 2 << 36
-                            | (tick << 4)
-                            | id as u64 & 15,
-                        id,
-                        bound: Some(player::magic::Anchor::Party(index + 1)),
-                        at: None,
-                    },
-                });
-                log_event(
-                    log,
-                    serde_json::json!({"event":"party_motion_effect","tick":tick,
-                    "member":kind.name,"motion":m.follower.ctl.motion,"id":id}),
-                );
-            }
-        }
-        // FUN_1403f6790 at the item-use trigger: the item leaves the member's
-        // own slots (FUN_1403c49c0 with its character) and its heal is
-        // queued; a hit before the trigger uses nothing.
-        match m.follower.attack.and_then(|a| a.item.map(|i| (a, i))) {
-            Some((a, (item, target)))
-                if !m.item_fired
-                    && kind
-                        .motions
-                        .get(&a.motion)
-                        .and_then(|d| d.item_use)
-                        .is_some_and(|f| a.tick >= f) =>
-            {
-                m.item_fired = true;
-                if m.save.take(item) {
-                    // The user's Item Boost (abilities +0x54).
-                    party_items.push(PendingItem {
-                        delay: ITEM_DELAY,
-                        item,
-                        target,
-                        boost: m.abilities.item_boost,
-                    });
-                    // FUN_1403f6b30's first update: system element 0 at the
-                    // user.
-                    fx_calls.push(spell_fx::Call {
-                        pax: system_pax.clone(),
-                        fx: player::magic::Fx::Start {
-                            key: ITEM_FX | (index as u64) << 20 | tick,
-                            id: 0,
-                            bound: Some(player::magic::Anchor::Party(index + 1)),
-                            at: None,
-                        },
-                    });
-                    log_event(
-                        log,
-                        serde_json::json!({"event":"party_item_use","tick":tick,
-                        "member":kind.name,"item":item,"target":target}),
-                    );
-                }
-            }
-            None => m.item_fired = false,
-            _ => {}
-        }
-        // FUN_1403c3660: the KO timer ran out; FUN_1403c3bd0 heals through
-        // FUN_1403d2eb0, which revives the member.
-        if m.follower.revive_due() {
-            let amount = kind.rates.timer_heal(m.max_hp);
-            heal_member(m, amount);
-            log_event(
-                log,
-                serde_json::json!({"event":"party_revive","tick":tick,"member":kind.name,
-                "hp":m.hp,"by":"timer"}),
-            );
-        }
-        // The DEAD motion's marker (00effect element 14, FUN_1403c3660):
-        // started with the motion, killed when another one plays.
-        let laid = m.follower.motion() == party_hit::motion::DEAD;
-        if laid && !m.ko_fx {
-            m.ko_fx = true;
-            fx_calls.push(spell_fx::Call {
-                pax: system_pax.clone(),
-                fx: player::magic::Fx::Start {
-                    key: KO_FX | index as u64,
-                    id: 14,
-                    bound: Some(player::magic::Anchor::Party(index + 1)),
-                    at: None,
-                },
-            });
-        } else if !laid && m.ko_fx {
-            m.ko_fx = false;
-            fx_calls.push(spell_fx::Call {
-                pax: None,
-                fx: player::magic::Fx::Kill(KO_FX | index as u64),
-            });
-        }
-        // The tour's order starts the act as the AI's pick would.
-        if m.follower.attack.is_none()
-            && m.follower.reaction.is_none()
-            && !m.down()
-            && m.cast.is_none()
-            && let Some((record, heal)) = m.forced.take()
-        {
-            // With no enemy to face the act goes straight ahead.
-            let ahead = Target {
-                position: [
-                    m.follower.position[0] + m.follower.yaw.sin() * 300.,
-                    m.follower.position[1],
-                    m.follower.position[2] + m.follower.yaw.cos() * 300.,
-                ],
-                radius: 40.,
-            };
-            m.follower.begin(&record, &target.unwrap_or(ahead), heal);
-            m.started = tick;
-            // The Bash has no cast of its own: the engine runs the act.
-            m.armed = record.spell.is_none_or(|s| s.act().is_none());
-        }
-        let now = m.follower.attack;
-        if !was
-            && !m.armed
-            && let Some(a) = now
-        {
-            m.started = tick;
-            // The Bash has no cast: the engine runs its own act.
-            m.armed = a.spell.is_some_and(|s| s.act().is_none());
-        }
-        // The act manager starts the spell's act (FUN_1403caa90).
-        if m.armed
-            && let Some(a) = now
-            && let Some(spell) = a.spell
-        {
-            m.armed = false;
-            m.casts += 1;
-            // The motion's blend holds its first frame: the act's wait for the
-            // release counts those ticks too.
-            let release = kind
-                .motions
-                .get(&a.motion)
-                .and_then(|d| d.release)
-                .unwrap_or(26)
-                + a.hold;
-            let key = FX_BASE | (index as u64) << 40 | m.casts << 8;
-            m.cast = Some(
-                party_spell::Cast::new(spell, index + 1, a.heal as usize, key, release)
-                    .with_range(kind.motions.get(&a.motion).and_then(|d| d.range16)),
-            );
-            m.cast_motion = a.motion;
-            m.reflected = false;
-            // The act first call, trap (1,262): 6 for Donald attack spells,
-            // 21 when Cure heals himself and 3 for another member, whom
-            // the act's target struct names (FUN_1401b7e50, `voice_partner`).
-            super::voice_partner::aim_member(m, index, &slot_chars);
-            match spell {
-                party_members::Spell::Cure => {
-                    m.say(if a.heal as usize == index + 1 { 21 } else { 3 })
-                }
-                party_members::Spell::Fire
-                | party_members::Spell::Blizzard
-                | party_members::Spell::Thunder => m.say(6),
-                _ => {}
-            }
-            log_event(
-                log,
-                serde_json::json!({"event":"party_cast","tick":tick,"member":kind.name,
-                "spell":format!("{spell:?}"),"motion":a.motion,"release":release,
-                "motion_end":kind.motions.get(&a.motion).map(|d| d.end()),
-                "heal":a.heal,"mp":m.mp.cur,"charging":m.mp.charging(),
-                "voice_partner":m.voices.as_ref().map(|v| v.partner)}),
-            );
-        }
-        if let Some(a) = m.follower.attack
-            && matches!(
-                a.spell,
-                Some(party_members::Spell::Tornado | party_members::Spell::Turbo)
-            )
-            && a.tick % 30 == 0
-        {
-            log_event(
-                log,
-                serde_json::json!({"event":"party_special","tick":tick,"member":kind.name,
-                "motion_tick":a.tick,"position":m.follower.position,"yaw":m.follower.yaw,
-                "enemy":target.map(|t| t.position)}),
-            );
-        }
-        // The shield's attack objects (ATKP 1161): offered to the gallery and
-        // landed on the Shadow; a landed hit runs the script's hit callback
-        // next tick.
-        m.bash_keys.clear();
-        for a in &bash_attacks {
-            let key = KEY_BASE | 1 << 46 | (index as u64) << 40 | a.serial;
-            m.bash_keys.push((key, a.slot));
-            let v = player::magic::Volume {
-                key,
-                atkp: a.id as u16,
-                sub: a.extra as u8,
-                centre: a.position,
-                radius: a.radius,
-                height: a.radius,
-                previous: a.previous,
-                moving: None,
-                role: player::magic::Role::Damage,
-            };
-            party_volumes.push(OutVolume {
-                member: index,
-                key,
-                atkp: v.atkp,
-                sub: v.sub,
-                spheres: vec![(
-                    Vec3::from_array(v.centre),
-                    v.radius,
-                    v.height,
-                    v.previous.map(Vec3::from_array),
-                )],
-                moving: None,
-                stats: attacker(&kind, &m.gear, &m.abilities),
-                origin: Vec3::from_array(m.follower.position),
-                spell: true,
-                pax: kind.pax.clone(),
-                container: None,
-            });
-            if let Some(rt) = enemy.as_mut() {
-                let stats = attacker(&kind, &m.gear, &m.abilities);
-                if let Some((at, dir, effect)) = land_volume(
-                    rt,
-                    index,
-                    kind.name,
-                    &stats,
-                    &v,
-                    key,
-                    Vec3::new(m.follower.yaw.sin(), 0., m.follower.yaw.cos()),
-                    tick,
-                    (sound_at, m.sound_weapon()),
-                    log,
-                ) {
-                    // The next tick's callback keeps the shield on it.
-                    party_struck.push((index, key));
-                    if effect != 0
-                        && let Some(pax) = &kind.pax
-                        && let Some(calls) = spell_spark(
-                            pax,
-                            effect,
-                            at.to_array(),
-                            dir.to_array(),
-                            1 << 62 | tick << 8 | (index as u64) << 4 | 8,
-                            1,
-                        )
-                    {
-                        fx_calls.extend(calls);
-                    }
-                }
-            }
-        }
-        let over = m.follower.attack.is_none();
-        // The waits of the acts end when the member's motion changes, and
-        // the act thread pauses while a damage motion plays (FUN_1403ca7c0).
-        let same = m.follower.attack.is_some_and(|a| a.motion == m.cast_motion);
-        let suspended = m
-            .follower
-            .reaction
-            .is_some_and(|r| party_hit::motion::suspends_acts(r.motion));
-        let reflected = std::mem::take(&mut m.reflected);
-        if let Some(cast) = m.cast.as_mut() {
-            let pos = m.follower.position;
-            let facing = [m.follower.yaw.sin(), m.follower.yaw.cos()];
-            let ground = |from: [f32; 3], max: f32| -> Option<[f32; 3]> {
-                world
-                    .floor(from[0], from[2], from[1])
-                    .filter(|h| from[1] - h <= max)
-                    .map(|h| [from[0], h, from[2]])
-            };
-            let bg = |p: [f32; 3], _r: f32| -> bool {
-                world.floor(p[0], p[2], p[1]).is_none() || {
-                    let w = world.resolve_walls([p[0], p[2]], 1., p[1] - 1., p[1] + 1.);
-                    (w[0] - p[0]).abs() > 1e-3 || (w[1] - p[2]).abs() > 1e-3
-                }
-            };
-            let effect = |k: u64| fx_live.get(&k).copied();
-            let ctx = party_spell::Context {
-                caster: pos,
-                facing,
-                centre: [pos[0], pos[1] + kind.body_lift, pos[2]],
-                target: centre,
-                effect: &effect,
-                ground: &ground,
-                bg_hit: &bg,
-                over,
-                same,
-                suspended,
-                reflected,
-            };
-            let out = cast.tick(&ctx);
-            let spell = cast.spell;
-            if cast.finished() {
-                m.cast = None;
-            }
-            for fx in out.fx {
-                let pax = match &fx {
-                    player::magic::Fx::Start { .. } => kind.pax.clone(),
-                    _ => None,
-                };
-                fx_calls.push(spell_fx::Call { pax, fx });
-            }
-            if let Some(cost) = out.spend {
-                m.mp.change(-(cost as i32), CHARGE);
-                log_event(
-                    log,
-                    serde_json::json!({"event":"party_release","tick":tick,"member":kind.name,
-                    "spell":format!("{spell:?}"),"mp":m.mp.cur,"charging":m.mp.charging()}),
-                );
-            }
-            for strike in out.strikes {
-                heals.push((strike.party, strike.atkp, index));
-            }
-            // The same volumes, offered to the gallery enemies.
-            for v in out
-                .volumes
-                .iter()
-                .filter(|v| v.role == player::magic::Role::Damage)
-            {
-                party_volumes.push(OutVolume {
-                    member: index,
-                    key: KEY_BASE | 1 << 47 | (v.key & 0x7fff_ffff_ffff),
-                    atkp: v.atkp,
-                    sub: v.sub,
-                    spheres: vec![(
-                        Vec3::from_array(v.centre),
-                        v.radius,
-                        v.height,
-                        v.previous.map(Vec3::from_array),
-                    )],
-                    moving: v.moving.map(Vec3::from_array),
-                    stats: attacker(&kind, &m.gear, &m.abilities),
-                    origin: Vec3::from_array(pos),
-                    spell: true,
-                    pax: kind.pax.clone(),
-                    container: None,
-                });
-            }
-            // FUN_1403d08e0: the shot (Type 1) clashes with another team's
-            // super guard (Type 3); attack_is_reflect ends it next tick.
-            for v in out
-                .volumes
-                .iter()
-                .filter(|v| v.atkp == party_spell::BLIZZARD_ATKP)
-            {
-                let hit = combat::swept_volume(v.centre, v.previous, v.radius, v.height)
-                    .into_iter()
-                    .any(|c| {
-                        enemy_guards
-                            .iter()
-                            .any(|(g, gr)| combat::spheres_overlap(c, v.radius, g.to_array(), *gr))
-                    });
-                if hit {
-                    m.reflected = true;
-                    log_event(
-                        log,
-                        serde_json::json!({"event":"party_reflect","tick":tick,"member":kind.name,
-                        "atkp":v.atkp}),
-                    );
-                }
-            }
-            if let Some(rt) = enemy.as_mut() {
-                let stats = attacker(&kind, &m.gear, &m.abilities);
-                for v in &out.volumes {
-                    let key = KEY_BASE | 1 << 47 | (v.key & 0x7fff_ffff_ffff);
-                    if let Some((at, dir, effect)) = land_volume(
-                        rt,
-                        index,
-                        kind.name,
-                        &stats,
-                        v,
-                        key,
-                        Vec3::new(facing[0], 0., facing[1]),
-                        tick,
-                        (sound_at, m.sound_weapon()),
-                        log,
-                    ) && effect != 0
-                        && let Some(pax) = &kind.pax
-                        && let Some(calls) = spell_spark(
-                            pax,
-                            effect,
-                            at.to_array(),
-                            dir.to_array(),
-                            1 << 62 | tick << 8 | (index as u64) << 4,
-                            1,
-                        )
-                    {
-                        fx_calls.extend(calls);
-                    }
-                }
-            }
-        }
-        // The enemy's claws against this member (FUN_1401b0290).
-        if let Some(rt) = enemy.as_mut() {
-            for id in m.window_atkps() {
-                ensure_attack_rows(rt, id, 0);
-            }
-            let reflect = {
-                let src = Source {
-                    samples: &rt.claws_now,
-                    attacker: &rt.shadow_attacker,
-                    difficulty: rt.difficulty,
-                    from: Vec3::from_array(rt.enemy.position),
-                    object: 0,
-                    key: SHADOW_KEY,
-                };
-                let row = |id: u16| rt.steps.get(&(id, 0)).map(|v| v[0]);
-                receive(&src, &row, m, index, &*world, tick, effect_queue, log)
-            };
-            if let Some(r) = reflect {
-                rt.enemy.reflect(r.motion as usize, r.hit_back as f32);
-            }
-        }
-        // The weapon's attack windows, offered to the gallery enemies.
-        if let Some(a) = m.follower.attack
-            && let Some(data) = kind.motions.get(&a.motion)
-        {
-            let turn = Quat::from_rotation_y(m.follower.yaw);
-            let at = Vec3::from_array(m.follower.position);
-            for (w, atkp, list) in kind.open_windows(data, a.tick) {
-                party_volumes.push(OutVolume {
-                    member: index,
-                    key: KEY_BASE | (index as u64) << 48 | m.started << 4 | w,
-                    atkp,
-                    sub: 0,
-                    spheres: list
-                        .iter()
-                        .map(|&(c, radius)| (at + turn * c, radius, radius, None))
-                        .collect(),
-                    moving: None,
-                    stats: attacker(&kind, &m.gear, &m.abilities),
-                    origin: at,
-                    spell: false,
-                    pax: kind.weapon_pax.clone(),
-                    container: None,
-                });
-            }
-        }
-        // The weapon's attack windows against the enemy's body.
-        let (Some(a), Some(rt)) = (m.follower.attack, enemy.as_mut()) else {
-            continue;
-        };
-        let Some(data) = kind.motions.get(&a.motion) else {
-            continue;
-        };
-        if !rt.enabled || !rt.enemy.targetable() {
-            continue;
-        }
-        let turn = Quat::from_rotation_y(m.follower.yaw);
-        let at = Vec3::from_array(m.follower.position);
-        let enemy_at = Vec3::from_array(rt.enemy.position);
-        let bodies = enemy_bodies(rt);
-        for (w, atkp, list) in kind.open_windows(data, a.tick) {
-            let key = KEY_BASE | (index as u64) << 48 | m.started << 4 | w;
-            rt.instance_seen.insert(key, tick);
-            let (aid, grp) = *rt.instance_ids.entry(key).or_insert_with(|| {
-                (
-                    rt.ids.allocate(),
-                    combat::allocate_group(&mut rt.next_group),
-                )
-            });
-            if rt.enemy.record.has(aid) || !ensure_attack_rows(rt, atkp, 0) {
-                continue;
-            }
-            let mut hit = None;
-            for &(local, radius) in &list {
-                let c = at + turn * local;
-                if let Some(&(b, r, high)) = bodies.iter().find(|(b, r, _)| {
-                    combat::spheres_overlap(c.to_array(), radius, b.to_array(), *r)
-                }) {
-                    hit = Some((high, c, b, r));
-                    break;
-                }
-            }
-            let Some((high, centre, body, body_radius)) = hit else {
-                continue;
-            };
-            let rows = rt.steps[&(atkp, 0)].clone();
-            let cure = matches!(rows[0].kind, 5 | 6);
-            let (counted, row) = rt.enemy.record.hit(aid, grp, cure, |count| {
-                let r = data::battle_tables::step_index(&rows, count);
-                (r, rows[r].interval)
-            });
-            if !counted {
-                continue;
-            }
-            let attack = params_of(&rows[row]);
-            let dir = ((enemy_at - at) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::new(
-                m.follower.yaw.sin(),
-                0.,
-                m.follower.yaw.cos(),
-            ));
-            let stats = attacker(&kind, &m.gear, &m.abilities);
-            if let Some(damage) =
-                rt.enemy
-                    .hit_by(dir.to_array(), high, &attack, &stats, rt.difficulty, false)
-            {
-                rt.last_attacker = Attacker::Member(index);
-                rt.hits_landed += 1;
-                // FUN_1403dadf0: at the struck target; a 500xxx id from a
-                // party-class attacker plays at its weapon.
-                if let Some(&id) = rt.hit_sounds.get(&atkp)
-                    && id >= 0
-                {
-                    let (id, from) =
-                        super::object_sound(id as u32, rt.enemy.position, m.sound_weapon());
-                    sound_at.push((id, "party_hit", from));
-                }
-                // The victim's own hit sound (FUN_140410d60).
-                effect_queue.push(EffectRequest::VictimSound {
-                    object: 0,
-                    reaction: rows[row].reaction,
-                    key: 0,
-                });
-                // The spark at the contact point on the Shadow's hit sphere
-                // (FUN_1403d1b40), from the weapon's own container.
-                let effect = rows[row].hit_effect;
-                if effect != 0
-                    && let Some(pax) = &kind.weapon_pax
-                {
-                    let v = centre - body;
-                    let y = v.y.clamp(-body_radius, body_radius);
-                    let across = Vec3::new(v.x, 0., v.z).normalize_or_zero()
-                        * body_radius
-                        * (1. - (y / body_radius).powi(2)).max(0.).sqrt();
-                    let contact = body + across + Vec3::Y * y;
-                    if let Some(calls) = spell_spark(
-                        pax,
-                        effect,
-                        contact.to_array(),
-                        dir.to_array(),
-                        1 << 62 | tick << 8 | (index as u64) << 4 | 9,
-                        1,
-                    ) {
-                        fx_calls.extend(calls);
-                    }
-                }
-                log_event(
-                    log,
-                    serde_json::json!({"event":"party_hit","tick":tick,
-                    "member":kind.name,"atkp":atkp,"damage":damage,"enemy_hp":rt.enemy.hp,
-                    "spark":effect}),
-                );
-            }
-        }
+            world,
+            enemy,
+            party_volumes,
+            &mut heals,
+            sound_at,
+            fx_calls,
+            log,
+        );
+        member_claws_and_windows(
+            &view,
+            m,
+            index,
+            &kind,
+            world,
+            enemy,
+            party_volumes,
+            effect_queue,
+            log,
+        );
+        member_weapon_hits(
+            &view,
+            m,
+            index,
+            &kind,
+            enemy,
+            sound_at,
+            effect_queue,
+            fx_calls,
+            log,
+        );
     }
     // The guard spheres are read once, by the tick that follows their
     // making.
     enemy_guards.clear();
-    // FUN_1403f6960: the queued items count down and heal when due
-    // (FUN_1403c4ab0: the whole party for 5-7, else the one target).
-    let mut due = Vec::new();
-    party_items.retain_mut(|p| {
-        p.delay -= 1.;
-        if p.delay <= 0. {
-            due.push((p.item, p.target, p.boost));
-        }
-        p.delay > 0.
-    });
-    for (item, target, boost) in due {
-        let Some(info) = items
-            .as_ref()
-            .and_then(|rt| rt.src.items.get(&item).copied())
-        else {
-            continue;
-        };
-        let slots: Vec<usize> = if heals_all(item) {
-            (0..=party.len().min(2)).collect()
-        } else {
-            vec![target as usize]
-        };
-        for slot in slots {
-            // FUN_1403c4b80: a share of the maxima, the user's Item Boost
-            // added to 100%.
-            let pct = 100 + i32::from(boost);
-            let share = |max: i32| (max * info.amount as i32 * pct + 9999) / 10000;
-            let (hp_max, mp_max) = if slot == 0 {
-                (enemy.as_ref().map(|_| vitals.target.max_hp), player.mp.max)
-            } else if let Some(m) = party.get(slot - 1) {
-                (Some(m.max_hp), m.mp.max)
-            } else {
-                continue;
-            };
-            let heal_hp = match item {
-                1 | 2 | 5 | 4 | 7 => hp_max.map_or(0, share),
-                _ => 0,
-            };
-            let heal_mp = match item {
-                3 | 6 | 4 | 7 => share(mp_max),
-                _ => 0,
-            };
-            let record = if slot == 0 {
-                if enemy.is_some() {
-                    vitals.hp = (vitals.hp + heal_hp).min(vitals.target.max_hp);
-                }
-                player.mp.add(heal_mp);
-                serde_json::json!({"event":"party_item_heal","tick":tick,"item":item,
-                    "target":"Sora","hp":heal_hp,"mp":heal_mp,
-                    "sora_hp":enemy.as_ref().map(|_| vitals.hp),"mp_now":player.mp.cur})
-            } else if let Some(m) = party.get_mut(slot - 1) {
-                let was_down = heal_member(m, heal_hp);
-                if heal_mp > 0 {
-                    m.mp.add(heal_mp);
-                }
-                serde_json::json!({"event":"party_item_heal","tick":tick,"item":item,
-                    "target":m.kind.name,"hp":heal_hp,"mp":heal_mp,"member_hp":m.hp,
-                    "mp_now":m.mp.cur,"was_down":was_down})
-            } else {
-                continue;
-            };
-            log_event(log, record);
-            // The item's own element on the target.
-            fx_calls.push(spell_fx::Call {
-                pax: system_pax.clone(),
-                fx: player::magic::Fx::Start {
-                    key: ITEM_FX | 1 << 30 | (slot as u64) << 20 | tick,
-                    id: info.effect,
-                    bound: Some(player::magic::Anchor::Party(slot)),
-                    at: None,
-                },
-            });
-        }
-    }
+    items_due(
+        tick,
+        party_items,
+        items,
+        party,
+        enemy,
+        vitals,
+        player,
+        &system_pax,
+        fx_calls,
+        log,
+    );
     // attack_strike on the chosen member: Cure's heal is an ATKP Type 6 row,
     // (Power x Magic + 99) / 100 with the healer's Magic, clamped to the
     // maximum HP.

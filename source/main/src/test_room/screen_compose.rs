@@ -1,7 +1,18 @@
 //! Composing the frame: the 2D layer over the scene, the window resize and
 //! the afterimage pass.
 
-use super::*;
+use super::camp_menu::CampRes;
+use super::field_npcs::{DISSOLVE_FRAMES, Talk};
+use super::room_area::AreaRes;
+use super::room_state::{CameraRig, Game, Hud};
+use super::{drive_room, game_over, settings_room, summon_picture};
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use bevy::render::render_resource::Extent3d;
+use data::sprite_sequence;
+use player::follow_camera;
+use visual::fade;
+use visual::overlay::Ui2dFrame;
 
 /// The 2D composition's sheets: the rendered scene, the dissolve snapshot
 /// and the HUD canvas.
@@ -57,7 +68,7 @@ pub fn afterimage(
         .drive
         .as_ref()
         .and_then(drive_room::DriveRt::afterimage);
-    let overlay = game.overlay_blur.filter(|_| drive.is_none());
+    let overlay = game.screen_state.overlay_blur.filter(|_| drive.is_none());
     let seq_blur = overlay.map(|o| o.0).or(game_over.and_then(|g| g.blur()));
     let alpha = drive.or(seq_blur);
     let zoom = if drive.is_some() {
@@ -199,22 +210,40 @@ fn resize_image(image: &Handle<Image>, [width, height]: [u32; 2], images: &mut A
     }
 }
 
+/// `compose_2d`'s system parameters.
+#[derive(SystemParam)]
+pub struct Compose2dParams<'w, 's> {
+    compose: Option<Res<'w, Compose>>,
+    talk: Option<Res<'w, Talk>>,
+    camp: Option<Res<'w, CampRes>>,
+    area: Option<Res<'w, AreaRes>>,
+    hud: Option<Res<'w, Hud>>,
+    frame: ResMut<'w, Ui2dFrame>,
+    settings: Res<'w, settings_room::SettingsRes>,
+    game: Res<'w, Game>,
+    after: Option<Res<'w, Afterimage>>,
+    game_over: Option<Res<'w, game_over::GameOverRes>>,
+    pictures: Option<Res<'w, summon_picture::Pictures>>,
+    _local: Local<'s, ()>,
+}
+
 /// The scene, then the dissolve snapshot fading out over it, then the HUD
 /// (hidden while the camp is open [inferred]); the camp draws after.
-#[allow(clippy::too_many_arguments)]
-pub fn compose_2d(
-    compose: Option<Res<Compose>>,
-    talk: Option<Res<Talk>>,
-    camp: Option<Res<CampRes>>,
-    area: Option<Res<AreaRes>>,
-    hud: Option<Res<Hud>>,
-    mut frame: ResMut<Ui2dFrame>,
-    settings: Res<settings_room::SettingsRes>,
-    game: Res<Game>,
-    after: Option<Res<Afterimage>>,
-    game_over: Option<Res<game_over::GameOverRes>>,
-    pictures: Option<Res<summon_picture::Pictures>>,
-) {
+pub fn compose_2d(params: Compose2dParams) {
+    let Compose2dParams {
+        compose,
+        talk,
+        camp,
+        area,
+        hud,
+        mut frame,
+        settings,
+        game,
+        after,
+        game_over,
+        pictures,
+        ..
+    } = params;
     let Some(c) = compose else { return };
     // Brightness tints the scene; the HUD setting hides the field HUD. (The
     // colour filters tint the map and the actors, not the effects:
@@ -262,15 +291,16 @@ pub fn compose_2d(
         }
     }
     // The global fade a script drives (white flashes), at priority 330000.
-    if game.screen_fade.state != fade::State::Idle
+    if game.screen_state.screen_fade.state != fade::State::Idle
         && let Some(white) = c.white_sheet
     {
-        let ([r, g, b, a], _) = game.screen_fade.colour();
+        let ([r, g, b, a], _) = game.screen_state.screen_fade.colour();
         frame.fill(white, [r.min(1.), g.min(1.), b.min(1.), a]);
     }
     // A mission clear's overlay fades, or King Mickey's event's.
     let overlay_fade = game.mission.as_ref().and_then(|m| m.fade()).or_else(|| {
-        game.mickey_event
+        game.mickey_state
+            .mickey_event
             .as_ref()
             .filter(|(o, _)| o.is_running())
             .and_then(|(o, _)| o.fade())

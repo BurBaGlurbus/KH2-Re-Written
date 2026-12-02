@@ -91,6 +91,48 @@ fn clut_index(index: usize, cbp: usize, csa: usize) -> usize {
         + (csa & 1) * 8
         + (csa & 14) * 64
 }
+/// A set of a texture entry: its offset in the entry and its bytes.
+pub type TextureSet<'a> = (usize, &'a [u8]);
+
+/// The texture sets of a model's texture entry, each with its offset in the
+/// entry. An ordinary entry is one set. An entry whose first word is -1 is a
+/// container: the count of sets, then each set's offset; every set is a
+/// whole texture with its own header (Hades' two skins, which the event
+/// record 0x21 fades between). None for an ordinary entry.
+pub fn sets(bytes: &[u8]) -> io::Result<Option<Vec<TextureSet<'_>>>> {
+    let word = |at: usize| -> io::Result<i32> {
+        Ok(i32::from_le_bytes(range(bytes, at, 4)?.try_into().unwrap()))
+    };
+    if word(0)? != -1 {
+        return Ok(None);
+    }
+    let count = word(4)?;
+    if !(1..=16).contains(&count) {
+        return Err(invalid("model texture container count outside 1..16"));
+    }
+    let mut offsets = Vec::new();
+    for k in 0..count as usize {
+        let at = word(8 + k * 4)?;
+        if at < 8 + count * 4
+            || at as usize >= bytes.len()
+            || offsets.last().is_some_and(|&last| at as usize <= last)
+        {
+            return Err(invalid("model texture container offsets unordered"));
+        }
+        offsets.push(at as usize);
+    }
+    Ok(Some(
+        offsets
+            .iter()
+            .enumerate()
+            .map(|(k, &at)| {
+                let end = offsets.get(k + 1).copied().unwrap_or(bytes.len());
+                (at, &bytes[at..end])
+            })
+            .collect(),
+    ))
+}
+
 pub fn read_layout(bytes: &[u8]) -> io::Result<TextureLayout> {
     if bytes.len() > MAX_BYTES {
         return Err(invalid("model texture exceeds 32 MiB"));
@@ -249,7 +291,19 @@ pub fn read_layout(bytes: &[u8]) -> io::Result<TextureLayout> {
         });
     }
     let mut cursor = palette_base + palette.len();
+    // (Zero bytes where a chunk would start are padding: tool-made textures
+    // are padded out with them, sometimes for kilobytes. They are passed
+    // over eight at a time, as a reader skipping unknown empty chunks
+    // would; fewer than a chunk's header at the very end is padding too.)
     while cursor < bytes.len() {
+        let left = &bytes[cursor..];
+        if left.len() >= 8 && left[..8] == [0; 8] {
+            cursor += 8;
+            continue;
+        }
+        if left.len() < 8 && left.iter().all(|&b| b == 0) {
+            break;
+        }
         if result.footer.len() >= 4096 {
             return Err(invalid("texture footer chunk count exceeds limit"));
         }

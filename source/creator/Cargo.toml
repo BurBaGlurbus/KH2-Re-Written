@@ -1,0 +1,17 @@
+[package]
+name = "creator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "creator"
+path = "src/lib.rs"
+
+[dependencies]
+data = { path = "../data" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

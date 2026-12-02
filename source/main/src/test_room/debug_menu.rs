@@ -13,14 +13,30 @@
 //! with Tab / Shift+Tab, LB / RB, or Left / Right on a row with no value to
 //! change; the enemy animation preview has its own tabs and keeps playing
 //! behind the menu.
-use super::*;
+use super::camp_load::ELEMENT_ITEMS;
+use super::camp_menu::CampRes;
+use super::extension::hooks;
+use super::room_area::{AreaRes, Transition, start_area_job_with};
+use super::room_sound::Audio;
+use super::room_state::{Game, Hud};
+use super::{
+    Stage, drive_room, enemy_catalog, enemy_gallery, enemy_target, enemy_tour, extension, outfit,
+    prize_room, unlock_all, world_player_tour,
+};
+use crate::area;
+use bevy::ecs::system::SystemParam;
 use bevy::input::{
     ButtonState,
     keyboard::{Key, KeyboardInput},
 };
-use pause_menu::{SOUND_CLOSE, SOUND_CURSOR, SOUND_DECIDE, SOUND_INVALID, SOUND_OPEN};
+use bevy::prelude::*;
+use data::sprite_sequence;
 use player::forms;
 use std::sync::OnceLock;
+use visual::fade::Fade;
+use visual::gauge::Draw;
+use visual::pause_menu::{SOUND_CLOSE, SOUND_CURSOR, SOUND_DECIDE, SOUND_INVALID, SOUND_OPEN};
+use visual::{field_command_menu, pause_menu};
 
 /// Effects the menu leaves switched on.
 #[derive(Clone, Copy, Debug, Default)]
@@ -973,9 +989,9 @@ fn set_stock(game: &mut Game, mut camp: Option<&mut CampRes>, id: u16, count: u8
     {
         magic.levels[element] = count;
         // FUN_1403f2290: the shortcut slots follow the new tier.
-        game.shortcuts = magic.current_shortcuts(game.shortcuts);
+        game.sora_record.shortcuts = magic.current_shortcuts(game.sora_record.shortcuts);
         if let Some(camp) = camp {
-            camp.shortcuts = game.shortcuts;
+            camp.shortcuts = game.sora_record.shortcuts;
         }
     }
 }
@@ -992,7 +1008,7 @@ pub fn set_spell_tier(game: &mut Game, camp: Option<&mut CampRes>, magic_type: u
 /// an unattended run starts with these tiers, set as the Magic page sets
 /// them.
 pub fn tour_spell_tiers(game: &mut Game) {
-    if game.autoplay.is_none() {
+    if game.unattended.autoplay.is_none() {
         return;
     }
     let Ok(tiers) = std::env::var("KH2RW_SPELL_TIERS") else {
@@ -1112,7 +1128,7 @@ fn preview_info(
 }
 
 /// The Help tab: what each key does and what each page is for. The field
-/// hotkeys are the test room's (`hud_tick`, `finish`, `skate::toggle`), the
+/// hotkeys are the field's (`hud_tick`, `finish`), the
 /// game controls its keyboard map (`visual::input`).
 const HELP: &[(&str, &[(&str, &str)])] = &[
     (
@@ -1153,7 +1169,6 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Drive +10, outside battle", "F9"),
             ("Refill the Drive gauge", "F11"),
             ("Stand-in party for Drive forms", "F12"),
-            ("Skateboard on or off", "J"),
             ("Leave the test room", "Esc"),
         ],
     ),
@@ -1255,7 +1270,7 @@ fn rows(
                     row("Knock Sora out", Action::KnockOut, battle.is_some()),
                     section("Cheats"),
                     Row {
-                        value: on_off(game.cheats.invincible),
+                        value: on_off(game.unattended.cheats.invincible),
                         ..row("Invincible", Action::ToggleInvincible, battle.is_some())
                     },
                     Row {
@@ -1263,14 +1278,15 @@ fn rows(
                         ..row(
                             "Scan",
                             Action::ToggleScan,
-                            game.ability_slots
+                            game.sora_record
+                                .ability_slots
                                 .iter()
                                 .any(|s| s & 0x7fff == enemy_target::SCAN_ITEM),
                         )
                     },
                     section("Display"),
                     Row {
-                        value: on_off(game.perf_overlay),
+                        value: on_off(game.unattended.perf_overlay),
                         ..row("Performance overlay", Action::TogglePerfOverlay, true)
                     },
                 ];
@@ -1308,7 +1324,7 @@ fn rows(
                         )
                     },
                     Row {
-                        value: text(match game.cheats.crown {
+                        value: text(match game.unattended.cheats.crown {
                             Some(level) => outfit::CROWN_NAMES[usize::from(level).min(3)],
                             None => "Proofs",
                         }),
@@ -1322,7 +1338,7 @@ fn rows(
                     row(
                         "Unlock everything",
                         Action::UnlockAll,
-                        game.party_reload.is_some(),
+                        game.party_state.party_reload.is_some(),
                     ),
                 ]);
                 rows
@@ -1343,7 +1359,7 @@ fn rows(
                     battle.is_some(),
                 ),
                 Row {
-                    value: on_off(game.cheats.enemy_frozen),
+                    value: on_off(game.unattended.cheats.enemy_frozen),
                     ..row(
                         "Freeze battle target",
                         Action::ToggleFreezeBattleTarget,
@@ -1518,13 +1534,15 @@ fn rows(
         Page::Growth => {
             let mut list = vec![section("Growth abilities")];
             list.extend(
-                game.ability_source
+                game.sora_record
+                    .ability_source
                     .inventory
                     .growth
                     .iter()
                     .enumerate()
                     .filter_map(|(family, tiers)| {
                         let slot = game
+                            .sora_record
                             .ability_slots
                             .iter()
                             .find(|s| tiers.contains(&(**s & 0x7fff)))?;
@@ -1591,7 +1609,7 @@ fn rows(
         Page::Crown => {
             let on_model = outfit::wears_crown(game);
             let picked = |choice: Option<u8>| {
-                if game.cheats.crown == choice {
+                if game.unattended.cheats.crown == choice {
                     text("Chosen")
                 } else {
                     Vec::new()
@@ -1755,7 +1773,7 @@ fn rows(
                         ..row("Hide model", Action::ToggleHideModel, true)
                     },
                     Row {
-                        value: on_off(game.show_collision),
+                        value: on_off(game.unattended.show_collision),
                         ..row("Collision overlay", Action::ToggleCollisionOverlay, true)
                     },
                     section("Motion"),
@@ -2032,11 +2050,11 @@ fn act(
             Some(format!("Bonus level {id}"))
         }
         Action::ToggleInvincible => {
-            game.cheats.invincible = !game.cheats.invincible;
+            game.unattended.cheats.invincible = !game.unattended.cheats.invincible;
             None
         }
         Action::ToggleFreezeBattleTarget => {
-            game.cheats.enemy_frozen = !game.cheats.enemy_frozen;
+            game.unattended.cheats.enemy_frozen = !game.unattended.cheats.enemy_frozen;
             None
         }
         Action::DefeatBattleTarget => {
@@ -2097,11 +2115,14 @@ fn act(
             None
         }
         Action::Growth(family) => {
-            game.ability_source
-                .inventory
-                .change_growth(&mut game.ability_slots, family, step)?;
+            game.sora_record.ability_source.inventory.change_growth(
+                &mut game.sora_record.ability_slots,
+                family,
+                step,
+            )?;
             if let Some(camp) = camp {
-                camp.ability_slots.clone_from(&game.ability_slots);
+                camp.ability_slots
+                    .clone_from(&game.sora_record.ability_slots);
             }
             drive_room::rebuild_abilities(game, None);
             Some("Growth level changed. Equip it in Abilities".into())
@@ -2119,7 +2140,7 @@ fn act(
             Some("Loading the outfit".into())
         }
         Action::Crown(level) => {
-            game.cheats.crown = level;
+            game.unattended.cheats.crown = level;
             None
         }
         Action::Summon(entry) => {
@@ -2186,11 +2207,11 @@ fn act(
             None
         }
         Action::ToggleCollisionOverlay => {
-            game.show_collision = !game.show_collision;
+            game.unattended.show_collision = !game.unattended.show_collision;
             None
         }
         Action::TogglePerfOverlay => {
-            game.perf_overlay = !game.perf_overlay;
+            game.unattended.perf_overlay = !game.unattended.perf_overlay;
             None
         }
         Action::Extra { id, .. } => {
@@ -2289,25 +2310,44 @@ fn play_sounds(sounds: &[u32], audio: Option<&mut Audio>, game: &mut Game) {
     }
 }
 
+/// `tick`'s system parameters.
+#[derive(SystemParam)]
+pub struct TickParams<'w, 's> {
+    keys: ResMut<'w, ButtonInput<KeyCode>>,
+    key_events: MessageReader<'w, 's, KeyboardInput>,
+    time: Res<'w, Time>,
+    real: Res<'w, Time<Real>>,
+    clock: Res<'w, visual::smoothing::TickClock>,
+    pads: Query<'w, 's, (&'static Gamepad, Option<&'static Name>)>,
+    menu: ResMut<'w, DebugMenu>,
+    game: ResMut<'w, Game>,
+    area: Option<ResMut<'w, AreaRes>>,
+    camp: Option<ResMut<'w, CampRes>>,
+    hud: Option<ResMut<'w, Hud>>,
+    audio: Option<ResMut<'w, Audio>>,
+    gallery: ResMut<'w, enemy_gallery::EnemyGallery>,
+    gallery_notice: Local<'s, String>,
+}
+
 /// Opens, drives and closes the menu (Update, so presses are not missed
 /// between fixed ticks).
-#[allow(clippy::too_many_arguments)]
-pub fn tick(
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut key_events: MessageReader<KeyboardInput>,
-    time: Res<Time>,
-    real: Res<Time<Real>>,
-    clock: Res<visual::smoothing::TickClock>,
-    pads: Query<(&Gamepad, Option<&Name>)>,
-    mut menu: ResMut<DebugMenu>,
-    mut game: ResMut<Game>,
-    mut area: Option<ResMut<AreaRes>>,
-    mut camp: Option<ResMut<CampRes>>,
-    mut hud: Option<ResMut<Hud>>,
-    mut audio: Option<ResMut<Audio>>,
-    mut gallery: ResMut<enemy_gallery::EnemyGallery>,
-    mut gallery_notice: Local<String>,
-) {
+pub fn tick(params: TickParams) {
+    let TickParams {
+        mut keys,
+        mut key_events,
+        time,
+        real,
+        clock,
+        pads,
+        mut menu,
+        mut game,
+        mut area,
+        mut camp,
+        mut hud,
+        mut audio,
+        mut gallery,
+        mut gallery_notice,
+    } = params;
     let typed: Vec<char> = key_events
         .read()
         .filter(|event| event.state == ButtonState::Pressed)
@@ -2338,12 +2378,12 @@ pub fn tick(
     {
         menu.show_outfit_page(page);
     }
-    if game.autoplay.is_some() {
+    if game.unattended.autoplay.is_some() {
         world_player_tour::tick(&mut game, area.as_deref_mut());
-        if game.enemy_tour {
-            enemy_tour::show_page(game.captures_taken, &mut menu, &mut gallery);
+        if game.tours.enemy {
+            enemy_tour::show_page(game.unattended.captures_taken, &mut menu, &mut gallery);
         }
-        if (game.enemy_tour || game.outfit_tour.is_some())
+        if (game.tours.enemy || game.outfit_tour.is_some())
             && (menu.open || menu.view != View::default())
         {
             menu.settle_motion();

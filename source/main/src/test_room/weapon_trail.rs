@@ -7,8 +7,13 @@
 //! The window rule is the exe's (FUN_1403effa0, see [`tick`]): one effect
 //! per open window, ended when the window closes. The bone length is
 //! FUN_1401a7af0's: the blade bone record's +0x1c.
-use super::*;
+use super::clip_poses::ClipPoses;
+use super::drive_fx;
+use super::room_area::to_world;
+use super::room_state::Game;
+use bevy::prelude::*;
 use data::object_effect::{BonePos, Pax};
+use std::sync::Arc;
 
 /// The weapon PAX element the trail uses.
 const TRAIL_ELEMENT: u16 = 10;
@@ -31,7 +36,7 @@ pub fn points(game: &Game, bone: &BonePos, slot: usize) -> Option<[[f32; 3]; 2]>
     let (blades, hands) = slot_poses(cp, slot);
     let blade = blades.get(frame.min(blades.len().checked_sub(1)?))?;
     let hand = hands.get(frame.min(hands.len().checked_sub(1)?))?;
-    let length = game.trail_length[slot]?;
+    let length = game.fx_state.trail_length[slot]?;
     let at = Vec3::from_array(game.sora.player.position);
     let turn = Quat::from_rotation_y(game.sora.player.yaw);
     let to_scene = |ratio: f32| {
@@ -81,19 +86,19 @@ pub fn tick(game: &mut Game, pax: Option<&Arc<Pax>>, slot: usize, rival: Option<
     }
     let owner = owner(rival, slot);
     let window = window_open(game, slot);
-    if window && game.trail_length[slot].is_none() {
-        game.trail_length[slot] = bone_length(game, slot);
+    if window && game.fx_state.trail_length[slot].is_none() {
+        game.fx_state.trail_length[slot] = bone_length(game, slot);
         let tick = game.tick;
-        let length = game.trail_length[slot];
+        let length = game.fx_state.trail_length[slot];
         let mut e = serde_json::json!({"event":"weapon_trail_length","tick":tick,"slot":slot,"length":length});
         if let Some(r) = rival {
             e["rival"] = r.into();
         }
         game.event(e);
     }
-    if !game.trail_live[slot] {
+    if !game.fx_state.trail_live[slot] {
         if window {
-            game.fx_queue.push(drive_fx::Placed {
+            game.fx_state.fx_queue.push(drive_fx::Placed {
                 req: drive_fx::FxRequest {
                     pax: pax.clone(),
                     id: TRAIL_ELEMENT,
@@ -104,17 +109,17 @@ pub fn tick(game: &mut Game, pax: Option<&Arc<Pax>>, slot: usize, rival: Option<
                     Some(r) => drive_fx::Anchor::RivalWeapon(r, slot),
                 },
             });
-            game.trail_live[slot] = true;
+            game.fx_state.trail_live[slot] = true;
         }
     } else if !window {
-        game.fx_release.push(owner);
-        game.trail_live[slot] = false;
+        game.fx_state.fx_release.push(owner);
+        game.fx_state.trail_live[slot] = false;
     }
 }
 
 /// Whether the slot's weapon motion holds range 12 at this frame.
 fn window_open(game: &Game, slot: usize) -> bool {
-    if slot == 0 && !game.sora.player.weapon.shown {
+    if slot == 0 && (!game.sora.player.weapon.shown || crate::mods::code::hides_weapon()) {
         return false;
     }
     let Some(&clip) = game.poses.get(&game.sora.player.pose_key()) else {

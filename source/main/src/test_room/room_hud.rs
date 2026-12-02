@@ -1,7 +1,23 @@
 //! The field HUD: its per-tick state (`hud_tick`), mission gauges and
 //! counters, and drawing (`hud_present`).
 
-use super::*;
+use super::camp_menu::CampRes;
+use super::field_npcs::Talk;
+use super::room_area::{AreaRes, PlaceBanner, to_world};
+use super::room_input::PICTURE_INDEX;
+use super::room_sound::SE_TREASURE;
+use super::room_state::{CameraRig, Game, Hud};
+use super::{
+    debug_menu, drive_fx, drive_room, enemy_gallery, enemy_script, enemy_target, field_tutorial,
+    level_growth, light_cycle_race, mickey_deck, mission_readout, nav_map, party_limit, prize_room,
+    reaction_command, summon,
+};
+use bevy::prelude::*;
+use code_mods::frame::hud as mod_hud;
+use std::sync::Arc;
+use visual::gauge::{Draw, FriendGauge, FriendStats, Texture};
+use visual::hud::Sheet;
+use visual::{field_command_menu, pause_menu};
 
 /// HUD frame: test-room debug keys (F4 blow hit, F5/F6 HP -/+2, F7/F8 MP -/+10, F9 drive +10)
 /// or the unattended script change stats, then the gauge logic runs.
@@ -16,12 +32,12 @@ pub fn hud_tick(
     camp: Option<Res<CampRes>>,
     area: Option<Res<AreaRes>>,
 ) {
-    if keys.just_pressed(KeyCode::F4) && game.autoplay.is_none() {
-        game.debug_blow = true;
+    if keys.just_pressed(KeyCode::F4) && game.unattended.autoplay.is_none() {
+        game.unattended.debug_blow = true;
     }
     // Test-room aids for Drive forms: F11 refills the gauge
     // (FUN_1403c2020), F12 lets the missing party count as present.
-    if game.autoplay.is_none() && game.drive.is_some() {
+    if game.unattended.autoplay.is_none() && game.drive.is_some() {
         if keys.just_pressed(KeyCode::F11) {
             game.sora.player.drive.refill();
         }
@@ -45,7 +61,7 @@ pub fn hud_tick(
         }
         s.hp = v.hp;
         s.max_hp = v.target.max_hp;
-    } else if game.autoplay.is_some() {
+    } else if game.unattended.autoplay.is_some() {
         match game.tick {
             420 => s.hp = s.max_hp * 7 / 10,
             640 => s.hp = s.max_hp / 5,
@@ -86,13 +102,14 @@ pub fn hud_tick(
     // It goes with the list-mode deck the menu input set this frame.
     let listed = hud.menu.as_ref().is_some_and(|m| m.menu.list.is_some());
     let skin = game
+        .limits
         .party_limit
         .as_ref()
         .map(|r| r.hud_values().0)
         .or_else(|| summon::hud_values(&game).map(|h| h.0))
         .filter(|_| listed)
-        .filter(|&l| game.party_limits.limits[l].menu_sheet.is_some())
-        .map(|l| (game.party_limits.clone(), l));
+        .filter(|&l| game.limits.party_limits.limits[l].menu_sheet.is_some())
+        .map(|l| (game.limits.party_limits.clone(), l));
     let Hud {
         sheets,
         gauge,
@@ -185,7 +202,7 @@ pub fn hud_tick(
     // pool its shape names.
     let logged = view
         .as_ref()
-        .filter(|v| game.autoplay.is_some() && scan.shown_id() != Some(v.id))
+        .filter(|v| game.unattended.autoplay.is_some() && scan.shown_id() != Some(v.id))
         .map(|v| {
             serde_json::json!({"event":"scan_gauge","tick":game.tick,"target":format!("{:?}", v.id),
                 "pool":v.pool,"hp":v.hp,"max_hp":v.max_hp})
@@ -199,6 +216,7 @@ pub fn hud_tick(
     let camera = rig.as_ref().map(|rig| rig.camera);
     // A limit's program may hide it (`lockon_hide`, FUN_14017c1d0).
     let hidden = game
+        .limits
         .party_limit
         .as_ref()
         .is_some_and(party_limit::Running::hides_reticle);
@@ -271,10 +289,10 @@ pub fn hud_tick(
             }
         }
     }
-    if game.growth_tour {
+    if game.tours.growth {
         level_growth::tour(&mut game);
     }
-    if game.prize_tour || game.badge_tour {
+    if game.tours.prize || game.tours.badge {
         prize_room::tour(&mut game);
     }
     // Level-ups and bonus levels queue theirs (FUN_1403eda60 / FUN_1403edb20)
@@ -299,10 +317,10 @@ pub fn hud_tick(
     let Hud { sheets, panels, .. } = &mut *hud;
     panels.update(&sheets[0].sequence);
     // FUN_1403c4330: `09 icon name`.
-    for t in std::mem::take(&mut game.treasure_texts) {
+    for t in std::mem::take(&mut game.treasure.treasure_texts) {
         hud.treasure.push_prize(t);
     }
-    for id in std::mem::take(&mut game.treasure_items) {
+    for id in std::mem::take(&mut game.treasure.treasure_items) {
         let text = camp.as_ref().and_then(|c| {
             let r = c.source.items.table.iter().find(|r| r.id == id)?;
             let mut t = vec![0x09, r.icon];
@@ -314,7 +332,7 @@ pub fn hud_tick(
         }
     }
     // FUN_140159550: the item's name alone, and its picture.
-    for id in std::mem::take(&mut game.treasure_boxes) {
+    for id in std::mem::take(&mut game.treasure.treasure_boxes) {
         let Some(c) = camp.as_ref() else { continue };
         let Some(r) = c.source.items.table.iter().find(|r| r.id == id) else {
             continue;
@@ -329,7 +347,7 @@ pub fn hud_tick(
         hud.treasure.push_box(r.name.clone(), picture, ipic);
     }
     // FUN_140158ee0: the name, the description and the picture.
-    for id in std::mem::take(&mut game.treasure_events) {
+    for id in std::mem::take(&mut game.treasure.treasure_events) {
         let Some(c) = camp.as_ref() else { continue };
         let Some(r) = c.source.items.table.iter().find(|r| r.id == id) else {
             continue;
@@ -347,17 +365,20 @@ pub fn hud_tick(
             c.source.picture_sequence.clone(),
         );
     }
-    let confirm = game.decide_now || (game.autoplay.is_some() && game.tick.is_multiple_of(300));
+    let confirm = game.input_queues.decide_now
+        || (game.unattended.autoplay.is_some() && game.tick.is_multiple_of(300));
     let Hud {
         sheets, treasure, ..
     } = &mut *hud;
     // FUN_140159ed0, FUN_140159970: se000 #10 as a window starts.
     if treasure.update(&sheets[0].sequence) {
-        game.sound_queue.push((SE_TREASURE, "treasure_window"));
+        game.sound_requests
+            .sound_queue
+            .push((SE_TREASURE, "treasure_window"));
     }
     // FUN_140158ee0 and FUN_140159ae0: #10, and #24 at the confirm.
     for id in treasure.update_event(&sheets[0].sequence, confirm) {
-        game.sound_queue.push((id, "treasure_event"));
+        game.sound_requests.sound_queue.push((id, "treasure_event"));
     }
     // A kill's EXP popup opens NEXT_EXP with it (FUN_14017ca70 →
     // FUN_14017b890); each munny pickup adds to GET_MUNNY (FUN_14017b650).
@@ -367,7 +388,7 @@ pub fn hud_tick(
             std::mem::take(&mut rt.munny_pickups),
         )
     });
-    let infos = std::mem::take(&mut game.info_texts);
+    let infos = std::mem::take(&mut game.unattended.info_texts);
     let Hud {
         sheets,
         field,
@@ -398,7 +419,7 @@ pub fn hud_tick(
         };
         for text in infos {
             if let Some(se) = info_bar.show(&sheets[0].sequence, slots, &font, text) {
-                game.sound_queue.push((se, "info_bar"));
+                game.sound_requests.sound_queue.push((se, "info_bar"));
             }
         }
     }
@@ -430,7 +451,7 @@ pub fn hud_tick(
     // FUN_140179fe0 draws while the save's config bit 3 (Navigation Map)
     // is set and no forced battle runs (FUN_1402e53b0, FUN_1403abd00); the
     // cursor turns by atan2(f.x, f.z) of the player's heading.
-    let player = (game.config_flags & 8 != 0 && game.battle_style != 2).then(|| {
+    let player = (game.config_flags & 8 != 0 && game.battle_rules.battle_style != 2).then(|| {
         let p = &game.sora.player;
         (to_world(p.position), p.yaw.sin().atan2(-p.yaw.cos()))
     });
@@ -441,6 +462,7 @@ pub fn hud_tick(
     // A party limit's gauge and combo counter (FUN_1403d96d0 shows them,
     // FUN_1403d8f40 hides them).
     let values = game
+        .limits
         .party_limit
         .as_ref()
         .map(|r| r.hud_values())
@@ -451,7 +473,13 @@ pub fn hud_tick(
     match values {
         Some((limit, command, time, hits)) => {
             let h = limit_hud.get_or_insert_with(|| {
-                party_limit::LimitHud::start(game.party_limits.clone(), limit, command, time, slots)
+                party_limit::LimitHud::start(
+                    game.limits.party_limits.clone(),
+                    limit,
+                    command,
+                    time,
+                    slots,
+                )
             });
             h.update(time, hits, slots);
         }
@@ -484,6 +512,9 @@ pub struct MissionCountHud {
     pub(super) index: u8,
     pub(super) sheet: Arc<visual::hud::Sheet>,
     pub(super) counter: visual::limit_hud::ComboCounter,
+    /// The widget's warning bit (+0x18 bit 3) as the look last followed
+    /// it; None until the first frame after the counter was made.
+    pub(super) warned: Option<bool>,
 }
 
 /// The mission's counts and combo counter: shown as the mission starts
@@ -560,6 +591,7 @@ pub(super) fn mission_counts(game: &Game, hud: &mut Hud) {
                     index: w.index,
                     sheet: w.sheet.clone(),
                     counter,
+                    warned: None,
                 })
             })
             .collect()
@@ -572,13 +604,33 @@ pub(super) fn mission_counts(game: &Game, hud: &mut Hud) {
         !gone
     });
     for c in shown.iter_mut() {
-        if c.combo {
+        let warned = if c.combo {
             c.counter.set_value(combo.value);
             c.counter.set_second(combo.best);
+            combo.warned
         } else if let Some(k) = counts.get(usize::from(c.index)) {
             c.counter.set_value(k.value);
             c.counter.set_second(k.max);
+            k.warned
+        } else {
+            c.warned.unwrap_or(false)
+        };
+        // The warning look follows the widget's bit 3 as its slots set it:
+        // a count made while warned takes the held look (FUN_1403f9da0 ->
+        // FUN_14018bd90), a warning coming on the "on" look, going off the
+        // "off" look (counts only). [I] FUN_1403fa730 (the combo counter's
+        // show) was not read for a held look; it takes the counts' rule.
+        use visual::limit_hud::CounterLook;
+        let look = match (c.warned, warned) {
+            (None, true) => Some(CounterLook::Held),
+            (Some(false), true) => Some(CounterLook::On),
+            (Some(true), false) if !c.combo => Some(CounterLook::Off),
+            _ => None,
+        };
+        if let Some(look) = look {
+            c.counter.warn_look(&c.sheet.sequence, look);
         }
+        c.warned = Some(warned);
         c.counter.update(&c.sheet.sequence, slots);
     }
 }
@@ -665,7 +717,6 @@ pub fn hud_present(
     hud: Option<ResMut<Hud>>,
     talk: Option<Res<Talk>>,
     area: Option<Res<AreaRes>>,
-    skate: Res<crate::skate::Skate>,
     debug: Res<debug_menu::DebugMenu>,
     gallery: Res<enemy_gallery::EnemyGallery>,
     tutorial: Option<Res<field_tutorial::FieldTutorial>>,
@@ -743,6 +794,9 @@ pub fn hud_present(
     if let Some(Draw::Quads { sheet, .. }) = lock_on.as_mut() {
         *sheet = field_sheet;
     }
+    // What code mods have hidden (mod_hooks.rs): only the drawing; each
+    // part is still made, so its animations keep time.
+    let hidden = crate::mods::code::hides_hud;
     // The command menu (priorities 0x14b5..0x14b7) draws before the gauge
     // (7000).
     let mut draws: Vec<Draw> = Vec::new();
@@ -766,145 +820,171 @@ pub fn hud_present(
             size: m.icons.size.map(|v| v as usize),
             texel_scale: m.icons.texel_scale as f32,
         });
-        // While riding, Skate 3's score HUD replaces the command menu and
-        // the gauge.
-        draws = if skate.replaces_hud() {
-            Vec::new()
-        } else {
-            m.menu.draw(
-                &sheet.sequence,
-                &field_command_menu::Font {
-                    widths: &m.font.widths,
-                    pad: 1,
-                },
-                first,
-                first + 1,
-                first + 2,
-            )
-        };
+        draws = m.menu.draw(
+            &sheet.sequence,
+            &field_command_menu::Font {
+                widths: &m.font.widths,
+                pad: 1,
+            },
+            first,
+            first + 1,
+            first + 2,
+        );
+        if hidden(mod_hud::COMMAND_MENU) {
+            draws.clear();
+        }
     }
-    if !skate.replaces_hud() {
-        // The EXP popups (3800), the reticle (4000), NEXT_EXP (4500) and
-        // GET_MUNNY (4600) draw before the command menu.
-        let mut early = exp_popups.draw(&field.sequence, field_sheet);
-        early.extend(lock_on);
-        early.extend(next_exp.draw(&field.sequence, field_sheet));
-        early.extend(munny_window.draw(&field.sequence, field_sheet));
-        // The radar (5000).
-        if let (Some((r, _, _)), Some(at)) = (radar.as_ref(), radar_sheets) {
-            early.extend(r.draw(at, at + 1));
-        }
-        draws.splice(0..0, early);
-        let seqs: Vec<_> = sheets.iter().map(|s| &s.sequence).collect();
-        for friend in friends.iter_mut().flatten() {
-            draws.extend(friend.draw(&seqs));
-        }
-        draws.extend(gauge.draw(&seqs));
-        draws.extend(enemy_gauge.draw(&sheets[0].sequence, 0));
-        // A party limit's gauge and combo counter (MISSION_GAUGE, COUNTER).
-        // Layers 7..10 are not drawn during a summon's `appear` event.
-        let widgets = !*widgets_hidden;
-        if let (Some(h), Some((src, limit))) = (
-            limit_hud.as_mut().filter(|_| widgets),
-            limit_sheets.as_ref(),
-        ) {
-            let l = &src.limits[*limit];
-            let mut at = [usize::MAX; 2];
-            for (k, sheet) in [&l.gauge_sheet, &l.counter_sheet].into_iter().enumerate() {
-                if let Some(s) = sheet {
-                    at[k] = textures.len();
-                    textures.push(Texture {
-                        rgba: &s.texture_rgba,
-                        size: s.texture_size.map(|v| v as usize),
-                        texel_scale: s.texel_scale as f32,
-                    });
-                }
-            }
-            draws.extend(h.draw(at[0], at[1]));
-        }
-        // The mission's gauges (dk::MISSION_GAUGE), each from its sheet.
-        for g in mission_gauges.iter_mut().flatten().filter(|_| widgets) {
-            let at = textures.len();
-            textures.push(Texture {
-                rgba: &g.sheet.texture_rgba,
-                size: g.sheet.texture_size.map(|v| v as usize),
-                texel_scale: g.sheet.texel_scale as f32,
-            });
-            draws.extend(g.gauge.draw(&g.sheet.sequence, at));
-        }
-        // The mission's counts and combo counter (dk::COUNTER).
-        for c in mission_counts.iter_mut().flatten().filter(|_| widgets) {
-            let at = textures.len();
-            textures.push(Texture {
-                rgba: &c.sheet.texture_rgba,
-                size: c.sheet.texture_size.map(|v| v as usize),
-                texel_scale: c.sheet.texel_scale as f32,
-            });
-            draws.extend(c.counter.draw(&c.sheet.sequence, at));
-        }
-        // The mission's start banner (sa::COUNTDOWN, sa::ROUND_NUMBER).
-        if let Some((sheet, quads)) = mission_banner.as_ref() {
-            let at = textures.len();
-            textures.push(Texture {
-                rgba: &sheet.texture_rgba,
-                size: sheet.texture_size.map(|v| v as usize),
-                texel_scale: sheet.texel_scale as f32,
-            });
-            draws.push(visual::gauge::Draw::Quads {
-                quads: quads.clone(),
-                z: 0,
-                sheet: at,
-            });
-        }
-        // The mission's timer and stopwatch (dk::TIMER, FUN_14018d830).
-        let frames = enemy_script::fighters_teamwork()
-            .lock()
-            .map_or(0, |t| t.timer.shown_frames);
-        for r in [mission_timer.as_ref(), mission_watch.as_ref()]
-            .into_iter()
-            .flatten()
-            .filter(|_| widgets)
-        {
-            let at = textures.len();
-            textures.push(Texture {
-                rgba: &r.sheet.texture_rgba,
-                size: r.sheet.texture_size.map(|v| v as usize),
-                texel_scale: r.sheet.texel_scale as f32,
-            });
-            draws.push(visual::gauge::Draw::Quads {
-                quads: r.quads(frames),
-                z: 0,
-                sheet: at,
-            });
-        }
-        // The Light Cycle's turn arrows (tr_cy.2ld).
-        if let Some((sheet, prompt)) = cycle_prompt.as_ref() {
-            let at = textures.len();
-            textures.push(Texture {
-                rgba: &sheet.texture_rgba,
-                size: sheet.texture_size.map(|v| v as usize),
-                texel_scale: sheet.texel_scale as f32,
-            });
-            draws.extend(prompt.draw(&sheet.sequence, at));
-        }
-        if let Some((font_sheet, widths)) = menu_font.as_ref() {
-            let font = field_command_menu::Font { widths, pad: 1 };
-            // The information bar (8000) before the level-up panels (9000).
-            draws.extend(info_bar.draw(&sheets[0].sequence, &font, 0, *font_sheet));
-            draws.extend(panels.draw(&sheets[0].sequence, &font, 0, *font_sheet));
-            let picture = treasure.picture().map(|t| {
+    // The EXP popups (3800), the reticle (4000), NEXT_EXP (4500) and
+    // GET_MUNNY (4600) draw before the command menu.
+    let mut early = exp_popups.draw(&field.sequence, field_sheet);
+    early.extend(lock_on);
+    early.extend(next_exp.draw(&field.sequence, field_sheet));
+    early.extend(munny_window.draw(&field.sequence, field_sheet));
+    // The radar (5000).
+    if let (Some((r, _, _)), Some(at)) = (radar.as_ref(), radar_sheets) {
+        early.extend(r.draw(at, at + 1));
+    }
+    if hidden(mod_hud::OTHER) {
+        early.clear();
+    }
+    draws.splice(0..0, early);
+    let seqs: Vec<_> = sheets.iter().map(|s| &s.sequence).collect();
+    let gauges_from = draws.len();
+    for friend in friends.iter_mut().flatten() {
+        draws.extend(friend.draw(&seqs));
+    }
+    draws.extend(gauge.draw(&seqs));
+    draws.extend(enemy_gauge.draw(&sheets[0].sequence, 0));
+    if hidden(mod_hud::GAUGES) {
+        draws.truncate(gauges_from);
+    }
+    let other_from = draws.len();
+    // A party limit's gauge and combo counter (MISSION_GAUGE, COUNTER).
+    // Layers 7..10 are not drawn during a summon's `appear` event.
+    let widgets = !*widgets_hidden;
+    if let (Some(h), Some((src, limit))) = (
+        limit_hud.as_mut().filter(|_| widgets),
+        limit_sheets.as_ref(),
+    ) {
+        let l = &src.limits[*limit];
+        let mut at = [usize::MAX; 2];
+        for (k, sheet) in [&l.gauge_sheet, &l.counter_sheet].into_iter().enumerate() {
+            if let Some(s) = sheet {
+                at[k] = textures.len();
                 textures.push(Texture {
-                    rgba: &t.rgba,
-                    size: t.size.map(|v| v as usize),
-                    texel_scale: t.texel_scale,
+                    rgba: &s.texture_rgba,
+                    size: s.texture_size.map(|v| v as usize),
+                    texel_scale: s.texel_scale as f32,
                 });
-                textures.len() - 1
-            });
-            draws.extend(treasure.draw(&sheets[0].sequence, &font, 0, *font_sheet, picture));
+            }
         }
+        draws.extend(h.draw(at[0], at[1]));
+    }
+    // The mission's gauges (dk::MISSION_GAUGE), each from its sheet.
+    for g in mission_gauges.iter_mut().flatten().filter(|_| widgets) {
+        let at = textures.len();
+        textures.push(Texture {
+            rgba: &g.sheet.texture_rgba,
+            size: g.sheet.texture_size.map(|v| v as usize),
+            texel_scale: g.sheet.texel_scale as f32,
+        });
+        draws.extend(g.gauge.draw(&g.sheet.sequence, at));
+    }
+    // The mission's counts and combo counter (dk::COUNTER).
+    for c in mission_counts.iter_mut().flatten().filter(|_| widgets) {
+        let at = textures.len();
+        textures.push(Texture {
+            rgba: &c.sheet.texture_rgba,
+            size: c.sheet.texture_size.map(|v| v as usize),
+            texel_scale: c.sheet.texel_scale as f32,
+        });
+        draws.extend(c.counter.draw(&c.sheet.sequence, at));
+    }
+    // The mission's start banner (sa::COUNTDOWN, sa::ROUND_NUMBER).
+    if let Some((sheet, quads)) = mission_banner.as_ref() {
+        let at = textures.len();
+        textures.push(Texture {
+            rgba: &sheet.texture_rgba,
+            size: sheet.texture_size.map(|v| v as usize),
+            texel_scale: sheet.texel_scale as f32,
+        });
+        draws.push(visual::gauge::Draw::Quads {
+            quads: quads.clone(),
+            z: 0,
+            sheet: at,
+        });
+    }
+    // The mission's timer and stopwatch (dk::TIMER, FUN_14018d830).
+    let frames = enemy_script::fighters_teamwork()
+        .lock()
+        .map_or(0, |t| t.timer.shown_frames);
+    for r in [mission_timer.as_ref(), mission_watch.as_ref()]
+        .into_iter()
+        .flatten()
+        .filter(|_| widgets)
+    {
+        let at = textures.len();
+        textures.push(Texture {
+            rgba: &r.sheet.texture_rgba,
+            size: r.sheet.texture_size.map(|v| v as usize),
+            texel_scale: r.sheet.texel_scale as f32,
+        });
+        draws.push(visual::gauge::Draw::Quads {
+            quads: r.quads(frames),
+            z: 0,
+            sheet: at,
+        });
+    }
+    // The Light Cycle's turn arrows (tr_cy.2ld).
+    if let Some((sheet, prompt)) = cycle_prompt.as_ref() {
+        let at = textures.len();
+        textures.push(Texture {
+            rgba: &sheet.texture_rgba,
+            size: sheet.texture_size.map(|v| v as usize),
+            texel_scale: sheet.texel_scale as f32,
+        });
+        draws.extend(prompt.draw(&sheet.sequence, at));
+    }
+    if let Some((font_sheet, widths)) = menu_font.as_ref() {
+        let font = field_command_menu::Font { widths, pad: 1 };
+        // The information bar (8000) before the level-up panels (9000).
+        draws.extend(info_bar.draw(&sheets[0].sequence, &font, 0, *font_sheet));
+        draws.extend(panels.draw(&sheets[0].sequence, &font, 0, *font_sheet));
+        let picture = treasure.picture().map(|t| {
+            textures.push(Texture {
+                rgba: &t.rgba,
+                size: t.size.map(|v| v as usize),
+                texel_scale: t.texel_scale,
+            });
+            textures.len() - 1
+        });
+        draws.extend(treasure.draw(&sheets[0].sequence, &font, 0, *font_sheet, picture));
     }
     // A field tutorial's window (WINDOW_OBJ2D, priority 25000).
     if let Some((w, art)) = tutorial.as_ref().and_then(|t| t.window()) {
+        let first = textures.len();
+        textures.push(Texture {
+            rgba: &art.sheet.texture_rgba,
+            size: art.sheet.texture_size.map(|v| v as usize),
+            texel_scale: art.sheet.texel_scale as f32,
+        });
+        textures.push(Texture {
+            rgba: &art.font.rgba,
+            size: art.font.size.map(|v| v as usize),
+            texel_scale: art.font.texel_scale as f32,
+        });
+        let icons = art.icons.as_ref().map(|i| {
+            textures.push(Texture {
+                rgba: &i.rgba,
+                size: i.size.map(|v| v as usize),
+                texel_scale: i.texel_scale as f32,
+            });
+            first + 2
+        });
+        draws.extend(w.draw_with_icons(first, first + 1, icons));
+    }
+    // The scripts' message balloons (WINDOW_OBJ2D, priority 25000).
+    for (w, art) in tutorial.iter().flat_map(|t| t.balloons()) {
         let first = textures.len();
         textures.push(Texture {
             rgba: &art.sheet.texture_rgba,
@@ -988,18 +1068,6 @@ pub fn hud_present(
             });
         }
     }
-    // The skateboard key's notice (system font, white, upper centre).
-    if let (Some((text, _)), Some((sheet, widths))) = (skate.notice.as_ref(), menu_font.as_ref()) {
-        let font = field_command_menu::Font { widths, pad: 1 };
-        let size = 14.;
-        let width = field_command_menu::text_width(text, &font, size);
-        let origin = [256. - width / 2., 112. - 24. * size / 18.];
-        draws.push(Draw::Quads {
-            quads: field_command_menu::text_quads_sized(text, origin, [1.; 4], &font, size),
-            z: 0,
-            sheet: *sheet,
-        });
-    }
     if !debug.visible()
         && let Some((sheet, widths)) = menu_font.as_ref()
     {
@@ -1018,6 +1086,10 @@ pub fn hud_present(
             z: 0,
             sheet: *sheet,
         });
+    }
+    // The debug menu still shows while code mods hide the rest.
+    if hidden(mod_hud::OTHER) {
+        draws.truncate(other_from);
     }
     // The debug menu (F3) draws over everything, also while it closes.
     if debug.visible()

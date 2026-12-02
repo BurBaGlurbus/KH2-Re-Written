@@ -12,6 +12,13 @@ use data::sprite_sequence::{Modifiers, Player, Quad, Sequence};
 /// The frame ("TIME") and the stopwatch label.
 pub const FRAME: usize = 3;
 pub const LABEL: usize = 9;
+/// The same two in the warning look: FUN_14018d0e0 (the clock's warning,
+/// reached from the mission timer's warning slot FUN_1403fa560 through
+/// FUN_14017aef0) sets the frame's player to group 0 and the label's to
+/// group 6. Nothing sets them back but the next show (FUN_14018d1b0: 3
+/// and 9); the warning's off slot (FUN_1403a4620) only clears its bit.
+pub const WARN_FRAME: usize = 0;
+pub const WARN_LABEL: usize = 6;
 /// Digits 0-9 are groups 0xc-0x15 (the table at 0x14071bc38).
 pub const DIGIT: usize = 0xc;
 /// The marks after the minutes (') and the seconds (").
@@ -59,6 +66,12 @@ pub fn numeral(ticks: u32) -> Option<(usize, u32)> {
     }
 }
 
+/// A group made `age` frames ago has played to its end (FUN_140166e20 then
+/// reports its sprite gone).
+pub fn group_done(seq: &Sequence, group: usize, age: u32) -> bool {
+    group >= seq.groups.len() || age > MAX_AGE || player(seq, group, age).finished()
+}
+
 fn player(seq: &Sequence, group: usize, age: u32) -> Player {
     let mut p = Player::new(seq, group);
     for _ in 0..=age.min(MAX_AGE) {
@@ -88,7 +101,7 @@ pub enum Side {
 /// The readout showing `ticks` (counting down), `age` frames after it was
 /// shown, at the top of its side.
 pub fn quads(seq: &Sequence, side: Side, ticks: u32, age: u32) -> Vec<Quad> {
-    quads_at(seq, side, ticks, age, 0.)
+    quads_at(seq, side, ticks, age, 0., None)
 }
 
 /// FUN_14018d1b0 -> FUN_140182b10: the readout's height in the HUD slot
@@ -99,8 +112,17 @@ pub fn height(seq: &Sequence) -> i32 {
 
 /// As `quads`, the frame `y` down: the stacking position its slot gives it
 /// (FUN_14018d830 -> FUN_140182c60, then FUN_14016b330 places the frame at
-/// (+0x28, +0x2c)).
-pub fn quads_at(seq: &Sequence, side: Side, ticks: u32, age: u32, y: f32) -> Vec<Quad> {
+/// (+0x28, +0x2c)). `warned`: frames since the warning look was set
+/// ([`WARN_FRAME`], [`WARN_LABEL`]); a sheet without those groups keeps
+/// its usual look.
+pub fn quads_at(
+    seq: &Sequence,
+    side: Side,
+    ticks: u32,
+    age: u32,
+    y: f32,
+    warned: Option<u32>,
+) -> Vec<Quad> {
     let needed = [
         FRAME,
         LABEL,
@@ -122,12 +144,18 @@ pub fn quads_at(seq: &Sequence, side: Side, ticks: u32, age: u32, y: f32) -> Vec
             Side::Right => SIDE_SHIFT,
             Side::Centre => 0.,
         };
-    let frame = player(seq, FRAME, age);
+    // FUN_14016b270 starts the new group's player from its first frame.
+    let (frame_group, label_group, look_age) = match warned {
+        Some(a) if WARN_LABEL < seq.groups.len() => (WARN_FRAME, WARN_LABEL, a),
+        _ => (FRAME, LABEL, age),
+    };
+    let frame = player(seq, frame_group, look_age);
     let mut out = seq.quads(&frame, [x, y], &m);
     let context = seq.child_context(&frame, &m).unwrap_or([0.; 2]);
     let base = [x + context[0], y + context[1]];
-    // FUN_14018d830: a label whose pitch is 1 shows a running second up.
-    let shown = if seq.groups[LABEL].text_position_x == 1 && ticks != 0 {
+    // FUN_14018d830: a label whose pitch is 1 shows a running second up
+    // (the label's player as it is now, FUN_140192e00).
+    let shown = if seq.groups[label_group].text_position_x == 1 && ticks != 0 {
         ticks + 60
     } else {
         ticks
@@ -150,7 +178,7 @@ pub fn quads_at(seq: &Sequence, side: Side, ticks: u32, age: u32, y: f32) -> Vec
         (c0, DIGIT),
         (c1, DIGIT),
     ];
-    out.extend(seq.quads(&player(seq, LABEL, age), base, &m));
+    out.extend(seq.quads(&player(seq, label_group, look_age), base, &m));
     let mut at = 0.;
     for (group, laid) in row {
         out.extend(seq.quads(&player(seq, group, age), [base[0] + at, base[1]], &m));

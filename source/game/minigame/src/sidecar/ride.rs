@@ -407,14 +407,29 @@ impl Ride {
             }
             let vel = self.player_velocity(input.stick, input.speed_scale);
             ev.push(RideEvent::PlayerVelocity(vel));
-            if input.player_clamped {
-                ev.push(RideEvent::PushDelta(self.clamp(
-                    pos,
-                    input.move_delta,
-                    input.push_delta,
-                )));
-            }
+            // The physics step (FUN_1403b9090) moves Sora by this tick's
+            // velocity and push; MG slot 4 corrects the push so he stays in
+            // view. Without it the first carry (prev = identity, as the
+            // ctor's FUN_140142280 leaves +0x80) would leave him at his
+            // world height again in rail space, about 10000 off the rail.
+            let mv = [
+                vel[0] + input.move_delta[0],
+                vel[1] + input.move_delta[1],
+                vel[2] + input.move_delta[2],
+                vel[3] + input.move_delta[3],
+            ];
+            // [I] the action's slot 7 runs before the physics step.
             let (p, yaw) = self.carry_player(pos);
+            let mut push = input.push_delta;
+            if input.player_clamped {
+                push = self.clamp(p, mv, push);
+                ev.push(RideEvent::PushDelta(push));
+            }
+            let p = [
+                p[0] + mv[0] + push[0],
+                p[1] + mv[1] + push[1],
+                p[2] + mv[2] + push[2],
+            ];
             ev.push(RideEvent::PlayerPose { pos: p, yaw });
             // 0x140557580 (ACTION_EH_SIDECAR_MACHINE slot 7)
             ev.push(RideEvent::MachinePose {

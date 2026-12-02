@@ -98,6 +98,13 @@ impl Filter {
         value: 0,
         unequal: false,
     };
+    /// FUN_1401745c0(W, 0x200, 0x200, 0, 0) in FUN_1401712b0: only the
+    /// polygons a foot is placed on (attribute bit 9).
+    const FOOT: Self = Self {
+        mask: 0x200,
+        value: 0x200,
+        unequal: false,
+    };
     /// FUN_1401745c0(W, 0x400, 0x400, 0, 0) in FUN_140184e30: only the
     /// polygons a ledge hang can take (attribute bit 10).
     const LEDGE: Self = Self {
@@ -720,14 +727,21 @@ impl World {
 
     /// FUN_140173b30: nearest front-facing hit of a segment.
     pub fn ray(&self, p0: V3, p1: V3, class: u32) -> Option<(V3, u16)> {
-        self.ray_filtered(p0, p1, class, true)
+        self.ray_filtered(p0, p1, class, Filter::BODY)
+    }
+
+    /// FUN_1401712b0's cast on this mesh: the same ray over the polygons
+    /// with attribute bit 9 only (FUN_1401745c0(W, 0x200, 0x200, 0, 0)),
+    /// class 0xf. The motion evaluator puts a leg chain's target there.
+    pub fn foot_ray(&self, p0: V3, p1: V3) -> Option<V3> {
+        self.ray_filtered(p0, p1, 0xf, Filter::FOOT).map(|h| h.0)
     }
 
     /// FUN_140171350: the same ray with the polygon filter cleared
     /// (FUN_1401745c0(W, 0, 0, 0, 0)), so nibble-4 polygons count; the
     /// script's map-line queries (FUN_14040c2b0) pass their mask as `class`.
     pub fn segment(&self, p0: V3, p1: V3, class: u32) -> Option<(V3, u16)> {
-        self.ray_filtered(p0, p1, class, false)
+        self.ray_filtered(p0, p1, class, Filter::NONE)
     }
 
     /// The camera's segment query (FUN_140171210): the same ray with the
@@ -735,7 +749,7 @@ impl World {
     /// polygons count, and class 0xf. Returns the hit point, the polygon's
     /// stored plane normal and its surface nibble (`attr & 0xf`).
     pub fn camera_ray(&self, p0: V3, p1: V3) -> Option<CameraHit> {
-        let (point, poly) = self.ray_filtered(p0, p1, 0xf, false)?;
+        let (point, poly) = self.ray_filtered(p0, p1, 0xf, Filter::NONE)?;
         let p = self.polys.get(poly as usize)?;
         let plane = self.plane(p);
         Some(CameraHit {
@@ -758,7 +772,7 @@ impl World {
     /// its caller's class on (4 for an attack volume, the low 16 bits of
     /// the mask for a script's map-line query, FUN_14040c2b0).
     pub fn attack_ray_class(&self, p0: V3, p1: V3, class: u32) -> Option<AttackHit> {
-        let (point, poly) = self.ray_filtered(p0, p1, class, false)?;
+        let (point, poly) = self.ray_filtered(p0, p1, class, Filter::NONE)?;
         let p = self.polys.get(poly as usize)?;
         let plane = self.plane(p);
         Some(AttackHit {
@@ -852,28 +866,23 @@ impl World {
         at
     }
 
-    fn ray_filtered(&self, p0: V3, p1: V3, class: u32, skip_nibble4: bool) -> Option<(V3, u16)> {
+    fn ray_filtered(&self, p0: V3, p1: V3, class: u32, filter: Filter) -> Option<(V3, u16)> {
         // FUN_140173b30: the segment moves into the mesh's space and the hit
         // comes back.
         if self.transform.is_some() {
             let (a, b) = (self.local(p0), self.local(p1));
             return self
-                .ray_local(a, b, class, skip_nibble4)
+                .ray_local(a, b, class, filter)
                 .map(|(p, poly)| (self.world(p), poly));
         }
-        self.ray_local(p0, p1, class, skip_nibble4)
+        self.ray_local(p0, p1, class, filter)
     }
 
-    fn ray_local(&self, p0: V3, p1: V3, class: u32, skip_nibble4: bool) -> Option<(V3, u16)> {
+    fn ray_local(&self, p0: V3, p1: V3, class: u32, filter: Filter) -> Option<(V3, u16)> {
         let lo = [p0[0].min(p1[0]), p0[1].min(p1[1]), p0[2].min(p1[2])];
         let hi = [p0[0].max(p1[0]), p0[1].max(p1[1]), p0[2].max(p1[2])];
         let bx = self.quantize([lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]]);
         let mut list = ScratchList::take();
-        let filter = if skip_nibble4 {
-            Filter::BODY
-        } else {
-            Filter::NONE
-        };
         self.gather(0, &bx, class, filter, &mut list);
         let dir = sub(p1, p0);
         let mut best = 1.0e14f32;

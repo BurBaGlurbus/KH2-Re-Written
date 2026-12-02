@@ -34,15 +34,19 @@ pub fn open(title: &str, start: Option<&Path>) -> Picker {
     Picker { answer }
 }
 
-/// The file picker on `start`, listing files with the extensions `kinds`
-/// (the Skate 3 disc: an ISO or `default.xex`).
-pub fn open_file(title: &str, start: Option<&Path>, kinds: &[&str]) -> Picker {
+/// The file picker listing files of the extensions `kinds`, under the
+/// filter's name `label` (a mod, a picture).
+pub fn open_file_named(title: &str, start: Option<&Path>, label: &str, kinds: &[&str]) -> Picker {
     let answer = Arc::new(Mutex::new(None));
     let slot = answer.clone();
-    let (title, start) = (title.to_owned(), start.map(Path::to_path_buf));
+    let (title, start, label) = (
+        title.to_owned(),
+        start.map(Path::to_path_buf),
+        label.to_owned(),
+    );
     let kinds: Vec<String> = kinds.iter().map(|k| (*k).to_owned()).collect();
     std::thread::spawn(move || {
-        let chosen = pick_file(&title, start.as_deref(), &kinds);
+        let chosen = pick_file_named(&title, start.as_deref(), &label, &kinds);
         if let Ok(mut s) = slot.lock() {
             *s = Some(chosen);
         }
@@ -51,10 +55,15 @@ pub fn open_file(title: &str, start: Option<&Path>, kinds: &[&str]) -> Picker {
 }
 
 #[cfg(windows)]
-fn pick_file(title: &str, start: Option<&Path>, kinds: &[String]) -> Option<PathBuf> {
+fn pick_file_named(
+    title: &str,
+    start: Option<&Path>,
+    label: &str,
+    kinds: &[String],
+) -> Option<PathBuf> {
     let mut dialog = rfd::FileDialog::new()
         .set_title(title)
-        .add_filter("Skate 3 disc", kinds);
+        .add_filter(label, kinds);
     if let Some(start) = start.filter(|p| p.is_dir()) {
         dialog = dialog.set_directory(crate::launcher::plain(start));
     }
@@ -62,7 +71,12 @@ fn pick_file(title: &str, start: Option<&Path>, kinds: &[String]) -> Option<Path
 }
 
 #[cfg(not(windows))]
-fn pick_file(_title: &str, _start: Option<&Path>, _kinds: &[String]) -> Option<PathBuf> {
+fn pick_file_named(
+    _title: &str,
+    _start: Option<&Path>,
+    _label: &str,
+    _kinds: &[String],
+) -> Option<PathBuf> {
     None
 }
 

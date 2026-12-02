@@ -16,8 +16,8 @@ use super::math::{native, read_native};
 use crate::script::{Fault, Memory, Slot};
 use crate::sysobj::class_flag;
 use crate::world::{
-    Ctx, Event, LIGHT_HANDLES, Light, ObjId, PLAYER_OBJECT, SysRef, TrapFn, VACUUM_HANDLES, Vacuum,
-    status,
+    Ctx, Event, LIGHT_HANDLES, Light, MESSAGE_HANDLES, MUNNY_CAP, ObjId, PLAYER_OBJECT, SysRef,
+    TrapFn, VACUUM_HANDLES, Vacuum, status,
 };
 
 type Args = [Slot; 16];
@@ -74,8 +74,12 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (0, 54) => effect_dir,
         // Requests handed on.
         (0, 31) => screen_whiteout,
+        (0, 87) => screen_fadeout,
         (0, 88) => screen_fadein,
         (0, 104) => sound_set_bgse_volume,
+        (0, 65) => sound_play_system,
+        (1, 261) => sheet_munny,
+        (1, 280) => sheet_add_munny,
         (1, 164) => object_camera_start_global,
         (1, 193) => camera_warp,
         (1, 207) => camera_watch,
@@ -92,8 +96,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 354) => event_layer_off,
         (1, 356) => event_layer_on,
         (1, 91) => obj_star,
-        (1, 126) => motion_sync,
-        (1, 236) => motion_unsync,
         (1, 185) => set_parts_color,
         (1, 186) => reset_parts_color,
         (1, 194) => set_stealth,
@@ -115,6 +117,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 362) => treasure_get,
         (1, 364) => jigsaw_get,
         (1, 296) => tutorial_open,
+        (1, 284) => tutorial_pause,
         (1, 359) => hook_command_image,
         (1, 360) => reset_command_image,
         (1, 365) => command_disable_group,
@@ -279,6 +282,24 @@ fn crowd_laser_end(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Re
     super::laser::end(ctx, m, args)
 }
 
+/// 2:0 FUN_140431b10: the first object's reaction (its vt+0xc8, FUN_1403d2fe0)
+/// to the damage record the second argument names, at once. The record is
+/// the object's own last one (the scripts call it from their damage trigger
+/// with the record they were handed).
+fn exec_damage(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let env = ctx.env;
+    // A carried object let go runs its attach's routine (FUN_1403e2000), as
+    // `obj_detach` does.
+    if let Some((entry, ai)) = ctx.object(id)?.exec_damage(env) {
+        ctx.me.pending.push(crate::script::Callback {
+            entry: entry as u16,
+            args: vec![Slot::address(ai)],
+        });
+    }
+    Ok(())
+}
+
 macro_rules! forward_traps {
     ($($name:ident = $label:literal, $object:expr, $other:expr, $vector:expr;)*) => {$(
         fn $name(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
@@ -297,17 +318,15 @@ forward_traps! {
     command_enable = "command_enable", None, None, None;
     effect_kill_all = "obj_effect_kill_all", Some(0), None, None;
     sheet_attack_level = "sheet_set_attack_level", None, None, None;
-    exec_damage = "enemy_exec_damage", Some(0), None, None;
     set_use_mp = "obj_set_use_mp", Some(0), None, None;
     obj_camera_start = "obj_camera_start", Some(0), Some(2), None;
     command_override = "command_override", None, Some(2), None;
     screen_whitein = "func_screen_whitein", None, None, None;
     camera_reset = "camera_reset", None, None, None;
-    progress_set_flag = "progress_set_flag", None, None, None;
-    message_open = "message_open", None, None, None;
     message_close = "message_close", None, None, None;
     screen_whiteout = "func_screen_whiteout", None, None, None;
     screen_fadein = "screen_fadein", None, None, None;
+    screen_fadeout = "screen_fadeout", None, None, None;
     sound_set_bgse_volume = "sound_set_bgse_volume", None, None, None;
     camera_start_global = "obj_camera_start_global", Some(0), None, None;
     camera_warp = "camera_warp", None, None, None;
@@ -325,8 +344,6 @@ forward_traps! {
     event_layer_off = "event_layer_off", None, None, None;
     event_layer_on = "event_layer_on", None, None, None;
     obj_star = "obj_star", Some(0), None, None;
-    motion_sync = "obj_motion_sync", Some(0), Some(1), None;
-    motion_unsync = "obj_motion_unsync", Some(0), Some(1), None;
     set_stealth = "obj_set_stealth", Some(0), None, None;
     reset_stealth = "obj_reset_stealth", Some(0), None, None;
     disable_occ = "obj_disable_occ", Some(0), None, None;
@@ -347,6 +364,9 @@ forward_traps! {
     jigsaw_get = "jigsaw_get", None, None, None;
     // FUN_1404316e0 makes a menu::TutorialWidget; the room has none.
     tutorial_open = "trap_tutorial_open", None, None, None;
+    // 1:284 FUN_140431680 makes a YS::TUTORIAL_PAUSE over the message (its
+    // pages shown as a pause screen); the host records it [not drawn].
+    tutorial_pause = "trap_tutorial_pause", None, None, None;
     hook_command_image = "obj_hook_command_image", Some(0), None, None;
     reset_command_image = "obj_reset_command_image", Some(0), None, None;
     command_disable_group = "command_disable_group", None, None, None;
@@ -372,11 +392,7 @@ forward_traps! {
     laser_optimize_end = "special_last_xemnus_laser_optimize_end", None, None, None;
     friend_set_special_command = "obj_set_special_command", Some(0), None, None;
     friend_reset_special_command = "obj_reset_special_command", Some(0), None, None;
-    friend_set_target = "friend_set_target", Some(0), Some(2), None;
     friend_disable_follow = "friend_disable_follow_player", Some(0), None, None;
-    friend_invalidate_warp = "friend_invalidate_warp_point", None, None, Some(0);
-    friend_add_warp = "friend_add_warp_point", None, None, Some(0);
-    friend_force_warp = "friend_force_warp", Some(0), None, None;
     friend_link_magic = "friend_link_magic", Some(0), Some(1), None;
     player_capture_form = "player_capture_form", None, None, None;
     player_capture_form_end = "player_capture_form_end", None, None, None;
@@ -410,7 +426,6 @@ macro_rules! forward_object_traps {
 
 forward_object_traps! {
     show_picture = "obj_show_picture", Some(0);
-    friend_get = "friend_get", None;
     party_get_weapon = "party_get_weapon", Some(0);
     score_get = "score_get", None;
 }
@@ -467,6 +482,153 @@ fn play_se_loop(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resul
 }
 
 // --- Lights ---------------------------------------------------------------
+
+/// 6:14 FUN_14053e600 -> FUN_1403c3270(n): party list entry `n`
+/// (DAT_142a239b0). The first (`n` 0) is the host's first party member, its
+/// stand-in ([`crate::world::World::partner_stand_in`]), the others theirs
+/// ([`crate::world::World::member_stand_in`]); 0 past the list's end.
+fn friend_get(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let n = args[0].as_int();
+    let member = u32::try_from(n)
+        .ok()
+        .and_then(|n| Some((n, ctx.env.party_member(n)?)));
+    let handle = match member {
+        Some((n, (at, yaw, character))) => {
+            crate::world::object_handle(ctx.world.member_stand_in(n, at, yaw, character))
+        }
+        None => 0,
+    };
+    args[0] = Slot::address(handle);
+    Ok(())
+}
+
+/// The warp-point calls, for the host's party: 10:56 FUN_1405371f0 ->
+/// FUN_1401b4f00 (the place and a radius), 10:57 FUN_140537260 ->
+/// FUN_1401b1b10 (the place), each lane that is not a number read as 0;
+/// 6:13 FUN_14053e5e0 -> FUN_1401b48d0 on a member. Words: 0 the radius,
+/// 1..3 the place, 4 the party list entry + 1 the object stands in for (0
+/// none).
+fn warp_call(
+    ctx: &mut Ctx<'_>,
+    m: &mut Memory<'_>,
+    args: &Args,
+    name: &'static str,
+) -> Result<(), Fault> {
+    let mut words = [0u32; 8];
+    let (object, vector) = if name == "friend_force_warp" {
+        let object = object_of(ctx, m, args[0].value);
+        words[4] = member_entry(ctx, object).map_or(0, |n| n + 1);
+        (object, None)
+    } else {
+        let mut v = read_native(ctx, m, args[0].value)?;
+        for x in &mut v {
+            if x.is_nan() {
+                *x = 0.;
+            }
+        }
+        if name == "friend_invalidate_warp_point" {
+            words[0] = args[1].as_float().to_bits();
+        }
+        for k in 0..3 {
+            words[1 + k] = v[k].to_bits();
+        }
+        (None, Some(v))
+    };
+    ctx.world.events.push(Event::Service {
+        name,
+        object,
+        other: None,
+        words,
+        vector,
+    });
+    Ok(())
+}
+
+/// The party list entry `object` stands in for (`friend_get`'s stand-ins).
+fn member_entry(ctx: &Ctx<'_>, object: Option<ObjId>) -> Option<u32> {
+    let world = &ctx.world;
+    let id = object?;
+    if world.partner_proxy == Some(id) {
+        return Some(0);
+    }
+    world
+        .member_proxies
+        .iter()
+        .find(|&&(_, o)| o == id)
+        .map(|&(n, _)| n)
+}
+
+fn friend_invalidate_warp(
+    ctx: &mut Ctx<'_>,
+    m: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    warp_call(ctx, m, args, "friend_invalidate_warp_point")
+}
+
+fn friend_add_warp(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    warp_call(ctx, m, args, "friend_add_warp_point")
+}
+
+fn friend_force_warp(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    warp_call(ctx, m, args, "friend_force_warp")
+}
+
+/// 10:14 FUN_140536750 -> FUN_1401b8070(member, mode, place): the member's
+/// target override (+0xbf8): mode 1 a place (and its +0x10 word), mode 3
+/// cleared (FUN_1403bda50). The member is the host's: handed on with the
+/// mode (word 0) and, for mode 1, the place.
+fn friend_set_target(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let object = object_of(ctx, m, args[0].value);
+    let mode = args[1].as_int();
+    let vector = if mode == 1 {
+        Some(read_native(ctx, m, args[2].value)?)
+    } else {
+        None
+    };
+    let mut words = [0u32; 8];
+    words[0] = mode as u32;
+    // Word 4: the party list entry + 1 the object stands in for (0 none).
+    words[4] = member_entry(ctx, object).map_or(0, |n| n + 1);
+    // The place's lanes also in words 1..3 (the room's presentation list
+    // keeps words only).
+    if let Some(v) = vector {
+        for k in 0..3 {
+            words[1 + k] = v[k].to_bits();
+        }
+    }
+    ctx.world.events.push(Event::Service {
+        name: "friend_set_target",
+        object,
+        other: None,
+        words,
+        vector,
+    });
+    Ok(())
+}
+
+/// 1:32 FUN_14042e5c0: a YS::WINDOW_BALLOON (FUN_1403bb270: message
+/// `args[0]`, its second word `args[1]`) inside a YS::WINDOW_OBJ2D at sprite
+/// priority 25000 (FUN_1403bb5c0); the window's handle comes back. The
+/// window is the host's: it gets the message, the second word and the
+/// handle (words 0..2). 1:33 (`message_close`) hands the handle back.
+fn message_open(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let handle = MESSAGE_HANDLES + (ctx.world.messages_opened % 0x10_0000) * 16;
+    ctx.world.messages_opened += 1;
+    let mut words = [0u32; 8];
+    words[0] = args[0].value;
+    words[1] = args[1].value;
+    words[2] = handle;
+    ctx.world.events.push(Event::Service {
+        name: "message_open",
+        object: None,
+        other: None,
+        words,
+        vector: None,
+    });
+    args[0] = Slot::address(handle);
+    Ok(())
+}
 
 fn light<'a>(ctx: &'a mut Ctx<'_>, handle: u32) -> Result<&'a mut Light, Fault> {
     let slot = ctx.world.light_slot(handle).ok_or(Fault::Memory(handle))?;
@@ -789,12 +951,12 @@ fn summon_is_tink_exist(
 /// 1:202 and 1:203 FUN_140430ff0 / FUN_140431000: bit 0 of the unit's status
 /// word in the area's enemy unit table (DAT_142ae8134..).
 fn unit_disable(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-    ctx.world.units_disabled.insert(args[0].value);
+    ctx.world.unit_requests.push((args[0].value, false));
     Ok(())
 }
 
 fn unit_enable(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-    ctx.world.units_disabled.remove(&args[0].value);
+    ctx.world.unit_requests.push((args[0].value, true));
     Ok(())
 }
 
@@ -805,6 +967,48 @@ fn unit_enable(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result
 fn unit_enemy_count(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let n = ctx.env.service_value("unit_enemy_count", 0);
     args[0] = Slot::int(n);
+    Ok(())
+}
+
+/// 0:14 FUN_14041db40 -> FUN_14039afc0: set a game progress flag (with its
+/// script, which the host runs when it takes the request).
+fn progress_set_flag(_: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    crate::world::progress_request(args[0].value);
+    Ok(())
+}
+
+/// 0:65 FUN_14041e830: system sound `id` (FUN_1401df790(2, id, 0, 0x3fff,
+/// 0x40), the call FUN_1401dd170 makes for se000 sounds such as the timer's
+/// numerals), handed to the host with the widgets' sounds. The Twilight
+/// Town jobs play their new-record sound (10) this way.
+fn sound_play_system(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = args[0].as_int();
+    if let Ok(mut t) = ctx.world.teamwork.lock() {
+        t.sounds.push(id);
+    }
+    Ok(())
+}
+
+/// 1:261 FUN_1404311c0: the save's munny (+0x2440), as the host handed it
+/// over this frame.
+fn sheet_munny(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let munny = ctx.world.teamwork.lock().map_or(0, |t| t.munny);
+    args[0] = Slot::int(munny as i32);
+    Ok(())
+}
+
+/// 1:280 FUN_1404311e0 -> FUN_140302470: adds `n` to the save's munny,
+/// held at 999999 when the unsigned sum reaches a million, and answers the
+/// new total. The Twilight Town jobs pay their wage this way.
+fn sheet_add_munny(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let n = args[0].as_int();
+    let total = ctx.world.teamwork.lock().map_or(0, |mut t| {
+        let sum = t.munny.wrapping_add(n as u32);
+        t.munny = if sum < 1_000_000 { sum } else { MUNNY_CAP };
+        t.munny_set = Some(t.munny);
+        t.munny
+    });
+    args[0] = Slot::int(total as i32);
     Ok(())
 }
 

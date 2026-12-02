@@ -335,9 +335,21 @@ impl Brain {
             Self::Soldier(a) => a.respawn(),
         }
     }
-    pub fn capture(&mut self, key: u64, centre: [f32; 3], radius: f32, spin: f32) -> bool {
+    /// Reaction class 5 (Magnet): held by the volume `key`. `body` is the
+    /// OBJ shape's centre above the origin (the script brain's mode needs
+    /// it).
+    pub fn capture(
+        &mut self,
+        key: u64,
+        centre: [f32; 3],
+        (radius, spin): (f32, f32),
+        body: [f32; 3],
+    ) -> bool {
         match self {
-            Self::Script(_) => false,
+            Self::Script(a) => {
+                a.magnet_hold(key, centre, (radius, spin), body);
+                true
+            }
             Self::Shadow(a) => {
                 a.capture(key, centre, radius, spin);
                 true
@@ -375,7 +387,7 @@ impl Brain {
     /// The attacks a script applied to Sora directly this frame
     /// (`attack_strike`): slot, parameter id, extra and what its direction
     /// is measured from.
-    pub fn take_script_strikes(&mut self) -> Vec<(usize, i32, i32, combat::StrikeFrom)> {
+    pub fn take_script_strikes(&mut self) -> Vec<(usize, [i32; 3], combat::StrikeFrom)> {
         match self {
             Self::Script(a) => a.take_strikes(),
             _ => Vec::new(),
@@ -397,6 +409,10 @@ impl Brain {
         }
     }
     pub fn follow_capture(&mut self, volumes: &[player::magic::Volume]) {
+        if let Self::Script(a) = self {
+            a.magnet_follow(volumes);
+            return;
+        }
         if let Self::Shadow(a) = self
             && let Some(h) = a.held
         {
@@ -897,7 +913,22 @@ const FALLBACK_SHEET: u16 = 0x45;
 /// 23) only in a boss fight, or with `KH2RW_ENEMY_BOSSES` for unattended runs.
 pub fn supported(e: &Entry) -> bool {
     matches!(e.object_type, 3 | 4 | 12 | 21)
-        || (matches!(e.object_type, 8 | 13 | 23) && fight_objects())
+        || (matches!(e.object_type, 8 | 13 | 23)
+            && (fight_objects() || field_gimmick(&e.model_name)))
+}
+
+/// `KH2RW_FIELD_GIMMICKS=<model>[,<model>...]|all` [Test]: the field rooms'
+/// gimmick objects (types 8, 13, 23: `F_` models) of these models take part
+/// as the objects of a boss's fight do. Off by default while each type is
+/// checked.
+pub fn field_gimmick(model: &str) -> bool {
+    let Some(list) = visual::env::var("KH2RW_FIELD_GIMMICKS") else {
+        return false;
+    };
+    let name = model.trim_end_matches('\0');
+    list.split(',')
+        .map(str::trim)
+        .any(|m| m == "all" || m.eq_ignore_ascii_case(name))
 }
 
 static BOSS_FIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -914,7 +945,7 @@ pub fn boss_fight() -> bool {
 
 /// The objects a boss's fight searches for take part.
 pub fn fight_objects() -> bool {
-    boss_fight() || std::env::var_os("KH2RW_ENEMY_BOSSES").is_some()
+    boss_fight() || visual::env::is_set("KH2RW_ENEMY_BOSSES")
 }
 /// The hand-written Soldier, Shadow and Dusk brains, kept for comparison
 /// runs only (`KH2RW_ENEMY_AI=port`).
@@ -1517,7 +1548,18 @@ fn pass_shouts(game: &mut Game, actors: &mut [super::enemy_gallery::GalleryActor
     }
 }
 
-pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
+pub fn tick(
+    mut game: ResMut<Game>,
+    mut gallery: ResMut<EnemyGallery>,
+    minigames: Res<super::minigame_room::MinigameLink>,
+) {
+    // What created hits start where they landed, as they land (a hit stop
+    // or not).
+    super::move_runner::land(&mut game);
+    // A created hit's hit stop holds the enemies with Sora (`simulate`).
+    if game.move_runner.holding() {
+        return;
+    }
     let tick = game.tick.saturating_sub(1);
     let forward_kinematics_only = gallery.forward_kinematics_only;
     let Some(rt) = game.enemy.as_mut() else {
@@ -1526,6 +1568,9 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
     // Scripts consume one shared stream. Summoning a new actor must not
     // restart that stream or give every actor an identical private seed.
     let mut rng = std::mem::take(&mut rt.rng);
+    // The scripts' `attack_new_combo_group` and the room's new attack groups
+    // count on one counter (DAT_142a24afc, FUN_1403cf490).
+    let mut groups = rt.next_group;
     // A spawn set's objects all exist before the first of them updates: a
     // script's first act may search for another (B_CA050 for its F_CA690_BTL).
     let spawning = gallery.spawns_pending();
@@ -1561,16 +1606,71 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
             continue;
         }
         battle.started = true;
+        // `KH2RW_CYCLE_BRAKE=<units>` [Test]: on the Light Cycle, while a
+        // live rider rides behind Sora within that distance, Sora's kept
+        // forward speed is dropped for the next step, so the rider comes
+        // alongside where the autoplay's swings reach it. Not a rule of
+        // the original.
+        if game.sora.player.cycle_tuning.is_some()
+            && battle.brain.hp() > 0
+            && let Some(reach) =
+                visual::env::var("KH2RW_CYCLE_BRAKE").and_then(|v| v.parse::<f32>().ok())
+        {
+            let at = battle.brain.position();
+            let p = game.sora.player.position;
+            let (s, c) = game.sora.player.yaw.sin_cos();
+            let (dx, dz) = (at[0] - p[0], at[2] - p[2]);
+            let ahead = dx * s + dz * c;
+            if ahead < 0. && dx.hypot(dz) < reach {
+                game.sora.player.cycle.speed = 0.;
+            }
+        }
+        // `KH2RW_CYCLE_ATTACK=aim` [Test]: on the Light Cycle, a live rider
+        // inside the reach of Sora's Cross swing asks the autoplay to swing
+        // toward it. Motion 0xb8's attack spheres (as `cycle_swing_volume`
+        // logs them) reach from 277 on his right to 14 on his left, 115
+        // ahead or behind, radius 60 counted in, plus a rider's 100. Cross
+        // swings to the left instead (0xb5) while the stick leans left: the
+        // command manager's +0xb50 is the stick's x (FUN_1403b2340 writes
+        // it, FUN_1404034b0 moves by it). Not a rule of the original.
+        if game.sora.player.cycle_tuning.is_some()
+            && battle.brain.hp() > 0
+            && visual::env::var("KH2RW_CYCLE_ATTACK") == Some("aim")
+        {
+            let at = Vec3::from_array(battle.brain.position());
+            let p = Vec3::from_array(game.sora.player.position);
+            let l = Quat::from_rotation_y(game.sora.player.yaw).inverse() * (at - p);
+            if l.z.abs() <= 215. && l.x.abs() <= 377. {
+                // Local +x is Sora's left.
+                super::tour_input::aim_cycle_swing(if l.x > 0. { -1 } else { 1 });
+            }
+        }
+        // On the Light Cycle the riders' places every second, beside
+        // Sora's (the race's runs read them).
+        if game.sora.player.cycle_tuning.is_some() && tick.is_multiple_of(60) {
+            let (at, hp, sora) = (
+                battle.brain.position(),
+                battle.brain.hp(),
+                game.sora.player.position,
+            );
+            game.event(serde_json::json!({"event":"cycle_rider","tick":tick,
+                "actor":actor.id,"position":at,"hp":hp,"sora":sora}));
+        }
         // A summon's call stops the enemies until it is out
         // (FUN_1403b4320 from FUN_1403de460, FUN_1403baad0).
-        battle.paused =
-            actor.paused || game.cheats.enemy_frozen || super::summon::stops_enemies(&game);
+        battle.paused = actor.paused
+            || game.unattended.cheats.enemy_frozen
+            || super::summon::stops_enemies(&game);
         battle
             .brain
             .follow_capture(game.magic.as_ref().map_or(&[], |m| m.volumes.as_slice()));
         if let Brain::Script(a) = &mut battle.brain {
             // The crowd's lists as its effects' last draws left them.
-            if let Some(looks) = game.laser_looks.take_if(|l| l.actor == actor.id) {
+            if let Some(looks) = game
+                .screen_state
+                .laser_looks
+                .take_if(|l| l.actor == actor.id)
+            {
                 a.apply_laser_looks(&looks);
             }
             // Its effects on the tracked path: their state after the room's
@@ -1582,6 +1682,7 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                 a.fx.key_base = base;
                 a.fx.tick = tick;
                 a.fx.live = game
+                    .fx_state
                     .fx_live
                     .iter()
                     .filter(|(k, _)| **k >> 32 == base >> 32)
@@ -1593,9 +1694,20 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
             // whether Sora cannot be damaged (`obj_is_star`).
             a.facts.battle = true;
             a.facts.event_running = super::mickey::event_current(&game);
+            a.facts.balloons = [(0, 0); 4];
+            a.facts.area_cost_rest = game.world_signals.area_cost_rest;
+            for (slot, &b) in a
+                .facts
+                .balloons
+                .iter_mut()
+                .zip(&game.world_signals.balloon_states)
+            {
+                *slot = b;
+            }
             a.facts.player_air = game.sora.player.in_air();
             a.facts.player_centre = super::SORA_OBJ[2];
-            a.facts.player_zone = game.sora_zone;
+            a.facts.player_zone = game.world_signals.sora_zone;
+            a.facts.player_holds = Some(game.sora.player.holds_attached(&game.clips));
             a.facts.player_ranges = Some((
                 game.sora.player.script_ranges(&game.clips),
                 game.sora.player.reaction_state(&game.clips),
@@ -1627,7 +1739,8 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                     ],
                 };
             a.facts.player_obj = super::actor_push::shapes(
-                &game.sora_obj_shapes[..game.sora_obj_shapes.len().min(1)],
+                &game.target_state.sora_obj_shapes
+                    [..game.target_state.sora_obj_shapes.len().min(1)],
                 [0.; 3],
                 game.sora.player.yaw,
             )
@@ -1639,6 +1752,16 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                     m.follower.yaw,
                     u16::from(m.kind.character),
                 )
+            });
+            // FUN_1403c3270(n): the list's later entries, in its order.
+            a.facts.party_rest = [1, 2].map(|n| {
+                game.party.get(n).filter(|m| !m.stored).map(|m| {
+                    (
+                        m.follower.position,
+                        m.follower.yaw,
+                        u16::from(m.kind.character),
+                    )
+                })
             });
             a.facts.partner_obj = game
                 .party
@@ -1654,7 +1777,8 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                     .map(|s| engine_shape(s, [0.; 3]))
                 });
             a.set_zone_tag(
-                game.actor_zones
+                game.world_signals
+                    .actor_zones
                     .iter()
                     .find(|(id, _)| *id == actor.id)
                     .map_or(::area::NO_ZONE, |&(_, tag)| tag),
@@ -1664,7 +1788,8 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                 .as_ref()
                 .map(|_| (game.sora.vitals.hp, game.sora.vitals.target.max_hp));
             a.facts.player_mp = Some((game.sora.player.mp.cur, game.sora.player.mp.max));
-            a.facts.player_star = game.cheats.invincible
+            a.facts.lock_range = gallery.lock_range;
+            a.facts.player_star = game.unattended.cheats.invincible
                 || game.sora.player.range_invulnerable(&game.clips)
                 || game
                     .enemy
@@ -1680,6 +1805,9 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                 }
             }
         }
+        if let Brain::Script(me) = &mut battle.brain {
+            me.set_combo_counter(groups);
+        }
         let ticked = battle.tick(
             &game.world,
             game.sora.player.position,
@@ -1687,6 +1815,7 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
             &mut rng,
         );
         if let Brain::Script(me) = &mut battle.brain {
+            groups = me.combo_counter();
             for other in before.iter_mut().chain(after.iter_mut()) {
                 if let Some(other) = fighter_brain(other) {
                     other.take_back_objects(me);
@@ -1720,14 +1849,17 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                 // FUN_1403b9090 → FUN_14040ad70: Sora and the actor push
                 // each other apart by weight. [I] Once a tick after the
                 // actor moved; the pushed positions skip the wall sweep.
+                // (Not while a created move's Last hit pull holds it on
+                // Sora, `move_runner`.)
                 if battle.brain.alive()
                     && !battle.brain.gone()
                     && battle.brain.pushes_sora()
                     && !game.sora.player.dead()
+                    && !game.move_runner.held.contains(&actor.id)
                 {
                     let mut sora = super::actor_push::sora(
-                        &game.sora_obj_shapes,
-                        game.sora_weight,
+                        &game.target_state.sora_obj_shapes,
+                        game.sora_record.sora_weight,
                         &game.sora.player,
                         &game.clips,
                     );
@@ -1834,7 +1966,7 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                 actor.yaw = battle.brain.yaw();
                 match actor.battle_pose(choice, key, forward_kinematics_only) {
                     Err(e) => actor.error = Some(e),
-                    Ok(Some(jump)) if game.autoplay.is_some() => {
+                    Ok(Some(jump)) if game.unattended.autoplay.is_some() => {
                         let blend = actor.battle.as_ref().and_then(|b| b.brain.blend_weight());
                         game.event(serde_json::json!({"event":"enemy_pose_switch","tick":tick,
                             "actor":actor.id,"motion":actor.battle.as_ref().map(|b| b.brain.motion()),
@@ -1843,6 +1975,18 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                     Ok(_) => {}
                 }
                 super::enemy_motion_fx::scan(&mut game, actor);
+                // The script reads its own bones next tick (the final
+                // ride's dragon aims its blown gauge enemies at points on
+                // its bones, B_EX330 L1005 / L1227 / L1561).
+                if let Some(battle) = actor.battle.as_mut()
+                    && let Brain::Script(s) = &mut battle.brain
+                {
+                    s.set_own_pose(super::enemy_script::OwnPose {
+                        bones: battle.bones.clone(),
+                        position: actor.position,
+                        yaw: actor.yaw,
+                    });
+                }
                 // FUN_14040a2b0 at the object's creation, then FUN_14040a380
                 // every update: its own collision meshes follow its bones.
                 let mut joined = None;
@@ -1874,7 +2018,13 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                                 Some([m[12], -m[13], -m[14], top])
                             })
                             .collect();
-                        joined = Some((meshes.meshes.len(), meshes.solid, at, Vec::new()));
+                        joined = Some((
+                            meshes.meshes.len(),
+                            meshes.solid,
+                            at,
+                            Vec::new(),
+                            Vec::new(),
+                        ));
                     }
                     map.place_colliders(actor.id, place);
                     let lets_off = match &battle.brain {
@@ -1884,16 +2034,27 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                     map.set_lets_riders_off(actor.id, lets_off);
                     if let Some(j) = joined.as_mut() {
                         j.3 = map.collider_floors(actor.id);
+                        j.4 = map.collider_attack_polygons(actor.id);
                     }
                 }
-                if let Some((meshes, solid, at, floors)) = joined {
+                if let Some((meshes, solid, at, floors, attack)) = joined {
                     let record = serde_json::json!({"event":"object_colliders","tick":tick,
                         "actor":actor.id,"meshes":meshes,"solid":solid,"frames":at,"floors":floors,
+                        "attack_polygons":attack,
                         "position":actor.position.to_array()});
                     game.event(record);
                 }
                 if let Some(battle) = actor.battle.as_mut() {
                     let reports = battle.brain.take_script_reports();
+                    for &occ in &reports.occ {
+                        let (bone, on) = match occ {
+                            super::enemy_script::Occ::Switch(bone, on) => (bone, Some(on)),
+                            super::enemy_script::Occ::Clear => (None, None),
+                        };
+                        let record = serde_json::json!({"event":"object_colliders_switch",
+                            "tick":tick,"actor":actor.id,"bone":bone,"on":on});
+                        game.event(record);
+                    }
                     if let RoomWorld::Map(map) = &game.world {
                         for &occ in &reports.occ {
                             match occ {
@@ -1921,7 +2082,9 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                     // object's origin, given in the engine's frame (y down).
                     for &(id, [x, y, z]) in &reports.sounds {
                         if let Ok(id) = u32::try_from(id) {
-                            game.sound_at.push((id, "enemy_script_se", [x, -y, -z]));
+                            game.sound_requests
+                                .sound_at
+                                .push((id, "enemy_script_se", [x, -y, -z]));
                         }
                     }
                     // `obj_voice` (FUN_1403dad90 -> FUN_1403ce580): line `id`
@@ -1929,12 +2092,14 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                     // its YS::VOICE_EE on its update (play_sounds). [I] The
                     // level 0x1800 is not applied.
                     let bank = game
+                        .sound_requests
                         .enemy_voice_banks
                         .get(&battle.assets.object_id)
                         .copied();
                     for (id, arg) in reports.voices {
                         let taken = match (bank, u32::try_from(id)) {
                             (Some(bank), Ok(line)) => game
+                                .sound_requests
                                 .enemy_voice_slots
                                 .entry(actor.id)
                                 .or_default()
@@ -1945,10 +2110,16 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                     }
                     match reports.crowd {
                         Some(crowd) => {
-                            game.laser_show = Some((actor.id, battle.assets.object_id, crowd))
+                            game.screen_state.laser_show =
+                                Some((actor.id, battle.assets.object_id, crowd))
                         }
-                        None if game.laser_show.as_ref().is_some_and(|s| s.0 == actor.id) => {
-                            game.laser_show = None
+                        None if game
+                            .screen_state
+                            .laser_show
+                            .as_ref()
+                            .is_some_and(|s| s.0 == actor.id) =>
+                        {
+                            game.screen_state.laser_show = None
                         }
                         None => {}
                     }
@@ -1964,17 +2135,20 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
                     if let (Brain::Script(a), Some(sfx)) =
                         (&mut battle.brain, battle.script_fx.as_mut())
                     {
+                        game.fx_state.fx_owners.append(&mut a.fx.owners);
                         for (object, fx) in std::mem::take(&mut a.fx.calls) {
                             let Some(entry) = a.object_entry(object) else {
                                 continue;
                             };
                             let pax = sfx.pax(entry);
-                            game.fx_calls.push(super::spell_fx::Call { pax, fx });
+                            game.fx_state
+                                .fx_calls
+                                .push(super::spell_fx::Call { pax, fx });
                         }
                     }
                     let object = battle.assets.object_id;
                     for e in battle.brain.take_script_effects() {
-                        game.effect_queue.push(match e.at {
+                        game.fx_state.effect_queue.push(match e.at {
                             Some(at) => super::EffectRequest::ActorElementAt {
                                 object,
                                 id: e.id,
@@ -2001,10 +2175,17 @@ pub fn tick(mut game: ResMut<Game>, mut gallery: ResMut<EnemyGallery>) {
             game.event(serde_json::json!({"event":"enemy_battle_action","tick":tick,"actor":actor.id,"motion":battle.brain.motion(),"serial":battle.brain.serial(),"action":battle.brain.description(),"hp":battle.brain.hp(),"position":battle.brain.position()}));
         }
     }
-    game.enemy.as_mut().expect("combat session retained").rng = rng;
+    let rt = game.enemy.as_mut().expect("combat session retained");
+    rt.rng = rng;
+    rt.next_group = groups;
     super::ride_tour::drop(&mut game, &mut gallery.actors, tick);
     pass_shouts(&mut game, &mut gallery.actors, tick);
-    super::enemy_battle_hits::tick(&mut game, &mut gallery.actors, tick);
+    super::enemy_battle_hits::tick(
+        &mut game,
+        &mut gallery.actors,
+        tick,
+        minigames.vehicle_volumes(),
+    );
     super::struggle_orbs::step(&mut game, &gallery.actors, tick);
     super::enemy_battle_hits::retire(&mut game, &mut gallery.actors, tick);
     super::boss::requests(&mut game, &mut gallery.actors);

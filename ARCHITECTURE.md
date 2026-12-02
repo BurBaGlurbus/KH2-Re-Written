@@ -28,7 +28,6 @@ inside the visual folder because it draws what the game produces.
 | `source/audio/` | Mixing and sound output (waveOut on Windows, cpal elsewhere) | `audio` |
 | `source/data/` | Bounded readers for game packages, models, motion, images, text and sound | `data` |
 | `validation/` | Selected-install validation, hashing and manifest tools | `validation` |
-| `source/extras/` | Existing optional skateboard extension and its license boundary | See its README |
 | `tools/` | Build helpers and research/verification scripts | None |
 | `docs/` | Guides, evidence, scope, roadmap and acceptance records | None |
 
@@ -45,8 +44,10 @@ rules. Every gameplay and installed-data inspection session still validates the
 selected files. Folder names do not qualify a supported build.
 
 `source/main/src/main.rs` starts the KH2RW launcher. `source/main/src/launcher/` checks the game
-folder and prepares the launch configurations. `source/main/src/test_room.rs` assembles
-the development room; `source/main/src/area.rs` and `cutscene/` connect state to scenes.
+folder and prepares the launch configurations. `source/main/src/test_room.rs` and `test_room/`
+assemble the field: the game itself, which the launcher's play configurations and the cutscene
+hand-offs start as the `room` program (the module keeps its historical name).
+`source/main/src/area.rs` and `cutscene/` connect state to scenes.
 `source/main/src/bin/` holds the smoke window and research probes; the model and image
 viewers (`model_inspector.rs`, `image_inspector.rs`) run inside the launcher. The default
 `cargo run -p main` program is the source-free smoke window; the player launcher
@@ -59,16 +60,11 @@ again with a program name, so there is no separate game or viewer executable.
 `source/visual/src/title.rs` and `title_banner.rs`; `source/main/src/title.rs` assembles the title
 application. `source/visual/src/overlay.rs` and `overlay.wgsl` compose the 2D display.
 
-The optional Skate 3 code retains its upstream package names and GPL notices in
-`source/extras/skateboard/engine/`. It is existing extension code, not a roadmap for
-rewriting another collection game. The `skate3` feature remains opt-in for Cargo;
-`build.bat` enables it.
-
 ## Current limitations
 
 This layout preserves behavior and existing unfinished boundaries. The visual
 package still contains menu/title state and input adapters. The main package
-still assembles gameplay and rendering in the development room, and current enemy
+still assembles gameplay and rendering in the field (`test_room`), and current enemy
 controllers still share the player package. Future behavior work should extract
 state where it needs independent verification. These are not newly completed
 simulation or gameplay gates. A source-bound transactional cache is still planned.

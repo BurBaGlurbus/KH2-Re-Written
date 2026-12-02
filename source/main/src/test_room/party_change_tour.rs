@@ -20,17 +20,21 @@ const DONALD: u8 = 2;
 const GOOFY: u8 = 3;
 
 pub fn on() -> bool {
-    std::env::var_os("KH2RW_PARTY_CHANGE_TOUR").is_some()
+    visual::env::is_set("KH2RW_PARTY_CHANGE_TOUR")
 }
 
 fn lists(game: &mut Game, world: u8, tick: u64) {
-    let Some(sd) = game.second_deck.as_ref() else {
+    let Some(sd) = game.limits.second_deck.as_ref() else {
         return;
     };
     let room = second_deck::room(game, Some(world));
     let party = sd.party_list(&room);
     let limits = sd.limit_list(&room);
-    let reserve = game.reserve.as_ref().map(|r| (r.character, r.hp));
+    let reserve = game
+        .party_state
+        .reserve
+        .as_ref()
+        .map(|r| (r.character, r.hp));
     game.event(
         serde_json::json!({"event":"party_change_tour_lists","tick":tick,
         "party":party,"limits":limits,"held_bits":room.held_bits,
@@ -58,7 +62,8 @@ pub fn step(game: &mut Game, world: u8, tick: u64) {
                 if let Some(s) = m.save.abilities.iter_mut().find(|s| **s == 0) {
                     *s = 0x8000 | AUTO_CHANGE_ITEM;
                 }
-                let abilities = party_room::member_abilities(&game.ability_source, &m.save);
+                let abilities =
+                    party_room::member_abilities(&game.sora_record.ability_source, &m.save);
                 let bit = abilities.has(player::abilities::bit::AUTO_CHANGE);
                 game.party[i].abilities = abilities;
                 game.event(
@@ -80,7 +85,7 @@ pub fn step(game: &mut Game, world: u8, tick: u64) {
             }
         }
         LIST => lists(game, world, tick),
-        PARTY => game.party_change_request = Some(GOOFY),
+        PARTY => game.party_state.party_change_request = Some(GOOFY),
         _ => {}
     }
 }

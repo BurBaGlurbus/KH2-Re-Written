@@ -10,15 +10,11 @@ fn invalid(m: &str) -> io::Error {
 }
 
 fn i32_at(b: &[u8], at: usize) -> io::Result<i32> {
-    b.get(at..at + 4)
-        .map(|w| i32::from_le_bytes(w.try_into().unwrap()))
-        .ok_or_else(|| invalid("layout truncated"))
+    crate::bytes::or_invalid(crate::bytes::i32_le(b, at), "layout truncated")
 }
 
 fn u16_at(b: &[u8], at: usize) -> io::Result<u16> {
-    b.get(at..at + 2)
-        .map(|w| u16::from_le_bytes([w[0], w[1]]))
-        .ok_or_else(|| invalid("layout truncated"))
+    crate::bytes::or_invalid(crate::bytes::u16_le(b, at), "layout truncated")
 }
 
 /// One placed sequence group: texture, SEQD, group, start frame, position.

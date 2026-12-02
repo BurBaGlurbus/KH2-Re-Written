@@ -127,6 +127,9 @@ pub struct ShadowCaster {
     pub on: bool,
     /// Entity +0xb8c.
     pub alpha: f32,
+    /// The alpha byte of the light the model stands in / 128
+    /// (`actor_light`; FUN_1403cc3d0 multiplies it in). 1 until lit.
+    pub light: f32,
     /// The height fade applies (FUN_1403ba940: an object on the map, its
     /// map collision on).
     pub falloff: bool,
@@ -143,6 +146,7 @@ impl ShadowCaster {
             kind,
             on: true,
             alpha: SPAWN_ALPHA,
+            light: 1.,
             falloff: true,
         }
     }
@@ -358,7 +362,7 @@ fn gather(
 ) {
     // `KH2RW_NO_SHADOWS` leaves them out (a comparison aid).
     static OFF: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| std::env::var_os("KH2RW_NO_SHADOWS").is_some());
+        std::sync::LazyLock::new(|| crate::env::is_set("KH2RW_NO_SHADOWS"));
     let started = std::time::Instant::now();
     let frame = if *OFF {
         Frame::new()
@@ -391,7 +395,7 @@ enum Cost {
 }
 
 static COST: CostLog = CostLog {
-    on: std::sync::LazyLock::new(|| std::env::var_os("KH2RW_GPU_PASSES").is_some()),
+    on: std::sync::LazyLock::new(|| crate::env::is_set("KH2RW_GPU_PASSES")),
     sums: Mutex::new([(0., 0, 0, 0); 2]),
 };
 
@@ -472,7 +476,8 @@ fn build(
         let height = receivers.ground_below(origin).map(|g| origin.y - g);
         let centre = (min + max) / 2.;
         let depth = (centre - eye.0).dot(eye.1);
-        let alpha = alpha_byte(caster.alpha, caster.falloff, height) * depth_fade(depth);
+        let alpha =
+            alpha_byte(caster.alpha * caster.light, caster.falloff, height) * depth_fade(depth);
         if alpha.trunc() < 1. {
             continue;
         }

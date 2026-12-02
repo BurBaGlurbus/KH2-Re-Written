@@ -14,9 +14,21 @@
 //!
 //! A taken command is held (+0xdd8, FUN_1403a89a0) and shows in mode 8 until
 //! another source outranks it or Sora's next command or hit clears it.
-use super::*;
-use enemy_gallery::{EnemyGallery, GalleryActor};
+use super::enemy_gallery::{EnemyGallery, GalleryActor};
+use super::field_npcs::{REACTION_SPHERE, SORA_OBJ, Talk};
+use super::room_area::AreaRes;
+use super::room_input::AUTOPLAY_TALK;
+use super::room_load::bar_entry;
+use super::room_state::{Game, Hud};
+use super::{
+    deck_tour, drive_fx, enemy_battle, enemy_battle_tour, limit_tour, second_deck, summon,
+    summon_tour,
+};
+use bevy::prelude::*;
 use player::reaction_command as rc;
+use std::collections::HashMap;
+use std::sync::Arc;
+use visual::field_command_menu;
 
 /// Keys of the room's non-actor offerers in the search (actor ids are
 /// small).
@@ -71,12 +83,22 @@ pub fn save_tour_logical(tick: u64) -> u64 {
 }
 fn gate_tour_tick() -> Option<u64> {
     static AT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-    *AT.get_or_init(|| std::env::var("KH2RW_TOUR_GATE").ok()?.parse().ok())
+    *AT.get_or_init(|| {
+        visual::env::var("KH2RW_TOUR_GATE")
+            .map(str::to_owned)?
+            .parse()
+            .ok()
+    })
 }
 
 fn shop_tour_tick() -> Option<u64> {
     static AT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-    *AT.get_or_init(|| std::env::var("KH2RW_TOUR_SHOP_POINT").ok()?.parse().ok())
+    *AT.get_or_init(|| {
+        visual::env::var("KH2RW_TOUR_SHOP_POINT")
+            .map(str::to_owned)?
+            .parse()
+            .ok()
+    })
 }
 
 /// The townspeople's and the test NPC's reaction (cmd 31 "Talk").
@@ -367,15 +389,45 @@ impl rc::Env for World<'_> {
     }
 }
 
-/// Sora's FUN_1403ba070 state as the room keeps it: an ANB range 0..2 or a
-/// reaction's tail for the window, range 26 for the state, also of the
-/// motions a summon's limit captures him in (Genie's 543 chains to the 535
-/// of capture 253, Stitch's 527 to the 600 of his).
+/// Sora's FUN_1403ba070 state as the room keeps it, from his motion's
+/// ranges (FUN_14040d810): ranges 0..2 for the window (+0x18c & 0x1c),
+/// "allow combo" (11, and 35 for its own motion id) for +0x18c bit 10 and
+/// range 50 for +0x194 bit 5, which open it too for a record without flag
+/// bit 7 (every enemy command's), so a press mid-combo is taken in the
+/// combo's window; range 26 for the state, also of the motions a summon's
+/// limit captures him in (Genie's 543 chains to the 535 of capture 253,
+/// Stitch's 527 to the 600 of his). [U] Ranges 14 (+0x18c bit 19, with
+/// record flag bit 8) and 40 (bit 30) are not kept by his kit.
 fn sora_actor(game: &Game, captor: Option<u32>) -> rc::Actor {
+    use player::Action;
+    let p = &game.sora.player;
+    let clips = &game.clips;
+    let live = !p.dead() && p.action != Action::Drive;
+    let in_range = p.in_command_range(clips);
+    let clip = p.clip(clips);
+    let frame = p.motion_frame(clips);
+    let within = |r: &[(u32, u32)]| r.iter().any(|&(a, b)| (a..=b).contains(&frame));
+    // +0xb94 (frame trigger 16) counts down only inside a range 0..2 and is
+    // cleared outside one, so it holds exactly when the player's own
+    // window test refuses inside a range. [I] Hurt, guard, item and Drive
+    // motions have a test of their own there; their lockout is taken as
+    // run out.
+    let special = matches!(
+        p.action,
+        Action::Hurt(_)
+            | Action::Guard
+            | Action::GuardRecoil
+            | Action::WallRecoil
+            | Action::Item
+            | Action::DriveIn
+    );
     rc::Actor {
-        no_control: game.sora.player.no_control(&game.clips),
-        state: game.sora.player.reaction_state(&game.clips),
-        window: game.sora.player.can_command(&game.clips),
+        no_control: p.no_control(clips),
+        state: p.reaction_state(clips),
+        window: live && in_range,
+        bit10: live && within(&clip.combo_windows),
+        finisher: live && within(&clip.finisher_windows),
+        lockout: in_range && !special && !p.can_command(clips),
         // +0x18c bit 17 with +0x638: range 20 of a captured motion
         // (FUN_14040d810 case 0x14, sora_capture.rs).
         takes: super::sora_capture::offer(game, captor).map(|(c, _)| c),
@@ -384,12 +436,16 @@ fn sora_actor(game: &Game, captor: Option<u32>) -> rc::Actor {
 }
 
 /// FUN_1403b2340's reaction part, every tick before Sora's update.
+#[allow(clippy::too_many_arguments)]
 pub fn tick(
     mut game: ResMut<Game>,
     gallery: Option<ResMut<EnemyGallery>>,
     talk: Option<Res<Talk>>,
     hud: Option<ResMut<Hud>>,
     area: Option<Res<AreaRes>>,
+    mut boards: ResMut<super::skateboard_room::Boards>,
+    mut pooh: ResMut<super::pooh_room::PoohLink>,
+    mut minigames: ResMut<super::minigame_room::MinigameLink>,
 ) {
     let tick = game.tick;
     let mut gallery = gallery;
@@ -434,9 +490,9 @@ pub fn tick(
         .map_or(&[][..], |a| a.current.save_points.as_slice());
     // The place a save written here records.
     if !save_points.is_empty() {
-        game.save_place = area.as_deref().map(|a| (a.current.world, a.current.area));
+        game.menu_asks.save_place = area.as_deref().map(|a| (a.current.world, a.current.area));
     }
-    if game.save_point_tour
+    if game.tours.save_point
         && let Some(&(at, _)) = save_points.first()
     {
         if tick >= 20 {
@@ -449,19 +505,28 @@ pub fn tick(
             }
         }
         if tick == 240 {
-            game.rc_queued = true;
+            game.input_queues.rc_queued = true;
         }
         if tick == SAVE_TOUR_END - 1 {
-            let saved = game.files_saved;
+            let saved = game.menu_asks.files_saved;
             let pass = saved > 0;
-            game.autoplay_failed |= !pass;
+            game.unattended.autoplay_failed |= !pass;
             game.event(
                 serde_json::json!({"event":"save_point_tour_verdict","tick":tick,
                 "pass":pass,"files_saved":saved}),
             );
         }
     }
-    let mut inputs = inputs(&game, actors, talk.as_deref(), &state, menu_kind);
+    let mut inputs = inputs(
+        &game,
+        actors,
+        talk.as_deref(),
+        &state,
+        menu_kind,
+        &boards,
+        &pooh,
+        &minigames,
+    );
     // The area's save points (REACTION entries of SAVE_POINT, command 0x37).
     for (k, &(at, e)) in save_points.iter().enumerate() {
         inputs.shapes.push(rc::Shape {
@@ -499,7 +564,7 @@ pub fn tick(
         }
     }
     // The area's skateboards (Hop On, skateboard_room.rs).
-    inputs.shapes.extend(super::skateboard_room::shapes());
+    inputs.shapes.extend(boards.shapes());
     // The area's shops.
     if let Some(a) = area.as_deref() {
         for g in &a.current.shops {
@@ -538,7 +603,7 @@ pub fn tick(
             && tick < at + 120
         {
             game.sora.player.position = g.position.to_array();
-            game.rc_queued = tick >= at;
+            game.input_queues.rc_queued = tick >= at;
         }
         // `KH2RW_TOUR_SHOP_POINT=<tick>`: the same before the area's first
         // shop, facing it (its command dims otherwise).
@@ -550,7 +615,7 @@ pub fn tick(
             let (s, c) = game.sora.player.yaw.sin_cos();
             let p = g.position - Vec3::new(s, 0., c) * 100.;
             game.sora.player.position = p.to_array();
-            game.rc_queued = tick >= at;
+            game.input_queues.rc_queued = tick >= at;
         }
     }
     let world = World {
@@ -563,7 +628,7 @@ pub fn tick(
     let offer = rc::search(&world, &inputs, &mut state.seed);
     // [Tour aid] The crowd sweep aid stands Sora by an M_EX770 whose Snag
     // (27) shows dimmed (out of its reach).
-    if game.crowd_tour
+    if game.tours.crowd
         && super::crowd::sweep_aid()
         && let Some(o) = offer
         && o.command() == super::crowd::SNAG
@@ -621,7 +686,8 @@ pub fn tick(
     enemy_battle_tour::set_offer_shown(shown.is_some_and(|c| {
         c.target.owner < SORA && !matches!(c.source, rc::Source::Hold | rc::Source::Auto(_))
     }));
-    let triangle = std::mem::take(&mut game.rc_queued) || tour_press(&game, shown, tick);
+    let triangle =
+        std::mem::take(&mut game.input_queues.rc_queued) || tour_press(&game, shown, tick);
     let row = shown.and_then(|c| commands.rows.get(&c.command).copied());
     let sora = sora_actor(&game, state.captor);
     let battle = inputs.sora.battle;
@@ -645,7 +711,7 @@ pub fn tick(
     );
     match press {
         Some(rc::Press::Taken { command, .. }) => {
-            if game.crowd_tour && super::crowd::sweep_aid() {
+            if game.tours.crowd && super::crowd::sweep_aid() {
                 super::crowd::free_sora();
             }
             let c = state.slot.shown;
@@ -668,13 +734,22 @@ pub fn tick(
             }
             // FUN_1403a8b10: the command's use count.
             if let Some(&counter) = commands.counters.get(&command) {
-                game.command_presses.push(counter);
+                game.hit_state.command_presses.push(counter);
             }
             game.event(serde_json::json!({"event":"reaction_taken","tick":tick,
                 "command":command,"source":format!("{:?}", c.source),"owner":c.target.owner}));
-            carry_out(&mut game, actors, c, row, tick);
+            carry_out(
+                &mut game,
+                actors,
+                c,
+                row,
+                tick,
+                &mut boards,
+                &mut pooh,
+                &mut minigames,
+            );
         }
-        Some(rc::Press::Refused) => game.sound_queue.push((5, "menu_denied")),
+        Some(rc::Press::Refused) => game.sound_requests.sound_queue.push((5, "menu_denied")),
         Some(rc::Press::Ignored) => {
             // [Run log] Why a shown command was not taken.
             let action = format!(
@@ -707,7 +782,7 @@ pub fn tick(
             "row":k,"command":command,"owner":owner}));
         if row.is_some_and(|r| r.exec != 0) {
             if let Some(&counter) = commands.counters.get(&command) {
-                game.command_presses.push(counter);
+                game.hit_state.command_presses.push(counter);
             }
             let c = rc::Candidate {
                 command,
@@ -718,7 +793,16 @@ pub fn tick(
                 source: rc::Source::Offered,
                 ..Default::default()
             };
-            carry_out(&mut game, actors, c, row, tick);
+            carry_out(
+                &mut game,
+                actors,
+                c,
+                row,
+                tick,
+                &mut boards,
+                &mut pooh,
+                &mut minigames,
+            );
         }
     }
     game.reaction = state;
@@ -726,12 +810,16 @@ pub fn tick(
 }
 
 /// The search's inputs from the room.
+#[allow(clippy::too_many_arguments)]
 fn inputs(
     game: &Game,
     actors: &[GalleryActor],
     talk: Option<&Talk>,
     state: &State,
     menu_kind: Option<u8>,
+    boards: &super::skateboard_room::Boards,
+    pooh: &super::pooh_room::PoohLink,
+    minigames: &super::minigame_room::MinigameLink,
 ) -> rc::Inputs {
     let mut shapes = Vec::new();
     for actor in actors {
@@ -865,8 +953,8 @@ fn inputs(
         class: game.drive.as_ref().map_or(1, |d| d.shown_class()),
         // +0x6cb bit 0 with +0xe14: a limit runs (Limit Form's limits run
         // as limit scenes too, T210).
-        limit: game.party_limit.is_some(),
-        won: game.battle_won,
+        limit: game.limits.party_limit.is_some(),
+        won: game.battle_rules.battle_won,
         leader: true,
         hold: state.hold,
         // Range 25 of Sora's motion (+0x18c bit 20, +0x638) with the
@@ -876,7 +964,7 @@ fn inputs(
             .player
             .partner_command(&game.clips)
             .zip(state.captor),
-        no_shapes: game.party_limit.is_some(),
+        no_shapes: game.limits.party_limit.is_some(),
         ..Default::default()
     };
     let sora_target = rc::Target {
@@ -885,8 +973,9 @@ fn inputs(
     };
     // The lock-on target: the actor whose TARGET point is the one held.
     let locked = game
+        .target_state
         .selected_target
-        .filter(|_| game.target_locked)
+        .filter(|_| game.target_state.target_locked)
         .and_then(|at| {
             actors.iter().find_map(|a| {
                 let t = a.battle.as_ref()?.pose.targets.first()?;
@@ -898,6 +987,7 @@ fn inputs(
     // (`command_override` on record 1, FUN_1403b2850; the record names the
     // actor) offered last tick.
     let offered = game
+        .limits
         .party_limit
         .as_ref()
         .and_then(|l| l.offers[1])
@@ -928,10 +1018,22 @@ fn inputs(
             })
         })
         // Balloon Bounce's Bounce (pooh_room.rs).
-        .or_else(super::pooh_room::offer)
+        .or_else(|| pooh.offer())
+        // The final ride's Megalaser (minigame_room.rs).
+        .or_else(|| {
+            minigames.ride_offer().map(|c| {
+                (
+                    c,
+                    rc::Target {
+                        owner: super::minigame_room::RIDE_OWNER,
+                        ..Default::default()
+                    },
+                )
+            })
+        })
         // The board's Grind while a rail is in reach (skateboard_room.rs).
         .or_else(|| {
-            super::skateboard_room::grind_offer().map(|(c, owner)| {
+            boards.grind_offer().map(|(c, owner)| {
                 (
                     c,
                     rc::Target {
@@ -982,6 +1084,7 @@ fn auto(game: &Game, menu_kind: Option<u8>) -> rc::Auto {
     // ability record: their Auto Limit counts as equipped [test-room choice,
     // as the Limit list's].
     let limits = game
+        .limits
         .second_deck
         .as_ref()
         .map(|sd| {
@@ -1015,7 +1118,7 @@ fn auto(game: &Game, menu_kind: Option<u8>) -> rc::Auto {
         member_down: members.iter().any(|m| m.hp <= 0),
         hp_low: hp.is_some_and(|(cur, max)| cur <= max / 4),
         // FUN_1403e75d0: Sora up, no party limit, in battle, no MP charge.
-        limit_ready: game.party_limit.is_none()
+        limit_ready: game.limits.party_limit.is_none()
             && second_deck::battle(game)
             && !game.sora.player.mp_charging
             && hp.is_some_and(|(cur, _)| cur > 0),
@@ -1036,7 +1139,7 @@ fn exec_modes(game: &Game, commands: &Commands) -> HashMap<u16, u8> {
             }
         }
     }
-    if let Some(sd) = game.second_deck.as_ref() {
+    if let Some(sd) = game.limits.second_deck.as_ref() {
         let room = second_deck::room(game, None);
         for (cmd, colour) in sd
             .summon_list(&room)
@@ -1053,7 +1156,7 @@ fn exec_modes(game: &Game, commands: &Commands) -> HashMap<u16, u8> {
 fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
     let Some(c) = shown else { return false };
     // The crowd tour's sweep aid takes the crowd's enemies' commands.
-    if game.crowd_tour
+    if game.tours.crowd
         && super::crowd::sweep_aid()
         && c.target.owner < SORA
         && matches!(
@@ -1064,43 +1167,46 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
         return tick.is_multiple_of(2);
     }
     match c.source {
-        rc::Source::Offered if game.party_limit.is_some() => {
+        rc::Source::Offered if game.limits.party_limit.is_some() => {
             // The autoplay taps a Limit Form limit's follow-up every 10
             // ticks (T210).
-            let form = game.autoplay.is_some()
+            let form = game.unattended.autoplay.is_some()
                 && tick.is_multiple_of(10)
                 && game
+                    .limits
                     .party_limit
                     .as_ref()
                     .is_some_and(|r| player::limit_form::LIMITS.contains(&r.command));
-            form || game.deck_tour && deck_tour::reaction(tick)
-                || game.limit_tour && limit_tour::reaction(tick)
+            form || game.tours.deck && deck_tour::reaction(tick)
+                || game.tours.limit && limit_tour::reaction(tick)
                 || super::guest_limit_tour::reaction(tick)
         }
         rc::Source::Offered if c.target.owner == SUMMON => {
-            game.summon_tour && summon_tour::mash(tick)
+            game.tours.summon && summon_tour::mash(tick)
         }
         // The area tour takes a battle actor's offer as it does its shapes'.
         rc::Source::Offered
             if c.target.owner < SORA
-                && game.enemy_battle_tour
+                && game.tours.enemy_battle
                 && enemy_battle_tour::presses_reactions() =>
         {
             enemy_battle_tour::reaction_press(tick)
         }
-        rc::Source::Offered => game.autoplay.is_some(),
+        rc::Source::Offered => game.unattended.autoplay.is_some(),
         rc::Source::Shape if c.target.owner == TALK => {
-            game.autoplay.is_some() && AUTOPLAY_TALK.contains(&tick)
+            game.unattended.autoplay.is_some() && AUTOPLAY_TALK.contains(&tick)
         }
         // The area tour takes every reaction command an enemy offers.
-        rc::Source::Shape if game.enemy_battle_tour && enemy_battle_tour::presses_reactions() => {
+        rc::Source::Shape if game.tours.enemy_battle && enemy_battle_tour::presses_reactions() => {
             enemy_battle_tour::reaction_press(tick)
         }
-        rc::Source::Partner if game.enemy_battle_tour && enemy_battle_tour::presses_reactions() => {
+        rc::Source::Partner
+            if game.tours.enemy_battle && enemy_battle_tour::presses_reactions() =>
+        {
             enemy_battle_tour::reaction_press(tick)
         }
         rc::Source::Shape => {
-            game.sephiroth_tour
+            game.tours.sephiroth
                 && super::sephiroth::tour_reaction(
                     tick,
                     game.sora.player.action.airborne(),
@@ -1114,12 +1220,16 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
 /// The request's execution (FUN_1403d6fc0's default branch for a reaction
 /// row). Talk and the record-1 follow-ups are carried out by their modules
 /// from [`State::press`].
+#[allow(clippy::too_many_arguments)]
 fn carry_out(
     game: &mut Game,
     actors: &mut [GalleryActor],
     c: rc::Candidate,
     row: Option<rc::Row>,
     tick: u64,
+    boards: &mut super::skateboard_room::Boards,
+    pooh: &mut super::pooh_room::PoohLink,
+    minigames: &mut super::minigame_room::MinigameLink,
 ) {
     // FUN_140415500: Mickey's own commands.
     if c.target.owner == super::mickey::OWNER {
@@ -1129,14 +1239,17 @@ fn carry_out(
     match c.source {
         // The 100 Acre Wood game's command (pooh_room.rs).
         rc::Source::Offered if c.target.owner == super::pooh_room::OWNER => {
-            super::pooh_room::taken();
+            pooh.taken();
+        }
+        rc::Source::Offered if c.target.owner == super::minigame_room::RIDE_OWNER => {
+            minigames.ride_taken();
         }
         // Grind (523): the board's script runs `skateboard_ride_edge`.
         rc::Source::Offered
             if (super::skateboard_room::BOARD..super::skateboard_room::BOARD + 0x100)
                 .contains(&c.target.owner) =>
         {
-            super::skateboard_room::grind_taken();
+            boards.grind_taken();
         }
         rc::Source::Shape | rc::Source::Partner | rc::Source::Offered if c.target.owner < SORA => {
             // Sora's update (FUN_1403a89a0) runs the request the same tick
@@ -1147,7 +1260,7 @@ fn carry_out(
             // Camera 3's object: the target of Sora's +0xdc8 record, the
             // one his Retaliating Slash turns to (FUN_1403d6d50), here the
             // actor whose TARGET point is the one selected.
-            let selected = game.selected_target.and_then(|at| {
+            let selected = game.target_state.selected_target.and_then(|at| {
                 actors.iter().find_map(|a| {
                     let t = a.battle.as_ref()?.pose.targets.first()?;
                     (t.centre.distance(Vec3::from_array(at)) < 1.).then_some(a.id)
@@ -1173,11 +1286,12 @@ fn carry_out(
                 // command FUN_1403d6fc0 runs; the room only for these.
                 match row.map(|r| r.camera) {
                     Some(1) => {
-                        game.camera_watch = Some(super::boss::Watch::Actor(c.target.owner as u64));
+                        game.target_state.camera_watch =
+                            Some(super::boss::Watch::Actor(c.target.owner as u64));
                     }
                     Some(3) => {
                         if let Some(id) = selected {
-                            game.camera_watch = Some(super::boss::Watch::Actor(id));
+                            game.target_state.camera_watch = Some(super::boss::Watch::Actor(id));
                         }
                     }
                     _ => {}
@@ -1195,7 +1309,7 @@ fn carry_out(
         // FUN_1403a8b10 case 0x37: the save point's menu (FUN_1403a5650(7),
         // FUN_1402e4950); the camp hosts it.
         rc::Source::Shape if c.command == SAVE_COMMAND => {
-            game.save_menu_wanted = true;
+            game.menu_asks.save_menu_wanted = true;
             game.event(
                 serde_json::json!({"event":"save_menu_requested","tick":tick,
                 "save_point":c.target.owner - SAVE_POINT}),
@@ -1203,22 +1317,22 @@ fn carry_out(
         }
         // FUN_1403a8b10 case 0x20: the chest opens (chest.rs).
         rc::Source::Shape if (CHEST..CHEST + 0x100).contains(&c.target.owner) => {
-            game.chest_wanted = Some((c.target.owner - CHEST) as usize);
+            game.treasure.chest_wanted = Some((c.target.owner - CHEST) as usize);
         }
         // The board's script, trigger 11 with Hop On (skateboard_room.rs).
         rc::Source::Shape
             if (super::skateboard_room::BOARD..super::skateboard_room::BOARD + 0x100)
                 .contains(&c.target.owner) =>
         {
-            super::skateboard_room::hop_on(c.target.owner);
+            boards.hop_on(c.target.owner);
         }
         // FUN_1403a8b10 case 0x7f, FUN_1403aabe0: a shop's signal.
         rc::Source::Shape if (SHOP..SHOP + 0x100).contains(&c.target.owner) => {
-            game.shop_wanted = Some((c.target.owner - SHOP) as i16);
+            game.menu_asks.shop_wanted = Some((c.target.owner - SHOP) as i16);
         }
         // FUN_1403a8b10 case 0x1e (the talk's op 3) or 0x7f: the signal.
         rc::Source::Shape if (GATE..GATE + 0x100).contains(&c.target.owner) => {
-            game.gate_wanted = Some((c.target.owner - GATE) as usize);
+            game.world_signals.gate_wanted = Some((c.target.owner - GATE) as usize);
         }
         rc::Source::Auto(item) => {
             let Some(row) = game
@@ -1244,7 +1358,7 @@ fn carry_out(
                     }
                 }
                 // Auto Limit: the limit's command.
-                _ => game.limit_request = Some(c.command),
+                _ => game.limits.limit_request = Some(c.command),
             }
             game.event(serde_json::json!({"event":"reaction_auto","tick":tick,
                 "item":item,"command":c.command}));
@@ -1324,14 +1438,14 @@ fn save_point_effects(
     let place = area.map(|a| (a.current.world, a.current.area));
     if place != state.glow_area {
         if state.glow_area.is_some() {
-            game.fx_release.extend([SAVE_GLOW, SAVE_PULSE]);
+            game.fx_state.fx_release.extend([SAVE_GLOW, SAVE_PULSE]);
         }
         state.glow_area = place;
         state.pulse = false;
         if let Some(a) = area {
             for (k, &(at, _)) in a.current.save_points.iter().enumerate() {
                 let Some(pax) = point_pax(a, k) else { continue };
-                game.fx_queue.push(drive_fx::Placed {
+                game.fx_state.fx_queue.push(drive_fx::Placed {
                     req: drive_fx::FxRequest {
                         pax: pax.clone(),
                         id: 1,
@@ -1358,7 +1472,7 @@ fn save_point_effects(
         && !state.pulse
         && let (Some(at), Some(pax)) = (point, area.zip(index).and_then(|(a, k)| point_pax(a, k)))
     {
-        game.fx_queue.push(drive_fx::Placed {
+        game.fx_state.fx_queue.push(drive_fx::Placed {
             req: drive_fx::FxRequest {
                 pax,
                 id: 2,
@@ -1373,7 +1487,7 @@ fn save_point_effects(
         let tick = game.tick;
         game.event(serde_json::json!({"event":"save_point_pulse","tick":tick,"on":true}));
     } else if !pulse && state.pulse {
-        game.fx_release.push(SAVE_PULSE);
+        game.fx_state.fx_release.push(SAVE_PULSE);
         let tick = game.tick;
         game.event(serde_json::json!({"event":"save_point_pulse","tick":tick,"on":false}));
     }

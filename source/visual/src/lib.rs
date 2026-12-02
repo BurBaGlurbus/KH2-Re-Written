@@ -1,4 +1,5 @@
 //! Shared source-bound scene helpers for the developer binaries.
+pub mod actor_light;
 pub mod actor_shadow;
 pub mod area_fog;
 pub mod controller;
@@ -20,6 +21,7 @@ pub mod frame_limit;
 pub mod gauge;
 pub mod glow;
 pub mod gpu_passes;
+pub mod gummi_hud;
 pub mod gummi_list;
 pub mod gummi_menu;
 pub mod gummi_result;
@@ -40,6 +42,7 @@ pub mod mission_banner;
 pub mod mission_timer;
 pub mod new_game;
 pub mod overlay;
+pub mod pad_map;
 pub mod par;
 pub mod pause_definition;
 pub mod pause_menu;

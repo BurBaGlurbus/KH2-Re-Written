@@ -145,6 +145,11 @@ pub struct InspectionTextures {
     /// Playable TEXA patches with the palette of the texture they paint.
     #[serde(skip)]
     pub play: Vec<TexturePlay>,
+    /// The second set of a texture container (`model_texture::sets`): the
+    /// model's other skin, with the same environments. An event's texture
+    /// fade (0x21) shows it over the first.
+    #[serde(skip)]
+    pub second: Option<std::sync::Arc<InspectionTextures>>,
 }
 /// A TEXA patch and the CLUT (256 RGBA entries) of its target environment.
 pub struct TexturePlay {
@@ -157,8 +162,8 @@ fn invalid(message: &str) -> io::Error {
 fn reserve(bytes: &mut usize, additional: usize) -> io::Result<()> {
     *bytes = bytes
         .checked_add(additional)
-        .filter(|&n| n <= 128 * 1024 * 1024)
-        .ok_or_else(|| invalid("inspection texture cumulative RGBA exceeds 128 MiB"))?;
+        .filter(|&n| n <= 1024 * 1024 * 1024)
+        .ok_or_else(|| invalid("inspection texture cumulative RGBA exceeds 1 GiB"))?;
     Ok(())
 }
 /// How an admitted replacement decodes: a BC3 mip chain, or one image of
@@ -166,6 +171,10 @@ fn reserve(bytes: &mut usize, additional: usize) -> io::Result<()> {
 enum Admitted {
     Chain,
     Single(u32, u32),
+    /// A replacement that is no picture this reader takes (a mod's file of
+    /// another kind under a picture's name, or one past the budget): its
+    /// texture draws from the original pixels.
+    Skip,
 }
 
 /// A replacement's header checks and its share of the RGBA budget.
@@ -175,8 +184,12 @@ fn admit(replacement: &ReplacementSample, total_rgba: &mut usize) -> io::Result<
     let count = bytes
         .get(28..32)
         .map(|v| u32::from_le_bytes(v.try_into().unwrap()));
-    if bytes.starts_with(b"DDS ") && count.is_some_and(|n| n > 1) {
-        let layout = hd_image::read_bc3_mip_layout(bytes, declared)?;
+    // (A picture with smaller levels that is not the installed kind of
+    // chain, as mods bring them, is taken by its first level alone.)
+    if bytes.starts_with(b"DDS ")
+        && count.is_some_and(|n| n > 1)
+        && let Ok(layout) = hd_image::read_bc3_mip_layout(bytes, declared)
+    {
         reserve(total_rgba, layout.rgba_byte_count)?;
         return Ok(Admitted::Chain);
     }
@@ -227,6 +240,7 @@ fn decode_admitted_one(
                 serde_json::to_value(chain.pixel_decode_profile)?,
             )
         }
+        Admitted::Skip => return Err(invalid("replacement is not a picture this reader takes")),
         Admitted::Single(width, height) => {
             let decoded = hd_image::decode_hd_image_with_profile(
                 bytes,
@@ -308,6 +322,94 @@ pub fn read_textures(
     modes: &[TextureMode],
     total_rgba: &mut usize,
 ) -> io::Result<InspectionTextures> {
+    let mut first = read_texture_set(
+        payload,
+        asset_offset,
+        texture_bar_ordinal,
+        replacements,
+        modes,
+        total_rgba,
+        0,
+    )?;
+    if texture_set_count(payload) > 1 {
+        first.second = read_texture_set(
+            payload,
+            asset_offset,
+            texture_bar_ordinal,
+            replacements,
+            modes,
+            total_rgba,
+            1,
+        )
+        .ok()
+        .map(std::sync::Arc::new);
+    }
+    Ok(first)
+}
+
+/// The sets a texture entry holds: 1 unless it is a container
+/// (`model_texture::sets`).
+pub fn texture_set_count(payload: &[u8]) -> usize {
+    crate::model_texture::sets(payload)
+        .ok()
+        .flatten()
+        .map_or(1, |sets| sets.len())
+}
+
+/// `read_textures` for set `set` of the entry: a container's set is read as
+/// a texture of its own, with the replacements made for its bytes.
+pub fn read_texture_set(
+    payload: &[u8],
+    asset_offset: usize,
+    texture_bar_ordinal: usize,
+    replacements: &[impl std::borrow::Borrow<ReplacementSample> + Sync],
+    modes: &[TextureMode],
+    total_rgba: &mut usize,
+    set: usize,
+) -> io::Result<InspectionTextures> {
+    let Some(sets) = crate::model_texture::sets(payload)? else {
+        if set != 0 {
+            return Err(invalid("texture set outside an ordinary entry"));
+        }
+        return read_one_set(
+            payload,
+            asset_offset,
+            texture_bar_ordinal,
+            replacements,
+            modes,
+            total_rgba,
+        );
+    };
+    let &(at, bytes) = sets
+        .get(set)
+        .ok_or_else(|| invalid("texture set outside its container"))?;
+    let start = asset_offset + at;
+    let inside: Vec<&ReplacementSample> = replacements
+        .iter()
+        .map(std::borrow::Borrow::borrow)
+        .filter(|r| {
+            let made_for = (r.metadata.original_asset_offset & 0x1fff_ffff) as usize;
+            (start..start + bytes.len()).contains(&made_for)
+        })
+        .collect();
+    read_one_set(
+        bytes,
+        start,
+        texture_bar_ordinal,
+        &inside,
+        modes,
+        total_rgba,
+    )
+}
+
+fn read_one_set(
+    payload: &[u8],
+    asset_offset: usize,
+    texture_bar_ordinal: usize,
+    replacements: &[impl std::borrow::Borrow<ReplacementSample> + Sync],
+    modes: &[TextureMode],
+    total_rgba: &mut usize,
+) -> io::Result<InspectionTextures> {
     let layout = crate::model_texture::read_layout(payload)?;
     if layout.images.is_empty() || layout.images.len() + replacements.len() > MAX_TEXTURES {
         return Err(invalid(&format!(
@@ -355,43 +457,22 @@ pub fn read_textures(
         })
         .collect();
     // Each replacement is admitted in order against the budget from its
-    // header alone; the admitted ones then decode on several threads. The
-    // first error in replacement order wins and the budget is left as it was
-    // after that replacement's admission, as when they decoded one by one.
-    let mut plans = Vec::new();
-    let mut budget_after = Vec::new();
-    let mut admission_error = None;
-    for replacement in replacements {
-        match admit(replacement.borrow(), total_rgba) {
-            Ok(plan) => {
-                plans.push(plan);
-                budget_after.push(*total_rgba);
-            }
-            Err(e) => {
-                admission_error = Some(e);
-                break;
-            }
-        }
-    }
-    let decoded = decode_admitted(replacements, &plans);
-    for (i, image) in decoded.into_iter().enumerate() {
-        match image {
-            Ok(image) => images.push(image),
-            Err(e) => {
-                *total_rgba = budget_after[i];
-                return Err(e);
-            }
-        }
-    }
-    if let Some(e) = admission_error {
-        return Err(e);
-    }
+    // header alone; the admitted ones then decode on several threads. One
+    // that is not admitted or does not decode has no image here, and the
+    // texture it was for binds its original pixels (`bind_hd_or_original`):
+    // the installed pictures all decode, a mod's may not.
+    let plans: Vec<Admitted> = replacements
+        .iter()
+        .map(|replacement| admit(replacement.borrow(), total_rgba).unwrap_or(Admitted::Skip))
+        .collect();
+    images.extend(decode_admitted(replacements, &plans).into_iter().flatten());
     Ok(InspectionTextures {
         texture_bar_ordinal,
         modes: modes.to_vec(),
         images,
         links,
         play,
+        second: None,
     })
 }
 

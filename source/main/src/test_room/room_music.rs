@@ -1,7 +1,13 @@
 //! Field and battle music: the area's tracks, the battle switch by enemy
 //! distance and the fades between them.
 
-use super::*;
+use super::enemy_gallery;
+use super::room_area::AreaRes;
+use super::room_sound::Audio;
+use super::room_state::Game;
+use bevy::prelude::*;
+use player::shadow;
+use visual::sound;
 
 /// Applies an area's music change: slots whose track changed fade out over
 /// one second and the new track decodes in the background.
@@ -72,6 +78,16 @@ pub const BATTLE_DISTANCE: f32 = 1200.;
 /// boss or a team-2 enemy within [`BATTLE_DISTANCE`]. The music and the
 /// Drive gauge read the same state.
 pub fn battle_target(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> bool {
+    // FUN_1403d8ad0: a party limit is running (DAT_142a24cc0, the limit
+    // manager's current limit, which FUN_1403d8a90 clears): the battle
+    // state holds whatever the enemies do. So does FUN_1403c5bd0: the
+    // running act scripts' list (DAT_142a23a70, FUN_1403c5170 adds a
+    // special's act, FUN_1403c55f0 drops finished ones, FUN_1403c5440
+    // empties it) holds one whose owner (+0x60) is a live party member
+    // (+0x6c8 bit 14, not bit 22).
+    if game.limits.party_limit.is_some() || game.party.iter().any(|m| m.follower.act_running()) {
+        return true;
+    }
     let p = game.sora.player.position;
     let room_enemy = game.enemy.as_ref().is_some_and(|rt| {
         let e = rt.enemy.position;
@@ -96,6 +112,7 @@ pub fn music_tick(
     mut game: ResMut<Game>,
     audio: Res<Audio>,
     gallery: Res<enemy_gallery::EnemyGallery>,
+    area: Option<Res<AreaRes>>,
 ) {
     let Some(mut m) = music else { return };
     let m = &mut *m;
@@ -118,13 +135,24 @@ pub fn music_tick(
     }
     let Some(output) = &audio.output else { return };
     // Something else has the voices.
-    if game.music_held {
+    if game.menu_asks.music_held {
         return;
     }
+    // The area's field track number (its pair's first).
+    let field_track = area.as_ref().and_then(|a| {
+        a.source.field_track(
+            a.current.world,
+            a.current.area,
+            (a.current.world, a.current.area),
+        )
+    });
     // Room entry: the field track at full level, no fade.
     if !m.started
         && let Some(field) = &m.clips[0]
     {
+        // The field track an event was playing goes on from where it was
+        // (`crate::field_music`).
+        let resumed = field_track.and_then(crate::field_music::resume);
         if let Ok(mut mixer) = output.mixer.lock() {
             mixer.play(
                 field.clip.clone(),
@@ -132,14 +160,25 @@ pub fn music_tick(
                 BGM_LEVEL * field.volume,
                 1.,
             );
+            if let Some(seconds) = resumed {
+                mixer.seek_seconds(MUSIC_KEYS[0], seconds);
+            }
         }
         m.started = true;
-        game.event(serde_json::json!({"event":"bgm_start","slot":0,"tick":tick}));
+        game.event(serde_json::json!({"event":"bgm_start","slot":0,"tick":tick,
+            "track":field_track,"resumed_at":resumed}));
+    } else if m.started
+        && let Some(track) = field_track
+        && let Ok(mixer) = output.mixer.lock()
+        && let Some(seconds) = mixer.position_seconds(MUSIC_KEYS[0])
+    {
+        // Where the field track is, for an event that starts under it.
+        crate::field_music::note(track, seconds);
     }
     // One track for field and battle: nothing switches. A forced battle
     // style (a mission's record flag bit 0, DAT_142a11404 = 2) also keeps
     // FUN_1403ab6f0 from changing the state.
-    if m.one_track || game.battle_style == 2 {
+    if m.one_track || game.battle_rules.battle_style == 2 {
         return;
     }
     // FUN_1403ab6f0: the target state and its hysteresis.

@@ -53,9 +53,7 @@ struct Scene {
 struct ActorPart(usize);
 impl Scene {
     fn event(&mut self, value: serde_json::Value) {
-        serde_json::to_writer(&mut self.log, &value).expect("scene log write");
-        writeln!(self.log).expect("scene log newline");
-        self.log.flush().expect("scene log flush");
+        kh2rw::event_log::write(&mut self.log, &value);
     }
 }
 fn setup(

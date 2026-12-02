@@ -16,13 +16,14 @@
 //! developer test runs as a child `kh2fm <program> ...` process; this window
 //! waits hidden and comes back when the test closes.
 pub(crate) mod collection_menu;
-mod folder_dialog;
+pub mod folder_dialog;
 pub mod install;
 mod menu_screens;
 pub mod paint;
 mod test_configs;
 
 use bevy::app::AppExit;
+use bevy::ecs::system::SystemParam;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::window::{FileDragAndDrop, PrimaryWindow};
@@ -76,19 +77,6 @@ enum Action {
     /// Browse into a folder (None: the drive list).
     Browse(Option<PathBuf>),
     Pick,
-    /// Browse for the Skate 3 disc (None: the drive list).
-    BrowseIso(Option<PathBuf>),
-    /// Remember this Skate 3 ISO or `default.xex`.
-    UseIso(PathBuf),
-    /// File Explorer's file picker for the Skate 3 disc (the in-window
-    /// browser where there is none).
-    PickIso,
-    /// The quick start's "Skip" of the Skate 3 step.
-    SkipSkate,
-    /// Settings: stop using the remembered Skate 3 disc.
-    ForgetIso,
-    /// Back from the Skate 3 step to the preload question.
-    PreloadStep,
     Run(usize),
     /// The boss list, and one of its fights.
     Bosses,
@@ -119,6 +107,19 @@ enum Action {
     AllowStorage,
     /// Leave the storage screen for the usual start.
     ContinueStart,
+    /// A code mod's file asked for as the game starts: File Explorer's
+    /// picker (the in-window browser where there is none).
+    LocateNeed,
+    /// Go on without that file.
+    SkipNeed,
+    /// Settings: choose the file of `Launcher::needs[i]` again.
+    ChangeNeed(usize),
+    /// Browse for a mod's file (None: the drive list).
+    BrowseNeed(Option<PathBuf>),
+    /// Remember this file or folder for the mod.
+    UseNeed(PathBuf),
+    /// Out of the browser, back to the question or Settings.
+    NeedBack,
     Quit,
 }
 
@@ -182,14 +183,6 @@ pub struct Running {
     pub hidden: bool,
 }
 
-/// Where the Skate 3 disc was asked for (and where choosing one goes back).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum IsoFrom {
-    Tests,
-    QuickStart,
-    Settings,
-}
-
 enum Screen {
     Boot,
     /// The controls guide, and where it goes back to.
@@ -199,15 +192,15 @@ enum Screen {
     Pick,
     /// The quick start's second step: preload or not.
     Ask(Bound),
-    /// The quick start's third step: locate Skate 3 (its physics for the
-    /// skateboard) or skip.
-    AskSkate(Bound),
+    /// As the game starts: a file an enabled code mod needs (another
+    /// game's disc or install), located or skipped, one at a time.
+    AskNeed(Bound, crate::mods::ModNeed),
+    /// Browsing for that file; `true` when opened from Settings.
+    BrowseNeed(Option<PathBuf>, Bound, crate::mods::ModNeed, bool),
     Settings(Bound),
     /// Reading the game files before the game starts.
     Preloading(crate::preload::Preload, Bound),
     Browse(Option<PathBuf>),
-    /// Browsing for the Skate 3 disc, and the screen it was opened from.
-    BrowseIso(Option<PathBuf>, Bound, IsoFrom),
     Check(Job),
     Tests(Bound),
     Bosses(Bound),
@@ -301,8 +294,11 @@ struct Launcher {
     to_settings: bool,
     /// File Explorer's folder picker, while it is open.
     picker: Option<folder_dialog::Picker>,
-    /// The open picker is for the Skate 3 disc (not the game folder).
-    picking_iso: bool,
+    /// The open picker is for a mod's file (not the game folder), and
+    /// whether it was opened from Settings.
+    picking_need: Option<(crate::mods::ModNeed, bool)>,
+    /// The enabled code mods' files, for Settings' rows.
+    needs: Vec<crate::mods::ModNeed>,
     /// The 1.5+2.5 menus' art and sounds.
     menu: collection_menu::CollectionMenu,
 }
@@ -310,6 +306,9 @@ struct Launcher {
 impl Launcher {
     fn go(&mut self, screen: Screen) {
         self.screen = screen;
+        if matches!(self.screen, Screen::Settings(_)) {
+            self.needs = crate::mods::current_needs();
+        }
         self.items = self.build_items();
         self.cursor = self
             .items
@@ -377,16 +376,18 @@ impl Launcher {
                 Item::new("No", Action::SetPreload(false))
                     .detail("Files are read when they are first needed"),
             ],
-            Screen::AskSkate(_) => vec![
-                Item::new("Locate Skate 3", locate_iso()).detail(
-                    self.settings.skate3_iso.as_deref().map_or(
-                        "Choose your Skate 3 Xbox 360 ISO or its default.xex".into(),
-                        |p| format!("Now: {}", plain(p)),
-                    ),
+            Screen::AskNeed(_, n) => vec![
+                // The mod's name leads its reason (the step above names
+                // only the file, which a long mod name would push out).
+                Item::new("Locate", Action::LocateNeed).detail(match &n.chosen {
+                    Some(p) => format!("Now: {}", plain(p)),
+                    None => format!("{}: {}", n.mod_name, n.need.why),
+                }),
+                Item::new("Skip", Action::SkipNeed).detail(
+                    "Go on without it. Choose it later in Settings (hold Shift as the game starts)",
                 ),
-                Item::new("Skip", Action::SkipSkate)
-                    .detail("The skateboard waits for the disc; set it later in Settings"),
             ],
+            Screen::BrowseNeed(path, _, n, _) => browse_need_items(path.as_deref(), n.need.folder),
             Screen::Settings(b) => vec![
                 Item::new("Start the game", Action::StartGame),
                 Item::new("Game folder", Action::Pick).detail(plain(&b.folder)),
@@ -401,21 +402,20 @@ impl Launcher {
                     } else {
                         "OFF"
                     }),
-                Item::new("Skate 3 physics", locate_iso())
-                    .detail(self.settings.skate3_iso.as_deref().map_or(
-                        "Not set: locate your Skate 3 disc for the skateboard".into(),
-                        plain,
-                    ))
-                    .tag(if self.settings.skate3_iso.is_some() {
-                        "ON"
-                    } else {
-                        "OFF"
-                    }),
             ]
             .into_iter()
-            .chain(self.settings.skate3_iso.is_some().then(|| {
-                Item::new("Stop using Skate 3", Action::ForgetIso)
-                    .detail("Forgets the disc; the skateboard waits for one again")
+            .chain(self.needs.iter().enumerate().map(|(i, n)| {
+                let state = match (&n.chosen, n.skipped) {
+                    (Some(p), _) => plain(p),
+                    (None, true) => format!("Skipped. {}", n.need.why),
+                    (None, false) => format!("Asked for as the game starts. {}", n.need.why),
+                };
+                // The title without its last bracket ("(.iso)") on the row;
+                // all of it in the description.
+                let short = n.need.title.split(" (").next().unwrap_or_default();
+                Item::new(short, Action::ChangeNeed(i))
+                    .detail(format!("{} needs {}: {state}", n.mod_name, n.need.title))
+                    .tag(if n.chosen.is_some() { "SET" } else { "OFF" })
             }))
             .chain([Item::new("Controls", Action::Guide)])
             .chain(touch_items(&self.settings))
@@ -426,7 +426,6 @@ impl Launcher {
             .collect(),
             Screen::Preloading(..) => vec![Item::new("Skip", Action::SkipPreload)],
             Screen::Browse(path) => browse_items(path.as_deref()),
-            Screen::BrowseIso(path, _, _) => browse_iso_items(path.as_deref()),
             Screen::Tests(_) => {
                 let mut items: Vec<Item> = TESTS
                     .iter()
@@ -444,11 +443,6 @@ impl Launcher {
                     Item::new(v.label.clone(), Action::View(i))
                         .detail("Developer tool, slow to start")
                 }));
-                let iso = self.settings.skate3_iso.as_deref();
-                items.push(
-                    Item::new("Skate 3 ISO", Action::BrowseIso(None))
-                        .detail(iso.map_or("Not set: needed for the J skateboard".into(), plain)),
-                );
                 items.push(Item::new("Settings", Action::Settings));
                 items.push(Item::new("Change game folder", Action::Pick));
                 items.push(Item::new("Controls", Action::Guide));
@@ -524,60 +518,6 @@ fn browse_heading() -> &'static str {
     }
 }
 
-/// How the Skate 3 disc is chosen: File Explorer, or the in-window browser.
-fn locate_iso() -> Action {
-    if folder_dialog::AVAILABLE {
-        Action::PickIso
-    } else {
-        Action::BrowseIso(None)
-    }
-}
-
-/// Drives, folders, `.iso` files and `default.xex` for the Skate 3 disc.
-fn browse_iso_items(path: Option<&Path>) -> Vec<Item> {
-    let Some(path) = path else {
-        let mut items: Vec<Item> = browse_roots()
-            .into_iter()
-            .map(|p| Item::new(plain(&p), Action::BrowseIso(Some(p))))
-            .collect();
-        items.push(Item::new("Back", Action::SkipSkate));
-        return items;
-    };
-    let mut items = vec![Item::new(
-        "Up one level",
-        Action::BrowseIso(path.parent().map(Path::to_path_buf)),
-    )];
-    let mut entries: Vec<(bool, PathBuf)> = std::fs::read_dir(path)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let dir = e.file_type().ok()?.is_dir();
-            let p = e.path();
-            let name = p.file_name()?.to_string_lossy().to_lowercase();
-            (dir || name.ends_with(".iso") || name == "default.xex").then_some((dir, p))
-        })
-        .collect();
-    entries.sort_by_key(|(dir, p)| {
-        (
-            !*dir,
-            p.file_name().map(|n| n.to_string_lossy().to_lowercase()),
-        )
-    });
-    for (dir, p) in entries {
-        let name = p
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        items.push(if dir {
-            Item::new(name, Action::BrowseIso(Some(p)))
-        } else {
-            Item::new(name, Action::UseIso(p)).tag("DISC")
-        });
-    }
-    items
-}
-
 fn browse_items(path: Option<&Path>) -> Vec<Item> {
     let Some(path) = path else {
         let mut items: Vec<Item> = browse_roots()
@@ -616,6 +556,57 @@ fn browse_items(path: Option<&Path>) -> Vec<Item> {
             item.tag("KH2FM")
         } else {
             item
+        });
+    }
+    items
+}
+
+/// Drives and folders, and (for a file) the files in them, for a mod's
+/// file; a folder is chosen with "Use this folder".
+fn browse_need_items(path: Option<&Path>, folder: bool) -> Vec<Item> {
+    let Some(path) = path else {
+        let mut items: Vec<Item> = browse_roots()
+            .into_iter()
+            .map(|p| Item::new(plain(&p), Action::BrowseNeed(Some(p))))
+            .collect();
+        items.push(Item::new("Back", Action::NeedBack));
+        return items;
+    };
+    let mut items = Vec::new();
+    if folder {
+        items.push(Item::new(
+            "Use this folder",
+            Action::UseNeed(path.to_path_buf()),
+        ));
+    }
+    items.push(Item::new(
+        "Up one level",
+        Action::BrowseNeed(path.parent().map(Path::to_path_buf)),
+    ));
+    let mut entries: Vec<(bool, PathBuf)> = std::fs::read_dir(path)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let dir = e.file_type().ok()?.is_dir();
+            (dir || !folder).then(|| (dir, e.path()))
+        })
+        .collect();
+    entries.sort_by_key(|(dir, p)| {
+        (
+            !*dir,
+            p.file_name().map(|n| n.to_string_lossy().to_lowercase()),
+        )
+    });
+    for (dir, p) in entries {
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        items.push(if dir {
+            Item::new(name, Action::BrowseNeed(Some(p)))
+        } else {
+            Item::new(name, Action::UseNeed(p))
         });
     }
     items
@@ -1008,6 +999,55 @@ fn act(l: &mut Launcher, action: Action, exit: &mut MessageWriter<AppExit>) {
             }
         }
         Action::ContinueStart => l.go(Screen::Boot),
+        Action::LocateNeed => {
+            if let Screen::AskNeed(b, n) = &l.screen {
+                let (b, n) = (b.clone(), n.clone());
+                locate_need(l, b, n, false);
+            }
+        }
+        Action::SkipNeed => {
+            if let Screen::AskNeed(b, n) = &l.screen {
+                let (b, n) = (b.clone(), n.clone());
+                need_answered(l, b, n, None, false);
+            }
+        }
+        Action::ChangeNeed(i) => {
+            if let Screen::Settings(b) = &l.screen
+                && let Some(n) = l.needs.get(i)
+            {
+                let (b, n) = (b.clone(), n.clone());
+                locate_need(l, b, n, true);
+            }
+        }
+        Action::BrowseNeed(path) => {
+            if let Some((b, n, settings)) = need_origin(&l.screen) {
+                let from = match &l.screen {
+                    Screen::BrowseNeed(Some(p), ..) => Some(p.clone()),
+                    _ => None,
+                };
+                l.go(Screen::BrowseNeed(path, b, n, settings));
+                // Going up lands on the folder just left.
+                if let Some(from) = from
+                    && let Some(i) = l
+                        .items
+                        .iter()
+                        .position(|it| it.action == Some(Action::BrowseNeed(Some(from.clone()))))
+                {
+                    l.cursor = i;
+                    keep_visible(l);
+                }
+            }
+        }
+        Action::UseNeed(path) => {
+            if let Some((b, n, settings)) = need_origin(&l.screen) {
+                need_answered(l, b, n, Some(path), settings);
+            }
+        }
+        Action::NeedBack => {
+            if let Some((b, n, settings)) = need_origin(&l.screen) {
+                need_screen(l, b, n, settings);
+            }
+        }
         Action::Guide => {
             let back = match &l.screen {
                 Screen::Tests(b) => Back::Tests(b.clone()),
@@ -1047,38 +1087,11 @@ fn act(l: &mut Launcher, action: Action, exit: &mut MessageWriter<AppExit>) {
             let b = b.clone();
             l.settings.preload = Some(on);
             l.settings.guide_seen = true;
+            // The last step: the quick start ends and the game starts.
+            l.settings.quick_start = install::QUICK_START;
+            l.quick = false;
             save(l);
-            l.go(Screen::AskSkate(b));
-        }
-        Action::PickIso => {
-            if l.picker.is_none() {
-                let start = l
-                    .settings
-                    .skate3_iso
-                    .as_deref()
-                    .and_then(Path::parent)
-                    .map(Path::to_path_buf);
-                l.picking_iso = true;
-                l.picker = Some(folder_dialog::open_file(
-                    "Select your Skate 3 ISO or default.xex",
-                    start.as_deref(),
-                    &["iso", "xex"],
-                ));
-            }
-        }
-        Action::SkipSkate => skate_done(l, exit),
-        Action::PreloadStep => {
-            if let Screen::AskSkate(b) = &l.screen {
-                let b = b.clone();
-                l.go(Screen::Ask(b));
-            }
-        }
-        Action::ForgetIso => {
-            l.settings.skate3_iso = None;
-            save(l);
-            let cursor = l.cursor;
-            l.items = l.build_items();
-            l.cursor = cursor.min(l.items.len().saturating_sub(1));
+            begin(l, b);
         }
         Action::TogglePreload => {
             l.settings.preload = Some(l.settings.preload != Some(true));
@@ -1132,33 +1145,6 @@ fn act(l: &mut Launcher, action: Action, exit: &mut MessageWriter<AppExit>) {
             {
                 l.cursor = i;
                 keep_visible(l);
-            }
-        }
-        Action::BrowseIso(path) => {
-            let Some((b, from)) = iso_origin(&l.screen) else {
-                return;
-            };
-            l.go(Screen::BrowseIso(path, b, from));
-        }
-        Action::UseIso(path) => {
-            let Some((b, from)) = iso_origin(&l.screen) else {
-                return;
-            };
-            match skate_source::admit(Some(&path)) {
-                Ok(_) => {
-                    l.settings.skate3_iso = Some(path);
-                    save(l);
-                    match from {
-                        IsoFrom::Tests => l.go(Screen::Tests(b)),
-                        IsoFrom::Settings => l.go(Screen::Settings(b)),
-                        IsoFrom::QuickStart => skate_done(l, exit),
-                    }
-                }
-                Err(e) => l.go(Screen::Problem {
-                    title: "That is not a Skate 3 disc".into(),
-                    lines: vec![e.to_string()],
-                    retry: Some(b),
-                }),
             }
         }
         Action::UseFolder(folder) => {
@@ -1221,17 +1207,17 @@ fn back(l: &mut Launcher, exit: &mut MessageWriter<AppExit>) {
     let to = match &l.screen {
         Screen::Browse(Some(p)) => Some(Action::Browse(p.parent().map(Path::to_path_buf))),
         Screen::Browse(None) => Some(Action::Pick),
-        Screen::BrowseIso(Some(p), _, _) => {
-            Some(Action::BrowseIso(p.parent().map(Path::to_path_buf)))
-        }
-        Screen::BrowseIso(None, ..) => Some(Action::SkipSkate),
-        Screen::AskSkate(_) => Some(Action::PreloadStep),
         Screen::Pick => l.settings.game_folder.clone().map(Action::UseFolder),
         Screen::Problem { retry: Some(b), .. } => Some(Action::UseFolder(b.folder.clone())),
         Screen::Tests(_) => Some(Action::Quit),
         Screen::Bosses(b) => Some(Action::UseFolder(b.folder.clone())),
         Screen::Guide(_) => Some(Action::CloseGuide),
         Screen::Ask(_) => Some(Action::Pick),
+        Screen::AskNeed(..) => Some(Action::SkipNeed),
+        Screen::BrowseNeed(Some(p), ..) => {
+            Some(Action::BrowseNeed(p.parent().map(Path::to_path_buf)))
+        }
+        Screen::BrowseNeed(None, ..) => Some(Action::NeedBack),
         Screen::Settings(b) if l.debug => Some(Action::UseFolder(b.folder.clone())),
         Screen::Settings(_) => Some(Action::StartGame),
         Screen::Preloading(..) => Some(Action::SkipPreload),
@@ -1388,44 +1374,19 @@ fn save(l: &Launcher) {
     }
 }
 
-/// The tests or settings screen (or the quick start's step) the Skate 3
-/// disc is chosen from, kept while browsing for it.
-fn iso_origin(screen: &Screen) -> Option<(Bound, IsoFrom)> {
-    match screen {
-        Screen::Tests(b) => Some((b.clone(), IsoFrom::Tests)),
-        Screen::Settings(b) => Some((b.clone(), IsoFrom::Settings)),
-        Screen::AskSkate(b) => Some((b.clone(), IsoFrom::QuickStart)),
-        Screen::BrowseIso(_, b, from) => Some((b.clone(), *from)),
-        _ => None,
-    }
-}
-
-/// The Skate 3 step is over (a disc chosen, or skipped): the quick start
-/// ends and the game starts; the browser opened elsewhere goes back there.
-fn skate_done(l: &mut Launcher, exit: &mut MessageWriter<AppExit>) {
-    match &l.screen {
-        Screen::AskSkate(b) | Screen::BrowseIso(_, b, IsoFrom::QuickStart) => {
-            let b = b.clone();
-            l.settings.quick_start = install::QUICK_START;
-            l.quick = false;
-            save(l);
-            begin(l, b);
-        }
-        Screen::BrowseIso(_, b, IsoFrom::Settings) => {
-            let b = b.clone();
-            l.go(Screen::Settings(b));
-        }
-        Screen::BrowseIso(_, b, IsoFrom::Tests) => {
-            let folder = b.folder.clone();
-            act(l, Action::UseFolder(folder), exit);
-        }
-        _ => {}
-    }
-}
-
 /// Past the folder and the quick start: the test list for a developer,
 /// otherwise the game, after preloading when that is on.
 fn begin(l: &mut Launcher, b: Bound) {
+    // The enabled code mods' files not asked for yet: one question each,
+    // then the mods start (`crate::mods::start_code_mods`).
+    if crate::mods::code_mods_wait()
+        && let Some(n) = crate::mods::current_needs()
+            .into_iter()
+            .find(|n| !n.answered())
+    {
+        return l.go(Screen::AskNeed(b, n));
+    }
+    crate::mods::start_code_mods();
     let preload = l.settings.preload == Some(true);
     crate::preload::set_wanted(preload);
     if l.debug {
@@ -1438,6 +1399,92 @@ fn begin(l: &mut Launcher, b: Bound) {
         }
     }
     start_game(l, b);
+}
+
+/// The file of `n` chosen in File Explorer's picker, or the in-window
+/// browser where there is none; `settings`: asked from Settings.
+fn locate_need(l: &mut Launcher, b: Bound, n: crate::mods::ModNeed, settings: bool) {
+    if !folder_dialog::AVAILABLE {
+        return l.go(Screen::BrowseNeed(None, b, n, settings));
+    }
+    if l.picker.is_some() {
+        return;
+    }
+    let start = n.chosen.as_deref().and_then(|p| {
+        if n.need.folder {
+            Some(p.to_path_buf())
+        } else {
+            p.parent().map(Path::to_path_buf)
+        }
+    });
+    let title = format!("{}: {}", n.mod_name, n.need.title);
+    l.picker = Some(if n.need.folder {
+        folder_dialog::open(&title, start.as_deref())
+    } else {
+        folder_dialog::open_file_named(&title, start.as_deref(), "All files", &["*"])
+    });
+    l.picking_need = Some((n, settings));
+}
+
+/// The question or Settings row a mod's file is asked from.
+fn need_screen(l: &mut Launcher, b: Bound, n: crate::mods::ModNeed, settings: bool) {
+    if settings {
+        l.go(Screen::Settings(b));
+        if let Some(i) = l
+            .needs
+            .iter()
+            .position(|m| m.mod_id == n.mod_id && m.need.id == n.need.id)
+            && let Some(row) = l
+                .items
+                .iter()
+                .position(|it| it.action == Some(Action::ChangeNeed(i)))
+        {
+            l.cursor = row;
+            keep_visible(l);
+        }
+    } else {
+        l.go(Screen::AskNeed(b, n));
+    }
+}
+
+/// Where a mod's file is being chosen: the question as the game starts or
+/// Settings (`true`), kept while browsing.
+fn need_origin(screen: &Screen) -> Option<(Bound, crate::mods::ModNeed, bool)> {
+    match screen {
+        Screen::AskNeed(b, n) => Some((b.clone(), n.clone(), false)),
+        Screen::BrowseNeed(_, b, n, settings) => Some((b.clone(), n.clone(), *settings)),
+        _ => None,
+    }
+}
+
+/// A mod's file chosen (or skipped: None) and saved; then the next
+/// question, or the start goes on, or back to Settings.
+fn need_answered(
+    l: &mut Launcher,
+    b: Bound,
+    n: crate::mods::ModNeed,
+    path: Option<PathBuf>,
+    settings: bool,
+) {
+    if let Some(p) = &path {
+        let fits = if n.need.folder {
+            p.is_dir()
+        } else {
+            p.is_file()
+        };
+        if !fits {
+            l.menu.play(collection_menu::Cue::Refused);
+            return need_screen(l, b, n, settings);
+        }
+    }
+    if let Err(e) = crate::mods::answer_need(&n.mod_id, &n.need.id, path) {
+        eprintln!("The mod's file was not saved: {e}");
+    }
+    if settings {
+        need_screen(l, b, n, true);
+    } else {
+        begin(l, b);
+    }
 }
 
 /// Preloading runs once a run (the launcher comes back after a problem).
@@ -1560,7 +1607,7 @@ fn probe(folder: PathBuf, dir: PathBuf, hint: Option<PathBuf>) -> Probe {
 fn settings_key_held() -> bool {
     // A phone has no Shift to hold: its launcher always opens on the
     // settings, whose first row starts the game.
-    if cfg!(target_os = "android") || std::env::var_os("KH2RW_SETTINGS").is_some() {
+    if cfg!(target_os = "android") || visual::env::is_set("KH2RW_SETTINGS") {
         return true;
     }
     audio::memory::shift_held()
@@ -1577,8 +1624,8 @@ fn screenshot(
     mut taken: Local<u8>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    let at: Option<f32> = std::env::var("KH2RW_LAUNCHER_SHOT_AT")
-        .ok()
+    let at: Option<f32> = visual::env::var("KH2RW_LAUNCHER_SHOT_AT")
+        .map(str::to_owned)
         .and_then(|s| s.parse().ok());
     if let Some(at) = at
         && l.shown
@@ -1606,26 +1653,9 @@ fn screenshot(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn update(
-    mut l: ResMut<Launcher>,
-    time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    pads: Query<&Gamepad>,
-    mut wheel: MessageReader<MouseWheel>,
-    mut drops: MessageReader<FileDragAndDrop>,
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
-    mut winit: ResMut<WinitSettings>,
-    mut exit: MessageWriter<AppExit>,
-) {
-    let l = &mut *l;
-    let dt = time.delta_secs().min(0.1);
-    l.now += dt;
-    let Ok(mut window) = windows.single_mut() else {
-        return;
-    };
-    storage_dialog(l, &mut exit);
+/// The first frame: the installs found, then the quick start, the
+/// remembered folder or the folder picker.
+fn boot(l: &mut Launcher, exit: &mut MessageWriter<AppExit>) {
     if matches!(l.screen, Screen::Boot) && l.probe.is_none() {
         l.supported = install::supported_identity(&l.dir);
         l.detected = install::detect_installs();
@@ -1653,75 +1683,31 @@ fn update(
                     None => l.go(Screen::Pick),
                 }
             }
-            Some(folder) => act(l, Action::UseFolder(folder), &mut exit),
+            Some(folder) => act(l, Action::UseFolder(folder), exit),
             None => {
                 l.quick = true;
                 l.go(Screen::Pick);
             }
         }
     }
-    if let Some(done) = l.probe.as_ref().and_then(|p| p.lock().ok()?.take()) {
-        l.probe = None;
-        if let Ok(b) = done {
-            l.menu.load(&b.folder, b.language.as_deref());
-        }
-        l.go(Screen::Pick);
-    }
-    // File Explorer's answer.
-    if let Some(answer) = l.picker.as_ref().and_then(folder_dialog::Picker::take) {
-        l.picker = None;
-        window.focused = true;
-        let iso = std::mem::take(&mut l.picking_iso);
-        match answer {
-            Some(path) if iso => act(l, Action::UseIso(path), &mut exit),
-            Some(folder) => act(l, Action::UseFolder(folder), &mut exit),
-            None => l.menu.play(collection_menu::Cue::Back),
-        }
-    }
-    if let Screen::Preloading(job, b) = &l.screen
-        && job.is_finished()
-    {
-        let b = b.clone();
-        start_game(l, b);
-    }
-    // The game opens with no launcher window: it shows only for a choice to
-    // make, a problem, or a folder scan long enough to need its progress.
-    // The window is the game's own and stays open (black: the loading
-    // screen), so it keeps drawing frames; the launcher draws nothing on it
-    // until then.
-    if !l.debug && !l.shown {
-        let quiet = match &l.screen {
-            Screen::Boot | Screen::Loading(..) => true,
-            Screen::Check(job) => !job.scanning.load(Ordering::Relaxed),
-            _ => false,
-        };
-        if !quiet {
-            l.shown = true;
-            window.visible = true;
-            window.focused = true;
-        }
-    }
-    let mut lines = 0.;
-    for w in wheel.read() {
-        lines += match w.unit {
-            MouseScrollUnit::Line => w.y,
-            MouseScrollUnit::Pixel => w.y / 40.,
-        };
-    }
+}
+
+/// A folder (or a file in one) dropped on the window is used as the game
+/// folder on the screens that pick one.
+fn dropped_files(
+    l: &mut Launcher,
+    drops: &mut MessageReader<FileDragAndDrop>,
+    exit: &mut MessageWriter<AppExit>,
+) {
     for d in drops.read() {
         match d {
             FileDragAndDrop::HoveredFile { .. } => l.hover_drop = true,
             FileDragAndDrop::HoveredFileCanceled { .. } => l.hover_drop = false,
             FileDragAndDrop::DroppedFile { path_buf, .. } => {
                 l.hover_drop = false;
-                // A Skate 3 ISO dropped on the tests screen sets the disc.
-                let iso = path_buf
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("iso"));
-                if iso && let Screen::Tests(b) = &l.screen {
-                    let b = b.clone();
-                    l.screen = Screen::BrowseIso(None, b, IsoFrom::Tests);
-                    act(l, Action::UseIso(path_buf.clone()), &mut exit);
+                // A file (or folder) dropped on a mod's question is its answer.
+                if let Screen::AskNeed(..) | Screen::BrowseNeed(..) = l.screen {
+                    act(l, Action::UseNeed(path_buf.clone()), exit);
                     continue;
                 }
                 let folder = if path_buf.is_dir() {
@@ -1738,12 +1724,22 @@ fn update(
                         | Screen::Bosses(_)
                         | Screen::Guide(_)
                 ) {
-                    act(l, Action::UseFolder(folder), &mut exit);
+                    act(l, Action::UseFolder(folder), exit);
                 }
             }
         }
     }
+}
 
+/// The folder check and the running part: a check's result, the part's
+/// window shown and hidden, and what comes after it ends. `true` when the
+/// launcher closes.
+fn background_work(
+    l: &mut Launcher,
+    window: &mut Mut<Window>,
+    winit: &mut ResMut<WinitSettings>,
+    exit: &mut MessageWriter<AppExit>,
+) -> bool {
     // Background work.
     let (mut finished, mut ended) = (None, None);
     match &mut l.screen {
@@ -1810,7 +1806,7 @@ fn update(
         } else if !l.debug && status.success() {
             // The game was closed.
             exit.write(AppExit::Success);
-            return;
+            return true;
         } else if let (Some("NewGame"), Some(room)) = (next, run_of("play")) {
             // New Game on the title continues straight into the test room.
             launch(l, &Action::Run(room), b);
@@ -1853,28 +1849,25 @@ fn update(
     if let Some((result, folder)) = finished {
         checked(l, result, &folder);
     }
-    // A test of the launcher's own chain (`KH2RW_LAUNCHER_RUN=<program>`): start
-    // that entry on reaching the tests screen, close on coming back to it.
-    if let Screen::Tests(b) = &l.screen
-        && let Some(program) = &l.auto_run
-    {
-        if l.auto_started {
-            exit.write(AppExit::Success);
-            return;
-        }
-        let run = TESTS.iter().position(|t| t.program == program);
-        if let Some(i) = run {
-            let b = b.clone();
-            l.auto_started = true;
-            launch(l, &Action::Run(i), b);
-        }
-    }
+    false
+}
 
+/// Keys, pads, the wheel and the mouse on the screen's rows: moving the
+/// cursor, changing a setting, deciding and going back.
+fn list_input(
+    l: &mut Launcher,
+    keys: &ButtonInput<KeyCode>,
+    mouse: &ButtonInput<MouseButton>,
+    pads: &Query<&Gamepad>,
+    lines: f32,
+    window: &mut Mut<Window>,
+    exit: &mut MessageWriter<AppExit>,
+) {
     // Input on lists (none while File Explorer's picker is open).
     if l.items.is_empty() || l.picker.is_some() {
         return;
     }
-    let mut p = read_input(l, &keys, &pads, lines);
+    let mut p = read_input(l, keys, pads, lines);
     scripted_press(l, &mut p);
     let was = l.cursor;
     if menu_screens::across(l) {
@@ -1895,7 +1888,7 @@ fn update(
             && l.items.get(l.cursor).and_then(|i| i.action.as_ref()) == Some(&Action::TogglePreload)
         {
             l.menu.play(collection_menu::Cue::Cursor);
-            act(l, Action::TogglePreload, &mut exit);
+            act(l, Action::TogglePreload, exit);
         }
         if p.side != 0
             && p.side_fresh
@@ -1951,30 +1944,32 @@ fn update(
     }
     if mouse.just_pressed(MouseButton::Right) {
         l.menu.play(collection_menu::Cue::Back);
-        back(l, &mut exit);
+        back(l, exit);
         return;
     }
     if p.accept || clicked {
         match l.items.get(l.cursor).and_then(|i| i.action.clone()) {
             Some(a) => {
                 let cue = match a {
-                    Action::CloseGuide | Action::SetPreload(false) | Action::SkipSkate => {
+                    Action::CloseGuide | Action::SetPreload(false) | Action::SkipNeed => {
                         collection_menu::Cue::Back
                     }
-                    Action::PickFolder | Action::PickIso => collection_menu::Cue::Open,
+                    Action::PickFolder | Action::LocateNeed | Action::ChangeNeed(_) => {
+                        collection_menu::Cue::Open
+                    }
                     _ => collection_menu::Cue::Decide,
                 };
                 l.menu.play(cue);
-                act(l, a, &mut exit);
+                act(l, a, exit);
             }
             None => l.menu.play(collection_menu::Cue::Refused),
         }
     } else if p.back {
         l.menu.play(collection_menu::Cue::Back);
-        back(l, &mut exit);
+        back(l, exit);
     } else if p.change && matches!(l.screen, Screen::Tests(_)) {
         l.menu.play(collection_menu::Cue::Decide);
-        act(l, Action::Pick, &mut exit);
+        act(l, Action::Pick, exit);
     } else if p.guide
         && matches!(
             l.screen,
@@ -1982,8 +1977,124 @@ fn update(
         )
     {
         l.menu.play(collection_menu::Cue::Decide);
-        act(l, Action::Guide, &mut exit);
+        act(l, Action::Guide, exit);
     }
+}
+
+/// `update`'s system parameters.
+#[derive(SystemParam)]
+struct UpdateParams<'w, 's> {
+    l: ResMut<'w, Launcher>,
+    time: Res<'w, Time>,
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+    pads: Query<'w, 's, &'static Gamepad>,
+    wheel: MessageReader<'w, 's, MouseWheel>,
+    drops: MessageReader<'w, 's, FileDragAndDrop>,
+    windows: Query<'w, 's, &'static mut Window, With<PrimaryWindow>>,
+    winit: ResMut<'w, WinitSettings>,
+    exit: MessageWriter<'w, AppExit>,
+}
+
+fn update(params: UpdateParams) {
+    let UpdateParams {
+        mut l,
+        time,
+        keys,
+        mouse,
+        pads,
+        mut wheel,
+        mut drops,
+        mut windows,
+        mut winit,
+        mut exit,
+    } = params;
+    let l = &mut *l;
+    let dt = time.delta_secs().min(0.1);
+    l.now += dt;
+    let Ok(mut window) = windows.single_mut() else {
+        return;
+    };
+    storage_dialog(l, &mut exit);
+    boot(l, &mut exit);
+    if let Some(done) = l.probe.as_ref().and_then(|p| p.lock().ok()?.take()) {
+        l.probe = None;
+        if let Ok(b) = done {
+            l.menu.load(&b.folder, b.language.as_deref());
+        }
+        l.go(Screen::Pick);
+    }
+    // File Explorer's answer.
+    if let Some(answer) = l.picker.as_ref().and_then(folder_dialog::Picker::take) {
+        l.picker = None;
+        window.focused = true;
+        match (answer, l.picking_need.take()) {
+            (Some(path), Some((n, settings))) => {
+                let b = match &l.screen {
+                    Screen::AskNeed(b, _) | Screen::Settings(b) => Some(b.clone()),
+                    _ => None,
+                };
+                if let Some(b) = b {
+                    need_answered(l, b, n, Some(path), settings);
+                }
+            }
+            (Some(folder), None) => act(l, Action::UseFolder(folder), &mut exit),
+            (None, _) => l.menu.play(collection_menu::Cue::Back),
+        }
+    }
+    if let Screen::Preloading(job, b) = &l.screen
+        && job.is_finished()
+    {
+        let b = b.clone();
+        start_game(l, b);
+    }
+    // The game opens with no launcher window: it shows only for a choice to
+    // make, a problem, or a folder scan long enough to need its progress.
+    // The window is the game's own and stays open (black: the loading
+    // screen), so it keeps drawing frames; the launcher draws nothing on it
+    // until then.
+    if !l.debug && !l.shown {
+        let quiet = match &l.screen {
+            Screen::Boot | Screen::Loading(..) => true,
+            Screen::Check(job) => !job.scanning.load(Ordering::Relaxed),
+            _ => false,
+        };
+        if !quiet {
+            l.shown = true;
+            window.visible = true;
+            window.focused = true;
+        }
+    }
+    let mut lines = 0.;
+    for w in wheel.read() {
+        lines += match w.unit {
+            MouseScrollUnit::Line => w.y,
+            MouseScrollUnit::Pixel => w.y / 40.,
+        };
+    }
+    dropped_files(l, &mut drops, &mut exit);
+
+    if background_work(l, &mut window, &mut winit, &mut exit) {
+        return;
+    }
+    // A test of the launcher's own chain (`KH2RW_LAUNCHER_RUN=<program>`): start
+    // that entry on reaching the tests screen, close on coming back to it.
+    if let Screen::Tests(b) = &l.screen
+        && let Some(program) = &l.auto_run
+    {
+        if l.auto_started {
+            exit.write(AppExit::Success);
+            return;
+        }
+        let run = TESTS.iter().position(|t| t.program == program);
+        if let Some(i) = run {
+            let b = b.clone();
+            l.auto_started = true;
+            launch(l, &Action::Run(i), b);
+        }
+    }
+
+    list_input(l, &keys, &mouse, &pads, lines, &mut window, &mut exit);
 }
 
 fn draw(
@@ -2041,10 +2152,12 @@ fn draw_plain(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         Screen::Pick if l.quick => "QUICK START".into(),
         Screen::Browse(None) => browse_heading().to_uppercase(),
         Screen::Pick | Screen::Browse(_) => "GAME FOLDER".into(),
-        Screen::Ask(_) | Screen::AskSkate(_) => "QUICK START".into(),
+        Screen::Ask(_) => "QUICK START".into(),
+        Screen::AskNeed(..) => "MOD FILES".into(),
+        Screen::BrowseNeed(None, ..) => browse_heading().to_uppercase(),
+        Screen::BrowseNeed(_, _, n, _) => n.need.title.to_uppercase(),
         Screen::Settings(_) => "SETTINGS".into(),
         Screen::Preloading(..) => "PRELOADING".into(),
-        Screen::BrowseIso(..) => "SKATE 3 DISC".into(),
         Screen::Check(_) => "CHECKING THE GAME".into(),
         Screen::Tests(_) => "TESTS".into(),
         Screen::Bosses(_) => "BOSSES".into(),
@@ -2091,22 +2204,20 @@ fn draw_plain(l: &mut Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
         Screen::Pick if l.quick => say(
             p,
             f,
-            "Step 1 of 3. Select the folder KINGDOM HEARTS -HD 1.5+2.5 ReMIX- is installed in.",
+            "Step 1 of 2. Select the folder KINGDOM HEARTS -HD 1.5+2.5 ReMIX- is installed in.",
             INK,
         ),
-        Screen::Browse(Some(path)) | Screen::BrowseIso(Some(path), ..) => {
+        Screen::Browse(Some(path)) | Screen::BrowseNeed(Some(path), ..) => {
             say(p, f, &plain(path), MUTED)
         }
+        Screen::AskNeed(_, n) => say(
+            p,
+            f,
+            &format!("{} needs {}. Locate it or skip.", n.mod_name, n.need.title),
+            INK,
+        ),
         Screen::Ask(_) => {
-            say(p, f, "Step 2 of 3. Preload all assets for less lag?", INK);
-        }
-        Screen::AskSkate(_) => {
-            say(
-                p,
-                f,
-                "Step 3 of 3. Locate your Skate 3 for Skate 3 physics, or skip it.",
-                INK,
-            );
+            say(p, f, "Step 2 of 2. Preload all assets for less lag?", INK);
         }
         Screen::Problem { lines, .. }
         | Screen::Storage {
@@ -2159,8 +2270,8 @@ fn overlays(l: &Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
             22.,
             [paint::W / 2., 340.],
             0.5,
-            if l.picking_iso {
-                "Choose your Skate 3 disc in the window that opened"
+            if l.picking_need.is_some() {
+                "Choose the file in the window that opened"
             } else {
                 "Choose the game folder in the window that opened"
             },
@@ -2200,10 +2311,8 @@ fn overlays(l: &Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
 fn said_lines(l: &Launcher) -> usize {
     match &l.screen {
         Screen::Pick if l.quick => 2,
-        Screen::Browse(Some(_))
-        | Screen::BrowseIso(Some(_), ..)
-        | Screen::Ask(_)
-        | Screen::AskSkate(_) => 1,
+        Screen::Browse(Some(_)) | Screen::BrowseNeed(Some(_), ..) | Screen::Ask(_) => 1,
+        Screen::AskNeed(..) => 2,
         Screen::Problem { lines, .. } => {
             lines.len() + lines.iter().filter(|s| s.len() > 90).count()
         }
@@ -2387,7 +2496,7 @@ fn footer(l: &Launcher, p: &mut Paint, f: &mut Ui2dFrame) {
 }
 
 /// Action, keyboard, controller (the room's bindings, `input::read_devices`).
-const GUIDE_CONTROLS: [[&str; 3]; 11] = [
+const GUIDE_CONTROLS: [[&str; 3]; 10] = [
     ["Move", "WASD", "Left stick"],
     ["Walk", "Hold Left Alt", "Tilt slightly"],
     ["Camera", "Mouse", "Right stick"],
@@ -2396,7 +2505,6 @@ const GUIDE_CONTROLS: [[&str; 3]; 11] = [
     ["Guard", "Right Shift, right click", "X"],
     ["Talk", "F", "Y"],
     ["Shortcuts", "Hold Left Shift", "LB"],
-    ["Skateboard", "J", ""],
     ["Pause", "Esc", "Start"],
     ["Settings", "Hold Shift as the game starts", ""],
 ];
@@ -2515,8 +2623,6 @@ fn preload_screen(job: &crate::preload::Preload, p: &mut Paint, f: &mut Ui2dFram
 }
 
 /// Opens the launcher window. Returns when it closes.
-/// The Skate 3 disc the launcher remembers (an ISO, or an extracted
-/// folder's `default.xex`), for the test room's J key.
 pub fn landing_room_config_named(
     arena: &std::path::Path,
     world: &str,
@@ -2528,23 +2634,10 @@ pub fn landing_room_config_named(
     install::landing_room_config_named(arena, world, start, programs, story, name)
 }
 
-pub fn skate3_iso() -> Option<std::path::PathBuf> {
-    install::load_settings(&install::data_dir()).skate3_iso
-}
-
-/// Where the riding data prepared from the Skate 3 disc is kept.
-#[cfg(feature = "skate3")]
-pub fn skate3_cache() -> std::path::PathBuf {
-    install::data_dir().join("skate3")
-}
-
 /// Started without arguments: the game (`KH2RW_TESTS`: the test list).
 pub fn main() -> std::process::ExitCode {
     // The launcher's own chain test (`KH2RW_LAUNCHER_RUN`) runs from the list.
-    main_with(
-        std::env::var_os("KH2RW_TESTS").is_some()
-            || std::env::var_os("KH2RW_LAUNCHER_RUN").is_some(),
-    )
+    main_with(visual::env::is_set("KH2RW_TESTS") || visual::env::is_set("KH2RW_LAUNCHER_RUN"))
 }
 
 /// The launcher; `debug` keeps the test list (`kh2fm --tests`). It is the
@@ -2576,6 +2669,13 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         .and_then(|i| args.get(i + 1))
         .map(|why| why.to_string_lossy().into_owned());
     let dir = install::data_dir();
+    // The first open makes the folders and files the game keeps.
+    static FIRST_FILES: std::sync::Once = std::sync::Once::new();
+    FIRST_FILES.call_once(|| {
+        for made in install::make_first_files(&dir) {
+            eprintln!("Made {made}");
+        }
+    });
     let settings = install::load_settings(&dir);
     crate::touch_controls::set_mode(settings.touch_controls);
     visual::touch_settings::set(settings.touch);
@@ -2584,11 +2684,24 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         crate::sandbox::enable();
     }
     let screen = match problem {
-        Some(why) => Screen::Problem {
-            title: "The game could not go on".into(),
-            lines: vec![why],
-            retry: None,
-        },
+        Some(why) => {
+            let mut lines = vec![why];
+            // A mod's file may be what a part could not read.
+            let mods = crate::mods::applied();
+            if !mods.is_empty() {
+                let names: Vec<&str> = mods.iter().map(|(_, name)| name.as_str()).collect();
+                lines.push(format!(
+                    "Mods are on: {}. If this keeps happening, turn them off on the title's Mods screen, or take them out of {}.",
+                    names.join(", "),
+                    crate::mods::mods_dir().display()
+                ));
+            }
+            Screen::Problem {
+                title: "The game could not go on".into(),
+                lines,
+                retry: None,
+            }
+        }
         None => match STORAGE_NOTICE.lock().ok().and_then(|mut n| n.take()) {
             Some(n) => Screen::Storage {
                 lines: n.lines,
@@ -2621,7 +2734,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         pressed_at: 0.,
         mouse: None,
         paint: None,
-        auto_run: std::env::var("KH2RW_LAUNCHER_RUN").ok(),
+        auto_run: visual::env::var("KH2RW_LAUNCHER_RUN").map(str::to_owned),
         auto_started: false,
         // A remembered folder past the guide starts the game with nothing
         // of the launcher drawn.
@@ -2630,7 +2743,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         quick: false,
         to_settings: false,
         picker: None,
-        picking_iso: false,
+        picking_need: None,
+        needs: Vec::new(),
         menu: collection_menu::CollectionMenu::default(),
     };
     Ok(crate::host::Part::new(

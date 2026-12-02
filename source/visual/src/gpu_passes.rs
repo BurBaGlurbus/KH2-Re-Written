@@ -9,7 +9,7 @@ pub struct GpuPassesPlugin;
 
 impl Plugin for GpuPassesPlugin {
     fn build(&self, app: &mut App) {
-        if std::env::var_os("KH2RW_GPU_PASSES").is_none() {
+        if !crate::env::is_set("KH2RW_GPU_PASSES") {
             return;
         }
         app.add_plugins(bevy::render::diagnostic::RenderDiagnosticsPlugin)

@@ -1,0 +1,9 @@
+{
+  "format_version": 1,
+  "name": "Sample: code mod for host API 2.0",
+  "description": "Made for a host API this game does not have: refused, with a message saying a newer game is needed.",
+  "code": "mod.wasm",
+  "api": "2.0",
+  "license": "Apache-2.0",
+  "source": "modding/samples"
+}

@@ -71,7 +71,8 @@ fn words<const N: usize>(bytes: &[u8]) -> [u32; N] {
     std::array::from_fn(|i| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap()))
 }
 fn half(bytes: &[u8], at: usize) -> i16 {
-    i16::from_le_bytes(bytes[at..at + 2].try_into().unwrap())
+    // A short read panics, as the slice index did.
+    crate::bytes::i16_le(bytes, at).expect("motion data in range")
 }
 fn count(value: u32) -> io::Result<usize> {
     if value > 262144 {
@@ -97,9 +98,9 @@ fn between(start: u32, end: u32, stride: usize) -> io::Result<usize> {
     let length = end
         .checked_sub(start)
         .ok_or_else(|| invalid("motion table order invalid"))? as usize;
-    if !length.is_multiple_of(stride) {
-        return Err(invalid("motion table stride invalid"));
-    }
+    // (Whole records only: a tool-made motion can pad the table's end up
+    // to the next table's alignment, as Motion.cs's integer division
+    // allows for the key table.)
     count((length / stride) as u32)
 }
 fn table(bytes: &[u8], offset: u32, records: usize, stride: usize) -> io::Result<Table> {
@@ -206,8 +207,26 @@ pub fn read_interpolated(bytes: &[u8]) -> io::Result<InterpolatedMotion> {
     let key_length = h[13]
         .checked_sub(h[12])
         .ok_or_else(|| invalid("motion key table order invalid"))? as usize;
-    let key_count = count((key_length / 8) as u32)?;
-    let key_span = span(body, h[12], key_length)?;
+    let mut key_count = count((key_length / 8) as u32)?;
+    let mut key_span = span(body, h[12], key_length)?;
+    // The game reads a curve's keys by index from the table's start with
+    // no bound (the table's length is in no header word; only the next
+    // table's offset is). A motion edited by hand can have curves whose
+    // keys run past that offset; they are read where the indices point,
+    // as long as the motion holds them.
+    let reached = forward_curves
+        .iter()
+        .chain(&inverse_curves)
+        .map(|curve| usize::from(curve.key_start) + curve.key_count as usize)
+        .max()
+        .unwrap_or(0);
+    let stated = key_count;
+    if reached > key_count
+        && let Ok(longer) = span(body, h[12], reached * 8)
+    {
+        key_count = reached;
+        key_span = longer;
+    }
     let keys = key_span[..key_count * 8]
         .as_chunks::<8>()
         .0
@@ -275,7 +294,11 @@ pub fn read_interpolated(bytes: &[u8]) -> io::Result<InterpolatedMotion> {
         forward_curves,
         inverse_curves,
         keys,
-        key_tail_bytes: key_span[key_count * 8..].to_vec(),
+        key_tail_bytes: if key_count == stated {
+            key_span[key_count * 8..].to_vec()
+        } else {
+            Vec::new()
+        },
         time_bits,
         value_bits,
         tangent_bits,
@@ -315,13 +338,18 @@ impl InterpolatedMotion {
                 .ok_or_else(|| invalid("empty sample pool"))?;
             Ok(f32::from_bits(pool[index.min(last)]))
         };
+        // A tangent index past the pool (a motion edited by hand; the
+        // installed ones stay inside) takes the pool's last, as the time
+        // and value indices do; with no pool, a flat tangent.
+        // [rewrite design: the original reads on past the pool]
         let tangent = |index: i16| -> io::Result<f32> {
-            usize::try_from(index)
-                .ok()
-                .and_then(|i| self.tangent_bits.get(i))
-                .copied()
-                .map(f32::from_bits)
-                .ok_or_else(|| invalid("sample tangent index outside pool"))
+            let index =
+                usize::try_from(index).map_err(|_| invalid("negative sample pool index"))?;
+            Ok(self
+                .tangent_bits
+                .get(index)
+                .or(self.tangent_bits.last())
+                .map_or(0.0, |&bits| f32::from_bits(bits)))
         };
         let values = [
             clamped(&self.time_bits, key[0] >> 2)?,
@@ -767,6 +795,13 @@ fn set_bytes<R: std::io::Read + std::io::Seek>(
         selection.name_hash,
         entry.package_offset,
     );
+    // (A read with the mods set aside takes the installed set, and what it
+    // reads is not kept as the set of that name.)
+    if crate::mod_files::set_aside() {
+        return Ok(std::sync::Arc::new(
+            crate::original_payload::read_original(reader, entry)?.bytes,
+        ));
+    }
     if let Some((_, bytes)) = SETS
         .lock()
         .expect("motion set cache")
@@ -791,7 +826,20 @@ pub fn release_motion_sets() {
     SETS.lock().expect("motion set cache").clear();
 }
 
+/// Motions `motion_ids` of the set. A mod's set that lacks one of them, or
+/// holds one that does not read, leaves the game's own set in use for this
+/// read (`mod_files::or_installed`).
 pub fn read_motion_ids(
+    source: &crate::probe_source::ProbeSource,
+    selection: &MotionSetSelection,
+    motion_ids: &[u16],
+) -> Result<Vec<SelectedMotion>, Box<dyn std::error::Error>> {
+    crate::mod_files::or_installed(&selection.name_hash, "motion set", || {
+        read_motion_ids_as_read(source, selection, motion_ids)
+    })
+}
+
+fn read_motion_ids_as_read(
     source: &crate::probe_source::ProbeSource,
     selection: &MotionSetSelection,
     motion_ids: &[u16],
@@ -866,7 +914,16 @@ pub fn read_motion_ids_optional(
         let anb = original
             .get(entry.offset as usize..entry.offset as usize + entry.size as usize)
             .ok_or("motion slot exceeds set")?;
-        result.push(Some(read_anb(anb, slot)?));
+        match read_anb(anb, slot) {
+            Ok(motion) => result.push(Some(motion)),
+            // A motion of a mod's set that does not read is one the set
+            // does not have: the caller's stand-in plays in its place.
+            Err(error) if crate::mod_files::provides(&selection.name_hash) => {
+                eprintln!("A mod's motion set: slot {slot} (motion {id:#x}) left out: {error}");
+                result.push(None);
+            }
+            Err(error) => return Err(error),
+        }
     }
     checked.verify_unchanged()?;
     Ok(result)

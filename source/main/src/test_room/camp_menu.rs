@@ -2,7 +2,29 @@
 //! autoplay steps, the per-tick menu (`camp_tick`), party member pages,
 //! journal and save menus and their presentation.
 
-use super::*;
+use super::camp_load::{
+    CampMember, CampSource, ELEMENT_ITEMS, JournalSource, PARTY_STATS, PartyCampSource,
+    load_wanted_journal, load_wanted_notice, load_wanted_picture,
+};
+use super::menu_models::{MenuModel, NOTICE_AFTER};
+use super::room_area::AreaRes;
+use super::room_sound::Audio;
+use super::room_state::{Game, Hud};
+use super::{
+    debug_menu, drive_room, extension, field_tutorial, game_over, game_save, item_room,
+    journal_tour, magic_room, mickey, minigame_room, mission_choice, party_room, reaction_command,
+    settings_room, shop_room, status_forms, tutorial_pause, world_menu_room,
+};
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use data::probe_source::ProbeSource;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use visual::controller::Pad;
+use visual::overlay::Ui2dFrame;
+use visual::pause_menu::journal::{Curtain, Journal};
+use visual::pause_menu::{Camp, journal};
+use visual::{controller, field_command_menu, input, menu_screen, pause_menu};
 
 /// The camp (pause) menu: its sources, the open menu and the menu pad.
 #[derive(Resource)]
@@ -339,9 +361,12 @@ pub fn camp_setup(
 /// The camp's and the journal's images as 2D sheets (again after a text
 /// language change).
 pub fn upload_camp_sheets(c: &mut CampRes, frame: &mut Ui2dFrame, images: &mut Assets<Image>) {
+    // The pictures move to the GPU, as the font and icons do: every upload
+    // comes with a fresh `source` (a language change reloads it).
     for n in 0..4 {
-        if let Some((t, scale)) = c.source.menu.texture_for(0, n) {
-            let (rgba, size) = (t.rgba.clone(), t.size);
+        let scale = c.source.menu.texture_for(0, n).map(|(_, s)| s);
+        if let (Some(scale), Some(t)) = (scale, c.source.menu.replacements[n].as_mut()) {
+            let (rgba, size) = (std::mem::take(&mut t.rgba), t.size);
             c.art[n] = Some(frame.add_sheet(images, rgba, size, scale));
         }
     }
@@ -390,7 +415,7 @@ pub fn field_running(
     game: Res<Game>,
 ) -> bool {
     // Another player in the room keeps playing: it never pauses.
-    game.field_step
+    game.battle_rules.field_step
         && (game.versus
             || camp.is_none_or(|c| !c.menu_up())
                 && tutorial_pause.is_none_or(|p| !p.up())
@@ -400,30 +425,78 @@ pub fn field_running(
                 && game_over.is_none_or(|g| g.field_runs()))
 }
 
+/// `camp_tick`'s system parameters.
+#[derive(SystemParam)]
+pub struct CampTickParams<'w, 's> {
+    keys: Res<'w, ButtonInput<KeyCode>>,
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+    pads: Query<'w, 's, (&'static Gamepad, Option<&'static Name>)>,
+    camp: Option<ResMut<'w, CampRes>>,
+    game: ResMut<'w, Game>,
+    audio: ResMut<'w, Audio>,
+    hud: Option<ResMut<'w, Hud>>,
+    frame: ResMut<'w, Ui2dFrame>,
+    images: ResMut<'w, Assets<Image>>,
+    settings: ResMut<'w, settings_room::SettingsRes>,
+    debug: Res<'w, debug_menu::DebugMenu>,
+    controls: Res<'w, input::Controls>,
+    area: Option<Res<'w, AreaRes>>,
+    tutorial: Option<Res<'w, field_tutorial::FieldTutorial>>,
+    tutorial_pause: Option<Res<'w, tutorial_pause::TutorialPause>>,
+    game_settings: Option<Res<'w, crate::game_settings::GameSettings>>,
+    pooh: Res<'w, super::pooh_room::PoohLink>,
+    minigames: Res<'w, minigame_room::MinigameLink>,
+}
+
 /// START (logical 0x2 in the field's pad mode) opens the camp
 /// (FUN_1401572b0 → FUN_1402e4950(0)); while it runs the field is not
 /// stepped, the menu reads pad mode 7 and the frame counter keeps going.
-#[allow(clippy::too_many_arguments)]
-pub fn camp_tick(
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    pads: Query<(&Gamepad, Option<&Name>)>,
-    camp: Option<ResMut<CampRes>>,
-    mut game: ResMut<Game>,
-    mut audio: ResMut<Audio>,
-    mut hud: Option<ResMut<Hud>>,
-    mut frame: ResMut<Ui2dFrame>,
-    mut images: ResMut<Assets<Image>>,
-    mut settings: ResMut<settings_room::SettingsRes>,
-    debug: Res<debug_menu::DebugMenu>,
-    controls: Res<input::Controls>,
-    area: Option<Res<AreaRes>>,
-    tutorial: Option<Res<field_tutorial::FieldTutorial>>,
-    tutorial_pause: Option<Res<tutorial_pause::TutorialPause>>,
-    game_settings: Option<Res<crate::game_settings::GameSettings>>,
-) {
+pub fn camp_tick(params: CampTickParams) {
+    let CampTickParams {
+        keys,
+        mouse,
+        pads,
+        camp,
+        mut game,
+        mut audio,
+        mut hud,
+        mut frame,
+        mut images,
+        mut settings,
+        debug,
+        controls,
+        area,
+        tutorial,
+        tutorial_pause,
+        game_settings,
+        pooh,
+        minigames,
+    } = params;
     let Some(mut c) = camp else { return };
     let c = &mut *c;
+    // A menu up pauses the field's sounds (FUN_1402eb810(-1) as the camp,
+    // a world screen, the shop or the journal opens: mode 1 while an event
+    // is current, else 2; FUN_1402eb790 pops it as the menu closes). The
+    // menu's own sounds (bus 4) and, in mode 2, the music at half go on.
+    let pause = if c.menu_up() {
+        if super::current_event::is_current(&game) {
+            1
+        } else {
+            2
+        }
+    } else {
+        0
+    };
+    if pause != audio.menu_pause {
+        audio.menu_pause = pause;
+        if let Some(output) = audio.output.as_ref()
+            && let Ok(mut mixer) = output.mixer.lock()
+        {
+            mixer.set_menu_pause(pause);
+        }
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"menu_sound_pause","tick":tick,"mode":pause}));
+    }
     // FUN_1401572b0: while a system tutorial has pushed its pause definition,
     // Start opens that (`tutorial_pause`) instead of the camp.
     let tutorial_held =
@@ -461,7 +534,7 @@ pub fn camp_tick(
         controller::MODE_FIELD
     };
     // Level-ups change the Status numbers and teach abilities.
-    let gear = game.gear;
+    let gear = game.sora_record.gear;
     let g = &mut *game;
     if let Some(rt) = g.enemy.as_mut()
         && rt.numbers_dirty
@@ -491,16 +564,16 @@ pub fn camp_tick(
         }
     }
     let tick = game.tick;
-    if game.autoplay.is_some() {
+    if game.unattended.autoplay.is_some() {
         let logical = if let Some(tour) = &game.ability_tour {
             tour.logical(game.tick)
-        } else if game.save_point_tour {
+        } else if game.tours.save_point {
             reaction_command::save_tour_logical(tick)
-        } else if game.magic_tour
-            || game.sephiroth_tour
-            || game.enemy_battle_tour
+        } else if game.tours.magic
+            || game.tours.sephiroth
+            || game.tours.enemy_battle
             || game.outfit_tour.is_some()
-            || minigame_room::holds_sora()
+            || minigames.holds_sora(&pooh)
             || mickey::tour()
         {
             // The magic, Sephiroth, enemy combat and outfit tours never open the
@@ -510,7 +583,7 @@ pub fn camp_tick(
             0
         } else if game.versus {
             // A screen's script's keys.
-            std::mem::take(&mut game.camp_press)
+            std::mem::take(&mut game.menu_asks.camp_press)
         } else {
             AUTOPLAY_CAMP
                 .iter()
@@ -538,8 +611,12 @@ pub fn camp_tick(
     if debug.open {
         return;
     }
-    if game.versus && c.open.is_none() && game.camp_request.is_none() && c.pad.pressed & 0x2 != 0 {
-        game.start_pressed = true;
+    if game.versus
+        && c.open.is_none()
+        && game.menu_asks.camp_request.is_none()
+        && c.pad.pressed & 0x2 != 0
+    {
+        game.menu_asks.start_pressed = true;
     }
     if shop_room::tick(c, &mut game, &mut audio, &mut frame, &mut images) {
         return;
@@ -583,6 +660,11 @@ pub fn camp_tick(
                 "pressed":c.pad.pressed,"ms":wall_ms(),"frame_us":t0.elapsed().as_micros() as u64}));
         }
         game.tick += 1;
+        // [Rewrite] Steps on a code mod's settings page: the mod's values
+        // change (and are kept), and the page shows them.
+        if !menu.data.mod_steps.is_empty() {
+            apply_mod_steps(&mut menu.data);
+        }
         // The settings pages apply as they change; while the overlay is up
         // its pages hold the settings and the camp's copy follows them.
         if let Some(s) = &mut menu.data.settings {
@@ -598,7 +680,7 @@ pub fn camp_tick(
         if shown != c.logged_equipment {
             if let Some(e) = &shown {
                 let totals = menu.data.equip.totals.first().copied().unwrap_or_default();
-                let gg = game.gear;
+                let gg = game.sora_record.gear;
                 game.event(serde_json::json!({"event":"menu_equipment","weapon":e.weapon,
                     "forms":e.forms,"armor":e.armor,"accessories":e.accessories,
                     "ap":totals.ap,"strength":totals.strength,"magic":totals.magic,
@@ -655,8 +737,8 @@ pub fn camp_tick(
             }
             // The Equip menu's form weapons (FUN_1402fc7c0) and the member's
             // Keyblade: a change replaces the weapon objects.
-            let previous_weapon = game.equipment.weapon;
-            game.equipment = c.equipment.clone();
+            let previous_weapon = game.sora_record.equipment.weapon;
+            game.sora_record.equipment = c.equipment.clone();
             if let Some(d) = game.drive.as_mut() {
                 let mut changed = c.equipment.weapon != previous_weapon;
                 for (&f, &id) in c.equipment.form_ids.iter().zip(&c.equipment.forms) {
@@ -672,6 +754,7 @@ pub fn camp_tick(
                 }
             }
             c.source.weapon_ability = game
+                .sora_record
                 .ability_source
                 .equipment_abilities
                 .get(&c.equipment.weapon)
@@ -698,8 +781,8 @@ pub fn camp_tick(
             game.event(equipped);
             // Owned spell levels (the element items), the shortcut slots
             // and the MP-charge toggles follow the camp.
-            game.shortcuts = c.shortcuts;
-            let shortcuts = game.shortcuts;
+            game.sora_record.shortcuts = c.shortcuts;
+            let shortcuts = game.sora_record.shortcuts;
             if let Some(m) = game.magic.as_mut() {
                 for (t, item) in ELEMENT_ITEMS.iter().enumerate() {
                     m.levels[t] = c.stock.get(item).copied().unwrap_or(0);
@@ -707,16 +790,16 @@ pub fn camp_tick(
                 m.dont_charge = c.no_charge;
                 // FUN_1403f2290 after the levels' rebuild.
                 c.shortcuts = m.current_shortcuts(shortcuts);
-                game.shortcuts = c.shortcuts;
+                game.sora_record.shortcuts = c.shortcuts;
             }
             // The party members' records and HP / MP, by character (a Party
             // swap reorders the camp's pages; the room's party order is
             // not written back).
             let Game {
                 party,
-                ability_source,
-                party_reload,
-                party_limits,
+                limits: crate::test_room::room_state::Limits { party_limits, .. },
+                sora_record: crate::test_room::room_state::SoraRecord { ability_source, .. },
+                party_state: crate::test_room::room_state::PartyState { party_reload, .. },
                 ..
             } = &mut *game;
             for rt in party.iter_mut() {
@@ -763,7 +846,7 @@ pub fn camp_tick(
                 .collect();
             // The reserve's own record, as the camp left it (FUN_14036b210: its
             // new weapon reloads nothing until it joins).
-            if let Some(r) = game.reserve.as_mut()
+            if let Some(r) = game.party_state.reserve.as_mut()
                 && let Some(m) = menu
                     .data
                     .items
@@ -803,7 +886,7 @@ pub fn camp_tick(
                     .party
                     .iter()
                     .position(|m| game_save::character_type(m.kind.character) == l.party_type)
-                && let Some(new) = game.reserve.take()
+                && let Some(new) = game.party_state.reserve.take()
             {
                 let m = &game.party[i];
                 let object = area.as_deref().and_then(|a| {
@@ -813,7 +896,7 @@ pub fn camp_tick(
                         .get(l.party_type as usize)
                         .copied()
                 });
-                game.reserve = Some(party_room::Reserve {
+                game.party_state.reserve = Some(party_room::Reserve {
                     character: m.kind.character,
                     object: object.unwrap_or(0),
                     save: m.save,
@@ -861,7 +944,7 @@ pub fn camp_tick(
             c.open = None;
             game.event(serde_json::json!({"event":"camp_close","tick":tick}));
             if let (Some(kind), Some(j)) = (kind, &c.journal_source) {
-                let data = journal_data(c, j, kind, 2, game.journal_tour);
+                let data = journal_data(c, j, kind, 2, game.tours.journal);
                 let (opened, s) = Journal::open(&j.book.layout, data);
                 game.event(serde_json::json!({"event":"journal_open","tick":tick,
                     "kind":kind,"state":opened.state}));
@@ -872,7 +955,7 @@ pub fn camp_tick(
     } else if let Some(open) = c.journal.as_mut() {
         let j = c.journal_source.as_ref().expect("journal source");
         // The left stick drives the Characters page's free hand.
-        let stick = if game.autoplay.is_some() {
+        let stick = if game.unattended.autoplay.is_some() {
             [0.; 3]
         } else {
             controller::analog(data.left)
@@ -919,13 +1002,13 @@ pub fn camp_tick(
         // A member being replaced: the camp's order is read from the field.
         && game.party.iter().all(|m| m.replacing.is_none())
         && (c.pad.pressed & 0x2 != 0
-            || std::mem::take(&mut game.camp_open_request)
-            || (game.party_notice.is_some() && game.tick > NOTICE_AFTER))
+            || std::mem::take(&mut game.menu_asks.camp_open_request)
+            || (game.party_state.party_notice.is_some() && game.tick > NOTICE_AFTER))
         && !game.talking
-        && (!game.versus || game.camp_request.is_some())
+        && (!game.versus || game.menu_asks.camp_request.is_some())
     {
         let notice = if game.tick > NOTICE_AFTER {
-            game.party_notice.take()
+            game.party_state.party_notice.take()
         } else {
             None
         };
@@ -961,7 +1044,7 @@ pub fn camp_tick(
         }
         // A screen's request: its entries (the camp's own by id)
         // and its pages on the Config screen, the cursor on its first entry.
-        let (menu, s) = if let Some(req) = game.camp_request.take() {
+        let (menu, s) = if let Some(req) = game.menu_asks.camp_request.take() {
             data.entries = req
                 .entries
                 .iter()
@@ -1125,7 +1208,7 @@ fn camp_inputs(
         .collect();
     // The party list holds the row's fourth too (FUN_1402fc360); its model is
     // the member after the two in the field.
-    if let Some(r) = &game.reserve {
+    if let Some(r) = &game.party_state.reserve {
         party.push(CampMember {
             character: r.character,
             hp: r.hp,
@@ -1160,7 +1243,7 @@ fn camp_inputs(
     };
     let panels_again = panels.clone();
     // Status values are built when the camp opens (FUN_140354340).
-    let gear = game.gear;
+    let gear = game.sora_record.gear;
     let form_weapon = game.form_weapon();
     // Equip's form rows: the owned Valor, Master and Final Forms and the
     // Keyblade each holds (FUN_1402fc630).
@@ -1190,18 +1273,16 @@ fn camp_inputs(
         mp,
         max_mp,
         party,
-        journal_tour: game.journal_tour,
+        journal_tour: game.tours.journal,
         status: status_forms::numbers(game, c, area.map_or(0, |a| a.current.world)),
         spells: game
             .magic
             .as_ref()
             .map(magic_room::MagicRt::spell_commands)
             .unwrap_or_default(),
-        shortcuts: Some(
-            game.magic
-                .as_ref()
-                .map_or(game.shortcuts, |m| m.current_shortcuts(game.shortcuts)),
-        ),
+        shortcuts: Some(game.magic.as_ref().map_or(game.sora_record.shortcuts, |m| {
+            m.current_shortcuts(game.sora_record.shortcuts)
+        })),
         party_locked: {
             let world = area.map_or(0, |a| a.current.world);
             let row = game_save::world_party(&game.save.party_table, world);
@@ -1584,6 +1665,56 @@ pub fn camp_data(
             .journal_source
             .as_ref()
             .is_some_and(|j| journal_data(c, j, 1, 2, *journal_tour).any_new()),
+        mod_pages: mod_pages(),
+        mod_steps: Vec::new(),
+    }
+}
+
+/// [Rewrite] The running code mods' settings pages, as the Abilities
+/// character list's rows.
+pub fn mod_pages() -> Vec<pause_menu::ModPage> {
+    let mut out = Vec::new();
+    for (id, values) in crate::mods::code::settings() {
+        let Ok(v) = values.lock() else { continue };
+        for (p, page) in v.pages.iter().enumerate() {
+            out.push(pause_menu::ModPage {
+                mod_id: id.clone(),
+                page: p,
+                title: page.title.clone(),
+                help: page.help.clone(),
+                rows: mod_rows(&v, p),
+            });
+        }
+    }
+    out
+}
+
+fn mod_rows(v: &code_mods::settings::Values, page: usize) -> Vec<pause_menu::ModRow> {
+    v.pages[page]
+        .options
+        .iter()
+        .enumerate()
+        .map(|(o, opt)| pause_menu::ModRow {
+            title: opt.title.clone(),
+            value: opt.shown(v.value(page, o).unwrap_or(opt.default)),
+        })
+        .collect()
+}
+
+/// The camp's steps on mod settings rows into the mods' values (each
+/// change written to its file), then the pages' rows again.
+fn apply_mod_steps(data: &mut pause_menu::Data) {
+    let mods = crate::mods::code::settings();
+    for (page, row, forward) in std::mem::take(&mut data.mod_steps) {
+        let Some(shown) = data.mod_pages.get_mut(page) else {
+            continue;
+        };
+        let Some((_, values)) = mods.iter().find(|(id, _)| *id == shown.mod_id) else {
+            continue;
+        };
+        let Ok(mut v) = values.lock() else { continue };
+        v.step(shown.page, row, forward);
+        shown.rows = mod_rows(&v, shown.page);
     }
 }
 
@@ -1747,12 +1878,12 @@ pub fn save_menu_tick(
 ) -> bool {
     let tick = game.tick;
     let mut sounds = Vec::new();
-    if std::mem::take(&mut game.save_menu_wanted) && !c.menu_up() {
+    if std::mem::take(&mut game.menu_asks.save_menu_wanted) && !c.menu_up() {
         if c.files.is_none()
             && let Some(source) = c.picture_source.clone()
         {
             // Unattended runs save into generated files kept in memory.
-            let backend = if game.autoplay.is_some() {
+            let backend = if game.unattended.autoplay.is_some() {
                 Ok(crate::save_files::FileBackend::in_memory(
                     crate::save_files::synthetic_container(),
                 ))
@@ -1825,7 +1956,7 @@ pub fn save_menu_tick(
             }
             save::menu::Event::Saved { slot } => {
                 f.last_slot = Some(slot);
-                game.files_saved += 1;
+                game.menu_asks.files_saved += 1;
                 if let Some(path) = &game.save.dump {
                     use save::menu::Backend;
                     if let Err(e) = std::fs::write(path, f.backend.capture().bytes()) {
@@ -1842,7 +1973,7 @@ pub fn save_menu_tick(
                     crate::load_timer::trace("handoff room Title");
                     println!("kh2fm-handoff Title");
                 }
-                game.limit = Some(tick);
+                game.limits.limit = Some(tick);
                 ui.close(layout);
             }
             other => {
@@ -1882,7 +2013,7 @@ pub fn save_menu_tick(
 /// timing screen changes. Off by default: logs stay free of wall time.
 pub fn menu_timing() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("KH2RW_MENU_TIMING").is_some())
+    *ON.get_or_init(|| visual::env::is_set("KH2RW_MENU_TIMING"))
 }
 
 /// Milliseconds since the first call.

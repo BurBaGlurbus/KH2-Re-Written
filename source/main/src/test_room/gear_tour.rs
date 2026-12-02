@@ -3,8 +3,8 @@
 //! numbers, abilities and Keyblade model can be compared item by item with
 //! the installed tables. Captures and the event log stay outside Git.
 use super::ability_inventory::Tour;
-use super::*;
-use pause_menu::items::ItemInfo;
+use super::camp_load::KINGDOM_KEY;
+use visual::pause_menu::items::ItemInfo;
 
 /// Camp-mode logical bits (mode 7).
 const START: u64 = 0x2;
@@ -98,7 +98,12 @@ pub fn tour(table: &[ItemInfo], owned: &[u16], slots: Vec<u16>, quick: bool) -> 
         .filter(|&k| k != KINGDOM_KEY)
         .collect();
     if quick {
-        targets.truncate(2);
+        // A mod's new Keyblades first, so the quick walk equips them too.
+        // [rewrite design for testing]
+        let created = crate::mods::created_items();
+        targets.sort_by_key(|k| !created.contains(k));
+        let made = targets.iter().filter(|k| created.contains(k)).count();
+        targets.truncate(made.max(2));
     }
     targets.push(KINGDOM_KEY);
     for target in targets {

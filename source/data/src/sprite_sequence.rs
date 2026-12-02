@@ -91,13 +91,16 @@ pub struct Quad {
 }
 
 fn i32_at(b: &[u8], at: usize) -> i32 {
-    i32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+    // `read` checks each table against the file first.
+    crate::bytes::i32_le(b, at).unwrap_or_default()
 }
 fn f32_at(b: &[u8], at: usize) -> f32 {
-    f32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+    // `read` checks each table against the file first.
+    crate::bytes::f32_le(b, at).unwrap_or_default()
 }
 fn i16_at(b: &[u8], at: usize) -> i16 {
-    i16::from_le_bytes(b[at..at + 2].try_into().unwrap())
+    // `read` checks each table against the file first.
+    crate::bytes::i16_le(b, at).unwrap_or_default()
 }
 
 pub fn read(bytes: &[u8]) -> io::Result<Sequence> {

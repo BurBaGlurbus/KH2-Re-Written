@@ -8,7 +8,20 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 /// Reads a bank: the entry's original payload, or its named replacement.
+/// A mod's bank that does not read leaves the game's own in use.
 pub fn load_bank(
+    source: &ProbeSource,
+    index: &str,
+    ordinal: usize,
+    name_hash: [u8; 16],
+    replacement_name: Option<&str>,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    data::mod_files::or_installed(&name_hash, "sound bank", || {
+        load_bank_as_read(source, index, ordinal, name_hash, replacement_name)
+    })
+}
+
+fn load_bank_as_read(
     source: &ProbeSource,
     index: &str,
     ordinal: usize,
@@ -266,6 +279,8 @@ impl Banks {
                         rate: pcm.rate,
                         loop_frames: Some((pcm.loop_start, pcm.loop_end)),
                         samples: pcm.samples.into(),
+                        // Cached by stream; the request sets its sound's bus.
+                        bus: 0,
                     });
                     used += clip
                         .as_ref()
@@ -403,6 +418,8 @@ impl Banks {
                         rate: pcm.rate,
                         loop_frames: Some((pcm.loop_start, pcm.loop_end)),
                         samples: pcm.samples.into(),
+                        // Cached by stream; the request sets its sound's bus.
+                        bus: 0,
                     });
                     self.main_decodes.0 += 1;
                     self.main_decodes.1 += started.elapsed().as_secs_f64() * 1e3;
@@ -414,6 +431,7 @@ impl Banks {
                 if !sound.looped {
                     clip.loop_frames = None;
                 }
+                clip.bus = sound.bus;
                 layers.push(clip);
             }
         }
@@ -469,6 +487,7 @@ pub fn decode_music(bytes: Vec<u8>) -> Result<Music, String> {
             rate: pcm.rate,
             loop_frames: sound.looped.then_some((pcm.loop_start, pcm.loop_end)),
             samples: pcm.samples.into(),
+            bus: sound.bus,
         },
         volume: sound.volume,
         stats,

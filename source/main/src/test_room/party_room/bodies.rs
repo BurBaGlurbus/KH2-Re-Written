@@ -2,6 +2,8 @@
 //! presenting them.
 
 use super::*;
+use crate::test_room::room_spawn::{spawn_model, spawn_skinned_model, spawn_skinned_unshadowed};
+use visual::area_fog::FogMaterial;
 
 /// Marks a member's root and its mesh parts.
 #[derive(Component)]
@@ -402,7 +404,7 @@ pub fn present(
         }
     }
     // The animation tour logs a shown pose that jumps in one tick.
-    if game.party_anim_tour {
+    if game.tours.party_anim {
         let tick = game.tick;
         let mut jumps = Vec::new();
         for (i, (p, s)) in posed.iter().zip(shown.iter_mut()).enumerate() {
@@ -434,7 +436,7 @@ pub fn present(
                     .fold(0f32, f32::max)
                     / ticks as f32;
                 let switched = s.last_serial != s.serial;
-                let limit = super::party_anim_tour::POSE_JUMP;
+                let limit = crate::test_room::party_anim_tour::POSE_JUMP;
                 if (jump > limit && switched || jump > 3. * limit)
                     && let Some(m) = game.party.get(i)
                 {

@@ -67,9 +67,6 @@ pub fn read_limited(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
 pub struct Settings {
     pub game_folder: Option<PathBuf>,
     pub manifest: Option<PathBuf>,
-    /// The user's Skate 3 Xbox 360 ISO (or extracted `default.xex`).
-    #[serde(default)]
-    pub skate3_iso: Option<PathBuf>,
     /// The quick start guide has been shown once.
     #[serde(default)]
     pub guide_seen: bool,
@@ -89,8 +86,8 @@ pub struct Settings {
     pub touch: visual::touch_settings::TouchSettings,
 }
 
-/// The quick start as it is now: the game folder, preloading, then the
-/// Skate 3 disc (2: the Skate 3 step added, so it is asked once again).
+/// The quick start as it is now: the game folder, then preloading. Raised
+/// when a step is added, so an older run is asked once again.
 pub const QUICK_START: u32 = 2;
 
 pub fn load_settings(dir: &Path) -> Settings {
@@ -106,6 +103,29 @@ pub fn save_settings(dir: &Path, settings: &Settings) -> io::Result<()> {
     let next = dir.join(format!("{SETTINGS}.new"));
     fs::write(&next, serde_json::to_vec_pretty(settings)?)?;
     fs::rename(next, dir.join(SETTINGS))
+}
+
+/// Makes the folders and files the game keeps, where they are missing: the
+/// data folder with the launcher's settings at their defaults, its `saves`
+/// folder, and the mods folder with its note and `mods.json`
+/// (`crate::mods::make_first_files`). Nothing that exists is changed. The
+/// game's own settings (`kh2fm-settings.json`) are left to the title: a
+/// missing file is how it knows to ask the keyboard layout first.
+pub fn make_first_files(dir: &Path) -> Vec<String> {
+    let mut made = Vec::new();
+    let settings = dir.join(SETTINGS);
+    if !settings.exists() && save_settings(dir, &Settings::default()).is_ok() {
+        made.push(settings.display().to_string());
+    }
+    let saves = dir.join("saves");
+    if !saves.is_dir() && fs::create_dir_all(&saves).is_ok() {
+        made.push(saves.display().to_string());
+    }
+    made.extend(crate::mods::make_first_files(
+        &crate::mods::mods_dir(),
+        &crate::mods::state_dir(),
+    ));
+    made
 }
 
 pub fn has_executable(folder: &Path) -> bool {
@@ -632,8 +652,8 @@ pub fn field_room_config(
     // KH2FM_TT_STORY=<last flag, e.g. 0x860> sets tt flags 0x800..=last
     // (default: the whole first-visit range); KH2FM_TT_AREA=<area>[:<entrance>]
     // picks Twilight Town's starting area over the saved one.
-    let story = std::env::var("KH2FM_TT_STORY")
-        .ok()
+    let story = visual::env::var("KH2FM_TT_STORY")
+        .map(str::to_owned)
         .and_then(|v| {
             let v = v.trim();
             let v = v.strip_prefix("0x").map_or_else(
@@ -643,8 +663,8 @@ pub fn field_room_config(
             (0x800..0x900).contains(&v).then_some([0x800, v])
         })
         .unwrap_or(TT_STORY);
-    let start = std::env::var("KH2FM_TT_AREA")
-        .ok()
+    let start = visual::env::var("KH2FM_TT_AREA")
+        .map(str::to_owned)
         .filter(|_| world == "tt")
         .and_then(|v| {
             let mut p = v.split(':');

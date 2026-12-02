@@ -7,10 +7,24 @@
 //! form's object entry (FUN_14040d000 → FUN_140405030). Here the same
 //! `Player` keeps its state and the kit (model, motions, PTYA set,
 //! movement record) is exchanged; the presentation respawns the model.
-use super::*;
+use super::camp_load::KINGDOM_KEY;
+use super::clip_poses::ClipPoses;
+use super::fighter::Fighter;
+use super::room_enemy::enemy_targets;
+use super::room_load::{bar_entry, ensure_attack_rows, player_params};
+use super::room_state::{Game, SoraPart, SoraRoot, WeaponPart, WeaponRoot};
+use super::{boss, character_kit, drive_fx, party_room, summon};
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use data::probe_source::ProbeSource;
 use data::{command_table, path_lookup::Library, sklt};
+use data::{model_inspection, motion, object_collision, objentry, party_records};
 use player::forms::{self, Forms};
+use player::{Action, Clips, Params, actor_physics};
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::Mutex;
+use visual::area_fog::FogMaterial;
 
 /// Test-room choices: Sora owns Valor, Wisdom, Limit, Master and Final
 /// Form, all at level 1, and has nine Drive bars, so every form can be
@@ -171,7 +185,7 @@ pub fn file_pax(library: &mut Library, path: &str) -> Option<data::object_effect
 }
 
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
-    b.get(at..at + 2).map(|w| u16::from_le_bytes([w[0], w[1]]))
+    data::bytes::u16_le(b, at)
 }
 
 impl FormSources {
@@ -506,7 +520,7 @@ impl FormSources {
         // wmst row names a second motion set) takes the form's own
         // Keyblade (FUN_1402fc630), the main one while its record is empty
         // [the original's handling of a Limit Form record was not traced].
-        let keyblades = crate::keyblade_board::Keyblades::read(
+        let keyblades = crate::keyblade_model::Keyblades::read(
             &self.went,
             &self.items,
             &self.objects,
@@ -514,7 +528,7 @@ impl FormSources {
         )?;
         // A worn body's WENT set may not name the equipped Keyblade.
         let base_keyblades = if worn {
-            crate::keyblade_board::Keyblades::read(
+            crate::keyblade_model::Keyblades::read(
                 &self.went,
                 &self.items,
                 &self.objects,
@@ -736,6 +750,7 @@ impl FormSources {
                 blade_reach: [reach0, reach1],
                 weapon_pax,
                 weapon2_pax,
+                weapon_name: model_of(weapons.main).unwrap_or_default().to_owned(),
                 weapon_bank: weapon_banks[0],
                 weapon2_bank: weapon_banks[1],
                 weapon_joint: joints.0,
@@ -775,16 +790,19 @@ impl FormSources {
                 } else if player::player_class::Class::of_object(object.object_id)
                     == player::player_class::Class::LightCycle
                 {
-                    // The rider's start, leans, crash and fragile motions.
+                    // The rider's start, leans, crash and fragile motions,
+                    // and his commands' motions.
                     use player::light_cycle::motion;
-                    vec![
+                    let mut extra = vec![
                         motion::START,
                         motion::LEAN_LEFT,
                         motion::LEAN_RIGHT,
                         motion::CRASH,
                         0x1f,
                         0x20,
-                    ]
+                    ];
+                    extra.extend(motion::COMMANDS);
+                    extra
                 } else if player::player_class::Class::of_object(object.object_id)
                     == player::player_class::Class::Merman
                 {
@@ -897,6 +915,7 @@ pub struct Change {
 /// One kit's pieces as the room keeps them while another is active.
 struct Stash {
     target_shape: Option<object_collision::Entry>,
+    head_shape: Option<object_collision::Entry>,
     params: Params,
     clips: Clips,
     poses: HashMap<(Action, bool), usize>,
@@ -909,6 +928,8 @@ struct Stash {
     /// 1's.
     weapon_pax: Option<Arc<data::object_effect::Pax>>,
     weapon2_pax: Option<Arc<data::object_effect::Pax>>,
+    /// Its slot 0 Keyblade's model name.
+    weapon_name: String,
     /// Its body shapes (kind 1) and objentry weight (+0x50; Antiform 25).
     obj_shapes: Vec<object_collision::Entry>,
     item_point: Option<object_collision::Entry>,
@@ -1659,7 +1680,7 @@ pub fn start_change(game: &mut Game, form: u8) {
     if form != 0 {
         if game.clips.drive.is_some() {
             game.sora.player.start_drive();
-            game.action_started = game.tick;
+            game.hit_state.action_started = game.tick;
         }
         d.start_load(form);
         // FUN_1403f6f80 / FUN_1403f76e0: the grey overlay, 12 frames in.
@@ -1676,7 +1697,7 @@ pub fn start_change(game: &mut Game, form: u8) {
         d.stored.extend(leaving);
     }
     d.form = form;
-    game.sound_queue.push(if form != 0 {
+    game.sound_requests.sound_queue.push(if form != 0 {
         (SE_DRIVE, "drive_start")
     } else {
         (SE_REVERT, "revert")
@@ -1752,7 +1773,9 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
                 blade: kit.blades,
                 weapon_pax: kit.weapon_pax.map(Arc::new),
                 weapon2_pax: kit.weapon2_pax.map(Arc::new),
+                weapon_name: kit.weapon_name,
                 target_shape: kit.target_shape,
+                head_shape: kit.head_shape,
                 params: kit.params,
                 clips: kit.clips,
                 poses: kit.actions.into_iter().collect(),
@@ -1770,7 +1793,8 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
     let shown = d.shown;
     d.previous_shown = shown;
     // The kit's Keyblades' own sound banks, registered by play_sounds.
-    game.pending_banks
+    game.sound_state
+        .pending_banks
         .extend(std::mem::take(&mut incoming.bank_bytes));
     // The swings' blade spheres follow the kit (the room Keyblade's map test
     // and, when there is an enemy, its hit test).
@@ -1783,34 +1807,50 @@ fn swap_kit(game: &mut Game, form: u8) -> Result<(), String> {
         .as_mut()
         .map(|rt| std::mem::replace(&mut rt.sora_body, incoming.body.clone()))
         .unwrap_or_default();
+    // A kit read without a collision list (no enemy to be hurt by) keeps
+    // the HEAD entry the room read from Sora's model.
+    let head_shape = incoming.head_shape.or(game.target_state.player_head_shape);
     let outgoing = Stash {
-        target_shape: std::mem::replace(&mut game.player_target_shape, incoming.target_shape),
+        target_shape: std::mem::replace(
+            &mut game.target_state.player_target_shape,
+            incoming.target_shape,
+        ),
+        // A kit read without a collision list (no enemy to be hurt by) keeps
+        // the HEAD entry the room read from Sora's model.
+        head_shape: std::mem::replace(&mut game.target_state.player_head_shape, head_shape),
         params: std::mem::replace(&mut game.params, incoming.params),
         clips: std::mem::replace(&mut game.clips, incoming.clips),
         poses: std::mem::replace(&mut game.poses, incoming.poses),
         clip_poses: std::mem::replace(&mut game.clip_poses, incoming.clip_poses),
         body,
-        attack: std::mem::replace(&mut game.sora_attack, incoming.attack),
+        attack: std::mem::replace(&mut game.sora_record.sora_attack, incoming.attack),
         blade,
-        weapon_pax: std::mem::replace(&mut game.weapon_pax, incoming.weapon_pax),
-        weapon2_pax: std::mem::replace(&mut game.weapon2_pax, incoming.weapon2_pax),
-        obj_shapes: std::mem::replace(&mut game.sora_obj_shapes, incoming.obj_shapes),
-        item_point: std::mem::replace(&mut game.sora_item_point, incoming.item_point),
-        weight: std::mem::replace(&mut game.sora_weight, incoming.weight),
-        keyblade_banks: std::mem::replace(&mut game.keyblade_banks, incoming.keyblade_banks),
+        weapon_pax: std::mem::replace(&mut game.body_display.weapon_pax, incoming.weapon_pax),
+        weapon2_pax: std::mem::replace(&mut game.body_display.weapon2_pax, incoming.weapon2_pax),
+        weapon_name: std::mem::replace(
+            &mut game.body_display.weapon_name,
+            incoming.weapon_name.clone(),
+        ),
+        obj_shapes: std::mem::replace(&mut game.target_state.sora_obj_shapes, incoming.obj_shapes),
+        item_point: std::mem::replace(&mut game.target_state.sora_item_point, incoming.item_point),
+        weight: std::mem::replace(&mut game.sora_record.sora_weight, incoming.weight),
+        keyblade_banks: std::mem::replace(
+            &mut game.sound_state.keyblade_banks,
+            incoming.keyblade_banks,
+        ),
         bank_bytes: Vec::new(),
     };
     let tick = game.tick;
-    let banks = game.keyblade_banks;
+    let banks = game.sound_state.keyblade_banks;
     game.event(
         serde_json::json!({"event":"keyblade_sound_banks","tick":tick,"form":form,"banks":banks}),
     );
-    game.weapon_pax_changed = true;
+    game.body_display.weapon_pax_changed = true;
     // The change swaps the player object: its new weapons start hidden
     // (FUN_1403d7c70, FUN_1403ef750).
     game.sora.player.weapon = Default::default();
     // The trail's length follows the new Keyblade's size.
-    game.trail_length = [None; 2];
+    game.fx_state.trail_length = [None; 2];
     // The new kit's attack rows (ATKP by id, sub-table 0) for the hits.
     if let Some(rt) = game.enemy.as_mut() {
         let ids: Vec<u16> = game
@@ -1849,7 +1889,7 @@ fn finish_change(game: &mut Game, abilities: Option<&[u16]>) -> Result<(), Strin
     rebuild_met_by_change(game, f);
     let airborne = change.airborne && game.sora.player.in_air();
     let action = game.sora.player.arrive(f, airborne, &game.clips);
-    game.action_started = game.tick;
+    game.hit_state.action_started = game.tick;
     let _ = action;
     let d = game.drive.as_mut().ok_or("no drive state")?;
     // The old object's effects fade with it; a revert's new object starts
@@ -1869,7 +1909,7 @@ fn finish_change(game: &mut Game, abilities: Option<&[u16]>) -> Result<(), Strin
     if f != 0 {
         d.active = true;
         if f == forms::ANTI {
-            game.sound_queue.push((SE_ANTI, "antiform"));
+            game.sound_requests.sound_queue.push((SE_ANTI, "antiform"));
         }
         let Some(d) = game.drive.as_mut() else {
             return Err("no drive state".into());
@@ -1991,7 +2031,7 @@ pub fn end_form(game: &mut Game) {
     if !p.dead() {
         let airborne = p.in_air();
         p.arrive(0, airborne, &game.clips);
-        game.action_started = game.tick;
+        game.hit_state.action_started = game.tick;
     }
     rebuild_abilities(game, None);
     let tick = game.tick;
@@ -2029,8 +2069,8 @@ pub fn show_form(game: &mut Game, form: u8) -> bool {
 /// abilities, then the form's 24 slots.
 pub fn rebuild_abilities(game: &mut Game, sora: Option<&[u16]>) {
     if let Some(s) = sora {
-        game.ability_slots = s.iter().copied().take(80).collect();
-        game.ability_slots.resize(80, 0);
+        game.sora_record.ability_slots = s.iter().copied().take(80).collect();
+        game.sora_record.ability_slots.resize(80, 0);
     }
     let form = game
         .drive
@@ -2067,9 +2107,11 @@ pub fn rebuild_abilities(game: &mut Game, sora: Option<&[u16]>) {
                 record
             })
         });
-    game.sora.player.abilities =
-        game.ability_source
-            .build_with_form(&game.ability_slots, &game.equipment, form.as_ref());
+    game.sora.player.abilities = game.sora_record.ability_source.build_with_form(
+        &game.sora_record.ability_slots,
+        &game.sora_record.equipment,
+        form.as_ref(),
+    );
     // FUN_1403c1d90 rebuilds the stat totals and the abilities together.
     game.refresh_gear();
 }
@@ -2084,7 +2126,7 @@ pub fn add_form_exp(game: &mut Game, amount: i32, sora: Option<&mut Vec<u16>>) {
     let f = d.form;
     let slots: &mut Vec<u16> = match sora {
         Some(s) => s,
-        None => &mut game.ability_slots,
+        None => &mut game.sora_record.ability_slots,
     };
     let src = Arc::clone(&d.src);
     let ups = d.forms.add_exp(f, amount, &src.fmlv, slots, false);
@@ -2109,7 +2151,9 @@ pub fn add_form_exp(game: &mut Game, amount: i32, sora: Option<&mut Vec<u16>>) {
             owner: 0xff,
         });
     }
-    game.sound_queue.push((SE_FORM_LEVEL, "form_level"));
+    game.sound_requests
+        .sound_queue
+        .push((SE_FORM_LEVEL, "form_level"));
     let tick = game.tick;
     game.event(
         serde_json::json!({"event":"form_level","tick":tick,"form":f,
@@ -2161,7 +2205,7 @@ pub fn rebuild_weapons(game: &mut Game) {
                             if !p.dead() && form == 0 {
                                 let airborne = p.in_air();
                                 p.arrive(0, airborne, &game.clips);
-                                game.action_started = game.tick;
+                                game.hit_state.action_started = game.tick;
                             }
                             let outfit = game.drive.as_ref().and_then(|d| d.outfit);
                             game.event(
@@ -2240,8 +2284,8 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
     // The magic tour casts in a form (`--magic-form`).
     // Antiform comes from the roll: Light & Darkness (chance 100) on a
     // Valor request in battle.
-    if game.magic_tour && game.magic_form != 0 {
-        let anti = game.magic_form == forms::ANTI;
+    if game.tours.magic && game.unattended.magic_form != 0 {
+        let anti = game.unattended.magic_form == forms::ANTI;
         // (Antiform waits for the enemy placed at tick 60: the battle.)
         let at = if anti { 70 } else { 10 };
         let tick = game.tick;
@@ -2252,7 +2296,11 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
             game.sora.player.abilities.set(forms::LIGHT_AND_DARKNESS);
         }
         if tick == at {
-            d.request = Some(if anti { forms::VALOR } else { game.magic_form });
+            d.request = Some(if anti {
+                forms::VALOR
+            } else {
+                game.unattended.magic_form
+            });
         }
         // [Tour setup] The form's time stays full: the tour outlasts it.
         if d.active {
@@ -2261,7 +2309,7 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
         }
     }
     // [Test] `--soak`: a form in turn, each held then reverted.
-    if game.soak {
+    if game.unattended.soak {
         if let Some(form) = super::soak_tour::form_request(game.tick) {
             if form != 0 {
                 game.sora.player.drive.refill();
@@ -2273,12 +2321,12 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
             g.time = g.max_time;
         }
     }
-    if game.autoplay.is_some()
+    if game.unattended.autoplay.is_some()
         && game.ability_tour.is_none()
-        && !game.magic_tour
-        && !game.sephiroth_tour
+        && !game.tours.magic
+        && !game.tours.sephiroth
         && game.outfit_tour.is_none()
-        && !(game.enemy_battle_tour && super::drive_tour::enabled())
+        && !(game.tours.enemy_battle && super::drive_tour::enabled())
     {
         use player::limit_form::{INFINITY, STRIKE_RAID};
         match game.tick {
@@ -2290,7 +2338,7 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
             _ => {}
         }
     }
-    if game.limit_form_tour {
+    if game.tours.limit_form {
         let tick = game.tick;
         if super::limit_form_tour::place(tick) {
             game.sora.player.mp.cur = game.sora.player.mp.max;
@@ -2309,7 +2357,7 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
         // close in front of it as it opens.
         let window = super::limit_form_tour::COUNTER;
         if tick == window.start || tick == window.end {
-            game.cheats.enemy_frozen = tick == window.end;
+            game.unattended.cheats.enemy_frozen = tick == window.end;
         }
         if tick == window.start
             && let Some(rt) = game.enemy.as_ref()
@@ -2444,7 +2492,7 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
     // FUN_1403d83e0), so a limit that empties the time plays out first.
     if game.sora.player.drive.time <= 0.
         && !game.sora.player.dead()
-        && game.party_limit.is_none()
+        && game.limits.party_limit.is_none()
         && game.sora.player.can_command(&game.clips)
     {
         start_change(game, 0);
@@ -2476,28 +2524,48 @@ pub struct SecondHand;
 #[derive(Component)]
 pub struct SecondPart(usize);
 
+/// `present`'s system parameters.
+#[derive(SystemParam)]
+pub struct PresentParams<'w, 's> {
+    commands: Commands<'w, 's>,
+    game: ResMut<'w, Game>,
+    roots: Query<'w, 's, Entity, With<SoraRoot>>,
+    hands: Query<'w, 's, Entity, (With<WeaponRoot>, Without<SoraRoot>)>,
+    parts: Query<'w, 's, Entity, ModelParts>,
+    seconds:
+        Query<'w, 's, (Entity, &'static mut Transform, &'static mut Visibility), With<SecondHand>>,
+    second_parts: Query<'w, 's, (&'static SecondPart, &'static Mesh3d)>,
+    second_skins:
+        Query<'w, 's, &'static mut visual::skin::SkinPose, (With<SecondHand>, Without<SoraRoot>)>,
+    meshes: ResMut<'w, Assets<Mesh>>,
+    materials: ResMut<'w, Assets<FogMaterial>>,
+    images: ResMut<'w, Assets<Image>>,
+    imported: Query<'w, 's, Entity, With<crate::imported_model::ImportedPart>>,
+}
+
 /// Rebuilds Sora's model after a kit swap, and poses the second Keyblade.
-#[allow(clippy::too_many_arguments)]
-pub fn present(
-    mut commands: Commands,
-    mut game: ResMut<Game>,
-    roots: Query<Entity, With<SoraRoot>>,
-    hands: Query<Entity, (With<WeaponRoot>, Without<SoraRoot>)>,
-    parts: Query<Entity, ModelParts>,
-    mut seconds: Query<(Entity, &mut Transform, &mut Visibility), With<SecondHand>>,
-    second_parts: Query<(&SecondPart, &Mesh3d)>,
-    mut second_skins: Query<&mut visual::skin::SkinPose, (With<SecondHand>, Without<SoraRoot>)>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<FogMaterial>>,
-    mut images: ResMut<Assets<Image>>,
-) {
+pub fn present(params: PresentParams) {
+    let PresentParams {
+        mut commands,
+        mut game,
+        roots,
+        hands,
+        parts,
+        mut seconds,
+        second_parts,
+        mut second_skins,
+        mut meshes,
+        mut materials,
+        mut images,
+        imported,
+    } = params;
     let Some(form) = game.drive.as_mut().and_then(|d| d.respawn.take()) else {
         // The second Keyblade follows slot 1's joint.
         let clip = game.poses[&game.sora.player.pose_key()];
         let frame = game.sora.player.motion_frame(&game.clips) as usize;
         let cp = &game.clip_poses[clip];
         let hands = &cp.weapon2;
-        if game.weapon2_skinned {
+        if game.body_display.weapon2_skinned {
             if let Some(bones) = cp.weapon_bones(1, frame)
                 && let Ok(mut pose) = second_skins.single_mut()
                 && pose.matrices.len() == bones.len()
@@ -2509,7 +2577,7 @@ pub fn present(
             && let Some(pose) = cp.weapon_frame(1, frame)
         {
             for (part, handle) in &second_parts {
-                let positions = game.weapon2_indices[part.0]
+                let positions = game.body_display.weapon2_indices[part.0]
                     .iter()
                     .map(|&i| pose[i as usize].to_array());
                 visual::room::set_positions(&mut meshes, &handle.0, positions);
@@ -2519,7 +2587,10 @@ pub fn present(
             if let Some(m) = hands.get(frame.min(hands.len().saturating_sub(1))) {
                 *t = Transform::from_matrix(*m);
             }
-            *v = if game.sora.player.weapon.shown && !hands.is_empty() {
+            *v = if game.sora.player.weapon.shown
+                && !hands.is_empty()
+                && !crate::mods::code::hides_weapon()
+            {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden
@@ -2536,8 +2607,14 @@ pub fn present(
     for (e, ..) in &seconds {
         commands.entity(e).despawn();
     }
+    for e in &imported {
+        commands.entity(e).despawn();
+    }
     let g = &mut *game;
     let Some(d) = g.drive.as_ref() else { return };
+    // A mod's own model for the Keyblade in the main hand.
+    let user_model = crate::mods::item_model(d.main_weapon);
+    let mut imported_log = None;
     let Some((actor, weapon, weapon2)) = d.models.get(&form) else {
         return;
     };
@@ -2632,6 +2709,28 @@ pub fn present(
         if k == 0 {
             weapon_skinned = skinned.is_some();
             weapon_rigid = skinned.unwrap_or_default();
+            if let Some((model, place)) = &user_model {
+                // The game's model stays for its joints, hidden; the
+                // user's is drawn in the hand.
+                for (_, entity) in &spawned {
+                    if let Some(entity) = entity {
+                        commands.entity(*entity).insert(Visibility::Hidden);
+                    }
+                }
+                crate::imported_model::spawn(
+                    &mut commands,
+                    model,
+                    place,
+                    h,
+                    None,
+                    &mut meshes,
+                    &mut materials,
+                    &mut images,
+                );
+                imported_log = Some(serde_json::json!({"event":"imported_weapon",
+                    "item":d.main_weapon,"parts":model.parts.len(),
+                    "triangles":model.triangles()}));
+            }
         } else {
             weapon2_skinned = skinned.is_some();
         }
@@ -2650,23 +2749,25 @@ pub fn present(
             }
         }
     }
-    g.part_indices = part_indices;
-    g.sora_skinned = skinned;
-    g.weapon_indices = weapon_indices;
-    g.weapon2_indices = weapon2_indices;
-    g.weapon_skinned = weapon_skinned;
-    g.weapon2_skinned = weapon2_skinned;
-    g.weapon_rigid = weapon_rigid;
+    g.body_display.part_indices = part_indices;
+    g.body_display.sora_skinned = skinned;
+    g.body_display.weapon_indices = weapon_indices;
+    g.body_display.weapon2_indices = weapon2_indices;
+    g.body_display.weapon_skinned = weapon_skinned;
+    g.body_display.weapon2_skinned = weapon2_skinned;
+    g.body_display.weapon_rigid = weapon_rigid;
     g.display = pose;
-    g.display_bones.clear();
-    g.blend_from_bones.clear();
-    g.weapon_display = weapon_pose;
-    g.blend_from = None;
-    g.display_joints.clear();
-    g.blend_from_joints.clear();
-    g.display_chains.clear();
-    g.blend_from_chains.clear();
-    g.shown_action = None;
+    g.pose_display.display_bones.clear();
+    g.pose_display.blend_from_bones.clear();
+    g.pose_display.blend_from = None;
+    g.pose_display.display_joints.clear();
+    g.pose_display.blend_from_joints.clear();
+    g.pose_display.display_chains.clear();
+    g.pose_display.blend_from_chains.clear();
+    g.pose_display.shown_action = None;
+    if let Some(log) = imported_log {
+        g.event(log);
+    }
 }
 
 /// Wisdom Form's Shoot: frame trigger 1 of the attack motion fires a
@@ -2680,9 +2781,9 @@ pub fn shots(game: &mut Game) {
         drive,
         sora: Fighter { player, .. },
         clips,
+        fx_state: crate::test_room::room_state::FxState { fx_queue, .. },
         magic,
         enemy,
-        fx_queue,
         ..
     } = game;
     let (Some(d), Some(m)) = (drive.as_mut(), magic.as_mut()) else {
@@ -2775,7 +2876,7 @@ pub fn party_visibility(
                 .any(|&(i, frames)| i == root.0 && frames >= PARTY_FADE)
         }) || summon::hides_member(&game, root.0, game.tick)
             || game
-                .party_limit
+                .limits.party_limit
                 .as_ref()
                 .is_some_and(|r| r.hides(root.0, game.tick))
             // Not in the world's party row (party_room::follow_party_table).
@@ -2798,7 +2899,7 @@ const PARTY_FADE: u32 = 16;
 /// trigger frame passed this tick starts that element of the shown kit's
 /// PAX, bound to him.
 pub fn motion_effects(game: &mut Game) {
-    let key = (game.action_started, game.sora.player.action);
+    let key = (game.hit_state.action_started, game.sora.player.action);
     let frame = game.sora.player.frame;
     let clip = game.sora.player.clip(&game.clips);
     let dash = game.sora.player.quick_run_effect.take();
@@ -2847,7 +2948,7 @@ pub fn limit_tick(game: &mut Game) {
         return;
     }
     let Some(cmd) = request else { return };
-    if game.party_limit.is_some() {
+    if game.limits.party_limit.is_some() {
         return;
     }
     let cost = d.src.commands.get(&cmd).map_or(0, |r| r.cost);
@@ -2858,7 +2959,7 @@ pub fn limit_tick(game: &mut Game) {
     let tick = game.tick;
     match super::party_limit::start(game, cmd, tick) {
         Ok(()) => {
-            game.action_started = tick;
+            game.hit_state.action_started = tick;
             if let Some(d) = game.drive.as_mut() {
                 d.limit_running = true;
             }
@@ -2892,6 +2993,7 @@ pub fn thrown_keyblade(
     mut last: Local<Option<(Vec3, Vec3)>>,
 ) {
     let Some((at, axes)) = game
+        .limits
         .party_limit
         .as_ref()
         .and_then(|r| r.thrown_weapon())
@@ -3095,7 +3197,7 @@ fn world_players(game: &mut Game) {
         game.sora.player.swim = Default::default();
     }
     game.sora.player.swim.vertical = super::world_player_tour::vertical(game)
-        .unwrap_or_else(|| player::merman::vertical(game.pad.held));
+        .unwrap_or_else(|| player::merman::vertical(game.input_queues.pad.held));
     // The Light Cycle's rider (YS::TRPLAYER) rides on PRTY 54's speeds; the
     // init plays motion 0x2c.
     let cycle = game.drive.as_ref().and_then(|d| {
@@ -3107,12 +3209,22 @@ fn world_players(game: &mut Game) {
     if riding != game.sora.player.cycle_tuning.is_some()
         && let Some(t) = cycle.or(game.sora.player.cycle_tuning)
     {
+        let tick = game.tick;
         let Game { sora, clips, .. } = &mut *game;
         sora.player.cycle_tuning = cycle;
         sora.player.cycle = player::light_cycle::Cycle::start(&t);
-        if riding {
-            sora.player
-                .play_motion(player::light_cycle::motion::START, 0., clips);
+        if riding
+            && sora
+                .player
+                .play_motion(player::light_cycle::motion::START, 0., clips)
+        {
+            // TRPLAYER's init plays 0x2c as the place loads (FUN_140402fe0),
+            // so it runs beside the race's start event. The rider's kit is
+            // built while the place plays, so a late body starts the motion
+            // as far in as the place has run [I], and rides when the event
+            // ends, as the original's does.
+            let end = sora.player.clip(clips).end;
+            sora.player.frame = (tick as u32).min(end);
         }
     }
     // Slot 22's motion 0x1e, then the game over (FUN_1403fcd20).

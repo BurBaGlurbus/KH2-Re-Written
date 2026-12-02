@@ -11,9 +11,14 @@
 //!
 //! It only adds: nothing held is taken away, so running it again (each
 //! sandbox room start does) changes nothing but used-up stock.
-use super::*;
+use super::camp_load::{ELEMENT_ITEMS, KINGDOM_KEY};
+use super::camp_menu::CampRes;
+use super::room_state::Game;
+use super::{ability_inventory, debug_menu, drive_room, party_room};
+use bevy::prelude::*;
 use data::item_table::Item;
 use player::party_members;
+use std::sync::Arc;
 
 /// Stock counts the grant tops up to: consumables and materials as many as
 /// the camp holds, armor and accessories one for each party slot, weapons
@@ -96,9 +101,13 @@ fn forms(game: &mut Game) -> usize {
                 }
             }
         }
-        let ups = d
-            .forms
-            .add_exp(f, FORM_EXP, &src.fmlv, &mut game.ability_slots, false);
+        let ups = d.forms.add_exp(
+            f,
+            FORM_EXP,
+            &src.fmlv,
+            &mut game.sora_record.ability_slots,
+            false,
+        );
         raised += ups.len();
     }
     raised
@@ -108,22 +117,22 @@ fn forms(game: &mut Game) -> usize {
 /// own copy of Sora's slots and the stock).
 pub fn grant(game: &mut Game, mut camp: Option<&mut CampRes>) -> Granted {
     let mut out = Granted::default();
-    let Some(src) = game.party_reload.clone() else {
+    let Some(src) = game.party_state.party_reload.clone() else {
         return out;
     };
-    if game.ability_slots.len() < 80 {
-        game.ability_slots.resize(80, 0);
+    if game.sora_record.ability_slots.len() < 80 {
+        game.sora_record.ability_slots.resize(80, 0);
     }
     out.forms = forms(game);
     // Sora: the development inventory with the bonus levels' abilities; the
     // plain one if the whole set no longer fits his 80 slots.
     let full = ability_inventory::load_full(&src.items, &src.battle)
         .map(|i| i.slots)
-        .unwrap_or_else(|_| game.ability_source.inventory.slots.clone());
-    out.sora = ability_inventory::add_missing(&mut game.ability_slots, &full, 80);
+        .unwrap_or_else(|_| game.sora_record.ability_source.inventory.slots.clone());
+    out.sora = ability_inventory::add_missing(&mut game.sora_record.ability_slots, &full, 80);
     if let Some(c) = camp.as_deref_mut() {
-        c.ability_slots.clone_from(&game.ability_slots);
-        let cost = ability_inventory::ap_cost(&game.ability_slots, &src.items);
+        c.ability_slots.clone_from(&game.sora_record.ability_slots);
+        let cost = ability_inventory::ap_cost(&game.sora_record.ability_slots, &src.items);
         c.source.numbers.ap = c.source.numbers.ap.max(cost);
     }
     // The party in the field and the world's reserve.
@@ -131,13 +140,14 @@ pub fn grant(game: &mut Game, mut camp: Option<&mut CampRes>) -> Granted {
         let character = game.party[i].kind.character;
         out.members += member(&mut game.party[i].save, character, &src);
         let m = &mut game.party[i];
-        m.abilities = party_room::member_abilities(&game.ability_source, &m.save);
+        m.abilities = party_room::member_abilities(&game.sora_record.ability_source, &m.save);
     }
-    if let Some(r) = game.reserve.as_mut() {
+    if let Some(r) = game.party_state.reserve.as_mut() {
         out.members += member(&mut r.save, r.character, &src);
     }
     // The stock, raised to its counts (never lowered).
     let charms: Vec<u16> = game
+        .limits
         .second_deck
         .as_ref()
         .map(|sd| sd.summons.iter().map(|s| s.charm).collect())
@@ -169,7 +179,7 @@ pub fn grant(game: &mut Game, mut camp: Option<&mut CampRes>) -> Granted {
             c.stock.insert(item.id, want);
         }
     }
-    let slots = game.ability_slots.clone();
+    let slots = game.sora_record.ability_slots.clone();
     drive_room::rebuild_abilities(game, Some(&slots));
     let tick = game.tick;
     game.event(

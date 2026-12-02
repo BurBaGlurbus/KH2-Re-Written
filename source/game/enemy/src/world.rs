@@ -307,10 +307,19 @@ pub struct Teamwork {
     /// The mission's life (DAT_142a0ff68 and its +4 bits), which gates the
     /// table-4 natives.
     pub life: MissionLife,
-    /// Warning sounds the widgets asked for (FUN_1401de0c0, bank 0), for
-    /// the host to play.
+    /// Warning sounds the widgets asked for (FUN_1401de0c0, bank 0) and the
+    /// scripts' system sounds (0:65, FUN_1401df790 category 2), for the
+    /// host to play.
     pub sounds: Vec<i32>,
+    /// The save's munny (+0x2440) as the host last handed it over, for the
+    /// sheet natives 1:261 and 1:280.
+    pub munny: u32,
+    /// A new munny total a script made (1:280), for the host to keep.
+    pub munny_set: Option<u32>,
 }
+
+/// The munny cap FUN_140302470 holds the save to.
+pub const MUNNY_CAP: u32 = 999_999;
 
 /// The mission object's existence and its +4 bits as the table-4 natives
 /// see them. Most natives act only while a mission exists
@@ -425,6 +434,10 @@ pub struct Timer {
     /// FUN_1403fa560). [O] The timer's warning sound (+0x34) is 0 from its
     /// record and no native sets it, so the warning is silent.
     pub warned: bool,
+    /// How many times the warning slot has asked the clock's readout for
+    /// its warning look (FUN_1403fa560 -> FUN_14017aef0, on every call,
+    /// whatever bit 3 holds). The readout takes the look when this moves.
+    pub warn_looks: u32,
 }
 
 /// The clock's time-up signal (FUN_1401571b0).
@@ -536,6 +549,31 @@ pub struct Gauge {
 
 /// Signals a gauge raises (FUN_1403fa310): 0x88 when it runs out, 0x89
 /// when it fills.
+impl Teamwork {
+    /// `trap_teamwork_alloc`'s store: the block of `bytes` under `key`, made
+    /// zeroed when no one asked for it yet; whether it was new.
+    pub fn block(&mut self, key: i32, bytes: u32) -> (u32, bool) {
+        if let Some(&h) = self.keys.get(&key) {
+            return (h, false);
+        }
+        let at = self.words.len() as u32 * 4;
+        self.words
+            .extend(std::iter::repeat_n(0, bytes.div_ceil(4).max(1) as usize));
+        let handle = TEAMWORK_HANDLES + at;
+        self.keys.insert(key, handle);
+        (handle, true)
+    }
+
+    /// The word at byte `offset` of the block under `key` (made as
+    /// [`Teamwork::block`] makes it), for a host that stands in for a script
+    /// sharing it (the final ride's vehicle, B_EX270_SIDECAR's `W0`).
+    pub fn block_word(&mut self, key: i32, bytes: u32, offset: u32) -> Option<&mut u32> {
+        let (handle, _) = self.block(key, bytes);
+        let i = (handle.checked_sub(TEAMWORK_HANDLES)? + offset) / 4;
+        self.words.get_mut(i as usize)
+    }
+}
+
 pub const GAUGE_EMPTY: i32 = 0x88;
 pub const GAUGE_FULL: i32 = 0x89;
 
@@ -845,6 +883,7 @@ impl Teamwork {
     pub fn warn_timer(&mut self, index: i32) {
         let t = &mut self.timer;
         if index == 0 && t.defined {
+            t.warn_looks = t.warn_looks.wrapping_add(1);
             warning_on(&mut t.warned, t.shown, 0, &mut self.sounds);
         }
     }
@@ -1017,6 +1056,9 @@ pub struct Vacuum {
 
 /// Vacuum handles are 16 bytes apart from here.
 pub const VACUUM_HANDLES: u32 = script::EXTERN_SEGMENT + 0x0900_0000;
+/// The message windows `message_open` (1:32) makes: one handle each, in
+/// order (the window is the host's).
+pub const MESSAGE_HANDLES: u32 = script::EXTERN_SEGMENT + 0x0c00_0000;
 
 /// FUN_1403f9130 (summed into an object's movement by FUN_1403b89a0): the
 /// pull of every vacuum on an object at `position` of objentry type
@@ -1100,6 +1142,124 @@ pub struct Place {
     pub area: u8,
     pub entrance: u8,
     pub programs: [i16; 3],
+}
+
+/// The game's progress flags (DAT_1409ab5c0..) as the host last handed them
+/// over, and the flags scripts set since (0:14 FUN_14041db40 ->
+/// FUN_14039afc0), for the host to set with their scripts.
+static PROGRESS: std::sync::Mutex<(Vec<u32>, Vec<u32>)> =
+    std::sync::Mutex::new((Vec::new(), Vec::new()));
+
+/// FUN_14039a980's word and bit: 8 words a world (`flag >> 10`).
+fn progress_word(flag: u32) -> (usize, u32) {
+    let world = (flag as i32 >> 10).max(0) as usize;
+    (
+        world * 8 + ((flag & 0x3ff) >> 5) as usize,
+        1 << (flag & 0x1f),
+    )
+}
+
+/// The control-off bits (DAT_142a171e8, one per object type; 8 words): set
+/// and cleared by FUN_1403bf2c0 / FUN_1403bf2e0, which `func_obj_control_off`
+/// / `_on` reach from every script world, and emptied at an area's start
+/// (FUN_1403bf810 from FUN_14039ca10). One store for the whole game, like the
+/// executable's array.
+static CONTROL_OFF: std::sync::Mutex<[u32; 8]> = std::sync::Mutex::new([0; 8]);
+
+/// Whether control bit `index` is off (FUN_1403bfa40's first term: Sora's
+/// own index is 0, FUN_1403b5dc0 answering 0 for the player class).
+pub fn control_off_test(index: u32) -> bool {
+    CONTROL_OFF.lock().is_ok_and(|c| {
+        c.get((index >> 5) as usize)
+            .is_some_and(|w| w >> (index & 31) & 1 != 0)
+    })
+}
+
+/// Sora's +0x124 as the scripts left it (`obj_set_flag` / `obj_reset_flag`
+/// 32..63 on him), for the host: bit 21 shuts his follow gate
+/// (FUN_1403bfa40).
+static PLAYER_STATE_WORD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn set_player_state_word(word: u32) {
+    PLAYER_STATE_WORD.store(word, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether Sora's +0x124 bit `bit` is set by a script.
+pub fn player_state_bit(bit: u32) -> bool {
+    PLAYER_STATE_WORD.load(std::sync::atomic::Ordering::Relaxed) >> bit & 1 != 0
+}
+
+/// FUN_1403bf2c0 / FUN_1403bf2e0 called by the engine itself (an event's
+/// start and end, a talk's): control bit `index` off or back on.
+pub fn set_control_off(index: u32, off: bool) {
+    if let Ok(mut c) = CONTROL_OFF.lock()
+        && let Some(word) = c.get_mut((index >> 5) as usize)
+    {
+        let bit = 1u32 << (index & 31);
+        if off {
+            *word |= bit;
+        } else {
+            *word &= !bit;
+        }
+    }
+}
+
+/// FUN_1403bf810: every control bit back on (an area starts).
+pub fn clear_control_off() {
+    if let Ok(mut c) = CONTROL_OFF.lock() {
+        *c = [0; 8];
+    }
+    // A new area makes Sora anew: the scripts' state bits on him go.
+    set_player_state_word(0);
+}
+
+/// The host hands the scripts the progress flags (every tick it keeps them).
+pub fn set_progress_words(words: &[u32]) {
+    if let Ok(mut p) = PROGRESS.lock() {
+        p.0.clear();
+        p.0.extend_from_slice(words);
+    }
+}
+
+/// FUN_14039a980 on the handed-over flags (0xffff is never set).
+pub fn progress_test(flag: u32) -> bool {
+    if flag == 0xffff {
+        return false;
+    }
+    let (w, bit) = progress_word(flag);
+    PROGRESS
+        .lock()
+        .is_ok_and(|p| p.0.get(w).is_some_and(|v| v & bit != 0))
+}
+
+/// 0:14: the flag is set for the scripts at once and queued for the host.
+pub fn progress_request(flag: u32) {
+    if flag == 0xffff {
+        return;
+    }
+    let (w, bit) = progress_word(flag);
+    if let Ok(mut p) = PROGRESS.lock() {
+        if p.0.len() <= w {
+            p.0.resize(w + 1, 0);
+        }
+        p.0[w] |= bit;
+        p.1.push(flag);
+    }
+}
+
+/// Word `index` of the handed-over progress flags (0 past their end).
+pub fn progress_word_value(index: usize) -> u32 {
+    PROGRESS
+        .lock()
+        .map_or(0, |p| p.0.get(index).copied().unwrap_or(0))
+}
+
+/// The flags scripts set since the last call.
+pub fn take_progress_requests() -> Vec<u32> {
+    PROGRESS
+        .lock()
+        .map(|mut p| std::mem::take(&mut p.1))
+        .unwrap_or_default()
 }
 
 /// The current place (0x140717008), which `area_battle_set` (FUN_14042e390)
@@ -1232,6 +1392,9 @@ pub struct World {
     /// a script searches for its character ([`Env::partner`]); the host
     /// places it every tick.
     pub partner_proxy: Option<ObjId>,
+    /// Stand-ins for the party members after the first (list entry, object),
+    /// made when a script asks for one (`friend_get`); the host places them.
+    pub member_proxies: Vec<(u32, ObjId)>,
     /// Stand-ins for the weapons (+0xd60 slots) of Sora and the partner
     /// stand-in, made when a script asks for one (`party_get_weapon`):
     /// owner, slot, object.
@@ -1264,6 +1427,13 @@ pub struct World {
     pub lights: Vec<Option<Light>>,
     /// The vacuums scripts made, by handle slot.
     pub vacuums: Vec<Option<Vacuum>>,
+    /// The message windows scripts opened (1:32), for their handles.
+    pub messages_opened: u32,
+    /// `obj_motion_sync` (1:126, FUN_1403c8e90): (leader, follower) pairs.
+    /// A follower's motion player sits on its leader's list (+0xd8 .. +0xe0,
+    /// linked by +0xe8), and starts the motion its leader starts
+    /// (FUN_1403c8cd0). `obj_motion_unsync` (1:236) takes it off.
+    pub motion_syncs: Vec<(ObjId, ObjId)>,
     /// Duck Flare's flare pool (`flare_init`, DAT_142b59670).
     pub flares: Option<crate::traps::flare::Pool>,
     /// Trinity Limit's shot pool (`trinity_shot_init`, DAT_142b596d0).
@@ -1302,8 +1472,11 @@ pub struct World {
     pub hit_mark: [[f32; 4]; 2],
     /// DAT_142a11400 bits scripts set (see [`status`]).
     pub status: u32,
-    /// Enemy units (spawn groups) scripts disabled (`unit_disable`).
-    pub units_disabled: std::collections::BTreeSet<u32>,
+    /// `unit_enable` / `unit_disable` calls in order: (spawn point id,
+    /// enabled). The host applies them to its area's point table
+    /// (FUN_140431000 / FUN_140430ff0 clear or set bit 0 of the first
+    /// spawn object whose point id matches, DAT_142ae8134 + 0x58 * i).
+    pub unit_requests: Vec<(u32, bool)>,
     /// Captures made so far (`obj_motion_capture` hands out the count).
     pub captures: i32,
     /// The C library's `rand()` state (the route start position and direction
@@ -1329,7 +1502,14 @@ pub struct World {
     /// (`obj_set_dir`), for the host to carry out after the tick. Until then
     /// his stand-in keeps them instead of taking the host's again.
     pub player_placed: Option<crate::sysobj::Vec3>,
+    /// The same for the party members' stand-ins: list entry and place.
+    pub members_placed: Vec<(u32, crate::sysobj::Vec3)>,
+    /// And their headings (`obj_set_dir` on a member's stand-in).
+    pub members_faced: Vec<(u32, f32)>,
     pub player_faced: Option<f32>,
+    /// `obj_sysjump` on Sora (1:128): the upward speed his fall starts at,
+    /// for the host to carry out.
+    pub player_sysjump: Option<f32>,
     /// The limit hover's spec (DAT_142b59470, `obj_limit_hover_set_spec`):
     /// walk, run, turn, steering inertia, fast and slow inertia, the speed
     /// between them, hover height and climb speed.
@@ -1390,6 +1570,7 @@ impl Default for World {
             bg_hidden: 0,
             player_proxy: Some(Box::new(Object::bare(PLAYER_OBJECT))),
             partner_proxy: None,
+            member_proxies: Vec::new(),
             weapon_proxies: Vec::new(),
             capture_holds: Default::default(),
             camera_event: None,
@@ -1402,6 +1583,8 @@ impl Default for World {
             appear_depth: 0,
             lights: Vec::new(),
             vacuums: Vec::new(),
+            messages_opened: 0,
+            motion_syncs: Vec::new(),
             flares: None,
             shots: None,
             laser: None,
@@ -1418,7 +1601,7 @@ impl Default for World {
             engine_rng: Lcg::default(),
             hit_mark: [[0.; 4]; 2],
             status: 0,
-            units_disabled: Default::default(),
+            unit_requests: Vec::new(),
             ring_counter: 0,
             crt_seed: 1,
             captures: 0,
@@ -1428,7 +1611,10 @@ impl Default for World {
             mission: MissionState::default(),
             player_scripted: false,
             player_placed: None,
+            members_placed: Vec::new(),
+            members_faced: Vec::new(),
             player_faced: None,
+            player_sysjump: None,
             hover_spec: [0.; 9],
             patn: Vec::new(),
             sheets: None,
@@ -1443,6 +1629,10 @@ impl World {
         if id == PLAYER_OBJECT && !self.player_scripted {
             self.player_placed = Some(p);
         }
+        if let Some(n) = self.member_of(id) {
+            self.members_placed.retain(|&(m, _)| m != n);
+            self.members_placed.push((n, p));
+        }
     }
 
     /// A trap turned object `id`; the same for Sora's heading.
@@ -1450,6 +1640,22 @@ impl World {
         if id == PLAYER_OBJECT && !self.player_scripted {
             self.player_faced = Some(yaw);
         }
+        if let Some(n) = self.member_of(id) {
+            self.members_faced.retain(|&(m, _)| m != n);
+            self.members_faced.push((n, yaw));
+        }
+    }
+
+    /// The party list entry object `id` stands in for (`friend_get`'s
+    /// stand-ins), if any.
+    pub fn member_of(&self, id: ObjId) -> Option<u32> {
+        if self.partner_proxy == Some(id) {
+            return Some(0);
+        }
+        self.member_proxies
+            .iter()
+            .find(|&&(_, o)| o == id)
+            .map(|&(n, _)| n)
     }
 
     /// The C library's `rand()` (Microsoft's generator): 15 bits.
@@ -1481,7 +1687,27 @@ impl World {
     /// with its character, where the host has it. [U] What scripts do to it
     /// (moves, motions, hooks) does not reach the member.
     pub fn partner_stand_in(&mut self, at: crate::sysobj::Vec3, yaw: f32, character: u16) -> ObjId {
-        if let Some(id) = self.partner_proxy
+        self.member_stand_in(0, at, yaw, character)
+    }
+
+    /// Party list entry `n`'s stand-in: the first is
+    /// [`Self::partner_proxy`], the others [`Self::member_proxies`].
+    pub fn member_stand_in(
+        &mut self,
+        n: u32,
+        at: crate::sysobj::Vec3,
+        yaw: f32,
+        character: u16,
+    ) -> ObjId {
+        let kept = if n == 0 {
+            self.partner_proxy
+        } else {
+            self.member_proxies
+                .iter()
+                .find(|&&(m, _)| m == n)
+                .map(|&(_, id)| id)
+        };
+        if let Some(id) = kept
             && let Some(Some(o)) = self.objects.get_mut(id as usize)
         {
             o.sys.position = at;
@@ -1500,7 +1726,12 @@ impl World {
             self.objects.resize_with(id as usize + 1, || None);
         }
         self.objects[id as usize] = Some(Box::new(o));
-        self.partner_proxy = Some(id);
+        if n == 0 {
+            self.partner_proxy = Some(id);
+        } else {
+            self.member_proxies.retain(|&(m, _)| m != n);
+            self.member_proxies.push((n, id));
+        }
         id
     }
 
@@ -1583,6 +1814,7 @@ impl World {
                     return;
                 }
                 sys.capture = None;
+                sys.capture_held = Some(u32::MAX);
                 sys.motion.flags.word &= !(1 << 14);
                 sys.motion.flags.word |= crate::motion::flag::ENDED;
             }
@@ -1661,18 +1893,15 @@ impl World {
             // builds its matrix on its holder's: code 0x4002 is the
             // holder's model matrix (+0x808, FUN_1403b50f0: the one its own
             // bones hang from, and the one a camera event of a type other
-            // than 2 is based on). [I] Carried out for a friend on Sora's
+            // than 2 is based on). [I] Carried out for an object on Sora's
             // own frame (codes 0x4000 and 0x4002, where the summons ride
-            // him): it takes his heading, so its motion plays in the frame
-            // his own model is drawn in. Its `appear` motion and that
-            // event's camera then agree: Stitch's, Peter Pan's and Chicken
-            // Little's cameras look at where the model is. A bone's own
-            // turn is the host's and is not read.
-            if object.friend.is_some()
-                && a.to == PLAYER_OBJECT
-                && a.flags & 2 == 0
-                && matches!(a.bone, 0x4000 | 0x4002)
-            {
+            // him and the Surveillance Robot holds him in Snag): it takes
+            // his heading, so its motion plays in the frame his own model is
+            // drawn in. A summon's `appear` motion and that event's camera
+            // then agree: Stitch's, Peter Pan's and Chicken Little's cameras
+            // look at where the model is. A bone's own turn is the host's
+            // and is not read.
+            if a.to == PLAYER_OBJECT && a.flags & 2 == 0 && matches!(a.bone, 0x4000 | 0x4002) {
                 object.sys.yaw = env.player_yaw();
             }
         }
@@ -1839,15 +2068,7 @@ impl World {
         let Ok(mut team) = self.teamwork.lock() else {
             return (0, false);
         };
-        if let Some(&h) = team.keys.get(&key) {
-            return (h, false);
-        }
-        let at = team.words.len() as u32 * 4;
-        team.words
-            .extend(std::iter::repeat_n(0, bytes.div_ceil(4).max(1) as usize));
-        let handle = TEAMWORK_HANDLES + at;
-        team.keys.insert(key, handle);
-        (handle, true)
+        team.block(key, bytes)
     }
 
     /// An AI object reference for the engine object `handle` (the word at
@@ -1881,6 +2102,15 @@ impl World {
             self.control_off[w] |= bit;
         } else {
             self.control_off[w] &= !bit;
+        }
+        if let Ok(mut c) = CONTROL_OFF.lock()
+            && let Some(word) = c.get_mut(w)
+        {
+            if off {
+                *word |= bit;
+            } else {
+                *word &= !bit;
+            }
         }
     }
 
@@ -2182,8 +2412,23 @@ impl Ctx<'_> {
                 proxy.sys.motion.flags.pulses = pulses;
             }
             // His motion id and end (`sysobj_motion_id`, `_is_end` on him).
+            // A captured motion that played out keeps its end until he
+            // starts a motion after the one the host put him back in: the
+            // script that captured him polls for that end, and the host may
+            // have let him go a tick before the stand-in's clip ran out.
+            let host = self.env.player_motion();
+            if proxy.sys.capture.is_some() {
+                proxy.sys.capture_held = None;
+            } else if let (Some(held), Some((slot, _))) = (proxy.sys.capture_held, host) {
+                if held == u32::MAX {
+                    proxy.sys.capture_held = Some(slot);
+                } else if held != slot {
+                    proxy.sys.capture_held = None;
+                }
+            }
             if !self.world.player_scripted
-                && let Some((slot, ended)) = self.env.player_motion()
+                && proxy.sys.capture_held.is_none()
+                && let Some((slot, ended)) = host
             {
                 proxy.sys.motion.slot = slot as usize;
                 let flags = &mut proxy.sys.motion.flags;
@@ -2391,6 +2636,16 @@ impl Host for Machine<'_> {
             // object, which here is the handle itself.
             if offset < 16 {
                 return Some(if offset == 4 { PLAYER_HANDLE } else { 0 });
+            }
+            // Sora's damage record as a mission's OBJ_DAMAGE reads it
+            // (FUN_1403ce740): +0x14 the struck object, Sora; +0x10 the
+            // attacker. [I] The host keeps no attacker for Sora's hits, so
+            // it reads as no object, which `obj_is_player` (1:309) answers
+            // false as it would for the enemy that struck (TT04_MS107).
+            match offset.wrapping_sub(crate::damage::DAMAGE_RECORD_OFFSET) {
+                0x10 => return Some(0),
+                0x14 => return Some(PLAYER_HANDLE),
+                _ => {}
             }
             let sys = &self.ctx.world.player_proxy.as_ref()?.sys;
             if (TARGET_RECORD_OFFSET..TARGET_RECORD_OFFSET + 16).contains(&offset) {
@@ -2603,6 +2858,43 @@ pub struct MissionState {
     /// World events `trap_worldflag_set` asked for (FUN_14041dcc0), for the
     /// host to mark (save+0x4038) and queue.
     pub world_events: Vec<u8>,
+}
+
+/// FUN_1403e1840: a trigger runs on a throw-away thread, with the object's
+/// own thread as the running thread FUN_1403e1c80 sets (DAT_142a25048), so
+/// the threads it starts (`trap_thread_start`, FUN_14041da20) and the kills
+/// it asks for (FUN_1403e1f00) are that thread's children, ticked with it
+/// later; the throw-away thread has none of its own to run.
+pub fn run_trigger(
+    world: &mut World,
+    env: &dyn Env,
+    obj: &mut Object,
+    thread: &mut Thread,
+) -> Exit {
+    if let Some(main) = obj.script.main.as_mut() {
+        thread.children = std::mem::take(&mut main.children);
+    }
+    let mut instance = std::mem::replace(&mut obj.script.instance, Instance::placeholder());
+    let world_tolerates = world.tolerate_missing;
+    let exit = {
+        let mut machine = Machine {
+            ctx: Ctx {
+                world,
+                me: obj,
+                env,
+            },
+            tolerate_missing: world_tolerates,
+        };
+        script::run(&mut instance, thread, &mut machine, 1_000_000)
+    };
+    obj.script.instance = instance;
+    if let Some(main) = obj.script.main.as_mut() {
+        main.children.append(&mut thread.children);
+    }
+    if let Exit::Fault(f) = exit {
+        obj.script.faults.push((thread.pc, f));
+    }
+    exit
 }
 
 /// Run one thread of `obj`'s script to its next yield.

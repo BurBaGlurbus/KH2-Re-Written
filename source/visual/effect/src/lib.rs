@@ -315,6 +315,12 @@ pub struct Instance {
     /// [`Instance::frame`]: the bounding box ([`Instance::bounds`]) is off
     /// screen or behind an occluder ([`occlusion`]).
     pub occluded: bool,
+    /// +0xc1 (FUN_1402c3590), set by the host before [`Instance::frame`]:
+    /// the element's object is stopped (FUN_1402bd190: element +0xc bit
+    /// 22, among others). It holds the start wait (FUN_1402c28e0) and the
+    /// alpha ramp of a fade (FUN_1402bd190); an instance already running
+    /// keeps stepping its frames.
+    pub held: bool,
 }
 
 impl Instance {
@@ -361,6 +367,7 @@ impl Instance {
             heap_limit: None,
             fade: None,
             occluded: false,
+            held: false,
         })
     }
 
@@ -456,7 +463,10 @@ impl Instance {
         if self.finished {
             return quads;
         }
-        if let Some((level, step)) = self.fade {
+        // FUN_1402bd190: the element's alpha ramp (+0x38 by +0x3c a frame,
+        // the end at zero with bit 0x20000) does not run while its object
+        // is stopped (+0xc bit 22); the level stays where it was.
+        if let Some((level, step)) = self.fade.filter(|_| !self.held) {
             let level = level - step;
             if level <= 0. {
                 self.finished = true;
@@ -470,7 +480,9 @@ impl Instance {
             self.colour[3] = level;
         }
         if self.wait > 0. {
-            self.wait -= 1.;
+            if !self.held {
+                self.wait -= 1.;
+            }
             if self.wait > 0. {
                 return quads;
             }
@@ -926,6 +938,38 @@ fn next_frame(frame: u32) -> u32 {
 /// ec20 composed with the PDATA local transform (FUN_1404b1280 order).
 fn mul_world(world: &Mat, local: &Mat) -> Mat {
     math::mul(world, local)
+}
+
+/// The families of programs a tool sorting effects by look can tell
+/// apart: lightning bolts (pppKeThunder), trails (the tails, the swing's
+/// polygon trail, ribbons) and particle emitters (the mega births).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    Lightning,
+    Trail,
+    Emitter,
+}
+
+/// The family of a program kind, when it is one of those.
+pub fn family(kind: u32) -> Option<Family> {
+    if kind == thunder::KIND {
+        Some(Family::Lightning)
+    } else if [
+        tail::KIND,
+        tail2::TAIL_X,
+        tail2::TAIL_2,
+        tail2::TAIL_2X,
+        shipoly::KIND,
+        ribbon::KIND,
+    ]
+    .contains(&kind)
+    {
+        Some(Family::Trail)
+    } else if kind == programs::MEGA_BIRTH || kind == programs::MEGA_BIRTH_MODEL {
+        Some(Family::Emitter)
+    } else {
+        None
+    }
 }
 
 /// The instance world matrix for translation `t`, radians `r` and scale

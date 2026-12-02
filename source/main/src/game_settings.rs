@@ -24,8 +24,8 @@
 //!   the Colorblind filter and its strength (CColorBlindness); the last
 //!   two drive the final copy (`visual::screen_filter`). No Display
 //!   Resolution: the rewrite keeps no resolution setting.
-//! - Sound: master, music and effect volumes 1..=10 on the slider edit
-//!   (the rewrite has no voice bus, so no Voices row).
+//! - Sound: Master Volume, BGM, Sound Effects and Voices, 1..=10 on the
+//!   slider edit (CSoundMenu FUN_14050b240; Voices sets bus 3).
 //! - Gamepad: Confirm (COkButton: Cross or Circle decides), Button Icons
 //!   (CButtonIcon: Auto or Type 1..3).
 //! - Keyboard: Keyboard Layout (CKeyboardType), Key Configuration
@@ -56,6 +56,7 @@ use visual::overlay::Ui2dFrame;
 use visual::screen_filter::{ScreenFilterSettings, VISION_TYPES};
 use visual::settings::{DISPLAY_MODES, SavedKeys, Settings};
 
+mod calibration;
 mod choices;
 mod first_run;
 mod lists;
@@ -195,12 +196,65 @@ pub struct GameSettings {
     /// a slider edit (the volumes, Mouse Sensitivity) over a page.
     panel: Option<choices::Panel>,
     edit: Option<choices::Edit>,
+    /// The held directions' repeat (FUN_1404efe10).
+    repeat: Repeat,
+    /// Button Calibration (CPadCalibration) while it is up.
+    calibration: Option<calibration::Calibration>,
+}
+
+/// The overlay's pad word's repeat bits (FUN_1404efe10, per pad block at
+/// 0x142b44f20 + 0x28 n): a direction not held keeps its countdown at 20;
+/// a press sets the bit with the countdown at 20; held, the countdown runs
+/// down a tick at a time and at 0 sets the bit again from 4. So a held
+/// direction steps on the press, 20 ticks later, then every 4 ticks
+/// (the step constant DAT_140623a80 is 1.0: ticks, not time). Kept for up,
+/// down, left and right; Esc, Insert and Delete act only on the press
+/// (FUN_1404ed1e0).
+#[derive(Default, Clone, Copy, Debug)]
+pub(crate) struct Repeat {
+    count: [u8; 4],
+}
+
+/// FUN_1404efe10's first wait and the wait after each repeat.
+const REPEAT_FIRST: u8 = 20;
+const REPEAT_NEXT: u8 = 4;
+
+impl Repeat {
+    /// One tick: which of up, down, left, right step now by repeat alone
+    /// (`held` the directions held, `pressed` those newly pressed).
+    fn step(&mut self, held: [bool; 4], pressed: [bool; 4]) -> [bool; 4] {
+        let mut out = [false; 4];
+        for i in 0..4 {
+            if !held[i] || pressed[i] {
+                self.count[i] = REPEAT_FIRST;
+                continue;
+            }
+            self.count[i] = self.count[i].saturating_sub(1);
+            if self.count[i] == 0 {
+                out[i] = true;
+                self.count[i] = REPEAT_NEXT;
+            }
+        }
+        out
+    }
 }
 
 impl GameSettings {
     /// The overlay holds the screen and the field stands still.
     pub fn up(&self) -> bool {
         self.open
+    }
+
+    /// The menus' art and the launcher's drawing, for another screen drawn
+    /// in the overlay's look (the Mods screen, `crate::mods::screen`); the
+    /// art starts reading here when it has not been yet.
+    pub(crate) fn look(
+        &mut self,
+        settings: &SettingsRes,
+        game: &dyn Host,
+    ) -> (&mut CollectionMenu, &mut Option<Paint>) {
+        load_art(self, settings, game);
+        (&mut self.menu, &mut self.paint)
     }
 
     /// The first run: the overlay opens by itself on the keyboard layout
@@ -219,22 +273,26 @@ impl GameSettings {
 
 /// One frame's menu presses.
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
-struct Press {
-    up: bool,
-    down: bool,
-    left: bool,
-    right: bool,
-    decide: bool,
+pub(crate) struct Press {
+    pub(crate) up: bool,
+    pub(crate) down: bool,
+    pub(crate) left: bool,
+    pub(crate) right: bool,
+    pub(crate) decide: bool,
     /// The decide input is still held (the capture waits for its release).
     decide_held: bool,
-    back: bool,
+    pub(crate) back: bool,
     delete: bool,
-    insert: bool,
+    pub(crate) insert: bool,
     /// What opens the overlay: Esc, the pad's Square.
     esc: bool,
     square: bool,
     /// A scripted key for the capture (DirectInput code, 0x1000 + mouse n).
     code: Option<u32>,
+    /// The direction above came from the held repeat, not a new press:
+    /// the list handler stops at either end on it (FUN_140507100 sets
+    /// list+0x18 there, and only a new press moves on).
+    pub(crate) repeat: bool,
 }
 
 /// `KH2RW_GAME_SETTINGS=<tick>:<press>,...` (presses `open` or `esc`,
@@ -252,7 +310,7 @@ fn scripted(tick: u64, next: &mut usize) -> Option<Press> {
     press_named(&what.1)
 }
 
-fn parse_script(text: &str) -> Vec<(u64, String)> {
+pub(crate) fn parse_script(text: &str) -> Vec<(u64, String)> {
     text.split(',')
         .filter_map(|p| {
             let (t, what) = p.split_once(':')?;
@@ -261,7 +319,7 @@ fn parse_script(text: &str) -> Vec<(u64, String)> {
         .collect()
 }
 
-fn press_named(what: &str) -> Option<Press> {
+pub(crate) fn press_named(what: &str) -> Option<Press> {
     let mut p = Press::default();
     match what {
         "up" => p.up = true,
@@ -289,11 +347,12 @@ fn press_named(what: &str) -> Option<Press> {
     Some(p)
 }
 
-fn presses(
+pub(crate) fn presses(
     keys: &ButtonInput<KeyCode>,
     mouse: &ButtonInput<MouseButton>,
     pads: &[&Gamepad],
     controls: &Controls,
+    repeat: &mut Repeat,
 ) -> Press {
     let k = |c: &[KeyCode]| keys.any_just_pressed(c.iter().copied());
     let mut p = Press {
@@ -312,6 +371,7 @@ fn presses(
             .iter()
             .any(|&c| input::just_pressed(c, keys, mouse)),
         code: None,
+        repeat: false,
     };
     // Confirm (record +0x1e): Circle decides and Cross cancels when set
     // (COkButton -> FUN_1404ebe90 / FUN_1404ebe20).
@@ -333,6 +393,24 @@ fn presses(
         p.insert |= j(GamepadButton::Start);
         p.square |= j(GamepadButton::West);
     }
+    // The held directions (arrows and WASD reach the overlay through the
+    // same pad word as the d-pad) and their repeat.
+    const DIRS: [([KeyCode; 2], GamepadButton); 4] = [
+        ([KeyCode::ArrowUp, KeyCode::KeyW], GamepadButton::DPadUp),
+        ([KeyCode::ArrowDown, KeyCode::KeyS], GamepadButton::DPadDown),
+        ([KeyCode::ArrowLeft, KeyCode::KeyA], GamepadButton::DPadLeft),
+        (
+            [KeyCode::ArrowRight, KeyCode::KeyD],
+            GamepadButton::DPadRight,
+        ),
+    ];
+    let held = DIRS.map(|(k, b)| keys.any_pressed(k) || pads.iter().any(|pad| pad.pressed(b)));
+    let pressed = [p.up, p.down, p.left, p.right];
+    let rep = repeat.step(held, pressed);
+    if pressed == [false; 4] && rep != [false; 4] {
+        [p.up, p.down, p.left, p.right] = rep;
+        p.repeat = true;
+    }
     p
 }
 /// A page's rows: label, value (None: a row that opens or acts).
@@ -340,10 +418,14 @@ fn rows(page: Page, s: &Settings, keys: Option<&KeyConfig>) -> Vec<(String, Opti
     let v = |label: &str, value: String| (label.to_owned(), Some(value));
     match page {
         Page::Main => MAIN.iter().map(|m| (m.to_string(), None)).collect(),
-        // Screen Mode, Frame Rate and Refresh Rate open their panels
-        // (`choices`); the exe's Display Resolution is not offered.
+        // Screen Mode, Display Resolution, Frame Rate and Refresh Rate
+        // open their panels (`choices`).
         Page::Display => vec![
             v("Screen Mode", DISPLAY_MODES[s.display as usize].into()),
+            v(
+                "Display Resolution",
+                choices::resolution_text(choices::resolution(s)),
+            ),
             v("Frame Rate", s.frame_cap.to_string()),
             v(
                 "Refresh Rate",
@@ -358,6 +440,7 @@ fn rows(page: Page, s: &Settings, keys: Option<&KeyConfig>) -> Vec<(String, Opti
             v("Master Volume", s.master_volume.to_string()),
             v("BGM", s.music_volume.to_string()),
             v("Sound Effects", s.effects_volume.to_string()),
+            v("Voices", s.voice_volume.to_string()),
         ],
         Page::Gamepad => vec![
             ("Confirm".into(), None),
@@ -449,7 +532,7 @@ impl Host for crate::test_room::Game {
     }
 
     fn unattended(&self) -> bool {
-        self.autoplay.is_some()
+        self.unattended.autoplay.is_some()
     }
 
     fn root(&self) -> Option<std::path::PathBuf> {
@@ -468,7 +551,7 @@ pub fn tick(
     mut gs: ResMut<GameSettings>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
-    pads: Query<&Gamepad>,
+    pads: Query<(&Gamepad, Option<&Name>)>,
     settings: Option<ResMut<SettingsRes>>,
     mut controls: ResMut<Controls>,
     mut filter: ResMut<ScreenFilterSettings>,
@@ -498,7 +581,11 @@ pub fn tick(
     let input = Input {
         keys: &keys,
         mouse: &mouse,
-        pads: pads.iter().collect(),
+        pads: pads.iter().map(|(g, _)| g).collect(),
+        pad_names: pads
+            .iter()
+            .map(|(_, n)| n.map(|n| n.as_str().to_owned()).unwrap_or_default())
+            .collect(),
     };
     run(
         &mut gs,
@@ -516,6 +603,8 @@ pub(crate) struct Input<'a> {
     pub keys: &'a ButtonInput<KeyCode>,
     pub mouse: &'a ButtonInput<MouseButton>,
     pub pads: Vec<&'a Gamepad>,
+    /// The pads' names (Button Calibration keeps its maps by them).
+    pub pad_names: Vec<String>,
 }
 
 /// One frame of the overlay over any part: opens it when `allowed` and Esc
@@ -537,7 +626,13 @@ pub(crate) fn run(
     let p = if game.unattended() {
         scripted(game.tick(), &mut gs.script_next).unwrap_or_default()
     } else {
-        presses(input.keys, input.mouse, &input.pads, controls)
+        presses(
+            input.keys,
+            input.mouse,
+            &input.pads,
+            controls,
+            &mut gs.repeat,
+        )
     };
     if !gs.open {
         if (p.esc || p.square) && allowed {
@@ -618,6 +713,14 @@ fn frame(
         }
         return;
     }
+    // Button Calibration holds the screen while it is up.
+    if gs.calibration.is_some() {
+        let tick = game.tick();
+        if let Some(e) = calibration::tick(gs, p, input, settings, frames, tick) {
+            game.event(e);
+        }
+        return;
+    }
     // A page on its own layout, then the list's wait after it.
     let was = gs.sub.map(|s| s.kind);
     if pages::tick(gs, p, settings, controls, frames) {
@@ -649,10 +752,13 @@ fn frame(
         return;
     }
     let count = rows(page, &settings.current, gs.keys.as_ref()).len();
-    // The list handler wraps from either end (FUN_140507100).
+    // The list handler wraps from either end (FUN_140507100); a held
+    // repeat stops there.
     if (p.up || p.down) && count > 1 {
-        gs.cursor = choices::wrap(gs.cursor, count, p.down);
-        gs.menu.play(Cue::Cursor);
+        if let Some(row) = choices::list_step(gs.cursor, count, p.down, p.repeat) {
+            gs.cursor = row;
+            gs.menu.play(Cue::Cursor);
+        }
     } else if p.insert && page == Page::Sound {
         // CSoundMenu state 3: Insert asks only off the defaults (0x35810a).
         if choices::volumes_off_default(&settings.current) {
@@ -832,8 +938,9 @@ fn panel_of(page: Page, row: usize) -> Option<choices::Choice> {
     use choices::Choice;
     match (page, row) {
         (Page::Display, 0) => Some(Choice::ScreenMode),
-        (Page::Display, 1) => Some(Choice::FrameRate),
-        (Page::Display, 2) => Some(Choice::Refresh),
+        (Page::Display, 1) => Some(Choice::Resolution),
+        (Page::Display, 2) => Some(Choice::FrameRate),
+        (Page::Display, 3) => Some(Choice::Refresh),
         (Page::Gamepad, 0) => Some(Choice::Confirm),
         _ => None,
     }
@@ -888,9 +995,9 @@ fn decide(gs: &mut GameSettings, page: Page, settings: &mut SettingsRes, control
         // Display Brightness and Colorblind open their pages (CDisplayMenu
         // cases 0x11 / 0x14), Keyboard Layout its panel (CKeyboardMenu
         // case 5).
-        Page::Display if matches!(gs.cursor, 3 | 4) => {
+        Page::Display if matches!(gs.cursor, 4 | 5) => {
             gs.menu.play(Cue::Decide);
-            let kind = if gs.cursor == 3 {
+            let kind = if gs.cursor == 4 {
                 pages::Kind::Brightness
             } else {
                 pages::Kind::Filter
@@ -910,7 +1017,11 @@ fn decide(gs: &mut GameSettings, page: Page, settings: &mut SettingsRes, control
             gs.column = 0;
             gs.band = pages::Band::default();
         }
-        Page::Gamepad if gs.cursor == 2 => gs.menu.play(Cue::Refused),
+        // CGamePadMenu's Button Calibration row opens CPadCalibration.
+        Page::Gamepad if gs.cursor == 2 => {
+            gs.menu.play(Cue::Decide);
+            gs.calibration = Some(calibration::Calibration::open());
+        }
         Page::Keys => {
             let (_, function) = key_config::ROWS[gs.cursor];
             if key_config::locks(function) & (1 << gs.column) != 0 {
@@ -1147,6 +1258,9 @@ pub fn draw(
     if let Some(panel) = &gs.panel {
         choices::draw(menu, f, panel, &settings.current, &controls);
     }
+    if let Some(c) = &gs.calibration {
+        calibration::draw(menu, f, c);
+    }
     let Some(art) = &menu.art else { return };
     let hints = match page {
         Page::Main => Some("Enter  Decide      Esc  Close"),
@@ -1189,6 +1303,14 @@ pub fn draw(
 /// dim (node 0), the window (651), the message (661), Yes (663, left) and
 /// No (662), each button's light point (683 / 684). Returns where the
 /// light cursor goes.
+/// `question` with the light on the chosen button, as the overlay draws
+/// its own questions.
+pub(crate) fn ask_window(menu: &mut CollectionMenu, f: &mut Ui2dFrame, text: &str, yes: bool) {
+    if let Some(at) = question(menu, f, text, yes) {
+        menu.sequence(f, KEY_ASK + 1, Sheet::Settings, 101, 0, at, None, [1.; 4]);
+    }
+}
+
 fn question(
     menu: &mut CollectionMenu,
     f: &mut Ui2dFrame,

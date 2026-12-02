@@ -1,0 +1,225 @@
+//! Code mods (docs/modding/): a `.kh2mod` whose `mod.json` names a
+//! WebAssembly program. Read here with the rest of the mod; started with the
+//! data mods at the game's start (`start`); run each field tick by
+//! `test_room::mod_hooks`. The sandbox and host API are the `code_mods`
+//! package. Lua and DLLs in mods stay never-run.
+
+use super::{Contents, Entry, State, find};
+use code_mods::{CodeSpec, ModStart, Runtime, Status};
+use data::mod_files::Source;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// A mod's program and what its `mod.json` says of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeMod {
+    pub spec: CodeSpec,
+    /// The `.wasm` file (None: not in the mod; `spec.problems` says so).
+    pub module: Option<Source>,
+}
+
+/// The code part of a mod's `mod.json`, when it has one.
+pub fn read(
+    map: &serde_json::Map<String, serde_json::Value>,
+    contents: &Contents,
+    warnings: &mut Vec<String>,
+) -> Option<Box<CodeMod>> {
+    let mut spec = code_mods::read(map, warnings)?;
+    let module = (!spec.code.is_empty())
+        .then(|| super::own_path(&spec.code))
+        .flatten()
+        .and_then(|path| find(contents, &path).cloned());
+    if module.is_none() && spec.problems.is_empty() {
+        spec.problems
+            .push(format!("Its code \"{}\" is not in the mod.", spec.code));
+    }
+    Some(Box::new(CodeMod { spec, module }))
+}
+
+static RUNTIME: Mutex<Option<Runtime>> = Mutex::new(None);
+static STARTED: OnceLock<()> = OnceLock::new();
+
+/// The folder code mods keep their caches in, in the data folder.
+pub const CACHE_FOLDER: &str = "mod-cache";
+
+pub fn cache_root() -> PathBuf {
+    super::state_dir().join(CACHE_FOLDER)
+}
+
+/// The folder code mods' settings values are kept in, in the data folder
+/// (`<mod folder name>.json` each).
+pub const SETTINGS_FOLDER: &str = "mod-settings";
+
+pub fn settings_file(id: &str) -> PathBuf {
+    super::state_dir()
+        .join(SETTINGS_FOLDER)
+        .join(format!("{}.json", folder_name(id)))
+}
+
+/// Each started code mod not turned off that has settings pages: its id
+/// and its values (the camp menu's rows; set there, read by the mod).
+pub fn settings() -> Vec<(String, Arc<Mutex<code_mods::settings::Values>>)> {
+    with(|rt| {
+        rt.poll();
+        rt.slots
+            .iter()
+            .filter(|s| !matches!(s.status, Status::Off(_)))
+            .filter(|s| s.settings.lock().is_ok_and(|v| !v.pages.is_empty()))
+            .map(|s| (s.id.clone(), s.settings.clone()))
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// A mod id as a folder name.
+fn folder_name(id: &str) -> String {
+    id.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>()
+        .trim_start_matches('.')
+        .to_owned()
+}
+
+/// Starts every enabled code mod (each compiles and runs its `kh2_init` on
+/// a worker thread; the game does not wait).
+pub fn start(entries: &[Entry], state: &State) {
+    if STARTED.set(()).is_err() {
+        return;
+    }
+    let mut starts = Vec::new();
+    for e in entries {
+        let Entry::Mod(m) = e else { continue };
+        let Some(code) = m.code.as_ref().filter(|_| state.on(m)) else {
+            continue;
+        };
+        let mut spec = code.spec.clone();
+        let wasm = match &code.module {
+            Some(source) => match source.read(code_mods::MODULE_LIMIT) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    spec.problems
+                        .push(format!("Its code could not be read: {e}."));
+                    Vec::new()
+                }
+            },
+            None => Vec::new(),
+        };
+        let chosen = state.needs.get(&m.id);
+        let needs = spec
+            .needs
+            .iter()
+            .map(|n| (n.clone(), chosen.and_then(|c| c.get(&n.id)).cloned()))
+            .collect();
+        starts.push(ModStart {
+            id: m.id.clone(),
+            name: m.name.clone(),
+            wasm,
+            spec,
+            cache: cache_root().join(folder_name(&m.id)),
+            needs,
+            settings_file: Some(settings_file(&m.id)),
+        });
+    }
+    if starts.is_empty() {
+        return;
+    }
+    eprintln!(
+        "Code mods starting: {}.",
+        starts
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    if let Ok(mut rt) = RUNTIME.lock() {
+        *rt = Some(Runtime::start(starts));
+    }
+}
+
+/// Runs `f` on the code mods, when any were started.
+pub fn with<R>(f: impl FnOnce(&mut Runtime) -> R) -> Option<R> {
+    let mut rt = RUNTIME.lock().ok()?;
+    rt.as_mut().map(f)
+}
+
+/// Each started code mod's id and status (the Mods screen).
+pub fn statuses() -> Vec<(String, Status)> {
+    with(|rt| {
+        rt.poll();
+        rt.slots
+            .iter()
+            .map(|s| (s.id.clone(), s.status.clone()))
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// The started code mods still in their start (compiling, in `kh2_init`),
+/// by name, and those turned off with why (the preload panel).
+pub fn start_progress() -> (Vec<String>, Vec<(String, String)>) {
+    with(|rt| {
+        rt.poll();
+        let mut starting = Vec::new();
+        let mut off = Vec::new();
+        for s in &rt.slots {
+            match &s.status {
+                Status::Starting => starting.push(s.name.clone()),
+                Status::Off(why) => off.push((s.name.clone(), why.clone())),
+                Status::Running { .. } => {}
+            }
+        }
+        (starting, off)
+    })
+    .unwrap_or_default()
+}
+
+/// What the running code mods ask of Sora's input this tick (read by the
+/// field's simulate, which runs after them).
+static LOCK: AtomicBool = AtomicBool::new(false);
+static BLOCK: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_gate(lock: bool, block: u32) {
+    LOCK.store(lock, Ordering::Relaxed);
+    BLOCK.store(block, Ordering::Relaxed);
+}
+
+/// Control locked, and the `code_mods::frame::block` buttons blocked.
+pub fn gate() -> (bool, u32) {
+    (LOCK.load(Ordering::Relaxed), BLOCK.load(Ordering::Relaxed))
+}
+
+pub fn blocked(bit: u32) -> bool {
+    let (lock, block) = gate();
+    lock || block & bit != 0
+}
+
+/// The parts of the game's HUD code mods have hidden
+/// (`code_mods::frame::hud` bits), and whether Sora's Keyblade is hidden.
+static HIDE_HUD: AtomicU32 = AtomicU32::new(0);
+static HIDE_WEAPON: AtomicBool = AtomicBool::new(false);
+
+pub fn set_hidden(hud: u32, weapon: bool) {
+    HIDE_HUD.store(hud, Ordering::Relaxed);
+    HIDE_WEAPON.store(weapon, Ordering::Relaxed);
+}
+
+/// Some of the `code_mods::frame::hud` bits `parts` are hidden.
+pub fn hides_hud(parts: u32) -> bool {
+    HIDE_HUD.load(Ordering::Relaxed) & parts != 0
+}
+
+pub fn hides_weapon() -> bool {
+    HIDE_WEAPON.load(Ordering::Relaxed)
+}
+
+/// The game is closing: each running mod's `kh2_stop`.
+pub fn stop() {
+    with(|rt| rt.stop());
+}

@@ -3,7 +3,13 @@
 //! zones, and its `tr_cy.2ld` arrows (FUN_140563050). The race's start is the
 //! mission's kind-1 start event (boss.rs `Mission::start_event`), played
 //! while the rider holds motion 0x2c (150 frames, which ends with the event).
-use super::*;
+use super::room_area::{RoomPart, SceneRoot};
+use super::room_spawn::spawn_model;
+use super::room_state::{Game, Hud};
+use super::{carpet_room, enemy_gallery, skateboard_room};
+use bevy::prelude::*;
+use std::sync::Arc;
+use visual::area_fog::FogMaterial;
 
 /// Pad bits of the turn buttons in field mode: L1/L2 and R1/R2.
 const TURN_LEFT: u64 = 0x4_0000_0000;
@@ -39,50 +45,60 @@ pub fn sheet(source: &data::probe_source::ProbeSource) -> Option<visual::hud::Sh
         .ok()
 }
 
+/// [Test] The turns `KH2RW_CYCLE_TURN` has taken.
+static TURNS_TAKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// FUN_14040c640 for one frame, after the zones asked (FUN_14040c550). A
 /// taken side is the rider's obj+0xe18, which TRPLAYER slot 4 turns by.
 ///
-/// `KH2RW_CYCLE_TURN=left|right` [Test] takes each offered turn that way.
+/// `KH2RW_CYCLE_TURN=left|right[,left|right...]` [Test] takes each offered
+/// turn that way: the nth turn the nth entry, the last entry after that.
 pub fn prompt_tick(game: &mut Game) {
     if game.sora.player.cycle_tuning.is_none() {
-        game.cycle_prompt = Default::default();
+        game.world_signals.cycle_prompt = Default::default();
         return;
     }
-    let tour = std::env::var("KH2RW_CYCLE_TURN").ok();
-    let offered = game.cycle_prompt.request & 2 != 0;
-    let mask = game.cycle_prompt.mask;
+    let tour = visual::env::var("KH2RW_CYCLE_TURN").map(str::to_owned);
+    let offered = game.world_signals.cycle_prompt.request & 2 != 0;
+    let mask = game.world_signals.cycle_prompt.mask;
     let (mut left, mut right) = (
-        game.pad.pressed & TURN_LEFT != 0,
-        game.pad.pressed & TURN_RIGHT != 0,
+        game.input_queues.pad.pressed & TURN_LEFT != 0,
+        game.input_queues.pad.pressed & TURN_RIGHT != 0,
     );
-    if offered && game.cycle_prompt.state == 2 {
-        match tour.as_deref() {
+    if offered && game.world_signals.cycle_prompt.state == 2 {
+        let n = TURNS_TAKEN.load(std::sync::atomic::Ordering::Relaxed);
+        let pick = tour.as_deref().and_then(|t| {
+            let list: Vec<&str> = t.split(',').map(str::trim).collect();
+            list.get(n).or(list.last()).copied()
+        });
+        match pick {
             Some("left") => left = true,
             Some("right") => right = true,
             _ => {}
         }
     }
     let free = player::light_cycle::prompt_free(game.sora.player.motion_id(&game.clips));
-    let before = game.cycle_prompt.state;
-    let (plays, taken) = game.cycle_prompt.update(left, right, free);
+    let before = game.world_signals.cycle_prompt.state;
+    let (plays, taken) = game.world_signals.cycle_prompt.update(left, right, free);
     if let Some(side) = taken {
         game.sora.player.cycle.turn = Some(side);
+        TURNS_TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    if before != game.cycle_prompt.state || taken.is_some() {
+    if before != game.world_signals.cycle_prompt.state || taken.is_some() {
         let tick = game.tick;
-        let state = game.cycle_prompt.state;
+        let state = game.world_signals.cycle_prompt.state;
         game.event(
             serde_json::json!({"event":"cycle_prompt","tick":tick,"state":state,
             "mask":mask,"taken":taken.map(|s| format!("{s:?}"))}),
         );
     }
-    game.cycle_prompt_plays.extend(plays);
+    game.world_signals.cycle_prompt_plays.extend(plays);
 }
 
 /// The arrows: made when a Light Cycle mission's sheet is loaded, then each
 /// frame the task's plays and one step of both sprites.
 pub fn hud_update(game: &mut Game, hud: &mut Hud) {
-    let plays = std::mem::take(&mut game.cycle_prompt_plays);
+    let plays = std::mem::take(&mut game.world_signals.cycle_prompt_plays);
     let Some(sheet) = game.mission.as_ref().and_then(|m| m.cycle_sheet.clone()) else {
         hud.cycle_prompt = None;
         return;

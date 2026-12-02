@@ -2,7 +2,43 @@
 //! reads, attack rows and PTYA records, the ability source, Sora's
 //! parameters and the main `load`.
 
-use super::*;
+use super::camp_load::{
+    CampSource, HudSource, JournalSource, KINGDOM_KEY, MENU_MESSAGES, load_camp_source,
+    load_journal,
+};
+use super::field_npcs::{NpcSource, TALK_LABEL, load_npc};
+use super::room_area::{AreaTalk, RoomWorld, floor_levels};
+use super::room_config::{AreaConfig, Config, Locator};
+use super::room_effects::{EffectSources, PLAYER_OBJECT, read_effect_sources};
+use super::room_enemy::{EnemyRuntime, EnemySource, load_enemy};
+use super::room_input::{FIELD_PARTY, party_names};
+use super::room_simulate::{
+    BODY_HEIGHT, BODY_RADIUS, FLOOR_MIN_NORMAL_Y, PARTY_COLLIDE, PARTY_STAND, STEP_HEIGHT,
+    WALK_THRESHOLD,
+};
+use super::room_sound::{read_footsteps, vibration_library};
+use super::{
+    ability_inventory, boss, character_kit, drive_room, game_over, game_save, gear, item_room,
+    level_growth, magic_room, menu_friend, outfit, party_change, party_limit, party_room,
+    reaction_command, second_deck, settings_room, summon,
+};
+use crate::area::{AreaSource, LoadedArea, MapWorld};
+use crate::load_timer::LoadTimer;
+use bevy::prelude::*;
+use data::probe_source::ProbeSource;
+use data::{
+    bar, model_inspection, motion, object_effect, objentry, original_payload, party_records, ptya,
+    sklt,
+};
+use player::{Action, Params, TriangleWorld, World, abilities, actor_physics, combat};
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+use std::sync::Arc;
+use visual::room::{LoadedRoom, load_rooms};
+use visual::sound::Banks;
+use visual::{hud, pause_menu, sound};
 
 pub fn read_limited(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut bytes = Vec::new();
@@ -206,10 +242,6 @@ pub struct Loaded {
     pub room: LoadedRoom,
     /// 03system `item`: what a save's stock is stored by.
     pub item_rows: Vec<data::item_table::Item>,
-    /// Keyblade items' models (the skateboard), and the room's own weapon.
-    pub keyblades: crate::keyblade_board::Keyblades,
-    pub weapon_model: String,
-    pub board_motion: Option<motion::SelectedMotion>,
     pub arena_mesh: Option<visual::room::ArenaMesh>,
     pub params: Params,
     /// SSTM battle parameters (blow, hit-back, fall max).
@@ -709,6 +741,361 @@ fn finish_party_load(
     }
 }
 
+/// The ability rules the field rebuilds Sora's record from: SSTM's rates,
+/// the ability items, the equipment's abilities, the gear rows and the
+/// inventory.
+fn ability_source(
+    sstm_bytes: &[u8],
+    sstm_offset: u32,
+    system: &[u8],
+    battle: &[u8],
+) -> Result<AbilitySource, Box<dyn std::error::Error>> {
+    let rates = sstm_bytes
+        .get(sstm_offset as usize..)
+        .and_then(abilities::Rates::read)
+        .ok_or("SSTM record truncated")?;
+    let item = bar_entry(system, b"item")?;
+    let table = data::item_table::read(item)?;
+    let stats = data::item_table::read_stats(item)?;
+    // Ability items (types 0x12..0x14): bit at +4, action/growth class at +6.
+    let items = table
+        .iter()
+        .filter(|r| (0x12..=0x14).contains(&r.kind))
+        .map(|r| (r.id, (r.amount, r.weapon_stats & 0xff != 0)))
+        .collect();
+    // FUN_1403e3ef0 selects weapons' +6 or armor/accessories' +4.
+    let equipment_abilities = table
+        .iter()
+        .filter_map(|r| {
+            let stat = r.equipment_stats_id()?;
+            stats
+                .iter()
+                .find(|s| s.id == stat)
+                .map(|s| (r.id, s.ability))
+        })
+        .collect();
+    Ok(AbilitySource {
+        rates,
+        items,
+        equipment_abilities,
+        rows: gear::rows(&table, &stats),
+        owned: gear::owned(&table),
+        inventory: {
+            let mut inventory = ability_inventory::load(&table, battle)?;
+            // A preview of a mod's creations (`kh2create preview`)
+            // starts with their abilities turned on.
+            if visual::env::is_set("KH2RW_EQUIP_CREATED") {
+                let created = crate::mods::created_abilities();
+                for slot in &mut inventory.slots {
+                    if created.contains(&(*slot & 0x7fff)) {
+                        *slot |= 0x8000;
+                    }
+                }
+            }
+            inventory
+        },
+    })
+}
+
+/// What the camp, journal and music decode into on their own thread.
+type Background = std::thread::JoinHandle<
+    Result<
+        (
+            Option<super::camp_load::CampSource>,
+            Option<super::camp_load::JournalSource>,
+            Option<[Vec<u8>; 2]>,
+        ),
+        String,
+    >,
+>;
+
+/// The camp, journal and music decode on a thread of their own while the
+/// rest loads: they need only the archives and their locators.
+fn start_background(
+    source: &Arc<ProbeSource>,
+    battle: &[u8],
+    system: &[u8],
+    config: &Config,
+) -> Background {
+    let (source, battle, system) = (source.clone(), battle.to_vec(), system.to_vec());
+    let (camp_l, journal_l) = (config.camp.clone(), config.journal.clone());
+    let (menu, music_l) = (config.menu.clone(), config.music.clone());
+    std::thread::spawn(move || -> Result<_, String> {
+        let fail = |e: Box<dyn std::error::Error>| e.to_string();
+        let camp = match (&camp_l, &menu) {
+            (Some(l), Some(m)) => {
+                Some(load_camp_source(&source, l, m, &battle, &system).map_err(fail)?)
+            }
+            _ => None,
+        };
+        let journal = match (&journal_l, &menu, &camp) {
+            (Some(j), Some(m), Some(_)) => {
+                Some(load_journal(&source, j, &m.messages, &system).map_err(fail)?)
+            }
+            _ => None,
+        };
+        let music = match &music_l {
+            Some(m) => Some([
+                sound::load_bank(
+                    &source,
+                    &m.field.index,
+                    m.field.ordinal,
+                    m.field.name_hash,
+                    None,
+                )
+                .map_err(fail)?,
+                sound::load_bank(
+                    &source,
+                    &m.battle.index,
+                    m.battle.ordinal,
+                    m.battle.name_hash,
+                    None,
+                )
+                .map_err(fail)?,
+            ]),
+            None => None,
+        };
+        Ok((camp, journal, music))
+    })
+}
+
+/// The room's sound banks: each configured bank (an object's that a mod
+/// left out goes without), then the limit files' own (bank 400 and up).
+fn room_banks(
+    source: &Arc<ProbeSource>,
+    config: &Config,
+    limit_source: &mut party_limit::LimitSource,
+) -> Result<Banks, Box<dyn std::error::Error>> {
+    let mut banks = Banks::default();
+    for b in &config.sounds {
+        let l = &b.locator;
+        let bank = sound::load_bank(
+            source,
+            &l.index,
+            l.ordinal,
+            l.name_hash,
+            b.replacement.as_deref(),
+        );
+        // A bank an object's archive carries can be gone with a mod on: the
+        // PC mod tools keep an archive's sound bank only when the mod's
+        // changed file names one. `load_bank` then reads the game's own
+        // archive for it; should that fail too, the object goes without
+        // its sounds, as it does in the original game with such a mod.
+        match (bank, &b.replacement) {
+            (Ok(bank), _) => {
+                banks.insert(bank)?;
+            }
+            (Err(error), Some(name)) => {
+                eprintln!("Sound bank {name} left out: {error}");
+            }
+            (Err(error), None) => return Err(error),
+        }
+    }
+    // The limit files' own banks (bank 400 and up, Mushu's voices).
+    for (file, bytes) in limit_source.take_banks() {
+        match banks.insert(bytes) {
+            Ok(number) => eprintln!("limit {file}: sound bank {number}"),
+            Err(error) => eprintln!("limit {file}: sound bank not registered: {error}"),
+        }
+    }
+    Ok(banks)
+}
+
+/// The spells' names for the Magic submenu (cmd +8 message ids), the party
+/// list's names and the item commands' names, from the menu's messages.
+fn magic_names(
+    source: &Arc<ProbeSource>,
+    magic_src: Option<magic_room::MagicSource>,
+    menu: Option<&super::camp_load::MenuSources>,
+) -> Result<Option<magic_room::MagicSource>, Box<dyn std::error::Error>> {
+    // The spells' names for the Magic submenu (cmd +8 message ids).
+    let magic_src = match (magic_src, menu) {
+        (Some(mut m), Some(menu)) => {
+            let mut wanted: Vec<(u16, u32)> = m
+                .records
+                .iter()
+                .filter_map(|r| m.commands.get(&r.command).map(|c| (r.command, c.name)))
+                .collect();
+            // The party list's names (message 0x851e + the character id).
+            wanted.extend((0..3).map(|i| (magic_room::MEMBER_NAMES + i, 0x51f + i as u32)));
+            // The item commands (execute 3) for the Items submenu, and
+            // command 0's name for an empty shortcut.
+            wanted.extend(
+                m.commands
+                    .values()
+                    .filter(|c| c.execute == 3 || c.id == 0)
+                    .map(|c| (c.id, c.name)),
+            );
+            let ids: Vec<u32> = wanted.iter().map(|w| w.1).collect();
+            let texts = hud::load_messages_optional(
+                source,
+                &menu.messages.index,
+                menu.messages.ordinal,
+                menu.messages.name_hash,
+                &ids,
+            )?;
+            for ((cmd, _), text) in wanted.into_iter().zip(texts) {
+                if let Some(t) = text {
+                    m.names.insert(cmd, t);
+                }
+            }
+            Some(m)
+        }
+        (m, _) => m,
+    };
+    Ok(magic_src)
+}
+
+/// The second deck's tables (00battle sumn / limt, 03system cmd and item)
+/// and its labels from the menu's messages.
+fn second_deck_tables(
+    source: &Arc<ProbeSource>,
+    menu: Option<&super::camp_load::MenuSources>,
+    battle: &[u8],
+    system: &[u8],
+) -> Result<Option<second_deck::SecondDeck>, Box<dyn std::error::Error>> {
+    // The second deck's tables (00battle sumn / limt, 03system cmd and
+    // item) and its labels.
+    let second_deck = match menu {
+        Some(menu) => match second_deck::load(battle, system) {
+            Ok(mut d) => {
+                let wanted = d.wanted_names();
+                let ids: Vec<u32> = wanted.iter().map(|w| w.1).collect();
+                let texts = hud::load_messages_optional(
+                    source,
+                    &menu.messages.index,
+                    menu.messages.ordinal,
+                    menu.messages.name_hash,
+                    &ids,
+                )?;
+                for ((cmd, _), text) in wanted.into_iter().zip(texts) {
+                    if let Some(t) = text {
+                        d.names.insert(cmd, t);
+                    }
+                }
+                Some(d)
+            }
+            Err(e) => {
+                eprintln!("second command deck tables: {e}");
+                None
+            }
+        },
+        None => None,
+    };
+    Ok(second_deck)
+}
+
+/// The talk window for the area's townspeople: the window sheet and font,
+/// the world's text colour and palette (03system ftst) and the talk label.
+fn area_talk(
+    source: &Arc<ProbeSource>,
+    area_load: &Option<(AreaSource, LoadedArea)>,
+    config: &Config,
+) -> Result<Option<AreaTalk>, Box<dyn std::error::Error>> {
+    let area_talk = match (&area_load, &config.menu) {
+        (Some((src, area)), Some(menu)) => {
+            let loc = |name: &str| src.locate(name).ok_or(format!("{name} is not installed"));
+            let (fi, fm) = (loc("msg/us/fontinfo.bar")?, loc("msg/us/fontimage.bar")?);
+            let code = ::area::progress::WORLDS[area.world as usize];
+            let wm = loc(&format!("msg/us/{code}.bar"))?;
+            let sheet = hud::load_window_sheet(
+                source,
+                (fi.0.as_str(), fi.1, fi.2),
+                (wm.0.as_str(), wm.1, wm.2),
+            )?;
+            let font = hud::load_font(
+                source,
+                (fm.0.as_str(), fm.1, fm.2),
+                (fi.0.as_str(), fi.1, fi.2),
+                b"evt\0",
+            )?;
+            let system = read_archive(source, &config.system)?;
+            let colour = hud::ftst_colour(
+                &system,
+                visual::dialogue::WINDOW_COLOUR_ID,
+                area.world as usize,
+            )?;
+            let palette = hud::ftst_palette(&system, area.world as usize)?;
+            let label = hud::load_messages(
+                source,
+                &menu.messages.index,
+                menu.messages.ordinal,
+                menu.messages.name_hash,
+                &[TALK_LABEL],
+            )?
+            .remove(0);
+            Some(AreaTalk {
+                sheet,
+                font,
+                colour,
+                palette,
+                label,
+            })
+        }
+        _ => None,
+    };
+    Ok(area_talk)
+}
+
+/// The game-over sequence (obj/GAMEOVER.mset, pause.2ld, the death event),
+/// on Sora's weapon joint.
+fn game_over_source(
+    source: &Arc<ProbeSource>,
+    objects: &[objentry::ObjectEntry],
+) -> Option<game_over::Source> {
+    {
+        let joint = objects
+            .iter()
+            .find(|o| o.model_name == b"P_EX100")
+            .map_or(1, |o| o.weapon_joint);
+        match data::path_lookup::Library::open(source)
+            .map_err(|e| e.to_string())
+            .and_then(|mut library| {
+                game_over::Source::load(source, &mut library, joint).map_err(|e| e.to_string())
+            }) {
+            Ok(g) => Some(g),
+            Err(e) => {
+                eprintln!("Game over assets unavailable: {e}");
+                None
+            }
+        }
+    }
+}
+
+/// Sora's model and the room weapon's, each the first model of its archive
+/// (two mods adding a model each to one archive leave two, and the game
+/// takes the first of a kind), their parts merged by texture.
+fn actor_and_weapon(
+    source: &Arc<ProbeSource>,
+    base: &Path,
+    config: &Config,
+) -> Result<
+    (
+        model_inspection::InspectionModel,
+        model_inspection::InspectionModel,
+    ),
+    Box<dyn std::error::Error>,
+> {
+    let mut actors =
+        model_inspection::read_selected_models(source, &base.join(&config.actor_selection))?;
+    // (An archive with several models gives its first: two mods adding a
+    // model each to one archive leave two, and the game takes the first
+    // of a kind in an archive.)
+    if actors.is_empty() {
+        return Err("the character's archive holds no model".into());
+    }
+    let mut actor = actors.remove(0);
+    actor.merge_parts_by_texture();
+    let mut weapons =
+        model_inspection::read_selected_models(source, &base.join(&config.weapon_selection))?;
+    if weapons.is_empty() {
+        return Err("the weapon's archive holds no model".into());
+    }
+    let mut weapon = weapons.remove(0);
+    weapon.merge_parts_by_texture();
+    Ok((actor, weapon))
+}
+
 pub fn load(
     source: &Arc<ProbeSource>,
     config_path: &Path,
@@ -770,20 +1157,7 @@ pub fn load(
     // byte read verified by chunk) admits this session.
     source.verify_session()?;
     timer.mark("source check");
-    let mut actors =
-        model_inspection::read_selected_models(source, &base.join(&config.actor_selection))?;
-    if actors.len() != 1 {
-        return Err("test room requires exactly one character model".into());
-    }
-    let mut actor = actors.remove(0);
-    actor.merge_parts_by_texture();
-    let mut weapons =
-        model_inspection::read_selected_models(source, &base.join(&config.weapon_selection))?;
-    if weapons.len() != 1 {
-        return Err("test room requires exactly one weapon model".into());
-    }
-    let mut weapon = weapons.remove(0);
-    weapon.merge_parts_by_texture();
+    let (actor, weapon) = actor_and_weapon(source, base, &config)?;
     timer.mark("models");
     let objects = objentry::read(&read_archive(source, &config.objentry)?)?;
     visual::actor_shadow::register_objects(&objects);
@@ -931,82 +1305,8 @@ pub fn load(
     });
     // The camp, journal and music decode on a thread of their own while the
     // rest loads: they need only the archives and their locators.
-    let background = {
-        let (source, battle, system) = (source.clone(), battle.clone(), system.clone());
-        let (camp_l, journal_l) = (config.camp.clone(), config.journal.clone());
-        let (menu, music_l) = (config.menu.clone(), config.music.clone());
-        std::thread::spawn(move || -> Result<_, String> {
-            let fail = |e: Box<dyn std::error::Error>| e.to_string();
-            let camp = match (&camp_l, &menu) {
-                (Some(l), Some(m)) => {
-                    Some(load_camp_source(&source, l, m, &battle, &system).map_err(fail)?)
-                }
-                _ => None,
-            };
-            let journal = match (&journal_l, &menu, &camp) {
-                (Some(j), Some(m), Some(_)) => {
-                    Some(load_journal(&source, j, &m.messages, &system).map_err(fail)?)
-                }
-                _ => None,
-            };
-            let music = match &music_l {
-                Some(m) => Some([
-                    sound::load_bank(
-                        &source,
-                        &m.field.index,
-                        m.field.ordinal,
-                        m.field.name_hash,
-                        None,
-                    )
-                    .map_err(fail)?,
-                    sound::load_bank(
-                        &source,
-                        &m.battle.index,
-                        m.battle.ordinal,
-                        m.battle.name_hash,
-                        None,
-                    )
-                    .map_err(fail)?,
-                ]),
-                None => None,
-            };
-            Ok((camp, journal, music))
-        })
-    };
-    let ability_source = {
-        let rates = sstm_bytes
-            .get(sstm_offset as usize..)
-            .and_then(abilities::Rates::read)
-            .ok_or("SSTM record truncated")?;
-        let item = bar_entry(&system, b"item")?;
-        let table = data::item_table::read(item)?;
-        let stats = data::item_table::read_stats(item)?;
-        // Ability items (types 0x12..0x14): bit at +4, action/growth class at +6.
-        let items = table
-            .iter()
-            .filter(|r| (0x12..=0x14).contains(&r.kind))
-            .map(|r| (r.id, (r.amount, r.weapon_stats & 0xff != 0)))
-            .collect();
-        // FUN_1403e3ef0 selects weapons' +6 or armor/accessories' +4.
-        let equipment_abilities = table
-            .iter()
-            .filter_map(|r| {
-                let stat = r.equipment_stats_id()?;
-                stats
-                    .iter()
-                    .find(|s| s.id == stat)
-                    .map(|s| (r.id, s.ability))
-            })
-            .collect();
-        AbilitySource {
-            rates,
-            items,
-            equipment_abilities,
-            rows: gear::rows(&table, &stats),
-            owned: gear::owned(&table),
-            inventory: ability_inventory::load(&table, &battle)?,
-        }
-    };
+    let background = start_background(source, &battle, &system, &config);
+    let ability_source = ability_source(sstm_bytes, sstm_offset, &system, &battle)?;
     let (params, prty_index, prty_offset) =
         player_params(&objects, &config.player_object_name, pref, &sstm)?;
     // The growth abilities' rows (pref `fmab`, FUN_1403e92d0).
@@ -1110,7 +1410,7 @@ pub fn load(
         ));
         m
     };
-    let kit = character_kit::load_kit(
+    let mut kit = character_kit::load_kit(
         source,
         character_kit::KitInputs {
             form: 0,
@@ -1121,6 +1421,7 @@ pub fn load(
             blade_reach: [character_kit::KINGDOM_KEY_REACH; 2],
             weapon_pax: None,
             weapon2_pax: None,
+            weapon_name: config.object_model_name.clone(),
             weapon_bank: None,
             weapon2_bank: None,
             weapon_joint,
@@ -1150,6 +1451,17 @@ pub fn load(
             external: base_external.clone(),
         },
     )?;
+    // FUN_1403b58c0's HEAD entry in a room with no enemy, whose kit reads no
+    // collision list: from Sora's own model.
+    if kit.head_shape.is_none() && config.enemy.is_none() {
+        kit.head_shape = data::path_lookup::Library::open(source)
+            .ok()
+            .and_then(|mut l| {
+                l.read(&format!("obj/{}.mdlx", config.player_object_name))
+                    .ok()
+            })
+            .and_then(|bytes| character_kit::head_shape(&bytes));
+    }
     timer.mark("Sora's kit");
     let sora_body = kit.body.clone();
     let (sora_target_radius, sora_target_lift) = (kit.target_radius, kit.target_lift);
@@ -1317,24 +1629,7 @@ pub fn load(
         "inferred_rules":["direction constraints aim local +X","two-joint IK bends the middle joint about local Z","expression list/condition semantics","Hermite tangents scaled by key span"],
         "gameplay_verified":false});
     timer.mark("room join and collision");
-    let mut banks = Banks::default();
-    for b in &config.sounds {
-        let l = &b.locator;
-        banks.insert(sound::load_bank(
-            source,
-            &l.index,
-            l.ordinal,
-            l.name_hash,
-            b.replacement.as_deref(),
-        )?)?;
-    }
-    // The limit files' own banks (bank 400 and up, Mushu's voices).
-    for (file, bytes) in limit_source.take_banks() {
-        match banks.insert(bytes) {
-            Ok(number) => eprintln!("limit {file}: sound bank {number}"),
-            Err(error) => eprintln!("limit {file}: sound bank not registered: {error}"),
-        }
-    }
+    let mut banks = room_banks(source, &config, &mut limit_source)?;
     // Sora's battle voices: `voice/us/battle/<world>0_sora.win32.scd` (the
     // arena counts as Twilight Town [I]) and 00battle `vtbl`.
     let voice_world = config
@@ -1424,69 +1719,8 @@ pub fn load(
         m.heal_lift = sora_heal_lift;
         m
     });
-    // The spells' names for the Magic submenu (cmd +8 message ids).
-    let magic_src = match (magic_src, &config.menu) {
-        (Some(mut m), Some(menu)) => {
-            let mut wanted: Vec<(u16, u32)> = m
-                .records
-                .iter()
-                .filter_map(|r| m.commands.get(&r.command).map(|c| (r.command, c.name)))
-                .collect();
-            // The party list's names (message 0x851e + the character id).
-            wanted.extend((0..3).map(|i| (magic_room::MEMBER_NAMES + i, 0x51f + i as u32)));
-            // The item commands (execute 3) for the Items submenu, and
-            // command 0's name for an empty shortcut.
-            wanted.extend(
-                m.commands
-                    .values()
-                    .filter(|c| c.execute == 3 || c.id == 0)
-                    .map(|c| (c.id, c.name)),
-            );
-            let ids: Vec<u32> = wanted.iter().map(|w| w.1).collect();
-            let texts = hud::load_messages_optional(
-                source,
-                &menu.messages.index,
-                menu.messages.ordinal,
-                menu.messages.name_hash,
-                &ids,
-            )?;
-            for ((cmd, _), text) in wanted.into_iter().zip(texts) {
-                if let Some(t) = text {
-                    m.names.insert(cmd, t);
-                }
-            }
-            Some(m)
-        }
-        (m, _) => m,
-    };
-    // The second deck's tables (00battle sumn / limt, 03system cmd and
-    // item) and its labels.
-    let second_deck = match &config.menu {
-        Some(menu) => match second_deck::load(&battle, &system) {
-            Ok(mut d) => {
-                let wanted = d.wanted_names();
-                let ids: Vec<u32> = wanted.iter().map(|w| w.1).collect();
-                let texts = hud::load_messages_optional(
-                    source,
-                    &menu.messages.index,
-                    menu.messages.ordinal,
-                    menu.messages.name_hash,
-                    &ids,
-                )?;
-                for ((cmd, _), text) in wanted.into_iter().zip(texts) {
-                    if let Some(t) = text {
-                        d.names.insert(cmd, t);
-                    }
-                }
-                Some(d)
-            }
-            Err(e) => {
-                eprintln!("second command deck tables: {e}");
-                None
-            }
-        },
-        None => None,
-    };
+    let magic_src = magic_names(source, magic_src, config.menu.as_ref())?;
+    let second_deck = second_deck_tables(source, config.menu.as_ref(), &battle, &system)?;
     // The summons: the `sumn` rows and the SSTM record (03system pref).
     let summons = second_deck.as_ref().and_then(|d| {
         let pref = bar_entry(&system, b"pref").ok()?;
@@ -1508,52 +1742,11 @@ pub fn load(
         None => None,
     };
     timer.mark("enemy");
-    let area_talk = match (&area_load, &config.menu) {
-        (Some((src, area)), Some(menu)) => {
-            let loc = |name: &str| src.locate(name).ok_or(format!("{name} is not installed"));
-            let (fi, fm) = (loc("msg/us/fontinfo.bar")?, loc("msg/us/fontimage.bar")?);
-            let code = ::area::progress::WORLDS[area.world as usize];
-            let wm = loc(&format!("msg/us/{code}.bar"))?;
-            let sheet = hud::load_window_sheet(
-                source,
-                (fi.0.as_str(), fi.1, fi.2),
-                (wm.0.as_str(), wm.1, wm.2),
-            )?;
-            let font = hud::load_font(
-                source,
-                (fm.0.as_str(), fm.1, fm.2),
-                (fi.0.as_str(), fi.1, fi.2),
-                b"evt\0",
-            )?;
-            let system = read_archive(source, &config.system)?;
-            let colour = hud::ftst_colour(
-                &system,
-                visual::dialogue::WINDOW_COLOUR_ID,
-                area.world as usize,
-            )?;
-            let palette = hud::ftst_palette(&system, area.world as usize)?;
-            let label = hud::load_messages(
-                source,
-                &menu.messages.index,
-                menu.messages.ordinal,
-                menu.messages.name_hash,
-                &[TALK_LABEL],
-            )?
-            .remove(0);
-            Some(AreaTalk {
-                sheet,
-                font,
-                colour,
-                palette,
-                label,
-            })
-        }
-        _ => None,
-    };
+    let area_talk = area_talk(source, &area_load, &config)?;
     timer.mark("area talk");
     let keyblades = bar_entry(&system, b"went")
         .and_then(|went| {
-            crate::keyblade_board::Keyblades::read(
+            crate::keyblade_model::Keyblades::read(
                 went,
                 bar_entry(&system, b"item")?,
                 &objects,
@@ -1572,38 +1765,9 @@ pub fn load(
             .model(KINGDOM_KEY)
             .and_then(|m| keyblades.animation(m)),
     );
-    let board_motion = config.weapon_motion_set.as_ref().and_then(|set| {
-        let selection = motion::MotionSetSelection {
-            index: set.index.clone(),
-            ordinal: set.ordinal,
-            name_hash: set.name_hash,
-            battle: true,
-            has_weapon: true,
-        };
-        motion::read_motion_ids(source, &selection, &[0])
-            .inspect_err(|e| eprintln!("Keyblade idle motion: {e}"))
-            .ok()?
-            .pop()
-    });
-    timer.mark("Keyblades and board");
+    timer.mark("Keyblades");
     // The game-over sequence (obj/GAMEOVER.mset, pause.2ld, the death event).
-    let game_over = {
-        let joint = objects
-            .iter()
-            .find(|o| o.model_name == b"P_EX100")
-            .map_or(1, |o| o.weapon_joint);
-        match data::path_lookup::Library::open(source)
-            .map_err(|e| e.to_string())
-            .and_then(|mut library| {
-                game_over::Source::load(source, &mut library, joint).map_err(|e| e.to_string())
-            }) {
-            Ok(g) => Some(g),
-            Err(e) => {
-                eprintln!("Game over assets unavailable: {e}");
-                None
-            }
-        }
-    };
+    let game_over = game_over_source(source, &objects);
     // The room Keyblade's attack spheres (obj/<model>.mdlx), for the map test.
     timer.mark("game over");
     let wall_blade = keyblades
@@ -1631,9 +1795,6 @@ pub fn load(
         atkp: bar_entry(&battle, b"atkp")?.to_vec(),
         wall_blade,
         vibration: vibration_library(&battle),
-        board_motion,
-        keyblades,
-        weapon_model: config.object_model_name.clone(),
         room,
         arena_mesh,
         area_talk,

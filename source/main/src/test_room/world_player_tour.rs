@@ -3,7 +3,9 @@
 //! [`START`] presses a fixed pad script for the body the place gives Sora
 //! (lion Sora's dash in the Pride Lands), logging the controller every few
 //! ticks as `world_player` events. Captures go by `--capture-at`.
-use super::*;
+use super::room_area::AreaRes;
+use super::room_state::Game;
+use super::{debug_menu, drive_room, rival};
 use std::sync::OnceLock;
 
 pub const WARP: u64 = 60;
@@ -14,7 +16,7 @@ const LOG_EVERY: u64 = 4;
 fn place() -> Option<(u8, u8)> {
     static PLACE: OnceLock<Option<(u8, u8)>> = OnceLock::new();
     *PLACE.get_or_init(|| {
-        let v = std::env::var("KH2RW_WORLD_PLAYER_TOUR").ok()?;
+        let v = visual::env::var("KH2RW_WORLD_PLAYER_TOUR").map(str::to_owned)?;
         let mut it = v.split(',').map(|s| s.trim().parse::<u8>());
         Some((it.next()?.ok()?, it.next()?.ok()?))
     })
@@ -67,7 +69,7 @@ fn merman_pad(t: u64) -> (rival::RivalPad, f32) {
 
 /// The scripted pad this tick, through the room's drive hook.
 pub fn script(game: &Game, tick: u64) -> Option<rival::RivalPad> {
-    game.autoplay.as_ref()?;
+    game.unattended.autoplay.as_ref()?;
     let (world, _) = place()?;
     // From the warp on the unattended run's own presses stay out.
     if tick < WARP {
@@ -94,7 +96,7 @@ pub fn script(game: &Game, tick: u64) -> Option<rival::RivalPad> {
 /// The merman script's vertical part this tick (the room's pad bits 29/30
 /// otherwise).
 pub fn vertical(game: &Game) -> Option<f32> {
-    game.autoplay.as_ref()?;
+    game.unattended.autoplay.as_ref()?;
     let (world, _) = place()?;
     let t = game.tick.checked_sub(START)?;
     (world == 11).then(|| merman_pad(t).1)

@@ -1,6 +1,12 @@
 //! Bounded debug-room fight exercise. It checks actual damage dispatch and
 //! source-driven action progress; it does not establish installed equivalence.
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_state::Game;
+use super::{
+    area_enemies, debug_menu, drive_room, enemy_battle, enemy_combat, enemy_gallery, enemy_target,
+};
+use bevy::prelude::*;
+use std::collections::HashMap;
 
 pub const END: u64 = 1800;
 pub const CAPTURES: &[u64] = &[100, 160, 200, 250, 320, 600, 800, 1100, 1400, 1800];
@@ -11,7 +17,7 @@ const DEFAULT_MODELS: &[&str] = &["M_EX020", "M_EX990", "M_EX010"];
 /// summoned 250 in front of Sora (healed below a third), its AI on, Sora still until
 /// [`ROSTER_ATTACK`], then attacking every 20 ticks, a summary at the end.
 pub fn roster() -> bool {
-    std::env::var_os("KH2RW_TOUR_ROSTER").is_some()
+    visual::env::is_set("KH2RW_TOUR_ROSTER")
 }
 /// The roster and the area run take every reaction command an enemy offers
 /// (Triangle every 10 ticks while one shows) [tour setup].
@@ -26,14 +32,14 @@ pub fn reaction_press(tick: u64) -> bool {
     mashes() || tick.is_multiple_of(10)
 }
 pub fn mashes() -> bool {
-    roster() || std::env::var_os("KH2RW_TOUR_RC_MASH").is_some()
+    roster() || visual::env::is_set("KH2RW_TOUR_RC_MASH")
 }
 const ROSTER_SLOT: u64 = 720;
 /// `KH2RW_TOUR_SLOT=<ticks>`: a longer roster slot (the act sweep needs
 /// one).
 fn roster_slot() -> u64 {
-    std::env::var("KH2RW_TOUR_SLOT")
-        .ok()
+    visual::env::var("KH2RW_TOUR_SLOT")
+        .map(str::to_owned)
         .and_then(|v| v.parse().ok())
         .unwrap_or(ROSTER_SLOT)
 }
@@ -46,14 +52,14 @@ pub fn end() -> u64 {
         u64::MAX / 2
     } else if super::drive_tour::enabled() {
         // The Drive tour ends itself once its forms are done.
-        std::env::var("KH2RW_TOUR_END")
-            .ok()
+        visual::env::var("KH2RW_TOUR_END")
+            .map(str::to_owned)
             .and_then(|v| v.parse().ok())
             .unwrap_or(40_000)
     } else if area_enemies::enabled() {
         // `KH2RW_TOUR_END`: a longer area run.
-        std::env::var("KH2RW_TOUR_END")
-            .ok()
+        visual::env::var("KH2RW_TOUR_END")
+            .map(str::to_owned)
             .and_then(|v| v.parse().ok())
             .unwrap_or(END)
     } else {
@@ -75,8 +81,8 @@ pub fn attack_pressed(tick: u64) -> bool {
     // `KH2RW_TOUR_TAP_ATTACK=<n>`: Attack every n ticks whatever shows, so a
     // command a script put in the Attack row is taken (a large n keeps Sora
     // from closing in) [tour setup].
-    if let Some(n) = std::env::var("KH2RW_TOUR_TAP_ATTACK")
-        .ok()
+    if let Some(n) = visual::env::var("KH2RW_TOUR_TAP_ATTACK")
+        .map(str::to_owned)
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|&n| n > 0)
         && (roster() || area_enemies::enabled())
@@ -101,8 +107,8 @@ pub fn attack_pressed(tick: u64) -> bool {
 /// attack his Guard repels plays its reflect motion (the Samurai's Duel
 /// Stance comes in one) [tour setup].
 pub fn guard_pressed(tick: u64) -> bool {
-    std::env::var("KH2RW_TOUR_GUARD")
-        .ok()
+    visual::env::var("KH2RW_TOUR_GUARD")
+        .map(str::to_owned)
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|&n| n > 0)
         .is_some_and(|n| tick >= 300 && tick.is_multiple_of(n))
@@ -296,14 +302,18 @@ fn area_track(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, checks: &m
 /// (every placed actor fought without a fault).
 /// [Tour setup] `KH2RW_TOUR_CAST=<ticks>`: Sora casts Thunder, Blizzard and Fire
 /// in turn, one every that many ticks, for the fights that turn on magic
-/// (B_CA050's medals).
+/// (B_CA050's medals). `KH2RW_TOUR_CAST_MAGNET=1` casts Magnet each time
+/// instead, for the enemies' pull reaction (class 5).
 pub fn cast(tick: u64) -> Option<u8> {
     use player::magic;
-    let every = std::env::var("KH2RW_TOUR_CAST")
-        .ok()?
+    let every = visual::env::var("KH2RW_TOUR_CAST")
+        .map(str::to_owned)?
         .parse::<u64>()
         .ok()
         .filter(|&n| n != 0)?;
+    if visual::env::is_set("KH2RW_TOUR_CAST_MAGNET") {
+        return tick.is_multiple_of(every).then_some(magic::MAGNET);
+    }
     tick.is_multiple_of(every)
         .then(|| [magic::THUNDER, magic::BLIZZARD, magic::FIRE][(tick / every % 3) as usize])
 }
@@ -316,8 +326,8 @@ pub fn cast(tick: u64) -> Option<u8> {
 /// event acts), so a run reaches the states its reaction commands come in;
 /// each start is logged [tour setup].
 fn act_sweep(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, since: u64) {
-    let Some(every) = std::env::var("KH2RW_TOUR_ACT_SWEEP")
-        .ok()
+    let Some(every) = visual::env::var("KH2RW_TOUR_ACT_SWEEP")
+        .map(str::to_owned)
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|&n| n > 0)
     else {
@@ -339,8 +349,8 @@ fn act_sweep(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, since: 
     let tick = game.tick;
     // `KH2RW_TOUR_ACT_ACTOR=<id>`: only that actor (a fight's second copy of
     // a boss left to its own script).
-    let actor: Option<u32> = std::env::var("KH2RW_TOUR_ACT_ACTOR")
-        .ok()
+    let actor: Option<u32> = visual::env::var("KH2RW_TOUR_ACT_ACTOR")
+        .map(str::to_owned)
         .and_then(|v| v.parse().ok());
     for a in gallery.actors.iter_mut() {
         if actor.is_some_and(|id| id != a.id as u32) {
@@ -382,8 +392,8 @@ fn act_sweep(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, since: 
 /// nearest script actor whenever he is farther (a player walking in) [tour
 /// setup].
 fn keep_near(game: &mut Game, gallery: &enemy_gallery::EnemyGallery) {
-    let Some(keep) = std::env::var("KH2RW_TOUR_KEEP")
-        .ok()
+    let Some(keep) = visual::env::var("KH2RW_TOUR_KEEP")
+        .map(str::to_owned)
         .and_then(|v| v.parse::<f32>().ok())
     else {
         return;
@@ -408,8 +418,8 @@ fn keep_near(game: &mut Game, gallery: &enemy_gallery::EnemyGallery) {
 }
 
 fn area_low(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) {
-    let Some(at) = std::env::var("KH2RW_TOUR_LOW")
-        .ok()
+    let Some(at) = visual::env::var("KH2RW_TOUR_LOW")
+        .map(str::to_owned)
         .and_then(|v| v.parse::<u64>().ok())
     else {
         return;
@@ -419,13 +429,13 @@ fn area_low(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) {
         v.hp = v.target.max_hp;
     }
     let mp = &mut game.sora.player.mp;
-    if std::env::var_os("KH2RW_TOUR_CAST").is_some() && mp.cur * 2 < mp.max {
+    if visual::env::is_set("KH2RW_TOUR_CAST") && mp.cur * 2 < mp.max {
         mp.cur = mp.max;
     }
     // `KH2RW_TOUR_LOW_PERCENT=<p>`: bosses drop to that share of their pool
     // 0 instead of 1 HP, for the late phases of a fight [tour setup].
-    let percent = std::env::var("KH2RW_TOUR_LOW_PERCENT")
-        .ok()
+    let percent = visual::env::var("KH2RW_TOUR_LOW_PERCENT")
+        .map(str::to_owned)
         .and_then(|v| v.parse::<i32>().ok());
     if game.tick >= at && game.tick.is_multiple_of(60) {
         for b in gallery.actors.iter_mut().filter_map(|a| a.battle.as_mut()) {
@@ -473,7 +483,10 @@ fn area_checkpoints(game: &mut Game, gallery: &enemy_gallery::EnemyGallery) {
                 "serial":a.spawn_serial,"error":a.error,"battle":battle})
         })
         .collect();
-    let (incoming, outgoing) = (game.enemy_incoming_hits, game.enemy_outgoing_hits);
+    let (incoming, outgoing) = (
+        game.hit_state.enemy_incoming_hits,
+        game.hit_state.enemy_outgoing_hits,
+    );
     let sora = game.sora.player.position;
     game.event(serde_json::json!({"event":"area_enemies_checkpoint","tick":tick,
         "actors":actors,"sora":sora,"positive_damage_to_player":incoming,"positive_damage_to_enemies":outgoing}));
@@ -484,7 +497,7 @@ fn area_checkpoints(game: &mut Game, gallery: &enemy_gallery::EnemyGallery) {
                 .iter()
                 .filter(|a| !a.kind.scripts.is_empty())
                 .all(|a| a.error.is_none() && a.battle.as_ref().is_some_and(|b| b.error.is_none()));
-        game.autoplay_failed |= !pass;
+        game.unattended.autoplay_failed |= !pass;
         game.event(
             serde_json::json!({"event":"area_enemies_verdict","tick":tick,"pass":pass,
             "actors":gallery.actors.len(),"installed_comparison":"NOT RUN"}),
@@ -534,7 +547,7 @@ fn roster_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, check
             let (ran, clean) = (checks.ran, checks.clean);
             game.event(serde_json::json!({"event":"enemy_roster_done","tick":tick,
                 "ran":ran,"clean":clean,"installed_comparison":"NOT RUN"}));
-            game.autoplay_end = tick;
+            game.unattended.autoplay_end = tick;
             return;
         };
         let at = Vec3::from_array(game.sora.player.position) + Vec3::new(0., 0., 250.);
@@ -545,8 +558,8 @@ fn roster_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, check
             start: tick,
             closest: f32::MAX,
             orbs: game.enemy.as_ref().map_or(0, |rt| rt.orbs.len()),
-            incoming: game.enemy_incoming_hits,
-            outgoing: game.enemy_outgoing_hits,
+            incoming: game.hit_state.enemy_incoming_hits,
+            outgoing: game.hit_state.enemy_outgoing_hits,
             ..Default::default()
         });
         return;
@@ -623,8 +636,8 @@ fn roster_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, check
             // The summon or the AI's load failed; the gallery says why.
             slot.fault = Some(gallery.status.clone());
         }
-        let incoming = game.enemy_incoming_hits - slot.incoming;
-        let outgoing = game.enemy_outgoing_hits - slot.outgoing;
+        let incoming = game.hit_state.enemy_incoming_hits - slot.incoming;
+        let outgoing = game.hit_state.enemy_outgoing_hits - slot.outgoing;
         let orbs = game
             .enemy
             .as_ref()
@@ -659,7 +672,7 @@ pub fn tick(
     mut checks: ResMut<Checks>,
     mut targeting: ResMut<enemy_target::Targeting>,
 ) {
-    if !game.enemy_battle_tour {
+    if !game.tours.enemy_battle {
         return;
     }
     // `KH2RW_TOUR_BODY=<model>`: Sora wears that body (Roxas, lion Sora)
@@ -708,7 +721,7 @@ pub fn tick(
                     "tick":tick,"model":model,"debug_position":at.to_array(),
                     "authored_debug_placement":true}));
             } else {
-                game.autoplay_failed = true;
+                game.unattended.autoplay_failed = true;
                 game.event(
                     serde_json::json!({"event":"enemy_combat_tour_missing_model",
                     "tick":tick,"model":model}),
@@ -718,7 +731,7 @@ pub fn tick(
     }
     if tick == 60 {
         if let Err(error) = enemy_target::set_scan(&mut game, camp.as_deref_mut(), true) {
-            game.autoplay_failed = true;
+            game.unattended.autoplay_failed = true;
             game.event(
                 serde_json::json!({"event":"combat_tour_scan_failed","tick":tick,"reason":error}),
             );
@@ -732,20 +745,20 @@ pub fn tick(
         }
     }
     if [150, 180].contains(&tick) {
-        game.lock_queued = true;
+        game.input_queues.lock_queued = true;
     }
     // Switching the lock between the actors (cycle right).
     if tick == CYCLE {
         checks.before_cycle = targeting.holder.target;
         targeting.queue_cycle(CYCLE_RIGHT);
-        game.cycle_queued = true;
+        game.input_queues.cycle_queued = true;
     }
     if tick == CYCLE_AGAIN && !checks.cycled {
         targeting.queue_cycle(CYCLE_LEFT);
-        game.cycle_queued = true;
+        game.input_queues.cycle_queued = true;
     }
     if [CYCLE + 1, CYCLE_AGAIN + 1].contains(&tick) {
-        let locked = game.target_locked;
+        let locked = game.target_state.target_locked;
         game.event(
             serde_json::json!({"event":"enemy_combat_tour_cycle","tick":tick,
             "target":format!("{:?}",targeting.holder.target),"locked":locked,
@@ -753,7 +766,7 @@ pub fn tick(
         );
     }
     if (CYCLE + 1..180).contains(&tick)
-        && game.target_locked
+        && game.target_state.target_locked
         && targeting.holder.target.is_some()
         && checks.before_cycle.is_some()
         && targeting.holder.target != checks.before_cycle
@@ -763,7 +776,7 @@ pub fn tick(
     if [80, 140].contains(&tick) {
         let enabled = tick == 140;
         if let Err(error) = enemy_target::set_scan(&mut game, camp.as_deref_mut(), enabled) {
-            game.autoplay_failed = true;
+            game.unattended.autoplay_failed = true;
             game.event(
                 serde_json::json!({"event":"combat_tour_scan_failed","tick":tick,"reason":error}),
             );
@@ -790,11 +803,11 @@ pub fn tick(
                     "position":actor.position.to_array(),"error":actor.error,"battle":battle})
             })
             .collect::<Vec<_>>();
-        let incoming = game.enemy_incoming_hits;
-        let outgoing = game.enemy_outgoing_hits;
+        let incoming = game.hit_state.enemy_incoming_hits;
+        let outgoing = game.hit_state.enemy_outgoing_hits;
         let scan_enabled = game.sora.player.abilities.has(enemy_target::SCAN_BIT);
-        let locked = game.target_locked;
-        let target = game.selected_target;
+        let locked = game.target_state.target_locked;
+        let target = game.target_state.selected_target;
         match tick {
             100 => checks.scan_hidden = !scan_enabled,
             160 => checks.scan_locked = scan_enabled && locked && target.is_some(),
@@ -824,15 +837,15 @@ pub fn tick(
                             .is_some_and(|battle| battle.error.is_none())
                 })
             })
-            && game.enemy_incoming_hits > 0
-            && game.enemy_outgoing_hits > 0
+            && game.hit_state.enemy_incoming_hits > 0
+            && game.hit_state.enemy_outgoing_hits > 0
             && checks.scan_hidden
             && checks.scan_locked
             && checks.lock_released
             && checks.cycled;
-        game.autoplay_failed |= !pass;
-        let incoming = game.enemy_incoming_hits;
-        let outgoing = game.enemy_outgoing_hits;
+        game.unattended.autoplay_failed |= !pass;
+        let incoming = game.hit_state.enemy_incoming_hits;
+        let outgoing = game.hit_state.enemy_outgoing_hits;
         game.event(serde_json::json!({"event":"enemy_combat_tour_verdict",
             "tick":tick,"pass":pass,"positive_damage_to_player":incoming,
             "positive_damage_to_enemies":outgoing,

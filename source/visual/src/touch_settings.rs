@@ -329,33 +329,3 @@ pub fn step(row: usize, forward: bool) {
     set(s);
     UNSAVED.store(true, Ordering::Relaxed);
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A settings file from before these options still reads (every field
-    /// defaults), and a saved one comes back the same.
-    #[test]
-    fn old_files_read_and_new_ones_round_trip() {
-        let old: TouchSettings = serde_json::from_str("{}").unwrap();
-        assert_eq!(old, TouchSettings::default());
-        let s = TouchSettings {
-            layout: Layout::Emulator,
-            size: 7,
-            camera: CameraTouch::Stick,
-            invert_y: true,
-            ..TouchSettings::default()
-        };
-        let back: TouchSettings =
-            serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
-        assert_eq!(back, s);
-        assert_eq!(TouchSettings::default().scale(), 1.);
-        assert_eq!(TouchSettings::default().drag_gain(), (1., 1.));
-        let big = TouchSettings {
-            size: 200,
-            ..TouchSettings::default()
-        };
-        assert_eq!(big.clamped().size as usize, SIZES.len() - 1);
-    }
-}

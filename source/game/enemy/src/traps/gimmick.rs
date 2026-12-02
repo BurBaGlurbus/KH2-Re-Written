@@ -112,10 +112,13 @@ fn menuflag_reset(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Res
     Ok(())
 }
 
-/// 0:70 FUN_14041db90 -> FUN_14039ac80: DAT_1409ab5c4 bit 11. [I] A first
-/// visit: the room has no story state.
+/// 0:70 FUN_14041db90 -> FUN_14039ac80: `DAT_1409ab5c4 >> 11 & 0xffffff01`.
+/// DAT_1409ab5c4 is word 0x21 of the progress flags at DAT_1409ab540
+/// (FUN_14039a980's base), so its bit 11 is flag 0x102b, the second-visit
+/// flag `area::progress` sets; the value is the host's handed-over word.
 fn progress_is_second(_: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-    int(args, 0);
+    let word = crate::world::progress_word_value(0x21);
+    int(args, (word >> 11 & 0xffff_ff01) as i32);
     Ok(())
 }
 

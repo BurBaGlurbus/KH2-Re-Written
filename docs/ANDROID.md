@@ -172,8 +172,6 @@ Android stops apps that use too much memory.
 7. **The rest:** movies through `AMediaCodec`, a first-run screen in place of the launcher, a Storage Access Framework
    picker.
 
-Skate 3 stays off on Android: its sound decoder is a downloaded desktop program, which Android cannot run.
-
 ## Installing the test APK
 
 `build-mobile.bat` in the checkout's root runs `tools/Build-Android.ps1` and copies `KH2RW-Android.apk` to the Desktop

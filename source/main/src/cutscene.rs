@@ -34,7 +34,7 @@ use data::{
 };
 use event::Timeline;
 use std::{collections::HashMap, fs::OpenOptions, path::PathBuf, sync::Arc};
-use visual::area_fog::FogMaterial;
+use visual::area_fog::{AddFogged, FogMaterial};
 use visual::dialogue;
 use visual::field_command_menu;
 use visual::hud::SystemFont;
@@ -62,16 +62,69 @@ struct ActorPart {
     actor: usize,
     part: usize,
 }
+/// A part drawn again in its model's second skin (`texture_fade`).
+#[derive(Component)]
+struct SecondSkin;
 #[derive(Component)]
 struct ActorRoot(usize);
 #[derive(Component)]
 struct EventCamera;
+/// The root of one of the room's objects (a chest).
+#[derive(Component)]
+struct RoomObject;
+
+/// An object's class value (its vtable +0x70, FUN_1403b44a0) is the layer
+/// its model file was loaded at: by objentry type from the table at
+/// 1405c8500 (FUN_1403e0660), 1080 for a chest (type 10), 1090 for field
+/// objects (8, 13, 23), 2100 for a save point (7), a shop point (20) and a
+/// puzzle piece (24), 2300 and up for the player, the party, townspeople
+/// and enemies.
+///
+/// An event that takes the field over (`evtp` flags bit 0) removes every
+/// object of layer 2000 and up once its fade is done (FUN_1403ac750 state 1
+/// -> FUN_1403bf8f0(2000): vtable +0x48, FUN_1403b45c0) and unloads their
+/// files (FUN_14039cca0(2000)); the ones under 2000 are put back where they
+/// were made and start their `event` act when they have one. So such a
+/// scene has the room's chests and none of its save points.
+///
+/// SeqHideObject (0x4D, FUN_1402da660): a record hides the room's objects
+/// (FUN_1403bf7a0: every object under class 2000 that is not an event
+/// actor: the chests, not a save point) or shows them again
+/// (FUN_1403bf9d0); they show until one hides them. The last record at or
+/// before `frame` holds.
+fn room_objects_shown(records: &[(f32, bool)], frame: f32) -> bool {
+    records
+        .iter()
+        .rev()
+        .find(|r| r.0 <= frame)
+        .is_none_or(|r| r.1)
+}
+
+/// Shows or hides the room's objects by the event's records.
+fn room_objects(event: Res<Event>, mut roots: Query<&mut Visibility, With<RoomObject>>) {
+    let shown = room_objects_shown(&event.objects_shown, event.frame);
+    for mut visibility in &mut roots {
+        let wanted = if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *visibility != wanted {
+            *visibility = wanted;
+        }
+    }
+}
 
 struct ActorRuntime {
     id: i16,
     name: String,
     model: InspectionModel,
     motions: HashMap<String, Arc<InterpolatedMotion>>,
+    /// Each motion's texture animation ranges (`load::Loaded::texture_ranges`).
+    texture_ranges: HashMap<String, Vec<load::TextureRange>>,
+    /// The actor's texture fades (0x21) in frame order: frame, from, to and
+    /// length in ticks.
+    texture_fades: Vec<[f32; 4]>,
     /// The object collision's look bone (event look-at, 0x36).
     look_bone: Option<usize>,
     /// Its map body (SeqBgcol 0x0C).
@@ -84,12 +137,178 @@ struct ActorRuntime {
     tilt: Option<[data::object_collision::Entry; 2]>,
     /// Its set's land motion and the one queued after it (`landing`).
     landing: Option<landing::Motions>,
+    /// Its foot table (`load::foot_table`) and its SeqIk records (0x1C) in
+    /// frame order: the frame and whether the feet go onto the ground from
+    /// it on.
+    feet: Vec<data::motion_eval::Foot>,
+    foot_ik: Vec<(f32, bool)>,
+    /// Its light rigs (0x4E) in record order: the first and last frame and
+    /// the rig (`Light`).
+    light_rigs: Vec<(f32, f32, [f32; 21])>,
+}
+
+/// An event object's light (0x4E, FUN_1402d8420 -> FUN_1401ac340): three
+/// lights and an ambient colour that shade the corners of a model with
+/// normals.
+///
+/// The record gives three positions in the y-down world and four colours.
+/// FUN_1401ac340 takes each position through the inverse of the object's
+/// matrix, negates y and z (the model's space) and normalises it: a
+/// direction from the object's origin, the same for every vertex. The lit
+/// vertex shaders (008, 015, 016, 021) turn a normal by its bone, take its
+/// dot with each direction, floor it at 0, and sum the lights' colours by
+/// those with the ambient colour added; that times the vertex colour and the
+/// model colour, saturated, times 1.992188 is the corner's colour.
+#[derive(Clone, Copy)]
+struct Light {
+    directions: [Vec3; 3],
+    colours: [Vec3; 3],
+    ambient: Vec3,
+}
+
+/// `KH2RW_NO_LIGHT_RIGS=1` draws every object unshaded (comparison aid).
+static NO_LIGHT_RIGS: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| visual::env::is_set("KH2RW_NO_LIGHT_RIGS"));
+
+/// The shaders' scale of a vertex colour (0x80 = 1.0); a lit corner's colour
+/// saturates there.
+const LIT_MAX: f32 = 1.992_188;
+
+impl Light {
+    /// The rig seen from an object placed by `root` (model space to scene).
+    fn new(rig: &[f32; 21], root: &Transform) -> Self {
+        let inverse = root.to_matrix().inverse();
+        let vec = |k: usize| Vec3::new(rig[k], rig[k + 1], rig[k + 2]);
+        Light {
+            directions: std::array::from_fn(|k| {
+                inverse
+                    .transform_point3(frame::scene_point(vec(k * 3).to_array()))
+                    .normalize_or_zero()
+            }),
+            colours: std::array::from_fn(|k| vec(9 + k * 3)),
+            ambient: vec(18),
+        }
+    }
+
+    /// A corner's colour from its normal in model space. The neutral vertex
+    /// and model colours leave the sum as it is, up to the shader's cap.
+    fn colour(&self, normal: Vec3) -> [f32; 4] {
+        let mut c = self.ambient;
+        for k in 0..3 {
+            c += self.colours[k] * normal.dot(self.directions[k]).max(0.);
+        }
+        let c = c.clamp(Vec3::ZERO, Vec3::splat(LIT_MAX));
+        [c.x, c.y, c.z, 1.]
+    }
+}
+
+/// The rig an object holds at `frame`: FUN_1402d8420 hands it the entry
+/// whose range holds the frame (the last such in the record), and nothing
+/// takes it back after the range, so the last one held stays.
+fn light_rig(rigs: &[(f32, f32, [f32; 21])], frame: f32) -> Option<&[f32; 21]> {
+    rigs.iter()
+        .rev()
+        .find(|r| r.0 <= frame && frame < r.1)
+        .or_else(|| {
+            rigs.iter()
+                .filter(|r| r.1 <= frame)
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+        })
+        .map(|r| &r.2)
+}
+
+/// SeqIk (0x1C, FUN_1402d0ed0): an event object is made with its ground
+/// placement off (entity +0x120 bit 30); a record with `on` clears the bit
+/// and one without sets it. The last record at or before `frame` holds.
+fn foot_ik_on(records: &[(f32, bool)], frame: f32) -> bool {
+    records
+        .iter()
+        .rev()
+        .find(|r| r.0 <= frame)
+        .is_some_and(|r| r.1)
+}
+
+/// `KH2RW_NO_FOOT_IK=1` leaves the feet where the motion has them
+/// (comparison aid).
+static NO_FOOT_IK: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| visual::env::is_set("KH2RW_NO_FOOT_IK"));
+
+/// Where a leg chain's target goes on the map (`motion_eval::Ground`,
+/// FUN_1401d3b80 with FUN_1401712b0): the target through the object's
+/// placement into the y-down world; the cast from `shin` above it to the
+/// foot's offset below it, and a further `shin` and offset for a foot that
+/// reaches down; the target the offset above the ground met.
+fn foot_on_ground(
+    placement: &Transform,
+    world: &collision::World,
+    foot: &data::motion_eval::Foot,
+    target: [f32; 3],
+    shin: f32,
+) -> Option<[f32; 3]> {
+    let matrix = placement.to_matrix();
+    let scene = matrix.transform_point3(Vec3::from_array(target));
+    let point = [scene.x, -scene.y, -scene.z];
+    let above = [point[0], point[1] - shin, point[2]];
+    let reach = if foot.down { shin + foot.offset } else { 0. };
+    let below = [point[0], point[1] + foot.offset + reach, point[2]];
+    let hit = world.foot_ray(above, below)?;
+    let on = Vec3::new(hit[0], -(hit[1] - foot.offset), -hit[2]);
+    Some(matrix.inverse().transform_point3(on).to_array())
+}
+
+/// An event object's placement at `frame`: the script's position and turn
+/// with its moves, and where the map collision left it.
+fn actor_placement(
+    event: &Event,
+    grounds: &collide::Grounds,
+    index: usize,
+    state: &event::timeline::ActorFrame<'_>,
+    frame: f32,
+) -> (
+    Option<event::timeline::Placement>,
+    event::actor_motion::Pose,
+) {
+    let actor = &event.actors[index];
+    // Moves (0x47), paths (0x1F), turns (0x29), scale and mirroring
+    // (0x28, 0x3A) between the placements (event::actor_motion).
+    let moved = event.timeline.motion.pose(actor.id, frame);
+    let placement = match (state.placement, moved.position) {
+        (Some(mut p), _) => {
+            if let Some(position) = moved.position {
+                p.position = position;
+            }
+            if let Some(ry) = moved.ry {
+                p.rotation[1] = ry;
+            }
+            Some(p)
+        }
+        (None, Some(position)) => Some(event::timeline::Placement {
+            frame: 0,
+            position,
+            rotation: [0., moved.ry.unwrap_or(0.), 0.],
+            scale: 1.,
+        }),
+        (None, None) => None,
+    };
+    // SeqBgcol (0x0C): where the map collision left the object.
+    let placement = placement.map(|mut p| {
+        if let Some(offset) = grounds.offset(index) {
+            p.position = (Vec3::from_array(p.position) + offset).to_array();
+        }
+        p
+    });
+    (placement, moved)
 }
 
 #[derive(Resource)]
 struct Event {
     timeline: Timeline,
     actors: Vec<ActorRuntime>,
+    /// The room's chests (`area::SceneObjects`), drawn among the actors,
+    /// and the event's SeqHideObject records (0x4D) in frame order: the
+    /// frame and whether the room's objects show from it on.
+    chests: Vec<crate::chests::Chest>,
+    objects_shown: Vec<(f32, bool)>,
     /// Current event frame (fractional; 30 per second).
     frame: f32,
     tick: u64,
@@ -106,6 +325,9 @@ struct Event {
     party_notice: Option<PathBuf>,
     /// A Theater scene: the list's rows, and the scenes left to play.
     theater: Option<String>,
+    /// `--cutscenes <row>`: a movie the title's Cutscenes screen started;
+    /// the title opens the screen on that row again after it.
+    cutscenes: Option<String>,
     theater_queue: Option<String>,
     /// `--then-title <config>`: the title follows (the idle demo, a Theater
     /// scene), with the launcher's flow or else this config.
@@ -127,8 +349,39 @@ struct Event {
     captures_taken: usize,
     capture_pending: bool,
     rendered_frames: u64,
+    /// The clock was let go (the start gate in `finish`).
+    started: bool,
     log: Vec<serde_json::Value>,
 }
+
+/// How much later than its frame a sound must start to be heard with the
+/// picture of that frame, in seconds: a frame is computed about two frames
+/// before it is shown (the render runs a frame behind, then the swap
+/// chain), while a sound waits only for the output's queue
+/// (`audio::output_latency`). Nothing at 60 FPS and up; it grows as the
+/// frame rate drops [rewrite design: the exe draws in the frame it
+/// simulates].
+fn sound_delay(frame_time: f32) -> f32 {
+    (2. * frame_time - audio::output_latency()).clamp(0., 0.15)
+}
+
+/// The sample time of `motion` at motion frame `frame` (30 a second): past
+/// its end it jumps to FrameReturn (equal to the end holds the last pose,
+/// earlier loops) [core-spec].
+fn motion_sample(motion: &InterpolatedMotion, frame: f32) -> f32 {
+    let (_, end, fps, ret) = motion.frame_window().unwrap_or((0., 1., 30., 0.));
+    let frame = if frame > end && ret < end {
+        ret + (frame - end) % (end - ret)
+    } else {
+        frame.min(end)
+    };
+    frame * 60. / fps
+}
+
+/// Frames the scene draws before its clock starts.
+const START_FRAMES: u64 = 3;
+/// The longest frame the clock catches up on, in seconds.
+const MAX_CATCH_UP: u64 = 2;
 
 impl Event {
     /// The title after this event: the launcher's flow when it has one,
@@ -156,11 +409,263 @@ struct Audio {
     output: Option<audio::Output>,
     voices: HashMap<String, audio::Clip>,
     music: HashMap<i16, sound::MusicSlot>,
-    music_started: bool,
+    /// The event's music records (0x30 SetBgm, 0x2E PlayBgm) in frame
+    /// order, the next one to run, and the two BGM slots.
+    music_cues: Vec<MusicCue>,
+    music_next: usize,
+    music_slots: [BgmSlot; 2],
+    /// The field track the event started under (`load::EventId::field_bgm`)
+    /// and whether it was moved to where the field had it
+    /// (`crate::field_music`).
+    field_track: Option<i16>,
+    field_resumed: bool,
     banks: sound::Banks,
-    /// (frame, bank, sound number) of the plain sound requests, in order.
-    effects: Vec<(i32, i16, i32)>,
+    /// The event's sound records (0x2B), in frame order.
+    effects: Vec<SoundCue>,
     effects_started: usize,
+    /// The mixer key of the last sound each slot (`put`) started
+    /// (DAT_140b65230), and every key started, for the pause and Skip Scene.
+    effect_slots: HashMap<i16, u32>,
+    effect_keys: Vec<u32>,
+    /// The area's ambient bed (`load::Loaded::ambient`) and where it is.
+    ambient: Option<u32>,
+    ambient_state: AmbientState,
+    /// The event frame the bed fades out at: a recap's first subtitle
+    /// record (0x15, FUN_140155260) or the movie record (0x44,
+    /// FUN_140155750), whichever comes first.
+    ambient_fade_at: Option<i32>,
+}
+
+/// A music record.
+#[derive(Clone, Copy, Debug)]
+enum MusicCue {
+    /// 0x30 SetBgm (FUN_1402cf3b0): `bgm` goes into slot `slot` (2 = slot
+    /// 0, with both slots' ids set).
+    Set { frame: i32, slot: i16, bgm: i16 },
+    /// 0x2E PlayBgm (FUN_1402cf490) on slot `slot`.
+    Play {
+        frame: i32,
+        slot: u8,
+        start: u8,
+        end: u8,
+        fade: u8,
+    },
+}
+
+impl MusicCue {
+    fn frame(&self) -> i32 {
+        match self {
+            MusicCue::Set { frame, .. } | MusicCue::Play { frame, .. } => *frame,
+        }
+    }
+}
+
+/// An actor's texture fade at `frame` (0x21 TexFade, FUN_1402d1700): the
+/// last record at or before the frame sets entity +0xaa4 to `from` and moves
+/// it to `to` over its length in ticks, two a frame (FUN_1403b7810: a length
+/// up to 2 counts as 1, none sets `to` at once). FUN_1403cc730 keeps it in
+/// 0..=1 and hands it to the model as a byte (+0x7e8). 0 before any record.
+///
+/// [I] What the model draws with the byte is not traced. By the data it is
+/// the share of the model's second skin: every actor the installed events
+/// fade that was checked (Hades' two models, the Dark Thorn, f_tr020) holds
+/// a texture container of two sets, and no other event actor checked does.
+fn texture_fade(fades: &[[f32; 4]], frame: f32) -> f32 {
+    let Some(&[start, from, to, length]) = fades.iter().rev().find(|f| f[0] <= frame) else {
+        return 0.;
+    };
+    let value = if length <= 0. {
+        to
+    } else {
+        let ticks = if length <= 2. { 1. } else { length };
+        from + (to - from) * ((frame - start) * 2. / ticks).min(1.)
+    };
+    value.clamp(0., 1.)
+}
+
+/// One of the two BGM slots under the event.
+#[derive(Clone, Copy, Debug, Default)]
+struct BgmSlot {
+    bgm: Option<i16>,
+    playing: bool,
+    /// The track's own level (`sound::Music::volume`).
+    track: f32,
+    /// The level the last PlayBgm record left the slot at, which the BGM
+    /// manager keeps for the field (FUN_140155fa0, `DAT_140abad48`).
+    level: Option<u16>,
+}
+
+/// PlayBgm's levels by index (DAT_1405b8f90) and fade lengths by index
+/// (DAT_1405b8f80, times 8 in FUN_1401dc290; units of 1/240 s,
+/// FUN_1401df310).
+const BGM_LEVELS: [u16; 3] = [0x3000, 0x1800, 0];
+const BGM_FADES: [u16; 4] = [0x14, 0x28, 0x50, 1];
+
+/// What a PlayBgm record does to its slot (FUN_1402cf490).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BgmAction {
+    /// Start the slot's track from the top at this level (FUN_1401dc2c0:
+    /// the slot's old voice is stopped first).
+    Start(u16),
+    /// Fade the playing track to this level over this many seconds
+    /// (FUN_1401dc290 -> FUN_1401df310).
+    Fade(u16, f32),
+    Nothing,
+}
+
+/// FUN_1402cf490: levels 0 and 0 start the track at 0x3000; 1 and 1 start
+/// it at 0x1800, or, while slot 0 plays, fade to 0x1800 over 0x1800 * 8
+/// units (the record's level is passed as the fade length, 204.8 s); any
+/// other pair fades to the end level over the fade index's length. The
+/// start level is not read otherwise.
+fn bgm_action(start: u8, end: u8, fade: u8, slot0_playing: bool) -> BgmAction {
+    match (start, end) {
+        (0, 0) => BgmAction::Start(0x3000),
+        (1, 1) if slot0_playing => BgmAction::Fade(0x1800, f32::from(0x1800u16) * 8. / 240.),
+        (1, 1) => BgmAction::Start(0x1800),
+        _ => match (BGM_LEVELS.get(end as usize), BGM_FADES.get(fade as usize)) {
+            (Some(&level), Some(&units)) => BgmAction::Fade(level, f32::from(units) * 8. / 240.),
+            _ => BgmAction::Nothing,
+        },
+    }
+}
+
+/// The event's music records in frame order.
+fn music_cues(commands: &[data::event_script::Command]) -> Vec<MusicCue> {
+    use data::event_script::Command;
+    let mut cues: Vec<MusicCue> = commands
+        .iter()
+        .filter_map(|c| match c {
+            Command::SetBgm { frame, bank, bgm } => Some(MusicCue::Set {
+                frame: i32::from(*frame),
+                slot: *bank,
+                bgm: *bgm,
+            }),
+            Command::PlayBgm {
+                frame,
+                volume_start,
+                volume_end,
+                fade,
+                bank,
+                ..
+            } => Some(MusicCue::Play {
+                frame: i32::from(*frame),
+                slot: *bank,
+                start: *volume_start,
+                end: *volume_end,
+                fade: *fade,
+            }),
+            _ => None,
+        })
+        .collect();
+    cues.sort_by_key(|c| c.frame());
+    cues
+}
+
+/// A sound record (0x2B SeqSe, FUN_1402d8be0): kind 0 starts `play` in
+/// slot `put` (FUN_1401dde80, a kind-3 request); any other kind fades the
+/// slot's last sound out over 0xf0 (1 s, FUN_1401de500).
+#[derive(Clone, Copy, Debug)]
+struct SoundCue {
+    frame: i32,
+    put: i16,
+    /// The request id; None for a stop.
+    play: Option<u32>,
+}
+
+/// The event's sound records in frame order. A number up to 1000 is in the
+/// bank of the last SeData (0x2A, DAT_140b65c90); a larger one is the id
+/// less 1000 (se000's: 1010 is the treasure window's 10). An id of 0 or
+/// below plays nothing.
+fn sound_cues(commands: &[data::event_script::Command]) -> Vec<SoundCue> {
+    use data::event_script::Command;
+    let mut cues = Vec::new();
+    let mut bank = 0i32;
+    for c in commands {
+        match c {
+            Command::SoundData { bank: b, .. } => bank = i32::from(*b),
+            Command::PlaySound {
+                put,
+                kind,
+                number,
+                frame,
+                ..
+            } => {
+                let play = if *kind == 0 {
+                    let id = if *number < 0x3e9 {
+                        bank * 1000 + number
+                    } else {
+                        number - 1000
+                    };
+                    if id <= 0 {
+                        continue;
+                    }
+                    Some(id as u32)
+                } else {
+                    None
+                };
+                cues.push(SoundCue {
+                    frame: i32::from(*frame),
+                    put: *put,
+                    play,
+                });
+            }
+            _ => {}
+        }
+    }
+    cues.sort_by_key(|c| c.frame);
+    cues
+}
+
+/// Every mixer key of the event's own sounds.
+fn event_keys(audio: &Audio) -> Vec<u32> {
+    EVENT_KEYS
+        .iter()
+        .chain(&audio.effect_keys)
+        .copied()
+        .collect()
+}
+
+/// The ambient bed under the event.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AmbientState {
+    Waiting,
+    Playing,
+    FadedOut,
+}
+
+/// The frame the area's ambient bed fades out at, from the event's records:
+/// in a story recap (a project name in `event::project::SUMMARY`) each
+/// subtitle record fades it over 0x1e0 (2 s, FUN_140155260 ->
+/// FUN_1401de500); a movie record does the same and forgets the bed until
+/// the next area load (FUN_140155750). No other record touches it: 0x42
+/// SeqBgse only sets or clears bit 3 of +0x28 on the kind-2 requests
+/// (FUN_1401df0a0 / FUN_1401df060), which FUN_1401ddd60 reads when a bed
+/// starts (volume 0) and the per-tick update FUN_1401dda80 never reapplies
+/// to a playing kind-2 request; its pause hook FUN_1401df730 is a stub on
+/// PC.
+fn ambient_fade_frame(commands: &[data::event_script::Command]) -> Option<i32> {
+    use data::event_script::Command;
+    let recap = commands.iter().any(|c| {
+        matches!(c, Command::Project { name, .. }
+            if event::project::mode(name) & event::project::RECAP_SUBTITLE != 0)
+    });
+    let subtitle = commands
+        .iter()
+        .filter_map(|c| match c {
+            Command::Subtitle { frame, .. } => Some(i32::from(*frame)),
+            _ => None,
+        })
+        .min()
+        .filter(|_| recap);
+    let movie = commands
+        .iter()
+        .filter_map(|c| match c {
+            Command::Movie { frame, .. } => Some(i32::from(*frame)),
+            _ => None,
+        })
+        .min();
+    subtitle.into_iter().chain(movie).min()
 }
 
 /// The event's pause menu (audio-spec section 5): pause definition 4 on
@@ -339,6 +844,7 @@ fn room_animation(
             if m.extension.colour.w > 0. {
                 m.extension = visual::area_fog::FogExt {
                     unlit: m.extension.unlit,
+                    tint: m.extension.tint,
                     ..ext.clone()
                 };
             }
@@ -349,6 +855,11 @@ fn room_animation(
 const VOICE_KEY: u32 = 8_000_000;
 const MUSIC_KEY: u32 = 8_100_000;
 const SE_KEY: u32 = 8_200_000;
+/// The area's ambient bed.
+const AMBIENT_KEY: u32 = 8_600_000;
+/// Every key of the event's own sounds (held by the pause menu, stopped by
+/// Skip Scene); MUSIC_KEY + 1 is BGM slot 1.
+const EVENT_KEYS: [u32; 5] = [VOICE_KEY, MUSIC_KEY, MUSIC_KEY + 1, SE_KEY, AMBIENT_KEY];
 /// The pause list's own sounds (they play while the event's are held).
 const MENU_KEY: u32 = 8_300_000;
 
@@ -362,6 +873,7 @@ pub(crate) fn decode_voice(bytes: &[u8]) -> Result<audio::Clip, Box<dyn std::err
         rate: pcm.rate,
         loop_frames: None,
         samples: pcm.samples.into(),
+        bus: sound.bus,
     })
 }
 
@@ -372,7 +884,6 @@ fn setup(
     event: Res<Event>,
     mut overlay: ResMut<Overlay>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
     mut fog_materials: ResMut<Assets<FogMaterial>>,
     bg: Res<BgGroups>,
     mut layout_materials: ResMut<Assets<LayoutMaterial>>,
@@ -430,9 +941,32 @@ fn setup(
     let clear = room.environment.map_or(Color::BLACK, |e| {
         Color::srgb_u8(e.clear[0], e.clear[1], e.clear[2])
     });
+    // The room's chests, as the field stands them (`test_room::chest`).
+    for chest in &event.chests {
+        let root = commands
+            .spawn((
+                ChildOf(world),
+                Transform::from_translation(chest.position)
+                    .with_rotation(Quat::from_rotation_y(chest.yaw)),
+                Visibility::default(),
+                RoomObject,
+            ))
+            .id();
+        crate::test_room::spawn_model(
+            &mut commands,
+            &chest.kind.model,
+            chest.pose(),
+            root,
+            &mut meshes,
+            &mut fog_materials,
+            &mut images,
+        );
+    }
     // One image per (actor, texture environment), shared by its parts so a
     // texture animation repaints them all.
     let mut shared: HashMap<(usize, usize), (Handle<Image>, u32)> = HashMap::new();
+    // The same for a model's second skin.
+    let mut second_shared: HashMap<(usize, usize), Handle<Image>> = HashMap::new();
     for (ai, actor) in event.actors.iter().enumerate() {
         let root = commands
             .spawn((
@@ -469,27 +1003,54 @@ fn setup(
                 .collect();
             let mut uvs = vec![[0., 0.]; part.indices.len()];
             let mut texture = None;
+            let mut second_texture = None;
             if let Some(set) = &model.textures {
                 let route = &model.texture_routes[0].parts[pi];
+                if let Some(second) = &set.second
+                    && !actor.texture_fades.is_empty()
+                    && let Ok(binding) = second.bind_hd_or_original(route.environment_ordinal)
+                    && let Some(image) = binding.image_index
+                {
+                    let level = &second.images[image].levels[0];
+                    let handle = second_shared
+                        .entry((ai, route.environment_ordinal))
+                        .or_insert_with(|| {
+                            rgba_image(
+                                level.width,
+                                level.height,
+                                level.pixels_rgba.clone(),
+                                &mut images,
+                            )
+                        });
+                    second_texture = Some(handle.clone());
+                }
                 uvs = route
                     .expanded_uv_bits
                     .iter()
                     .map(|uv| uv.map(f32::from_bits))
                     .collect();
-                // An environment with texture animation (eyes, mouth)
-                // keeps its original: the patches are painted in its pixels.
+                // An environment with texture animation (eyes, mouth) is
+                // painted in its pixels: the remaster's page when its strips
+                // fit it (`face_animation::remaster_page`), else the
+                // original.
                 let animated = set
                     .play
                     .iter()
                     .any(|p| p.patch.environment == route.environment_ordinal);
-                let binding = if animated {
-                    set.bind(route.environment_ordinal, TextureMode::OriginalIndexed)
+                let image = if animated {
+                    crate::test_room::face_animation::remaster_page(set, route.environment_ordinal)
+                        .map(|(_, image)| image)
+                        .or_else(|| {
+                            set.bind(route.environment_ordinal, TextureMode::OriginalIndexed)
+                                .ok()
+                                .and_then(|b| b.image_index)
+                        })
                 } else {
                     set.bind_hd_or_original(route.environment_ordinal)
+                        .ok()
+                        .and_then(|b| b.image_index)
                 };
-                if let Ok(binding) = binding
-                    && let Some(image) = binding.image_index
-                {
+                if let Some(image) = image {
                     let level = &set.images[image].levels[0];
                     let (handle, _) = shared
                         .entry((ai, route.environment_ordinal))
@@ -507,10 +1068,52 @@ fn setup(
                     texture = Some(handle.clone());
                 }
             }
+            let mut drawn = mesh(positions, uvs, vec![[1.; 4]; part.indices.len()]);
+            // FUN_1401bb350: a model's opaque triangles with a vertex alpha
+            // over 0x80 write the glow stencil as the map's do (the computer
+            // screens of f_hb660), as the room's models (`visual::glow`).
+            if part.corner_colours.len() == part.indices.len()
+                && part.corner_colours.iter().any(|c| c[3] > 0x80)
+            {
+                let classes: Vec<[f32; 2]> = part
+                    .corner_colours
+                    .iter()
+                    .map(|c| [if c[3] > 0x80 { 1. } else { 0. }, 0.])
+                    .collect();
+                drawn = drawn.with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, classes);
+            }
+            let drawn = meshes.add(drawn);
+            // The model's second skin over the part, on the same mesh, shown
+            // by the actor's texture fades.
+            if let Some(image) = second_texture {
+                commands.spawn((
+                    ChildOf(root),
+                    Mesh3d(drawn.clone()),
+                    MeshMaterial3d(fog_materials.add_fogged(StandardMaterial {
+                        base_color: Color::WHITE.with_alpha(0.),
+                        base_color_texture: Some(image),
+                        unlit: true,
+                        cull_mode: None,
+                        alpha_mode: AlphaMode::Blend,
+                        depth_bias: 1.,
+                        ..default()
+                    })),
+                    Transform::default(),
+                    Visibility::Hidden,
+                    ActorPart {
+                        actor: ai,
+                        part: pi,
+                    },
+                    SecondSkin,
+                ));
+            }
             commands.spawn((
                 ChildOf(root),
-                Mesh3d(meshes.add(mesh(positions, uvs, vec![[1.; 4]; part.indices.len()]))),
-                MeshMaterial3d(materials.add(StandardMaterial {
+                Mesh3d(drawn),
+                // As the room's actors: the area's fog, and the glow pass's
+                // stencil of 0 for a model (FUN_1401bb350), so actors do not
+                // bloom.
+                MeshMaterial3d(fog_materials.add_fogged(StandardMaterial {
                     base_color: Color::WHITE,
                     base_color_texture: texture,
                     unlit: true,
@@ -596,7 +1199,7 @@ fn hold_audio(audio: &Audio, held: bool) {
     if let Some(out) = audio.output.as_ref()
         && let Ok(mut mixer) = out.mixer.lock()
     {
-        for key in [VOICE_KEY, MUSIC_KEY, SE_KEY] {
+        for key in event_keys(audio) {
             mixer.hold(key, held);
         }
     }
@@ -615,10 +1218,25 @@ fn tick(
     mut movie: ResMut<stage::MovieState>,
     overlay: Res<Overlay>,
     pads: Query<&bevy::input::gamepad::Gamepad>,
+    bg: Res<BgGroups>,
+    real: Res<Time<Real>>,
+    mut frame_time: Local<f32>,
 ) {
+    // The frame time, smoothed, for `sound_delay`.
+    let dt = real.delta_secs();
+    if dt > 0. {
+        *frame_time = if *frame_time == 0. {
+            dt
+        } else {
+            *frame_time + (dt.min(0.25) - *frame_time) * 0.05
+        };
+    }
     // Start (Esc on PC) opens the pause menu: Continue / Skip Scene.
-    let start = keys.just_pressed(KeyCode::Escape) || keys.just_pressed(KeyCode::Tab);
-    let cancel = keys.just_pressed(KeyCode::Backspace);
+    let start = keys.just_pressed(KeyCode::Escape)
+        || keys.just_pressed(KeyCode::Tab)
+        || pads.iter().any(|p| p.just_pressed(GamepadButton::Start));
+    let cancel = keys.just_pressed(KeyCode::Backspace)
+        || pads.iter().any(|p| p.just_pressed(GamepadButton::East));
     let pause = &mut *pause;
     if pause.menu.is_none() && !event.finished {
         let scripted = pause.at.is_some_and(|at| event.frame >= at);
@@ -650,6 +1268,16 @@ fn tick(
             ([KeyCode::Enter, KeyCode::Space], PAD_DECIDE),
         ] {
             if keys.any_just_pressed(keys_of) {
+                trig |= bit;
+            }
+        }
+        // The pad: the D-pad and the decide button.
+        for (button, bit) in [
+            (GamepadButton::DPadUp, PAD_UP),
+            (GamepadButton::DPadDown, PAD_DOWN),
+            (GamepadButton::South, PAD_DECIDE),
+        ] {
+            if pads.iter().any(|p| p.just_pressed(button)) {
                 trig |= bit;
             }
         }
@@ -695,7 +1323,7 @@ fn tick(
                 if let Some(out) = audio.output.as_ref()
                     && let Ok(mut mixer) = out.mixer.lock()
                 {
-                    for key in [VOICE_KEY, MUSIC_KEY, SE_KEY] {
+                    for key in event_keys(&audio) {
                         mixer.stop(key);
                     }
                 }
@@ -721,7 +1349,7 @@ fn tick(
         if let Some(out) = audio.output.as_ref()
             && let Ok(mut mixer) = out.mixer.lock()
         {
-            for key in [VOICE_KEY, MUSIC_KEY, SE_KEY] {
+            for key in event_keys(&audio) {
                 mixer.stop(key);
             }
         }
@@ -756,15 +1384,74 @@ fn tick(
         output,
         voices,
         music,
-        music_started,
+        music_cues,
+        music_next,
+        music_slots,
+        field_track,
+        field_resumed,
         banks,
         effects,
         effects_started,
-        ..
+        effect_slots,
+        effect_keys,
+        ambient,
+        ambient_state,
+        ambient_fade_at,
     } = &mut *audio;
+    // The area's ambient bed plays from the event's start, as the field
+    // started it with the area [I: whether the event start's bit 2 (0.8,
+    // FUN_1401de960 -> FUN_1401ddd60) reaches a bed that starts in the same
+    // tick is not traced; full volume], and fades out over 2 s at a recap's
+    // subtitle or a movie.
+    if let Some(bed) = *ambient {
+        if *ambient_state == AmbientState::Waiting {
+            *ambient_state = AmbientState::Playing;
+            let request = banks.request(bed).ok().flatten();
+            let found = request.is_some();
+            if let Some(r) = request
+                && let Some(out) = output.as_ref()
+                && let Ok(mut mixer) = out.mixer.lock()
+            {
+                for clip in r.layers {
+                    mixer.play(clip, AMBIENT_KEY, r.volume, 1.);
+                }
+            }
+            let tick = event.tick;
+            event
+                .log
+                .push(serde_json::json!({"event":"ambient","tick":tick,"id":bed,"found":found}));
+        }
+        if *ambient_state == AmbientState::Playing
+            && ambient_fade_at.is_some_and(|at| at as f32 <= frame)
+        {
+            *ambient_state = AmbientState::FadedOut;
+            if let Some(out) = output.as_ref()
+                && let Ok(mut mixer) = out.mixer.lock()
+            {
+                mixer.fade(AMBIENT_KEY, 0., 2., audio::FadeEnd::Stop);
+            }
+            let tick = event.tick;
+            event
+                .log
+                .push(serde_json::json!({"event":"ambient_fade","tick":tick,
+                "id":bed,"frame":frame}));
+        }
+    }
+    // Voices and sound records start on their frame as it is seen: a
+    // picture reaches the screen later than the sound that starts with it
+    // (`sound_delay`).
+    let heard = frame - sound_delay(*frame_time) * EVENT_FPS * stage::step(&event) * 2.;
+    if event.tick % 60 == 1 {
+        let tick = event.tick;
+        let delay = sound_delay(*frame_time);
+        event
+            .log
+            .push(serde_json::json!({"event":"sound_delay","tick":tick,
+            "frame_time":*frame_time,"delay":delay}));
+    }
     // Voices start on their frame.
     while let Some((at, name)) = event.timeline.voices.get(event.voices_started).cloned()
-        && at as f32 <= frame
+        && at as f32 <= heard
     {
         event.voices_started += 1;
         if let (Some(out), Some(clip)) = (output.as_ref(), voices.get(&name))
@@ -777,51 +1464,160 @@ fn tick(
             .log
             .push(serde_json::json!({"event":"voice","name":name,"frame":at,"tick":tick}));
     }
-    // Sound effects: bank id * 1000 + number (FUN_1402d8be0).
-    while let Some(&(at, bank, number)) = effects.get(*effects_started)
-        && at as f32 <= frame
+    // Sound records (FUN_1402d8be0): a start takes the slot, a stop fades
+    // the slot's last sound out over 1 s.
+    while let Some(&cue) = effects.get(*effects_started)
+        && cue.frame as f32 <= heard
     {
         *effects_started += 1;
-        let id = bank as u32 * 1000 + number as u32;
-        if let Ok(Some(request)) = banks.request(id)
-            && let Some(out) = output.as_ref()
-            && let Ok(mut mixer) = out.mixer.lock()
-        {
-            for clip in request.layers {
-                mixer.play(clip, SE_KEY, request.volume, 1.);
+        let mixer = output.as_ref().and_then(|o| o.mixer.lock().ok());
+        let tick = event.tick;
+        match cue.play {
+            Some(id) => {
+                let key = SE_KEY + 1 + effect_keys.len() as u32 % (MENU_KEY - SE_KEY - 1);
+                effect_slots.insert(cue.put, key);
+                effect_keys.push(key);
+                let request = banks.request(id).ok().flatten();
+                let found = request.is_some();
+                if let (Some(request), Some(mut mixer)) = (request, mixer) {
+                    for clip in request.layers {
+                        mixer.play(clip, key, request.volume, 1.);
+                    }
+                }
+                event
+                    .log
+                    .push(serde_json::json!({"event":"sound","tick":tick,
+                    "frame":cue.frame,"put":cue.put,"id":id,"found":found}));
+            }
+            None => {
+                let key = effect_slots.get(&cue.put).copied();
+                if let (Some(key), Some(mut mixer)) = (key, mixer) {
+                    mixer.fade(key, 0., 1., audio::FadeEnd::Stop);
+                }
+                event
+                    .log
+                    .push(serde_json::json!({"event":"sound_stop","tick":tick,
+                    "frame":cue.frame,"put":cue.put,"slot_sound":key.is_some()}));
             }
         }
     }
-    // The BGM record at full level (frame 336): music151 at 0x3000.
-    let cue = event.timeline.play_bgm.iter().find_map(|c| match c {
-        data::event_script::Command::PlayBgm {
-            frame: f,
-            volume_end: 0,
-            ..
-        } => Some(*f as i32),
-        _ => None,
-    });
-    if !*music_started
-        && let Some(at) = cue
-        && at as f32 <= frame
-        && let Some(&(_, _, bgm)) = event.timeline.set_bgm.first()
-        && let Some(slot) = music.get(&bgm)
-        && let Some(Ok(m)) = slot.lock().ok().and_then(|r| {
-            r.as_ref().map(|r| {
-                r.as_ref()
-                    .map(|m| (m.clip.clone(), m.volume))
-                    .map_err(|e| e.clone())
-            })
-        })
+    // Music records: SetBgm loads a slot, PlayBgm starts or fades it. A
+    // start waits for its track to be decoded (the exe waits for the load,
+    // FUN_1401dc340).
+    while let Some(&cue) = music_cues.get(*music_next)
+        && cue.frame() as f32 <= frame
     {
-        *music_started = true;
-        if let Some(out) = output.as_ref()
-            && let Ok(mut mixer) = out.mixer.lock()
-        {
-            mixer.play(m.0, MUSIC_KEY, m.1 * 0x3000 as f32 / 16383., 1.);
+        let tick = event.tick;
+        let mut mixer = output.as_ref().and_then(|o| o.mixer.lock().ok());
+        match cue {
+            MusicCue::Set { slot, bgm, .. } => {
+                // Slot 1's track stops first (FUN_140138880(1) ->
+                // FUN_140138d20(1)) [U: whether a new track in a playing
+                // slot 0 cuts it at once is not traced; it plays on until
+                // the next start].
+                if music_slots[1].playing {
+                    if let Some(m) = mixer.as_mut() {
+                        m.stop(MUSIC_KEY + 1);
+                    }
+                    music_slots[1].playing = false;
+                }
+                let s = if slot == 1 { 1 } else { 0 };
+                music_slots[s].bgm = Some(bgm);
+                event
+                    .log
+                    .push(serde_json::json!({"event":"bgm_set","tick":tick,"slot":slot,"bgm":bgm}));
+            }
+            MusicCue::Play {
+                slot,
+                start,
+                end,
+                fade,
+                ..
+            } => {
+                let s = usize::from(slot.min(1));
+                let key = MUSIC_KEY + s as u32;
+                let action = bgm_action(start, end, fade, music_slots[0].playing);
+                match action {
+                    BgmAction::Start(level) => {
+                        let loaded = music_slots[s].bgm.and_then(|b| music.get(&b));
+                        let track = loaded.and_then(|slot| {
+                            slot.lock().ok().and_then(|r| {
+                                r.as_ref().map(|r| {
+                                    r.as_ref()
+                                        .map(|m| (m.clip.clone(), m.volume))
+                                        .map_err(|e| e.clone())
+                                })
+                            })
+                        });
+                        match track {
+                            // Not decoded yet: try again next tick.
+                            None if loaded.is_some() => break,
+                            Some(Ok((clip, volume))) => {
+                                if let Some(m) = mixer.as_mut() {
+                                    m.stop(key);
+                                    m.play(clip, key, volume * f32::from(level) / 16383., 1.);
+                                }
+                                music_slots[s].playing = true;
+                                music_slots[s].track = volume;
+                                music_slots[s].level = Some(level);
+                            }
+                            _ => {}
+                        }
+                    }
+                    BgmAction::Fade(level, seconds) => {
+                        if music_slots[s].playing
+                            && let Some(m) = mixer.as_mut()
+                        {
+                            let target = music_slots[s].track * f32::from(level) / 16383.;
+                            m.fade(key, target, seconds, audio::FadeEnd::Hold);
+                        }
+                        music_slots[s].level = Some(level);
+                    }
+                    BgmAction::Nothing => {}
+                }
+                event
+                    .log
+                    .push(serde_json::json!({"event":"bgm_play","tick":tick,
+                    "slot":slot,"start":start,"end":end,"fade":fade,"action":format!("{action:?}"),
+                    "bgm":music_slots[s].bgm,"playing":music_slots[s].playing}));
+            }
+        }
+        *music_next += 1;
+    }
+    // The field track goes on from where the room had it, and its place is
+    // noted for the room that follows; a record that puts another track in
+    // slot 0 ends that (`crate::field_music`). So does one that leaves the
+    // track at level 0: the field then starts it from its top (FUN_140155980
+    // with a kept level of 0: FUN_1401dc2c0(0, 0x3000, 0x3000, 0, 0, 0)). A
+    // kept 0x1800 fades back to 0x3000 over 0x14 units there, which the room
+    // does not do: it starts at its full level.
+    if let Some(track) = field_track.and_then(|t| u16::try_from(t).ok()) {
+        let slot = music_slots[0];
+        if slot.bgm == i16::try_from(track).ok() && slot.playing {
+            if let Some(mut mixer) = output.as_ref().and_then(|o| o.mixer.lock().ok()) {
+                if !*field_resumed {
+                    *field_resumed = true;
+                    let at = crate::field_music::resume(track);
+                    if let Some(seconds) = at {
+                        mixer.seek_seconds(MUSIC_KEY, seconds);
+                    }
+                    let tick = event.tick;
+                    event
+                        .log
+                        .push(serde_json::json!({"event":"field_track","tick":tick,
+                        "track":track,"resumed_at":at}));
+                } else if slot.level == Some(0) {
+                    crate::field_music::forget();
+                } else if let Some(seconds) = mixer.position_seconds(MUSIC_KEY) {
+                    crate::field_music::note(track, seconds);
+                }
+            }
+        } else if slot.bgm.is_some() && slot.bgm != i16::try_from(track).ok() {
+            crate::field_music::forget();
         }
     }
-    fx.step(frame, &event.timeline, &event.actors);
+    let bg_mask = event.timeline.bg_mask(bg.initial, frame);
+    fx.step(frame, &event.timeline, &event.actors, bg_mask);
     let logged = std::mem::take(&mut fx.log);
     event.log.extend(logged);
     // A movie event ends with its movie, not at EndFrame (FUN_1402cf980,
@@ -840,13 +1636,14 @@ fn present(
         (
             &ActorPart,
             &Mesh3d,
-            &MeshMaterial3d<StandardMaterial>,
+            &MeshMaterial3d<FogMaterial>,
             &mut Visibility,
+            Has<SecondSkin>,
         ),
         Without<ActorRoot>,
     >,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<FogMaterial>>,
     mut cameras: Query<(&mut Transform, &mut Projection), (With<EventCamera>, Without<ActorRoot>)>,
     mut look_logged: Local<std::collections::HashSet<(i16, i32)>>,
     mut shadows: Query<(&ActorRoot, &mut visual::actor_shadow::ShadowCaster)>,
@@ -859,6 +1656,7 @@ fn present(
     // Bone matrices and root transforms for AttachEffect type 1.
     let mut bones: HashMap<usize, Vec<Mat4>> = HashMap::new();
     let mut placed: HashMap<usize, Transform> = HashMap::new();
+    let mut lights: HashMap<usize, Light> = HashMap::new();
     // Visible mesh groups per actor (SeqPart lists), where one applies.
     let mut visible_groups: HashMap<usize, Vec<i16>> = HashMap::new();
     // SeqAlpha (0x0E) per actor, 0..=1.
@@ -871,6 +1669,9 @@ fn present(
         };
         // After a landing the set's motions 5 and 0 play until the next
         // record (`landing`).
+        // The record's own motion plays (not a landing's): its loop and
+        // its blend lead-in apply.
+        let mut record_motion = false;
         let (motion, motion_frame) =
             match actor.landing.as_ref().and_then(|l| {
                 landing::playing(l, grounds.landed(root.0), state.animation.start, frame)
@@ -881,22 +1682,14 @@ fn present(
                         *visibility = Visibility::Hidden;
                         continue;
                     };
-                    (
-                        &**motion,
-                        state.animation.motion_start as f32 + state.elapsed,
-                    )
+                    record_motion = true;
+                    (&**motion, state.animation.motion_frame(state.elapsed))
                 }
             };
         // The motion free-runs from the record's frame at 30 motion
         // frames per second; past its end it jumps to FrameReturn (equal
         // to the end holds the last pose, earlier loops) [core-spec].
-        let (_, end, fps, ret) = motion.frame_window().unwrap_or((0., 1., 30., 0.));
-        let motion_frame = if motion_frame > end && ret < end {
-            ret + (motion_frame - end) % (end - ret)
-        } else {
-            motion_frame.min(end)
-        };
-        let sample = motion_frame * 60. / fps;
+        let sample = motion_sample(motion, motion_frame);
         // Look-at (0x36): the look bone turns in the anb evaluator's per-bone
         // pass, before skinning (FUN_1401d3b80; `event::look_at`).
         let look = actor.look_bone.filter(|_| !*NO_LOOK_AT).and_then(|bone| {
@@ -907,20 +1700,84 @@ fn present(
         });
         // The look bone's Y axis before and after the look (test log).
         let mut turned = None;
-        let Ok((pose, _)) =
-            actor
-                .model
-                .skinning
-                .sample_evaluated_with(motion, sample, |matrices, parents| {
-                    if let Some((bone, (dir, w))) = look {
-                        let before = matrices.get(bone).map(|m| m[1]);
-                        data::model_pose::apply_look_direction(matrices, parents, bone, dir, w);
-                        turned = before.zip(matrices.get(bone).map(|m| m[1]));
-                    }
-                })
-        else {
+        // Where the object stands, for its feet and for its drawing.
+        let (placement, moved) = actor_placement(&event, &grounds, root.0, &state, frame);
+        // SeqIk (0x1C): the leg chains' targets go onto the map (the turn
+        // is the script's; the slope's tilt comes after the pose).
+        let standing = placement.filter(|_| {
+            !*NO_FOOT_IK && !actor.feet.is_empty() && foot_ik_on(&actor.foot_ik, frame)
+        });
+        let placed_feet = std::cell::Cell::new(0u32);
+        let place = |foot: &data::motion_eval::Foot, target: [f32; 3], shin: f32| {
+            let p = standing?;
+            let at = frame::actor_transform(p.position, p.rotation, Vec3::from_array(moved.scale));
+            let on = foot_on_ground(&at, grounds.world.as_ref()?, foot, target, shin)?;
+            placed_feet.set(placed_feet.get() + 1);
+            Some(on)
+        };
+        let ground = standing.map(|_| data::motion_eval::Ground {
+            feet: &actor.feet,
+            place: &place,
+        });
+        let Ok((pose, evaluated)) = actor.model.skinning.sample_evaluated_on(
+            motion,
+            sample,
+            ground.as_ref(),
+            |matrices, parents| {
+                if let Some((bone, (dir, w))) = look {
+                    let before = matrices.get(bone).map(|m| m[1]);
+                    data::model_pose::apply_look_direction(matrices, parents, bone, dir, w);
+                    turned = before.zip(matrices.get(bone).map(|m| m[1]));
+                }
+            },
+        ) else {
             continue;
         };
+        if standing.is_some() {
+            let whole = frame.floor() as i32;
+            if whole % LOOK_LOG_EVERY == 0 && look_logged.insert((actor.id + 4000, whole)) {
+                eprintln!(
+                    "{}",
+                    serde_json::json!({"event":"event_feet","actor":actor.id,"frame":whole,
+                        "feet":actor.feet.len(),"on_ground":placed_feet.get()})
+                );
+            }
+        }
+        // SeqPlayAnimation's blend: the pose the record replaced leads into
+        // its motion (`event::timeline::Animation::blend_weight`), joint by
+        // joint as a motion switch blends (FUN_1401c3a30) [I: the chains
+        // are not solved again].
+        let lead_in = record_motion
+            .then(|| state.animation.blend_weight(state.elapsed))
+            .flatten()
+            .and_then(|weight| {
+                let before = event.timeline.animation_before(actor.id, state.animation)?;
+                let from_motion = actor.motions.get(&before.name)?;
+                let at = before.motion_frame((state.animation.start - before.start) as f32);
+                let skinning = &actor.model.skinning;
+                let (_, from) = skinning
+                    .sample_evaluated(from_motion, motion_sample(from_motion, at))
+                    .ok()?;
+                let n = skinning.bones.len();
+                if n == 0 || from.joints.len() < n || evaluated.joints.len() < n {
+                    return None;
+                }
+                let parents: Vec<i32> = skinning.bones.iter().map(|b| b.header_i32[1]).collect();
+                let mut matrices: Vec<_> = data::motion_eval::blend_poses(
+                    &parents,
+                    &from.joints[..n],
+                    &evaluated.joints[..n],
+                    weight,
+                )
+                .iter()
+                .map(|w| w.matrix())
+                .collect();
+                if let Some((bone, (dir, w))) = look {
+                    data::model_pose::apply_look_direction(&mut matrices, &parents, bone, dir, w);
+                }
+                skinning.pose_from_look_matrices(matrices).ok()
+            });
+        let pose = lead_in.unwrap_or(pose);
         if let (Some((bone, (_, w))), Some((before, after))) = (look, turned) {
             let whole = frame.floor() as i32;
             if whole % LOOK_LOG_EVERY == 0 && look_logged.insert((actor.id, whole)) {
@@ -967,35 +1824,7 @@ fn present(
             );
         }
         *visibility = Visibility::Inherited;
-        // Moves (0x47), paths (0x1F), turns (0x29), scale and mirroring
-        // (0x28, 0x3A) between the placements (event::actor_motion).
-        let moved = event.timeline.motion.pose(actor.id, frame);
         alphas.insert(root.0, moved.alpha);
-        let placement = match (state.placement, moved.position) {
-            (Some(mut p), _) => {
-                if let Some(position) = moved.position {
-                    p.position = position;
-                }
-                if let Some(ry) = moved.ry {
-                    p.rotation[1] = ry;
-                }
-                Some(p)
-            }
-            (None, Some(position)) => Some(event::timeline::Placement {
-                frame: 0,
-                position,
-                rotation: [0., moved.ry.unwrap_or(0.), 0.],
-                scale: 1.,
-            }),
-            (None, None) => None,
-        };
-        // SeqBgcol (0x0C): where the map collision left the object.
-        let placement = placement.map(|mut p| {
-            if let Some(offset) = grounds.offset(root.0) {
-                p.position = (Vec3::from_array(p.position) + offset).to_array();
-            }
-            p
-        });
         if let Some(p) = placement {
             // The y-down script position and turn in the field's scene
             // frame (cutscene::frame), as the exe's object matrix has them.
@@ -1030,6 +1859,10 @@ fn present(
             *transform = Transform::default();
         }
         placed.insert(root.0, *transform);
+        // Light (0x4E): the rig's lights as this object sees them.
+        if !*NO_LIGHT_RIGS && let Some(rig) = light_rig(&actor.light_rigs, frame) {
+            lights.insert(root.0, Light::new(rig, &transform));
+        }
     }
     // AttachEffect type 1 (FUN_1402d07d0 -> FUN_1403d9fe0): the child's
     // origin sits at the parent's bone; its own motion animates from there.
@@ -1090,15 +1923,22 @@ fn present(
             caster.matrices.clone_from(b);
         }
     }
-    for (part, handle, material, mut visibility) in &mut parts {
+    for (part, handle, material, mut visibility, second) in &mut parts {
         // Entity +0x4db, 0x80 opaque: a fading actor draws blended.
-        let alpha = alphas.get(&part.actor).copied().unwrap_or(1.);
+        let mut alpha = alphas.get(&part.actor).copied().unwrap_or(1.);
+        // The second skin shows by the actor's texture fade.
+        let fade = if second {
+            texture_fade(&event.actors[part.actor].texture_fades, frame)
+        } else {
+            1.
+        };
+        alpha *= fade;
         if let Some(m) = materials.get(&material.0)
-            && (m.base_color.alpha() - alpha).abs() > f32::EPSILON
+            && (m.base.base_color.alpha() - alpha).abs() > f32::EPSILON
             && let Some(mut m) = materials.get_mut(&material.0)
         {
-            m.base_color.set_alpha(alpha);
-            m.alpha_mode = if alpha < 1. {
+            m.base.base_color.set_alpha(alpha);
+            m.base.alpha_mode = if alpha < 1. || second {
                 AlphaMode::Blend
             } else if event.actors[part.actor].model.parts[part.part].source_is_opaque {
                 AlphaMode::Opaque
@@ -1109,8 +1949,13 @@ fn present(
         let group = event.actors[part.actor].model.parts[part.part].mesh_group as i16;
         *visibility = match visible_groups.get(&part.actor) {
             Some(list) if !list.contains(&group) => Visibility::Hidden,
+            _ if fade <= 0. => Visibility::Hidden,
             _ => Visibility::Inherited,
         };
+        // The second skin is on the first skin's mesh.
+        if second {
+            continue;
+        }
         let Some(pose) = poses.get(&part.actor) else {
             continue;
         };
@@ -1119,8 +1964,34 @@ fn present(
             .iter()
             .map(|&i| pose[i as usize])
             .collect();
+        // A lit object's corners with normals take the rig's colour; a
+        // corner without one keeps the plain colour.
+        let normals = &event.actors[part.actor].model.parts[part.part].corner_normals;
+        let lit = lights
+            .get(&part.actor)
+            .filter(|_| !normals.is_empty())
+            .zip(bones.get(&part.actor))
+            .map(|(light, bones)| {
+                normals
+                    .iter()
+                    .map(|n| {
+                        let direction = Vec3::from_array(n.direction);
+                        if direction == Vec3::ZERO {
+                            return [1.; 4];
+                        }
+                        light.colour(
+                            bones
+                                .get(usize::from(n.bone))
+                                .map_or(direction, |m| m.transform_vector3(direction)),
+                        )
+                    })
+                    .collect::<Vec<[f32; 4]>>()
+            });
         if let Some(mut mesh) = meshes.get_mut(&handle.0) {
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+            if let Some(colours) = lit {
+                mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+            }
         }
     }
     // The exe's camera output negates y and z (FUN_1402d3d40) into its
@@ -1129,6 +2000,17 @@ fn present(
         && let Ok((mut transform, mut projection)) = cameras.single_mut()
     {
         *transform = pose;
+        // SeqFollowPlayer (0x4A): while it runs, FUN_1402d3590 puts the
+        // camera's eye and target through the player object's matrix
+        // (+0x40), so the shot rides with the ship or vehicle.
+        if event.timeline.follows_player(frame)
+            && let Some(id) = event.timeline.followed_actor()
+            && let Some(i) = event.actors.iter().position(|a| a.id == id)
+            && let Some(m) = placed.get(&i)
+        {
+            transform.translation = m.rotation * transform.translation + m.translation;
+            transform.rotation = m.rotation * transform.rotation;
+        }
         // SetShake (0x27, FUN_140528bc0): each axis +-amplitude/2 times the
         // envelope, a new random value every tick, added to the eye in the
         // camera's rolled frame.
@@ -1354,11 +2236,21 @@ fn finish(
     if music_ready {
         event.rendered_frames += 1;
     }
-    if event.autoplay.is_some()
-        && time.is_paused()
+    // The clock starts once the scene has drawn a few frames with its music
+    // decoded (the exe's player waits for its loads, FUN_1402cb5d0 and
+    // FUN_1401dc340), so the first frames' stalls do not leave the picture
+    // behind the sound. An unattended run waits longer, for steady captures.
+    let settle = if event.autoplay.is_some() {
+        30
+    } else {
+        START_FRAMES
+    };
+    if time.is_paused()
         && !event.capture_pending
-        && event.rendered_frames >= 30
+        && event.rendered_frames >= settle
+        && !event.started
     {
+        event.started = true;
         time.unpause();
     }
     if let Some(dir) = event.autoplay.clone()
@@ -1465,8 +2357,16 @@ fn finish(
                 }
             }
         }
+        // A movie from the Cutscenes screen: back to that screen.
+        if !window_closed && let Some(row) = event.cutscenes.clone() {
+            event.back_to_title(vec!["--cutscenes-resume".to_owned(), row]);
+        }
         // The idle demo: back to the title.
-        if !window_closed && event.theater.is_none() && !event.ending && event.then_title.is_some()
+        if !window_closed
+            && event.theater.is_none()
+            && event.cutscenes.is_none()
+            && !event.ending
+            && event.then_title.is_some()
         {
             event.back_to_title(Vec::new());
         }
@@ -1544,10 +2444,15 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         world: "tt".into(),
         area: 19,
         name: "613".into(),
+        field_bgm: None,
     };
     let mut load_only = false;
     let mut demo = false;
     let mut theater = None;
+    let mut cutscenes = None;
+    let mut programs: Option<[i16; 3]> = None;
+    let mut field_kept = false;
+    let mut party_save = false;
     let mut theater_queue = None;
     let mut ending = false;
     let mut journal = None;
@@ -1574,6 +2479,23 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             Some("--theater") => {
                 theater = options.next().and_then(|v| v.to_str()).map(str::to_owned)
             }
+            Some("--cutscenes") => {
+                cutscenes = options.next().and_then(|v| v.to_str()).map(str::to_owned)
+            }
+            // A room started the event and handed its save over: the
+            // party, the Drive form and the weapons come from it.
+            Some("--party-save") => party_save = true,
+            // The programs of the room the event plays in (map, btl, evt;
+            // -1: the story table's): its objects stand in the scene.
+            Some("--programs") => {
+                programs = options.next().and_then(|v| v.to_str()).and_then(|v| {
+                    let mut p = v.split(',').map(|n| n.parse::<i16>().ok());
+                    Some([p.next()??, p.next()??, p.next()??])
+                })
+            }
+            // The event plays over the running field (`evtp` flags bit 0
+            // clear): the room keeps its save points too.
+            Some("--field-kept") => field_kept = true,
             Some("--ending") => ending = true,
             Some("--journal") => {
                 journal = options.next().and_then(|v| v.to_str()).map(str::to_owned)
@@ -1630,20 +2552,12 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                     .next()
                     .and_then(|v| v.to_str())
                     .ok_or("event absent")?;
-                let parts: Vec<_> = spec.split(':').collect();
-                let [world, area, name] = parts[..] else {
-                    return Err("--event wants <world>:<area>:<name>".into());
-                };
-                id = load::EventId {
-                    world: world.into(),
-                    area: area.parse()?,
-                    name: name.into(),
-                };
+                id = load::EventId::parse(spec)?;
             }
             _ => return Err("unknown/duplicate event option".into()),
         }
     }
-    let source = ProbeSource::bind_session(&args[0], &args[1])?;
+    let source = Arc::new(ProbeSource::bind_session(&args[0], &args[1])?);
     if let Some(dir) = &autoplay {
         source.output_path(&dir.join("event-00.png"))?;
         if !dir.is_dir() || std::fs::read_dir(dir)?.next().is_some() {
@@ -1651,8 +2565,67 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         }
     }
     eprintln!("Validating the selected KH2FM source, then decoding the event...");
-    let loaded = load::load(&source, &id, theater.is_some())?;
+    let save = party_save
+        .then(|| std::fs::read(crate::save_files::handoff_path()).ok())
+        .flatten()
+        .and_then(|bytes| save::data::SaveData::from_bytes(&bytes).ok());
+    let mut loaded = load::load(&source, &id, theater.is_some(), save.as_ref())?;
     println!("{}", loaded.summary);
+    // The room's objects the event plays among, when the room that started
+    // it named its programs.
+    let mut chests = Vec::new();
+    if let Some(request) = programs
+        && let Some(world) = ::area::progress::world_index(&id.world)
+    {
+        let objects = crate::area::AreaSource::open(source.clone(), &[])
+            .map_err(|e| e.to_string())
+            .and_then(|mut area| {
+                area.scene_objects(world, id.area, request, save.as_ref())
+                    .map_err(|e| e.to_string())
+            });
+        match objects {
+            Ok(mut objects) => {
+                // A chest the save has opened stands open.
+                for c in &mut objects.chests {
+                    let opened = c.bit != 0
+                        && save.as_ref().is_some_and(|s| {
+                            s.u8_at(save::state::CHESTS + usize::from(c.bit) / 8) >> (c.bit % 8) & 1
+                                != 0
+                        });
+                    c.state = if opened {
+                        crate::chests::ChestState::Opened
+                    } else {
+                        crate::chests::ChestState::Closed
+                    };
+                }
+                // An event that takes the field over removes the room's
+                // save points as it starts (`RoomObject`).
+                if !field_kept {
+                    objects.save_points.clear();
+                }
+                println!(
+                    "{}",
+                    serde_json::json!({"event":"event_room_objects","programs":objects.programs,
+                    "field_kept":field_kept,
+                    "chests":objects.chests.len(),"save_points":objects.save_points.len()})
+                );
+                loaded.paxes.points = objects.save_points;
+                chests = objects.chests;
+            }
+            Err(e) => eprintln!("The room's objects were not read: {e}"),
+        }
+    }
+    let mut objects_shown: Vec<(f32, bool)> = loaded
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            data::event_script::Command::MapObjects { frame, show } => {
+                Some((f32::from(*frame), *show))
+            }
+            _ => None,
+        })
+        .collect();
+    objects_shown.sort_by(|a, b| a.0.total_cmp(&b.0));
     if load_only {
         return Ok(crate::host::Part::finished());
     }
@@ -1691,11 +2664,61 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             .or_default()
             .insert(name, Arc::new(m));
     }
+    let mut ranges_by_actor: HashMap<i16, HashMap<String, Vec<load::TextureRange>>> =
+        HashMap::new();
+    for ((actor, name), r) in loaded.texture_ranges {
+        ranges_by_actor.entry(actor).or_default().insert(name, r);
+    }
+    let mut fades_by_actor: HashMap<i16, Vec<[f32; 4]>> = HashMap::new();
+    for c in &loaded.commands {
+        if let data::event_script::Command::TextureFade {
+            frame,
+            actor,
+            from,
+            to,
+            duration,
+        } = c
+        {
+            fades_by_actor.entry(*actor).or_default().push([
+                f32::from(*frame),
+                *from,
+                *to,
+                *duration,
+            ]);
+        }
+    }
+    for list in fades_by_actor.values_mut() {
+        list.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    }
     let actors = loaded
         .actors
         .into_iter()
         .map(|a| ActorRuntime {
+            foot_ik: loaded
+                .commands
+                .iter()
+                .filter_map(|c| match c {
+                    data::event_script::Command::Ik { frame, actor, on } if *actor == a.id => {
+                        Some((f32::from(*frame), *on))
+                    }
+                    _ => None,
+                })
+                .collect(),
+            feet: a.feet,
+            light_rigs: loaded
+                .commands
+                .iter()
+                .filter_map(|c| match c {
+                    data::event_script::Command::Lights(rigs) => Some(rigs),
+                    _ => None,
+                })
+                .flatten()
+                .filter(|r| r.actor == a.id)
+                .map(|r| (f32::from(r.start), f32::from(r.end), r.data))
+                .collect(),
+            texture_fades: fades_by_actor.remove(&a.id).unwrap_or_default(),
             motions: motions_by_actor.remove(&a.id).unwrap_or_default(),
+            texture_ranges: ranges_by_actor.remove(&a.id).unwrap_or_default(),
             id: a.id,
             name: a.name,
             model: a.model,
@@ -1733,21 +2756,25 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     for bytes in &loaded.banks {
         banks.insert(bytes.clone())?;
     }
-    let mut effects: Vec<(i32, i16, i32)> = Vec::new();
-    let mut bank = 0i16;
-    for c in &loaded.commands {
-        match c {
-            data::event_script::Command::SoundData { bank: b, .. } => bank = *b,
-            data::event_script::Command::PlaySound {
-                kind: 0,
-                number,
-                frame,
-                ..
-            } => effects.push((*frame as i32, bank, *number)),
-            _ => {}
+    // The ambient bed is a long stream: decoded ahead, off the game's
+    // thread, as the room does for its area's beds.
+    banks.warm_fresh(
+        &loaded.ambient.into_iter().collect::<Vec<_>>(),
+        crate::preload::wanted(),
+    );
+    let effects = sound_cues(&loaded.commands);
+    // The event's own sounds are decoded now, on the loading thread: a long
+    // scene track decoded on the game's thread as it starts would stall the
+    // frame, and the clock would fall behind the sound already playing.
+    for cue in &effects {
+        if let Some(id) = cue.play
+            && let Err(e) = banks.request(id)
+        {
+            eprintln!("Sound {id} failed to decode: {e}");
         }
     }
-    effects.sort_by_key(|e| e.0);
+    // The field track playing as the event starts (slot 0).
+    let field_track = id.field_bgm;
     let names: Vec<_> = actors.iter().map(|a| a.name.clone()).collect();
     eprintln!(
         "Event ready ({} actors: {names:?}). Esc pauses (Continue / Skip Scene).",
@@ -1761,6 +2788,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             app.insert_resource(Event {
                 timeline,
                 actors,
+                chests,
+                objects_shown,
                 frame: 0.,
                 tick: 0,
                 finished: false,
@@ -1772,6 +2801,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 then_map,
                 party_notice,
                 theater,
+                cutscenes,
                 theater_queue,
                 ending,
                 ending_queue,
@@ -1782,16 +2812,45 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 captures_taken: 0,
                 capture_pending: false,
                 rendered_frames: 0,
+                started: false,
                 log: vec![look_setup],
             })
             .insert_resource(Audio {
                 output,
                 voices,
                 music,
-                music_started: false,
+                music_cues: field_track
+                    .into_iter()
+                    .flat_map(|bgm| {
+                        [
+                            MusicCue::Set {
+                                frame: i32::MIN,
+                                slot: 0,
+                                bgm,
+                            },
+                            MusicCue::Play {
+                                frame: i32::MIN,
+                                slot: 0,
+                                start: 0,
+                                end: 0,
+                                fade: 0,
+                            },
+                        ]
+                    })
+                    .chain(music_cues(&loaded.commands))
+                    .collect(),
+                music_next: 0,
+                music_slots: [BgmSlot::default(); 2],
+                field_track,
+                field_resumed: false,
                 banks,
                 effects,
                 effects_started: 0,
+                effect_slots: HashMap::new(),
+                effect_keys: Vec::new(),
+                ambient: loaded.ambient,
+                ambient_state: AmbientState::Waiting,
+                ambient_fade_at: ambient_fade_frame(&loaded.commands),
             })
             .insert_resource(Pause {
                 src: loaded.pause,
@@ -1851,6 +2910,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 (
                     stage::movie_picture,
                     present,
+                    room_objects,
                     fx::present,
                     texa::animate,
                     blur::drive,
@@ -1867,9 +2927,13 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             if let Some(m) = musical {
                 app.insert_resource(m);
             }
-            if autoplaying {
-                app.add_systems(Startup, |mut time: ResMut<Time<Virtual>>| time.pause());
-            }
+            // Held until the scene is ready (`finish`); a long frame later
+            // on is caught up rather than dropped, so the picture keeps
+            // time with the sound.
+            app.add_systems(Startup, |mut time: ResMut<Time<Virtual>>| {
+                time.pause();
+                time.set_max_delta(std::time::Duration::from_secs(MAX_CATCH_UP));
+            });
         },
     ))
 }

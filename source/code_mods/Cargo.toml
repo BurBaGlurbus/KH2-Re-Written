@@ -1,0 +1,21 @@
+[package]
+name = "code_mods"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Code mods: sandboxed WebAssembly programs in a .kh2mod, and host API v1 (docs/modding)"
+
+[dependencies]
+# The sandbox (docs/modding/code-mods-design.md: why Wasmtime). Only what a
+# compiled, time- and memory-limited module needs: no WASI, no component
+# model, no on-disk cache.
+wasmtime = { version = "=50.0.3", default-features = false, features = ["runtime", "cranelift", "std", "parallel-compilation", "backtrace"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+# Tests write their modules as WebAssembly text.
+wasmtime = { version = "=50.0.3", default-features = false, features = ["wat"] }
+
+[lints]
+workspace = true

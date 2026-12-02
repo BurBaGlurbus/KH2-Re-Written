@@ -2,8 +2,12 @@
 //! submenu rows, the use command (motion 9, `Player::use_item`) and the
 //! heal that lands 30 ticks after the use trigger (FUN_1403f6790,
 //! FUN_1403f6960, FUN_1403f6d00, FUN_1403c4b80).
-use super::*;
+use super::drive_fx;
+use super::fighter::Fighter;
+use super::room_load::bar_entry;
+use super::room_state::Game;
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 
 /// The wait between the use trigger and the heal (`DAT_140623bcc`).
 const HEAL_DELAY: f32 = 30.;
@@ -153,7 +157,7 @@ pub fn request(game: &mut Game, slot: usize, tick: u64) {
         sora: Fighter { player, .. },
         clips,
         items,
-        action_started,
+        hit_state: crate::test_room::room_state::HitState { action_started, .. },
         ..
     } = game;
     let Some(rt) = items.as_mut() else { return };
@@ -182,11 +186,13 @@ pub fn tick(game: &mut Game, tick: u64) {
     let Game {
         sora: Fighter { player, vitals, .. },
         items,
+        fx_state:
+            crate::test_room::room_state::FxState {
+                fx_queue, fx_calls, ..
+            },
         enemy,
         log,
         drive,
-        fx_queue,
-        fx_calls,
         party,
         ..
     } = game;

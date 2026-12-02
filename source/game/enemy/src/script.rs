@@ -211,11 +211,13 @@ impl Instance {
         })
     }
 
+    // (Wrapping, as the release build already does: a debug build of the
+    // party limit tour stopped here on an object with a high id.)
     pub fn code_base(&self) -> u32 {
-        CODE_SEGMENT + (self.id << 20)
+        CODE_SEGMENT.wrapping_add(self.id << 20)
     }
     pub fn work_base(&self) -> u32 {
-        WORK_SEGMENT + (self.id << 20)
+        WORK_SEGMENT.wrapping_add(self.id << 20)
     }
     pub fn name(&self) -> &[u8] {
         let end = self.code[..16].iter().position(|&b| b == 0).unwrap_or(16);

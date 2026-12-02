@@ -66,6 +66,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         p.activators.len(),
                         p.signals.len()
                     );
+                    // Each signal record's id, argument and kind (what a
+                    // gate or zone raises).
+                    for s in &p.signals {
+                        println!("      signal id {:#x} arg {} kind {}", s.id, s.arg, s.kind);
+                    }
                 }
             }
             13 => println!("#{i} record {name} {} bytes: {:02x?}", e.size, bytes),

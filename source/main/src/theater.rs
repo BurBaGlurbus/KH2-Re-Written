@@ -95,7 +95,13 @@ pub fn scene_event(
         .take_while(|&&b| b != 0)
         .map(|&b| b as char)
         .collect();
-    Some(format!("{code}:{}:{name}", target.area))
+    // The area's field track as the program sets it (map script 0x10), which
+    // plays as the scene starts [I: without one, the arif row's is not
+    // looked up here].
+    Some(match setup.bgm.map(|p| p[0]).filter(|&b| b != 0) {
+        Some(bgm) => format!("{code}:{}:{name}@{bgm}", target.area),
+        None => format!("{code}:{}:{name}", target.area),
+    })
 }
 
 /// The Theater's chapters, read from the installed `eventviewer.bar`.
@@ -152,16 +158,25 @@ const PLAY_ALL: u32 = 0x4f2e;
 
 impl Screen {
     /// FUN_1402b4c60 / FUN_1402b3d90's loads, and the union of the files'
-    /// flags (FUN_1402b6e90).
+    /// flags (FUN_1402b6e90). With `all` (the sandbox title's Cutscenes
+    /// screen) every flag counts as set, as on a file that has seen every
+    /// scene, so every chapter and scene is there [rewrite design]; the
+    /// title row stays as the files make it.
     pub fn load(
         source: &ProbeSource,
         images: &[save::data::SaveData],
         resume: Option<visual::theater::Cursors>,
+        all: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let mut library = Library::open(source)?;
         let chapters = event_viewer::read(&library.read("eventviewer.bar")?)?;
         let areas = program_areas(&mut library)?;
-        let flags = union_flags(images);
+        let saved = union_flags(images);
+        let flags = if all {
+            vec![0xff; saved.len()]
+        } else {
+            saved.clone()
+        };
         let ids: Vec<u32> = chapters
             .iter()
             .flat_map(|c| std::iter::once(&c.header).chain(&c.scenes))
@@ -208,9 +223,8 @@ impl Screen {
         let menu = visual::menu_screen::load_with_originals(source, layout.0, layout.1, layout.2)?;
         // Unlocked by a cleared file; KH2RW_THEATER=1 opens it for tests
         // [rewrite test aid].
-        let unlocked = flag_in(&flags, CLEAR_FLAG)
-            || resume.is_some()
-            || std::env::var_os("KH2RW_THEATER").is_some();
+        let unlocked =
+            flag_in(&saved, CLEAR_FLAG) || resume.is_some() || visual::env::is_set("KH2RW_THEATER");
         Ok(Self {
             chapters,
             views,

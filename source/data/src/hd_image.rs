@@ -4,8 +4,10 @@ use image::{ImageFormat, ImageReader, Limits};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Cursor, Write};
 
-const MAX_INPUT: usize = 32 * 1024 * 1024;
-const MAX_RGBA: u64 = 64 * 1024 * 1024;
+/// (The installed pictures are at most 32 MiB stored and 64 MiB decoded;
+/// the bounds leave room for a mod's `mod_files::PICTURE_LIMIT` picture.)
+const MAX_INPUT: usize = 160 * 1024 * 1024;
+const MAX_RGBA: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -13,6 +15,8 @@ pub enum HdImageFormat {
     Png,
     DdsBc3,
     DdsBgra8,
+    /// Any other DDS a mod brings (`decode_other_dds`).
+    DdsOther,
 }
 
 /// Explicit CPU arithmetic; neither profile qualifies installed GPU behavior.
@@ -26,6 +30,8 @@ pub enum HdPixelDecodeProfile {
     Bc3NormalizedNearestRgba8V1,
     #[serde(rename = "legacy_dds_bgra8_straight_rgba8_v1")]
     LegacyDdsBgra8StraightRgba8V1,
+    #[serde(rename = "other_dds_top_level_rgba8_v1")]
+    OtherDdsTopLevelRgba8V1,
 }
 
 pub struct DecodedHdImage {
@@ -234,6 +240,18 @@ pub fn decode_hd_image_with_profile(
     declared_length: usize,
     dds_profile: HdPixelDecodeProfile,
 ) -> io::Result<DecodedHdImage> {
+    // The installed game's pictures are of two DDS layouts and PNG, read
+    // under tight rules; a mod's picture can be any DDS the PC game's own
+    // loader takes, read by `decode_other_dds` when those rules refuse it.
+    decode_installed_kinds(bytes, declared_length, dds_profile)
+        .or_else(|refused| decode_other_dds(bytes, declared_length).map_err(|_| refused))
+}
+
+fn decode_installed_kinds(
+    bytes: &[u8],
+    declared_length: usize,
+    dds_profile: HdPixelDecodeProfile,
+) -> io::Result<DecodedHdImage> {
     let (bytes, storage_padding) = logical_hd_input(bytes, declared_length)?;
     let (format, codec, encoded_length) = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         (HdImageFormat::Png, ImageFormat::Png, png_length(bytes)?)
@@ -253,9 +271,192 @@ pub fn decode_hd_image_with_profile(
     )
 }
 
+/// The top level of a DDS outside the installed game's two layouts, as
+/// mods make them: DXT1, DXT3 or DXT5 blocks (any size, with or without
+/// smaller levels after it, with or without the newer `DX10` header), or
+/// plain pixels of 8 to 32 bits by the header's channel masks. Bytes after
+/// the top level (smaller levels, padding) are passed over. A DXT5 picture
+/// with a full set of smaller levels gives the pixels
+/// `decode_bc3_mip_chain` gives for its first level.
+/// [rewrite design: block arithmetic as `normalized_bc3_blocks`]
+fn decode_other_dds(bytes: &[u8], declared_length: usize) -> io::Result<DecodedHdImage> {
+    if let Ok(mut chain) = decode_bc3_mip_chain(bytes, declared_length)
+        && let Some(level) = chain.layout.levels.first()
+    {
+        return Ok(DecodedHdImage {
+            format: HdImageFormat::DdsBc3,
+            pixel_decode_profile: chain.pixel_decode_profile,
+            width: level.width,
+            height: level.height,
+            encoded_length: chain.layout.encoded_length,
+            storage_padding: chain.layout.storage_padding,
+            pixels_rgba: chain.levels_rgba.swap_remove(0),
+        });
+    }
+    if bytes.len() > MAX_INPUT {
+        return Err(invalid("HD image exceeds the input limit"));
+    }
+    if bytes.len() < 128 || !bytes.starts_with(b"DDS ") {
+        return Err(unsupported("not a DDS"));
+    }
+    let value = |offset: usize| u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+    let (width, height) = (value(16), value(12));
+    dimensions(width, height)?;
+    let (w, h) = (width as usize, height as usize);
+    if (w * h * 4) as u64 > MAX_RGBA {
+        return Err(invalid("HD image exceeds the RGBA limit"));
+    }
+    enum Kind {
+        /// Blocks: 1 (DXT1), 2 (DXT3), 3 (DXT5).
+        Blocks(u8),
+        /// Plain pixels: bits each, and the red, green, blue, alpha masks.
+        Plain(usize, [u32; 4]),
+    }
+    let pixel_flags = value(80);
+    let (kind, data_at) = if pixel_flags & 4 != 0 {
+        match &bytes[84..88] {
+            b"DXT1" => (Kind::Blocks(1), 128),
+            b"DXT2" | b"DXT3" => (Kind::Blocks(2), 128),
+            b"DXT4" | b"DXT5" => (Kind::Blocks(3), 128),
+            b"DX10" if bytes.len() >= 148 => {
+                let kind = match value(128) {
+                    70..=72 => Kind::Blocks(1),
+                    73..=75 => Kind::Blocks(2),
+                    76..=78 => Kind::Blocks(3),
+                    27..=32 => Kind::Plain(32, [0xff, 0xff00, 0x00ff_0000, 0xff00_0000]),
+                    87 | 90 | 91 => Kind::Plain(32, [0x00ff_0000, 0xff00, 0xff, 0xff00_0000]),
+                    88 | 92 | 93 => Kind::Plain(32, [0x00ff_0000, 0xff00, 0xff, 0]),
+                    _ => return Err(unsupported("this DDS pixel format is not read")),
+                };
+                (kind, 148)
+            }
+            _ => return Err(unsupported("this DDS pixel format is not read")),
+        }
+    } else {
+        let bits = value(88) as usize;
+        if ![8, 16, 24, 32].contains(&bits) {
+            return Err(unsupported("this DDS pixel size is not read"));
+        }
+        let alpha = if pixel_flags & 1 != 0 { value(104) } else { 0 };
+        // (Grey pictures give their one channel as red.)
+        let grey = pixel_flags & 0x2_0000 != 0 && pixel_flags & 0x40 == 0;
+        let masks = if grey {
+            [value(92), value(92), value(92), alpha]
+        } else {
+            [value(92), value(96), value(100), alpha]
+        };
+        (Kind::Plain(bits, masks), 128)
+    };
+    let data = &bytes[data_at..];
+    let nearest = |value: u32, divisor: u32| ((value + divisor / 2) / divisor) as u8;
+    let mut rgba = vec![0u8; w * h * 4];
+    match kind {
+        Kind::Plain(bits, masks) => {
+            let size = bits / 8;
+            if data.len() < w * h * size {
+                return Err(invalid("the DDS ends before its last pixel"));
+            }
+            for (pixel, out) in data.chunks_exact(size).zip(rgba.as_chunks_mut::<4>().0) {
+                let mut word = [0u8; 4];
+                word[..size].copy_from_slice(pixel);
+                let word = u32::from_le_bytes(word);
+                for (channel, mask) in masks.into_iter().enumerate() {
+                    out[channel] = if mask == 0 {
+                        if channel == 3 { 255 } else { 0 }
+                    } else {
+                        let shift = mask.trailing_zeros();
+                        let most = mask >> shift;
+                        nearest(((word & mask) >> shift) * 255, most)
+                    };
+                }
+            }
+        }
+        Kind::Blocks(kind) => {
+            let block = if kind == 1 { 8 } else { 16 };
+            let across = w.div_ceil(4);
+            if data.len() < across * h.div_ceil(4) * block {
+                return Err(invalid("the DDS ends before its last block"));
+            }
+            for (index, bytes) in data
+                .chunks_exact(block)
+                .take(across * h.div_ceil(4))
+                .enumerate()
+            {
+                let colour = &bytes[block - 8..];
+                let first = u32::from(u16::from_le_bytes([colour[0], colour[1]]));
+                let second = u32::from(u16::from_le_bytes([colour[2], colour[3]]));
+                // DXT1 with the first colour not above the second has three
+                // colours and a clear one.
+                let four = kind != 1 || first > second;
+                let mut colours = [[0u8; 4]; 4];
+                for (channel, (mask, shift)) in [(31, 11), (63, 5), (31, 0)].into_iter().enumerate()
+                {
+                    let (a, b) = ((first >> shift) & mask, (second >> shift) & mask);
+                    colours[0][channel] = nearest(a * 255, mask);
+                    colours[1][channel] = nearest(b * 255, mask);
+                    if four {
+                        colours[2][channel] = nearest((2 * a + b) * 255, 3 * mask);
+                        colours[3][channel] = nearest((a + 2 * b) * 255, 3 * mask);
+                    } else {
+                        colours[2][channel] = nearest((a + b) * 255, 2 * mask);
+                    }
+                }
+                for (selector, colour) in colours.iter_mut().enumerate() {
+                    colour[3] = if four || selector < 3 { 255 } else { 0 };
+                }
+                let selectors = u32::from_le_bytes(colour[4..8].try_into().unwrap());
+                let mut alphas = [255u8; 8];
+                if kind == 3 {
+                    alphas[0] = bytes[0];
+                    alphas[1] = bytes[1];
+                    let (divisor, end) = if bytes[0] > bytes[1] { (7, 8) } else { (5, 6) };
+                    for (selector, alpha) in alphas.iter_mut().enumerate().take(end).skip(2) {
+                        *alpha = nearest(
+                            (divisor + 1 - selector as u32) * u32::from(bytes[0])
+                                + (selector as u32 - 1) * u32::from(bytes[1]),
+                            divisor,
+                        );
+                    }
+                    if end == 6 {
+                        alphas[6] = 0;
+                    }
+                }
+                let mut alpha_bits = [0u8; 8];
+                alpha_bits[..6].copy_from_slice(&bytes[2..8]);
+                let alpha_bits = u64::from_le_bytes(alpha_bits);
+                for p in 0..16 {
+                    let (x, y) = ((index % across) * 4 + p % 4, (index / across) * 4 + p / 4);
+                    if x >= w || y >= h {
+                        continue;
+                    }
+                    let mut pixel = colours[((selectors >> (2 * p)) & 3) as usize];
+                    match kind {
+                        2 => {
+                            let nibble = (bytes[p / 2] >> (4 * (p % 2))) & 15;
+                            pixel[3] = nibble * 17;
+                        }
+                        3 => pixel[3] = alphas[((alpha_bits >> (3 * p)) & 7) as usize],
+                        _ => {}
+                    }
+                    rgba[(y * w + x) * 4..(y * w + x) * 4 + 4].copy_from_slice(&pixel);
+                }
+            }
+        }
+    }
+    Ok(DecodedHdImage {
+        format: HdImageFormat::DdsOther,
+        pixel_decode_profile: HdPixelDecodeProfile::OtherDdsTopLevelRgba8V1,
+        width,
+        height,
+        encoded_length: bytes.len(),
+        storage_padding: 0,
+        pixels_rgba: rgba,
+    })
+}
+
 fn logical_hd_input(bytes: &[u8], declared_length: usize) -> io::Result<(&[u8], usize)> {
     if bytes.len() > MAX_INPUT {
-        return Err(invalid("HD image exceeds 32 MiB input limit"));
+        return Err(invalid("HD image exceeds the input limit"));
     }
     if declared_length == 0
         || declared_length > bytes.len()

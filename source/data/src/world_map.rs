@@ -12,11 +12,13 @@ fn invalid(what: &'static str) -> io::Error {
 }
 
 fn u16_at(b: &[u8], at: usize) -> u16 {
-    u16::from_le_bytes([b[at], b[at + 1]])
+    // Records are exact-size chunks, so this is in range.
+    crate::bytes::u16_le(b, at).unwrap_or_default()
 }
 
 fn u32_at(b: &[u8], at: usize) -> u32 {
-    u32::from_le_bytes(b[at..at + 4].try_into().unwrap())
+    // Records are exact-size chunks, so this is in range.
+    crate::bytes::u32_le(b, at).unwrap_or_default()
 }
 
 /// The `{u32 version, u32 count}` header and `count` records of `size`

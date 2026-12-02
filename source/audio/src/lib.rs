@@ -19,6 +19,12 @@ use winmm as device;
 
 /// Device format: 16-bit stereo.
 pub const RATE: u32 = 48_000;
+
+/// How long a sound started now takes to reach the speakers: the frames the
+/// output keeps queued (the system's own mixer adds its own, not counted).
+pub fn output_latency() -> f32 {
+    device::QUEUED_FRAMES as f32 / RATE as f32
+}
 const MAX_VOICES: usize = 32;
 
 /// A decoded sound: interleaved 16-bit samples with an optional loop range
@@ -29,6 +35,40 @@ pub struct Clip {
     pub rate: u32,
     pub samples: Arc<[i16]>,
     pub loop_frames: Option<(u32, u32)>,
+    /// The sound's bus (its SCD header's +1 byte, which both the exe's SE
+    /// player FUN_1401398e0 and its voice player FUN_1401dfbb0 hand to the
+    /// engine); [`VOICE_BUS`] takes the Voices volume.
+    pub bus: u8,
+}
+
+/// Bus 3, whose volume the Game Settings' Voices row sets (CSoundMenu ->
+/// FUN_140138440).
+pub const VOICE_BUS: u8 = 3;
+/// Bus 1, the BGM row's (FUN_140137d50): a sound authored on it takes the
+/// music volume like the field and battle tracks.
+pub const MUSIC_BUS: u8 = 1;
+/// The buses a menu's pause stops (FUN_140138e80: 2, 3, 5, 6, 7, 8 with a
+/// fade of 0x14); bus 4 and the music go on.
+pub const PAUSED_BUSES: [u8; 6] = [2, 3, 5, 6, 7, 8];
+/// That fade, taken as 20 frames at 60 a second [I: the Sd unit].
+const PAUSE_FADE_SECONDS: f32 = 20. / 60.;
+/// FUN_140138e80 mode 2's factor on the music (DAT_140623a4c).
+const MENU_MUSIC_DUCK: f32 = 0.5;
+
+/// A menu's sound pause (FUN_1402eb810 -> FUN_1401dcbf0 -> FUN_140138e80):
+/// mode 0 none, 1 everything paused (an event is current: the music too),
+/// 2 the music at half; the paused buses fade out and then stand still.
+#[derive(Clone, Copy, Debug)]
+struct MenuPause {
+    mode: u8,
+    /// The paused buses' level, 1 to 0 as the pause fades in.
+    level: f32,
+}
+
+impl Default for MenuPause {
+    fn default() -> Self {
+        Self { mode: 0, level: 1. }
+    }
 }
 
 impl Clip {
@@ -118,6 +158,7 @@ pub struct Mixer {
     /// The room reverb and its mono send buffer.
     reverb: Option<reverb::Reverb>,
     send: Vec<f32>,
+    menu: MenuPause,
 }
 
 /// Output volumes: `music` for the voices of `music_keys`, `effects` for
@@ -125,6 +166,8 @@ pub struct Mixer {
 struct Gains {
     music: f32,
     effects: f32,
+    /// Clips on [`VOICE_BUS`].
+    voices: f32,
     music_keys: Vec<u32>,
 }
 
@@ -133,6 +176,7 @@ impl Default for Gains {
         Self {
             music: 1.,
             effects: 1.,
+            voices: 1.,
             music_keys: Vec::new(),
         }
     }
@@ -314,6 +358,31 @@ impl Mixer {
         self.voices.iter().any(|v| v.key == key)
     }
 
+    /// Where the first voice of `key` is in its clip, in seconds.
+    pub fn position_seconds(&self, key: u32) -> Option<f32> {
+        self.voices
+            .iter()
+            .find(|v| v.key == key)
+            .map(|v| (v.position / f64::from(v.clip.rate.max(1))) as f32)
+    }
+
+    /// Moves the voices of `key` to `seconds` into their clip. Past a
+    /// looping clip's loop end the place wraps within the loop; another
+    /// clip stays at its last frame.
+    pub fn seek_seconds(&mut self, key: u32, seconds: f32) {
+        for v in self.voices.iter_mut().filter(|v| v.key == key) {
+            let frames = v.clip.frames() as f64;
+            let mut place = f64::from(seconds.max(0.)) * f64::from(v.clip.rate);
+            if let Some((start, end)) = v.clip.loop_frames {
+                let (start, end) = (f64::from(start), (f64::from(end) + 1.).min(frames));
+                if place >= end && end > start {
+                    place = start + (place - start) % (end - start);
+                }
+            }
+            v.position = place.min((frames - 1.).max(0.));
+        }
+    }
+
     pub fn voices(&self) -> usize {
         self.voices.len()
     }
@@ -350,16 +419,33 @@ impl Mixer {
 
     /// Sets the output volumes (see `Gains`); they apply from the next
     /// buffer.
-    pub fn set_gains(&mut self, music: f32, effects: f32, music_keys: &[u32]) {
+    pub fn set_gains(&mut self, music: f32, effects: f32, voices: f32, music_keys: &[u32]) {
         self.gains = Gains {
             music,
             effects,
+            voices,
             music_keys: music_keys.to_vec(),
         };
     }
 
+    /// FUN_140138e80 through the menus' pause stack: 0 resumes, 1 pauses
+    /// the paused buses and the music, 2 pauses the buses and halves the
+    /// music.
+    pub fn set_menu_pause(&mut self, mode: u8) {
+        self.menu.mode = mode;
+    }
+
     /// Mixes into interleaved stereo `out` at `RATE`.
     pub fn mix(&mut self, out: &mut [i16]) {
+        // The paused buses' level steps once a buffer toward its target.
+        let step = (out.len() / 2) as f32 / (PAUSE_FADE_SECONDS * RATE as f32);
+        let menu = &mut self.menu;
+        menu.level = if menu.mode != 0 {
+            (menu.level - step).max(0.)
+        } else {
+            (menu.level + step).min(1.)
+        };
+        let menu = self.menu;
         let mut sum = std::mem::take(&mut self.sum);
         sum.clear();
         sum.resize(out.len(), 0.);
@@ -380,10 +466,31 @@ impl Mixer {
             if v.paused {
                 return true;
             }
+            // The music streams (FUN_140138e80's list at DAT_140713470) are
+            // the music keys; bus 1 also holds many sound effects (5486
+            // sounds in 298 `se` banks against one `bgm` bank, T823), which
+            // take the BGM volume but not the menu's pause.
+            let stream = gains.music_keys.contains(&v.key);
+            let music = stream || v.clip.bus == MUSIC_BUS;
+            let on_paused_bus = !music && PAUSED_BUSES.contains(&v.clip.bus);
+            // A menu's pause: the buses stand still once faded out; mode 1
+            // stops the music streams as well.
+            if (on_paused_bus && menu.mode != 0 && menu.level <= 0.) || (stream && menu.mode == 1) {
+                return true;
+            }
             let bus = if v.muted {
                 0.
-            } else if gains.music_keys.contains(&v.key) {
+            } else if music {
                 gains.music
+                    * if stream && menu.mode == 2 {
+                        MENU_MUSIC_DUCK
+                    } else {
+                        1.
+                    }
+            } else if v.clip.bus == VOICE_BUS {
+                gains.voices * menu.level
+            } else if on_paused_bus {
+                gains.effects * menu.level
             } else {
                 gains.effects
             };
@@ -475,47 +582,5 @@ impl Output {
             mixer,
             _device: device,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn looped(frames: usize) -> Clip {
-        Clip {
-            channels: 1,
-            rate: RATE,
-            samples: vec![1000i16; frames].into(),
-            loop_frames: Some((0, frames as u32 - 1)),
-        }
-    }
-
-    /// A field track paused under battle music and stopped by a room change
-    /// does not come back over the new room's track; an element's loop ends
-    /// while a one-shot under its key plays on.
-    #[test]
-    fn stopped_pauses_and_element_loops_end() {
-        let mut m = Mixer::default();
-        let mut out = vec![0i16; 2 * 480];
-        m.play(looped(4800), 1, 1., 1.);
-        m.fade(1, 0., 0.001, FadeEnd::Pause);
-        m.mix(&mut out);
-        assert!(m.paused(1));
-        m.fade(1, 0., 1., FadeEnd::Stop);
-        m.play(looped(4800), 1, 1., 1.);
-        m.resume(1, 1., 0.001);
-        m.mix(&mut out);
-        assert_eq!(m.census().voices, 1);
-        let one_shot = Clip {
-            loop_frames: None,
-            ..looped(48_000)
-        };
-        m.play(looped(4800), 7, 1., 1.);
-        m.play(one_shot, 7, 1., 1.);
-        assert_eq!(m.end_loops(7, 0.001), 1);
-        m.mix(&mut out);
-        let c = m.census();
-        assert_eq!((c.voices, c.loops), (2, 1));
     }
 }

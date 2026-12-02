@@ -2,7 +2,21 @@
 //! equipment, ability and customize data, Sora's camp numbers and the
 //! room's starting stock.
 
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_config::{JournalConfig, Locator};
+use super::room_input::PICTURE_INDEX;
+use super::room_load::{bar_entry, read_archive, read_named};
+use super::{shop_room, status_forms};
+use bevy::prelude::*;
+use data::objentry;
+use data::probe_source::ProbeSource;
+use serde::Deserialize;
+use std::collections::HashMap;
+use visual::hud::{Sheet, SystemFont};
+use visual::menu_screen::Menu2ld;
+use visual::overlay::Ui2dFrame;
+use visual::pause_menu::journal;
+use visual::{hud, menu_screen, pause_menu};
 
 #[derive(Clone, Deserialize)]
 pub struct MenuSources {
@@ -40,6 +54,14 @@ pub fn room_stock() -> std::collections::BTreeMap<u16, u8> {
     for id in ROOM_ITEM_SLOTS {
         if let Some(n) = s.get_mut(&id) {
             *n = n.saturating_sub(1);
+        }
+    }
+    // A test of a mod's creations (`kh2create preview`, Mythril Studio's
+    // Play) starts with a few of each new item it makes.
+    // [rewrite design for testing]
+    if visual::env::is_set("KH2RW_EQUIP_CREATED") {
+        for id in crate::mods::created_items() {
+            s.entry(id).or_insert(9);
         }
     }
     s

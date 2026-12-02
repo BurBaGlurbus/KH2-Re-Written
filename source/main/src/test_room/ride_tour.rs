@@ -32,7 +32,7 @@ pub fn parse(v: &str) -> Option<(u64, u64, Rider)> {
 
 fn asked() -> Option<(u64, u64, Rider)> {
     static ASKED: std::sync::OnceLock<Option<(u64, u64, Rider)>> = std::sync::OnceLock::new();
-    *ASKED.get_or_init(|| parse(&std::env::var("KH2RW_TOUR_RIDE_BODY").ok()?))
+    *ASKED.get_or_init(|| parse(&visual::env::var("KH2RW_TOUR_RIDE_BODY").map(str::to_owned)?))
 }
 
 /// The centre of the largest polygon that faces up among `meshes` placed by

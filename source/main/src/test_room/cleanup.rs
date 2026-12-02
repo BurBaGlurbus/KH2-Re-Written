@@ -1,9 +1,18 @@
 //! What a long session keeps: a census of everything that can grow (one
 //! `census` line in the run's log every few seconds), so a long run shows
 //! whether anything grows without bound.
-use super::*;
+use super::extension::hooks;
+use super::room_area::AreaRes;
+use super::room_effects::Effects;
+use super::room_music::MUSIC_KEYS;
+use super::room_sound::{AMBIENT_KEY, Audio, SE_LOW_HP};
+use super::room_state::Game;
+use super::{drive_fx, drive_room, enemy_gallery, rival, spell_fx};
 use bevy::ecs::entity::Entities;
 use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use std::sync::Arc;
+use visual::area_fog::FogMaterial;
 use visual::effect_draw::EffectMaterial;
 
 /// Real seconds between census lines.
@@ -118,23 +127,23 @@ pub fn census(
         "npcs":census.area.as_ref().map(|a| a.current.npcs.len()),
         "world":census.area.as_ref().map(|a| a.current.world),
         "area":census.area.as_ref().map(|a| a.current.area)});
-    let maps = serde_json::json!({"victim_hits":game.victim_hits.len(),
-        "actor_poses":game.actor_poses.len(),"actor_bones":game.actor_bones.len(),
-        "actor_scan":game.actor_scan.len(),"voice_slots":game.enemy_voice_slots.len(),
-        "fx_live":game.fx_live.len(),"motion_sounds":game.motion_sounds.len(),
-        "actor_held":game.actor_held.len(),"actor_centres":game.actor_centres.len(),
-        "actor_stopped":game.actor_stopped.len(),"party_voices":game.party_voices.len(),
-        "mission_damage_seen":game.mission_damage_seen.len(),
-        "voice_banks":game.enemy_voice_banks.len(),
+    let maps = serde_json::json!({"victim_hits":game.hit_state.victim_hits.len(),
+        "actor_poses":game.actor_state.actor_poses.len(),"actor_bones":game.actor_state.actor_bones.len(),
+        "actor_scan":game.actor_state.actor_scan.len(),"voice_slots":game.sound_requests.enemy_voice_slots.len(),
+        "fx_live":game.fx_state.fx_live.len(),"motion_sounds":game.sound_requests.motion_sounds.len(),
+        "actor_held":game.actor_held.len(),"actor_centres":game.actor_state.actor_centres.len(),
+        "actor_stopped":game.sound_state.actor_stopped.len(),"party_voices":game.sound_state.party_voices.len(),
+        "mission_damage_seen":game.mission_state.mission_damage_seen.len(),
+        "voice_banks":game.sound_requests.enemy_voice_banks.len(),
         "reflected":game.magic.as_ref().map(|m| m.reflected.len()),
         "spells":game.magic.as_ref().map(|m| m.spells.len()),
         "enemy_seen":game.enemy.as_ref().map(|r| r.instance_seen.len()),
         "enemy_previous":game.enemy.as_ref().map(|r| r.previous.len() + r.claw_previous.len())});
-    let queues = serde_json::json!({"sound":game.sound_queue.len(),
-        "sound_stops":game.sound_stops.len(),"loop_stops":game.loop_stops.len(),"fx":game.fx_queue.len(),
-        "styled":game.fx_styled.len(),"calls":game.fx_calls.len(),
-        "release":game.fx_release.len(),"effects":game.effect_queue.len(),
-        "party_items":game.party_items.len()});
+    let queues = serde_json::json!({"sound":game.sound_requests.sound_queue.len(),
+        "sound_stops":game.sound_state.sound_stops.len(),"loop_stops":game.sound_state.loop_stops.len(),"fx":game.fx_state.fx_queue.len(),
+        "styled":game.fx_state.fx_styled.len(),"calls":game.fx_state.fx_calls.len(),
+        "release":game.fx_state.fx_release.len(),"effects":game.fx_state.effect_queue.len(),
+        "party_items":game.party_state.party_items.len()});
     let line = serde_json::json!({"event":"census","tick":game.tick,"seconds":now,
         "entities":entities.count_spawned(),"assets":assets,"effects":effects,"sound":sound,
         "place":place,"maps":maps,"queues":queues,"soras":soras,"net":net});
@@ -299,24 +308,24 @@ pub fn each_sora(game: &mut Game, mut f: impl FnMut(&mut Game)) {
 
 /// The queues' ceilings, every frame; returns how many requests went.
 fn cap_queues(game: &mut Game) -> usize {
-    let over = cap(&mut game.sound_queue, MAX_QUEUE)
-        + cap(&mut game.sound_stops, MAX_QUEUE)
-        + cap(&mut game.loop_stops, MAX_QUEUE)
-        + cap(&mut game.fx_queue, MAX_QUEUE)
-        + cap(&mut game.fx_styled, MAX_QUEUE)
-        + cap(&mut game.fx_calls, MAX_QUEUE)
-        + cap(&mut game.fx_release, MAX_QUEUE)
-        + cap(&mut game.fx_clear_map, MAX_QUEUE)
-        + cap(&mut game.effect_queue, MAX_QUEUE)
-        + cap(&mut game.party_items, MAX_QUEUE);
+    let over = cap(&mut game.sound_requests.sound_queue, MAX_QUEUE)
+        + cap(&mut game.sound_state.sound_stops, MAX_QUEUE)
+        + cap(&mut game.sound_state.loop_stops, MAX_QUEUE)
+        + cap(&mut game.fx_state.fx_queue, MAX_QUEUE)
+        + cap(&mut game.fx_state.fx_styled, MAX_QUEUE)
+        + cap(&mut game.fx_state.fx_calls, MAX_QUEUE)
+        + cap(&mut game.fx_state.fx_release, MAX_QUEUE)
+        + cap(&mut game.fx_state.fx_clear_map, MAX_QUEUE)
+        + cap(&mut game.fx_state.effect_queue, MAX_QUEUE)
+        + cap(&mut game.party_state.party_items, MAX_QUEUE);
     if let Some(rt) = game.enemy.as_mut()
         && rt.previous.len() + rt.claw_previous.len() > MAX_MAP
     {
         rt.previous.clear();
         rt.claw_previous.clear();
     }
-    if game.victim_hits.len() > MAX_MAP {
-        game.victim_hits.clear();
+    if game.hit_state.victim_hits.len() > MAX_MAP {
+        game.hit_state.victim_hits.clear();
     }
     over
 }
@@ -337,18 +346,18 @@ pub fn run(
     *evicted += cap_queues(game);
     *evicted += cap(&mut legacy.running, MAX_RUNNING);
     // A door's cleanup restarts the clock.
-    if game.cleanups.contains(&Scope::RoomChange) || game.tick < *swept {
+    if game.fx_state.cleanups.contains(&Scope::RoomChange) || game.tick < *swept {
         *swept = game.tick;
     } else if game.tick >= *swept + SWEEP_TICKS {
         *swept = game.tick;
-        if game.cleanups.is_empty() {
-            game.cleanups.push(Scope::Sweep);
+        if game.fx_state.cleanups.is_empty() {
+            game.fx_state.cleanups.push(Scope::Sweep);
         }
     }
-    if game.cleanups.is_empty() {
+    if game.fx_state.cleanups.is_empty() {
         return;
     }
-    for scope in std::mem::take(&mut game.cleanups) {
+    for scope in std::mem::take(&mut game.fx_state.cleanups) {
         let started = std::time::Instant::now();
         let plan = policy(scope);
         let mut forms = 0;
@@ -373,9 +382,9 @@ pub fn run(
             .filter(|&shown| shown != 0);
         let (mut drive_fx, mut spell_fx, mut legacy_fx, mut loops) = (0, 0, 0, 0);
         if plan.ends {
-            let mut stops = std::mem::take(&mut game.sound_stops);
+            let mut stops = std::mem::take(&mut game.sound_state.sound_stops);
             drive_fx = drive.end_fighters(plan.fade, &mut stops, kept);
-            game.sound_stops = stops;
+            game.sound_state.sound_stops = stops;
             spell_fx = spell.end_all(plan.fade);
             legacy_fx = legacy.running.len();
             for r in &mut legacy.running {
@@ -396,23 +405,23 @@ pub fn run(
         }
         let mut dropped = 0;
         if plan.queues {
-            dropped += game.fx_queue.len()
-                + game.fx_styled.len()
-                + game.fx_calls.len()
-                + game.effect_queue.len();
-            game.fx_queue.clear();
-            game.fx_styled.clear();
-            game.fx_calls.clear();
-            game.effect_queue.clear();
+            dropped += game.fx_state.fx_queue.len()
+                + game.fx_state.fx_styled.len()
+                + game.fx_state.fx_calls.len()
+                + game.fx_state.effect_queue.len();
+            game.fx_state.fx_queue.clear();
+            game.fx_state.fx_styled.clear();
+            game.fx_state.fx_calls.clear();
+            game.fx_state.effect_queue.clear();
         }
         if plan.actors {
-            game.actor_poses.clear();
-            game.actor_bones.clear();
-            game.actor_centres.clear();
-            game.actor_scan.clear();
+            game.actor_state.actor_poses.clear();
+            game.actor_state.actor_bones.clear();
+            game.actor_state.actor_centres.clear();
+            game.actor_state.actor_scan.clear();
             game.actor_held.clear();
-            game.victim_hits.clear();
-            game.enemy_voice_slots.clear();
+            game.hit_state.victim_hits.clear();
+            game.sound_requests.enemy_voice_slots.clear();
         }
         let (mut caches, mut clips) = (Released::default(), 0);
         if plan.caches {

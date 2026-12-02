@@ -6,7 +6,7 @@
 //! environment overrides), allocating for memory use rather than speed: this
 //! game's GPU data is small and rarely changes. The adapter is requested
 //! without the window's surface, which does not exist yet. If the thread
-//! fails, `RenderPlugin` creates the device itself as before.
+//! fails, `RenderPlugin` creates the device itself with the same settings.
 use bevy::render::{
     RenderPlugin,
     renderer::initialize_renderer,
@@ -19,10 +19,7 @@ pub struct EarlyRenderer(JoinHandle<Option<RenderResources>>);
 impl EarlyRenderer {
     pub fn start() -> Self {
         Self(std::thread::spawn(|| {
-            let settings = WgpuSettings {
-                memory_hints: MemoryHints::MemoryUsage,
-                ..Default::default()
-            };
+            let settings = gpu_settings();
             let backends = settings.backends?;
             Some(bevy::tasks::block_on(initialize_renderer(
                 backends, None, &settings,
@@ -44,7 +41,26 @@ impl EarlyRenderer {
                     ..Default::default()
                 }
             }
-            _ => RenderPlugin::default(),
+            _ => RenderPlugin {
+                render_creation: RenderCreation::Automatic(Box::new(gpu_settings())),
+                ..Default::default()
+            },
         }
+    }
+}
+
+/// The GPU allocator takes memory from the driver in blocks and keeps a block
+/// while anything in it lives; the driver commits system memory for each
+/// block. `MemoryUsage`'s blocks grow to 64 MiB, so after loads and area
+/// changes a third of what was reserved held nothing (418 of 604 MiB in use
+/// in Twilight Town). Blocks of 4 to 8 MiB (larger textures get their own)
+/// reserve 430 to 475 MiB there; frame times did not change.
+fn gpu_settings() -> WgpuSettings {
+    const MIB: u64 = 1 << 20;
+    WgpuSettings {
+        memory_hints: MemoryHints::Manual {
+            suballocated_device_memory_block_size: 4 * MIB..8 * MIB,
+        },
+        ..Default::default()
     }
 }

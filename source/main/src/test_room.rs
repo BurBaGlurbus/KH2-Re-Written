@@ -1,62 +1,17 @@
-//! Playable source-bound test room: Sora walks/runs, jumps/lands and attacks
-//! with motions read from the selected Steam installation.
+//! The field: the game as it is played. The launcher's play configurations
+//! and the cutscene hand-offs start it as the `room` program; the name
+//! `test_room` is historical (it began as the development room, and its
+//! unattended tours still run here).
 //!
 //! Every launch checks the selected source (executable and indexes rehashed,
-//! each package byte read verified against the full-scan record), then decodes the
-//! room, Sora's model/motion set and his PRTY/SSTM/PTYA records from it. The
-//! controller (`player`) is a test-room profile: data-backed where a
-//! public lead exists, explicit choices elsewhere. It is not a measured
-//! reproduction of the installed game's movement or combat rules.
-pub use crate::area::{self, AreaSource, LoadedArea, MapWorld};
-pub use crate::load_timer::LoadTimer;
-pub use bevy::{
-    app::AppExit,
-    asset::RenderAssetUsages,
-    camera::visibility::RenderLayers,
-    core_pipeline::tonemapping::{DebandDither, Tonemapping},
-    image::ImageSampler,
-    input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest},
-    input::mouse::AccumulatedMouseMotion,
-    prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat},
-    render::view::{
-        NoIndirectDrawing,
-        screenshot::{Screenshot, ScreenshotCaptured},
-    },
-};
-pub use data::{
-    bar, model_inspection, motion, object_collision, object_effect, objentry, original_payload,
-    party_records, probe_source::ProbeSource, ptya, sklt, sprite_sequence,
-};
-pub use player::shadow::{self, ScriptRandom, Shadow};
-pub use player::{
-    Action, Clip, Clips, Input, Params, Player, TriangleWorld, World,
-    follow_camera::{self, CameraInput, FollowCamera},
-};
-pub use player::{abilities, actor_physics, combat, magic};
-pub use serde::Deserialize;
-pub use std::{
-    collections::HashMap,
-    fs::{File, OpenOptions},
-    io::{Read, Write},
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Instant,
-};
-pub use visual::area_fog::{AddFogged, FogMaterial, FogPlugin};
-pub use visual::controller::{self, Pad};
-pub use visual::enemy_gauge::EnemyGauge;
-pub use visual::fade::{self, Fade};
-pub use visual::field_command_menu::{self, CommandMenu, Decision, Item};
-pub use visual::gauge::{Draw, FriendGauge, FriendStats, Gauge, GaugeStats, Texture};
-pub use visual::hud::{self, Sheet, SystemFont};
-pub use visual::input;
-pub use visual::menu_screen::{self, Menu2ld};
-pub use visual::overlay::{Ui2dFrame, Ui2dPlugin};
-pub use visual::pause_menu::journal::{self, Curtain, Journal};
-pub use visual::pause_menu::{self, Camp};
-pub use visual::room::{CollisionTriangle, LoadedRoom, load_rooms, mesh, rgba_image};
-pub use visual::sound::{self, Banks};
+//! each package byte read verified against the full-scan record), then decodes
+//! the area, Sora's model and motions, his party and the rules tables from it.
+//! The rules (`player`, `enemy`) follow the executable where they have been
+//! traced; what is not traced yet is an explicit choice, recorded where it
+//! is made.
+// The fog material the field's models are drawn with, for the Mythril Studio
+// repository, which takes it from here.
+pub use visual::area_fog::{AddFogged, FogMaterial};
 
 pub mod ability_inventory;
 pub mod actor_push;
@@ -75,13 +30,16 @@ pub mod mickey;
 pub mod mickey_deck;
 pub mod mission_choice;
 pub mod mission_readout;
+pub mod mod_hooks;
 pub mod nav_map;
 pub mod piece;
 pub mod pooh_room;
 pub mod sora_capture;
 pub mod spot_sounds;
 pub mod struggle_orbs;
+pub mod tour_input;
 pub mod tutorial_pause;
+pub mod user_look;
 pub use debug_menu::DebugMenu;
 pub mod area_enemies;
 pub mod area_units;
@@ -102,6 +60,7 @@ pub mod enemy_script;
 pub mod enemy_target;
 pub mod enemy_tour;
 pub mod extension;
+pub mod face_animation;
 pub use extension::{RoomExtension, RoomHooks, RoomSet, hooks};
 pub mod fighter;
 pub use fighter::{Fighter, Vitals};
@@ -130,6 +89,7 @@ pub mod member_sound;
 pub mod menu_friend;
 pub mod minigame_room;
 pub mod motion_sound;
+pub mod move_runner;
 pub mod npc_motion;
 pub mod object_camera;
 pub mod outfit;
@@ -142,6 +102,7 @@ pub mod party_hit_tour;
 pub mod party_items_tour;
 pub mod party_limit;
 pub mod party_room;
+pub mod party_warp;
 pub mod perf_overlay;
 pub mod prize_room;
 pub mod reaction_command;
@@ -188,8 +149,7 @@ pub use camp_menu::{
 };
 mod clip_poses;
 pub use clip_poses::{
-    BoneMatrices, ClipPoses, Skin, WeaponMotion, clip_for, keep_weapon_pose, keyblade_bones,
-    keyblade_pose,
+    BoneMatrices, ClipPoses, Skin, WeaponMotion, clip_for, keyblade_bones, keyblade_pose,
 };
 mod field_npcs;
 pub use field_npcs::{
@@ -199,7 +159,6 @@ pub use field_npcs::{
     present_npc, spawn_field_npcs, talk_camera, talk_tick,
 };
 mod menu_models;
-use menu_models::NOTICE_AFTER;
 pub use menu_models::{
     MENU_LAYER, MENU_TARGET, MenuCamera, MenuFrames, MenuFriendView, MenuModel, MenuModelPart,
     MenuModelRoot, MenuPose, MenuSlot, menu_model_present, spawn_menu_parts, spawn_menu_slot,
@@ -214,7 +173,6 @@ pub use room_area::{
 };
 mod room_camera;
 pub use room_camera::{camera_control, camera_input, first_person_allowed, first_person_fade};
-use room_camera::{follow_hang, log_zoom_lock, tour_hang, tour_zoom, zoom_action};
 mod room_config;
 pub use room_config::{
     AreaConfig, ArenaConfig, Config, EffectConfig, EnemyConfig, JournalConfig, Locator, NpcConfig,
@@ -235,7 +193,6 @@ pub use room_enemy::{
 mod room_hud;
 pub use room_hud::{MissionCountHud, MissionGaugeHud, hud_present, hud_tick, menu_sheet};
 mod room_input;
-use room_input::FIELD_PARTY;
 pub use room_input::{
     AUTOPLAY_ADVANCE, AUTOPLAY_BLOWS, AUTOPLAY_CAPTURES, AUTOPLAY_END, AUTOPLAY_GUARDS,
     AUTOPLAY_TALK, AUTOPLAY_TALK_CAPTURES, AUTOPLAY_TALK_END, AUTOPLAY_WARMUP_FRAMES,
@@ -271,25 +228,19 @@ pub use room_sound::{
 };
 mod room_spawn;
 pub use room_spawn::{
-    MODEL_TEXTURES, MergedChunk, ModelTextureCache, Startup, model_texture, setup, spawn_model,
-    spawn_model_shaded, spawn_room, spawn_skinned_model, spawn_skinned_model_shaded,
+    MODEL_TEXTURES, MergedChunk, ModelTextureCache, SoraRig, Startup, model_texture, setup,
+    spawn_model, spawn_model_shaded, spawn_room, spawn_skinned_model, spawn_skinned_model_shaded,
     spawn_skinned_unshadowed, spawn_sora_body, spawn_weapon, weapon_bind_bones, world_matrices,
 };
-use room_spawn::{Parts, spawn_parts};
 mod room_state;
 mod room_touch;
 pub use room_state::{
     CameraCollision, CameraOnly, CameraRig, CollisionOverlay, FadeRamp, Game, Hud, MenuState,
-    SoraOrWeapon, SoraPart, SoraRoot, WeaponOnly, WeaponPart, WeaponRoot,
+    SoraOrWeapon, SoraPart, SoraRoot, Tours, WeaponOnly, WeaponPart, WeaponRoot,
 };
 mod screen_compose;
 pub use screen_compose::{
     ActiveVolume, Afterimage, Compose, afterimage, compose_2d, resize_hud, resize_scene,
-};
-mod skate_view;
-pub use skate_view::{
-    BOARD_BONE, BoardModel, BoardModels, BoardOnly, BoardPart, SkateBoard, SkatePlugins, SoraRig,
-    read_board_model, skate_camera, skate_present, skate_tick,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

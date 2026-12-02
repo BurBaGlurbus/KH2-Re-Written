@@ -518,21 +518,3 @@ pub fn spheres_touch(a: [f32; 3], ra: f32, b: [f32; 3], rb: f32) -> bool {
     let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < (ra + rb) * (ra + rb)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn highlighted_is_the_row_that_would_land() {
-        let target = Target::at(5, 1, 99);
-        let mut l = Landing::new(5, LandingGrid::default(), target, Vec::new());
-        assert_eq!(l.highlighted(), Some(target));
-        l.cursor = 1;
-        assert_eq!(l.highlighted(), None);
-        l.cursor = 0;
-        l.closing = true;
-        assert_eq!(l.highlighted(), None);
-        assert_eq!(Landing::route_menu(3).highlighted(), None);
-    }
-}

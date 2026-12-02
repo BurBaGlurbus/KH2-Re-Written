@@ -2,14 +2,23 @@
 //! reticle's inputs. The Scan gauge is the native GAUGE_ENEMY object
 //! (visual::enemy_gauge) and the reticle the native dk::LockOn
 //! (visual::lock_on).
-use super::*;
+use super::camp_menu::CampRes;
+use super::room_area::to_world;
+use super::room_enemy::enemy_targets;
+use super::room_state::Game;
+use super::{drive_room, enemy_combat, enemy_gallery, rival};
+use bevy::prelude::*;
+use data::sprite_sequence;
+use player::follow_camera;
 use player::targeting::{self, Candidate, ManualCandidate, ManualInput, StableHolder, State};
+use visual::enemy_gauge::EnemyGauge;
 
 pub const SCAN_ITEM: u16 = 138;
 pub const SCAN_BIT: u16 = 19;
 
 pub fn set_scan(game: &mut Game, camp: Option<&mut CampRes>, enabled: bool) -> Result<(), String> {
     if !game
+        .sora_record
         .ability_source
         .items
         .get(&SCAN_ITEM)
@@ -17,9 +26,10 @@ pub fn set_scan(game: &mut Game, camp: Option<&mut CampRes>, enabled: bool) -> R
     {
         return Err("Selected-source Scan item/ability binding differs".into());
     }
-    set_scan_slots(&mut game.ability_slots, enabled)?;
+    set_scan_slots(&mut game.sora_record.ability_slots, enabled)?;
     if let Some(camp) = camp {
-        camp.ability_slots.clone_from(&game.ability_slots);
+        camp.ability_slots
+            .clone_from(&game.sora_record.ability_slots);
     }
     drive_room::rebuild_abilities(game, None);
     Ok(())
@@ -29,15 +39,15 @@ pub fn set_scan(game: &mut Game, camp: Option<&mut CampRes>, enabled: bool) -> R
 /// pressed on that tick (T638: a boss's shapes and their HP pools on the
 /// Scan gauge).
 pub fn tour_scan(game: &mut Game) {
-    let Some(at) = std::env::var("KH2RW_TOUR_SCAN")
-        .ok()
+    let Some(at) = visual::env::var("KH2RW_TOUR_SCAN")
+        .map(str::to_owned)
         .and_then(|v| v.trim().parse::<u64>().ok())
     else {
         return;
     };
     if game.tick == at {
         let result = set_scan(game, None, true);
-        game.lock_queued = true;
+        game.input_queues.lock_queued = true;
         let tick = game.tick;
         game.event(serde_json::json!({"event":"tour_scan","tick":tick,
             "result":format!("{result:?}")}));
@@ -100,7 +110,7 @@ pub struct Selection {
 }
 
 pub fn player_targetcentre(game: &Game) -> Option<[f32; 3]> {
-    let Some(shape) = game.player_target_shape.as_ref() else {
+    let Some(shape) = game.target_state.player_target_shape.as_ref() else {
         return Some(game.sora.player.position);
     };
     let bone = usize::try_from(shape.bone).ok()?;
@@ -280,7 +290,7 @@ pub fn select(
         state
             .queued_cycle
             .take()
-            .or_else(|| cycle_direction(game.pad.pressed | game.pad.held))
+            .or_else(|| cycle_direction(game.input_queues.pad.pressed | game.input_queues.pad.held))
     } else {
         None
     };
@@ -617,6 +627,7 @@ pub fn scan_view(
         });
     }
     let equipped = game
+        .sora_record
         .ability_source
         .items
         .get(&SCAN_ITEM)

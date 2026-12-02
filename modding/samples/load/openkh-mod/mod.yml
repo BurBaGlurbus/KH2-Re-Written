@@ -1,0 +1,32 @@
+# An OpenKH Mods Manager mod as such mods are written, with synthetic
+# files only. It uses a key OpenKH may add later and a method this game
+# does not build, to show both are passed over with a note, not a failure.
+title: "Sample: OpenKH mod"
+originalAuthor: KH2 Re:Written samples
+description: >
+  Copies a file, writes a message, and asks for a method of another game
+  (left out with a note).
+game: kh2
+a_key_openkh_may_add_later: yes
+assets:
+- name: sample/openkh-hello.txt
+  method: copy
+  source:
+  - name: files/hello.txt
+- name: msg/us/sys.bar
+  method: binarc
+  source:
+  - name: sys
+    type: list
+    method: kh2msg
+    source:
+    - name: files/sys.yml
+      language: en
+- name: sample/other-game.bin
+  method: bbsarc
+  source:
+  - name: files/hello.txt
+- name: scripts/sample.lua
+  method: copy
+  source:
+  - name: files/hello.txt

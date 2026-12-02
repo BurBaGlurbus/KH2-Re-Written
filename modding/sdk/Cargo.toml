@@ -1,0 +1,9 @@
+[package]
+name = "kh2mod"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.99"
+license = "Apache-2.0"
+description = "Safe Rust bindings for Kingdom Hearts II Re:Written code mods (host API v1)"
+
+[dependencies]

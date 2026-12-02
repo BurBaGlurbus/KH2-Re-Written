@@ -1,0 +1,14 @@
+[package]
+name = "my-code-mod"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.99"
+# Code mods must be open source (docs/modding/MOD-TERMS.md): pick your license.
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+kh2mod = { path = "../../sdk" }
