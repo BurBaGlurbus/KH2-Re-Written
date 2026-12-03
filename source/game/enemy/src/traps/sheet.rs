@@ -32,6 +32,8 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         311 => set_element_rate,
         329 => set_prize_range,
         348 => set_hitback_addition,
+        357 => attack_level,
+        358 => set_attack_level,
         361 => sheet_level,
         _ => return None,
     })
@@ -87,6 +89,21 @@ fn sheet_level(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result
         0
     };
     args[0] = Slot::int(level);
+    Ok(())
+}
+
+/// 1:357 FUN_140431290: the sheet's attack level (+0x258).
+fn attack_level(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = owner(args[0].value)?;
+    args[0] = Slot::int(i32::from(ctx.object(id)?.sys.attack_level));
+    Ok(())
+}
+
+/// 1:358 FUN_1404312c0: the sheet's attack level is the second argument's
+/// low byte.
+fn set_attack_level(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = owner(args[0].value)?;
+    ctx.object(id)?.sys.attack_level = args[1].value as u8;
     Ok(())
 }
 

@@ -33,7 +33,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 293) => event_control_off,
         (1, 334) => command_enable,
         (1, 349) => effect_kill_all,
-        (1, 358) => sheet_attack_level,
         (2, 0) => exec_damage,
         (10, 43) => set_use_mp,
         // Lights.
@@ -347,7 +346,6 @@ forward_traps! {
     event_control_off = "event_control_off", None, None, None;
     command_enable = "command_enable", None, None, None;
     effect_kill_all = "obj_effect_kill_all", Some(0), None, None;
-    sheet_attack_level = "sheet_set_attack_level", None, None, None;
     set_use_mp = "obj_set_use_mp", Some(0), None, None;
     obj_camera_start = "obj_camera_start", Some(0), Some(2), None;
     command_override = "command_override", None, Some(2), None;

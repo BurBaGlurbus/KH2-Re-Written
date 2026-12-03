@@ -357,6 +357,14 @@ impl Brain {
             Self::Dusk(_) | Self::Soldier(_) => false,
         }
     }
+    /// The ATKP sub-table of the motion windows' attacks: a script brain's
+    /// sheet attack level, 0 for the other brains.
+    pub fn attack_level(&self) -> u8 {
+        match self {
+            Self::Script(a) => a.attack_level(),
+            _ => 0,
+        }
+    }
     /// The attack objects a script brain placed (none for the other brains).
     pub fn script_attacks(&self) -> Vec<super::enemy_script::ScriptAttack> {
         match self {
@@ -2250,7 +2258,7 @@ pub fn tick(
         if let Some(battle) = &actor.battle
             && prior != (battle.brain.motion(), battle.brain.serial())
         {
-            game.event(serde_json::json!({"event":"enemy_battle_action","tick":tick,"actor":actor.id,"motion":battle.brain.motion(),"serial":battle.brain.serial(),"action":battle.brain.description(),"hp":battle.brain.hp(),"position":battle.brain.position()}));
+            game.event(serde_json::json!({"event":"enemy_battle_action","tick":tick,"actor":actor.id,"motion":battle.brain.motion(),"serial":battle.brain.serial(),"action":battle.brain.description(),"hp":battle.brain.hp(),"position":battle.brain.position(),"attack_level":battle.brain.attack_level()}));
         }
     }
     let rt = game.enemy.as_mut().expect("combat session retained");

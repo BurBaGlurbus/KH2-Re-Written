@@ -1169,6 +1169,17 @@ fn sora_attack_candidates(
     // A window whose attack Sora owns leaves his team out of its mask
     // (`enemy_window_volumes`).
     let keys = super::enemy_combat::hit_keys(&battle.windows);
+    // A motion window's attack is read at the sheet's attack level
+    // (FUN_1403d25d0 -> FUN_14040f1c0). [I] A level whose rows the table
+    // lacks (the game would read no row) falls back to 0.
+    let level = battle.brain.attack_level();
+    let sub_of = |id: u16| {
+        if level == 0 || battle.assets.attack_steps(id, level).is_ok() {
+            level
+        } else {
+            0
+        }
+    };
     let mut candidates: Vec<Candidate> = battle
         .windows
         .iter()
@@ -1177,7 +1188,7 @@ fn sora_attack_candidates(
         .map(|(window, w)| Candidate {
             window: keys[window],
             atkp: w.id,
-            sub: 0,
+            sub: sub_of(w.id),
             script_slot: None,
             group: -1,
             direct: false,

@@ -1311,6 +1311,11 @@ impl ScriptBrain {
         self.object.sys.medal
     }
 
+    /// Its sheet's attack level (+0x258, `sheet_set_attack_level`).
+    pub fn attack_level(&self) -> u8 {
+        self.object.sys.attack_level
+    }
+
     /// A signal reaches the mission's trigger (FUN_1403aabe0 -> FUN_1403f4980).
     /// A hit taken, for a mission's OBJ_DAMAGE (trigger 6): the struck
     /// object's AI object and its damage record. [I] The executable's hand-off
