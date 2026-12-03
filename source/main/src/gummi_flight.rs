@@ -143,6 +143,8 @@ struct Flight {
     medal: gummi::medal::Medals,
     /// The score (`gummi::score`).
     score: gummi::score::Score,
+    /// The rank (`Rank`, FUN_140207400).
+    rank: Rank,
     reach: f32,
     /// The rail frame of the tick before (the rail's +0x5c), for 3:119 /
     /// 3:123; `None` before the first tick.
@@ -199,6 +201,67 @@ struct StartupRes(Option<visual::room::LoadedRoom>);
 
 #[derive(Component)]
 struct FlightCamera;
+
+/// The flight's rank (DAT_140af4204, 0 at the start, FUN_1402076f0)
+/// against its rank.bin row (DAT_140af4258: the route's and level's,
+/// FUN_140207950). FUN_140207400 runs each frame: it starts once the ship
+/// plays (state 2), stops at the goal (state 3) and meanwhile, unless the
+/// saved record is a level-1 one not yet cleared (FUN_140209980), takes at
+/// most one step up a frame (`gummi::rules::rank_step`); each step shows
+/// the HUD's MENU_RANK (FUN_1402333b0) and the first sets the result's
+/// rank-up (+0x1c, FUN_1402099a0).
+#[derive(Default)]
+struct Rank {
+    row: Option<data::gummi_table::RankRow>,
+    skip: bool,
+    /// DAT_140af4260: 0 waiting for the ship, 1 ranking, 2 at the goal.
+    state: u8,
+    value: u8,
+    /// Result +0x1c.
+    up: bool,
+    /// The steps so far, and whether the last was taken before `up` was
+    /// set (MENU_RANK's +0x30), for the HUD.
+    steps: u32,
+    first_step: bool,
+}
+
+/// The rank-up sound (FUN_140232fa0: 0xf36d3).
+const RANK_SOUND: u32 = 997_075;
+
+/// FUN_140207400 for one frame.
+fn update_rank(f: &mut Flight) {
+    use gummi::ship::State;
+    match f.rank.state {
+        0 if f.ship.state == State::Playing => f.rank.state = 1,
+        1 if f.ship.state == State::Goal => f.rank.state = 2,
+        1 => {
+            let Some(row) = f.rank.row.as_ref() else {
+                return;
+            };
+            if f.rank.skip {
+                return;
+            }
+            let value = gummi::rules::rank_value(
+                row.kind,
+                f.medal.value,
+                destroyed_count(f).min(u32::from(u16::MAX)) as u16,
+                f.score.value,
+            );
+            let thresholds = row.thresholds;
+            if gummi::rules::rank_step(&mut f.rank.value, f.level, value, &thresholds) {
+                f.rank.steps += 1;
+                f.rank.first_step = !f.rank.up;
+                f.rank.up = true;
+                f.sounds.push(RANK_SOUND);
+                let tick = f.tick;
+                f.log
+                    .push(serde_json::json!({"event":"gummi_rank","tick":tick,
+                    "rank":f.rank.value,"value":value,"kind":row.kind}));
+            }
+        }
+        _ => {}
+    }
+}
 
 /// G_BL500's attack (decogumiparam, entry 0x1ed, s16 +6).
 const BASIC_GUN_DAMAGE: i32 = 35;
@@ -448,6 +511,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             "medal_value":f.medal.value}),
         );
     }
+    update_rank(f);
     // The ship destroyed (flag 0x10, FUN_14020fdc0(6)): the flight ends.
     // [Not built] The failure's screens.
     if f.ship.state == gummi::ship::State::Dead {
@@ -668,13 +732,15 @@ fn finish(
         args.extend(flight.back.iter().cloned());
         args.push("--gummi-result".into());
         args.push(format!(
-            "{}:{}:{}:{}:{}:{}:0",
+            "{}:{}:{}:{}:{}:{}:{}:{}",
             flight.route,
             flight.level,
             u8::from(flight.ex),
             flight.score.value,
             flight.medal.best,
-            destroyed_count(&flight)
+            destroyed_count(&flight),
+            flight.rank.value,
+            u8::from(flight.rank.up)
         ));
         crate::save_files::start_next(args);
     }
@@ -867,6 +933,42 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         data::gummi_table::blueprint_stat(plan, &blocks, &deco, 0x12)
     })();
     eprintln!("Gummi ship: pick-up reach {ship_reach:?}");
+    // FUN_140207950: the rank.bin row of this route and level (EX flights
+    // take the same row).
+    let rank_row = library
+        .read("gumibattle/rank.bin")
+        .ok()
+        .and_then(|b| data::gummi_table::read_rank(&b))
+        .and_then(|rows| {
+            rows.into_iter()
+                .find(|r| r.route == route - 1 && r.level == level)
+        })
+        .map(|mut r| {
+            // [Tour aid] KH2RW_GUMMI_RANK_SHARE=<f>: the thresholds times f,
+            // so an unattended flight reaches the ranks.
+            if let Some(f) = visual::env::var("KH2RW_GUMMI_RANK_SHARE")
+                .and_then(|v| v.trim().parse::<f32>().ok())
+            {
+                r.thresholds = r.thresholds.map(|t| (t as f32 * f) as i32);
+            }
+            r
+        });
+    // FUN_140209980 on the saved record (FUN_1402c76f0): its +0x19 is 1 and
+    // +0x1d (cleared) is 0. The save is the one the world map handed over.
+    let rank_skip = back
+        .iter()
+        .position(|a| a == "--load-image")
+        .and_then(|k| back.get(k + 1))
+        .and_then(|p| crate::test_room::game_save::read_image(std::path::Path::new(p)).ok())
+        .is_some_and(|save| {
+            let m = gummi::record::route_missions(save.bytes(), route)[usize::from(ex)]
+                [usize::from(level - 1)];
+            m.level == 1 && !m.cleared
+        });
+    eprintln!(
+        "Gummi rank: row {:?}, skipped {rank_skip}",
+        rank_row.as_ref().map(|r| (r.kind, r.thresholds))
+    );
     let mut scripted_ids: Vec<_> = programs.keys().copied().collect();
     scripted_ids.sort_unstable();
     eprintln!("Gummi enemy scripts run for objects {scripted_ids:?} (every call built)");
@@ -947,6 +1049,11 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 medals: 0,
                 medal: gummi::medal::Medals::default(),
                 score: gummi::score::Score::default(),
+                rank: Rank {
+                    row: rank_row,
+                    skip: rank_skip,
+                    ..Rank::default()
+                },
                 reach: ship_reach.unwrap_or(0) as f32,
                 last_matrix: None,
                 motion_clock: std::collections::HashMap::new(),

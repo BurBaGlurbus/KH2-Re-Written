@@ -311,9 +311,9 @@ struct WorldMap {
     /// A flight chosen in mission select (route, level, EX): the world map
     /// ends and the flight part starts (`gummi_flight`).
     flight: Option<(u8, u8, bool)>,
-    /// `--gummi-result <route>:<level>:<ex>:<score>:<medals>:<destroyed>:<rank>`:
+    /// `--gummi-result <route>:<level>:<ex>:<score>:<medals>:<destroyed>:<rank>:<rank up>`:
     /// a flight's numbers, for the result panel as the map opens again.
-    gummi_return: Option<[u32; 7]>,
+    gummi_return: Option<[u32; 8]>,
     /// The install, the manifest and this map's other arguments, which a
     /// flight hands back.
     launch: (PathBuf, PathBuf, Vec<String>),

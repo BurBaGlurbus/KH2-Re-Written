@@ -29,6 +29,14 @@
 //!   it trails a hit. The gauge fades as the others do while the ship is in
 //!   the bottom-right corner (field x > 120, y > 70).
 //!
+//! - gb::MENU_RANK (DAT_14072c548, frame FUN_140232fa0): each step up the
+//!   rank (FUN_1402333b0) restarts it on SEQD 6, shifted 85 right: a banner
+//!   (0x10 on the flight's first step, else 0x11) and the rank's picture
+//!   (ranks 1..5 groups 4..0, higher 5). Once the picture's place has moved
+//!   off zero, a rank of 7..16 adds its number (0x12..0x1b) there, drawn at
+//!   the picture's own alpha (its colour's alpha / 128). The parts stay
+//!   until the next step or the HUD's end.
+//!
 //! [Not built] MENU_GAUGE's row of 0x1b parts (one per FUN_1401f8140(·, 4),
 //! lit 0x1a by a count, or all 0x19), its SEQD 2 part (FUN_1401ffad0's
 //! 1..8), its 0x1d part with a text (FUN_140225e00) and the second part's
@@ -55,6 +63,8 @@ const HUD: usize = 8;
 const PICTURES: usize = 0;
 /// SEQD 3: the HP gauge's parts.
 const GAUGE: usize = 3;
+/// SEQD 6: MENU_RANK's parts.
+const RANK: usize = 6;
 /// FUN_1401f33d0(part, 0x55).
 const GAUGE_SHIFT: f32 = 85.;
 /// DAT_1405b5330 / DAT_1405b5720: the ship's corner under the gauge.
@@ -87,6 +97,11 @@ pub struct Numbers {
     /// whether it is low (FUN_140226260); no gauge without them.
     pub hp: Option<(i32, i32)>,
     pub hp_low: bool,
+    /// The flight's rank, its steps so far and whether the last one was
+    /// the flight's first (MENU_RANK's +0x30).
+    pub rank: u8,
+    pub rank_steps: u32,
+    pub rank_first: bool,
 }
 
 struct Medal {
@@ -124,6 +139,14 @@ struct Gauge {
     masks: [CircleMask; 2],
 }
 
+/// MENU_RANK's parts: +8 the banner, +0x10 the picture, +0x18 the number.
+struct RankShow {
+    banner: Id,
+    picture: Id,
+    number: Option<Id>,
+    rank: u8,
+}
+
 #[derive(Default)]
 pub struct FlightHud {
     /// One sprite list per SEQD.
@@ -131,6 +154,9 @@ pub struct FlightHud {
     medal: Option<Medal>,
     score: Option<Score>,
     gauge: Option<Gauge>,
+    rank: Option<RankShow>,
+    /// The rank steps already shown.
+    rank_seen: u32,
 }
 
 fn g(seq: &Sequence, group: usize) -> Option<&data::sprite_sequence::AnimationGroup> {
@@ -207,6 +233,59 @@ impl FlightHud {
             alpha: 1.,
             masks: [mask; 2],
         });
+    }
+
+    /// FUN_1402333b0 then FUN_140232fa0 state 1: the parts for a new rank.
+    fn show_rank(&mut self, seqs: &[Sequence], rank: u8, first: bool) {
+        if seqs.get(RANK).is_none_or(|s| s.groups.len() <= 0x1b) {
+            return;
+        }
+        if let Some(old) = self.rank.take() {
+            let list = self.list(RANK);
+            for id in [old.banner, old.picture].into_iter().chain(old.number) {
+                list.kill(id);
+            }
+        }
+        let picture = match rank {
+            1 => 4,
+            2 => 3,
+            3 => 2,
+            4 => 1,
+            5 => 0,
+            _ => 5,
+        };
+        let banner = self.make(seqs, RANK, if first { 0x10 } else { 0x11 }, None);
+        let picture = self.make(seqs, RANK, picture, None);
+        for id in [banner, picture] {
+            self.list(RANK).get_mut(id).base = [GAUGE_SHIFT, 0.];
+        }
+        self.rank = Some(RankShow {
+            banner,
+            picture,
+            number: None,
+            rank,
+        });
+    }
+
+    /// FUN_140232fa0 state 2: the number past rank 6 follows the picture.
+    fn rank_frame(&mut self, seqs: &[Sequence], mut r: RankShow) -> RankShow {
+        let p = self.list(RANK).get(r.picture);
+        let at = [p.offset[0] + p.ctx[0], p.offset[1] + p.ctx[1]];
+        let alpha = p.ctx_color[3];
+        match r.number {
+            None if (7..=16).contains(&r.rank) && at.map(|v| v as i32) != [0, 0] => {
+                let id = self.make(seqs, RANK, 0x12 + usize::from(r.rank - 7), None);
+                self.list(RANK).get_mut(id).base = [GAUGE_SHIFT, 0.];
+                r.number = Some(id);
+            }
+            Some(id) => {
+                let s = self.list(RANK).get_mut(id);
+                s.offset = at;
+                s.multiplier[3] = alpha;
+            }
+            None => {}
+        }
+        r
     }
 
     /// FUN_140235cd0's ring, bars and masks.
@@ -333,6 +412,14 @@ impl FlightHud {
         if let Some(g) = self.gauge.take() {
             let g = self.gauge_frame(seqs, g, n, ship, dt);
             self.gauge = Some(g);
+        }
+        if n.rank_steps > self.rank_seen {
+            self.rank_seen = n.rank_steps;
+            self.show_rank(seqs, n.rank, n.rank_first);
+        }
+        if let Some(r) = self.rank.take() {
+            let r = self.rank_frame(seqs, r);
+            self.rank = Some(r);
         }
     }
 

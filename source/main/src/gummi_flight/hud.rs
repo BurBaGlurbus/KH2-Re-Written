@@ -51,6 +51,9 @@ pub fn tick(flight: Res<Flight>, mut hud: ResMut<Hud>) {
         score: f.score.value,
         hp: f.ship.hp.map(|h| (h.hp as i32, h.max)),
         hp_low: f.ship.hp.is_some_and(|h| h.low()),
+        rank: f.rank.value,
+        rank_steps: f.rank.steps,
+        rank_first: f.rank.first_step,
     };
     hud.tick(
         &menu.layout.sequences,

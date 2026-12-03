@@ -34,7 +34,7 @@ struct MapOptions {
     load_image: Option<save::data::SaveData>,
     load_image_path: Option<PathBuf>,
     save_dump: Option<PathBuf>,
-    gummi_return: Option<[u32; 7]>,
+    gummi_return: Option<[u32; 8]>,
     launch: Vec<String>,
 }
 
@@ -58,7 +58,7 @@ fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
     let mut load_image: Option<save::data::SaveData> = None;
     let mut load_image_path: Option<PathBuf> = None;
     let mut save_dump: Option<PathBuf> = None;
-    let mut gummi_return: Option<[u32; 7]> = None;
+    let mut gummi_return: Option<[u32; 8]> = None;
     // The arguments a flight hands back: all but the save and the result.
     let mut launch = Vec::new();
     {

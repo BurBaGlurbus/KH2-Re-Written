@@ -113,7 +113,9 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
     });
     let (pressed, repeat) = (wm.pad.pressed | extra, wm.pad.repeat | extra);
     // Back from a flight: its result panel first (battle phase 0xe on).
-    if let Some([route, level, ex, score, medals, destroyed, rank]) = wm.gummi_return.take() {
+    if let Some([route, level, ex, score, medals, destroyed, rank, rank_up]) =
+        wm.gummi_return.take()
+    {
         let route = route.clamp(1, 9) as u8;
         open_gummi_result(
             wm,
@@ -121,7 +123,7 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
             route,
             level.clamp(1, 3) as u8,
             ex != 0,
-            [score, medals, destroyed, rank, 0],
+            [score, medals, destroyed, rank, rank_up],
         );
         return true;
     }
