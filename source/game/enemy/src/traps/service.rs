@@ -112,7 +112,8 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (6, 62) => carpet_idle,
         (1, 278) => scatter_prize,
         (1, 279) => prize_appear_tr,
-        (1, 363) | (6, 1) => prize_appear,
+        (1, 363) => prize_appear_xaldin,
+        (6, 1) => prize_appear,
         (1, 327) => prize_get_all,
         (1, 342) => prize_appear_num,
         (1, 362) => treasure_get,
@@ -390,6 +391,9 @@ forward_traps! {
     // (FUN_140413650 mode 0). The host keeps the pool.
     scatter_prize = "obj_scatter_prize_tr", Some(0), None, None;
     prize_appear_tr = "prize_appear_tr", None, None, Some(0);
+    // 1:363 FUN_140431610 (a NaN word read as 0) -> FUN_14042ad40: `args[1]`
+    // of `PRIZE_M_EX350_03`'s prizes (DAT_142af8b90) at the vector.
+    prize_appear_xaldin = "prize_appear_xaldin", None, None, Some(0);
     prize_appear = "prize_appear", None, None, Some(0);
     prize_get_all = "prize_get_all_tr", Some(0), None, None;
     prize_appear_num = "prize_appear_num", None, None, Some(0);

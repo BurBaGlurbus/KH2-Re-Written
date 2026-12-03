@@ -2,6 +2,7 @@
 //! installed game and executed by the translated interpreter in the `enemy`
 //! crate, replaces the hand-written decision ports. The motion data, collision
 //! world and Sora's position come from the surrounding host.
+use super::struggle_orbs::OrbModel;
 use super::{RoomWorld, enemy_battle::Clips};
 use data::{bar, path_lookup::Library, probe_source::ProbeSource};
 use enemy::{
@@ -936,9 +937,9 @@ pub struct ScriptBrain {
     pub prizes: Vec<(i32, Vec3)>,
     /// `prize_appear_num` (1:342): prizes of one kind, how many and where.
     pub prize_orbs: Vec<(u8, u32, Vec3)>,
-    /// `obj_scatter_prize_tr` (1:278) and `prize_appear_tr` (1:279): how
-    /// many of `PRIZE_TR`'s prizes, and where.
-    pub tr_prizes: Vec<(u32, Vec3)>,
+    /// `obj_scatter_prize_tr` (1:278), `prize_appear_tr` (1:279) and
+    /// `prize_appear_xaldin` (1:363): whose pool, how many, and where.
+    pub pool_prizes: Vec<(OrbModel, u32, Vec3)>,
     /// `prize_get_all_tr` (1:327): the prizes lying out fly into this
     /// object (`None`: the caller itself), or to where another one stood.
     pub tr_take_all: Vec<Option<Vec3>>,
@@ -1454,7 +1455,7 @@ impl ScriptBrain {
             sounds: Vec::new(),
             prizes: Vec::new(),
             prize_orbs: Vec::new(),
-            tr_prizes: Vec::new(),
+            pool_prizes: Vec::new(),
             tr_take_all: Vec::new(),
             command_groups: Vec::new(),
             menu_switches: Vec::new(),
@@ -2362,17 +2363,23 @@ impl ScriptBrain {
                     ..
                 } => {
                     if let Some(at) = self.object_position(object) {
-                        self.tr_prizes.push((words[1], at));
+                        self.pool_prizes.push((OrbModel::Tron, words[1], at));
                     }
                 }
                 Event::Service {
-                    name: "prize_appear_tr",
+                    name: name @ ("prize_appear_tr" | "prize_appear_xaldin"),
                     words,
                     vector: Some(v),
                     ..
                 } => {
+                    let model = if name == "prize_appear_tr" {
+                        OrbModel::Tron
+                    } else {
+                        OrbModel::Mushroom
+                    };
                     let c = |x: f32| if x.is_nan() { 0. } else { x };
-                    self.tr_prizes.push((words[1], [c(v[0]), c(v[1]), c(v[2])]));
+                    self.pool_prizes
+                        .push((model, words[1], [c(v[0]), c(v[1]), c(v[2])]));
                 }
                 Event::Service {
                     name: "prize_get_all_tr",

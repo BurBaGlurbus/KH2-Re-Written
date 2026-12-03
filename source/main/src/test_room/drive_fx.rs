@@ -416,6 +416,9 @@ pub struct DriveFx {
     /// `obj/PRIZE_TR.mdlx`'s, for Space Paranoids' prizes (group 0), taken
     /// from the Drive sources when one is first out.
     prize_tr: Option<Option<(Arc<Dpd>, ::effect::prize::Prize)>>,
+    /// `obj/PRIZE_M_EX350_03.mdlx`'s, for Mushroom XIII's third game's
+    /// prizes, taken the same way.
+    prize_mushroom: Option<Option<(Arc<Dpd>, ::effect::prize::Prize)>>,
     running: Vec<Running>,
     rng: Rng,
     models: HashMap<(usize, i16), Option<ParsedModel>>,
@@ -1508,7 +1511,7 @@ fn prize_points(
     // The Coliseum's and Space Paranoids' prizes' models, each taken once
     // one is out.
     use super::struggle_orbs::OrbModel;
-    for model in [OrbModel::Colosseum, OrbModel::Tron] {
+    for model in [OrbModel::Colosseum, OrbModel::Tron, OrbModel::Mushroom] {
         let out = game
             .battle_rules
             .struggle_orbs
@@ -1516,6 +1519,7 @@ fn prize_points(
             .any(|s| s.model == model);
         let taken = match model {
             OrbModel::Tron => fx.prize_tr.is_some(),
+            OrbModel::Mushroom => fx.prize_mushroom.is_some(),
             _ => fx.prize_colosseum.is_some(),
         };
         if !out || taken {
@@ -1526,6 +1530,7 @@ fn prize_points(
             .as_ref()
             .and_then(|d| match model {
                 OrbModel::Tron => d.src.prize_tr_pax.clone(),
+                OrbModel::Mushroom => d.src.prize_mushroom_pax.clone(),
                 _ => d.src.prize_colosseum_pax.clone(),
             })
             .and_then(prize_sprites);
@@ -1537,11 +1542,13 @@ fn prize_points(
         let loaded = sprites.is_some();
         match model {
             OrbModel::Tron => fx.prize_tr = Some(sprites),
+            OrbModel::Mushroom => fx.prize_mushroom = Some(sprites),
             _ => fx.prize_colosseum = Some(sprites),
         }
         let tick = game.tick;
         let event = match model {
             OrbModel::Tron => "tron_prize_model",
+            OrbModel::Mushroom => "mushroom_prize_model",
             _ => "colosseum_prize_model",
         };
         game.event(serde_json::json!({"event":event,"tick":tick,
@@ -1550,11 +1557,17 @@ fn prize_points(
     // The Struggle's orbs (obj/PRIZE_TT.mdlx), the Coliseum's prizes
     // (obj/PRIZE_COLOSSEUM.mdlx) and Space Paranoids' (obj/PRIZE_TR.mdlx):
     // group = the orb's template, at its pickup centre.
-    for model in [OrbModel::Struggle, OrbModel::Colosseum, OrbModel::Tron] {
+    for model in [
+        OrbModel::Struggle,
+        OrbModel::Colosseum,
+        OrbModel::Tron,
+        OrbModel::Mushroom,
+    ] {
         let sprites = match model {
             OrbModel::Struggle => fx.prize_tt.as_ref(),
             OrbModel::Colosseum => fx.prize_colosseum.as_ref().and_then(Option::as_ref),
             OrbModel::Tron => fx.prize_tr.as_ref().and_then(Option::as_ref),
+            OrbModel::Mushroom => fx.prize_mushroom.as_ref().and_then(Option::as_ref),
         };
         let Some((dpd, prize)) = sprites else {
             continue;
@@ -1585,6 +1598,7 @@ fn prize_points(
                     OrbModel::Struggle => "struggle_orbs_drawn",
                     OrbModel::Colosseum => "colosseum_prizes_drawn",
                     OrbModel::Tron => "tron_prizes_drawn",
+                    OrbModel::Mushroom => "mushroom_prizes_drawn",
                 };
                 game.event(serde_json::json!({"event":event,"tick":tick,"quads":n}));
             }

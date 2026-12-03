@@ -15,6 +15,12 @@
 //! mission's gauge 0 (container slot 44, FUN_14042a8d0 -> FUN_1403dc650 ->
 //! FUN_1403fb3a0). `prize_get_all_tr` sends every one still lying out into
 //! the object that asks.
+//!
+//! Mushroom XIII's third game (`PRIZE_M_EX350_03`, objentry 0x9d1, class
+//! 0x10, placed in bb13's battle 10) works the same way: its prizes
+//! (`prize_appear_xaldin`, 1:363 -> FUN_14042ad40) live 120 ticks, and each
+//! one Sora takes adds 1 to the mission's count 0 (slot 44, FUN_14042ac50 ->
+//! FUN_1403fb2b0).
 use super::room_area::RoomWorld;
 use super::room_state::Game;
 use super::{enemy_gallery, enemy_script};
@@ -45,6 +51,10 @@ const TRON_CENTRE: f32 = 31.;
 /// goes.
 const TRON_LIFE: f32 = 900.;
 const TRON_FADE: f32 = 12.;
+/// Template 0x1405d61e0 (`PRIZE_M_EX350_03`'s): group 0, its centre's
+/// height; FUN_14042ad40 sets each one's life (+0x3c) to 120.
+const MUSHROOM_CENTRE: f32 = 22.8;
+const MUSHROOM_LIFE: f32 = 120.;
 
 /// The model an orb is drawn from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +65,20 @@ pub enum OrbModel {
     Colosseum,
     /// `obj/PRIZE_TR.mdlx`: a Space Paranoids prize.
     Tron,
+    /// `obj/PRIZE_M_EX350_03.mdlx`: a prize of Mushroom XIII's third game.
+    Mushroom,
+}
+
+impl OrbModel {
+    /// A pool prize's centre height and life (`None` for the Struggle's
+    /// and the Coliseum's).
+    fn pool(self) -> Option<(f32, f32)> {
+        match self {
+            OrbModel::Tron => Some((TRON_CENTRE, TRON_LIFE)),
+            OrbModel::Mushroom => Some((MUSHROOM_CENTRE, MUSHROOM_LIFE)),
+            _ => None,
+        }
+    }
 }
 
 /// Who a prize flies into when it is not Sora: an actor, read live, or a
@@ -84,6 +108,7 @@ impl StruggleOrb {
             OrbModel::Struggle => CENTRE,
             OrbModel::Colosseum => COLOSSEUM_CENTRE[usize::from(self.template.min(1))],
             OrbModel::Tron => TRON_CENTRE,
+            OrbModel::Mushroom => MUSHROOM_CENTRE,
         }
     }
 }
@@ -111,20 +136,25 @@ pub fn colosseum_spawn(
     }
 }
 
-/// FUN_14042a980: `count` of `PRIZE_TR`'s prizes at `at`, each with
-/// FUN_1403dc950's random velocity.
-pub fn tron_spawn(
+/// FUN_14042a980 (`PRIZE_TR`) and FUN_14042ad40 (`PRIZE_M_EX350_03`):
+/// `count` of the pool's prizes at `at`, each with FUN_1403dc950's random
+/// velocity.
+pub fn pool_spawn(
     orbs: &mut Vec<StruggleOrb>,
+    model: OrbModel,
     count: u32,
     at: [f32; 3],
     random: &mut impl FnMut() -> f32,
 ) {
+    if model.pool().is_none() {
+        return;
+    }
     for _ in 0..count.min(64) {
         let r = [random(), random(), random()];
         orbs.push(StruggleOrb {
             orb: Orb::spawn(0, at, r),
             template: 0,
-            model: OrbModel::Tron,
+            model,
             taker: None,
         });
     }
@@ -224,20 +254,21 @@ fn within(orb: &Orb, centre: f32, body: [f32; 3], draw: f32) -> bool {
     d[1].abs() <= 30. && d[0].hypot(d[2]) <= 120. + draw
 }
 
-/// What a tick of the orbs leaves for the room: the sounds, and the
-/// Space Paranoids prizes Sora took.
+/// What a tick of the orbs leaves for the room: the sounds, and the pool
+/// prizes Sora took (Space Paranoids', Mushroom XIII's).
 #[derive(Default)]
 struct Ticked {
     sounds: Vec<(u32, &'static str, [f32; 3])>,
     tron_taken: u32,
+    mushroom_taken: u32,
 }
 
-/// One tick of a Space Paranoids prize (FUN_140413240): it falls and bounces
+/// One tick of a pool prize (FUN_140413240): it falls and bounces
 /// (FUN_1404132d0); while its life lasts, Sora takes it once it has started
-/// to fall (+0x28 bit 0) and is in reach (FUN_1403dc650 [I: Sora's state
-/// test FUN_1403ba720 is read as the Struggle's free test]); near its end it
-/// fades, then goes (FUN_140413a80). False when it goes.
-fn tron_tick(
+/// to fall (+0x28 bit 0) and is in reach (FUN_1403dc650 / FUN_14042ac50 [I:
+/// Sora's state test FUN_1403ba720 is read as the Struggle's free test]);
+/// near its end it fades, then goes (FUN_140413a80). False when it goes.
+fn pool_tick(
     s: &mut StruggleOrb,
     world: &RoomWorld,
     sora: ([f32; 3], f32, bool),
@@ -253,23 +284,30 @@ fn tron_tick(
         };
         return to.is_some_and(|p| s.orb.fly(p));
     }
+    let Some((centre, life)) = s.model.pool() else {
+        return false;
+    };
     let [x, y, z] = s.orb.position;
     let floor = world.floor(x, z, y + 30.).unwrap_or(y.min(0.));
     if s.orb.tick(floor).is_some() {
         out.sounds
-            .push((BOUNCE_SOUND, "tron_prize_bounce", s.orb.position));
+            .push((BOUNCE_SOUND, "pool_prize_bounce", s.orb.position));
     }
-    let left = TRON_LIFE - s.orb.age as f32;
+    let left = life - s.orb.age as f32;
     if left < TRON_FADE {
         s.orb.alpha = (left.max(0.) * 255. / TRON_FADE) as u8;
         return left > 0.;
     }
     let (at, draw, free) = sora;
-    if free && s.orb.falling() && within(&s.orb, TRON_CENTRE, at, draw) {
+    if free && s.orb.falling() && within(&s.orb, centre, at, draw) {
         let to = middle(at);
-        s.orb.take_off_raised(TRON_CENTRE, to, 0);
-        out.sounds.push((PICKUP_SOUND, "tron_prize_pickup", to));
-        out.tron_taken += 1;
+        s.orb.take_off_raised(centre, to, 0);
+        out.sounds.push((PICKUP_SOUND, "pool_prize_pickup", to));
+        if s.model == OrbModel::Tron {
+            out.tron_taken += 1;
+        } else {
+            out.mushroom_taken += 1;
+        }
     }
     true
 }
@@ -295,11 +333,12 @@ fn tick_orbs(
         if s.model == OrbModel::Colosseum {
             return colosseum_tick(s, world, middle(sora.0), sounds);
         }
-        if s.model == OrbModel::Tron {
+        if s.model.pool().is_some() {
             let mut o = Ticked::default();
-            let keep = tron_tick(s, world, sora, opponents, middle, &mut o);
+            let keep = pool_tick(s, world, sora, opponents, middle, &mut o);
             sounds.extend(o.sounds);
             out.tron_taken += o.tron_taken;
+            out.mushroom_taken += o.mushroom_taken;
             return keep;
         }
         // FUN_14040ff50 → FUN_140413650 mode 0: a taken orb flies into its
@@ -407,6 +446,23 @@ pub fn step(game: &mut Game, actors: &[enemy_gallery::GalleryActor], tick: u64) 
             });
         game.event(serde_json::json!({"event":"tron_prizes_taken","tick":tick,
             "count":out.tron_taken,"gauge":gauge}));
+    }
+    // FUN_1403fb2b0(1): while the mission runs, its count 0 gains one for
+    // each prize taken. [I] The count's index is the register the caller
+    // leaves 0; FUN_1403a3b50's test is not carried out.
+    if out.mushroom_taken > 0 {
+        let count = enemy_script::fighters_teamwork()
+            .lock()
+            .ok()
+            .and_then(|mut t| {
+                let c = t.defined_count(0).filter(|_| t.life.running())?;
+                t.set_count(0, c.value + out.mushroom_taken as i32);
+                t.count(0).map(|c| c.value)
+            });
+        game.event(
+            serde_json::json!({"event":"mushroom_prizes_taken","tick":tick,
+            "count":out.mushroom_taken,"mission_count":count}),
+        );
     }
     for side in taken {
         game.event(serde_json::json!({"event":"struggle_orb_taken","tick":tick,"side":side}));

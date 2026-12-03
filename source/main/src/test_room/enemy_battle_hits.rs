@@ -620,14 +620,14 @@ fn actor_aim_and_prizes(
     }
     // `PRIZE_TR`'s prizes: made at a place, or all sent into an object.
     if let super::enemy_battle::Brain::Script(a) = &mut battle.brain {
-        for (count, at) in std::mem::take(&mut a.tr_prizes) {
-            super::struggle_orbs::tron_spawn(struggle_orbs, count, at, &mut || {
+        for (model, count, at) in std::mem::take(&mut a.pool_prizes) {
+            super::struggle_orbs::pool_spawn(struggle_orbs, model, count, at, &mut || {
                 rt.rng.range(0., 1.)
             });
             event(
                 log,
-                serde_json::json!({"event":"tron_prizes","tick":tick,"actor":actor.id,
-                    "count":count,"at":at}),
+                serde_json::json!({"event":"pool_prizes","tick":tick,"actor":actor.id,
+                    "model":format!("{model:?}"),"count":count,"at":at}),
             );
         }
         let own = a.position();
