@@ -2535,9 +2535,9 @@ pub fn colosseum_points(counts: &[u8; 9], rate: f32, double: bool, combo: i32) -
 /// A kill with the Coliseum's prize up (FUN_1403dc170 -> FUN_140414b50):
 /// its points go to count 0 (FUN_1403fb330 [I: the count its second
 /// argument names, left as 0]) and to the world work's running score
-/// (+4), as each prize is made. [Not built] The prizes themselves, which
-/// fly to Sora (FUN_140414a10).
-pub fn colosseum_kill(counts: &[u8; 9], rate: f32) -> Option<i32> {
+/// (+4), as each prize is made. Returns the points and the small and big
+/// prizes to make (`struggle_orbs::colosseum_spawn`).
+pub fn colosseum_kill(counts: &[u8; 9], rate: f32) -> Option<(i32, i32, i32)> {
     let store = enemy_script::fighters_teamwork();
     let mut t = store.lock().ok()?;
     let double = t.world_work[5] as i32 > 0;
@@ -2546,5 +2546,5 @@ pub fn colosseum_kill(counts: &[u8; 9], rate: f32) -> Option<i32> {
     let v = t.count(0).map_or(0, |c| c.value);
     t.set_count(0, v + points);
     t.world_work[1] = t.world_work[1].wrapping_add(points as u32);
-    Some(points)
+    Some((points, small, big))
 }

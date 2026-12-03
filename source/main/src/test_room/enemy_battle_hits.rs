@@ -571,6 +571,7 @@ fn actor_aim_and_prizes(
     let player = &mut *cx.player;
     let party = &mut *cx.party;
     let colosseum_prize = &mut *cx.colosseum_prize;
+    let struggle_orbs = &mut *cx.struggle_orbs;
     let log = &mut *cx.log;
     let world = &mut *cx.world;
     let rt = &mut *cx.rt;
@@ -611,19 +612,27 @@ fn actor_aim_and_prizes(
     // FUN_1403dc170 / FUN_1403aba40: the party's prize rates.
     let rates = party_room::prize_rates(&player.abilities, party);
     for (prize, at) in scatter {
-        // FUN_1403dc170 ends with the Coliseum prize's scoring.
+        let floor = world
+            .floor(at[0], at[2], at[1] + 30.)
+            .unwrap_or(at[1].max(0.));
+        // FUN_1403dc170 ends with the Coliseum prize's scoring and prizes.
         if *colosseum_prize
-            && let Some(points) = super::boss::colosseum_kill(&prize.counts, rates.jackpot)
+            && let Some((points, small, big)) =
+                super::boss::colosseum_kill(&prize.counts, rates.jackpot)
         {
             event(
                 log,
                 serde_json::json!({"event":"colosseum_points","tick":tick,"actor":actor.id,
-                    "points":points}),
+                    "points":points,"small":small,"big":big}),
+            );
+            super::struggle_orbs::colosseum_spawn(
+                struggle_orbs,
+                small,
+                big,
+                [at[0], floor.max(at[1]) + 20., at[2]],
+                &mut || rt.rng.range(0., 1.),
             );
         }
-        let floor = world
-            .floor(at[0], at[2], at[1] + 30.)
-            .unwrap_or(at[1].max(0.));
         for (kind, count) in
             player::enemy_prizes::drops(&prize.counts, rates.jackpot, rates.converter)
         {

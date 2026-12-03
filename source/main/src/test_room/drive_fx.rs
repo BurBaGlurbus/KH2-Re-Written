@@ -402,6 +402,9 @@ pub struct DriveFx {
     prize_tt: Option<(Arc<Dpd>, ::effect::prize::Prize)>,
     /// `obj/PRIZE_PO.mdlx`'s, for Balloon Bounce's prizes (group = kind).
     prize_po: Option<(Arc<Dpd>, ::effect::prize::Prize)>,
+    /// `obj/PRIZE_COLOSSEUM.mdlx`'s, for the Coliseum's prizes (group =
+    /// template), taken from the Drive sources when one is first out.
+    prize_colosseum: Option<Option<(Arc<Dpd>, ::effect::prize::Prize)>>,
     running: Vec<Running>,
     rng: Rng,
     models: HashMap<(usize, i16), Option<ParsedModel>>,
@@ -546,12 +549,8 @@ impl DriveFx {
         prize_tt: Option<Arc<Pax>>,
         prize_po: Option<Arc<Pax>>,
     ) -> Self {
-        let sprites = |pax: Arc<Pax>| {
-            let dpd = pax.dpds.first()?.clone();
-            let sprites = ::effect::prize::Prize::new(&dpd)?;
-            Some((dpd, sprites))
-        };
-        let prize = prize.and_then(sprites);
+        let prize = prize.and_then(prize_sprites);
+        let sprites = prize_sprites;
         let prize_tt = prize_tt.and_then(sprites);
         let prize_po = prize_po.and_then(sprites);
         DriveFx {
@@ -568,6 +567,13 @@ impl DriveFx {
             ..Default::default()
         }
     }
+}
+
+/// A prize model's sprites: its effect's first DPD as program 203 groups.
+fn prize_sprites(pax: Arc<Pax>) -> Option<(Arc<Dpd>, ::effect::prize::Prize)> {
+    let dpd = pax.dpds.first()?.clone();
+    let sprites = ::effect::prize::Prize::new(&dpd)?;
+    Some((dpd, sprites))
 }
 
 /// A weapon slot's blade bone in Sora's model space and the Keyblade's reach
@@ -1488,19 +1494,55 @@ fn prize_points(
             list.push(dpd.clone(), quads, &mut depth_quads);
         }
     }
-    // The Struggle's orbs (obj/PRIZE_TT.mdlx): group = the orb's template,
-    // at its pickup centre.
-    if let Some((dpd, prize)) = &fx.prize_tt
-        && !game.battle_rules.struggle_orbs.is_empty()
-    {
+    // The Coliseum's prizes' model, taken once one is out.
+    use super::struggle_orbs::OrbModel;
+    let colosseum_out = game
+        .battle_rules
+        .struggle_orbs
+        .iter()
+        .any(|s| s.model == OrbModel::Colosseum);
+    if colosseum_out && fx.prize_colosseum.is_none() {
+        let sprites = game
+            .drive
+            .as_ref()
+            .and_then(|d| d.src.prize_colosseum_pax.clone())
+            .and_then(prize_sprites);
+        if let Some((dpd, _)) = &sprites
+            && !fx.dpds.iter().any(|x| Arc::ptr_eq(x, dpd))
+        {
+            fx.dpds.push(dpd.clone());
+        }
+        let tick = game.tick;
+        game.event(
+            serde_json::json!({"event":"colosseum_prize_model","tick":tick,
+            "loaded":sprites.is_some()}),
+        );
+        fx.prize_colosseum = Some(sprites);
+    }
+    // The Struggle's orbs (obj/PRIZE_TT.mdlx) and the Coliseum's prizes
+    // (obj/PRIZE_COLOSSEUM.mdlx): group = the orb's template, at its
+    // pickup centre.
+    for model in [OrbModel::Struggle, OrbModel::Colosseum] {
+        let sprites = match model {
+            OrbModel::Struggle => fx.prize_tt.as_ref(),
+            OrbModel::Colosseum => fx.prize_colosseum.as_ref().and_then(Option::as_ref),
+        };
+        let Some((dpd, prize)) = sprites else {
+            continue;
+        };
         let mut list = Points::default();
-        for s in &game.battle_rules.struggle_orbs {
+        for s in game
+            .battle_rules
+            .struggle_orbs
+            .iter()
+            .filter(|s| s.model == model)
+        {
             let Some(frame) = prize.frame(s.template, s.orb.age, s.orb.seed) else {
                 continue;
             };
             let centre = to_world([
                 s.orb.position[0],
-                s.orb.position[1] + super::struggle_orbs::CENTRE,
+                s.orb.position[1] + s.centre(),
                 s.orb.position[2],
             ]);
             let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
@@ -1510,10 +1552,11 @@ fn prize_points(
         if !list.is_empty() {
             let (tick, n) = (game.tick, list.len());
             if tick.is_multiple_of(30) {
-                game.event(
-                    serde_json::json!({"event":"struggle_orbs_drawn","tick":tick,
-                    "quads":n}),
-                );
+                let event = match model {
+                    OrbModel::Struggle => "struggle_orbs_drawn",
+                    OrbModel::Colosseum => "colosseum_prizes_drawn",
+                };
+                game.event(serde_json::json!({"event":event,"tick":tick,"quads":n}));
             }
             list.push(dpd.clone(), quads, &mut depth_quads);
         }

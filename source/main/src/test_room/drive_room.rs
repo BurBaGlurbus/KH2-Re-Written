@@ -133,6 +133,9 @@ pub struct FormSources {
     pub prize_tt_pax: Option<Arc<data::object_effect::Pax>>,
     /// `obj/PRIZE_PO.mdlx`'s: Balloon Bounce's prizes (objentry 0x5f6).
     pub prize_po_pax: Option<Arc<data::object_effect::Pax>>,
+    /// `obj/PRIZE_COLOSSEUM.mdlx`'s: the Coliseum rounds' prizes (objentry
+    /// 0x859). The presenter takes it when one is first out.
+    pub prize_colosseum_pax: Option<Arc<data::object_effect::Pax>>,
     /// Lion Sora's dash numbers: his PRTY record (objentry +0x4e) and the
     /// SSTM fields ACTION_LKDASH reads.
     pub lion: Option<player::lion::Tuning>,
@@ -364,6 +367,7 @@ impl FormSources {
             prize_pax: None,
             prize_tt_pax: None,
             prize_po_pax: None,
+            prize_colosseum_pax: None,
             revert_label: Vec::new(),
             lion,
             lion_start,
