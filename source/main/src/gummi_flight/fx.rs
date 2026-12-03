@@ -41,6 +41,10 @@ const RINGS_HANDLE: u64 = 4;
 /// The clear sequence's goal effect (element 0x33).
 const GOAL_HANDLE: u64 = 5;
 const SHOT_HANDLES: u64 = 0x1_0000_0000;
+/// The ship's hit effect (element 1), one instance per hit, under
+/// `SHIP_HIT_HANDLES` + n.
+const SHIP_HIT_ELEMENT: u16 = 1;
+const SHIP_HIT_HANDLES: u64 = 0x3_0000_0000;
 const FLASH_HANDLES: u64 = 0x2_0000_0000;
 
 /// The pools that hand one element a list (FUN_14021ea80, FUN_14021f7c0,
@@ -79,6 +83,10 @@ pub struct FlightFx {
     /// (their numbers, in list order) for the looks the draw steps.
     pools_started: Vec<u64>,
     listed: Vec<(u64, Vec<u32>)>,
+    /// The ship hit effects started so far, and the running ones with
+    /// their element's own transform.
+    ship_hits: u64,
+    ship_hit_live: Vec<(u64, ::effect::math::Mat)>,
 }
 
 /// An element of the container by category (FUN_1402c6730).
@@ -141,6 +149,7 @@ pub fn tick(mut flight: ResMut<Flight>, mut fx: ResMut<Effects>, mut ffx: ResMut
     let mut step = Step::default();
     shots(f, &mut fx, &mut ffx, &mut step);
     goal(f, &mut fx, &ffx, &mut step, &matrix);
+    ship_hit(f, &mut fx, &mut ffx, &mut step, &matrix);
     let FlightFx { prizes, rng, .. } = &mut *ffx;
     if let Some((dpd, sprites, mask)) = prizes.as_ref() {
         let mut order: Vec<usize> = (0..f.prizes.len()).collect();
@@ -310,6 +319,61 @@ fn goal(
         m[3] = [p[0], p[1], p[2], 1.];
         i.world = m;
     }
+}
+
+/// The ship's hit effect: on a hit's flag 1, the ship's next update
+/// (FUN_1401fd1e0 / FUN_1401fdf90) starts element 1 with the ship's matrix
+/// (+0x240) as its base (FUN_1402c6e00(container, 1, start, 1, 0, 0)), so it
+/// follows the ship. [I] The flight draws no ship model, so the base is the
+/// ship's place with the rail frame's axes, without its roll or bank.
+fn ship_hit(
+    f: &mut Flight,
+    fx: &mut Effects,
+    ffx: &mut FlightFx,
+    step: &mut Step,
+    matrix: &gummi::rail::Matrix,
+) {
+    let Some(pax) = ffx.pax.clone() else {
+        return;
+    };
+    let at = in_frame(matrix, f.ship.offset);
+    let mut base = ::effect::math::IDENTITY;
+    for (row, axis) in base.iter_mut().zip(matrix).take(3) {
+        *row = [axis[0], axis[1], axis[2], 0.];
+    }
+    base[3] = [at[0], at[1], at[2], 1.];
+    for _ in 0..std::mem::take(&mut f.ship_hit_effects) {
+        let Some(e) = pax.by_id(SHIP_HIT_ELEMENT) else {
+            break;
+        };
+        let local = ::effect::instance_matrix(e.translation, e.rotation, e.scale);
+        let handle = SHIP_HIT_HANDLES + ffx.ship_hits;
+        ffx.ship_hits += 1;
+        fx.start(
+            handle,
+            &pax,
+            Start::Object {
+                actor: 0,
+                id: SHIP_HIT_ELEMENT,
+            },
+            |_: usize, _: i16| None,
+            step,
+        );
+        ffx.ship_hit_live.push((handle, local));
+        step.log
+            .push(serde_json::json!({"event":"gummi_ship_hit_effect",
+            "element":SHIP_HIT_ELEMENT,"at":at}));
+    }
+    // The start's matrix is the element's base each frame: its own
+    // transform rides on the ship's.
+    ffx.ship_hit_live
+        .retain(|(handle, local)| match fx.instance_mut(*handle) {
+            Some(i) => {
+                i.world = ::effect::math::mul(&base, local);
+                true
+            }
+            None => false,
+        });
 }
 
 /// The looks the pooled lists' draws stepped (frame, cleared alpha), back

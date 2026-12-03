@@ -178,6 +178,9 @@ struct Flight {
     goal: Option<gummi::goal::GoalEvent>,
     goal_effect_start: bool,
     goal_effect: Option<f32>,
+    /// Hits on the ship whose effect (element 1) the next `fx` tick starts
+    /// (FUN_1401fd1e0 on the hit's flag 1).
+    ship_hit_effects: u32,
     fade_out: Option<f32>,
     /// `--wm <arg>`...: the world map's own arguments, handed back with the
     /// result when the flight ends.
@@ -436,6 +439,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         // value off (FUN_140207db0).
         f.medal.hit(f.level);
         f.score.ship_hit();
+        f.ship_hit_effects += 1;
         let tick = f.tick;
         let hp = f.ship.hp.map(|h| (h.hp, h.max, h.kind, h.low()));
         f.log.push(
@@ -963,6 +967,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 goal: None,
                 goal_effect_start: false,
                 goal_effect: None,
+                ship_hit_effects: 0,
                 fade_out: None,
                 back,
                 root,
