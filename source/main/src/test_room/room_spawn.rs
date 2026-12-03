@@ -749,6 +749,7 @@ pub fn spawn_room(
                         if r.wrap[1] { r.scroll_ratio[1] } else { 0. },
                     ],
                     scale: r.scale,
+                    counts: None,
                 }
             });
             if blend == 0 {

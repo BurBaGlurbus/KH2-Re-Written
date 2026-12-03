@@ -540,6 +540,12 @@ pub struct MapWorld {
     /// None when its floor ray missed (CB+0x74 bit 1); f32 bits, `u32::MAX`
     /// for None.
     last_floor: std::sync::atomic::AtomicU32,
+    /// The belt conveyors' vector (`bg_set_belt_conveyor`, FUN_140431930's
+    /// DAT_142ae5d68), in each conveyor floor's own frame.
+    pub belt: [f32; 3],
+    /// The map's UV scrolls' speed (`bg_set_uvscroll_speed`: each of the
+    /// bg model's kn::UVScrollWork +0x24, 1 when it loads).
+    pub uv_speed: f32,
 }
 
 /// One object's collision meshes, placed every tick by its bones
@@ -648,7 +654,29 @@ impl MapWorld {
             colliders: std::sync::Mutex::new(Vec::new()),
             ride_log: Box::default(),
             last_floor: std::sync::atomic::AtomicU32::new(u32::MAX),
+            belt: [0.; 3],
+            uv_speed: 1.,
         }
+    }
+
+    /// FUN_1403b81d0: one tick's move of a body standing at `at` (scene) on a
+    /// belt conveyor's floor (scene), None off one or while the belt is
+    /// still. [I] The floor is the map's polygon just under the feet; the
+    /// game keeps the one its last solve stood on (obj+0x77c).
+    pub fn belt_push(&self, at: [f32; 3]) -> Option<[f32; 3]> {
+        if self.belt == [0.; 3] {
+            return None;
+        }
+        let [x, y, z] = at;
+        let (_, poly) =
+            self.world
+                .ray([x, -(y + 10.), -z], [x, -(y - 20.), -z], SORA_BODY.class)?;
+        let rows = self.world.conveyor_frame(poly)?;
+        // FUN_14013f900 with the rows, times the frame time (1).
+        let v = self.belt;
+        Some(engine(std::array::from_fn(|i| {
+            v[0] * rows[0][i] + v[1] * rows[1][i] + v[2] * rows[2][i]
+        })))
     }
 
     /// FUN_14040a2b0: an object's meshes join the solve (replacing any it

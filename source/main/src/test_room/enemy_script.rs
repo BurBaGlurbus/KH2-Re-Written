@@ -943,6 +943,10 @@ pub struct ScriptBrain {
     /// `prize_get_all_tr` (1:327): the prizes lying out fly into this
     /// object (`None`: the caller itself), or to where another one stood.
     pub tr_take_all: Vec<Option<Vec3>>,
+    /// `bg_set_belt_conveyor` (1:158) and `bg_set_uvscroll_speed` (1:159):
+    /// the belts' vector and the map's UV scroll speed, for the room.
+    pub bg_belt: Option<[f32; 3]>,
+    pub bg_uv_speed: Option<f32>,
     /// `command_disable_group` (1:365, true) and `command_enable_group`
     /// (1:366, false) with their group, in call order.
     pub command_groups: Vec<(bool, u32)>,
@@ -1457,6 +1461,8 @@ impl ScriptBrain {
             prize_orbs: Vec::new(),
             pool_prizes: Vec::new(),
             tr_take_all: Vec::new(),
+            bg_belt: None,
+            bg_uv_speed: None,
             command_groups: Vec::new(),
             menu_switches: Vec::new(),
             unsupported: Default::default(),
@@ -2381,6 +2387,20 @@ impl ScriptBrain {
                     self.pool_prizes
                         .push((model, words[1], [c(v[0]), c(v[1]), c(v[2])]));
                 }
+                // FUN_14042e990: a NaN word is read as 0.
+                Event::Service {
+                    name: "bg_set_belt_conveyor",
+                    vector: Some(v),
+                    ..
+                } => {
+                    let c = |x: f32| if x.is_nan() { 0. } else { x };
+                    self.bg_belt = Some([c(v[0]), c(v[1]), c(v[2])]);
+                }
+                Event::Service {
+                    name: "bg_set_uvscroll_speed",
+                    words,
+                    ..
+                } => self.bg_uv_speed = Some(f32::from_bits(words[0])),
                 Event::Service {
                     name: "prize_get_all_tr",
                     object: Some(object),

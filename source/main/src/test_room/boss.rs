@@ -442,6 +442,25 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         let enemy_battle::Brain::Script(a) = &mut battle.brain else {
             continue;
         };
+        // The belts (FUN_140431930) and the map's UV scrolls (FUN_140431980).
+        if let super::RoomWorld::Map(w) = &mut game.world {
+            let belt = a.bg_belt.take();
+            let uv = a.bg_uv_speed.take();
+            if let Some(v) = belt {
+                w.belt = v;
+            }
+            if let Some(s) = uv {
+                w.uv_speed = s;
+            }
+            if belt.is_some() || uv.is_some() {
+                let floors = w.collision().conveyor_polygons();
+                let tick = game.tick;
+                game.event(
+                    serde_json::json!({"event":"bg_belt","tick":tick,"object":object,
+                    "belt":belt,"uv_speed":uv,"conveyor_floors":floors}),
+                );
+            }
+        }
         let captures = std::mem::take(&mut a.sora_captures);
         let pushed = std::mem::take(&mut a.sora_pushed);
         let presentations = std::mem::take(&mut a.presentations);
@@ -692,6 +711,31 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                 }
             }
         }
+    }
+    // A belt conveyor's floor moves whoever stands on it (FUN_1403b81d0, in
+    // FUN_1403b89a0 with the rest of the move). [I] Its other tests (the
+    // object's flags, FUN_1403da520) are not modelled.
+    let mut belt = None;
+    if let super::RoomWorld::Map(w) = &game.world {
+        if !game.sora.player.in_air()
+            && let Some(p) = w.belt_push(game.sora.player.position)
+        {
+            for k in 0..3 {
+                pull[k] += p[k];
+            }
+            belt = Some(p);
+        }
+        for (m, out) in game.party.iter().zip(party.iter_mut()) {
+            if let Some(p) = w.belt_push(m.follower.position) {
+                for k in 0..3 {
+                    out[k] += p[k];
+                }
+            }
+        }
+    }
+    if let Some(p) = belt.filter(|_| game.tick.is_multiple_of(60)) {
+        let (tick, at) = (game.tick, game.sora.player.position);
+        game.event(serde_json::json!({"event":"belt_push","tick":tick,"push":p,"position":at}));
     }
     game.sora.player.push = pull;
     game.party_state.party_push = party;
