@@ -443,6 +443,20 @@ impl EnemyGallery {
         }
     }
 
+    /// The catalog entries of the actors asked for and not made or armed
+    /// yet (a summon is made, then armed a step later).
+    pub fn pending_entries(&self) -> impl Iterator<Item = usize> + '_ {
+        self.pending.iter().filter_map(|r| match r {
+            Request::Summon { entry, .. } => Some(*entry),
+            Request::Battle { actor } => self
+                .actors
+                .iter()
+                .find(|a| a.id == *actor && a.battle.is_none())
+                .map(|a| a.entry),
+            _ => None,
+        })
+    }
+
     /// An actor is still being made or armed.
     pub fn spawns_pending(&self) -> bool {
         self.pending

@@ -68,6 +68,81 @@ struct Field<'a> {
     /// Enemies asked of the gallery this tick (it makes them next).
     asked: Vec<u32>,
     culled: Vec<u64>,
+    budget: Budget,
+}
+
+/// FUN_1403df930's gate (FUN_1403a1f00): an object is made only while its
+/// objentry +0x54 fits in the area's capacity (ARD op 4, default 10000) less
+/// what the area's objects already use. The game has no fixed count of
+/// objects; this is what limits a crowd's real enemies.
+struct Budget {
+    capacity: f32,
+    /// The costs of the room's standing battle actors, of those asked for
+    /// and not made yet, and of this tick's asks.
+    used: f32,
+    /// The objentry +0x54 of each crowd's enemy kinds.
+    costs: Vec<(u32, u8)>,
+    /// Asks refused this tick because their cost did not fit.
+    refused: u32,
+}
+
+impl Budget {
+    fn new(
+        area: &AreaRes,
+        gallery: Option<&enemy_gallery::EnemyGallery>,
+        kinds: impl Iterator<Item = u32>,
+    ) -> Self {
+        let cost = |id: u32| area.source.object(id).map_or(0, |o| o.spawn_limit);
+        // As `area_enemies` counts the area's used capacity: the battle
+        // actors that are up.
+        let used: u32 = gallery.map_or(0, |g| {
+            let of = |entry: usize| {
+                g.catalog
+                    .entries
+                    .get(entry)
+                    .map_or(0, |e| u32::from(cost(e.object_id)))
+            };
+            g.actors
+                .iter()
+                .filter(|a| {
+                    a.battle
+                        .as_ref()
+                        .is_some_and(|b| b.brain.alive() && !b.brain.gone())
+                })
+                .map(|a| of(a.entry))
+                .chain(g.pending_entries().map(of))
+                .sum()
+        });
+        let mut costs: Vec<(u32, u8)> = Vec::new();
+        for k in kinds {
+            if !costs.iter().any(|&(o, _)| o == k) {
+                costs.push((k, cost(k)));
+            }
+        }
+        Self {
+            capacity: area.current.state.setup.capacity,
+            used: used as f32,
+            costs,
+            refused: 0,
+        }
+    }
+
+    /// FUN_1403a1f00: the cost fits; when it does it is counted as used.
+    fn take(&mut self, enemy: u32) -> bool {
+        let cost = f32::from(
+            self.costs
+                .iter()
+                .find(|&&(o, _)| o == enemy)
+                .map_or(0, |&(_, c)| c),
+        );
+        if cost <= self.capacity - self.used {
+            self.used += cost;
+            true
+        } else {
+            self.refused += 1;
+            false
+        }
+    }
 }
 
 impl Field<'_> {
@@ -143,6 +218,7 @@ impl Host for Field<'_> {
             .iter()
             .filter(|a| a.battle.as_ref().is_none_or(|b| !b.brain.gone()))
             .count();
+        // [I] The room's own cap on its actors stays as a backstop.
         if standing + pending >= enemy_gallery::MAX_ACTORS {
             return false;
         }
@@ -154,6 +230,9 @@ impl Host for Field<'_> {
         }) else {
             return false;
         };
+        if !self.budget.take(enemy) {
+            return false;
+        }
         let serial = SERIAL | (gallery.actors.len() + pending) as u16;
         gallery.queue_spawn_with(
             entry,
@@ -333,6 +412,11 @@ pub fn tick(
     }
     let started = std::time::Instant::now();
     let mut members = 0;
+    let budget = Budget::new(
+        &area,
+        gallery.as_deref(),
+        area.current.crowds.iter().flat_map(|c| c.enemies()),
+    );
     let mut field = Field {
         game: &mut game,
         gallery: gallery.as_deref_mut(),
@@ -340,6 +424,7 @@ pub fn tick(
         tan_up,
         asked: Vec::new(),
         culled: Vec::new(),
+        budget,
     };
     let sweeping = field.sweeping();
     let mut swept = Vec::new();
@@ -388,6 +473,8 @@ pub fn tick(
             "attackers":near,"crowds":swept}));
     }
     let (asked, culled) = (field.asked.len(), field.culled.len());
+    let budget = serde_json::json!({"capacity":field.budget.capacity,
+        "used":field.budget.used,"refused":field.budget.refused});
     for id in std::mem::take(&mut field.culled) {
         alive.remove(&id);
     }
@@ -407,7 +494,7 @@ pub fn tick(
             })
             .collect();
         game.event(serde_json::json!({"event":"crowd_tick","tick":tick,
-            "members":members,"micros":micros,"asked":asked,"culled":culled,
+            "members":members,"micros":micros,"asked":asked,"culled":culled,"budget":budget,
             "fallen":fallen.len(),"crowds":counts}));
     }
 }
