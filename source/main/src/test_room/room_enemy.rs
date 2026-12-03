@@ -1338,9 +1338,15 @@ fn sora_takes_claw(
             0
         };
         // FUN_1403d6670: Second Chance (ability 127) and Once More (128).
-        let veto = combat::kill_veto(ab.has(127), ab.has(128), vitals.hp, 0, in_damage_motion);
-        vitals.hp =
-            combat::apply_damage(vitals.hp, 0, vitals.target.max_hp, damage, veto && counted);
+        let floor = super::boss::player_floor();
+        let veto = combat::kill_veto(ab.has(127), ab.has(128), vitals.hp, floor, in_damage_motion);
+        vitals.hp = combat::apply_damage(
+            vitals.hp,
+            floor,
+            vitals.target.max_hp,
+            damage,
+            veto && counted,
+        );
 
         let d = (sora_at - enemy_at) * Vec3::new(1., 0., 1.);
         let dir = d.normalize_or(Vec3::Z);

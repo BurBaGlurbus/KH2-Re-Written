@@ -591,6 +591,38 @@ pub fn capture_parts(
     Some((body, part(1, 0x1_0000 + clip as usize)))
 }
 
+/// [`capture_parts`] for the victim of rig `rig` (`"%03d0"` of his class):
+/// FUN_1403c64a0 plays the slot's entries by name, the body under `rig` and
+/// the first weapon under the name one past it (`"0140"` / `"0141"` for
+/// Roxas), each group in four variants chosen as a set's are.
+pub fn capture_parts_named(
+    anb: &[u8],
+    clip: u16,
+    rig: [u8; 4],
+) -> Option<(
+    data::motion::SelectedMotion,
+    Option<data::motion::SelectedMotion>,
+)> {
+    let table = data::bar::read_bar(anb).ok()?;
+    let part = |name: [u8; 4], tag: usize| {
+        let group: Vec<usize> = (0..table.entries.len())
+            .filter(|&k| table.entries[k].name_bytes == name)
+            .collect();
+        let present = |k: usize| {
+            group
+                .get(k)
+                .is_some_and(|&i| table.entries[i].offset > 0 && table.entries[i].size > 0)
+        };
+        let e = &table.entries[group[data::motion::motion_set_index(present, 0, true, true)?]];
+        let bytes = anb.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+        data::motion::read_anb(bytes, tag).ok()
+    };
+    let mut weapon = rig;
+    weapon[3] = weapon[3].wrapping_add(1);
+    let body = part(rig, 0x1_0000 + clip as usize)?;
+    Some((body, part(weapon, 0x1_0000 + clip as usize)))
+}
+
 /// Sora's captured motions of every summon (the `sumn` rows' objects'
 /// sets, [`CAPTURE_SLOTS`]) for his kit: (clip id, body motion, Keyblade
 /// motion).

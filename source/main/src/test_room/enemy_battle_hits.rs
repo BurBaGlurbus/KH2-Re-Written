@@ -1594,10 +1594,17 @@ fn sora_takes_hit(
         } else {
             0
         };
-        let veto = combat::kill_veto(ab.has(127), ab.has(128), vitals.hp, 0, damage_motion);
+        // FUN_1403d3ba0 holds the HP at the pool's floor (a script's 1:231).
+        let floor = super::boss::player_floor();
+        let veto = combat::kill_veto(ab.has(127), ab.has(128), vitals.hp, floor, damage_motion);
         let hp_before = vitals.hp;
-        vitals.hp =
-            combat::apply_damage(vitals.hp, 0, vitals.target.max_hp, damage, veto && counted);
+        vitals.hp = combat::apply_damage(
+            vitals.hp,
+            floor,
+            vitals.target.max_hp,
+            damage,
+            veto && counted,
+        );
         if vitals.hp < hp_before {
             *enemy_incoming_hits += 1;
         }

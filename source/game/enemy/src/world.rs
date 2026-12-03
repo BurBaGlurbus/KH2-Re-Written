@@ -286,6 +286,10 @@ pub struct Teamwork {
     pub medals: Medals,
     /// Signals waiting on an object's HP (the list at DAT_142a112b8).
     pub reserved: Vec<ReservedSignal>,
+    /// The floor a script set on the player's HP (1:231 on his sheet, pool
+    /// 0), which the host's damage honours: TT14_MS109 holds Roxas there
+    /// and ends on reaching it.
+    pub player_floor: Option<i32>,
     /// The mission's gauges (mission +0x250 + 0x48 n) and the signals their
     /// ends and its counts' ends raised, for the host to post.
     pub gauges: Vec<Gauge>,

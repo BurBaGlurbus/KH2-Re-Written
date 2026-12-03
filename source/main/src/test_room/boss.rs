@@ -237,6 +237,14 @@ pub fn capture_motions(
                 }
                 out.push((rig, (clip, body, weapon)));
                 slots.push(slot);
+                // A slot may hold other rigs' motions after the first's
+                // (M_EX990's 241 and 242: Sora's "0010" then Roxas's
+                // "0140"); each victim plays its own, under the same id.
+                for other in other_rigs(anb, rig) {
+                    if let Some((body, weapon)) = summon::capture_parts_named(anb, clip, other) {
+                        out.push((other, (clip, body, weapon)));
+                    }
+                }
             }
         }
         if !slots.is_empty() {
@@ -248,6 +256,22 @@ pub fn capture_motions(
     }
     drop(captures);
     all(out)
+}
+
+/// The rigs (`"%03d0"` names) a captured slot's motion set holds besides
+/// `first`.
+fn other_rigs(anb: &[u8], first: [u8; 4]) -> Vec<[u8; 4]> {
+    let Ok(table) = data::bar::read_bar(anb) else {
+        return Vec::new();
+    };
+    let mut rigs: Vec<[u8; 4]> = Vec::new();
+    for e in &table.entries {
+        let n = e.name_bytes;
+        if n != first && n.iter().all(u8::is_ascii_digit) && n[3] == b'0' && !rigs.contains(&n) {
+            rigs.push(n);
+        }
+    }
+    rigs
 }
 
 /// An area reached after the room loads, or an enemy summoned into it (the
@@ -1820,6 +1844,7 @@ pub fn mission_tick(
         // DAT_142a0ff68: the natives see no mission once it is dropped.
         if game.mission.is_none() && t.life.exists {
             t.life = Default::default();
+            t.player_floor = None;
         }
         // The widgets' warning sounds (FUN_1401de0c0, bank 0) and the
         // scripts' system sounds (0:65).
@@ -1914,6 +1939,12 @@ pub fn mission_tick(
         script.facts.event_running = mickey::event_current(&game);
         // 1:301 (FUN_1403bbea0): a tutorial window is up.
         script.facts.tutorial_open = game.world_signals.tutorial_open;
+        // Sora's sheet as the mission reads it (`sheet_max_hp`): TT14_MS109
+        // sets Roxas's floor from his maximum.
+        script.facts.player_hp = game
+            .enemy
+            .as_ref()
+            .map(|_| (game.sora.vitals.hp, game.sora.vitals.target.max_hp));
         let mut rng = game
             .enemy
             .as_mut()
@@ -2357,13 +2388,28 @@ fn reserved_signals(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) 
         return;
     }
     let mut fired = Vec::new();
+    let player_floor = team.player_floor.unwrap_or(0);
     for r in &team.reserved {
-        let down = gallery
-            .actors
-            .iter_mut()
-            .filter_map(enemy_battle::fighter_brain)
-            .find(|b| b.object_id() == r.object)
-            .is_some_and(|b| b.hp_at_floor());
+        // The player's own reservation (TT14_MS109's signal 20 on Roxas)
+        // watches his HP against the floor his sheet was given.
+        let down = if r.object == enemy::world::PLAYER_OBJECT {
+            let (hp, tick) = (game.sora.vitals.hp, game.tick);
+            let down = game.enemy.is_some() && hp <= player_floor;
+            if down {
+                game.event(
+                    serde_json::json!({"event":"player_floor_signal","tick":tick,
+                    "code":r.code,"hp":hp,"floor":team.player_floor}),
+                );
+            }
+            down
+        } else {
+            gallery
+                .actors
+                .iter_mut()
+                .filter_map(enemy_battle::fighter_brain)
+                .find(|b| b.object_id() == r.object)
+                .is_some_and(|b| b.hp_at_floor())
+        };
         if down {
             fired.push((r.code, r.argument));
         }
@@ -2371,6 +2417,15 @@ fn reserved_signals(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) 
     team.reserved
         .retain(|r| !fired.iter().any(|&(code, _)| code == r.code));
     game.world_signals.mission_signals.extend(fired);
+}
+
+/// The floor a script set on the player's HP pool (1:231), or 0.
+pub fn player_floor() -> i32 {
+    enemy_script::fighters_teamwork()
+        .lock()
+        .ok()
+        .and_then(|t| t.player_floor)
+        .unwrap_or(0)
 }
 
 /// FUN_14040b9e0's reach: a flying medal arrives within this of its object.

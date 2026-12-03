@@ -106,6 +106,12 @@ fn pool_min(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<()
 fn set_min_hp(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = owner(args[0].value)?;
     let (value, index) = (args[1].as_int(), args[2].as_int());
+    if id == PLAYER_OBJECT
+        && index == 0
+        && let Ok(mut t) = ctx.world.teamwork.lock()
+    {
+        t.player_floor = Some(value);
+    }
     let sys = &mut ctx.object(id)?.sys;
     sys.set_pool_min(usize::try_from(index).unwrap_or(usize::MAX), value);
     Ok(())
