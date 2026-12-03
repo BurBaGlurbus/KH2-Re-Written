@@ -730,6 +730,7 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T1143](T1143-mushroom-prizes.md) | Beast's Castle: Mushroom XIII's orbs (`prize_appear_xaldin`) drop and fill the score (#61) | PASS for the change |
 | [T1144](T1144-belt-conveyors.md) | Christmas Town: the belt conveyors move Sora, and the map's scrolls follow the belt's speed (#61) | PASS for the change |
 | [T1145](T1145-sheet-attack-level.md) | The sheet's attack level picks the ATKP rows of a boss's motion attacks (#61) | PASS for the change |
+| [T1146](T1146-tt14-ms110.md) | TT14_MS110: Roxas is healed at his floor, and the orb drain sends the Dusk's orbs to him (#189) | PASS for the change |
 | [T996](T996-event-room-objects.md) | Cutscenes: the room's chests and save points stand in a scene (the exe keeps a room's objects drawn, FUN_1403bf5e0), from the room's programs; SeqHideObject (0x4D) hides them (#177) | PASS at run level. |
 | [T997](T997-room-member-faces-sora-feet.md) | Rooms: party members' motions set their faces (range trigger 0x17); T998: Sora's leg chains are placed on the map's foot polygons (FUN_1403c8070, FUN_1401712b0) (#164) | PASS at run level; not seen on a slope. |
 | [T999](T999-event-field-objects-removed.md) | Cutscenes: an event that takes the field over removes the objects of layer 2000 and up as it starts (FUN_1403bf8f0, layers by objentry type), so a scene keeps the room's chests and has no save points; 0x4D hides the chests (#177) | PASS at build and log level; no picture taken. |

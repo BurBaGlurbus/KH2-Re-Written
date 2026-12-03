@@ -1460,6 +1460,15 @@ pub fn limit_cost(mission: Option<i32>, own: u8) -> u8 {
 }
 
 impl Mission {
+    /// DAT_142a11400 bit 3 as the mission's script left it
+    /// (`status_prize_drain_start`, 1:187): the field's prizes and item
+    /// boxes go to Sora wherever they lie (FUN_1403abd40).
+    pub fn prize_drain(&self) -> bool {
+        self.script
+            .as_ref()
+            .is_some_and(|s| s.status() & enemy::world::status::PRIZE_DRAIN != 0)
+    }
+
     /// Reads the area's mission BAR. `None` when it is absent.
     pub fn load(source: &data::probe_source::ProbeSource, name: &str) -> Option<Mission> {
         let mut library = data::path_lookup::Library::open(source).ok()?;
@@ -2287,8 +2296,14 @@ pub fn mission_tick(
         // Its 1:296 calls (FUN_1404316e0) open the system tutorial window,
         // which the field's tutorial host draws (field_tutorial.rs).
         game.world_signals.tutorials.append(&mut script.tutorials);
+        // Its 1:155 calls on the player: TT14_MS110 heals Roxas by his
+        // maximum when he reaches his floor.
+        let heals = std::mem::take(&mut script.sora_hp);
         if let Some(m) = game.mission.as_mut() {
             m.script = Some(script);
+        }
+        for delta in heals {
+            sora_hp_change(&mut game, delta);
         }
         for call in calls {
             game.event(serde_json::json!({"event":"mission_call","tick":tick,
