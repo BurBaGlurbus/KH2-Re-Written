@@ -39,8 +39,7 @@
 //!
 //! [Not built] MENU_GAUGE's row of 0x1b parts (one per FUN_1401f8140(·, 4),
 //! lit 0x1a by a count, or all 0x19), its SEQD 2 part (FUN_1401ffad0's
-//! 1..8), its 0x1d part with a text (FUN_140225e00) and the second part's
-//! groups 0x23..0x25 (FUN_1401ffdb0, not traced); MENU_RANK, MENU_ITEM,
+//! 1..8) and its 0x1d part with a text (FUN_140225e00); MENU_RANK, MENU_ITEM,
 //! MENU_SWORDCOMBO, MENU_ITEMLIST and MENU_ADVICE; the goal task's HUD
 //! (FUN_140231aa0) and the HUD's close (state 3: FUN_1401f38f0 over 20
 //! ticks).
@@ -97,6 +96,10 @@ pub struct Numbers {
     /// whether it is low (FUN_140226260); no gauge without them.
     pub hp: Option<(i32, i32)>,
     pub hp_low: bool,
+    /// The ship's hits so far and the last one's kind (HP +0x50: 2 light,
+    /// 3, 4 heavy). A new hit is FUN_1401ffdb0's one-update flag.
+    pub hits: u32,
+    pub hit_kind: u8,
     /// The flight's rank, its steps so far and whether the last one was
     /// the flight's first (MENU_RANK's +0x30).
     pub rank: u8,
@@ -137,6 +140,8 @@ struct Gauge {
     alpha: f32,
     /// +0x170 (over the trailing bar) and +0x158 (over the bar).
     masks: [CircleMask; 2],
+    /// The hits already shown.
+    hits_seen: u32,
 }
 
 /// MENU_RANK's parts: +8 the banner, +0x10 the picture, +0x18 the number.
@@ -202,7 +207,7 @@ impl FlightHud {
     }
 
     /// FUN_140236360: the gauge's parts, in its order.
-    fn build_gauge(&mut self, seqs: &[Sequence]) {
+    fn build_gauge(&mut self, seqs: &[Sequence], hits: u32) {
         if seqs.get(GAUGE).is_none_or(|s| s.groups.len() <= 0x2b) {
             return;
         }
@@ -232,6 +237,7 @@ impl FlightHud {
             lag: 0.,
             alpha: 1.,
             masks: [mask; 2],
+            hits_seen: hits,
         });
     }
 
@@ -298,6 +304,25 @@ impl FlightHud {
         dt: f32,
     ) -> Gauge {
         let (hp, max) = n.hp.unwrap_or((1, 1));
+        // A part whose group has run out goes back to its loop.
+        for (id, group) in g.parts.into_iter().zip([0x22, 0x28, 0x2b]) {
+            if self.list(GAUGE).done(id) {
+                self.show(seqs, GAUGE, id, group);
+            }
+        }
+        // A hit plays its kind's group on the second part.
+        if n.hits > g.hits_seen {
+            g.hits_seen = n.hits;
+            let group = match n.hit_kind {
+                2 => Some(0x25),
+                3 => Some(0x24),
+                4 => Some(0x23),
+                _ => None,
+            };
+            if let Some(group) = group {
+                self.show(seqs, GAUGE, g.parts[1], group);
+            }
+        }
         self.show(seqs, GAUGE, g.ring, if n.hp_low { 0x18 } else { 0x14 });
         // FUN_1401f39c0 reads the place before FUN_1401f33d0's shift, which
         // FUN_140235cd0 then adds (+0x55); the context here holds it already.
@@ -407,7 +432,7 @@ impl FlightHud {
             self.score = Some(s);
         }
         if self.gauge.is_none() && n.hp.is_some() {
-            self.build_gauge(seqs);
+            self.build_gauge(seqs, n.hits);
         }
         if let Some(g) = self.gauge.take() {
             let g = self.gauge_frame(seqs, g, n, ship, dt);

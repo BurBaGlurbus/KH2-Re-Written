@@ -427,7 +427,8 @@ impl Ship {
     /// (flag 0x20) it does nothing; else the invincibility starts
     /// (playerparam +0x6c) and the damage lands (FUN_140225e60 on the HP).
     /// [U] The shield blocks (FUN_1401ffae0/af0), flags 0x400000 / 0x40000
-    /// / 0x10 and the HP's hit kinds are not modelled. True when it struck.
+    /// / 0x10 are not modelled. The HP's hit kind drives the gauge's hit
+    /// part (FUN_1401ffdb0 / FUN_1401ffa80). True when it struck.
     pub fn hit(&mut self, p: &PlayerParam, damage: i32) -> bool {
         if self.invincible > 0. || self.goal_guard {
             return false;
