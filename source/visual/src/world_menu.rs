@@ -1146,6 +1146,11 @@ const SHIP_MARKER: [[usize; 4]; 2] = [[0x1b, 0x1c, 0x1d, 0x1e], [0x15, 0x16, 0x1
 /// A destination's NEW mark (SEQD 2), and the group it turns to once seen.
 const SHIP_NEW: usize = 0x17;
 const SHIP_NEW_SEEN: usize = 0x18;
+/// The hands (FUN_1402f6610, SEQD 2): the destination list's glove and its
+/// dim form, and the Go / Quit list's.
+const SHIP_GLOVE: usize = 4;
+const SHIP_GLOVE_DIM: usize = 6;
+const SHIP_GO_GLOVE: usize = 0xc;
 
 pub fn ship_messages() -> Vec<u16> {
     let mut v: Vec<u16> = SHIP_NAMES.to_vec();
@@ -1168,6 +1173,8 @@ pub struct ShipMenu {
     /// Sprites laid on a destination's anchor (FUN_14034b4c0): the SEQD,
     /// the sprite and the destination.
     marks: Vec<(usize, Id, usize)>,
+    /// Each destination's NEW mark.
+    new_marks: [Option<Id>; 4],
     blocked: Option<Id>,
     frame: Option<Id>,
     go: Vec<Id>,
@@ -1175,7 +1182,10 @@ pub struct ShipMenu {
     page: u8,
     substate: u8,
     exit: bool,
+    /// Hand 0, on the current destination's place.
     glove: Option<Id>,
+    /// Hand 1, on the Go / Quit list's cursor row.
+    go_glove: Option<Id>,
     pub sound_playing: bool,
 }
 
@@ -1214,6 +1224,7 @@ impl ShipMenu {
             cursor,
             picture: None,
             marks: Vec::new(),
+            new_marks: [None; 4],
             blocked: None,
             frame: None,
             go: Vec::new(),
@@ -1222,6 +1233,7 @@ impl ShipMenu {
             substate: 0,
             exit: false,
             glove: None,
+            go_glove: None,
             sound_playing: true,
         };
         m.back.set_scene(0, Some(1));
@@ -1264,6 +1276,84 @@ impl ShipMenu {
             };
             let id = self.sprites[2].create(seq, 0x753c, 2, g, None, None);
             self.marks.push((2, id, d));
+            self.new_marks[d] = Some(id);
+        }
+    }
+
+    /// FUN_140318b50: a destination the cursor reaches is seen, and its NEW
+    /// mark turns to the seen group.
+    fn see(&mut self, layout: &Layout, d: usize) {
+        mark_seen(&mut self.state, 1, d);
+        if let (Some(id), Some(seq)) = (self.new_marks[d], layout.sequences.get(2))
+            && self.sprites[2].alive(id)
+            && self.sprites[2].get(id).player.group != SHIP_NEW_SEEN
+        {
+            self.sprites[2].set(seq, id, SHIP_NEW_SEEN, None);
+        }
+    }
+
+    /// FUN_140317e80's hands. Once the back is idle, hand 0 sits on the
+    /// current destination's place, dimmed while the Go / Quit list is up;
+    /// hand 1 sits on that list's cursor row. They go at the exit.
+    fn place_gloves(&mut self, layout: &Layout) {
+        let Some(seq) = layout.sequences.get(2) else {
+            return;
+        };
+        let s = &mut self.sprites[2];
+        if self.exit {
+            for g in [self.glove.take(), self.go_glove.take()]
+                .into_iter()
+                .flatten()
+            {
+                s.kill(g);
+            }
+            return;
+        }
+        let idle = self.back.scene == 1;
+        let glove = match self.glove.filter(|&g| s.alive(g)) {
+            Some(g) => Some(g),
+            None if idle => Some(s.create(seq, PRIO_GLOVE, 2, SHIP_GLOVE, None, None)),
+            None => None,
+        };
+        self.glove = glove;
+        if let Some(g) = glove {
+            let want = if self.page == 1 {
+                SHIP_GLOVE_DIM
+            } else {
+                SHIP_GLOVE
+            };
+            if s.get(g).player.group != want {
+                s.set(seq, g, want, None);
+            }
+            let d = self.list[self.cursor.min(self.list.len() - 1)];
+            let sp = s.get_mut(g);
+            match anchor(layout, &self.back, SHIP_ANCHOR[d][2]) {
+                Some(a) => {
+                    sp.base = a.at;
+                    sp.multiplier[3] = a.color[3];
+                    sp.hidden = false;
+                }
+                None => sp.hidden = true,
+            }
+        }
+        let row = (self.page == 1 && self.substate != 2)
+            .then(|| self.go.get(self.go_cursor).copied())
+            .flatten()
+            .filter(|&r| s.alive(r));
+        match row {
+            Some(r) => {
+                let g = match self.go_glove.filter(|&g| s.alive(g)) {
+                    Some(g) => g,
+                    None => s.create(seq, PRIO_GLOVE, 2, SHIP_GO_GLOVE, None, None),
+                };
+                s.get_mut(g).parent = Some(r);
+                self.go_glove = Some(g);
+            }
+            None => {
+                if let Some(g) = self.go_glove.take() {
+                    s.kill(g);
+                }
+            }
         }
     }
 
@@ -1338,6 +1428,7 @@ impl ShipMenu {
         }
         self.back.update(layout, 1.);
         self.place_marks(layout);
+        self.place_gloves(layout);
         for (k, s) in self.sprites.iter_mut().enumerate() {
             if let Some(seq) = layout.sequences.get(k) {
                 s.update(seq);
@@ -1352,7 +1443,7 @@ impl ShipMenu {
                 self.substate = 1;
                 self.show_picture(layout);
                 let d = self.destination();
-                mark_seen(&mut self.state, 1, d);
+                self.see(layout, d);
             }
             return;
         }
@@ -1382,7 +1473,7 @@ impl ShipMenu {
             }
             self.show_picture(layout);
             let d = self.destination();
-            mark_seen(&mut self.state, 1, d);
+            self.see(layout, d);
             return;
         }
         let Some(seq) = layout.sequences.get(2) else {
@@ -1500,9 +1591,6 @@ impl ShipMenu {
             && let Some(f) = self.frame.filter(|&f| self.sprites[2].alive(f))
         {
             self.sprites[2].close(seq, f, 9);
-        }
-        if let Some(g) = self.glove.take() {
-            self.sprites[2].kill(g);
         }
     }
 
