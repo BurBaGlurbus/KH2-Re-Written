@@ -245,6 +245,10 @@ pub struct State {
     /// The deck row (0..3) picked while an enemy's script held the decks
     /// ([`enemy_deck`]); carried out on the next tick.
     pub deck_pick: Option<usize>,
+    /// mgr+0xbe4: the command groups a script locked (bit g locks the
+    /// commands whose `cmd` +0x2e is g). The manager's set-up
+    /// (FUN_1403f27d0) clears it, so it starts clear with each room.
+    pub group_lock: u32,
 }
 
 impl Default for State {
@@ -264,6 +268,7 @@ impl Default for State {
             pulse: false,
             request_made: false,
             deck_pick: None,
+            group_lock: 0,
         }
     }
 }
@@ -271,6 +276,18 @@ impl Default for State {
 /// The menu's record numbers for an enemy's deck rows (a party limit's
 /// special rows start at 100).
 pub const ENEMY_DECK: usize = 200;
+
+/// FUN_1403f29c0 in FUN_140401d60: a command whose group (+0x2e, not 0)
+/// is locked shows dimmed (5) and cannot be used.
+pub fn group_locked(game: &Game, cmd: u16) -> bool {
+    let lock = game.reaction.group_lock;
+    lock != 0
+        && game
+            .reaction_commands
+            .as_ref()
+            .and_then(|c| c.rows.get(&cmd))
+            .is_some_and(|r| r.group != 0 && lock >> (r.group & 0x1f) & 1 != 0)
+}
 
 /// The deck rows a battle actor's script holds (`command_override_top`,
 /// FUN_1403b2910 → the manager's records 3..6, its object the target):
@@ -300,6 +317,19 @@ pub fn enemy_record(actors: &[GalleryActor], record: usize) -> Option<(u32, u16)
 pub const ENEMY_RECORD: usize = 100;
 
 impl State {
+    /// 1:365 (FUN_140430230): `lock` sets bit `group`; 1:366
+    /// (FUN_140430250) clears it, or every bit for group 0.
+    pub fn lock_group(&mut self, lock: bool, group: u32) {
+        let bit = 1u32 << (group & 0x1f);
+        if lock {
+            self.group_lock |= bit;
+        } else if group == 0 {
+            self.group_lock = 0;
+        } else {
+            self.group_lock &= !bit;
+        }
+    }
+
     /// The press this tick if it took `command` from `source`.
     pub fn pressed(&self, source: rc::Source) -> Option<u16> {
         self.press.filter(|p| p.source == source).map(|p| p.command)
@@ -965,6 +995,7 @@ fn inputs(
             .partner_command(&game.clips)
             .zip(state.captor),
         no_shapes: game.limits.party_limit.is_some(),
+        group_lock: state.group_lock,
         ..Default::default()
     };
     let sora_target = rc::Target {

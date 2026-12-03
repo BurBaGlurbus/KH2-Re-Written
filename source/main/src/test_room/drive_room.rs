@@ -54,7 +54,7 @@ const SE_FORM_LEVEL: u32 = 26;
 pub const REVERT_LABEL: u32 = 0x81e4;
 /// The Drive and Revert commands (03system `cmd`), and Wisdom's Shoot.
 const CMD_REVERT: u16 = 5;
-const SHOOT: u16 = 0x16d;
+pub const SHOOT: u16 = 0x16d;
 /// The Limit row, the four limits and their follow-ups, for their names.
 const LIMIT_NAMES: [u16; 13] = [
     0x2c3, 0x2ba, 0x2bb, 0x2bc, 0x2bd, 0x2be, 0x2bf, 0x2c0, 0x2c1, 0x2c2, 0x2ab, 0x2ac, 0x2ae,

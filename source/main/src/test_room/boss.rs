@@ -454,6 +454,12 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         }
         let hp = std::mem::take(&mut a.sora_hp);
         game.treasure.jigsaw_got.append(&mut a.jigsaw);
+        for (lock, group) in std::mem::take(&mut a.command_groups) {
+            game.reaction.lock_group(lock, group);
+            let (tick, mask) = (game.tick, game.reaction.group_lock);
+            game.event(serde_json::json!({"event":"command_group","tick":tick,
+                "lock":lock,"group":group,"mask":mask}));
+        }
         let mpdrive = std::mem::take(&mut a.sora_mpdrive);
         let falls = std::mem::take(&mut a.sora_falls);
         let jumps = std::mem::take(&mut a.sora_jumps);

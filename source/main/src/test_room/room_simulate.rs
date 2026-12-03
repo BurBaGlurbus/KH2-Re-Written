@@ -210,6 +210,30 @@ fn command_menu(
                 }
             }
         }
+        // A script's locked command groups (`command_disable_group`,
+        // FUN_1403f29c0) dim Attack (1, or Wisdom's Shoot 0x16d), Magic (2)
+        // and Items (3); Limit Form's Limit row is not the Magic command.
+        let wisdom = game
+            .drive
+            .as_ref()
+            .is_some_and(|d| d.active && d.form == player::forms::WISDOM);
+        let limit_form = game.drive.as_ref().is_some_and(|d| d.limit_form());
+        let attack_cmd = if wisdom { drive_room::SHOOT } else { 1 };
+        if let Some(r) = m.menu.items.get_mut(0) {
+            r.colour = if reaction_command::group_locked(game, attack_cmd) {
+                5
+            } else {
+                0
+            };
+        }
+        for (row, cmd) in [(1usize, 2u16), (2, 3)] {
+            if (row != 1 || !limit_form)
+                && reaction_command::group_locked(game, cmd)
+                && let Some(r) = m.menu.items.get_mut(row)
+            {
+                r.colour = 5;
+            }
+        }
         // Riding a board (FUN_1404064d0): the menu's rows are the mode's
         // three commands, the fourth stays empty.
         if let Some(rows) = boards.menu().or_else(|| minigames.vehicle_menu()) {

@@ -936,6 +936,9 @@ pub struct ScriptBrain {
     pub prizes: Vec<(i32, Vec3)>,
     /// `prize_appear_num` (1:342): prizes of one kind, how many and where.
     pub prize_orbs: Vec<(u8, u32, Vec3)>,
+    /// `command_disable_group` (1:365, true) and `command_enable_group`
+    /// (1:366, false) with their group, in call order.
+    pub command_groups: Vec<(bool, u32)>,
     /// Names of the engine services the script called that are not translated.
     pub unsupported: std::collections::BTreeSet<&'static str>,
     /// Names of the requests the script made of subsystems this host does not
@@ -1437,6 +1440,7 @@ impl ScriptBrain {
             sounds: Vec::new(),
             prizes: Vec::new(),
             prize_orbs: Vec::new(),
+            command_groups: Vec::new(),
             unsupported: Default::default(),
             services: Default::default(),
             motion_events: Default::default(),
@@ -2468,6 +2472,15 @@ impl ScriptBrain {
                     words,
                     ..
                 } => self.camera_cancels.push(words[0] != 0),
+                // 1:365 FUN_140430230 / 1:366 FUN_140430250: the command
+                // manager's locked groups (reaction_command::State).
+                Event::Service {
+                    name: name @ ("command_disable_group" | "command_enable_group"),
+                    words,
+                    ..
+                } => self
+                    .command_groups
+                    .push((name == "command_disable_group", words[0])),
                 Event::Service {
                     name: "obj_show_picture",
                     object,
