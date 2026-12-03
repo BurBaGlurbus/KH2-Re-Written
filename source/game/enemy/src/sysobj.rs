@@ -419,6 +419,9 @@ pub struct Sysobj {
     /// host sets it from the model; without it the object moves by
     /// [`Env::movement`].
     pub map_body: Option<crate::env::MapBody>,
+    /// The collision class `obj_set_bg_collision_type` (1:200) set (obj+0x740
+    /// bits 3-6); it stands over the class the model's body gives.
+    pub map_class: Option<u32>,
     /// obj+0x744 bit 0: the last solve found no floor under the body.
     pub no_floor: bool,
     /// obj+0x758: the floor normal the last solve left (engine frame).
@@ -916,6 +919,7 @@ impl Sysobj {
             wished: [0.; 3],
             moved: [0.; 3],
             map_body: None,
+            map_class: None,
             no_floor: false,
             floor_normal: [0., -1., 0.],
             riding: None,

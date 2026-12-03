@@ -267,6 +267,21 @@ fn object_camera_start_global(
     camera_event(ctx, m, args)
 }
 
+/// 1:200 FUN_14042da80 (`obj_set_bg_collision_type`): the object's map
+/// collision class (obj+0x740 bits 3-6) becomes the argument's low four bits.
+/// The class picks the map polygons its body and its map-line queries meet
+/// (class 2: polygons with attribute bit 6).
+fn bg_collision_type(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let class = args[1].value & 0xf;
+    let sys = &mut ctx.object(id)?.sys;
+    sys.map_class = Some(class);
+    if let Some(body) = sys.map_body.as_mut() {
+        body.class = class;
+    }
+    Ok(())
+}
+
 /// 1:223 FUN_140430be0 (`camera_cancel`): while an event runs, it ends it
 /// (state 4) and keeps its last view for the field camera when the argument
 /// is nonzero (DAT_140b64fa0, as op 0x31 does). [U] The view is the host's:
@@ -325,7 +340,6 @@ macro_rules! forward_traps {
 forward_traps! {
     bg_belt_conveyor = "bg_set_belt_conveyor", None, None, Some(0);
     bg_uvscroll_speed = "bg_set_uvscroll_speed", None, None, None;
-    bg_collision_type = "obj_set_bg_collision_type", Some(0), None, None;
     recov_holylight = "obj_recov_holylight", Some(0), None, None;
     levelup_unit = "obj_levelup_unit", Some(0), None, None;
     event_control_off = "event_control_off", None, None, None;
