@@ -1019,6 +1019,9 @@ pub struct ScriptBrain {
     /// `camera_cancel` (1:223) since the host last looked: whether the
     /// field camera keeps the event's last view.
     pub camera_cancels: Vec<bool>,
+    /// The scope camera's calls (camera mode 7) since the host last looked,
+    /// in order.
+    pub scope_calls: Vec<ScopeCall>,
     /// `obj_hook_command_image` (true) / `obj_reset_command_image` (false)
     /// on this object since the host last looked.
     pub command_image: Option<bool>,
@@ -1041,6 +1044,24 @@ pub struct CameraStart {
     pub entry: u32,
     pub name: [u8; 4],
     pub base: Option<u32>,
+}
+
+/// A script's call on the scope camera (camera mode 7).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ScopeCall {
+    /// 1:281 `camera_begin_scope` (FUN_1401778d0): the mode starts on the
+    /// calling object, its eye this far above the object.
+    Begin { height: f32 },
+    /// 1:283 `camera_end_scope` (FUN_140177960): mode 0 again, if mode 7
+    /// still runs.
+    End,
+    /// 1:312 `camera_set_scope_zoom` (DAT_140abe5dc).
+    Zoom(f32),
+    /// 1:313 `camera_set_scope_closeup_distance` (DAT_140abe5e0).
+    Closeup(f32),
+    /// 1:314 `camera_set_scope_target_pos` (FUN_1401779a0), room frame; a
+    /// NaN word becomes 0.
+    Target([f32; 3]),
 }
 
 /// Sora's object entry (P_EX100) for a camera a script starts on him.
@@ -1430,6 +1451,7 @@ impl ScriptBrain {
             presentations: Vec::new(),
             cameras: Vec::new(),
             camera_cancels: Vec::new(),
+            scope_calls: Vec::new(),
             command_image: None,
             occ: Vec::new(),
             collider: None,
@@ -2404,6 +2426,40 @@ impl ScriptBrain {
                     words,
                     ..
                 } => self.camera_cancels.push(words[0] != 0),
+                Event::Service {
+                    name: "camera_begin_scope",
+                    words,
+                    ..
+                } => self.scope_calls.push(ScopeCall::Begin {
+                    height: f32::from_bits(words[1]),
+                }),
+                Event::Service {
+                    name: "camera_end_scope",
+                    ..
+                } => self.scope_calls.push(ScopeCall::End),
+                Event::Service {
+                    name: "camera_set_scope_zoom",
+                    words,
+                    ..
+                } => self
+                    .scope_calls
+                    .push(ScopeCall::Zoom(f32::from_bits(words[0]))),
+                Event::Service {
+                    name: "camera_set_scope_closeup_distance",
+                    words,
+                    ..
+                } => self
+                    .scope_calls
+                    .push(ScopeCall::Closeup(f32::from_bits(words[0]))),
+                Event::Service {
+                    name: "camera_set_scope_target_pos",
+                    vector: Some(v),
+                    ..
+                } => {
+                    let c = |x: f32| if x.is_nan() { 0. } else { x };
+                    self.scope_calls
+                        .push(ScopeCall::Target([c(v[0]), c(v[1]), c(v[2])]));
+                }
                 // FUN_1403db2f0: the event `name` of the object's archive
                 // becomes the current one, based on the object the third
                 // argument names (FUN_1403ad270), when it names one.

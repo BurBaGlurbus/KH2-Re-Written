@@ -477,6 +477,10 @@ pub struct CameraInput {
     /// Mode 6's follow-object gate is shut (class vt+0x78, FUN_1403a8e90 for
     /// Sora): FUN_140177600 then returns at once and the camera holds.
     pub follow_closed: bool,
+    /// Camera mode 7 (`camera_begin_scope`, FUN_1401778d0) while it runs:
+    /// the eye's goal and the look point its update (FUN_1401779c0) puts,
+    /// in Y-down world coordinates.
+    pub scope: Option<(Vec3, Vec3)>,
 }
 
 impl CameraInput {
@@ -1037,6 +1041,19 @@ impl FollowCamera {
                 self.place_targets(input.player_position, false);
             }
             None => {}
+        }
+        // Mode 7 (FUN_1401779c0): the look point and its goal are the scope's
+        // target, the eye eases toward its goal (FUN_140165700's springs).
+        // Its start ends first person (FUN_140164870). [I] It holds over a
+        // lock or a watch already running: those enter their modes on their
+        // own starts, which this does not see.
+        if let Some((eye, look)) = input.scope {
+            self.first_person = false;
+            self.eye_target = eye;
+            self.look_at_target = look;
+            self.look_at = look;
+            self.spring_to_targets(gain);
+            return;
         }
         match self.special {
             // Lock-on (FUN_140176910, mode 2) and a watch (FUN_140176310, mode

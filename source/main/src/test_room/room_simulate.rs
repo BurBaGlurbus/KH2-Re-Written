@@ -2170,6 +2170,7 @@ fn camera_tick(
         game.target_state.camera_watch = None;
     }
     camera.watch_target = boss::watch_anchor(game, gallery).map(to_world);
+    camera.scope = boss::scope_view(gallery).map(|(eye, look)| (to_world(eye), to_world(look)));
     camera.lock_target = if game.target_state.target_locked {
         targeting
             .holder

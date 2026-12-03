@@ -784,6 +784,83 @@ pub fn map_tint(
 /// object, Sora, is in a command range 0..2 again (FUN_1403bfb30; his
 /// class's vt+0x78 is a bare `ret`, [I] taken as true). The lock button also
 /// changes mode here.
+/// Camera mode 7, the scope a fighter looks through (Xigbar's sniping):
+/// FUN_1401778d0 starts it, FUN_1401779c0 updates it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScopeCamera {
+    /// The object the eye rides and the eye's height above it (the start's
+    /// first and second arguments, DAT_140abe5d0 / DAT_140abe5d8), while
+    /// mode 7 runs.
+    pub on: Option<(u64, f32)>,
+    /// DAT_140abe5dc: where the eye sits between the object's eye point (0)
+    /// and the close-up point (1); the start sets 0.5 (DAT_140623a4c).
+    pub zoom: f32,
+    /// DAT_140abe5e0: the close-up point's distance from the target; the
+    /// start sets 10 (DAT_140623bb4).
+    pub closeup: f32,
+    /// DAT_14071a668: the look point, room frame.
+    pub target: [f32; 3],
+}
+
+impl Default for ScopeCamera {
+    fn default() -> Self {
+        Self {
+            on: None,
+            zoom: 0.5,
+            closeup: 10.,
+            target: [0.; 3],
+        }
+    }
+}
+
+impl ScopeCamera {
+    pub fn call(&mut self, actor: u64, call: enemy_script::ScopeCall) {
+        use enemy_script::ScopeCall;
+        match call {
+            // FUN_1401778d0 also clears the target's x and y and sets its w
+            // to 1; its z stays (engine frame: z turns to -z here).
+            ScopeCall::Begin { height } => {
+                self.on = Some((actor, height));
+                self.zoom = 0.5;
+                self.closeup = 10.;
+                self.target[0] = 0.;
+                self.target[1] = 0.;
+            }
+            ScopeCall::End => self.on = None,
+            ScopeCall::Zoom(z) => self.zoom = z,
+            ScopeCall::Closeup(d) => self.closeup = d,
+            ScopeCall::Target(t) => self.target = t,
+        }
+    }
+}
+
+/// FUN_1401779c0, room frame: the eye point E is the object's position
+/// raised by the height; the close-up point C is the target moved the
+/// close-up distance toward E; the eye's goal is E * (1 - zoom) + C * zoom
+/// (FUN_140141ae0), and the look point is the target. Returns (eye goal,
+/// look point). The mode ends when its object is gone [I]
+/// (`fighter_camera`).
+pub fn scope_view(gallery: &enemy_gallery::EnemyGallery) -> Option<([f32; 3], [f32; 3])> {
+    let (actor, height) = gallery.scope.on?;
+    let p = scope_object(gallery, actor)?;
+    let s = gallery.scope;
+    let e = Vec3::new(p[0], p[1] + height, p[2]);
+    let t = Vec3::from_array(s.target);
+    let c = t + (e - t).normalize_or_zero() * s.closeup;
+    let eye = e * (1. - s.zoom) + c * s.zoom;
+    Some((eye.to_array(), s.target))
+}
+
+fn scope_object(gallery: &enemy_gallery::EnemyGallery, actor: u64) -> Option<[f32; 3]> {
+    gallery
+        .actors
+        .iter()
+        .find(|a| a.id == actor)
+        .and_then(|a| a.battle.as_ref())
+        .filter(|b| !b.brain.gone())
+        .map(|b| b.brain.position())
+}
+
 pub fn watch_anchor(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> Option<[f32; 3]> {
     let watch = game.target_state.camera_watch?;
     if game.sora.player.in_command_range(&game.clips) {
@@ -2505,12 +2582,38 @@ fn fighter_camera(
             cancel = Some((actor, keep));
         }
         brain.camera_cancels.clear();
+        for call in std::mem::take(&mut brain.scope_calls) {
+            gallery.scope.call(actor, call);
+            if matches!(
+                call,
+                enemy_script::ScopeCall::Begin { .. } | enemy_script::ScopeCall::End
+            ) {
+                game.event(serde_json::json!({"event":"scope_camera","tick":tick,
+                    "actor":actor,"call":format!("{call:?}")}));
+            }
+        }
         for start in std::mem::take(&mut brain.cameras) {
             let base = start
                 .base
                 .and_then(|id| frame(brain, id).map(|(yaw, at)| (id, yaw, at)));
             starts.push((actor, start, base));
         }
+    }
+    if let Some((actor, _)) = gallery.scope.on
+        && scope_object(gallery, actor).is_none()
+    {
+        gallery.scope.on = None;
+        game.event(serde_json::json!({"event":"scope_camera","tick":tick,
+            "actor":actor,"call":"gone"}));
+    }
+    if tick.is_multiple_of(30)
+        && let Some((eye, look)) = scope_view(gallery)
+    {
+        let s = gallery.scope;
+        game.event(serde_json::json!({"event":"scope_view","tick":tick,
+            "eye":eye,"look":look,"zoom":s.zoom,"closeup":s.closeup,
+            "object":s.on.and_then(|(id, _)| scope_object(gallery, id)),
+            "sora":game.sora.player.position}));
     }
     for (actor, start, base) in starts {
         let source = gallery.source.clone();

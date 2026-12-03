@@ -354,6 +354,8 @@ pub struct EnemyGallery {
     pub fighter_camera: Option<(u64, super::object_camera::Running)>,
     /// The fighter camera's view on its last tick.
     pub fighter_view: Option<super::boss::OverlayView>,
+    /// Camera mode 7, the scope (`boss::scope_view`).
+    pub scope: super::boss::ScopeCamera,
     /// A view `camera_cancel` (1:223) with a nonzero argument kept for the
     /// field camera, which takes it at its next update (FUN_140177f20(1)).
     pub camera_hand_over: std::sync::Mutex<Option<super::boss::OverlayView>>,
@@ -386,6 +388,7 @@ impl EnemyGallery {
             location: None,
             fighter_camera: None,
             fighter_view: None,
+            scope: super::boss::ScopeCamera::default(),
             camera_hand_over: std::sync::Mutex::new(None),
             camera_events: std::collections::HashMap::new(),
         }
