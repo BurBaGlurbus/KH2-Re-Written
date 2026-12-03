@@ -33,7 +33,8 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 361) => answer_zero,
         (2, 26) => attack_exec_reflect,
         (2, 31) => attack_dup,
-        (2, 32) | (2, 33) => answer_zero,
+        (2, 32) => damage_blow::<0>,
+        (2, 33) => damage_blow::<1>,
         (2, 93) => damage_is_normal,
         (6, 61) => obj_is_hook,
         (10, 24) | (10, 38) | (10, 50) => answer_zero,
@@ -49,12 +50,26 @@ fn int(args: &mut Args, v: i32) {
 /// [U] The value comes from something the room does not keep, and nothing
 /// the enemies' scripts do hangs on it being more than 0: 1:196 FUN_14042e3d0
 /// the entrance (DAT_14071700a), 1:338 FUN_140431450 FUN_14040bb00's prize
-/// return, 1:361 FUN_1404312e0 FUN_1403c1be0's sheet level, 2:32 and 2:33 the
-/// damage record's attack row (+0xc, +0xe), 4:30 FUN_1403fb750's combo, 10:24
-/// and 10:38 and 10:50
-/// a friend's ability, its attack's finish, its sheet's MP (+0x180).
+/// return, 1:361 FUN_1404312e0 FUN_1403c1be0's sheet level, 4:30
+/// FUN_1403fb750's combo, 10:24 and 10:38 and 10:50 a friend's ability, its
+/// attack's finish, its sheet's MP (+0x180).
 fn answer_zero(_: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     int(args, 0);
+    Ok(())
+}
+
+/// 2:32 FUN_140431fa0 / 2:33 FUN_140431fe0 (`damage_blow_up`,
+/// `damage_blow_speed`): the damage record's attack row (+0x20) halfword at
+/// +0xc or +0xe, as a float: the hit's knock-up and knock speed (ATKP +12,
+/// +14). The Grandstander ball (F_TT020) hops by them.
+fn damage_blow<const K: usize>(
+    ctx: &mut Ctx<'_>,
+    _: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    let id = crate::world::object_field(args[0].value).map_or(0, |(id, _)| id);
+    let v = ctx.object(id)?.sys.damage_knockback[K];
+    args[0] = Slot::float(f32::from(v));
     Ok(())
 }
 
