@@ -1540,21 +1540,36 @@ type SkeletonQuery = (
     &'static mut Visibility,
 );
 
+/// A gallery actor's root as [`present`] updates it.
+type RootQuery = (
+    Entity,
+    &'static GalleryRoot,
+    &'static mut Transform,
+    &'static mut Visibility,
+    Option<&'static mut visual::skin::SkinPose>,
+    Option<&'static mut super::face_animation::FaceAsks>,
+);
+
 pub fn present(
+    mut commands: Commands,
     gallery: Res<EnemyGallery>,
-    mut roots: Query<(
-        &GalleryRoot,
-        &mut Transform,
-        &mut Visibility,
-        Option<&mut visual::skin::SkinPose>,
-    )>,
+    mut roots: Query<RootQuery>,
     mut parts: Query<PartQuery, (Without<GalleryRoot>, Without<GallerySkeleton>)>,
     mut skeletons: Query<SkeletonQuery, Without<GalleryRoot>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<FogMaterial>>,
 ) {
-    for (root, mut transform, mut visibility, skin) in &mut roots {
+    for (entity, root, mut transform, mut visibility, skin, asks) in &mut roots {
         if let Some(actor) = gallery.actors.iter().find(|a| a.id == root.0) {
+            // Range trigger 0x17 (FUN_14040d810 -> FUN_1403cd890): the
+            // texture animation the playing motion asks for at its event
+            // frame (`face_animation`).
+            let asked = actor.battle.as_ref().map_or_else(Vec::new, |b| {
+                super::face_animation::motion_asks(&b.motion, b.frame)
+            });
+            if asks.is_some() || !asked.is_empty() {
+                super::face_animation::hand(&mut commands, entity, asks, &asked);
+            }
             if let Some(mut skin) = skin
                 && skin.revision != actor.revision
                 && skin.matrices.len() == actor.matrices.len()
