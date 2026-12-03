@@ -301,6 +301,7 @@ pub fn prepare(place: (u8, u8), area: &::area::Area) -> bool {
     wait();
     *PREPARED.lock().unwrap_or_else(|e| e.into_inner()) = Some(place);
     begin(&source, &entries);
+    want_archives(&entries);
     let worker = std::thread::Builder::new()
         .name("enemy read-ahead".into())
         .spawn(move || read_all(&source, &entries, level, difficulty));
@@ -319,8 +320,18 @@ pub fn area_loaded(place: (u8, u8), area: &::area::Area) {
     };
     wait();
     begin(&source, &entries);
+    want_archives(&entries);
     read_all(&source, &entries, level, difficulty);
     *PREPARED.lock().unwrap_or_else(|e| e.into_inner()) = Some(place);
+}
+
+/// The fighters' object archives (sound bank, voice bank, effects) are read
+/// with the area too, as the installed game loads them, so their first
+/// sounds and effects are not lost to a read on first appearance (T278).
+fn want_archives(entries: &[Entry]) {
+    for e in entries {
+        super::enemy_assets::want(e.object_id, e.model_name.clone());
+    }
 }
 
 /// What was read for the last area goes (its actors go with it); what is
