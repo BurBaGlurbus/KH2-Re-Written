@@ -2665,6 +2665,22 @@ pub fn present(params: PresentParams) {
             animated.push((5, BOUNCE_POOH, p, 0, now as u32));
         }
     }
+    // Nothing in the gopher's class (MGHachimitsuGopher's table) sets a
+    // motion before the knock: the object step (FUN_1403d3730,
+    // FUN_1403b4460) plays the one it was made with, [I] motion 0 as for
+    // every object made, and so for the object it carries. A model
+    // without that motion is drawn still.
+    let standing = pooh.slide.as_ref().is_some_and(|s| s.gopher.is_some());
+    let gopher_still = [SLIDE_GOPHER, SLIDE_GOPHER_CARRIED].map(|object| {
+        !standing
+            || pooh
+                .anim_models
+                .entry(object)
+                .or_insert_with(|| AnimModel::load(&gallery.source, object))
+                .as_mut()
+                .and_then(|am| am.anim(&gallery.source, 0))
+                .is_none()
+    });
     if let Some(s) = pooh.slide.as_ref() {
         if let Some(p) = s.pooh {
             let (m, since) = s.pooh_motion;
@@ -2675,7 +2691,7 @@ pub fn present(params: PresentParams) {
             animated.push((11, SLIDE_SLED, p, m, now.saturating_sub(since) as u32));
         }
         // FUN_140561600 starts the knocked gopher's motion 0x97; until then
-        // it is drawn still.
+        // it plays its first motion (`gopher_still` above).
         match (s.gopher, s.gopher_knock.is_some()) {
             (Some(p), true) => animated.push((
                 12,
@@ -2688,8 +2704,16 @@ pub fn present(params: PresentParams) {
             // at its origin (FUN_1403d9fe0, bone 0x4000) as the object it
             // carries (+0xd80, FUN_140561850); the knock destroys it.
             (Some(p), false) => {
-                balloons.push((SLIDE_GOPHER, p));
-                balloons.push((SLIDE_GOPHER_CARRIED, p));
+                for (key, object, still) in [
+                    (12, SLIDE_GOPHER, gopher_still[0]),
+                    (13, SLIDE_GOPHER_CARRIED, gopher_still[1]),
+                ] {
+                    if still {
+                        balloons.push((object, p));
+                    } else {
+                        animated.push((key, object, p, 0, now as u32));
+                    }
+                }
             }
             (None, _) => {}
         }
