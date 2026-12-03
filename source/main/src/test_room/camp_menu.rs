@@ -987,23 +987,31 @@ pub fn camp_tick(params: CampTickParams) {
             take_journal_puzzles(open, &mut c.stock, &mut c.puzzles);
             c.journal = None;
             game.event(serde_json::json!({"event":"journal_close","tick":tick}));
-            // FUN_140304ea0: the camp is rebuilt (its open sound) and the
-            // curtain lifts (FUN_14031a690).
-            let inputs = inputs
-                .as_mut()
-                .expect("camp inputs while the journal is open");
-            let panels = inputs.panels.take().expect("camp panels");
-            let (menu, s) = Camp::open(
-                layout,
-                camp_data(c, panels, game.items.as_ref(), &settings, &inputs.side),
-                c.memory,
-            );
-            c.open = Some(menu);
-            sounds.extend(s);
-            if let Some(cur) = c.curtain.as_mut() {
-                cur.uncover(&j.curtain.layout);
+            if world_menu_room::journal_closed(&mut game) {
+                // A world screen's journal: the screen comes back instead
+                // of the camp as the curtain lifts.
+                if let Some(cur) = c.curtain.as_mut() {
+                    cur.uncover(&j.curtain.layout);
+                }
+            } else {
+                // FUN_140304ea0: the camp is rebuilt (its open sound) and
+                // the curtain lifts (FUN_14031a690).
+                let inputs = inputs
+                    .as_mut()
+                    .expect("camp inputs while the journal is open");
+                let panels = inputs.panels.take().expect("camp panels");
+                let (menu, s) = Camp::open(
+                    layout,
+                    camp_data(c, panels, game.items.as_ref(), &settings, &inputs.side),
+                    c.memory,
+                );
+                c.open = Some(menu);
+                sounds.extend(s);
+                if let Some(cur) = c.curtain.as_mut() {
+                    cur.uncover(&j.curtain.layout);
+                }
+                game.event(serde_json::json!({"event":"camp_open","tick":tick}));
             }
-            game.event(serde_json::json!({"event":"camp_open","tick":tick}));
         }
     } else if c.curtain.is_none()
         && !tutorial_held

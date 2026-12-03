@@ -24,6 +24,7 @@ const RIGHT: u64 = 0x80;
 const DECIDE: u64 = 0x4;
 const CANCEL: u64 = 0x8;
 const START: u64 = 0x100;
+const TRIANGLE: u64 = 0x1000;
 
 /// se000 in sound mode 1 (FUN_1402eb7b0(1)).
 const SOUND_CURSOR: u32 = 1;
@@ -44,6 +45,22 @@ const UPPER: [usize; 3] = [0x21, 0x22, 0x23];
 const BADGES: [usize; 2] = [0x26, 0x25];
 /// FUN_1402f6610(hand, 0, 0, layout, 0xf, 0xe, 0): the glove and its dim.
 const GLOVE: usize = 0xf;
+
+/// tr's extras while menu flag 9 is set (FUN_14030ff30 / FUN_14030e9a0):
+/// the Light Cycle's minigame record (10), the Journal prompt's groups (in,
+/// out, idle) and tr message, the record line's groups, their priority, and
+/// the sys.bar texts after the number or in its place (kept under their full
+/// ids).
+const TR_JOURNAL_FLAG: i8 = 9;
+const TR_RECORD: usize = 10;
+const TR_PROMPT: [usize; 3] = [0x1f, 0x20, 0x21];
+const TR_PROMPT_LABEL: u16 = 0x432;
+const TR_SCORE: [usize; 3] = [0x27, 0x28, 0x29];
+const PRIO_EXTRA: u32 = 0x753b;
+pub const SYS_POINTS: u16 = 0xcb98;
+pub const SYS_NO_RECORD: u16 = 0xcb9b;
+/// Story flag 0x4837 (FUN_1402f5db0): everything shown.
+pub const SHOW_ALL: u32 = 0x4837;
 
 /// A row record (0x24 bytes): groups when not under the cursor (in, out,
 /// idle) and under it (in, out, idle, decided), the default-cursor byte,
@@ -583,6 +600,15 @@ pub fn spec(name: &str) -> Option<&'static Spec> {
         .find(|s| s.file.starts_with(name))
 }
 
+/// The sys.bar texts a row screen draws (tr's record line).
+pub fn sys_messages(spec: &Spec) -> Vec<u16> {
+    if spec.file == TR_TM.file {
+        vec![SYS_POINTS, SYS_NO_RECORD]
+    } else {
+        Vec::new()
+    }
+}
+
 /// Every message a row screen shows.
 pub fn messages(spec: &Spec) -> Vec<u16> {
     let mut out = Vec::new();
@@ -594,6 +620,9 @@ pub fn messages(spec: &Spec) -> Vec<u16> {
     for r in all {
         out.extend([r.label, r.footer]);
         out.extend(r.lines);
+    }
+    if spec.file == TR_TM.file {
+        out.push(TR_PROMPT_LABEL);
     }
     out.retain(|&id| id != 0);
     out.sort_unstable();
@@ -619,6 +648,9 @@ pub struct State {
     pub jump: Option<(u16, u8)>,
     /// Menu flags the screen set (lm's Yes), for the save.
     pub flags_set: Vec<u8>,
+    /// The list cursor a return from the journal restores (FUN_14030ff30
+    /// pops the one FUN_1402e4ec0 queued).
+    pub resume_cursor: Option<usize>,
 }
 
 impl State {
@@ -675,6 +707,15 @@ pub struct RowMenu {
     pub sound_playing: bool,
     /// Each cup row's starting round (`DAT_140beee80` +0x46e0).
     starts: Vec<u32>,
+    /// tr's Journal prompt and Light Cycle record line, and whether the
+    /// list takes Triangle (list key 0x200).
+    prompt: Option<Id>,
+    score: Option<Id>,
+    triangle: bool,
+    /// Triangle was pressed on this row: the journal opens on its
+    /// Minigames page (kind 3) under the curtain, and the screen comes back
+    /// on this row after it.
+    pub journal: Option<usize>,
 }
 
 impl RowMenu {
@@ -708,6 +749,7 @@ impl RowMenu {
     ) -> (Self, Vec<u32>) {
         let mut rows = Vec::new();
         let mut default = 0;
+        let resume = state.resume_cursor;
         for (i, r) in spec.rows.iter().enumerate() {
             let (mut r, mut picture, mut answer) = (
                 *r,
@@ -733,10 +775,17 @@ impl RowMenu {
             }
             rows.push((i, r, refused, answer, picture));
         }
+        if let Some(c) = resume.filter(|&c| c < rows.len()) {
+            default = c;
+        }
         let starts = vec![0; rows.len()];
         let seq = &layout.sequences[0];
         let mut m = Self {
             starts,
+            prompt: None,
+            score: None,
+            triangle: false,
+            journal: None,
             spec,
             state,
             messages,
@@ -754,7 +803,9 @@ impl RowMenu {
             substate: 0,
             exit: false,
             info: spec.rows[0],
-            sound_playing: spec.open_sound.is_some(),
+            // Back from the journal, FUN_14030fc70 stops the opening sound
+            // at once.
+            sound_playing: spec.open_sound.is_some() && resume.is_none(),
         };
         m.back.set_scene(BACK[0], Some(BACK[2]));
         m.upper.set_scene(UPPER[0], Some(UPPER[2]));
@@ -763,8 +814,67 @@ impl RowMenu {
         }
         m.build_rows(seq);
         m.show_picture();
-        let sounds = spec.open_sound.into_iter().collect();
+        m.extras(seq);
+        let sounds = if resume.is_none() {
+            spec.open_sound.into_iter().collect()
+        } else {
+            Vec::new()
+        };
         (m, sounds)
+    }
+
+    /// FUN_140310930: tr's row 1 is the alternative one.
+    fn alt_row(&self) -> bool {
+        self.spec.alt.is_some() && self.state.flag(0x44) && !self.state.flag(0x45)
+    }
+
+    /// tr while menu flag 9 is set (FUN_14030ff30 / FUN_14030e9a0): once
+    /// the Light Cycle record's state is 2 or more (or story flag 0x4837 is
+    /// set), the list takes Triangle (list key 0x200) and the Journal prompt
+    /// shows; the record line ("%d" and the points text when its state is 3,
+    /// else the no-record text) is drawn except while the cursor is on the
+    /// first row.
+    fn extras(&mut self, seq: &data::sprite_sequence::Sequence) {
+        if self.spec.file != TR_TM.file || !self.state.flag(TR_JOURNAL_FLAG) {
+            return;
+        }
+        let (state, value) = self
+            .state
+            .records
+            .get(TR_RECORD)
+            .copied()
+            .unwrap_or_default();
+        if state >= 2 || self.state.story_flags.contains(&SHOW_ALL) {
+            self.triangle = true;
+            let label = self.msg(TR_PROMPT_LABEL);
+            let id = self.sprites.create(
+                seq,
+                PRIO_EXTRA,
+                0,
+                TR_PROMPT[0],
+                Some(TR_PROMPT[2]),
+                Some(text(label, 2)),
+            );
+            self.prompt = Some(id);
+        }
+        let bytes = if state == 3 {
+            let mut v = crate::pause_menu::encode_number(&value.to_string());
+            v.extend(self.msg(SYS_POINTS));
+            v
+        } else {
+            self.msg(SYS_NO_RECORD)
+        };
+        let id = self.sprites.create(
+            seq,
+            PRIO_EXTRA,
+            0,
+            TR_SCORE[0],
+            Some(TR_SCORE[2]),
+            Some(text(bytes, 2)),
+        );
+        // FUN_140166bd0(100) on the line's tag.
+        self.sprites.get_mut(id).hidden = self.cursor == 0;
+        self.score = Some(id);
     }
 
     fn msg(&self, id: u16) -> Vec<u8> {
@@ -878,6 +988,12 @@ impl RowMenu {
         if let Some(g) = self.glove.take() {
             self.sprites.kill(g);
         }
+        // FUN_140300c50: the prompt and the record line close too.
+        for (id, out) in [(self.prompt, TR_PROMPT[1]), (self.score, TR_SCORE[1])] {
+            if let Some(id) = id.filter(|&id| self.sprites.alive(id)) {
+                self.sprites.close(seq, id, out);
+            }
+        }
     }
 
     fn open_confirm(&mut self, seq: &data::sprite_sequence::Sequence) {
@@ -932,7 +1048,7 @@ impl RowMenu {
     pub fn frame(&mut self, layout: &Layout, trig: u64, repeat: u64) -> Vec<u32> {
         let seq = &layout.sequences[0];
         let mut sounds = Vec::new();
-        if !self.exit {
+        if !self.exit && self.journal.is_none() {
             if self.sound_playing && trig != 0 {
                 // FUN_1402eb840(0): the first press stops the opening sound.
                 self.sound_playing = false;
@@ -994,6 +1110,14 @@ impl RowMenu {
             }
             self.info = self.rows[self.cursor].1;
             self.badges(seq);
+            // FUN_14030f4b0: the record line shows on the Light Cycle's row
+            // (FUN_140167470 / FUN_140166bd0 by tag), not on the alternative
+            // one.
+            if let Some(s) = self.score
+                && !self.alt_row()
+            {
+                self.sprites.get_mut(s).hidden = self.cursor != 1;
+            }
             return;
         }
         // FUN_14030a620 cases -0xc / -0xd: the starting round.
@@ -1033,6 +1157,13 @@ impl RowMenu {
         } else if trig & (CANCEL | START) != 0 {
             sounds.push(SOUND_BACK);
             self.start_exit(seq);
+        } else if trig & TRIANGLE != 0 && self.triangle {
+            // FUN_14030ecd0's -6: the decide sound (FUN_1402f6270), the
+            // cursor queued (FUN_1402e4ec0), journal kind 3 (FUN_1402e4930)
+            // and the menu queue's curtain (FUN_14031ad20(2) /
+            // FUN_14031adc0).
+            sounds.push(SOUND_DECIDE);
+            self.journal = Some(self.cursor);
         }
     }
 
@@ -1979,6 +2110,21 @@ impl Screen {
             Self::Rows(m) => &m.state,
             Self::Ship(m) => &m.state,
             Self::Pages(m) => &m.state,
+        }
+    }
+
+    /// A row screen's Triangle: the journal is wanted, back on this row.
+    pub fn journal_wanted(&self) -> Option<usize> {
+        match self {
+            Self::Rows(m) => m.journal,
+            _ => None,
+        }
+    }
+
+    /// The journal could not open: the list takes presses again.
+    pub fn journal_refused(&mut self) {
+        if let Self::Rows(m) = self {
+            m.journal = None;
         }
     }
 

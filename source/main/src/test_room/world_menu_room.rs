@@ -11,6 +11,7 @@ use bevy::prelude::*;
 use data::probe_source::ProbeSource;
 use std::collections::BTreeMap;
 use visual::overlay::Ui2dFrame;
+use visual::pause_menu::journal::{Curtain, Journal};
 use visual::world_menu::{self, Kind, Screen};
 use visual::{field_command_menu, hud, menu_screen};
 
@@ -23,12 +24,22 @@ const RECORDS: usize = 0x3db4;
 /// to write to the save: the camp's tick holds no area.
 static FLAGS_SET: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
 
+/// A row screen left for the journal (its Triangle): its signal and the
+/// cursor the menu queue keeps (FUN_1402e4ec0), for the screen to come back
+/// when the journal closes.
+static RESUME: std::sync::Mutex<Option<(i32, usize)>> = std::sync::Mutex::new(None);
+
+/// The journal kind a terminal's Triangle opens (FUN_1402e4930(3)).
+const JOURNAL_KIND: u8 = 3;
+
 /// A screen up: its 2LD and its image sheets.
 pub struct WorldMenuUp {
     pub menu: menu_screen::Menu2ld,
     pub sheets: Vec<Option<usize>>,
     pub screen: Screen,
     pub signal: i32,
+    /// The world the screen was opened in (DAT_140717008), for the journal.
+    pub world: i32,
 }
 
 /// The 2LD, its image sheets and the world bar's texts.
@@ -52,6 +63,7 @@ fn load(
     file: &str,
     bar: &str,
     ids: &[u16],
+    sys: &[u16],
     frame: &mut Ui2dFrame,
     images: &mut Assets<Image>,
 ) -> Result<Loaded, String> {
@@ -89,7 +101,42 @@ fn load(
     .into_iter()
     .map(Option::unwrap_or_default)
     .collect::<Vec<_>>();
-    Ok((menu, sheets, ids.iter().copied().zip(texts).collect()))
+    let mut texts: BTreeMap<u16, Vec<u8>> = ids.iter().copied().zip(texts).collect();
+    // sys.bar texts (FUN_1403ad9a0 with the high bit set) under their full
+    // ids.
+    if !sys.is_empty() {
+        let found = library
+            .find("msg/us/sys.bar")
+            .ok_or("msg/us/sys.bar is not in the installed packages")?;
+        let got = hud::load_messages_optional(
+            source,
+            found.index,
+            found.ordinal,
+            found.name_hash,
+            &sys.iter().map(|&i| u32::from(i)).collect::<Vec<_>>(),
+        )
+        .map_err(|e| e.to_string())?;
+        for (&id, t) in sys.iter().zip(got) {
+            texts.insert(id, t.unwrap_or_default());
+        }
+    }
+    Ok((menu, sheets, texts))
+}
+
+/// `KH2RW_TOUR_RECORDS=<index>:<state>:<value>,...`: minigame records the
+/// screen and the journal it opens see, for a tour with no save behind them.
+fn tour_records(records: &mut [(u8, u32)]) {
+    let Some(v) = visual::env::var("KH2RW_TOUR_RECORDS") else {
+        return;
+    };
+    for r in v.split(',') {
+        let mut p = r.split(':').map(|x| x.trim().parse::<u32>().ok());
+        if let (Some(Some(i)), Some(Some(st)), Some(Some(val))) = (p.next(), p.next(), p.next())
+            && let Some(slot) = records.get_mut(i as usize)
+        {
+            *slot = (st as u8, val);
+        }
+    }
 }
 
 /// The row screen for a name; the job board follows the area.
@@ -126,8 +173,15 @@ pub fn open(
     let Some(signal) = game.world_signals.world_menu_wanted else {
         return;
     };
-    // FUN_1401515c0: nothing opens over another menu.
-    if c.menu_up() {
+    // FUN_1401515c0: nothing opens over another menu. Back from the
+    // journal, the screen opens under the lifting curtain (FUN_14030ff30's
+    // menu-queue branch).
+    let resuming = RESUME
+        .lock()
+        .is_ok_and(|r| r.is_some_and(|(s, _)| s == signal));
+    let only_curtain =
+        c.open.is_none() && c.shop.is_none() && c.world_menu.is_none() && c.journal.is_none();
+    if c.menu_up() && !(resuming && only_curtain) {
         return;
     }
     game.world_signals.world_menu_wanted = None;
@@ -142,7 +196,7 @@ pub fn open(
         menu_flags: (0..0xe0)
             .map(|f| progress.is_some_and(|p| p.world.menu_flag(f)))
             .collect(),
-        story_flags: [0x4040u32, 0x4042, 0x4043, 0x4049]
+        story_flags: [0x4040u32, 0x4042, 0x4043, 0x4049, world_menu::SHOW_ALL]
             .into_iter()
             .filter(|&f| progress.is_some_and(|p| p.test(f)))
             .collect(),
@@ -162,23 +216,34 @@ pub fn open(
     for (k, b) in state.seen.iter_mut().enumerate() {
         *b = game.save.base.u8_at(SEEN + k);
     }
-    state.records = (0..9)
+    if resuming && let Ok(mut r) = RESUME.lock() {
+        state.resume_cursor = r.take().map(|(_, cursor)| cursor);
+    }
+    state.records = (0..16)
         .map(|i| {
             let at = RECORDS + 8 * i;
             (game.save.base.u8_at(at), game.save.base.u32_at(at + 4))
         })
         .collect();
-    let (file, bar, ids) = match kind {
+    tour_records(&mut state.records);
+    let (file, bar, ids, sys) = match kind {
         Kind::Rows(name) => {
             let Some(spec) = row_spec(name, area.as_deref()) else {
                 return;
             };
-            (spec.file, spec.bar, world_menu::messages(spec))
+            (
+                spec.file,
+                spec.bar,
+                world_menu::messages(spec),
+                world_menu::sys_messages(spec),
+            )
         }
-        Kind::Ship => ("ca_na.2ld", "ca", world_menu::ship_messages()),
-        Kind::Pages => ("al_ca.2ld", "al", world_menu::pages_messages()),
+        Kind::Ship => ("ca_na.2ld", "ca", world_menu::ship_messages(), Vec::new()),
+        Kind::Pages => ("al_ca.2ld", "al", world_menu::pages_messages(), Vec::new()),
     };
-    let (menu, sheets, texts) = match load(&source, file, bar, &ids, &mut frame, &mut images) {
+    let world = area.as_deref().map_or(2, |a| i32::from(a.current.world));
+    let loaded = load(&source, file, bar, &ids, &sys, &mut frame, &mut images);
+    let (menu, sheets, texts) = match loaded {
         Ok(v) => v,
         Err(e) => {
             game.event(serde_json::json!({"event":"world_menu_refused","signal":signal,"error":e}));
@@ -202,7 +267,8 @@ pub fn open(
     };
     let tick = game.tick;
     game.event(
-        serde_json::json!({"event":"world_menu_open","tick":tick,"signal":signal,"file":file}),
+        serde_json::json!({"event":"world_menu_open","tick":tick,"signal":signal,"file":file,
+            "resumed":resuming}),
     );
     play(&mut audio, &mut game, &sounds);
     c.world_menu = Some(WorldMenuUp {
@@ -210,7 +276,62 @@ pub fn open(
         sheets,
         screen,
         signal,
+        world,
     });
+}
+
+/// The journal a screen opened has closed: the screen is wanted again
+/// (FUN_14030ff30 on the menu queue's return). False when no screen left
+/// for it.
+pub fn journal_closed(game: &mut Game) -> bool {
+    let Some((signal, _)) = RESUME.lock().ok().and_then(|r| *r) else {
+        return false;
+    };
+    game.world_signals.world_menu_wanted = Some(signal);
+    true
+}
+
+/// A row screen's Triangle (FUN_14030ecd0's -6): the curtain comes down
+/// over the screen (FUN_14031adc0); once it holds black the screen's
+/// sprites go (FUN_14030fad0) and the journal opens as kind 3 on its
+/// Minigames page.
+fn to_journal(c: &mut CampRes, game: &mut Game, audio: &mut Audio, cursor: usize) {
+    let tick = game.tick;
+    let Some(j) = c.journal_source.as_ref() else {
+        if let Some(up) = c.world_menu.as_mut() {
+            up.screen.journal_refused();
+        }
+        game.event(serde_json::json!({"event":"world_menu_journal_refused","tick":tick}));
+        return;
+    };
+    match &c.curtain {
+        None => {
+            c.curtain = Some(Curtain::cover(&j.curtain.layout));
+            return;
+        }
+        Some(cur) if !cur.covered() => return,
+        Some(_) => {}
+    }
+    let Some(up) = c.world_menu.take() else {
+        return;
+    };
+    for (k, &b) in up.screen.state().seen.iter().enumerate() {
+        game.save.base.set_u8(SEEN + k, b);
+    }
+    if let Ok(mut r) = RESUME.lock() {
+        *r = Some((up.signal, cursor));
+    }
+    let j = c.journal_source.as_ref().expect("journal source");
+    let mut data = super::camp_menu::journal_data(c, j, JOURNAL_KIND, up.world, game.tours.journal);
+    if visual::env::var("KH2RW_TOUR_RECORDS").is_some() && data.minigame_records.len() < 16 {
+        data.minigame_records.resize(16, (0, 0));
+    }
+    tour_records(&mut data.minigame_records);
+    let (opened, sounds) = Journal::open(&j.book.layout, data);
+    game.event(serde_json::json!({"event":"journal_open","tick":tick,
+        "kind":JOURNAL_KIND,"state":opened.state,"from_signal":up.signal,"cursor":cursor}));
+    c.journal = Some(opened);
+    play(audio, game, &sounds);
 }
 
 fn play(audio: &mut Audio, game: &mut Game, sounds: &[u32]) {
@@ -233,12 +354,28 @@ pub fn tick(c: &mut CampRes, game: &mut Game, audio: &mut Audio) -> bool {
     let Some(up) = c.world_menu.as_mut() else {
         return false;
     };
-    let sounds = up
-        .screen
-        .frame(&up.menu.layout, c.pad.pressed, c.pad.repeat);
+    // Under the curtain (to the journal, or lifting on the way back) the
+    // list takes no press (DAT_140beef98).
+    let (pressed, repeat) = if c.curtain.is_some() {
+        (0, 0)
+    } else {
+        (c.pad.pressed, c.pad.repeat)
+    };
+    let sounds = up.screen.frame(&up.menu.layout, pressed, repeat);
     // The field is paused: the screen's frame keeps the clock (as the shop's).
     game.tick += 1;
     play(audio, game, &sounds);
+    // The camp's tick, which runs the curtain, stops here while a screen is up.
+    if let (Some(cur), Some(j)) = (c.curtain.as_mut(), c.journal_source.as_ref()) {
+        cur.update(&j.curtain.layout);
+        if cur.dead {
+            c.curtain = None;
+        }
+    }
+    if let Some(cursor) = up.screen.journal_wanted() {
+        to_journal(c, game, audio, cursor);
+        return true;
+    }
     if up.screen.done() {
         let Some(up) = c.world_menu.take() else {
             return false;
