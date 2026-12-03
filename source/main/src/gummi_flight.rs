@@ -176,14 +176,18 @@ struct Flight {
     finished: bool,
     /// The clear sequence (gb::GOAL_EVENT) once the goal is reached; the
     /// goal effect's start and this tick's place ahead along the rail, for
-    /// `fx`; the fade-out's ticks so far (FUN_14020f580).
+    /// `fx`.
     goal: Option<gummi::goal::GoalEvent>,
     goal_effect_start: bool,
     goal_effect: Option<f32>,
     /// Hits on the ship whose effect (element 1) the next `fx` tick starts
     /// (FUN_1401fd1e0 on the hit's flag 1).
     ship_hit_effects: u32,
-    fade_out: Option<f32>,
+    /// The goal's task (FUN_140231aa0) and the screen fader both it and
+    /// the clear sequence start, with this tick's cover opacity.
+    goal_task: Option<gummi::goal::GoalTask>,
+    fader: Option<gummi::goal::Fader>,
+    fade: f32,
     /// `--wm <arg>`...: the world map's own arguments, handed back with the
     /// result when the flight ends.
     back: Vec<String>,
@@ -613,9 +617,6 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         f.ship.guard_for_goal();
         f.goal = Some(gummi::goal::GoalEvent::default());
     }
-    if let Some(t) = f.fade_out.as_mut() {
-        *t += 1.;
-    }
     if let Some(mut goal) = f.goal {
         for step in goal.tick(1.) {
             use gummi::goal::Step;
@@ -629,13 +630,18 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
                     f.goal_effect = Some(ahead);
                     continue;
                 }
-                // [Not built] the goal HUD task (FUN_140231aa0).
-                // FUN_1401ffc00 also stops the score (FUN_140207ac0).
+                // FUN_1401ffc00 also stops the score (FUN_140207ac0); the
+                // goal's task starts unless one runs.
                 Step::ShipGoal => {
                     f.ship.reach_goal();
                     f.score.stopped = true;
+                    if f.goal_task.is_none() {
+                        f.goal_task = Some(gummi::goal::GoalTask::default());
+                    }
                 }
-                Step::FadeOut => f.fade_out = Some(0.),
+                Step::FadeOut => {
+                    f.fader = Some(gummi::goal::Fader::white_out(gummi::goal::FADE_TICKS));
+                }
                 Step::Result => f.finished = true,
             }
             f.log
@@ -645,9 +651,13 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
                 "medal_best":f.medal.best}));
         }
         f.goal = Some(goal);
-        if f.finished {
-            return;
-        }
+    }
+    goal_task(f);
+    if let Some(fader) = f.fader.as_mut() {
+        f.fade = fader.tick(1.);
+    }
+    if f.finished {
+        return;
     }
     // The stage plays (state 2): one unit a frame.
     f.progress += 1.;
@@ -1075,7 +1085,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 goal_effect_start: false,
                 goal_effect: None,
                 ship_hit_effects: 0,
-                fade_out: None,
+                goal_task: None,
+                fader: None,
+                fade: 0.,
                 back,
                 root,
                 manifest,
@@ -1119,21 +1131,54 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     ))
 }
 
-/// The clear sequence's fade-out (FUN_14020f580(60, 0, 1)) as a black
-/// layer over the flight. [I] The alpha rises in a straight line over the
-/// 60 ticks; the gummi fade's own curve (DAT_140af73c0) is not read.
+/// The screen fader's cover (FUN_14020f630): a white layer over the whole
+/// flight at the fader's opacity.
 fn draw_fade(
     flight: Res<Flight>,
     frame: Option<ResMut<visual::overlay::Ui2dFrame>>,
     mut images: ResMut<Assets<Image>>,
     mut white: Local<Option<usize>>,
 ) {
-    let (Some(t), Some(mut frame)) = (flight.fade_out, frame) else {
+    let (true, Some(mut frame)) = (flight.fader.is_some() && flight.fade > 0., frame) else {
         return;
     };
     let w = *white.get_or_insert_with(|| frame.add_sheet(&mut images, vec![255; 4], [1, 1], 1.));
-    let alpha = (t / gummi::goal::FADE_TICKS).clamp(0., 1.);
-    frame.fill(w, [0., 0., 0., alpha]);
+    frame.fill(w, [1., 1., 1., flight.fade.clamp(0., 1.)]);
+}
+
+/// The goal's task (FUN_140231c20): the screen fades out to white over 10
+/// ticks; then the enemies' shots in flight (FUN_1401f6050) and every enemy
+/// (FUN_140212ee0(0), destroyed at once, not counted) go, and the screen
+/// fades back in over 60 ticks.
+fn goal_task(f: &mut Flight) {
+    use gummi::goal::{Fader, TaskStep};
+    let Some(task) = f.goal_task.as_mut() else {
+        return;
+    };
+    let Some(step) = task.tick(1.) else {
+        return;
+    };
+    let mut removed = 0;
+    let shots = f.enemy_flying.len();
+    match step {
+        TaskStep::FlashOut => f.fader = Some(Fader::white_out(gummi::goal::FLASH_OUT_TICKS)),
+        TaskStep::Clear => {
+            f.enemy_flying.clear();
+            for e in &mut f.script.enemies {
+                if !e.destroyed() && !e.gone {
+                    e.gone = true;
+                    removed += 1;
+                }
+            }
+            f.scripted.clear();
+            f.fader = Some(Fader::white_in(gummi::goal::FLASH_IN_TICKS));
+        }
+        TaskStep::End => {}
+    }
+    let tick = f.tick;
+    f.log
+        .push(serde_json::json!({"event":"gummi_goal_task","tick":tick,
+        "step":format!("{step:?}"),"enemies_removed":removed,"shots_removed":shots}));
 }
 
 /// Unattended runs hold the clock for the first frames so the first

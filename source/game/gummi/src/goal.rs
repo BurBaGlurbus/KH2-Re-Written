@@ -10,7 +10,7 @@
 //!   (FUN_140210d30): its place is (0, 0, `ahead`) in the frame, its turn the
 //!   frame's, its scale 0.5; `ahead` falls by 20 a tick.
 //! - State 1, after 60 ticks: the ship takes its goal state (FUN_1401ffc00:
-//!   state 3) and the goal's HUD task starts (FUN_140231aa0).
+//!   state 3) and the goal's task starts (FUN_140231aa0, [`GoalTask`]).
 //! - State 2, when the timer passes 120 (it is not restarted on leaving
 //!   state 1, so 60 ticks after the ship's goal): the screen fades out over
 //!   60 ticks (FUN_14020f580).
@@ -104,5 +104,96 @@ impl GoalEvent {
     /// The result screen has taken over (state 4).
     pub fn done(&self) -> bool {
         self.state >= 4
+    }
+}
+
+/// FUN_140231c20's waits: the white flash's fade-out (DAT_140623bb4) and the
+/// fade back in (DAT_140623bd4).
+pub const FLASH_OUT_TICKS: f32 = 10.;
+pub const FLASH_IN_TICKS: f32 = 60.;
+
+/// What a tick of the goal's task asks of the flight.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TaskStep {
+    /// The screen fades out to white over [`FLASH_OUT_TICKS`].
+    FlashOut,
+    /// The enemies' shots (FUN_1401f6050) and every enemy (FUN_140212ee0(0))
+    /// are removed, and the screen fades back in over [`FLASH_IN_TICKS`].
+    Clear,
+    /// The task has ended (its flag DAT_140af95e0 is cleared).
+    End,
+}
+
+/// The goal's task (FUN_140231aa0 starts FUN_140231c20 once; DAT_140af95e0
+/// keeps a second from starting): a white flash that hides the enemies'
+/// removal.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct GoalTask {
+    stage: u8,
+    timer: f32,
+}
+
+impl GoalTask {
+    /// One run of the task, `dt` ticks after the last.
+    pub fn tick(&mut self, dt: f32) -> Option<TaskStep> {
+        let step = match self.stage {
+            0 => {
+                self.stage = 1;
+                return Some(TaskStep::FlashOut);
+            }
+            1 if self.timer + dt >= FLASH_OUT_TICKS => TaskStep::Clear,
+            2 if self.timer + dt >= FLASH_IN_TICKS => TaskStep::End,
+            1 | 2 => {
+                self.timer += dt;
+                return None;
+            }
+            _ => return None,
+        };
+        self.stage += 1;
+        self.timer = 0.;
+        Some(step)
+    }
+
+    pub fn done(&self) -> bool {
+        self.stage >= 3
+    }
+}
+
+/// The flight's screen fader: entry 0 of the set FUN_14020f3b0 updates
+/// (DAT_140af73c0: its length, ticks so far and in/out flags). Each start
+/// (FUN_14020f4f0 in, FUN_14020f580 out; both white) restarts it from 0.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fader {
+    pub length: f32,
+    pub t: f32,
+    /// Flag 1: fading in (the cover goes); otherwise flag 2, out.
+    pub fading_in: bool,
+}
+
+impl Fader {
+    pub fn white_out(length: f32) -> Self {
+        Fader {
+            length,
+            t: 0.,
+            fading_in: false,
+        }
+    }
+
+    pub fn white_in(length: f32) -> Self {
+        Fader {
+            length,
+            t: 0.,
+            fading_in: true,
+        }
+    }
+
+    /// One update: the time moves on (held at the length) and the cover's
+    /// opacity is `1 - cos(t / length * π/2)` (DAT_140623ab0), turned over
+    /// when fading in. The cover is drawn at that × 128 (DAT_140585c80) of
+    /// the PS2's alpha, so 1 is opaque.
+    pub fn tick(&mut self, dt: f32) -> f32 {
+        self.t = (self.t + dt).min(self.length);
+        let v = 1. - (self.t / self.length * std::f32::consts::FRAC_PI_2).cos();
+        if self.fading_in { 1. - v } else { v }
     }
 }
