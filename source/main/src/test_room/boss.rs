@@ -2331,6 +2331,8 @@ pub fn mission_tick(
             "eye":view.eye.to_array(),"target":view.target.to_array(),"roll":view.roll,
             "fov":view.fov,"blur":blur.map(|b| b.0),"overlays":format!("{frames:?}")}));
     }
+    // A fighter's object camera, under the mission's overlays.
+    let camera = camera.or(fighter_camera(&mut game, &mut gallery));
     game.screen_state.overlay_camera = camera;
     game.screen_state.overlay_blur = blur;
     for (which, tag, frame) in tag_log {
@@ -2417,6 +2419,96 @@ fn reserved_signals(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) 
     team.reserved
         .retain(|r| !fired.iter().any(|&(code, _)| code == r.code));
     game.world_signals.mission_signals.extend(fired);
+}
+
+/// The object cameras the fighters' scripts start (1:157 / 1:164 / 1:219):
+/// FUN_1403db2f0 makes the event `name` of the object's archive the current
+/// one, based on the object the call names (FUN_1403ad270), and a new one
+/// ends the one before (FUN_1403ad2d0). They play as the summon's do
+/// (`summon::start_cameras`). Returns the view while one runs.
+fn fighter_camera(
+    game: &mut Game,
+    gallery: &mut enemy_gallery::EnemyGallery,
+) -> Option<OverlayView> {
+    let tick = game.tick;
+    let sora = (
+        game.sora.player.yaw,
+        Vec3::from_array(game.sora.player.position),
+    );
+    // Where a script's object stands and faces: Sora, or an object of the
+    // fighter's world.
+    let frame = |brain: &enemy_script::ScriptBrain, id: u32| {
+        if id == enemy::world::PLAYER_OBJECT {
+            return Some(sora);
+        }
+        let (at, yaw) = brain.object_frame(id)?;
+        Some((yaw, Vec3::from_array(at)))
+    };
+    let mut starts = Vec::new();
+    for a in &mut gallery.actors {
+        let actor = a.id;
+        let Some(brain) = enemy_battle::fighter_brain(a) else {
+            continue;
+        };
+        for start in std::mem::take(&mut brain.cameras) {
+            let base = start
+                .base
+                .and_then(|id| frame(brain, id).map(|(yaw, at)| (id, yaw, at)));
+            starts.push((actor, start, base));
+        }
+    }
+    for (actor, start, base) in starts {
+        let source = gallery.source.clone();
+        let events = gallery.camera_events.entry(start.entry).or_insert_with(|| {
+            super::enemy_prepare::objects(&source)
+                .ok()
+                .and_then(|objects| {
+                    let o = objects.iter().find(|o| o.object_id == start.entry)?;
+                    let model = String::from_utf8_lossy(&o.model_name).into_owned();
+                    Some(super::object_camera::archive_events(
+                        &source,
+                        model.trim_end_matches(char::from(0)),
+                    ))
+                })
+                .unwrap_or_default()
+        });
+        let started = events
+            .iter()
+            .find(|(n, _)| *n == start.name)
+            .and_then(|(_, b)| super::object_camera::Running::start(b, start.name, base));
+        let name = String::from_utf8_lossy(&start.name)
+            .trim_end_matches(char::from(0))
+            .to_string();
+        game.event(
+            serde_json::json!({"event":"fighter_camera","tick":tick,"actor":actor,
+            "entry":start.entry,"name":name,"base":start.base,"started":started.is_some(),
+            "follows":started.as_ref().map(|c| c.follows()),
+            "at":base.map(|b| b.2.to_array()),"yaw":base.map(|b| b.1)}),
+        );
+        if let Some(c) = started {
+            gallery.fighter_camera = Some((actor, c));
+        }
+    }
+    let (actor, c) = gallery.fighter_camera.as_mut()?;
+    let actor = *actor;
+    let at = c.base.and_then(|id| {
+        gallery
+            .actors
+            .iter_mut()
+            .find(|a| a.id == actor)
+            .and_then(enemy_battle::fighter_brain)
+            .and_then(|b| frame(b, id))
+            .map(|f| f.1)
+    });
+    let step =
+        crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.battle_rules.game_speed;
+    let view = c.tick(step, at, sora);
+    if !c.is_running() {
+        gallery.fighter_camera = None;
+        game.event(serde_json::json!({"event":"fighter_camera_end","tick":tick,"actor":actor}));
+        return None;
+    }
+    view
 }
 
 /// The floor a script set on the player's HP pool (1:231), or 0.

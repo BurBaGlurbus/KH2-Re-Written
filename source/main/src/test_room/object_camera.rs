@@ -29,8 +29,11 @@ use super::boss::{Overlay, OverlayView};
 use bevy::prelude::*;
 use data::{bar, probe_source::ProbeSource};
 
+/// An object archive's type-22 entries (events): each one's name and bytes.
+pub type ArchiveEvents = Vec<([u8; 4], Vec<u8>)>;
+
 /// The type-22 entries (events) of an object's archive, by name.
-pub fn archive_events(source: &ProbeSource, model: &str) -> Vec<([u8; 4], Vec<u8>)> {
+pub fn archive_events(source: &ProbeSource, model: &str) -> ArchiveEvents {
     let Ok(bytes) = super::enemy_prepare::read(source, &format!("obj/{model}.a.us")) else {
         return Vec::new();
     };

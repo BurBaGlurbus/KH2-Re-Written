@@ -349,6 +349,12 @@ pub struct EnemyGallery {
     pending: Vec<Request>,
     garbage: Vec<(u64, Entity)>,
     location: Option<(Entity, Option<(u8, u8)>)>,
+    /// The object camera a fighter's script started (1:157 / 1:164 /
+    /// 1:219) while it plays: the actor and the event (`boss::fighter_camera`).
+    pub fighter_camera: Option<(u64, super::object_camera::Running)>,
+    /// The type-22 events of the object archives those cameras came from,
+    /// by object entry, read once.
+    pub camera_events: std::collections::HashMap<u32, super::object_camera::ArchiveEvents>,
 }
 
 impl EnemyGallery {
@@ -373,6 +379,8 @@ impl EnemyGallery {
             pending: Vec::new(),
             garbage: Vec::new(),
             location: None,
+            fighter_camera: None,
+            camera_events: std::collections::HashMap::new(),
         }
     }
 
