@@ -981,6 +981,14 @@ pub struct Overlay {
     /// `SeqCameraCollision` (opcode 0x46, FUN_1402d34a0): the camera is
     /// kept out of the map.
     collision: bool,
+    /// `SeqObjCamera` (opcode 0x31) mode 0's frame (FUN_1402d26f0): once the
+    /// event reaches it, DAT_140b64fa0 is set and the event's end
+    /// (FUN_1402cc0b0 -> FUN_140177f20(1)) keeps its last view for the
+    /// field camera (FUN_140166100 takes it as its current view and eases
+    /// on from there).
+    object_camera: Option<f32>,
+    /// The last view it showed.
+    last_view: Option<OverlayView>,
     frame: Option<f32>,
     /// FUN_140406a90's base: the anchor's scene yaw, taken once as the
     /// overlay starts (states 3 / 4 copy the object's matrix), and its
@@ -1101,7 +1109,21 @@ impl Overlay {
         if let Some(f) = self.frame.as_mut() {
             *f += step;
         }
-        self.camera()
+        let view = self.camera();
+        if view.is_some() {
+            self.last_view = view;
+        }
+        view
+    }
+
+    /// The view the field camera comes back from as the event ends: its
+    /// last one, when it has a camera and its frame passed an op 0x31 of
+    /// mode 0 ([I] DAT_140728440, which keeps the flag off, taken as
+    /// clear). None: the field camera takes over where it is.
+    pub fn hand_over(&self) -> Option<OverlayView> {
+        let at = self.object_camera?;
+        self.frame.filter(|f| *f >= at)?;
+        self.last_view
     }
 
     /// Whether it still runs (its frame short of its EndFrame).
@@ -1172,6 +1194,10 @@ impl Overlay {
                 speeds.push((f32::from(frame), speed));
             }
         }
+        let object_camera = commands.iter().find_map(|c| match *c {
+            data::event_script::Command::ObjectCamera { frame, mode: 0 } => Some(f32::from(frame)),
+            _ => None,
+        });
         let countdown = commands.iter().find_map(|c| match *c {
             data::event_script::Command::Countdown { frame } => Some(f32::from(frame)),
             _ => None,
@@ -1182,6 +1208,8 @@ impl Overlay {
             speeds,
             blur: crate::cutscene::blur::Blur::switches(&commands),
             collision,
+            object_camera,
+            last_view: None,
             frame: None,
             anchor: None,
             tags,

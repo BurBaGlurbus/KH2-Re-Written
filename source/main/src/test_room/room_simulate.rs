@@ -2193,6 +2193,20 @@ fn camera_tick(
     if std::mem::take(&mut game.screen_state.camera_warp) {
         rig.camera.warp = true;
     }
+    // A limit's camera event ended with op 0x31 (FUN_140177f20(1)): the
+    // follow camera's current eye and look point become the event's last
+    // view, and it eases on from there (FUN_140166100). [Not built] The
+    // view's other two words (+0x28 / +0x2c).
+    if game.limits.limit_event.is_none()
+        && let Some(v) = game.screen_state.limit_camera
+    {
+        rig.camera.eye = to_world(v.eye.to_array());
+        rig.camera.look_at = to_world(v.target.to_array());
+        game.event(
+            serde_json::json!({"event":"limit_camera_hand_over","tick":tick,
+            "eye":v.eye.to_array(),"target":v.target.to_array()}),
+        );
+    }
     let CameraRig {
         camera: follow,
         collision,

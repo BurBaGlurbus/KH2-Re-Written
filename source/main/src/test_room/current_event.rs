@@ -134,10 +134,13 @@ pub fn start_limit_camera(
 
 /// One frame of the limit's camera event: its frame advances at the event
 /// rate (30 a second) times the game speed and its camera takes the view
-/// (`camera_control`) until its EndFrame. [Not built] Op 0x31's mode 0
-/// (FUN_1402d26f0 sets DAT_140b64fa0; FUN_1402cc0b0 then ends the event
-/// with FUN_140177f20(1), which keeps the event's last view for the field
-/// camera to come back from): the field camera takes over at once.
+/// (`camera_control`) until its EndFrame. Op 0x31's mode 0 (FUN_1402d26f0
+/// sets DAT_140b64fa0; FUN_1402cc0b0 then ends the event with
+/// FUN_140177f20(1)): on the tick it ends, `limit_camera` holds the
+/// event's last view ([`boss::Overlay::hand_over`]) with no event left, and
+/// the follow camera's update takes it as its current view
+/// (`room_simulate::camera_tick`, FUN_140166100); without one the field
+/// camera takes over where it is.
 /// Op 0x3C (an effect sequence) does nothing here, as in the game: the
 /// limit's camera request (FUN_1403d8cf0 -> FUN_1403abdc0) leaves the
 /// record's effect container (+0x10) empty, and FUN_1402dac90 starts
@@ -156,6 +159,7 @@ fn limit_camera_tick(game: &mut Game) {
     let focus = o.focus_depth();
     game.screen_state.limit_camera = view;
     if !running {
+        game.screen_state.limit_camera = o.hand_over();
         game.limits.limit_event = None;
         game.current_event.limit_camera = false;
         game.event(serde_json::json!({"event":"limit_camera_end","tick":tick}));
