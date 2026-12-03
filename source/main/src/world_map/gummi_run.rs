@@ -96,9 +96,9 @@ pub(super) fn open_gummi_result(
     ));
 }
 
-/// The Gummi menu for one tick; true while it is up. [Not built] The leave
-/// window (0x4ab0) isn't drawn, so World Map returns at once; ship select
-/// and the editor end the run as the route did before.
+/// The Gummi menu for one tick; true while it is up. World Map asks in the
+/// leave window (0x4ab0) first. [Not built] Ship select and the editor end
+/// the run as the route did before.
 pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
     // [Tour aid] KH2RW_GUMMI_KEYS=<tick>:<pad bits>,...: pressed then.
     let extra = visual::env::var("KH2RW_GUMMI_KEYS").map_or(0, |v| {

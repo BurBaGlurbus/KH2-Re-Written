@@ -8,6 +8,8 @@ pub mod pad {
     pub const CANCEL: u64 = 0x8;
     pub const UP: u64 = 0x10;
     pub const DOWN: u64 = 0x20;
+    pub const LEFT: u64 = 0x40;
+    pub const RIGHT: u64 = 0x80;
 }
 
 /// The menu's sound ids: bank × 1000 + entry, so 0xf3689 is se997 #1
@@ -86,6 +88,59 @@ pub fn top_choice(row: usize, level1_cleared: bool, blueprints: bool) -> TopChoi
         1 => TopChoice::Editor { blueprints },
         _ => TopChoice::WorldMap,
     }
+}
+
+/// The leave window's question (FUN_14024e4e0: FUN_140275a40(window,
+/// 0x4ab0, 0, 1, 0x80)) and its two answers (DAT_1405b7668), in row order:
+/// "No" (0x49ee), then "Yes" (0x49ed).
+pub const LEAVE_TEXT: u32 = 0x4ab0;
+pub const ALERT_ANSWERS: [u32; 2] = [0x49ee, 0x49ed];
+/// The cursor value the window opens on (its 4th argument): 1, "No".
+pub const LEAVE_START: usize = 1;
+
+/// What a frame of the two-answer window ended in (FUN_140275950).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Alert {
+    None,
+    /// Decided on cursor 0 ("Yes") or 1 ("No").
+    Decide(usize),
+    Cancel,
+}
+
+/// The row the cursor value stands on (FUN_140275c00): row `rows - 1 -
+/// cursor`, so cursor 0 is the last row ("Yes") and 1 the first ("No").
+pub fn alert_row(cursor: usize, rows: usize) -> usize {
+    rows - 1 - cursor
+}
+
+/// FUN_140275950 for a two-answer window: Left takes the cursor down (to
+/// "Yes") and Right up, each wrapping on a fresh press only; then decide
+/// gives the cursor and cancel gives 2. Also returns whether the cursor
+/// moved (its sound plays before a decide in the same frame).
+pub fn alert_step(cursor: &mut usize, pressed: u64, repeat: u64) -> (bool, Alert) {
+    let before = *cursor;
+    if repeat & pad::LEFT != 0 {
+        if *cursor >= 1 {
+            *cursor -= 1;
+        } else if pressed & pad::LEFT != 0 {
+            *cursor = 1;
+        }
+    } else if repeat & pad::RIGHT != 0 {
+        if *cursor < 1 {
+            *cursor += 1;
+        } else if pressed & pad::RIGHT != 0 {
+            *cursor = 0;
+        }
+    }
+    let moved = *cursor != before;
+    let end = if pressed & pad::DECIDE != 0 {
+        Alert::Decide(*cursor)
+    } else if pressed & pad::CANCEL != 0 {
+        Alert::Cancel
+    } else {
+        Alert::None
+    };
+    (moved, end)
 }
 
 /// The world map entrance a Gummi route returns to (FUN_140153160,

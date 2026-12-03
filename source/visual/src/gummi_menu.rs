@@ -5,7 +5,8 @@
 //! selected, the record's selected groups. Its text is drawn at the loop
 //! group's IS_ACTIVE anchor with that anchor's colour and the group's text
 //! size (FUN_140271900). The help window and the course banner stay up from
-//! screen to screen. [Not built] The 3D room, rows and carousel (G_MN100_BG,
+//! screen to screen. The top menu's "World Map" asks first in the leave
+//! window. [Not built] The 3D room, rows and carousel (G_MN100_BG,
 //! G_MN200_*): their camera and easing aren't traced, so the screens are
 //! drawn over black; the EX prompt's button glyph.
 use crate::field_command_menu::Font;
@@ -13,11 +14,11 @@ use crate::sprite_player::{self, Id, Sprites, Text};
 use crate::world_map_menu::Sheet;
 use data::gummi_table::{DigitStyle, MenuEntry, Transition};
 use data::menu_layout::{Layout, LayoutTask};
-use data::sprite_sequence::{Modifiers, Quad};
+use data::sprite_sequence::{AnimationGroup, Modifiers, Quad};
 use gummi::Mission;
 use gummi::menu::{
-    self as rules, LEVEL_PANELS, Step, TOP_CANCEL_ROW, TOP_ROWS, TopChoice, mission_pad,
-    mission_sound,
+    self as rules, ALERT_ANSWERS, Alert, LEAVE_START, LEAVE_TEXT, LEVEL_PANELS, Step,
+    TOP_CANCEL_ROW, TOP_ROWS, TopChoice, mission_pad, mission_sound,
 };
 use std::collections::HashMap;
 
@@ -74,6 +75,12 @@ const EX_TEXTS: [i32; 2] = [0x5014, 0x5015];
 /// The description's text changes this long into a level slide
 /// (DAT_140623bb4).
 const TEXT_DELAY: u32 = 10;
+/// The two-answer window's records (FUN_140275a40): ALERT_WINDOW,
+/// ALERT_PLATE (one per answer) and ALERT_CURSOR, at priorities from 0x80.
+const ALERT_WINDOW: usize = 0x238;
+const ALERT_PLATE: usize = 0x239;
+const ALERT_CURSOR: usize = 0x23a;
+const ALERT_PRIORITY: u32 = 0x80;
 
 /// One menu item: its sprite on its record's sequence, and the group to
 /// queue once the queued one has started.
@@ -105,8 +112,6 @@ impl Items {
         &mut self.sprites[seq]
     }
 
-    /// FUN_140271210: appear, then loop; `selected` uses the selected
-    /// groups after the plain appear (FUN_140274b00).
     fn open(
         &mut self,
         layout: &Layout,
@@ -115,6 +120,20 @@ impl Items {
         skin: Option<usize>,
         text: Vec<u8>,
         selected: bool,
+    ) -> usize {
+        self.open_at(layout, data, (entry, skin), text, selected, 1)
+    }
+
+    /// FUN_140271210: appear, then loop; `selected` uses the selected
+    /// groups after the plain appear (FUN_140274b00).
+    fn open_at(
+        &mut self,
+        layout: &Layout,
+        data: &GummiData,
+        (entry, skin): (usize, Option<usize>),
+        text: Vec<u8>,
+        selected: bool,
+        prio: u32,
     ) -> usize {
         let e = &data.entries[entry];
         let skin = &data.entries[skin.unwrap_or(entry)];
@@ -136,7 +155,7 @@ impl Items {
         t.keep_rgb = false;
         let id = self.sprites(seq_index).create(
             seq,
-            1,
+            prio,
             e.texture.max(0) as usize,
             first,
             group(queued).filter(|&q| q != first),
@@ -229,6 +248,23 @@ impl Items {
         let d = s.get_mut(cid);
         d.offset = [x, 0.];
         d.inherit_alpha = true;
+    }
+
+    /// FUN_140270e30 then FUN_1402718e0: item `k` follows `parent` at
+    /// `at` (same sequence only).
+    fn attach_at(&mut self, k: usize, parent: usize, at: [f32; 2]) {
+        self.attach(k, parent, at[0]);
+        let item = &self.list[k];
+        if item.seq == self.list[parent].seq {
+            self.sprites[item.seq].get_mut(item.id).offset = at;
+        }
+    }
+
+    /// The group item `k` plays now (FUN_140271470 reads its fields).
+    fn current<'a>(&self, layout: &'a Layout, k: usize) -> Option<&'a AnimationGroup> {
+        let item = &self.list[k];
+        let g = self.sprites[item.seq].get(item.id).player.group;
+        layout.sequences.get(item.seq)?.groups.get(g)
     }
 
     /// FUN_140270d60: straight to the selected or plain loop.
@@ -357,6 +393,110 @@ enum Screen {
     Mission(MissionScreen),
 }
 
+/// The two-answer window over the top menu (FUN_140275a40 with 0x4ab0,
+/// FUN_140275950 each frame, FUN_1402757f0 to close). It has items of its
+/// own so it draws over the menu's (priorities 0x80..0x82).
+struct LeaveWindow {
+    items: Items,
+    panel: usize,
+    /// The answers in row order ("No", "Yes").
+    rows: [usize; 2],
+    cursor_item: usize,
+    cursor: usize,
+    /// Closing, with its answer; the host waits for the items to go.
+    answer: Option<Alert>,
+}
+
+impl LeaveWindow {
+    /// The window's text on ALERT_WINDOW; each answer on an ALERT_PLATE
+    /// on it, the first at the window's group (+0x10, +0x14), the next a
+    /// plate's pitch (+0x20) along x; the cursor on the chosen plate.
+    fn open(layout: &Layout, data: &GummiData) -> Self {
+        let mut items = Items::default();
+        let text = data.text(LEAVE_TEXT as i32);
+        let panel = items.open_at(
+            layout,
+            data,
+            (ALERT_WINDOW, None),
+            text,
+            false,
+            ALERT_PRIORITY,
+        );
+        let (x, y) = items.current(layout, panel).map_or((0., 0.), |g| {
+            (g.light_position_x as f32, g.text_position_y as f32)
+        });
+        // FUN_140275a40 measures a plate opened for the purpose (its appear
+        // group) and frees it at once.
+        let pitch = data.entries.get(ALERT_PLATE).map_or(0., |e| {
+            group(e.normal[0])
+                .and_then(|g| {
+                    layout
+                        .sequences
+                        .get(e.sequence.max(0) as usize)?
+                        .groups
+                        .get(g)
+                })
+                .map_or(0., |g| g.text_position_x as f32)
+        });
+        let cursor = LEAVE_START;
+        let chosen = rules::alert_row(cursor, 2);
+        let rows = std::array::from_fn(|k| {
+            let text = data.text(ALERT_ANSWERS[k] as i32);
+            let row = items.open_at(
+                layout,
+                data,
+                (ALERT_PLATE, None),
+                text,
+                false,
+                ALERT_PRIORITY + 1,
+            );
+            items.attach_at(row, panel, [x + pitch * k as f32, y]);
+            row
+        });
+        let cursor_item = items.open_at(
+            layout,
+            data,
+            (ALERT_CURSOR, None),
+            Vec::new(),
+            false,
+            ALERT_PRIORITY + 2,
+        );
+        for (k, &row) in rows.iter().enumerate() {
+            items.select(layout, row, k == chosen);
+        }
+        items.attach_at(cursor_item, rows[chosen], [0.; 2]);
+        Self {
+            items,
+            panel,
+            rows,
+            cursor_item,
+            cursor,
+            answer: None,
+        }
+    }
+
+    /// FUN_140275c00: the chosen plate selected, the cursor on it.
+    fn show_cursor(&mut self, layout: &Layout) {
+        let chosen = rules::alert_row(self.cursor, 2);
+        for (k, &row) in self.rows.iter().enumerate() {
+            self.items.select(layout, row, k == chosen);
+        }
+        self.items
+            .attach_at(self.cursor_item, self.rows[chosen], [0.; 2]);
+    }
+
+    fn close(&mut self, layout: &Layout, answer: Alert) {
+        self.answer = Some(answer);
+        for k in [self.panel, self.rows[0], self.rows[1], self.cursor_item] {
+            self.items.close(layout, k);
+        }
+    }
+
+    fn gone(&self) -> bool {
+        (0..self.items.list.len()).all(|k| !self.items.alive(k))
+    }
+}
+
 /// The Gummi menu mode's screens 0 and 1 (FUN_14024e780 / FUN_14024e4e0
 /// top menu, FUN_14024ee90 / FUN_14024e9e0 mission select).
 pub struct GummiMenu {
@@ -372,6 +512,7 @@ pub struct GummiMenu {
     records: [[Mission; 3]; 2],
     route: u8,
     blueprints: bool,
+    leave: Option<LeaveWindow>,
 }
 
 impl GummiMenu {
@@ -402,6 +543,7 @@ impl GummiMenu {
             records,
             route,
             blueprints,
+            leave: None,
         };
         menu.open_top(layout, data);
         menu
@@ -516,6 +658,10 @@ impl GummiMenu {
         repeat: u64,
         out: &mut Vec<MenuEvent>,
     ) {
+        if self.leave.is_some() {
+            self.leave_tick(layout, rows, pressed, repeat, out);
+            return;
+        }
         let before = self.cursor;
         let moved = |menu: &mut Self, row: usize| {
             menu.items.select(layout, rows[before], false);
@@ -540,6 +686,13 @@ impl GummiMenu {
                 out.push(MenuEvent::Sound(rules::sound::DECIDE));
                 let cleared = self.records[0][0].cleared;
                 let choice = rules::top_choice(row, cleared, self.blueprints);
+                // World Map asks first; the menu stays under the window
+                // (FUN_14024e4e0's row 2).
+                if choice == TopChoice::WorldMap {
+                    self.leave = Some(LeaveWindow::open(layout, data));
+                    out.push(MenuEvent::Screen("leave"));
+                    return;
+                }
                 for k in rows {
                     self.items.close(layout, k);
                 }
@@ -567,6 +720,58 @@ impl GummiMenu {
                 }
             }
             Step::None => {}
+        }
+    }
+
+    /// The leave window's frame. "Yes" closes it, then the menu, towards
+    /// the world map; "No" and cancel close it and the top menu takes
+    /// input again (FUN_14024e4e0 after FUN_140275950). Each answer waits
+    /// for the window's items to go (FUN_1402757f0 with the task).
+    fn leave_tick(
+        &mut self,
+        layout: &Layout,
+        rows: [usize; 3],
+        pressed: u64,
+        repeat: u64,
+        out: &mut Vec<MenuEvent>,
+    ) {
+        let Some(w) = self.leave.as_mut() else {
+            return;
+        };
+        if let Some(answer) = w.answer {
+            if !w.gone() {
+                return;
+            }
+            self.leave = None;
+            if answer == Alert::Decide(0) {
+                for k in rows {
+                    self.items.close(layout, k);
+                }
+                self.items.close(layout, self.banner);
+                self.items.close(layout, self.help);
+                let choice = Choice::Top(TopChoice::WorldMap);
+                self.chosen = Some(choice);
+                out.push(MenuEvent::Chosen(choice));
+            } else {
+                out.push(MenuEvent::Screen("top"));
+            }
+            return;
+        }
+        let (moved, end) = rules::alert_step(&mut w.cursor, pressed, repeat);
+        if moved {
+            out.push(MenuEvent::Sound(rules::sound::MOVE));
+            w.show_cursor(layout);
+        }
+        match end {
+            Alert::Decide(_) => {
+                out.push(MenuEvent::Sound(rules::sound::DECIDE));
+                w.close(layout, end);
+            }
+            Alert::Cancel => {
+                out.push(MenuEvent::Sound(rules::sound::CANCEL));
+                w.close(layout, end);
+            }
+            Alert::None => {}
         }
     }
 
@@ -688,6 +893,9 @@ impl GummiMenu {
         }
         self.layout.update(layout, 1.);
         self.items.update(layout);
+        if let Some(w) = self.leave.as_mut() {
+            w.items.update(layout);
+        }
         out
     }
 
@@ -708,6 +916,9 @@ impl GummiMenu {
             }
         }
         out.extend(self.items.draw(layout, font));
+        if let Some(w) = &self.leave {
+            out.extend(w.items.draw(layout, font));
+        }
         out
     }
 
