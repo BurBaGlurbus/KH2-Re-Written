@@ -401,8 +401,10 @@ struct Slide {
     /// The course-4 drop ran (+0x208), and the motion Pooh follows with.
     dropped: bool,
     pooh_then: Option<u16>,
-    /// Where Pooh (0x65e) and the sled (0x661) are drawn, game space.
+    /// Where Pooh (0x65e) and the sled (0x661) are drawn, game space, and
+    /// Pooh's turn while he hangs from Sora's hand (scene).
     pooh: Option<[f32; 3]>,
+    pooh_turn: Option<Quat>,
     sled: Option<[f32; 3]>,
     /// The honey drops (PO07_PRIZE_L/M/S): (object, place, pod kind).
     drops: Vec<(u32, [f32; 3], u8)>,
@@ -480,6 +482,8 @@ struct Rescue {
     /// Game-space positions.
     sora: [f32; 3],
     pooh: [f32; 3],
+    /// Pooh's turn while he holds Sora's hand (scene).
+    pooh_turn: Option<Quat>,
     holding: bool,
     piglet: Option<[f32; 3]>,
     /// MGOarashiPiglet's drift (FUN_14055a050), set up from his MGIF row
@@ -565,9 +569,25 @@ fn request(game: &Game, share: f32) -> f32 {
 }
 /// FUN_14055f800: Pooh taking the hand is attached to Sora at bone 0x43
 /// (FUN_1403d9fe0), at no offset (FUN_14055ed70 / FUN_14055c5e0 zero his
-/// local place and turn him by DAT_1406057a0 = (-pi/2, -pi/2, 0) [the turn
-/// is not drawn]).
+/// local place and turn him by DAT_1406057a0 = (-pi/2, -pi/2, 0)).
 const RESCUE_HAND_BONE: usize = 0x43;
+/// DAT_1406057a0: Pooh's own turn under the hand (x, y, z).
+const POOH_HAND_TURN: [f32; 3] = [
+    -std::f32::consts::FRAC_PI_2,
+    -std::f32::consts::FRAC_PI_2,
+    0.,
+];
+
+/// Pooh's turn in the scene while he hangs from Sora's bone 0x43: the
+/// bone's turn, then his own (`POOH_HAND_TURN`, x first). Models share the
+/// scene's axes, so the game's flip cancels out. [I] The order of the
+/// local turn's axes.
+fn pooh_hand_turn(game: &Game) -> Option<Quat> {
+    let bone = super::drive_fx::sora_bone_matrix(game, RESCUE_HAND_BONE)?;
+    let (_, turn, _) = bone.to_scale_rotation_translation();
+    let [x, y, z] = POOH_HAND_TURN;
+    Some(turn * Quat::from_euler(EulerRot::ZYX, z, y, x)).filter(|q| q.is_finite())
+}
 /// The same attach point for the slide's Pooh (FUN_14055cd00).
 const POOH_HAND_BONE: usize = RESCUE_HAND_BONE;
 /// [I] Pooh's place beside Sora without a posed bone 0x43.
@@ -652,6 +672,7 @@ fn load_rescue(
         player: RescuePlayer::default(),
         sora: start,
         pooh: pooh.unwrap_or(start),
+        pooh_turn: None,
         holding: false,
         piglet,
         piglet_drift,
@@ -920,6 +941,7 @@ fn load_slide(
         dropped: false,
         pooh_then: None,
         pooh: None,
+        pooh_turn: None,
         sled: None,
         drops,
         hazards,
@@ -1840,6 +1862,7 @@ fn slide_tick(
                 None
             }
         };
+        s.pooh_turn = hand.and_then(|_| pooh_hand_turn(game));
         match hand.map(|p| to_world(p.to_array())) {
             Some(p) => {
                 s.pooh_lateral = along(p);
@@ -1872,6 +1895,7 @@ fn slide_tick(
         // Pooh off the sled is drawn at his place, his arc's height above
         // the floor (FUN_14055cfa0: -height in game y, along the frame's y).
         if let Some(off) = s.pooh_off.as_ref() {
+            s.pooh_turn = None;
             let p = floor(off.lateral);
             let y = [frame[1][0], frame[1][1], frame[1][2]];
             s.pooh = Some([
@@ -2123,7 +2147,9 @@ fn rescue_tick(
             game.event(serde_json::json!({"event":"blustery_rescue_mode","tick":tick,"mode":m}));
         }
     }
+    r.pooh_turn = None;
     if r.holding {
+        r.pooh_turn = pooh_hand_turn(game);
         r.pooh = super::drive_fx::sora_bone(game, RESCUE_HAND_BONE)
             .map(|p| to_world(p.to_array()))
             .unwrap_or([r.sora[0] + RESCUE_HAND[0], r.sora[1] + RESCUE_HAND[1], 0.]);
@@ -2674,11 +2700,23 @@ pub fn present(params: PresentParams) {
                 .map(|(p, _)| *p),
         );
     }
+    // Pooh hanging from Sora's hand turns with it (DAT_1406057a0).
+    let rescue_turn = pooh.rescue.as_ref().and_then(|r| r.pooh_turn);
+    let slide_turn = pooh.slide.as_ref().and_then(|s| s.pooh_turn);
+    let turn_of = |object: u32| {
+        match object {
+            RESCUE_POOH => rescue_turn,
+            SLIDE_POOH => slide_turn,
+            _ => None,
+        }
+        .unwrap_or(Quat::IDENTITY)
+    };
     let mut drawn = vec![false; balloons.len()];
     for (entity, part, mut transform) in &mut parts {
         match balloons.get(part.0) {
             Some(&(object, pos)) if object == part.1 => {
                 transform.translation = from_world(pos);
+                transform.rotation = turn_of(object);
                 drawn[part.0] = true;
             }
             _ => commands.entity(entity).despawn(),
@@ -2701,7 +2739,7 @@ pub fn present(params: PresentParams) {
                 RoomPart,
                 BalloonPart(i, object),
                 ChildOf(root.0),
-                Transform::from_translation(from_world(pos)),
+                Transform::from_translation(from_world(pos)).with_rotation(turn_of(object)),
                 Visibility::default(),
             ))
             .id();
@@ -2787,6 +2825,7 @@ pub fn present(params: PresentParams) {
             .find(|(_, h, _)| h.0 == key && h.1 == object)
         {
             tr.translation = from_world(pos);
+            tr.rotation = turn_of(object);
             for (part, mesh) in &anim_parts {
                 if part.0 != key {
                     continue;
@@ -2839,7 +2878,7 @@ pub fn present(params: PresentParams) {
                 RoomPart,
                 AnimHolder(key, object),
                 ChildOf(root.0),
-                Transform::from_translation(from_world(pos)),
+                Transform::from_translation(from_world(pos)).with_rotation(turn_of(object)),
                 Visibility::default(),
             ))
             .id();

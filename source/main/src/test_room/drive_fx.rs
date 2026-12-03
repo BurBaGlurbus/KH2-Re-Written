@@ -160,6 +160,14 @@ pub fn sora_bone(game: &Game, bone: usize) -> Option<Vec3> {
     Some(pose.root.transform_point3(m.w_axis.truncate()))
 }
 
+/// Sora's bone `bone`'s whole matrix in scene coordinates this frame (an
+/// object attached there turns with it).
+pub fn sora_bone_matrix(game: &Game, bone: usize) -> Option<Mat4> {
+    let pose = sora_pose(game);
+    let m = model_bone(game, &pose, bone)?;
+    Some(pose.root * m)
+}
+
 /// Sora's bone `bone` in model space this frame: the clip's whole skeleton,
 /// its HIT bones without one.
 fn model_bone(game: &Game, pose: &SoraPose, bone: usize) -> Option<Mat4> {
