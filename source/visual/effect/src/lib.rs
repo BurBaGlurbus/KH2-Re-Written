@@ -321,6 +321,10 @@ pub struct Instance {
     /// alpha ramp of a fade (FUN_1402bd190); an instance already running
     /// keeps stepping its frames.
     pub held: bool,
+    /// `effect_pause` (FUN_1402bed00, element +0xc bit 21): FUN_1402bd190
+    /// sets +0xc1 for it too, so it holds the start wait, but not a fade's
+    /// alpha ramp (that is held only by the stop bits).
+    pub paused: bool,
 }
 
 impl Instance {
@@ -368,6 +372,7 @@ impl Instance {
             fade: None,
             occluded: false,
             held: false,
+            paused: false,
         })
     }
 
@@ -480,7 +485,7 @@ impl Instance {
             self.colour[3] = level;
         }
         if self.wait > 0. {
-            if !self.held {
+            if !self.held && !self.paused {
                 self.wait -= 1.;
             }
             if self.wait > 0. {

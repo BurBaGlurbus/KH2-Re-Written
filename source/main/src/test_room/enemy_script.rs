@@ -2209,6 +2209,15 @@ impl ScriptBrain {
                         (41, Some(v)) => player::magic::Fx::Dir(key, v),
                         (44, _) => player::magic::Fx::LoopEnd(key),
                         (51 | 85, _) => player::magic::Fx::Kill(key),
+                        (66, _) => player::magic::Fx::Pause(key, words[0] != 0),
+                        (67, _) => match vector {
+                            Some([r, g, b]) => player::magic::Fx::Colour(
+                                key,
+                                [r, g, b, f32::from_bits(words[1])]
+                                    .map(|c| if c.is_nan() { 0. } else { c }),
+                            ),
+                            None => continue,
+                        },
                         // FUN_14041e270: frames as a float; 0 or less kills.
                         (52, _) => player::magic::Fx::Fade(key, f32::from_bits(words[0])),
                         _ => continue,

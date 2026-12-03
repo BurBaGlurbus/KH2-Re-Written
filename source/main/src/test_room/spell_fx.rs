@@ -644,6 +644,28 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                     r.instance.fade_out(frames);
                 }
             }
+            Fx::Pause(key, on) => {
+                for r in fx.running.iter_mut().filter(|r| r.key == key) {
+                    if r.instance.paused != on {
+                        log.push(serde_json::json!({"event":"spell_effect_pause","tick":tick,
+                            "key":key,"on":on}));
+                    }
+                    r.instance.paused = on;
+                }
+            }
+            // FUN_14041e520 -> FUN_1402be1e0: the instance colour (+0x30),
+            // 1.0 a lane's full value; a fade then scales its alpha.
+            Fx::Colour(key, c) => {
+                for r in fx.running.iter_mut().filter(|r| r.key == key) {
+                    if r.instance.colour != c {
+                        log.push(
+                            serde_json::json!({"event":"spell_effect_colour","tick":tick,
+                            "key":key,"colour":c}),
+                        );
+                    }
+                    r.instance.colour = c;
+                }
+            }
             Fx::Kill(key) => {
                 for r in fx.running.iter_mut().filter(|r| r.key == key) {
                     r.instance.fade_out(0.);
@@ -718,9 +740,9 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
         };
         r.instance.world = world;
         // The element's sound follows it, or is muted for the frame while
-        // it is not drawn or its object is stopped (FUN_1402be840,
-        // FUN_1402be7b0 -> FUN_1401df020).
-        let muted = bound.is_some_and(|t| t.muted);
+        // it is not drawn, its object is stopped or it is paused
+        // (FUN_1402be840, FUN_1402be7b0 -> FUN_1401df020).
+        let muted = bound.is_some_and(|t| t.muted) || r.instance.paused;
         if let Some(id) = r.followed {
             if muted {
                 game.sound_state.sound_mute.push(id);

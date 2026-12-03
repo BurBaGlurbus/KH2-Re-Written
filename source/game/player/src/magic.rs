@@ -356,6 +356,11 @@ pub enum Fx {
     Fade(u64, f32),
     /// `effect_kill`.
     Kill(u64),
+    /// `effect_pause` (0:66, FUN_1402bed00: the element's +0xc bit 21).
+    Pause(u64, bool),
+    /// `effect_set_color` (0:67, FUN_14041e520: the instance colour +0x30,
+    /// RGBA, NaN lanes as 0).
+    Colour(u64, [f32; 4]),
     /// `effect_loop_end`.
     LoopEnd(u64),
     /// `obj_effect_unbind` (FUN_1402c7340): the element stops following
