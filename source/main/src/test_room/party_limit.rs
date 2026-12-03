@@ -1659,8 +1659,10 @@ pub fn tick(
                         None => continue,
                     },
                     (41, Some(v)) => player::magic::Fx::Dir(key, v),
-                    (44, _) => player::magic::Fx::LoopEnd(key),
-                    (51 | 85, _) => player::magic::Fx::Kill(key),
+                    // 0:85 (FUN_14041e1c0 -> FUN_1402be8f0) ends the loop as 44 does
+                    // (+0x91) and sets the element's +0xc bit 0; 51 kills it at once.
+                    (44 | 85, _) => player::magic::Fx::LoopEnd(key),
+                    (51, _) => player::magic::Fx::Kill(key),
                     (66, _) => player::magic::Fx::Pause(key, words[0] != 0),
                     (67, _) => match vector {
                         Some([r, g, b]) => player::magic::Fx::Colour(

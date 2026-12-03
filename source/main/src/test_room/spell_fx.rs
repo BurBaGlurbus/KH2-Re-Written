@@ -673,6 +673,10 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
             }
             Fx::LoopEnd(key) => {
                 for r in fx.running.iter_mut().filter(|r| r.key == key) {
+                    if !r.instance.is_released() {
+                        log.push(serde_json::json!({"event":"spell_effect_loop_end",
+                            "tick":tick,"key":key}));
+                    }
                     r.instance.release();
                 }
             }
