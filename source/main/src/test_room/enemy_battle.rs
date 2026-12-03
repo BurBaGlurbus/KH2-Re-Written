@@ -1596,6 +1596,28 @@ pub fn tick(
                     "actor":actor.id,"moved":[-d[0], -d[2]]}));
             }
         }
+        // The room's own enemy is one of those objects too: its body
+        // shapes, as Sora's push uses them (`room_enemy`).
+        let moved = game.enemy.as_mut().and_then(|rt| {
+            if !rt.enabled
+                || rt.enemy.gone
+                || rt.enemy.current_act() == Some(player::shadow::ActKind::Dead)
+            {
+                return None;
+            }
+            let shapes = super::actor_push::shapes(&rt.obj_shapes, rt.enemy.position, rt.enemy.yaw);
+            let shape = shapes
+                .iter()
+                .find(|s| player::body_push::overlap(s, &ring))?;
+            let d = player::body_push::separation(shape, &ring);
+            rt.enemy.position[0] -= d[0];
+            rt.enemy.position[2] -= d[2];
+            Some([-d[0], -d[2]])
+        });
+        if let Some(moved) = moved {
+            game.event(serde_json::json!({"event":"limit_camera_push","tick":tick,
+                "actor":"room","moved":moved}));
+        }
     }
     let forward_kinematics_only = gallery.forward_kinematics_only;
     let Some(rt) = game.enemy.as_mut() else {
