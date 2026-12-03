@@ -1137,6 +1137,15 @@ const SHIP_GO: [u16; 2] = [0x1849, 0x184a];
 const SHIP_BLOCKED: u16 = 0x47e5;
 /// The ship's place by story flag (0x1405bba78).
 const SHIP_PLACE: [(u32, usize); 4] = [(0x4040, 0), (0x4042, 2), (0x4043, 3), (0x4049, 2)];
+/// Each destination's anchor on the back layout: the flat group its prop
+/// plays in the back's in, out and idle scenes (0x1405bb9c8).
+const SHIP_ANCHOR: [[usize; 3]; 4] = [[3, 5, 4], [6, 8, 7], [9, 0xb, 0xa], [0xc, 0xe, 0xd]];
+/// The ship marker's SEQD 1 group by place, with flag 0x78 (0x1405bb9f8)
+/// and without (0x1405bba00).
+const SHIP_MARKER: [[usize; 4]; 2] = [[0x1b, 0x1c, 0x1d, 0x1e], [0x15, 0x16, 0x17, 0x18]];
+/// A destination's NEW mark (SEQD 2), and the group it turns to once seen.
+const SHIP_NEW: usize = 0x17;
+const SHIP_NEW_SEEN: usize = 0x18;
 
 pub fn ship_messages() -> Vec<u16> {
     let mut v: Vec<u16> = SHIP_NAMES.to_vec();
@@ -1156,7 +1165,9 @@ pub struct ShipMenu {
     list: Vec<usize>,
     cursor: usize,
     picture: Option<Id>,
-    marks: Vec<Option<Id>>,
+    /// Sprites laid on a destination's anchor (FUN_14034b4c0): the SEQD,
+    /// the sprite and the destination.
+    marks: Vec<(usize, Id, usize)>,
     blocked: Option<Id>,
     frame: Option<Id>,
     go: Vec<Id>,
@@ -1189,6 +1200,7 @@ impl ShipMenu {
             .iter()
             .find(|(f, _)| state.story_flags.contains(f))
             .map_or(0, |&(_, p)| p);
+        let ship_at = place;
         if place != 0 && !black_pearl {
             place -= 1;
         }
@@ -1213,19 +1225,76 @@ impl ShipMenu {
             sound_playing: true,
         };
         m.back.set_scene(0, Some(1));
-        if layout.sequences.len() > 2 {
-            let seq = &layout.sequences[2];
-            for &d in &m.list.clone() {
-                let (f, g) = SHIP_DONE[d];
-                let mark = if f >= 0 && m.state.flag(f) {
-                    Some(m.sprites[2].create(seq, 0x753b, 2, g, None, None))
-                } else {
-                    None
-                };
-                m.marks.push(mark);
+        m.lay_marks(layout, ship_at);
+        (m, vec![0x4276])
+    }
+
+    /// FUN_140318c20's marks, each laid on a destination's anchor: the Black
+    /// Pearl's, the ship marker at its place, the done marks and the NEW
+    /// marks. The current destination's NEW mark turns to its seen group.
+    fn lay_marks(&mut self, layout: &Layout, place: usize) {
+        if let Some(seq) = layout.sequences.get(1) {
+            if !self.state.flag(0x39) {
+                let id = self.sprites[1].create(seq, 0x7533, 1, 0x1a, None, None);
+                self.marks.push((1, id, 1));
+            }
+            let g = SHIP_MARKER[usize::from(self.state.flag(0x78))][place];
+            let id = self.sprites[1].create(seq, 0x7534, 1, g, None, None);
+            self.marks.push((1, id, place));
+        }
+        let Some(seq) = layout.sequences.get(2) else {
+            return;
+        };
+        for (d, &(f, g)) in SHIP_DONE.iter().enumerate() {
+            if f >= 0 && self.state.flag(f) {
+                let id = self.sprites[2].create(seq, 0x753b, 2, g, None, None);
+                self.marks.push((2, id, d));
             }
         }
-        (m, vec![0x4276])
+        let current = self.destination();
+        for d in self.list.clone() {
+            let seen = self.state.seen.get(1).is_some_and(|v| v & (1 << d) != 0);
+            if seen {
+                continue;
+            }
+            let g = if d == current {
+                SHIP_NEW_SEEN
+            } else {
+                SHIP_NEW
+            };
+            let id = self.sprites[2].create(seq, 0x753c, 2, g, None, None);
+            self.marks.push((2, id, d));
+        }
+    }
+
+    /// The laid marks follow their destination's prop for the back's scene
+    /// (in, idle, out); they go when the back has gone.
+    fn place_marks(&mut self, layout: &Layout) {
+        let slot = match self.back.scene {
+            0 => 0,
+            2 => 1,
+            _ => 2,
+        };
+        let gone = self.exit && (self.back.dead || !self.back.player.alive());
+        for &(k, id, d) in &self.marks {
+            let s = &mut self.sprites[k];
+            if !s.alive(id) {
+                continue;
+            }
+            if gone {
+                s.kill(id);
+                continue;
+            }
+            let sp = s.get_mut(id);
+            match anchor(layout, &self.back, SHIP_ANCHOR[d][slot]) {
+                Some(a) => {
+                    sp.base = a.at;
+                    sp.multiplier[3] = a.color[3];
+                    sp.hidden = false;
+                }
+                None => sp.hidden = true,
+            }
+        }
     }
 
     fn msg(&self, id: u16) -> Vec<u8> {
@@ -1268,6 +1337,7 @@ impl ShipMenu {
             }
         }
         self.back.update(layout, 1.);
+        self.place_marks(layout);
         for (k, s) in self.sprites.iter_mut().enumerate() {
             if let Some(seq) = layout.sequences.get(k) {
                 s.update(seq);
@@ -1426,13 +1496,10 @@ impl ShipMenu {
             self.sprites[3].close(seq, p, SHIP_PICTURE[self.destination()][1]);
         }
         self.close_blocked(layout);
-        if let Some(seq) = layout.sequences.get(2) {
-            if let Some(f) = self.frame.filter(|&f| self.sprites[2].alive(f)) {
-                self.sprites[2].close(seq, f, 9);
-            }
-            for m in self.marks.iter().flatten() {
-                self.sprites[2].kill(*m);
-            }
+        if let Some(seq) = layout.sequences.get(2)
+            && let Some(f) = self.frame.filter(|&f| self.sprites[2].alive(f))
+        {
+            self.sprites[2].close(seq, f, 9);
         }
         if let Some(g) = self.glove.take() {
             self.sprites[2].kill(g);
