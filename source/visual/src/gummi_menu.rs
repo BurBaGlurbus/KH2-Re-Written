@@ -184,13 +184,16 @@ impl Items {
         });
     }
 
-    /// A counter of `slots` digits right to left from its width, leading
-    /// zeros hidden (FUN_14026aed0).
+    /// A counter of `slots` digits right to left, leading zeros hidden
+    /// (FUN_14026aed0). It starts `widths` digit widths in (FUN_140277a40,
+    /// set by its owner), and FUN_1402777b0 places each digit at the running
+    /// x before taking that digit's width off, so the ones digit stands at
+    /// the start itself.
     fn counter(
         &mut self,
         layout: &Layout,
         style: &DigitStyle,
-        slots: usize,
+        (slots, widths): (usize, usize),
         value: u32,
         parent: usize,
     ) {
@@ -200,15 +203,15 @@ impl Items {
                 .and_then(|g| seq.groups.get(g))
                 .map_or(0., |g| g.ui_padding as f32)
         };
-        let mut x = advance(0) * slots as f32;
+        let mut x = advance(0) * widths as f32;
         let mut v = value;
         for k in 0..slots {
             if k > 0 && v == 0 {
                 break;
             }
             let d = v % 10;
-            x -= advance(d);
             self.digit(layout, style, d, parent, x);
+            x -= advance(d);
             v /= 10;
         }
     }
@@ -448,24 +451,30 @@ impl GummiMenu {
         let rank = self.items.open(layout, data, RANK, None, Vec::new(), false);
         let (s, d) = rules::rank_digit(record.rank);
         if let Some(st) = style(s) {
-            self.items.counter(layout, st, 1, d, rank);
+            self.items.counter(layout, st, (1, 1), d, rank);
         }
         let (entry, s, slots, value) = rules::level_value(m.index, &record);
         let shown = self
             .items
             .open(layout, data, entry, None, Vec::new(), false);
+        // FUN_140277e30 starts the record's value as many widths in as
+        // the value has digits, not its slots.
         if let Some(st) = style(s) {
-            self.items.counter(layout, st, slots, value, shown);
+            let widths = value.checked_ilog10().map_or(1, |n| n as usize + 1);
+            self.items
+                .counter(layout, st, (slots, widths), value, shown);
         }
         let share = self
             .items
             .open(layout, data, TREASURE, None, Vec::new(), false);
         if let Some(st) = style(4) {
             self.items
-                .counter(layout, st, 3, record.treasure as u32, share);
+                .counter(layout, st, (3, 3), record.treasure as u32, share);
         }
         // "%" after the three digits (3 × the style's width plus its own
-        // group's +0x1c), on the treasure item.
+        // group's +0x1c), on the treasure item. FUN_140277e30 measures it
+        // right after opening it, so in its appear group (79; it has no
+        // loop group).
         let percent = self
             .items
             .open(layout, data, PERCENT, None, Vec::new(), false);
@@ -475,7 +484,8 @@ impl GummiMenu {
                 g.and_then(|g| seq.groups.get(g))
                     .map_or(0., |g| g.ui_padding as f32)
             };
-            let own = width(group(data.entries[PERCENT].normal[1]));
+            let normal = data.entries[PERCENT].normal;
+            let own = width(group(normal[0]).or(group(normal[1])));
             let x = 3. * width(group(st.digits[0].into())) + own;
             self.items.attach(percent, share, x);
         }
