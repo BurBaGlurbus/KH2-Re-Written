@@ -413,6 +413,9 @@ pub struct DriveFx {
     /// `obj/PRIZE_COLOSSEUM.mdlx`'s, for the Coliseum's prizes (group =
     /// template), taken from the Drive sources when one is first out.
     prize_colosseum: Option<Option<(Arc<Dpd>, ::effect::prize::Prize)>>,
+    /// `obj/PRIZE_TR.mdlx`'s, for Space Paranoids' prizes (group 0), taken
+    /// from the Drive sources when one is first out.
+    prize_tr: Option<Option<(Arc<Dpd>, ::effect::prize::Prize)>>,
     running: Vec<Running>,
     rng: Rng,
     models: HashMap<(usize, i16), Option<ParsedModel>>,
@@ -1502,38 +1505,56 @@ fn prize_points(
             list.push(dpd.clone(), quads, &mut depth_quads);
         }
     }
-    // The Coliseum's prizes' model, taken once one is out.
+    // The Coliseum's and Space Paranoids' prizes' models, each taken once
+    // one is out.
     use super::struggle_orbs::OrbModel;
-    let colosseum_out = game
-        .battle_rules
-        .struggle_orbs
-        .iter()
-        .any(|s| s.model == OrbModel::Colosseum);
-    if colosseum_out && fx.prize_colosseum.is_none() {
+    for model in [OrbModel::Colosseum, OrbModel::Tron] {
+        let out = game
+            .battle_rules
+            .struggle_orbs
+            .iter()
+            .any(|s| s.model == model);
+        let taken = match model {
+            OrbModel::Tron => fx.prize_tr.is_some(),
+            _ => fx.prize_colosseum.is_some(),
+        };
+        if !out || taken {
+            continue;
+        }
         let sprites = game
             .drive
             .as_ref()
-            .and_then(|d| d.src.prize_colosseum_pax.clone())
+            .and_then(|d| match model {
+                OrbModel::Tron => d.src.prize_tr_pax.clone(),
+                _ => d.src.prize_colosseum_pax.clone(),
+            })
             .and_then(prize_sprites);
         if let Some((dpd, _)) = &sprites
             && !fx.dpds.iter().any(|x| Arc::ptr_eq(x, dpd))
         {
             fx.dpds.push(dpd.clone());
         }
+        let loaded = sprites.is_some();
+        match model {
+            OrbModel::Tron => fx.prize_tr = Some(sprites),
+            _ => fx.prize_colosseum = Some(sprites),
+        }
         let tick = game.tick;
-        game.event(
-            serde_json::json!({"event":"colosseum_prize_model","tick":tick,
-            "loaded":sprites.is_some()}),
-        );
-        fx.prize_colosseum = Some(sprites);
+        let event = match model {
+            OrbModel::Tron => "tron_prize_model",
+            _ => "colosseum_prize_model",
+        };
+        game.event(serde_json::json!({"event":event,"tick":tick,
+            "loaded":loaded}));
     }
-    // The Struggle's orbs (obj/PRIZE_TT.mdlx) and the Coliseum's prizes
-    // (obj/PRIZE_COLOSSEUM.mdlx): group = the orb's template, at its
-    // pickup centre.
-    for model in [OrbModel::Struggle, OrbModel::Colosseum] {
+    // The Struggle's orbs (obj/PRIZE_TT.mdlx), the Coliseum's prizes
+    // (obj/PRIZE_COLOSSEUM.mdlx) and Space Paranoids' (obj/PRIZE_TR.mdlx):
+    // group = the orb's template, at its pickup centre.
+    for model in [OrbModel::Struggle, OrbModel::Colosseum, OrbModel::Tron] {
         let sprites = match model {
             OrbModel::Struggle => fx.prize_tt.as_ref(),
             OrbModel::Colosseum => fx.prize_colosseum.as_ref().and_then(Option::as_ref),
+            OrbModel::Tron => fx.prize_tr.as_ref().and_then(Option::as_ref),
         };
         let Some((dpd, prize)) = sprites else {
             continue;
@@ -1563,6 +1584,7 @@ fn prize_points(
                 let event = match model {
                     OrbModel::Struggle => "struggle_orbs_drawn",
                     OrbModel::Colosseum => "colosseum_prizes_drawn",
+                    OrbModel::Tron => "tron_prizes_drawn",
                 };
                 game.event(serde_json::json!({"event":event,"tick":tick,"quads":n}));
             }
@@ -1983,8 +2005,14 @@ pub fn present(
                 let texture = key
                     .texture
                     .map(|t| image(&mut fx, t, key.repeat, &mut images));
+                // [I] Batches of one layer all sit at the scene's origin, so
+                // their order is a tie. A sprite's alpha-blended parts go
+                // first and its additive parts over them, as a program 203
+                // shape draws them in its sequence (PRIZE_TR's dark disc,
+                // then its glow).
+                let after = f32::from(u8::from(key.blend != Blend::Alpha));
                 let m = materials.add(
-                    EffectMaterial::new(key.blend, texture, key.layer as f32 * 500., true)
+                    EffectMaterial::new(key.blend, texture, key.layer as f32 * 500. + after, true)
                         .writing_depth(key.depth_write),
                 );
                 fx.materials.insert(key, m.clone());

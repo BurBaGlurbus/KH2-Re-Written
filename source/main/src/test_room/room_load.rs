@@ -1356,18 +1356,26 @@ pub fn load(
     // Sora's object effects (obj/P_EX100.a.us), 00effect's and the
     // resident common effect textures.
     timer.mark("magic");
-    let (base_pax, texcommon, prize_pax, prize_tt_pax, prize_po_pax, prize_colosseum_pax) =
-        match data::path_lookup::Library::open(source) {
-            Ok(mut library) => (
-                drive_room::object_pax(&mut library, &config.player_object_name),
-                object_effect::read_dpd_file(&mut library, "effect/texcommon.dpd").ok(),
-                drive_room::file_pax(&mut library, "obj/PRIZE.mdlx"),
-                drive_room::file_pax(&mut library, "obj/PRIZE_TT.mdlx"),
-                drive_room::file_pax(&mut library, "obj/PRIZE_PO.mdlx"),
-                drive_room::file_pax(&mut library, "obj/PRIZE_COLOSSEUM.mdlx"),
-            ),
-            Err(_) => (None, None, None, None, None, None),
-        };
+    let (
+        base_pax,
+        texcommon,
+        prize_pax,
+        prize_tt_pax,
+        prize_po_pax,
+        prize_colosseum_pax,
+        prize_tr_pax,
+    ) = match data::path_lookup::Library::open(source) {
+        Ok(mut library) => (
+            drive_room::object_pax(&mut library, &config.player_object_name),
+            object_effect::read_dpd_file(&mut library, "effect/texcommon.dpd").ok(),
+            drive_room::file_pax(&mut library, "obj/PRIZE.mdlx"),
+            drive_room::file_pax(&mut library, "obj/PRIZE_TT.mdlx"),
+            drive_room::file_pax(&mut library, "obj/PRIZE_PO.mdlx"),
+            drive_room::file_pax(&mut library, "obj/PRIZE_COLOSSEUM.mdlx"),
+            drive_room::file_pax(&mut library, "obj/PRIZE_TR.mdlx"),
+        ),
+        Err(_) => (None, None, None, None, None, None, None),
+    };
     let system_pax = config
         .effects
         .as_ref()
@@ -1502,6 +1510,7 @@ pub fn load(
         f.prize_tt_pax = prize_tt_pax.map(Arc::new);
         f.prize_po_pax = prize_po_pax.map(Arc::new);
         f.prize_colosseum_pax = prize_colosseum_pax.map(Arc::new);
+        f.prize_tr_pax = prize_tr_pax.map(Arc::new);
         if let Ok(library) = data::path_lookup::Library::open(source) {
             f.outfits = outfit::catalog(&objects, |path| library.find(path).is_some());
         }

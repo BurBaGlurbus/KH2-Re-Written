@@ -111,7 +111,8 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 268) => action_lightcycle,
         (6, 62) => carpet_idle,
         (1, 278) => scatter_prize,
-        (1, 279) | (1, 363) | (6, 1) => prize_appear,
+        (1, 279) => prize_appear_tr,
+        (1, 363) | (6, 1) => prize_appear,
         (1, 327) => prize_get_all,
         (1, 342) => prize_appear_num,
         (1, 362) => treasure_get,
@@ -381,7 +382,14 @@ forward_traps! {
     // 1:344 FUN_14042c500: the object's meshes are dropped (the host's).
     clear_occ = "obj_clear_occ", Some(0), None, None;
     carpet_idle = "obj_carpet_obj_idle", Some(0), None, None;
+    // `PRIZE_TR`'s prizes (objentry 0x74b, class 0xc: FUN_14042a920 keeps
+    // its pool in DAT_142af8b48). 1:278 FUN_14042c9e0 and 1:279
+    // FUN_1404313a0 (a NaN word read as 0) -> FUN_14042a980: `args[1]` of
+    // them at the object or at the vector; 1:327 FUN_140431430 ->
+    // FUN_14042a9d0: every one not taken yet flies into the object
+    // (FUN_140413650 mode 0). The host keeps the pool.
     scatter_prize = "obj_scatter_prize_tr", Some(0), None, None;
+    prize_appear_tr = "prize_appear_tr", None, None, Some(0);
     prize_appear = "prize_appear", None, None, Some(0);
     prize_get_all = "prize_get_all_tr", Some(0), None, None;
     prize_appear_num = "prize_appear_num", None, None, Some(0);

@@ -8,6 +8,13 @@
 //! The Coliseum's prizes (`PRIZE_COLOSSEUM`, objentry 0x859) share the list:
 //! a kill makes them (FUN_140414b50), and each one flies to Sora once it has
 //! bounced and falls again (FUN_140414a10).
+//!
+//! So do Space Paranoids' prizes (`PRIZE_TR`, objentry 0x74b, class 0xc):
+//! scripts make them (`obj_scatter_prize_tr`, `prize_appear_tr`), Sora takes
+//! them by the field prizes' reach, and each one he takes adds 1 to the
+//! mission's gauge 0 (container slot 44, FUN_14042a8d0 -> FUN_1403dc650 ->
+//! FUN_1403fb3a0). `prize_get_all_tr` sends every one still lying out into
+//! the object that asks.
 use super::room_area::RoomWorld;
 use super::room_state::Game;
 use super::{enemy_gallery, enemy_script};
@@ -30,6 +37,15 @@ pub const COLOSSEUM_BIG: u8 = 0;
 pub const COLOSSEUM_SMALL: u8 = 1;
 const COLOSSEUM_CENTRE: [f32; 2] = [37.2, 21.7];
 
+/// Template 0x1405d5cc0 (`PRIZE_TR`'s): group 0, its centre's height. Its
+/// sounds are the Struggle's.
+const TRON_CENTRE: f32 = 31.;
+/// FUN_140412d40's life (+0x3c, 900 ticks). Under 12 left, FUN_140413a80
+/// stops the pickup and fades the alpha with the ticks left; at 0 the prize
+/// goes.
+const TRON_LIFE: f32 = 900.;
+const TRON_FADE: f32 = 12.;
+
 /// The model an orb is drawn from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OrbModel {
@@ -37,6 +53,16 @@ pub enum OrbModel {
     Struggle,
     /// `obj/PRIZE_COLOSSEUM.mdlx`: a Coliseum round's prize.
     Colosseum,
+    /// `obj/PRIZE_TR.mdlx`: a Space Paranoids prize.
+    Tron,
+}
+
+/// Who a prize flies into when it is not Sora: an actor, read live, or a
+/// fixed place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Taker {
+    Actor(u64),
+    Place([f32; 3]),
 }
 
 /// An orb out in the room, and the template it was made from (the group of
@@ -47,6 +73,8 @@ pub struct StruggleOrb {
     pub orb: Orb,
     pub template: u8,
     pub model: OrbModel,
+    /// A Space Paranoids prize taken by `prize_get_all_tr`.
+    pub taker: Option<Taker>,
 }
 
 impl StruggleOrb {
@@ -55,6 +83,7 @@ impl StruggleOrb {
         match self.model {
             OrbModel::Struggle => CENTRE,
             OrbModel::Colosseum => COLOSSEUM_CENTRE[usize::from(self.template.min(1))],
+            OrbModel::Tron => TRON_CENTRE,
         }
     }
 }
@@ -77,8 +106,50 @@ pub fn colosseum_spawn(
             orb: Orb::spawn(0, at, r),
             template,
             model: OrbModel::Colosseum,
+            taker: None,
         });
     }
+}
+
+/// FUN_14042a980: `count` of `PRIZE_TR`'s prizes at `at`, each with
+/// FUN_1403dc950's random velocity.
+pub fn tron_spawn(
+    orbs: &mut Vec<StruggleOrb>,
+    count: u32,
+    at: [f32; 3],
+    random: &mut impl FnMut() -> f32,
+) {
+    for _ in 0..count.min(64) {
+        let r = [random(), random(), random()];
+        orbs.push(StruggleOrb {
+            orb: Orb::spawn(0, at, r),
+            template: 0,
+            model: OrbModel::Tron,
+            taker: None,
+        });
+    }
+}
+
+/// FUN_14042a9d0: every `PRIZE_TR` prize not taken yet flies into `taker`
+/// (FUN_140413650 mode 0), whose middle is `to` now; its pickup sound plays
+/// there. Returns how many.
+pub fn tron_take_all(
+    orbs: &mut [StruggleOrb],
+    taker: Taker,
+    to: [f32; 3],
+    sounds: &mut Vec<(u32, &'static str, [f32; 3])>,
+) -> usize {
+    let mut n = 0;
+    for s in orbs
+        .iter_mut()
+        .filter(|s| s.model == OrbModel::Tron && s.orb.flight.is_none())
+    {
+        s.orb.take_off_raised(TRON_CENTRE, to, 1);
+        s.taker = Some(taker);
+        sounds.push((PICKUP_SOUND, "tron_prize_take_all", to));
+        n += 1;
+    }
+    n
 }
 
 /// Whether a place's sets hold a `PRIZE_TT`.
@@ -130,6 +201,7 @@ pub fn hit(
             orb: Orb::spawn(0, at, r),
             template: (side * 2) as u8,
             model: OrbModel::Struggle,
+            taker: None,
         });
     }
     n
@@ -138,12 +210,68 @@ pub fn hit(
 /// FUN_14040ff50's reach (FUN_1403dc500 from the template's centre): within
 /// 120 (+ Draw for Sora) across and 30 up or down.
 fn reaches(orb: &Orb, body: [f32; 3], draw: f32) -> bool {
+    orb.landed && within(orb, CENTRE, body, draw)
+}
+
+/// FUN_140413540 -> FUN_1403dc500: the template's centre within 120 (+ Draw)
+/// across and 30 up or down of the body.
+fn within(orb: &Orb, centre: f32, body: [f32; 3], draw: f32) -> bool {
     let d = [
         orb.position[0] - body[0],
-        orb.position[1] + CENTRE - body[1],
+        orb.position[1] + centre - body[1],
         orb.position[2] - body[2],
     ];
-    orb.landed && d[1].abs() <= 30. && d[0].hypot(d[2]) <= 120. + draw
+    d[1].abs() <= 30. && d[0].hypot(d[2]) <= 120. + draw
+}
+
+/// What a tick of the orbs leaves for the room: the sounds, and the
+/// Space Paranoids prizes Sora took.
+#[derive(Default)]
+struct Ticked {
+    sounds: Vec<(u32, &'static str, [f32; 3])>,
+    tron_taken: u32,
+}
+
+/// One tick of a Space Paranoids prize (FUN_140413240): it falls and bounces
+/// (FUN_1404132d0); while its life lasts, Sora takes it once it has started
+/// to fall (+0x28 bit 0) and is in reach (FUN_1403dc650 [I: Sora's state
+/// test FUN_1403ba720 is read as the Struggle's free test]); near its end it
+/// fades, then goes (FUN_140413a80). False when it goes.
+fn tron_tick(
+    s: &mut StruggleOrb,
+    world: &RoomWorld,
+    sora: ([f32; 3], f32, bool),
+    takers: &[(u64, [f32; 3])],
+    middle: impl Fn([f32; 3]) -> [f32; 3],
+    out: &mut Ticked,
+) -> bool {
+    if s.orb.flight.is_some() {
+        let to = match s.taker {
+            None => Some(middle(sora.0)),
+            Some(Taker::Place(p)) => Some(p),
+            Some(Taker::Actor(id)) => takers.iter().find(|t| t.0 == id).map(|t| middle(t.1)),
+        };
+        return to.is_some_and(|p| s.orb.fly(p));
+    }
+    let [x, y, z] = s.orb.position;
+    let floor = world.floor(x, z, y + 30.).unwrap_or(y.min(0.));
+    if s.orb.tick(floor).is_some() {
+        out.sounds
+            .push((BOUNCE_SOUND, "tron_prize_bounce", s.orb.position));
+    }
+    let left = TRON_LIFE - s.orb.age as f32;
+    if left < TRON_FADE {
+        s.orb.alpha = (left.max(0.) * 255. / TRON_FADE) as u8;
+        return left > 0.;
+    }
+    let (at, draw, free) = sora;
+    if free && s.orb.falling() && within(&s.orb, TRON_CENTRE, at, draw) {
+        let to = middle(at);
+        s.orb.take_off_raised(TRON_CENTRE, to, 0);
+        out.sounds.push((PICKUP_SOUND, "tron_prize_pickup", to));
+        out.tron_taken += 1;
+    }
+    true
 }
 
 /// Every step: the orbs fall, and a landed one goes to the first battle
@@ -154,24 +282,32 @@ fn tick_orbs(
     orbs: &mut Vec<StruggleOrb>,
     world: &RoomWorld,
     sora: ([f32; 3], f32, bool),
-    opponents: &[[f32; 3]],
+    opponents: &[(u64, [f32; 3])],
     lift: f32,
-    sounds: &mut Vec<(u32, &'static str, [f32; 3])>,
+    out: &mut Ticked,
 ) -> Vec<usize> {
     let mut taken = Vec::new();
     let store = enemy_script::fighters_teamwork();
     // [I] A taker's middle is Sora's lift above where it stands.
     let middle = |p: [f32; 3]| [p[0], p[1] + lift, p[2]];
+    let sounds = &mut out.sounds;
     orbs.retain_mut(|s| {
         if s.model == OrbModel::Colosseum {
             return colosseum_tick(s, world, middle(sora.0), sounds);
+        }
+        if s.model == OrbModel::Tron {
+            let mut o = Ticked::default();
+            let keep = tron_tick(s, world, sora, opponents, middle, &mut o);
+            sounds.extend(o.sounds);
+            out.tron_taken += o.tron_taken;
+            return keep;
         }
         // FUN_14040ff50 → FUN_140413650 mode 0: a taken orb flies into its
         // taker (FUN_1404130a0) and goes when its time is up or the taker is.
         if let Some(f) = s.orb.flight {
             let to = match f.by {
                 0 => Some(sora.0),
-                k => opponents.get(k as usize - 1).copied(),
+                k => opponents.get(k as usize - 1).map(|o| o.1),
             };
             return to.is_some_and(|p| s.orb.fly(middle(p)));
         }
@@ -187,8 +323,8 @@ fn tick_orbs(
         } else {
             opponents
                 .iter()
-                .position(|&p| reaches(&s.orb, p, 0.))
-                .map(|i| (i + 1, opponents[i]))
+                .position(|&(_, p)| reaches(&s.orb, p, 0.))
+                .map(|i| (i + 1, opponents[i].1))
         };
         let Some((by, body)) = taker else {
             return true;
@@ -245,18 +381,33 @@ pub fn step(game: &mut Game, actors: &[enemy_gallery::GalleryActor], tick: u64) 
         player.abilities.draw,
         !player.dead() && !reeling,
     );
-    let opponents: Vec<[f32; 3]> = actors
+    let opponents: Vec<(u64, [f32; 3])> = actors
         .iter()
-        .filter_map(|a| a.battle.as_ref())
-        .filter(|b| b.brain.alive())
-        .map(|b| b.brain.position())
+        .filter_map(|a| Some((a.id, a.battle.as_ref()?)))
+        .filter(|(_, b)| b.brain.alive())
+        .map(|(id, b)| (id, b.brain.position()))
         .collect();
     let mut orbs = std::mem::take(&mut game.battle_rules.struggle_orbs);
-    let mut sounds = Vec::new();
+    let mut out = Ticked::default();
     let lift = game.magic.as_ref().map_or(85., |m| m.src.body_lift);
-    let taken = tick_orbs(&mut orbs, &game.world, sora, &opponents, lift, &mut sounds);
-    game.sound_requests.sound_at.extend(sounds);
+    let taken = tick_orbs(&mut orbs, &game.world, sora, &opponents, lift, &mut out);
+    game.sound_requests.sound_at.extend(out.sounds);
     game.battle_rules.struggle_orbs = orbs;
+    // FUN_1403fb3a0(1.0, 0): while the mission runs, its gauge 0 gains one
+    // for each prize taken. [I] The remaster's frame-time scaling of the
+    // gain (TR04_MS104 and others) is not carried over.
+    if out.tron_taken > 0 {
+        let gauge = enemy_script::fighters_teamwork()
+            .lock()
+            .ok()
+            .and_then(|mut t| {
+                let g = t.gauge(0).filter(|_| t.life.running())?;
+                t.set_gauge(0, g.value + out.tron_taken as f32);
+                t.gauge(0).map(|g| g.value)
+            });
+        game.event(serde_json::json!({"event":"tron_prizes_taken","tick":tick,
+            "count":out.tron_taken,"gauge":gauge}));
+    }
     for side in taken {
         game.event(serde_json::json!({"event":"struggle_orb_taken","tick":tick,"side":side}));
     }

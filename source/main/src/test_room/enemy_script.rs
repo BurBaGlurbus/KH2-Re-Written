@@ -936,6 +936,12 @@ pub struct ScriptBrain {
     pub prizes: Vec<(i32, Vec3)>,
     /// `prize_appear_num` (1:342): prizes of one kind, how many and where.
     pub prize_orbs: Vec<(u8, u32, Vec3)>,
+    /// `obj_scatter_prize_tr` (1:278) and `prize_appear_tr` (1:279): how
+    /// many of `PRIZE_TR`'s prizes, and where.
+    pub tr_prizes: Vec<(u32, Vec3)>,
+    /// `prize_get_all_tr` (1:327): the prizes lying out fly into this
+    /// object (`None`: the caller itself), or to where another one stood.
+    pub tr_take_all: Vec<Option<Vec3>>,
     /// `command_disable_group` (1:365, true) and `command_enable_group`
     /// (1:366, false) with their group, in call order.
     pub command_groups: Vec<(bool, u32)>,
@@ -1448,6 +1454,8 @@ impl ScriptBrain {
             sounds: Vec::new(),
             prizes: Vec::new(),
             prize_orbs: Vec::new(),
+            tr_prizes: Vec::new(),
+            tr_take_all: Vec::new(),
             command_groups: Vec::new(),
             menu_switches: Vec::new(),
             unsupported: Default::default(),
@@ -2346,6 +2354,36 @@ impl ScriptBrain {
                     }
                 }
                 Event::Voice { id, arg, .. } => self.voices.push((id, arg)),
+                // `PRIZE_TR`'s prizes at the object, or at a place.
+                Event::Service {
+                    name: "obj_scatter_prize_tr",
+                    object: Some(object),
+                    words,
+                    ..
+                } => {
+                    if let Some(at) = self.object_position(object) {
+                        self.tr_prizes.push((words[1], at));
+                    }
+                }
+                Event::Service {
+                    name: "prize_appear_tr",
+                    words,
+                    vector: Some(v),
+                    ..
+                } => {
+                    let c = |x: f32| if x.is_nan() { 0. } else { x };
+                    self.tr_prizes.push((words[1], [c(v[0]), c(v[1]), c(v[2])]));
+                }
+                Event::Service {
+                    name: "prize_get_all_tr",
+                    object: Some(object),
+                    ..
+                } => {
+                    let to = (object != self.object.id)
+                        .then(|| self.object_position(object))
+                        .flatten();
+                    self.tr_take_all.push(to);
+                }
                 // FUN_1403b6170: the prize table row the script scatters
                 // (Soldier's death act passes the row its init stored).
                 Event::ScatterPrize { object, count } => {

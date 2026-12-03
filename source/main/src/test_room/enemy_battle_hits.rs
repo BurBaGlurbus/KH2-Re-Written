@@ -618,6 +618,34 @@ fn actor_aim_and_prizes(
             );
         }
     }
+    // `PRIZE_TR`'s prizes: made at a place, or all sent into an object.
+    if let super::enemy_battle::Brain::Script(a) = &mut battle.brain {
+        for (count, at) in std::mem::take(&mut a.tr_prizes) {
+            super::struggle_orbs::tron_spawn(struggle_orbs, count, at, &mut || {
+                rt.rng.range(0., 1.)
+            });
+            event(
+                log,
+                serde_json::json!({"event":"tron_prizes","tick":tick,"actor":actor.id,
+                    "count":count,"at":at}),
+            );
+        }
+        let own = a.position();
+        for to in std::mem::take(&mut a.tr_take_all) {
+            use super::struggle_orbs::Taker;
+            let (taker, at) = match to {
+                Some(p) => (Taker::Place(p), p),
+                None => (Taker::Actor(actor.id), own),
+            };
+            let sound_at = &mut *cx.sound_at;
+            let n = super::struggle_orbs::tron_take_all(struggle_orbs, taker, at, sound_at);
+            event(
+                log,
+                serde_json::json!({"event":"tron_prizes_take_all","tick":tick,"actor":actor.id,
+                    "count":n}),
+            );
+        }
+    }
     let defeated = battle.contacts.defeat_reward(battle.brain.hp());
     if defeated
         && !matches!(battle.brain, super::enemy_battle::Brain::Script(_))
