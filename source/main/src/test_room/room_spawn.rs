@@ -1477,6 +1477,8 @@ pub fn setup(params: SetupParams) {
         // Blends in the PC's gamma space (the effects, T229).
         visual::effect_draw::scene_compositing(),
         visual::glow::camera(false, None),
+        // A limit camera event's SeqFocus (`room_camera::camera_control`).
+        visual::focus::Focus::default(),
     ));
     // The Drive change's afterimage (drivefx-02 §3): a feedback pass over
     // the scene, idle until a change turns it on.

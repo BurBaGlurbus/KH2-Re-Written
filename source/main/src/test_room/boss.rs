@@ -1085,6 +1085,31 @@ impl Overlay {
         self.running()
     }
 
+    /// SeqFocus (0x18, FUN_1402da870) at its frame: the GS depth the blur
+    /// starts at, from the last record its frame has passed (byte +2 off
+    /// turns it off), as an event's camera has it (`cutscene::focus_switch`).
+    pub fn focus_depth(&self) -> Option<f32> {
+        let f = self.frame?;
+        let mut depth = None;
+        let mut last = i32::MIN;
+        for command in &self.timeline.other {
+            if let data::event_script::Command::Focus {
+                frame,
+                off,
+                distance,
+                ..
+            } = *command
+            {
+                let at = i32::from(frame);
+                if at as f32 <= f && at >= last {
+                    last = at;
+                    depth = (!off).then(|| distance.max(visual::focus::NEAREST_DEPTH) as f32);
+                }
+            }
+        }
+        depth
+    }
+
     /// The screen fade its `SeqFade`s draw at its frame (the last layer
     /// with one wins), as [r, g, b, alpha].
     pub fn fade(&self) -> Option<[f32; 4]> {

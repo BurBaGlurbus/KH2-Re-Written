@@ -280,7 +280,14 @@ pub fn camera_control(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     controls: Res<input::Controls>,
     mut rig: ResMut<CameraRig>,
-    mut camera: Query<(&mut Transform, &mut Projection), CameraOnly>,
+    mut camera: Query<
+        (
+            &mut Transform,
+            &mut Projection,
+            Option<&mut visual::focus::Focus>,
+        ),
+        CameraOnly,
+    >,
     talk: Option<Res<Talk>>,
     settings: Res<settings_room::SettingsRes>,
     game: Res<Game>,
@@ -388,12 +395,24 @@ pub fn camera_control(
             )
         }
     };
-    if let Ok((mut transform, mut projection)) = camera.single_mut() {
+    // The limit camera event's SeqFocus (Tron's): the blur pass behind its
+    // depth while the event runs.
+    let depth = game
+        .limits
+        .limit_event
+        .as_ref()
+        .and_then(|o| o.focus_depth());
+    if let Ok((mut transform, mut projection, focus)) = camera.single_mut() {
         *transform = pose;
         if let Projection::Perspective(p) = projection.as_mut()
             && p.fov != fov
         {
             p.fov = fov;
+        }
+        if let Some(mut focus) = focus
+            && focus.depth != depth
+        {
+            focus.depth = depth;
         }
     }
 }

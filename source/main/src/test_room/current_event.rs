@@ -138,6 +138,10 @@ pub fn start_limit_camera(
 /// (FUN_1402d26f0 sets DAT_140b64fa0; FUN_1402cc0b0 then ends the event
 /// with FUN_140177f20(1), which keeps the event's last view for the field
 /// camera to come back from): the field camera takes over at once.
+/// Op 0x3C (an effect sequence) does nothing here, as in the game: the
+/// limit's camera request (FUN_1403d8cf0 -> FUN_1403abdc0) leaves the
+/// record's effect container (+0x10) empty, and FUN_1402dac90 starts
+/// nothing without one.
 fn limit_camera_tick(game: &mut Game) {
     let step =
         crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.battle_rules.game_speed;
@@ -149,6 +153,7 @@ fn limit_camera_tick(game: &mut Game) {
     };
     let view = o.step(step);
     let running = o.is_running();
+    let focus = o.focus_depth();
     game.screen_state.limit_camera = view;
     if !running {
         game.limits.limit_event = None;
@@ -158,7 +163,7 @@ fn limit_camera_tick(game: &mut Game) {
         && let Some(v) = view
     {
         game.event(serde_json::json!({"event":"limit_camera","tick":tick,
-            "eye":v.eye.to_array(),"target":v.target.to_array(),"fov":v.fov}));
+            "eye":v.eye.to_array(),"target":v.target.to_array(),"fov":v.fov,"focus":focus}));
     }
 }
 
