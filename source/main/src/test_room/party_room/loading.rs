@@ -77,6 +77,9 @@ pub struct MotionData {
     /// plays its owner's slot, and one without a motion is hidden
     /// (FUN_1403efa60).
     pub weapon2_motion: Option<Arc<data::motion::InterpolatedMotion>>,
+    /// That motion's frame triggers: the slot-1 object runs its own
+    /// (FUN_14040dd70 on its controller), Mushu's limit voices among them.
+    pub weapon2_events: Vec<enemy::motion::FrameEvent>,
     pub key_start: u32,
 }
 
@@ -480,6 +483,19 @@ pub struct Reserve {
     pub max_mp: i32,
 }
 
+/// A clip's frame triggers as the object-script engine reads them.
+fn frame_events(m: &motion::SelectedMotion) -> Vec<enemy::motion::FrameEvent> {
+    m.triggers
+        .iter()
+        .flat_map(|t| &t.records.frames)
+        .map(|f| enemy::motion::FrameEvent {
+            frame: f.frame as u16,
+            kind: f.trigger,
+            params: f.parameters.iter().map(|&v| v as u16).collect(),
+        })
+        .collect()
+}
+
 /// Samples one motion (and the weapon's) at every tick.
 pub(super) fn build_motion(
     model: &model_inspection::InspectionModel,
@@ -615,6 +631,7 @@ pub(super) fn build_motion(
         weapon_slot: own.is_some(),
         weapon_motion: None,
         weapon2_motion: None,
+        weapon2_events: Vec::new(),
         key_start: start,
     };
     let bones = model.skinning.bones.len();
@@ -1239,13 +1256,14 @@ pub fn load(
             .chain(field.values_mut())
             .chain(bare.values_mut())
         {
-            d.weapon2_motion = weapon2_motions
-                .get(&d.slot)
-                .map(|m| Arc::new(m.motion.clone()));
+            let own2 = weapon2_motions.get(&d.slot);
+            d.weapon2_motion = own2.map(|m| Arc::new(m.motion.clone()));
+            d.weapon2_events = own2.map(frame_events).unwrap_or_default();
         }
         for (id, _, _, own2) in &limit_motions {
             if let Some(d) = motions.get_mut(id) {
                 d.weapon2_motion = own2.as_ref().map(|m| Arc::new(m.motion.clone()));
+                d.weapon2_events = own2.as_ref().map(frame_events).unwrap_or_default();
             }
         }
     }

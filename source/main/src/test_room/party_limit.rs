@@ -56,6 +56,9 @@ pub struct LoadedLimit {
     /// FUN_1403d96d0), until the room registers them (`take_banks`).
     pub bank: Option<Vec<u8>>,
     pub voice: Option<Vec<u8>>,
+    /// That voice bank's number: the limit's YS::VOICE_EE (limit +0x58),
+    /// which only a file with a voice record has.
+    pub voice_bank: Option<u16>,
 }
 
 /// The Limit Form model whose archive holds the `limitform` program
@@ -380,6 +383,10 @@ pub fn load(
             menu_sheet: None,
             own: false,
             bank,
+            voice_bank: voice
+                .as_ref()
+                .and_then(|b| data::scd::read(b).ok())
+                .map(|s| s.number),
             voice,
         });
     }
@@ -472,6 +479,7 @@ pub fn load(
                     own: true,
                     bank: None,
                     voice: None,
+                    voice_bank: None,
                 });
             }
         }
@@ -603,6 +611,38 @@ const ENEMY: ObjId = 2;
 const SORA_TEAM: i32 = 1;
 /// Effect keys of the scene's handles (above the spells' and the party's).
 const FX_KEY: u64 = 1 << 59;
+/// Frame trigger 0x1e: a line asked of the running limit's voice
+/// (FUN_14040dd70 -> FUN_1403d8ae0).
+const LIMIT_VOICE_EVENT: u8 = 0x1e;
+/// The limit voice's key among `Game::enemy_voice_slots` (beside the battle
+/// actors' ids and the minigames' `0x7007…`).
+const LIMIT_VOICE: u64 = 0x7008_0000_0000;
+
+/// FUN_1403d8ae0: line `line` of the limit's voice bank asked of its
+/// YS::VOICE_EE (limit +0x58) at `priority` (FUN_1403ce580 keeps the
+/// higher); a limit without one ignores it. The room's voice slots play it
+/// (FUN_1403ce260). [I] Played centred, as the limit object has no place
+/// here.
+fn limit_voice(
+    game: &mut Game,
+    bank: Option<u16>,
+    line: u16,
+    priority: i32,
+    from: serde_json::Value,
+) {
+    let taken = bank.is_some_and(|b| {
+        game.sound_requests
+            .enemy_voice_slots
+            .entry(LIMIT_VOICE)
+            .or_default()
+            .request(u32::from(b) * 1000 + u32::from(line), priority)
+    });
+    let tick = game.tick;
+    game.event(
+        serde_json::json!({"event":"party_limit_voice","tick":tick,"from":from,
+        "line":line,"priority":priority,"bank":bank,"taken":taken}),
+    );
+}
 /// FUN_140400990's fade, in frames.
 const PARTY_FADE: u64 = 16;
 /// How far FUN_1403b9ac0 sweeps Sora out of the walls before a limit's
@@ -884,6 +924,9 @@ pub struct Running {
     /// the source their models are read from.
     pub props: super::summon::MadeModels,
     source: Option<std::sync::Arc<data::probe_source::ProbeSource>>,
+    /// Each taking-part member's weapon slot 1 clip as last scanned (the
+    /// clip's motion, frame), for its frame triggers.
+    second_seen: HashMap<usize, (u32, f32)>,
 }
 
 /// An object's axes from `obj_set_xyzrot`'s angles (the script frame, the
@@ -1417,6 +1460,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         reticle_hidden: false,
         props: Default::default(),
         source: props_source,
+        second_seen: HashMap::new(),
     });
     Ok(())
 }
@@ -1780,6 +1824,20 @@ pub fn tick(
                 game.party_state.prize_drain = true;
                 game.event(serde_json::json!({"event":"party_limit_prize_drain","tick":tick}));
             }
+            // FUN_14040dd70 case 0x1e: a line of the limit's voice bank asked
+            // of its YS::VOICE_EE (FUN_1403d8ae0), at the priority a second
+            // parameter gives (0 without one). The params lead with the slot.
+            Event::MotionEvent {
+                object,
+                range: false,
+                kind: LIMIT_VOICE_EVENT,
+                params,
+            } => {
+                let priority = params.get(2).map_or(0, |&p| i32::from(p as i16));
+                if let Some(&line) = params.get(1) {
+                    limit_voice(game, l.voice_bank, line, priority, object.into());
+                }
+            }
             Event::Service { name, words, .. } if name != "player_set_exec_rc" => {
                 game.event(
                     serde_json::json!({"event":"party_limit_service","tick":tick,
@@ -1787,6 +1845,43 @@ pub fn tick(
                 );
             }
             _ => {}
+        }
+    }
+    // Weapon slot 1's object (Mulan's Mushu) runs its own clip's frame
+    // triggers (FUN_14040dd70); its 0x1e lines go to the limit's voice.
+    for &(index, _) in &run.members {
+        let Some(m) = game.party.get(index) else {
+            continue;
+        };
+        let Some((data, frame)) = m.shown().filter(|(d, _)| !d.weapon2_events.is_empty()) else {
+            continue;
+        };
+        // The scene plays the limit's clips on the member's state, not its
+        // controller: the clip is the state's motion, at its frame.
+        let (clip, now) = (u32::from(m.follower.motion()), frame as f32);
+        let passed = |at: f32| match run.second_seen.get(&index) {
+            Some(&(seen, last)) if seen == clip => {
+                if now >= last {
+                    at > last && at <= now
+                } else {
+                    at > last || (at >= data.loop_start as f32 && at <= now)
+                }
+            }
+            _ => at <= now,
+        };
+        let lines: Vec<(u16, i32)> = data
+            .weapon2_events
+            .iter()
+            .filter(|e| e.kind == LIMIT_VOICE_EVENT && passed(e.frame as i16 as f32))
+            .filter_map(|e| {
+                let priority = e.params.get(1).map_or(0, |&p| i32::from(p as i16));
+                Some((*e.params.first()?, priority))
+            })
+            .collect();
+        let name = m.kind.name;
+        run.second_seen.insert(index, (clip, now));
+        for (line, priority) in lines {
+            limit_voice(game, l.voice_bank, line, priority, name.into());
         }
     }
     // What 1:149 bound to the Keyblade follows it.
