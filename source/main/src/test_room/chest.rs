@@ -340,6 +340,12 @@ fn open(game: &mut Game, chest: &mut Chest, camp: Option<&mut CampRes>) {
     // FUN_1403c3f00, into the stock; a full stock loses the item while the bit
     // and the window still happen.
     let mut camp = camp;
+    let had = match (game.items.as_ref(), camp.as_deref()) {
+        (Some(i), _) => i.stock.get(&item).copied(),
+        (None, Some(c)) => c.stock.get(&item).copied(),
+        _ => None,
+    }
+    .unwrap_or(0);
     match (game.items.as_mut(), camp.as_mut()) {
         (Some(i), _) => {
             i.give(item);
@@ -350,6 +356,9 @@ fn open(game: &mut Game, chest: &mut Chest, camp: Option<&mut CampRes>) {
         }
         _ => {}
     }
+    // FUN_1403c3fe0's steps by type (a spell's shortcut, a form owned, the
+    // first-consumables list).
+    super::shop_room::item_steps(camp.as_deref_mut(), game, &[(item, had)]);
     let Game { save, .. } = game;
     game_save::note_obtained(&mut save.base, &save.items, item);
     if chest.bit != 0 {

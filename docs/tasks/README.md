@@ -724,6 +724,7 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T1137](T1137-shop-point-balloon.md) | Item shop: the field Moogle shop draws its own model, the Moogle under its balloon (#164) | PASS for the change |
 | [T1138](T1138-shop-purchase-effects.md) | Item shop: what a purchase gives beyond the stock (#164) | PASS for the change |
 | [T1139](T1139-medal-chest-give-back.md) | Port Royal: the medal chest takes Sora's medals back (#163) | PASS for the change |
+| [T1140](T1140-chest-item-steps.md) | Chests: a chest's item gets the same per-type steps as a purchase (#164) | PASS for the change |
 | [T996](T996-event-room-objects.md) | Cutscenes: the room's chests and save points stand in a scene (the exe keeps a room's objects drawn, FUN_1403bf5e0), from the room's programs; SeqHideObject (0x4D) hides them (#177) | PASS at run level. |
 | [T997](T997-room-member-faces-sora-feet.md) | Rooms: party members' motions set their faces (range trigger 0x17); T998: Sora's leg chains are placed on the map's foot polygons (FUN_1403c8070, FUN_1401712b0) (#164) | PASS at run level; not seen on a slope. |
 | [T999](T999-event-field-objects-removed.md) | Cutscenes: an event that takes the field over removes the objects of layer 2000 and up as it starts (FUN_1403bf8f0, layers by objentry type), so a scene keeps the room's chests and has no save points; 0x4D hides the chests (#177) | PASS at build and log level; no picture taken. |

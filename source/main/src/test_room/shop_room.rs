@@ -483,10 +483,30 @@ fn obtained(c: &mut CampRes, game: &mut Game, before: &BTreeMap<u16, u8>) {
     if raised.is_empty() {
         return;
     }
+    item_steps(Some(&mut *c), game, &raised);
+    let first: Vec<u16> = (0..save::state::FIRST_CONSUMABLE_COUNT)
+        .map(|k| {
+            game.save
+                .base
+                .u16_at(save::state::FIRST_CONSUMABLES + k * 2)
+        })
+        .collect();
+    let (tick, shortcuts) = (game.tick, c.shortcuts);
+    game.event(serde_json::json!({"event":"shop_obtained_done","tick":tick,
+        "shortcuts":shortcuts,"first_consumables":first,
+        "forms":game.drive.as_ref().map(|d| d.forms.owned)}));
+}
+
+/// FUN_1403c3fe0's steps by item type, for items just given (each with the
+/// count it had before): the shop's trades, a chest's item (FUN_1403c3f00
+/// runs them for the stock, and FUN_1403c47a0 for a consumable put in Sora's
+/// slots). The shortcuts are Sora's record's, kept in step with the camp's.
+pub fn item_steps(mut camp: Option<&mut CampRes>, game: &mut Game, given: &[(u16, u8)]) {
     let records = game.save.items.clone();
-    let mut shortcuts = c.shortcuts;
+    let held = game.sora_record.shortcuts;
+    let mut shortcuts = held;
     let mut spells = false;
-    for (id, had) in raised {
+    for &(id, had) in given {
         let Some(r) = records.iter().find(|r| r.id == id) else {
             continue;
         };
@@ -499,37 +519,34 @@ fn obtained(c: &mut CampRes, game: &mut Game, before: &BTreeMap<u16, u8>) {
                 }
             }
             0x12 => spells = true,
-            0x15 => obtain_form(c, game, &records, id),
+            0x15 => obtain_form(camp.as_deref_mut(), game, &records, id),
             _ => {}
         }
         let tick = game.tick;
         game.event(
-            serde_json::json!({"event":"shop_obtained","tick":tick,"item":id,
+            serde_json::json!({"event":"item_obtained","tick":tick,"item":id,
             "kind":r.kind,"had":had}),
         );
     }
-    c.shortcuts = shortcuts;
-    game.sora_record.shortcuts = shortcuts;
     // The owned spells and the shortcuts' tiers follow the stock, as the
     // camp's close does (FUN_1403f2290).
     if spells && let Some(m) = game.magic.as_mut() {
+        let stock = game
+            .items
+            .as_ref()
+            .map(|i| &i.stock)
+            .or(camp.as_deref().map(|c| &c.stock));
         for (t, item) in super::camp_load::ELEMENT_ITEMS.iter().enumerate() {
-            m.levels[t] = after.get(item).copied().unwrap_or(0);
+            m.levels[t] = stock.and_then(|s| s.get(item)).copied().unwrap_or(0);
         }
-        c.shortcuts = m.current_shortcuts(shortcuts);
-        game.sora_record.shortcuts = c.shortcuts;
+        shortcuts = m.current_shortcuts(shortcuts);
     }
-    let first: Vec<u16> = (0..save::state::FIRST_CONSUMABLE_COUNT)
-        .map(|k| {
-            game.save
-                .base
-                .u16_at(save::state::FIRST_CONSUMABLES + k * 2)
-        })
-        .collect();
-    let (tick, shortcuts) = (game.tick, c.shortcuts);
-    game.event(serde_json::json!({"event":"shop_obtained_done","tick":tick,
-        "shortcuts":shortcuts,"first_consumables":first,
-        "forms":game.drive.as_ref().map(|d| d.forms.owned)}));
+    if shortcuts != held {
+        game.sora_record.shortcuts = shortcuts;
+        if let Some(c) = camp {
+            c.shortcuts = shortcuts;
+        }
+    }
 }
 
 /// FUN_1403c47a0: with the list still empty and shortcut 4 free, the item's
@@ -556,7 +573,12 @@ fn first_consumable(game: &mut Game, shortcuts: &mut [u16; 4], r: &data::item_ta
 /// FUN_1403c3fe0 for a form item (type 0x15): owned, with the first Keyblade
 /// in stock (item order, FUN_1403e3960) taken into an empty Valor, Master or
 /// Final slot.
-fn obtain_form(c: &mut CampRes, game: &mut Game, records: &[data::item_table::Item], id: u16) {
+fn obtain_form(
+    camp: Option<&mut CampRes>,
+    game: &mut Game,
+    records: &[data::item_table::Item],
+    id: u16,
+) {
     use player::forms::{FINAL, FORM_ITEMS, MASTER, VALOR};
     let Some(form) = FORM_ITEMS.iter().position(|&i| i == id && i != 0) else {
         return;
@@ -568,9 +590,10 @@ fn obtain_form(c: &mut CampRes, game: &mut Game, records: &[data::item_table::It
     let empty = d.forms.record(form).is_some_and(|r| r.keyblade == 0);
     let mut keyblade = 0;
     if empty && matches!(form, VALOR | MASTER | FINAL) {
-        let stock = match game.items.as_mut() {
-            Some(i) => &mut i.stock,
-            None => &mut c.stock,
+        let stock = match (game.items.as_mut(), camp) {
+            (Some(i), _) => &mut i.stock,
+            (None, Some(c)) => &mut c.stock,
+            (None, None) => return,
         };
         if let Some(r) = records
             .iter()
