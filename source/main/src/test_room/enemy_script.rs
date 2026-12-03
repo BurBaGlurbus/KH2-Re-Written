@@ -710,6 +710,9 @@ pub struct ScriptReports {
     pub laser: Vec<(&'static str, u32)>,
     /// The crowd of lasers as this tick left it, for its effects to draw.
     pub crowd: Option<enemy::traps::laser::Crowd>,
+    /// Frame event 31 (FUN_14040dd70 case 0x1f -> FUN_1403eefc0): the
+    /// vibration ids the object's motions reached.
+    pub vibrations: Vec<u8>,
 }
 
 /// What the crowd's effects wrote back into its lists when they drew (the
@@ -920,6 +923,8 @@ pub struct ScriptBrain {
     pub effects: Vec<ScriptEffect>,
     /// Voice lines the script asked for (id, argument), for the host log.
     pub voices: Vec<(i32, i32)>,
+    /// Vibration ids its motions' frame events 31 reached.
+    pub vibrations: Vec<u8>,
     /// Sound effects the script asked for (`obj_play_se`): id and place.
     pub sounds: Vec<(i32, Vec3)>,
     /// Prize rows the script scattered (`obj_scatter_prize`) and where the
@@ -1378,6 +1383,7 @@ impl ScriptBrain {
             fault: None,
             effects: Vec::new(),
             voices: Vec::new(),
+            vibrations: Vec::new(),
             sounds: Vec::new(),
             prizes: Vec::new(),
             unsupported: Default::default(),
@@ -2275,6 +2281,18 @@ impl ScriptBrain {
                         self.prizes.push((count, at));
                     }
                 }
+                // Frame event 31: its first parameter (after the motion slot)
+                // is the vibration id.
+                Event::MotionEvent {
+                    range: false,
+                    kind: 0x1f,
+                    params,
+                    ..
+                } => {
+                    if let Some(&id) = params.get(1) {
+                        self.vibrations.push(id as u8);
+                    }
+                }
                 // Range 10 / 0x21 (attack windows) and frame event 8 (sound)
                 // are read from the clip by the host itself.
                 Event::MotionEvent { range, kind, .. }
@@ -2504,6 +2522,7 @@ impl ScriptBrain {
             occ: std::mem::take(&mut self.occ),
             laser: std::mem::take(&mut self.laser_log),
             crowd: self.world.laser.clone(),
+            vibrations: std::mem::take(&mut self.vibrations),
         }
     }
 

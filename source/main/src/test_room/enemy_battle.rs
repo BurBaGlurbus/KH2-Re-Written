@@ -2134,6 +2134,23 @@ pub fn tick(
                         .enemy_voice_banks
                         .get(&battle.assets.object_id)
                         .copied();
+                    // FUN_1403eefc0: the battle archive's vibration table
+                    // finds the wave and FUN_14019ae60 starts it, whichever
+                    // object's motion reached the frame event.
+                    for id in reports.vibrations {
+                        let wave = game
+                            .vibrations
+                            .vibration
+                            .as_ref()
+                            .and_then(|l| l.find(id))
+                            .cloned();
+                        let found = wave.is_some();
+                        if let Some(wave) = wave {
+                            game.vibrations.rumble.start(&wave);
+                        }
+                        game.event(serde_json::json!({"event":"vibration_start","tick":tick,
+                            "actor":actor.id,"id":id,"found":found}));
+                    }
                     for (id, arg) in reports.voices {
                         let taken = match (bank, u32::try_from(id)) {
                             (Some(bank), Ok(line)) => game
