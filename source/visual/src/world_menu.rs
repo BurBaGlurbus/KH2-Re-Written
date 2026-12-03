@@ -463,6 +463,8 @@ pub const HE_CO2: Spec = Spec {
 pub enum Kind {
     Rows(&'static str),
     Ship,
+    /// Agrabah's carpet pages (`al_ca.2ld`).
+    Pages,
 }
 
 pub fn for_signal(signal: i32) -> Option<Kind> {
@@ -475,6 +477,7 @@ pub fn for_signal(signal: i32) -> Option<Kind> {
         0x16 => Some(Kind::Rows("he_co2")),
         0x62 => Some(Kind::Rows("tt_pt")),
         0x76 => Some(Kind::Ship),
+        0x81 => Some(Kind::Pages),
         _ => None,
     }
 }
@@ -1648,10 +1651,194 @@ impl ShipMenu {
     }
 }
 
+// ---- Row 10: Agrabah's carpet pages (al_ca.2ld) ---------------------------
+
+/// The pages' scenes (in, out, idle; 0x1405bba9c) and the menu flag that adds
+/// each (0x1405bbab4).
+const PAGES: [([usize; 3], i8); 3] = [([2, 4, 3], 0x3c), ([5, 7, 6], 0x3d), ([8, 0xa, 9], 0x3e)];
+/// The layout's opening and closing scenes.
+const PAGES_OPEN: usize = 0;
+const PAGES_CLOSE: usize = 1;
+/// "Next" and "End" (al bar).
+const PAGES_NEXT: u16 = 0x1004;
+const PAGES_END: u16 = 0x1005;
+/// The prompt's groups (in, idle) and its close (SEQD 0).
+const PROMPT: (usize, usize) = (0xd, 0xe);
+const PROMPT_CLOSE: usize = 0xf;
+
+pub fn pages_messages() -> Vec<u16> {
+    vec![PAGES_NEXT, PAGES_END]
+}
+
+/// FUN_1403199a0 / FUN_140319a70: the carpet's pages. The layout plays its
+/// opening, then each page whose menu flag is set (in, idle, out), then its
+/// close. A page's idle holds until Decide; the prompt under it reads "Next",
+/// "End" on the last page, and closes with the last page.
+pub struct PagesMenu {
+    pub state: State,
+    messages: BTreeMap<u16, Vec<u8>>,
+    back: LayoutTask,
+    /// The scene list (FUN_140319a70's +0x140bef2c0).
+    scenes: Vec<usize>,
+    sprites: Sprites,
+    prompt: Option<Id>,
+    pub sound_playing: bool,
+}
+
+impl PagesMenu {
+    pub fn open(
+        layout: &Layout,
+        state: State,
+        messages: BTreeMap<u16, Vec<u8>>,
+    ) -> (Self, Vec<u32>) {
+        let mut scenes = vec![PAGES_OPEN];
+        for &([i, o, idle], f) in &PAGES {
+            if state.flag(f) {
+                scenes.extend([i, idle, o]);
+            }
+        }
+        scenes.push(PAGES_CLOSE);
+        let mut back = LayoutTask::new(layout, scenes[0]);
+        back.set_scene(scenes[0], Some(scenes[1]));
+        (
+            Self {
+                state,
+                messages,
+                back,
+                scenes,
+                sprites: Sprites::default(),
+                prompt: None,
+                sound_playing: false,
+            },
+            Vec::new(),
+        )
+    }
+
+    /// The page the scene belongs to (FUN_140319640): 0 the opening, 4 the
+    /// close, else 1..3.
+    fn page(scene: usize) -> usize {
+        match scene {
+            PAGES_OPEN => 0,
+            PAGES_CLOSE => 4,
+            s => PAGES
+                .iter()
+                .position(|(t, _)| t.contains(&s))
+                .map_or(usize::MAX, |p| p + 1),
+        }
+    }
+
+    /// FUN_140319fb0 + FUN_140319e70: queue the list's next scene and set the
+    /// prompt for this one.
+    fn queue(&mut self, layout: &Layout) {
+        let Some(i) = self.scenes.iter().position(|&s| s == self.back.scene) else {
+            return;
+        };
+        if let Some(&n) = self.scenes.get(i + 1) {
+            self.back.next = Some(n);
+        }
+        let Some(seq) = layout.sequences.first() else {
+            return;
+        };
+        let n = self.scenes.len();
+        if i + 2 == n {
+            if let Some(p) = self.prompt.filter(|&p| self.sprites.alive(p)) {
+                self.sprites.close(seq, p, PROMPT_CLOSE);
+            }
+            return;
+        }
+        let id = if i + 4 >= n { PAGES_END } else { PAGES_NEXT };
+        let bytes = self.messages.get(&id).cloned().unwrap_or_default();
+        match self.prompt.filter(|&p| self.sprites.alive(p)) {
+            Some(p) => {
+                if let Some(t) = self.sprites.get_mut(p).text.as_mut()
+                    && t.bytes != bytes
+                {
+                    t.bytes = bytes;
+                }
+            }
+            None => {
+                // FUN_140300790: the group's TextPositionX % 10 picks the
+                // alignment (1 centred, 2 right).
+                let align = match seq.groups.get(PROMPT.0).map(|g| g.text_position_x % 10) {
+                    Some(1) => 2,
+                    Some(2) => 1,
+                    _ => 0,
+                };
+                let p = self.sprites.create(
+                    seq,
+                    0x753c,
+                    0,
+                    PROMPT.0,
+                    Some(PROMPT.1),
+                    Some(text(bytes, align)),
+                );
+                self.prompt = Some(p);
+            }
+        }
+    }
+
+    pub fn frame(&mut self, layout: &Layout, trig: u64, _repeat: u64) -> Vec<u32> {
+        let mut sounds = Vec::new();
+        if !self.back.dead {
+            let page = Self::page(self.back.scene);
+            if self.back.next.is_none() && page < 4 {
+                self.queue(layout);
+            }
+            if (1..4).contains(&page)
+                && self.back.scene == PAGES[page - 1].0[2]
+                && trig & DECIDE != 0
+                && let Some(n) = self.back.next
+            {
+                // FUN_1402eb740(2, 1) and FUN_1402ec250: the idle gives way
+                // to the page's out at once.
+                sounds.push(SOUND_DECIDE);
+                self.back.set_scene(n, None);
+                self.queue(layout);
+            }
+        }
+        self.back.update(layout, 1.);
+        if let Some(seq) = layout.sequences.first() {
+            self.sprites.update(seq);
+        }
+        sounds
+    }
+
+    pub fn done(&self) -> bool {
+        (self.back.dead || !self.back.player.alive()) && self.sprites.list.iter().all(|x| x.dead)
+    }
+
+    pub fn draw(&self, layout: &Layout, font: &Font) -> Vec<(Sheet, Vec<Quad>)> {
+        let m = Modifiers::default();
+        let mut out = Vec::new();
+        if !self.back.dead {
+            for (prop, player, origin) in self.back.player.visible(layout, [0, 0]) {
+                out.push((
+                    Sheet::Image(prop.texture),
+                    layout.sequences[prop.sequence].quads(player, origin, &m),
+                ));
+            }
+        }
+        if let Some(seq) = layout.sequences.first() {
+            for (sheet, quads) in self.sprites.draw(seq, font) {
+                out.push((
+                    match sheet {
+                        sprite_player::Sheet::Art(i) => Sheet::Image(i),
+                        sprite_player::Sheet::Font => Sheet::Font,
+                        sprite_player::Sheet::Icon => Sheet::Icon,
+                    },
+                    quads,
+                ));
+            }
+        }
+        out
+    }
+}
+
 /// One of the world screens.
 pub enum Screen {
     Rows(Box<RowMenu>),
     Ship(Box<ShipMenu>),
+    Pages(Box<PagesMenu>),
 }
 
 impl Screen {
@@ -1659,6 +1846,7 @@ impl Screen {
         match self {
             Self::Rows(m) => m.frame(layout, trig, repeat),
             Self::Ship(m) => m.frame(layout, trig, repeat),
+            Self::Pages(m) => m.frame(layout, trig, repeat),
         }
     }
 
@@ -1666,6 +1854,7 @@ impl Screen {
         match self {
             Self::Rows(m) => m.done(),
             Self::Ship(m) => m.done(),
+            Self::Pages(m) => m.done(),
         }
     }
 
@@ -1673,6 +1862,7 @@ impl Screen {
         match self {
             Self::Rows(m) => m.draw(layout, font),
             Self::Ship(m) => m.draw(layout, font),
+            Self::Pages(m) => m.draw(layout, font),
         }
     }
 
@@ -1680,6 +1870,7 @@ impl Screen {
         match self {
             Self::Rows(m) => &m.state,
             Self::Ship(m) => &m.state,
+            Self::Pages(m) => &m.state,
         }
     }
 
@@ -1688,6 +1879,7 @@ impl Screen {
         match self {
             Self::Rows(m) => m.sound_playing,
             Self::Ship(m) => m.sound_playing,
+            Self::Pages(m) => m.sound_playing,
         }
     }
 }

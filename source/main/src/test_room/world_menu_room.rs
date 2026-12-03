@@ -136,6 +136,17 @@ pub fn open(
             .collect(),
         ..Default::default()
     };
+    // `KH2RW_TOUR_MENU_FLAGS=<hex>,...`: menu flags the screen sees set, for a
+    // tour that opens it without the story behind it.
+    if let Some(v) = visual::env::var("KH2RW_TOUR_MENU_FLAGS") {
+        for f in v.split(',') {
+            if let Ok(f) = usize::from_str_radix(f.trim().trim_start_matches("0x"), 16)
+                && let Some(m) = state.menu_flags.get_mut(f)
+            {
+                *m = true;
+            }
+        }
+    }
     for (k, b) in state.seen.iter_mut().enumerate() {
         *b = game.save.base.u8_at(SEEN + k);
     }
@@ -153,6 +164,7 @@ pub fn open(
             (spec.file, spec.bar, world_menu::messages(spec))
         }
         Kind::Ship => ("ca_na.2ld", "ca", world_menu::ship_messages()),
+        Kind::Pages => ("al_ca.2ld", "al", world_menu::pages_messages()),
     };
     let (menu, sheets, texts) = match load(&source, file, bar, &ids, &mut frame, &mut images) {
         Ok(v) => v,
@@ -170,6 +182,10 @@ pub fn open(
         Kind::Ship => {
             let (m, s) = world_menu::ShipMenu::open(&menu.layout, state, texts);
             (Screen::Ship(Box::new(m)), s)
+        }
+        Kind::Pages => {
+            let (m, s) = world_menu::PagesMenu::open(&menu.layout, state, texts);
+            (Screen::Pages(Box::new(m)), s)
         }
     };
     let tick = game.tick;
