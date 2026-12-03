@@ -617,6 +617,14 @@ const LIMIT_VOICE_EVENT: u8 = 0x1e;
 /// The limit voice's key among `Game::enemy_voice_slots` (beside the battle
 /// actors' ids and the minigames' `0x7007…`).
 const LIMIT_VOICE: u64 = 0x7008_0000_0000;
+/// Weapon slot 1's object (Mushu) as a battle actor (`Game::actor_poses`,
+/// `actor_bones`, `actor_held`), plus its member's index, so the elements
+/// its clip starts are bound to it.
+const SECOND_ACTOR: u64 = 0x7009_0000_0000;
+/// Effect keys of those elements (beside the scene's handles).
+const SECOND_FX: u64 = FX_KEY | 1 << 58;
+/// FUN_1403b50f0's 0x4002: the owner's object matrix (obj+0x808).
+const OBJECT_MATRIX: usize = 0x4002;
 
 /// FUN_1403d8ae0: line `line` of the limit's voice bank asked of its
 /// YS::VOICE_EE (limit +0x58) at `priority` (FUN_1403ce580 keeps the
@@ -925,8 +933,9 @@ pub struct Running {
     pub props: super::summon::MadeModels,
     source: Option<std::sync::Arc<data::probe_source::ProbeSource>>,
     /// Each taking-part member's weapon slot 1 clip as last scanned (the
-    /// clip's motion, frame), for its frame triggers.
-    second_seen: HashMap<usize, (u32, f32)>,
+    /// clip's motion, frame and how many clips it has started), for its
+    /// frame triggers.
+    second_seen: HashMap<usize, (u32, f32, u64)>,
 }
 
 /// An object's axes from `obj_set_xyzrot`'s angles (the script frame, the
@@ -1848,7 +1857,9 @@ pub fn tick(
         }
     }
     // Weapon slot 1's object (Mulan's Mushu) runs its own clip's frame
-    // triggers (FUN_14040dd70); its 0x1e lines go to the limit's voice.
+    // triggers (FUN_14040dd70): its 0x1e lines go to the limit's voice, and
+    // a trigger 1 starts an element of the limit's container bound to it
+    // (case 1, FUN_1402c6b30).
     for &(index, _) in &run.members {
         let Some(m) = game.party.get(index) else {
             continue;
@@ -1860,7 +1871,7 @@ pub fn tick(
         // controller: the clip is the state's motion, at its frame.
         let (clip, now) = (u32::from(m.follower.motion()), frame as f32);
         let passed = |at: f32| match run.second_seen.get(&index) {
-            Some(&(seen, last)) if seen == clip => {
+            Some(&(seen, last, _)) if seen == clip => {
                 if now >= last {
                     at > last && at <= now
                 } else {
@@ -1878,10 +1889,74 @@ pub fn tick(
                 Some((*e.params.first()?, priority))
             })
             .collect();
+        let elements: Vec<u16> = data
+            .weapon2_events
+            .iter()
+            .filter(|e| e.kind == 1 && passed(e.frame as i16 as f32))
+            .filter_map(|e| e.params.first().copied())
+            .collect();
+        let starts = match run.second_seen.get(&index) {
+            Some(&(seen, _, n)) if seen == clip => n,
+            Some(&(_, _, n)) => n + 1,
+            None => 0,
+        };
+        // Its bones of this frame in the member's space: [I] only a slot
+        // carried by the owner's object matrix (Mushu's) is placed.
+        let bones = m
+            .kind
+            .weapon2
+            .as_ref()
+            .zip(data.weapon2_motion.as_ref())
+            .filter(|_| m.kind.hand2_bone == OBJECT_MATRIX)
+            .and_then(|(model, motion)| {
+                let key = (data.key_start as usize + frame) as f32;
+                let (matrices, _) = model.skinning.evaluated_matrices(motion, key).ok()?;
+                Some(
+                    matrices
+                        .iter()
+                        .map(bevy::math::Mat4::from_cols_array_2d)
+                        .collect::<Vec<_>>(),
+                )
+            });
+        let pose = (
+            bevy::math::Vec3::from_array(m.follower.position),
+            m.follower.yaw,
+        );
         let name = m.kind.name;
-        run.second_seen.insert(index, (clip, now));
+        run.second_seen.insert(index, (clip, now, starts));
         for (line, priority) in lines {
             limit_voice(game, l.voice_bank, line, priority, name.into());
+        }
+        let Some(bones) = bones else {
+            continue;
+        };
+        let actor = SECOND_ACTOR | index as u64;
+        game.actor_state.actor_poses.insert(actor, pose);
+        game.actor_state.actor_bones.insert(
+            actor,
+            super::enemy_combat::ActorBones {
+                matrices: std::sync::Arc::new(bones),
+                removed_root: bevy::math::Vec3::ZERO,
+            },
+        );
+        game.actor_held.insert(
+            actor,
+            super::bound_object::Held::plain(super::bound_object::MotionKey::Serial(starts)),
+        );
+        for id in elements {
+            game.fx_state.fx_calls.push(super::spell_fx::Call {
+                pax: pax.clone(),
+                fx: player::magic::Fx::Start {
+                    key: SECOND_FX | (index as u64) << 52 | tick << 8 | u64::from(id & 0xff),
+                    id,
+                    bound: Some(Anchor::Actor(actor)),
+                    at: None,
+                },
+            });
+            game.event(
+                serde_json::json!({"event":"party_limit_second_effect","tick":tick,
+                "member":name,"clip":clip,"frame":now,"id":id}),
+            );
         }
     }
     // What 1:149 bound to the Keyblade follows it.
@@ -2237,6 +2312,12 @@ fn place_foe(s: &mut Sysobj, foe: Option<Foe>, fallback: V3) {
 fn end(game: &mut Game, run: Running, tick: u64, interrupted: bool) {
     for &(i, _) in &run.members {
         game.party[i].limit = None;
+        // Weapon slot 1's object is put away with the limit: what is bound
+        // to it ends.
+        let actor = SECOND_ACTOR | i as u64;
+        game.actor_state.actor_poses.remove(&actor);
+        game.actor_state.actor_bones.remove(&actor);
+        game.actor_held.remove(&actor);
     }
     for &i in &run.faded {
         game.party[i].stored = false;
