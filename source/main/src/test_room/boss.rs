@@ -1622,6 +1622,47 @@ pub fn mission_text(
 /// record (battle style 2), takes a boss's death signal, runs the clear's
 /// overlays and sets the game speed they ask for (DAT_140717424), which
 /// gates the field's steps.
+/// The mission file being read for the current area (`mission_read`), by
+/// name. Reading and building it on the tick the mission starts took 20 to
+/// 25 ms (45 ms with the trace on): with area enemies on, a frame of its own
+/// over 50 ms (#203).
+type MissionRead = (String, std::thread::JoinHandle<Option<Mission>>);
+static MISSION_READ: std::sync::Mutex<Option<MissionRead>> = std::sync::Mutex::new(None);
+
+/// Starts reading mission `name` on a worker unless it is being read; true
+/// once it is read (or when no worker starts, so it is read on the spot).
+fn mission_read(source: &Arc<data::probe_source::ProbeSource>, name: &str) -> bool {
+    let mut slot = MISSION_READ.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((reading, handle)) = slot.as_ref()
+        && reading == name
+    {
+        return handle.is_finished();
+    }
+    let (source, owned) = (Arc::clone(source), name.to_owned());
+    match std::thread::Builder::new()
+        .name("mission read".into())
+        .spawn(move || Mission::load(&source, &owned))
+    {
+        Ok(handle) => {
+            *slot = Some((name.to_owned(), handle));
+            false
+        }
+        Err(_) => true,
+    }
+}
+
+/// Mission `name`: the worker's read, else one on the spot.
+fn mission_take(source: &data::probe_source::ProbeSource, name: &str) -> Option<Mission> {
+    let pending = MISSION_READ
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    match pending {
+        Some((reading, handle)) if reading == name => handle.join().ok().flatten(),
+        _ => Mission::load(source, name),
+    }
+}
+
 pub fn mission_tick(
     mut game: ResMut<Game>,
     mut area: Option<ResMut<AreaRes>>,
@@ -1640,13 +1681,21 @@ pub fn mission_tick(
                     (a.current.world, a.current.area, a.loads),
                 )
             });
-    if game.mission.is_none() && !game.mission_state.mission_tried && spawns_ready {
+    // [Host] And once its file is read (#203): the read starts on the area's
+    // first tick, on a worker of its own, while the spawns are made.
+    let waiting = game.mission.is_none() && !game.mission_state.mission_tried;
+    let read = !waiting
+        || area
+            .as_ref()
+            .and_then(|a| a.current.state.setup.missions.first())
+            .is_none_or(|(_, name)| mission_read(&gallery.source, name));
+    if waiting && spawns_ready && read {
         game.mission_state.mission_tried = true;
         if let Some((id, name)) = area
             .as_ref()
             .and_then(|a| a.current.state.setup.missions.first().cloned())
         {
-            match Mission::load(&gallery.source, &name) {
+            match mission_take(&gallery.source, &name) {
                 Some(m) => {
                     if m.flags & 1 != 0 {
                         game.battle_rules.battle_style = 2;
