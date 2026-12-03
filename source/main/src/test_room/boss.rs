@@ -1844,13 +1844,19 @@ pub fn mission_tick(
         game.world_signals.mission_signals.extend(fired);
     }
     let tick = game.tick;
-    // `KH2RW_TOUR_SIGNAL=<tick>:<code>[:<arg>]`: FUN_1403aabe0 is called then.
+    // `KH2RW_TOUR_SIGNAL=<tick>:<code>[:<arg>],...`: FUN_1403aabe0 is called
+    // then (several separated by commas).
     if let Some(v) = visual::env::var("KH2RW_TOUR_SIGNAL") {
-        let n: Vec<i32> = v.split(':').filter_map(|p| p.trim().parse().ok()).collect();
-        if n.first() == Some(&(tick as i32)) && n.len() >= 2 {
-            game.world_signals
-                .mission_signals
-                .push((n[1], n.get(2).copied().unwrap_or(0)));
+        for one in v.split(',') {
+            let n: Vec<i32> = one
+                .split(':')
+                .filter_map(|p| p.trim().parse().ok())
+                .collect();
+            if n.first() == Some(&(tick as i32)) && n.len() >= 2 {
+                game.world_signals
+                    .mission_signals
+                    .push((n[1], n.get(2).copied().unwrap_or(0)));
+            }
         }
     }
     let signals = std::mem::take(&mut game.world_signals.mission_signals);
@@ -1904,6 +1910,20 @@ pub fn mission_tick(
                 other.lend_objects(&mut script);
             }
         }
+        // The score natives' records and the Struggle counts are the save's
+        // (FUN_1403e6690, FUN_140406bf0), read before the signals and hits
+        // run: a skateboard mission writes its best on a signal (#199).
+        {
+            let base = &game.save.base;
+            let m = script.mission_state();
+            m.records = (0..save::state::MINIGAME_COUNT)
+                .map(|i| {
+                    let at = save::state::MINIGAMES + 8 * i;
+                    (base.u8_at(at), base.u32_at(at + 4))
+                })
+                .collect();
+            m.struggle = std::array::from_fn(|k| base.u8_at(STRUGGLE + k));
+        }
         let broadcast = signals.clone();
         for (code, arg) in signals {
             script.mission_signal(&game.world, player, &mut rng, code, arg);
@@ -1931,19 +1951,6 @@ pub fn mission_tick(
                 ),
                 None,
             );
-        }
-        // The score natives' records and the Struggle counts are the save's
-        // (FUN_1403e6690, FUN_140406bf0).
-        {
-            let base = &game.save.base;
-            let m = script.mission_state();
-            m.records = (0..save::state::MINIGAME_COUNT)
-                .map(|i| {
-                    let at = save::state::MINIGAMES + 8 * i;
-                    (base.u8_at(at), base.u32_at(at + 4))
-                })
-                .collect();
-            m.struggle = std::array::from_fn(|k| base.u8_at(STRUGGLE + k));
         }
         // The menu flags are the save's (DAT_1409abc40): the script sees the
         // area's and its writes go back through FUN_1403e3930 / FUN_1403e3910
@@ -1991,14 +1998,24 @@ pub fn mission_tick(
         {
             let m = script.mission_state();
             let (records, struggle) = (m.records.clone(), m.struggle);
+            let mut changed = Vec::new();
             let base = &mut game.save.base;
             for (i, (state, value)) in records.into_iter().enumerate() {
                 let at = save::state::MINIGAMES + 8 * i;
+                if (base.u8_at(at), base.u32_at(at + 4)) != (state, value) {
+                    changed.push(serde_json::json!([i, state, value]));
+                }
                 base.set_u8(at, state);
                 base.set_u32(at + 4, value);
             }
             for (k, v) in struggle.into_iter().enumerate() {
                 base.set_u8(STRUGGLE + k, v);
+            }
+            // (A record the script changed: a minigame's best, `score_update`.)
+            if !changed.is_empty() {
+                let tick = game.tick;
+                game.event(serde_json::json!({"event":"minigame_records","tick":tick,
+                    "changed":changed}));
             }
         }
         for actor in &mut gallery.actors {
