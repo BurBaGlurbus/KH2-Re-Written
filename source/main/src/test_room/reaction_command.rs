@@ -45,6 +45,9 @@ pub const CHEST: u32 = 0xffff_0300;
 pub const SHOP: u32 = 0xffff_0400;
 /// Command 0x37 "Save" (exec 0x37).
 const SAVE_COMMAND: u16 = 0x37;
+/// FUN_1403a89a0's mission signal: a reaction command was taken, its id
+/// the argument (FUN_1403aabe0(0x1f, id)).
+const COMMAND_TAKEN: i32 = 0x1f;
 /// Effect owners of the save points' glow (element 1, started with the
 /// object, FUN_140418e30) and of the pulse while Save heals (element 2 with
 /// se000 #29, FUN_140418a00).
@@ -793,6 +796,12 @@ pub fn tick(
             // (FUN_14040a500), so nothing is left to hold.
             if (CHEST..CHEST + 0x100).contains(&c.target.owner) {
                 state.hold = None;
+            }
+            // FUN_1403a89a0 raises signal 0x1f with the command's id.
+            if command != 0 {
+                game.world_signals
+                    .mission_signals
+                    .push((COMMAND_TAKEN, i32::from(command)));
             }
             // FUN_1403a8b10: the command's use count.
             if let Some(&counter) = commands.counters.get(&command) {
