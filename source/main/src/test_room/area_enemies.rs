@@ -1,4 +1,5 @@
-//! A boss fight (boss_fight.rs) or `KH2RW_AREA_ENEMIES=1`: the current area's
+//! A boss fight (boss_fight.rs), the sandbox, story mode or
+//! `KH2RW_AREA_ENEMIES=1`: the current area's
 //! enemies and bosses (the objentry types `enemy_battle::supported` admits, in
 //! the spawn sets its programs name) with their AI, each
 //! with its spawn record's serial, so the scripts meet the map's ledges and
@@ -245,8 +246,13 @@ fn free_point(
     Vec3::new(v[0], v[1], v[2])
 }
 
+/// On in a boss fight, the sandbox and story mode (the game's own field has
+/// its area's enemies), or with `KH2RW_AREA_ENEMIES=1`.
 pub fn enabled() -> bool {
-    enemy_battle::boss_fight() || crate::sandbox::on() || visual::env::is_set("KH2RW_AREA_ENEMIES")
+    enemy_battle::boss_fight()
+        || crate::sandbox::on()
+        || super::story_events::enabled()
+        || visual::env::is_set("KH2RW_AREA_ENEMIES")
 }
 
 /// T638: the field's enter (FUN_140152cd0 / FUN_140152f40) makes the area's
