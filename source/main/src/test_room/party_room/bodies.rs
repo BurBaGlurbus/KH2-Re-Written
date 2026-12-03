@@ -461,8 +461,13 @@ pub fn present(
         let Some(m) = game.party.get(part.member) else {
             continue;
         };
+        // The party change's leaver (YS::CHANGEIN, FUN_1403e90e0 mode 0):
+        // its object alpha (`+0xa08`) runs 1 -> 0 over 8 ticks, body and
+        // weapon alike.
+        let fade = change_fade(&game, part.member);
         // FUN_1403efa60's state: hidden (`+0x124` bit 8), or the colour
         // alpha while it fades in (`+0xa9c`).
+        let mut alpha = fade;
         if part.weapon {
             let shown = m.weapon_draw.shown || m.shield.is_some();
             visibility.set_if_neq(if shown {
@@ -473,26 +478,29 @@ pub fn present(
             if !shown {
                 continue;
             }
-            let alpha = if m.shield.is_some() {
-                1.
-            } else {
-                m.weapon_draw.alpha
-            };
-            if let Some(mut mat) = materials.get_mut(&material.0)
-                && (mat.base.base_color.alpha() - alpha).abs() > 1e-4
-            {
-                mat.base.base_color = mat.base.base_color.with_alpha(alpha);
-                mat.base.alpha_mode = if alpha < 1. {
-                    AlphaMode::Blend
-                } else {
-                    AlphaMode::Opaque
-                };
+            if m.shield.is_none() {
+                alpha *= m.weapon_draw.alpha;
             }
+        }
+        // Looked at first: `get_mut` marks the material changed. Mickey's
+        // fade-in of the friends (`mickey::friends_fade`) writes its own.
+        let mickey_fade = game
+            .mickey_state
+            .mickey_friends_fade
+            .iter()
+            .any(|(i, _)| *i == part.member);
+        if !mickey_fade
+            && materials
+                .get(&material.0)
+                .is_some_and(|mat| (mat.base.base_color.alpha() - alpha).abs() > 1e-4)
+            && let Some(mut mat) = materials.get_mut(&material.0)
+        {
+            set_alpha(&mut mat, alpha);
         }
         // Skinned on the GPU from its weapon root; while it fades in, it
         // sorts by its posed bounds, as the vertices written below would.
         if part.weapon && weapon_skinned(&m.kind) {
-            if m.weapon_draw.alpha < 1.
+            if alpha < 1.
                 && m.shield.is_none()
                 && let (Some(Some(bones)), Some(rigid), Some(weapon)) = (
                     weapon_bones.get(part.member),
@@ -538,8 +546,24 @@ pub fn present(
         } else {
             match body {
                 Body::Vertices(body) => (body, &m.kind.model),
-                // Skinned on the GPU from the root's matrices.
-                Body::Bones(_) => continue,
+                // Skinned on the GPU from the root's matrices; while it
+                // fades out, it sorts by its posed bounds.
+                Body::Bones(matrices) => {
+                    if alpha < 1.
+                        && let Some(rigid) = &m.kind.rigid
+                    {
+                        visual::mesh_upload::centre(
+                            handle.0.id(),
+                            entity,
+                            visual::skin::posed_centre(
+                                &m.kind.model.parts[part.ordinal].indices,
+                                rigid,
+                                matrices,
+                            ),
+                        );
+                    }
+                    continue;
+                }
             }
         };
         if frame.is_empty() {
@@ -555,4 +579,23 @@ pub fn present(
         // Unchanged parts (no new tick, no blend) are not uploaded again.
         visual::room::set_positions(&mut meshes, &handle.0, positions);
     }
+}
+
+/// Member `member`'s alpha in the party change's fade-out: 1 unless it is
+/// the leaver whose fade runs.
+fn change_fade(game: &Game, member: usize) -> f32 {
+    match game.party_state.change_in {
+        Some(c) if c.member == member && !c.loading => c.alpha.clamp(0., 1.),
+        _ => 1.,
+    }
+}
+
+/// A part's colour alpha, blended below 1 and opaque at 1.
+fn set_alpha(mat: &mut FogMaterial, alpha: f32) {
+    mat.base.base_color = mat.base.base_color.with_alpha(alpha);
+    mat.base.alpha_mode = if alpha < 1. {
+        AlphaMode::Blend
+    } else {
+        AlphaMode::Opaque
+    };
 }
