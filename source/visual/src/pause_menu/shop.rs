@@ -1614,6 +1614,7 @@ impl Shop {
             motion: MODEL_MOTION,
             at: at.map(f32::from),
             turn: MODEL_TURN,
+            tilt: 0.,
             scale: 1.,
             z: f32::from(depth),
             drop,

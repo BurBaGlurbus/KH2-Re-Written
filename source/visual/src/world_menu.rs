@@ -62,6 +62,19 @@ pub const SYS_NO_RECORD: u16 = 0xcb9b;
 /// Story flag 0x4837 (FUN_1402f5db0): everything shown.
 pub const SHOW_ALL: u32 = 0x4837;
 
+/// mu's soldier (FUN_14030e040): Tz::MenuObj slot 0 pasted at 0x7538, object
+/// 0x43f on motion 0x86 (variant 2; 0x87 is its fidget, FUN_1402ff480) at
+/// projection offset (0xb8, 0x1b9), tilted 8 degrees (+0x840), turned 32
+/// (+0x844), depth -345 (+0x858), and tied to the info window's layout
+/// (FUN_1402ff940).
+const MU_SOLDIER: u16 = 0x43f;
+const MU_SOLDIER_MOTION: u16 = 0x86;
+const MU_SOLDIER_AT: [f32; 2] = [184., 441.];
+const MU_SOLDIER_TILT: f32 = 8.;
+const MU_SOLDIER_TURN: f32 = 32.;
+const MU_SOLDIER_Z: f32 = -345.;
+const PRIO_MODEL: u32 = 0x7538;
+
 /// A row record (0x24 bytes): groups when not under the cursor (in, out,
 /// idle) and under it (in, out, idle, decided), the default-cursor byte,
 /// the label, three info lines, the footer, the menu flags that must all be
@@ -716,6 +729,13 @@ pub struct RowMenu {
     /// Minigames page (kind 3) under the curtain, and the screen comes back
     /// on this row after it.
     pub journal: Option<usize>,
+    /// The screen's model (mu's soldier) for the host's model target: asked
+    /// once, ready when posed; the frames it has been up and the info
+    /// window's alpha it takes.
+    pub wanted_model: Option<(u16, u16)>,
+    pub model_ready: Option<(u16, u16)>,
+    model_ticks: u32,
+    model_alpha: f32,
 }
 
 impl RowMenu {
@@ -786,6 +806,10 @@ impl RowMenu {
             score: None,
             triangle: false,
             journal: None,
+            wanted_model: (spec.file == MU_MI.file).then_some((MU_SOLDIER, MU_SOLDIER_MOTION)),
+            model_ready: None,
+            model_ticks: 0,
+            model_alpha: 0.,
             spec,
             state,
             messages,
@@ -821,6 +845,39 @@ impl RowMenu {
             Vec::new()
         };
         (m, sounds)
+    }
+
+    /// The soldier for the host to pose (`journal::ModelView`).
+    pub fn model_view(&self) -> Option<crate::pause_menu::journal::ModelView> {
+        if self.spec.file != MU_MI.file || self.done() {
+            return None;
+        }
+        Some(crate::pause_menu::journal::ModelView {
+            object: MU_SOLDIER,
+            motion: MU_SOLDIER_MOTION,
+            at: MU_SOLDIER_AT,
+            turn: MU_SOLDIER_TURN,
+            tilt: MU_SOLDIER_TILT,
+            scale: 1.,
+            z: MU_SOLDIER_Z,
+            drop: 0.,
+            hidden_parts: 0,
+            ticks: self.model_ticks,
+            alpha: self.model_alpha,
+            prio: PRIO_MODEL,
+        })
+    }
+
+    /// The info window's alpha: its first line's anchor.
+    fn info_alpha(&self, layout: &Layout) -> f32 {
+        self.spec.tables.lines[0]
+            .iter()
+            .find_map(|&g| {
+                [&self.back, &self.upper, &self.picture]
+                    .iter()
+                    .find_map(|t| anchor(layout, t, g))
+            })
+            .map_or(0., |a| a.color[3])
     }
 
     /// FUN_140310930: tr's row 1 is the alternative one.
@@ -1063,6 +1120,8 @@ impl RowMenu {
         }
         self.sprites.update(seq);
         self.place_glove(seq);
+        self.model_ticks += 1;
+        self.model_alpha = self.info_alpha(layout);
         sounds
     }
 
@@ -1341,6 +1400,13 @@ impl RowMenu {
             self.lay_msg(layout, *table, &bytes, 0, font, &mut out);
         }
         self.lay_msg(layout, t.footer, &self.msg(info.footer), 0, font, &mut out);
+        // The soldier's paste at 0x7538, under the rows.
+        if let Some(v) = self.model_view().filter(|_| self.model_ready.is_some()) {
+            out.push((
+                Sheet::Model,
+                vec![crate::pause_menu::journal::model_quad(v.at, v.alpha)],
+            ));
+        }
         let seq = &layout.sequences[0];
         for (sheet, quads) in self.sprites.draw(seq, font) {
             out.push((
@@ -1363,6 +1429,8 @@ pub enum Sheet {
     Image(usize),
     Font,
     Icon,
+    /// The screen's Tz::MenuObj render (the journal's model target).
+    Model,
 }
 
 // ---- Row 9: Port Royal's helm (ca_na.2ld) --------------------------------
@@ -2110,6 +2178,14 @@ impl Screen {
             Self::Rows(m) => &m.state,
             Self::Ship(m) => &m.state,
             Self::Pages(m) => &m.state,
+        }
+    }
+
+    /// The row screen, for the host's model target.
+    pub fn rows_mut(&mut self) -> Option<&mut RowMenu> {
+        match self {
+            Self::Rows(m) => Some(m),
+            _ => None,
         }
     }
 

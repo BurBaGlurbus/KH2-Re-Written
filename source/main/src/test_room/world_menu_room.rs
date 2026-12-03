@@ -421,6 +421,7 @@ pub fn present(c: &CampRes, frame: &mut Ui2dFrame, font: &field_command_menu::Fo
             world_menu::Sheet::Image(k) => up.sheets.get(k).copied().flatten(),
             world_menu::Sheet::Font => Some(c.font_sheet),
             world_menu::Sheet::Icon => Some(c.icon_sheet),
+            world_menu::Sheet::Model => c.journal_sheets.model,
         };
         if let Some(slot) = slot {
             frame.draws.push((slot, quads));

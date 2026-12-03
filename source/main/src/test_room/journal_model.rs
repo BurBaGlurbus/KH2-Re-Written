@@ -464,6 +464,31 @@ pub fn update(
             }
             open.model_view()
         }
+        // A world screen's model (the Land of Dragons soldier) too.
+        (None, None, Some(source), Some(j))
+            if camp
+                .world_menu
+                .as_mut()
+                .and_then(|up| up.screen.rows_mut())
+                .is_some_and(|m| m.model_view().is_some()) =>
+        {
+            let m = camp
+                .world_menu
+                .as_mut()
+                .and_then(|up| up.screen.rows_mut())
+                .expect("world screen rows");
+            if m.wanted_model.is_some() || slot.loading.is_some() {
+                slot.camera(&mut camp.journal_sheets.model, scene);
+                slot.take_load(
+                    &mut m.wanted_model,
+                    &mut m.model_ready,
+                    source,
+                    &j.objects,
+                    scene,
+                );
+            }
+            m.model_view()
+        }
         // The shop's model goes the same way (FUN_1402feb20).
         (None, Some(open), Some(source), Some(j)) => {
             if open.wanted_model.is_some() || slot.loading.is_some() {
@@ -514,7 +539,10 @@ pub fn update(
     if let Ok((mut t, _)) = roots.get_mut(shown.root) {
         *t = Transform {
             translation: Vec3::new(0., -view.drop, -view.z),
-            rotation: Quat::from_rotation_y(-view.turn.to_radians()),
+            // FUN_1401aae60's angles (+0x840 x, +0x844 y). [I: X before
+            // Y; the turn's sign flips with the axes, the tilt's does not.]
+            rotation: Quat::from_rotation_y(-view.turn.to_radians())
+                * Quat::from_rotation_x(view.tilt.to_radians()),
             scale: Vec3::splat(view.scale),
         };
     }
