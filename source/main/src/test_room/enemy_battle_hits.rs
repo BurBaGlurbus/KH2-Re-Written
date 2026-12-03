@@ -602,6 +602,22 @@ fn actor_aim_and_prizes(
             .collect(),
         _ => Vec::new(),
     };
+    // `prize_appear_num`: the prizes start where the script says, with the
+    // drop's random velocity (FUN_1403dc3d0).
+    if let super::enemy_battle::Brain::Script(a) = &mut battle.brain {
+        for (kind, count, at) in std::mem::take(&mut a.prize_orbs) {
+            for _ in 0..count {
+                let random = [(); 3].map(|_| rt.rng.range(0., 1.));
+                rt.orbs
+                    .push(player::enemy_prizes::Orb::spawn(kind, at, random));
+            }
+            event(
+                log,
+                serde_json::json!({"event":"prize_appear_num","tick":tick,"actor":actor.id,
+                    "kind":kind,"count":count,"at":at}),
+            );
+        }
+    }
     let defeated = battle.contacts.defeat_reward(battle.brain.hp());
     if defeated
         && !matches!(battle.brain, super::enemy_battle::Brain::Script(_))

@@ -934,6 +934,8 @@ pub struct ScriptBrain {
     /// Prize rows the script scattered (`obj_scatter_prize`) and where the
     /// scattering object stood.
     pub prizes: Vec<(i32, Vec3)>,
+    /// `prize_appear_num` (1:342): prizes of one kind, how many and where.
+    pub prize_orbs: Vec<(u8, u32, Vec3)>,
     /// Names of the engine services the script called that are not translated.
     pub unsupported: std::collections::BTreeSet<&'static str>,
     /// Names of the requests the script made of subsystems this host does not
@@ -1434,6 +1436,7 @@ impl ScriptBrain {
             vibrations: Vec::new(),
             sounds: Vec::new(),
             prizes: Vec::new(),
+            prize_orbs: Vec::new(),
             unsupported: Default::default(),
             services: Default::default(),
             motion_events: Default::default(),
@@ -2384,6 +2387,24 @@ impl ScriptBrain {
                     vector: Some(v),
                     ..
                 } => self.prizes.push((words[1] as i32, [v[0], v[1], v[2]])),
+                // 1:342 FUN_140431590 -> FUN_1403dc3d0: `count` prizes of
+                // one kind (the prize table's index, DAT_1405c7390) at a
+                // place, a NaN word read as 0; no Jackpot. B_CA050 drops
+                // MP this way.
+                Event::Service {
+                    name: "prize_appear_num",
+                    words,
+                    vector: Some(v),
+                    ..
+                } => {
+                    let c = |x: f32| if x.is_nan() { 0. } else { x };
+                    if let Ok(kind) = u8::try_from(words[1])
+                        && kind <= player::enemy_prizes::kind::BIG_DRIVE
+                    {
+                        self.prize_orbs
+                            .push((kind, words[2].min(64), [c(v[0]), c(v[1]), c(v[2])]));
+                    }
+                }
                 // FUN_1403b2850: the script offers a command on a record.
                 Event::Service {
                     name: "command_override",
