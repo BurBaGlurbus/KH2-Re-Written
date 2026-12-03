@@ -83,6 +83,12 @@ pub fn step(game: &mut Game, world: u8, tick: u64) {
             .as_ref()
             .is_some_and(|r| tick > r.last_reaction + QUIET)
     {
-        game.limits.limit_decide = Some(0);
+        // The Attack row's record, or the Limit row's where the finisher is
+        // offered there (Tron's).
+        let offers = game.limits.party_limit.as_ref().map(|r| r.offers);
+        let record = [0, 2]
+            .into_iter()
+            .find(|&k| offers.is_some_and(|o| o[k].is_some()));
+        game.limits.limit_decide = Some(record.unwrap_or(0));
     }
 }

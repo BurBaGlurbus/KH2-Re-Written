@@ -820,6 +820,22 @@ pub struct MadeFighter {
     pub hidden: bool,
 }
 
+/// A made object whose entry's motions were read, as it is drawn.
+pub fn made_fighter(o: &Object) -> Option<MadeFighter> {
+    let entry = enemy::sysobj::model_entry(o.sys.model);
+    (!o.sys.gone && super::enemy_battle::made_kind(entry).is_some()).then(|| MadeFighter {
+        id: o.id,
+        entry,
+        position: o.sys.position,
+        yaw: o.sys.yaw,
+        slot: o.sys.motion.slot,
+        tick: o.sys.motion.tick,
+        blending: o.sys.motion.blend_weight().is_some(),
+        alpha: o.sys.fade.value,
+        hidden: o.sys.hidden || o.sys.model_hidden,
+    })
+}
+
 fn gate_of(sys: &Sysobj) -> super::enemy_battle::HitGate {
     super::enemy_battle::HitGate {
         ignores: sys.active_patterns() & 1 << 13 != 0,
@@ -2552,21 +2568,7 @@ impl ScriptBrain {
             .objects
             .iter()
             .flatten()
-            .filter(|o| {
-                let entry = enemy::sysobj::model_entry(o.sys.model);
-                !o.sys.gone && super::enemy_battle::made_kind(entry).is_some()
-            })
-            .map(|o| MadeFighter {
-                id: o.id,
-                entry: enemy::sysobj::model_entry(o.sys.model),
-                position: o.sys.position,
-                yaw: o.sys.yaw,
-                slot: o.sys.motion.slot,
-                tick: o.sys.motion.tick,
-                blending: o.sys.motion.blend_weight().is_some(),
-                alpha: o.sys.fade.value,
-                hidden: o.sys.hidden || o.sys.model_hidden,
-            })
+            .filter_map(|o| made_fighter(o))
             .collect()
     }
     /// The `unit_enable` / `unit_disable` calls since the last take, in

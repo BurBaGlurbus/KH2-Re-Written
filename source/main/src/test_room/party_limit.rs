@@ -703,10 +703,12 @@ impl Env for RoomEnv<'_> {
         Some(0)
     }
     fn clips(&self, model: u32) -> &dyn EngineClips {
-        self.views
-            .iter()
-            .find(|(m, _)| *m == model)
-            .map_or(&self.empty, |(_, v)| v)
+        match self.views.iter().find(|(m, _)| *m == model) {
+            Some((_, v)) => v,
+            // A prop the program made plays its entry's own motions.
+            None => super::enemy_battle::made_kind(enemy::sysobj::model_entry(model))
+                .map_or(&self.empty, |k| &*k.clips),
+        }
     }
     fn player_position(&self) -> V3 {
         self.player
@@ -868,6 +870,10 @@ pub struct Running {
     volumes: Vec<super::party_room::OutVolume>,
     /// Which attack slot each of those keys is.
     volume_slots: HashMap<u64, usize>,
+    /// The props the program made (`sysobj_appear`), as they are drawn, and
+    /// the source their models are read from.
+    pub props: super::summon::MadeModels,
+    source: Option<std::sync::Arc<data::probe_source::ProbeSource>>,
 }
 
 /// An object's axes from `obj_set_xyzrot`'s angles (the script frame, the
@@ -942,11 +948,30 @@ fn own_view(
 }
 
 /// The objects a guest's limit makes for itself with `sysobj_appear`
-/// (FUN_1403df930): Jack Sparrow's 0x61a, Tron's 0x6db and Riku's 0x861,
-/// the entries their `limt` rows name at +0x24. The program places them and
-/// starts their motions. [Not built] Their models, motions and own scripts:
-/// each is a bare object, so the program runs on but the prop is not drawn.
+/// (FUN_1403df930): Tron's 0x6db (P_TR010) and Riku's 0x861 (P_EH010), the
+/// entries their `limt` rows name at +0x24 (Jack Sparrow's row names none,
+/// and his program makes nothing). They are objects of type 9 with their own
+/// model, motions and script ([`props_spawner`]); this bare stand-in serves
+/// when the object table cannot be read.
 struct Props;
+
+/// The spawner of the limit's props: each gets its entry's script, and its
+/// model and motions are read so the scene plays them and the room draws it
+/// (`summon::MadeModels`).
+fn props_spawner(
+    source: &std::sync::Arc<data::probe_source::ProbeSource>,
+) -> Option<super::summon::Spawner> {
+    let objects = super::enemy_prepare::objects(source).ok()?;
+    Some(super::summon::Spawner::new(source.clone(), &objects).drawing(&objects, 9))
+}
+
+/// The props the program made, as they are drawn.
+fn made_props(scene: &Scene) -> Vec<super::enemy_script::MadeFighter> {
+    (enemy::limit_scene::PROPS..enemy::limit_scene::PROPS + 16)
+        .filter_map(|id| scene.object(id))
+        .filter_map(super::enemy_script::made_fighter)
+        .collect()
+}
 
 impl enemy::world::Spawner for Props {
     fn appear(&mut self, _: &enemy::world::AppearRequest) -> Option<enemy::world::Appeared> {
@@ -1303,7 +1328,11 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
     // Limit Form's program is his object's: his frame events 7 reach it
     // (motion 247's shots, trigger 0x11).
     scene.player_events = l.own;
-    scene.set_spawner(Box::new(Props));
+    let props_source = game.drive.as_ref().map(|d| d.source());
+    match props_source.as_ref().and_then(props_spawner) {
+        Some(spawner) => scene.set_spawner(Box::new(spawner)),
+        None => scene.set_spawner(Box::new(Props)),
+    }
     // KH2_LIMIT_TRACE: the end event lists every trap the scene called.
     if visual::env::is_set("KH2_LIMIT_TRACE") {
         scene.trace();
@@ -1375,6 +1404,8 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         last_reaction: tick,
         hits_seen: game.enemy.as_ref().map_or(0, |rt| rt.hits_landed),
         reticle_hidden: false,
+        props: Default::default(),
+        source: props_source,
     });
     Ok(())
 }
@@ -1489,6 +1520,13 @@ pub fn tick(
         (run.scene.tick(&env), followed)
     };
     let (status, followed) = status;
+    let made = made_props(&run.scene);
+    if let Some(source) = run.source.clone() {
+        for (id, entry, loaded) in run.props.pose(&source, &made) {
+            game.event(serde_json::json!({"event":"party_limit_prop","tick":tick,
+                "id":id,"entry":entry,"loaded":loaded}));
+        }
+    }
     if let Some(cmd) = followed {
         game.event(serde_json::json!({"event":"party_limit_follow_up","tick":tick,"command":cmd}));
         // Limit Form's finishers give the form EXP (limit_exec's branch for
@@ -1846,6 +1884,8 @@ pub fn tick(
                 .map(|o| (o.sys.motion.slot, o.sys.motion.tick, o.sys.event_parameter,
                     o.sys.motion.flags.word))).collect::<Vec<_>>(),
             "shots":run.scene.shot_points().len(),
+            "props":made.iter().map(|f| (f.id, f.position, f.slot, f.tick, f.hidden))
+                .collect::<Vec<_>>(),
             "sora":sora_state,
             "faults":run.scene.faults().len()}),
         );
