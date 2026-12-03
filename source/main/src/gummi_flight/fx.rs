@@ -79,6 +79,9 @@ pub struct FlightFx {
     /// made so far.
     shots: Vec<u32>,
     flashes: u64,
+    /// A homing shot's element turn, set as it starts (FUN_14023e270 with
+    /// FUN_140218330: the shot's direction as pitch and yaw).
+    homing_turns: Vec<(u32, [f32; 3])>,
     /// The pools whose element runs, and the shots in each list this tick
     /// (their numbers, in list order) for the looks the draw steps.
     pools_started: Vec<u64>,
@@ -92,6 +95,32 @@ pub struct FlightFx {
 /// An element of the container by category (FUN_1402c6730).
 fn element_id(pax: &Pax, category: u64) -> Option<u16> {
     pax.by_category(category).map(|e| e.id)
+}
+
+/// gb::ENEMY_HOMING's kind (FUN_140221120).
+const HOMING: u8 = 0x25;
+/// FUN_1402217d0: the homing shot's element is drawn at twice its size
+/// (DAT_140623b18 times the instance scale).
+const HOMING_SCALE: f32 = 2.;
+
+/// FUN_140218330: the pitch and yaw that turn the effect's +Z onto `d`.
+fn turn_to(d: [f32; 3]) -> [f32; 3] {
+    let h = (d[0] * d[0] + d[2] * d[2]).sqrt();
+    [(-d[1]).atan2(h), d[0].atan2(d[2]), 0.]
+}
+
+/// FUN_1401f0160's list for an instance (FUN_1402bebd0, flag 0x80000):
+/// DAT_140aea120, the rail's matrix, and DAT_140aea160, its inverse, as
+/// FUN_1401e8a30 writes them each tick. A space-2 ribbon (program 241)
+/// keeps its samples in the rail's space through them.
+fn rail_list(matrix: &gummi::rail::Matrix) -> Vec<::effect::UserSegment> {
+    let entry = |m: &::effect::math::Mat| ::effect::UserSegment {
+        axes: [[m[0][0], m[0][1], m[0][2]], [m[1][0], m[1][1], m[1][2]]],
+        direction: [m[2][0], m[2][1], m[2][2]],
+        at: [m[3][0], m[3][1], m[3][2]],
+        look: ::effect::USER_PLAIN,
+    };
+    vec![entry(matrix), entry(&::effect::math::inverse(matrix))]
 }
 
 /// A matrix that only moves (engine space).
@@ -147,7 +176,7 @@ pub fn tick(mut flight: ResMut<Flight>, mut fx: ResMut<Effects>, mut ffx: ResMut
     };
     let view = effects::view(view.eye, view.look);
     let mut step = Step::default();
-    shots(f, &mut fx, &mut ffx, &mut step);
+    shots(f, &mut fx, &mut ffx, &mut step, &matrix);
     goal(f, &mut fx, &ffx, &mut step, &matrix);
     ship_hit(f, &mut fx, &mut ffx, &mut step, &matrix);
     let FlightFx { prizes, rng, .. } = &mut *ffx;
@@ -192,10 +221,18 @@ pub fn tick(mut flight: ResMut<Flight>, mut fx: ResMut<Effects>, mut ffx: ResMut
 ///   kind's bit, program 240; FUN_14021fad0 / FUN_140220c60);
 /// - the bombs (0x23) and homing shots (0x25): an element each by
 ///   category, following the shot (FUN_14023d4d0 keeps the container; [I]
-///   the element is started at the shot and moved with it); 0x25's program
-///   (241) the effect player lacks, so it is stepped and not shown;
+///   the element is started at the shot and moved with it); 0x25's element
+///   (FUN_1402217d0) is turned to the shot's direction as it starts, drawn
+///   at twice its size, and given the rail's list (FUN_1401f0160), which
+///   its ribbon (program 241, space 2) keeps its samples through;
 /// - each gun's flash where the shot leaves (FUN_1401f1110).
-fn shots(f: &mut Flight, fx: &mut Effects, ffx: &mut FlightFx, step: &mut Step) {
+fn shots(
+    f: &mut Flight,
+    fx: &mut Effects,
+    ffx: &mut FlightFx,
+    step: &mut Step,
+    matrix: &gummi::rail::Matrix,
+) {
     let Some(pax) = ffx.pax.clone() else {
         f.flashes.clear();
         return;
@@ -247,11 +284,11 @@ fn shots(f: &mut Flight, fx: &mut Effects, ffx: &mut FlightFx, step: &mut Step) 
         ffx.listed.push((handle, listed));
     }
     // The other kinds' own elements: made, moved, and stopped with the shot.
-    let live: Vec<(u32, u8, [f32; 3])> = f
+    let live: Vec<(u32, u8, [f32; 3], [f32; 3])> = f
         .enemy_flying
         .iter()
         .filter(|s| !POOLS.iter().any(|p| p.0 == s.kind))
-        .map(|s| (s.serial, s.kind, s.position))
+        .map(|s| (s.serial, s.kind, s.position, s.direction))
         .collect();
     for &n in &ffx.shots {
         if !live.iter().any(|&(m, ..)| m == n) {
@@ -259,16 +296,27 @@ fn shots(f: &mut Flight, fx: &mut Effects, ffx: &mut FlightFx, step: &mut Step) 
         }
     }
     ffx.shots.retain(|n| live.iter().any(|&(m, ..)| m == *n));
-    for (n, kind, p) in live {
+    ffx.homing_turns
+        .retain(|(n, _)| live.iter().any(|&(m, ..)| m == *n));
+    for (n, kind, p, d) in live {
         let handle = SHOT_HANDLES + u64::from(n);
         if !ffx.shots.contains(&n) {
             ffx.shots.push(n);
             if let Some(id) = element_id(&pax, SHOT_CATEGORY | kind_bit(kind)) {
                 fx.start(handle, &pax, Start::Object { actor: 0, id }, none, step);
             }
+            if kind == HOMING {
+                ffx.homing_turns.push((n, turn_to(d)));
+            }
         }
         if let Some(i) = fx.instance_mut(handle) {
-            i.world = at(p);
+            match ffx.homing_turns.iter().find(|t| t.0 == n) {
+                Some(&(_, turn)) => {
+                    i.world = ::effect::instance_matrix(p, turn, [HOMING_SCALE; 3]);
+                    i.user.segments = rail_list(matrix);
+                }
+                None => i.world = at(p),
+            }
         }
     }
     for (kind, p) in std::mem::take(&mut f.flashes) {

@@ -25,8 +25,11 @@
 //! newest row. Object spaces: 0 the instance, 1 the world, 3 the view's
 //! inverse (the draw multiplies the view in twice); 2 the instance's matrix
 //! list (FUN_1404b9c00 / FUN_1404b9260), which only the Gummi helper
-//! FUN_1401f0160 fills: in the field its update keeps the raw sample and
-//! its draw uses the identity, as do spaces above 3.
+//! FUN_1401f0160 fills with the rail's matrix and its inverse: the update
+//! takes the sample into the rail's space and the draw back out of it, so
+//! the strip scrolls with the stage. Without a list (the field) the update
+//! keeps the raw sample and the draw uses the identity, as spaces above 3
+//! do.
 //!
 //! +8 != 0 draws the strip through FUN_1404b7530 instead: a refraction, each
 //! vertex sampling the frame at the point across the strip scaled about its
@@ -208,11 +211,12 @@ pub(crate) fn destroy(p: &Program, part: &mut Part, ctx: &mut Ctx) {
 }
 
 /// The draw's sample-to-view matrix by object space (see `draw`).
-fn sample_to_view(space: u8, view: &math::Mat, ed60: &math::Mat) -> math::Mat {
+fn sample_to_view(space: u8, ctx: &Ctx) -> math::Mat {
     match space {
-        0 => *ed60,
-        1 => *view,
-        3 => math::mul(view, view),
+        0 => ctx.ed60,
+        1 => ctx.view,
+        2 => list_matrix(ctx, 0).map_or(math::IDENTITY, |m| math::mul(&ctx.view, &m)),
+        3 => math::mul(&ctx.view, &ctx.view),
         _ => math::IDENTITY,
     }
 }
@@ -221,9 +225,27 @@ fn sample_to_view(space: u8, view: &math::Mat, ed60: &math::Mat) -> math::Mat {
 fn placed(point: Vec4, space: u8, ctx: &Ctx) -> Vec4 {
     match space {
         1 => math::apply(&ctx.world, point),
+        2 => list_matrix(ctx, 1).map_or(point, |m| math::apply(&m, math::apply(&ctx.world, point))),
         3 => math::apply(&math::inverse(&ctx.view), math::apply(&ctx.world, point)),
         _ => point,
     }
+}
+
+/// Matrix `k` of the instance's list (flag 0x80000, `DAT_140b60270`):
+/// the 0x40-byte entries as rows, the basis rows' w 0 and the translation's
+/// 1 (the Gummi rail's matrices are affine). None without a list.
+fn list_matrix(ctx: &Ctx, k: usize) -> Option<math::Mat> {
+    if ctx.user.segments.len() < 2 {
+        return None;
+    }
+    let s = ctx.user.segments.get(k)?;
+    let row = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
+    Some([
+        row(s.axes[0], 0.),
+        row(s.axes[1], 0.),
+        row(s.direction, 0.),
+        row(s.at, 1.),
+    ])
 }
 
 pub(crate) fn update(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx) {
@@ -459,12 +481,12 @@ pub(crate) fn draw(p: &Program, cursor: usize, part: &mut Part, ctx: &mut Ctx) {
     }
     let space = byte(ctx, cursor + 0x11);
     // FUN_1404b9260's sample-to-view matrix: it starts as the identity
-    // (FUN_140142280) and only spaces 0, 1 and 3 replace it. Space 2 would
-    // take view × the instance's first list matrix (flag 0x80000), which
-    // only the Gummi helper FUN_1401f0160 attaches; no field caller does, so
-    // the field's space-2 ribbons (B_NM110, N_HB580, B_LK110, N_CM000) draw
+    // (FUN_140142280) and spaces 0 to 3 replace it. Space 2 takes the
+    // instance's first list matrix (flag 0x80000) times the view, which only
+    // the Gummi helper FUN_1401f0160 attaches; no field caller does, so the
+    // field's space-2 ribbons (B_NM110, N_HB580, B_LK110, N_CM000) draw
     // through the identity, as do spaces above 3.
-    let view_matrix = sample_to_view(space, &ctx.view, &ctx.ed60);
+    let view_matrix = sample_to_view(space, ctx);
     let uv_length = float(ctx, cursor + 0x90);
     // The ticks' ring slots, newest first.
     let slot = |k: usize| {
