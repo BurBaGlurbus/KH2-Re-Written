@@ -683,6 +683,7 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T1096](T1096-story-area-enemies.md) | Story mode places the area's enemies without `KH2RW_AREA_ENEMIES` (the Sandlot's first fight) (#189) | PASS at run level |
 | [T1097](T1097-script-effect-fade-scale.md) | Script effect commands on enemies: fade out, per-axis scale, rotation (#61) | PASS at run level |
 | [T1098](T1098-blend-attachment-list.md) | A motion switch's blend: the attachment list pass (M_EX920's joint 85 kept on joint 51) (#164) | PASS at build and data level |
+| [T1099](T1099-enemy-body-centre-codes.md) | An enemy script's body-centre bone codes (0x4001 / 0x4009) on its own object (#156) | PASS at build level only |
 | [T996](T996-event-room-objects.md) | Cutscenes: the room's chests and save points stand in a scene (the exe keeps a room's objects drawn, FUN_1403bf5e0), from the room's programs; SeqHideObject (0x4D) hides them (#177) | PASS at run level. |
 | [T997](T997-room-member-faces-sora-feet.md) | Rooms: party members' motions set their faces (range trigger 0x17); T998: Sora's leg chains are placed on the map's foot polygons (FUN_1403c8070, FUN_1401712b0) (#164) | PASS at run level; not seen on a slope. |
 | [T999](T999-event-field-objects-removed.md) | Cutscenes: an event that takes the field over removes the objects of layer 2000 and up as it starts (FUN_1403bf8f0, layers by objentry type), so a scene keeps the room's chests and has no save points; 0x4D hides the chests (#177) | PASS at build and log level; no picture taken. |

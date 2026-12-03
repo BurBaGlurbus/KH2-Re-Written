@@ -42,6 +42,10 @@ pub struct OwnPose {
     pub bones: super::enemy_combat::ActorBones,
     pub position: glam::Vec3,
     pub yaw: f32,
+    /// Bone codes 0x4001 / 0x4009: the body centre and heal point as offsets
+    /// from the root in its turned frame (the object's own collision
+    /// centres, as `spell_fx` takes them for an actor).
+    pub centres: [glam::Vec3; 2],
 }
 
 /// Effect keys of a summon's script effects (above the limits' and the
@@ -123,12 +127,18 @@ fn bound_start(pax: &data::object_effect::Pax, pose: &OwnPose, id: u16) -> Optio
     let element = pax.by_id(id).filter(|e| e.flags & 1 != 0)?;
     let root = Mat4::from_rotation_translation(Quat::from_rotation_y(pose.yaw), pose.position);
     let flip = Mat4::from_diagonal(Vec4::new(1., -1., -1., 1.));
-    let bone = usize::try_from(element.bone)
-        .ok()
-        .and_then(|b| pose.bones.matrices.get(b))
-        .map_or(root, |m| {
-            root * Mat4::from_translation(-pose.bones.removed_root) * *m * flip
-        });
+    let [body, heal] = pose.centres;
+    let bone = match element.bone {
+        // FUN_1403b50f0's codes, as `spell_fx` reads them for an actor.
+        0x4001 | 0x4003..=0x4008 => root * Mat4::from_translation(body),
+        0x4009 => root * Mat4::from_translation(heal),
+        b => usize::try_from(b)
+            .ok()
+            .and_then(|b| pose.bones.matrices.get(b))
+            .map_or(root, |m| {
+                root * Mat4::from_translation(-pose.bones.removed_root) * *m * flip
+            }),
+    };
     let t = element.translation;
     let p = bone.transform_point3(glam::Vec3::new(t[0], -t[1], -t[2]));
     p.is_finite().then(|| p.to_array())
@@ -589,6 +599,17 @@ impl Env for BrainEnv<'_> {
             && object != PLAYER_OBJECT
         {
             let code = i32::try_from(bone).ok()?;
+            // 0x4001 / 0x4009: the object's matrix moved to its body centre
+            // or heal point (its first kind-1 / kind-9 collision centre).
+            let centre = match code {
+                0x4001 => Some(pose.centres[0]),
+                0x4009 => Some(pose.centres[1]),
+                _ => None,
+            };
+            if let Some(c) = centre {
+                let at = pose.position + glam::Quat::from_rotation_y(pose.yaw) * c;
+                return super::enemy_combat::mesh_matrix(0x4000, &pose.bones, at, pose.yaw);
+            }
             return super::enemy_combat::mesh_matrix(code, &pose.bones, pose.position, pose.yaw);
         }
         let lift = match (object, bone) {

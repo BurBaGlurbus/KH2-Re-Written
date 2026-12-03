@@ -1986,6 +1986,7 @@ pub fn tick(
                         bones: battle.bones.clone(),
                         position: actor.position,
                         yaw: actor.yaw,
+                        centres: battle.assets.centres,
                     });
                 }
                 // FUN_14040a2b0 at the object's creation, then FUN_14040a380
