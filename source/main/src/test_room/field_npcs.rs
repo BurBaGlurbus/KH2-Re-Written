@@ -115,13 +115,19 @@ pub fn field_npc_tick(
     } = &mut *area;
     // The `--npc-tour`: at tick 30 Sora is put 30 units from the first
     // townsperson with a talk (else the first), so the push shows and the
-    // autoplay's Talk finds someone.
+    // autoplay's Talk finds someone. `KH2RW_NPC_TOUR_TALK` names the talk
+    // to go to instead (TT07_MS103's Accessory Shop owner).
+    let wanted = std::env::var("KH2RW_NPC_TOUR_TALK")
+        .ok()
+        .and_then(|v| v.parse::<u16>().ok());
     if game.tours.npc
         && game.tick == 30
         && let Some(n) = current
             .npcs
             .iter()
-            .find(|n| n.alive && n.talk != 0 && n.reaction == 0x1f)
+            .find(|n| {
+                n.alive && n.talk != 0 && n.reaction == 0x1f && wanted.is_none_or(|w| n.talk == w)
+            })
             .or_else(|| current.npcs.iter().find(|n| n.alive))
     {
         game.sora.player.position = [n.position.x + 30., n.position.y, n.position.z];
