@@ -76,18 +76,24 @@ pub fn chest_capture(big: bool) -> Option<u32> {
 
 /// The generic small and big chests (`F_EX030`, `F_EX040`), by big: their
 /// capture motions stand for every world's copy, whose slot 252 holds the same
-/// clip for Sora.
+/// clip for Sora. Then the Pride Lands' own (`F_EX050`, `F_EX060`), whose
+/// slot 252 holds lion Sora's ("0200") and none for base Sora's rig.
 pub fn chest_objects(objects: &[objentry::ObjectEntry]) -> Vec<(bool, u32)> {
-    [(false, &b"F_EX030"[..]), (true, &b"F_EX040"[..])]
-        .into_iter()
-        .filter_map(|(big, name)| {
-            let id = objects
-                .iter()
-                .find(|o| o.object_type == 10 && o.model_name == name)?
-                .object_id;
-            Some((big, id))
-        })
-        .collect()
+    [
+        (false, &b"F_EX030"[..]),
+        (true, &b"F_EX040"[..]),
+        (false, &b"F_EX050"[..]),
+        (true, &b"F_EX060"[..]),
+    ]
+    .into_iter()
+    .filter_map(|(big, name)| {
+        let id = objects
+            .iter()
+            .find(|o| o.object_type == 10 && o.model_name == name)?
+            .object_id;
+        Some((big, id))
+    })
+    .collect()
 }
 
 /// The id Sora's kit keeps a boss's captured motion under: below the
