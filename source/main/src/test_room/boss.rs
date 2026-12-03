@@ -2495,11 +2495,16 @@ fn fighter_camera(
         Some((yaw, Vec3::from_array(at)))
     };
     let mut starts = Vec::new();
+    let mut cancel = None;
     for a in &mut gallery.actors {
         let actor = a.id;
         let Some(brain) = enemy_battle::fighter_brain(a) else {
             continue;
         };
+        if let Some(&keep) = brain.camera_cancels.last() {
+            cancel = Some((actor, keep));
+        }
+        brain.camera_cancels.clear();
         for start in std::mem::take(&mut brain.cameras) {
             let base = start
                 .base
@@ -2539,6 +2544,24 @@ fn fighter_camera(
             gallery.fighter_camera = Some((actor, c));
         }
     }
+    // `camera_cancel` (1:223, FUN_140430be0): the running event ends now;
+    // with a nonzero argument the field camera starts from its last view
+    // (DAT_140b64fa0 -> FUN_140177f20(1)), else it takes over where it was.
+    if let Some((by, keep)) = cancel
+        && let Some((actor, _)) = gallery.fighter_camera.take()
+    {
+        let view = gallery.fighter_view.take().filter(|_| keep);
+        if let Some(v) = view
+            && let Ok(mut slot) = gallery.camera_hand_over.lock()
+        {
+            *slot = Some(v);
+        }
+        game.event(
+            serde_json::json!({"event":"fighter_camera_cancel","tick":tick,
+            "actor":actor,"by":by,"keep":keep,"handed_over":view.is_some()}),
+        );
+        return None;
+    }
     let (actor, c) = gallery.fighter_camera.as_mut()?;
     let actor = *actor;
     let at = c.base.and_then(|id| {
@@ -2553,8 +2576,10 @@ fn fighter_camera(
     let step =
         crate::cutscene::EVENT_FPS / crate::cutscene::TICK_HZ as f32 * game.battle_rules.game_speed;
     let view = c.tick(step, at, sora);
+    gallery.fighter_view = view.or(gallery.fighter_view);
     if !c.is_running() {
         gallery.fighter_camera = None;
+        gallery.fighter_view = None;
         game.event(serde_json::json!({"event":"fighter_camera_end","tick":tick,"actor":actor}));
         return None;
     }

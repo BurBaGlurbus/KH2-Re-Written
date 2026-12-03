@@ -83,7 +83,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 164) => object_camera_start_global,
         (1, 193) => camera_warp,
         (1, 207) => camera_watch,
-        (1, 223) => camera_cancel,
+        (1, 223) => camera_cancel_event,
         (1, 237) => command_override_top,
         (1, 281) => camera_begin_scope,
         (1, 283) => camera_end_scope,
@@ -265,6 +265,20 @@ fn object_camera_start_global(
 ) -> Result<(), Fault> {
     camera_start_global(ctx, m, args)?;
     camera_event(ctx, m, args)
+}
+
+/// 1:223 FUN_140430be0 (`camera_cancel`): while an event runs, it ends it
+/// (state 4) and keeps its last view for the field camera when the argument
+/// is nonzero (DAT_140b64fa0, as op 0x31 does). [U] The view is the host's:
+/// the request goes on with its argument; the object camera's event that
+/// `event_is_exec` reports ends here.
+fn camera_cancel_event(
+    ctx: &mut Ctx<'_>,
+    m: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    ctx.world.camera_event = None;
+    camera_cancel(ctx, m, args)
 }
 
 /// 8:3..8:5: the request is reported, and the crowd of lasers itself runs

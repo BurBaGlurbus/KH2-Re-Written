@@ -2197,8 +2197,19 @@ fn camera_tick(
     // follow camera's current eye and look point become the event's last
     // view, and it eases on from there (FUN_140166100), its lens too: the
     // view's field of view and roll (+0x28 / +0x2c, FUN_140164d00).
-    if game.limits.limit_event.is_none()
-        && let Some(v) = game.screen_state.limit_camera
+    // A fighter's camera ended by `camera_cancel` with a nonzero argument
+    // hands over the same way (FUN_140430be0 -> FUN_140177f20(1)).
+    let cancelled = gallery
+        .camera_hand_over
+        .lock()
+        .ok()
+        .and_then(|mut v| v.take());
+    if let Some(v) = cancelled.or(game
+        .limits
+        .limit_event
+        .is_none()
+        .then_some(game.screen_state.limit_camera)
+        .flatten())
     {
         rig.camera.eye = to_world(v.eye.to_array());
         rig.camera.look_at = to_world(v.target.to_array());
@@ -2206,7 +2217,7 @@ fn camera_tick(
         game.event(
             serde_json::json!({"event":"limit_camera_hand_over","tick":tick,
             "eye":v.eye.to_array(),"target":v.target.to_array(),
-            "fov":v.fov,"roll":v.roll}),
+            "fov":v.fov,"roll":v.roll,"cancel":cancelled.is_some()}),
         );
     }
     let CameraRig {

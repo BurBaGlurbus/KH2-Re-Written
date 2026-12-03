@@ -1016,6 +1016,9 @@ pub struct ScriptBrain {
     /// Object cameras the script started (`obj_camera_start`, 1:157 /
     /// 1:219, and its global form 1:164) since the host last looked.
     pub cameras: Vec<CameraStart>,
+    /// `camera_cancel` (1:223) since the host last looked: whether the
+    /// field camera keeps the event's last view.
+    pub camera_cancels: Vec<bool>,
     /// `obj_hook_command_image` (true) / `obj_reset_command_image` (false)
     /// on this object since the host last looked.
     pub command_image: Option<bool>,
@@ -1426,6 +1429,7 @@ impl ScriptBrain {
             jigsaw: Vec::new(),
             presentations: Vec::new(),
             cameras: Vec::new(),
+            camera_cancels: Vec::new(),
             command_image: None,
             occ: Vec::new(),
             collider: None,
@@ -2390,6 +2394,11 @@ impl ScriptBrain {
                     words,
                     ..
                 } => self.sora_mpdrive.push(f32::from_bits(words[0])),
+                Event::Service {
+                    name: "camera_cancel",
+                    words,
+                    ..
+                } => self.camera_cancels.push(words[0] != 0),
                 // FUN_1403db2f0: the event `name` of the object's archive
                 // becomes the current one, based on the object the third
                 // argument names (FUN_1403ad270), when it names one.

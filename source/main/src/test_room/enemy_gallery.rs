@@ -352,6 +352,11 @@ pub struct EnemyGallery {
     /// The object camera a fighter's script started (1:157 / 1:164 /
     /// 1:219) while it plays: the actor and the event (`boss::fighter_camera`).
     pub fighter_camera: Option<(u64, super::object_camera::Running)>,
+    /// The fighter camera's view on its last tick.
+    pub fighter_view: Option<super::boss::OverlayView>,
+    /// A view `camera_cancel` (1:223) with a nonzero argument kept for the
+    /// field camera, which takes it at its next update (FUN_140177f20(1)).
+    pub camera_hand_over: std::sync::Mutex<Option<super::boss::OverlayView>>,
     /// The type-22 events of the object archives those cameras came from,
     /// by object entry, read once.
     pub camera_events: std::collections::HashMap<u32, super::object_camera::ArchiveEvents>,
@@ -380,6 +385,8 @@ impl EnemyGallery {
             garbage: Vec::new(),
             location: None,
             fighter_camera: None,
+            fighter_view: None,
+            camera_hand_over: std::sync::Mutex::new(None),
             camera_events: std::collections::HashMap::new(),
         }
     }
