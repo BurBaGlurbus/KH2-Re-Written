@@ -499,11 +499,13 @@ struct Rescue {
     wee_done: bool,
     /// The props' hits and prizes (FUN_14055a520 / FUN_140559b60): MCF2
     /// fields, each prop's hits and whether Sora's attack touched it last
-    /// frame, each object's HIT sphere (collision kind 2: radius, offset).
+    /// frame, each object's HIT sphere (collision kind 2: radius, offset)
+    /// and ATTACK sphere (kind 6, with which it breaks other props).
     prop_tuning: Option<br::PropTuning>,
     prop_hits: Vec<br::PropHits>,
     prop_touch: Vec<bool>,
     prop_sphere: HashMap<u32, (f32, [f32; 3])>,
+    prop_attack: HashMap<u32, (f32, [f32; 3])>,
     /// The props' prizes in flight, and those flying in to Sora.
     ring_prizes: Vec<(minigame::pooh::objects::common::Prize, [f32; 3], f32, f32)>,
     thrown_prizes: Vec<br::ThrownPrize>,
@@ -686,7 +688,8 @@ fn load_rescue(
             .and_then(|r| br::PropTuning::from_record(r)),
         prop_hits: vec![br::PropHits::default(); prop_drift.len()],
         prop_touch: vec![false; prop_drift.len()],
-        prop_sphere: prop_spheres(&mut library),
+        prop_sphere: prop_spheres(&mut library, data::object_collision::HIT),
+        prop_attack: prop_spheres(&mut library, data::object_collision::ATTACK),
         ring_prizes: Vec::new(),
         thrown_prizes: Vec::new(),
         ring_flights: Vec::new(),
@@ -751,9 +754,13 @@ fn piglet_from_row(row: &[u8], pos: [f32; 3], yaw: f32, mcf2: &Mcf2) -> br::Pigl
     }
 }
 
-/// The props' HIT spheres (their collision tables' first kind-2 entry:
-/// radius and offset, game space).
-fn prop_spheres(library: &mut data::path_lookup::Library) -> HashMap<u32, (f32, [f32; 3])> {
+/// The props' spheres of one collision kind (their tables' first entry of
+/// it: radius and offset, game space). Every prop shape is in group 0, on
+/// by default.
+fn prop_spheres(
+    library: &mut data::path_lookup::Library,
+    kind: u8,
+) -> HashMap<u32, (f32, [f32; 3])> {
     let mut out = HashMap::new();
     let Some(objects) = library
         .read("00objentry.bin")
@@ -774,7 +781,7 @@ fn prop_spheres(library: &mut data::path_lookup::Library) -> HashMap<u32, (f32, 
         };
         let hit = super::character_kit::collision_entry(&bytes)
             .and_then(|t| data::object_collision::read(t).ok())
-            .and_then(|e| e.into_iter().find(|e| e.kind == 2));
+            .and_then(|e| e.into_iter().find(|e| e.kind == kind));
         if let Some(e) = hit {
             out.insert(
                 id,
@@ -877,6 +884,7 @@ fn prop_drift_of(
         bob_t: 0.,
         bob: 0.,
         pos: p,
+        weight: h(0x18),
         knock: None,
     })
 }
@@ -2377,6 +2385,59 @@ fn rescue_tick(
             // the prop (FUN_14055baf0: its place, z = 0).
             for _ in 0..r.prop_hits[k].step() {
                 thrown.extend(br::ThrownPrize::burst([at[0], at[1], 0.], &t));
+            }
+        }
+        // The props on each other (FUN_14055a520's other branch): a prop's
+        // ATTACK sphere (0x65a's and 0x65b's; the pot and the balloon have
+        // none) on another's HIT sphere breaks the victim when neither
+        // slides and the attacker is not the lighter; the victim is pushed
+        // away from it. The spots (+0xdd0 0 / 1) take no part. [I] The
+        // order the collision system hands the pairs over is not read: here
+        // by attacker, then victim, in table order, so of two equal props
+        // the first breaks the second, which is then sliding.
+        let centre_of = |spheres: &HashMap<u32, (f32, [f32; 3])>, object: u32, at: [f32; 3]| {
+            let (radius, off) = spheres.get(&object).copied()?;
+            Some((radius, [at[0] + off[0], at[1] + off[1], at[2] + off[2]]))
+        };
+        for a in 0..r.props.len() {
+            let (attacker, a_at) = r.props[a];
+            if !r.prop_seen[a] || r.prop_hits[a].done {
+                continue;
+            }
+            let Some((a_radius, a_centre)) = centre_of(&r.prop_attack, attacker, a_at) else {
+                continue;
+            };
+            for v in 0..r.props.len() {
+                let (victim, v_at) = r.props[v];
+                if v == a || !r.prop_seen[v] || r.prop_hits[v].done {
+                    continue;
+                }
+                let Some((v_radius, v_centre)) = centre_of(&r.prop_sphere, victim, v_at) else {
+                    continue;
+                };
+                if a_radius + v_radius <= dist2(a_centre, v_centre) {
+                    continue;
+                }
+                let (Some(ad), Some(vd)) = (r.prop_drift[a].as_ref(), r.prop_drift[v].as_ref())
+                else {
+                    continue;
+                };
+                let sliding =
+                    ad.knock.is_some_and(|k| k.sliding()) || vd.knock.is_some_and(|k| k.sliding());
+                if !br::prop_breaks_prop(vd.weight, ad.weight, sliding) {
+                    continue;
+                }
+                let weights = [vd.weight, ad.weight];
+                let knock = br::PropKnock::bumped(victim, v_at, a_at, &t);
+                if let Some(d) = r.prop_drift[v].as_mut() {
+                    d.knock = Some(knock);
+                }
+                r.prop_hits[v].done = true;
+                game.event(
+                    serde_json::json!({"event":"blustery_rescue_prop_bump","tick":tick,
+                    "index":v,"object":victim,"by":a,"by_object":attacker,
+                    "weights":weights,"knock":[knock.dir[0],knock.dir[1],knock.speed]}),
+                );
             }
         }
         r.ring_prizes.extend(rings);

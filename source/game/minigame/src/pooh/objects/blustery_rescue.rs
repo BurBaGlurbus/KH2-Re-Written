@@ -251,6 +251,33 @@ impl PropKnock {
     pub fn sliding(&self) -> bool {
         0.0 < self.speed
     }
+
+    /// FUN_14055a520's prop-on-prop branch: the broken prop is pushed
+    /// straight away from the prop that broke it, every kind alike, with its
+    /// own strength's size; a negative strength gives no direction, so it
+    /// only stops drifting while the slide runs (FUN_1403d4960).
+    pub fn bumped(object: u32, prop: V3, attacker: V3, t: &PropTuning) -> Self {
+        let s = t.knock_of(object);
+        let away = [prop[0] - attacker[0], prop[1] - attacker[1], 0.0];
+        let len = (away[0] * away[0] + away[1] * away[1]).sqrt();
+        let dir = if s < 0.0 || len <= 0.0 || !len.is_finite() {
+            [0.0; 3]
+        } else {
+            scale(away, 1.0 / len)
+        };
+        PropKnock {
+            dir,
+            speed: s.abs() * 0.1,
+        }
+    }
+}
+
+/// FUN_14055a520's prop-on-prop branch: a prop's attack shape breaks another
+/// prop when neither slides, both have a weight (their MGIF rows' +0x18) and
+/// the attacker's is not the lighter. The broken prop's hit count is not
+/// raised and it throws no prizes.
+pub fn prop_breaks_prop(victim_weight: i16, attacker_weight: i16, sliding: bool) -> bool {
+    !sliding && victim_weight != 0 && attacker_weight != 0 && victim_weight <= attacker_weight
 }
 
 /// A blown prop's hits and the honey pot's prize timers (+0xdd4, +0xde8,
@@ -758,6 +785,9 @@ pub struct BlownProp {
     pub bob_t: f32,
     pub bob: f32,
     pub pos: V3,
+    /// The MGIF row's +0x18 (the object's +0xd50 row): the prop's weight
+    /// against the others (FUN_14055a520).
+    pub weight: i16,
     /// The knock slide; while it runs the drift waits and the prop only
     /// follows the scroll (FUN_140559b60's +0xd30 branch).
     pub knock: Option<PropKnock>,
