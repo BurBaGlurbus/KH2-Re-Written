@@ -1561,6 +1561,42 @@ pub fn tick(
         return;
     }
     let tick = game.tick.saturating_sub(1);
+    // A limit camera's push (FUN_1403dba40 -> FUN_14040b0c0): each enemy's
+    // first body shape touching the cylinder on Sora is taken out of it.
+    // [I] Every battle actor still fighting stands for the exe's objects
+    // with +0x6c8 bit 4, and FUN_1403ba7d0's exception is not read.
+    if let Some((at, radius)) = game
+        .limits
+        .party_limit
+        .as_mut()
+        .and_then(|r| r.camera_push.take())
+    {
+        let ring = player::body_push::Shape {
+            kind: player::body_push::CYLINDER,
+            centre: at,
+            radius,
+            height: radius,
+        };
+        for actor in &mut gallery.actors {
+            let Some(battle) = actor.battle.as_mut() else {
+                continue;
+            };
+            if !battle.brain.alive() || battle.brain.gone() {
+                continue;
+            }
+            let shapes = super::actor_push::shapes(
+                &battle.assets.obj_shapes,
+                battle.brain.position(),
+                battle.brain.yaw(),
+            );
+            if let Some(shape) = shapes.iter().find(|s| player::body_push::overlap(s, &ring)) {
+                let d = player::body_push::separation(shape, &ring);
+                battle.brain.nudge([-d[0], 0., -d[2]]);
+                game.event(serde_json::json!({"event":"limit_camera_push","tick":tick,
+                    "actor":actor.id,"moved":[-d[0], -d[2]]}));
+            }
+        }
+    }
     let forward_kinematics_only = gallery.forward_kinematics_only;
     let Some(rt) = game.enemy.as_mut() else {
         return;

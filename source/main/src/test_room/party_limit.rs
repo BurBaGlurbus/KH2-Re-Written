@@ -849,6 +849,10 @@ pub struct Running {
     seen: Vec<u16>,
     /// The last tick a reaction command was offered.
     pub last_reaction: u64,
+    /// 2:50's push (FUN_1403d8cf0 -> FUN_1403dba40): the enemies touching
+    /// an upright cylinder of this radius (and height) on Sora's place are
+    /// pushed out of it at their next move (`enemy_battle::tick`).
+    pub camera_push: Option<([f32; 3], f32)>,
     /// The Shadow's landed-hit tally as last counted.
     hits_seen: u32,
     /// The program hid the lock-on reticle (`lockon_hide`, 6:18).
@@ -1398,6 +1402,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         pushers,
         seen: Vec::new(),
         last_reaction: tick,
+        camera_push: None,
         hits_seen: game.enemy.as_ref().map_or(0, |rt| rt.hits_landed),
         reticle_hidden: false,
         props: Default::default(),
@@ -1722,6 +1727,9 @@ pub fn tick(
                     "name":String::from_utf8_lossy(&name).trim_end_matches(char::from(0)),
                     "started":started,"place":place,"yaw":yaw,"root":root,
                     "radius":radius,"flag":words[2]}));
+                if started && radius > 0. {
+                    run.camera_push = Some((game.sora.player.position, radius));
+                }
             }
             // 6:17 / 6:18: the lock-on reticle shown or hidden.
             Event::Service {
