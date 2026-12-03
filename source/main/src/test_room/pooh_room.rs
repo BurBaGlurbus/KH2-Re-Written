@@ -877,6 +877,7 @@ fn prop_drift_of(
         bob_t: 0.,
         bob: 0.,
         pos: p,
+        knock: None,
     })
 }
 
@@ -2276,6 +2277,7 @@ fn rescue_tick(
         .flatten();
     let pull = r.wee_pull;
     let mut pulled = 0;
+    let mut knock_ends = Vec::new();
     for (k, d) in r.prop_drift.iter_mut().enumerate() {
         let (object, at) = r.props[k];
         let h = half.get(&object).copied().unwrap_or_default();
@@ -2286,7 +2288,11 @@ fn rescue_tick(
             || in_view(at, h),
         );
         if made && let Some(d) = d.as_mut() {
+            let sliding = d.knock.is_some_and(|k| k.sliding());
             d.step(scroll_x);
+            if sliding && !d.knock.is_some_and(|k| k.sliding()) {
+                knock_ends.push((k, d.pos));
+            }
             if let Some(spot) = wee {
                 let v = [spot[0] - d.pos[0], spot[1] - d.pos[1]];
                 let dist = (v[0] * v[0] + v[1] * v[1]).sqrt();
@@ -2301,6 +2307,12 @@ fn rescue_tick(
             r.props[k].1 = d.pos;
         }
     }
+    for (k, at) in knock_ends {
+        game.event(
+            serde_json::json!({"event":"blustery_rescue_prop_knock_end","tick":tick,
+            "index":k,"at":at}),
+        );
+    }
     if pulled > 0 && tick.is_multiple_of(10) {
         game.event(
             serde_json::json!({"event":"blustery_rescue_wee_pull","tick":tick,
@@ -2314,7 +2326,7 @@ fn rescue_tick(
     // body's kit names them): here 80 while Sora holds Pooh, 150 in the Wee
     // tornado, 400 in the Giant, none otherwise. A hit counts when the
     // spheres first touch [I: FUN_1404111c0's once-per-attack rule is not
-    // read], and a knocked prop is not pushed (FUN_1403d4960 is not read).
+    // read]. Each hit pushes the prop (FUN_1403d4960, `br::PropKnock`).
     let mut prize_points = Vec::new();
     if let Some(t) = r.prop_tuning {
         let mode = r.player.mode;
@@ -2337,6 +2349,14 @@ fn rescue_tick(
             let centre = [at[0] + off[0], at[1] + off[1], at[2] + off[2]];
             let touch = attack.is_some_and(|a| dist2(centre, hand) < a + radius);
             if touch && !r.prop_touch[k] {
+                let knock = br::PropKnock::new(object, at, r.sora, &t);
+                if let Some(d) = r.prop_drift[k].as_mut() {
+                    d.knock = knock;
+                }
+                game.event(
+                    serde_json::json!({"event":"blustery_rescue_prop_knock","tick":tick,
+                    "index":k,"at":at,"knock":knock.map(|k| [k.dir[0], k.dir[1], k.speed])}),
+                );
                 for out in r.prop_hits[k].hit(object, r.holding, mode, at, &t) {
                     let what = match &out {
                         br::PropHit::Knocked => "knocked",
@@ -2696,8 +2716,15 @@ pub fn present(params: PresentParams) {
             r.props
                 .iter()
                 .zip(r.prop_seen.iter().zip(&r.prop_hits))
-                .filter(|(_, (s, h))| **s && !h.done)
-                .map(|(p, _)| *p),
+                .zip(&r.prop_drift)
+                .filter(|((_, (s, h)), d)| {
+                    // A broken prop goes once its slide is over (FUN_140559b60).
+                    **s && (!h.done
+                        || d.as_ref()
+                            .and_then(|d| d.knock)
+                            .is_some_and(|k| k.sliding()))
+                })
+                .map(|((p, _), _)| *p),
         );
     }
     // Pooh hanging from Sora's hand turns with it (DAT_1406057a0).

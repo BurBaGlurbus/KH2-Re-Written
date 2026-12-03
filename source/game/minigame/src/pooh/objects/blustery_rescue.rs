@@ -138,6 +138,11 @@ pub struct PropTuning {
     pub limits: [i32; 3],
     pub limits_big: [i32; 3],
     pub limits_pot: [i32; 3],
+    /// +0x90 / +0x94 / +0x98: a hit's knock strength for the others, 0x65b
+    /// and the honey pot (FUN_14055aa30 into the prop's +0xde0).
+    pub knock: f32,
+    pub knock_big: f32,
+    pub knock_pot: f32,
 }
 
 impl PropTuning {
@@ -165,7 +170,18 @@ impl PropTuning {
             limits: three(0x64)?,
             limits_big: three(0x70)?,
             limits_pot: three(0x7c)?,
+            knock: f(0x90)?,
+            knock_big: f(0x94)?,
+            knock_pot: f(0x98)?,
         })
+    }
+
+    fn knock_of(&self, object: u32) -> f32 {
+        match object {
+            PROP_BIG => self.knock_big,
+            PROP_POT => self.knock_pot,
+            _ => self.knock,
+        }
     }
 
     fn limits_of(&self, object: u32) -> [i32; 3] {
@@ -187,6 +203,54 @@ pub enum PropHit {
     Broken,
     /// A ring of prizes about it (FUN_14055b4f0), before it breaks.
     Ring(Vec<Prize>),
+}
+
+/// A prop's knock slide (+0xd24 direction, +0xd30 speed). Every hit by Sora
+/// ends in FUN_1403d4960. 0x65b and the honey pot slide along +x (the
+/// scroll's way, DAT_140623cb0). The others slide straight away from the
+/// attacker on the course plane, and not at all when their strength is
+/// negative. The slide is the base movement step's (FUN_1403d4570): the
+/// direction times the speed each frame, the speed (strength × 0.1) falling
+/// ×0.9 a frame until below 1. [I] The object's class bonus (+0x5c0 +0x1c8)
+/// is taken as 0.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PropKnock {
+    pub dir: V3,
+    pub speed: f32,
+}
+
+impl PropKnock {
+    pub fn new(object: u32, prop: V3, attacker: V3, t: &PropTuning) -> Option<Self> {
+        let s = t.knock_of(object);
+        let dir = match object {
+            PROP_BIG | PROP_POT => [1.0, 0.0, 0.0],
+            _ if s < 0.0 => return None,
+            _ => [prop[0] - attacker[0], prop[1] - attacker[1], 0.0],
+        };
+        let len = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+        if len <= 0.0 || !len.is_finite() {
+            return None;
+        }
+        Some(PropKnock {
+            dir: scale(dir, 1.0 / len),
+            speed: s.abs() * 0.1,
+        })
+    }
+
+    /// FUN_1403d4570, one frame: the move, or None once the slide is over.
+    pub fn step(&mut self) -> Option<V3> {
+        if self.speed < 1.0 {
+            self.speed = 0.0;
+            return None;
+        }
+        let out = scale(self.dir, self.speed * FRAME);
+        self.speed *= 0.9f32.powf(FRAME);
+        Some(out)
+    }
+
+    pub fn sliding(&self) -> bool {
+        0.0 < self.speed
+    }
 }
 
 /// A blown prop's hits and the honey pot's prize timers (+0xdd4, +0xde8,
@@ -694,6 +758,9 @@ pub struct BlownProp {
     pub bob_t: f32,
     pub bob: f32,
     pub pos: V3,
+    /// The knock slide; while it runs the drift waits and the prop only
+    /// follows the scroll (FUN_140559b60's +0xd30 branch).
+    pub knock: Option<PropKnock>,
 }
 
 /// FUN_14055bbe0: an angle back into -pi..pi.
@@ -714,6 +781,15 @@ fn wrap_pi(mut a: f32) -> f32 {
 impl BlownProp {
     /// One frame; `scroll_x` is the camera's move along x (FUN_140543370).
     pub fn step(&mut self, scroll_x: f32) {
+        if let Some(k) = self.knock.as_mut().filter(|k| k.sliding()) {
+            self.pos[0] += scroll_x;
+            self.pos[2] = 0.0;
+            if let Some(d) = k.step() {
+                self.pos = add(self.pos, d);
+                self.pos[2] = 0.0;
+            }
+            return;
+        }
         let base = sub(self.pos, self.wobble);
         let mut moved = add(base, scale(self.dir, FRAME * self.speed));
         moved[0] += scroll_x;
