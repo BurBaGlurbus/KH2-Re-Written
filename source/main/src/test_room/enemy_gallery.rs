@@ -91,8 +91,8 @@ pub struct GalleryActor {
     /// pose a running blend started from with the motion serial it belongs
     /// to.
     shown_joints: Vec<motion_eval::World>,
-    shown_chains: Vec<motion_eval::ChainTop>,
-    blend_from: Option<(u64, Vec<motion_eval::World>, Vec<motion_eval::ChainTop>)>,
+    shown_chains: Snapshot,
+    blend_from: Option<(u64, Vec<motion_eval::World>, Snapshot)>,
     /// The motion serial of the shown battle pose.
     shown_serial: Option<u64>,
     /// The spawn record serial an area placed it with (0: summoned by hand).
@@ -140,7 +140,7 @@ impl GalleryActor {
         let serial = battle.brain.serial();
         let sampled = if forward_kinematics_only {
             self.shown_joints.clear();
-            self.shown_chains.clear();
+            self.shown_chains = Snapshot::default();
             sample(&self.kind, &motion, key, false, true, true)?
         } else {
             let (sampled, joints, chains) = sample_joints(&self.kind, &motion, key, !self.gpu)?;
@@ -171,8 +171,10 @@ impl GalleryActor {
                         &bone_helpers(&self.kind),
                         &motion_eval::ChainBlend {
                             lengths: &motion_eval::bone_lengths(&self.kind.model.skinning.bones),
-                            from: from_chains,
-                            to: &chains,
+                            from: &from_chains.0,
+                            to: &chains.0,
+                            attach_from: &from_chains.1,
+                            attach_to: &chains.1,
                         },
                         from,
                         &joints,
@@ -185,8 +187,9 @@ impl GalleryActor {
                 Some(shown) => {
                     let sampled = skin_joints(&self.kind, &shown, !self.gpu)?;
                     self.shown_joints = shown;
-                    // A blended pose's snapshot holds no chains.
-                    self.shown_chains.clear();
+                    // A blended pose's snapshot holds no chains and no
+                    // attachment list.
+                    self.shown_chains = Snapshot::default();
                     sampled
                 }
                 None => {
@@ -993,7 +996,7 @@ fn summon(
         revision: 0,
         preview_idle: None,
         shown_joints: Vec::new(),
-        shown_chains: Vec::new(),
+        shown_chains: Snapshot::default(),
         blend_from: None,
         shown_serial: None,
         spawn_serial: 0,
@@ -1182,15 +1185,20 @@ fn bone_helpers(kind: &Kind) -> Vec<bool> {
         .collect()
 }
 
+/// What a pose snapshot keeps for a motion switch's blend: the motion's IK
+/// chains and its attachment list (FUN_1401c5d00).
+type Snapshot = (Vec<motion_eval::ChainTop>, Vec<(u16, u16)>);
+
 /// The evaluated pose at `frame` with its root motion taken out, its joints
-/// moved the same way and its IK chains (none for a raw-matrix motion).
+/// moved the same way, and its IK chains (none for a raw-matrix motion) and
+/// attachment list.
 #[allow(clippy::type_complexity)]
 fn sample_joints(
     kind: &Kind,
     motion: &motion::SelectedMotion,
     frame: f32,
     vertices: bool,
-) -> Result<(Sampled, Vec<motion_eval::World>, Vec<motion_eval::ChainTop>), String> {
+) -> Result<(Sampled, Vec<motion_eval::World>, Snapshot), String> {
     let (matrices, evaluated) = kind
         .model
         .skinning
@@ -1209,7 +1217,7 @@ fn sample_joints(
     Ok((
         finish_matrices(kind, &matrices, Vec3::from_array(root), vertices)?,
         joints,
-        evaluated.chains,
+        (evaluated.chains, evaluated.attachments),
     ))
 }
 

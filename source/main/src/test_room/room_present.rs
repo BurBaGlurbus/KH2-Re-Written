@@ -305,6 +305,10 @@ pub fn present(params: PresentParams) {
                         lengths: &skin.lengths,
                         from: &game.pose_display.blend_from_chains,
                         to: target_chains,
+                        // No Sora motion carries an attachment list (T1098's
+                        // count).
+                        attach_from: &[],
+                        attach_to: &[],
                     },
                     &game.pose_display.blend_from_joints,
                     to,

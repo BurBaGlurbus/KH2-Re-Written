@@ -220,6 +220,9 @@ pub struct Evaluated {
     /// The motion's IK chains as a motion switch's blend reads them
     /// ([`chain_tops`]); empty for a raw-matrix motion.
     pub chains: Vec<ChainTop>,
+    /// The motion's attachment list (`InterpolatedMotion::attachments`), as
+    /// the pose snapshot keeps it for a motion switch's blend.
+    pub attachments: Vec<(u16, u16)>,
 }
 
 /// One IK chain of an evaluated pose, as the reference's pose snapshot keeps
@@ -1468,6 +1471,7 @@ fn evaluate_full(
     }
     Ok(Evaluated {
         chains: chain_tops(&tables.joint_flags, bone_count, &locals),
+        attachments: m.attachments.clone(),
         joints: world,
         root_translation: root.translation,
         stats,
@@ -1671,6 +1675,8 @@ pub fn blend_poses_with_helpers(
         lengths: &[],
         from: &[],
         to: &[],
+        attach_from: &[],
+        attach_to: &[],
     };
     blend_poses_with_chains(parents, helpers, &none, from, to, weight)
 }
@@ -1684,6 +1690,10 @@ pub struct ChainBlend<'a> {
     pub lengths: &'a [f32],
     pub from: &'a [ChainTop],
     pub to: &'a [ChainTop],
+    /// Each pose's attachment list ([`Evaluated::attachments`]; none for a
+    /// pose that was itself a blend, as for the chains).
+    pub attach_from: &'a [(u16, u16)],
+    pub attach_to: &'a [(u16, u16)],
 }
 
 /// The record FUN_1401d2810 keeps for a chain, in the frame of the top
@@ -1722,9 +1732,18 @@ struct ChainRecord {
 /// top bone length along the top's X axis. The end joint and everything
 /// below blend as plain joints against the solved middle joint.
 ///
+/// After the walk comes the attachment list pass (0x1401c4e0d): for each
+/// pair (a, b) whose joint a both poses' lists hold at the walk's joint (at
+/// most 8, the `to` pose's b taken), joint b blends again as a plain joint
+/// (its X and Y rows mixed and rebuilt, even for a helper), joint a takes
+/// b's world matrix, and FUN_1401c5190 rebuilds a's descendants (depth
+/// first). That rebuild multiplies each local by a fresh identity matrix and
+/// scales it by a fresh (0, 0, 0) vector, so a descendant keeps only its
+/// place (its local translation through its anchor's new matrix) and its
+/// axes are zero for the blend's frames.
+///
 /// Left out: the ground placement the caller's foot table asks for (the
-/// table's +0x1c joint, FUN_1401712b0 casts; the rewrite has no foot table)
-/// and the attachment list pass (snapshot +0x20, FUN_1401c5190).
+/// table's +0x1c joint, FUN_1401712b0 casts; the rewrite has no foot table).
 pub fn blend_poses_with_chains(
     parents: &[i32],
     helpers: &[bool],
@@ -1844,6 +1863,8 @@ pub fn blend_poses_with_chains(
     let mut chain_at = vec![None::<(u8, f32, f32)>; n];
     let mut in_chain = vec![false; n];
     let (mut a, mut b, mut j) = (0, 0, 0);
+    let (mut fc, mut tc) = (0, 0);
+    let mut attached: Vec<(usize, usize)> = Vec::new();
     while j < n {
         let take = |list: &[ChainTop], cursor: &mut usize| match list.get(*cursor) {
             Some(c) if c.joint == j => {
@@ -1855,6 +1876,16 @@ pub fn blend_poses_with_chains(
         let (la, ra) = take(chains.from, &mut a);
         let (lb, rb) = take(chains.to, &mut b);
         let parent = parent_of(j);
+        // The attachment lists' cursors move in the same walk.
+        let fa = chains.attach_from.get(fc).filter(|p| usize::from(p.0) == j);
+        let tb = chains.attach_to.get(tc).filter(|p| usize::from(p.0) == j);
+        if let (Some(_), Some(&(_, bj))) = (fa, tb)
+            && attached.len() < 8
+        {
+            attached.push((j, usize::from(bj)));
+        }
+        fc += usize::from(fa.is_some());
+        tc += usize::from(tb.is_some());
         if la == lb && la >= 2 && j + 1 < n && parent >= 0 && (parent as usize) < n {
             chain_at[j] = Some((la, ra, rb));
             in_chain[j + 1] = true;
@@ -1863,6 +1894,37 @@ pub fn blend_poses_with_chains(
             j += 1;
         }
     }
+    // A plain joint's blended local (anchor-relative rotation, translation):
+    // the X and Y rows mixed and rebuilt (FUN_1401c3970), or a helper's
+    // axis-matched blend (FUN_1401c6150).
+    let plain_local = |j: usize, as_helper: bool| -> (Quat, Vec3) {
+        let (ra, ta) = local(from, j);
+        let (rb, tb) = local(to, j);
+        let rotation = if as_helper {
+            blend_axes_aligned(ra, rb, weight)
+        } else {
+            let x = normalize(lerp(rotate(ra, [1., 0., 0.]), rotate(rb, [1., 0., 0.])));
+            let y = normalize(lerp(rotate(ra, [0., 1., 0.]), rotate(rb, [0., 1., 0.])));
+            match (x, y) {
+                (Some(x), Some(y)) => match normalize(cross(x, y)) {
+                    Some(z) => normalize(cross(z, x)).map_or(rb, |y| from_basis(x, y, z)),
+                    None => rb,
+                },
+                _ => rb,
+            }
+        };
+        (rotation, lerp(ta, tb))
+    };
+    // A blended local put on its anchor's blended matrix.
+    let placed = |out: &[World], j: usize, rotation: Quat, translation: Vec3, scale: Vec3| {
+        let p = frame(out, anchor(j));
+        let scaled: Vec3 = std::array::from_fn(|k| translation[k] * p.scale[k]);
+        World {
+            rotation: qnorm(qmul(p.rotation, rotation)),
+            translation: add(p.translation, rotate(p.rotation, scaled)),
+            scale,
+        }
+    };
     let mut out = vec![root; n];
     let mut done = vec![false; n];
     let mut remaining = n;
@@ -1944,34 +2006,38 @@ pub fn blend_poses_with_chains(
                 chain_at[j] = None;
                 in_chain[mid] = false;
             }
-            let (ra, ta) = local(from, j);
-            let (rb, tb) = local(to, j);
-            let rotation = if helper(j) {
-                blend_axes_aligned(ra, rb, weight)
-            } else {
-                let x = normalize(lerp(rotate(ra, [1., 0., 0.]), rotate(rb, [1., 0., 0.])));
-                let y = normalize(lerp(rotate(ra, [0., 1., 0.]), rotate(rb, [0., 1., 0.])));
-                match (x, y) {
-                    (Some(x), Some(y)) => match normalize(cross(x, y)) {
-                        Some(z) => normalize(cross(z, x)).map_or(rb, |y| from_basis(x, y, z)),
-                        None => rb,
-                    },
-                    _ => rb,
-                }
-            };
-            let translation = lerp(ta, tb);
-            let p = frame(&out, anchor(j));
-            let scaled: Vec3 = std::array::from_fn(|k| translation[k] * p.scale[k]);
-            out[j] = World {
-                rotation: qnorm(qmul(p.rotation, rotation)),
-                translation: add(p.translation, rotate(p.rotation, scaled)),
-                scale: scales[j],
-            };
+            let (rotation, translation) = plain_local(j, helper(j));
+            out[j] = placed(&out, j, rotation, translation, scales[j]);
             done[j] = true;
             remaining -= 1;
         }
         if remaining == before {
             break;
+        }
+    }
+    // The attachment list pass (0x1401c4e0d.., FUN_1401c5190).
+    let children = |p: usize| (0..n).filter(move |&k| parents[k] == p as i32);
+    for (a, b) in attached {
+        if b >= n {
+            continue;
+        }
+        let (rotation, translation) = plain_local(b, false);
+        out[b] = placed(&out, b, rotation, translation, scales[b]);
+        out[a] = out[b];
+        let mut stack: Vec<usize> = children(a).collect();
+        stack.reverse();
+        while let Some(d) = stack.pop() {
+            let (rotation, translation) = plain_local(d, helper(d));
+            let p = frame(&out, anchor(d));
+            let scaled: Vec3 = std::array::from_fn(|k| translation[k] * p.scale[k]);
+            out[d] = World {
+                rotation,
+                translation: add(p.translation, rotate(p.rotation, scaled)),
+                scale: [0.; 3],
+            };
+            let at = stack.len();
+            stack.extend(children(d));
+            stack[at..].reverse();
         }
     }
     out

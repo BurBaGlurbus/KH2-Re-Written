@@ -1827,6 +1827,8 @@ impl FieldNpc {
                                     lengths: &kind.lengths,
                                     from: &self.blend_from.chains,
                                     to: &to_chains,
+                                    attach_from: &[],
+                                    attach_to: &[],
                                 },
                                 &self.blend_from.joints,
                                 &to,
