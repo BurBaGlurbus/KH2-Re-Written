@@ -494,7 +494,15 @@ fn command_menu(
         }
         // L1 over any deck but a limit's or summon's (FUN_1403f2470).
         let free_deck = offers.is_none() && m.menu.list.is_none() && enemy_deck.is_none();
-        shortcut_menu::update(game, &mut m.menu, was_shortcut, free_deck && !talking);
+        // The manager's input off (FUN_1403fd690 skips the menu's update):
+        // the deck takes no presses and L1 opens nothing.
+        let input_off = game.reaction.input_off;
+        shortcut_menu::update(
+            game,
+            &mut m.menu,
+            was_shortcut,
+            free_deck && !talking && !input_off,
+        );
         // [Test-room choice] While a limit runs only its rows are taken:
         // the checks other commands make during a limit are not traced.
         // [Tour setup] The tour's decide presses the top row's button in a
@@ -517,15 +525,19 @@ fn command_menu(
             m.menu.cursor,
             m.menu.sub.as_ref().map(|s| s.cursor),
         );
-        let decision = m.menu.press(field_command_menu::Buttons {
-            up,
-            down,
-            decide,
-            back,
-            left,
-            right,
-            face,
-        });
+        let decision = if input_off {
+            Decision::None
+        } else {
+            m.menu.press(field_command_menu::Buttons {
+                up,
+                down,
+                decide,
+                back,
+                left,
+                right,
+                face,
+            })
+        };
         cursor_moved = (
             m.menu.kind,
             m.menu.cursor,
@@ -1453,6 +1465,7 @@ fn shortcut_command(
     mut menu_item: Option<usize>,
 ) -> (Option<u8>, Option<usize>) {
     let slot = std::mem::take(&mut game.input_queues.shortcut_queued);
+    let slot = if game.reaction.input_off { 0 } else { slot };
     let mut cast = None;
     // FUN_1403b21d0: a row that cannot be used only plays the error sound.
     let shortcut_colour = (slot != 0).then(|| {

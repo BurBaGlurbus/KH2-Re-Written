@@ -454,6 +454,12 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         }
         let hp = std::mem::take(&mut a.sora_hp);
         game.treasure.jigsaw_got.append(&mut a.jigsaw);
+        for name in std::mem::take(&mut a.menu_switches) {
+            game.reaction.switch_menu(name);
+            let (tick, off) = (game.tick, game.reaction.input_off);
+            game.event(serde_json::json!({"event":"command_input","tick":tick,
+                "call":name,"input_off":off,"layers_off":game.reaction.layers_off}));
+        }
         for (lock, group) in std::mem::take(&mut a.command_groups) {
             game.reaction.lock_group(lock, group);
             let (tick, mask) = (game.tick, game.reaction.group_lock);

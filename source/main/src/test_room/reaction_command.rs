@@ -249,6 +249,13 @@ pub struct State {
     /// commands whose `cmd` +0x2e is g). The manager's set-up
     /// (FUN_1403f27d0) clears it, so it starts clear with each room.
     pub group_lock: u32,
+    /// The command manager's input is off (mgr+0x24 bit 0 set, +0xc30 bit
+    /// 0 clear: FUN_1403fd4c0 / FUN_1403fd5a0): no Triangle press and no
+    /// command menu update (FUN_1403fd690 skips FUN_1403dd280).
+    pub input_off: bool,
+    /// The HUD's layers are off (`event_layer_off`, FUN_1403ac280: the
+    /// command menu, the gauges and layers 7..10).
+    pub layers_off: bool,
 }
 
 impl Default for State {
@@ -269,6 +276,8 @@ impl Default for State {
             request_made: false,
             deck_pick: None,
             group_lock: 0,
+            input_off: false,
+            layers_off: false,
         }
     }
 }
@@ -317,6 +326,26 @@ pub fn enemy_record(actors: &[GalleryActor], record: usize) -> Option<(u32, u16)
 pub const ENEMY_RECORD: usize = 100;
 
 impl State {
+    /// A script's switch of the HUD and the menu: `event_layer_off` (1:354:
+    /// FUN_1403ac280 hides the HUD's layers, FUN_1403fd4c0 turns the
+    /// manager's input off), `event_layer_on` (1:356: FUN_1403fd520 and
+    /// FUN_1403ac2a0, the reverse) and `command_enable` (1:334: Sora's
+    /// manager's input on, FUN_1403fd5f0 inline).
+    pub fn switch_menu(&mut self, name: &str) {
+        match name {
+            "event_layer_off" => {
+                self.layers_off = true;
+                self.input_off = true;
+            }
+            "event_layer_on" => {
+                self.layers_off = false;
+                self.input_off = false;
+            }
+            "command_enable" => self.input_off = false,
+            _ => {}
+        }
+    }
+
     /// 1:365 (FUN_140430230): `lock` sets bit `group`; 1:366
     /// (FUN_140430250) clears it, or every bit for group 0.
     pub fn lock_group(&mut self, lock: bool, group: u32) {
@@ -726,7 +755,10 @@ pub fn tick(
     // (sora_capture.rs).
     let press = rc::press(
         &mut state.slot,
-        rc::Manager::default(),
+        rc::Manager {
+            no_input: state.input_off,
+            ..Default::default()
+        },
         triangle,
         row.as_ref(),
         |row| {
