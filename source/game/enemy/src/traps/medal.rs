@@ -17,6 +17,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 265) => set_medal,
         (1, 266) => get_medal,
         (1, 267) => scatter,
+        (1, 338) => give_back,
         (1, 339) => vacuum,
         (1, 340) => vacuum_range,
         (1, 341) => count,
@@ -80,6 +81,7 @@ fn scatter(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(),
             Medal {
                 orb: Orb::spawn(MEDAL_KIND, at, r),
                 target: None,
+                back: None,
             },
         );
     }
@@ -106,6 +108,7 @@ fn vacuum(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), 
             Medal {
                 orb: Orb::spawn(MEDAL_KIND, at, r),
                 target: Some(to),
+                back: None,
             },
         );
         have -= 1;
@@ -113,6 +116,82 @@ fn vacuum(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), 
     set_count(ctx, from, have)?;
     args[0] = Slot::int(i32::from(out));
     Ok(())
+}
+
+/// 1:338 FUN_140431450 -> FUN_14040bb00 (`prize_return_ca`): up to `n` of
+/// `from`'s medals go to `to`, the counts moving at once. Each one taken
+/// while `from`'s count is odd is also shown: a medal (prize flag 4, never
+/// collected) leaves a point above `from` and lands around `to`
+/// (`Medal::returning`). True when `from` ran out.
+fn give_back(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let from = ctx.sys_of_ai(m, args[0].value)?;
+    let to = ctx.sys_of_ai(m, args[1].value)?;
+    let n = args[2].as_int();
+    let (at, yaw) = {
+        let s = &ctx.object(from)?.sys;
+        (s.position, s.yaw)
+    };
+    let dest = ctx.object(to)?.sys.position;
+    let mut have = medal_count(ctx, from)?;
+    let mut out = false;
+    for _ in 0..n.max(0) {
+        if have == 0 {
+            out = true;
+            break;
+        }
+        if have & 1 != 0 {
+            // Two draws: z (40 wide), then x (100 wide), about `to`; the
+            // executable's z is the room's -z.
+            let (rz, rx) = (draw(ctx), draw(ctx));
+            let landing = [dest[0] + rx * 100. - 50., dest[2] - (rz * 40. - 20.)];
+            add_medal(ctx, Medal::returning(return_start(at, yaw), landing));
+        }
+        have -= 1;
+        let got = medal_count(ctx, to)?;
+        set_count(ctx, to, got + 1)?;
+    }
+    set_count(ctx, from, have)?;
+    args[0] = Slot::int(i32::from(out));
+    Ok(())
+}
+
+/// FUN_14040bb00's start: (0, -100, -80) through the giver's matrix: 100
+/// above it and 80 along its local -z. [I] Local +z taken as its facing.
+fn return_start(at: [f32; 3], yaw: f32) -> [f32; 3] {
+    let (s, c) = yaw.sin_cos();
+    [at[0] - 80. * s, at[1] + 100., at[2] - 80. * c]
+}
+
+/// FUN_14040b930, a given-back medal's flight: each tick it covers
+/// `RETURN_EASE` of what is left to its landing in x and z, rises by its
+/// speed, which falls by `RETURN_FALL`, and it is gone once below the room's
+/// zero height. Starting speed `RETURN_RISE` (the executable's -4, Y-down);
+/// DAT_1405aaa3c, DAT_1405b1d8c (times DAT_140717480 = 1).
+pub const RETURN_EASE: f32 = 0.2;
+pub const RETURN_RISE: f32 = 4.;
+pub const RETURN_FALL: f32 = 0.4;
+
+impl Medal {
+    pub fn returning(at: [f32; 3], landing: [f32; 2]) -> Medal {
+        let mut orb = Orb::spawn(MEDAL_KIND, at, [0.5; 3]);
+        orb.velocity = [0., RETURN_RISE, 0.];
+        Medal {
+            orb,
+            target: None,
+            back: Some(landing),
+        }
+    }
+
+    /// One tick of a given-back medal's flight; false once it has landed.
+    pub fn return_tick(&mut self, landing: [f32; 2]) -> bool {
+        let o = &mut self.orb;
+        o.age = o.age.saturating_add(1);
+        o.position[0] += (landing[0] - o.position[0]) * RETURN_EASE;
+        o.position[2] += (landing[1] - o.position[2]) * RETURN_EASE;
+        o.position[1] += o.velocity[1];
+        o.velocity[1] -= RETURN_FALL;
+        o.position[1] > 0.
+    }
 }
 
 /// 1:340 FUN_140431530 -> FUN_14040bde0: the free medals within `range` of `to`
@@ -176,5 +255,9 @@ pub fn sitting_medal(at: [f32; 3]) -> Medal {
     let mut orb = Orb::spawn(MEDAL_KIND, at, [0.5; 3]);
     orb.velocity = [0.; 3];
     orb.landed = true;
-    Medal { orb, target: None }
+    Medal {
+        orb,
+        target: None,
+        back: None,
+    }
 }

@@ -1295,6 +1295,11 @@ impl ScriptBrain {
         self.object.sys.medal += n;
     }
 
+    /// Its medal count (+0xd1c).
+    pub fn medal(&self) -> i32 {
+        self.object.sys.medal
+    }
+
     /// A signal reaches the mission's trigger (FUN_1403aabe0 -> FUN_1403f4980).
     /// A hit taken, for a mission's OBJ_DAMAGE (trigger 6): the struck
     /// object's AI object and its damage record. [I] The executable's hand-off

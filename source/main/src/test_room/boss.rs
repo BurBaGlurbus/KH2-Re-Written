@@ -2759,6 +2759,7 @@ pub fn medal_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) {
     let Ok(mut team) = store.lock() else {
         return;
     };
+    tour_medals(game, gallery, &mut team.medals.player);
     if team.medals.prizes.is_empty() {
         return;
     }
@@ -2767,6 +2768,13 @@ pub fn medal_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) {
     let medals = std::mem::take(&mut team.medals.prizes);
     let mut kept = Vec::with_capacity(medals.len());
     for mut m in medals {
+        // Given back (1:338): only shown, until it lands.
+        if let Some(landing) = m.back {
+            if m.return_tick(landing) {
+                kept.push(m);
+            }
+            continue;
+        }
         let Some(target) = m.target else {
             let [x, y, z] = m.orb.position;
             let floor = game.world.floor(x, z, y + 30.).unwrap_or(0.);
@@ -2801,8 +2809,63 @@ pub fn medal_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) {
     team.medals.prizes = kept;
     if game.tick.is_multiple_of(100) {
         let (tick, out, sora) = (game.tick, team.medals.prizes.len(), team.medals.player);
-        game.event(serde_json::json!({"event":"medals","tick":tick,"out":out,"sora":sora}));
+        let back = team
+            .medals
+            .prizes
+            .iter()
+            .filter(|m| m.back.is_some())
+            .count();
+        let chest: i32 = gallery
+            .actors
+            .iter_mut()
+            .filter(|a| {
+                a.battle
+                    .as_ref()
+                    .is_some_and(|b| b.assets.object_id == MEDAL_CHEST)
+            })
+            .filter_map(enemy_battle::fighter_brain)
+            .map(|b| b.medal())
+            .sum();
+        game.event(
+            serde_json::json!({"event":"medals","tick":tick,"out":out,"sora":sora,
+            "back":back,"chest":chest}),
+        );
     }
+}
+
+/// The medal chest (F_CA690_BTL), which takes Sora's medals back (1:338).
+const MEDAL_CHEST: u32 = 1740;
+
+/// [Tour aid] `KH2RW_TOUR_MEDALS=<tick>:<n>`: at that tick Sora holds `n`
+/// medals and stands 150 in front of the medal chest, so a tour that presses
+/// the command shown (`KH2RW_TOUR_RC_MASH`) gives them back.
+fn tour_medals(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, medals: &mut i32) {
+    let Some((at, n)) = visual::env::var("KH2RW_TOUR_MEDALS")
+        .and_then(|v| v.split_once(':'))
+        .and_then(|(t, n)| Some((t.parse::<u64>().ok()?, n.parse::<i32>().ok()?)))
+    else {
+        return;
+    };
+    if game.tick != at {
+        return;
+    }
+    let chest = gallery.actors.iter().find(|a| {
+        a.battle
+            .as_ref()
+            .is_some_and(|b| b.assets.object_id == MEDAL_CHEST)
+    });
+    let Some(chest) = chest else {
+        game.event(serde_json::json!({"event":"tour_medals","tick":at,"chest":false}));
+        return;
+    };
+    let (s, c) = chest.yaw.sin_cos();
+    let p = chest.position + Vec3::new(s, 0., c) * 150.;
+    game.sora.player.position = p.to_array();
+    *medals = n;
+    game.event(
+        serde_json::json!({"event":"tour_medals","tick":at,"chest":true,
+        "at":p.to_array(),"medals":n}),
+    );
 }
 
 /// FUN_1404334d0 (`trap_mission_dead_boss`): the bonus, the clear sound, the

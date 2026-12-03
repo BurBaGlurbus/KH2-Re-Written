@@ -27,7 +27,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 239) => is_unit_active,
         (1, 245) => target_clear_before_player,
         (1, 264) => secure_mode_end,
-        (1, 338) => answer_zero,
         (1, 350) => close_pete_curtain,
         (1, 351) => open_pete_curtain,
         (2, 26) => attack_exec_reflect,
@@ -46,8 +45,7 @@ fn int(args: &mut Args, v: i32) {
     args[0] = Slot::int(v);
 }
 
-/// [U] The value comes from something the room does not keep: 1:338
-/// FUN_140431450 FUN_14040bb00's prize return (F_CA690_BTL), and 10:24, 10:38
+/// [U] The value comes from something the room does not keep: 10:24, 10:38
 /// and 10:50 a friend's ability, its attack's finish and its sheet's MP
 /// (+0x180), which only Riku's party script (P_EH000) calls; party members
 /// are not run on their scripts here.

@@ -996,6 +996,9 @@ pub struct Medals {
 pub struct Medal {
     pub orb: player::enemy_prizes::Orb,
     pub target: Option<ObjId>,
+    /// A given-back medal's landing (x, z): it is only shown, its count
+    /// having already moved (FUN_14040bb00 / FUN_14040b930).
+    pub back: Option<[f32; 2]>,
 }
 
 /// A light a script made (`light_create`, FUN_1403f6f80): a 0x28-byte block
