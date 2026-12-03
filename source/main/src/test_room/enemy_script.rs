@@ -1022,6 +1022,9 @@ pub struct ScriptBrain {
     /// The scope camera's calls (camera mode 7) since the host last looked,
     /// in order.
     pub scope_calls: Vec<ScopeCall>,
+    /// The calls on the pictures this script showed since the host last
+    /// looked, in order (`summon_picture`).
+    pub picture_calls: Vec<PictureCall>,
     /// `obj_hook_command_image` (true) / `obj_reset_command_image` (false)
     /// on this object since the host last looked.
     pub command_image: Option<bool>,
@@ -1044,6 +1047,23 @@ pub struct CameraStart {
     pub entry: u32,
     pub name: [u8; 4],
     pub base: Option<u32>,
+}
+
+/// A script's call on a picture (a scene of an object's 2LD).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PictureCall {
+    /// 1:285 `obj_show_picture`: the object's scene, under this handle.
+    Show {
+        object: Option<u32>,
+        scene: usize,
+        handle: u32,
+    },
+    /// 1:290 `picture_change` (FUN_1402ec550): the task restarts on this
+    /// scene, with no scene after it.
+    Change { handle: u32, scene: usize },
+    /// 1:315 `picture_set_pos` (FUN_1401679b0 -> FUN_140195020): the task's
+    /// position, the floats cut to integers.
+    Pos { handle: u32, at: [i32; 2] },
 }
 
 /// A script's call on the scope camera (camera mode 7).
@@ -1452,6 +1472,7 @@ impl ScriptBrain {
             cameras: Vec::new(),
             camera_cancels: Vec::new(),
             scope_calls: Vec::new(),
+            picture_calls: Vec::new(),
             command_image: None,
             occ: Vec::new(),
             collider: None,
@@ -2427,6 +2448,38 @@ impl ScriptBrain {
                     ..
                 } => self.camera_cancels.push(words[0] != 0),
                 Event::Service {
+                    name: "obj_show_picture",
+                    object,
+                    words,
+                    ..
+                } => {
+                    self.picture_calls.push(PictureCall::Show {
+                        object,
+                        scene: words[1] as usize,
+                        handle: words[2],
+                    });
+                    self.presentations.push(("obj_show_picture", object, words));
+                }
+                Event::Service {
+                    name: "picture_change",
+                    words,
+                    ..
+                } => self.picture_calls.push(PictureCall::Change {
+                    handle: words[0],
+                    scene: words[1] as usize,
+                }),
+                Event::Service {
+                    name: "picture_set_pos",
+                    words,
+                    ..
+                } => self.picture_calls.push(PictureCall::Pos {
+                    handle: words[0],
+                    at: [
+                        f32::from_bits(words[1]) as i32,
+                        f32::from_bits(words[2]) as i32,
+                    ],
+                }),
+                Event::Service {
                     name: "camera_begin_scope",
                     words,
                     ..
@@ -2489,7 +2542,6 @@ impl ScriptBrain {
                         | "screen_fadeout"
                         | "screen_fadein"
                         | "camera_reset"
-                        | "obj_show_picture"
                         | "message_open"
                         | "message_close"
                         | "obj_star"

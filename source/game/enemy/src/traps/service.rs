@@ -16,8 +16,8 @@ use super::math::{native, read_native};
 use crate::script::{Fault, Memory, Slot};
 use crate::sysobj::class_flag;
 use crate::world::{
-    Ctx, Event, LIGHT_HANDLES, Light, MESSAGE_HANDLES, MUNNY_CAP, ObjId, PLAYER_OBJECT, SysRef,
-    TrapFn, VACUUM_HANDLES, Vacuum, status,
+    Ctx, Event, LIGHT_HANDLES, Light, MESSAGE_HANDLES, MUNNY_CAP, ObjId, PICTURE_HANDLES,
+    PLAYER_OBJECT, SysRef, TrapFn, VACUUM_HANDLES, Vacuum, status,
 };
 
 type Args = [Slot; 16];
@@ -399,8 +399,8 @@ forward_traps! {
     reset_command_image = "obj_reset_command_image", Some(0), None, None;
     command_disable_group = "command_disable_group", None, None, None;
     command_enable_group = "command_enable_group", None, None, None;
-    picture_change = "picture_change", Some(0), None, None;
-    picture_set_pos = "picture_set_pos", Some(0), None, None;
+    picture_change = "picture_change", None, None, None;
+    picture_set_pos = "picture_set_pos", None, None, None;
     player_dice = "player_dice", None, None, None;
     dice_set_spec = "dice_set_spec", None, None, None;
     player_card = "player_card", None, None, None;
@@ -453,9 +453,32 @@ macro_rules! forward_object_traps {
 }
 
 forward_object_traps! {
-    show_picture = "obj_show_picture", Some(0);
     party_get_weapon = "party_get_weapon", Some(0);
     score_get = "score_get", None;
+}
+
+/// 1:285 FUN_14042beb0 -> FUN_1403db2a0: a scene (the second argument) of
+/// the object's 2LD starts as a layout task, whose handle comes back
+/// (FUN_1404ad240). The task is the host's: it gets the object, the scene
+/// and the handle (word 2), which `picture_change` (1:290) and
+/// `picture_set_pos` (1:315) name as their first argument.
+fn show_picture(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let object = object_of(ctx, m, args[0].value);
+    let handle = PICTURE_HANDLES + (ctx.world.pictures_shown % 0x10_0000) * 16;
+    ctx.world.pictures_shown += 1;
+    let mut words = [0u32; 8];
+    words[0] = args[0].value;
+    words[1] = args[1].value;
+    words[2] = handle;
+    ctx.world.events.push(Event::Service {
+        name: "obj_show_picture",
+        object,
+        other: None,
+        words,
+        vector: None,
+    });
+    args[0] = Slot::address(handle);
+    Ok(())
 }
 
 /// The final Xemnas' character id (objentry +0x4c, `B_EX170_LAST`).

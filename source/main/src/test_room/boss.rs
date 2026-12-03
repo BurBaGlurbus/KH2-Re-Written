@@ -2582,6 +2582,38 @@ fn fighter_camera(
             cancel = Some((actor, keep));
         }
         brain.camera_cancels.clear();
+        for call in std::mem::take(&mut brain.picture_calls) {
+            use super::summon_picture::Call;
+            use enemy_script::PictureCall;
+            let call = match call {
+                // The object's model: its objentry's (`obj/<model>.a.us`).
+                PictureCall::Show {
+                    object,
+                    scene,
+                    handle,
+                } => object
+                    .and_then(|o| brain.object_entry(o))
+                    .and_then(|entry| {
+                        gallery
+                            .catalog
+                            .entries
+                            .iter()
+                            .find(|e| e.object_id == entry)
+                    })
+                    .map(|e| Call::Show {
+                        model: e.model_name.trim_end_matches(char::from(0)).to_string(),
+                        scene,
+                        handle,
+                    }),
+                PictureCall::Change { handle, scene } => Some(Call::Change { handle, scene }),
+                PictureCall::Pos { handle, at } => Some(Call::Pos { handle, at }),
+            };
+            if let Some(call) = call
+                && let Ok(list) = gallery.pictures.get_mut()
+            {
+                list.push(call);
+            }
+        }
         for call in std::mem::take(&mut brain.scope_calls) {
             gallery.scope.call(actor, call);
             if matches!(

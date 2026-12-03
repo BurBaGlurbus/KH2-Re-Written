@@ -1063,6 +1063,9 @@ pub const VACUUM_HANDLES: u32 = script::EXTERN_SEGMENT + 0x0900_0000;
 /// The message windows `message_open` (1:32) makes: one handle each, in
 /// order (the window is the host's).
 pub const MESSAGE_HANDLES: u32 = script::EXTERN_SEGMENT + 0x0c00_0000;
+/// The pictures `obj_show_picture` (1:285) starts: one handle each, in order
+/// (the layout task is the host's).
+pub const PICTURE_HANDLES: u32 = script::EXTERN_SEGMENT + 0x0d00_0000;
 
 /// FUN_1403f9130 (summed into an object's movement by FUN_1403b89a0): the
 /// pull of every vacuum on an object at `position` of objentry type
@@ -1433,6 +1436,8 @@ pub struct World {
     pub vacuums: Vec<Option<Vacuum>>,
     /// The message windows scripts opened (1:32), for their handles.
     pub messages_opened: u32,
+    /// The pictures scripts showed (1:285), for their handles.
+    pub pictures_shown: u32,
     /// `obj_motion_sync` (1:126, FUN_1403c8e90): (leader, follower) pairs.
     /// A follower's motion player sits on its leader's list (+0xd8 .. +0xe0,
     /// linked by +0xe8), and starts the motion its leader starts
@@ -1588,6 +1593,7 @@ impl Default for World {
             lights: Vec::new(),
             vacuums: Vec::new(),
             messages_opened: 0,
+            pictures_shown: 0,
             motion_syncs: Vec::new(),
             flares: None,
             shots: None,

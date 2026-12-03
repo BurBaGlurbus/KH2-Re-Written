@@ -243,9 +243,9 @@ pub struct Summoned {
     /// FUN_1403de610 has ended: the stop requests FUN_1403de460 made are
     /// taken back (FUN_1403de9b0).
     task_over: bool,
-    /// Scenes of an object's 2LD its script asked to show (model, scene),
-    /// for `summon_picture::tick`.
-    pictures: Vec<(String, usize)>,
+    /// The script's calls on the scenes of an object's 2LD, for
+    /// `summon_picture::tick`.
+    pictures: Vec<super::summon_picture::Call>,
 }
 
 /// FUN_1403de320: Peter Pan is out with Tinker Bell ready.
@@ -1319,7 +1319,7 @@ pub fn in_limit(game: &Game) -> bool {
 }
 
 /// The picture scenes the summon's script asked for since the last call.
-pub fn take_pictures(game: &mut Game) -> Vec<(String, usize)> {
+pub fn take_pictures(game: &mut Game) -> Vec<super::summon_picture::Call> {
     game.summon
         .as_mut()
         .map(|s| std::mem::take(&mut s.pictures))
@@ -1335,10 +1335,23 @@ pub fn take_pictures(game: &mut Game) -> Vec<(String, usize)> {
 fn carry_out_requests(
     game: &mut Game,
     a: &mut Actor,
-    pictures: &mut Vec<(String, usize)>,
+    pictures: &mut Vec<super::summon_picture::Call>,
     rig: &mut super::CameraRig,
     tick: u64,
 ) {
+    for call in std::mem::take(&mut a.brain.picture_calls) {
+        use super::enemy_script::PictureCall;
+        match call {
+            // Shown below, with the presentations.
+            PictureCall::Show { .. } => {}
+            PictureCall::Change { handle, scene } => {
+                pictures.push(super::summon_picture::Call::Change { handle, scene });
+            }
+            PictureCall::Pos { handle, at } => {
+                pictures.push(super::summon_picture::Call::Pos { handle, at });
+            }
+        }
+    }
     for (name, object, words) in std::mem::take(&mut a.brain.presentations) {
         match name {
             "func_screen_whiteout" => {
@@ -1364,7 +1377,11 @@ fn carry_out_requests(
                     .and_then(|entry| a.models.get(&entry))
                     .map(|m| m.trim_end_matches(char::from(0)).to_string());
                 if let Some(model) = model {
-                    pictures.push((model, words[1] as usize));
+                    pictures.push(super::summon_picture::Call::Show {
+                        model,
+                        scene: words[1] as usize,
+                        handle: words[2],
+                    });
                 }
             }
             _ => {}
