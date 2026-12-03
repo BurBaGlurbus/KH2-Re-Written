@@ -463,8 +463,11 @@ fn close(c: &mut CampRes, game: &mut Game, data: shop::Data) {
     game.event(serde_json::json!({"event":"shop_close","tick":tick,"munny":munny}));
 }
 
-/// A SHOP_POINT's model at its placement, looping its motion 0. Its class
-/// (FUN_14041a490) isn't traced past the constructor: [I] it stands and plays.
+/// A SHOP_POINT's model at its placement, looping its motion 0: the
+/// placement's own object (SHOP_POINT 0x4a1, a Moogle under its balloon, or
+/// SHOP_POINT_LOW 0x882). Its class (FUN_14041a490) isn't traced past the
+/// constructor: [I] it stands and plays. Its sub-object, the Moogle 0x487,
+/// stands in when the own model doesn't load.
 const MOOGLE: u16 = 0x487;
 
 /// A placement and its model's load.
@@ -535,12 +538,15 @@ pub fn shop_points(params: ShopPointsParams) {
         }
         points.loading.clear();
         if let (Some(source), Some(j)) = (&camp.picture_source, &camp.journal_source) {
-            for &(_, at, yaw) in &a.shop_points {
+            for &(object, at, yaw) in &a.shop_points {
                 let (source, objects) = (source.clone(), j.objects.clone());
-                // The SHOP_POINT's sub-object (0x487, objentry field +0x46) is
-                // the Moogle.
                 let thread = std::thread::spawn(move || {
-                    journal_model::load(&source, &objects, MOOGLE, 0).map_err(|e| e.to_string())
+                    journal_model::load(&source, &objects, object, 0)
+                        .or_else(|e| {
+                            eprintln!("Shop point {object:#x}: {e}; its Moogle stands in");
+                            journal_model::load(&source, &objects, MOOGLE, 0)
+                        })
+                        .map_err(|e| e.to_string())
                 });
                 points.loading.push((at, yaw, thread));
             }
