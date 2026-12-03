@@ -429,6 +429,7 @@ pub fn tick(
 /// The stock, munny and marks go back (FUN_1403c3fe0, FUN_1403c4a40 wrote them
 /// as they happened).
 fn close(c: &mut CampRes, game: &mut Game, data: shop::Data) {
+    let before = game.items.as_ref().map_or(&c.stock, |i| &i.stock).clone();
     match game.items.as_mut() {
         Some(i) => i.stock = data.stock,
         None => c.stock = data.stock,
@@ -459,8 +460,131 @@ fn close(c: &mut CampRes, game: &mut Game, data: shop::Data) {
             "level":s.save.level,"made":s.save.made}),
         );
     }
+    obtained(c, game, &before);
     let (tick, munny) = (game.tick, data.munny);
     game.event(serde_json::json!({"event":"shop_close","tick":tick,"munny":munny}));
+}
+
+/// FUN_1403c3fe0's side effects for each item the trades raised, by item
+/// type: a consumable joins the first-consumables list (FUN_1403c47a0), and
+/// the very first fills shortcut 4; a spell's first element takes the first
+/// empty shortcut of the three before it; a form is owned, Anti's counter
+/// starts again, and Valor, Master and Final take the first Keyblade in stock
+/// into an empty slot (out of the stock). Torn pages and the Atlantica checks
+/// follow the stock (`chest::sync_holdings`). [I] The screen's trades are
+/// replayed at the close, by item id, not in the order they were made.
+fn obtained(c: &mut CampRes, game: &mut Game, before: &BTreeMap<u16, u8>) {
+    let after = game.items.as_ref().map_or(&c.stock, |i| &i.stock).clone();
+    let raised: Vec<(u16, u8)> = after
+        .iter()
+        .filter(|&(id, &n)| n > before.get(id).copied().unwrap_or(0))
+        .map(|(&id, _)| (id, before.get(&id).copied().unwrap_or(0)))
+        .collect();
+    if raised.is_empty() {
+        return;
+    }
+    let records = game.save.items.clone();
+    let mut shortcuts = c.shortcuts;
+    let mut spells = false;
+    for (id, had) in raised {
+        let Some(r) = records.iter().find(|r| r.id == id) else {
+            continue;
+        };
+        match r.kind {
+            0 => first_consumable(game, &mut shortcuts, r),
+            0x12 if had == 0 && r.flags & 1 == 0 => {
+                spells = true;
+                if let Some(s) = shortcuts[..3].iter_mut().find(|s| **s == 0) {
+                    *s = r.command;
+                }
+            }
+            0x12 => spells = true,
+            0x15 => obtain_form(c, game, &records, id),
+            _ => {}
+        }
+        let tick = game.tick;
+        game.event(
+            serde_json::json!({"event":"shop_obtained","tick":tick,"item":id,
+            "kind":r.kind,"had":had}),
+        );
+    }
+    c.shortcuts = shortcuts;
+    game.sora_record.shortcuts = shortcuts;
+    // The owned spells and the shortcuts' tiers follow the stock, as the
+    // camp's close does (FUN_1403f2290).
+    if spells && let Some(m) = game.magic.as_mut() {
+        for (t, item) in super::camp_load::ELEMENT_ITEMS.iter().enumerate() {
+            m.levels[t] = after.get(item).copied().unwrap_or(0);
+        }
+        c.shortcuts = m.current_shortcuts(shortcuts);
+        game.sora_record.shortcuts = c.shortcuts;
+    }
+    let first: Vec<u16> = (0..save::state::FIRST_CONSUMABLE_COUNT)
+        .map(|k| {
+            game.save
+                .base
+                .u16_at(save::state::FIRST_CONSUMABLES + k * 2)
+        })
+        .collect();
+    let (tick, shortcuts) = (game.tick, c.shortcuts);
+    game.event(serde_json::json!({"event":"shop_obtained_done","tick":tick,
+        "shortcuts":shortcuts,"first_consumables":first,
+        "forms":game.drive.as_ref().map(|d| d.forms.owned)}));
+}
+
+/// FUN_1403c47a0: with the list still empty and shortcut 4 free, the item's
+/// command takes shortcut 4; the item then joins the list unless it holds it.
+fn first_consumable(game: &mut Game, shortcuts: &mut [u16; 4], r: &data::item_table::Item) {
+    use save::state::{FIRST_CONSUMABLE_COUNT, FIRST_CONSUMABLES};
+    let base = &mut game.save.base;
+    let at = |k: usize| FIRST_CONSUMABLES + k * 2;
+    if base.u16_at(at(0)) == 0 && shortcuts[3] == 0 {
+        shortcuts[3] = r.command;
+    }
+    for k in 0..FIRST_CONSUMABLE_COUNT {
+        match base.u16_at(at(k)) {
+            0 => {
+                base.set_u16(at(k), r.id);
+                return;
+            }
+            v if v == r.id => return,
+            _ => {}
+        }
+    }
+}
+
+/// FUN_1403c3fe0 for a form item (type 0x15): owned, with the first Keyblade
+/// in stock (item order, FUN_1403e3960) taken into an empty Valor, Master or
+/// Final slot.
+fn obtain_form(c: &mut CampRes, game: &mut Game, records: &[data::item_table::Item], id: u16) {
+    use player::forms::{FINAL, FORM_ITEMS, MASTER, VALOR};
+    let Some(form) = FORM_ITEMS.iter().position(|&i| i == id && i != 0) else {
+        return;
+    };
+    let form = form as u8;
+    let Some(d) = game.drive.as_mut() else {
+        return;
+    };
+    let empty = d.forms.record(form).is_some_and(|r| r.keyblade == 0);
+    let mut keyblade = 0;
+    if empty && matches!(form, VALOR | MASTER | FINAL) {
+        let stock = match game.items.as_mut() {
+            Some(i) => &mut i.stock,
+            None => &mut c.stock,
+        };
+        if let Some(r) = records
+            .iter()
+            .find(|r| r.kind == 2 && stock.get(&r.id).is_some_and(|&n| n > 0))
+        {
+            keyblade = r.id;
+            if let Some(n) = stock.get_mut(&r.id) {
+                *n -= 1;
+            }
+        }
+    }
+    d.forms.obtain(form, keyblade);
+    let main = d.main_weapon;
+    d.keyblades_changed(main);
 }
 
 /// A SHOP_POINT's model at its placement, looping its motion 0: the
