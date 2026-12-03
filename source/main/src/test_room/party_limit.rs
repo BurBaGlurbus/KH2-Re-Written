@@ -93,24 +93,20 @@ fn prty_words(library: &mut Library, index: i32) -> Option<[u32; 13]> {
 }
 
 /// A participant's motion `id` of a limit file: the first of its keys the
-/// file holds (FUN_1403c64a0's `"%03d0"`), or that key's weapon motion (the
-/// object's weapon slots count the last digit up, FUN_1403c65e0: slot 0
-/// ends in 1, slot 1, Mulan's sword, in 2).
+/// file holds (FUN_1403c64a0's `"%03d0"`), or that key's weapon motion.
+/// FUN_1403c64a0 counts the last digit up once per weapon slot (+0xd60,
+/// +0xd68), and a slot whose name the file lacks plays nothing
+/// (FUN_1403c65e0). The member's weapon is slot 0, ending in 1. Mulan's
+/// `0062` (133 bones, not her three-bone sword) is her slot 1 object's,
+/// which the room does not carry.
 fn member_anb(
     file: &limit_file::LimitFile,
     id: u16,
     keys: &[u8],
     weapon: bool,
 ) -> Option<limit_file::Anb> {
-    keys.iter().find_map(|&k| {
-        if weapon {
-            [0u8, 1]
-                .iter()
-                .find_map(|&w| file.anb(id, limit_file::motion_key(k, Some(w))))
-        } else {
-            file.anb(id, limit_file::motion_key(k, None))
-        }
-    })
+    keys.iter()
+        .find_map(|&k| file.anb(id, limit_file::motion_key(k, weapon.then_some(0))))
 }
 
 /// The id a limit's motion `motion` takes among a character's clips: the

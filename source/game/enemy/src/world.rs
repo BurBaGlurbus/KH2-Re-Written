@@ -2363,6 +2363,101 @@ pub struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// A word of Sora's or an object's engine handle range, as the
+    /// script's loads and the traps' reads see it: `Some` for an address in
+    /// those ranges (`Some(None)` for a word nothing answers).
+    pub fn object_word(&self, address: u32) -> Option<Option<u32>> {
+        let in_range = address
+            .checked_sub(PLAYER_HANDLE)
+            .is_some_and(|o| o < 0x1000)
+            || object_field(address).is_some();
+        in_range.then(|| self.object_word_in(address))
+    }
+
+    fn object_word_in(&self, address: u32) -> Option<u32> {
+        if let Some(offset) = address.checked_sub(PLAYER_HANDLE).filter(|o| *o < 0x1000) {
+            // An engine handle doubles as the AI object the scripts copy
+            // around (`memcpy` of the 16-byte struct): word 1 names the engine
+            // object, which here is the handle itself.
+            if offset < 16 {
+                return Some(if offset == 4 { PLAYER_HANDLE } else { 0 });
+            }
+            // Sora's damage record as a mission's OBJ_DAMAGE reads it
+            // (FUN_1403ce740): +0x14 the struck object, Sora; +0x10 the
+            // attacker. [I] The host keeps no attacker for Sora's hits, so
+            // it reads as no object, which `obj_is_player` (1:309) answers
+            // false as it would for the enemy that struck (TT04_MS107).
+            match offset.wrapping_sub(crate::damage::DAMAGE_RECORD_OFFSET) {
+                0x10 => return Some(0),
+                0x14 => return Some(PLAYER_HANDLE),
+                _ => {}
+            }
+            let sys = &self.world.player_proxy.as_ref()?.sys;
+            if (TARGET_RECORD_OFFSET..TARGET_RECORD_OFFSET + 16).contains(&offset) {
+                return Some(target_record_word(
+                    sys.target,
+                    offset - TARGET_RECORD_OFFSET,
+                ));
+            }
+            return sys.peek_word(offset);
+        }
+        if let Some((id, offset)) = object_field(address) {
+            if offset < 16 {
+                return Some(if offset == 4 { object_handle(id) } else { 0 });
+            }
+            if id != self.me.id
+                && self.world.in_list
+                && self
+                    .world
+                    .objects
+                    .get(id as usize)
+                    .is_none_or(Option::is_none)
+            {
+                return Some(0);
+            }
+            let record = offset.wrapping_sub(crate::damage::DAMAGE_RECORD_OFFSET);
+            if record == 0x10 || record == 0x14 {
+                // The damage record OBJ_DAMAGE receives (FUN_1403ce740): +0x10
+                // the attacker, +0x14 the struck object, as engine handles.
+                if record == 0x14 {
+                    return Some(object_handle(id));
+                }
+                let sys = if id == self.me.id {
+                    &self.me.sys
+                } else {
+                    &self.world.objects.get(id as usize)?.as_deref()?.sys
+                };
+                return Some(match sys.damage_attacker {
+                    None => 0,
+                    Some(crate::traps::target::PLAYER_TARGET) => PLAYER_HANDLE,
+                    Some(a) => object_handle(a),
+                });
+            }
+            if (TARGET_RECORD_OFFSET..TARGET_RECORD_OFFSET + 16).contains(&offset) {
+                let sys = if id == self.me.id {
+                    &self.me.sys
+                } else {
+                    &self.world.objects.get(id as usize)?.as_deref()?.sys
+                };
+                return Some(target_record_word(
+                    sys.target,
+                    offset - TARGET_RECORD_OFFSET,
+                ));
+            }
+            if id == self.me.id {
+                return self.me.sys.peek_word(offset);
+            }
+            return self
+                .world
+                .objects
+                .get(id as usize)?
+                .as_deref()?
+                .sys
+                .peek_word(offset);
+        }
+        None
+    }
+
     /// The object with this id: the calling object or another in the world.
     pub fn object(&mut self, id: ObjId) -> Result<&mut Object, Fault> {
         if id == self.me.id {
@@ -2573,6 +2668,7 @@ impl Ctx<'_> {
             .read_u32(handle)
             .or_else(|| self.world.static_read(handle))
             .or_else(|| self.self_handle_word(handle))
+            .or_else(|| self.object_word(handle).flatten())
     }
 
     /// Word 1 of an engine handle used as an AI object names the engine
@@ -2630,87 +2726,8 @@ impl Host for Machine<'_> {
     }
 
     fn peek(&self, address: u32) -> Option<u32> {
-        if let Some(offset) = address.checked_sub(PLAYER_HANDLE).filter(|o| *o < 0x1000) {
-            // An engine handle doubles as the AI object the scripts copy
-            // around (`memcpy` of the 16-byte struct): word 1 names the engine
-            // object, which here is the handle itself.
-            if offset < 16 {
-                return Some(if offset == 4 { PLAYER_HANDLE } else { 0 });
-            }
-            // Sora's damage record as a mission's OBJ_DAMAGE reads it
-            // (FUN_1403ce740): +0x14 the struck object, Sora; +0x10 the
-            // attacker. [I] The host keeps no attacker for Sora's hits, so
-            // it reads as no object, which `obj_is_player` (1:309) answers
-            // false as it would for the enemy that struck (TT04_MS107).
-            match offset.wrapping_sub(crate::damage::DAMAGE_RECORD_OFFSET) {
-                0x10 => return Some(0),
-                0x14 => return Some(PLAYER_HANDLE),
-                _ => {}
-            }
-            let sys = &self.ctx.world.player_proxy.as_ref()?.sys;
-            if (TARGET_RECORD_OFFSET..TARGET_RECORD_OFFSET + 16).contains(&offset) {
-                return Some(target_record_word(
-                    sys.target,
-                    offset - TARGET_RECORD_OFFSET,
-                ));
-            }
-            return sys.peek_word(offset);
-        }
-        if let Some((id, offset)) = object_field(address) {
-            if offset < 16 {
-                return Some(if offset == 4 { object_handle(id) } else { 0 });
-            }
-            if id != self.ctx.me.id
-                && self.ctx.world.in_list
-                && self
-                    .ctx
-                    .world
-                    .objects
-                    .get(id as usize)
-                    .is_none_or(Option::is_none)
-            {
-                return Some(0);
-            }
-            let record = offset.wrapping_sub(crate::damage::DAMAGE_RECORD_OFFSET);
-            if record == 0x10 || record == 0x14 {
-                // The damage record OBJ_DAMAGE receives (FUN_1403ce740): +0x10
-                // the attacker, +0x14 the struck object, as engine handles.
-                if record == 0x14 {
-                    return Some(object_handle(id));
-                }
-                let sys = if id == self.ctx.me.id {
-                    &self.ctx.me.sys
-                } else {
-                    &self.ctx.world.objects.get(id as usize)?.as_deref()?.sys
-                };
-                return Some(match sys.damage_attacker {
-                    None => 0,
-                    Some(crate::traps::target::PLAYER_TARGET) => PLAYER_HANDLE,
-                    Some(a) => object_handle(a),
-                });
-            }
-            if (TARGET_RECORD_OFFSET..TARGET_RECORD_OFFSET + 16).contains(&offset) {
-                let sys = if id == self.ctx.me.id {
-                    &self.ctx.me.sys
-                } else {
-                    &self.ctx.world.objects.get(id as usize)?.as_deref()?.sys
-                };
-                return Some(target_record_word(
-                    sys.target,
-                    offset - TARGET_RECORD_OFFSET,
-                ));
-            }
-            if id == self.ctx.me.id {
-                return self.ctx.me.sys.peek_word(offset);
-            }
-            return self
-                .ctx
-                .world
-                .objects
-                .get(id as usize)?
-                .as_deref()?
-                .sys
-                .peek_word(offset);
+        if let Some(word) = self.ctx.object_word(address) {
+            return word;
         }
         // Trigger 16's third argument is the effect FUN_1402c6b30 made, which
         // B_EX390 copies as an AI object: the word at +4 names an object. [I]
