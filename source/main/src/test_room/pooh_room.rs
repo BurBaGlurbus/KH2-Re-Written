@@ -414,6 +414,8 @@ struct Slide {
     gopher_held: bool,
     /// The gopher knocked out of the hold, in its flight (FUN_140561600).
     gopher_knock: Option<minigame::pooh::objects::hunny_slider::GopherKnock>,
+    /// The tick the knock started its motion 0x97 (FUN_140561600).
+    gopher_knocked_at: u64,
     /// Pooh off the sled after a hit (FUN_14055d090), until saved.
     pooh_off: Option<minigame::pooh::objects::hunny_slider::PoohOff>,
     /// Pooh's place across the frame while he rides (FUN_14054cf60).
@@ -922,6 +924,7 @@ fn load_slide(
         gopher,
         gopher_held: false,
         gopher_knock: None,
+        gopher_knocked_at: 0,
         pooh_off: None,
         pooh_lateral: 0.,
         pooh_chatter: None,
@@ -1536,9 +1539,20 @@ fn slide_tick(
                                 s.lateral, pick, t,
                             ));
                     }
+                    s.gopher_knocked_at = tick;
+                    // The frames of the motion the knock plays, for the log.
+                    let frames =
+                        AnimModel::load(&gallery.source, SLIDE_GOPHER).and_then(|mut m| {
+                            m.anim(
+                                &gallery.source,
+                                minigame::pooh::objects::hunny_slider::GOPHER_KNOCKED,
+                            )
+                            .map(|a| a.length())
+                        });
                     game.event(
                         serde_json::json!({"event":"hunny_slider_gopher_lost","tick":tick,
-                        "knock":s.gopher_knock.map(|g| [g.start, g.vx, g.vy])}),
+                        "knock":s.gopher_knock.map(|g| [g.start, g.vx, g.vy]),
+                        "motion_frames":frames}),
                     );
                 } else {
                     sora_hit = true;
@@ -1835,8 +1849,8 @@ fn slide_tick(
         }
         // The knocked gopher flies in the course frame from where it was
         // (FUN_140560f90: its offset across, its height up) and goes when
-        // it lands (FUN_140561490). [The motion 0x97 is not drawn: the
-        // gopher is a still model here.]
+        // it lands (FUN_140561490), playing its motion 0x97 (drawn with
+        // the animated objects).
         if let Some(g) = s.gopher_knock.as_mut() {
             if g.step() {
                 let p = floor(g.start + g.offset);
@@ -2611,7 +2625,19 @@ pub fn present(params: PresentParams) {
             let (m, since) = s.sled_motion;
             animated.push((11, SLIDE_SLED, p, m, now.saturating_sub(since) as u32));
         }
-        balloons.extend(s.gopher.map(|p| (SLIDE_GOPHER, p)));
+        // FUN_140561600 starts the knocked gopher's motion 0x97; until then
+        // it is drawn still.
+        match (s.gopher, s.gopher_knock.is_some()) {
+            (Some(p), true) => animated.push((
+                12,
+                SLIDE_GOPHER,
+                p,
+                minigame::pooh::objects::hunny_slider::GOPHER_KNOCKED,
+                now.saturating_sub(s.gopher_knocked_at) as u32,
+            )),
+            (Some(p), false) => balloons.push((SLIDE_GOPHER, p)),
+            (None, _) => {}
+        }
         for h in &s.hazards {
             balloons.push((SLIDE_HAZARD, h.0));
         }
@@ -2782,7 +2808,16 @@ pub fn present(params: PresentParams) {
                             .to_array()
                     })
                     .collect();
-                let colours = vec![[1.; 4]; p.indices.len()];
+                // The vertex colours `spawn_model` gave the part.
+                let colours = if p.corner_colours.len() == p.indices.len() {
+                    p.corner_colours
+                        .iter()
+                        .map(|c| [c[0], c[1], c[2]].map(|v| f32::from(v) / 128.))
+                        .map(|[r, g, b]| [r, g, b, 1.])
+                        .collect()
+                } else {
+                    vec![[1.; 4]; p.indices.len()]
+                };
                 let _ = meshes.insert(
                     &mesh.0,
                     visual::room::part_mesh(&p.indices, positions, uvs, colours),
