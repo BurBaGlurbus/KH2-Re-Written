@@ -49,6 +49,8 @@ pub fn tick(flight: Res<Flight>, mut hud: ResMut<Hud>) {
         medal_risen: f.medal.flags & 2 != 0,
         destroyed: destroyed_count(f),
         score: f.score.value,
+        hp: f.ship.hp.map(|h| (h.hp as i32, h.max)),
+        hp_low: f.ship.hp.is_some_and(|h| h.low()),
     };
     hud.tick(
         &menu.layout.sequences,
@@ -78,9 +80,12 @@ pub fn draw(
             })
             .collect()
     });
-    for (k, quads) in hud.draw(&menu.layout.sequences) {
+    for (k, quads, mask) in hud.draw(&menu.layout.sequences) {
         if let Some(Some(sheet)) = sheets.get(k) {
-            frame.draws.push((*sheet, quads));
+            match mask {
+                Some(mask) => frame.push_masked(*sheet, quads, mask),
+                None => frame.draws.push((*sheet, quads)),
+            }
         }
     }
 }

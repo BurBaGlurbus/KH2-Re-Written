@@ -7,6 +7,7 @@
 //! `CompositingSpace::Srgb`). SEQD blend 0 is alpha, 1 additive, 2
 //! subtractive (destination - source x alpha), as in the repo's gauge
 //! canvas.
+use crate::circle_mask::{CircleMask, Vertex};
 use bevy::{
     asset::{AssetEventSystems, AssetPath, RenderAssetUsages, embedded_asset, embedded_path},
     camera::{CameraOutputMode, CompositingSpace, ScalingMode, visibility::RenderLayers},
@@ -404,6 +405,9 @@ pub struct Ui2dFrame {
     /// This frame's camp menu draws (`push_menu`): their panels and bands at
     /// an edge are mirrored into the sides down to `MENU_MIRROR_MIN_WIDTH`.
     menu_art: Vec<usize>,
+    /// This frame's masked draws (`push_masked`): only what lies outside
+    /// the mask's cover is drawn.
+    masks: Vec<(usize, CircleMask)>,
     materials: HashMap<(usize, u8), Handle<LayoutMaterial>>,
 }
 
@@ -477,6 +481,13 @@ impl Ui2dFrame {
     /// (`fit_to_picture`), not only its full-width layers.
     pub fn push_menu(&mut self, sheet: usize, quads: Vec<Quad>) {
         self.menu_art.push(self.draws.len());
+        self.draws.push((sheet, quads));
+    }
+
+    /// Draws the parts of `quads` the mask's cover leaves (gb::CIRCLE_MASK
+    /// before art with sprite flag 0x10, `circle_mask`).
+    pub fn push_masked(&mut self, sheet: usize, quads: Vec<Quad>, mask: CircleMask) {
+        self.masks.push((self.draws.len(), mask));
         self.draws.push((sheet, quads));
     }
 
@@ -699,25 +710,47 @@ fn camera(settings: CameraSettings) -> impl Bundle {
     )
 }
 
-fn quad_mesh(quads: &[&Quad], sheet: &Sheet) -> Mesh {
+fn quad_mesh(quads: &[(&Quad, Option<CircleMask>)], sheet: &Sheet) -> Mesh {
     let mut positions = Vec::with_capacity(quads.len() * 4);
     let mut uvs = Vec::with_capacity(quads.len() * 4);
     let mut colors = Vec::with_capacity(quads.len() * 4);
     let mut indices = Vec::with_capacity(quads.len() * 6);
     let [w, h] = sheet.size.map(|v| v as f32);
-    for q in quads {
+    for (q, mask) in quads {
         let base = positions.len() as u32;
         let [u0, v0, u1, v1] = q.uv.map(|v| v as f32 * sheet.texel_scale);
-        for (k, [x, y]) in q.corners.into_iter().enumerate() {
-            positions.push([x - CENTRE_X, HEIGHT / 2. - y, 0.]);
-            let (u, v) = (
-                if k % 2 == 0 { u0 } else { u1 },
+        let corner = |k: usize| Vertex {
+            at: q.corners[k],
+            uv: [
+                if k.is_multiple_of(2) { u0 } else { u1 },
                 if k < 2 { v0 } else { v1 },
-            );
-            uvs.push([u / w, v / h]);
-            colors.push(q.colors[k]);
+            ],
+            color: q.colors[k],
+        };
+        let Some(mask) = mask else {
+            for k in 0..4 {
+                let v = corner(k);
+                positions.push([v.at[0] - CENTRE_X, HEIGHT / 2. - v.at[1], 0.]);
+                uvs.push([v.uv[0] / w, v.uv[1] / h]);
+                colors.push(v.color);
+            }
+            indices.extend([0, 1, 2, 1, 3, 2].map(|i| base + i));
+            continue;
+        };
+        // The quad's two triangles, each cut to the mask's visible pieces.
+        for tri in [[0, 1, 2], [1, 3, 2]] {
+            let tri = tri.map(corner);
+            for piece in mask.visible() {
+                for cut in crate::circle_mask::clip(tri, &piece) {
+                    for v in cut {
+                        indices.push(positions.len() as u32);
+                        positions.push([v.at[0] - CENTRE_X, HEIGHT / 2. - v.at[1], 0.]);
+                        uvs.push([v.uv[0] / w, v.uv[1] / h]);
+                        colors.push(v.color);
+                    }
+                }
+            }
         }
-        indices.extend([0, 1, 2, 1, 3, 2].map(|i| base + i));
     }
     Mesh::new(
         PrimitiveTopology::TriangleList,
@@ -736,7 +769,7 @@ struct SlotSource {
     image: AssetId<Image>,
     size: [u32; 2],
     texel_scale: u32,
-    quads: Vec<Quad>,
+    quads: Vec<(Quad, Option<CircleMask>)>,
 }
 
 type SlotParts = (
@@ -760,13 +793,15 @@ fn present(
 ) {
     let frame = &mut *frame;
     frame.fit_to_picture();
-    let mut runs: Vec<(usize, u8, Vec<&Quad>)> = Vec::new();
-    for (sheet, quads) in &frame.draws {
+    type Run<'a> = (usize, u8, Vec<(&'a Quad, Option<CircleMask>)>);
+    let mut runs: Vec<Run> = Vec::new();
+    for (i, (sheet, quads)) in frame.draws.iter().enumerate() {
+        let mask = frame.masks.iter().find(|(d, _)| *d == i).map(|(_, m)| *m);
         for q in quads {
             let blend = q.blend.clamp(0, 2) as u8;
             match runs.last_mut() {
-                Some((s, b, list)) if *s == *sheet && *b == blend => list.push(q),
-                _ => runs.push((*sheet, blend, vec![q])),
+                Some((s, b, list)) if *s == *sheet && *b == blend => list.push((q, mask)),
+                _ => runs.push((*sheet, blend, vec![(q, mask)])),
             }
         }
     }
@@ -777,7 +812,7 @@ fn present(
             image: sheet_data.image.id(),
             size: sheet_data.size,
             texel_scale: sheet_data.texel_scale.to_bits(),
-            quads: quads.iter().map(|q| **q).collect(),
+            quads: quads.iter().map(|(q, m)| (**q, *m)).collect(),
         };
         let material = frame
             .materials
@@ -798,7 +833,10 @@ fn present(
                         && b.size == sheet_data.size
                         && b.texel_scale == sheet_data.texel_scale.to_bits()
                         && b.quads.len() == quads.len()
-                        && b.quads.iter().zip(quads).all(|(a, b)| a == *b)
+                        && b.quads
+                            .iter()
+                            .zip(quads)
+                            .all(|((a, am), (b, bm))| a == *b && am == bm)
                 });
                 if !same && let Some(mut slot) = meshes.get_mut(&handle.0) {
                     *slot = quad_mesh(quads, sheet_data);
@@ -830,4 +868,5 @@ fn present(
         v.set_if_neq(Visibility::Hidden);
     }
     frame.draws.clear();
+    frame.masks.clear();
 }

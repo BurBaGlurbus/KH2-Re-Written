@@ -18,9 +18,25 @@
 //! at 0.05 a tick while the ship is in the top-left corner (field x < −20,
 //! y < −70) and back to 1 when it leaves.
 //!
-//! [Not built] gb::MENU_GAUGE (the HP), MENU_RANK, MENU_ITEM, MENU_SWORDCOMBO,
-//! MENU_ITEMLIST and MENU_ADVICE; the goal task's HUD (FUN_140231aa0) and the
-//! HUD's close (state 3: FUN_1401f38f0 over 20 ticks).
+//! - gb::MENU_GAUGE (set-up FUN_140236360, frame FUN_140235cd0): the ship's
+//!   HP, on SEQD 3. Three frame parts (0x21, 0x27, 0x2a, each then its loop
+//!   0x22, 0x28, 0x2b) start 85 units right (FUN_1401f33d0(0x55)); the ring
+//!   (0x14, or 0x18 while the HP is low, FUN_140226260) and two bars sit at
+//!   the second part's shifted place. The bars (0x16, then
+//!   0x17) are each hidden under a gb::CIRCLE_MASK (`circle_mask`) whose
+//!   cover is the HP lost: 0x17's at once, (1 − hp/max)·360°, 0x16's at a
+//!   share that eases toward it by 0.1 a frame (+0x194, DAT_1406239f8), so
+//!   it trails a hit. The gauge fades as the others do while the ship is in
+//!   the bottom-right corner (field x > 120, y > 70).
+//!
+//! [Not built] MENU_GAUGE's row of 0x1b parts (one per FUN_1401f8140(·, 4),
+//! lit 0x1a by a count, or all 0x19), its SEQD 2 part (FUN_1401ffad0's
+//! 1..8), its 0x1d part with a text (FUN_140225e00) and the second part's
+//! groups 0x23..0x25 (FUN_1401ffdb0, not traced); MENU_RANK, MENU_ITEM,
+//! MENU_SWORDCOMBO, MENU_ITEMLIST and MENU_ADVICE; the goal task's HUD
+//! (FUN_140231aa0) and the HUD's close (state 3: FUN_1401f38f0 over 20
+//! ticks).
+use crate::circle_mask::CircleMask;
 use crate::field_command_menu::Font;
 use crate::sprite_player::{Id, Sprites};
 use data::sprite_sequence::{Quad, Sequence};
@@ -37,6 +53,24 @@ const CORNER: [f32; 2] = [-20., -70.];
 /// SEQD 8 holds the HUD's parts; SEQD 0 the medal value's pictures.
 const HUD: usize = 8;
 const PICTURES: usize = 0;
+/// SEQD 3: the HP gauge's parts.
+const GAUGE: usize = 3;
+/// FUN_1401f33d0(part, 0x55).
+const GAUGE_SHIFT: f32 = 85.;
+/// DAT_1405b5330 / DAT_1405b5720: the ship's corner under the gauge.
+const GAUGE_CORNER: [f32; 2] = [120., 70.];
+/// DAT_1406239f8: the trailing bar's ease a frame.
+const LAG_EASE: f32 = 0.1;
+/// FUN_140241d10: the masks' square.
+const MASK_SIZE: i32 = 100;
+/// DAT_1405b4fe4: a share of the HP to the masks' degrees.
+const FULL_TURN: f32 = 360.;
+/// The gauge's draw passes by sprite priority: the frame and ring, the
+/// trailing bar, the bar and the part drawn over them.
+const BACK: u32 = 1;
+const LAG_BAR: u32 = 2;
+const BAR: u32 = 3;
+const FRONT: u32 = 4;
 
 /// What the HUD shows this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,6 +83,10 @@ pub struct Numbers {
     /// The result's +6: ships destroyed.
     pub destroyed: u32,
     pub score: i32,
+    /// The ship's HP and maximum (FUN_140225f50 / FUN_140225f60) and
+    /// whether it is low (FUN_140226260); no gauge without them.
+    pub hp: Option<(i32, i32)>,
+    pub hp_low: bool,
 }
 
 struct Medal {
@@ -70,12 +108,29 @@ struct Score {
     alpha: f32,
 }
 
+struct Gauge {
+    /// +8, +0x10 (the place the rest follows), +0x18.
+    parts: [Id; 3],
+    /// +0x20.
+    ring: Id,
+    /// +0x30 (0x16) and +0x40 (0x17).
+    lag_bar: Id,
+    bar: Id,
+    /// +0x194: the trailing bar's share of the HP lost.
+    lag: f32,
+    /// +0x18c.
+    alpha: f32,
+    /// +0x170 (over the trailing bar) and +0x158 (over the bar).
+    masks: [CircleMask; 2],
+}
+
 #[derive(Default)]
 pub struct FlightHud {
     /// One sprite list per SEQD.
     sprites: Vec<Sprites>,
     medal: Option<Medal>,
     score: Option<Score>,
+    gauge: Option<Gauge>,
 }
 
 fn g(seq: &Sequence, group: usize) -> Option<&data::sprite_sequence::AnimationGroup> {
@@ -116,7 +171,85 @@ impl FlightHud {
     }
 
     fn make(&mut self, seqs: &[Sequence], seq: usize, group: usize, lp: Option<usize>) -> Id {
-        self.list(seq).create(&seqs[seq], 1, seq, group, lp, None)
+        self.list(seq)
+            .create(&seqs[seq], BACK, seq, group, lp, None)
+    }
+
+    /// FUN_140236360: the gauge's parts, in its order.
+    fn build_gauge(&mut self, seqs: &[Sequence]) {
+        if seqs.get(GAUGE).is_none_or(|s| s.groups.len() <= 0x2b) {
+            return;
+        }
+        let part = |hud: &mut Self, group: usize, lp: Option<usize>, prio: u32| {
+            hud.list(GAUGE)
+                .create(&seqs[GAUGE], prio, GAUGE, group, lp, None)
+        };
+        let a = part(self, 0x21, Some(0x22), BACK);
+        let frame = part(self, 0x27, Some(0x28), BACK);
+        let ring = part(self, 0x14, None, BACK);
+        let lag_bar = part(self, 0x16, None, LAG_BAR);
+        let bar = part(self, 0x17, None, BAR);
+        let c = part(self, 0x2a, Some(0x2b), FRONT);
+        for id in [a, frame, c] {
+            self.list(GAUGE).get_mut(id).base = [GAUGE_SHIFT, 0.];
+        }
+        let mask = CircleMask {
+            centre: [0.; 2],
+            size: MASK_SIZE,
+            angle: 0.,
+        };
+        self.gauge = Some(Gauge {
+            parts: [a, frame, c],
+            ring,
+            lag_bar,
+            bar,
+            lag: 0.,
+            alpha: 1.,
+            masks: [mask; 2],
+        });
+    }
+
+    /// FUN_140235cd0's ring, bars and masks.
+    fn gauge_frame(
+        &mut self,
+        seqs: &[Sequence],
+        mut g: Gauge,
+        n: &Numbers,
+        ship: [f32; 2],
+        dt: f32,
+    ) -> Gauge {
+        let (hp, max) = n.hp.unwrap_or((1, 1));
+        self.show(seqs, GAUGE, g.ring, if n.hp_low { 0x18 } else { 0x14 });
+        // FUN_1401f39c0 reads the place before FUN_1401f33d0's shift, which
+        // FUN_140235cd0 then adds (+0x55); the context here holds it already.
+        let at = self.list(GAUGE).context(g.parts[1]);
+        for id in [g.ring, g.lag_bar, g.bar] {
+            self.list(GAUGE).get_mut(id).base = at;
+        }
+        let lost = 1. - hp as f32 / max.max(1) as f32;
+        g.masks[0] = CircleMask {
+            centre: at,
+            size: MASK_SIZE,
+            angle: g.lag * FULL_TURN,
+        };
+        g.masks[1] = CircleMask {
+            centre: at,
+            size: MASK_SIZE,
+            angle: lost * FULL_TURN,
+        };
+        g.lag += (lost - g.lag) * LAG_EASE;
+        let under = ship[0] > GAUGE_CORNER[0] && ship[1] > GAUGE_CORNER[1];
+        g.alpha = if under {
+            g.alpha - dt * FADE_STEP
+        } else {
+            g.alpha + dt * FADE_STEP
+        }
+        .clamp(FADE_LOW, 1.);
+        let parts = g.parts.into_iter().chain([g.ring, g.lag_bar, g.bar]);
+        for id in parts.collect::<Vec<_>>() {
+            self.list(GAUGE).get_mut(id).multiplier[3] = g.alpha;
+        }
+        g
     }
 
     /// FUN_140233eb0 / FUN_140234e50 state 1: the parts.
@@ -193,6 +326,13 @@ impl FlightHud {
         if let Some(s) = self.score.take() {
             let s = self.score_frame(seqs, s, n, fade);
             self.score = Some(s);
+        }
+        if self.gauge.is_none() && n.hp.is_some() {
+            self.build_gauge(seqs);
+        }
+        if let Some(g) = self.gauge.take() {
+            let g = self.gauge_frame(seqs, g, n, ship, dt);
+            self.gauge = Some(g);
         }
     }
 
@@ -325,18 +465,29 @@ impl FlightHud {
         s
     }
 
-    /// The draw list by SEQD (each SEQD draws from the image of its number).
-    pub fn draw(&self, seqs: &[Sequence]) -> Vec<(usize, Vec<Quad>)> {
+    /// The draw list by SEQD (each SEQD draws from the image of its number),
+    /// the gauge's bars with the masks over them.
+    pub fn draw(&self, seqs: &[Sequence]) -> Vec<(usize, Vec<Quad>, Option<CircleMask>)> {
         let font = Font {
             widths: &[],
             pad: 0,
         };
         let mut out = Vec::new();
-        for (k, s) in self.sprites.iter().enumerate() {
-            let Some(seq) = seqs.get(k) else { continue };
-            for (_, quads) in s.draw(seq, &font) {
-                out.push((k, quads));
+        let mut pass = |k: usize, prio: u32, mask: Option<CircleMask>| {
+            let (Some(s), Some(seq)) = (self.sprites.get(k), seqs.get(k)) else {
+                return;
+            };
+            for (_, quads) in s.draw_where(seq, &font, |p| p == prio) {
+                out.push((k, quads, mask));
             }
+        };
+        for k in 0..self.sprites.len() {
+            pass(k, BACK, None);
+        }
+        if let Some(g) = &self.gauge {
+            pass(GAUGE, LAG_BAR, Some(g.masks[0]));
+            pass(GAUGE, BAR, Some(g.masks[1]));
+            pass(GAUGE, FRONT, None);
         }
         out
     }
