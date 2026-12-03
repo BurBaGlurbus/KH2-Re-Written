@@ -691,6 +691,7 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T1104](T1104-limit-camera-focus.md) | Limit camera events: SeqFocus drawn on the room camera (Tron's), op 0x3C found to do nothing for a limit (#191) | PASS for the change |
 | [T1105](T1105-limit-camera-push.md) | A limit camera pushes the battle actors near Sora out of its radius (FUN_1403dba40) (#191) | PASS for the change |
 | [T1106](T1106-limit-camera-sweep.md) | A limit camera sweeps Sora out of the walls first (FUN_1403b9ac0) (#191) | PASS for the change |
+| [T1107](T1107-xigbar-break-scope.md) | Xigbar's Break (491) and 598 come in his scope act: offered and taken in his own fight (#190) | PASS |
 | [T996](T996-event-room-objects.md) | Cutscenes: the room's chests and save points stand in a scene (the exe keeps a room's objects drawn, FUN_1403bf5e0), from the room's programs; SeqHideObject (0x4D) hides them (#177) | PASS at run level. |
 | [T997](T997-room-member-faces-sora-feet.md) | Rooms: party members' motions set their faces (range trigger 0x17); T998: Sora's leg chains are placed on the map's foot polygons (FUN_1403c8070, FUN_1401712b0) (#164) | PASS at run level; not seen on a slope. |
 | [T999](T999-event-field-objects-removed.md) | Cutscenes: an event that takes the field over removes the objects of layer 2000 and up as it starts (FUN_1403bf8f0, layers by objentry type), so a scene keeps the room's chests and has no save points; 0x4D hides the chests (#177) | PASS at build and log level; no picture taken. |
