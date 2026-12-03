@@ -450,6 +450,8 @@ const SLIDE_DROP_M: u32 = 2055;
 const SLIDE_DROP_L: u32 = 2056;
 const SLIDE_HAZARD: u32 = 0x660;
 const SLIDE_GOPHER: u32 = 0x65f;
+/// The object a spawned gopher carries (FUN_140552e10).
+const SLIDE_GOPHER_CARRIED: u32 = 0x662;
 /// The objects' collision records (mdlx BAR type 23): a hazard hits when
 /// Sora's HIT sphere (PO07_PLAYER shape 2, radius 40) meets its attack
 /// sphere (PO07_F_PO040 shape 6, radius 45; FUN_140544ec0 tests only those
@@ -2635,7 +2637,13 @@ pub fn present(params: PresentParams) {
                 minigame::pooh::objects::hunny_slider::GOPHER_KNOCKED,
                 now.saturating_sub(s.gopher_knocked_at) as u32,
             )),
-            (Some(p), false) => balloons.push((SLIDE_GOPHER, p)),
+            // FUN_140552e10 gives each gopher it spawns a 0x662 attached
+            // at its origin (FUN_1403d9fe0, bone 0x4000) as the object it
+            // carries (+0xd80, FUN_140561850); the knock destroys it.
+            (Some(p), false) => {
+                balloons.push((SLIDE_GOPHER, p));
+                balloons.push((SLIDE_GOPHER_CARRIED, p));
+            }
             (None, _) => {}
         }
         for h in &s.hazards {
