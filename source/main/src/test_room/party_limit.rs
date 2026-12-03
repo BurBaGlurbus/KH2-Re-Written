@@ -598,6 +598,9 @@ const SORA_TEAM: i32 = 1;
 const FX_KEY: u64 = 1 << 59;
 /// FUN_140400990's fade, in frames.
 const PARTY_FADE: u64 = 16;
+/// How far FUN_1403b9ac0 sweeps Sora out of the walls before a limit's
+/// camera (DAT_1405b4fe8).
+const CAMERA_SWEEP: f32 = 500.;
 
 type V3 = [f32; 3];
 
@@ -1698,6 +1701,21 @@ pub fn tick(
                 words,
                 ..
             } => {
+                let name = words[0].to_le_bytes();
+                // FUN_1403b9ac0 first, when the event is there: Sora is
+                // swept out of the walls within 500 (DAT_1405b4fe8), the
+                // 2:50 flag choosing an airborne sweep.
+                let at = run.scene.player().position;
+                if l.file.cameras.iter().any(|(n, _)| *n == name) {
+                    let to = game.world.sweep_out(at, CAMERA_SWEEP, words[2] != 0);
+                    game.event(serde_json::json!({"event":"limit_camera_sweep","tick":tick,
+                        "from":at,"to":to,"airborne":words[2] != 0,
+                        "floor":game.world.floor(at[0], at[2], at[1] + 1.)}));
+                    if let Some(to) = to {
+                        run.scene.player_mut().position = to;
+                        game.sora.player.position = to;
+                    }
+                }
                 let p = run.scene.player();
                 let root = run
                     .views
@@ -1715,7 +1733,6 @@ pub fn tick(
                     p.position[2] - (-root[0] * sin + root[2] * cos),
                 ];
                 let (yaw, radius) = (p.yaw, f32::from_bits(words[1]));
-                let name = words[0].to_le_bytes();
                 let started = super::current_event::start_limit_camera(
                     game,
                     &l.file.cameras,

@@ -39,6 +39,15 @@ pub enum RoomWorld {
 }
 
 impl RoomWorld {
+    /// FUN_1403b9ac0 (`MapWorld::sweep_out`): Sora moved out of the walls
+    /// for a limit's camera. None on the flat test floor, which has no walls.
+    pub fn sweep_out(&self, at: player::Vec3, reach: f32, airborne: bool) -> Option<player::Vec3> {
+        match self {
+            RoomWorld::Triangles(_) => None,
+            RoomWorld::Map(w) => w.sweep_out(at, reach, airborne),
+        }
+    }
+
     /// The collision triangles in scene coordinates (code mods' `world`
     /// group).
     pub fn mod_triangles(&self) -> Vec<[Vec3; 3]> {
