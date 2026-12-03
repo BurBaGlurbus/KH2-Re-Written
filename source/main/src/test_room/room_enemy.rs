@@ -1354,6 +1354,7 @@ fn sora_takes_claw(
             knockback: attack.knockback,
         };
         let started = if counted {
+            super::carpet_room::blown(&hit, &rt.enemy.sstm);
             player.react(&hit, &rt.enemy.sstm, clips)
         } else {
             None
@@ -1593,6 +1594,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
             high: true,
             knockback: [0, 0],
         };
+        super::carpet_room::blown(&hit, &rt.enemy.sstm);
         let started = player.react(&hit, &rt.enemy.sstm, clips);
         if started.is_some() {
             *action_started = tick;

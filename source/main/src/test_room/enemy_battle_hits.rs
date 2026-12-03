@@ -1629,6 +1629,9 @@ fn sora_takes_hit(
             high,
             knockback: attack.knockback,
         };
+        if counted {
+            super::carpet_room::blown(&hit, &battle.assets.sstm);
+        }
         if counted && player.react(&hit, &battle.assets.sstm, clips).is_some() {
             *action_started = tick;
         }
