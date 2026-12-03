@@ -8,6 +8,9 @@
 //! reaction button is pressed every 12 ticks while the limit runs
 //! (`reaction_command.rs`), and the decide button on the limit's row every 8
 //! once no reaction command has come for a while.
+//! `KH2RW_GUEST_LIMIT_ROW=<command>` takes the limit's row command instead
+//! whenever it offers that one, to reach a branch the reaction commands
+//! would pass by.
 use super::{Game, game_save};
 
 /// Ticks of the steps.
@@ -23,8 +26,21 @@ pub fn on() -> bool {
 }
 
 /// The reaction button while a limit runs.
-pub fn reaction(tick: u64) -> bool {
-    on() && tick.is_multiple_of(12)
+pub fn reaction(game: &Game, tick: u64) -> bool {
+    on() && tick.is_multiple_of(12) && !row_wanted(game)
+}
+
+/// The row offers the command `KH2RW_GUEST_LIMIT_ROW` asks for.
+fn row_wanted(game: &Game) -> bool {
+    let wanted = std::env::var("KH2RW_GUEST_LIMIT_ROW")
+        .ok()
+        .and_then(|v| v.trim().parse::<u16>().ok());
+    wanted.is_some_and(|w| {
+        game.limits
+            .party_limit
+            .as_ref()
+            .is_some_and(|r| r.offers[0] == Some(w))
+    })
 }
 
 /// One step of the check, before the limit's own work this tick.
@@ -77,11 +93,12 @@ pub fn step(game: &mut Game, world: u8, tick: u64) {
     // The row's command once the reaction commands have stopped coming.
     if tick > LIMIT
         && tick.is_multiple_of(8)
-        && game
-            .limits
-            .party_limit
-            .as_ref()
-            .is_some_and(|r| tick > r.last_reaction + QUIET)
+        && (row_wanted(game)
+            || game
+                .limits
+                .party_limit
+                .as_ref()
+                .is_some_and(|r| tick > r.last_reaction + QUIET))
     {
         // The Attack row's record, or the Limit row's where the finisher is
         // offered there (Tron's).

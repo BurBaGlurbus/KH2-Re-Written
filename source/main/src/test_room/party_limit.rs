@@ -1883,6 +1883,7 @@ pub fn tick(
             o.motion.flags.pulses,
             o.motion.flags.ranges,
             o.motion_queue.clone(),
+            o.motion.flags.word3,
         );
         game.event(
             serde_json::json!({"event":"party_limit_tick","tick":tick,"time":limit.time,
@@ -1890,7 +1891,7 @@ pub fn tick(
             "position":game.sora.player.position,"missing":run.scene.missing().len(),
             "friends":run.members.iter().filter_map(|m| run.scene.object(m.1)
                 .map(|o| (o.sys.motion.slot, o.sys.motion.tick, o.sys.event_parameter,
-                    o.sys.motion.flags.word))).collect::<Vec<_>>(),
+                    o.sys.motion.flags.word, o.sys.motion.flags.word3))).collect::<Vec<_>>(),
             "shots":run.scene.shot_points().len(),
             "props":made.iter().map(|f| (f.id, f.position, f.slot, f.tick, f.hidden))
                 .collect::<Vec<_>>(),
