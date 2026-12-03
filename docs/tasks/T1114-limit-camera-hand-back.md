@@ -21,7 +21,9 @@ takes over at once."
 ## What the game does
 
 - **Op 0x31, mode 0** (`SeqObjCamera`, FUN_1402d26f0): while the event plays (state 3), it waits for its frame
-  (FUN_1402c87f0), then sets DAT_140b64fa0, unless DAT_140728440 is set. All 28 installed limit events have one.
+  (FUN_1402c87f0), then sets DAT_140b64fa0, unless DAT_140728440 is set. 16 of the 28 installed limit events have
+  one (corrected in T1115 from a census of the events; T721 had said all of them). Mulan's "00" has one at frame 94,
+  "10" has none.
 - **Op 0x13** (the event's camera) sets DAT_140b64fa8 as the event loads (FUN_1402cc180).
 - **The event's end** (FUN_1402cc0b0): when DAT_140b64fa8 is set, it calls FUN_140177f20(DAT_140b64fa0 != 0). With 1,
   that function keeps the event camera's last view: its eye (+0x48) and look point (+0x58) and two more words (+0x44,

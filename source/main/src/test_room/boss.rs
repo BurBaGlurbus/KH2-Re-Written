@@ -981,6 +981,9 @@ pub struct Overlay {
     /// `SeqCameraCollision` (opcode 0x46, FUN_1402d34a0): the camera is
     /// kept out of the map.
     collision: bool,
+    /// Its mode is 1 (the last record of mode 0 or 1, as FUN_1402d34a0
+    /// loads each in turn).
+    collision_spheres: bool,
     /// `SeqObjCamera` (opcode 0x31) mode 0's frame (FUN_1402d26f0): once the
     /// event reaches it, DAT_140b64fa0 is set and the event's end
     /// (FUN_1402cc0b0 -> FUN_140177f20(1)) keeps its last view for the
@@ -1039,6 +1042,11 @@ pub struct OverlayView {
     pub fov: f32,
     /// Opcode 0x46: kept out of the map's camera collision.
     pub collision: bool,
+    /// Opcode 0x46's mode 1 (DAT_140b64fa3): FUN_1401780d0 hands it to
+    /// FUN_140164940 as its fourth argument, which then first cuts the eye's
+    /// segment at the actors' camera-collision spheres (FUN_140167c20 /
+    /// FUN_140167a50); mode 0 clips at the map alone.
+    pub spheres: bool,
 }
 
 /// What an overlay's base follows (FUN_140406bc0's state).
@@ -1194,6 +1202,18 @@ impl Overlay {
                 speeds.push((f32::from(frame), speed));
             }
         }
+        let collision_spheres = commands
+            .iter()
+            .filter_map(|c| match *c {
+                data::event_script::Command::CameraCollision { mode, .. }
+                    if (0..=1).contains(&mode) =>
+                {
+                    Some(mode == 1)
+                }
+                _ => None,
+            })
+            .next_back()
+            .unwrap_or(false);
         let object_camera = commands.iter().find_map(|c| match *c {
             data::event_script::Command::ObjectCamera { frame, mode: 0 } => Some(f32::from(frame)),
             _ => None,
@@ -1208,6 +1228,7 @@ impl Overlay {
             speeds,
             blur: crate::cutscene::blur::Blur::switches(&commands),
             collision,
+            collision_spheres,
             object_camera,
             last_view: None,
             frame: None,
@@ -1294,6 +1315,7 @@ impl Overlay {
             roll: -v.roll.to_radians(),
             fov: v.fov.to_radians(),
             collision: self.collision,
+            spheres: self.collision && self.collision_spheres,
         })
     }
 }

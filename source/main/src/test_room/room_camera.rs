@@ -292,6 +292,7 @@ pub fn camera_control(
     settings: Res<settings_room::SettingsRes>,
     game: Res<Game>,
     touch: Option<ResMut<crate::touch_controls::TouchControls>>,
+    gallery: Option<Res<super::enemy_gallery::EnemyGallery>>,
 ) {
     // Mouse-look (input::mouse_look): the PC version reads the mouse while
     // its window is active with the cursor inside (FUN_140105810), and not
@@ -358,9 +359,18 @@ pub fn camera_control(
             if v.collision {
                 let target = to_world(v.target.to_array());
                 let cast = |a: [f32; 3], b: [f32; 3]| rig.collision.cast(a, b);
-                if let Some(p) =
-                    follow_camera::clip(target, target, to_world(eye.to_array()), &cast)
-                {
+                // Op 0x46's mode 1: the actors' camera spheres first.
+                let spheres = match gallery.as_deref() {
+                    Some(g) if v.spheres => super::enemy_target::camera_spheres(g, to_world),
+                    _ => Vec::new(),
+                };
+                if let Some(p) = follow_camera::clip_with(
+                    target,
+                    target,
+                    to_world(eye.to_array()),
+                    &cast,
+                    &spheres,
+                ) {
                     eye = from_world(p);
                 }
             }

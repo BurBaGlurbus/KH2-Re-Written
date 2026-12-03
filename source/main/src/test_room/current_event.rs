@@ -167,7 +167,8 @@ fn limit_camera_tick(game: &mut Game) {
         && let Some(v) = view
     {
         game.event(serde_json::json!({"event":"limit_camera","tick":tick,
-            "eye":v.eye.to_array(),"target":v.target.to_array(),"fov":v.fov,"focus":focus}));
+            "eye":v.eye.to_array(),"target":v.target.to_array(),"fov":v.fov,"focus":focus,
+            "collision":v.collision,"spheres":v.spheres}));
     }
 }
 

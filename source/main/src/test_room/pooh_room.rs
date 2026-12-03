@@ -1422,6 +1422,7 @@ pub fn tick(
         roll: 0.,
         fov: 2. * 0.279_25,
         collision: false,
+        spheres: false,
     });
 }
 
