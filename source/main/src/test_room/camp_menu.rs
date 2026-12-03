@@ -405,6 +405,7 @@ pub fn upload_camp_sheets(c: &mut CampRes, frame: &mut Ui2dFrame, images: &mut A
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn field_running(
     camp: Option<Res<CampRes>>,
     debug: Res<debug_menu::DebugMenu>,
@@ -413,6 +414,7 @@ pub fn field_running(
     mission_choice: Option<Res<mission_choice::MissionChoice>>,
     game_settings: Option<Res<crate::game_settings::GameSettings>>,
     game: Res<Game>,
+    hud: Option<Res<Hud>>,
 ) -> bool {
     // Another player in the room keeps playing: it never pauses.
     game.battle_rules.field_step
@@ -421,6 +423,9 @@ pub fn field_running(
                 && tutorial_pause.is_none_or(|p| !p.up())
                 && mission_choice.is_none_or(|p| !p.up())
                 && game_settings.is_none_or(|g| !g.up())
+                // A big chest's window is a mode of its own, as the camp is
+                // (FUN_1401595b0 -> FUN_1402e4950(7)).
+                && hud.is_none_or(|h| !h.treasure.event_up())
                 && (!debug.open || game.outfit_tour.is_some())
                 && game_over.is_none_or(|g| g.field_runs()))
 }
@@ -614,6 +619,41 @@ pub fn camp_tick(params: CampTickParams) {
     }
     // The debug menu holds the pad while it is open.
     if debug.open {
+        return;
+    }
+    // A big chest's window (FUN_1401595b0 -> FUN_1402e4950(7), state 7's
+    // task FUN_14031f5d0): the field is not stepped under it (`field_running`)
+    // and the frame counter goes on. Decide closes it: FUN_140158ee0 opens
+    // it with se000 #10, FUN_140159ae0 plays #24 at the confirm.
+    if let Some(h) = hud.as_deref_mut().filter(|h| h.treasure.event_up()) {
+        let confirm = c.pad.pressed & 0x4 != 0
+            || (game.unattended.autoplay.is_some() && tick.is_multiple_of(300));
+        let Hud {
+            sheets, treasure, ..
+        } = h;
+        // Played here, as the camp's own: the field's sound step waits.
+        for n in treasure.update_event(&sheets[0].sequence, confirm) {
+            game.event(
+                serde_json::json!({"event":"sound","tick":tick,"id":n,"cause":"treasure_event"}),
+            );
+            let Audio { output, banks, .. } = &mut *audio;
+            if let (Some(output), Ok(Some(r))) = (output.as_ref(), banks.request(n))
+                && let Ok(mut mixer) = output.mixer.lock()
+            {
+                for layer in r.layers {
+                    mixer.play(layer, n, r.volume, 1.);
+                }
+            }
+        }
+        if !treasure.event_up() {
+            game.event(serde_json::json!({"event":"treasure_event_closed","tick":tick}));
+        }
+        // The HUD is drawn again with the window's step.
+        h.updated = true;
+        // Another player's room keeps stepping (and counting) under it.
+        if !game.versus {
+            game.tick += 1;
+        }
         return;
     }
     if game.versus

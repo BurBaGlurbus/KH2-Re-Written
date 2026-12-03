@@ -365,8 +365,6 @@ pub fn hud_tick(
             c.source.picture_sequence.clone(),
         );
     }
-    let confirm = game.input_queues.decide_now
-        || (game.unattended.autoplay.is_some() && game.tick.is_multiple_of(300));
     let Hud {
         sheets, treasure, ..
     } = &mut *hud;
@@ -376,10 +374,8 @@ pub fn hud_tick(
             .sound_queue
             .push((SE_TREASURE, "treasure_window"));
     }
-    // FUN_140158ee0 and FUN_140159ae0: #10, and #24 at the confirm.
-    for id in treasure.update_event(&sheets[0].sequence, confirm) {
-        game.sound_requests.sound_queue.push((id, "treasure_event"));
-    }
+    // A big chest's window (FUN_140158ee0) runs in `camp_tick`, with the
+    // field stopped under it.
     // A kill's EXP popup opens NEXT_EXP with it (FUN_14017ca70 →
     // FUN_14017b890); each munny pickup adds to GET_MUNNY (FUN_14017b650).
     let (kills, munny) = game.enemy.as_mut().map_or_else(Default::default, |rt| {

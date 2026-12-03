@@ -125,6 +125,11 @@ impl TreasureInfo {
         });
     }
 
+    /// True while a big chest's window is queued or up (state 7).
+    pub fn event_up(&self) -> bool {
+        !self.events.is_empty()
+    }
+
     /// The image the chest's window shows.
     pub fn picture(&self) -> Option<&Texture> {
         if let Some(e) = self.events.front()

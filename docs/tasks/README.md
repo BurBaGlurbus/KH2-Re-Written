@@ -742,6 +742,7 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T1155](T1155-gopher-first-motion.md) | Hunny Slider: the gopher and its balloon play their first motion before the knock (#198) | PASS for the change |
 | [T1156](T1156-props-break-props.md) | A Blustery Rescue: a blown prop breaks another it runs into (#198) | PASS for the change |
 | [T1157](T1157-gummi-leave-window.md) | The Gummi menu's World Map asks in the leave window first (#164) | PASS for the change |
+| [T1158](T1158-big-chest-window-stops-field.md) | A big chest's window stops the field under it (#164) | PASS for the change |
 | [T996](T996-event-room-objects.md) | Cutscenes: the room's chests and save points stand in a scene (the exe keeps a room's objects drawn, FUN_1403bf5e0), from the room's programs; SeqHideObject (0x4D) hides them (#177) | PASS at run level. |
 | [T997](T997-room-member-faces-sora-feet.md) | Rooms: party members' motions set their faces (range trigger 0x17); T998: Sora's leg chains are placed on the map's foot polygons (FUN_1403c8070, FUN_1401712b0) (#164) | PASS at run level; not seen on a slope. |
 | [T999](T999-event-field-objects-removed.md) | Cutscenes: an event that takes the field over removes the objects of layer 2000 and up as it starts (FUN_1403bf8f0, layers by objentry type), so a scene keeps the room's chests and has no save points; 0x4D hides the chests (#177) | PASS at build and log level; no picture taken. |

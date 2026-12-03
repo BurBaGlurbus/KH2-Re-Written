@@ -2,7 +2,7 @@
 //! script's inputs and capture ticks.
 
 use super::camp_menu::CampRes;
-use super::room_state::Game;
+use super::room_state::{Game, Hud};
 use super::{debug_menu, enemy_target, game_over};
 use bevy::prelude::*;
 use visual::{controller, input};
@@ -23,6 +23,7 @@ pub fn read_pad(
     controls: Res<input::Controls>,
     mut game: ResMut<Game>,
     mut targeting: ResMut<enemy_target::Targeting>,
+    hud: Option<Res<Hud>>,
 ) {
     if game.unattended.autoplay.is_some() {
         return;
@@ -30,7 +31,9 @@ pub fn read_pad(
     let (data, _, _) = input::read_devices(&keys, &mouse, 0., &pads, &controls);
     let menu = camp.is_some_and(|c| c.menu_up())
         || game_over.is_some_and(|g| g.menu_up())
-        || game.menu_asks.menu_held;
+        || game.menu_asks.menu_held
+        // A big chest's window takes the press (`camp_tick`).
+        || hud.is_some_and(|h| h.treasure.event_up());
     let mode = if menu {
         controller::MODE_TITLE
     } else {
