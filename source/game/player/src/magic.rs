@@ -347,8 +347,11 @@ pub enum Fx {
     Pos(u64, Vec3),
     /// `effect_set_dir` (the facing as an Euler pair, FUN_1403b7710).
     Dir(u64, Vec3),
-    /// `effect_set_scale` (uniform).
-    Scale(u64, f32),
+    /// `effect_set_scale` (0:39, FUN_14041e000: the element's +0x20 per axis).
+    Scale(u64, [f32; 3]),
+    /// `effect_set_rot` (0:40, FUN_14041e080: the element's Euler +0x10, the
+    /// effect frame's own angles; `effect_set_dir` writes the same field).
+    Rot(u64, [f32; 3]),
     /// `effect_fadeout(e, frames, 1)`.
     Fade(u64, f32),
     /// `effect_kill`.
@@ -1325,7 +1328,7 @@ fn magnet_tick(
         } else {
             1.
         };
-        out.fx.push(Fx::Scale(*sk, s));
+        out.fx.push(Fx::Scale(*sk, [s; 3]));
         *t += dt;
     }
     if *life > 0. {
@@ -1367,7 +1370,7 @@ fn magnet_tick(
     } else if let Some(left) = ended.as_mut() {
         if let Some((sk, _)) = sphere {
             let s = (((*left / shrink.max(1.)) - 0.5) * std::f32::consts::PI).sin();
-            out.fx.push(Fx::Scale(*sk, (s + 1.) / 2.));
+            out.fx.push(Fx::Scale(*sk, [(s + 1.) / 2.; 3]));
             if *left <= 0. {
                 out.fx.push(Fx::Kill(*sk));
             }

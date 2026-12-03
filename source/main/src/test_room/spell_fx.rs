@@ -622,11 +622,25 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
             }
             Fx::Scale(key, s) => {
                 for r in fx.running.iter_mut().filter(|r| r.key == key) {
-                    r.scl = Some([s, s, s]);
+                    // Logged as first set (a growing sphere sets it every tick).
+                    if r.scl.is_none() {
+                        log.push(serde_json::json!({"event":"spell_effect_scale","tick":tick,
+                            "key":key,"scale":s}));
+                    }
+                    r.scl = Some(s);
+                }
+            }
+            Fx::Rot(key, e) => {
+                for r in fx.running.iter_mut().filter(|r| r.key == key) {
+                    log.push(serde_json::json!({"event":"spell_effect_rot","tick":tick,
+                        "key":key,"euler":e}));
+                    r.rot = Some(e);
                 }
             }
             Fx::Fade(key, frames) => {
                 for r in fx.running.iter_mut().filter(|r| r.key == key) {
+                    log.push(serde_json::json!({"event":"spell_effect_fade","tick":tick,
+                        "key":key,"frames":frames}));
                     r.instance.fade_out(frames);
                 }
             }

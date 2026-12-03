@@ -1646,6 +1646,14 @@ pub fn tick(
                 let v = vector.map(|v| [v[0], -v[1], -v[2]]);
                 let fx = match (trap, v) {
                     (38, Some(v)) => player::magic::Fx::Pos(key, v),
+                    (39, _) => match vector {
+                        Some(s) => player::magic::Fx::Scale(key, s),
+                        None => continue,
+                    },
+                    (40, _) => match vector {
+                        Some(e) => player::magic::Fx::Rot(key, e),
+                        None => continue,
+                    },
                     (41, Some(v)) => player::magic::Fx::Dir(key, v),
                     (44, _) => player::magic::Fx::LoopEnd(key),
                     (51 | 85, _) => player::magic::Fx::Kill(key),

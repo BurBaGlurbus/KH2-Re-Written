@@ -2165,8 +2165,8 @@ impl ScriptBrain {
                 Event::EffectCommand {
                     trap,
                     handle,
+                    words,
                     vector,
-                    ..
                 } if self.fx.drawn => {
                     let Some(&(key, _)) = self.fx.handles.get(&handle) else {
                         continue;
@@ -2175,9 +2175,21 @@ impl ScriptBrain {
                     let v = vector.map(|v| [v[0], -v[1], -v[2]]);
                     let fx = match (trap, v) {
                         (38, Some(v)) => player::magic::Fx::Pos(key, v),
+                        // Scale and Euler angles are the element's own fields
+                        // (FUN_14041e000 / FUN_14041e080), taken as they are.
+                        (39, _) => match vector {
+                            Some(s) => player::magic::Fx::Scale(key, s),
+                            None => continue,
+                        },
+                        (40, _) => match vector {
+                            Some(e) => player::magic::Fx::Rot(key, e),
+                            None => continue,
+                        },
                         (41, Some(v)) => player::magic::Fx::Dir(key, v),
                         (44, _) => player::magic::Fx::LoopEnd(key),
                         (51 | 85, _) => player::magic::Fx::Kill(key),
+                        // FUN_14041e270: frames as a float; 0 or less kills.
+                        (52, _) => player::magic::Fx::Fade(key, f32::from_bits(words[0])),
                         _ => continue,
                     };
                     self.fx.calls.push((self.object.id, fx));

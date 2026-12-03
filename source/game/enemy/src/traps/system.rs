@@ -56,7 +56,7 @@ fn thread_start(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resul
 }
 
 /// Effect commands on a handle `effect_start_bind` returned (the trap index
-/// `T`): 38 position, 39 rotation, 40 scale, 41 direction, 44 loop end, 51
+/// `T`): 38 position, 39 scale, 40 rotation, 41 direction, 44 loop end, 51
 /// kill, 52 fade out, 66/67 pause and colour, 85 stop. The effect system is
 /// the host's; the command and its operands are recorded.
 fn effect_command<const T: u16>(
