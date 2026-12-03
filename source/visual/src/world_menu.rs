@@ -41,8 +41,7 @@ const PRIO_GLOVE: u32 = 0x754a;
 const BACK: [usize; 3] = [0x1e, 0x1f, 0x20];
 const UPPER: [usize; 3] = [0x21, 0x22, 0x23];
 /// NEW badge and its seen form (layout groups 0x26 / 0x25).
-const BADGE_NEW: usize = 0x26;
-const BADGE_SEEN: usize = 0x25;
+const BADGES: [usize; 2] = [0x26, 0x25];
 /// FUN_1402f6610(hand, 0, 0, layout, 0xf, 0xe, 0): the glove and its dim.
 const GLOVE: usize = 0xf;
 
@@ -133,6 +132,10 @@ pub struct Spec {
     pub open_sound: Option<u32>,
     /// The Coliseum cups: Yes jumps instead of answering.
     cups: Option<Cups>,
+    /// The NEW badge's layout groups: new, and seen.
+    badges: [usize; 2],
+    /// lm: Yes also sets the row's menu flag (FUN_140316890).
+    yes_flags: &'static [i8],
 }
 
 /// The cups' tables (0x1405bb208.., 0x1405bb210.., 0x1405bb218..): battle
@@ -178,6 +181,8 @@ pub const MU_MI: Spec = Spec {
     answers: &[0x2f, 0x30, 0x31],
     tables: TABLES,
     open_sound: None,
+    badges: BADGES,
+    yes_flags: &[],
     cups: None,
 };
 
@@ -217,6 +222,8 @@ pub const TR_TM: Spec = Spec {
         footer: [0x22, 0x23, 0x24],
     },
     open_sound: Some(0x465e),
+    badges: BADGES,
+    yes_flags: &[],
     cups: None,
 };
 
@@ -241,6 +248,8 @@ pub const HB_CO: Spec = Spec {
     answers: &[0x3c, 0x3d, 0x3e],
     tables: TABLES,
     open_sound: Some(0x1396),
+    badges: BADGES,
+    yes_flags: &[],
     cups: None,
 };
 
@@ -278,6 +287,8 @@ pub const HE_FT: Spec = Spec {
         footer: [0x22, 0x23, 0x24],
     },
     open_sound: None,
+    badges: BADGES,
+    yes_flags: &[],
     cups: None,
 };
 
@@ -347,6 +358,8 @@ pub const HE_CO: Spec = Spec {
     answers: &[0; 4],
     tables: CUP_TABLES,
     open_sound: None,
+    badges: BADGES,
+    yes_flags: &[],
     cups: Some(Cups {
         programs: [0xbd, 0xbe, 0xbf, 0xc0],
         records: [0, 1, 2, 3],
@@ -393,6 +406,8 @@ pub const TT_PT_A: Spec = Spec {
     answers: &[0x3c, 0x3d, 0x3e],
     tables: TT_PT_TABLES,
     open_sound: None,
+    badges: BADGES,
+    yes_flags: &[],
     cups: None,
 };
 
@@ -413,6 +428,8 @@ pub const TT_PT_B: Spec = Spec {
     answers: &[0x3f, 0x40, 0x41],
     tables: TT_PT_TABLES,
     open_sound: None,
+    badges: BADGES,
+    yes_flags: &[],
     cups: None,
 };
 
@@ -451,11 +468,88 @@ pub const HE_CO2: Spec = Spec {
     answers: &[0; 4],
     tables: CUP_TABLES,
     open_sound: None,
+    badges: BADGES,
+    yes_flags: &[],
     cups: Some(Cups {
         programs: [0xc1, 0xc2, 0xc3, 0xc4],
         records: [4, 5, 6, 7],
         rounds: [10, 10, 10, 50],
     }),
+};
+
+/// Atlantica's song select (`lm_al.2ld`, signal 0x64, FUN_1403164c0 and
+/// its task FUN_140316890; tables 0x1405bb7a0..). The songs follow menu
+/// flags 0x1d..0x20; Yes sets the song's flag 0x17..0x1b.
+const LM_AL_CONFIRM: [Record; 2] = [
+    confirm(
+        [[0x2d, 0x2e, 0x2f, -1], [0x2a, 0x2b, 0x2c, -1]],
+        0,
+        0x14d3,
+        0x14d6,
+    ),
+    confirm(
+        [[0x2d, 0x2e, 0x2f, -1], [0x2a, 0x2b, 0x2c, -1]],
+        1,
+        0x14d4,
+        0x14d6,
+    ),
+];
+
+pub const LM_AL: Spec = Spec {
+    file: "lm_al.2ld",
+    bar: "lm",
+    seen: Some(6),
+    seen_first: 0,
+    rows: &[
+        rec(1, 0x14bf, [0x14c4, 0x14c5, 0x14c6], 0x14d5, NONE),
+        rec(
+            0,
+            0x14c0,
+            [0x14c7, 0x14c8, 0x14c9],
+            0x14d5,
+            [0x1d, -1, -1, -1],
+        ),
+        rec(
+            0,
+            0x14c1,
+            [0x14ca, 0x14cb, 0x14cc],
+            0x14d5,
+            [0x1e, -1, -1, -1],
+        ),
+        rec(
+            0,
+            0x14c2,
+            [0x14cd, 0x14ce, 0x14cf],
+            0x14d5,
+            [0x1f, -1, -1, -1],
+        ),
+        rec(
+            0,
+            0x14c3,
+            [0x14d0, 0x14d1, 0x14d2],
+            0x14d5,
+            [0x20, -1, -1, -1],
+        ),
+    ],
+    grey: None,
+    alt: None,
+    confirm: LM_AL_CONFIRM,
+    pictures: &[
+        [0, 2, 1],
+        [3, 5, 4],
+        [6, 8, 7],
+        [9, 0xb, 0xa],
+        [0xc, 0xe, 0xd],
+    ],
+    answers: &[0x3c, 0x3d, 0x3e, 0x3f, 0x40],
+    tables: Tables {
+        lines: [[0x33, 0x34, 0x35], [0x36, 0x37, 0x38], [0x39, 0x3a, 0x3b]],
+        footer: [0x1f, 0x20, 0x21],
+    },
+    open_sound: Some(0x2ef6),
+    badges: [0x23, 0x22],
+    yes_flags: &[0x17, 0x18, 0x19, 0x1a, 0x1b],
+    cups: None,
 };
 
 /// Which screen a signal opens (0x1405ba140's rows 3, 4, 5 and 9).
@@ -476,6 +570,7 @@ pub fn for_signal(signal: i32) -> Option<Kind> {
         0x59 => Some(Kind::Rows("he_co.")),
         0x16 => Some(Kind::Rows("he_co2")),
         0x62 => Some(Kind::Rows("tt_pt")),
+        0x64 => Some(Kind::Rows("lm_al")),
         0x76 => Some(Kind::Ship),
         0x81 => Some(Kind::Pages),
         _ => None,
@@ -483,7 +578,7 @@ pub fn for_signal(signal: i32) -> Option<Kind> {
 }
 
 pub fn spec(name: &str) -> Option<&'static Spec> {
-    [&MU_MI, &TR_TM, &HB_CO, &HE_FT, &HE_CO, &HE_CO2]
+    [&MU_MI, &TR_TM, &HB_CO, &HE_FT, &HE_CO, &HE_CO2, &LM_AL]
         .into_iter()
         .find(|s| s.file.starts_with(name))
 }
@@ -522,6 +617,8 @@ pub struct State {
     /// A cup's Yes (FUN_14030a3b0): its battle program and the starting
     /// round as the entrance.
     pub jump: Option<(u16, u8)>,
+    /// Menu flags the screen set (lm's Yes), for the save.
+    pub flags_set: Vec<u8>,
 }
 
 impl State {
@@ -729,9 +826,9 @@ impl RowMenu {
             let want = if !unseen {
                 None
             } else if k == self.cursor {
-                Some(BADGE_SEEN)
+                Some(self.spec.badges[1])
             } else {
-                Some(BADGE_NEW)
+                Some(self.spec.badges[0])
             };
             match (self.badges[k], want) {
                 (None, Some(g)) => {
@@ -988,7 +1085,18 @@ impl RowMenu {
                         let start = self.starts[self.cursor];
                         self.state.jump = Some((cups.programs[c], (start + 1) as u8));
                     }
-                    None => self.state.answer = self.rows[self.cursor].3,
+                    None => {
+                        self.state.answer = self.rows[self.cursor].3;
+                        let slot = self.rows[self.cursor].0;
+                        if let Some(&f) = self.spec.yes_flags.get(slot)
+                            && !self.state.flag(f)
+                        {
+                            if let Some(m) = self.state.menu_flags.get_mut(f as usize) {
+                                *m = true;
+                            }
+                            self.state.flags_set.push(f as u8);
+                        }
+                    }
                 }
                 self.start_exit(seq);
             } else {

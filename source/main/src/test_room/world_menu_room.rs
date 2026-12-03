@@ -19,6 +19,10 @@ const SEEN: usize = 0x49d8;
 /// save+0x3db4: the minigame records, 8 bytes each (FUN_1403e6690).
 const RECORDS: usize = 0x3db4;
 
+/// Menu flags a closed screen set (Atlantica's Yes), for `open`'s next run
+/// to write to the save: the camp's tick holds no area.
+static FLAGS_SET: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+
 /// A screen up: its 2LD and its image sheets.
 pub struct WorldMenuUp {
     pub menu: menu_screen::Menu2ld,
@@ -101,11 +105,19 @@ fn row_spec(name: &str, area: Option<&AreaRes>) -> Option<&'static world_menu::S
 pub fn open(
     camp: Option<ResMut<CampRes>>,
     mut game: ResMut<Game>,
-    area: Option<Res<AreaRes>>,
+    mut area: Option<ResMut<AreaRes>>,
     mut audio: ResMut<Audio>,
     mut frame: ResMut<Ui2dFrame>,
     mut images: ResMut<Assets<Image>>,
 ) {
+    if let Some(a) = area.as_mut()
+        && let Ok(mut set) = FLAGS_SET.lock()
+        && !set.is_empty()
+    {
+        for f in set.drain(..) {
+            a.source.progress_mut().set_menu_flag(f.into());
+        }
+    }
     let Some(mut c) = camp else { return };
     let c = &mut *c;
     if let Some(signal) = tour_request(game.tick) {
@@ -235,6 +247,9 @@ pub fn tick(c: &mut CampRes, game: &mut Game, audio: &mut Audio) -> bool {
         for (k, &b) in state.seen.iter().enumerate() {
             game.save.base.set_u8(SEEN + k, b);
         }
+        if let Ok(mut set) = FLAGS_SET.lock() {
+            set.extend(&state.flags_set);
+        }
         // FUN_1402f5e50: the answer is raised once the screen is gone.
         let answer = state.answer;
         if answer != 0 {
@@ -255,7 +270,7 @@ pub fn tick(c: &mut CampRes, game: &mut Game, audio: &mut Audio) -> bool {
         }
         let tick = game.tick;
         game.event(serde_json::json!({"event":"world_menu_close","tick":tick,
-            "signal":up.signal,"answer":answer,"jump":state.jump}));
+            "signal":up.signal,"answer":answer,"jump":state.jump,"flags_set":state.flags_set}));
     }
     true
 }
