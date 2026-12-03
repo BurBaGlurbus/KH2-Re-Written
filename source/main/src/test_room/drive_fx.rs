@@ -45,6 +45,12 @@ pub struct FxRequest {
     pub owner: u8,
 }
 
+/// The owner of the lion's skid dust (FUN_1403a92c0's `+0xdf8` handle).
+pub const LION_SKID_OWNER: u8 = 0xd9;
+/// The category FUN_1403a92c0 looks the dust up by in the map's container
+/// (FUN_140162530, FUN_1402c6730).
+const LION_SKID_CATEGORY: u64 = 0x4_0000_0000_0000;
+
 /// Where an element starts, when it is not Sora's own.
 #[derive(Clone, Copy, Debug)]
 pub enum Anchor {
@@ -345,6 +351,9 @@ struct Running {
     spark: u64,
     /// The Wisdom bullet it follows, with the element's scale.
     bullet: Option<(u64, [f32; 3])>,
+    /// An element that takes Sora's place and turn every tick, with its own
+    /// matrix under them (the lion's skid dust, FUN_1403a92c0).
+    root: Option<Mat>,
     /// The element's sound (sound > 0) and the ticks until it plays: it
     /// starts with the element, after its start wait.
     sound: Option<u32>,
@@ -1051,6 +1060,10 @@ fn start_requests(
             } else {
                 0
             };
+            // The dust's place and turn are Sora's every tick: the map
+            // element's own translation and rotation are not used.
+            let root = (req.owner == LION_SKID_OWNER && camera.is_none())
+                .then(|| ::effect::instance_matrix([0.; 3], [0.; 3], scale));
             fx.running.push(Running {
                 instance,
                 dpd,
@@ -1067,6 +1080,7 @@ fn start_requests(
                 actor_element,
                 member_element,
                 bullet,
+                root,
                 trail: match anchor {
                     Anchor::Weapon(slot) | Anchor::RivalWeapon(_, slot)
                         if element.flags & 0x10000 != 0 =>
@@ -1090,6 +1104,42 @@ fn start_requests(
                 hidden: false,
             });
         }
+    }
+}
+
+/// FUN_1403a92c0's skid dust: while the lion (class kind 7) plays a skid
+/// (motion 203 or 204) and holds no dust, the element of category
+/// 0x4000000000000 in the map's container (FUN_140162530) starts and takes
+/// his place and turn every tick; outside those motions it is released
+/// (FUN_1402be8e0).
+fn lion_skid(game: &mut Game, fx: &DriveFx) {
+    use player::lion::{KIND, motion};
+    let lion = game.drive.as_ref().filter(|d| d.player_class().1 == KIND);
+    let skid = matches!(game.sora.player.action,
+        Action::Growth(m) if m == motion::SKID_LEFT || m == motion::SKID_RIGHT);
+    let held = fx
+        .running
+        .iter()
+        .any(|r| r.owner == LION_SKID_OWNER && r.rival.is_none() && !r.instance.is_released());
+    match (lion, skid) {
+        (Some(_), true) if !held => {
+            let Some(pax) = game.fx_state.map_pax.clone() else {
+                return;
+            };
+            let Some(id) = pax.by_category(LION_SKID_CATEGORY).map(|e| e.id) else {
+                return;
+            };
+            game.fx_state.fx_queue.push(Placed {
+                req: FxRequest {
+                    pax,
+                    id,
+                    owner: LION_SKID_OWNER,
+                },
+                anchor: Anchor::Sora,
+            });
+        }
+        (_, false) | (None, _) if held => game.fx_state.fx_release.push(LION_SKID_OWNER),
+        _ => {}
     }
 }
 
@@ -1213,6 +1263,9 @@ fn draw_running(
             && let Some((pos, dir)) = bullet_at(game, key)
         {
             r.instance.world = aimed(pos, dir, scale);
+        }
+        if let (Some(local), Some(own)) = (&r.root, own) {
+            r.instance.world = ::effect::math::mul(&to_game(own.root), local);
         }
         if let Some(left) = r.life.as_mut() {
             *left -= 1.;
@@ -1546,6 +1599,7 @@ pub fn tick(
     let mut held = 0usize;
     let view_inverse = Mat4::from_cols_array_2d(&view).inverse();
     let camera_matrix = view_inverse.to_cols_array_2d();
+    lion_skid(&mut game, &fx);
     let mut requests: Vec<(Placed, Style)> = std::mem::take(&mut game.fx_state.fx_queue)
         .into_iter()
         .map(|p| (p, Style::default()))
