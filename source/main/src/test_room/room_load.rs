@@ -574,8 +574,8 @@ type PartyLoad = Vec<
     >,
 >;
 
-/// A member's limit motions: (motion id, its motion, its weapon's).
-type LimitMotions = Vec<(u16, motion::SelectedMotion, Option<motion::SelectedMotion>)>;
+/// A member's limit motions: (motion id, its motion, its weapons').
+type LimitMotions = Vec<super::party_limit::LimitMotion>;
 
 /// Starts the party's load (rooms with a fight to join) on a thread of its
 /// own: Donald and Goofy with their limit motions, each on a thread with its
@@ -1399,7 +1399,11 @@ pub fn load(
     // A fight's objects name the motions Sora is captured into, so the area's
     // spawns come before his kit.
     let base_external = {
-        let mut m = limit_source.motions(1);
+        let mut m: Vec<_> = limit_source
+            .motions(1)
+            .into_iter()
+            .map(|(clip, body, weapon, _)| (clip, body, weapon))
+            .collect();
         m.extend(summon::capture_motions(source, &battle));
         m.extend(boss::capture_motions(
             source,

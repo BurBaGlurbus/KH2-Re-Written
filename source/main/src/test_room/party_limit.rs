@@ -103,11 +103,20 @@ fn member_anb(
     file: &limit_file::LimitFile,
     id: u16,
     keys: &[u8],
-    weapon: bool,
+    weapon: Option<u8>,
 ) -> Option<limit_file::Anb> {
     keys.iter()
-        .find_map(|&k| file.anb(id, limit_file::motion_key(k, weapon.then_some(0))))
+        .find_map(|&k| file.anb(id, limit_file::motion_key(k, weapon)))
 }
+
+/// A member's limit motion: its clip id, the body's motion, and weapon
+/// slots 0's and 1's (FUN_1403c64a0's keys `...1` and `...2`).
+pub type LimitMotion = (
+    u16,
+    motion::SelectedMotion,
+    Option<motion::SelectedMotion>,
+    Option<motion::SelectedMotion>,
+);
 
 /// The id a limit's motion `motion` takes among a character's clips: the
 /// limit's index above the characters' own ids.
@@ -284,7 +293,7 @@ pub fn load(
                     continue;
                 };
                 for weapon in [false, true] {
-                    let Some(anb) = member_anb(&file, id, list, weapon) else {
+                    let Some(anb) = member_anb(&file, id, list, weapon.then_some(0)) else {
                         continue;
                     };
                     if let Ok(m) = motion::read_anb(&anb, 0) {
@@ -502,10 +511,7 @@ impl LimitSource {
     /// A character's limit motions: (clip id, body motion, weapon motion),
     /// the body's slot made unique so a kit keeps them apart. Sora's are
     /// his room object's (base Sora's kit).
-    pub fn motions(
-        &self,
-        character: u8,
-    ) -> Vec<(u16, motion::SelectedMotion, Option<motion::SelectedMotion>)> {
+    pub fn motions(&self, character: u8) -> Vec<LimitMotion> {
         let own = [character];
         let sora = [self.sora_key];
         let keys = if character == SORA {
@@ -527,13 +533,12 @@ impl LimitSource {
             return Vec::new();
         }
         self.motions_of(SORA, &[key])
+            .into_iter()
+            .map(|(clip, body, weapon, _)| (clip, body, weapon))
+            .collect()
     }
 
-    fn motions_of(
-        &self,
-        character: u8,
-        keys: &[u8],
-    ) -> Vec<(u16, motion::SelectedMotion, Option<motion::SelectedMotion>)> {
+    fn motions_of(&self, character: u8, keys: &[u8]) -> Vec<LimitMotion> {
         let mut out = Vec::new();
         for l in &self.limits {
             // A friend plays only the limits it takes part in.
@@ -543,7 +548,7 @@ impl LimitSource {
             for id in l.file.motion_ids() {
                 let clip = clip_id(l.index, id);
                 let slot = 0x1_0000 + clip as usize;
-                let Some(body) = member_anb(&l.file, id, keys, false)
+                let Some(body) = member_anb(&l.file, id, keys, None)
                     .and_then(|b| motion::read_anb(&b, slot).ok())
                 else {
                     continue;
@@ -562,9 +567,11 @@ impl LimitSource {
                     );
                     continue;
                 }
-                let weapon = member_anb(&l.file, id, keys, true)
+                let weapon = member_anb(&l.file, id, keys, Some(0))
                     .and_then(|b| motion::read_anb(&b, slot).ok());
-                out.push((clip, body, weapon));
+                let weapon2 = member_anb(&l.file, id, keys, Some(1))
+                    .and_then(|b| motion::read_anb(&b, slot).ok());
+                out.push((clip, body, weapon, weapon2));
             }
         }
         out
