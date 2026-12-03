@@ -72,6 +72,9 @@ pub struct FormSources {
     /// rebuilt kit keeps them, and an area's captures add to them
     /// (`boss::area_captures`).
     pub base_external: std::sync::RwLock<Vec<character_kit::KitMotion>>,
+    /// The party limits' Sora motions for each other body key (objentry
+    /// +7) worn in his place: the lion's (20) holds Simba's limit.
+    pub worn_limits: HashMap<u8, Vec<character_kit::KitMotion>>,
     /// `memt` row 0 (FUN_140405190): the object id of each form.
     pub form_objects: [u16; 7],
     /// `memt`, whose other rows hold a world costume's forms.
@@ -322,6 +325,7 @@ impl FormSources {
             objects: objects.to_vec(),
             base_object: base_object.to_owned(),
             base_external: Default::default(),
+            worn_limits: Default::default(),
             form_objects,
             memt: memt.to_vec(),
             sklt,
@@ -844,6 +848,10 @@ impl FormSources {
                     let mut external = boss::chest_clips();
                     if rig != boss::capture_rig(1) {
                         external.extend(boss::rig_captures(rig));
+                    }
+                    // Its own party limits' motions (Simba's on the lion).
+                    if let Some(limits) = self.worn_limits.get(&object.weapon_joint) {
+                        external.extend(limits.iter().cloned());
                     }
                     external
                 } else {

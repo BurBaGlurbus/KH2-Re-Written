@@ -1482,6 +1482,15 @@ pub fn load(
     .ok()
     .map(|mut f| {
         f.base_external = base_external.into();
+        // A body worn in base Sora's place takes its own limits' motions.
+        f.worn_limits = limit_source
+            .keys
+            .get(&1)
+            .into_iter()
+            .flatten()
+            .map(|&k| (k, limit_source.worn_motions(k)))
+            .filter(|(_, m)| !m.is_empty())
+            .collect();
         f.system_pax = system_pax.map(Arc::new);
         f.texcommon = texcommon;
         f.prize_pax = prize_pax.map(Arc::new);

@@ -67,9 +67,14 @@ const LIMIT_FORM_OBJECT: u32 = 0x95d;
 pub struct LimitSource {
     pub limits: Vec<LoadedLimit>,
     /// Each participant character's motion keys: the objentry +7 bytes of
-    /// its objects (FUN_1403b5c10; Sora's is his object's in this room, 1
-    /// or the lion's 20).
+    /// its objects (FUN_1403b5c10). Sora's starts with his object's in this
+    /// room (1), then his other bodies' (the lion's 20), so a file made for
+    /// a body the room swaps in (Simba's, the lion's alone) finds its
+    /// motions.
     pub keys: HashMap<u8, Vec<u8>>,
+    /// The key of the room's own Sora object (`keys[SORA][0]`): base Sora's
+    /// kit takes the limit motions of this key only.
+    pub sora_key: u8,
     /// The PRTY records the limits' physics modes load (FUN_14040a480):
     /// 0x3c for mode 0x32 (Mulan's), 0x3f for mode 0x39 (Riku's).
     pub movement: HashMap<i32, [u32; 13]>,
@@ -197,7 +202,10 @@ pub fn load(
     sora_keys.sort_unstable();
     sora_keys.dedup();
     let mut keys: HashMap<u8, Vec<u8>> = HashMap::new();
-    keys.insert(SORA, vec![sora_key]);
+    let mut sora_list = vec![sora_key];
+    sora_list.extend(sora_keys.iter().filter(|&&k| k != sora_key));
+    keys.insert(SORA, sora_list);
+    out.sora_key = sora_key;
     for o in objects.iter().flatten().filter(|o| o.character > 1) {
         let Ok(c) = u8::try_from(o.character) else {
             continue;
@@ -266,17 +274,10 @@ pub fn load(
                 continue;
             }
         };
-        // A file with a Sora's motions runs only when they are this
-        // Sora's (Simba's file holds the lion's alone; Donald's files hold
-        // none of his: he plays his own).
-        let has = |list: &[u8]| {
-            file.motion_ids()
-                .iter()
-                .any(|&id| member_anb(&file, id, list, false).is_some())
-        };
-        if !summon && has(&sora_keys) && !has(&keys[&SORA]) {
-            continue;
-        }
+        // A file with Sora's motions is kept for whichever of his bodies
+        // it holds: Simba's holds the lion's alone (key 20), whose kit the
+        // room swaps in at the place (`drive_room::wear_place`) and takes
+        // them then (`worn_motions`).
         let index = out.limits.len() as u8;
         let mut events = Vec::new();
         let mut characters = vec![SORA];
@@ -503,14 +504,41 @@ impl LimitSource {
     }
 
     /// A character's limit motions: (clip id, body motion, weapon motion),
-    /// the body's slot made unique so a kit keeps them apart.
+    /// the body's slot made unique so a kit keeps them apart. Sora's are
+    /// his room object's (base Sora's kit).
     pub fn motions(
         &self,
         character: u8,
     ) -> Vec<(u16, motion::SelectedMotion, Option<motion::SelectedMotion>)> {
-        let mut out = Vec::new();
         let own = [character];
-        let keys = self.keys.get(&character).map_or(&own[..], Vec::as_slice);
+        let sora = [self.sora_key];
+        let keys = if character == SORA {
+            &sora[..]
+        } else {
+            self.keys.get(&character).map_or(&own[..], Vec::as_slice)
+        };
+        self.motions_of(character, keys)
+    }
+
+    /// Sora's limit motions for a body worn in base Sora's place whose
+    /// objentry +7 key is `key` (the lion's 20 takes Simba's): none for his
+    /// room object's own key, whose kit already has them.
+    pub fn worn_motions(
+        &self,
+        key: u8,
+    ) -> Vec<(u16, motion::SelectedMotion, Option<motion::SelectedMotion>)> {
+        if key == self.sora_key {
+            return Vec::new();
+        }
+        self.motions_of(SORA, &[key])
+    }
+
+    fn motions_of(
+        &self,
+        character: u8,
+        keys: &[u8],
+    ) -> Vec<(u16, motion::SelectedMotion, Option<motion::SelectedMotion>)> {
+        let mut out = Vec::new();
         for l in &self.limits {
             // A friend plays only the limits it takes part in.
             if character != SORA && !l.row.members.contains(&character) && !l.own {
@@ -1091,6 +1119,10 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         .enumerate()
         .find(|(_, l)| l.row.command == command)
         .ok_or("no file for this limit")?;
+    // FUN_1403e7800 finds no row with Donald or Goofy for the lion.
+    if second_deck::lion_refuses(second_deck::sora_is_lion(game), &l.row.members) {
+        return Err("the lion takes no limit with Donald or Goofy".into());
+    }
     // The friends taking part, in the row's order (the leader first; Sora
     // is character 1).
     let mut members = Vec::new();
