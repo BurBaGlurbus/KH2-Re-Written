@@ -213,6 +213,8 @@ pub struct HostFacts {
     pub player_hp: Option<(i32, i32)>,
     /// Sora's MP and maximum MP.
     pub player_mp: Option<(i32, i32)>,
+    /// Sora's level (his sheet's status record, `sheet_level`).
+    pub player_level: u8,
     pub player_velocity: Vec3,
     /// The stick's movement request (`player_get_movement`).
     pub stick: Vec3,
@@ -293,6 +295,8 @@ impl Env for BrainEnv<'_> {
         match name {
             // 1:197 FUN_14042e4d0: `(int)` the budget left.
             "area_cost_rest" => self.facts.area_cost_rest as i32,
+            // 1:361 on Sora's sheet: his level.
+            "player_level" => i32::from(self.facts.player_level),
             _ => 0,
         }
     }

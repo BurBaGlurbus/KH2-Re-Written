@@ -30,7 +30,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 338) => answer_zero,
         (1, 350) => close_pete_curtain,
         (1, 351) => open_pete_curtain,
-        (1, 361) => answer_zero,
         (2, 26) => attack_exec_reflect,
         (2, 31) => attack_dup,
         (2, 32) => damage_blow::<0>,
@@ -47,12 +46,11 @@ fn int(args: &mut Args, v: i32) {
     args[0] = Slot::int(v);
 }
 
-/// [U] The value comes from something the room does not keep, and nothing
-/// the enemies' scripts do hangs on it being more than 0: 1:196 FUN_14042e3d0
-/// the entrance (DAT_14071700a), 1:338 FUN_140431450 FUN_14040bb00's prize
-/// return, 1:361 FUN_1404312e0 FUN_1403c1be0's sheet level, 4:30
-/// FUN_1403fb750's combo, 10:24 and 10:38 and 10:50 a friend's ability, its
-/// attack's finish, its sheet's MP (+0x180).
+/// [U] The value comes from something the room does not keep: 1:338
+/// FUN_140431450 FUN_14040bb00's prize return (F_CA690_BTL), and 10:24, 10:38
+/// and 10:50 a friend's ability, its attack's finish and its sheet's MP
+/// (+0x180), which only Riku's party script (P_EH000) calls; party members
+/// are not run on their scripts here.
 fn answer_zero(_: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     int(args, 0);
     Ok(())

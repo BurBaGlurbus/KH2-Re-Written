@@ -1825,6 +1825,7 @@ pub fn tick(
                 .as_ref()
                 .map(|_| (game.sora.vitals.hp, game.sora.vitals.target.max_hp));
             a.facts.player_mp = Some((game.sora.player.mp.cur, game.sora.player.mp.max));
+            a.facts.player_level = game.sora.vitals.level;
             a.facts.lock_range = gallery.lock_range;
             a.facts.player_star = game.unattended.cheats.invincible
                 || game.sora.player.range_invulnerable(&game.clips)

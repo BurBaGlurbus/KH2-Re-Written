@@ -32,6 +32,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         311 => set_element_rate,
         329 => set_prize_range,
         348 => set_hitback_addition,
+        361 => sheet_level,
         _ => return None,
     })
 }
@@ -71,6 +72,21 @@ fn drive_time(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<
 fn sheet_of(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
     args[0] = Slot::address(object_handle(id) + SHEET_OFFSET);
+    Ok(())
+}
+
+/// 1:361 FUN_1404312e0 -> FUN_1403c1be0: the level byte (+0xf) of the
+/// status record the sheet's +0x250 names, 0 without one. Sora's is his
+/// level (N_CM000_BTL's `battle_start` reads it); an enemy's sheet names
+/// none.
+fn sheet_level(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = owner(args[0].value)?;
+    let level = if id == PLAYER_OBJECT {
+        ctx.env.service_value("player_level", 0)
+    } else {
+        0
+    };
+    args[0] = Slot::int(level);
     Ok(())
 }
 
