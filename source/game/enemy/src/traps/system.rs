@@ -114,8 +114,27 @@ fn effect_is_active(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> R
 }
 
 /// 0:53 FUN_14041e2c0 -> FUN_1402be970: an effect position (own result cell).
+/// An element a motion's frame trigger started this tick, which the host has
+/// not taken yet, is where it starts: the executable has placed it already
+/// (Lingering Will's arrow threads read his bow's flash here, the tick it
+/// starts).
 fn effect_pos(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-    let p = ctx.env.effect_position(args[0].value).unwrap_or([0.; 3]);
+    let handle = args[0].value;
+    let p = ctx
+        .env
+        .effect_position(handle)
+        .or_else(|| {
+            let (object, id) = ctx.world.events.iter().rev().find_map(|e| match *e {
+                Event::MotionEffect {
+                    object,
+                    id,
+                    handle: h,
+                } if h == handle => Some((object, id)),
+                _ => None,
+            })?;
+            ctx.env.motion_effect_start(object, id)
+        })
+        .unwrap_or([0.; 3]);
     let cell = ctx.world.static_cell(0, 53, 0);
     for (k, lane) in [p[0], p[1], p[2], 1.0].iter().enumerate() {
         ctx.write_f32(m, cell + 4 * k as u32, *lane);

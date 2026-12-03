@@ -1675,8 +1675,9 @@ pub fn tick(
             }
             // Its effects on the tracked path: their state after the room's
             // last effect update, as the script's effect tests see it.
-            if battle.script_fx.is_some() {
+            if let Some(sfx) = battle.script_fx.as_mut() {
                 let base = super::enemy_script::ACTOR_FX_KEY | (actor.id & 0xff_ffff) << 32;
+                a.fx.pax = a.object_entry(a.object_id()).and_then(|e| sfx.pax(e));
                 a.fx.drawn = true;
                 a.fx.anchor = Some(player::magic::Anchor::Actor(actor.id));
                 a.fx.key_base = base;

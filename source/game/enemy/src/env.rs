@@ -534,6 +534,13 @@ pub trait Env {
     fn effect_position(&self, _handle: u32) -> Option<Vec3> {
         None
     }
+    /// Where element `id` of the object's own effects starts when its
+    /// motion's frame trigger starts it bound to the object (FUN_1402c6b30
+    /// places an element as it starts it), in the executable's frame;
+    /// `None` when the host does not know the element.
+    fn motion_effect_start(&self, _object: u32, _id: u16) -> Option<Vec3> {
+        None
+    }
 }
 
 /// A host with nothing in it: a flat floor at zero, no motion data, Sora at

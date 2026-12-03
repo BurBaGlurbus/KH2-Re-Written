@@ -72,6 +72,9 @@ pub struct BrainFx {
     starts: std::collections::HashMap<u32, Vec3>,
     /// This brain's running effects after the room's last effect update.
     pub live: std::collections::HashMap<u64, player::magic::FxLive>,
+    /// The PAX of the brain's own object, for where a motion's frame
+    /// trigger starts its elements.
+    pub pax: Option<Arc<data::object_effect::Pax>>,
     pub tick: u64,
     /// Handles from here on were asked for during this tick.
     fresh: u32,
@@ -109,6 +112,26 @@ impl BrainFx {
             _ => self.starts.get(&handle).copied(),
         }
     }
+}
+
+/// Where the room starts element `id` of the object's own PAX bound to it
+/// (scene frame), as `spell_fx`'s element placement does on the pose the
+/// object was last drawn in: the bone's matrix (the origin for 0x4000) on
+/// the element's translation. [I] The body-centre codes take the origin.
+fn bound_start(pax: &data::object_effect::Pax, pose: &OwnPose, id: u16) -> Option<Vec3> {
+    use glam::{Mat4, Quat, Vec4};
+    let element = pax.by_id(id).filter(|e| e.flags & 1 != 0)?;
+    let root = Mat4::from_rotation_translation(Quat::from_rotation_y(pose.yaw), pose.position);
+    let flip = Mat4::from_diagonal(Vec4::new(1., -1., -1., 1.));
+    let bone = usize::try_from(element.bone)
+        .ok()
+        .and_then(|b| pose.bones.matrices.get(b))
+        .map_or(root, |m| {
+            root * Mat4::from_translation(-pose.bones.removed_root) * *m * flip
+        });
+    let t = element.translation;
+    let p = bone.transform_point3(glam::Vec3::new(t[0], -t[1], -t[2]));
+    p.is_finite().then(|| p.to_array())
 }
 
 /// The command records the motion-window test reads (FUN_1403b6950).
@@ -280,6 +303,11 @@ impl Env for BrainEnv<'_> {
     /// engine's, (x, -y, -z), as `effect_set_pos` writes it the other way.
     fn effect_position(&self, handle: u32) -> Option<Vec3> {
         self.fx.position(handle).map(|p| [p[0], -p[1], -p[2]])
+    }
+    fn motion_effect_start(&self, object: u32, id: u16) -> Option<Vec3> {
+        let (_, pose) = self.own_pose.filter(|&(own, _)| own == object)?;
+        let p = bound_start(self.fx.pax.as_deref()?, pose, id)?;
+        Some([p[0], -p[1], -p[2]])
     }
     fn drive_time(&self) -> f32 {
         self.facts.drive_time
@@ -2120,6 +2148,16 @@ impl ScriptBrain {
                     } else {
                         (None, self.object_position(object))
                     };
+                    // Where it starts, until the room's effect update tracks it.
+                    let start = match (&self.fx.pax, &self.own_pose) {
+                        (Some(pax), Some(pose)) if object == self.object.id => {
+                            bound_start(pax, pose, id)
+                        }
+                        _ => at,
+                    };
+                    if let Some(p) = start {
+                        self.fx.starts.insert(handle, p);
+                    }
                     self.fx
                         .calls
                         .push((object, player::magic::Fx::Start { key, id, bound, at }));
