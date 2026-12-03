@@ -179,6 +179,8 @@ pub const LOOK_AT_EXTRA_GAIN: f32 = 0.03;
 pub const SPRING: f32 = 2.5;
 pub const DAMPING: f32 = 0.5;
 pub const REST_LENGTH: f32 = 1.;
+/// The lens lane's rest length (FUN_140165700's third spring, DAT_1406239c4).
+pub const LENS_REST_LENGTH: f32 = 0.001;
 /// Distance the eye is kept off a camera collision surface.
 pub const COLLISION_OFFSET: f32 = 5.;
 
@@ -510,6 +512,12 @@ pub struct FollowCamera {
     /// the next update the view takes its goals at once (FUN_140166100 ->
     /// FUN_140164d70), with nothing left to ease.
     pub warp: bool,
+    /// The lens (+0x28): field of view (the mode's horizontal sense) and
+    /// roll, eased toward the mode's field of view and no roll as the eye
+    /// and look point are (FUN_140165700's third spring). A limit camera's
+    /// last view hands its own over (FUN_140164d00).
+    pub lens: Vec3,
+    lens_goal_prev: Vec3,
 }
 
 /// The executable's angle wrap into [-pi, pi].
@@ -608,6 +616,8 @@ impl FollowCamera {
             aim_yaw: 0.,
             special: Special::None,
             warp: false,
+            lens: [mode.fov, 0., 0.],
+            lens_goal_prev: [mode.fov, 0., 0.],
         };
         camera.place_targets(input.player_position, true);
         camera
@@ -712,6 +722,8 @@ impl FollowCamera {
             (look, eye, HUB_FOV)
         };
         self.mode.fov = fov;
+        self.lens = [fov, 0., 0.];
+        self.lens_goal_prev = self.lens;
         self.look_at = look;
         self.look_at_target = look;
         self.look_at_target_prev = look;
@@ -850,11 +862,28 @@ impl FollowCamera {
         ];
     }
 
-    /// Vertical field of view for a 640x480 screen at the mode's horizontal
+    /// The lens's horizontal field of view (FUN_14019dde0 gets it).
+    pub fn fov(&self) -> f32 {
+        self.lens[0]
+    }
+
+    /// The lens's roll (FUN_14019d3d0 gets it).
+    pub fn roll(&self) -> f32 {
+        self.lens[1]
+    }
+
+    /// Vertical field of view for a 640x480 screen at the lens's horizontal
     /// field of view.
     pub fn vertical_fov(&self) -> f32 {
-        let focal = 320. / (self.mode.fov * 0.5).tan();
+        let focal = 320. / (self.fov() * 0.5).tan();
         2. * (240. / focal).atan()
+    }
+
+    /// Hands the lens a view's vertical field of view and roll, as the field
+    /// camera takes a limit event's last view (FUN_140164d00).
+    pub fn take_lens(&mut self, vertical_fov: f32, roll: f32) {
+        let horizontal = 2. * ((vertical_fov * 0.5).tan() * (320. / 240.)).atan();
+        self.lens = [horizontal, roll, 0.];
     }
 
     fn place_targets(&mut self, player: Vec3, snap: bool) {
@@ -899,7 +928,7 @@ impl FollowCamera {
         let right = cross(down, forward);
         let offset = sub(point, self.eye);
         let (x, y, z) = (dot(offset, right), dot(offset, down), dot(offset, forward));
-        let focal = 320. / (self.mode.fov * 0.5).tan();
+        let focal = 320. / (self.fov() * 0.5).tan();
         let (x, y) = if z != 0. {
             (x * (1. / z), y * (1. / z))
         } else {
@@ -1277,12 +1306,15 @@ impl FollowCamera {
     fn spring_to_targets(&mut self, gain: f32) {
         // FUN_140164d70: a warp takes the goals as they are (and their last
         // values), so nothing eases this update or the next.
+        let lens_goal = [self.mode.fov, 0., 0.];
         if self.warp {
             self.warp = false;
             self.look_at = self.look_at_target;
             self.look_at_target_prev = self.look_at_target;
             self.eye = self.eye_target;
             self.eye_target_prev = self.eye_target;
+            self.lens = lens_goal;
+            self.lens_goal_prev = lens_goal;
             return;
         }
         self.look_at = spring(
@@ -1292,6 +1324,14 @@ impl FollowCamera {
             gain + LOOK_AT_EXTRA_GAIN,
         );
         self.eye = spring(self.eye, self.eye_target, self.eye_target_prev, gain);
+        self.lens = spring_with(
+            self.lens,
+            lens_goal,
+            self.lens_goal_prev,
+            gain,
+            [SPRING, DAMPING, LENS_REST_LENGTH],
+        );
+        self.lens_goal_prev = lens_goal;
     }
 
     /// Mode 2 (FUN_140176c70): the look point blends toward the locked

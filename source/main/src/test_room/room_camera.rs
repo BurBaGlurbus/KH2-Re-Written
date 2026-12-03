@@ -399,10 +399,18 @@ pub fn camera_control(
                 eye += by;
                 look += by;
             }
-            (
-                Transform::from_translation(eye).looking_at(look, Vec3::Y),
-                fov,
-            )
+            // The follow camera's lens roll (FUN_14019d3d0), turned as an
+            // event view's is.
+            let mut pose = Transform::from_translation(eye).looking_at(look, Vec3::Y);
+            if talk
+                .as_ref()
+                .and_then(|t| t.camera)
+                .or(party_view)
+                .is_none()
+            {
+                pose.rotate_local_z(rig.camera.roll());
+            }
+            (pose, fov)
         }
     };
     // The limit camera event's SeqFocus (Tron's): the blur pass behind its

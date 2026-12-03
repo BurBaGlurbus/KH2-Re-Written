@@ -961,7 +961,7 @@ pub fn tick(
             camera: Some((
                 super::from_world(rig.camera.eye).to_array(),
                 super::from_world(rig.camera.look_at).to_array(),
-                320. / (rig.camera.mode.fov * 0.5).tan(),
+                320. / (rig.camera.fov() * 0.5).tan(),
             )),
             flight_spec: a.flight_spec,
             enemy_radius: super::party_limit::room_enemy_radius(game).unwrap_or(0.),
