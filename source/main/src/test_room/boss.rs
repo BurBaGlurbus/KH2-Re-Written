@@ -50,6 +50,13 @@ static CAPTURES: std::sync::Mutex<Vec<(u32, Vec<usize>)>> = std::sync::Mutex::ne
 static CAPTURE_MOTIONS: std::sync::Mutex<Vec<([u8; 4], KitMotion)>> =
     std::sync::Mutex::new(Vec::new());
 static CAPTURES_READ: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+/// Frame trigger 7 of a motion: frame, p0, p1.
+pub type ScriptEvents = Vec<(u16, u16, u16)>;
+/// The script events (frame trigger 7: frame, p0, p1) of each captured
+/// motion by its clip id: they run on the captor (FUN_1403c6cc0 makes it the
+/// clip's owner), [`capture_script_events`].
+static CAPTURE_SCRIPT_EVENTS: std::sync::Mutex<Vec<(u16, ScriptEvents)>> =
+    std::sync::Mutex::new(Vec::new());
 
 fn captures() -> std::sync::MutexGuard<'static, Vec<(u32, Vec<usize>)>> {
     CAPTURES.lock().unwrap_or_else(|e| e.into_inner())
@@ -238,6 +245,22 @@ pub fn capture_motions(
                 continue;
             };
             if let Some((body, weapon)) = summon::capture_parts(anb, clip) {
+                let events: Vec<_> = body
+                    .triggers
+                    .iter()
+                    .flat_map(|t| &t.records.frames)
+                    .filter(|f| f.trigger == 7)
+                    .map(|f| {
+                        let p = |k: usize| f.parameters.get(k).copied().unwrap_or(0) as u16;
+                        (f.frame as u16, p(0), p(1))
+                    })
+                    .collect();
+                if !events.is_empty() {
+                    CAPTURE_SCRIPT_EVENTS
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push((clip, events));
+                }
                 if is_chest && rig == CAPTURE_NAME {
                     chest_clips.push((clip, anb.to_vec()));
                 }
@@ -382,6 +405,27 @@ pub fn chest_clips() -> Vec<KitMotion> {
         .collect()
 }
 
+/// The script events (frame trigger 7: frame, p0, p1) of an object's
+/// captured motions by slot.
+pub fn capture_script_events(object: u32) -> HashMap<usize, ScriptEvents> {
+    let slots: Vec<usize> = captures()
+        .iter()
+        .filter(|(o, _)| *o == object)
+        .flat_map(|(_, slots)| slots.iter().copied())
+        .collect();
+    let events = CAPTURE_SCRIPT_EVENTS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    slots
+        .into_iter()
+        .filter_map(|slot| {
+            let clip = capture_clip(object, slot as i32)?;
+            let (_, e) = events.iter().find(|(c, _)| *c == clip)?;
+            Some((slot, e.clone()))
+        })
+        .collect()
+}
+
 /// The lengths of a boss's captured motions in Sora's kit, which its script
 /// reads through `obj_motion_capture` (how long the capture lasts).
 pub fn capture_lengths(clips: &player::Clips, object: u32) -> HashMap<usize, u32> {
@@ -465,6 +509,16 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                     serde_json::json!({"event":"bg_belt","tick":tick,"object":object,
                     "belt":belt,"uv_speed":uv,"conveyor_floors":floors}),
                 );
+            }
+        }
+        // An area's boss can spawn before its captures reach Sora's kit
+        // (`area_captures` rebuilds the kit): it learns their lengths and
+        // script events once the kit holds them.
+        if a.captured_unknown() {
+            let lengths = capture_lengths(&game.clips, object);
+            if !lengths.is_empty() {
+                a.set_captured(lengths);
+                a.set_capture_events(capture_script_events(object));
             }
         }
         let captures = std::mem::take(&mut a.sora_captures);

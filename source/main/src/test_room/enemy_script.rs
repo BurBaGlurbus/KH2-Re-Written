@@ -266,6 +266,11 @@ pub struct HostFacts {
     pub event_running: bool,
 }
 
+/// Frame trigger 7 of the motions a script captures for Sora, by slot.
+type CaptureEvents = std::collections::HashMap<usize, super::boss::ScriptEvents>;
+/// The lengths of the motions a script captures for Sora, by slot.
+type Lengths = std::collections::HashMap<usize, u32>;
+
 /// The first party member as a target of the final Xemnas's lasers.
 pub const LASER_PARTNER: u32 = 0xffff_fff0;
 
@@ -913,6 +918,8 @@ pub struct ScriptBrain {
     clips: Arc<Clips>,
     /// Lengths of the captured motions (see [`ClipView`]).
     captured: std::collections::HashMap<usize, u32>,
+    /// Frame trigger 7 of the motions it captures for Sora, by slot.
+    capture_events: CaptureEvents,
     payload: Vec<u8>,
     spawn: Vec3,
     player: Vec3,
@@ -973,7 +980,8 @@ pub struct ScriptBrain {
     laser_attacks: Vec<usize>,
     laser_log: Vec<(&'static str, u32)>,
     /// Attack slots the script's objects applied to the enemy's stand-in
-    /// directly (Chicken Little's fireworks), with their ATKP ids and serials.
+    /// directly (Chicken Little's fireworks), or a battle actor's script to
+    /// the actor itself, with their ATKP ids and serials.
     pub enemy_strikes: Vec<(usize, [i32; 2], u64, Option<Vec3>)>,
     /// Stitch's MP specials not yet carried out (FUN_1403c2040 on Sora).
     pub mp_refills: u32,
@@ -998,6 +1006,9 @@ pub struct ScriptBrain {
     /// What the script did to Sora: the motions of its set it captured him
     /// into (slot, blend), and the motions it queued behind them.
     pub sora_captures: Vec<(i32, f32)>,
+    /// The slot this script last captured Sora into and the ticks it has
+    /// played (`capture_script_events`).
+    sora_capture_clock: Option<(i32, u32)>,
     pub sora_pushed: Vec<(usize, f32)>,
     /// Falls a hook thread started on Sora (`obj_fly_to_jump`), with the
     /// fall and land motions it named; whether his stand-in was falling.
@@ -1499,6 +1510,7 @@ impl ScriptBrain {
             motion_events: Default::default(),
             reported: Default::default(),
             captured: Default::default(),
+            capture_events: Default::default(),
             strikes: Vec::new(),
             laser_attacks: Vec::new(),
             laser_log: Vec::new(),
@@ -1513,6 +1525,7 @@ impl ScriptBrain {
             fx: BrainFx::default(),
             signals: Vec::new(),
             sora_captures: Vec::new(),
+            sora_capture_clock: None,
             sora_pushed: Vec::new(),
             sora_falls: Vec::new(),
             sora_jumps: Vec::new(),
@@ -1735,6 +1748,16 @@ impl ScriptBrain {
         self.object.tick(&mut self.world, &env);
         Self::keep_out_of_walls(&mut self.object, self.wall_radius, room);
         Self::tick_made(&mut self.world, &mut self.object, &env);
+        Self::capture_script_events(
+            &mut self.world,
+            &mut self.object,
+            &env,
+            (
+                &mut self.sora_capture_clock,
+                &self.captured,
+                &self.capture_events,
+            ),
+        );
         self.world.tick_attacks(&env);
         Self::tick_laser(
             &mut self.world,
@@ -2100,6 +2123,58 @@ impl ScriptBrain {
         world.tick_captures(Some(object));
     }
 
+    /// FUN_1403c6cc0 hands a captured clip the captor as its owner
+    /// (FUN_1403c64a0's first argument), so the clip's frame events run on
+    /// the captor (FUN_14040dd70): kind 7 is the captor script's trigger 17
+    /// with the captor's handle. Twilight Thorn's reaction commands strike it
+    /// so (B_EX100's trigger 17, ATKP 1305..1307 from Sora's capture clips).
+    /// `clock` is the slot this script captured Sora into and the ticks it
+    /// has played; it ends when the host has Sora play anything else.
+    /// [I] Only Sora's captures and only kind 7 are carried out.
+    fn capture_script_events(
+        world: &mut EnemyWorld,
+        object: &mut Object,
+        env: &BrainEnv<'_>,
+        (clock, lengths, events): (&mut Option<(i32, u32)>, &Lengths, &CaptureEvents),
+    ) {
+        let Some((slot, t)) = clock.as_mut() else {
+            return;
+        };
+        let Ok(index) = usize::try_from(*slot) else {
+            *clock = None;
+            return;
+        };
+        if env
+            .player_motion()
+            .is_some_and(|(m, _)| m as usize != index)
+        {
+            *clock = None;
+            return;
+        }
+        *t += 1;
+        let length = lengths.get(&index).copied().unwrap_or(u32::MAX);
+        let fired: Vec<_> = events
+            .get(&index)
+            .into_iter()
+            .flatten()
+            .filter(|&&(frame, ..)| enemy::motion::frame_event_fires(frame, *t, length, 0))
+            .map(|&(_, p0, p1)| (i32::from(p0), i32::from(p1)))
+            .collect();
+        for (p0, p1) in fired {
+            let handle = enemy::world::object_handle(object.id);
+            object.fire(
+                world,
+                env,
+                enemy::object::EVENT_SCRIPT,
+                &[
+                    enemy::script::Slot::address(handle),
+                    enemy::script::Slot::int(p0),
+                    enemy::script::Slot::int(p1),
+                ],
+            );
+        }
+    }
+
     /// FUN_1403d8b40 -> FUN_1403d7fa0 for the summon's limit `command`:
     /// the limit object with Sora (as `player` stands now) and the summon,
     /// and its script's trigger 22. `time` is the gauge (command +0x20).
@@ -2131,6 +2206,17 @@ impl ScriptBrain {
     /// for Sora.
     pub fn set_captured(&mut self, lengths: std::collections::HashMap<usize, u32>) {
         self.captured = lengths;
+    }
+
+    /// Whether it knows none of its captured motions' lengths yet.
+    pub fn captured_unknown(&self) -> bool {
+        self.captured.is_empty()
+    }
+
+    /// The script events of the motions the script captures for Sora
+    /// (`boss::capture_script_events`).
+    pub fn set_capture_events(&mut self, events: CaptureEvents) {
+        self.capture_events = events;
     }
 
     /// The range-13 windows of the motions the script captures for Sora
@@ -2750,7 +2836,10 @@ impl ScriptBrain {
                     motion,
                     blend,
                     ..
-                } if victim == PLAYER_OBJECT => self.sora_captures.push((motion, blend)),
+                } if victim == PLAYER_OBJECT => {
+                    self.sora_captures.push((motion, blend));
+                    self.sora_capture_clock = Some((motion, 0));
+                }
                 Event::MotionCapture { .. } => {
                     self.unsupported.insert("obj_motion_capture");
                 }
@@ -2767,6 +2856,19 @@ impl ScriptBrain {
                     from,
                     ..
                 } => self.enemy_strikes.push((slot, param, serial, from)),
+                // A battle actor's own script strikes the actor itself
+                // (B_EX100's reaction commands, trigger 17): the host lands
+                // it on the actor (`enemy_battle_hits::enemy_strike_volumes`).
+                Event::AttackStrike {
+                    slot,
+                    target: Some(target),
+                    param,
+                    serial,
+                    from,
+                    ..
+                } if target == self.object.id && target != ENEMY => {
+                    self.enemy_strikes.push((slot, param, serial, from))
+                }
                 // Only a limit scene runs the action threads `obj_hook`
                 // binds to objects.
                 Event::MagicStart { .. } => {

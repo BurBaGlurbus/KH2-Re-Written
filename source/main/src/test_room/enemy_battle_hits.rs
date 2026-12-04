@@ -95,6 +95,9 @@ struct Volume {
     /// attack Sora owns there (an ATKP row of team 1; `enemy_window_volumes`):
     /// it does not strike its own carrier, and its OBJ_ATTACK runs on a hit.
     from_actor: Option<u64>,
+    /// The one battle actor the volume strikes: a direct strike of the
+    /// actor's own script on itself (`enemy_strike_volumes`).
+    only_actor: Option<u64>,
 }
 type VolumeCentre = (Vec3, f32, f32, Option<Vec3>);
 
@@ -233,6 +236,7 @@ fn sora_volumes(
                 pax: None,
                 container: None,
                 from_actor: None,
+                only_actor: None,
             });
         }
     }
@@ -269,6 +273,7 @@ fn sora_volumes(
                 pax: None,
                 container: None,
                 from_actor: None,
+                only_actor: None,
             });
         }
     }
@@ -314,6 +319,7 @@ fn push_other_volumes(
                 pax: None,
                 container: None,
                 from_actor: None,
+                only_actor: None,
             });
         }
     }
@@ -340,6 +346,7 @@ fn push_other_volumes(
             pax: None,
             container: None,
             from_actor: None,
+            only_actor: None,
         });
     }
     // Code mods' attack volumes (`mod_hooks`): Sora's numbers, struck from
@@ -367,6 +374,7 @@ fn push_other_volumes(
             pax: None,
             container: None,
             from_actor: None,
+            only_actor: None,
         });
     }
     // The final ride's vehicle attacks (minigame_room.rs): Laser's homing
@@ -393,6 +401,7 @@ fn push_other_volumes(
             pax: None,
             container: None,
             from_actor: None,
+            only_actor: None,
         });
     }
     // The party's attacks (party_room::tick, one tick old).
@@ -418,6 +427,7 @@ fn push_other_volumes(
             pax: pv.pax.clone(),
             container: pv.container.clone(),
             from_actor: None,
+            only_actor: None,
         });
     }
 }
@@ -488,6 +498,70 @@ fn enemy_window_volumes(
                 pax: None,
                 container: None,
                 from_actor: Some(actor.id),
+                only_actor: None,
+            });
+        }
+    }
+}
+
+/// The attacks a battle actor's script strikes on the actor itself
+/// (`attack_strike` with its own handle, 2:17): Twilight Thorn's reaction
+/// commands (B_EX100's trigger 17 makes ATKP 1305..1307 with the player as
+/// owner and strikes itself, FUN_1401b8250). The strike lands on the actor's
+/// body without a shape of its own, so the volume is the first body shape
+/// that is on, for that actor only.
+fn enemy_strike_volumes(
+    volumes: &mut Vec<Volume>,
+    rt: &mut super::room_enemy::EnemyRuntime,
+    actors: &mut [GalleryActor],
+) {
+    for actor in actors {
+        let Some(battle) = actor.battle.as_mut() else {
+            continue;
+        };
+        let super::enemy_battle::Brain::Script(brain) = &mut battle.brain else {
+            continue;
+        };
+        let strikes = brain.take_enemy_strikes();
+        if battle.error.is_some() || !battle.brain.alive() {
+            continue;
+        }
+        let groups = battle.assets.default_groups;
+        let Some(shape) = battle
+            .pose
+            .body
+            .iter()
+            .find(|s| battle.brain.group_on(s.group, groups))
+        else {
+            continue;
+        };
+        for (_, [id, extra], serial, from) in strikes {
+            let from = from.map(Vec3::from_array);
+            let (Ok(atkp), Ok(sub)) = (u16::try_from(id), u8::try_from(extra)) else {
+                continue;
+            };
+            if !ensure_attack_rows(rt, atkp, sub) {
+                continue;
+            }
+            volumes.push(Volume {
+                key: ENEMY_WINDOW_KEY
+                    | 1 << 58
+                    | (actor.id & 0xffff) << 40
+                    | (serial & 0xff_ffff_ffff),
+                atkp,
+                sub,
+                centres: vec![(shape.centre, shape.radius, shape.height, None)],
+                moving: from.map(|f| shape.centre - f),
+                magic: None,
+                guard: false,
+                member: None,
+                stats: None,
+                origin: from,
+                swept: false,
+                pax: None,
+                container: None,
+                from_actor: None,
+                only_actor: Some(actor.id),
             });
         }
     }
@@ -788,6 +862,7 @@ fn outgoing_contact(
             };
             if v.guard
                 || v.from_actor == Some(actor)
+                || v.only_actor.is_some_and(|only| only != actor)
                 || !battle.brain.targetable()
                 || battle.brain.record_mut().has(aid)
                 || outgoing.is_some()
@@ -1068,7 +1143,7 @@ fn script_objects_take_hits(
         for t in brain.made_targets() {
             let found = volumes
                 .iter()
-                .filter(|v| !v.guard && v.from_actor != Some(actor.id))
+                .filter(|v| !v.guard && v.from_actor != Some(actor.id) && v.only_actor.is_none())
                 .find_map(|v| {
                     let &(aid, group) = rt.instance_ids.get(&v.key)?;
                     v.centres.iter().find_map(|(c, r, ..)| {
@@ -1869,6 +1944,7 @@ pub fn tick(
         *enemy_battle_tour,
     );
     enemy_window_volumes(&mut volumes, rt, actors);
+    enemy_strike_volumes(&mut volumes, rt, actors);
     gallery_targets.clear();
     for volume in &volumes {
         rt.instance_seen.insert(volume.key, tick);
