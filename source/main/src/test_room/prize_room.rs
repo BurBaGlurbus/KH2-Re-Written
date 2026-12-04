@@ -549,20 +549,20 @@ pub fn grant_exp(
         // room's equipment bonuses stay on top.
         let (old, new) = (levels[l as usize - 2], levels[l as usize - 1]);
         // The level's panel (FUN_1403ed7d0): the raised stats, then the
-        // growth ability of the first path [I: no save picks one].
+        // growth ability of the record's column (+0xe).
+        let column = usize::from(vitals.growth_column.min(2));
         let critical = rt.difficulty == combat::Difficulty::Critical;
         rt.panels.push(super::level_growth::Panel {
             kind: visual::level_up::Kind::Level,
             character: 0,
             level: l,
-            lines: super::level_growth::level_lines(&old, &new, critical, 0),
+            lines: super::level_growth::level_lines(&old, &new, critical, column),
         });
         rt.level_effect = true;
         vitals.attacker.strength += new.strength as i32 - old.strength as i32;
         vitals.attacker.magic += new.magic as i32 - old.magic as i32;
         vitals.target.defense += new.defense as i32 - old.defense as i32;
-        // [I] the first growth choice's ability.
-        let learned = new.abilities[0];
+        let learned = new.abilities[column];
         if learned != 0 {
             rt.learned.push(learned);
         }

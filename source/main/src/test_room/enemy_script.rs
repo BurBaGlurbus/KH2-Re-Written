@@ -1205,6 +1205,11 @@ pub fn hit_spheres(source: &ProbeSource, model: &str) -> Vec<([f32; 3], f32)> {
     read().unwrap_or_default()
 }
 
+/// The trigger an area world script runs once as it starts (FUN_1403f4a20:
+/// FUN_1403e1840(script, 2)); the story's item and ability scripts do all
+/// their work there.
+const WORLD_SCRIPT_START: i32 = 2;
+
 /// An object a script made that Sora's attacks can hit: its id and its HIT
 /// spheres in the scene.
 #[derive(Clone, Debug)]
@@ -1372,6 +1377,29 @@ impl ScriptBrain {
         code: i32,
         argument: i32,
     ) {
+        let args = [
+            enemy::script::Slot::int(code),
+            enemy::script::Slot::int(argument),
+        ];
+        self.fire_unit(room, player, rng, enemy::object::UNIT_SIGNAL, &args);
+    }
+
+    /// An area world script's start (FUN_1403f4a20): its trigger 2 runs
+    /// once, with no arguments, before its main thread's first step.
+    pub fn world_script_start(&mut self, room: &RoomWorld, player: Vec3, rng: &mut ScriptRandom) {
+        self.fire_unit(room, player, rng, WORLD_SCRIPT_START, &[]);
+    }
+
+    /// FUN_1403e1840 on the script's object: trigger `key` on a throw-away
+    /// thread.
+    fn fire_unit(
+        &mut self,
+        room: &RoomWorld,
+        player: Vec3,
+        rng: &mut ScriptRandom,
+        key: i32,
+        args: &[enemy::script::Slot],
+    ) {
         self.world.rng.0 = rng.0;
         let env = BrainEnv {
             own_collider: self.collider,
@@ -1387,12 +1415,7 @@ impl ScriptBrain {
             commands: &self.commands,
             fx: &self.fx,
         };
-        let args = [
-            enemy::script::Slot::int(code),
-            enemy::script::Slot::int(argument),
-        ];
-        self.object
-            .fire(&mut self.world, &env, enemy::object::UNIT_SIGNAL, &args);
+        self.object.fire(&mut self.world, &env, key, args);
         rng.0 = self.world.rng.0;
         self.record_faults();
     }

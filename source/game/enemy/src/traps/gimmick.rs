@@ -4,7 +4,7 @@
 //! in [`super::service`]; each answer here that stands in for one says so.
 
 use crate::script::{Fault, Memory, Slot};
-use crate::world::{Ctx, TrapFn, status};
+use crate::world::{Ctx, PARTRAM_HANDLES, SaveCall, TrapFn, status};
 
 type Args = [Slot; 16];
 
@@ -17,6 +17,16 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (0, 70) => progress_is_second,
         (0, 73) => menuflag_reset,
         (0, 89) => menuflag_check,
+        (0, 61) => saveram_get_partram,
+        (0, 95) => partram_set_levelup_type,
+        (0, 75) => saveram_set_weapon,
+        (0, 92) => partram_add::<9>,
+        (0, 93) => partram_add::<0xa>,
+        (0, 94) => partram_add::<0xb>,
+        (0, 96) => partram_add::<8>,
+        (0, 97) => item_reduce,
+        (0, 98) => saveram_set_form_ability,
+        (0, 99) => partram_add_ability,
         (0, 84) => vector_angle,
         (1, 144) => obj_serial,
         (1, 154) => secure_mode_start,
@@ -99,6 +109,107 @@ fn saveflag_check(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Res
     let bit = args[0].value;
     let word = ctx.world.save_flags.get((bit >> 5) as usize).copied();
     int(args, (word.unwrap_or(0) >> (bit & 31) & 1) as i32);
+    Ok(())
+}
+
+/// 0:61 FUN_14041deb0: the save's party record of a character
+/// (FUN_1403a14e0), as an address. The handle names the character; the
+/// host finds the record when it carries out the edit.
+fn saveram_get_partram(_: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let character = args[0].value & 0xff;
+    args[0] = Slot::address(PARTRAM_HANDLES + character);
+    Ok(())
+}
+
+/// The character a 0:61 handle names.
+fn partram(handle: u32) -> Option<u8> {
+    let c = handle.checked_sub(PARTRAM_HANDLES)?;
+    u8::try_from(c).ok()
+}
+
+/// 0:95 FUN_14041e7a0: record +0xe = the argument's low byte.
+fn partram_set_levelup_type(
+    ctx: &mut Ctx<'_>,
+    _: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    if let Some(character) = partram(args[0].value) {
+        let column = args[1].value as u8;
+        let call = SaveCall::LevelUpType { character, column };
+        ctx.world.mission.save_calls.push(call);
+    }
+    Ok(())
+}
+
+/// 0:92/0:93/0:94/0:96 (`partram_add_attack`, `_wisdom`, `_defence`,
+/// `_ap`): the record's byte at `AT` += the argument's low byte.
+fn partram_add<const AT: u8>(
+    ctx: &mut Ctx<'_>,
+    _: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    if let Some(character) = partram(args[0].value) {
+        let n = args[1].value as u8;
+        let call = SaveCall::AddStat {
+            character,
+            at: AT,
+            n,
+        };
+        ctx.world.mission.save_calls.push(call);
+    }
+    Ok(())
+}
+
+/// 0:75 FUN_14041def0: the character's weapon and second weapon (by
+/// character id, not a record handle).
+fn saveram_set_weapon(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let call = SaveCall::SetWeapon {
+        character: args[0].value as u8,
+        weapon: args[1].value as u16,
+        second: args[2].value as u16,
+    };
+    ctx.world.mission.save_calls.push(call);
+    Ok(())
+}
+
+/// 0:97 FUN_14041e8d0 (`item_reduce`).
+fn item_reduce(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let call = SaveCall::ItemReduce {
+        item: args[0].value as u16,
+        from: args[1].value,
+    };
+    ctx.world.mission.save_calls.push(call);
+    Ok(())
+}
+
+/// 0:98 FUN_14041df40 (`saveram_set_form_ability`).
+fn saveram_set_form_ability(
+    ctx: &mut Ctx<'_>,
+    _: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    let call = SaveCall::FormAbility {
+        form: args[0].value as u8,
+        ability: args[1].value as u16,
+    };
+    ctx.world.mission.save_calls.push(call);
+    Ok(())
+}
+
+/// 0:99 FUN_14041e7e0 (`partram_add_ability`).
+fn partram_add_ability(
+    ctx: &mut Ctx<'_>,
+    _: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    if let Some(character) = partram(args[0].value) {
+        let call = SaveCall::AddAbility {
+            character,
+            ability: args[1].value as u16,
+            equip: args[2].value != 0,
+        };
+        ctx.world.mission.save_calls.push(call);
+    }
     Ok(())
 }
 

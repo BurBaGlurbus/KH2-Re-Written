@@ -1,12 +1,23 @@
-//! Tutorial windows during play (field-tutorial research).
+//! The area's world scripts, and the tutorial windows during play
+//! (field-tutorial research).
 //!
-//! The callers are an area's ARD world scripts named `tutorial-*` (BAR type
-//! 3), run from their UNIT_MAIN (trigger 3) as the area starts [I: how the
-//! area starts them was not traced; the rewrite starts every `tutorial-*`
-//! script of the area's ARD once on entry]. Each checks its save flag
-//! (0:59), opens the window with native 1:296 (FUN_1404316e0) and sets the
-//! flag (0:57), so a seen tutorial is skipped by the script itself. The
-//! flags are the save's u32 words at 0x2400 (DAT_1409abcb0).
+//! An area program's op 0x0a (FUN_1403a24c0) names an ARD entry by its raw
+//! index (any type; FUN_1403a6420 with type -1); FUN_1403a4f60 lists it
+//! with the spawn sets (DAT_142a10010, bit 0 = a script), and the area's
+//! start (FUN_1403a4e10) hands each to FUN_1403f4a20: one of eight script
+//! slots (DAT_142ae5d88, the mission's among them), its trigger 2 run once,
+//! its trigger 3 the main thread every frame (FUN_1403f4860, unless
+//! DAT_142a11400 bit 5), and every area signal to its trigger 10
+//! (FUN_1403aabe0 -> FUN_1403f4980). The area's end clears the slots
+//! (FUN_1403f48c0). The shipped scripts: the `tutorial-*` windows, the
+//! story's item, AP and ability grants (`tt_applus1`, `mu_get_ability`,
+//! `lk_get_craw` ..., trigger 2), Day 3's `tt_leveluptype` (trigger 10),
+//! and a few field controls (`f_he110_control`, `he_trophy`, `al09_check`).
+//!
+//! The tutorials each check their save flag (0:59), open the window with
+//! native 1:296 (FUN_1404316e0) and set the flag (0:57), so a seen tutorial
+//! is skipped by the script itself. The flags are the save's u32 words at
+//! 0x2400 (DAT_1409abcb0).
 //!
 //! 1:296 makes a YS::WINDOW_SYSTEM_TUTORIAL (FUN_1403bb600) inside a
 //! WINDOW_OBJ2D at sprite priority 25000: the message (`id & 0x7fff` in the
@@ -42,6 +53,8 @@ const SAVE_FLAG_WORDS: usize = 8;
 const COLOUR_ID: u32 = 6;
 /// FUN_1403bb270's: YS::WINDOW_BALLOON asks FUN_1403bb2d0 for colour 5.
 const BALLOON_COLOUR_ID: u32 = 5;
+/// FUN_1403f4a20's slots (DAT_142ae5d88, 8 x 16 bytes).
+const SCRIPT_SLOTS: usize = 8;
 /// sys.bar's message for an id no table has (FUN_1403ad9a0).
 const MISSING: u32 = 0xadc;
 /// FUN_1403bc150 / FUN_1403bc170, every YS window's vt+0x38 (its close:
@@ -126,11 +139,15 @@ impl Art {
     }
 }
 
-/// The area's tutorial scripts, the window up and its art.
+/// The area's world scripts, the window up and its art.
 #[derive(Resource, Default)]
 pub struct FieldTutorial {
-    area: Option<(u8, u8)>,
+    /// The area (world, area, load count) the scripts were started for.
+    area: Option<(u8, u8, u32)>,
     scripts: Vec<(String, enemy_script::ScriptBrain)>,
+    /// The area's signals this tick, as the mission's step raised them
+    /// (`boss::mission_tick`), for the scripts' trigger 10.
+    pub signals: Vec<(i32, i32)>,
     art: Option<(u8, Arc<Art>)>,
     /// The window, its art and its message.
     window: Option<(TalkWindow, Arc<Art>, u32)>,
@@ -174,22 +191,175 @@ impl FieldTutorial {
     }
 }
 
-/// An ARD's `tutorial-*` world scripts: (program name, payload).
-pub fn tutorial_scripts(ard: &[u8]) -> Vec<(String, Vec<u8>)> {
+/// The ARD entries op 0x0a named, by raw index: (program name, payload).
+/// Only scripts (BAR type 3) are kept; FUN_1403f4a20 takes at most eight.
+pub fn world_scripts(ard: &[u8], indexes: &[u32]) -> Vec<(String, Vec<u8>)> {
     let Ok(table) = data::bar::read_bar(ard) else {
         return Vec::new();
     };
-    table
-        .entries
+    indexes
         .iter()
+        .filter_map(|&i| table.entries.get(i as usize))
         .filter(|e| e.entry_type == 3)
         .filter_map(|e| ard.get(e.offset as usize..e.offset as usize + e.size as usize))
-        .filter(|p| p.starts_with(b"tutorial-"))
+        .take(SCRIPT_SLOTS)
         .map(|p| {
             let end = p.iter().position(|&b| b == 0).unwrap_or(p.len()).min(32);
             (String::from_utf8_lossy(&p[..end]).into_owned(), p.to_vec())
         })
         .collect()
+}
+
+/// A script's save edit (0:95..0:99) on the save image, and on the live
+/// numbers the image is written from: Sora's camp numbers, abilities and
+/// stock, a party member's own record.
+fn save_call(game: &mut Game, camp: Option<&mut CampRes>, call: enemy::world::SaveCall) {
+    use enemy::world::SaveCall;
+    use save::state::{FormRecord, Record};
+    // FUN_1403a14e0 -> FUN_1403e60c0: the character's record (Roxas reads
+    // Sora's); no record for 0.
+    let index = |character: u8| {
+        let c = player::party_roster::stats_character(character);
+        (c != 0).then(|| usize::from(c) - 1)
+    };
+    let base = &mut game.save.base;
+    match call {
+        SaveCall::LevelUpType { character, column } => {
+            let Some(i) = index(character) else { return };
+            let mut r = Record::read(base, i);
+            r.growth_column = column;
+            r.write(base, i);
+            if i == 0 {
+                game.sora.vitals.growth_column = column;
+            }
+        }
+        SaveCall::AddStat { character, at, n } => {
+            let Some(i) = index(character) else { return };
+            let mut r = Record::read(base, i);
+            let stat = match at {
+                8 => &mut r.ap,
+                9 => &mut r.strength,
+                0xa => &mut r.magic,
+                _ => &mut r.defense,
+            };
+            *stat = stat.wrapping_add(n);
+            r.write(base, i);
+            // Sora's image record is written from his live numbers (the
+            // camp's AP, the fighter's Strength, Magic and Defense).
+            if i == 0 {
+                let n = i32::from(n);
+                let v = &mut game.sora.vitals;
+                match at {
+                    8 => {
+                        if let Some(c) = camp {
+                            c.source.numbers.ap += n;
+                        }
+                    }
+                    9 => v.attacker.strength += n,
+                    0xa => v.attacker.magic += n,
+                    _ => v.target.defense += n,
+                }
+                if let Some(rt) = game.enemy.as_mut() {
+                    rt.numbers_dirty = true;
+                }
+            }
+        }
+        SaveCall::SetWeapon {
+            character,
+            weapon,
+            second,
+        } => {
+            let Some(i) = index(character) else { return };
+            let mut r = Record::read(base, i);
+            r.weapon = weapon;
+            r.second_weapon = second;
+            r.write(base, i);
+            // [I] Sora's camp equipment keeps it for the image; the held
+            // model follows at the next room load.
+            if i == 0
+                && let Some(c) = camp
+            {
+                c.equipment.weapon = weapon;
+                c.equipment.secondary_weapon = second;
+            }
+        }
+        SaveCall::ItemReduce { item, from: 100 } => {
+            // FUN_1403c4a40: one of the stock, none below zero.
+            let take = |stock: &mut std::collections::BTreeMap<u16, u8>| match stock.get(&item) {
+                Some(&n) if n > 1 => {
+                    stock.insert(item, n - 1);
+                }
+                Some(_) => {
+                    stock.remove(&item);
+                }
+                None => {}
+            };
+            if let Some(i) = game.items.as_mut() {
+                take(&mut i.stock);
+            }
+            if let Some(c) = camp {
+                take(&mut c.stock);
+            }
+        }
+        SaveCall::ItemReduce { item, from } => {
+            let Some(i) = u8::try_from(from).ok().and_then(index) else {
+                return;
+            };
+            let mut r = Record::read(base, i);
+            let used = usize::from(r.item_slots).min(r.items.len());
+            if let Some(slot) = r.items[..used].iter_mut().rev().find(|s| **s == item) {
+                *slot = 0;
+            }
+            r.write(base, i);
+        }
+        SaveCall::FormAbility { form, ability } => {
+            let form = usize::from(form);
+            if !(1..=save::state::FORM_COUNT).contains(&form) {
+                return;
+            }
+            let mut r = FormRecord::read(base, form);
+            if let Some(slot) = r.abilities.iter_mut().find(|s| **s & 0x7fff == 0) {
+                *slot = ability | 0x8000;
+            }
+            r.write(base, form);
+        }
+        SaveCall::AddAbility {
+            character,
+            ability,
+            equip,
+        } => {
+            let Some(i) = index(character) else { return };
+            let value = u16::from(equip) << 15 | ability & 0x7fff;
+            let put = |slots: &mut [u16]| {
+                if let Some(slot) = slots.iter_mut().find(|s| **s & 0x7fff == 0) {
+                    *slot = value;
+                }
+            };
+            let mut r = Record::read(base, i);
+            put(&mut r.abilities);
+            r.write(base, i);
+            if i == 0 {
+                // Sora's image record is written from the camp's slots.
+                let slots = &mut game.sora_record.ability_slots;
+                put(slots);
+                if let Some(c) = camp {
+                    put(&mut c.ability_slots);
+                }
+                let slots = game.sora_record.ability_slots.clone();
+                super::drive_room::rebuild_abilities(game, Some(&slots));
+            } else {
+                let c = i as u8 + 1;
+                for m in game.party.iter_mut().filter(|m| m.kind.character == c) {
+                    put(&mut m.save.abilities);
+                }
+                if let Some(m) = game.party_state.reserve.as_mut()
+                    && m.character == c
+                {
+                    put(&mut m.save.abilities);
+                }
+            }
+        }
+    }
 }
 
 fn read_flags(game: &Game) -> Vec<u32> {
@@ -212,15 +382,16 @@ fn write_flags(game: &mut Game, flags: &[u32]) {
     }
 }
 
-/// Each field tick: a new area starts its tutorial scripts; the scripts
-/// run with 1:301 answered; a 1:296 opens the window; the window pages on
-/// decide or cancel and goes when closed.
+/// Each field tick: a new area starts its world scripts (trigger 2 once);
+/// the area's signals reach their trigger 10, then their main threads run
+/// with 1:301 answered; their save edits are carried out; a 1:296 opens the
+/// window; the window pages on decide or cancel and goes when closed.
 pub fn tick(
     mut game: ResMut<Game>,
     area: Option<Res<AreaRes>>,
     gallery: Res<enemy_gallery::EnemyGallery>,
     tutorial: Option<ResMut<FieldTutorial>>,
-    camp: Option<Res<CampRes>>,
+    mut camp: Option<ResMut<CampRes>>,
     mut commands: Commands,
 ) {
     let Some(mut t) = tutorial else {
@@ -228,23 +399,40 @@ pub fn tick(
         return;
     };
     let tick = game.tick;
+    let mut rng = game
+        .enemy
+        .as_mut()
+        .map_or_else(Default::default, |e| std::mem::take(&mut e.rng));
+    let player = game.sora.player.position;
+    let mut flags = read_flags(&game);
     if let Some(a) = area.as_ref() {
-        let key = (a.current.world, a.current.area);
+        let key = (a.current.world, a.current.area, a.loads);
         if t.area != Some(key) {
             t.area = Some(key);
             t.scripts.clear();
-            let ard = crate::area::world_code(key.0).and_then(|code| {
-                let mut library = data::path_lookup::Library::open(&gallery.source).ok()?;
-                library
-                    .read(&format!("ard/us/{code}{:02}.ard", key.1))
-                    .or_else(|_| library.read(&format!("ard/{code}{:02}.ard", key.1)))
-                    .ok()
-            });
-            for (name, payload) in ard.as_deref().map(tutorial_scripts).unwrap_or_default() {
+            t.signals.clear();
+            let indexes = &a.current.state.setup.world_scripts;
+            let ard = crate::area::world_code(key.0)
+                .filter(|_| !indexes.is_empty())
+                .and_then(|code| {
+                    let mut library = data::path_lookup::Library::open(&gallery.source).ok()?;
+                    library
+                        .read(&format!("ard/us/{code}{:02}.ard", key.1))
+                        .or_else(|_| library.read(&format!("ard/{code}{:02}.ard", key.1)))
+                        .ok()
+                });
+            let scripts = ard
+                .as_deref()
+                .map(|d| world_scripts(d, indexes))
+                .unwrap_or_default();
+            for (name, payload) in scripts {
                 match enemy_script::ScriptBrain::mission(payload) {
-                    Ok(brain) => {
-                        game.event(serde_json::json!({"event":"tutorial_script","tick":tick,
+                    Ok(mut brain) => {
+                        game.event(serde_json::json!({"event":"world_script","tick":tick,
                             "world":key.0,"area":key.1,"program":name}));
+                        *brain.save_flags_mut() = flags.clone();
+                        brain.world_script_start(&game.world, player, &mut rng);
+                        flags.clone_from(brain.save_flags_mut());
                         t.scripts.push((name, brain));
                     }
                     Err(e) => eprintln!("{name}: {e}"),
@@ -256,28 +444,46 @@ pub fn tick(
     let open = t.open();
     // The mission script's 1:296 calls (boss::mission_tick) come first.
     let mut asked = std::mem::take(&mut game.world_signals.tutorials);
+    let signals = std::mem::take(&mut t.signals);
+    let mut edits = Vec::new();
+    let mut raised = Vec::new();
+    for (name, brain) in &mut t.scripts {
+        brain.facts.tutorial_open = open;
+        *brain.save_flags_mut() = flags.clone();
+        for &(code, arg) in &signals {
+            brain.mission_signal(&game.world, player, &mut rng, code, arg);
+        }
+        // [I] DAT_142a11400 bit 5, which stops the main threads, has no
+        // known setter here.
+        let calls = brain.mission_tick(&game.world, player, &mut rng);
+        flags.clone_from(brain.save_flags_mut());
+        asked.append(&mut brain.tutorials);
+        raised.append(&mut brain.signals);
+        edits.append(&mut brain.mission_state().save_calls);
+        // [I] The mission natives (table 4) act on the area's mission
+        // (DAT_142a10500), which its own script drives (boss.rs); a world
+        // script's (the ARD `ms_boss` copies) are only logged.
+        for call in calls {
+            game.event(serde_json::json!({"event":"world_script_call","tick":tick,
+                "program":name,"call":format!("{call:?}")}));
+        }
+    }
+    if let Some(e) = game.enemy.as_mut() {
+        e.rng = rng;
+    }
     if !t.scripts.is_empty() {
-        let mut rng = game
-            .enemy
-            .as_mut()
-            .map_or_else(Default::default, |e| std::mem::take(&mut e.rng));
-        let player = game.sora.player.position;
-        let mut flags = read_flags(&game);
-        for (_, brain) in &mut t.scripts {
-            brain.facts.tutorial_open = open;
-            *brain.save_flags_mut() = flags.clone();
-            brain.mission_tick(&game.world, player, &mut rng);
-            flags.clone_from(brain.save_flags_mut());
-            asked.append(&mut brain.tutorials);
-        }
-        if let Some(e) = game.enemy.as_mut() {
-            e.rng = rng;
-        }
         write_flags(&mut game, &flags);
+    }
+    // Their 1:41 signals reach the area on the next step, as the mission's.
+    game.world_signals.mission_signals.append(&mut raised);
+    for call in edits {
+        game.event(serde_json::json!({"event":"world_script_save","tick":tick,
+            "call":format!("{call:?}")}));
+        save_call(&mut game, camp.as_deref_mut(), call);
     }
     // FUN_1404316e0: the window (a second replaces the first).
     if let Some(&id) = asked.last()
-        && let Some((world, _)) = t.area
+        && let Some((world, _, _)) = t.area
     {
         let art = t.art_for(&gallery.source, world);
         if let Some(art) = art {

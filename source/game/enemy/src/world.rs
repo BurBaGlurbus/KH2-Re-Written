@@ -2888,6 +2888,47 @@ pub struct MissionState {
     /// World events `trap_worldflag_set` asked for (FUN_14041dcc0), for the
     /// host to mark (save+0x4038) and queue.
     pub world_events: Vec<u8>,
+    /// The save record edits the area's world scripts ask for, for the host
+    /// to carry out (natives 0:95..0:99).
+    pub save_calls: Vec<SaveCall>,
+}
+
+/// A party record a script holds (`trap_saveram_get_partram`, 0:61): the
+/// handle is this plus the character id it asked for.
+pub const PARTRAM_HANDLES: u32 = script::EXTERN_SEGMENT + 0x0e00_0000;
+
+/// A save edit a script asked for. `character` is the id the script gave
+/// 0:61; the host maps it to its record (FUN_1403a14e0 -> FUN_1403e60c0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveCall {
+    /// 0:95 FUN_14041e7a0: record +0xe, the level-up ability column
+    /// (Day 3's `tt_leveluptype`).
+    LevelUpType { character: u8, column: u8 },
+    /// 0:96 FUN_14041e7c0, 0:92 FUN_14041e740, 0:93 FUN_14041e760, 0:94
+    /// FUN_14041e780: the record's byte at `at` raised by `n` (+8 the AP,
+    /// +9 Strength, +0xa Magic, +0xb Defense bonus).
+    AddStat { character: u8, at: u8, n: u8 },
+    /// 0:75 FUN_14041def0 (`saveram_set_weapon`): record +0 and +2, the
+    /// weapon and the second weapon (TT04's Struggle weapon pick).
+    SetWeapon {
+        character: u8,
+        weapon: u16,
+        second: u16,
+    },
+    /// 0:97 FUN_14041e8d0: with `from` 100 one of the item's stock goes
+    /// (FUN_1403c4a40); otherwise the item leaves character `from`'s item
+    /// slots (the last slot holding it is emptied).
+    ItemReduce { item: u16, from: u32 },
+    /// 0:98 FUN_14041df40: the ability (equipped) into the first free slot
+    /// of form record `form` (FUN_1403a1410 -> FUN_1403a1680).
+    FormAbility { form: u8, ability: u16 },
+    /// 0:99 FUN_14041e7e0: the ability into the first free slot of the
+    /// record, equipped when asked (FUN_1403a1330).
+    AddAbility {
+        character: u8,
+        ability: u16,
+        equip: bool,
+    },
 }
 
 /// FUN_1403e1840: a trigger runs on a throw-away thread, with the object's

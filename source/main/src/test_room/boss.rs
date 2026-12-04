@@ -1915,6 +1915,7 @@ pub fn mission_tick(
     mut area: Option<ResMut<AreaRes>>,
     mut gallery: ResMut<enemy_gallery::EnemyGallery>,
     enemies: Option<Res<super::area_enemies::AreaEnemies>>,
+    world_scripts: Option<ResMut<super::field_tutorial::FieldTutorial>>,
 ) {
     // The mission starts once the area's spawns are made (T638).
     let spawns_ready = !super::area_enemies::enabled()
@@ -2110,6 +2111,11 @@ pub fn mission_tick(
     let signals = std::mem::take(&mut game.world_signals.mission_signals);
     for &(code, arg) in &signals {
         game.event(serde_json::json!({"event":"mission_signal","tick":tick,"code":code,"arg":arg}));
+    }
+    // FUN_1403f4980: the area's world scripts get them on their trigger 10
+    // too (field_tutorial.rs runs them).
+    if let Some(mut w) = world_scripts {
+        w.signals.extend(&signals);
     }
     // FUN_1403aabe0: the mission's trigger 10 first, then the area's entries.
     if story_events::enabled() {

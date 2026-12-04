@@ -37,6 +37,10 @@ pub struct Vitals {
     /// The hit record (obj+0xc98): the hit-once mask and the 30-tick group
     /// lock of a player-type object.
     pub record: combat::HitRecord,
+    /// His save record's +0xe: the level-up ability column (0..2) each new
+    /// level's row gives (FUN_1403ecf30 -> FUN_1403ed7d0), which Day 3's
+    /// `tt_leveluptype` sets.
+    pub growth_column: u8,
 }
 
 impl Default for Vitals {
@@ -55,6 +59,7 @@ impl Default for Vitals {
             level: 1,
             invulnerable: 0.,
             record: combat::HitRecord::new(true),
+            growth_column: 0,
         }
     }
 }
