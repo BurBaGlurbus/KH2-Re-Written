@@ -10,12 +10,19 @@
 //!   FUN_1403bbeb0 with the nine-slice box FUN_140193430.
 //! - Talk scripts: libretto ops (FUN_1403ec260).
 //!
-//! Colour: [Rewrite, the owner's choice] a window's text is drawn as the
-//! subtitles' WINDOW_CREDIT draws its own (FUN_1403bb520: font 4, colour id 3,
-//! white): program 3 (ps 026, FUN_1403e2d80), texel * colour, which keeps the
-//! black edge of the font's art. The executable's WINDOW_BASE uses font 3 and
-//! colour id 5 for the world (dark in Twilight Town, 0x80050520), whose program
-//! 5 (ps 027) would drop that edge.
+//! Colour: WINDOW_TALK and WINDOW_BALLOON ask FUN_1403bb2d0 for font 3 and
+//! `ftst` colour id 5 of the world (dark red-brown in Twilight Town,
+//! 0x80050520). The event font draws with program 5 (ps 027): the texel's red
+//! times 1.992 is the alpha and the vertex colour times 0.502 the colour, so
+//! the art's black edge drops out and 0x80 reads as half (see
+//! [`event_font_rgba`] and [`TalkWindow::with_event_font`]). Until 2026-12-04
+//! the owner had the text white with a black edge (colour id 3, program 3);
+//! they now asked for the original look.
+//!
+//! Window codes (FUN_1403b0a30, each page start, also in the ctors): 0x06 t
+//! window type (FUN_1403bcdd0), 0x08 e k p tail (FUN_1403bcd80), 0x13 x y
+//! window position (+8/+0xc). A field balloon's message places itself over
+//! its speaker with them, e.g. tt 0x3392 `{13:12 01 38 00}{08:01 01 06}`.
 //!
 //! Layout units are the PS2 512x416 space; windows have no X origin, so
 //! they stay centred on a 16:9 canvas.
@@ -57,8 +64,64 @@ pub const CHOICE_DECIDE_SOUND: u32 = 2;
 /// code 0x04.
 pub type Palette = Arc<[(u32, u32)]>;
 
-/// 03system `ftst` id of a window's text: see the module note.
-pub const WINDOW_COLOUR_ID: u32 = 3;
+/// 03system `ftst` id of a window's text (FUN_1403bb700 / FUN_1403bb270:
+/// colour 5): see the module note.
+pub const WINDOW_COLOUR_ID: u32 = 5;
+
+/// Program 5's vertex colour scale (ps 027 `mul r1, l(0.501961), v1` after
+/// the VS's 1.992): a colour of 0x80 is drawn as 128/255, not 1.
+const EVENT_FONT_COLOUR_SCALE: f32 = 128. / 255.;
+
+/// The event font image as program 5 samples it (ps 027, 0x14059b6a0):
+/// alpha = min(1, red × 1.992), the texel's own colour and alpha unused. The
+/// result is white with that alpha, so the canvas's texel × colour draws it
+/// as the vertex colour with the red channel's coverage.
+pub fn event_font_rgba(rgba: &mut [u8]) {
+    for p in rgba.as_chunks_mut::<4>().0 {
+        let a = (u32::from(p[0]) * 255 / 128).min(255) as u8;
+        *p = [0xff, 0xff, 0xff, a];
+    }
+}
+
+/// The window codes of one page (FUN_1403b0a30), each the last of its kind:
+/// type (0x06), tail enable/kind/position (0x08) and position (0x13).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PageWindowCodes {
+    pub window_type: Option<usize>,
+    pub tail: Option<[u8; 3]>,
+    pub position: Option<[i32; 2]>,
+}
+
+/// FUN_1403b0a30's scan of the page from `at` to its 00 or 10.
+pub fn page_window_codes(bytes: &[u8], at: usize) -> PageWindowCodes {
+    let mut out = PageWindowCodes::default();
+    let mut i = at;
+    while let Some(&b) = bytes.get(i) {
+        if b == 0 || b == 0x10 {
+            break;
+        }
+        match b {
+            0x06 => out.window_type = bytes.get(i + 1).map(|&t| t as usize),
+            0x08 => {
+                if let Some(c) = bytes.get(i + 1..i + 4) {
+                    out.tail = Some([c[0], c[1], c[2]]);
+                }
+            }
+            // x = i16 at +1, y = i16 at +3 (FUN_1403aec10(p) / (p, 3)).
+            0x13 => {
+                if let Some(c) = bytes.get(i + 1..i + 5) {
+                    out.position = Some([
+                        i32::from(i16::from_le_bytes([c[0], c[1]])),
+                        i32::from(i16::from_le_bytes([c[2], c[3]])),
+                    ]);
+                }
+            }
+            _ => {}
+        }
+        i = next(bytes, i);
+    }
+    out
+}
 
 /// `a` as the text's alpha scales it: min(255, base * a >> 7) on `colour`'s
 /// (FUN_1403b0280 cases 4 and 7).
@@ -545,6 +608,9 @@ pub struct TalkWindow {
     choice_input: [bool; 3],
     /// The signal of the row decided, once its cursor has played out.
     chosen: Option<i32>,
+    /// The text is drawn as program 5 draws the event font (the font sheet
+    /// holds [`event_font_rgba`]'s image).
+    event_font: bool,
 }
 
 /// A page's choice (FUN_1403bce30 mode 2): the rows' signals, the selected
@@ -569,14 +635,12 @@ impl TalkWindow {
     pub fn new(seq: &Sequence, message: Vec<u8>, colour: u32, widths: &[u8]) -> Self {
         let window_type = 0;
         let size = measure(&message, widths);
-        let (enable, kind, position) = (1usize, 1usize, 0u8);
-        let tail_group = if position > 3 { 0x21 } else { 0x25 } + (kind + enable * 4) * 2;
-        TalkWindow {
+        let mut w = TalkWindow {
             seq: seq.clone(),
             box_player: Player::new(seq, BOX_OPEN + 3 * window_type),
-            tail: Some(Player::new(seq, tail_group)),
+            tail: None,
             arrow: None,
-            tail_position: position,
+            tail_position: 0,
             window_type,
             state: 0,
             text: Text::new(message, colour, widths),
@@ -591,7 +655,61 @@ impl TalkWindow {
             choice: None,
             choice_input: [false; 3],
             chosen: None,
+            event_font: false,
+        };
+        // FUN_1403bb700: tail enable 1, kind 1, position 0 (group 47), then
+        // the page's codes again.
+        w.set_tail(1, 1, 0);
+        w.apply_page_codes();
+        w
+    }
+
+    /// FUN_1403bcd80: the tail's enable, kind and position; enable 0 hides
+    /// it. Group `(p > 3 ? 0x21 : 0x25) + (k + e·4)·2`, close = group + 1.
+    fn set_tail(&mut self, enable: u8, kind: u8, position: u8) {
+        self.tail_position = position;
+        self.tail = (enable != 0)
+            .then(|| {
+                let base = if position > 3 { 0x21 } else { 0x25 };
+                base + (usize::from(kind) + usize::from(enable) * 4) * 2
+            })
+            .filter(|&g| g + 1 < self.seq.groups.len())
+            .map(|g| Player::new(&self.seq, g));
+    }
+
+    /// FUN_1403b0a30's window codes for the current page: 0x06 type
+    /// (FUN_1403bcdd0: open group while opening, else idle), 0x08 tail,
+    /// 0x13 position (the box centre).
+    fn apply_page_codes(&mut self) {
+        let codes = page_window_codes(&self.text.bytes, self.text.page);
+        if let Some(t) = codes.window_type
+            && t != self.window_type
+            && BOX_OPEN + 2 + 3 * t < self.seq.groups.len()
+        {
+            self.window_type = t;
+            let group = BOX_OPEN + 3 * t + usize::from(self.state != 0);
+            self.box_player = Player::new(&self.seq, group);
         }
+        if let Some([e, k, p]) = codes.tail {
+            self.set_tail(e, k, p);
+        }
+        if let Some(at) = codes.position {
+            self.position = at;
+        }
+    }
+
+    /// The text drawn as program 5 draws the event font: colour × 128/255,
+    /// alpha from the texel's red. The font sheet must hold
+    /// [`event_font_rgba`]'s image.
+    pub fn with_event_font(mut self) -> Self {
+        self.event_font = true;
+        self
+    }
+
+    /// A page began: its picture and window codes.
+    fn page_started(&mut self) {
+        self.read_picture();
+        self.apply_page_codes();
     }
 
     /// The owner's Up, Down and Decide presses for the next step's choice.
@@ -652,10 +770,14 @@ impl TalkWindow {
     /// tail) as the world map's message widget places it (FUN_140393760:
     /// position (0x100, 0x30), alignment 2 = centred horizontally, top at
     /// y) [I: alignment 2 read as the box's top edge].
+    /// The base ctor leaves the tail off (+0x5c8 = 0); a message's own codes
+    /// (0x13 position as the box centre, 0x08 tail) place it over its
+    /// speaker.
     pub fn balloon(seq: &Sequence, message: Vec<u8>, colour: u32, widths: &[u8]) -> Self {
         let mut w = Self::new(seq, message, colour, widths);
         w.tail = None;
         w.position = [0x100, 0x30 + w.size.1 / 2];
+        w.apply_page_codes();
         w
     }
 
@@ -756,7 +878,7 @@ impl TalkWindow {
                     self.choice = None;
                     if self.text.next_page(&self.widths) {
                         self.state = 1;
-                        self.read_picture();
+                        self.page_started();
                     } else {
                         self.state = 3;
                         if self.auto_close {
@@ -770,7 +892,7 @@ impl TalkWindow {
                     sounds.push(ADVANCE_SOUND);
                     if self.text.next_page(&self.widths) {
                         self.state = 1;
-                        self.read_picture();
+                        self.page_started();
                     } else {
                         // FUN_1403bcb40: the arrow vanishes; state 3.
                         if let Some(a) = self.arrow.as_mut() {
@@ -882,8 +1004,18 @@ impl TalkWindow {
             });
         }
         if !self.glyphs.is_empty() {
+            let mut quads = glyph_quads(&self.glyphs);
+            if self.event_font {
+                for q in &mut quads {
+                    for c in &mut q.colors {
+                        for v in &mut c[..3] {
+                            *v *= EVENT_FONT_COLOUR_SCALE;
+                        }
+                    }
+                }
+            }
             out.push(Draw::Quads {
-                quads: glyph_quads(&self.glyphs),
+                quads,
                 z: 0,
                 sheet: font_sheet,
             });
@@ -993,4 +1125,32 @@ pub fn read_script(bytes: &[u8]) -> Vec<Op> {
         i += 4 + 4 * n;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A field balloon's codes (synthetic text): the page's position and tail,
+    /// the second page's own position, and program 5's font image.
+    #[test]
+    fn window_codes_and_event_font() {
+        let bytes = [
+            0x13, 0x12, 0x01, 0x38, 0x00, 0x06, 0x00, 0x08, 0x01, 0x01, 0x06, b'H', b'i', 0x10,
+            0x13, 0xf6, 0xff, 0x40, 0x01, b'O', 0x00,
+        ];
+        let first = page_window_codes(&bytes, 0);
+        assert_eq!(first.position, Some([0x112, 0x38]));
+        assert_eq!(first.window_type, Some(0));
+        assert_eq!(first.tail, Some([1, 1, 6]));
+        let second = page_window_codes(&bytes, 14);
+        assert_eq!(second.position, Some([-10, 0x140]));
+        assert_eq!(second.tail, None);
+        let mut rgba = vec![0, 0, 0, 255, 60, 60, 60, 255, 200, 9, 9, 0];
+        event_font_rgba(&mut rgba);
+        assert_eq!(
+            rgba,
+            [255, 255, 255, 0, 255, 255, 255, 119, 255, 255, 255, 255]
+        );
+    }
 }

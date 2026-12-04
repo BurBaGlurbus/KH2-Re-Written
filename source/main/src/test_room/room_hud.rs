@@ -1000,9 +1000,9 @@ pub fn hud_present(
             texel_scale: art.sheet.texel_scale as f32,
         });
         textures.push(Texture {
-            rgba: &art.font.rgba,
-            size: art.font.size.map(|v| v as usize),
-            texel_scale: art.font.texel_scale as f32,
+            rgba: &art.balloon_font.rgba,
+            size: art.balloon_font.size.map(|v| v as usize),
+            texel_scale: art.balloon_font.texel_scale as f32,
         });
         let icons = art.icons.as_ref().map(|i| {
             textures.push(Texture {

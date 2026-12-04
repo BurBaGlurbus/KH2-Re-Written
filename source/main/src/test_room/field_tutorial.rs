@@ -67,6 +67,9 @@ pub const WINDOW_CLOSED: i32 = 0x22;
 pub struct Art {
     pub sheet: visual::hud::Sheet,
     pub font: visual::hud::SystemFont,
+    /// The event font as program 5 samples it, for the balloons
+    /// (`dialogue::event_font_rgba`); the tutorial window keeps `font`.
+    pub balloon_font: visual::hud::SystemFont,
     /// The font image's `icon` plane (code 0x09).
     pub icons: Option<visual::hud::SystemFont>,
     colour: u32,
@@ -103,6 +106,13 @@ impl Art {
             .expect("two planes asked for")
             .map_err(|e| e.to_string())?;
         let icons = fonts.next().and_then(Result::ok);
+        let mut balloon_font = visual::hud::SystemFont {
+            rgba: font.rgba.clone(),
+            size: font.size,
+            texel_scale: font.texel_scale,
+            widths: font.widths.clone(),
+        };
+        visual::dialogue::event_font_rgba(&mut balloon_font.rgba);
         let mut library = library;
         let system = library.read("03system.bin").map_err(|e| e.to_string())?;
         let colour =
@@ -114,6 +124,7 @@ impl Art {
         Ok(Self {
             sheet,
             font,
+            balloon_font,
             icons,
             colour,
             balloon_colour,
@@ -547,7 +558,8 @@ pub fn tick(
                         art.balloon_colour,
                         &art.font.widths,
                     )
-                    .with_palette(art.palette.clone());
+                    .with_palette(art.palette.clone())
+                    .with_event_font();
                     t.balloons.retain(|(h, ..)| *h != handle);
                     let size = w.size();
                     t.balloons.push((handle, w, art, id));

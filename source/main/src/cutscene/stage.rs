@@ -12,9 +12,10 @@ use bevy::{
 use visual::dialogue::TalkWindow;
 use visual::overlay::Ui2dFrame;
 
-/// Balloon text colour [I: the subtitles' colour; WINDOW_BALLOON asks for
-/// colour id 5 of the system table].
-const BALLOON_COLOUR: u32 = 0x80f0_f0f0;
+/// Balloon text colour: WINDOW_BALLOON asks for `ftst` colour id 5
+/// (FUN_1403bb270), [I] here its Twilight Town and Hollow Bastion value
+/// (dark red-brown), drawn with the subtitles' font and program.
+const BALLOON_COLOUR: u32 = 0x8005_0520;
 /// Unattended runs read a balloon for this many ticks.
 const AUTOPLAY_READ_TICKS: u32 = 60;
 

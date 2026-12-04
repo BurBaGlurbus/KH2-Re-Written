@@ -638,7 +638,9 @@ pub fn load_npc(
         (l.index.as_str(), l.ordinal, l.name_hash)
     }
     let sheet = hud::load_window_sheet(source, loc(&npc.font_info), loc(&npc.world_messages))?;
-    let font = hud::load_font(source, loc(&npc.font_image), loc(&npc.font_info), b"evt\0")?;
+    let mut font = hud::load_font(source, loc(&npc.font_image), loc(&npc.font_info), b"evt\0")?;
+    // The talk window draws the event font with program 5.
+    visual::dialogue::event_font_rgba(&mut font.rgba);
     let texts = hud::load_messages(
         source,
         &npc.messages.index,
@@ -777,7 +779,8 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
                             talk.colour,
                             &talk.font.widths,
                         )
-                        .with_palette(talk.palette.clone());
+                        .with_palette(talk.palette.clone())
+                        .with_event_font();
                         game.event(serde_json::json!({"event":"talk_window","tick":tick,
                             "message":id,"size":window.size()}));
                         talk.current = Some(window);

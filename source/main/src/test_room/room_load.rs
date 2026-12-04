@@ -1003,12 +1003,14 @@ fn area_talk(
                 (fi.0.as_str(), fi.1, fi.2),
                 (wm.0.as_str(), wm.1, wm.2),
             )?;
-            let font = hud::load_font(
+            let mut font = hud::load_font(
                 source,
                 (fm.0.as_str(), fm.1, fm.2),
                 (fi.0.as_str(), fi.1, fi.2),
                 b"evt\0",
             )?;
+            // The talk window draws the event font with program 5.
+            visual::dialogue::event_font_rgba(&mut font.rgba);
             let system = read_archive(source, &config.system)?;
             let colour = hud::ftst_colour(
                 &system,
