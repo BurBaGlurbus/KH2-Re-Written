@@ -3256,6 +3256,7 @@ dependencies = [
  "area",
  "audio",
  "bevy",
+ "bevy_render",
  "code_mods",
  "collision",
  "creator",

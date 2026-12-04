@@ -330,8 +330,9 @@ pub fn run(mut first: Request, boot: Boot) -> AppExit {
             first.args.remove(i);
             first.args.remove(i)
         });
+    let api = crate::early_renderer::saved_api(&first.program, &first.args, boot.unattended);
     let job = start_job(boot.prepare, first.clone());
-    let mut app = app(&boot);
+    let mut app = app(&boot, api);
     #[cfg(feature = "perf-diag")]
     app.add_plugins(crate::perf::PerfPlugin { dir: perf_dir });
     app.insert_resource(Host {
@@ -357,7 +358,8 @@ pub fn run_prepared(
     boot: Boot,
     extra: impl FnOnce(&mut App),
 ) -> AppExit {
-    let mut app = app(&boot);
+    let api = crate::early_renderer::saved_api(program, &[], boot.unattended);
+    let mut app = app(&boot, api);
     extra(&mut app);
     app.insert_resource(Host {
         stage: Stage::Loading {
@@ -399,11 +401,11 @@ fn start_job(prepare: Prepare, request: Request) -> JoinHandle<Prepared> {
         .expect("part load thread")
 }
 
-/// The app every part runs in: the window, the renderer and the plugins any
-/// part uses (each built once).
-fn app(boot: &Boot) -> App {
+/// The app every part runs in: the window, the renderer (on Graphics API
+/// `api`) and the plugins any part uses (each built once).
+fn app(boot: &Boot, api: u8) -> App {
     ACTIVE.store(true, Ordering::Relaxed);
-    let early_renderer = crate::early_renderer::EarlyRenderer::start();
+    let early_renderer = crate::early_renderer::EarlyRenderer::start(api);
     let mut app = App::new();
     // [Rewrite] Code mods tick off the field too (host API 1.3); the field
     // part ticks them itself while it runs.
@@ -443,6 +445,7 @@ fn app(boot: &Boot) -> App {
         .insert_resource(visual::frame_limit::FrameLimit::new(
             visual::frame_limit::ORIGINAL_FPS,
         ))
+        .add_plugins(crate::early_renderer::MinimizedSwapchainPlugin)
         .add_plugins(visual::frame_limit::FrameLimitPlugin)
         .add_plugins(visual::gpu_passes::GpuPassesPlugin)
         .add_plugins(visual::low_cost::LowCostPlugin)
