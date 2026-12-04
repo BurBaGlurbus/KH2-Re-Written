@@ -16,8 +16,9 @@
 //! pad's Start) on a mod kept as a folder packs it into a `.kh2mod` in the
 //! mods folder's `exported` folder, on a thread, and shows it. A code mod
 //! (docs/modding) also shows its license and source as written, the groups
-//! it uses, its limits, whether it runs, and the files it needs; Right picks
-//! the next of those files.
+//! it uses, its limits, whether it runs, and the files it needs. Those files
+//! are asked for by the launcher as the game starts (`crate::launcher`), so
+//! turning such a mod on asks for a restart.
 use super::{Entry, Mod, State};
 use crate::game_settings::title_host::TitleHost;
 use crate::game_settings::{self, GameSettings, Host, Press};
@@ -65,6 +66,8 @@ const WARN: [f32; 4] = [1., 0.58, 0.36, 1.];
 const BAND: [f32; 3] = [0.74, 0.53, 0.02];
 
 const RESTART: &str = "Restart the game now to apply your changes?";
+/// The restart question when a mod that is on still needs its files.
+const RESTART_NEEDS: &str = "Restart the game now? It will ask for the files your mods need.";
 
 /// A mod's logo: its sheet and size, or why there is none to draw.
 type Logo = Result<(usize, [u32; 2]), String>;
@@ -111,11 +114,6 @@ pub struct ModsMenu {
     /// news (an export is running, or done).
     note: Option<(String, bool)>,
     export: Option<Export>,
-    /// A code mod's need being chosen: the mod, the need and the picker.
-    picking: Option<(String, String, crate::launcher::folder_dialog::Picker)>,
-    /// A need was chosen this time the screen was up (applies at the next
-    /// start).
-    needs_changed: bool,
     script_next: usize,
     repeat: game_settings::Repeat,
 }
@@ -143,8 +141,6 @@ impl ModsMenu {
             logos: HashMap::new(),
             note: None,
             export: None,
-            picking: None,
-            needs_changed: false,
             script_next: 0,
             repeat: Default::default(),
         }
@@ -195,19 +191,16 @@ impl ModsMenu {
         now.sort_unstable();
         let mut then: Vec<&str> = super::applied().iter().map(|(id, _)| id.as_str()).collect();
         then.sort_unstable();
-        now != then || self.needs_changed
+        now != then || self.needs_asked()
     }
-}
 
-/// The need Right picks next for a code mod: the first not chosen yet,
-/// else the first.
-fn next_need<'a>(m: &ModsMenu, e: &'a Mod) -> Option<&'a code_mods::Need> {
-    let needs = &e.code.as_ref()?.spec.needs;
-    let chosen = m.state.needs.get(&e.id);
-    needs
-        .iter()
-        .find(|n| chosen.is_none_or(|c| !c.contains_key(&n.id)))
-        .or(needs.first())
+    /// A mod that is on needs a file the player was not asked for yet (the
+    /// launcher asks as the game starts).
+    fn needs_asked(&self) -> bool {
+        super::mod_needs(&self.entries, &self.state)
+            .iter()
+            .any(|n| !n.answered())
+    }
 }
 
 /// The names in the mods folder, sorted (a cheap look for changes).
@@ -376,62 +369,8 @@ pub fn tick(
         }
     }
 
-    // A need's file chosen (or the picker closed).
-    if let Some((id, need, picker)) = &m.picking
-        && let Some(answer) = picker.take()
-    {
-        let (id, need) = (id.clone(), need.clone());
-        m.picking = None;
-        if let Some(path) = answer {
-            m.state
-                .needs
-                .entry(id.clone())
-                .or_default()
-                .insert(need.clone(), path.clone());
-            m.needs_changed = true;
-            m.note = Some(match super::save_state(&m.data_dir, &m.state) {
-                Ok(()) => (
-                    format!(
-                        "Chosen: {}. The mod reads it from the next start.",
-                        path.file_name()
-                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-                    ),
-                    false,
-                ),
-                Err(e) => (format!("Your choice could not be saved: {e}."), true),
-            });
-            host.event(serde_json::json!({"event":"mod_need_chosen","tick":tick,
-                "mod":id,"need":need}));
-        }
-    }
-
     let rows = m.rows();
-    if p.right
-        && m.picking.is_none()
-        && let Some(Entry::Mod(chosen)) = m.entries.get(m.cursor)
-        && let Some(need) = next_need(m, chosen)
-    {
-        use crate::launcher::folder_dialog;
-        if folder_dialog::AVAILABLE && !m.unattended {
-            let title = format!("{}: {}", chosen.name, need.title);
-            let picker = if need.folder {
-                folder_dialog::open(&title, None)
-            } else {
-                folder_dialog::open_file_named(&title, None, "All files", &["*"])
-            };
-            m.picking = Some((chosen.id.clone(), need.id.clone(), picker));
-            menu.play(Cue::Decide);
-        } else {
-            m.note = Some((
-                format!(
-                    "Write the path of \"{}\" into mods.json (docs/modding/tutorial.md says how).",
-                    need.title
-                ),
-                true,
-            ));
-            menu.play(Cue::Refused);
-        }
-    } else if (p.up || p.down) && rows > 1 {
+    if (p.up || p.down) && rows > 1 {
         m.cursor = if p.down {
             (m.cursor + 1) % rows
         } else {
@@ -476,6 +415,20 @@ pub fn tick(
                 m.note = super::save_state(&m.data_dir, &m.state)
                     .err()
                     .map(|e| (format!("Your choice could not be saved: {e}."), true));
+                // A mod whose files are not chosen yet: the game asks for
+                // them as it starts again.
+                let asks = on
+                    && chosen.code.as_ref().is_some_and(|c| {
+                        c.spec.needs.iter().any(|n| {
+                            m.state.chosen(&id, &n.id).is_none() && !m.state.skipped(&id, &n.id)
+                        })
+                    });
+                if asks && m.note.is_none() {
+                    m.note = Some((
+                        format!("Restart the game to choose the files {name} needs."),
+                        false,
+                    ));
+                }
                 m.lost = super::active_files(&m.entries, &m.state).1;
                 menu.play(Cue::Decide);
                 host.event(serde_json::json!({"event":"mod_set","tick":tick,
@@ -816,25 +769,25 @@ fn code_details(
         );
         y = paragraph(art, f, &line, 12., DIM, left, y) + 2.;
     }
-    let chosen = m.state.needs.get(&e.id);
     for n in &s.needs {
-        let line = match chosen.and_then(|c| c.get(&n.id)) {
+        let chosen = m.state.chosen(&e.id, &n.id);
+        let line = match chosen {
             Some(p) => format!(
                 "Needs {}: {}",
                 n.title,
                 p.file_name()
                     .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
             ),
+            None if m.state.skipped(&e.id, &n.id) => format!(
+                "Needs {} (your own copy): skipped. Choose it in the launcher's Settings (hold Shift as the game starts). {}",
+                n.title, n.why
+            ),
             None => format!(
-                "Needs {} (your own copy): press Right to choose it. {}",
+                "Needs {} (your own copy): the game asks for it when it starts. {}",
                 n.title, n.why
             ),
         };
-        let colour = if chosen.is_some_and(|c| c.contains_key(&n.id)) {
-            WHITE
-        } else {
-            WARN
-        };
+        let colour = if chosen.is_some() { WHITE } else { WARN };
         y = paragraph(art, f, &line, 12., colour, left, y) + 2.;
     }
     let status = super::code::statuses()
@@ -1073,14 +1026,6 @@ pub fn draw(
     }
     let hints = match (m.ask.is_some(), m.entries.get(m.cursor)) {
         (true, _) => "Enter  Decide      Esc  Back",
-        (_, Some(Entry::Mod(e)))
-            if e.code.as_ref().is_some_and(|c| !c.spec.needs.is_empty()) && !e.packed =>
-        {
-            "Enter  On / Off      Right  Choose file      Insert  Export      Esc  Back"
-        }
-        (_, Some(Entry::Mod(e))) if e.code.as_ref().is_some_and(|c| !c.spec.needs.is_empty()) => {
-            "Enter  On / Off      Right  Choose file      Esc  Back"
-        }
         (_, Some(Entry::Mod(e))) if !e.packed => {
             "Enter  On / Off      Insert  Export .kh2mod      Esc  Back"
         }
@@ -1091,7 +1036,14 @@ pub fn draw(
     art.text(f, hints, [470., 208.], 12., 6, WHITE, 1);
 
     match m.ask {
-        Some(yes) => game_settings::ask_window(menu, f, RESTART, yes),
+        Some(yes) => {
+            let question = if m.needs_asked() {
+                RESTART_NEEDS
+            } else {
+                RESTART
+            };
+            game_settings::ask_window(menu, f, question, yes)
+        }
         None => {
             if let Some(at) = light {
                 menu.light_cursor(f, KEY_CURSOR, at);

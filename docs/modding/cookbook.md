@@ -246,7 +246,7 @@ use std::io::{Read, Seek, SeekFrom};
 
 fn init() -> Result<Self, String> {
     if cache::size("prepared/table.bin").is_none() {
-        let mut disc = needs::File::open("disc").map_err(|e| format!("Choose your disc image on the Mods screen ({e})"))?;
+        let mut disc = needs::File::open("disc").map_err(|e| format!("Choose your disc image in the launcher's Settings ({e})"))?;
         disc.seek(SeekFrom::Start(0x10000)).map_err(|e| e.to_string())?;
         let mut table = vec![0; 4096];
         disc.read_exact(&mut table).map_err(|e| e.to_string())?;
