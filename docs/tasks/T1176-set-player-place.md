@@ -1,0 +1,51 @@
+# T1176 — A spawn set's player entity also places the player (#194)
+
+Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("dont stop working on github issues
+keep going until there's no more issues"). Gate: Agrabah's carpet ride; no gate moves. Prerequisites: T1171. Build
+identity: local `main` at `4e7fc539` plus this change, Rust 1.99.0 Windows MSVC, a release build (another thread's
+uncommitted edits were in the working tree; this change touches none of their files). Source: the selected Steam KH2FM
+build, validated at each run; the install was only read.
+
+Private evidence (outside the checkout):
+- the plain-Ghidra decompile of FUN_1403a7cb0 read for T1171;
+- the runs `%USERPROFILE%\kh2-issues-out\pass-20261204\runs\al5b` (before) and `al5c` (after) (`room.sh`,
+  `carpet-al05.json`, `KH2RW_AREA_ENEMIES=1`).
+
+## What was left
+
+T1171 made a set's player entity Sora's body but left him at the entrance ("FUN_1403a7cb0 also places the player at
+the entity's position and turn. Here Sora keeps the entrance's place").
+
+## What the game does
+
+FUN_1403a7cb0, which makes the player as the set's entity, stands it on the entity's place and turns it as the entity
+is turned.
+
+## Changes
+
+- `test_room::area_enemies::player_body`: Sora stands on the entity's place (engine → scene: `[x, -y, -z]`) and takes
+  its turn (scene yaw `π − Y`). The log `area_player_body` now has `position` and `yaw`.
+
+## Checks
+
+| Check | Result |
+|---|---|
+| `cargo clippy -p main --locked -- -D warnings`; `rustfmt --check` on the touched file | PASS |
+| release build | PASS |
+| `al5c`: al05 program 62, 160 frames, captures at 20, 60 and 150 | PASS. `area_player_body` 1279 at 30 with position (300, 25000, 3300) and yaw −π; the ride starts at 31. The fight camera's anchor moves with him: (300, 25000, 3300) here, (−38, 22400, 241) at the entrance in `al5b` |
+| Sora in frame | NOT RUN: as in T1171, the room's camera looks down on the palace from far above in both runs |
+| Compared with the installed game | NOT RUN |
+
+## Uncertainty
+
+- Whether the ride's own update keeps him at that height or brings him to the carpet's floor was not checked beyond
+  the first frames.
+- The fight's camera is still not built, so the change is checked by the log, not by sight.
+
+## Verdict
+
+PASS at run level for the place and turn; the sight check NOT RUN.
+
+## Next
+
+#194: the fight's camera; a run through the end of AL05_MS203 into the next place.

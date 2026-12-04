@@ -522,7 +522,8 @@ fn gimmick_trace(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, tick: u
 /// from the place's `memt` row instead (FUN_140405190), which the room's
 /// enter already wears. Al05's Jafar fight (AL05_MS203, set b_60) puts Sora
 /// on the carpet (0x4ff) this way. The body lasts until the next place's
-/// enter wears that place's own.
+/// enter wears that place's own. FUN_1403a7cb0 also stands the player on the
+/// entity's place, turned as the entity is.
 fn player_body(game: &mut Game, spawns: &[::area::Spawn], source: &AreaSource, tick: u64) {
     const MEMT_PLAYER: u32 = 0x236;
     let Some(s) = spawns.iter().find(|s| {
@@ -542,8 +543,15 @@ fn player_body(game: &mut Game, spawns: &[::area::Spawn], source: &AreaSource, t
     if !already {
         super::drive_room::set_outfit(game, Some(object));
     }
+    let [x, y, z] = s.entity.position;
+    let at = [x, -y, -z];
+    // Engine yaw Y faces (sin, cos) in the engine; the scene's is π − Y.
+    let yaw = ::area::wrap(std::f32::consts::PI - s.yaw);
+    game.sora.player.position = at;
+    game.sora.player.yaw = yaw;
     game.event(serde_json::json!({"event":"area_player_body","tick":tick,
-        "object":object,"serial":s.entity.serial,"already":already}));
+        "object":object,"serial":s.entity.serial,"already":already,
+        "position":at,"yaw":yaw}));
 }
 
 pub fn tick(
