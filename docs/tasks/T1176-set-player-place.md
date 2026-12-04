@@ -8,7 +8,7 @@ build, validated at each run; the install was only read.
 
 Private evidence (outside the checkout):
 - the plain-Ghidra decompile of FUN_1403a7cb0 read for T1171;
-- the runs `%USERPROFILE%\kh2-issues-out\pass-20261204\runs\al5b` (before) and `al5c` (after) (`room.sh`,
+- the runs `%USERPROFILE%\kh2-issues-out\pass-20261204\runs\al5b` (before), `al5c` and `al5d` (after) (`room.sh`,
   `carpet-al05.json`, `KH2RW_AREA_ENEMIES=1`).
 
 ## What was left
@@ -33,19 +33,19 @@ is turned.
 | `cargo clippy -p main --locked -- -D warnings`; `rustfmt --check` on the touched file | PASS |
 | release build | PASS |
 | `al5c`: al05 program 62, 160 frames, captures at 20, 60 and 150 | PASS. `area_player_body` 1279 at 30 with position (300, 25000, 3300) and yaw −π; the ride starts at 31. The fight camera's anchor moves with him: (300, 25000, 3300) here, (−38, 22400, 241) at the entrance in `al5b` |
-| Sora in frame | NOT RUN: as in T1171, the room's camera looks down on the palace from far above in both runs |
+| `al5d`: the same, 620 frames, captures at 250, 400 and 600 | PASS. The view from far above is the mission's start shot (AL05_MS203's overlay, to 596). At 600 the room's camera is back and shows Sora on the carpet above the palace's domes |
 | Compared with the installed game | NOT RUN |
 
 ## Uncertainty
 
 - Whether the ride's own update keeps him at that height or brings him to the carpet's floor was not checked beyond
   the first frames.
-- The fight's camera is still not built, so the change is checked by the log, not by sight.
+- T1171's note that the fight's camera is not built was wrong: the view from above is the start shot, and the field camera follows Sora once it ends.
 
 ## Verdict
 
-PASS at run level for the place and turn; the sight check NOT RUN.
+PASS at run level for the place and turn, seen at 600.
 
 ## Next
 
-#194: the fight's camera; a run through the end of AL05_MS203 into the next place.
+#194: a run through the end of AL05_MS203 into the next place.
