@@ -240,6 +240,12 @@ pub fn open(
         }
         Kind::Ship => ("ca_na.2ld", "ca", world_menu::ship_messages(), Vec::new()),
         Kind::Pages => ("al_ca.2ld", "al", world_menu::pages_messages(), Vec::new()),
+        Kind::Wonders => (
+            "tt_my.2ld",
+            "tt",
+            world_menu::wonders_messages(),
+            Vec::new(),
+        ),
     };
     let world = area.as_deref().map_or(2, |a| i32::from(a.current.world));
     let loaded = load(&source, file, bar, &ids, &sys, &mut frame, &mut images);
@@ -263,6 +269,10 @@ pub fn open(
         Kind::Pages => {
             let (m, s) = world_menu::PagesMenu::open(&menu.layout, state, texts);
             (Screen::Pages(Box::new(m)), s)
+        }
+        Kind::Wonders => {
+            let (m, s) = world_menu::WondersMenu::open(&menu.layout, state, texts);
+            (Screen::Wonders(Box::new(m)), s)
         }
     };
     let tick = game.tick;

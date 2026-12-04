@@ -589,6 +589,8 @@ pub enum Kind {
     Ship,
     /// Agrabah's carpet pages (`al_ca.2ld`).
     Pages,
+    /// Pence's map of the wonders (`tt_my.2ld`).
+    Wonders,
 }
 
 pub fn for_signal(signal: i32) -> Option<Kind> {
@@ -603,6 +605,7 @@ pub fn for_signal(signal: i32) -> Option<Kind> {
         0x64 => Some(Kind::Rows("lm_al")),
         0x76 => Some(Kind::Ship),
         0x81 => Some(Kind::Pages),
+        0x65 => Some(Kind::Wonders),
         _ => None,
     }
 }
@@ -2141,11 +2144,334 @@ impl PagesMenu {
     }
 }
 
+// ---- Pence's map of the wonders (tt_my.2ld, signal 0x65) -------------------
+
+/// Each wonder's place on the map: the back's flat groups for its scenes in,
+/// out and idle (0x1405bb7f8, read by FUN_140300800 with the scenes
+/// 0x1405bb780).
+const WONDER_ANCHOR: [[usize; 3]; 5] = [
+    [6, 8, 7],
+    [0xf, 0x11, 0x10],
+    [0xc, 0xe, 0xd],
+    [9, 0xb, 0xa],
+    [3, 5, 4],
+];
+/// The menu flag that puts each wonder's mark on the map (0x1405bb7e0; âˆ’1:
+/// always).
+const WONDER_FLAG: [i8; 5] = [0x21, 0x24, 0x23, 0x22, -1];
+/// The title's text for each wonder (0x1405bb7a0, FUN_140315410).
+const WONDER_NAMES: [u16; 5] = [0xb33, 0xb36, 0xb35, 0xb34, 0xb32];
+/// Decide's text for each wonder, without and with its mark (0x1405bb7b8).
+const WONDER_TEXTS: [[u16; 5]; 2] = [
+    [0xb3b, 0xb41, 0xb3f, 0xb3d, 0xb39],
+    [0xb3c, 0xb42, 0xb40, 0xb3e, 0xb3a],
+];
+/// The text window's two forms (SEQD 2 groups in, out, idle; 0x1405bb790)
+/// and the one each wonder takes (0x1405bb818).
+const WONDER_WINDOW: [[usize; 3]; 2] = [[6, 8, 7], [9, 0xb, 0xa]];
+const WONDER_WINDOW_OF: [usize; 5] = [1, 0, 1, 0, 1];
+/// The mark (FUN_1402f74a0(0, ..): SEQD 2 group 0, idle 1, out 2).
+const WONDER_MARK: [usize; 3] = [0, 2, 1];
+/// The title's anchor (0x1405bb788: flat groups in, out, idle).
+const WONDER_TITLE: [usize; 3] = [0x26, 0x28, 0x27];
+/// FUN_1402f6610(0, 2, 2, layout, 4, 4, 0): the glove.
+const WONDER_GLOVE: usize = 4;
+const WONDER_SEQD: usize = 2;
+
+pub fn wonders_messages() -> Vec<u16> {
+    let mut v = WONDER_NAMES.to_vec();
+    v.extend(WONDER_TEXTS.iter().flatten());
+    v
+}
+
+/// FUN_140315020 / FUN_140315100 / FUN_140314880 / FUN_140314c90: a
+/// read-only map. Left and Right walk five places (FUN_1402f8eb0(list,
+/// 0x40, 0x80)); the glove sits on the place and the title names it. Each
+/// wonder whose menu flag is set has its mark on the map. Decide opens a
+/// text window on the place's text (the found text where the mark is);
+/// moving or Cancel closes it, and Cancel with no window leaves.
+pub struct WondersMenu {
+    pub state: State,
+    messages: BTreeMap<u16, Vec<u8>>,
+    back: LayoutTask,
+    sprites: Sprites,
+    cursor: usize,
+    marks: [Option<Id>; 5],
+    /// The window and the wonder it shows (DAT_140bef130, DAT_1407445f8).
+    window: Option<(Id, usize)>,
+    glove: Option<Id>,
+    /// FUN_1402f5f70: the marks are laid and the list takes presses.
+    started: bool,
+    exit: bool,
+    pub sound_playing: bool,
+}
+
+impl WondersMenu {
+    pub fn open(
+        layout: &Layout,
+        state: State,
+        messages: BTreeMap<u16, Vec<u8>>,
+    ) -> (Self, Vec<u32>) {
+        let cursor = state.resume_cursor.unwrap_or(0).min(4);
+        let mut back = LayoutTask::new(layout, 0);
+        back.set_scene(0, Some(1));
+        (
+            Self {
+                state,
+                messages,
+                back,
+                sprites: Sprites::default(),
+                cursor,
+                marks: [None; 5],
+                window: None,
+                glove: None,
+                started: false,
+                exit: false,
+                sound_playing: false,
+            },
+            Vec::new(),
+        )
+    }
+
+    fn msg(&self, id: u16) -> Vec<u8> {
+        self.messages.get(&id).cloned().unwrap_or_default()
+    }
+
+    /// FUN_140314610: the window plays its out.
+    fn close_window(&mut self, seq: &data::sprite_sequence::Sequence) {
+        if let Some((w, k)) = self.window.take()
+            && self.sprites.alive(w)
+        {
+            let out = WONDER_WINDOW[WONDER_WINDOW_OF[k]][1];
+            self.sprites.close(seq, w, out);
+        }
+    }
+
+    /// FUN_140314880's decided row: the window on the wonder's text, the
+    /// found one where its mark is.
+    fn show_window(&mut self, seq: &data::sprite_sequence::Sequence, k: usize) {
+        if self
+            .window
+            .is_some_and(|(w, s)| s == k && self.sprites.alive(w))
+        {
+            return;
+        }
+        let found = usize::from(self.marks[k].is_some());
+        let bytes = self.msg(WONDER_TEXTS[found][k]);
+        let [i, _, idle] = WONDER_WINDOW[WONDER_WINDOW_OF[k]];
+        // FUN_140300790: the group's TextPositionX % 10 picks the
+        // alignment (1 centred, 2 right).
+        let align = match seq.groups.get(i).map(|g| g.text_position_x % 10) {
+            Some(1) => 2,
+            Some(2) => 1,
+            _ => 0,
+        };
+        match self.window.filter(|&(w, _)| self.sprites.alive(w)) {
+            Some((w, _)) => {
+                self.sprites.set(seq, w, i, Some(idle));
+                self.sprites.get_mut(w).text = Some(text(bytes, align));
+            }
+            None => {
+                let w = self.sprites.create(
+                    seq,
+                    PRIO_ROW,
+                    WONDER_SEQD,
+                    i,
+                    Some(idle),
+                    Some(text(bytes, align)),
+                );
+                self.window = Some((w, k));
+            }
+        }
+        if let Some((w, _)) = self.window {
+            self.window = Some((w, k));
+        }
+    }
+
+    fn start_exit(&mut self, seq: &data::sprite_sequence::Sequence) {
+        self.exit = true;
+        self.back.set_scene(2, None);
+        self.close_window(seq);
+        for m in self.marks.iter().flatten() {
+            if self.sprites.alive(*m) {
+                self.sprites.close(seq, *m, WONDER_MARK[1]);
+            }
+        }
+        if let Some(g) = self.glove.take() {
+            self.sprites.kill(g);
+        }
+    }
+
+    pub fn frame(&mut self, layout: &Layout, trig: u64, repeat: u64) -> Vec<u32> {
+        let mut sounds = Vec::new();
+        let Some(seq) = layout.sequences.get(WONDER_SEQD) else {
+            return sounds;
+        };
+        if !self.exit {
+            if self.back.scene != 1 {
+                // A press skips the opening.
+                if trig != 0 && self.back.scene == 0 {
+                    self.back.set_scene(1, None);
+                }
+            } else if !self.started {
+                for (k, &f) in WONDER_FLAG.iter().enumerate() {
+                    if f < 0 || self.state.flag(f) {
+                        let id = self.sprites.create(
+                            seq,
+                            PRIO_BADGE,
+                            WONDER_SEQD,
+                            WONDER_MARK[0],
+                            Some(WONDER_MARK[2]),
+                            None,
+                        );
+                        self.marks[k] = Some(id);
+                    }
+                }
+                self.started = true;
+            } else {
+                let before = self.cursor;
+                if repeat & LEFT != 0 && self.cursor > 0 {
+                    self.cursor -= 1;
+                } else if repeat & RIGHT != 0 && self.cursor + 1 < WONDER_ANCHOR.len() {
+                    self.cursor += 1;
+                }
+                if self.cursor != before {
+                    sounds.push(SOUND_CURSOR);
+                    self.close_window(seq);
+                } else if trig & DECIDE != 0 {
+                    sounds.push(SOUND_DECIDE);
+                    self.show_window(seq, self.cursor);
+                } else if trig & CANCEL != 0 {
+                    sounds.push(SOUND_BACK);
+                    if self.window.is_some() {
+                        self.close_window(seq);
+                    } else {
+                        self.start_exit(seq);
+                    }
+                } else if trig & START != 0 {
+                    sounds.push(SOUND_BACK);
+                    self.start_exit(seq);
+                }
+            }
+        }
+        self.back.update(layout, 1.);
+        self.place(layout);
+        if let Some(seq) = layout.sequences.get(WONDER_SEQD) {
+            self.sprites.update(seq);
+        }
+        sounds
+    }
+
+    /// The marks follow their place on the back's scene (in, out, idle), as
+    /// does the glove on the cursor's.
+    fn place(&mut self, layout: &Layout) {
+        let slot = match self.back.scene {
+            0 => 0,
+            2 => 1,
+            _ => 2,
+        };
+        let gone = self.exit && (self.back.dead || !self.back.player.alive());
+        if !self.exit
+            && self.started
+            && self.back.scene == 1
+            && self.glove.is_none_or(|g| !self.sprites.alive(g))
+            && let Some(seq) = layout.sequences.get(WONDER_SEQD)
+        {
+            self.glove =
+                Some(
+                    self.sprites
+                        .create(seq, PRIO_GLOVE, WONDER_SEQD, WONDER_GLOVE, None, None),
+                );
+        }
+        let mut laid: Vec<(Id, usize)> = self
+            .marks
+            .iter()
+            .enumerate()
+            .filter_map(|(k, m)| m.map(|m| (m, k)))
+            .collect();
+        if let Some(g) = self.glove {
+            laid.push((g, self.cursor));
+        }
+        for (id, k) in laid {
+            if !self.sprites.alive(id) {
+                continue;
+            }
+            if gone {
+                self.sprites.kill(id);
+                continue;
+            }
+            let at = anchor(layout, &self.back, WONDER_ANCHOR[k][slot]);
+            let sp = self.sprites.get_mut(id);
+            match at {
+                Some(a) => {
+                    sp.base = a.at;
+                    sp.multiplier[3] = a.color[3];
+                    sp.hidden = false;
+                }
+                None => sp.hidden = true,
+            }
+        }
+    }
+
+    pub fn done(&self) -> bool {
+        self.exit
+            && (self.back.dead || !self.back.player.alive())
+            && self.sprites.list.iter().all(|x| x.dead)
+    }
+
+    pub fn draw(&self, layout: &Layout, font: &Font) -> Vec<(Sheet, Vec<Quad>)> {
+        let m = Modifiers::default();
+        let mut out = Vec::new();
+        if !self.back.dead {
+            for (prop, player, origin) in self.back.player.visible(layout, [0, 0]) {
+                out.push((
+                    Sheet::Image(prop.texture),
+                    layout.sequences[prop.sequence].quads(player, origin, &m),
+                ));
+            }
+        }
+        // The title (FUN_1402f9bc0 at 0x7533): the place's name on its
+        // anchor, once the list is up.
+        if self.started
+            && let Some(a) = WONDER_TITLE
+                .iter()
+                .find_map(|&g| anchor(layout, &self.back, g))
+        {
+            let name = self.msg(WONDER_NAMES[self.cursor]);
+            let q = sprite_player::text_quads(
+                &name,
+                a.at,
+                TEXT_SIZE,
+                2,
+                0.,
+                [0.898, 0.898, 0.898, a.color[3]],
+                true,
+                font,
+            );
+            out.push((Sheet::Font, q.glyphs));
+        }
+        if let Some(seq) = layout.sequences.get(WONDER_SEQD) {
+            for (sheet, quads) in self.sprites.draw(seq, font) {
+                out.push((
+                    match sheet {
+                        sprite_player::Sheet::Art(i) => Sheet::Image(i),
+                        sprite_player::Sheet::Font => Sheet::Font,
+                        sprite_player::Sheet::Icon => Sheet::Icon,
+                    },
+                    quads,
+                ));
+            }
+        }
+        out
+    }
+}
+
 /// One of the world screens.
 pub enum Screen {
     Rows(Box<RowMenu>),
     Ship(Box<ShipMenu>),
     Pages(Box<PagesMenu>),
+    Wonders(Box<WondersMenu>),
 }
 
 impl Screen {
@@ -2154,6 +2480,7 @@ impl Screen {
             Self::Rows(m) => m.frame(layout, trig, repeat),
             Self::Ship(m) => m.frame(layout, trig, repeat),
             Self::Pages(m) => m.frame(layout, trig, repeat),
+            Self::Wonders(m) => m.frame(layout, trig, repeat),
         }
     }
 
@@ -2162,6 +2489,7 @@ impl Screen {
             Self::Rows(m) => m.done(),
             Self::Ship(m) => m.done(),
             Self::Pages(m) => m.done(),
+            Self::Wonders(m) => m.done(),
         }
     }
 
@@ -2170,6 +2498,7 @@ impl Screen {
             Self::Rows(m) => m.draw(layout, font),
             Self::Ship(m) => m.draw(layout, font),
             Self::Pages(m) => m.draw(layout, font),
+            Self::Wonders(m) => m.draw(layout, font),
         }
     }
 
@@ -2178,6 +2507,7 @@ impl Screen {
             Self::Rows(m) => &m.state,
             Self::Ship(m) => &m.state,
             Self::Pages(m) => &m.state,
+            Self::Wonders(m) => &m.state,
         }
     }
 
@@ -2210,6 +2540,7 @@ impl Screen {
             Self::Rows(m) => m.sound_playing,
             Self::Ship(m) => m.sound_playing,
             Self::Pages(m) => m.sound_playing,
+            Self::Wonders(m) => m.sound_playing,
         }
     }
 }
