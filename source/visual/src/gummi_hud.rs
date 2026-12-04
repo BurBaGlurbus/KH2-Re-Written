@@ -37,12 +37,17 @@
 //!   the picture's own alpha (its colour's alpha / 128). The parts stay
 //!   until the next step or the HUD's end.
 //!
+//! - The close (FUN_140211820 at the goal, the flight's phase 0xe): MEDAL,
+//!   SCORE and GAUGE go to state 3, which runs no frame and gives each part
+//!   a fade (FUN_1401f38f0(part, 20)): its alpha (+0x1c0) falls by a
+//!   twentieth of what it was each tick, to 0 (FUN_1401f33e0). RANK's
+//!   state 3 releases its parts at once (FUN_140232eb0).
+//!
 //! [Not built] MENU_GAUGE's row of 0x1b parts (one per FUN_1401f8140(·, 4),
 //! lit 0x1a by a count, or all 0x19), its SEQD 2 part (FUN_1401ffad0's
-//! 1..8) and its 0x1d part with a text (FUN_140225e00); MENU_RANK, MENU_ITEM,
+//! 1..8) and its 0x1d part with a text (FUN_140225e00); MENU_ITEM,
 //! MENU_SWORDCOMBO, MENU_ITEMLIST and MENU_ADVICE; the goal task's HUD
-//! (FUN_140231aa0) and the HUD's close (state 3: FUN_1401f38f0 over 20
-//! ticks).
+//! (FUN_140231aa0).
 use crate::circle_mask::CircleMask;
 use crate::field_command_menu::Font;
 use crate::sprite_player::{Id, Sprites};
@@ -68,6 +73,8 @@ const RANK: usize = 6;
 const GAUGE_SHIFT: f32 = 85.;
 /// DAT_1405b5330 / DAT_1405b5720: the ship's corner under the gauge.
 const GAUGE_CORNER: [f32; 2] = [120., 70.];
+/// DAT_1405b5738: the close's fade, in ticks.
+const CLOSE_TICKS: f32 = 20.;
 /// DAT_1406239f8: the trailing bar's ease a frame.
 const LAG_EASE: f32 = 0.1;
 /// FUN_140241d10: the masks' square.
@@ -162,6 +169,9 @@ pub struct FlightHud {
     rank: Option<RankShow>,
     /// The rank steps already shown.
     rank_seen: u32,
+    /// Once closed: each part's list, the part and its fade a tick
+    /// (+0x1c4).
+    closing: Option<Vec<(usize, Id, f32)>>,
 }
 
 fn g(seq: &Sequence, group: usize) -> Option<&data::sprite_sequence::AnimationGroup> {
@@ -402,9 +412,50 @@ impl FlightHud {
         }
     }
 
+    /// FUN_140211820: the HUD's close. The rank's parts go at once; every
+    /// other part fades from its alpha to 0 over 20 ticks.
+    pub fn close(&mut self) {
+        if self.closing.is_some() {
+            return;
+        }
+        if let Some(r) = self.rank.take() {
+            let list = self.list(RANK);
+            for id in [r.banner, r.picture].into_iter().chain(r.number) {
+                list.kill(id);
+            }
+        }
+        let mut fades = Vec::new();
+        for (k, list) in self.sprites.iter().enumerate() {
+            for (i, s) in list.list.iter().enumerate() {
+                if !s.dead {
+                    fades.push((k, Id(i), s.multiplier[3] / CLOSE_TICKS));
+                }
+            }
+        }
+        self.closing = Some(fades);
+    }
+
+    pub fn closed(&self) -> bool {
+        self.closing.is_some()
+    }
+
     /// One HUD frame (FUN_1402341c0, FUN_140235030), with the ship's field
-    /// offset for the fade.
+    /// offset for the fade. Once closed, the parts only play and fade
+    /// (FUN_1401f33e0).
     pub fn tick(&mut self, seqs: &[Sequence], n: &Numbers, ship: [f32; 2], dt: f32) {
+        if let Some(fades) = self.closing.take() {
+            for (k, s) in self.sprites.iter_mut().enumerate() {
+                if let Some(seq) = seqs.get(k) {
+                    s.update(seq);
+                }
+            }
+            for &(k, id, step) in &fades {
+                let s = self.sprites[k].get_mut(id);
+                s.multiplier[3] = (s.multiplier[3] - dt * step).max(0.);
+            }
+            self.closing = Some(fades);
+            return;
+        }
         if self.medal.is_none() {
             self.build(seqs);
         }

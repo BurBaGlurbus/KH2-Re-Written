@@ -43,6 +43,14 @@ pub fn tick(flight: Res<Flight>, mut hud: ResMut<Hud>) {
     let Some(menu) = menu.as_ref() else {
         return;
     };
+    // The flight's phase 0xe (the goal reached) closes the HUD.
+    if f.goal.is_some() && !hud.closed() {
+        hud.close();
+        println!(
+            "{}",
+            serde_json::json!({"event":"gummi_hud_close","tick":f.tick})
+        );
+    }
     let n = Numbers {
         medal_value: f.medal.value,
         medal_tens: f.medal.tens,
