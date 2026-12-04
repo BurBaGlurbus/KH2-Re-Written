@@ -599,8 +599,14 @@ pub struct Sysobj {
     pub class_flags: u32,
     /// +0x8c8 bit 5: the scissoring draw state (`obj_set_scissoring`).
     pub scissoring: bool,
-    /// +0x7e9..+0x7eb: the stealth colour (`obj_set_stealth_color`).
+    /// +0x7e9..+0x7eb: the stealth colour (`obj_set_stealth_color`): bytes
+    /// 1..3 of the object's draw record at +0x7b8, 0x80 each from
+    /// FUN_14019e060 (FUN_1403b3200).
     pub stealth_color: [u8; 3],
+    /// The parts (mesh-group part numbers) drawn as stealth: the mesh-group
+    /// flag 4 that `obj_set_stealth` sets (FUN_1401c2990), bit `n` for part
+    /// `n`.
+    pub stealth_parts: u32,
     /// +0xd1c: the medal count (`obj_set_medal`, `obj_get_medal`).
     pub medal: i32,
     /// +0xd20: the presents it carries (Halloween Town; spawn byte +0x31,
@@ -1006,7 +1012,8 @@ impl Sysobj {
             state_flags: 0,
             class_flags: class_flag::ENEMY | class_flag::BATTLE,
             scissoring: false,
-            stealth_color: [0; 3],
+            stealth_color: [0x80; 3],
+            stealth_parts: 0,
             medal: 0,
             presents: 0,
             hitback: [0.; 4],

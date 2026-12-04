@@ -3071,6 +3071,10 @@ impl ScriptBrain {
     pub fn part_tint(&self, group: u8) -> [f32; 4] {
         self.object.sys.part_tint(group)
     }
+    /// See [`enemy::sysobj::Sysobj::stealth_tint`].
+    pub fn stealth_tint(&self, group: u8) -> Option<[f32; 3]> {
+        self.object.sys.stealth_tint(group)
+    }
     /// See [`super::enemy_battle::Brain::shown`].
     pub fn shown(&self) -> (f32, bool) {
         let s = &self.object.sys;

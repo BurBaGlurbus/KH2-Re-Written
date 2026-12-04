@@ -28,6 +28,8 @@ pub struct GalleryRoot(pub u64);
 pub struct GalleryPart {
     /// The colour and alpha last given to the part's material.
     shown: [f32; 4],
+    /// The stealth colour last given to it (w 0 when not stealth).
+    stealth: Vec4,
     actor: u64,
     ordinal: usize,
     revision: u64,
@@ -987,6 +989,7 @@ fn summon(
                 ordinal,
                 revision: 0,
                 shown: [1.; 4],
+                stealth: Vec4::ZERO,
             });
         }
     }
@@ -1612,32 +1615,49 @@ pub fn present(
         Visibility::Inherited
     };
     for (entity, mut part, mesh, mut visibility, material) in &mut parts {
-        visibility.set_if_neq(model_visibility);
         // The object's alpha (+0xa08), scripts' fades and frame events 0x17
         // and 0x18, and its mesh group's colour (+0xac4). A part is opaque
-        // again once the fades have run out.
-        let shown = gallery
-            .actors
-            .iter()
-            .find(|a| a.id == part.actor)
-            .map_or([1.; 4], |a| {
-                let Some(b) = a.battle.as_ref() else {
-                    return [1., 1., 1., a.made_shown.0];
-                };
-                let group = a.kind.model.parts[part.ordinal].mesh_group;
-                let [r, g, b2, t] = b.brain.part_tint(group);
-                [r, g, b2, t * b.brain.shown().0]
-            });
-        if part.shown != shown {
+        // again once the fades have run out. A group `obj_set_stealth` marked
+        // is drawn only as stealth, and not while its part is fully faded
+        // (FUN_1401d1730's part-alpha test).
+        let (shown, stealth) =
+            gallery
+                .actors
+                .iter()
+                .find(|a| a.id == part.actor)
+                .map_or(([1.; 4], None), |a| {
+                    let Some(b) = a.battle.as_ref() else {
+                        return ([1., 1., 1., a.made_shown.0], None);
+                    };
+                    let group = a.kind.model.parts[part.ordinal].mesh_group;
+                    let [r, g, b2, t] = b.brain.part_tint(group);
+                    (
+                        [r, g, b2, t * b.brain.shown().0],
+                        b.brain.stealth_tint(group),
+                    )
+                });
+        let stealth = stealth.map_or(Vec4::ZERO, |[r, g, b]| Vec4::new(r, g, b, 1.));
+        visibility.set_if_neq(if stealth.w > 0. && shown[3] <= 0. {
+            Visibility::Hidden
+        } else {
+            model_visibility
+        });
+        // An event's fog change rebuilds the extension (cutscene.rs).
+        let stale = materials
+            .get(material.0.id())
+            .is_some_and(|m| m.extension.stealth != stealth);
+        if part.shown != shown || part.stealth != stealth || stale {
             part.shown = shown;
+            part.stealth = stealth;
             if let Some(mut m) = materials.get_mut(material.0.id()) {
                 let [r, g, b, a] = shown;
                 m.base.base_color = Color::srgba(r, g, b, a);
-                m.base.alpha_mode = if a < 1. {
+                m.base.alpha_mode = if a < 1. || stealth.w > 0. {
                     AlphaMode::Blend
                 } else {
                     AlphaMode::Opaque
                 };
+                m.extension.stealth = stealth;
             }
         }
         // A skinned part's vertices stay put; a see-through one still sorts

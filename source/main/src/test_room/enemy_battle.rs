@@ -271,6 +271,14 @@ impl Brain {
             _ => [1.; 4],
         }
     }
+    /// The stealth colour of mesh group `group` while `obj_set_stealth` has
+    /// it drawn as stealth.
+    pub fn stealth_tint(&self, group: u8) -> Option<[f32; 3]> {
+        match self {
+            Self::Script(a) => a.stealth_tint(group),
+            _ => None,
+        }
+    }
     pub fn scale_y(&self) -> f32 {
         match self {
             Self::Script(a) => a.scale_y(),

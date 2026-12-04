@@ -79,6 +79,33 @@ impl Sysobj {
         r.fade.start(from, 0., ticks);
     }
 
+    /// 1:194 / 1:195 (FUN_1401a8990 / FUN_1401a85e0 through the model's
+    /// FUN_1401c2990 / FUN_1401c2760): mesh-group flag 4 on or off for every
+    /// group whose part number (`word >> 6 & 0x1f`) is `part`, or for all
+    /// groups when `part` is -1.
+    pub fn set_stealth(&mut self, part: u32, on: bool) {
+        let mask = match part {
+            u32::MAX => u32::MAX,
+            0..32 => 1 << part,
+            _ => 0,
+        };
+        if on {
+            self.stealth_parts |= mask;
+        } else {
+            self.stealth_parts &= !mask;
+        }
+    }
+
+    /// The stealth colour of a part drawn as stealth, as multipliers
+    /// (0x80 = 1.0), or `None`. FUN_1401d1730 draws such a group without its
+    /// texture: the frame under it at its own screen place, coloured by the
+    /// draw record's +0x31..+0x33 with alpha 0x80. FUN_1401d0320 leaves it
+    /// out of the model's own draw.
+    pub fn stealth_tint(&self, part: u8) -> Option<[f32; 3]> {
+        (self.stealth_parts >> (part & 31) & 1 != 0)
+            .then(|| self.stealth_color.map(|c| f32::from(c) / 128.))
+    }
+
     /// FUN_14040f020's walk, once a frame: a record whose running fade has
     /// reached nothing is freed.
     pub(super) fn step_part_colors(&mut self, frame_time: f32) {

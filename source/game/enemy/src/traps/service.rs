@@ -374,8 +374,6 @@ forward_traps! {
     event_layer_off = "event_layer_off", None, None, None;
     event_layer_on = "event_layer_on", None, None, None;
     obj_star = "obj_star", Some(0), None, None;
-    set_stealth = "obj_set_stealth", Some(0), None, None;
-    reset_stealth = "obj_reset_stealth", Some(0), None, None;
     disable_occ = "obj_disable_occ", Some(0), None, None;
     enable_occ = "obj_enable_occ", Some(0), None, None;
     disable_occ_bone = "obj_disable_occ_bone", Some(0), None, None;
@@ -1161,6 +1159,21 @@ fn set_parts_color(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Re
     let id = ctx.sys_of_ai(m, args[0].value)?;
     let (mask, color, ticks) = (args[1].value, args[2].value, args[3].as_float());
     ctx.object(id)?.sys.set_parts_color(mask, color, ticks);
+    Ok(())
+}
+
+/// 1:194 FUN_14042cbd0 -> FUN_1401a8990: the part's mesh groups are drawn
+/// as stealth.
+fn set_stealth(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    ctx.object(id)?.sys.set_stealth(args[1].value, true);
+    Ok(())
+}
+
+/// 1:195 FUN_14042cc00 -> FUN_1401a85e0.
+fn reset_stealth(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    ctx.object(id)?.sys.set_stealth(args[1].value, false);
     Ok(())
 }
 
