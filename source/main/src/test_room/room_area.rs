@@ -194,7 +194,8 @@ pub struct AreaRes {
     pub talk_npc: Option<usize>,
     pub was_talking: bool,
     /// Group points (object indexes) whose zone Sora stood in this tick,
-    /// for `area_enemies` to spawn (FUN_1403fe6f0).
+    /// for `area_enemies` to spawn (FUN_1403fe6f0), and the streaming
+    /// points (type 9, FUN_1404000a0) likewise.
     pub groups: Vec<usize>,
 }
 

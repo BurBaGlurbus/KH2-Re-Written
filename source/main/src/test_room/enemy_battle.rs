@@ -936,16 +936,23 @@ pub fn supported(e: &Entry) -> bool {
 /// `KH2RW_FIELD_GIMMICKS=<model>[,<model>...]|all` [Test]: the field rooms'
 /// gimmick objects (types 8, 13, 23: `F_` models) of these models take part
 /// as the objects of a boss's fight do. Off by default while each type is
-/// checked.
+/// checked; [`CHECKED_GIMMICKS`] are on.
 pub fn field_gimmick(model: &str) -> bool {
+    let name = model.trim_end_matches('\0');
+    if CHECKED_GIMMICKS.contains(&name) {
+        return true;
+    }
     let Some(list) = visual::env::var("KH2RW_FIELD_GIMMICKS") else {
         return false;
     };
-    let name = model.trim_end_matches('\0');
     list.split(',')
         .map(str::trim)
         .any(|m| m == "all" || m.eq_ignore_ascii_case(name))
 }
+
+/// The gimmick objects that take part without `KH2RW_FIELD_GIMMICKS`: the
+/// Light Cycle track's walls, which its streaming points make (T1174).
+const CHECKED_GIMMICKS: &[&str] = &["F_TR100"];
 
 static BOSS_FIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

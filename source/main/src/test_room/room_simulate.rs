@@ -978,6 +978,10 @@ fn field_after_step(
                         "point":id,"probe":probe.position}));
                 }
                 a.groups.push(object);
+            } else if let ::area::Request::Stream { object } = request {
+                // The streaming points share the group list; `area_enemies`
+                // tells them by their kind.
+                a.groups.push(object);
             } else if let ::area::Request::CyclePrompt { mask, show } = request {
                 game.world_signals.cycle_prompt.ask(mask, show);
             } else if let ::area::Request::Signal { signal, id } = request {

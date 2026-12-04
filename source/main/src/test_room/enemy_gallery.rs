@@ -622,6 +622,21 @@ impl EnemyGallery {
         self.status = "Inspection actor removed".into();
     }
 
+    /// The actor with spawn serial `serial` leaves (a streaming point takes
+    /// it away: its class's vt+0x38). Returns its id.
+    pub fn remove_serial(&mut self, serial: u16) -> Option<u64> {
+        let index = self.actors.iter().position(|a| a.spawn_serial == serial)?;
+        let actor = self.actors.remove(index);
+        self.pending.retain(
+            |request| !matches!(request, Request::Motion { actor: id, .. } if *id == actor.id),
+        );
+        self.garbage.push((actor.id, actor.root));
+        if self.selected == Some(actor.id) {
+            self.selected = self.actors.last().map(|a| a.id);
+        }
+        Some(actor.id)
+    }
+
     /// The area's battle actors whose object is gone leave the list, as the
     /// engine frees them (FUN_1403bfd30: a leaving object whose fade ran out
     /// goes to its class's vt+0x38 and is marked for removal, `+0x120` bit

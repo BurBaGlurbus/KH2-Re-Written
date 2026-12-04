@@ -426,6 +426,74 @@ fn place(
     )
 }
 
+/// A streaming point (type 9, FUN_1404000a0) Sora stands in: its entities
+/// ahead and near are made, those behind or far are taken away and leave the
+/// made list (FUN_1403ffd90 forgets a living object as it goes), so they can
+/// come again. Only tr02, the Light Cycle track, has such points: F_TR100,
+/// F_TR110, F_TR120 and F_TR130, which stand as the room's gimmick objects
+/// do (`enemy_battle::supported`).
+fn stream(
+    game: &mut Game,
+    gallery: &mut enemy_gallery::EnemyGallery,
+    state: &mut AreaEnemies,
+    area: &mut AreaRes,
+    object: usize,
+    tick: u64,
+) {
+    let probe = crate::area::probe(
+        Vec3::from_array(game.sora.player.position),
+        game.sora.player.yaw,
+        None,
+        false,
+    );
+    let wanted = {
+        let census = Census {
+            gallery,
+            listed: &mut state.listed,
+            source: &area.source,
+        };
+        let at = |serial: u16| {
+            gallery
+                .actors
+                .iter()
+                .find(|a| a.spawn_serial == serial)
+                .map(|a| {
+                    let p = a
+                        .battle
+                        .as_ref()
+                        .map_or(a.position, |b| Vec3::from_array(b.brain.position()));
+                    [p.x, -p.y, -p.z]
+                })
+        };
+        area.current.state.stream(object, &probe, at, &census)
+    };
+    let mut removed = Vec::new();
+    for serial in wanted.remove {
+        if let Some(id) = gallery.remove_serial(serial) {
+            state.listed.remove(serial);
+            removed.push((serial, id));
+        }
+    }
+    let world = area.current.world;
+    let mut made = Vec::new();
+    for s in &wanted.make {
+        if let Some(p) = place(gallery, s, None, game.sephiroth, world) {
+            list(
+                &mut state.listed,
+                &area.source,
+                s.entity.object,
+                s.entity.serial,
+            );
+            made.push(p);
+        }
+    }
+    if !made.is_empty() || !removed.is_empty() {
+        game.event(serde_json::json!({"event":"area_stream","tick":tick,
+            "point":area.current.state.objects[object].point.id,"made":made,
+            "removed":removed,"actors":gallery.actors.len()}));
+    }
+}
+
 /// `KH2RW_FIELD_GIMMICKS` [Test]: each gimmick actor's place, motion and
 /// fault every 60 frames, to see which of them move (#164's riding check).
 fn gimmick_trace(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, tick: u64) {
@@ -744,6 +812,16 @@ pub fn tick(
     let groups = std::mem::take(&mut area.groups);
     let area = &mut *area;
     for object in groups {
+        if area
+            .current
+            .state
+            .objects
+            .get(object)
+            .is_some_and(|o| o.point.kind == 9)
+        {
+            stream(&mut game, &mut gallery, &mut state, area, object, tick);
+            continue;
+        }
         let made = {
             let mut census = Census {
                 gallery: &gallery,

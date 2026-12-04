@@ -24,6 +24,11 @@ pub fn wrap(a: f32) -> f32 {
     }
 }
 
+/// FUN_14013fd20: `a - b`.
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
 /// FUN_1403b7470: yaw → forward (sin, 0, cos).
 pub fn forward(yaw: f32) -> [f32; 3] {
     let a = wrap(yaw);
@@ -121,6 +126,28 @@ pub enum Request {
     /// instead of being offered for a turn (bit 1). Asked again every frame
     /// the player stays inside.
     CyclePrompt { mask: u32, show: bool },
+    /// Type 9 (FUN_1403fe320 case 8 -> FUN_1404000a0): the player is in a
+    /// streaming point's zone; the host runs [`Area::stream`] for object
+    /// `object`.
+    Stream { object: usize },
+}
+
+/// FUN_1404000a0's DAT_1405c9ef4: the least the facing may agree with the way
+/// to an entity (the cosine of about 134 degrees) for it to be made, and the
+/// most for a made one standing past [`STREAM_KEEP`] to go.
+pub const STREAM_FACING: f32 = -0.7;
+/// DAT_140623c08: a made entity this near (the larger of its x and z
+/// distances) stays whichever way the player faces.
+pub const STREAM_KEEP: f32 = 1000.;
+
+/// What [`Area::stream`] asks for.
+#[derive(Clone, Debug, Default)]
+pub struct Stream {
+    /// The entities to make (FUN_1403fe590).
+    pub make: Vec<Spawn>,
+    /// The serials of the made entities to take away (the object's vtable
+    /// +0x38).
+    pub remove: Vec<u16>,
 }
 
 /// Where FUN_1403fe6f0 makes a group entity (its spawn argument).
@@ -385,6 +412,65 @@ impl Area {
         }
     }
 
+    /// FUN_1404000a0 for streaming point `index` (type 9), the player at
+    /// `player`. The point's +0x1c float is its reach: an entity is near when
+    /// the larger of its x and z distances from the player is within it.
+    /// - An entity not made (`position(serial)` is `None`) and not on the
+    ///   made list is made when it is near (strictly) and the facing agrees
+    ///   with the way to it (the normalized 3D difference) by more than
+    ///   [`STREAM_FACING`].
+    /// - A made one is taken away when it is not near, or when it is past
+    ///   [`STREAM_KEEP`] with the facing agreeing by less than
+    ///   [`STREAM_FACING`].
+    pub fn stream(
+        &self,
+        index: usize,
+        player: &PlayerProbe,
+        position: impl Fn(u16) -> Option<[f32; 3]>,
+        census: &dyn Census,
+    ) -> Stream {
+        let mut out = Stream::default();
+        let Some(o) = self.objects.get(index) else {
+            return out;
+        };
+        let reach = f32::from_bits(o.point.header_word());
+        let facing = forward(player.yaw);
+        let toward = |d: [f32; 3]| {
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            if len > 0. {
+                (d[0] * facing[0] + d[1] * facing[1] + d[2] * facing[2]) / len
+            } else {
+                0.
+            }
+        };
+        for e in &o.point.entities {
+            match position(e.serial) {
+                None => {
+                    if census.listed(e.serial) {
+                        continue;
+                    }
+                    let d = sub(e.position, player.position);
+                    if d[0].abs().max(d[2].abs()) < reach && toward(d) > STREAM_FACING {
+                        out.make.push(Spawn {
+                            set: o.set,
+                            point: index,
+                            entity: e.clone(),
+                            yaw: wrap(PI - e.rotation[1]),
+                        });
+                    }
+                }
+                Some(at) => {
+                    let d = sub(at, player.position);
+                    let far = d[0].abs().max(d[2].abs());
+                    if far > reach || (far > STREAM_KEEP && toward(d) < STREAM_FACING) {
+                        out.remove.push(e.serial);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// The player entity this entrance uses, if any: the party leader, the
     /// Light Cycle's rider, or on the world map the cursor (FUN_140393f50
     /// sub-kind 2 creates it as the player-class worldmap::Player).
@@ -446,6 +532,13 @@ impl Area {
                 if o.point.kind == 2 {
                     o.triggered = true;
                     out.push(Request::Group { object: index });
+                    break;
+                }
+                // Type 9 (case 8) streams its entities (FUN_1404000a0) and
+                // returns 1.
+                if o.point.kind == 9 {
+                    o.triggered = true;
+                    out.push(Request::Stream { object: index });
                     break;
                 }
                 let (stop, req) = hit(o, zi, player, current_world, &blocked);
@@ -634,8 +727,8 @@ fn hit(
                 }),
             )
         }
-        // Types 2, 6 and 9 (respawns, battle zones, region ids) are not
-        // modelled yet.
+        // Type 6 (battle zones) is not modelled yet; types 2 and 9 are
+        // handled before.
         _ => (true, None),
     }
 }
