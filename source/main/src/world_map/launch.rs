@@ -224,13 +224,18 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         story.push(DEFAULT_STORY);
     }
     // A save's clock, and the world the player left (FUN_140154e20 keeps it
-    // as the entrance).
+    // as the entrance). A save on the map itself enters at its own entrance
+    // (a route's, 13..=21, after the Gummi menu or a flight: FUN_140153160).
+    let mut map_entrance = None;
     if let Some(image) = &load_image {
         use save::slots::field as save_field;
         let p = save::state::Persistent::read(image);
         play_time = p.play_frames;
         world_times = p.world_frames;
         let world = image.u8_at(save_field::WORLD);
+        if world == world_state::WORLD_MAP {
+            map_entrance = Some(image.u8_at(save_field::ENTRANCE));
+        }
         let left = if world == world_state::WORLD_MAP {
             world_state::WORLD_MAP_ENTRANCES
                 .iter()
@@ -254,7 +259,10 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
     eprintln!("Validating the selected KH2FM source, then loading the world map...");
     source.verify_session()?;
     let from_world = ::area::progress::world_index(&from).ok_or("unknown world code")?;
-    let target = world_state::world_map_entry(from_world);
+    let target = map_entrance.map_or_else(
+        || world_state::world_map_entry(from_world),
+        |e| world_state::Target::at(world_state::WORLD_MAP, 0, e),
+    );
     let mut src = AreaSource::open(Arc::clone(&source), &story)?;
     if let Some(image) = &load_image {
         crate::test_room::game_save::apply_progress(src.progress_mut(), image);
@@ -510,6 +518,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         gummi_result: None,
         gummi_list: None,
         flight: None,
+        reenter: None,
         gummi_return,
         launch: (args[0].clone(), args[1].clone(), launch),
         jump: None,

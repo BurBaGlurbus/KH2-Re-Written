@@ -260,10 +260,13 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
             return true;
         }
         if choice
-            != Some(visual::gummi_menu::Choice::Top(
+            == Some(visual::gummi_menu::Choice::Top(
                 ::gummi::menu::TopChoice::WorldMap,
             ))
         {
+            // FUN_14024e4e0's Yes -> FUN_140153160: the world map area again.
+            wm.reenter = Some(route);
+        } else {
             wm.jump = Some(world_state::Target::NONE);
         }
     }

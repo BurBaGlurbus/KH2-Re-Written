@@ -92,8 +92,8 @@ mod setup;
 use setup::{apply_draw_groups, apply_world_state, setup, setup_ui};
 mod world_landing;
 use world_landing::{
-    FieldHandoff, LandingAhead, landing_ahead, landing_image, landing_tick, start_field,
-    start_flight,
+    FieldHandoff, LandingAhead, landing_ahead, landing_image, landing_tick, reenter_map,
+    start_field, start_flight,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -311,6 +311,9 @@ struct WorldMap {
     /// A flight chosen in mission select (route, level, EX): the world map
     /// ends and the flight part starts (`gummi_flight`).
     flight: Option<(u8, u8, bool)>,
+    /// The Gummi menu's World Map, answered Yes (route 1..=9): the world map
+    /// ends and opens again at the route's entrance (`reenter_map`).
+    reenter: Option<u8>,
     /// `--gummi-result <route>:<level>:<ex>:<score>:<medals>:<destroyed>:<rank>:<rank up>`:
     /// a flight's numbers, for the result panel as the map opens again.
     gummi_return: Option<[u32; 8]>,
@@ -1576,7 +1579,8 @@ fn finish(
     }
     // The jump (FUN_1403946d0 → FUN_140152990): the world map ends and,
     // given a field config to start from, the field opens at the target.
-    let jumped = (wm.jump.is_some() || wm.flight.is_some()) && wm.autoplay.is_none();
+    let jumped = (wm.jump.is_some() || wm.flight.is_some()) && wm.autoplay.is_none()
+        || wm.reenter.is_some() && (wm.autoplay.is_none() || crate::save_files::chain_test());
     let done = jumped
         || wm.autoplay.is_some()
             && wm.tick >= AUTOPLAY_END
@@ -1587,6 +1591,12 @@ fn finish(
         }
         if let Some((route, level, ex)) = wm.flight.filter(|_| wm.autoplay.is_none()) {
             println!("{}", start_flight(&wm, camp.0.as_ref(), route, level, ex));
+        }
+        if let Some(route) = wm
+            .reenter
+            .filter(|_| wm.autoplay.is_none() || crate::save_files::chain_test())
+        {
+            println!("{}", reenter_map(&wm, camp.0.as_ref(), route));
         }
         if let Some(t) = wm.jump {
             println!(
