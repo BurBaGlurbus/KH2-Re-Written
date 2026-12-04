@@ -150,7 +150,9 @@ impl Items {
             .and_then(|k| seq.groups.get(k))
             .map_or(14., |k| k.text_scale as f32);
         let mut t = Text::new(text, size);
-        t.align = 2;
+        // The item's text is centred both ways (FUN_140270800 and
+        // FUN_140270e80 set its alignment to 3).
+        t.align = 3;
         t.group_position = false;
         t.keep_rgb = false;
         let id = self.sprites(seq_index).create(
@@ -307,6 +309,14 @@ impl Items {
     fn kill(&mut self, k: usize) {
         let item = &self.list[k];
         self.sprites[item.seq].kill(item.id);
+    }
+
+    /// FUN_140271890: the text's alignment (FUN_1403aeed0's 0..5).
+    fn set_align(&mut self, k: usize, align: u8) {
+        let item = &self.list[k];
+        if let Some(t) = self.sprites[item.seq].get_mut(item.id).text.as_mut() {
+            t.align = align;
+        }
     }
 
     fn set_text(&mut self, k: usize, text: Vec<u8>) {
@@ -637,8 +647,12 @@ impl GummiMenu {
         }
         if rules::ex_available(&self.records[1], m.index) {
             let prompt = data.text(EX_TEXTS[usize::from(m.ex)]);
-            self.items
+            let k = self
+                .items
                 .open(layout, data, EX_PROMPT, None, prompt, false);
+            // FUN_140278240: this item's text is left-aligned
+            // (FUN_140271890 with 0).
+            self.items.set_align(k, 0);
         }
         m.info = (start..self.items.list.len()).collect();
     }
