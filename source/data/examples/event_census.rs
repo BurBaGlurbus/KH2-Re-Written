@@ -5,7 +5,9 @@
 //! its layout can be checked against the executable's handler. `--look`
 //! lists every look-at record (0x36) with its actor's name; `--dump <area>:<name>`
 //! prints one event's decoded records; `--list <hex>[,<hex>]` prints every
-//! decoded record of those opcodes with its event. Prints to
+//! decoded record of those opcodes with its event; `--texture-ranges` lists
+//! every event whose actors' motions hold range trigger 0x17 (a texture
+//! animation in place of the idle one) with how many. Prints to
 //! stdout only; nothing is written.
 //!
 //! cargo run -p data --release --example event_census --locked -- <Steam-root> <manifest> [--raw 1f] [--look] [--dump 02:204] [--list 0b] [--worlds tt,hb]
@@ -40,6 +42,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|i| args.get(i + 1))
         .and_then(|h| u16::from_str_radix(h.trim_start_matches("0x"), 16).ok());
     let look = args.iter().any(|a| a == "--look");
+    let texture_ranges = args.iter().any(|a| a == "--texture-ranges");
     // `--list 0b,0c`: the opcodes whose decoded records are printed.
     let list: Vec<u16> = args
         .iter()
@@ -73,6 +76,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Sub-records of 0x24 ReadAssets still kept raw, by opcode.
     let mut raw_loads: BTreeMap<u16, usize> = BTreeMap::new();
     let (mut events, mut undecodable) = (0usize, 0usize);
+    let mut range_motions_read = 0usize;
+    // Every range trigger's id in those motions, by records.
+    let mut range_kinds: BTreeMap<u8, usize> = BTreeMap::new();
     for world in &worlds {
         for area in 0..100 {
             let name = format!("ard/us/{world}{area:02}.ard");
@@ -128,6 +134,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
+                if texture_ranges {
+                    let (ranges, motions, read) =
+                        texture_range_count(&mut library, &decoded, &mut range_kinds);
+                    range_motions_read += read;
+                    if ranges > 0 {
+                        println!("texture-ranges {name} {label}: {ranges} in {motions} motions");
+                    }
+                }
                 // Walk the raw records alongside the decoded ones.
                 let mut at = 0;
                 let mut seen = std::collections::BTreeSet::new();
@@ -164,12 +178,78 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     println!("events {events}, undecodable {undecodable}");
+    if texture_ranges {
+        println!(
+            "texture-ranges: {range_motions_read} motions read; range triggers by id {range_kinds:?}"
+        );
+    }
     println!("opcode records events raw");
     for (opcode, (records, in_events, raw)) in counts {
         println!("{opcode:02x} {records} {in_events} {raw}");
     }
     println!("raw load sub-records: {raw_loads:?}");
     Ok(())
+}
+
+/// Range trigger 0x17 records in the event's motions, and how many of its
+/// motions hold one (`anm/us/<dir>/<actor>/<file>.anb`, as the event player
+/// reads them), and how many motions were read.
+fn texture_range_count(
+    library: &mut Library,
+    decoded: &[Command],
+    kinds: &mut BTreeMap<u8, usize>,
+) -> (usize, usize, usize) {
+    let mut actors = BTreeMap::new();
+    let mut motions = std::collections::BTreeSet::new();
+    for command in decoded {
+        match command {
+            Command::Loads { loads, .. } => {
+                for l in loads {
+                    match l {
+                        Load::Actor { actor, name, .. } => {
+                            actors.insert(*actor, name.clone());
+                        }
+                        Load::Motion { actor, name, .. } => {
+                            motions.insert((*actor, name.clone()));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Command::Actor { actor, name, .. } => {
+                actors.entry(*actor).or_insert_with(|| name.clone());
+            }
+            Command::Animation { actor, name, .. } => {
+                motions.insert((*actor, name.clone()));
+            }
+            _ => {}
+        }
+    }
+    let (mut ranges, mut with, mut read) = (0, 0, 0);
+    for (actor, script) in motions {
+        let Some(actor_name) = actors.get(&actor) else {
+            continue;
+        };
+        let Some((dir, file)) = script
+            .strip_prefix("anm_")
+            .and_then(|rest| rest.split_once('/'))
+        else {
+            continue;
+        };
+        let Ok(anb) = library.read(&format!("anm/us/{dir}/{actor_name}/{file}.anb")) else {
+            continue;
+        };
+        read += 1;
+        let entries = data::motion_trigger::inspect_anb(&anb).unwrap_or_default();
+        let mut n = 0;
+        for r in entries.iter().flat_map(|e| e.records.ranges.iter()) {
+            *kinds.entry(r.trigger).or_default() += 1;
+            n += usize::from(r.trigger == 0x17);
+        }
+        ranges += n;
+        with += usize::from(n > 0);
+    }
+    (ranges, with, read)
 }
 
 fn main() {
