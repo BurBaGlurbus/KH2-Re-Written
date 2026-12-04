@@ -214,6 +214,12 @@ impl SpecializedRenderPipeline for RefractionPipeline {
             fragment: Some(FragmentState {
                 shader: self.shader.clone(),
                 entry_point: Some("fragment".into()),
+                // An sRGB main texture: linear compositing (OpenGL).
+                shader_defs: if key.format.is_srgb() {
+                    vec!["SRGB_MAIN".into()]
+                } else {
+                    Vec::new()
+                },
                 targets: vec![Some(ColorTargetState {
                     format: key.format,
                     // ALPHA_1 0x44: (Cs - Cd) · As + Cd.
@@ -227,7 +233,6 @@ impl SpecializedRenderPipeline for RefractionPipeline {
                     }),
                     write_mask: ColorWrites::ALL,
                 })],
-                ..default()
             }),
             ..default()
         };

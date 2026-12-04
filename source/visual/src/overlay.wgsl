@@ -20,8 +20,9 @@ fn fragment(mesh: VertexOutput) -> @location(0) vec4<f32> {
 #endif
     c = clamp(c, vec4(0.0), vec4(1.0));
 #ifndef SRGB_OUTPUT
-    // Linear compositing: hand the blender linear values.
-    c = vec4(pow(c.rgb, vec3(2.2)), c.a);
+    // Linear compositing (OpenGL): hand the blender linear values, the exact
+    // sRGB decode that the target's encode inverts.
+    c = vec4(select(pow((c.rgb + 0.055) / 1.055, vec3(2.4)), c.rgb / 12.92, c.rgb <= vec3(0.04045)), c.a);
 #endif
     return c;
 }

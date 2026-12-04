@@ -31,5 +31,13 @@ fn vertex(in: Vertex) -> Output {
 @fragment
 fn fragment(in: Output) -> @location(0) vec4<f32> {
     let c = textureSample(frame, bilinear, in.uv);
+#ifdef SRGB_MAIN
+    // An sRGB main texture (OpenGL's linear compositing): the vertex colour
+    // scales the gamma values, as on the PC, and the blend gets linear ones.
+    let g = select(1.055 * pow(c.rgb, vec3<f32>(1.0 / 2.4)) - 0.055, c.rgb * 12.92, c.rgb <= vec3<f32>(0.0031308));
+    let rgb = clamp(g * in.colour.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(select(pow((rgb + 0.055) / 1.055, vec3<f32>(2.4)), rgb / 12.92, rgb <= vec3<f32>(0.04045)), in.colour.a);
+#else
     return vec4<f32>(c.rgb * in.colour.rgb, in.colour.a);
+#endif
 }

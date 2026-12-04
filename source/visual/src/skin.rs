@@ -169,9 +169,11 @@ fn place_joints(
 }
 
 /// Whether models are skinned on the GPU: on unless `KH2RW_CPU_SKIN` is set
-/// (the CPU path, for comparison runs).
+/// (the CPU path, for comparison runs), and off on OpenGL, where GPU-skinned
+/// Sora let the arena floor's lines show through his body (T1161; the CPU
+/// path draws him whole there).
 pub fn enabled() -> bool {
-    !crate::env::is_set("KH2RW_CPU_SKIN")
+    !crate::env::is_set("KH2RW_CPU_SKIN") && !crate::opengl::on()
 }
 
 pub struct SkinPlugin;

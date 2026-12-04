@@ -258,6 +258,10 @@ enum Kind {
 struct Key {
     kind: Kind,
     format: TextureFormat,
+    /// The scene's main texture is sRGB (linear compositing, OpenGL): the
+    /// stencil copy reads it back to gamma values and the add hands it
+    /// linear ones, so the blur runs on the PC's values.
+    srgb_main: bool,
 }
 
 #[derive(Resource)]
@@ -370,12 +374,16 @@ impl SpecializedRenderPipeline for GlowPipeline {
             fragment: Some(FragmentState {
                 shader: self.shader.clone(),
                 entry_point: Some(entry.into()),
+                shader_defs: if key.srgb_main {
+                    vec!["SRGB_MAIN".into()]
+                } else {
+                    Vec::new()
+                },
                 targets: vec![Some(ColorTargetState {
                     format: key.format,
                     blend,
                     write_mask,
                 })],
-                ..default()
             }),
             ..default()
         }
@@ -476,12 +484,22 @@ fn prepare(
 ) {
     for (entity, camera, target, glow) in &views {
         let format = target.main_texture_format();
-        let mut id =
-            |kind, format| pipelines.specialize(&pipeline_cache, &pipeline, Key { kind, format });
+        let srgb = format.is_srgb();
+        let mut id = |kind, format, srgb_main| {
+            pipelines.specialize(
+                &pipeline_cache,
+                &pipeline,
+                Key {
+                    kind,
+                    format,
+                    srgb_main,
+                },
+            )
+        };
         if copies_opaque(camera) {
             commands.entity(entity).remove::<GlowReset>();
         } else {
-            let reset = id(Kind::Reset, format);
+            let reset = id(Kind::Reset, format, false);
             commands.entity(entity).insert(GlowReset(reset));
         }
         let size = camera.physical_target_size.unwrap_or_default();
@@ -490,10 +508,10 @@ fn prepare(
             continue;
         }
         let (masked, copy, half, add) = (
-            id(Kind::Masked, TARGET),
-            id(Kind::Copy, TARGET),
-            id(Kind::Half, TARGET),
-            id(Kind::Add, format),
+            id(Kind::Masked, TARGET, srgb),
+            id(Kind::Copy, TARGET, false),
+            id(Kind::Half, TARGET, false),
+            id(Kind::Add, format, srgb),
         );
         let mut texture = |label, width, height| {
             cache.get(

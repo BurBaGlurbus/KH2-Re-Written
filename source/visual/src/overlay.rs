@@ -4,13 +4,13 @@
 //!
 //! Colour math follows the exe's sprite shaders: texture x vertex colour
 //! (vertex bytes / 128), clamped, blended in gamma space (the camera uses
-//! `CompositingSpace::Srgb`). SEQD blend 0 is alpha, 1 additive, 2
-//! subtractive (destination - source x alpha), as in the repo's gauge
-//! canvas.
+//! `CompositingSpace::Srgb`; linear on OpenGL, `effect_draw::compositing`).
+//! SEQD blend 0 is alpha, 1 additive, 2 subtractive (destination - source x
+//! alpha), as in the repo's gauge canvas.
 use crate::circle_mask::{CircleMask, Vertex};
 use bevy::{
     asset::{AssetEventSystems, AssetPath, RenderAssetUsages, embedded_asset, embedded_path},
-    camera::{CameraOutputMode, CompositingSpace, ScalingMode, visibility::RenderLayers},
+    camera::{CameraOutputMode, ScalingMode, visibility::RenderLayers},
     core_pipeline::tonemapping::{DebandDither, Tonemapping},
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
     mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology},
@@ -696,7 +696,7 @@ fn camera(settings: CameraSettings) -> impl Bundle {
         Msaa::Off,
         Tonemapping::None,
         DebandDither::Disabled,
-        CompositingSpace::Srgb,
+        crate::effect_draw::compositing(),
         RenderLayers::layer(LAYER),
         Projection::Orthographic(OrthographicProjection {
             // Layout units are not square: 682.67 x 416 fills the 16:9
