@@ -30,6 +30,14 @@ const MODEL_PLACEHOLDER: usize = 16;
 /// The `pause.2ld` layout's centre anchor (the group 10 prop's translate)
 /// the list and the model hang from.
 pub const ANCHOR: [f32; 2] = [256., 216.];
+/// How far below the anchor the rows of a list with a 3D model (the game
+/// over's) sit, in layout units. [Rewrite] matched to burba's 1920x1080
+/// capture of the installed game (Continue's box centred at y 739 of 1080,
+/// Load Game's at 822): the rows stack about y 316, under the model, not
+/// about the group 10 prop's 216. `FUN_14031db80` alone gives 216 (every
+/// header item it stacks has a UiPadding of 0); where the exe adds the
+/// rest was not found.
+pub const MODEL_LIST_DROP: f32 = 100.;
 /// The system font height of a list item (the group's TextScale is 0).
 const TEXT_SIZE: f32 = 15.;
 
@@ -154,6 +162,7 @@ impl Menu {
         }
         let pitch = seq.groups[ROW_IDLE].ui_padding as f32;
         let n = self.results.len();
+        let drop = if self.with_model { MODEL_LIST_DROP } else { 0. };
         for i in 0..n {
             let mut text = Text::new(self.texts[i].clone(), TEXT_SIZE);
             // Centred on the box: the group's light position (70) is the
@@ -170,7 +179,7 @@ impl Menu {
             );
             let s = self.sprites.get_mut(id);
             s.base = ANCHOR;
-            s.offset = [0., -(pitch * n as f32) / 2. + pitch * i as f32];
+            s.offset = [0., drop - (pitch * n as f32) / 2. + pitch * i as f32];
             self.rows.push(id);
         }
     }
