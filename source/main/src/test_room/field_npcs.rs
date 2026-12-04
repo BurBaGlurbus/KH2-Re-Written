@@ -126,7 +126,10 @@ pub fn field_npc_tick(
             .npcs
             .iter()
             .find(|n| {
-                n.alive && n.talk != 0 && n.reaction == 0x1f && wanted.is_none_or(|w| n.talk == w)
+                n.alive
+                    && n.talk != 0
+                    && talk_command(&game, n.reaction)
+                    && wanted.is_none_or(|w| n.talk == w)
             })
             .or_else(|| current.npcs.iter().find(|n| n.alive))
     {
@@ -134,6 +137,7 @@ pub fn field_npc_tick(
     }
     let sora = Vec3::from_array(game.sora.player.position);
     let talking = talk.active.is_some();
+    let talks = |command: u16| talk_command(&game, command);
     if *was_talking
         && !talking
         && let Some(i) = *talk_npc
@@ -147,7 +151,7 @@ pub fn field_npc_tick(
         for (i, n) in current.npcs.iter().enumerate() {
             if !n.alive
                 || n.talk == 0
-                || n.reaction != 0x1f
+                || !talks(n.reaction)
                 || !current.scripts.contains_key(&n.talk)
             {
                 continue;
@@ -691,6 +695,18 @@ pub fn talk_camera(talk: &Talk, player: Vec3) -> (Vec3, Vec3) {
     (centre + toward * s.radius + Vec3::Y * s.height, centre)
 }
 
+/// Whether a townsperson's spawn command starts a talk: the dispatcher's
+/// case 0x1f (FUN_1403a8b10 → FUN_140401410), "Talk" itself and the
+/// commands run as it, such as Day 3's "Take It" (558).
+fn talk_command(game: &Game, command: u16) -> bool {
+    command == 0x1f
+        || game
+            .reaction_commands
+            .as_ref()
+            .and_then(|c| c.rows.get(&command))
+            .is_some_and(|r| r.exec == 0x1f)
+}
+
 /// One frame of field talk: the NPC's idle, the reaction-command test
 /// (FUN_140407de0 / FUN_1404088f0), and while talking the script
 /// (FUN_1403ecb60), its windows and Sora turning toward the NPC.
@@ -702,10 +718,12 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
     // Talk taken from the reaction slot this tick (reaction_command.rs: the
     // NPC's sphere, cmd 31, through the command manager's search).
     let rc = game.reaction.pressed_on(reaction_command::TALK).is_some();
-    // The townspeople's tour pages on through longer talks.
+    // The townspeople's tour pages on through longer talks, as does a run
+    // that names its Talk presses (`KH2RW_TALK_PRESS`, reaction_command.rs).
+    let pages = game.tours.npc || autoplay && visual::env::is_set("KH2RW_TALK_PRESS");
     let advance = std::mem::take(&mut game.input_queues.advance_queued)
         || (autoplay && AUTOPLAY_ADVANCE.contains(&tick))
-        || (game.tours.npc && tick > AUTOPLAY_ADVANCE[0] && tick.is_multiple_of(60));
+        || (pages && tick > AUTOPLAY_ADVANCE[0] && tick.is_multiple_of(60));
     // The talk motion (0x32) is absent from Axel's set, so he keeps idling.
     talk.tick += 1;
     // FUN_1403c6740: the clock wraps on reaching the motion's length.
@@ -788,12 +806,15 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
                     i += 1;
                 }
                 Op::Stop => i = usize::MAX,
-                // FUN_140400cd0's op 3 → FUN_1403aabe0: a world screen's
-                // signal opens it (the Land of Dragons soldier, Port Royal's
-                // helmsman).
+                // FUN_1403ec260's op 3 → FUN_1403aabe0(n, 0): the signal
+                // goes to the mission and the area's entries; a world
+                // screen's signal opens it instead (the Land of Dragons soldier,
+                // Port Royal's helmsman), as a gate's does (FUN_1402e4570).
                 Op::Signal(n) => {
                     if visual::world_menu::for_signal(n as i32).is_some() {
                         game.world_signals.world_menu_wanted = Some(n as i32);
+                    } else {
+                        game.world_signals.mission_signals.push((n as i32, 0));
                     }
                     i += 1;
                 }
@@ -806,7 +827,32 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
     }
     let mut sounds = Vec::new();
     if let Some(w) = talk.current.as_mut() {
+        // A page's choice rows (FUN_1403bce30 mode 2) take Up, Down and
+        // Decide; the row decided raises its signal (FUN_1403aabe0(s, 0)),
+        // as Day 3's "Is strength important?" raises 9 on "You bet it is!".
+        if w.choosing() {
+            let q = &mut game.input_queues;
+            let mut up = std::mem::take(&mut q.menu_up_queued);
+            let mut down = std::mem::take(&mut q.menu_down_queued);
+            let mut decide = std::mem::take(&mut q.attack_queued);
+            if autoplay {
+                // `KH2RW_TALK_CHOICE=<row>` [Test]: the unattended run
+                // moves to that row and decides it (else the first row).
+                let row = visual::env::var("KH2RW_TALK_CHOICE")
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+                    .unwrap_or(0);
+                let at = w.choice_row().unwrap_or(0);
+                up = at > row;
+                down = at < row;
+                decide = at == row && tick.is_multiple_of(30);
+            }
+            w.set_choice_input(up, down, decide);
+        }
         sounds.extend(w.step(advance));
+        if let Some(signal) = w.take_chosen() {
+            game.event(serde_json::json!({"event":"talk_choice","tick":tick,"signal":signal}));
+            game.world_signals.mission_signals.push((signal, 0));
+        }
     }
     for w in &mut talk.closing {
         sounds.extend(w.step(false));

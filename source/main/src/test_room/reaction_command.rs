@@ -1265,8 +1265,13 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
             enemy_battle_tour::reaction_press(tick)
         }
         rc::Source::Offered => game.unattended.autoplay.is_some(),
+        // `KH2RW_TALK_PRESS=<tick>,...` [Test]: the ticks the autoplay
+        // takes Talk on instead (a talk room's tutorial can hold tick 60).
         rc::Source::Shape if c.target.owner == TALK => {
-            game.unattended.autoplay.is_some() && AUTOPLAY_TALK.contains(&tick)
+            game.unattended.autoplay.is_some()
+                && visual::env::var("KH2RW_TALK_PRESS").map_or(AUTOPLAY_TALK.contains(&tick), |v| {
+                    v.split(',').any(|t| t.trim().parse() == Ok(tick))
+                })
         }
         // The area tour takes every reaction command an enemy offers.
         rc::Source::Shape if game.tours.enemy_battle && enemy_battle_tour::presses_reactions() => {
