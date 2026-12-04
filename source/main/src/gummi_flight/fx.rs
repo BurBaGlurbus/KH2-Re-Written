@@ -44,6 +44,9 @@ const SHOT_HANDLES: u64 = 0x1_0000_0000;
 /// The ship's hit effect (element 1), one instance per hit, under
 /// `SHIP_HIT_HANDLES` + n.
 const SHIP_HIT_ELEMENT: u16 = 1;
+/// The ship's destruction (FUN_1401fe240: FUN_1402c6e00(container, 2,
+/// start, 1, 0, 0) on the ship's matrix, as the hit's).
+const SHIP_DESTROY_ELEMENT: u16 = 2;
 const SHIP_HIT_HANDLES: u64 = 0x3_0000_0000;
 const FLASH_HANDLES: u64 = 0x2_0000_0000;
 
@@ -390,9 +393,15 @@ fn ship_hit(
         *row = [axis[0], axis[1], axis[2], 0.];
     }
     base[3] = [at[0], at[1], at[2], 1.];
-    for _ in 0..std::mem::take(&mut f.ship_hit_effects) {
-        let Some(e) = pax.by_id(SHIP_HIT_ELEMENT) else {
-            break;
+    let mut elements = vec![SHIP_HIT_ELEMENT; std::mem::take(&mut f.ship_hit_effects) as usize];
+    if std::mem::take(&mut f.ship_destroy_effect) {
+        elements.push(SHIP_DESTROY_ELEMENT);
+    }
+    for element in elements {
+        let Some(e) = pax.by_id(element) else {
+            step.log
+                .push(serde_json::json!({"event":"gummi_ship_effect_absent","element":element}));
+            continue;
         };
         let local = ::effect::instance_matrix(e.translation, e.rotation, e.scale);
         let handle = SHIP_HIT_HANDLES + ffx.ship_hits;
@@ -402,7 +411,7 @@ fn ship_hit(
             &pax,
             Start::Object {
                 actor: 0,
-                id: SHIP_HIT_ELEMENT,
+                id: element,
             },
             |_: usize, _: i16| None,
             step,
@@ -410,7 +419,7 @@ fn ship_hit(
         ffx.ship_hit_live.push((handle, local));
         step.log
             .push(serde_json::json!({"event":"gummi_ship_hit_effect",
-            "element":SHIP_HIT_ELEMENT,"at":at}));
+            "element":element,"at":at}));
     }
     // The start's matrix is the element's base each frame: its own
     // transform rides on the ship's.

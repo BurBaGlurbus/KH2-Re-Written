@@ -47,6 +47,8 @@ The flight ended the moment the ship's HP ran out and handed nothing back ("[Not
 - `gummi::goal::Failure`: FUN_140211160's states and waits, stepping `Orbit`, `FadeOut` and `Menu`.
 - `gummi::rail::Orbit`: FUN_1401e3940 / FUN_1401e2810. `Camera::held` holds the rail camera's turn and distance.
 - `gummi::ship::Ship::hit`: a destroyed ship takes no more hits.
+- `gummi_flight::fx`: the destruction starts element 2 of the battle container on the ship's matrix, as the hit
+  starts element 1 (FUN_1401fe240: FUN_1402c6e00(container, 2, start, 1, 0, 0)).
 - `gummi_flight`: a destroyed ship runs the sequence. The HUD closes, the camera holds and orbits, and the screen
   fades to white. No goal can start. At the end the flight hands back to the world map with a ninth result field: 1
   means failed.
@@ -61,6 +63,7 @@ The flight ended the moment the ship's HP ran out and handed nothing back ("[Not
 | `cargo clippy -p gummi -p main --locked -- -D warnings`; `rustfmt` on the touched files | PASS |
 | release build | PASS |
 | `gd3`: route 1-1 unattended, `KH2RW_GUMMI_DESTROY=1000`, captures 990..1200 | PASS. Destroyed at 1000 (HP 0, kind 4), HUD closed, `Orbit` 1000, `FadeOut` 1061, `Menu` 1194. The captures show the camera turned off the rail view at 1030, the white-out under way at 1080, and white at 1130 and 1180 |
+| `gd4`: the same, captures 1002..1030 | PASS. Elements 1 (the hit) and 2 start at 1000 at the ship's place; the captures show the destruction's lightning burst there |
 | `gd2`: the same at tick 400 | No hit: the unattended dodge's invincibility runs then (the hit is turned away, as for any hit) |
 | `gl1`: the map with `--gummi-result 1:1:0:0:0:0:0:0:1`, decide | PASS. The game-over list opens at tick 1 with Continue / Gummi Menu / World Map; result 1 logs `gummi_flight_start` again (route 1, level 1) |
 | `gl2` / `gl3`: down down decide, down decide | PASS. Result 3 closes the list; result 2 opens the Gummi menu |
@@ -71,8 +74,9 @@ The flight ended the moment the ship's HP ran out and handed nothing back ("[Not
 
 - The game shows the list over the flight's white screen. Here the world map's process shows it over the list's own
   black backdrop.
-- The explosion effect (element 2 at the ship's +0x240), the parts' break, the music's fade and the sound 0x1e0 change
-  are not built. The ship keeps being drawn while the camera orbits.
+- The parts' break (FUN_1401fa630), the music's fade and the sound 0x1e0 change are not built. The flight draws no
+  ship model, so element 2's base is the ship's place on the rail frame's axes, without its roll or bank, as the
+  hit's.
 - State 5 (the ship comes back, FUN_140211450 / FUN_140211930) is not modelled: what the HP's +0x40 counts was not
   traced.
 - The stage keeps moving along the rail during the sequence. None of FUN_1401ffdd0's callers stops it, but the
@@ -86,4 +90,4 @@ PASS at run level for the sequence and the list; the chain outside an unattended
 
 ## Next
 
-#142: the explosion and the ship's parts at the destruction; state 5's return; the flight's music.
+#142: state 5's return; the flight's music.

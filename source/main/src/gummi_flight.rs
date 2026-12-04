@@ -183,6 +183,8 @@ struct Flight {
     /// Hits on the ship whose effect (element 1) the next `fx` tick starts
     /// (FUN_1401fd1e0 on the hit's flag 1).
     ship_hit_effects: u32,
+    /// The destruction's effect (element 2) for the next `fx` tick.
+    ship_destroy_effect: bool,
     /// The goal's task (FUN_140231aa0) and the screen fader both it and
     /// the clear sequence start, with this tick's cover opacity.
     goal_task: Option<gummi::goal::GoalTask>,
@@ -540,8 +542,9 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     // 4): battle phase 10 (FUN_1401e1ba0) instead of the goal's, the HUD
     // closes (`hud`), the camera holds and orbits, the screen fades out and
     // the game-over list (mode 0x34) follows in the world map.
-    // [Not built] The explosion effect (FUN_1401fe240: element 2 at +0x240),
-    // the music's fade and the sound 0x1e0's change; state 5, where the
+    // FUN_1401fe240 also starts the destruction's effect (element 2 on the
+    // ship's matrix, `fx`). [Not built] The parts' break (FUN_1401fa630), the
+    // music's fade and the sound 0x1e0's change; state 5, where the
     // ship comes back (the HP's +0x40 above 0, FUN_140211450), is not
     // modelled.
     if f.ship.state == gummi::ship::State::Dead && f.failure.is_none() {
@@ -550,6 +553,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             .push(serde_json::json!({"event":"gummi_ship_destroyed","tick":tick}));
         f.failure = Some(gummi::goal::Failure::default());
         f.camera.held = true;
+        f.ship_destroy_effect = true;
     }
     if let Some(mut failure) = f.failure {
         let step = failure.tick(1.);
@@ -1136,6 +1140,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 goal_effect_start: false,
                 goal_effect: None,
                 ship_hit_effects: 0,
+                ship_destroy_effect: false,
                 goal_task: None,
                 fader: None,
                 fade: 0.,
