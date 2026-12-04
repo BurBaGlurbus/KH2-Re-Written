@@ -250,6 +250,12 @@ struct Flight {
     opening: gummi::goal::Opening,
     approach: Option<gummi::rail::Approach>,
     pub(crate) playing_since: Option<u64>,
+    /// The mission window (gb::MENU_RESULT's opening view) is up: from the
+    /// opening's state 2 until its launch or skip.
+    pub(crate) window: bool,
+    /// The saved record of this route and level (FUN_140209710), which the
+    /// mission window shows; none without a handed-over save.
+    pub(crate) saved: Option<gummi::Mission>,
     /// The opening's effect (element 0x32) to start, release or free this
     /// tick, for `fx`.
     opening_effect: Option<OpeningEffect>,
@@ -478,12 +484,14 @@ fn opening(f: &mut Flight, skip: bool) {
             f.keyed_sounds
                 .push((goal::OPENING_SOUND, OPENING_SOUND_KEY));
         }
+        OpeningStep::Window => f.window = true,
         OpeningStep::Launch => {
+            f.window = false;
             f.key_fades.push((OPENING_SOUND_KEY, fade));
             f.sounds.push(goal::LAUNCH_SOUND);
             f.opening_effect = Some(OpeningEffect::Release);
         }
-        OpeningStep::Skipped => {}
+        OpeningStep::Skipped => f.window = false,
         OpeningStep::FadeOut => {
             f.fader = Some(goal::Fader::white_out(goal::OPENING_FADE_OUT));
             f.key_fades.push((OPENING_SOUND_KEY, fade));
@@ -1159,16 +1167,16 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         });
     // FUN_140209980 on the saved record (FUN_1402c76f0): its +0x19 is 1 and
     // +0x1d (cleared) is 0. The save is the one the world map handed over.
-    let rank_skip = back
+    let saved = back
         .iter()
         .position(|a| a == "--load-image")
         .and_then(|k| back.get(k + 1))
         .and_then(|p| crate::test_room::game_save::read_image(std::path::Path::new(p)).ok())
-        .is_some_and(|save| {
-            let m = gummi::record::route_missions(save.bytes(), route)[usize::from(ex)]
-                [usize::from(level - 1)];
-            m.level == 1 && !m.cleared
+        .map(|save| {
+            gummi::record::route_missions(save.bytes(), route)[usize::from(ex)]
+                [usize::from(level - 1)]
         });
+    let rank_skip = saved.is_some_and(|m| m.level == 1 && !m.cleared);
     eprintln!(
         "Gummi rank: row {:?}, skipped {rank_skip}",
         rank_row.as_ref().map(|r| (r.kind, r.thresholds))
@@ -1212,7 +1220,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     );
     let audio_banks = flight_audio(&mut library, route);
     let (flight_fx, effects) = fx::load(&mut library);
-    let flight_hud = hud::load(&source, &library);
+    let flight_hud = hud::load(&source, &library, route);
     let autoplaying = autoplay.is_some();
     let (root, manifest) = (args[0].clone(), args[1].clone());
     Ok(crate::host::Part::new(
@@ -1290,6 +1298,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 opening: gummi::goal::Opening::default(),
                 approach: None,
                 playing_since: None,
+                window: false,
+                saved,
                 opening_effect: None,
                 goal_task: None,
                 fader: None,
@@ -1315,7 +1325,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             .add_systems(Startup, setup)
             .add_systems(
                 FixedUpdate,
-                (tick, fx::tick, hud::tick, play_sounds).chain(),
+                (tick, fx::tick, hud::tick, hud::window_tick, play_sounds).chain(),
             )
             .add_systems(PreUpdate, read_input)
             .add_systems(
@@ -1325,6 +1335,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                     draw_enemies,
                     fx::present,
                     hud::draw,
+                    hud::window_draw,
                     draw_fade,
                     finish,
                 )

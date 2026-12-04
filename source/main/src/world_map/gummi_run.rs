@@ -91,6 +91,7 @@ pub(super) fn open_gummi_result(
             run,
             saved,
             first: level == 1 && !saved.cleared,
+            target: None,
         }),
         route,
     ));

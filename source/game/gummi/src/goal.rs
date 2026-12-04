@@ -295,6 +295,10 @@ pub enum OpeningStep {
     /// State 0: the camera's approach (mode 2, [`crate::rail::Approach`]),
     /// the effect [`OPENING_ELEMENT`] on the ship and [`OPENING_SOUND`].
     Start,
+    /// State 1 ends ([`OPENING_LOOK`], or Decide): the mission window opens
+    /// (FUN_140211b70: gb::MENU_RESULT state 1, which shows it while the
+    /// ship idles). Launch and Skipped close it (FUN_140211b50: state 9).
+    Window,
     /// State 2, [`OPENING_LOOK`] after state 1's own: the first sound fades,
     /// [`LAUNCH_SOUND`] plays, a party voice is picked (FUN_140217c60) and the
     /// effect is released (FUN_1402be8e0).
@@ -338,7 +342,10 @@ impl Opening {
                 self.state = 1;
                 step = Some(OpeningStep::Start);
             }
-            1 if OPENING_LOOK < self.timer || skip => self.state = 2,
+            1 if OPENING_LOOK < self.timer || skip => {
+                self.state = 2;
+                step = Some(OpeningStep::Window);
+            }
             2 if OPENING_LOOK < self.timer => {
                 self.state = 5;
                 step = Some(OpeningStep::Launch);

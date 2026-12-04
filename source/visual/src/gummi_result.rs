@@ -52,6 +52,9 @@ pub struct ResultInput {
     pub saved: Mission,
     /// A route's first level 1 clear ("ROUTE OPENED", no left column).
     pub first: bool,
+    /// The mission window only: the next rank's target (FUN_140207660, the
+    /// rank.bin threshold of the saved rank), none at the top rank.
+    pub target: Option<u32>,
 }
 
 pub struct ResultPanel {
@@ -63,7 +66,15 @@ pub struct ResultPanel {
     /// Timed parts still to start: (frame, seq, appear, loop, column, sound).
     pending: Vec<(u32, usize, i32, i32, f32, Option<u32>)>,
     pub done: bool,
+    /// The mission window's close: the alpha every part loses a tick.
+    fading: Option<f32>,
 }
+
+/// The mission window's states (after the result's 0..=2).
+const WINDOW_OPEN: u8 = 10;
+const WINDOW_SHOWN: u8 = 11;
+/// DAT_1405b5738: the close's fade, in ticks (FUN_1401f38f0).
+const WINDOW_FADE: f32 = 20.;
 
 fn g(v: i32) -> Option<usize> {
     usize::try_from(v).ok()
@@ -88,7 +99,88 @@ impl ResultPanel {
             rows: Vec::new(),
             pending: Vec::new(),
             done: false,
+            fading: None,
         }
+    }
+
+    /// The mission window the flight's opening shows while the ship idles
+    /// (gb::MENU_RESULT states 4 and 5, FUN_140239ca0 / FUN_1402392f0 /
+    /// FUN_140238a30): the route's name, then, unless the record is a level-1
+    /// one never cleared (`first`, FUN_140209980), the saved record's column
+    /// as the result's left one and the next rank's target. [`Self::close`]
+    /// is state 9 (FUN_1402381c0). [Not built] The text box Decide's
+    /// neighbour opens (FUN_140238500, message 0x184b), which holds the
+    /// opening while it is up.
+    pub fn window(input: ResultInput) -> Self {
+        let mut p = Self::new(input);
+        p.state = WINDOW_OPEN;
+        p
+    }
+
+    /// FUN_1402381c0: every part fades out over [`WINDOW_FADE`] ticks; the
+    /// panel is `done` once they have.
+    pub fn close(&mut self) {
+        if self.fading.is_none() {
+            self.fading = Some(1. / WINDOW_FADE);
+        }
+    }
+
+    /// FUN_140239ca0's parts: the name (4, then 5), and past a first flight
+    /// the record and the target.
+    fn build_window(&mut self, seqs: &[Sequence]) -> Vec<ResultEvent> {
+        let mut out = Vec::new();
+        if self.input.first {
+            let size = seqs
+                .get(7)
+                .and_then(|s| s.groups.get(5))
+                .map_or(16., |k| k.text_scale as f32);
+            let mut t = Text::new(self.input.route_name.clone(), size);
+            t.align = 2;
+            t.group_position = false;
+            t.keep_rgb = false;
+            self.sprite(seqs, 7, 4, 5, -SHIFT, Some(t));
+            return out;
+        }
+        self.build_left(seqs);
+        // FUN_14023af90 (medals) and its two siblings in FUN_140239ca0, laid
+        // by FUN_140238a30: a label and its digits, at the layout's own
+        // place (no shift).
+        let Some(v) = self.input.target else {
+            return out;
+        };
+        let (appear, lp, groups, slots): (i32, i32, std::ops::Range<i32>, usize) =
+            match self.input.kind {
+                0 => match v {
+                    11..=28 => (0xaf, 0xb0, 0x35..0x40, 2),
+                    29 | 30 => (0xb1, 0xb2, 0x35..0x40, 2),
+                    _ => (0x80, 0x81, 0x35..0x40, 2),
+                },
+                1 => (0x8d, 0x8e, 6..0x11, 4),
+                _ => (0x9a, 0x9b, 0x12..0x1d, 7),
+            };
+        let Some(label) = self.sprite(seqs, 7, appear, lp, 0., None) else {
+            return out;
+        };
+        if self.input.kind == 0 {
+            // The value's medal (SEQD 0, 3v + 1; 1 past 30).
+            let pic = if (1..=30).contains(&v) { 3 * v + 1 } else { 1 };
+            self.sprite(seqs, 0, pic as i32, -1, 0., None);
+        }
+        let gs: Vec<i32> = groups.collect();
+        let mut row = self.row(seqs, &label, lp, gs.try_into().unwrap(), v, slots, None);
+        if self.input.kind == 0 {
+            // As the result's medal row: anchor.y + the group's +0x10.
+            let lx = g(lp)
+                .and_then(|k| seqs[7].groups.get(k))
+                .map_or(0., |k| k.light_position_x as f32);
+            for p in &row.digits {
+                self.sprites[p.seq].get_mut(p.id).offset[1] = lx;
+            }
+        }
+        let n = row.value.len();
+        Self::reveal(&mut self.sprites, seqs, &mut row, n);
+        out.push(ResultEvent::Sound(0xf3736));
+        out
     }
 
     fn sprite(
@@ -259,6 +351,10 @@ impl ResultPanel {
     pub fn tick(&mut self, seqs: &[Sequence], decide: bool) -> Vec<ResultEvent> {
         let mut out = Vec::new();
         match self.state {
+            WINDOW_OPEN => {
+                out = self.build_window(seqs);
+                self.state = WINDOW_SHOWN;
+            }
             // A record whose rank went up before skips the banner (state 1,
             // asm 0x140237917) [U: intended?].
             0 if self.input.saved.rank_up => {
@@ -397,6 +493,19 @@ impl ResultPanel {
                 self.timer = self.timer.saturating_add(1);
             }
             _ => {}
+        }
+        if let Some(step) = self.fading {
+            let mut left = false;
+            for s in &mut self.sprites {
+                // A digit takes its label's alpha already.
+                for sp in s.list.iter_mut().filter(|sp| !sp.inherit_alpha) {
+                    sp.multiplier[3] = (sp.multiplier[3] - step).max(0.);
+                    left |= sp.multiplier[3] > 0.;
+                }
+            }
+            if !left {
+                self.done = true;
+            }
         }
         for (k, s) in self.sprites.iter_mut().enumerate() {
             if let Some(seq) = seqs.get(k) {
