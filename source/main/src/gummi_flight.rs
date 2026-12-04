@@ -50,6 +50,47 @@ const FAR: f32 = 12_000_000.;
 struct FlightAudio {
     output: Option<audio::Output>,
     banks: visual::sound::Banks,
+    /// The route's stream, decoding; taken when it starts.
+    music: Option<visual::sound::MusicSlot>,
+}
+
+/// The mixer key of the flight's stream.
+const MUSIC_KEY: u32 = 8_500_001;
+/// FUN_140212060's streams (the table at 0x14072d470, indexed by the route
+/// 0..=8, FUN_140151b20, held to 0..=9). Its tenth row is an empty name.
+const ROUTE_MUSIC: [&str; 9] = [
+    "GM1_Asteroid",
+    "GM1_Asteroid",
+    "GM2_Highway",
+    "GM2_Highway",
+    "GM3_Cloud",
+    "GM3_Cloud",
+    "GM4_Floating",
+    "GM4_Floating",
+    "GM5_Senkan",
+];
+/// FUN_140212020(x) fades the stream over x * 100 (DAT_140623be4) of the
+/// engine's units, taken as milliseconds as for the title (T076): the goal's
+/// 180 (DAT_140623bec, FUN_140210730 state 0) and the destroyed ship's 6
+/// (DAT_140623b9c, FUN_140211160 state 1).
+const GOAL_MUSIC_FADE: f32 = 18.;
+const FAIL_MUSIC_FADE: f32 = 0.6;
+/// The keys of the opening's first sound and of the route's sound.
+const OPENING_SOUND_KEY: u32 = 8_500_002;
+const ROUTE_SOUND_KEY: u32 = 8_500_003;
+/// FUN_140212460: the route's sound, se020 (bank 20) number route 1..9
+/// (the table at 0x14072d4f0, while FUN_140151b20() < 9). FUN_140212450
+/// fades it over 0x1e0 of FUN_1401de500's units (240 a second,
+/// FUN_1402124d0) at the goal and on the ship's destruction.
+const ROUTE_SOUND_BANK: u32 = 20_000;
+const ROUTE_SOUND_FADE: f32 = 2.;
+
+/// What `fx` does with the opening's effect this tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpeningEffect {
+    Start,
+    Release,
+    Free,
 }
 
 /// The mixer key the flight's sounds play under.
@@ -68,7 +109,7 @@ const SHOT_SOUND: u32 = 997_202;
 const ENEMY_SHOT_SOUNDS: [u32; 5] = [997_201, 997_204, 997_203, 997_205, 997_206];
 
 /// The flight's banks, read from the source (`gumibattle/se/`).
-fn flight_audio(library: &mut Library) -> FlightAudio {
+fn flight_audio(library: &mut Library, route: u8) -> FlightAudio {
     let mut banks = visual::sound::Banks::default();
     let mut loaded = Vec::new();
     // [I] se020 is loaded only while FUN_140151b20() < 9 (not traced):
@@ -93,7 +134,17 @@ fn flight_audio(library: &mut Library) -> FlightAudio {
         "Gummi sound: banks {loaded:?}, output {}",
         if output.is_some() { "open" } else { "none" }
     );
-    FlightAudio { output, banks }
+    let name = ROUTE_MUSIC[usize::from(route.clamp(1, 9) - 1)];
+    let music = library
+        .read(&format!("vagstream/{name}.win32.scd"))
+        .map(visual::sound::decode_music_in_background)
+        .map_err(|e| eprintln!("Gummi music {name}: {e}"))
+        .ok();
+    FlightAudio {
+        output,
+        banks,
+        music,
+    }
 }
 
 /// The running flight.
@@ -143,6 +194,8 @@ struct Flight {
     medal: gummi::medal::Medals,
     /// The score (`gummi::score`).
     score: gummi::score::Score,
+    /// The rank (`Rank`, FUN_140207400).
+    rank: Rank,
     reach: f32,
     /// The rail frame of the tick before (the rail's +0x5c), for 3:119 /
     /// 3:123; `None` before the first tick.
@@ -174,11 +227,43 @@ struct Flight {
     finished: bool,
     /// The clear sequence (gb::GOAL_EVENT) once the goal is reached; the
     /// goal effect's start and this tick's place ahead along the rail, for
-    /// `fx`; the fade-out's ticks so far (FUN_14020f580).
+    /// `fx`.
     goal: Option<gummi::goal::GoalEvent>,
     goal_effect_start: bool,
     goal_effect: Option<f32>,
-    fade_out: Option<f32>,
+    /// Hits on the ship whose effect (element 1) the next `fx` tick starts
+    /// (FUN_1401fd1e0 on the hit's flag 1).
+    ship_hit_effects: u32,
+    /// The destruction's effect (element 2) for the next `fx` tick.
+    ship_destroy_effect: bool,
+    /// A fade of the stream to start this tick, in seconds.
+    music_fade: Option<f32>,
+    /// The stream may start (the opening's fade out); it waits for its
+    /// decode.
+    music_go: bool,
+    /// Sounds to start under their own key, and fades of those keys
+    /// (seconds), for this tick.
+    keyed_sounds: Vec<(u32, u32)>,
+    key_fades: Vec<(u32, f32)>,
+    /// The opening (FUN_14020ff40) and its camera; the tick the flight
+    /// started playing once it is done.
+    opening: gummi::goal::Opening,
+    approach: Option<gummi::rail::Approach>,
+    pub(crate) playing_since: Option<u64>,
+    /// The opening's effect (element 0x32) to start, release or free this
+    /// tick, for `fx`.
+    opening_effect: Option<OpeningEffect>,
+    /// The goal's task (FUN_140231aa0) and the screen fader both it and
+    /// the clear sequence start, with this tick's cover opacity.
+    goal_task: Option<gummi::goal::GoalTask>,
+    fader: Option<gummi::goal::Fader>,
+    fade: f32,
+    /// The ship destroyed: the sequence up to the game-over list
+    /// (`gummi::goal::Failure`), the camera's orbit, and the list's turn
+    /// (the flight hands back to the world map for it).
+    failure: Option<gummi::goal::Failure>,
+    orbit: Option<gummi::rail::Orbit>,
+    failed: bool,
     /// `--wm <arg>`...: the world map's own arguments, handed back with the
     /// result when the flight ends.
     back: Vec<String>,
@@ -196,6 +281,67 @@ struct StartupRes(Option<visual::room::LoadedRoom>);
 
 #[derive(Component)]
 struct FlightCamera;
+
+/// The flight's rank (DAT_140af4204, 0 at the start, FUN_1402076f0)
+/// against its rank.bin row (DAT_140af4258: the route's and level's,
+/// FUN_140207950). FUN_140207400 runs each frame: it starts once the ship
+/// plays (state 2), stops at the goal (state 3) and meanwhile, unless the
+/// saved record is a level-1 one not yet cleared (FUN_140209980), takes at
+/// most one step up a frame (`gummi::rules::rank_step`); each step shows
+/// the HUD's MENU_RANK (FUN_1402333b0) and the first sets the result's
+/// rank-up (+0x1c, FUN_1402099a0).
+#[derive(Default)]
+struct Rank {
+    row: Option<data::gummi_table::RankRow>,
+    skip: bool,
+    /// DAT_140af4260: 0 waiting for the ship, 1 ranking, 2 at the goal.
+    state: u8,
+    value: u8,
+    /// Result +0x1c.
+    up: bool,
+    /// The steps so far, and whether the last was taken before `up` was
+    /// set (MENU_RANK's +0x30), for the HUD.
+    steps: u32,
+    first_step: bool,
+}
+
+/// The rank-up sound (FUN_140232fa0: 0xf36d3).
+const RANK_SOUND: u32 = 997_075;
+
+/// FUN_140207400 for one frame.
+fn update_rank(f: &mut Flight) {
+    use gummi::ship::State;
+    match f.rank.state {
+        0 if f.ship.state == State::Playing => f.rank.state = 1,
+        1 if f.ship.state == State::Goal => f.rank.state = 2,
+        1 => {
+            let Some(row) = f.rank.row.as_ref() else {
+                return;
+            };
+            if f.rank.skip {
+                return;
+            }
+            let value = gummi::rules::rank_value(
+                row.kind,
+                f.medal.value,
+                destroyed_count(f).min(u32::from(u16::MAX)) as u16,
+                f.score.value,
+            );
+            let thresholds = row.thresholds;
+            if gummi::rules::rank_step(&mut f.rank.value, f.level, value, &thresholds) {
+                f.rank.steps += 1;
+                f.rank.first_step = !f.rank.up;
+                f.rank.up = true;
+                f.sounds.push(RANK_SOUND);
+                let tick = f.tick;
+                f.log
+                    .push(serde_json::json!({"event":"gummi_rank","tick":tick,
+                    "rank":f.rank.value,"value":value,"kind":row.kind}));
+            }
+        }
+        _ => {}
+    }
+}
 
 /// G_BL500's attack (decogumiparam, entry 0x1ed, s16 +6).
 const BASIC_GUN_DAMAGE: i32 = 35;
@@ -313,6 +459,53 @@ fn setup(
     ));
 }
 
+/// One run of the opening (FUN_14020ff40) and what its steps ask. The stage
+/// and the ship wait for it. [I] Its skip (bit 4 of FUN_14039b780(0),
+/// Decide) is read as the flight pad's decide press. [Not built] The party
+/// voice of the launch (FUN_140217c60: a random line of the voice bank
+/// FUN_140212380 loads, at the ship).
+fn opening(f: &mut Flight, skip: bool) {
+    use gummi::goal::{self, OpeningStep};
+    let Some(step) = f.opening.tick(1., skip) else {
+        return;
+    };
+    let fade = goal::OPENING_SOUND_FADE / 60.;
+    match step {
+        OpeningStep::Start => {
+            let rng = &mut f.prize_rng;
+            f.approach = Some(gummi::rail::Approach::new(|| rng.draw()));
+            f.opening_effect = Some(OpeningEffect::Start);
+            f.keyed_sounds
+                .push((goal::OPENING_SOUND, OPENING_SOUND_KEY));
+        }
+        OpeningStep::Launch => {
+            f.key_fades.push((OPENING_SOUND_KEY, fade));
+            f.sounds.push(goal::LAUNCH_SOUND);
+            f.opening_effect = Some(OpeningEffect::Release);
+        }
+        OpeningStep::Skipped => {}
+        OpeningStep::FadeOut => {
+            f.fader = Some(goal::Fader::white_out(goal::OPENING_FADE_OUT));
+            f.key_fades.push((OPENING_SOUND_KEY, fade));
+            if (1..=9).contains(&f.route) {
+                f.keyed_sounds
+                    .push((ROUTE_SOUND_BANK + u32::from(f.route), ROUTE_SOUND_KEY));
+            }
+            f.music_go = true;
+        }
+        OpeningStep::Play => {
+            f.approach = None;
+            f.opening_effect = Some(OpeningEffect::Free);
+            f.fader = Some(goal::Fader::white_in(goal::OPENING_FADE_IN));
+            f.playing_since = Some(f.tick);
+        }
+    }
+    let (tick, state) = (f.tick, f.opening.state);
+    f.log
+        .push(serde_json::json!({"event":"gummi_opening","tick":tick,
+        "step":format!("{step:?}"),"state":state,"skip":skip}));
+}
+
 /// The stage and its camera for one 60 Hz tick (FUN_1401e8a30, then
 /// FUN_1401e2c40), the ship (FUN_1401fd1e0) and its gun (FUN_1401fd040,
 /// FUN_1401f0f00) and shots (FUN_1402228b0).
@@ -328,10 +521,21 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         f.finished = true;
         return;
     };
-    f.view = Some(f.camera.update(&f.rail, &frame, 1.));
+    let mut view = f.camera.update(&f.rail, &frame, 1.);
+    if let Some(orbit) = f.orbit.as_mut() {
+        orbit.apply(&frame, &mut view, 1.);
+    }
+    if let Some(approach) = f.approach.as_mut() {
+        approach.apply(&frame, &mut view, 1.);
+    }
+    f.view = Some(view);
     f.frame = Some(frame);
+    // The unattended input runs from the flight's start.
     if f.autoplay.is_some() {
-        (f.stick, f.raw) = autoplay_input(f.tick);
+        (f.stick, f.raw) = match f.playing_since {
+            Some(t) => autoplay_input(f.tick - t),
+            None => ([0.; 3], 0),
+        };
     }
     f.pad.update_raw(f.raw, controller::MODE_GUMMI, 1.);
     let pad = Pad {
@@ -339,6 +543,19 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         held: f.pad.held,
         pressed: f.pad.pressed,
     };
+    if !f.opening.done() {
+        if f.tick.is_multiple_of(60) {
+            let (tick, approach) = (f.tick, f.approach);
+            f.log
+                .push(serde_json::json!({"event":"gummi_opening_view","tick":tick,
+                "eye":view.eye,"look":view.look,"approach":format!("{approach:?}")}));
+        }
+        opening(f, pad.pressed & gummi::ship::button::FIRE != 0);
+        if let Some(fader) = f.fader.as_mut() {
+            f.fade = fader.tick(1.);
+        }
+        return;
+    }
     if f.ship.state == gummi::ship::State::Init {
         f.ship.start();
     }
@@ -410,6 +627,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     let ship_at = ship_place(f, &frame);
     let anchor = frame.position;
     let mut struck = Vec::new();
+    let tick = f.tick;
     {
         let Flight {
             enemy_flying,
@@ -430,12 +648,22 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             }
             true
         });
+        // [Tour aid] KH2RW_GUMMI_DESTROY=<tick>: a hit of the ship's whole HP
+        // then.
+        if visual::env::var("KH2RW_GUMMI_DESTROY").and_then(|v| v.trim().parse::<u64>().ok())
+            == Some(tick)
+            && let Some(max) = ship.hp.map(|h| h.max)
+            && ship.hit(param, max)
+        {
+            struck.push(max);
+        }
     }
     for damage in struck {
         // The ship's next update sees the hit's flag 1 and takes medal
         // value off (FUN_140207db0).
         f.medal.hit(f.level);
         f.score.ship_hit();
+        f.ship_hit_effects += 1;
         let tick = f.tick;
         let hp = f.ship.hp.map(|h| (h.hp, h.max, h.kind, h.low()));
         f.log.push(
@@ -444,14 +672,49 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             "medal_value":f.medal.value}),
         );
     }
-    // The ship destroyed (flag 0x10, FUN_14020fdc0(6)): the flight ends.
-    // [Not built] The failure's screens.
-    if f.ship.state == gummi::ship::State::Dead {
+    update_rank(f);
+    // The ship destroyed (flag 0x10, FUN_14020fdc0(6); FUN_1401fe240 state
+    // 4): battle phase 10 (FUN_1401e1ba0) instead of the goal's, the HUD
+    // closes (`hud`), the camera holds and orbits, the screen fades out and
+    // the game-over list (mode 0x34) follows in the world map.
+    // FUN_1401fe240 also starts the destruction's effect (element 2 on the
+    // ship's matrix, `fx`). [Not built] The parts' break (FUN_1401fa630) and
+    // the sound 0x1e0's change; state 5, where the
+    // ship comes back (the HP's +0x40 above 0, FUN_140211450), is not
+    // modelled.
+    if f.ship.state == gummi::ship::State::Dead && f.failure.is_none() {
         let tick = f.tick;
         f.log
             .push(serde_json::json!({"event":"gummi_ship_destroyed","tick":tick}));
-        f.finished = true;
-        return;
+        f.failure = Some(gummi::goal::Failure::default());
+        f.camera.held = true;
+        f.ship_destroy_effect = true;
+    }
+    if let Some(mut failure) = f.failure {
+        let step = failure.tick(1.);
+        f.failure = Some(failure);
+        if let Some(step) = step {
+            use gummi::goal::FailStep;
+            match step {
+                FailStep::Orbit => {
+                    let rng = &mut f.prize_rng;
+                    f.orbit = Some(gummi::rail::Orbit::new(|| rng.draw()));
+                }
+                FailStep::FadeOut => {
+                    f.fader = Some(gummi::goal::Fader::white_out(gummi::goal::FAIL_HOLD));
+                    f.music_fade = Some(FAIL_MUSIC_FADE);
+                    f.key_fades.push((ROUTE_SOUND_KEY, ROUTE_SOUND_FADE));
+                }
+                FailStep::Menu => {
+                    f.failed = true;
+                    f.finished = true;
+                }
+            }
+            let tick = f.tick;
+            f.log
+                .push(serde_json::json!({"event":"gummi_fail_step","tick":tick,
+                "step":format!("{step:?}"),"orbit":f.orbit.map(|o| [o.yaw_rate, o.pitch_rate])}));
+        }
     }
     if f.tick.is_multiple_of(30) {
         let tick = f.tick;
@@ -538,15 +801,12 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     }
     // FUN_1401e8c80 -> battle phase 0xe: FUN_1402104b0 guards the ship and
     // the clear sequence runs (`gummi::goal`) until the result screen.
-    if f.goal.is_none() && f.rail.at_goal(f.progress) {
+    if f.goal.is_none() && f.failure.is_none() && f.rail.at_goal(f.progress) {
         let (tick, progress) = (f.tick, f.progress);
         f.log
             .push(serde_json::json!({"event":"gummi_goal","tick":tick,"progress":progress}));
         f.ship.guard_for_goal();
         f.goal = Some(gummi::goal::GoalEvent::default());
-    }
-    if let Some(t) = f.fade_out.as_mut() {
-        *t += 1.;
     }
     if let Some(mut goal) = f.goal {
         for step in goal.tick(1.) {
@@ -556,18 +816,25 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
                 Step::Start => {
                     f.goal_effect_start = true;
                     f.sounds.push(gummi::goal::SOUND);
+                    f.music_fade = Some(GOAL_MUSIC_FADE);
+                    f.key_fades.push((ROUTE_SOUND_KEY, ROUTE_SOUND_FADE));
                 }
                 Step::Carry { ahead } => {
                     f.goal_effect = Some(ahead);
                     continue;
                 }
-                // [Not built] the goal HUD task (FUN_140231aa0).
-                // FUN_1401ffc00 also stops the score (FUN_140207ac0).
+                // FUN_1401ffc00 also stops the score (FUN_140207ac0); the
+                // goal's task starts unless one runs.
                 Step::ShipGoal => {
                     f.ship.reach_goal();
                     f.score.stopped = true;
+                    if f.goal_task.is_none() {
+                        f.goal_task = Some(gummi::goal::GoalTask::default());
+                    }
                 }
-                Step::FadeOut => f.fade_out = Some(0.),
+                Step::FadeOut => {
+                    f.fader = Some(gummi::goal::Fader::white_out(gummi::goal::FADE_TICKS));
+                }
                 Step::Result => f.finished = true,
             }
             f.log
@@ -577,9 +844,13 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
                 "medal_best":f.medal.best}));
         }
         f.goal = Some(goal);
-        if f.finished {
-            return;
-        }
+    }
+    goal_task(f);
+    if let Some(fader) = f.fader.as_mut() {
+        f.fade = fader.tick(1.);
+    }
+    if f.finished {
+        return;
     }
     // The stage plays (state 2): one unit a frame.
     f.progress += 1.;
@@ -653,9 +924,9 @@ fn finish(
     }
     // [Not built] The flight's score and medals; the destroyed count is the
     // script's.
-    // A destroyed ship hands back no result.
-    let destroyed = flight.ship.state == gummi::ship::State::Dead;
-    if !window_closed && flight.autoplay.is_none() && !flight.back.is_empty() && !destroyed {
+    // A destroyed ship hands back the place for its game-over list (the
+    // last field, 1).
+    if !window_closed && flight.autoplay.is_none() && !flight.back.is_empty() {
         let mut args = vec![
             "wm".to_owned(),
             flight.root.to_string_lossy().into_owned(),
@@ -664,13 +935,16 @@ fn finish(
         args.extend(flight.back.iter().cloned());
         args.push("--gummi-result".into());
         args.push(format!(
-            "{}:{}:{}:{}:{}:{}:0",
+            "{}:{}:{}:{}:{}:{}:{}:{}:{}",
             flight.route,
             flight.level,
             u8::from(flight.ex),
             flight.score.value,
             flight.medal.best,
-            destroyed_count(&flight)
+            destroyed_count(&flight),
+            flight.rank.value,
+            u8::from(flight.rank.up),
+            u8::from(flight.failed)
         ));
         crate::save_files::start_next(args);
     }
@@ -863,6 +1137,42 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         data::gummi_table::blueprint_stat(plan, &blocks, &deco, 0x12)
     })();
     eprintln!("Gummi ship: pick-up reach {ship_reach:?}");
+    // FUN_140207950: the rank.bin row of this route and level (EX flights
+    // take the same row).
+    let rank_row = library
+        .read("gumibattle/rank.bin")
+        .ok()
+        .and_then(|b| data::gummi_table::read_rank(&b))
+        .and_then(|rows| {
+            rows.into_iter()
+                .find(|r| r.route == route - 1 && r.level == level)
+        })
+        .map(|mut r| {
+            // [Tour aid] KH2RW_GUMMI_RANK_SHARE=<f>: the thresholds times f,
+            // so an unattended flight reaches the ranks.
+            if let Some(f) = visual::env::var("KH2RW_GUMMI_RANK_SHARE")
+                .and_then(|v| v.trim().parse::<f32>().ok())
+            {
+                r.thresholds = r.thresholds.map(|t| (t as f32 * f) as i32);
+            }
+            r
+        });
+    // FUN_140209980 on the saved record (FUN_1402c76f0): its +0x19 is 1 and
+    // +0x1d (cleared) is 0. The save is the one the world map handed over.
+    let rank_skip = back
+        .iter()
+        .position(|a| a == "--load-image")
+        .and_then(|k| back.get(k + 1))
+        .and_then(|p| crate::test_room::game_save::read_image(std::path::Path::new(p)).ok())
+        .is_some_and(|save| {
+            let m = gummi::record::route_missions(save.bytes(), route)[usize::from(ex)]
+                [usize::from(level - 1)];
+            m.level == 1 && !m.cleared
+        });
+    eprintln!(
+        "Gummi rank: row {:?}, skipped {rank_skip}",
+        rank_row.as_ref().map(|r| (r.kind, r.thresholds))
+    );
     let mut scripted_ids: Vec<_> = programs.keys().copied().collect();
     scripted_ids.sort_unstable();
     eprintln!("Gummi enemy scripts run for objects {scripted_ids:?} (every call built)");
@@ -900,7 +1210,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         param.max_speed,
         missile.map(|m| (m.speed, m.life)),
     );
-    let audio_banks = flight_audio(&mut library);
+    let audio_banks = flight_audio(&mut library, route);
     let (flight_fx, effects) = fx::load(&mut library);
     let flight_hud = hud::load(&source, &library);
     let autoplaying = autoplay.is_some();
@@ -920,7 +1230,10 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 ex,
                 rail,
                 camera: Camera::default(),
-                progress: 0.,
+                // FUN_1401e7fd0 (phase 3) runs the stage's update once in
+                // state 2, so the stage waits through the opening one unit
+                // along (its camera trails from there).
+                progress: 1.,
                 view: None,
                 frame: None,
                 ship: Ship {
@@ -943,6 +1256,11 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 medals: 0,
                 medal: gummi::medal::Medals::default(),
                 score: gummi::score::Score::default(),
+                rank: Rank {
+                    row: rank_row,
+                    skip: rank_skip,
+                    ..Rank::default()
+                },
                 reach: ship_reach.unwrap_or(0) as f32,
                 last_matrix: None,
                 motion_clock: std::collections::HashMap::new(),
@@ -963,7 +1281,22 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 goal: None,
                 goal_effect_start: false,
                 goal_effect: None,
-                fade_out: None,
+                ship_hit_effects: 0,
+                ship_destroy_effect: false,
+                music_fade: None,
+                music_go: false,
+                keyed_sounds: Vec::new(),
+                key_fades: Vec::new(),
+                opening: gummi::goal::Opening::default(),
+                approach: None,
+                playing_since: None,
+                opening_effect: None,
+                goal_task: None,
+                fader: None,
+                fade: 0.,
+                failure: None,
+                orbit: None,
+                failed: false,
                 back,
                 root,
                 manifest,
@@ -1007,21 +1340,54 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     ))
 }
 
-/// The clear sequence's fade-out (FUN_14020f580(60, 0, 1)) as a black
-/// layer over the flight. [I] The alpha rises in a straight line over the
-/// 60 ticks; the gummi fade's own curve (DAT_140af73c0) is not read.
+/// The screen fader's cover (FUN_14020f630): a white layer over the whole
+/// flight at the fader's opacity.
 fn draw_fade(
     flight: Res<Flight>,
     frame: Option<ResMut<visual::overlay::Ui2dFrame>>,
     mut images: ResMut<Assets<Image>>,
     mut white: Local<Option<usize>>,
 ) {
-    let (Some(t), Some(mut frame)) = (flight.fade_out, frame) else {
+    let (true, Some(mut frame)) = (flight.fader.is_some() && flight.fade > 0., frame) else {
         return;
     };
     let w = *white.get_or_insert_with(|| frame.add_sheet(&mut images, vec![255; 4], [1, 1], 1.));
-    let alpha = (t / gummi::goal::FADE_TICKS).clamp(0., 1.);
-    frame.fill(w, [0., 0., 0., alpha]);
+    frame.fill(w, [1., 1., 1., flight.fade.clamp(0., 1.)]);
+}
+
+/// The goal's task (FUN_140231c20): the screen fades out to white over 10
+/// ticks; then the enemies' shots in flight (FUN_1401f6050) and every enemy
+/// (FUN_140212ee0(0), destroyed at once, not counted) go, and the screen
+/// fades back in over 60 ticks.
+fn goal_task(f: &mut Flight) {
+    use gummi::goal::{Fader, TaskStep};
+    let Some(task) = f.goal_task.as_mut() else {
+        return;
+    };
+    let Some(step) = task.tick(1.) else {
+        return;
+    };
+    let mut removed = 0;
+    let shots = f.enemy_flying.len();
+    match step {
+        TaskStep::FlashOut => f.fader = Some(Fader::white_out(gummi::goal::FLASH_OUT_TICKS)),
+        TaskStep::Clear => {
+            f.enemy_flying.clear();
+            for e in &mut f.script.enemies {
+                if !e.destroyed() && !e.gone {
+                    e.gone = true;
+                    removed += 1;
+                }
+            }
+            f.scripted.clear();
+            f.fader = Some(Fader::white_in(gummi::goal::FLASH_IN_TICKS));
+        }
+        TaskStep::End => {}
+    }
+    let tick = f.tick;
+    f.log
+        .push(serde_json::json!({"event":"gummi_goal_task","tick":tick,
+        "step":format!("{step:?}"),"enemies_removed":removed,"shots_removed":shots}));
 }
 
 /// Unattended runs hold the clock for the first frames so the first
@@ -1706,11 +2072,67 @@ fn draw_enemies(
 /// FUN_1401deb50 are not built), 25 at most at once.
 fn play_sounds(mut flight: ResMut<Flight>, mut sound: ResMut<FlightAudio>) {
     let f = &mut *flight;
+    let tick = f.tick;
+    let FlightAudio {
+        output,
+        banks,
+        music,
+    } = &mut *sound;
+    // The stream starts at the opening's fade out (FUN_140212060:
+    // FUN_140537420(name, 0x3fff)) once it is decoded, unless the flight is
+    // already ending.
+    if let Some(slot) = music.as_ref().filter(|_| f.music_go)
+        && let Some(decoded) = slot.lock().ok().and_then(|mut r| r.take())
+    {
+        *music = None;
+        let ending = f.goal.is_some() || f.failure.is_some();
+        let mut played = false;
+        if let (Ok(m), Some(out), false) = (&decoded, output.as_ref(), ending)
+            && let Ok(mut mixer) = out.mixer.lock()
+        {
+            mixer.play(m.clip.clone(), MUSIC_KEY, m.volume, 1.);
+            played = true;
+        }
+        f.log
+            .push(serde_json::json!({"event":"gummi_music","tick":tick,
+            "decoded":decoded.is_ok(),"played":played}));
+    }
+    if let Some(seconds) = f.music_fade.take() {
+        if let Some(out) = output.as_ref()
+            && let Ok(mut mixer) = out.mixer.lock()
+        {
+            mixer.fade(MUSIC_KEY, 0., seconds, audio::FadeEnd::Stop);
+        }
+        f.log
+            .push(serde_json::json!({"event":"gummi_music_fade","tick":tick,
+            "seconds":seconds}));
+    }
+    for (key, seconds) in std::mem::take(&mut f.key_fades) {
+        if let Some(out) = output.as_ref()
+            && let Ok(mut mixer) = out.mixer.lock()
+        {
+            mixer.fade(key, 0., seconds, audio::FadeEnd::Stop);
+        }
+    }
+    for (id, key) in std::mem::take(&mut f.keyed_sounds) {
+        let request = banks.request(id).ok().flatten();
+        let mut played = false;
+        if let (Some(request), Some(out)) = (request.as_ref(), output.as_ref())
+            && let Ok(mut mixer) = out.mixer.lock()
+        {
+            for clip in request.layers.clone() {
+                mixer.play(clip, key, request.volume, 1.);
+            }
+            played = true;
+        }
+        f.log.push(
+            serde_json::json!({"event":"gummi_sound","tick":tick,"id":id,
+            "key":key,"found":request.is_some(),"played":played}),
+        );
+    }
     if f.sounds.is_empty() {
         return;
     }
-    let tick = f.tick;
-    let FlightAudio { output, banks } = &mut *sound;
     for id in std::mem::take(&mut f.sounds) {
         let request = banks.request(id).ok().flatten();
         let mut played = false;

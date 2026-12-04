@@ -95,6 +95,9 @@ struct Volume {
     /// attack Sora owns there (an ATKP row of team 1; `enemy_window_volumes`):
     /// it does not strike its own carrier, and its OBJ_ATTACK runs on a hit.
     from_actor: Option<u64>,
+    /// The one battle actor the volume strikes: a direct strike of the
+    /// actor's own script on itself (`enemy_strike_volumes`).
+    only_actor: Option<u64>,
 }
 type VolumeCentre = (Vec3, f32, f32, Option<Vec3>);
 
@@ -233,6 +236,7 @@ fn sora_volumes(
                 pax: None,
                 container: None,
                 from_actor: None,
+                only_actor: None,
             });
         }
     }
@@ -269,6 +273,7 @@ fn sora_volumes(
                 pax: None,
                 container: None,
                 from_actor: None,
+                only_actor: None,
             });
         }
     }
@@ -314,6 +319,7 @@ fn push_other_volumes(
                 pax: None,
                 container: None,
                 from_actor: None,
+                only_actor: None,
             });
         }
     }
@@ -340,6 +346,7 @@ fn push_other_volumes(
             pax: None,
             container: None,
             from_actor: None,
+            only_actor: None,
         });
     }
     // Code mods' attack volumes (`mod_hooks`): Sora's numbers, struck from
@@ -367,6 +374,7 @@ fn push_other_volumes(
             pax: None,
             container: None,
             from_actor: None,
+            only_actor: None,
         });
     }
     // The final ride's vehicle attacks (minigame_room.rs): Laser's homing
@@ -393,6 +401,7 @@ fn push_other_volumes(
             pax: None,
             container: None,
             from_actor: None,
+            only_actor: None,
         });
     }
     // The party's attacks (party_room::tick, one tick old).
@@ -418,6 +427,7 @@ fn push_other_volumes(
             pax: pv.pax.clone(),
             container: pv.container.clone(),
             from_actor: None,
+            only_actor: None,
         });
     }
 }
@@ -488,6 +498,70 @@ fn enemy_window_volumes(
                 pax: None,
                 container: None,
                 from_actor: Some(actor.id),
+                only_actor: None,
+            });
+        }
+    }
+}
+
+/// The attacks a battle actor's script strikes on the actor itself
+/// (`attack_strike` with its own handle, 2:17): Twilight Thorn's reaction
+/// commands (B_EX100's trigger 17 makes ATKP 1305..1307 with the player as
+/// owner and strikes itself, FUN_1401b8250). The strike lands on the actor's
+/// body without a shape of its own, so the volume is the first body shape
+/// that is on, for that actor only.
+fn enemy_strike_volumes(
+    volumes: &mut Vec<Volume>,
+    rt: &mut super::room_enemy::EnemyRuntime,
+    actors: &mut [GalleryActor],
+) {
+    for actor in actors {
+        let Some(battle) = actor.battle.as_mut() else {
+            continue;
+        };
+        let super::enemy_battle::Brain::Script(brain) = &mut battle.brain else {
+            continue;
+        };
+        let strikes = brain.take_enemy_strikes();
+        if battle.error.is_some() || !battle.brain.alive() {
+            continue;
+        }
+        let groups = battle.assets.default_groups;
+        let Some(shape) = battle
+            .pose
+            .body
+            .iter()
+            .find(|s| battle.brain.group_on(s.group, groups))
+        else {
+            continue;
+        };
+        for (_, [id, extra], serial, from) in strikes {
+            let from = from.map(Vec3::from_array);
+            let (Ok(atkp), Ok(sub)) = (u16::try_from(id), u8::try_from(extra)) else {
+                continue;
+            };
+            if !ensure_attack_rows(rt, atkp, sub) {
+                continue;
+            }
+            volumes.push(Volume {
+                key: ENEMY_WINDOW_KEY
+                    | 1 << 58
+                    | (actor.id & 0xffff) << 40
+                    | (serial & 0xff_ffff_ffff),
+                atkp,
+                sub,
+                centres: vec![(shape.centre, shape.radius, shape.height, None)],
+                moving: from.map(|f| shape.centre - f),
+                magic: None,
+                guard: false,
+                member: None,
+                stats: None,
+                origin: from,
+                swept: false,
+                pax: None,
+                container: None,
+                from_actor: None,
+                only_actor: Some(actor.id),
             });
         }
     }
@@ -571,6 +645,7 @@ fn actor_aim_and_prizes(
     let player = &mut *cx.player;
     let party = &mut *cx.party;
     let colosseum_prize = &mut *cx.colosseum_prize;
+    let struggle_orbs = &mut *cx.struggle_orbs;
     let log = &mut *cx.log;
     let world = &mut *cx.world;
     let rt = &mut *cx.rt;
@@ -601,6 +676,50 @@ fn actor_aim_and_prizes(
             .collect(),
         _ => Vec::new(),
     };
+    // `prize_appear_num`: the prizes start where the script says, with the
+    // drop's random velocity (FUN_1403dc3d0).
+    if let super::enemy_battle::Brain::Script(a) = &mut battle.brain {
+        for (kind, count, at) in std::mem::take(&mut a.prize_orbs) {
+            for _ in 0..count {
+                let random = [(); 3].map(|_| rt.rng.range(0., 1.));
+                rt.orbs
+                    .push(player::enemy_prizes::Orb::spawn(kind, at, random));
+            }
+            event(
+                log,
+                serde_json::json!({"event":"prize_appear_num","tick":tick,"actor":actor.id,
+                    "kind":kind,"count":count,"at":at}),
+            );
+        }
+    }
+    // `PRIZE_TR`'s prizes: made at a place, or all sent into an object.
+    if let super::enemy_battle::Brain::Script(a) = &mut battle.brain {
+        for (model, count, at) in std::mem::take(&mut a.pool_prizes) {
+            super::struggle_orbs::pool_spawn(struggle_orbs, model, count, at, &mut || {
+                rt.rng.range(0., 1.)
+            });
+            event(
+                log,
+                serde_json::json!({"event":"pool_prizes","tick":tick,"actor":actor.id,
+                    "model":format!("{model:?}"),"count":count,"at":at}),
+            );
+        }
+        let own = a.position();
+        for to in std::mem::take(&mut a.tr_take_all) {
+            use super::struggle_orbs::Taker;
+            let (taker, at) = match to {
+                Some(p) => (Taker::Place(p), p),
+                None => (Taker::Actor(actor.id), own),
+            };
+            let sound_at = &mut *cx.sound_at;
+            let n = super::struggle_orbs::tron_take_all(struggle_orbs, taker, at, sound_at);
+            event(
+                log,
+                serde_json::json!({"event":"tron_prizes_take_all","tick":tick,"actor":actor.id,
+                    "count":n}),
+            );
+        }
+    }
     let defeated = battle.contacts.defeat_reward(battle.brain.hp());
     if defeated
         && !matches!(battle.brain, super::enemy_battle::Brain::Script(_))
@@ -611,19 +730,27 @@ fn actor_aim_and_prizes(
     // FUN_1403dc170 / FUN_1403aba40: the party's prize rates.
     let rates = party_room::prize_rates(&player.abilities, party);
     for (prize, at) in scatter {
-        // FUN_1403dc170 ends with the Coliseum prize's scoring.
+        let floor = world
+            .floor(at[0], at[2], at[1] + 30.)
+            .unwrap_or(at[1].max(0.));
+        // FUN_1403dc170 ends with the Coliseum prize's scoring and prizes.
         if *colosseum_prize
-            && let Some(points) = super::boss::colosseum_kill(&prize.counts, rates.jackpot)
+            && let Some((points, small, big)) =
+                super::boss::colosseum_kill(&prize.counts, rates.jackpot)
         {
             event(
                 log,
                 serde_json::json!({"event":"colosseum_points","tick":tick,"actor":actor.id,
-                    "points":points}),
+                    "points":points,"small":small,"big":big}),
+            );
+            super::struggle_orbs::colosseum_spawn(
+                struggle_orbs,
+                small,
+                big,
+                [at[0], floor.max(at[1]) + 20., at[2]],
+                &mut || rt.rng.range(0., 1.),
             );
         }
-        let floor = world
-            .floor(at[0], at[2], at[1] + 30.)
-            .unwrap_or(at[1].max(0.));
         for (kind, count) in
             player::enemy_prizes::drops(&prize.counts, rates.jackpot, rates.converter)
         {
@@ -735,6 +862,7 @@ fn outgoing_contact(
             };
             if v.guard
                 || v.from_actor == Some(actor)
+                || v.only_actor.is_some_and(|only| only != actor)
                 || !battle.brain.targetable()
                 || battle.brain.record_mut().has(aid)
                 || outgoing.is_some()
@@ -852,6 +980,21 @@ fn actor_takes_hit(
         } else {
             None
         };
+        // [Rewrite] The code mods' HIT event (host API 1.3).
+        if counted {
+            use code_mods::frame::event::who;
+            crate::mods::code::note_hit(crate::mods::code::HitNote {
+                damage: damage.unwrap_or(0),
+                target: actor.id as u32 as i32,
+                attacker: match v.member {
+                    Some(i) => who::PARTY - i as i32,
+                    None if v.key & super::mod_hooks::MOD_ATTACK_KEY != 0 => who::MOD,
+                    None => who::SORA,
+                },
+                at: centre.to_array(),
+                guarded: false,
+            });
+        }
         if !gate.ignores {
             hit_feedback(
                 &v,
@@ -1000,7 +1143,7 @@ fn script_objects_take_hits(
         for t in brain.made_targets() {
             let found = volumes
                 .iter()
-                .filter(|v| !v.guard && v.from_actor != Some(actor.id))
+                .filter(|v| !v.guard && v.from_actor != Some(actor.id) && v.only_actor.is_none())
                 .find_map(|v| {
                     let &(aid, group) = rt.instance_ids.get(&v.key)?;
                     v.centres.iter().find_map(|(c, r, ..)| {
@@ -1101,6 +1244,17 @@ fn sora_attack_candidates(
     // A window whose attack Sora owns leaves his team out of its mask
     // (`enemy_window_volumes`).
     let keys = super::enemy_combat::hit_keys(&battle.windows);
+    // A motion window's attack is read at the sheet's attack level
+    // (FUN_1403d25d0 -> FUN_14040f1c0). [I] A level whose rows the table
+    // lacks (the game would read no row) falls back to 0.
+    let level = battle.brain.attack_level();
+    let sub_of = |id: u16| {
+        if level == 0 || battle.assets.attack_steps(id, level).is_ok() {
+            level
+        } else {
+            0
+        }
+    };
     let mut candidates: Vec<Candidate> = battle
         .windows
         .iter()
@@ -1109,7 +1263,7 @@ fn sora_attack_candidates(
         .map(|(window, w)| Candidate {
             window: keys[window],
             atkp: w.id,
-            sub: 0,
+            sub: sub_of(w.id),
             script_slot: None,
             group: -1,
             direct: false,
@@ -1374,6 +1528,14 @@ fn attack_contacts(
                             log,
                             serde_json::json!({"event":"gallery_guard","tick":tick,"actor":actor.id,"atkp":w_id,"guard_atkp":guard.atkp}),
                         );
+                        // [Rewrite] The code mods' HIT event, guarded.
+                        crate::mods::code::note_hit(crate::mods::code::HitNote {
+                            damage: 0,
+                            target: code_mods::frame::event::who::SORA,
+                            attacker: actor.id as u32 as i32,
+                            at: contact.to_array(),
+                            guarded: true,
+                        });
                         break;
                     }
                     if reflected {
@@ -1562,10 +1724,17 @@ fn sora_takes_hit(
         } else {
             0
         };
-        let veto = combat::kill_veto(ab.has(127), ab.has(128), vitals.hp, 0, damage_motion);
+        // FUN_1403d3ba0 holds the HP at the pool's floor (a script's 1:231).
+        let floor = super::boss::player_floor();
+        let veto = combat::kill_veto(ab.has(127), ab.has(128), vitals.hp, floor, damage_motion);
         let hp_before = vitals.hp;
-        vitals.hp =
-            combat::apply_damage(vitals.hp, 0, vitals.target.max_hp, damage, veto && counted);
+        vitals.hp = combat::apply_damage(
+            vitals.hp,
+            floor,
+            vitals.target.max_hp,
+            damage,
+            veto && counted,
+        );
         if vitals.hp < hp_before {
             *enemy_incoming_hits += 1;
         }
@@ -1597,6 +1766,9 @@ fn sora_takes_hit(
             high,
             knockback: attack.knockback,
         };
+        if counted {
+            super::carpet_room::blown(&hit, &battle.assets.sstm);
+        }
         if counted && player.react(&hit, &battle.assets.sstm, clips).is_some() {
             *action_started = tick;
         }
@@ -1634,6 +1806,16 @@ fn sora_takes_hit(
             log,
             serde_json::json!({"event":"gallery_sora_hit","tick":tick,"actor":actor.id,"atkp":atkp,"damage":damage,"counted":counted,"hp":vitals.hp,"step":row,"group":group,"script":script_slot.is_some()}),
         );
+        // [Rewrite] The code mods' HIT event (host API 1.3).
+        if counted {
+            crate::mods::code::note_hit(crate::mods::code::HitNote {
+                damage,
+                target: code_mods::frame::event::who::SORA,
+                attacker: actor.id as u32 as i32,
+                at: claw_at.to_array(),
+                guarded: false,
+            });
+        }
         // FUN_1403d1730 ends with the owner's vt+0xe0 (OBJ_ATTACK).
         if !direct {
             battle.brain.attack_reached_player(script_slot, atkp);
@@ -1762,6 +1944,7 @@ pub fn tick(
         *enemy_battle_tour,
     );
     enemy_window_volumes(&mut volumes, rt, actors);
+    enemy_strike_volumes(&mut volumes, rt, actors);
     gallery_targets.clear();
     for volume in &volumes {
         rt.instance_seen.insert(volume.key, tick);

@@ -10,6 +10,14 @@ unsafe extern "C" {
     pub safe fn api_version() -> i32;
     pub fn log(level: i32, ptr: *const u8, len: i32);
     pub safe fn tick_count() -> i64;
+    /// 1.3
+    pub safe fn screen() -> i32;
+    /// 1.3
+    pub fn item_name(id: i32, out: *mut u8, cap: i32) -> i32;
+    /// 1.3
+    pub fn item_find(name: *const u8, len: i32) -> i32;
+    /// 1.3
+    pub safe fn item_kind(id: i32) -> i32;
     pub safe fn field_state() -> i32;
     pub fn event_next(out: *mut u8) -> i32;
     pub safe fn random_seed() -> i64;
@@ -29,6 +37,10 @@ unsafe extern "C" {
     pub safe fn binding_pressed(handle: i32) -> i32;
     pub fn mouse_delta(out: *mut f32) -> i32;
     pub safe fn mouse_capture(on: i32);
+    /// 1.3
+    pub fn mouse_position(out: *mut f32) -> i32;
+    /// 1.3
+    pub safe fn mouse_wheel() -> f32;
 
     // player
     pub safe fn player_present() -> i32;
@@ -104,8 +116,20 @@ unsafe extern "C" {
         loop_start: i32,
         loop_end: i32,
     ) -> i32;
+    /// 1.3
+    pub fn sound_load(
+        file: *const u8,
+        len: i32,
+        loop_start: i32,
+        loop_end: i32,
+        info: *mut i32,
+    ) -> i32;
     pub safe fn sound_play(id: i32, gain: f32, pitch: f32, pan: f32) -> i32;
     pub safe fn sound_stop(voice: i32);
+    /// 1.3
+    pub fn sound_game(name: *const u8, name_len: i32, gain: f32, pitch: f32, pan: f32) -> i32;
+    /// 1.3
+    pub fn sound_game_name(index: i32, out: *mut u8, cap: i32) -> i32;
     pub fn stream_push(samples: *const f32, frames: i32) -> i32;
     pub safe fn stream_queued() -> i32;
 
@@ -152,6 +176,17 @@ unsafe extern "C" {
 
     // models
     pub fn model_show(name: *const u8, len: i32, matrix: *const f32) -> i32;
+    /// 1.3
+    pub fn model_play(
+        name: *const u8,
+        name_len: i32,
+        matrix: *const f32,
+        motion: i32,
+        time: f32,
+        flags: i32,
+    ) -> i32;
+    /// 1.3
+    pub fn model_motion_length(name: *const u8, name_len: i32, motion: i32) -> i32;
     pub fn model_bounds(name: *const u8, len: i32, out: *mut f32) -> i32;
     pub fn mesh_create(
         vertices: *const u8,
@@ -167,6 +202,32 @@ unsafe extern "C" {
     pub fn mesh_show(id: i32, matrix: *const f32, flags: i32) -> i32;
 
     // settings
+    /// 1.3
+    pub safe fn enemy_kind_count() -> i32;
+    /// 1.3
+    pub fn enemy_kind_name(index: i32, out: *mut u8, cap: i32) -> i32;
+    /// 1.3
+    pub fn enemy_spawn(name: *const u8, len: i32, x: f32, y: f32, z: f32, yaw: f32) -> i32;
+    /// 1.3
+    pub safe fn munny() -> i32;
+    /// 1.3
+    pub safe fn munny_set(n: i32) -> i32;
+    /// 1.3
+    pub safe fn item_count(id: i32) -> i32;
+    /// 1.3
+    pub safe fn item_set(id: i32, count: i32) -> i32;
+    /// 1.3
+    pub fn ability_slots(out: *mut u16, cap: i32) -> i32;
+    /// 1.3
+    pub safe fn ability_slot_set(index: i32, value: i32) -> i32;
+    /// 1.3
+    pub fn drive_gauge(out: *mut i32) -> i32;
+    /// 1.3
+    pub safe fn drive_gauge_set(level: i32, max: i32) -> i32;
+    /// 1.3
+    pub safe fn story_flag(flag: i32) -> i32;
+    /// 1.3
+    pub safe fn story_flag_set(flag: i32, on: i32) -> i32;
     pub fn settings_get(id: *const u8, len: i32) -> i32;
     pub fn settings_text(id: *const u8, len: i32, out: *mut u8, cap: i32) -> i32;
 }

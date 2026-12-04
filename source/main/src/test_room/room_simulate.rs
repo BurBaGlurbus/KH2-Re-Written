@@ -210,6 +210,46 @@ fn command_menu(
                 }
             }
         }
+        // A script's locked command groups (`command_disable_group`,
+        // FUN_1403f29c0) dim Attack (1, or Wisdom's Shoot 0x16d), Magic (2)
+        // and Items (3); Limit Form's Limit row is not the Magic command.
+        let wisdom = game
+            .drive
+            .as_ref()
+            .is_some_and(|d| d.active && d.form == player::forms::WISDOM);
+        let limit_form = game.drive.as_ref().is_some_and(|d| d.limit_form());
+        let attack_cmd = if wisdom { drive_room::SHOOT } else { 1 };
+        if let Some(r) = m.menu.items.get_mut(0) {
+            r.colour = if reaction_command::group_locked(game, attack_cmd) {
+                5
+            } else {
+                0
+            };
+        }
+        for (row, cmd) in [(1usize, 2u16), (2, 3)] {
+            if (row != 1 || !limit_form)
+                && reaction_command::group_locked(game, cmd)
+                && let Some(r) = m.menu.items.get_mut(row)
+            {
+                r.colour = 5;
+            }
+        }
+        // FUN_1403f36c0: before the first consumable, or until a script's
+        // `command_enable_item`, the Items row is the blank command 0x68
+        // (FUN_1403b27c0), which opens nothing.
+        if reaction_command::items_blank(game) {
+            let names = game.reaction_commands.as_ref().map(|r| &r.names);
+            if let Some(r) = m.menu.items.get_mut(2) {
+                r.label = names
+                    .and_then(|n| n.get(&second_deck::BLANK))
+                    .cloned()
+                    .unwrap_or_default();
+                r.colour = 5;
+            }
+            if let Some(o) = m.menu.opens.get_mut(2) {
+                *o = None;
+            }
+        }
         // Riding a board (FUN_1404064d0): the menu's rows are the mode's
         // three commands, the fourth stays empty.
         if let Some(rows) = boards.menu().or_else(|| minigames.vehicle_menu()) {
@@ -470,7 +510,15 @@ fn command_menu(
         }
         // L1 over any deck but a limit's or summon's (FUN_1403f2470).
         let free_deck = offers.is_none() && m.menu.list.is_none() && enemy_deck.is_none();
-        shortcut_menu::update(game, &mut m.menu, was_shortcut, free_deck && !talking);
+        // The manager's input off (FUN_1403fd690 skips the menu's update):
+        // the deck takes no presses and L1 opens nothing.
+        let input_off = game.reaction.input_off;
+        shortcut_menu::update(
+            game,
+            &mut m.menu,
+            was_shortcut,
+            free_deck && !talking && !input_off,
+        );
         // [Test-room choice] While a limit runs only its rows are taken:
         // the checks other commands make during a limit are not traced.
         // [Tour setup] The tour's decide presses the top row's button in a
@@ -493,15 +541,19 @@ fn command_menu(
             m.menu.cursor,
             m.menu.sub.as_ref().map(|s| s.cursor),
         );
-        let decision = m.menu.press(field_command_menu::Buttons {
-            up,
-            down,
-            decide,
-            back,
-            left,
-            right,
-            face,
-        });
+        let decision = if input_off {
+            Decision::None
+        } else {
+            m.menu.press(field_command_menu::Buttons {
+                up,
+                down,
+                decide,
+                back,
+                left,
+                right,
+                face,
+            })
+        };
         cursor_moved = (
             m.menu.kind,
             m.menu.cursor,
@@ -1429,6 +1481,7 @@ fn shortcut_command(
     mut menu_item: Option<usize>,
 ) -> (Option<u8>, Option<usize>) {
     let slot = std::mem::take(&mut game.input_queues.shortcut_queued);
+    let slot = if game.reaction.input_off { 0 } else { slot };
     let mut cast = None;
     // FUN_1403b21d0: a row that cannot be used only plays the error sound.
     let shortcut_colour = (slot != 0).then(|| {
@@ -2170,6 +2223,7 @@ fn camera_tick(
         game.target_state.camera_watch = None;
     }
     camera.watch_target = boss::watch_anchor(game, gallery).map(to_world);
+    camera.scope = boss::scope_view(gallery).map(|(eye, look)| (to_world(eye), to_world(look)));
     camera.lock_target = if game.target_state.target_locked {
         targeting
             .holder
@@ -2192,6 +2246,33 @@ fn camera_tick(
     follow_hang(game, &mut rig.camera);
     if std::mem::take(&mut game.screen_state.camera_warp) {
         rig.camera.warp = true;
+    }
+    // A limit's camera event ended with op 0x31 (FUN_140177f20(1)): the
+    // follow camera's current eye and look point become the event's last
+    // view, and it eases on from there (FUN_140166100), its lens too: the
+    // view's field of view and roll (+0x28 / +0x2c, FUN_140164d00).
+    // A fighter's camera ended by `camera_cancel` with a nonzero argument
+    // hands over the same way (FUN_140430be0 -> FUN_140177f20(1)).
+    let cancelled = gallery
+        .camera_hand_over
+        .lock()
+        .ok()
+        .and_then(|mut v| v.take());
+    if let Some(v) = cancelled.or(game
+        .limits
+        .limit_event
+        .is_none()
+        .then_some(game.screen_state.limit_camera)
+        .flatten())
+    {
+        rig.camera.eye = to_world(v.eye.to_array());
+        rig.camera.look_at = to_world(v.target.to_array());
+        rig.camera.take_lens(v.fov, v.roll);
+        game.event(
+            serde_json::json!({"event":"limit_camera_hand_over","tick":tick,
+            "eye":v.eye.to_array(),"target":v.target.to_array(),
+            "fov":v.fov,"roll":v.roll,"cancel":cancelled.is_some()}),
+        );
     }
     let CameraRig {
         camera: follow,

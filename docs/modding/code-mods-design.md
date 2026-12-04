@@ -62,7 +62,7 @@ those crates load and a mod that actually calls one is turned off.
 | Field | Needed | Meaning |
 | --- | --- | --- |
 | `code` | for a code mod | Path inside the mod of the WebAssembly module. |
-| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.2. A mod with another major version, or a higher minor, is not run (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
+| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.3. A mod with another major version is not run, nor one that uses a function the game lacks (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
 | `license` | no (a rule of the [terms](MOD-TERMS.md), not checked) | SPDX id of the mod's open-source license, e.g. `MIT`, `Apache-2.0`, `GPL-3.0-only`. Shown on the Mods screen. |
 | `source` | no (a rule of the terms, not checked) | Where the mod's source code is published. Shown on the Mods screen. |
 | `permissions` | yes, with `code` | The host API groups the mod uses. Shown on the Mods screen. A module that imports a function of a group it does not list is not run, with the group named. |
@@ -204,13 +204,21 @@ from a later mod in the list wins.
 
 Named here so no one looks for them; each would be a later API version:
 
-- Drawing 3D models or meshes in the world, spawning game objects, playing the game's
-  own motions or effects on demand.
-- The game's own sound effects by id (a mod brings its own clips).
+- Blending a shown game model's motions or posing its bones one by one (`model_play`
+  plays one of its motions), shadows under a mod's meshes, playing the game's effects on
+  demand.
+- Sound formats other than .wav and .ogg (`sound_load`): a mod decodes those itself
+  and hands over samples.
+- Running other programs: a mod cannot start a tool (a converter, a decoder) on the
+  player's PC.
 - Party members' state and control; Drive forms, magic and commands by id.
-- Menus, the camp, saves and story flags.
+- Menus and the camp; save files themselves (the progress in them is the `save` group,
+  1.3).
 - Rebinding a mod's keys from a screen (bindings are fixed by the mod).
-- Running in the title, world map, Gummi Ship or minigames.
-- Networking of any kind, and talking between mods.
+- Models, meshes and control off the field, and drawing or sound in cutscenes, the
+  ending and the Gummi Ship: mods are ticked there (1.3, `screen`); the title and the
+  world map draw their HUD and play their sound.
+- Networking of any kind, and talking between mods: by design (burba, 2026-11-29),
+  not a gap.
 - A file picker on Linux and Android: there the `needs` path is written into
   `mods.json` by hand (the docs say how).

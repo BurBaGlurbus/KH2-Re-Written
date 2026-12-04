@@ -7,6 +7,29 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 /// `field_state` bits.
+/// What the game is showing (`screen`, host API 1.3). Mods are ticked on
+/// every one; outside the field they have input, the mouse, settings, the
+/// cache, needs and logging, and what they ask of the field waits.
+pub mod screen {
+    pub const UNKNOWN: u32 = 0;
+    /// The launcher (the folder and start screens before the game).
+    pub const LAUNCHER: u32 = 1;
+    pub const TITLE: u32 = 2;
+    pub const WORLD_MAP: u32 = 3;
+    /// A room of a world: Sora on foot (the field).
+    pub const FIELD: u32 = 4;
+    /// A cutscene played on its own (the Theater, a story scene between
+    /// rooms).
+    pub const CUTSCENE: u32 = 5;
+    pub const ENDING: u32 = 6;
+    pub const GUMMI_SHIP: u32 = 7;
+    /// A minigame in a room (a course, a ride, a Pooh game): the field's
+    /// functions still answer.
+    pub const MINIGAME: u32 = 8;
+    /// The next screen is loading.
+    pub const LOADING: u32 = 9;
+}
+
 pub mod field {
     /// The field is running: Sora moves this tick.
     pub const RUNNING: u32 = 1;
@@ -272,6 +295,23 @@ pub mod event {
     /// The field started running (a = 1) or stopped (a = 0): a menu, an
     /// event, a load.
     pub const FIELD: u32 = 6;
+    /// One hit as it lands (host API 1.3): a = damage (0 for one that did
+    /// none), b = who was struck, c = who struck (`who`), x, y, z = where,
+    /// w = 1 when it was guarded (no damage), else 0.
+    pub const HIT: u32 = 7;
+
+    /// Who struck or was struck in a `HIT` event: an enemy is its id (as
+    /// `enemy_get` gives it); these are the others.
+    pub mod who {
+        pub const SORA: i32 = -1;
+        /// A party member: `PARTY - n` (Donald -2, Goofy -3, a world's
+        /// guest -4).
+        pub const PARTY: i32 = -2;
+        /// A code mod's own attack (`attack_sphere`).
+        pub const MOD: i32 = -32;
+        /// The game cannot say.
+        pub const UNKNOWN: i32 = -100;
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -291,6 +331,8 @@ pub struct Event {
 pub struct Snapshot {
     pub tick: u64,
     pub field: u32,
+    /// `screen::*`.
+    pub screen: u32,
     pub keys: Keys,
     pub pad: Pad,
     pub player: Option<Player>,
@@ -306,9 +348,93 @@ pub struct Snapshot {
     /// by name: their bounds in their own space (min x, y, z, max x, y, z),
     /// or None when the game has no such model. Not here yet: being read.
     pub models: Arc<HashMap<String, Option<[f32; 6]>>>,
+    /// The game models' motions mods have asked for (`model_play`,
+    /// `model_motion_length`), by name and slot: its length in ticks, or
+    /// None when the model has no such motion. Not here yet: being read.
+    pub motions: Arc<HashMap<(String, u32), Option<u32>>>,
     /// The mouse's motion since the last tick, in window pixels (x right,
     /// y down).
     pub mouse: [f32; 2],
+    /// The pointer on the HUD canvas (the space of `hud_canvas`), None
+    /// while it is outside the window or the window holds it.
+    pub pointer: Option<[f32; 2]>,
+    /// The wheel's turn since the last tick, in lines (up positive).
+    pub wheel: f32,
+    /// The game's progress as the field holds it (the `save` group, host
+    /// API 1.3); None off the field.
+    pub save: Option<SaveView>,
+    /// The game's enemies a mod may bring in (`enemy_spawn`, host API
+    /// 1.3): their model names, in the game's table order.
+    pub enemy_kinds: Arc<Vec<String>>,
+    /// The game's item names (abilities are items), as the install's text
+    /// has them (`item_name`, `item_find`, host API 1.3); empty until the
+    /// field first reads them.
+    pub item_names: Arc<Vec<ItemName>>,
+}
+
+/// One item of the game's item table with a name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemName {
+    /// The item number (what `item_count` and the ability slots use).
+    pub id: u16,
+    /// Its category (0 consumable, ..., 0x13 ability).
+    pub kind: u8,
+    pub name: String,
+}
+
+/// One of the game's enemies a mod brings into the room (`enemy_spawn`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spawn {
+    /// Its model name (`enemy_kinds`).
+    pub kind: String,
+    pub position: [f32; 3],
+    pub yaw: f32,
+}
+
+/// What the `save` group reads (host API 1.3).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SaveView {
+    /// None in a room with no battle state (the test room's arena).
+    pub munny: Option<u32>,
+    /// The item stock: item number and count.
+    pub items: Arc<std::collections::BTreeMap<u16, u8>>,
+    /// Sora's 80 ability slots: the ability number, 0x8000 when equipped.
+    pub abilities: Arc<Vec<u16>>,
+    /// The Drive gauge: the part of a bar filled (0..100), full bars, bars.
+    pub drive: [u8; 3],
+    /// The story flags' words (`story_flag`), None without an area.
+    pub story: Option<Arc<Vec<u32>>>,
+}
+
+impl SaveView {
+    /// A story flag, as the game tests it (area::progress::Progress::test:
+    /// the flag's world in bits 10 up, eight words a world).
+    pub fn story_flag(&self, flag: u32) -> Option<bool> {
+        let words = self.story.as_ref()?;
+        if flag == 0xffff {
+            return Some(false);
+        }
+        let w = (flag as i32 >> 10) as usize * 8 + ((flag & 0x3ff) >> 5) as usize;
+        Some(words.get(w).is_some_and(|v| v & (1 << (flag & 0x1f)) != 0))
+    }
+}
+
+/// Sora's ability slots, as the game keeps them.
+pub const ABILITY_SLOTS: usize = 80;
+
+/// A change to the game's progress a mod asks for (`save` group).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveOp {
+    Munny(u32),
+    /// Item number, count (0 takes it out of the stock).
+    Item(u16, u8),
+    /// Ability slot (0..80), its value (ability number | 0x8000 equipped).
+    AbilitySlot(u8, u16),
+    /// Full bars, bars (the part of a bar filled stays).
+    Drive(u8, u8),
+    /// A story flag set (its script runs, as when the game sets it) or
+    /// cleared.
+    StoryFlag(u32, bool),
 }
 
 impl Snapshot {
@@ -409,6 +535,15 @@ pub enum SoundOp {
         pitch: f32,
         pan: f32,
     },
+    /// One of the game's own sounds (`api::GAME_SOUNDS`): its se000
+    /// number.
+    Game {
+        sound: u32,
+        voice: u32,
+        gain: f32,
+        pitch: f32,
+        pan: f32,
+    },
     Stop(u32),
 }
 
@@ -440,6 +575,22 @@ pub struct ModelDraw {
     pub name: String,
     /// Its transform in the field (column-major, scale included).
     pub matrix: [f32; 16],
+    /// Posed in one of its own motions (`model_play`, host API 1.3).
+    pub motion: Option<ModelMotion>,
+    /// Lit by the area's light (`model_play` flag 2).
+    pub lit: bool,
+}
+
+/// A game model's motion a mod plays (`model_play`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModelMotion {
+    /// The slot in the model's `obj/<name>.mset`.
+    pub slot: u32,
+    /// Ticks into it (60 a second).
+    pub time: f32,
+    /// Past its end it goes round from its loop frame; else it holds the
+    /// last frame.
+    pub looped: bool,
 }
 
 /// One corner of a mod's own mesh (`mesh_create`).
@@ -485,6 +636,9 @@ pub struct MeshDraw {
     /// Drawn in front of the room (a first-person weapon never sinks into
     /// a wall it is held against).
     pub front: bool,
+    /// Lit by the area's light where it stands, as the game's characters
+    /// are (`actor_light`; host API 1.3).
+    pub lit: bool,
 }
 
 /// What one mod asks of the game. The first group holds until the mod
@@ -511,6 +665,9 @@ pub struct Requests {
     pub models: Vec<ModelDraw>,
     /// Models `model_bounds` asked about that the game has not read yet.
     pub model_loads: Vec<String>,
+    /// Motions `model_motion_length` asked about that are not read yet:
+    /// model name and slot.
+    pub motion_loads: Vec<(String, u32)>,
     pub mesh_draws: Vec<MeshDraw>,
 
     pub hud: Vec<HudDraw>,
@@ -518,9 +675,69 @@ pub struct Requests {
     pub textures: Vec<TextureOp>,
     pub sounds: Vec<SoundOp>,
     pub meshes: Vec<MeshOp>,
+    /// Changes to the game's progress, in the order asked (taken each
+    /// field tick; off the field none can be asked).
+    pub save: Vec<SaveOp>,
+    /// Enemies to bring in this tick.
+    pub spawns: Vec<Spawn>,
 }
 
 impl Requests {
+    /// Outside the field nothing takes the requests: what makes or changes
+    /// a texture, a sound or a mesh is kept for the field (only the last
+    /// change of each), and sounds asked to play, which cannot, are left
+    /// out, so a mod ticked on the title screen for minutes holds no more
+    /// than it made. [rewrite design: the original has no mods]
+    pub fn keep_for_field(&mut self) {
+        let last = |ids: &mut Vec<u32>, id: u32| -> bool {
+            if ids.contains(&id) {
+                return false;
+            }
+            ids.push(id);
+            true
+        };
+        // Textures: the last op of each id (ids are never reused).
+        let mut seen = Vec::new();
+        let mut kept: Vec<TextureOp> = Vec::new();
+        for op in std::mem::take(&mut self.textures).into_iter().rev() {
+            let id = match &op {
+                TextureOp::Put { id, .. } | TextureOp::Delete(id) => *id,
+            };
+            if last(&mut seen, id) {
+                kept.push(op);
+            }
+        }
+        kept.reverse();
+        self.textures = kept;
+        // Sounds: the clips made; plays and stops are dropped.
+        self.sounds
+            .retain(|op| matches!(op, SoundOp::Create { .. }));
+        // Meshes: a mesh made then deleted goes; else its making and its
+        // last update.
+        let deleted: Vec<u32> = self
+            .meshes
+            .iter()
+            .filter_map(|op| match op {
+                MeshOp::Delete(id) => Some(*id),
+                _ => None,
+            })
+            .collect();
+        let mut updated = Vec::new();
+        let mut kept: Vec<MeshOp> = Vec::new();
+        for op in std::mem::take(&mut self.meshes).into_iter().rev() {
+            match &op {
+                MeshOp::Delete(_) => kept.push(op),
+                MeshOp::Put { id, .. } if !deleted.contains(id) => kept.push(op),
+                MeshOp::Update { id, .. } if !deleted.contains(id) && last(&mut updated, *id) => {
+                    kept.push(op)
+                }
+                _ => {}
+            }
+        }
+        kept.reverse();
+        self.meshes = kept;
+    }
+
     pub(crate) fn begin_tick(&mut self) {
         self.position = None;
         self.yaw = None;
@@ -529,6 +746,9 @@ impl Requests {
         self.attacks.clear();
         self.models.clear();
         self.model_loads.clear();
+        self.motion_loads.clear();
+        self.save.clear();
+        self.spawns.clear();
         self.mesh_draws.clear();
         self.hud.clear();
     }

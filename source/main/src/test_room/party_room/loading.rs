@@ -72,6 +72,14 @@ pub struct MotionData {
     /// and the key of tick 0.
     pub motion: Option<Arc<data::motion::InterpolatedMotion>>,
     pub weapon_motion: Option<Arc<data::motion::InterpolatedMotion>>,
+    /// Weapon slot 1's own motion at the same slot (Mulan's Mushu): the
+    /// member's constructor (FUN_1403c2db0) makes both slots' objects, each
+    /// plays its owner's slot, and one without a motion is hidden
+    /// (FUN_1403efa60).
+    pub weapon2_motion: Option<Arc<data::motion::InterpolatedMotion>>,
+    /// That motion's frame triggers: the slot-1 object runs its own
+    /// (FUN_14040dd70 on its controller), Mushu's limit voices among them.
+    pub weapon2_events: Vec<enemy::motion::FrameEvent>,
     pub key_start: u32,
 }
 
@@ -317,6 +325,12 @@ pub struct PartyKind {
     pub parents: Vec<i32>,
     pub weapon_parents: Vec<i32>,
     pub hand_bone: usize,
+    /// Weapon slot 1's object (FUN_1403e0cc0 with slot 1: the WENT set's
+    /// second entry, on the body's `wmst` slot-1 set) and the joint it hangs
+    /// from (SKLT's secondary bone; Mulan's is 0x4002, her object's own
+    /// matrix). Only Mulan has one: Mushu.
+    pub weapon2: Option<model_inspection::InspectionModel>,
+    pub hand2_bone: usize,
     /// The helper joints (bone record +0xc bit 0) the blend steps over.
     pub helpers: Vec<bool>,
     pub weapon_helpers: Vec<bool>,
@@ -469,6 +483,19 @@ pub struct Reserve {
     pub max_mp: i32,
 }
 
+/// A clip's frame triggers as the object-script engine reads them.
+fn frame_events(m: &motion::SelectedMotion) -> Vec<enemy::motion::FrameEvent> {
+    m.triggers
+        .iter()
+        .flat_map(|t| &t.records.frames)
+        .map(|f| enemy::motion::FrameEvent {
+            frame: f.frame as u16,
+            kind: f.trigger,
+            params: f.parameters.iter().map(|&v| v as u16).collect(),
+        })
+        .collect()
+}
+
 /// Samples one motion (and the weapon's) at every tick.
 pub(super) fn build_motion(
     model: &model_inspection::InspectionModel,
@@ -603,6 +630,8 @@ pub(super) fn build_motion(
         motion: None,
         weapon_slot: own.is_some(),
         weapon_motion: None,
+        weapon2_motion: None,
+        weapon2_events: Vec::new(),
         key_start: start,
     };
     let bones = model.skinning.bones.len();
@@ -766,7 +795,7 @@ pub fn load(
     objects: &[objentry::ObjectEntry],
     name: &'static str,
     member: &'static party_roster::Member,
-    limit_motions: Vec<(u16, motion::SelectedMotion, Option<motion::SelectedMotion>)>,
+    limit_motions: Vec<super::super::party_limit::LimitMotion>,
     weapon_object: Option<&str>,
 ) -> Result<PartyKind, Box<dyn std::error::Error>> {
     let character = member.character as usize;
@@ -935,6 +964,19 @@ pub fn load(
                 .ok()
         }
     };
+    // Weapon slot 1's object and set (read below).
+    let second = moveset.and_then(|m| {
+        let own = objects.iter().find(|o| o.model_name == name.as_bytes())?;
+        let wmst = bar_entry(system, b"wmst").ok()?;
+        let set_name = data::weapon_entry::motion_set_name(wmst, m, 1)?;
+        let sel = selection(&set_name).ok()?;
+        let went = bar_entry(system, b"went").ok()?;
+        let id = *data::weapon_entry::set(went, usize::from(own.neo_moveset))
+            .ok()?
+            .get(1)?;
+        let e = objects.iter().find(|e| e.object_id == id)?;
+        Some((String::from_utf8(e.model_name.clone()).ok()?, set_name, sel))
+    });
     eprintln!(
         "Party {name}: weapon {weapon_name}, motion set {:?}",
         moveset.and_then(|m| {
@@ -996,6 +1038,44 @@ pub fn load(
                 .filter_map(|(slot, m)| Some((slot, m?)))
                 .collect();
         }
+    }
+    // Weapon slot 1 (FUN_1403c2db0 makes slots 0 and 1 through
+    // FUN_1403e0cc0): the WENT set's second object, playing the `wmst` row's
+    // slot-1 set at its owner's slot.
+    let mut weapon2 = None;
+    let mut weapon2_motions: HashMap<usize, motion::SelectedMotion> = HashMap::new();
+    if let Some((model_name, set_name, sel)) = &second
+        && let Some(w) = library.find(&format!("obj/{model_name}.mdlx"))
+    {
+        let mut models = model_inspection::read_model_at(source, w.index, w.ordinal, w.name_hash)?;
+        if !models.is_empty() {
+            let mut model = models.remove(0);
+            model.merge_parts_by_texture();
+            weapon2 = Some(model);
+            let slots: Vec<usize> = actor_motions
+                .iter()
+                .chain(&field_motions)
+                .chain(&bare_motions)
+                .flatten()
+                .map(|m| m.slot)
+                .collect();
+            weapon2_motions = slots
+                .iter()
+                .copied()
+                .zip(motion::read_slots_optional(
+                    source,
+                    &sel.index,
+                    sel.ordinal,
+                    sel.name_hash,
+                    &slots,
+                )?)
+                .filter_map(|(slot, m)| Some((slot, m?)))
+                .collect();
+        }
+        eprintln!(
+            "Party {name}: weapon slot 1 {model_name}, motion set {set_name}, {} motions",
+            weapon2_motions.len()
+        );
     }
     // The model's HIT spheres (type 2, group 0), where enemy attacks land.
     let mut hit_shapes: Vec<(usize, Vec3, f32, bool)> = Vec::new();
@@ -1069,6 +1149,11 @@ pub fn load(
         .find(|e| e.character_id as usize == skeleton)
         .and_then(|e| usize::try_from(e.primary_bone).ok())
         .unwrap_or(usize::MAX);
+    let hand2_bone = sk
+        .iter()
+        .find(|e| e.character_id as usize == skeleton)
+        .and_then(|e| usize::try_from(e.secondary_bone).ok())
+        .unwrap_or(usize::MAX);
     let mut motions = HashMap::new();
     for (i, selected) in actor_motions.iter().enumerate() {
         let Some(selected) = selected else {
@@ -1099,7 +1184,7 @@ pub fn load(
         }
     }
     // The party limits' motions (and the weapon's), by their clip ids.
-    for (id, body, own) in &limit_motions {
+    for (id, body, own, _) in &limit_motions {
         match build_motion(
             &model,
             weapon.as_ref(),
@@ -1161,6 +1246,25 @@ pub fn load(
                 bare.insert(wanted[i], data);
             }
             Err(e) => eprintln!("{name}: bare motion {} left out: {e}", wanted[i]),
+        }
+    }
+    // Weapon slot 1's motions: the set's at each clip's slot, a limit's
+    // from its own key.
+    if weapon2.is_some() {
+        for d in motions
+            .values_mut()
+            .chain(field.values_mut())
+            .chain(bare.values_mut())
+        {
+            let own2 = weapon2_motions.get(&d.slot);
+            d.weapon2_motion = own2.map(|m| Arc::new(m.motion.clone()));
+            d.weapon2_events = own2.map(frame_events).unwrap_or_default();
+        }
+        for (id, _, _, own2) in &limit_motions {
+            if let Some(d) = motions.get_mut(id) {
+                d.weapon2_motion = own2.as_ref().map(|m| Arc::new(m.motion.clone()));
+                d.weapon2_events = own2.as_ref().map(frame_events).unwrap_or_default();
+            }
         }
     }
     let parents: Vec<i32> = model
@@ -1355,6 +1459,8 @@ pub fn load(
         bare,
         weapon_parents,
         hand_bone,
+        weapon2,
+        hand2_bone,
         helpers,
         weapon_helpers,
         lengths,

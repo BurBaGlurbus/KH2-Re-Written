@@ -32,6 +32,9 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         311 => set_element_rate,
         329 => set_prize_range,
         348 => set_hitback_addition,
+        357 => attack_level,
+        358 => set_attack_level,
+        361 => sheet_level,
         _ => return None,
     })
 }
@@ -74,6 +77,36 @@ fn sheet_of(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<()
     Ok(())
 }
 
+/// 1:361 FUN_1404312e0 -> FUN_1403c1be0: the level byte (+0xf) of the
+/// status record the sheet's +0x250 names, 0 without one. Sora's is his
+/// level (N_CM000_BTL's `battle_start` reads it); an enemy's sheet names
+/// none.
+fn sheet_level(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = owner(args[0].value)?;
+    let level = if id == PLAYER_OBJECT {
+        ctx.env.service_value("player_level", 0)
+    } else {
+        0
+    };
+    args[0] = Slot::int(level);
+    Ok(())
+}
+
+/// 1:357 FUN_140431290: the sheet's attack level (+0x258).
+fn attack_level(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = owner(args[0].value)?;
+    args[0] = Slot::int(i32::from(ctx.object(id)?.sys.attack_level));
+    Ok(())
+}
+
+/// 1:358 FUN_1404312c0: the sheet's attack level is the second argument's
+/// low byte.
+fn set_attack_level(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = owner(args[0].value)?;
+    ctx.object(id)?.sys.attack_level = args[1].value as u8;
+    Ok(())
+}
+
 /// 1:228 FUN_140431030.
 fn pool_hp(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let p = pool_of(ctx, args[0].value, args[1].as_int())?;
@@ -106,6 +139,12 @@ fn pool_min(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<()
 fn set_min_hp(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = owner(args[0].value)?;
     let (value, index) = (args[1].as_int(), args[2].as_int());
+    if id == PLAYER_OBJECT
+        && index == 0
+        && let Ok(mut t) = ctx.world.teamwork.lock()
+    {
+        t.player_floor = Some(value);
+    }
     let sys = &mut ctx.object(id)?.sys;
     sys.set_pool_min(usize::try_from(index).unwrap_or(usize::MAX), value);
     Ok(())

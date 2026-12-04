@@ -12,11 +12,12 @@
 mod api;
 mod cache;
 pub mod collision;
+mod decode;
 pub mod frame;
 pub mod settings;
 mod spec;
 
-pub use api::{ADDED, FUNCTIONS, group_of, since};
+pub use api::{ADDED, FUNCTIONS, GAME_SOUNDS, group_of, since};
 pub use collision::Collision;
 pub use frame::{Requests, Snapshot};
 pub use spec::{
@@ -198,8 +199,15 @@ pub struct Slot {
     pub stream: Arc<Mutex<Stream>>,
     /// Its settings pages and values (the camp menu's rows for it).
     pub settings: Arc<Mutex<settings::Values>>,
+    /// The host API its `mod.json` names: from 1.3 it is ticked off the
+    /// field too (`tick_off_field`).
+    pub api: ApiVersion,
     state: State,
 }
+
+/// The host API from which a mod is ticked on every screen, not only the
+/// field: a mod made for an older one never asked to be.
+pub const EVERY_SCREEN: ApiVersion = ApiVersion::new(1, 3);
 
 /// Every enabled code mod, for the session.
 pub struct Runtime {
@@ -400,7 +408,8 @@ fn prepare(
         return Err("It exports no \"memory\".".to_owned());
     }
     // The API its SDK was built for, when the SDK says (`kh2_api`, which
-    // the SDK's `export_mod!` adds): checked as the mod.json's `"api"` is.
+    // the SDK's `export_mod!` adds): checked as the mod.json's `"api"` is,
+    // so only another major version refuses it.
     if let Ok(built) = instance.get_typed_func::<(), i32>(&mut store, "kh2_api") {
         let built = built
             .call(&mut store, ())
@@ -543,7 +552,7 @@ impl Runtime {
         let slots = mods
             .into_iter()
             .map(|m| {
-                let (id, name) = (m.id.clone(), m.name.clone());
+                let (id, name, api) = (m.id.clone(), m.name.clone(), m.spec.api);
                 let stream = Arc::new(Mutex::new(Stream::default()));
                 let pages = m.spec.settings.clone();
                 let values = match &m.settings_file {
@@ -571,6 +580,7 @@ impl Runtime {
                     status,
                     stream,
                     settings,
+                    api,
                     state,
                 }
             })
@@ -608,8 +618,21 @@ impl Runtime {
 
     /// One field tick of every running mod.
     pub fn tick(&mut self, snapshot: &Arc<Snapshot>) {
+        self.tick_where(snapshot, |_| true);
+    }
+
+    /// One tick off the field (the title, the world map, ...): of the
+    /// running mods made for host API 1.3 or later (`EVERY_SCREEN`).
+    pub fn tick_off_field(&mut self, snapshot: &Arc<Snapshot>) {
+        self.tick_where(snapshot, |s| s.api >= EVERY_SCREEN);
+    }
+
+    fn tick_where(&mut self, snapshot: &Arc<Snapshot>, ticked: impl Fn(&Slot) -> bool) {
         self.poll();
         for slot in &mut self.slots {
+            if !ticked(slot) {
+                continue;
+            }
             let State::Running(run) = &mut slot.state else {
                 continue;
             };

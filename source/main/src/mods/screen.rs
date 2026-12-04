@@ -748,6 +748,19 @@ fn code_details(
             y,
         ) + 2.;
     }
+    // [Rewrite] A mod that may change the game's progress (host API 1.3's
+    // `save` group) is named as such, in the warning colour.
+    if s.allows(code_mods::Group::Save) {
+        y = paragraph(
+            art,
+            f,
+            "Warning: it can change your munny, items, abilities, Drive gauge and story              progress. A save made while it runs keeps what it changed: keep a copy of your              saves.",
+            12.,
+            WARN,
+            left,
+            y,
+        ) + 2.;
+    }
     let l = s.limits;
     if l != code_mods::Limits::DEFAULT {
         let line = format!(

@@ -101,6 +101,8 @@ pub struct ModelView {
     pub at: [f32; 2],
     /// Degrees; positive turns the front to screen left.
     pub turn: f32,
+    /// Degrees about the screen's X axis (the slot's +0x840, FUN_1402ff890).
+    pub tilt: f32,
     pub scale: f32,
     pub z: f32,
     /// How far down the screen it stands.
@@ -1013,6 +1015,7 @@ impl Journal {
             motion: ch.motion,
             at: at.map(f32::from),
             turn: self.files.turn,
+            tilt: 0.,
             scale,
             z,
             drop: 0.,

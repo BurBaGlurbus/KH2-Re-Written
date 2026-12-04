@@ -574,8 +574,8 @@ type PartyLoad = Vec<
     >,
 >;
 
-/// A member's limit motions: (motion id, its motion, its weapon's).
-type LimitMotions = Vec<(u16, motion::SelectedMotion, Option<motion::SelectedMotion>)>;
+/// A member's limit motions: (motion id, its motion, its weapons').
+type LimitMotions = Vec<super::party_limit::LimitMotion>;
 
 /// Starts the party's load (rooms with a fight to join) on a thread of its
 /// own: Donald and Goofy with their limit motions, each on a thread with its
@@ -1356,17 +1356,28 @@ pub fn load(
     // Sora's object effects (obj/P_EX100.a.us), 00effect's and the
     // resident common effect textures.
     timer.mark("magic");
-    let (base_pax, texcommon, prize_pax, prize_tt_pax, prize_po_pax) =
-        match data::path_lookup::Library::open(source) {
-            Ok(mut library) => (
-                drive_room::object_pax(&mut library, &config.player_object_name),
-                object_effect::read_dpd_file(&mut library, "effect/texcommon.dpd").ok(),
-                drive_room::file_pax(&mut library, "obj/PRIZE.mdlx"),
-                drive_room::file_pax(&mut library, "obj/PRIZE_TT.mdlx"),
-                drive_room::file_pax(&mut library, "obj/PRIZE_PO.mdlx"),
-            ),
-            Err(_) => (None, None, None, None, None),
-        };
+    let (
+        base_pax,
+        texcommon,
+        prize_pax,
+        prize_tt_pax,
+        prize_po_pax,
+        prize_colosseum_pax,
+        prize_tr_pax,
+        prize_mushroom_pax,
+    ) = match data::path_lookup::Library::open(source) {
+        Ok(mut library) => (
+            drive_room::object_pax(&mut library, &config.player_object_name),
+            object_effect::read_dpd_file(&mut library, "effect/texcommon.dpd").ok(),
+            drive_room::file_pax(&mut library, "obj/PRIZE.mdlx"),
+            drive_room::file_pax(&mut library, "obj/PRIZE_TT.mdlx"),
+            drive_room::file_pax(&mut library, "obj/PRIZE_PO.mdlx"),
+            drive_room::file_pax(&mut library, "obj/PRIZE_COLOSSEUM.mdlx"),
+            drive_room::file_pax(&mut library, "obj/PRIZE_TR.mdlx"),
+            drive_room::file_pax(&mut library, "obj/PRIZE_M_EX350_03.mdlx"),
+        ),
+        Err(_) => (None, None, None, None, None, None, None, None),
+    };
     let system_pax = config
         .effects
         .as_ref()
@@ -1398,7 +1409,11 @@ pub fn load(
     // A fight's objects name the motions Sora is captured into, so the area's
     // spawns come before his kit.
     let base_external = {
-        let mut m = limit_source.motions(1);
+        let mut m: Vec<_> = limit_source
+            .motions(1)
+            .into_iter()
+            .map(|(clip, body, weapon, _)| (clip, body, weapon))
+            .collect();
         m.extend(summon::capture_motions(source, &battle));
         m.extend(boss::capture_motions(
             source,
@@ -1482,11 +1497,23 @@ pub fn load(
     .ok()
     .map(|mut f| {
         f.base_external = base_external.into();
+        // A body worn in base Sora's place takes its own limits' motions.
+        f.worn_limits = limit_source
+            .keys
+            .get(&1)
+            .into_iter()
+            .flatten()
+            .map(|&k| (k, limit_source.worn_motions(k)))
+            .filter(|(_, m)| !m.is_empty())
+            .collect();
         f.system_pax = system_pax.map(Arc::new);
         f.texcommon = texcommon;
         f.prize_pax = prize_pax.map(Arc::new);
         f.prize_tt_pax = prize_tt_pax.map(Arc::new);
         f.prize_po_pax = prize_po_pax.map(Arc::new);
+        f.prize_colosseum_pax = prize_colosseum_pax.map(Arc::new);
+        f.prize_tr_pax = prize_tr_pax.map(Arc::new);
+        f.prize_mushroom_pax = prize_mushroom_pax.map(Arc::new);
         if let Ok(library) = data::path_lookup::Library::open(source) {
             f.outfits = outfit::catalog(&objects, |path| library.find(path).is_some());
         }

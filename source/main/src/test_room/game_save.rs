@@ -1219,6 +1219,7 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
     let equipment = equipment_of(&r);
     game.sora_record.ability_slots = r.abilities.to_vec();
     game.sora.vitals.level = r.level.max(1);
+    game.sora.vitals.growth_column = r.growth_column;
     let row = level_row(game, r.level);
     let g = &mut *game;
     if let Some(rt) = g.enemy.as_mut() {

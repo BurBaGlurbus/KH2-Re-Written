@@ -532,7 +532,8 @@ impl Scene {
             self.tick_participant(env, id);
         }
         // The other objects (weapons, the enemies' bodies here): their motion
-        // clocks and physics.
+        // clocks and physics. A prop the program made with a script of its
+        // own (Tron's P_TR010) has its whole update, script included.
         for k in 0..self.world.objects.len() {
             let id = k as ObjId;
             if members.contains(&Some(id)) {
@@ -541,6 +542,16 @@ impl Scene {
             let Some(mut o) = self.world.objects[k].take() else {
                 continue;
             };
+            if id >= PROPS && (o.init_pending || o.script.main.is_some()) {
+                o.tick(&mut self.world, env);
+                if let Some(l) = self.world.limit.as_mut() {
+                    l.settle(&mut o.sys);
+                }
+                if !o.sys.gone {
+                    self.world.objects[k] = Some(o);
+                }
+                continue;
+            }
             o.sys.begin_tick(env);
             o.carry_out_motion_effects(&mut self.world, env);
             o.sys.end_tick(env);
@@ -556,6 +567,9 @@ impl Scene {
         self.program.tick_threads(&mut self.world, env);
         run_thread(&mut self.world, env, &mut self.program, &mut self.scene);
         self.adopt(env);
+        // The shouts of the tick (Tron's "tr_unit_stop" to his units) reach
+        // the objects whose act table names them.
+        self.world.deliver_shouts(env, Some(&mut self.program));
         self.world.tick_attacks(env);
         self.separate_flares(env);
         crate::traps::trinity::tick(&mut self.world, env);

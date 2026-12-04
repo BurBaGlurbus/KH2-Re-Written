@@ -264,9 +264,11 @@ pub fn compose_2d(params: Compose2dParams) {
         summon_picture::compose(p, &mut frame);
     }
     let camp_open = camp.is_some_and(|c| c.menu_up()) || game_over.is_some_and(|g| g.hides_hud());
+    // A script's `event_layer_off` hides the field HUD's layers.
     if let Some(h) = c.hud_sheet
         && !camp_open
         && settings.current.show_hud
+        && !game.reaction.layers_off
     {
         frame.full_screen(h, [1.; 4]);
     }

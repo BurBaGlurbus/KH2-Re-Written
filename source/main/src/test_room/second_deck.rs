@@ -159,6 +159,14 @@ pub struct Room {
     pub genie: bool,
     /// Drive forms owned (FUN_1403c4720 of FUN_1403c3ef0(form)), by form.
     pub forms_owned: [bool; 7],
+    /// Sora's body is the lion (his class's kind, +0xde0, is 7).
+    pub lion: bool,
+}
+
+/// FUN_1403e81a0 / FUN_1403e7800: with the lion's body (+0xde0 = 7) no
+/// limit row with Donald (2) or Goofy (3) is listed or found.
+pub fn lion_refuses(lion: bool, members: &[u8]) -> bool {
+    lion && members.iter().any(|&m| m == 2 || m == 3)
 }
 
 pub struct SecondDeck {
@@ -318,6 +326,7 @@ impl SecondDeck {
                 || l.ability == 0
                 || !(l.world == 0 || Some(l.world) == room.world)
                 || !l.members.iter().all(|&m| present(m))
+                || lion_refuses(room.lion, &l.members)
             {
                 continue;
             }
@@ -500,7 +509,15 @@ pub fn room(game: &Game, world: Option<u8>) -> Room {
             .as_ref()
             .is_some_and(|s| s.command == super::summon::GENIE),
         forms_owned: game.drive.as_ref().map_or([false; 7], |d| d.forms.owned),
+        lion: sora_is_lion(game),
     }
+}
+
+/// Sora's body on screen is the lion (class kind 7).
+pub fn sora_is_lion(game: &Game) -> bool {
+    game.drive
+        .as_ref()
+        .is_some_and(|d| d.player_class().1 == player::lion::KIND)
 }
 
 /// The battle flag as the room keeps it (party room or Drive state).

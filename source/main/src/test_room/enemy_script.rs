@@ -2,6 +2,7 @@
 //! installed game and executed by the translated interpreter in the `enemy`
 //! crate, replaces the hand-written decision ports. The motion data, collision
 //! world and Sora's position come from the surrounding host.
+use super::struggle_orbs::OrbModel;
 use super::{RoomWorld, enemy_battle::Clips};
 use data::{bar, path_lookup::Library, probe_source::ProbeSource};
 use enemy::{
@@ -42,6 +43,10 @@ pub struct OwnPose {
     pub bones: super::enemy_combat::ActorBones,
     pub position: glam::Vec3,
     pub yaw: f32,
+    /// Bone codes 0x4001 / 0x4009: the body centre and heal point as offsets
+    /// from the root in its turned frame (the object's own collision
+    /// centres, as `spell_fx` takes them for an actor).
+    pub centres: [glam::Vec3; 2],
 }
 
 /// Effect keys of a summon's script effects (above the limits' and the
@@ -72,6 +77,9 @@ pub struct BrainFx {
     starts: std::collections::HashMap<u32, Vec3>,
     /// This brain's running effects after the room's last effect update.
     pub live: std::collections::HashMap<u64, player::magic::FxLive>,
+    /// The PAX of the brain's own object, for where a motion's frame
+    /// trigger starts its elements.
+    pub pax: Option<Arc<data::object_effect::Pax>>,
     pub tick: u64,
     /// Handles from here on were asked for during this tick.
     fresh: u32,
@@ -109,6 +117,32 @@ impl BrainFx {
             _ => self.starts.get(&handle).copied(),
         }
     }
+}
+
+/// Where the room starts element `id` of the object's own PAX bound to it
+/// (scene frame), as `spell_fx`'s element placement does on the pose the
+/// object was last drawn in: the bone's matrix (the origin for 0x4000) on
+/// the element's translation. [I] The body-centre codes take the origin.
+fn bound_start(pax: &data::object_effect::Pax, pose: &OwnPose, id: u16) -> Option<Vec3> {
+    use glam::{Mat4, Quat, Vec4};
+    let element = pax.by_id(id).filter(|e| e.flags & 1 != 0)?;
+    let root = Mat4::from_rotation_translation(Quat::from_rotation_y(pose.yaw), pose.position);
+    let flip = Mat4::from_diagonal(Vec4::new(1., -1., -1., 1.));
+    let [body, heal] = pose.centres;
+    let bone = match element.bone {
+        // FUN_1403b50f0's codes, as `spell_fx` reads them for an actor.
+        0x4001 | 0x4003..=0x4008 => root * Mat4::from_translation(body),
+        0x4009 => root * Mat4::from_translation(heal),
+        b => usize::try_from(b)
+            .ok()
+            .and_then(|b| pose.bones.matrices.get(b))
+            .map_or(root, |m| {
+                root * Mat4::from_translation(-pose.bones.removed_root) * *m * flip
+            }),
+    };
+    let t = element.translation;
+    let p = bone.transform_point3(glam::Vec3::new(t[0], -t[1], -t[2]));
+    p.is_finite().then(|| p.to_array())
 }
 
 /// The command records the motion-window test reads (FUN_1403b6950).
@@ -180,6 +214,8 @@ pub struct HostFacts {
     pub player_hp: Option<(i32, i32)>,
     /// Sora's MP and maximum MP.
     pub player_mp: Option<(i32, i32)>,
+    /// Sora's level (his sheet's status record, `sheet_level`).
+    pub player_level: u8,
     pub player_velocity: Vec3,
     /// The stick's movement request (`player_get_movement`).
     pub stick: Vec3,
@@ -230,6 +266,11 @@ pub struct HostFacts {
     pub event_running: bool,
 }
 
+/// Frame trigger 7 of the motions a script captures for Sora, by slot.
+type CaptureEvents = std::collections::HashMap<usize, super::boss::ScriptEvents>;
+/// The lengths of the motions a script captures for Sora, by slot.
+type Lengths = std::collections::HashMap<usize, u32>;
+
 /// The first party member as a target of the final Xemnas's lasers.
 pub const LASER_PARTNER: u32 = 0xffff_fff0;
 
@@ -260,6 +301,8 @@ impl Env for BrainEnv<'_> {
         match name {
             // 1:197 FUN_14042e4d0: `(int)` the budget left.
             "area_cost_rest" => self.facts.area_cost_rest as i32,
+            // 1:361 on Sora's sheet: his level.
+            "player_level" => i32::from(self.facts.player_level),
             _ => 0,
         }
     }
@@ -280,6 +323,11 @@ impl Env for BrainEnv<'_> {
     /// engine's, (x, -y, -z), as `effect_set_pos` writes it the other way.
     fn effect_position(&self, handle: u32) -> Option<Vec3> {
         self.fx.position(handle).map(|p| [p[0], -p[1], -p[2]])
+    }
+    fn motion_effect_start(&self, object: u32, id: u16) -> Option<Vec3> {
+        let (_, pose) = self.own_pose.filter(|&(own, _)| own == object)?;
+        let p = bound_start(self.fx.pax.as_deref()?, pose, id)?;
+        Some([p[0], -p[1], -p[2]])
     }
     fn drive_time(&self) -> f32 {
         self.facts.drive_time
@@ -561,6 +609,17 @@ impl Env for BrainEnv<'_> {
             && object != PLAYER_OBJECT
         {
             let code = i32::try_from(bone).ok()?;
+            // 0x4001 / 0x4009: the object's matrix moved to its body centre
+            // or heal point (its first kind-1 / kind-9 collision centre).
+            let centre = match code {
+                0x4001 => Some(pose.centres[0]),
+                0x4009 => Some(pose.centres[1]),
+                _ => None,
+            };
+            if let Some(c) = centre {
+                let at = pose.position + glam::Quat::from_rotation_y(pose.yaw) * c;
+                return super::enemy_combat::mesh_matrix(0x4000, &pose.bones, at, pose.yaw);
+            }
             return super::enemy_combat::mesh_matrix(code, &pose.bones, pose.position, pose.yaw);
         }
         let lift = match (object, bone) {
@@ -661,6 +720,9 @@ pub struct ScriptReports {
     pub laser: Vec<(&'static str, u32)>,
     /// The crowd of lasers as this tick left it, for its effects to draw.
     pub crowd: Option<enemy::traps::laser::Crowd>,
+    /// Frame event 31 (FUN_14040dd70 case 0x1f -> FUN_1403eefc0): the
+    /// vibration ids the object's motions reached.
+    pub vibrations: Vec<u8>,
 }
 
 /// What the crowd's effects wrote back into its lists when they drew (the
@@ -820,6 +882,22 @@ pub struct MadeFighter {
     pub hidden: bool,
 }
 
+/// A made object whose entry's motions were read, as it is drawn.
+pub fn made_fighter(o: &Object) -> Option<MadeFighter> {
+    let entry = enemy::sysobj::model_entry(o.sys.model);
+    (!o.sys.gone && super::enemy_battle::made_kind(entry).is_some()).then(|| MadeFighter {
+        id: o.id,
+        entry,
+        position: o.sys.position,
+        yaw: o.sys.yaw,
+        slot: o.sys.motion.slot,
+        tick: o.sys.motion.tick,
+        blending: o.sys.motion.blend_weight().is_some(),
+        alpha: o.sys.fade.value,
+        hidden: o.sys.hidden || o.sys.model_hidden,
+    })
+}
+
 fn gate_of(sys: &Sysobj) -> super::enemy_battle::HitGate {
     super::enemy_battle::HitGate {
         ignores: sys.active_patterns() & 1 << 13 != 0,
@@ -840,6 +918,8 @@ pub struct ScriptBrain {
     clips: Arc<Clips>,
     /// Lengths of the captured motions (see [`ClipView`]).
     captured: std::collections::HashMap<usize, u32>,
+    /// Frame trigger 7 of the motions it captures for Sora, by slot.
+    capture_events: CaptureEvents,
     payload: Vec<u8>,
     spawn: Vec3,
     player: Vec3,
@@ -855,11 +935,32 @@ pub struct ScriptBrain {
     pub effects: Vec<ScriptEffect>,
     /// Voice lines the script asked for (id, argument), for the host log.
     pub voices: Vec<(i32, i32)>,
+    /// Vibration ids its motions' frame events 31 reached.
+    pub vibrations: Vec<u8>,
     /// Sound effects the script asked for (`obj_play_se`): id and place.
     pub sounds: Vec<(i32, Vec3)>,
     /// Prize rows the script scattered (`obj_scatter_prize`) and where the
     /// scattering object stood.
     pub prizes: Vec<(i32, Vec3)>,
+    /// `prize_appear_num` (1:342): prizes of one kind, how many and where.
+    pub prize_orbs: Vec<(u8, u32, Vec3)>,
+    /// `obj_scatter_prize_tr` (1:278), `prize_appear_tr` (1:279) and
+    /// `prize_appear_xaldin` (1:363): whose pool, how many, and where.
+    pub pool_prizes: Vec<(OrbModel, u32, Vec3)>,
+    /// `prize_get_all_tr` (1:327): the prizes lying out fly into this
+    /// object (`None`: the caller itself), or to where another one stood.
+    pub tr_take_all: Vec<Option<Vec3>>,
+    /// `bg_set_belt_conveyor` (1:158) and `bg_set_uvscroll_speed` (1:159):
+    /// the belts' vector and the map's UV scroll speed, for the room.
+    pub bg_belt: Option<[f32; 3]>,
+    pub bg_uv_speed: Option<f32>,
+    /// `command_disable_group` (1:365, true) and `command_enable_group`
+    /// (1:366, false) with their group, in call order.
+    pub command_groups: Vec<(bool, u32)>,
+    /// `event_layer_off` (1:354), `event_layer_on` (1:356),
+    /// `command_enable` (1:334) and `command_enable_item` (1:322), in call
+    /// order.
+    pub menu_switches: Vec<&'static str>,
     /// Names of the engine services the script called that are not translated.
     pub unsupported: std::collections::BTreeSet<&'static str>,
     /// Names of the requests the script made of subsystems this host does not
@@ -879,7 +980,8 @@ pub struct ScriptBrain {
     laser_attacks: Vec<usize>,
     laser_log: Vec<(&'static str, u32)>,
     /// Attack slots the script's objects applied to the enemy's stand-in
-    /// directly (Chicken Little's fireworks), with their ATKP ids and serials.
+    /// directly (Chicken Little's fireworks), or a battle actor's script to
+    /// the actor itself, with their ATKP ids and serials.
     pub enemy_strikes: Vec<(usize, [i32; 2], u64, Option<Vec3>)>,
     /// Stitch's MP specials not yet carried out (FUN_1403c2040 on Sora).
     pub mp_refills: u32,
@@ -904,6 +1006,9 @@ pub struct ScriptBrain {
     /// What the script did to Sora: the motions of its set it captured him
     /// into (slot, blend), and the motions it queued behind them.
     pub sora_captures: Vec<(i32, f32)>,
+    /// The slot this script last captured Sora into and the ticks it has
+    /// played (`capture_script_events`).
+    sora_capture_clock: Option<(i32, u32)>,
     pub sora_pushed: Vec<(usize, f32)>,
     /// Falls a hook thread started on Sora (`obj_fly_to_jump`), with the
     /// fall and land motions it named; whether his stand-in was falling.
@@ -942,6 +1047,15 @@ pub struct ScriptBrain {
     /// Object cameras the script started (`obj_camera_start`, 1:157 /
     /// 1:219, and its global form 1:164) since the host last looked.
     pub cameras: Vec<CameraStart>,
+    /// `camera_cancel` (1:223) since the host last looked: whether the
+    /// field camera keeps the event's last view.
+    pub camera_cancels: Vec<bool>,
+    /// The scope camera's calls (camera mode 7) since the host last looked,
+    /// in order.
+    pub scope_calls: Vec<ScopeCall>,
+    /// The calls on the pictures this script showed since the host last
+    /// looked, in order (`summon_picture`).
+    pub picture_calls: Vec<PictureCall>,
     /// `obj_hook_command_image` (true) / `obj_reset_command_image` (false)
     /// on this object since the host last looked.
     pub command_image: Option<bool>,
@@ -964,6 +1078,41 @@ pub struct CameraStart {
     pub entry: u32,
     pub name: [u8; 4],
     pub base: Option<u32>,
+}
+
+/// A script's call on a picture (a scene of an object's 2LD).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PictureCall {
+    /// 1:285 `obj_show_picture`: the object's scene, under this handle.
+    Show {
+        object: Option<u32>,
+        scene: usize,
+        handle: u32,
+    },
+    /// 1:290 `picture_change` (FUN_1402ec550): the task restarts on this
+    /// scene, with no scene after it.
+    Change { handle: u32, scene: usize },
+    /// 1:315 `picture_set_pos` (FUN_1401679b0 -> FUN_140195020): the task's
+    /// position, the floats cut to integers.
+    Pos { handle: u32, at: [i32; 2] },
+}
+
+/// A script's call on the scope camera (camera mode 7).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ScopeCall {
+    /// 1:281 `camera_begin_scope` (FUN_1401778d0): the mode starts on the
+    /// calling object, its eye this far above the object.
+    Begin { height: f32 },
+    /// 1:283 `camera_end_scope` (FUN_140177960): mode 0 again, if mode 7
+    /// still runs.
+    End,
+    /// 1:312 `camera_set_scope_zoom` (DAT_140abe5dc).
+    Zoom(f32),
+    /// 1:313 `camera_set_scope_closeup_distance` (DAT_140abe5e0).
+    Closeup(f32),
+    /// 1:314 `camera_set_scope_target_pos` (FUN_1401779a0), room frame; a
+    /// NaN word becomes 0.
+    Target([f32; 3]),
 }
 
 /// Sora's object entry (P_EX100) for a camera a script starts on him.
@@ -1068,6 +1217,11 @@ pub fn hit_spheres(source: &ProbeSource, model: &str) -> Vec<([f32; 3], f32)> {
     read().unwrap_or_default()
 }
 
+/// The trigger an area world script runs once as it starts (FUN_1403f4a20:
+/// FUN_1403e1840(script, 2)); the story's item and ability scripts do all
+/// their work there.
+const WORLD_SCRIPT_START: i32 = 2;
+
 /// An object a script made that Sora's attacks can hit: its id and its HIT
 /// spheres in the scene.
 #[derive(Clone, Debug)]
@@ -1169,6 +1323,16 @@ impl ScriptBrain {
         self.object.sys.medal += n;
     }
 
+    /// Its medal count (+0xd1c).
+    pub fn medal(&self) -> i32 {
+        self.object.sys.medal
+    }
+
+    /// Its sheet's attack level (+0x258, `sheet_set_attack_level`).
+    pub fn attack_level(&self) -> u8 {
+        self.object.sys.attack_level
+    }
+
     /// A signal reaches the mission's trigger (FUN_1403aabe0 -> FUN_1403f4980).
     /// A hit taken, for a mission's OBJ_DAMAGE (trigger 6): the struck
     /// object's AI object and its damage record. [I] The executable's hand-off
@@ -1225,6 +1389,29 @@ impl ScriptBrain {
         code: i32,
         argument: i32,
     ) {
+        let args = [
+            enemy::script::Slot::int(code),
+            enemy::script::Slot::int(argument),
+        ];
+        self.fire_unit(room, player, rng, enemy::object::UNIT_SIGNAL, &args);
+    }
+
+    /// An area world script's start (FUN_1403f4a20): its trigger 2 runs
+    /// once, with no arguments, before its main thread's first step.
+    pub fn world_script_start(&mut self, room: &RoomWorld, player: Vec3, rng: &mut ScriptRandom) {
+        self.fire_unit(room, player, rng, WORLD_SCRIPT_START, &[]);
+    }
+
+    /// FUN_1403e1840 on the script's object: trigger `key` on a throw-away
+    /// thread.
+    fn fire_unit(
+        &mut self,
+        room: &RoomWorld,
+        player: Vec3,
+        rng: &mut ScriptRandom,
+        key: i32,
+        args: &[enemy::script::Slot],
+    ) {
         self.world.rng.0 = rng.0;
         let env = BrainEnv {
             own_collider: self.collider,
@@ -1240,12 +1427,7 @@ impl ScriptBrain {
             commands: &self.commands,
             fx: &self.fx,
         };
-        let args = [
-            enemy::script::Slot::int(code),
-            enemy::script::Slot::int(argument),
-        ];
-        self.object
-            .fire(&mut self.world, &env, enemy::object::UNIT_SIGNAL, &args);
+        self.object.fire(&mut self.world, &env, key, args);
         rng.0 = self.world.rng.0;
         self.record_faults();
     }
@@ -1313,13 +1495,22 @@ impl ScriptBrain {
             fault: None,
             effects: Vec::new(),
             voices: Vec::new(),
+            vibrations: Vec::new(),
             sounds: Vec::new(),
             prizes: Vec::new(),
+            prize_orbs: Vec::new(),
+            pool_prizes: Vec::new(),
+            tr_take_all: Vec::new(),
+            bg_belt: None,
+            bg_uv_speed: None,
+            command_groups: Vec::new(),
+            menu_switches: Vec::new(),
             unsupported: Default::default(),
             services: Default::default(),
             motion_events: Default::default(),
             reported: Default::default(),
             captured: Default::default(),
+            capture_events: Default::default(),
             strikes: Vec::new(),
             laser_attacks: Vec::new(),
             laser_log: Vec::new(),
@@ -1334,6 +1525,7 @@ impl ScriptBrain {
             fx: BrainFx::default(),
             signals: Vec::new(),
             sora_captures: Vec::new(),
+            sora_capture_clock: None,
             sora_pushed: Vec::new(),
             sora_falls: Vec::new(),
             sora_jumps: Vec::new(),
@@ -1351,6 +1543,9 @@ impl ScriptBrain {
             jigsaw: Vec::new(),
             presentations: Vec::new(),
             cameras: Vec::new(),
+            camera_cancels: Vec::new(),
+            scope_calls: Vec::new(),
+            picture_calls: Vec::new(),
             command_image: None,
             occ: Vec::new(),
             collider: None,
@@ -1553,6 +1748,16 @@ impl ScriptBrain {
         self.object.tick(&mut self.world, &env);
         Self::keep_out_of_walls(&mut self.object, self.wall_radius, room);
         Self::tick_made(&mut self.world, &mut self.object, &env);
+        Self::capture_script_events(
+            &mut self.world,
+            &mut self.object,
+            &env,
+            (
+                &mut self.sora_capture_clock,
+                &self.captured,
+                &self.capture_events,
+            ),
+        );
         self.world.tick_attacks(&env);
         Self::tick_laser(
             &mut self.world,
@@ -1872,8 +2077,13 @@ impl ScriptBrain {
 
     /// The object's map collision body, from its model (the solver then
     /// keeps it out of the walls).
+    /// The class `obj_set_bg_collision_type` set stays over the model's.
     pub fn set_map_body(&mut self, body: Option<enemy::env::MapBody>) {
-        self.object.sys.map_body = body;
+        let class = self.object.sys.map_class;
+        self.object.sys.map_body = body.map(|mut b| {
+            b.class = class.unwrap_or(b.class);
+            b
+        });
     }
 
     /// The object's posed TARGET shapes whose groups are on, for the target
@@ -1913,6 +2123,58 @@ impl ScriptBrain {
         world.tick_captures(Some(object));
     }
 
+    /// FUN_1403c6cc0 hands a captured clip the captor as its owner
+    /// (FUN_1403c64a0's first argument), so the clip's frame events run on
+    /// the captor (FUN_14040dd70): kind 7 is the captor script's trigger 17
+    /// with the captor's handle. Twilight Thorn's reaction commands strike it
+    /// so (B_EX100's trigger 17, ATKP 1305..1307 from Sora's capture clips).
+    /// `clock` is the slot this script captured Sora into and the ticks it
+    /// has played; it ends when the host has Sora play anything else.
+    /// [I] Only Sora's captures and only kind 7 are carried out.
+    fn capture_script_events(
+        world: &mut EnemyWorld,
+        object: &mut Object,
+        env: &BrainEnv<'_>,
+        (clock, lengths, events): (&mut Option<(i32, u32)>, &Lengths, &CaptureEvents),
+    ) {
+        let Some((slot, t)) = clock.as_mut() else {
+            return;
+        };
+        let Ok(index) = usize::try_from(*slot) else {
+            *clock = None;
+            return;
+        };
+        if env
+            .player_motion()
+            .is_some_and(|(m, _)| m as usize != index)
+        {
+            *clock = None;
+            return;
+        }
+        *t += 1;
+        let length = lengths.get(&index).copied().unwrap_or(u32::MAX);
+        let fired: Vec<_> = events
+            .get(&index)
+            .into_iter()
+            .flatten()
+            .filter(|&&(frame, ..)| enemy::motion::frame_event_fires(frame, *t, length, 0))
+            .map(|&(_, p0, p1)| (i32::from(p0), i32::from(p1)))
+            .collect();
+        for (p0, p1) in fired {
+            let handle = enemy::world::object_handle(object.id);
+            object.fire(
+                world,
+                env,
+                enemy::object::EVENT_SCRIPT,
+                &[
+                    enemy::script::Slot::address(handle),
+                    enemy::script::Slot::int(p0),
+                    enemy::script::Slot::int(p1),
+                ],
+            );
+        }
+    }
+
     /// FUN_1403d8b40 -> FUN_1403d7fa0 for the summon's limit `command`:
     /// the limit object with Sora (as `player` stands now) and the summon,
     /// and its script's trigger 22. `time` is the gauge (command +0x20).
@@ -1944,6 +2206,17 @@ impl ScriptBrain {
     /// for Sora.
     pub fn set_captured(&mut self, lengths: std::collections::HashMap<usize, u32>) {
         self.captured = lengths;
+    }
+
+    /// Whether it knows none of its captured motions' lengths yet.
+    pub fn captured_unknown(&self) -> bool {
+        self.captured.is_empty()
+    }
+
+    /// The script events of the motions the script captures for Sora
+    /// (`boss::capture_script_events`).
+    pub fn set_capture_events(&mut self, events: CaptureEvents) {
+        self.capture_events = events;
     }
 
     /// The range-13 windows of the motions the script captures for Sora
@@ -2104,6 +2377,16 @@ impl ScriptBrain {
                     } else {
                         (None, self.object_position(object))
                     };
+                    // Where it starts, until the room's effect update tracks it.
+                    let start = match (&self.fx.pax, &self.own_pose) {
+                        (Some(pax), Some(pose)) if object == self.object.id => {
+                            bound_start(pax, pose, id)
+                        }
+                        _ => at,
+                    };
+                    if let Some(p) = start {
+                        self.fx.starts.insert(handle, p);
+                    }
                     self.fx
                         .calls
                         .push((object, player::magic::Fx::Start { key, id, bound, at }));
@@ -2111,8 +2394,8 @@ impl ScriptBrain {
                 Event::EffectCommand {
                     trap,
                     handle,
+                    words,
                     vector,
-                    ..
                 } if self.fx.drawn => {
                     let Some(&(key, _)) = self.fx.handles.get(&handle) else {
                         continue;
@@ -2121,9 +2404,32 @@ impl ScriptBrain {
                     let v = vector.map(|v| [v[0], -v[1], -v[2]]);
                     let fx = match (trap, v) {
                         (38, Some(v)) => player::magic::Fx::Pos(key, v),
+                        // Scale and Euler angles are the element's own fields
+                        // (FUN_14041e000 / FUN_14041e080), taken as they are.
+                        (39, _) => match vector {
+                            Some(s) => player::magic::Fx::Scale(key, s),
+                            None => continue,
+                        },
+                        (40, _) => match vector {
+                            Some(e) => player::magic::Fx::Rot(key, e),
+                            None => continue,
+                        },
                         (41, Some(v)) => player::magic::Fx::Dir(key, v),
-                        (44, _) => player::magic::Fx::LoopEnd(key),
-                        (51 | 85, _) => player::magic::Fx::Kill(key),
+                        // 0:85 (FUN_14041e1c0 -> FUN_1402be8f0) ends the loop as 44 does
+                        // (+0x91) and sets the element's +0xc bit 0; 51 kills it at once.
+                        (44 | 85, _) => player::magic::Fx::LoopEnd(key),
+                        (51, _) => player::magic::Fx::Kill(key),
+                        (66, _) => player::magic::Fx::Pause(key, words[0] != 0),
+                        (67, _) => match vector {
+                            Some([r, g, b]) => player::magic::Fx::Colour(
+                                key,
+                                [r, g, b, f32::from_bits(words[1])]
+                                    .map(|c| if c.is_nan() { 0. } else { c }),
+                            ),
+                            None => continue,
+                        },
+                        // FUN_14041e270: frames as a float; 0 or less kills.
+                        (52, _) => player::magic::Fx::Fade(key, f32::from_bits(words[0])),
                         _ => continue,
                     };
                     self.fx.calls.push((self.object.id, fx));
@@ -2170,11 +2476,73 @@ impl ScriptBrain {
                     }
                 }
                 Event::Voice { id, arg, .. } => self.voices.push((id, arg)),
+                // `PRIZE_TR`'s prizes at the object, or at a place.
+                Event::Service {
+                    name: "obj_scatter_prize_tr",
+                    object: Some(object),
+                    words,
+                    ..
+                } => {
+                    if let Some(at) = self.object_position(object) {
+                        self.pool_prizes.push((OrbModel::Tron, words[1], at));
+                    }
+                }
+                Event::Service {
+                    name: name @ ("prize_appear_tr" | "prize_appear_xaldin"),
+                    words,
+                    vector: Some(v),
+                    ..
+                } => {
+                    let model = if name == "prize_appear_tr" {
+                        OrbModel::Tron
+                    } else {
+                        OrbModel::Mushroom
+                    };
+                    let c = |x: f32| if x.is_nan() { 0. } else { x };
+                    self.pool_prizes
+                        .push((model, words[1], [c(v[0]), c(v[1]), c(v[2])]));
+                }
+                // FUN_14042e990: a NaN word is read as 0.
+                Event::Service {
+                    name: "bg_set_belt_conveyor",
+                    vector: Some(v),
+                    ..
+                } => {
+                    let c = |x: f32| if x.is_nan() { 0. } else { x };
+                    self.bg_belt = Some([c(v[0]), c(v[1]), c(v[2])]);
+                }
+                Event::Service {
+                    name: "bg_set_uvscroll_speed",
+                    words,
+                    ..
+                } => self.bg_uv_speed = Some(f32::from_bits(words[0])),
+                Event::Service {
+                    name: "prize_get_all_tr",
+                    object: Some(object),
+                    ..
+                } => {
+                    let to = (object != self.object.id)
+                        .then(|| self.object_position(object))
+                        .flatten();
+                    self.tr_take_all.push(to);
+                }
                 // FUN_1403b6170: the prize table row the script scatters
                 // (Soldier's death act passes the row its init stored).
                 Event::ScatterPrize { object, count } => {
                     if let Some(at) = self.object_position(object) {
                         self.prizes.push((count, at));
+                    }
+                }
+                // Frame event 31: its first parameter (after the motion slot)
+                // is the vibration id.
+                Event::MotionEvent {
+                    range: false,
+                    kind: 0x1f,
+                    params,
+                    ..
+                } => {
+                    if let Some(&id) = params.get(1) {
+                        self.vibrations.push(id as u8);
                     }
                 }
                 // Range 10 / 0x21 (attack windows) and frame event 8 (sound)
@@ -2212,6 +2580,24 @@ impl ScriptBrain {
                     vector: Some(v),
                     ..
                 } => self.prizes.push((words[1] as i32, [v[0], v[1], v[2]])),
+                // 1:342 FUN_140431590 -> FUN_1403dc3d0: `count` prizes of
+                // one kind (the prize table's index, DAT_1405c7390) at a
+                // place, a NaN word read as 0; no Jackpot. B_CA050 drops
+                // MP this way.
+                Event::Service {
+                    name: "prize_appear_num",
+                    words,
+                    vector: Some(v),
+                    ..
+                } => {
+                    let c = |x: f32| if x.is_nan() { 0. } else { x };
+                    if let Ok(kind) = u8::try_from(words[1])
+                        && kind <= player::enemy_prizes::kind::BIG_DRIVE
+                    {
+                        self.prize_orbs
+                            .push((kind, words[2].min(64), [c(v[0]), c(v[1]), c(v[2])]));
+                    }
+                }
                 // FUN_1403b2850: the script offers a command on a record.
                 Event::Service {
                     name: "command_override",
@@ -2270,6 +2656,98 @@ impl ScriptBrain {
                     words,
                     ..
                 } => self.sora_mpdrive.push(f32::from_bits(words[0])),
+                Event::Service {
+                    name: "camera_cancel",
+                    words,
+                    ..
+                } => self.camera_cancels.push(words[0] != 0),
+                // 1:365 FUN_140430230 / 1:366 FUN_140430250: the command
+                // manager's locked groups (reaction_command::State).
+                Event::Service {
+                    name: name @ ("command_disable_group" | "command_enable_group"),
+                    words,
+                    ..
+                } => self
+                    .command_groups
+                    .push((name == "command_disable_group", words[0])),
+                // 1:354 FUN_140430690, 1:356 FUN_1404306b0, 1:334
+                // FUN_140430150: the HUD's layers and the command manager's
+                // input; 1:322 FUN_140430130: the Items command
+                // (reaction_command::State::switch_menu).
+                Event::Service {
+                    name:
+                        name @ ("event_layer_off"
+                        | "event_layer_on"
+                        | "command_enable"
+                        | "command_enable_item"),
+                    ..
+                } => self.menu_switches.push(name),
+                Event::Service {
+                    name: "obj_show_picture",
+                    object,
+                    words,
+                    ..
+                } => {
+                    self.picture_calls.push(PictureCall::Show {
+                        object,
+                        scene: words[1] as usize,
+                        handle: words[2],
+                    });
+                    self.presentations.push(("obj_show_picture", object, words));
+                }
+                Event::Service {
+                    name: "picture_change",
+                    words,
+                    ..
+                } => self.picture_calls.push(PictureCall::Change {
+                    handle: words[0],
+                    scene: words[1] as usize,
+                }),
+                Event::Service {
+                    name: "picture_set_pos",
+                    words,
+                    ..
+                } => self.picture_calls.push(PictureCall::Pos {
+                    handle: words[0],
+                    at: [
+                        f32::from_bits(words[1]) as i32,
+                        f32::from_bits(words[2]) as i32,
+                    ],
+                }),
+                Event::Service {
+                    name: "camera_begin_scope",
+                    words,
+                    ..
+                } => self.scope_calls.push(ScopeCall::Begin {
+                    height: f32::from_bits(words[1]),
+                }),
+                Event::Service {
+                    name: "camera_end_scope",
+                    ..
+                } => self.scope_calls.push(ScopeCall::End),
+                Event::Service {
+                    name: "camera_set_scope_zoom",
+                    words,
+                    ..
+                } => self
+                    .scope_calls
+                    .push(ScopeCall::Zoom(f32::from_bits(words[0]))),
+                Event::Service {
+                    name: "camera_set_scope_closeup_distance",
+                    words,
+                    ..
+                } => self
+                    .scope_calls
+                    .push(ScopeCall::Closeup(f32::from_bits(words[0]))),
+                Event::Service {
+                    name: "camera_set_scope_target_pos",
+                    vector: Some(v),
+                    ..
+                } => {
+                    let c = |x: f32| if x.is_nan() { 0. } else { x };
+                    self.scope_calls
+                        .push(ScopeCall::Target([c(v[0]), c(v[1]), c(v[2])]));
+                }
                 // FUN_1403db2f0: the event `name` of the object's archive
                 // becomes the current one, based on the object the third
                 // argument names (FUN_1403ad270), when it names one.
@@ -2299,7 +2777,6 @@ impl ScriptBrain {
                         | "screen_fadeout"
                         | "screen_fadein"
                         | "camera_reset"
-                        | "obj_show_picture"
                         | "message_open"
                         | "message_close"
                         | "obj_star"
@@ -2359,7 +2836,10 @@ impl ScriptBrain {
                     motion,
                     blend,
                     ..
-                } if victim == PLAYER_OBJECT => self.sora_captures.push((motion, blend)),
+                } if victim == PLAYER_OBJECT => {
+                    self.sora_captures.push((motion, blend));
+                    self.sora_capture_clock = Some((motion, 0));
+                }
                 Event::MotionCapture { .. } => {
                     self.unsupported.insert("obj_motion_capture");
                 }
@@ -2376,6 +2856,19 @@ impl ScriptBrain {
                     from,
                     ..
                 } => self.enemy_strikes.push((slot, param, serial, from)),
+                // A battle actor's own script strikes the actor itself
+                // (B_EX100's reaction commands, trigger 17): the host lands
+                // it on the actor (`enemy_battle_hits::enemy_strike_volumes`).
+                Event::AttackStrike {
+                    slot,
+                    target: Some(target),
+                    param,
+                    serial,
+                    from,
+                    ..
+                } if target == self.object.id && target != ENEMY => {
+                    self.enemy_strikes.push((slot, param, serial, from))
+                }
                 // Only a limit scene runs the action threads `obj_hook`
                 // binds to objects.
                 Event::MagicStart { .. } => {
@@ -2406,6 +2899,7 @@ impl ScriptBrain {
             occ: std::mem::take(&mut self.occ),
             laser: std::mem::take(&mut self.laser_log),
             crowd: self.world.laser.clone(),
+            vibrations: std::mem::take(&mut self.vibrations),
         }
     }
 
@@ -2552,21 +3046,7 @@ impl ScriptBrain {
             .objects
             .iter()
             .flatten()
-            .filter(|o| {
-                let entry = enemy::sysobj::model_entry(o.sys.model);
-                !o.sys.gone && super::enemy_battle::made_kind(entry).is_some()
-            })
-            .map(|o| MadeFighter {
-                id: o.id,
-                entry: enemy::sysobj::model_entry(o.sys.model),
-                position: o.sys.position,
-                yaw: o.sys.yaw,
-                slot: o.sys.motion.slot,
-                tick: o.sys.motion.tick,
-                blending: o.sys.motion.blend_weight().is_some(),
-                alpha: o.sys.fade.value,
-                hidden: o.sys.hidden || o.sys.model_hidden,
-            })
+            .filter_map(|o| made_fighter(o))
             .collect()
     }
     /// The `unit_enable` / `unit_disable` calls since the last take, in
@@ -2590,6 +3070,10 @@ impl ScriptBrain {
     }
     pub fn part_tint(&self, group: u8) -> [f32; 4] {
         self.object.sys.part_tint(group)
+    }
+    /// See [`enemy::sysobj::Sysobj::stealth_tint`].
+    pub fn stealth_tint(&self, group: u8) -> Option<[f32; 3]> {
+        self.object.sys.stealth_tint(group)
     }
     /// See [`super::enemy_battle::Brain::shown`].
     pub fn shown(&self) -> (f32, bool) {

@@ -10,6 +10,7 @@ struct FogExt {
     param: vec4<f32>,
     colour: vec4<f32>,
     tint: vec4<f32>,
+    stealth: vec4<f32>,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(100) var<uniform> fog: FogExt;
@@ -24,6 +25,13 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) -> FragmentOutput {
+#ifdef FOG_STEALTH
+    // A stealth group (area_fog.rs): the pipeline multiplies the frame by
+    // this colour, taken to linear so the product matches the exe's gamma one.
+    var stealth: FragmentOutput;
+    stealth.color = vec4<f32>(to_linear(fog.stealth.rgb), 1.0);
+    return stealth;
+#else
     var pbr_input = pbr_input_from_standard_material(vertex_output, is_front);
     // Pixel shaders 039 / 026: `c = tex * vc` on the stored (gamma) texel,
     // vc = raw / 128 times the draw colour (cbShaderParam[1]: a character's
@@ -84,4 +92,5 @@ fn fragment(vertex_output: VertexOutput, @builtin(front_facing) is_front: bool) 
 #endif
 #endif
     return out;
+#endif
 }

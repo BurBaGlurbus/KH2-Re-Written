@@ -287,6 +287,78 @@ pub(super) fn landing_image(
     d
 }
 
+/// The save handed to the next part, standing at the route's place on the
+/// map: world 0xf, area 0 and the route's entrance (FUN_140153160: the
+/// table at 0x1405b15e8, 13 + route - 1). False when there is none to hand.
+fn hand_over_at_route(
+    wm: &WorldMap,
+    camp: Option<&crate::test_room::world_map_camp::WorldMapCamp>,
+    route: u8,
+) -> bool {
+    let target = world_state::Target {
+        world: 0xf,
+        area: 0,
+        entrance: 13 + route.saturating_sub(1),
+        spawn: None,
+    };
+    let image = match (&wm.field, &wm.gummi_save) {
+        (Some(h), _) => Some(landing_image(wm, h, target, camp)),
+        // The loaded save, moved to the route's place.
+        (None, Some(save)) => {
+            use save::slots::field;
+            let mut image = save.clone();
+            image.set_u8(field::WORLD, target.world);
+            image.set_u8(field::AREA, target.area);
+            image.set_u8(field::ENTRANCE, target.entrance);
+            image.seal();
+            Some(image)
+        }
+        (None, None) => None,
+    };
+    image
+        .as_ref()
+        .is_some_and(|i| crate::save_files::write_handoff(i).is_ok())
+}
+
+/// The Gummi menu's World Map, answered Yes (FUN_14024e4e0 ->
+/// FUN_140153160): the game changes area to the world map itself at the
+/// route's entrance, so the map part starts again from a save that stands
+/// there, with this map's other arguments.
+pub(super) fn reenter_map(
+    wm: &WorldMap,
+    camp: Option<&crate::test_room::world_map_camp::WorldMapCamp>,
+    route: u8,
+) -> serde_json::Value {
+    let (root, manifest, launch) = &wm.launch;
+    let mut args = vec![
+        "wm".to_owned(),
+        root.to_string_lossy().into_owned(),
+        manifest.to_string_lossy().into_owned(),
+    ];
+    // An unattended run's capture folder is its own (a chain test names the
+    // next one, `chain_args`).
+    let mut rest = launch.iter();
+    while let Some(a) = rest.next() {
+        if a == "--autoplay" {
+            rest.next();
+        } else {
+            args.push(a.clone());
+        }
+    }
+    let handed = hand_over_at_route(wm, camp, route);
+    if handed {
+        args.push("--load-image".into());
+        args.push(
+            crate::save_files::handoff_path()
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    let started = crate::save_files::start_next(args);
+    serde_json::json!({"event":"map_reenter","route":route,
+        "entrance":13 + route.saturating_sub(1),"save":handed,"started":started})
+}
+
 /// Starts the flight part (`kh2fm gummi`) with this map's arguments to hand
 /// back. The save it hands over stands at the route's place on the map
 /// (FUN_140153160: world 0xf, area 0, entrance 13 + route - 1), where the
@@ -315,20 +387,7 @@ pub(super) fn start_flight(
         args.push("--wm".into());
         args.push(a.clone());
     }
-    let target = world_state::Target {
-        world: 0xf,
-        area: 0,
-        entrance: 13 + route.saturating_sub(1),
-        spawn: None,
-    };
-    let image = match (&wm.field, &wm.gummi_save) {
-        (Some(h), _) => Some(landing_image(wm, h, target, camp)),
-        (None, Some(save)) => Some(save.clone()),
-        (None, None) => None,
-    };
-    let handed = image
-        .as_ref()
-        .is_some_and(|i| crate::save_files::write_handoff(i).is_ok());
+    let handed = hand_over_at_route(wm, camp, route);
     if handed {
         for a in [
             "--load-image".to_owned(),

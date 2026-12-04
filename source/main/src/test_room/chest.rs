@@ -33,6 +33,16 @@ const CHEST_FX: u8 = 0xf5;
 /// The unattended `--chest-tour`: Sora stands before the area's first closed
 /// chest at tick 20 and presses Triangle from tick 60.
 pub const TOUR_PRESS: u64 = 60;
+
+/// [Tour aid] `KH2RW_TOUR_CHEST_AT=<tick>`: the chest tour presses then
+/// (Sora stands before the chest from 40 ticks before), for a room whose
+/// body is put on later (the Pride Lands' lion).
+fn tour_press() -> u64 {
+    visual::env::var("KH2RW_TOUR_CHEST_AT")
+        .and_then(|v| v.parse().ok())
+        .filter(|&t| t >= 40)
+        .unwrap_or(TOUR_PRESS)
+}
 pub const CAPTURES: [u64; 6] = [40, 90, 120, 165, 200, 260];
 pub const END: u64 = 330;
 
@@ -321,8 +331,11 @@ fn open(game: &mut Game, chest: &mut Chest, camp: Option<&mut CampRes>) {
     let big = chest.kind.big;
     chest.state = ChestState::Opening(0);
     let blend = if big { 0. } else { SMALL_BLEND };
-    let played = boss::chest_capture(big)
-        .and_then(|o| boss::capture_clip(o, CAPTURE_SLOT))
+    // FUN_1403c64a0 plays the chest's own slot; a world's copy whose set was
+    // not read takes the generic chest's (the same clip for Sora's rig). The
+    // Pride Lands' chests are read: their slot holds only lion Sora's.
+    let played = boss::capture_clip(chest.object, CAPTURE_SLOT)
+        .or_else(|| boss::chest_capture(big).and_then(|o| boss::capture_clip(o, CAPTURE_SLOT)))
         .is_some_and(|clip| game.sora.player.capture_motion(clip, blend, &game.clips));
     if played {
         game.sora.player.queue_motion(0, 0.);
@@ -340,6 +353,12 @@ fn open(game: &mut Game, chest: &mut Chest, camp: Option<&mut CampRes>) {
     // FUN_1403c3f00, into the stock; a full stock loses the item while the bit
     // and the window still happen.
     let mut camp = camp;
+    let had = match (game.items.as_ref(), camp.as_deref()) {
+        (Some(i), _) => i.stock.get(&item).copied(),
+        (None, Some(c)) => c.stock.get(&item).copied(),
+        _ => None,
+    }
+    .unwrap_or(0);
     match (game.items.as_mut(), camp.as_mut()) {
         (Some(i), _) => {
             i.give(item);
@@ -350,6 +369,9 @@ fn open(game: &mut Game, chest: &mut Chest, camp: Option<&mut CampRes>) {
         }
         _ => {}
     }
+    // FUN_1403c3fe0's steps by type (a spell's shortcut, a form owned, the
+    // first-consumables list).
+    super::shop_room::item_steps(camp.as_deref_mut(), game, &[(item, had)]);
     let Game { save, .. } = game;
     game_save::note_obtained(&mut save.base, &save.items, item);
     if chest.bit != 0 {
@@ -391,14 +413,15 @@ fn tour(game: &mut Game, area: &AreaRes, tick: u64) {
             .collect();
         game.event(serde_json::json!({"event":"chests","list":chests}));
     }
+    let press = tour_press();
     if let Some(c) = first {
-        if (20..TOUR_PRESS).contains(&tick) {
+        if (press - 40..press).contains(&tick) {
             let front = Vec3::new(c.yaw.sin(), 0., c.yaw.cos());
             let to = c.position + front * 110.;
             game.sora.player.position = to.to_array();
             game.sora.player.yaw = (-front.x).atan2(-front.z);
         }
-        if (TOUR_PRESS..TOUR_PRESS + 3).contains(&tick) {
+        if (press..press + 3).contains(&tick) {
             game.input_queues.rc_queued = true;
         }
     }

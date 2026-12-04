@@ -266,6 +266,7 @@ pub(super) fn view(m: &math::Mat4, fov: f32) -> boss::OverlayView {
         roll: 0.,
         fov,
         collision: false,
+        spheres: false,
     }
 }
 

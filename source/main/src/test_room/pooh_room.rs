@@ -401,8 +401,10 @@ struct Slide {
     /// The course-4 drop ran (+0x208), and the motion Pooh follows with.
     dropped: bool,
     pooh_then: Option<u16>,
-    /// Where Pooh (0x65e) and the sled (0x661) are drawn, game space.
+    /// Where Pooh (0x65e) and the sled (0x661) are drawn, game space, and
+    /// Pooh's turn while he hangs from Sora's hand (scene).
     pooh: Option<[f32; 3]>,
+    pooh_turn: Option<Quat>,
     sled: Option<[f32; 3]>,
     /// The honey drops (PO07_PRIZE_L/M/S): (object, place, pod kind).
     drops: Vec<(u32, [f32; 3], u8)>,
@@ -414,6 +416,8 @@ struct Slide {
     gopher_held: bool,
     /// The gopher knocked out of the hold, in its flight (FUN_140561600).
     gopher_knock: Option<minigame::pooh::objects::hunny_slider::GopherKnock>,
+    /// The tick the knock started its motion 0x97 (FUN_140561600).
+    gopher_knocked_at: u64,
     /// Pooh off the sled after a hit (FUN_14055d090), until saved.
     pooh_off: Option<minigame::pooh::objects::hunny_slider::PoohOff>,
     /// Pooh's place across the frame while he rides (FUN_14054cf60).
@@ -448,6 +452,8 @@ const SLIDE_DROP_M: u32 = 2055;
 const SLIDE_DROP_L: u32 = 2056;
 const SLIDE_HAZARD: u32 = 0x660;
 const SLIDE_GOPHER: u32 = 0x65f;
+/// The object a spawned gopher carries (FUN_140552e10).
+const SLIDE_GOPHER_CARRIED: u32 = 0x662;
 /// The objects' collision records (mdlx BAR type 23): a hazard hits when
 /// Sora's HIT sphere (PO07_PLAYER shape 2, radius 40) meets its attack
 /// sphere (PO07_F_PO040 shape 6, radius 45; FUN_140544ec0 tests only those
@@ -476,6 +482,8 @@ struct Rescue {
     /// Game-space positions.
     sora: [f32; 3],
     pooh: [f32; 3],
+    /// Pooh's turn while he holds Sora's hand (scene).
+    pooh_turn: Option<Quat>,
     holding: bool,
     piglet: Option<[f32; 3]>,
     /// MGOarashiPiglet's drift (FUN_14055a050), set up from his MGIF row
@@ -491,11 +499,13 @@ struct Rescue {
     wee_done: bool,
     /// The props' hits and prizes (FUN_14055a520 / FUN_140559b60): MCF2
     /// fields, each prop's hits and whether Sora's attack touched it last
-    /// frame, each object's HIT sphere (collision kind 2: radius, offset).
+    /// frame, each object's HIT sphere (collision kind 2: radius, offset)
+    /// and ATTACK sphere (kind 6, with which it breaks other props).
     prop_tuning: Option<br::PropTuning>,
     prop_hits: Vec<br::PropHits>,
     prop_touch: Vec<bool>,
     prop_sphere: HashMap<u32, (f32, [f32; 3])>,
+    prop_attack: HashMap<u32, (f32, [f32; 3])>,
     /// The props' prizes in flight, and those flying in to Sora.
     ring_prizes: Vec<(minigame::pooh::objects::common::Prize, [f32; 3], f32, f32)>,
     thrown_prizes: Vec<br::ThrownPrize>,
@@ -561,9 +571,25 @@ fn request(game: &Game, share: f32) -> f32 {
 }
 /// FUN_14055f800: Pooh taking the hand is attached to Sora at bone 0x43
 /// (FUN_1403d9fe0), at no offset (FUN_14055ed70 / FUN_14055c5e0 zero his
-/// local place and turn him by DAT_1406057a0 = (-pi/2, -pi/2, 0) [the turn
-/// is not drawn]).
+/// local place and turn him by DAT_1406057a0 = (-pi/2, -pi/2, 0)).
 const RESCUE_HAND_BONE: usize = 0x43;
+/// DAT_1406057a0: Pooh's own turn under the hand (x, y, z).
+const POOH_HAND_TURN: [f32; 3] = [
+    -std::f32::consts::FRAC_PI_2,
+    -std::f32::consts::FRAC_PI_2,
+    0.,
+];
+
+/// Pooh's turn in the scene while he hangs from Sora's bone 0x43: the
+/// bone's turn, then his own (`POOH_HAND_TURN`, x first). Models share the
+/// scene's axes, so the game's flip cancels out. [I] The order of the
+/// local turn's axes.
+fn pooh_hand_turn(game: &Game) -> Option<Quat> {
+    let bone = super::drive_fx::sora_bone_matrix(game, RESCUE_HAND_BONE)?;
+    let (_, turn, _) = bone.to_scale_rotation_translation();
+    let [x, y, z] = POOH_HAND_TURN;
+    Some(turn * Quat::from_euler(EulerRot::ZYX, z, y, x)).filter(|q| q.is_finite())
+}
 /// The same attach point for the slide's Pooh (FUN_14055cd00).
 const POOH_HAND_BONE: usize = RESCUE_HAND_BONE;
 /// [I] Pooh's place beside Sora without a posed bone 0x43.
@@ -648,6 +674,7 @@ fn load_rescue(
         player: RescuePlayer::default(),
         sora: start,
         pooh: pooh.unwrap_or(start),
+        pooh_turn: None,
         holding: false,
         piglet,
         piglet_drift,
@@ -661,7 +688,8 @@ fn load_rescue(
             .and_then(|r| br::PropTuning::from_record(r)),
         prop_hits: vec![br::PropHits::default(); prop_drift.len()],
         prop_touch: vec![false; prop_drift.len()],
-        prop_sphere: prop_spheres(&mut library),
+        prop_sphere: prop_spheres(&mut library, data::object_collision::HIT),
+        prop_attack: prop_spheres(&mut library, data::object_collision::ATTACK),
         ring_prizes: Vec::new(),
         thrown_prizes: Vec::new(),
         ring_flights: Vec::new(),
@@ -726,9 +754,13 @@ fn piglet_from_row(row: &[u8], pos: [f32; 3], yaw: f32, mcf2: &Mcf2) -> br::Pigl
     }
 }
 
-/// The props' HIT spheres (their collision tables' first kind-2 entry:
-/// radius and offset, game space).
-fn prop_spheres(library: &mut data::path_lookup::Library) -> HashMap<u32, (f32, [f32; 3])> {
+/// The props' spheres of one collision kind (their tables' first entry of
+/// it: radius and offset, game space). Every prop shape is in group 0, on
+/// by default.
+fn prop_spheres(
+    library: &mut data::path_lookup::Library,
+    kind: u8,
+) -> HashMap<u32, (f32, [f32; 3])> {
     let mut out = HashMap::new();
     let Some(objects) = library
         .read("00objentry.bin")
@@ -749,7 +781,7 @@ fn prop_spheres(library: &mut data::path_lookup::Library) -> HashMap<u32, (f32, 
         };
         let hit = super::character_kit::collision_entry(&bytes)
             .and_then(|t| data::object_collision::read(t).ok())
-            .and_then(|e| e.into_iter().find(|e| e.kind == 2));
+            .and_then(|e| e.into_iter().find(|e| e.kind == kind));
         if let Some(e) = hit {
             out.insert(
                 id,
@@ -852,6 +884,8 @@ fn prop_drift_of(
         bob_t: 0.,
         bob: 0.,
         pos: p,
+        weight: h(0x18),
+        knock: None,
     })
 }
 
@@ -916,12 +950,14 @@ fn load_slide(
         dropped: false,
         pooh_then: None,
         pooh: None,
+        pooh_turn: None,
         sled: None,
         drops,
         hazards,
         gopher,
         gopher_held: false,
         gopher_knock: None,
+        gopher_knocked_at: 0,
         pooh_off: None,
         pooh_lateral: 0.,
         pooh_chatter: None,
@@ -1417,6 +1453,7 @@ pub fn tick(
         roll: 0.,
         fov: 2. * 0.279_25,
         collision: false,
+        spheres: false,
     });
 }
 
@@ -1536,9 +1573,20 @@ fn slide_tick(
                                 s.lateral, pick, t,
                             ));
                     }
+                    s.gopher_knocked_at = tick;
+                    // The frames of the motion the knock plays, for the log.
+                    let frames =
+                        AnimModel::load(&gallery.source, SLIDE_GOPHER).and_then(|mut m| {
+                            m.anim(
+                                &gallery.source,
+                                minigame::pooh::objects::hunny_slider::GOPHER_KNOCKED,
+                            )
+                            .map(|a| a.length())
+                        });
                     game.event(
                         serde_json::json!({"event":"hunny_slider_gopher_lost","tick":tick,
-                        "knock":s.gopher_knock.map(|g| [g.start, g.vx, g.vy])}),
+                        "knock":s.gopher_knock.map(|g| [g.start, g.vx, g.vy]),
+                        "motion_frames":frames}),
                     );
                 } else {
                     sora_hit = true;
@@ -1823,6 +1871,7 @@ fn slide_tick(
                 None
             }
         };
+        s.pooh_turn = hand.and_then(|_| pooh_hand_turn(game));
         match hand.map(|p| to_world(p.to_array())) {
             Some(p) => {
                 s.pooh_lateral = along(p);
@@ -1835,8 +1884,8 @@ fn slide_tick(
         }
         // The knocked gopher flies in the course frame from where it was
         // (FUN_140560f90: its offset across, its height up) and goes when
-        // it lands (FUN_140561490). [The motion 0x97 is not drawn: the
-        // gopher is a still model here.]
+        // it lands (FUN_140561490), playing its motion 0x97 (drawn with
+        // the animated objects).
         if let Some(g) = s.gopher_knock.as_mut() {
             if g.step() {
                 let p = floor(g.start + g.offset);
@@ -1855,6 +1904,7 @@ fn slide_tick(
         // Pooh off the sled is drawn at his place, his arc's height above
         // the floor (FUN_14055cfa0: -height in game y, along the frame's y).
         if let Some(off) = s.pooh_off.as_ref() {
+            s.pooh_turn = None;
             let p = floor(off.lateral);
             let y = [frame[1][0], frame[1][1], frame[1][2]];
             s.pooh = Some([
@@ -2106,7 +2156,9 @@ fn rescue_tick(
             game.event(serde_json::json!({"event":"blustery_rescue_mode","tick":tick,"mode":m}));
         }
     }
+    r.pooh_turn = None;
     if r.holding {
+        r.pooh_turn = pooh_hand_turn(game);
         r.pooh = super::drive_fx::sora_bone(game, RESCUE_HAND_BONE)
             .map(|p| to_world(p.to_array()))
             .unwrap_or([r.sora[0] + RESCUE_HAND[0], r.sora[1] + RESCUE_HAND[1], 0.]);
@@ -2233,6 +2285,7 @@ fn rescue_tick(
         .flatten();
     let pull = r.wee_pull;
     let mut pulled = 0;
+    let mut knock_ends = Vec::new();
     for (k, d) in r.prop_drift.iter_mut().enumerate() {
         let (object, at) = r.props[k];
         let h = half.get(&object).copied().unwrap_or_default();
@@ -2243,7 +2296,11 @@ fn rescue_tick(
             || in_view(at, h),
         );
         if made && let Some(d) = d.as_mut() {
+            let sliding = d.knock.is_some_and(|k| k.sliding());
             d.step(scroll_x);
+            if sliding && !d.knock.is_some_and(|k| k.sliding()) {
+                knock_ends.push((k, d.pos));
+            }
             if let Some(spot) = wee {
                 let v = [spot[0] - d.pos[0], spot[1] - d.pos[1]];
                 let dist = (v[0] * v[0] + v[1] * v[1]).sqrt();
@@ -2258,6 +2315,12 @@ fn rescue_tick(
             r.props[k].1 = d.pos;
         }
     }
+    for (k, at) in knock_ends {
+        game.event(
+            serde_json::json!({"event":"blustery_rescue_prop_knock_end","tick":tick,
+            "index":k,"at":at}),
+        );
+    }
     if pulled > 0 && tick.is_multiple_of(10) {
         game.event(
             serde_json::json!({"event":"blustery_rescue_wee_pull","tick":tick,
@@ -2271,7 +2334,7 @@ fn rescue_tick(
     // body's kit names them): here 80 while Sora holds Pooh, 150 in the Wee
     // tornado, 400 in the Giant, none otherwise. A hit counts when the
     // spheres first touch [I: FUN_1404111c0's once-per-attack rule is not
-    // read], and a knocked prop is not pushed (FUN_1403d4960 is not read).
+    // read]. Each hit pushes the prop (FUN_1403d4960, `br::PropKnock`).
     let mut prize_points = Vec::new();
     if let Some(t) = r.prop_tuning {
         let mode = r.player.mode;
@@ -2294,6 +2357,14 @@ fn rescue_tick(
             let centre = [at[0] + off[0], at[1] + off[1], at[2] + off[2]];
             let touch = attack.is_some_and(|a| dist2(centre, hand) < a + radius);
             if touch && !r.prop_touch[k] {
+                let knock = br::PropKnock::new(object, at, r.sora, &t);
+                if let Some(d) = r.prop_drift[k].as_mut() {
+                    d.knock = knock;
+                }
+                game.event(
+                    serde_json::json!({"event":"blustery_rescue_prop_knock","tick":tick,
+                    "index":k,"at":at,"knock":knock.map(|k| [k.dir[0], k.dir[1], k.speed])}),
+                );
                 for out in r.prop_hits[k].hit(object, r.holding, mode, at, &t) {
                     let what = match &out {
                         br::PropHit::Knocked => "knocked",
@@ -2314,6 +2385,59 @@ fn rescue_tick(
             // the prop (FUN_14055baf0: its place, z = 0).
             for _ in 0..r.prop_hits[k].step() {
                 thrown.extend(br::ThrownPrize::burst([at[0], at[1], 0.], &t));
+            }
+        }
+        // The props on each other (FUN_14055a520's other branch): a prop's
+        // ATTACK sphere (0x65a's and 0x65b's; the pot and the balloon have
+        // none) on another's HIT sphere breaks the victim when neither
+        // slides and the attacker is not the lighter; the victim is pushed
+        // away from it. The spots (+0xdd0 0 / 1) take no part. [I] The
+        // order the collision system hands the pairs over is not read: here
+        // by attacker, then victim, in table order, so of two equal props
+        // the first breaks the second, which is then sliding.
+        let centre_of = |spheres: &HashMap<u32, (f32, [f32; 3])>, object: u32, at: [f32; 3]| {
+            let (radius, off) = spheres.get(&object).copied()?;
+            Some((radius, [at[0] + off[0], at[1] + off[1], at[2] + off[2]]))
+        };
+        for a in 0..r.props.len() {
+            let (attacker, a_at) = r.props[a];
+            if !r.prop_seen[a] || r.prop_hits[a].done {
+                continue;
+            }
+            let Some((a_radius, a_centre)) = centre_of(&r.prop_attack, attacker, a_at) else {
+                continue;
+            };
+            for v in 0..r.props.len() {
+                let (victim, v_at) = r.props[v];
+                if v == a || !r.prop_seen[v] || r.prop_hits[v].done {
+                    continue;
+                }
+                let Some((v_radius, v_centre)) = centre_of(&r.prop_sphere, victim, v_at) else {
+                    continue;
+                };
+                if a_radius + v_radius <= dist2(a_centre, v_centre) {
+                    continue;
+                }
+                let (Some(ad), Some(vd)) = (r.prop_drift[a].as_ref(), r.prop_drift[v].as_ref())
+                else {
+                    continue;
+                };
+                let sliding =
+                    ad.knock.is_some_and(|k| k.sliding()) || vd.knock.is_some_and(|k| k.sliding());
+                if !br::prop_breaks_prop(vd.weight, ad.weight, sliding) {
+                    continue;
+                }
+                let weights = [vd.weight, ad.weight];
+                let knock = br::PropKnock::bumped(victim, v_at, a_at, &t);
+                if let Some(d) = r.prop_drift[v].as_mut() {
+                    d.knock = Some(knock);
+                }
+                r.prop_hits[v].done = true;
+                game.event(
+                    serde_json::json!({"event":"blustery_rescue_prop_bump","tick":tick,
+                    "index":v,"object":victim,"by":a,"by_object":attacker,
+                    "weights":weights,"knock":[knock.dir[0],knock.dir[1],knock.speed]}),
+                );
             }
         }
         r.ring_prizes.extend(rings);
@@ -2602,6 +2726,22 @@ pub fn present(params: PresentParams) {
             animated.push((5, BOUNCE_POOH, p, 0, now as u32));
         }
     }
+    // Nothing in the gopher's class (MGHachimitsuGopher's table) sets a
+    // motion before the knock: the object step (FUN_1403d3730,
+    // FUN_1403b4460) plays the one it was made with, [I] motion 0 as for
+    // every object made, and so for the object it carries. A model
+    // without that motion is drawn still.
+    let standing = pooh.slide.as_ref().is_some_and(|s| s.gopher.is_some());
+    let gopher_still = [SLIDE_GOPHER, SLIDE_GOPHER_CARRIED].map(|object| {
+        !standing
+            || pooh
+                .anim_models
+                .entry(object)
+                .or_insert_with(|| AnimModel::load(&gallery.source, object))
+                .as_mut()
+                .and_then(|am| am.anim(&gallery.source, 0))
+                .is_none()
+    });
     if let Some(s) = pooh.slide.as_ref() {
         if let Some(p) = s.pooh {
             let (m, since) = s.pooh_motion;
@@ -2611,7 +2751,33 @@ pub fn present(params: PresentParams) {
             let (m, since) = s.sled_motion;
             animated.push((11, SLIDE_SLED, p, m, now.saturating_sub(since) as u32));
         }
-        balloons.extend(s.gopher.map(|p| (SLIDE_GOPHER, p)));
+        // FUN_140561600 starts the knocked gopher's motion 0x97; until then
+        // it plays its first motion (`gopher_still` above).
+        match (s.gopher, s.gopher_knock.is_some()) {
+            (Some(p), true) => animated.push((
+                12,
+                SLIDE_GOPHER,
+                p,
+                minigame::pooh::objects::hunny_slider::GOPHER_KNOCKED,
+                now.saturating_sub(s.gopher_knocked_at) as u32,
+            )),
+            // FUN_140552e10 gives each gopher it spawns a 0x662 attached
+            // at its origin (FUN_1403d9fe0, bone 0x4000) as the object it
+            // carries (+0xd80, FUN_140561850); the knock destroys it.
+            (Some(p), false) => {
+                for (key, object, still) in [
+                    (12, SLIDE_GOPHER, gopher_still[0]),
+                    (13, SLIDE_GOPHER_CARRIED, gopher_still[1]),
+                ] {
+                    if still {
+                        balloons.push((object, p));
+                    } else {
+                        animated.push((key, object, p, 0, now as u32));
+                    }
+                }
+            }
+            (None, _) => {}
+        }
         for h in &s.hazards {
             balloons.push((SLIDE_HAZARD, h.0));
         }
@@ -2635,15 +2801,34 @@ pub fn present(params: PresentParams) {
             r.props
                 .iter()
                 .zip(r.prop_seen.iter().zip(&r.prop_hits))
-                .filter(|(_, (s, h))| **s && !h.done)
-                .map(|(p, _)| *p),
+                .zip(&r.prop_drift)
+                .filter(|((_, (s, h)), d)| {
+                    // A broken prop goes once its slide is over (FUN_140559b60).
+                    **s && (!h.done
+                        || d.as_ref()
+                            .and_then(|d| d.knock)
+                            .is_some_and(|k| k.sliding()))
+                })
+                .map(|((p, _), _)| *p),
         );
     }
+    // Pooh hanging from Sora's hand turns with it (DAT_1406057a0).
+    let rescue_turn = pooh.rescue.as_ref().and_then(|r| r.pooh_turn);
+    let slide_turn = pooh.slide.as_ref().and_then(|s| s.pooh_turn);
+    let turn_of = |object: u32| {
+        match object {
+            RESCUE_POOH => rescue_turn,
+            SLIDE_POOH => slide_turn,
+            _ => None,
+        }
+        .unwrap_or(Quat::IDENTITY)
+    };
     let mut drawn = vec![false; balloons.len()];
     for (entity, part, mut transform) in &mut parts {
         match balloons.get(part.0) {
             Some(&(object, pos)) if object == part.1 => {
                 transform.translation = from_world(pos);
+                transform.rotation = turn_of(object);
                 drawn[part.0] = true;
             }
             _ => commands.entity(entity).despawn(),
@@ -2666,7 +2851,7 @@ pub fn present(params: PresentParams) {
                 RoomPart,
                 BalloonPart(i, object),
                 ChildOf(root.0),
-                Transform::from_translation(from_world(pos)),
+                Transform::from_translation(from_world(pos)).with_rotation(turn_of(object)),
                 Visibility::default(),
             ))
             .id();
@@ -2752,6 +2937,7 @@ pub fn present(params: PresentParams) {
             .find(|(_, h, _)| h.0 == key && h.1 == object)
         {
             tr.translation = from_world(pos);
+            tr.rotation = turn_of(object);
             for (part, mesh) in &anim_parts {
                 if part.0 != key {
                     continue;
@@ -2782,7 +2968,16 @@ pub fn present(params: PresentParams) {
                             .to_array()
                     })
                     .collect();
-                let colours = vec![[1.; 4]; p.indices.len()];
+                // The vertex colours `spawn_model` gave the part.
+                let colours = if p.corner_colours.len() == p.indices.len() {
+                    p.corner_colours
+                        .iter()
+                        .map(|c| [c[0], c[1], c[2]].map(|v| f32::from(v) / 128.))
+                        .map(|[r, g, b]| [r, g, b, 1.])
+                        .collect()
+                } else {
+                    vec![[1.; 4]; p.indices.len()]
+                };
                 let _ = meshes.insert(
                     &mesh.0,
                     visual::room::part_mesh(&p.indices, positions, uvs, colours),
@@ -2795,7 +2990,7 @@ pub fn present(params: PresentParams) {
                 RoomPart,
                 AnimHolder(key, object),
                 ChildOf(root.0),
-                Transform::from_translation(from_world(pos)),
+                Transform::from_translation(from_world(pos)).with_rotation(turn_of(object)),
                 Visibility::default(),
             ))
             .id();

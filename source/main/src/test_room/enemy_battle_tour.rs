@@ -66,8 +66,14 @@ pub fn end() -> u64 {
         END
     }
 }
+/// `KH2RW_TOUR_CAPTURE_TICKS=<tick>,...`: the shots at these ticks instead
+/// of [`CAPTURES`] [tour setup].
 pub fn captures() -> Vec<u64> {
-    if roster() {
+    if let Some(list) = visual::env::var("KH2RW_TOUR_CAPTURE_TICKS") {
+        list.split(',')
+            .filter_map(|t| t.trim().parse().ok())
+            .collect()
+    } else if roster() {
         Vec::new()
     } else if super::drive_tour::enabled() {
         // The Drive tour asks for its shots as its forms come.

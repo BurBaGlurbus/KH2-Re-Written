@@ -18,6 +18,27 @@ if self.toggle.pressed() {
 `pressed()` is true on the one tick the key went down. Mouse buttons are keys too
 (`Key::MouseLeft`).
 
+## Know the screen (no permission)
+
+```rust
+// needs "api": "1.3": such mods are ticked on every screen
+match Screen::now() {
+    Screen::Title => { /* count the time on the title, read input */ }
+    s if s.in_field() => self.field_tick(),
+    _ => {}
+}
+```
+
+On the title screen and the world map the mod's HUD is drawn and its own sound plays:
+
+```rust
+if Screen::now() == Screen::Title {
+    hud::text(40., 680., 20., Color::WHITE, "My Mod 1.0 is on");
+}
+```
+
+Elsewhere off the field (cutscenes, the Gummi Ship) nothing of it is drawn.
+
 ## Do nothing in menus and loads
 
 ```rust
@@ -58,6 +79,26 @@ for e in events::all() {
 ```
 
 Full example: `modding/examples/hud-counter`.
+
+## Each hit, with who and where (no permission)
+
+```rust
+// needs "api": "1.3"
+for e in events::all() {
+    if let Event::Hit { damage, target, attacker, at, guarded } = e {
+        match (attacker, target) {
+            (Who::Sora, Who::Enemy(_)) => self.combo_damage += damage,
+            (Who::Enemy(_), Who::Sora) if guarded => self.blocks += 1,
+            (_, Who::Party(n)) => self.party_hits[n as usize % 3] += 1,
+            _ => {}
+        }
+        self.last_hit_at = at;
+    }
+}
+```
+
+`Event::HitDealt` and `Event::HitTaken` still come too (one per tick, from HP going
+down); `Event::Hit` is one per hit as the game lands it, guards included.
 
 ## Stop Sora attacking (`player`, `control`)
 
@@ -165,6 +206,28 @@ if self.toggle.pressed() {
 }
 ```
 
+The game's own menu and field sounds play by name (`"api": "1.3"`):
+
+```rust
+if self.toggle.pressed() {
+    sound::play_game("decide", 1.0, 1.0, 0.0);
+}
+```
+
+`sound::game_names()` lists the names (`cursor`, `cannot`, `chest_open`, ...).
+
+A sound file of your own (`"api": "1.3"`), decoded by the game:
+
+```rust
+// in init: a .ogg or .wav that is part of the mod
+static JUMP: &[u8] = include_bytes!("../sounds/jump.ogg");
+let (jump, _frames) = Sound::load(JUMP, None).ok_or("jump.ogg did not load")?;
+// in tick
+jump.play(1.0, 1.0, 0.0);
+```
+
+Load in `init`: decoding a long file takes longer than a tick has.
+
 For generated audio, push about 800 stereo frames a tick with `sound::stream_push`, and
 keep `sound::stream_queued()` between one and three ticks' worth.
 
@@ -196,6 +259,197 @@ fn init() -> Result<Self, String> {
 
 Prepare once in `init` (up to `limits.init_s`) and keep the result in the cache. Never
 ship data from the disc in your mod (the [terms](MOD-TERMS.md)).
+
+## Strike enemies around Sora (`attack`, `player`)
+
+```rust
+use kh2mod::attack;
+// every tick the shock wave is out; key 1 strikes each enemy once
+if self.wave_ticks > 0 {
+    let p = player::position();
+    let r = 100. + (30 - self.wave_ticks) as f32 * 10.;
+    let _ = attack::sphere(1, attack::DEFAULT, [p[0], p[1] + 80., p[2]], r);
+    self.wave_ticks -= 1;
+}
+```
+
+Leave key 1 out for a tick (or use key 2) and the next wave can strike the same enemies
+again. The damage, element and flinch are the ATKP row's; `attack::DEFAULT` is the
+Keyblade's first combo hit.
+
+## Show one of the game's models (`models`, `player`)
+
+```rust
+use kh2mod::model;
+// a skateboard under Sora's feet, turned with him
+let p = player::position();
+let board = model::place([p[0], p[1] + 5., p[2]], player::yaw(), 1.0);
+let _ = model::show("F_TT010", &board); // every tick it should be seen
+```
+
+To animate it, play one of its own motions (`"api": "1.3"`):
+
+```rust
+// a character model of the game's obj/ folder (self.name), its motion 0 looping,
+// lit like the room's characters
+let t = self.ticks as f32;
+let _ = model::play(&self.name, &board, 0, t, model::LOOP | model::LIT);
+self.ticks += 1;
+```
+
+`model::motion_length(name, motion)` gives a motion's length in ticks once it is read.
+
+The first `show` reads the model, so it appears a few frames later.
+`model::bounds(name)` gives its size once read (to sit it on the floor, or to scale
+it). `player::weapon_model()` names the Keyblade in his hand, to draw a copy of it
+elsewhere (with `control::hide_weapon(true)` to hide the one in his hand).
+
+## A mesh of your own (`models`)
+
+```rust
+use kh2mod::mesh::{self, Mesh, Vertex};
+// in init: one red triangle, 100 units across
+let v = |x: f32, y: f32| Vertex {
+    position: [x, y, 0.], normal: [0., 0., 1.], uv: [0., 0.], color: Color(255, 60, 60, 255),
+};
+let tri = Mesh::new(&[v(-50., 0.), v(50., 0.), v(0., 100.)], &[0, 1, 2], None)
+    .map_err(|e| format!("mesh: {e:?}"))?;
+// in tick: above Sora's head
+let p = player::position();
+let _ = tri.show(&model::place([p[0], p[1] + 200., p[2]], player::yaw(), 1.0), 0);
+```
+
+The game adds no shading: put it in the vertex colours. `mesh::LIT` in `show`'s flags
+(`"api": "1.3"`) also takes the room's light, as Sora does: `tri.show(&m, mesh::LIT)`. A
+picture (`Some((width, height, &rgba))`) is multiplied with them. To move its corners
+every tick (a mesh you skin yourself), `tri.update(&vertices)` with as many as it was
+made with. `mesh::FRONT` draws it in front of the room, for a first-person weapon.
+Needs `"api": "1.2"`.
+
+## A setting the player changes (`settings`)
+
+`mod.json` (and `"settings"` in `"permissions"`, `"api": "1.1"` or later):
+
+```json
+"settings": [{ "id": "main", "title": "My Mod", "options": [
+  { "id": "enabled", "title": "Turned on", "kind": "toggle", "default": 1 },
+  { "id": "size", "title": "Size", "kind": "number", "min": 1, "max": 10, "default": 5 }
+]}]
+```
+
+```rust
+// in tick: read them every tick, a change in the menu shows on the next one
+if !settings::on("main.enabled") {
+    return;
+}
+let size = settings::get("main.size").unwrap_or(5);
+```
+
+The page is a row of the camp menu's Abilities screen.
+
+A key the player picks (`"api": "1.3"`, and `"input"` in `"permissions"`):
+
+```json
+{ "id": "ride", "title": "Ride key", "kind": "key", "default": "J" }
+```
+
+```rust
+if settings::key_pressed("main.ride") {
+    self.riding = !self.riding;
+}
+```
+
+On the page, Decide on "Ride key" and press any key, mouse button or pad button.
+
+## Turn the camera with the mouse (`input`, `camera`, `player`)
+
+```rust
+// needs "api": "1.1"
+input::capture_mouse(true);               // hides and holds the pointer while the field runs
+let (dx, dy) = input::mouse_delta();      // pixels since the last tick
+self.yaw -= dx * 0.004;
+self.pitch = (self.pitch - dy * 0.004).clamp(-1.2, 1.2);
+let p = player::position();
+let eye = [p[0], p[1] + 150., p[2]];
+let look = [
+    eye[0] + self.yaw.sin() * self.pitch.cos(),
+    eye[1] + self.pitch.sin(),
+    eye[2] + self.yaw.cos() * self.pitch.cos(),
+];
+camera::look_at(eye, look, 1.1);
+```
+
+`input::capture_mouse(false)` and `camera::release()` give both back.
+
+## A button the player clicks (`input`, `hud`)
+
+```rust
+// needs "api": "1.3"
+let (x, y, w, h) = (560., 600., 160., 48.);
+let over = input::mouse_position()
+    .is_some_and(|(px, py)| px >= x && px < x + w && py >= y && py < y + h);
+hud::rect(x, y, w, h, if over { Color(90, 140, 255, 220) } else { Color(40, 40, 60, 200) });
+hud::text_with(x + w / 2., y + 12., 24., Color::WHITE, 0.5, hud::Face::Body, "Start");
+if over && input::key_pressed(Key::MouseLeft) {
+    self.started = true;
+}
+```
+
+The pointer is in the HUD's own canvas units, so the same numbers draw the button and
+test it.
+
+## Bring in enemies (`spawn`, `player`)
+
+`mod.json`: `"permissions": ["spawn", "player"]`, `"api": "1.3"`.
+
+```rust
+// a wave of three around Sora when the player presses the mod's key
+if self.wave.pressed() {
+    let p = player::position();
+    let kind = spawn::kinds().into_iter().next().unwrap_or_default();
+    for k in 0..3 {
+        let a = k as f32 * std::f32::consts::TAU / 3.;
+        let at = [p[0] + a.sin() * 400., p[1], p[2] + a.cos() * 400.];
+        let _ = spawn::enemy(&kind, at, a + std::f32::consts::PI);
+    }
+}
+```
+
+`spawn::kinds()` lists the model names the game can bring in; keep a kind by its name, not by its
+place in the list.
+
+## Give the player something (`save`)
+
+`mod.json`: `"permissions": ["save", ...]`, `"api": "1.3"` (the Mods screen warns about
+this permission: a save keeps what the mod changed).
+
+```rust
+// a reward for a challenge the mod runs
+if self.won && !self.paid {
+    if let Some(m) = save::munny() {
+        self.paid = save::set_munny(m + 500).is_ok();
+    }
+    if let Some(potion) = names::find("Potion") {
+        let n = save::item_count(potion).unwrap_or(0);
+        let _ = save::set_item(potion, n.saturating_add(1).min(99));
+    }
+}
+```
+
+`names::find` gives the game's number for an item or ability name, from the player's own
+install; `names::ability(slot)` names an ability slot:
+
+```rust
+for slot in save::ability_slots().unwrap_or_default() {
+    if let Some(name) = names::ability(slot) {
+        let on = slot & save::EQUIPPED != 0;
+        kh2mod::info!("{name}: {}", if on { "equipped" } else { "off" });
+    }
+}
+```
+
+A change is taken only while the field runs; in a menu it returns `Err`, so try again a
+later tick.
 
 ## A loading step (no permission)
 

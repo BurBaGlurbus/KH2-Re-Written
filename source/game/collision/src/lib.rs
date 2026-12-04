@@ -525,6 +525,60 @@ impl World {
         (l > 0.).then(|| self.world_normal([x / l, y / l, z / l]))
     }
 
+    /// FUN_1403b81d0's frame for a belt conveyor's floor (attribute bit 16):
+    /// None for any other polygon. The belt's vector (`bg_set_belt_conveyor`)
+    /// is `x · rows[0] + y · rows[1] + z · rows[2]` there.
+    ///
+    /// The corners (FUN_140173970, four rows that start as the identity, so a
+    /// triangle's fourth is the origin) are sorted by z, lowest first. The
+    /// edge between the first two, pointing toward −x, is crossed with the
+    /// plane's normal (FUN_140173500) for the first row; the normal is the
+    /// second, and the first crossed with the normal the third.
+    pub fn conveyor_frame(&self, poly: u16) -> Option<[V3; 3]> {
+        let p = self.polys.get(poly as usize)?;
+        if p.attr >> 16 & 1 == 0 {
+            return None;
+        }
+        let n = if p.verts[3] == 0xffff { 3 } else { 4 };
+        let mut c = [[0f32; 3]; 4];
+        for (i, v) in p.verts[..n].iter().enumerate() {
+            c[i] = self.world(*self.verts.get(*v as usize)?);
+        }
+        // A bubble sort whose next pass stops at the last swap.
+        let mut last = 3;
+        while last > 0 {
+            let count = last;
+            last = 0;
+            for i in 0..count {
+                if c[i + 1][2] < c[i][2] {
+                    c.swap(i, i + 1);
+                    last = i;
+                }
+            }
+        }
+        let mut edge = if c[0][0] <= c[1][0] {
+            sub(c[0], c[1])
+        } else {
+            sub(c[1], c[0])
+        };
+        normalize(&mut edge);
+        let pl = self.plane(p);
+        let normal = match &self.transform {
+            Some(_) => self.world_normal([pl[0], pl[1], pl[2]]),
+            None => [pl[0], pl[1], pl[2]],
+        };
+        let mut first = cross(edge, normal);
+        normalize(&mut first);
+        let mut third = cross(first, normal);
+        normalize(&mut third);
+        Some([first, normal, third])
+    }
+
+    /// The polygons with attribute bit 16 (belt conveyor floors).
+    pub fn conveyor_polygons(&self) -> usize {
+        self.polys.iter().filter(|p| p.attr >> 16 & 1 != 0).count()
+    }
+
     /// FUN_140171480 → FUN_140173e90: the hang's polygon is still switched
     /// on. The first mesh whose polygon range holds it decides (its +0x10
     /// byte); a polygon no mesh holds is off, and 0xffff (none) is on.
@@ -1007,8 +1061,9 @@ pub struct FloorInfo {
     pub normal: V3,
     /// Poly byte 0 (`G+0x28`).
     pub ground: u8,
-    /// Attribute bit 16 (slide surface).
-    pub slide: bool,
+    /// Attribute bit 16 (obj+0x78c): a belt conveyor's floor, which moves a
+    /// body standing on it ([`World::conveyor_frame`]).
+    pub conveyor: bool,
 }
 
 struct Cb {
@@ -1153,7 +1208,7 @@ pub fn floor_info(w: &World, s: &Solved) -> FloorInfo {
         None => FloorInfo {
             normal: [0., -1., 0.],
             ground: 0,
-            slide: false,
+            conveyor: false,
         },
         Some(pi) => {
             let p = &w.polys[pi as usize];
@@ -1161,7 +1216,7 @@ pub fn floor_info(w: &World, s: &Solved) -> FloorInfo {
             FloorInfo {
                 normal: w.world_normal([pl[0], pl[1], pl[2]]),
                 ground: p.ground,
-                slide: p.attr >> 16 & 1 != 0,
+                conveyor: p.attr >> 16 & 1 != 0,
             }
         }
     }

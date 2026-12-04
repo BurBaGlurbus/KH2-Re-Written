@@ -11,8 +11,14 @@
 //! inertia and drag) and 03system `sstm` (+0x18..+0x20 the blow, +0xac..+0xb8
 //! the boost). Stand-ins [I]: the stick's request length is the walk speed
 //! below 0.8 of the stick and the run speed above (FUN_1403a8fa0), the jump
-//! arc is the board's (rise sqrt(2h/g)), and being hit (CARPETBLOW) is not
-//! wired.
+//! arc is the board's (rise sqrt(2h/g)).
+//!
+//! A blow while riding (reaction class 4) is the carpet's own: FUN_140409d30
+//! sends any state with flag bit 5 (CARPET, CARPETJUMP, CARPETBLOW) to
+//! ACTION_CARPETBLOW (0x15). The blow's velocity is the one the hit gives
+//! (FUN_1403d2fe0 case 4: KB1 up and KB2 along the hit, else `sstm`
+//! BlowUp / BlowSpeed). Sora flies with it, braked, and lands back on the
+//! ride at the height he rode at.
 use super::room_area::{AreaRes, RoomPart, RoomWorld, SceneRoot, from_world, to_world};
 use super::room_load::bar_entry;
 use super::room_spawn::spawn_model;
@@ -64,6 +70,31 @@ pub fn riding() -> bool {
 
 /// The ride's action (`player_class::action`, 0xff off the carpet).
 static ACTION: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0xff);
+
+/// A blow taken while riding, in the rider's frame (`blown`).
+static BLOW: std::sync::Mutex<Option<[f32; 3]>> = std::sync::Mutex::new(None);
+
+/// FUN_140409d30 for a rider: a class-4 hit's blow becomes CARPETBLOW at the
+/// next carpet tick. Called with every hit Sora takes; a hit that is not a
+/// blow, or Sora off the carpet, leaves it alone.
+pub fn blown(hit: &player::Hit, sstm: &actor_physics::Sstm) {
+    if !riding() || player::combat::reaction_class(hit.reaction) != 4 {
+        return;
+    }
+    // FUN_1403d2fe0 case 4, as `player::Controller::react` builds it.
+    let (up, side) = if player::combat::reaction_class(hit.original) == 4
+        && (hit.knockback[0] != 0 || hit.knockback[1] != 0)
+    {
+        (hit.knockback[0] as f32, hit.knockback[1] as f32)
+    } else {
+        (sstm.blow_up, sstm.blow_speed)
+    };
+    let [x, z] = hit.direction;
+    let v = to_world([x * side, up, z * side]);
+    if let Ok(mut b) = BLOW.lock() {
+        *b = Some(v);
+    }
+}
 
 /// Sora's action while he rides: ACTION_CARPET (10), CARPETJUMP (0x14) or
 /// CARPETBLOW (0x15).
@@ -120,6 +151,10 @@ pub fn tick(
     if tour() && tick == 5 {
         drive_room::set_outfit(&mut game, Some(CARPET_BODY));
     }
+    // The tour's blow: the test room's debug blow (an enemy's reaction 4).
+    if tour() && tick == 420 {
+        game.unattended.debug_blow = true;
+    }
     let wearing = game
         .drive
         .as_ref()
@@ -147,6 +182,15 @@ pub fn tick(
         // FUN_1403d6470: state 10 at the body's spawn.
         Rider::new(to_world(game.sora.player.position))
     });
+    if let Some(v) = BLOW.lock().ok().and_then(|mut b| b.take()) {
+        // ACTION_CARPETBLOW enter (FUN_140423cd0 + FUN_1404228b0): the hover
+        // height is kept from the ride, the speed floor from the blow.
+        rider.vel = v;
+        rider.start_blow(&sstm);
+        carpet.motion = None;
+        game.event(serde_json::json!({"event":"carpet_blow","tick":tick,
+            "velocity":v,"hover_y":rider.hover_y}));
+    }
     // The stick on the camera's ground plane (game space: x, -z).
     let [x, y, magnitude] = controller::analog(game.input_queues.pad_data.left);
     let stick = if tour() {

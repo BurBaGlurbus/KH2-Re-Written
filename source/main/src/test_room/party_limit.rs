@@ -56,6 +56,9 @@ pub struct LoadedLimit {
     /// FUN_1403d96d0), until the room registers them (`take_banks`).
     pub bank: Option<Vec<u8>>,
     pub voice: Option<Vec<u8>>,
+    /// That voice bank's number: the limit's YS::VOICE_EE (limit +0x58),
+    /// which only a file with a voice record has.
+    pub voice_bank: Option<u16>,
 }
 
 /// The Limit Form model whose archive holds the `limitform` program
@@ -67,9 +70,14 @@ const LIMIT_FORM_OBJECT: u32 = 0x95d;
 pub struct LimitSource {
     pub limits: Vec<LoadedLimit>,
     /// Each participant character's motion keys: the objentry +7 bytes of
-    /// its objects (FUN_1403b5c10; Sora's is his object's in this room, 1
-    /// or the lion's 20).
+    /// its objects (FUN_1403b5c10). Sora's starts with his object's in this
+    /// room (1), then his other bodies' (the lion's 20), so a file made for
+    /// a body the room swaps in (Simba's, the lion's alone) finds its
+    /// motions.
     pub keys: HashMap<u8, Vec<u8>>,
+    /// The key of the room's own Sora object (`keys[SORA][0]`): base Sora's
+    /// kit takes the limit motions of this key only.
+    pub sora_key: u8,
     /// The PRTY records the limits' physics modes load (FUN_14040a480):
     /// 0x3c for mode 0x32 (Mulan's), 0x3f for mode 0x39 (Riku's).
     pub movement: HashMap<i32, [u32; 13]>,
@@ -88,25 +96,30 @@ fn prty_words(library: &mut Library, index: i32) -> Option<[u32; 13]> {
 }
 
 /// A participant's motion `id` of a limit file: the first of its keys the
-/// file holds (FUN_1403c64a0's `"%03d0"`), or that key's weapon motion (the
-/// object's weapon slots count the last digit up, FUN_1403c65e0: slot 0
-/// ends in 1, slot 1, Mulan's sword, in 2).
+/// file holds (FUN_1403c64a0's `"%03d0"`), or that key's weapon motion.
+/// FUN_1403c64a0 counts the last digit up once per weapon slot (+0xd60,
+/// +0xd68), and a slot whose name the file lacks plays nothing
+/// (FUN_1403c65e0). The member's weapon is slot 0, ending in 1. Mulan's
+/// `0062` (133 bones, not her three-bone sword) is her slot 1 object's,
+/// which the room does not carry.
 fn member_anb(
     file: &limit_file::LimitFile,
     id: u16,
     keys: &[u8],
-    weapon: bool,
+    weapon: Option<u8>,
 ) -> Option<limit_file::Anb> {
-    keys.iter().find_map(|&k| {
-        if weapon {
-            [0u8, 1]
-                .iter()
-                .find_map(|&w| file.anb(id, limit_file::motion_key(k, Some(w))))
-        } else {
-            file.anb(id, limit_file::motion_key(k, None))
-        }
-    })
+    keys.iter()
+        .find_map(|&k| file.anb(id, limit_file::motion_key(k, weapon)))
 }
+
+/// A member's limit motion: its clip id, the body's motion, and weapon
+/// slots 0's and 1's (FUN_1403c64a0's keys `...1` and `...2`).
+pub type LimitMotion = (
+    u16,
+    motion::SelectedMotion,
+    Option<motion::SelectedMotion>,
+    Option<motion::SelectedMotion>,
+);
 
 /// The id a limit's motion `motion` takes among a character's clips: the
 /// limit's index above the characters' own ids.
@@ -197,7 +210,10 @@ pub fn load(
     sora_keys.sort_unstable();
     sora_keys.dedup();
     let mut keys: HashMap<u8, Vec<u8>> = HashMap::new();
-    keys.insert(SORA, vec![sora_key]);
+    let mut sora_list = vec![sora_key];
+    sora_list.extend(sora_keys.iter().filter(|&&k| k != sora_key));
+    keys.insert(SORA, sora_list);
+    out.sora_key = sora_key;
     for o in objects.iter().flatten().filter(|o| o.character > 1) {
         let Ok(c) = u8::try_from(o.character) else {
             continue;
@@ -266,17 +282,10 @@ pub fn load(
                 continue;
             }
         };
-        // A file with a Sora's motions runs only when they are this
-        // Sora's (Simba's file holds the lion's alone; Donald's files hold
-        // none of his: he plays his own).
-        let has = |list: &[u8]| {
-            file.motion_ids()
-                .iter()
-                .any(|&id| member_anb(&file, id, list, false).is_some())
-        };
-        if !summon && has(&sora_keys) && !has(&keys[&SORA]) {
-            continue;
-        }
+        // A file with Sora's motions is kept for whichever of his bodies
+        // it holds: Simba's holds the lion's alone (key 20), whose kit the
+        // room swaps in at the place (`drive_room::wear_place`) and takes
+        // them then (`worn_motions`).
         let index = out.limits.len() as u8;
         let mut events = Vec::new();
         let mut characters = vec![SORA];
@@ -287,7 +296,7 @@ pub fn load(
                     continue;
                 };
                 for weapon in [false, true] {
-                    let Some(anb) = member_anb(&file, id, list, weapon) else {
+                    let Some(anb) = member_anb(&file, id, list, weapon.then_some(0)) else {
                         continue;
                     };
                     if let Ok(m) = motion::read_anb(&anb, 0) {
@@ -374,6 +383,10 @@ pub fn load(
             menu_sheet: None,
             own: false,
             bank,
+            voice_bank: voice
+                .as_ref()
+                .and_then(|b| data::scd::read(b).ok())
+                .map(|s| s.number),
             voice,
         });
     }
@@ -466,6 +479,7 @@ pub fn load(
                     own: true,
                     bank: None,
                     voice: None,
+                    voice_bank: None,
                 });
             }
         }
@@ -503,14 +517,37 @@ impl LimitSource {
     }
 
     /// A character's limit motions: (clip id, body motion, weapon motion),
-    /// the body's slot made unique so a kit keeps them apart.
-    pub fn motions(
-        &self,
-        character: u8,
-    ) -> Vec<(u16, motion::SelectedMotion, Option<motion::SelectedMotion>)> {
-        let mut out = Vec::new();
+    /// the body's slot made unique so a kit keeps them apart. Sora's are
+    /// his room object's (base Sora's kit).
+    pub fn motions(&self, character: u8) -> Vec<LimitMotion> {
         let own = [character];
-        let keys = self.keys.get(&character).map_or(&own[..], Vec::as_slice);
+        let sora = [self.sora_key];
+        let keys = if character == SORA {
+            &sora[..]
+        } else {
+            self.keys.get(&character).map_or(&own[..], Vec::as_slice)
+        };
+        self.motions_of(character, keys)
+    }
+
+    /// Sora's limit motions for a body worn in base Sora's place whose
+    /// objentry +7 key is `key` (the lion's 20 takes Simba's): none for his
+    /// room object's own key, whose kit already has them.
+    pub fn worn_motions(
+        &self,
+        key: u8,
+    ) -> Vec<(u16, motion::SelectedMotion, Option<motion::SelectedMotion>)> {
+        if key == self.sora_key {
+            return Vec::new();
+        }
+        self.motions_of(SORA, &[key])
+            .into_iter()
+            .map(|(clip, body, weapon, _)| (clip, body, weapon))
+            .collect()
+    }
+
+    fn motions_of(&self, character: u8, keys: &[u8]) -> Vec<LimitMotion> {
+        let mut out = Vec::new();
         for l in &self.limits {
             // A friend plays only the limits it takes part in.
             if character != SORA && !l.row.members.contains(&character) && !l.own {
@@ -519,7 +556,7 @@ impl LimitSource {
             for id in l.file.motion_ids() {
                 let clip = clip_id(l.index, id);
                 let slot = 0x1_0000 + clip as usize;
-                let Some(body) = member_anb(&l.file, id, keys, false)
+                let Some(body) = member_anb(&l.file, id, keys, None)
                     .and_then(|b| motion::read_anb(&b, slot).ok())
                 else {
                     continue;
@@ -538,9 +575,11 @@ impl LimitSource {
                     );
                     continue;
                 }
-                let weapon = member_anb(&l.file, id, keys, true)
+                let weapon = member_anb(&l.file, id, keys, Some(0))
                     .and_then(|b| motion::read_anb(&b, slot).ok());
-                out.push((clip, body, weapon));
+                let weapon2 = member_anb(&l.file, id, keys, Some(1))
+                    .and_then(|b| motion::read_anb(&b, slot).ok());
+                out.push((clip, body, weapon, weapon2));
             }
         }
         out
@@ -572,8 +611,51 @@ const ENEMY: ObjId = 2;
 const SORA_TEAM: i32 = 1;
 /// Effect keys of the scene's handles (above the spells' and the party's).
 const FX_KEY: u64 = 1 << 59;
+/// Frame trigger 0x1e: a line asked of the running limit's voice
+/// (FUN_14040dd70 -> FUN_1403d8ae0).
+const LIMIT_VOICE_EVENT: u8 = 0x1e;
+/// The limit voice's key among `Game::enemy_voice_slots` (beside the battle
+/// actors' ids and the minigames' `0x7007…`).
+const LIMIT_VOICE: u64 = 0x7008_0000_0000;
+/// Weapon slot 1's object (Mushu) as a battle actor (`Game::actor_poses`,
+/// `actor_bones`, `actor_held`), plus its member's index, so the elements
+/// its clip starts are bound to it.
+const SECOND_ACTOR: u64 = 0x7009_0000_0000;
+/// Effect keys of those elements (beside the scene's handles).
+const SECOND_FX: u64 = FX_KEY | 1 << 58;
+/// FUN_1403b50f0's 0x4002: the owner's object matrix (obj+0x808).
+const OBJECT_MATRIX: usize = 0x4002;
+
+/// FUN_1403d8ae0: line `line` of the limit's voice bank asked of its
+/// YS::VOICE_EE (limit +0x58) at `priority` (FUN_1403ce580 keeps the
+/// higher); a limit without one ignores it. The room's voice slots play it
+/// (FUN_1403ce260). [I] Played centred, as the limit object has no place
+/// here.
+fn limit_voice(
+    game: &mut Game,
+    bank: Option<u16>,
+    line: u16,
+    priority: i32,
+    from: serde_json::Value,
+) {
+    let taken = bank.is_some_and(|b| {
+        game.sound_requests
+            .enemy_voice_slots
+            .entry(LIMIT_VOICE)
+            .or_default()
+            .request(u32::from(b) * 1000 + u32::from(line), priority)
+    });
+    let tick = game.tick;
+    game.event(
+        serde_json::json!({"event":"party_limit_voice","tick":tick,"from":from,
+        "line":line,"priority":priority,"bank":bank,"taken":taken}),
+    );
+}
 /// FUN_140400990's fade, in frames.
 const PARTY_FADE: u64 = 16;
+/// How far FUN_1403b9ac0 sweeps Sora out of the walls before a limit's
+/// camera (DAT_1405b4fe8).
+const CAMERA_SWEEP: f32 = 500.;
 
 type V3 = [f32; 3];
 
@@ -675,10 +757,12 @@ impl Env for RoomEnv<'_> {
         Some(0)
     }
     fn clips(&self, model: u32) -> &dyn EngineClips {
-        self.views
-            .iter()
-            .find(|(m, _)| *m == model)
-            .map_or(&self.empty, |(_, v)| v)
+        match self.views.iter().find(|(m, _)| *m == model) {
+            Some((_, v)) => v,
+            // A prop the program made plays its entry's own motions.
+            None => super::enemy_battle::made_kind(enemy::sysobj::model_entry(model))
+                .map_or(&self.empty, |k| &*k.clips),
+        }
     }
     fn player_position(&self) -> V3 {
         self.player
@@ -823,6 +907,10 @@ pub struct Running {
     seen: Vec<u16>,
     /// The last tick a reaction command was offered.
     pub last_reaction: u64,
+    /// 2:50's push (FUN_1403d8cf0 -> FUN_1403dba40): the enemies touching
+    /// an upright cylinder of this radius (and height) on Sora's place are
+    /// pushed out of it at their next move (`enemy_battle::tick`).
+    pub camera_push: Option<([f32; 3], f32)>,
     /// The Shadow's landed-hit tally as last counted.
     hits_seen: u32,
     /// The program hid the lock-on reticle (`lockon_hide`, 6:18).
@@ -840,6 +928,14 @@ pub struct Running {
     volumes: Vec<super::party_room::OutVolume>,
     /// Which attack slot each of those keys is.
     volume_slots: HashMap<u64, usize>,
+    /// The props the program made (`sysobj_appear`), as they are drawn, and
+    /// the source their models are read from.
+    pub props: super::summon::MadeModels,
+    source: Option<std::sync::Arc<data::probe_source::ProbeSource>>,
+    /// Each taking-part member's weapon slot 1 clip as last scanned (the
+    /// clip's motion, frame and how many clips it has started), for its
+    /// frame triggers.
+    second_seen: HashMap<usize, (u32, f32, u64)>,
 }
 
 /// An object's axes from `obj_set_xyzrot`'s angles (the script frame, the
@@ -914,11 +1010,30 @@ fn own_view(
 }
 
 /// The objects a guest's limit makes for itself with `sysobj_appear`
-/// (FUN_1403df930): Jack Sparrow's 0x61a, Tron's 0x6db and Riku's 0x861,
-/// the entries their `limt` rows name at +0x24. The program places them and
-/// starts their motions. [Not built] Their models, motions and own scripts:
-/// each is a bare object, so the program runs on but the prop is not drawn.
+/// (FUN_1403df930): Tron's 0x6db (P_TR010) and Riku's 0x861 (P_EH010), the
+/// entries their `limt` rows name at +0x24 (Jack Sparrow's row names none,
+/// and his program makes nothing). They are objects of type 9 with their own
+/// model, motions and script ([`props_spawner`]); this bare stand-in serves
+/// when the object table cannot be read.
 struct Props;
+
+/// The spawner of the limit's props: each gets its entry's script, and its
+/// model and motions are read so the scene plays them and the room draws it
+/// (`summon::MadeModels`).
+fn props_spawner(
+    source: &std::sync::Arc<data::probe_source::ProbeSource>,
+) -> Option<super::summon::Spawner> {
+    let objects = super::enemy_prepare::objects(source).ok()?;
+    Some(super::summon::Spawner::new(source.clone(), &objects).drawing(&objects, 9))
+}
+
+/// The props the program made, as they are drawn.
+fn made_props(scene: &Scene) -> Vec<super::enemy_script::MadeFighter> {
+    (enemy::limit_scene::PROPS..enemy::limit_scene::PROPS + 16)
+        .filter_map(|id| scene.object(id))
+        .filter_map(super::enemy_script::made_fighter)
+        .collect()
+}
 
 impl enemy::world::Spawner for Props {
     fn appear(&mut self, _: &enemy::world::AppearRequest) -> Option<enemy::world::Appeared> {
@@ -1091,6 +1206,10 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         .enumerate()
         .find(|(_, l)| l.row.command == command)
         .ok_or("no file for this limit")?;
+    // FUN_1403e7800 finds no row with Donald or Goofy for the lion.
+    if second_deck::lion_refuses(second_deck::sora_is_lion(game), &l.row.members) {
+        return Err("the lion takes no limit with Donald or Goofy".into());
+    }
     // The friends taking part, in the row's order (the leader first; Sora
     // is character 1).
     let mut members = Vec::new();
@@ -1271,7 +1390,11 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
     // Limit Form's program is his object's: his frame events 7 reach it
     // (motion 247's shots, trigger 0x11).
     scene.player_events = l.own;
-    scene.set_spawner(Box::new(Props));
+    let props_source = game.drive.as_ref().map(|d| d.source());
+    match props_source.as_ref().and_then(props_spawner) {
+        Some(spawner) => scene.set_spawner(Box::new(spawner)),
+        None => scene.set_spawner(Box::new(Props)),
+    }
     // KH2_LIMIT_TRACE: the end event lists every trap the scene called.
     if visual::env::is_set("KH2_LIMIT_TRACE") {
         scene.trace();
@@ -1341,8 +1464,12 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
         pushers,
         seen: Vec::new(),
         last_reaction: tick,
+        camera_push: None,
         hits_seen: game.enemy.as_ref().map_or(0, |rt| rt.hits_landed),
         reticle_hidden: false,
+        props: Default::default(),
+        source: props_source,
+        second_seen: HashMap::new(),
     });
     Ok(())
 }
@@ -1457,6 +1584,13 @@ pub fn tick(
         (run.scene.tick(&env), followed)
     };
     let (status, followed) = status;
+    let made = made_props(&run.scene);
+    if let Some(source) = run.source.clone() {
+        for (id, entry, loaded) in run.props.pose(&source, &made) {
+            game.event(serde_json::json!({"event":"party_limit_prop","tick":tick,
+                "id":id,"entry":entry,"loaded":loaded}));
+        }
+    }
     if let Some(cmd) = followed {
         game.event(serde_json::json!({"event":"party_limit_follow_up","tick":tick,"command":cmd}));
         // Limit Form's finishers give the form EXP (limit_exec's branch for
@@ -1576,9 +1710,28 @@ pub fn tick(
                 let v = vector.map(|v| [v[0], -v[1], -v[2]]);
                 let fx = match (trap, v) {
                     (38, Some(v)) => player::magic::Fx::Pos(key, v),
+                    (39, _) => match vector {
+                        Some(s) => player::magic::Fx::Scale(key, s),
+                        None => continue,
+                    },
+                    (40, _) => match vector {
+                        Some(e) => player::magic::Fx::Rot(key, e),
+                        None => continue,
+                    },
                     (41, Some(v)) => player::magic::Fx::Dir(key, v),
-                    (44, _) => player::magic::Fx::LoopEnd(key),
-                    (51 | 85, _) => player::magic::Fx::Kill(key),
+                    // 0:85 (FUN_14041e1c0 -> FUN_1402be8f0) ends the loop as 44 does
+                    // (+0x91) and sets the element's +0xc bit 0; 51 kills it at once.
+                    (44 | 85, _) => player::magic::Fx::LoopEnd(key),
+                    (51, _) => player::magic::Fx::Kill(key),
+                    (66, _) => player::magic::Fx::Pause(key, words[0] != 0),
+                    (67, _) => match vector {
+                        Some([r, g, b]) => player::magic::Fx::Colour(
+                            key,
+                            [r, g, b, f32::from_bits(words[1])]
+                                .map(|c| if c.is_nan() { 0. } else { c }),
+                        ),
+                        None => continue,
+                    },
                     (52, _) => player::magic::Fx::Fade(key, f32::from_bits(words[0])),
                     _ => continue,
                 };
@@ -1619,6 +1772,21 @@ pub fn tick(
                 words,
                 ..
             } => {
+                let name = words[0].to_le_bytes();
+                // FUN_1403b9ac0 first, when the event is there: Sora is
+                // swept out of the walls within 500 (DAT_1405b4fe8), the
+                // 2:50 flag choosing an airborne sweep.
+                let at = run.scene.player().position;
+                if l.file.cameras.iter().any(|(n, _)| *n == name) {
+                    let to = game.world.sweep_out(at, CAMERA_SWEEP, words[2] != 0);
+                    game.event(serde_json::json!({"event":"limit_camera_sweep","tick":tick,
+                        "from":at,"to":to,"airborne":words[2] != 0,
+                        "floor":game.world.floor(at[0], at[2], at[1] + 1.)}));
+                    if let Some(to) = to {
+                        run.scene.player_mut().position = to;
+                        game.sora.player.position = to;
+                    }
+                }
                 let p = run.scene.player();
                 let root = run
                     .views
@@ -1636,7 +1804,6 @@ pub fn tick(
                     p.position[2] - (-root[0] * sin + root[2] * cos),
                 ];
                 let (yaw, radius) = (p.yaw, f32::from_bits(words[1]));
-                let name = words[0].to_le_bytes();
                 let started = super::current_event::start_limit_camera(
                     game,
                     &l.file.cameras,
@@ -1648,6 +1815,9 @@ pub fn tick(
                     "name":String::from_utf8_lossy(&name).trim_end_matches(char::from(0)),
                     "started":started,"place":place,"yaw":yaw,"root":root,
                     "radius":radius,"flag":words[2]}));
+                if started && radius > 0. {
+                    run.camera_push = Some((game.sora.player.position, radius));
+                }
             }
             // 6:17 / 6:18: the lock-on reticle shown or hidden.
             Event::Service {
@@ -1663,6 +1833,20 @@ pub fn tick(
                 game.party_state.prize_drain = true;
                 game.event(serde_json::json!({"event":"party_limit_prize_drain","tick":tick}));
             }
+            // FUN_14040dd70 case 0x1e: a line of the limit's voice bank asked
+            // of its YS::VOICE_EE (FUN_1403d8ae0), at the priority a second
+            // parameter gives (0 without one). The params lead with the slot.
+            Event::MotionEvent {
+                object,
+                range: false,
+                kind: LIMIT_VOICE_EVENT,
+                params,
+            } => {
+                let priority = params.get(2).map_or(0, |&p| i32::from(p as i16));
+                if let Some(&line) = params.get(1) {
+                    limit_voice(game, l.voice_bank, line, priority, object.into());
+                }
+            }
             Event::Service { name, words, .. } if name != "player_set_exec_rc" => {
                 game.event(
                     serde_json::json!({"event":"party_limit_service","tick":tick,
@@ -1670,6 +1854,109 @@ pub fn tick(
                 );
             }
             _ => {}
+        }
+    }
+    // Weapon slot 1's object (Mulan's Mushu) runs its own clip's frame
+    // triggers (FUN_14040dd70): its 0x1e lines go to the limit's voice, and
+    // a trigger 1 starts an element of the limit's container bound to it
+    // (case 1, FUN_1402c6b30).
+    for &(index, _) in &run.members {
+        let Some(m) = game.party.get(index) else {
+            continue;
+        };
+        let Some((data, frame)) = m.shown().filter(|(d, _)| !d.weapon2_events.is_empty()) else {
+            continue;
+        };
+        // The scene plays the limit's clips on the member's state, not its
+        // controller: the clip is the state's motion, at its frame.
+        let (clip, now) = (u32::from(m.follower.motion()), frame as f32);
+        let passed = |at: f32| match run.second_seen.get(&index) {
+            Some(&(seen, last, _)) if seen == clip => {
+                if now >= last {
+                    at > last && at <= now
+                } else {
+                    at > last || (at >= data.loop_start as f32 && at <= now)
+                }
+            }
+            _ => at <= now,
+        };
+        let lines: Vec<(u16, i32)> = data
+            .weapon2_events
+            .iter()
+            .filter(|e| e.kind == LIMIT_VOICE_EVENT && passed(e.frame as i16 as f32))
+            .filter_map(|e| {
+                let priority = e.params.get(1).map_or(0, |&p| i32::from(p as i16));
+                Some((*e.params.first()?, priority))
+            })
+            .collect();
+        let elements: Vec<u16> = data
+            .weapon2_events
+            .iter()
+            .filter(|e| e.kind == 1 && passed(e.frame as i16 as f32))
+            .filter_map(|e| e.params.first().copied())
+            .collect();
+        let starts = match run.second_seen.get(&index) {
+            Some(&(seen, _, n)) if seen == clip => n,
+            Some(&(_, _, n)) => n + 1,
+            None => 0,
+        };
+        // Its bones of this frame in the member's space: [I] only a slot
+        // carried by the owner's object matrix (Mushu's) is placed.
+        let bones = m
+            .kind
+            .weapon2
+            .as_ref()
+            .zip(data.weapon2_motion.as_ref())
+            .filter(|_| m.kind.hand2_bone == OBJECT_MATRIX)
+            .and_then(|(model, motion)| {
+                let key = (data.key_start as usize + frame) as f32;
+                let (matrices, _) = model.skinning.evaluated_matrices(motion, key).ok()?;
+                Some(
+                    matrices
+                        .iter()
+                        .map(bevy::math::Mat4::from_cols_array_2d)
+                        .collect::<Vec<_>>(),
+                )
+            });
+        let pose = (
+            bevy::math::Vec3::from_array(m.follower.position),
+            m.follower.yaw,
+        );
+        let name = m.kind.name;
+        run.second_seen.insert(index, (clip, now, starts));
+        for (line, priority) in lines {
+            limit_voice(game, l.voice_bank, line, priority, name.into());
+        }
+        let Some(bones) = bones else {
+            continue;
+        };
+        let actor = SECOND_ACTOR | index as u64;
+        game.actor_state.actor_poses.insert(actor, pose);
+        game.actor_state.actor_bones.insert(
+            actor,
+            super::enemy_combat::ActorBones {
+                matrices: std::sync::Arc::new(bones),
+                removed_root: bevy::math::Vec3::ZERO,
+            },
+        );
+        game.actor_held.insert(
+            actor,
+            super::bound_object::Held::plain(super::bound_object::MotionKey::Serial(starts)),
+        );
+        for id in elements {
+            game.fx_state.fx_calls.push(super::spell_fx::Call {
+                pax: pax.clone(),
+                fx: player::magic::Fx::Start {
+                    key: SECOND_FX | (index as u64) << 52 | tick << 8 | u64::from(id & 0xff),
+                    id,
+                    bound: Some(Anchor::Actor(actor)),
+                    at: None,
+                },
+            });
+            game.event(
+                serde_json::json!({"event":"party_limit_second_effect","tick":tick,
+                "member":name,"clip":clip,"frame":now,"id":id}),
+            );
         }
     }
     // What 1:149 bound to the Keyblade follows it.
@@ -1805,6 +2092,7 @@ pub fn tick(
             o.motion.flags.pulses,
             o.motion.flags.ranges,
             o.motion_queue.clone(),
+            o.motion.flags.word3,
         );
         game.event(
             serde_json::json!({"event":"party_limit_tick","tick":tick,"time":limit.time,
@@ -1812,8 +2100,10 @@ pub fn tick(
             "position":game.sora.player.position,"missing":run.scene.missing().len(),
             "friends":run.members.iter().filter_map(|m| run.scene.object(m.1)
                 .map(|o| (o.sys.motion.slot, o.sys.motion.tick, o.sys.event_parameter,
-                    o.sys.motion.flags.word))).collect::<Vec<_>>(),
+                    o.sys.motion.flags.word, o.sys.motion.flags.word3))).collect::<Vec<_>>(),
             "shots":run.scene.shot_points().len(),
+            "props":made.iter().map(|f| (f.id, f.position, f.slot, f.tick, f.hidden))
+                .collect::<Vec<_>>(),
             "sora":sora_state,
             "faults":run.scene.faults().len()}),
         );
@@ -2022,6 +2312,12 @@ fn place_foe(s: &mut Sysobj, foe: Option<Foe>, fallback: V3) {
 fn end(game: &mut Game, run: Running, tick: u64, interrupted: bool) {
     for &(i, _) in &run.members {
         game.party[i].limit = None;
+        // Weapon slot 1's object is put away with the limit: what is bound
+        // to it ends.
+        let actor = SECOND_ACTOR | i as u64;
+        game.actor_state.actor_poses.remove(&actor);
+        game.actor_state.actor_bones.remove(&actor);
+        game.actor_held.remove(&actor);
     }
     for &i in &run.faded {
         game.party[i].stored = false;

@@ -90,6 +90,56 @@ pub fn parse_resume(v: &str) -> Option<([f32; 3], f32, bool)> {
     }
 }
 
+/// The notices of an area entry's gifts (DAT_142a0f6d8, FUN_1403a1b60): a
+/// ring of eight items, newest last. The event's end shows each in the big
+/// chest's window (FUN_1402cc0b0 -> FUN_1401595b0). The event runs as a part of
+/// its own, so the ring stays in the process until a room shows it: the
+/// field after the event's hand-over, or the same field when no event
+/// started. The flag is set from the hand-over to the next field's arrival,
+/// so the field that is leaving does not show them.
+/// [I] A part started as a process of its own does not see it.
+static GIFT_NOTICES: std::sync::Mutex<(std::collections::VecDeque<u16>, bool)> =
+    std::sync::Mutex::new((std::collections::VecDeque::new(), false));
+/// FUN_1403a1ad0: the ring's count is taken modulo 8.
+const GIFT_RING: usize = 8;
+
+fn note_gift(item: u16) {
+    if let Ok(mut ring) = GIFT_NOTICES.lock() {
+        if ring.0.len() == GIFT_RING {
+            ring.0.pop_front();
+        }
+        ring.0.push_back(item);
+    }
+}
+
+/// An event started from this field: its notices wait for the next field.
+fn hand_gifts_over() {
+    if let Ok(mut ring) = GIFT_NOTICES.lock()
+        && !ring.0.is_empty()
+    {
+        ring.1 = true;
+    }
+}
+
+/// A field arrived: the notices handed over are its to show.
+fn take_gifts_over() {
+    if let Ok(mut ring) = GIFT_NOTICES.lock() {
+        ring.1 = false;
+    }
+}
+
+/// FUN_1402cc0b0: a field that is up and has not handed its notices over
+/// shows them, one window each.
+fn show_gifts(game: &mut Game) {
+    let items: Vec<u16> = match GIFT_NOTICES.lock() {
+        Ok(mut ring) if !ring.0.is_empty() && !ring.1 => ring.0.drain(..).collect(),
+        _ => return,
+    };
+    let tick = game.tick;
+    game.event(serde_json::json!({"event":"story_gift_notice","tick":tick,"items":items}));
+    game.treasure.treasure_events.extend(items);
+}
+
 /// Once per arrival, when the area is up.
 pub fn tick(
     mut game: ResMut<Game>,
@@ -109,6 +159,7 @@ pub fn tick(
     }
     // Every load raises signal 0, a reload in place too (FUN_140152cd0).
     if *arrived == Some(a.loads) {
+        show_gifts(&mut game);
         // Signals raised in the area (FUN_1403aabe0 step 4), the mission
         // having had them first.
         for (code, arg) in std::mem::take(&mut game.world_signals.story_signals) {
@@ -125,6 +176,7 @@ pub fn tick(
     }
     game.world_signals.story_signals.clear();
     *arrived = Some(a.loads);
+    take_gifts_over();
     // An event with no jump ended: the field is back in place (here a reload
     // at the place it left), Sora where he stood, and FUN_1403ac000's 0x4c
     // stands for the arrival's signal 0.
@@ -228,10 +280,11 @@ fn run_entry(
         .fire_entry(&mut a.current.state.setup.events, index);
     // FUN_1403f61a0: the entry's spawn points switch on or off.
     a.current.state.apply_points(&entry.points);
-    // FUN_1403a1b60 for each gift: the item into the stock (FUN_1403c3f00)
-    // and the row's opened bit (save+0x23ac). [Not built] The notice ring it
-    // also fills (DAT_142a0f6d8), which the event shows.
+    // FUN_1403a1b60 for each gift: the item into the stock (FUN_1403c3f00),
+    // the row's opened bit (save+0x23ac) and the notice ring
+    // ([`GIFT_NOTICES`]).
     for g in &gifts {
+        note_gift(g.item);
         if let Some(items) = game.items.as_mut() {
             items.give(g.item);
         }
@@ -714,6 +767,7 @@ fn start_event(
         };
     if started {
         game.limits.limit = Some(tick);
+        hand_gifts_over();
     }
     game.event(
         serde_json::json!({"event":"story_event","tick":tick,"name":event,

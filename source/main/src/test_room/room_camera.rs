@@ -280,11 +280,19 @@ pub fn camera_control(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     controls: Res<input::Controls>,
     mut rig: ResMut<CameraRig>,
-    mut camera: Query<(&mut Transform, &mut Projection), CameraOnly>,
+    mut camera: Query<
+        (
+            &mut Transform,
+            &mut Projection,
+            Option<&mut visual::focus::Focus>,
+        ),
+        CameraOnly,
+    >,
     talk: Option<Res<Talk>>,
     settings: Res<settings_room::SettingsRes>,
     game: Res<Game>,
     touch: Option<ResMut<crate::touch_controls::TouchControls>>,
+    gallery: Option<Res<super::enemy_gallery::EnemyGallery>>,
 ) {
     // Mouse-look (input::mouse_look): the PC version reads the mouse while
     // its window is active with the cursor inside (FUN_140105810), and not
@@ -351,9 +359,18 @@ pub fn camera_control(
             if v.collision {
                 let target = to_world(v.target.to_array());
                 let cast = |a: [f32; 3], b: [f32; 3]| rig.collision.cast(a, b);
-                if let Some(p) =
-                    follow_camera::clip(target, target, to_world(eye.to_array()), &cast)
-                {
+                // Op 0x46's mode 1: the actors' camera spheres first.
+                let spheres = match gallery.as_deref() {
+                    Some(g) if v.spheres => super::enemy_target::camera_spheres(g, to_world),
+                    _ => Vec::new(),
+                };
+                if let Some(p) = follow_camera::clip_with(
+                    target,
+                    target,
+                    to_world(eye.to_array()),
+                    &cast,
+                    &spheres,
+                ) {
                     eye = from_world(p);
                 }
             }
@@ -382,18 +399,38 @@ pub fn camera_control(
                 eye += by;
                 look += by;
             }
-            (
-                Transform::from_translation(eye).looking_at(look, Vec3::Y),
-                fov,
-            )
+            // The follow camera's lens roll (FUN_14019d3d0), turned as an
+            // event view's is.
+            let mut pose = Transform::from_translation(eye).looking_at(look, Vec3::Y);
+            if talk
+                .as_ref()
+                .and_then(|t| t.camera)
+                .or(party_view)
+                .is_none()
+            {
+                pose.rotate_local_z(rig.camera.roll());
+            }
+            (pose, fov)
         }
     };
-    if let Ok((mut transform, mut projection)) = camera.single_mut() {
+    // The limit camera event's SeqFocus (Tron's): the blur pass behind its
+    // depth while the event runs.
+    let depth = game
+        .limits
+        .limit_event
+        .as_ref()
+        .and_then(|o| o.focus_depth());
+    if let Ok((mut transform, mut projection, focus)) = camera.single_mut() {
         *transform = pose;
         if let Projection::Perspective(p) = projection.as_mut()
             && p.fov != fov
         {
             p.fov = fov;
+        }
+        if let Some(mut focus) = focus
+            && focus.depth != depth
+        {
+            focus.depth = depth;
         }
     }
 }

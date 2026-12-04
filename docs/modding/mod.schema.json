@@ -94,7 +94,9 @@
           "cache",
           "attack",
           "models",
-          "settings"
+          "settings",
+          "save",
+          "spawn"
         ]
       }
     },
@@ -207,13 +209,15 @@
                   "enum": [
                     "toggle",
                     "choice",
-                    "number"
+                    "number",
+                    "key"
                   ]
                 },
                 "default": {
                   "type": [
                     "integer",
-                    "boolean"
+                    "boolean",
+                    "string"
                   ]
                 },
                 "choices": {

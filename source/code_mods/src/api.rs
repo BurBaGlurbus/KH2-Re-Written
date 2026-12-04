@@ -19,6 +19,10 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("log", Group::Core),
     ("tick_count", Group::Core),
     ("field_state", Group::Core),
+    ("screen", Group::Core),
+    ("item_name", Group::Core),
+    ("item_find", Group::Core),
+    ("item_kind", Group::Core),
     ("event_next", Group::Core),
     ("random_seed", Group::Core),
     ("tick_budget", Group::Core),
@@ -35,6 +39,8 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("binding_pressed", Group::Input),
     ("mouse_delta", Group::Input),
     ("mouse_capture", Group::Input),
+    ("mouse_position", Group::Input),
+    ("mouse_wheel", Group::Input),
     ("player_present", Group::Player),
     ("player_position", Group::Player),
     ("player_yaw", Group::Player),
@@ -76,8 +82,11 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("hud_hide_game", Group::Hud),
     ("hud_hide", Group::Hud),
     ("sound_create", Group::Sound),
+    ("sound_load", Group::Sound),
     ("sound_play", Group::Sound),
     ("sound_stop", Group::Sound),
+    ("sound_game", Group::Sound),
+    ("sound_game_name", Group::Sound),
     ("stream_push", Group::Sound),
     ("stream_queued", Group::Sound),
     ("area_id", Group::World),
@@ -99,13 +108,166 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("attack_sphere", Group::Attack),
     ("model_show", Group::Models),
     ("model_bounds", Group::Models),
+    ("model_play", Group::Models),
+    ("model_motion_length", Group::Models),
     ("mesh_create", Group::Models),
     ("mesh_delete", Group::Models),
     ("mesh_update", Group::Models),
     ("mesh_show", Group::Models),
     ("settings_get", Group::Settings),
     ("settings_text", Group::Settings),
+    ("munny", Group::Save),
+    ("munny_set", Group::Save),
+    ("item_count", Group::Save),
+    ("item_set", Group::Save),
+    ("ability_slots", Group::Save),
+    ("ability_slot_set", Group::Save),
+    ("drive_gauge", Group::Save),
+    ("drive_gauge_set", Group::Save),
+    ("story_flag", Group::Save),
+    ("story_flag_set", Group::Save),
+    ("enemy_kind_count", Group::Spawn),
+    ("enemy_kind_name", Group::Spawn),
+    ("enemy_spawn", Group::Spawn),
 ];
+
+/// Enemies one mod may bring in a tick.
+pub const SPAWNS: usize = 4;
+/// The most munny, of one item, Drive bars, and the ability slots (as the
+/// game keeps them).
+pub const MUNNY_MAX: i32 = 999_999;
+pub const ITEM_MAX: i32 = 99;
+pub const DRIVE_BARS: i32 = 9;
+pub const ABILITY_SLOTS: usize = frame::ABILITY_SLOTS;
+
+/// A change to the game's progress, accepted while the field runs.
+fn save_op(c: &mut C<'_>, op: frame::SaveOp) -> i32 {
+    let h = c.data_mut();
+    let running = h.snapshot.field & frame::field::RUNNING != 0;
+    if h.snapshot.save.is_none() || !running {
+        return ERR_NONE;
+    }
+    if h.req.save.len() >= 256 {
+        return ERR_LIMIT;
+    }
+    h.req.save.push(op);
+    0
+}
+
+fn link_save(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
+    let m = "kh2";
+    linker.func_wrap(m, "munny", |c: C<'_>| {
+        match c.data().snapshot.save.as_ref().and_then(|s| s.munny) {
+            Some(n) => n.min(i32::MAX as u32) as i32,
+            None => ERR_NONE,
+        }
+    })?;
+    linker.func_wrap(m, "munny_set", |mut c: C<'_>, n: i32| {
+        let has = c
+            .data()
+            .snapshot
+            .save
+            .as_ref()
+            .is_some_and(|s| s.munny.is_some());
+        if !has {
+            return ERR_NONE;
+        }
+        save_op(&mut c, frame::SaveOp::Munny(n.clamp(0, MUNNY_MAX) as u32))
+    })?;
+    linker.func_wrap(m, "item_count", |c: C<'_>, id: i32| {
+        let Ok(id) = u16::try_from(id) else {
+            return ERR_ARG;
+        };
+        match c.data().snapshot.save.as_ref() {
+            Some(s) => s.items.get(&id).copied().unwrap_or(0) as i32,
+            None => ERR_NONE,
+        }
+    })?;
+    linker.func_wrap(m, "item_set", |mut c: C<'_>, id: i32, count: i32| {
+        let (Ok(id), true) = (u16::try_from(id), id > 0) else {
+            return ERR_ARG;
+        };
+        save_op(
+            &mut c,
+            frame::SaveOp::Item(id, count.clamp(0, ITEM_MAX) as u8),
+        )
+    })?;
+    linker.func_wrap(
+        m,
+        "ability_slots",
+        |mut c: C<'_>, out: i32, cap: i32| -> Result<i32> {
+            let Some(slots) = c.data().snapshot.save.as_ref().map(|s| s.abilities.clone()) else {
+                return Ok(ERR_NONE);
+            };
+            let n = slots.len().min(cap.max(0) as usize);
+            let bytes: Vec<u8> = slots[..n].iter().flat_map(|v| v.to_le_bytes()).collect();
+            write_bytes(&mut c, out, &bytes, "ability_slots")?;
+            Ok(n as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "ability_slot_set",
+        |mut c: C<'_>, index: i32, value: i32| {
+            let (Ok(index), Ok(value)) = (u8::try_from(index), u16::try_from(value)) else {
+                return ERR_ARG;
+            };
+            if index as usize >= ABILITY_SLOTS {
+                return ERR_ARG;
+            }
+            save_op(&mut c, frame::SaveOp::AbilitySlot(index, value))
+        },
+    )?;
+    linker.func_wrap(m, "drive_gauge", |mut c: C<'_>, out: i32| -> Result<i32> {
+        let Some(d) = c.data().snapshot.save.as_ref().map(|s| s.drive) else {
+            return Ok(ERR_NONE);
+        };
+        let bytes: Vec<u8> = d.iter().flat_map(|v| (*v as i32).to_le_bytes()).collect();
+        write_bytes(&mut c, out, &bytes, "drive_gauge")?;
+        Ok(1)
+    })?;
+    linker.func_wrap(
+        m,
+        "drive_gauge_set",
+        |mut c: C<'_>, level: i32, max: i32| {
+            if !(0..=DRIVE_BARS).contains(&max) || !(0..=max).contains(&level) {
+                return ERR_ARG;
+            }
+            save_op(&mut c, frame::SaveOp::Drive(level as u8, max as u8))
+        },
+    )?;
+    linker.func_wrap(m, "story_flag", |c: C<'_>, flag: i32| {
+        let Ok(flag) = u32::try_from(flag) else {
+            return ERR_ARG;
+        };
+        match c
+            .data()
+            .snapshot
+            .save
+            .as_ref()
+            .and_then(|s| s.story_flag(flag))
+        {
+            Some(on) => on as i32,
+            None => ERR_NONE,
+        }
+    })?;
+    linker.func_wrap(m, "story_flag_set", |mut c: C<'_>, flag: i32, on: i32| {
+        let Ok(flag) = u32::try_from(flag) else {
+            return ERR_ARG;
+        };
+        let has = c
+            .data()
+            .snapshot
+            .save
+            .as_ref()
+            .is_some_and(|s| s.story_flag(flag).is_some());
+        if !has {
+            return ERR_NONE;
+        }
+        save_op(&mut c, frame::SaveOp::StoryFlag(flag, on != 0))
+    })?;
+    Ok(())
+}
 
 /// `count` mesh vertices from the mod's memory; None when one is not finite.
 fn mesh_vertices(
@@ -154,6 +316,53 @@ pub const ADDED: &[(&str, u32)] = &[
     ("mesh_delete", 2),
     ("mesh_update", 2),
     ("mesh_show", 2),
+    ("sound_game", 3),
+    ("sound_game_name", 3),
+    ("mouse_position", 3),
+    ("mouse_wheel", 3),
+    ("model_play", 3),
+    ("model_motion_length", 3),
+    ("sound_load", 3),
+    ("screen", 3),
+    ("item_name", 3),
+    ("item_find", 3),
+    ("item_kind", 3),
+    ("munny", 3),
+    ("munny_set", 3),
+    ("item_count", 3),
+    ("item_set", 3),
+    ("ability_slots", 3),
+    ("ability_slot_set", 3),
+    ("drive_gauge", 3),
+    ("drive_gauge_set", 3),
+    ("story_flag", 3),
+    ("story_flag_set", 3),
+    ("enemy_kind_count", 3),
+    ("enemy_kind_name", 3),
+    ("enemy_spawn", 3),
+];
+
+/// The game's own sounds a mod may play by name (`sound_game`): the system
+/// bank's (se000) sounds the field and its menus play, by their se000
+/// number (the field's sound requests, `room_sound`). Names only ever join
+/// this list; one never changes its sound.
+pub const GAME_SOUNDS: &[(&str, u32)] = &[
+    ("cursor", 1),
+    ("decide", 2),
+    ("menu_open", 3),
+    ("menu_close", 4),
+    ("cannot", 5),
+    ("lock_on", 7),
+    ("lock_off", 8),
+    ("low_hp", 9),
+    ("window", 10),
+    ("camp_open", 11),
+    ("deck_swap", 20),
+    ("chest_open", 22),
+    ("tutorial_page", 24),
+    ("save_point", 29),
+    ("info_bar", 34),
+    ("item_used", 37),
 ];
 
 /// The host API version `name` came in; None for a function the host has
@@ -180,6 +389,8 @@ pub const TEXTURES: usize = 64;
 pub const TEXTURE_SIDE: u32 = 2048;
 pub const SOUNDS: usize = 256;
 pub const SOUND_SAMPLES: usize = 64 << 20;
+/// The largest file `sound_load` decodes (64 MiB).
+pub const SOUND_FILE: usize = 64 << 20;
 pub const BINDINGS: usize = 64;
 pub const LOG_PER_SECOND: u32 = 200;
 pub const LOG_CHARS: usize = 1000;
@@ -190,6 +401,11 @@ pub const IO_CHUNK: usize = 64 << 20;
 /// Attack volumes one mod may put in one tick, and their largest size.
 pub const ATTACKS: usize = 16;
 pub const ATTACK_SIZE: f32 = 5000.;
+/// `model_play` flags: 1 loops the motion, 2 lights the model by the
+/// area's light (1.3). The highest motion slot a set may hold.
+pub const MODEL_LOOP: i32 = 1;
+pub const MODEL_LIT: i32 = 2;
+pub const MOTION_SLOTS: i32 = 1024;
 /// Models one mod may show in one tick, and the longest name.
 pub const MODELS: usize = 4;
 pub const MODEL_NAME: usize = 32;
@@ -200,6 +416,10 @@ pub const MESH_VERTICES: usize = 65_536;
 pub const MESH_INDICES: usize = 262_144;
 pub const MESH_VERTICES_ALL: usize = 400_000;
 pub const MESH_DRAWS: usize = 32;
+/// `mesh_show` flags: 1 in front of the room (1.2), 2 lit by the area's
+/// light as the game's characters are (1.3).
+pub const MESH_LIT: i32 = 2;
+const MESH_FLAGS: i32 = 1 | MESH_LIT;
 /// The bytes of one mesh vertex: position, normal, texture position (8
 /// f32) and its colour.
 pub const MESH_VERTEX: usize = 36;
@@ -322,6 +542,59 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     )?;
     linker.func_wrap(m, "tick_count", |c: C<'_>| c.data().snapshot.tick as i64)?;
     linker.func_wrap(m, "field_state", |c: C<'_>| c.data().snapshot.field as i32)?;
+    linker.func_wrap(m, "screen", |c: C<'_>| c.data().snapshot.screen as i32)?;
+    // The game's item (and ability) names, from the install's own text.
+    linker.func_wrap(
+        m,
+        "item_name",
+        |mut c: C<'_>, id: i32, out: i32, cap: i32| -> Result<i32> {
+            let names = c.data().snapshot.item_names.clone();
+            if names.is_empty() {
+                return Ok(ERR_NONE);
+            }
+            let Some(item) = u16::try_from(id)
+                .ok()
+                .and_then(|id| names.iter().find(|i| i.id == id))
+            else {
+                return Ok(ERR_MISSING);
+            };
+            let n = item.name.len().min(cap.max(0) as usize);
+            write_bytes(&mut c, out, &item.name.as_bytes()[..n], "item_name")?;
+            Ok(item.name.len() as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "item_find",
+        |mut c: C<'_>, ptr: i32, len: i32| -> Result<i32> {
+            if !(1..=64).contains(&len) {
+                return Ok(ERR_ARG);
+            }
+            let want = String::from_utf8_lossy(&read_bytes(&mut c, ptr, len, "item_find")?)
+                .trim()
+                .to_lowercase();
+            let names = &c.data().snapshot.item_names;
+            if names.is_empty() {
+                return Ok(ERR_NONE);
+            }
+            // The last of a name: the table's dummies come first.
+            Ok(names
+                .iter()
+                .rev()
+                .find(|i| i.name.to_lowercase() == want)
+                .map_or(ERR_MISSING, |i| i.id as i32))
+        },
+    )?;
+    linker.func_wrap(m, "item_kind", |c: C<'_>, id: i32| {
+        let names = &c.data().snapshot.item_names;
+        if names.is_empty() {
+            return ERR_NONE;
+        }
+        u16::try_from(id)
+            .ok()
+            .and_then(|id| names.iter().find(|i| i.id == id))
+            .map_or(ERR_MISSING, |i| i.kind as i32)
+    })?;
     linker.func_wrap(m, "event_next", |mut c: C<'_>, out: i32| -> Result<i32> {
         let Some(e) = c.data_mut().events.pop_front() else {
             return Ok(0);
@@ -420,6 +693,18 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     linker.func_wrap(m, "mouse_capture", |mut c: C<'_>, on: i32| {
         c.data_mut().req.capture_mouse = on != 0;
     })?;
+    linker.func_wrap(
+        m,
+        "mouse_position",
+        |mut c: C<'_>, out: i32| -> Result<i32> {
+            let Some(p) = c.data().snapshot.pointer else {
+                return Ok(0);
+            };
+            write_f32s(&mut c, out, &p, "mouse_position")?;
+            Ok(1)
+        },
+    )?;
+    linker.func_wrap(m, "mouse_wheel", |c: C<'_>| c.data().snapshot.wheel)?;
 
     // Player.
     linker.func_wrap(m, "player_present", |c: C<'_>| {
@@ -857,6 +1142,56 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     )?;
     linker.func_wrap(
         m,
+        "sound_load",
+        |mut c: C<'_>,
+         ptr: i32,
+         len: i32,
+         loop_start: i32,
+         loop_end: i32,
+         info: i32|
+         -> Result<i32> {
+            if !(1..=SOUND_FILE as i32).contains(&len) {
+                return Ok(ERR_ARG);
+            }
+            let bytes = read_bytes(&mut c, ptr, len, "sound_load")?;
+            let decoded = match crate::decode::decode(&bytes) {
+                Ok(d) => d,
+                Err(why) => {
+                    let name = c.data().name.clone();
+                    eprintln!("[mod {name}] sound_load: {why}.");
+                    return Ok(ERR_ARG);
+                }
+            };
+            let channels = decoded.channels as usize;
+            let frames = decoded.samples.len() / channels;
+            let h = c.data();
+            if h.sounds >= SOUNDS as u32 || h.sound_samples + decoded.samples.len() > SOUND_SAMPLES
+            {
+                return Ok(ERR_LIMIT);
+            }
+            let mut out = [0u8; 12];
+            out[..4].copy_from_slice(&(channels as i32).to_le_bytes());
+            out[4..8].copy_from_slice(&(decoded.rate as i32).to_le_bytes());
+            out[8..].copy_from_slice(&(frames as i32).to_le_bytes());
+            write_bytes(&mut c, info, &out, "sound_load")?;
+            let looped = (loop_start >= 0 && loop_end > loop_start && loop_end as usize <= frames)
+                .then_some((loop_start as u32, loop_end as u32));
+            let h = c.data_mut();
+            h.sounds += 1;
+            h.sound_samples += decoded.samples.len();
+            let id = h.sounds;
+            h.req.sounds.push(SoundOp::Create {
+                id,
+                channels: decoded.channels,
+                rate: decoded.rate,
+                samples: decoded.samples.into(),
+                looped,
+            });
+            Ok(id as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
         "sound_play",
         |mut c: C<'_>, id: i32, gain: f32, pitch: f32, pan: f32| -> i32 {
             let h = c.data_mut();
@@ -880,6 +1215,46 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     linker.func_wrap(m, "sound_stop", |mut c: C<'_>, voice: i32| {
         c.data_mut().req.sounds.push(SoundOp::Stop(voice as u32));
     })?;
+    linker.func_wrap(
+        m,
+        "sound_game",
+        |mut c: C<'_>, ptr: i32, len: i32, gain: f32, pitch: f32, pan: f32| -> Result<i32> {
+            if !(1..=32).contains(&len) {
+                return Ok(ERR_ARG);
+            }
+            let name = read_bytes(&mut c, ptr, len, "sound_game")?;
+            let Some(&(_, sound)) = GAME_SOUNDS.iter().find(|(n, _)| n.as_bytes() == name) else {
+                return Ok(ERR_MISSING);
+            };
+            if ![gain, pitch, pan].iter().all(|v| v.is_finite()) {
+                return Ok(ERR_ARG);
+            }
+            let h = c.data_mut();
+            h.next_voice = h.next_voice.wrapping_add(1).max(1);
+            let voice = h.next_voice;
+            h.req.sounds.push(SoundOp::Game {
+                sound,
+                voice,
+                gain: gain.clamp(0., 4.),
+                pitch: pitch.clamp(0.125, 8.),
+                pan: pan.clamp(-1., 1.),
+            });
+            Ok(voice as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "sound_game_name",
+        |mut c: C<'_>, index: i32, out: i32, cap: i32| -> Result<i32> {
+            let Some(&(name, _)) = usize::try_from(index).ok().and_then(|i| GAME_SOUNDS.get(i))
+            else {
+                return Ok(ERR_MISSING);
+            };
+            let n = name.len().min(cap.max(0) as usize);
+            write_bytes(&mut c, out, &name.as_bytes()[..n], "sound_game_name")?;
+            Ok(name.len() as i32)
+        },
+    )?;
     linker.func_wrap(
         m,
         "stream_push",
@@ -1177,8 +1552,77 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
             if req.models.len() >= MODELS {
                 return Ok(ERR_LIMIT);
             }
-            req.models.push(frame::ModelDraw { name, matrix });
+            req.models.push(frame::ModelDraw {
+                name,
+                matrix,
+                motion: None,
+                lit: false,
+            });
             Ok(0)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "model_play",
+        |mut c: C<'_>,
+         ptr: i32,
+         len: i32,
+         matrix: i32,
+         slot: i32,
+         time: f32,
+         flags: i32|
+         -> Result<i32> {
+            let Some(name) = read_model_name(&mut c, ptr, len, "model_play")? else {
+                return Ok(ERR_ARG);
+            };
+            let b = read_bytes(&mut c, matrix, 64, "model_play")?;
+            let matrix: [f32; 16] = std::array::from_fn(|i| f32_at(&b, i * 4));
+            if matrix.iter().any(|v| !v.is_finite())
+                || !(0..MOTION_SLOTS).contains(&slot)
+                || !time.is_finite()
+                || flags & !(MODEL_LOOP | MODEL_LIT) != 0
+            {
+                return Ok(ERR_ARG);
+            }
+            let req = &mut c.data_mut().req;
+            if req.models.len() >= MODELS {
+                return Ok(ERR_LIMIT);
+            }
+            req.models.push(frame::ModelDraw {
+                name,
+                matrix,
+                motion: Some(frame::ModelMotion {
+                    slot: slot as u32,
+                    time: time.max(0.),
+                    looped: flags & MODEL_LOOP != 0,
+                }),
+                lit: flags & MODEL_LIT != 0,
+            });
+            Ok(0)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "model_motion_length",
+        |mut c: C<'_>, ptr: i32, len: i32, slot: i32| -> Result<i32> {
+            let Some(name) = read_model_name(&mut c, ptr, len, "model_motion_length")? else {
+                return Ok(ERR_ARG);
+            };
+            if !(0..MOTION_SLOTS).contains(&slot) {
+                return Ok(ERR_ARG);
+            }
+            let key = (name, slot as u32);
+            match c.data().snapshot.motions.get(&key).copied() {
+                Some(Some(ticks)) => Ok(ticks.min(i32::MAX as u32) as i32),
+                Some(None) => Ok(ERR_MISSING),
+                None => {
+                    let req = &mut c.data_mut().req;
+                    if req.motion_loads.len() < MODELS && !req.motion_loads.contains(&key) {
+                        req.motion_loads.push(key);
+                    }
+                    Ok(0)
+                }
+            }
         },
     )?;
     // A mod's own meshes.
@@ -1290,7 +1734,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
             }
             let b = read_bytes(&mut c, matrix, 64, "mesh_show")?;
             let matrix: [f32; 16] = std::array::from_fn(|i| f32_at(&b, i * 4));
-            if matrix.iter().any(|v| !v.is_finite()) || flags & !1 != 0 {
+            if matrix.iter().any(|v| !v.is_finite()) || flags & !MESH_FLAGS != 0 {
                 return Ok(ERR_ARG);
             }
             let req = &mut c.data_mut().req;
@@ -1301,6 +1745,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                 id: id as u32,
                 matrix,
                 front: flags & 1 != 0,
+                lit: flags & MESH_LIT != 0,
             });
             Ok(0)
         },
@@ -1327,6 +1772,54 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                     Ok(0)
                 }
             }
+        },
+    )?;
+    // The game's progress (`save`, 1.3): read from the tick's snapshot;
+    // changes go in while the field runs and are applied after the tick.
+    link_save(linker)?;
+    // The game's own enemies brought into the room (`spawn`, 1.3).
+    linker.func_wrap(m, "enemy_kind_count", |c: C<'_>| {
+        c.data().snapshot.enemy_kinds.len() as i32
+    })?;
+    linker.func_wrap(
+        m,
+        "enemy_kind_name",
+        |mut c: C<'_>, index: i32, out: i32, cap: i32| -> Result<i32> {
+            let kinds = c.data().snapshot.enemy_kinds.clone();
+            let Some(name) = usize::try_from(index).ok().and_then(|i| kinds.get(i)) else {
+                return Ok(ERR_MISSING);
+            };
+            let n = name.len().min(cap.max(0) as usize);
+            write_bytes(&mut c, out, &name.as_bytes()[..n], "enemy_kind_name")?;
+            Ok(name.len() as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "enemy_spawn",
+        |mut c: C<'_>, ptr: i32, len: i32, x: f32, y: f32, z: f32, yaw: f32| -> Result<i32> {
+            let Some(kind) = read_model_name(&mut c, ptr, len, "enemy_spawn")? else {
+                return Ok(ERR_ARG);
+            };
+            if ![x, y, z, yaw].iter().all(|v| v.is_finite()) {
+                return Ok(ERR_ARG);
+            }
+            let h = c.data_mut();
+            if !h.snapshot.enemy_kinds.contains(&kind) {
+                return Ok(ERR_MISSING);
+            }
+            if h.snapshot.field & frame::field::RUNNING == 0 {
+                return Ok(ERR_NONE);
+            }
+            if h.req.spawns.len() >= SPAWNS {
+                return Ok(ERR_LIMIT);
+            }
+            h.req.spawns.push(frame::Spawn {
+                kind,
+                position: [x, y, z],
+                yaw,
+            });
+            Ok(0)
         },
     )?;
     // Settings: the values the player chose in the camp menu (the shared

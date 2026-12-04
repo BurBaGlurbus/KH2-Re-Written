@@ -66,8 +66,10 @@ screen's **MODS** screen. A code mod can carry replacement `files/` too.
 
 A code mod is a small program compiled to WebAssembly (`mod.wasm`) that the game runs
 in a sandbox, 60 times a second, while the field runs. It reads the pad, Sora, the
-camera, the room's collision and the game's events, and it can lock and move Sora,
-pose him, take the camera, draw its own HUD and play its own sound. It cannot touch
+camera, the room's collision, the room's enemies and the game's events, and it can lock
+and move Sora, pose him, take the camera, strike enemies, draw its own HUD, show the
+game's models and its own meshes in the world, play its own sound and give the player
+settings pages in the camp menu. It cannot touch
 your files, the network or other programs: it only has what the game hands it.
 
 **Every code mod must be open source and free.** Read the [terms](MOD-TERMS.md) before
@@ -391,7 +393,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.2**. Functions added after 1.0 are marked with the version they
+This page is host API **1.3**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -401,7 +403,7 @@ the player starts first) shows a small "Preloading mods" panel with the mod's na
 `mod.json`; a mod whose start fails gets a short line there for a few seconds. The
 screens under it stay usable.
 
-During `kh2_init` there is no field yet: player, camera, world and enemy functions
+During `kh2_init` (and off the field, `screen`) there is no field: player, camera, world and enemy functions
 return nothing (`0`, `-2` or empty), the tick count is 0, and input reads as nothing held.
 Binding, textures, sounds, needs, the cache and logging all work.
 
@@ -437,6 +439,42 @@ Bits: 1 running (Sora moves this tick), 2 a menu is open (camp, shop, game over,
 settings, the debug menu), 8 the area is changing. A mod is ticked in all of these; check
 before acting. SDK: `Field::now().running() / .menu() / .loading()`.
 
+#### `screen() -> i32` — 1.3
+What the game is showing: 1 the launcher, 2 the title screen, 3 the world map, 4 the field
+(a room, Sora on foot), 5 a cutscene played on its own (the Theater, a story scene between
+rooms), 6 the ending, 7 the Gummi Ship, 8 a minigame in a room (the field's functions
+still answer), 9 loading, 0 not known. SDK: `Screen::now()`, `.in_field()`.
+
+A mod whose `mod.json` says `"api": "1.3"` or later is ticked on every screen, 60 times a
+second, not only in the field (a mod made for an older API is ticked in the field only, as
+it was made for). Off
+the field (screens other than 4 and 8) the tick count is the mod's own count of those
+ticks, `field_state` is 0, and as during `kh2_init` the player, camera, world and enemy
+functions answer nothing (`0`, `-2` or empty). Input, the mouse, `screen`, settings, the
+cache, needs and logging work everywhere. On the **title screen and the world map** the
+mod's HUD (`hud_triangles`, `hud_text`, its textures) is drawn over the screen's own, as
+in the field, and its own sound plays (`sound_play` of its clips, `stream_push`) at the
+settings' volumes; the HUD is hidden while the Game Settings overlay or a load is up.
+Elsewhere off the field (the launcher, cutscenes, the ending, the Gummi Ship) nothing of
+the mod is drawn or played. Field-only everywhere off the field: the game's own sounds by
+name (`sound_game`), models and meshes, attacks, the camera, Sora, hidden HUD parts, the
+held mouse, `save` and `spawn`. Textures, clips and meshes a mod makes anywhere are kept
+and reach every screen that shows them. Check `screen` (or `field_state`) before acting.
+
+#### `item_name(id, out, cap) -> i32`, `item_find(name_ptr, len) -> i32`, `item_kind(id) -> i32` — 1.3
+The game's item names, from the player's own install (its English text, read once when
+the field first runs; `-2` before that). Abilities are items: an ability slot's number
+(without bit 15, equipped) is its item number. `item_name` writes item `id`'s name
+("Potion") and returns its length (`-4` an item with no name); `item_find` gives the
+item number of a name, ignoring case (`-4` none; of names the table has twice, the last);
+`item_kind` its category (0 consumable, 1 boost, 2–13 weapons, 14 armor, 15 accessory,
+16 material, 17 key item, 0x13 ability, ...). For the `save` group's numbers.
+SDK: `names::item(id)`, `names::find("Potion")`, `names::kind(id)`, `names::ABILITY`,
+`names::ability(slot_value)`.
+
+Story flags have no names in the game's data (they are numbers its scripts test), so the
+API names none.
+
 #### `event_next(out: i32) -> i32`
 Takes the oldest event into 32 bytes at `out`; returns 1, or 0 when none is left. Events
 queue across ticks (the newest 256 are kept).
@@ -446,8 +484,8 @@ queue across ticks (the newest 256 are kept).
 | 0 | i32 | kind |
 | 4 | i32 | a |
 | 8 | i32 | b |
-| 12 | i32 | c (0 in v1) |
-| 16..32 | 4 × f32 | x, y, z, w (0 in v1) |
+| 12 | i32 | c (kind 7: who struck; else 0) |
+| 16..32 | 4 × f32 | x, y, z, w (kind 7: where, guarded; else 0) |
 
 | Kind | Name | a | b |
 | --- | --- | --- | --- |
@@ -457,12 +495,21 @@ queue across ticks (the newest 256 are kept).
 | 4 | Sora knocked out (HP reached 0) | — | — |
 | 5 | enemy defeated | — | enemy id |
 | 6 | field started (a = 1) or stopped (a = 0) | running | — |
+| 7 | a hit landed (1.3) | damage (0 for none) | who was struck; c = who struck; x, y, z = where; w = 1 guarded, 0 not |
+
+Who, in a kind-7 event: an enemy's id (as `enemy_get` gives it), or −1 Sora, −2 − n
+party member n (−2 Donald, −3 Goofy, −4 a world's guest), −32 a code mod's own attack,
+−100 not known. Kind 7 comes for each hit as the game lands it: Sora's, the party's and
+mods' hits on the room's enemies, the enemies' hits on Sora and the party, and Sora's
+guards (w = 1, damage 0). A hit an attack already landed on that target (the same swing
+again) is not a new event. Kinds 2 and 3 stay as they were.
 
 Hits are seen as HP going down between ticks, so a guarded hit (no damage) is not an
 event, and two hits in one tick are one event with their sum.
 SDK: `events::next()`, `events::all()` → `Event::AreaChanged { world, area }`, `HitTaken
 { damage, hp_left }`, `HitDealt { damage, enemy }`, `PlayerKo`, `EnemyDefeated { enemy }`,
-`Field { running }`, `Other { .. }`.
+`Field { running }`, `Hit { damage, target, attacker, at, guarded }` (1.3; `Who::Sora`,
+`Party(n)`, `Enemy(id)`, `Mod`, `Unknown`), `Other { .. }`.
 
 #### `random_seed() -> i64`
 A number that differs each start (there is no clock). SDK: `kh2mod::random_seed()`.
@@ -533,6 +580,18 @@ SDK: `input::mouse_delta() -> (f32, f32)`.
 While on, the window holds the mouse and hides its pointer whenever the field runs (a
 menu gets it back), until `mouse_capture(0)`. For a first-person view turned by the
 mouse. SDK: `input::capture_mouse(on)`.
+
+#### `mouse_position(out) -> i32` — 1.3
+Writes where the pointer is on the HUD canvas (2 × `f32`, the space `hud_triangles` and
+`hud_text` draw in: 0, 0 to 1280, 720 over the 16:9 picture, beyond on a wider window)
+and returns 1; 0 (nothing written) while the pointer is outside the window or held by
+`mouse_capture`. Clicks are the key codes 91–93 (MouseLeft, MouseRight, MouseMiddle).
+For a menu of the mod's own: draw it with `hud`, test the pointer against it.
+SDK: `input::mouse_position() -> Option<(f32, f32)>`.
+
+#### `mouse_wheel() -> f32` — 1.3
+How far the wheel turned since the last tick, in lines (up positive). SDK:
+`input::mouse_wheel()`.
 
 ---
 
@@ -701,6 +760,18 @@ Uploads 16-bit PCM (1 or 2 channels interleaved, 8,000–96,000 Hz); returns its
 from `loop_start` to `loop_end` (frames, end exclusive) when `loop_start >= 0`. Up to 256
 clips and 64 M samples per mod. SDK: `sound::Sound::new(channels, rate, &samples, loop)`.
 
+#### `sound_load(file_ptr, len, loop_start, loop_end, info_out) -> i32` — 1.3
+The same as `sound_create` for a sound file the mod hands over, which the game decodes: a
+`.wav` (RIFF WAVE of 8, 16, 24 or 32-bit integer PCM, or 32-bit float) or an `.ogg` (Ogg
+Vorbis, decoded as the game's own music is), mono or stereo, 8,000–96,000 Hz, up to ten
+minutes and 64 MiB. Writes 3 × `i32` at `info_out`: channels, rate, frames. The loop is in
+frames, as `sound_create`'s. Returns the clip's id, `-1` for a file the game cannot read
+(the log says why), `-3` past the clip limits. Decoding runs inside the call and counts
+against the mod's time: a few milliseconds for each second of Vorbis, so load sounds in
+`kh2_init`, or ask for a long tick with `tick_budget` first. The file can be part of the
+module (`include_bytes!`), the mod's cache, or a `need`.
+SDK: `sound::Sound::load(&bytes, loop) -> Option<(Sound, frames)>`.
+
 #### `sound_play(id, gain, pitch, pan: f32) -> i32`
 Starts it; returns the voice. `gain` 1 as recorded (0..4), `pitch` 1 as recorded
 (0.125..8, also the speed), `pan` −1 left .. 1 right. Plays on the effects volume; the
@@ -718,7 +789,36 @@ volume, while no cutscene holds the game's stream. SDK: `sound::stream_push(&fra
 #### `stream_queued() -> i32`
 Frames waiting. SDK: `sound::stream_queued()`.
 
-The game's own sound effects by id are not in v1.
+#### `sound_game(name_ptr, name_len, gain, pitch, pan: f32) -> i32` — 1.3
+Plays one of the game's own sounds by name; returns its voice (for `sound_stop`), `-4`
+for a name the game does not have, `-1` a value not finite. `gain`, `pitch` and `pan`
+as `sound_play`. The names (the system sounds the field and its menus play):
+
+| Name | Sound |
+| --- | --- |
+| `cursor` | a menu cursor moves |
+| `decide` | a choice is made |
+| `menu_open`, `menu_close` | a field submenu opens / closes |
+| `cannot` | something cannot be done |
+| `lock_on`, `lock_off` | the manual lock-on engages / is released |
+| `low_hp` | the low-HP alarm |
+| `window` | a treasure / information window opens |
+| `camp_open` | the camp menu opens |
+| `deck_swap` | the command deck changes |
+| `chest_open` | a chest opens |
+| `tutorial_page` | a tutorial page turns |
+| `save_point` | the save point's hum (it loops: stop its voice) |
+| `info_bar` | the information bar appears |
+| `item_used` | an item is used |
+
+Names are only ever added; a later version may add more. SDK:
+`sound::play_game("decide", 1., 1., 0.) -> Option<Voice>`.
+
+#### `sound_game_name(index, out, cap) -> i32` — 1.3
+The name at `index` (0, 1, ...) of that list, written to `out` (at most `cap` bytes);
+its full length, or `-4` past the end. SDK: `sound::game_names()`.
+
+Other sounds of the game (a Keyblade's hits, a world's sounds) are not offered.
 
 ---
 
@@ -748,7 +848,7 @@ segment's box covers; keep rays short where you can.
 
 ### Enemies (`enemies`)
 
-Read-only (no spawning). To damage them, see Attack (`attack`).
+Read-only. To damage them, see Attack (`attack`); to bring more in, Spawn (`spawn`, 1.3).
 
 #### `enemy_count() -> i32`
 
@@ -847,16 +947,37 @@ min x, y, z, max x, y, z (6 × `f32`) and returns 1. 0 while it is being read (a
 starts the read; ask again a later tick), `-4` when the game has no such model,
 `-1` a bad name.
 
+#### `model_play(name_ptr, name_len, matrix_ptr, motion, time: f32, flags) -> i32` — 1.3
+Draws the model this tick as `model_show` does, posed in one of its own motions:
+`motion` is the slot in the model's `obj/<name>.mset` (0 is usually its idle), `time` how
+far in, in ticks (60 a second). `flags` 1 loops it (past its end it goes round from the
+motion's own loop frame; without 1 it holds its last frame), 2 lights it by the area's
+light under it, as the game's characters are lit. The model's own root move is taken
+out: it stays where the matrix puts it. The first use of a motion reads it on a worker
+thread; until then (and for a motion the model does not have, which the log names) the
+model stands in its bind pose. Posing needs the GPU skinning path (the default; with
+`KH2RW_CPU_SKIN` set, or for a model whose corners follow more than one bone, it stays
+in its bind pose). It counts toward the 4 models a tick. 0, `-1` (a bad name, a matrix or
+time not finite, a slot past 1023, other flags), `-3` past 4 models.
+
+#### `model_motion_length(name_ptr, name_len, motion) -> i32` — 1.3
+How many ticks motion `motion` of the model lasts. 0 while it is being read (asking starts
+the read: ask again a later tick), `-4` when the model has no such motion, `-1` a bad
+name or slot.
+
 SDK: `model::show(name, &matrix)`, `model::bounds(name) -> Result<Option<(min, max)>>`,
-`model::place(position, yaw, scale) -> Mat4`.
+`model::place(position, yaw, scale) -> Mat4`, `model::play(name, &matrix, motion, time,
+model::LOOP | model::LIT)` (1.3), `model::motion_length(name, motion) -> Result<Option<u32>>`
+(1.3).
 
 #### `mesh_create(vertices, vertex_count, indices, index_count, width, height, rgba) -> i32` — 1.2
 A mesh of the mod's own: `vertex_count` vertices of 36 bytes each (position x, y, z,
 normal x, y, z, texture u, v as 8 × `f32`, then the colour as a `u32` 0xRRGGBBAA),
 `index_count` indices (`u32`, three a triangle), and the picture it wears (`width` ×
 `height` × 4 bytes of straight RGBA, rows top to bottom; `width` and `height` 0 for none).
-Returns its id (above 0). The game does not light it: each vertex's colour is multiplied
-with the picture, so a mod's own lighting goes into the colours. A picture's alpha under a
+Returns its id (above 0). Each vertex's colour is multiplied with the picture; the game
+adds no shading of its own, so a mod's shading goes into the colours, and `mesh_show`
+flag 2 (1.3) adds the area's light as the game's characters take it. A picture's alpha under a
 half cuts the mesh out. Both faces are drawn.
 
 `-1` for counts out of range (3 to 65,536 vertices; 3 to 262,144 indices in threes; an
@@ -874,7 +995,10 @@ there, `-1` another count or a value not finite.
 #### `mesh_show(id, matrix_ptr, flags) -> i32` — 1.2
 Draws the mesh this tick with a column-major 4 × 4 transform (16 × `f32`) in world space,
 as `model_show`; call it every tick it should be seen. `flags` 1 draws it in front of the
-room, unfogged: a first-person weapon held against a wall is not cut by it. 0, `-4` an id
+room, unfogged: a first-person weapon held against a wall is not cut by it. `flags` 2
+(1.3, alone or with 1) lights it as the game lights its characters: its colours are
+multiplied with the area's light under the mesh (a warm-lit room warms it, a dark corner
+darkens it), easing as the mesh moves. Without 2 it is drawn with its own colours only. 0, `-4` an id
 that is not there, `-1` a matrix not finite or other flags, `-3` past 32 draws this tick.
 
 SDK: `mesh::Mesh::new(&vertices, &indices, Some((width, height, &rgba)))`,
@@ -899,7 +1023,13 @@ once in `init`.
 
 An option is named `"<page>.<option>"` (`"skate.ride_key"`). Its value is an `i32`: a
 toggle 0 or 1, a choice the index of the chosen one (from 0, in `mod.json`'s order), a
-number its value.
+number its value, a key (1.3) the key code of the Input section (1–93, mouse buttons
+included) or 100 + a pad button (100 South .. 115 Right), 0 for none.
+
+A key option (1.3) shows its key's name ("J", "Space", "Pad South"). Decide on it shows
+"Press a key" and the next key, mouse button or pad button pressed becomes its value
+(the camp takes no other press meanwhile); Escape leaves the old one. Left and Right do
+nothing to it.
 
 #### `settings_get(id_ptr, id_len) -> i32`
 The option's value; `-1` when the mod has no such option (or the name cannot be one).
@@ -911,7 +1041,9 @@ For a choice: copies the chosen one's `"value"` text (its `"title"` when it has 
 empty value). `-1` when the option is not a choice or not there.
 
 SDK: `settings::get(id) -> Option<i32>`, `settings::on(id) -> bool` (a toggle that is
-on; false when not there), `settings::text(id) -> Option<String>` (up to 256 bytes).
+on; false when not there), `settings::text(id) -> Option<String>` (up to 256 bytes),
+`settings::key_down(id)` / `settings::key_pressed(id)` (the key option's key or button is
+held / went down this tick; these also need the `input` permission).
 
 ```rust
 let key = match kh2mod::settings::get("skate.ride_key") { Some(1) => Key::K, _ => Key::J };
@@ -949,8 +1081,8 @@ let board = kh2mod::settings::text("skate.board").filter(|m| !m.is_empty());
 | page `options` | 0 to 32 options. |
 | option `id` | 1 to 24 of `a-z 0-9 _`; unique on its page. |
 | option `title` | Shown on the left (the id when empty). Up to 40 characters. |
-| option `kind` | `"toggle"`, `"choice"` or `"number"`. |
-| option `default` | The value at first (and for a dropped kept value), brought into range: toggle 0 / 1 (or `true` / `false`), choice index, number. When left out: 0, or a number's `min`. |
+| option `kind` | `"toggle"`, `"choice"`, `"number"` or `"key"` (1.3). |
+| option `default` | The value at first (and for a dropped kept value), brought into range: toggle 0 / 1 (or `true` / `false`), choice index, number, key as its value or its name (`"J"`, `"Space"`, `"Left Shift"`, `"Mouse Left"`, `"Pad South"`, `"None"`; spaces and case do not matter). When left out: 0, or a number's `min`. |
 | `choices` | For a choice: 1 to 32, each text (its title) or `{"title", "value"}` (`value` is what `settings_text` gives, up to 64 characters). |
 | `min`, `max`, `step` | For a number: whole numbers with 0 <= `min` <= `max`, `step` 1 or more (default 1). |
 
@@ -959,6 +1091,64 @@ At most 8 pages. The menu draws the game's font: letters, digits, space and
 (a bad id, a kind not listed, a choice with no choices, a number with `min` below 0, too
 many pages, options or choices, pages without the `settings` permission) keeps the mod
 from running, with the reason on the Mods screen.
+
+---
+
+### Spawn (`spawn`) — 1.3
+
+The game's own enemies, brought into the room by the mod. A kind is the enemy's model
+name (as in the game's `obj/` folder); the list holds the fighters the
+game can make, one per model.
+
+#### `enemy_kind_count() -> i32`, `enemy_kind_name(index, out, cap) -> i32`
+How many kinds; the name of kind `index` (its length, `-4` past the end).
+
+#### `enemy_spawn(name_ptr, name_len, x, y, z, yaw: f32) -> i32`
+Brings one in at the point (field units, the space of `player_position`) facing `yaw`.
+It is made as an area's own spawn points' enemies are: it appears a few frames later and
+gets its AI then (in a room of a world; the test room's arena gives it none), shows in
+`enemy_count` / `enemy_get`, strikes and is struck, and drops what that enemy drops. 0;
+`-4` a kind the game cannot make; `-2` while the field does not run (a menu, a load,
+off the field); `-3` past 4 a tick; `-1` a bad name or a value not finite. The mods
+together keep at most 24 of their enemies alive in the room, and the room at most 64
+enemies; past that a spawn is left out (the log has each one made, `mod_spawn`). A
+changed area takes them away with the room's own.
+
+SDK: `spawn::kinds() -> Vec<String>`, `spawn::enemy(kind, at, yaw)`.
+
+---
+
+### Save (`save`) — 1.3
+
+The game's progress: munny, the item stock, Sora's ability slots, the Drive gauge and
+story flags. **A save the player makes afterwards keeps what a mod changed**, so the Mods
+screen shows a mod with this permission with a warning in its colour. Reads answer in the
+field (`-2` off it, or in a room without that state, such as the test room's arena for
+munny). Changes are taken only while the field runs (`-2` in a menu, a load, a cutscene or
+off the field), applied after the mod's tick in the order asked, and written to the log
+(`mod_save`).
+
+| Function | Does |
+| --- | --- |
+| `munny() -> i32` | munny, `-2` none |
+| `munny_set(n) -> i32` | sets it (kept to 0..999,999) |
+| `item_count(id) -> i32` | how many of item `id` (the game's item number) the stock holds |
+| `item_set(id, count) -> i32` | sets that (0..99; 0 takes the item out); the room's stock and the camp's |
+| `ability_slots(out, cap) -> i32` | writes Sora's 80 ability slots (`u16` each: the ability number, bit 15 equipped, 0 empty); how many written |
+| `ability_slot_set(index, value) -> i32` | writes slot `index` (0..79); his abilities are rebuilt from the slots as when the camp menu closes |
+| `drive_gauge(out) -> i32` | writes 3 × `i32`: the part of a bar filled, full bars, bars; returns 1 |
+| `drive_gauge_set(level, max) -> i32` | full bars and bars (`level` ≤ `max` ≤ 9; `-1` else) |
+| `story_flag(flag) -> i32` | 1 set, 0 not, `-2` without an area |
+| `story_flag_set(flag, on) -> i32` | sets a story flag (its script runs, as when the game sets it) or clears it (nothing runs) |
+
+Changing story flags can put a world in a state the game never reaches on its own: change
+only flags whose meaning you know. Numbers are the game's own; items and abilities have
+names through `item_find` / `item_name` (1.3), story flags have none.
+
+SDK: `save::munny()`, `save::set_munny(n)`, `save::item_count(id)`, `save::set_item(id,
+n)`, `save::ability_slots()`, `save::set_ability_slot(i, v)`, `save::EQUIPPED`,
+`save::drive_gauge()`, `save::set_drive_gauge(level, max)`, `save::story_flag(f)`,
+`save::set_story_flag(f, on)`.
 
 ---
 
@@ -978,12 +1168,27 @@ work per tick. The Mods screen shows each mod's mean tick time.
 
 ### Not in v1
 
-Drawing the mod's own meshes in the world (the game's own models: `models`), posing or
-animating a shown model, spawning objects, the game's own motions, effects and sound
-effects by id, party members, Drive forms and commands by id, menus, saves and story
-flags (a mod's own settings pages are `settings`), rebinding keys, the mouse's position (its motion is `mouse_delta`), running
-outside the field (title, world map, Gummi Ship, minigames), networking and talking
-between mods. A function for any of these would come with a later API version.
+Each of these would come with a later API version:
+
+- Blending two motions of a shown game model or posing its bones one by one
+  (`model_play` plays one motion; a mod's own mesh can be moved vertex by vertex with
+  `mesh_update`); shadows under a mod's meshes and models.
+- Model files from the mod itself: a mod builds its meshes in code, or decodes a file it
+  carries or `needs`, and hands `mesh_create` the triangles.
+- Objects other than enemies brought into the room; the game's own motions on Sora and
+  its effects by id.
+- Sound formats other than .wav and .ogg: a mod decodes those in its own code and hands
+  `sound_create` or `stream_push` the samples.
+- Party members' state and control; Drive forms, magic and commands by id.
+- Menus and the camp of the mod's own (beyond its settings pages, `settings`); save
+  files themselves (the progress in them is `save`).
+- A rebinding screen (a key option on a settings page, 1.3, sets one key).
+- Models, meshes and control off the field, and drawing or sound in cutscenes, the
+  ending, the Gummi Ship and the launcher (the title screen and the world map draw a
+  mod's HUD and play its sound).
+- Running other programs on the player's PC.
+- Networking and talking between mods: a mod reaches no network and no other mod, by
+  design.
 
 ---
 
@@ -1010,6 +1215,27 @@ if self.toggle.pressed() {
 
 `pressed()` is true on the one tick the key went down. Mouse buttons are keys too
 (`Key::MouseLeft`).
+
+### Know the screen (no permission)
+
+```rust
+// needs "api": "1.3": such mods are ticked on every screen
+match Screen::now() {
+    Screen::Title => { /* count the time on the title, read input */ }
+    s if s.in_field() => self.field_tick(),
+    _ => {}
+}
+```
+
+On the title screen and the world map the mod's HUD is drawn and its own sound plays:
+
+```rust
+if Screen::now() == Screen::Title {
+    hud::text(40., 680., 20., Color::WHITE, "My Mod 1.0 is on");
+}
+```
+
+Elsewhere off the field (cutscenes, the Gummi Ship) nothing of it is drawn.
 
 ### Do nothing in menus and loads
 
@@ -1051,6 +1277,26 @@ for e in events::all() {
 ```
 
 Full example: `modding/examples/hud-counter`.
+
+### Each hit, with who and where (no permission)
+
+```rust
+// needs "api": "1.3"
+for e in events::all() {
+    if let Event::Hit { damage, target, attacker, at, guarded } = e {
+        match (attacker, target) {
+            (Who::Sora, Who::Enemy(_)) => self.combo_damage += damage,
+            (Who::Enemy(_), Who::Sora) if guarded => self.blocks += 1,
+            (_, Who::Party(n)) => self.party_hits[n as usize % 3] += 1,
+            _ => {}
+        }
+        self.last_hit_at = at;
+    }
+}
+```
+
+`Event::HitDealt` and `Event::HitTaken` still come too (one per tick, from HP going
+down); `Event::Hit` is one per hit as the game lands it, guards included.
 
 ### Stop Sora attacking (`player`, `control`)
 
@@ -1158,6 +1404,28 @@ if self.toggle.pressed() {
 }
 ```
 
+The game's own menu and field sounds play by name (`"api": "1.3"`):
+
+```rust
+if self.toggle.pressed() {
+    sound::play_game("decide", 1.0, 1.0, 0.0);
+}
+```
+
+`sound::game_names()` lists the names (`cursor`, `cannot`, `chest_open`, ...).
+
+A sound file of your own (`"api": "1.3"`), decoded by the game:
+
+```rust
+// in init: a .ogg or .wav that is part of the mod
+static JUMP: &[u8] = include_bytes!("../sounds/jump.ogg");
+let (jump, _frames) = Sound::load(JUMP, None).ok_or("jump.ogg did not load")?;
+// in tick
+jump.play(1.0, 1.0, 0.0);
+```
+
+Load in `init`: decoding a long file takes longer than a tick has.
+
 For generated audio, push about 800 stereo frames a tick with `sound::stream_push`, and
 keep `sound::stream_queued()` between one and three ticks' worth.
 
@@ -1189,6 +1457,197 @@ fn init() -> Result<Self, String> {
 
 Prepare once in `init` (up to `limits.init_s`) and keep the result in the cache. Never
 ship data from the disc in your mod (the [terms](MOD-TERMS.md)).
+
+### Strike enemies around Sora (`attack`, `player`)
+
+```rust
+use kh2mod::attack;
+// every tick the shock wave is out; key 1 strikes each enemy once
+if self.wave_ticks > 0 {
+    let p = player::position();
+    let r = 100. + (30 - self.wave_ticks) as f32 * 10.;
+    let _ = attack::sphere(1, attack::DEFAULT, [p[0], p[1] + 80., p[2]], r);
+    self.wave_ticks -= 1;
+}
+```
+
+Leave key 1 out for a tick (or use key 2) and the next wave can strike the same enemies
+again. The damage, element and flinch are the ATKP row's; `attack::DEFAULT` is the
+Keyblade's first combo hit.
+
+### Show one of the game's models (`models`, `player`)
+
+```rust
+use kh2mod::model;
+// a skateboard under Sora's feet, turned with him
+let p = player::position();
+let board = model::place([p[0], p[1] + 5., p[2]], player::yaw(), 1.0);
+let _ = model::show("F_TT010", &board); // every tick it should be seen
+```
+
+To animate it, play one of its own motions (`"api": "1.3"`):
+
+```rust
+// a character model of the game's obj/ folder (self.name), its motion 0 looping,
+// lit like the room's characters
+let t = self.ticks as f32;
+let _ = model::play(&self.name, &board, 0, t, model::LOOP | model::LIT);
+self.ticks += 1;
+```
+
+`model::motion_length(name, motion)` gives a motion's length in ticks once it is read.
+
+The first `show` reads the model, so it appears a few frames later.
+`model::bounds(name)` gives its size once read (to sit it on the floor, or to scale
+it). `player::weapon_model()` names the Keyblade in his hand, to draw a copy of it
+elsewhere (with `control::hide_weapon(true)` to hide the one in his hand).
+
+### A mesh of your own (`models`)
+
+```rust
+use kh2mod::mesh::{self, Mesh, Vertex};
+// in init: one red triangle, 100 units across
+let v = |x: f32, y: f32| Vertex {
+    position: [x, y, 0.], normal: [0., 0., 1.], uv: [0., 0.], color: Color(255, 60, 60, 255),
+};
+let tri = Mesh::new(&[v(-50., 0.), v(50., 0.), v(0., 100.)], &[0, 1, 2], None)
+    .map_err(|e| format!("mesh: {e:?}"))?;
+// in tick: above Sora's head
+let p = player::position();
+let _ = tri.show(&model::place([p[0], p[1] + 200., p[2]], player::yaw(), 1.0), 0);
+```
+
+The game adds no shading: put it in the vertex colours. `mesh::LIT` in `show`'s flags
+(`"api": "1.3"`) also takes the room's light, as Sora does: `tri.show(&m, mesh::LIT)`. A
+picture (`Some((width, height, &rgba))`) is multiplied with them. To move its corners
+every tick (a mesh you skin yourself), `tri.update(&vertices)` with as many as it was
+made with. `mesh::FRONT` draws it in front of the room, for a first-person weapon.
+Needs `"api": "1.2"`.
+
+### A setting the player changes (`settings`)
+
+`mod.json` (and `"settings"` in `"permissions"`, `"api": "1.1"` or later):
+
+```json
+"settings": [{ "id": "main", "title": "My Mod", "options": [
+  { "id": "enabled", "title": "Turned on", "kind": "toggle", "default": 1 },
+  { "id": "size", "title": "Size", "kind": "number", "min": 1, "max": 10, "default": 5 }
+]}]
+```
+
+```rust
+// in tick: read them every tick, a change in the menu shows on the next one
+if !settings::on("main.enabled") {
+    return;
+}
+let size = settings::get("main.size").unwrap_or(5);
+```
+
+The page is a row of the camp menu's Abilities screen.
+
+A key the player picks (`"api": "1.3"`, and `"input"` in `"permissions"`):
+
+```json
+{ "id": "ride", "title": "Ride key", "kind": "key", "default": "J" }
+```
+
+```rust
+if settings::key_pressed("main.ride") {
+    self.riding = !self.riding;
+}
+```
+
+On the page, Decide on "Ride key" and press any key, mouse button or pad button.
+
+### Turn the camera with the mouse (`input`, `camera`, `player`)
+
+```rust
+// needs "api": "1.1"
+input::capture_mouse(true);               // hides and holds the pointer while the field runs
+let (dx, dy) = input::mouse_delta();      // pixels since the last tick
+self.yaw -= dx * 0.004;
+self.pitch = (self.pitch - dy * 0.004).clamp(-1.2, 1.2);
+let p = player::position();
+let eye = [p[0], p[1] + 150., p[2]];
+let look = [
+    eye[0] + self.yaw.sin() * self.pitch.cos(),
+    eye[1] + self.pitch.sin(),
+    eye[2] + self.yaw.cos() * self.pitch.cos(),
+];
+camera::look_at(eye, look, 1.1);
+```
+
+`input::capture_mouse(false)` and `camera::release()` give both back.
+
+### A button the player clicks (`input`, `hud`)
+
+```rust
+// needs "api": "1.3"
+let (x, y, w, h) = (560., 600., 160., 48.);
+let over = input::mouse_position()
+    .is_some_and(|(px, py)| px >= x && px < x + w && py >= y && py < y + h);
+hud::rect(x, y, w, h, if over { Color(90, 140, 255, 220) } else { Color(40, 40, 60, 200) });
+hud::text_with(x + w / 2., y + 12., 24., Color::WHITE, 0.5, hud::Face::Body, "Start");
+if over && input::key_pressed(Key::MouseLeft) {
+    self.started = true;
+}
+```
+
+The pointer is in the HUD's own canvas units, so the same numbers draw the button and
+test it.
+
+### Bring in enemies (`spawn`, `player`)
+
+`mod.json`: `"permissions": ["spawn", "player"]`, `"api": "1.3"`.
+
+```rust
+// a wave of three around Sora when the player presses the mod's key
+if self.wave.pressed() {
+    let p = player::position();
+    let kind = spawn::kinds().into_iter().next().unwrap_or_default();
+    for k in 0..3 {
+        let a = k as f32 * std::f32::consts::TAU / 3.;
+        let at = [p[0] + a.sin() * 400., p[1], p[2] + a.cos() * 400.];
+        let _ = spawn::enemy(&kind, at, a + std::f32::consts::PI);
+    }
+}
+```
+
+`spawn::kinds()` lists the model names the game can bring in; keep a kind by its name, not by its
+place in the list.
+
+### Give the player something (`save`)
+
+`mod.json`: `"permissions": ["save", ...]`, `"api": "1.3"` (the Mods screen warns about
+this permission: a save keeps what the mod changed).
+
+```rust
+// a reward for a challenge the mod runs
+if self.won && !self.paid {
+    if let Some(m) = save::munny() {
+        self.paid = save::set_munny(m + 500).is_ok();
+    }
+    if let Some(potion) = names::find("Potion") {
+        let n = save::item_count(potion).unwrap_or(0);
+        let _ = save::set_item(potion, n.saturating_add(1).min(99));
+    }
+}
+```
+
+`names::find` gives the game's number for an item or ability name, from the player's own
+install; `names::ability(slot)` names an ability slot:
+
+```rust
+for slot in save::ability_slots().unwrap_or_default() {
+    if let Some(name) = names::ability(slot) {
+        let on = slot & save::EQUIPPED != 0;
+        kh2mod::info!("{name}: {}", if on { "equipped" } else { "off" });
+    }
+}
+```
+
+A change is taken only while the field runs; in a menu it returns `Err`, so try again a
+later tick.
 
 ### A loading step (no permission)
 
@@ -1456,7 +1915,7 @@ those crates load and a mod that actually calls one is turned off.
 | Field | Needed | Meaning |
 | --- | --- | --- |
 | `code` | for a code mod | Path inside the mod of the WebAssembly module. |
-| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.2. A mod with another major version, or a higher minor, is not run (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
+| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.3. A mod with another major version is not run, nor one that uses a function the game lacks (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
 | `license` | no (a rule of the [terms](MOD-TERMS.md), not checked) | SPDX id of the mod's open-source license, e.g. `MIT`, `Apache-2.0`, `GPL-3.0-only`. Shown on the Mods screen. |
 | `source` | no (a rule of the terms, not checked) | Where the mod's source code is published. Shown on the Mods screen. |
 | `permissions` | yes, with `code` | The host API groups the mod uses. Shown on the Mods screen. A module that imports a function of a group it does not list is not run, with the group named. |
@@ -1598,14 +2057,22 @@ from a later mod in the list wins.
 
 Named here so no one looks for them; each would be a later API version:
 
-- Drawing 3D models or meshes in the world, spawning game objects, playing the game's
-  own motions or effects on demand.
-- The game's own sound effects by id (a mod brings its own clips).
+- Blending a shown game model's motions or posing its bones one by one (`model_play`
+  plays one of its motions), shadows under a mod's meshes, playing the game's effects on
+  demand.
+- Sound formats other than .wav and .ogg (`sound_load`): a mod decodes those itself
+  and hands over samples.
+- Running other programs: a mod cannot start a tool (a converter, a decoder) on the
+  player's PC.
 - Party members' state and control; Drive forms, magic and commands by id.
-- Menus, the camp, saves and story flags.
+- Menus and the camp; save files themselves (the progress in them is the `save` group,
+  1.3).
 - Rebinding a mod's keys from a screen (bindings are fixed by the mod).
-- Running in the title, world map, Gummi Ship or minigames.
-- Networking of any kind, and talking between mods.
+- Models, meshes and control off the field, and drawing or sound in cutscenes, the
+  ending and the Gummi Ship: mods are ticked there (1.3, `screen`); the title and the
+  world map draw their HUD and play their sound.
+- Networking of any kind, and talking between mods: by design (burba, 2026-11-29),
+  not a gap.
 - A file picker on Linux and Android: there the `needs` path is written into
   `mods.json` by hand (the docs say how).
 
@@ -1624,7 +2091,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.2"`) | **1.2** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.3"`) | **1.3** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -1691,9 +2158,10 @@ For a change that does need one:
 ### Code mods: the host API version (`api`)
 
 The host API (the functions of module `kh2` a code mod imports) has a version
-`major.minor`. This game has **1.2** (1.1 added `settings_get`, `settings_text`, the
+`major.minor`. This game has **1.3** (1.1 added `settings_get`, `settings_text`, the
 `settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`; 1.2 added
-`mesh_create`, `mesh_update`, `mesh_delete` and `mesh_show`, a mod's own meshes). A mod says the version it was made for in `mod.json`:
+`mesh_create`, `mesh_update`, `mesh_delete` and `mesh_show`, a mod's own meshes; 1.3's
+additions are listed in [api-reference.md](api-reference.md), each marked "1.3"). A mod says the version it was made for in `mod.json`:
 
 ```json
 "api": 1          // the same as "1.0"; what every code mod so far says
@@ -1706,13 +2174,20 @@ version it was built against in `kh2mod::API_MAJOR`, `kh2mod::API_MINOR` and `kh
 and its `export_mod!` exports it from the module as `kh2_api`, so the game checks the
 module itself as well as `mod.json`.
 
-The game runs a mod when the **major versions are the same** and the mod's **minor is at
-most the game's**. Otherwise the mod's files still load and its code does not run, and the
-Mods screen says why:
+The game runs a mod when the **major versions are the same** and **every function the
+mod imports is in the game** (below). A mod made for a newer minor than the game's (its
+`mod.json` `"api"`, or the SDK's `kh2_api`) is not refused for that alone: a mod built
+with a newer SDK that still uses only older functions runs, and the Mods screen warns
+that it was made for a newer API. Otherwise the mod's files still load and its code does
+not run, and the Mods screen says why:
 
-- made for a newer API: *"This mod needs a newer Kingdom Hearts II Re:Written: it was
-  made for host API 1.3, and this build has 1.0. Update the game."*
+- a function it uses that the game lacks (below).
+- made for a newer major version: *"This mod needs a newer Kingdom Hearts II
+  Re:Written: it was made for host API 2.0, and this build has 1.3. Update the game."*
 - made for an older major version: the mod must be rebuilt with the newer SDK.
+
+A newer minor's `mod.json` key that an older game does not know is left out with a
+warning, as other unknown keys are.
 
 Before a module is started, every import is checked:
 
@@ -1935,7 +2410,9 @@ bytes written by `modding/samples/make_wasm.py` (their text form is in its comme
           "cache",
           "attack",
           "models",
-          "settings"
+          "settings",
+          "save",
+          "spawn"
         ]
       }
     },
@@ -2048,13 +2525,15 @@ bytes written by `modding/samples/make_wasm.py` (their text form is in its comme
                   "enum": [
                     "toggle",
                     "choice",
-                    "number"
+                    "number",
+                    "key"
                   ]
                 },
                 "default": {
                   "type": [
                     "integer",
-                    "boolean"
+                    "boolean",
+                    "string"
                   ]
                 },
                 "choices": {
@@ -2234,15 +2713,63 @@ pub trait Mod: Sized + 'static {
     fn stop(&mut self) {}
 }
 
+/// What the game is showing (host API 1.3). A mod whose `mod.json` says
+/// `"api": "1.3"` or later is ticked on every screen. Off the field it has
+/// input, the mouse, settings, the cache, needs and logging, and the
+/// field's functions answer nothing; on the title screen and the world map
+/// its HUD is drawn and its own sound plays, elsewhere neither. Sora, the
+/// camera, models, meshes and the game's sounds by name are the field's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Screen {
+    Unknown,
+    /// The launcher's screens before the game.
+    Launcher,
+    Title,
+    WorldMap,
+    /// A room of a world, Sora on foot.
+    Field,
+    /// A cutscene played on its own (the Theater, a story scene).
+    Cutscene,
+    Ending,
+    GummiShip,
+    /// A minigame in a room (the field's functions still answer).
+    Minigame,
+    /// The next screen is loading.
+    Loading,
+}
+
+impl Screen {
+    pub fn now() -> Screen {
+        match crate::sys::screen() {
+            1 => Screen::Launcher,
+            2 => Screen::Title,
+            3 => Screen::WorldMap,
+            4 => Screen::Field,
+            5 => Screen::Cutscene,
+            6 => Screen::Ending,
+            7 => Screen::GummiShip,
+            8 => Screen::Minigame,
+            9 => Screen::Loading,
+            _ => Screen::Unknown,
+        }
+    }
+
+    /// The field or a minigame in it: the player, camera, world and enemy
+    /// functions answer, and drawing and sound reach the game.
+    pub fn in_field(self) -> bool {
+        matches!(self, Screen::Field | Screen::Minigame)
+    }
+}
+
 /// The host API version this SDK is built against (docs/modding/compatibility.md).
 /// Write it as the mod's `mod.json` `"api"`: `1` (which is 1.0, and what
 /// games from before minor versions read too) or `"1.N"` once a mod uses
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 2;
+pub const API_MINOR: u32 = 3;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.1";
+pub const API: &str = "1.3";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -2401,6 +2928,16 @@ pub mod events {
         Field {
             running: bool,
         },
+        /// One hit as it landed (host API 1.3): its damage (0 for none),
+        /// who was struck and who struck, where (field units), and whether
+        /// it was guarded. Hits on Sora, the party and the room's enemies.
+        Hit {
+            damage: i32,
+            target: Who,
+            attacker: Who,
+            at: crate::Vec3,
+            guarded: bool,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -2409,6 +2946,31 @@ pub mod events {
             c: i32,
             xyzw: [f32; 4],
         },
+    }
+
+    /// Who struck or was struck in an [`Event::Hit`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Who {
+        Sora,
+        /// A party member: 0 Donald, 1 Goofy, 2 a world's guest.
+        Party(u8),
+        /// An enemy, by its id (as `enemies::all()` gives it).
+        Enemy(u32),
+        /// A code mod's own attack (`attack::sphere`).
+        Mod,
+        Unknown,
+    }
+
+    impl Who {
+        fn of(n: i32) -> Who {
+            match n {
+                -1 => Who::Sora,
+                -31..=-2 => Who::Party((-2 - n) as u8),
+                -32 => Who::Mod,
+                -100 => Who::Unknown,
+                n => Who::Enemy(n as u32),
+            }
+        }
     }
 
     /// Takes the next event, oldest first.
@@ -2437,6 +2999,13 @@ pub mod events {
             4 => Event::PlayerKo,
             5 => Event::EnemyDefeated { enemy: bb as u32 },
             6 => Event::Field { running: a != 0 },
+            7 => Event::Hit {
+                damage: a,
+                target: Who::of(bb),
+                attacker: Who::of(c),
+                at: [f(16), f(20), f(24)],
+                guarded: f(28) != 0.,
+            },
             _ => Event::Other {
                 kind,
                 a,
@@ -2507,6 +3076,22 @@ pub mod input {
     /// runs (menus get it back), until `capture_mouse(false)`. Host API 1.1.
     pub fn capture_mouse(on: bool) {
         crate::sys::mouse_capture(on as i32)
+    }
+
+    /// Where the pointer is on the HUD canvas (the space of
+    /// `hud::canvas()`, as `hud::rect` draws), None while it is outside the
+    /// window or held by `capture_mouse`. Clicks are the keys
+    /// `Key::MouseLeft`, `MouseRight`, `MouseMiddle`. Host API 1.3.
+    pub fn mouse_position() -> Option<(f32, f32)> {
+        let mut p = [0f32; 2];
+        // SAFETY: two writable floats.
+        (unsafe { crate::sys::mouse_position(p.as_mut_ptr()) } == 1).then_some((p[0], p[1]))
+    }
+
+    /// How far the wheel turned since the last tick, in lines (up
+    /// positive). Host API 1.3.
+    pub fn mouse_wheel() -> f32 {
+        crate::sys::mouse_wheel()
     }
 
     /// Held this tick.
@@ -3024,6 +3609,24 @@ pub mod sound {
             };
             (id > 0).then_some(Sound(id))
         }
+        /// A `.wav` (8, 16, 24 or 32-bit PCM, or 32-bit float) or `.ogg` (Ogg
+        /// Vorbis) file's bytes, decoded by the game (host API 1.3): mono or
+        /// stereo, 8,000 to 96,000 Hz, up to ten minutes. `looped`: a loop
+        /// from frame to frame (end exclusive). Returns the clip and its
+        /// length in frames, or None for a file the game cannot read (the
+        /// log says why) or past the clip limits. Decoding takes time (a
+        /// few milliseconds a second of Vorbis): load in `init`, or ask for
+        /// a long tick first (`tick_budget`).
+        pub fn load(file: &[u8], looped: Option<(u32, u32)>) -> Option<(Sound, u32)> {
+            let (a, b) = looped.map_or((-1, -1), |(a, b)| (a as i32, b as i32));
+            let mut info = [0i32; 3];
+            // SAFETY: the file's bytes are readable; three writable i32.
+            let id = unsafe {
+                crate::sys::sound_load(file.as_ptr(), file.len() as i32, a, b, info.as_mut_ptr())
+            };
+            (id > 0).then_some((Sound(id), info[2].max(0) as u32))
+        }
+
         /// `gain` 1 as recorded; `pitch` 1 as recorded; `pan` -1 left .. 1 right.
         pub fn play(self, gain: f32, pitch: f32, pan: f32) -> Voice {
             Voice(crate::sys::sound_play(self.0, gain, pitch, pan))
@@ -3034,6 +3637,31 @@ pub mod sound {
         pub fn stop(self) {
             crate::sys::sound_stop(self.0)
         }
+    }
+
+    /// Plays one of the game's own sounds by name (host API 1.3), e.g.
+    /// `"decide"`, `"cursor"`, `"cannot"`, `"chest_open"`: [`game_names`]
+    /// lists them. None for a name the game does not have. `"save_point"`
+    /// loops until its voice is stopped.
+    pub fn play_game(name: &str, gain: f32, pitch: f32, pan: f32) -> Option<Voice> {
+        // SAFETY: the name's bytes are readable.
+        let v =
+            unsafe { crate::sys::sound_game(name.as_ptr(), name.len() as i32, gain, pitch, pan) };
+        (v > 0).then_some(Voice(v))
+    }
+
+    /// The names [`play_game`] takes, in the game's order.
+    pub fn game_names() -> Vec<String> {
+        let mut names = Vec::new();
+        let mut buf = [0u8; 64];
+        // SAFETY: a writable buffer of its length.
+        while let n @ 0.. = unsafe {
+            crate::sys::sound_game_name(names.len() as i32, buf.as_mut_ptr(), buf.len() as i32)
+        } {
+            let n = (n as usize).min(buf.len());
+            names.push(String::from_utf8_lossy(&buf[..n]).into_owned());
+        }
+        names
     }
 
     /// Adds stereo frames (interleaved, -1..1) to the mod's stream; returns
@@ -3420,6 +4048,10 @@ pub mod mesh {
     /// Draw in front of the room: a first-person weapon never sinks into a
     /// wall it is held against (and takes no fog).
     pub const FRONT: i32 = 1;
+    /// Lit by the area's light where it stands, as the game's characters
+    /// are (a warm room warms it). Add it to [`FRONT`] or use it alone.
+    /// Host API 1.3.
+    pub const LIT: i32 = 2;
 
     impl Mesh {
         /// `indices`: three for each triangle. `picture`: width, height and
@@ -3574,6 +4206,58 @@ pub mod model {
         }
     }
 
+    /// [`play`] flags: the motion loops (past its end it goes round from
+    /// its loop frame; else it holds its last frame).
+    pub const LOOP: i32 = 1;
+    /// [`play`] flags: lit by the area's light, as the game's characters.
+    pub const LIT: i32 = 2;
+
+    /// Draws `name` this tick posed in its own motion `motion` (the slot in
+    /// `obj/<name>.mset`), `time` ticks in (60 a second), with `flags`
+    /// [`LOOP`] and/or [`LIT`]. Its root's own move is taken out: the model
+    /// stays where `transform` puts it. Until the motion is read (a few
+    /// frames) it stands in its bind pose. Host API 1.3.
+    pub fn play(
+        name: &str,
+        transform: &Mat4,
+        motion: u32,
+        time: f32,
+        flags: i32,
+    ) -> Result<(), Error> {
+        // SAFETY: the name's bytes and 16 floats are readable.
+        let r = unsafe {
+            crate::sys::model_play(
+                name.as_ptr(),
+                name.len() as i32,
+                transform.as_ptr(),
+                motion as i32,
+                time,
+                flags,
+            )
+        };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// How long motion `motion` of `name` is, in ticks: `Ok(Some(n))`;
+    /// `Ok(None)` while it is being read (asking starts the read);
+    /// `Err(Error::Missing)` when the model has no such motion. Host API
+    /// 1.3.
+    pub fn motion_length(name: &str, motion: u32) -> Result<Option<u32>, Error> {
+        // SAFETY: the name's bytes are readable.
+        let r = unsafe {
+            crate::sys::model_motion_length(name.as_ptr(), name.len() as i32, motion as i32)
+        };
+        match r {
+            0 => Ok(None),
+            n if n > 0 => Ok(Some(n as u32)),
+            e => Err(Error::of(e as i64)),
+        }
+    }
+
     /// A transform from a place, a yaw (radians about +Y, 0 facing +Z as
     /// the player's) and a uniform scale.
     pub fn place(position: Vec3, yaw: f32, scale: f32) -> Mat4 {
@@ -3599,7 +4283,6 @@ pub mod model {
     }
 }
 
-/// Everything a mod usually needs: `use kh2mod::prelude::*;`.
 /// The mod's settings pages (`mod.json` `"settings"`; needs the
 /// `"settings"` permission, host API 1.1): the values the player chose in
 /// the camp menu's Abilities screen, by `"<page>.<option>"`. Read them each
@@ -3616,6 +4299,31 @@ pub mod settings {
     /// A toggle (or any option) is not 0; false when there is no such option.
     pub fn on(id: &str) -> bool {
         get(id).is_some_and(|v| v != 0)
+    }
+
+    /// A `"key"` option's pad buttons are `PAD` + the button's number
+    /// (`input::Button as i32`); keys and mouse buttons are their
+    /// `input::Key` codes; 0 is none. Host API 1.3.
+    pub const PAD: i32 = 100;
+
+    /// The key or pad button a `"key"` option holds is held this tick
+    /// (also needs the `"input"` permission). Host API 1.3.
+    pub fn key_down(id: &str) -> bool {
+        match get(id) {
+            Some(v @ 1..=93) => crate::sys::key_down(v) != 0,
+            Some(v @ PAD..=115) => crate::sys::pad_down(v - PAD) != 0,
+            _ => false,
+        }
+    }
+
+    /// The key or pad button a `"key"` option holds went down this tick
+    /// (also needs the `"input"` permission). Host API 1.3.
+    pub fn key_pressed(id: &str) -> bool {
+        match get(id) {
+            Some(v @ 1..=93) => crate::sys::key_pressed(v) != 0,
+            Some(v @ PAD..=115) => crate::sys::pad_pressed(v - PAD) != 0,
+            _ => false,
+        }
     }
 
     /// A choice's `"value"` (its title when it has none); None when it is
@@ -3639,11 +4347,170 @@ pub mod settings {
     }
 }
 
+/// Everything a mod usually needs: `use kh2mod::prelude::*;`. Every
+/// module of the API is here by name (`camera::look_at(..)`,
+/// `mesh::Mesh::new(..)`), so a mod rarely needs another `use kh2mod::..`.
+/// The game's item and ability names (no permission, host API 1.3), as the
+/// player's own install has them (its English text): a mod names a
+/// "Potion" or "Combo Plus" instead of keeping the game's numbers. The
+/// names are read once the field first runs; before that these answer
+/// None. Abilities are items: an ability slot's number (without
+/// `save::EQUIPPED`) is its item number.
+pub mod names {
+    /// Item category of an ability ([`kind`]).
+    pub const ABILITY: u8 = 0x13;
+
+    /// Item `id`'s name ("Potion").
+    pub fn item(id: u16) -> Option<String> {
+        let mut buf = [0u8; 128];
+        // SAFETY: a writable buffer of its length.
+        let n = unsafe { crate::sys::item_name(id as i32, buf.as_mut_ptr(), buf.len() as i32) };
+        (n >= 0).then(|| String::from_utf8_lossy(&buf[..(n as usize).min(128)]).into_owned())
+    }
+
+    /// The item number of a name, ignoring case ("potion"); None for a
+    /// name the game does not have.
+    pub fn find(name: &str) -> Option<u16> {
+        // SAFETY: the name's bytes are readable.
+        let n = unsafe { crate::sys::item_find(name.as_ptr(), name.len() as i32) };
+        (n >= 0).then_some(n as u16)
+    }
+
+    /// Item `id`'s category (0 consumable, ..., [`ABILITY`]).
+    pub fn kind(id: u16) -> Option<u8> {
+        let n = crate::sys::item_kind(id as i32);
+        (n >= 0).then_some(n as u8)
+    }
+
+    /// The ability's name for an ability slot's value (equipped or not).
+    pub fn ability(slot_value: u16) -> Option<String> {
+        item(slot_value & 0x7fff)
+    }
+}
+
+/// The game's own enemies brought into the room (permission `spawn`, host
+/// API 1.3). A kind is the enemy's model name (its `obj/` name); [`kinds`]
+/// lists those the game can make. A brought enemy fights as the room's own
+/// do (it comes in a few frames later, with its AI once made) and shows in
+/// `enemies::all()`.
+pub mod spawn {
+    use crate::{Error, Vec3};
+
+    /// The kinds the game can bring in, in its table's order.
+    pub fn kinds() -> Vec<String> {
+        let n = crate::sys::enemy_kind_count().max(0);
+        let mut buf = [0u8; 64];
+        (0..n)
+            .filter_map(|i| {
+                // SAFETY: a writable buffer of its length.
+                let len =
+                    unsafe { crate::sys::enemy_kind_name(i, buf.as_mut_ptr(), buf.len() as i32) };
+                (len >= 0)
+                    .then(|| String::from_utf8_lossy(&buf[..(len as usize).min(64)]).into_owned())
+            })
+            .collect()
+    }
+
+    /// Brings one enemy of `kind` in at `at` (field units), facing `yaw`.
+    /// Taken while the field runs; up to 4 a tick, 24 of the mods' at once.
+    pub fn enemy(kind: &str, at: Vec3, yaw: f32) -> Result<(), Error> {
+        // SAFETY: the name's bytes are readable.
+        let r = unsafe {
+            crate::sys::enemy_spawn(kind.as_ptr(), kind.len() as i32, at[0], at[1], at[2], yaw)
+        };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// The game's progress (permission `save`, host API 1.3): munny, the item
+/// stock, Sora's ability slots, the Drive gauge and story flags. Reads work
+/// in the field; changes are taken while the field runs (not in a menu or a
+/// load) and applied after the tick. A save the player makes afterwards
+/// keeps them, so the Mods screen warns about this permission. `Err(None)`
+/// is "not now" (off the field, a menu, a room without that state).
+pub mod save {
+    use crate::Error;
+
+    fn done(r: i32) -> Result<(), Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Munny; None in a room with no battle state.
+    pub fn munny() -> Option<u32> {
+        let n = crate::sys::munny();
+        (n >= 0).then_some(n as u32)
+    }
+    /// Sets munny (kept to 0..999,999).
+    pub fn set_munny(n: u32) -> Result<(), Error> {
+        done(crate::sys::munny_set(n.min(i32::MAX as u32) as i32))
+    }
+    /// How many of item `id` (the game's item number) the stock holds.
+    pub fn item_count(id: u16) -> Option<u8> {
+        let n = crate::sys::item_count(id as i32);
+        (n >= 0).then_some(n as u8)
+    }
+    /// Sets how many of item `id` the stock holds (0..99; 0 takes it out).
+    pub fn set_item(id: u16, count: u8) -> Result<(), Error> {
+        done(crate::sys::item_set(id as i32, count as i32))
+    }
+    /// Sora's 80 ability slots: the ability number, [`EQUIPPED`] set when
+    /// it is equipped, 0 for an empty slot.
+    pub fn ability_slots() -> Option<Vec<u16>> {
+        let mut out = vec![0u16; 80];
+        // SAFETY: 80 writable u16.
+        let n = unsafe { crate::sys::ability_slots(out.as_mut_ptr(), out.len() as i32) };
+        (n >= 0).then(|| {
+            out.truncate(n as usize);
+            out
+        })
+    }
+    /// An ability slot's bit for "equipped".
+    pub const EQUIPPED: u16 = 0x8000;
+    /// Writes ability slot `index` (0..80); Sora's abilities are rebuilt
+    /// from the slots, as when the camp menu closes.
+    pub fn set_ability_slot(index: u8, value: u16) -> Result<(), Error> {
+        done(crate::sys::ability_slot_set(index as i32, value as i32))
+    }
+    /// The Drive gauge: (the part of a bar filled, full bars, bars).
+    pub fn drive_gauge() -> Option<(u8, u8, u8)> {
+        let mut d = [0i32; 3];
+        // SAFETY: three writable i32.
+        (unsafe { crate::sys::drive_gauge(d.as_mut_ptr()) } == 1)
+            .then_some((d[0] as u8, d[1] as u8, d[2] as u8))
+    }
+    /// Sets the gauge's full bars and its bars (`level` <= `max` <= 9).
+    pub fn set_drive_gauge(level: u8, max: u8) -> Result<(), Error> {
+        done(crate::sys::drive_gauge_set(level as i32, max as i32))
+    }
+    /// A story flag (the game's flag number); None without an area.
+    pub fn story_flag(flag: u32) -> Option<bool> {
+        match crate::sys::story_flag(flag as i32) {
+            n if n < 0 => None,
+            n => Some(n != 0),
+        }
+    }
+    /// Sets (its script runs, as when the game sets it) or clears a story
+    /// flag. Changing the story can leave a world in a state the game never
+    /// reaches by itself: change only flags you know.
+    pub fn set_story_flag(flag: u32, on: bool) -> Result<(), Error> {
+        done(crate::sys::story_flag_set(flag as i32, on as i32))
+    }
+}
+
 pub mod prelude {
-    pub use crate::events::{self, Event};
+    pub use crate::events::{self, Event, Who};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
-        Color, Field, Mat4, Mod, Vec3, attack, export_mod, hud, log, model, player, settings,
+        Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, enemies, export_mod,
+        hud, log, mesh, model, names, needs, player, save, settings, sound, spawn, world,
     };
 }
 ```
@@ -3663,6 +4530,14 @@ unsafe extern "C" {
     pub safe fn api_version() -> i32;
     pub fn log(level: i32, ptr: *const u8, len: i32);
     pub safe fn tick_count() -> i64;
+    /// 1.3
+    pub safe fn screen() -> i32;
+    /// 1.3
+    pub fn item_name(id: i32, out: *mut u8, cap: i32) -> i32;
+    /// 1.3
+    pub fn item_find(name: *const u8, len: i32) -> i32;
+    /// 1.3
+    pub safe fn item_kind(id: i32) -> i32;
     pub safe fn field_state() -> i32;
     pub fn event_next(out: *mut u8) -> i32;
     pub safe fn random_seed() -> i64;
@@ -3682,6 +4557,10 @@ unsafe extern "C" {
     pub safe fn binding_pressed(handle: i32) -> i32;
     pub fn mouse_delta(out: *mut f32) -> i32;
     pub safe fn mouse_capture(on: i32);
+    /// 1.3
+    pub fn mouse_position(out: *mut f32) -> i32;
+    /// 1.3
+    pub safe fn mouse_wheel() -> f32;
 
     // player
     pub safe fn player_present() -> i32;
@@ -3757,8 +4636,20 @@ unsafe extern "C" {
         loop_start: i32,
         loop_end: i32,
     ) -> i32;
+    /// 1.3
+    pub fn sound_load(
+        file: *const u8,
+        len: i32,
+        loop_start: i32,
+        loop_end: i32,
+        info: *mut i32,
+    ) -> i32;
     pub safe fn sound_play(id: i32, gain: f32, pitch: f32, pan: f32) -> i32;
     pub safe fn sound_stop(voice: i32);
+    /// 1.3
+    pub fn sound_game(name: *const u8, name_len: i32, gain: f32, pitch: f32, pan: f32) -> i32;
+    /// 1.3
+    pub fn sound_game_name(index: i32, out: *mut u8, cap: i32) -> i32;
     pub fn stream_push(samples: *const f32, frames: i32) -> i32;
     pub safe fn stream_queued() -> i32;
 
@@ -3805,6 +4696,17 @@ unsafe extern "C" {
 
     // models
     pub fn model_show(name: *const u8, len: i32, matrix: *const f32) -> i32;
+    /// 1.3
+    pub fn model_play(
+        name: *const u8,
+        name_len: i32,
+        matrix: *const f32,
+        motion: i32,
+        time: f32,
+        flags: i32,
+    ) -> i32;
+    /// 1.3
+    pub fn model_motion_length(name: *const u8, name_len: i32, motion: i32) -> i32;
     pub fn model_bounds(name: *const u8, len: i32, out: *mut f32) -> i32;
     pub fn mesh_create(
         vertices: *const u8,
@@ -3820,6 +4722,32 @@ unsafe extern "C" {
     pub fn mesh_show(id: i32, matrix: *const f32, flags: i32) -> i32;
 
     // settings
+    /// 1.3
+    pub safe fn enemy_kind_count() -> i32;
+    /// 1.3
+    pub fn enemy_kind_name(index: i32, out: *mut u8, cap: i32) -> i32;
+    /// 1.3
+    pub fn enemy_spawn(name: *const u8, len: i32, x: f32, y: f32, z: f32, yaw: f32) -> i32;
+    /// 1.3
+    pub safe fn munny() -> i32;
+    /// 1.3
+    pub safe fn munny_set(n: i32) -> i32;
+    /// 1.3
+    pub safe fn item_count(id: i32) -> i32;
+    /// 1.3
+    pub safe fn item_set(id: i32, count: i32) -> i32;
+    /// 1.3
+    pub fn ability_slots(out: *mut u16, cap: i32) -> i32;
+    /// 1.3
+    pub safe fn ability_slot_set(index: i32, value: i32) -> i32;
+    /// 1.3
+    pub fn drive_gauge(out: *mut i32) -> i32;
+    /// 1.3
+    pub safe fn drive_gauge_set(level: i32, max: i32) -> i32;
+    /// 1.3
+    pub safe fn story_flag(flag: i32) -> i32;
+    /// 1.3
+    pub safe fn story_flag_set(flag: i32, on: i32) -> i32;
     pub fn settings_get(id: *const u8, len: i32) -> i32;
     pub fn settings_text(id: *const u8, len: i32, out: *mut u8, cap: i32) -> i32;
 }

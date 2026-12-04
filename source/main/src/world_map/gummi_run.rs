@@ -96,9 +96,9 @@ pub(super) fn open_gummi_result(
     ));
 }
 
-/// The Gummi menu for one tick; true while it is up. [Not built] The leave
-/// window (0x4ab0) isn't drawn, so World Map returns at once; ship select
-/// and the editor end the run as the route did before.
+/// The Gummi menu for one tick; true while it is up. World Map asks in the
+/// leave window (0x4ab0) first. [Not built] Ship select and the editor end
+/// the run as the route did before.
 pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
     // [Tour aid] KH2RW_GUMMI_KEYS=<tick>:<pad bits>,...: pressed then.
     let extra = visual::env::var("KH2RW_GUMMI_KEYS").map_or(0, |v| {
@@ -112,25 +112,50 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
             .fold(0, |a, b| a | b)
     });
     let (pressed, repeat) = (wm.pad.pressed | extra, wm.pad.repeat | extra);
-    // Back from a flight: its result panel first (battle phase 0xe on).
-    if let Some([route, level, ex, score, medals, destroyed, rank]) = wm.gummi_return.take() {
+    // Back from a flight: its result panel first (battle phase 0xe on), or
+    // after a destroyed ship the game-over list (mode 0x34).
+    if let Some(
+        [
+            route,
+            level,
+            ex,
+            score,
+            medals,
+            destroyed,
+            rank,
+            rank_up,
+            failed,
+        ],
+    ) = wm.gummi_return.take()
+    {
         let route = route.clamp(1, 9) as u8;
+        if failed != 0 {
+            open_gummi_list(
+                wm,
+                ui,
+                visual::gummi_list::Kind::GameOver,
+                (route, level.clamp(1, 3) as u8, ex != 0),
+            );
+            return true;
+        }
         open_gummi_result(
             wm,
             ui,
             route,
             level.clamp(1, 3) as u8,
             ex != 0,
-            [score, medals, destroyed, rank, 0],
+            [score, medals, destroyed, rank, rank_up],
         );
         return true;
     }
-    // The after-clear menu (0x35): 1 retry, 2 the Gummi menu, 3 the world
-    // map (FUN_1401e17d0, FUN_140151930). [Not built] Retry needs the flight:
-    // it returns to the map.
-    if let (Some((list, route)), Some(menu)) = (wm.gummi_list.as_mut(), ui.ui.gummi_lists.as_ref())
+    // The after-clear menu (0x35) and the game-over one (0x34): 1 retry or
+    // continue, the same flight again (FUN_1401e17d0 / FUN_1401e21f0 ->
+    // FUN_1401e1630 on +3 == 1); 2 the Gummi menu, 3 the world map
+    // (FUN_140151930).
+    if let (Some((list, route, level, ex)), Some(menu)) =
+        (wm.gummi_list.as_mut(), ui.ui.gummi_lists.as_ref())
     {
-        let route = *route;
+        let (route, level, ex) = (*route, *level, *ex);
         let sounds = list.tick(&menu.layout.sequences, pressed, repeat);
         wm.sounds.extend(sounds);
         if let Some(result) = list.result {
@@ -139,7 +164,13 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
                 "route":route,"result":result}),
             );
             wm.gummi_list = None;
-            if result == 2
+            if result == 1 {
+                wm.log.push(
+                    serde_json::json!({"event":"gummi_flight_start","tick":wm.tick,
+                    "route":route,"level":level,"ex":ex,"again":true}),
+                );
+                wm.flight = Some((route, level, ex));
+            } else if result == 2
                 && let Some((m, data)) = ui.ui.gummi.as_ref()
             {
                 let missions = ui
@@ -187,22 +218,14 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
                 gummi_save_write(wm, data, route, input);
             }
             // A first clear goes straight back to the map (battle phase 0x12).
-            if !first
-                && let (Some(menu), Some((_, data))) =
-                    (ui.ui.gummi_lists.as_ref(), ui.ui.gummi.as_ref())
-            {
-                let kind = visual::gummi_list::Kind::AfterClear;
-                let texts = kind.texts().map(|id| {
-                    data.texts
-                        .get(&id)
-                        .cloned()
-                        .unwrap_or_else(|| ui.ui.message(id))
-                });
-                let list = visual::gummi_list::ListMenu::new(&menu.layout.sequences, texts);
-                wm.log
-                    .push(serde_json::json!({"event":"gummi_list_open","tick":wm.tick,
-                    "route":route}));
-                wm.gummi_list = Some((list, route));
+            if !first {
+                let (level, ex, _) = input;
+                open_gummi_list(
+                    wm,
+                    ui,
+                    visual::gummi_list::Kind::AfterClear,
+                    (route, level, ex),
+                );
             }
         }
         return true;
@@ -258,12 +281,38 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
             return true;
         }
         if choice
-            != Some(visual::gummi_menu::Choice::Top(
+            == Some(visual::gummi_menu::Choice::Top(
                 ::gummi::menu::TopChoice::WorldMap,
             ))
         {
+            // FUN_14024e4e0's Yes -> FUN_140153160: the world map area again.
+            wm.reenter = Some(route);
+        } else {
             wm.jump = Some(world_state::Target::NONE);
         }
     }
     true
+}
+
+/// Opens a three-row list (`gm_ps.2ld`) for the flight `(route, level, ex)`.
+fn open_gummi_list(
+    wm: &mut WorldMap,
+    ui: &UiRes,
+    kind: visual::gummi_list::Kind,
+    (route, level, ex): (u8, u8, bool),
+) {
+    let (Some(menu), Some((_, data))) = (ui.ui.gummi_lists.as_ref(), ui.ui.gummi.as_ref()) else {
+        return;
+    };
+    let texts = kind.texts().map(|id| {
+        data.texts
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| ui.ui.message(id))
+    });
+    let list = visual::gummi_list::ListMenu::new(&menu.layout.sequences, texts);
+    wm.log
+        .push(serde_json::json!({"event":"gummi_list_open","tick":wm.tick,
+        "route":route,"kind":format!("{kind:?}")}));
+    wm.gummi_list = Some((list, route, level, ex));
 }

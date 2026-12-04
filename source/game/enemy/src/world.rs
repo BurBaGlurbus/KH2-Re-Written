@@ -286,6 +286,10 @@ pub struct Teamwork {
     pub medals: Medals,
     /// Signals waiting on an object's HP (the list at DAT_142a112b8).
     pub reserved: Vec<ReservedSignal>,
+    /// The floor a script set on the player's HP (1:231 on his sheet, pool
+    /// 0), which the host's damage honours: TT14_MS109 holds Roxas there
+    /// and ends on reaching it.
+    pub player_floor: Option<i32>,
     /// The mission's gauges (mission +0x250 + 0x48 n) and the signals their
     /// ends and its counts' ends raised, for the host to post.
     pub gauges: Vec<Gauge>,
@@ -992,6 +996,9 @@ pub struct Medals {
 pub struct Medal {
     pub orb: player::enemy_prizes::Orb,
     pub target: Option<ObjId>,
+    /// A given-back medal's landing (x, z): it is only shown, its count
+    /// having already moved (FUN_14040bb00 / FUN_14040b930).
+    pub back: Option<[f32; 2]>,
 }
 
 /// A light a script made (`light_create`, FUN_1403f6f80): a 0x28-byte block
@@ -1059,6 +1066,9 @@ pub const VACUUM_HANDLES: u32 = script::EXTERN_SEGMENT + 0x0900_0000;
 /// The message windows `message_open` (1:32) makes: one handle each, in
 /// order (the window is the host's).
 pub const MESSAGE_HANDLES: u32 = script::EXTERN_SEGMENT + 0x0c00_0000;
+/// The pictures `obj_show_picture` (1:285) starts: one handle each, in order
+/// (the layout task is the host's).
+pub const PICTURE_HANDLES: u32 = script::EXTERN_SEGMENT + 0x0d00_0000;
 
 /// FUN_1403f9130 (summed into an object's movement by FUN_1403b89a0): the
 /// pull of every vacuum on an object at `position` of objentry type
@@ -1429,6 +1439,8 @@ pub struct World {
     pub vacuums: Vec<Option<Vacuum>>,
     /// The message windows scripts opened (1:32), for their handles.
     pub messages_opened: u32,
+    /// The pictures scripts showed (1:285), for their handles.
+    pub pictures_shown: u32,
     /// `obj_motion_sync` (1:126, FUN_1403c8e90): (leader, follower) pairs.
     /// A follower's motion player sits on its leader's list (+0xd8 .. +0xe0,
     /// linked by +0xe8), and starts the motion its leader starts
@@ -1584,6 +1596,7 @@ impl Default for World {
             lights: Vec::new(),
             vacuums: Vec::new(),
             messages_opened: 0,
+            pictures_shown: 0,
             motion_syncs: Vec::new(),
             flares: None,
             shots: None,
@@ -2363,6 +2376,101 @@ pub struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// A word of Sora's or an object's engine handle range, as the
+    /// script's loads and the traps' reads see it: `Some` for an address in
+    /// those ranges (`Some(None)` for a word nothing answers).
+    pub fn object_word(&self, address: u32) -> Option<Option<u32>> {
+        let in_range = address
+            .checked_sub(PLAYER_HANDLE)
+            .is_some_and(|o| o < 0x1000)
+            || object_field(address).is_some();
+        in_range.then(|| self.object_word_in(address))
+    }
+
+    fn object_word_in(&self, address: u32) -> Option<u32> {
+        if let Some(offset) = address.checked_sub(PLAYER_HANDLE).filter(|o| *o < 0x1000) {
+            // An engine handle doubles as the AI object the scripts copy
+            // around (`memcpy` of the 16-byte struct): word 1 names the engine
+            // object, which here is the handle itself.
+            if offset < 16 {
+                return Some(if offset == 4 { PLAYER_HANDLE } else { 0 });
+            }
+            // Sora's damage record as a mission's OBJ_DAMAGE reads it
+            // (FUN_1403ce740): +0x14 the struck object, Sora; +0x10 the
+            // attacker. [I] The host keeps no attacker for Sora's hits, so
+            // it reads as no object, which `obj_is_player` (1:309) answers
+            // false as it would for the enemy that struck (TT04_MS107).
+            match offset.wrapping_sub(crate::damage::DAMAGE_RECORD_OFFSET) {
+                0x10 => return Some(0),
+                0x14 => return Some(PLAYER_HANDLE),
+                _ => {}
+            }
+            let sys = &self.world.player_proxy.as_ref()?.sys;
+            if (TARGET_RECORD_OFFSET..TARGET_RECORD_OFFSET + 16).contains(&offset) {
+                return Some(target_record_word(
+                    sys.target,
+                    offset - TARGET_RECORD_OFFSET,
+                ));
+            }
+            return sys.peek_word(offset);
+        }
+        if let Some((id, offset)) = object_field(address) {
+            if offset < 16 {
+                return Some(if offset == 4 { object_handle(id) } else { 0 });
+            }
+            if id != self.me.id
+                && self.world.in_list
+                && self
+                    .world
+                    .objects
+                    .get(id as usize)
+                    .is_none_or(Option::is_none)
+            {
+                return Some(0);
+            }
+            let record = offset.wrapping_sub(crate::damage::DAMAGE_RECORD_OFFSET);
+            if record == 0x10 || record == 0x14 {
+                // The damage record OBJ_DAMAGE receives (FUN_1403ce740): +0x10
+                // the attacker, +0x14 the struck object, as engine handles.
+                if record == 0x14 {
+                    return Some(object_handle(id));
+                }
+                let sys = if id == self.me.id {
+                    &self.me.sys
+                } else {
+                    &self.world.objects.get(id as usize)?.as_deref()?.sys
+                };
+                return Some(match sys.damage_attacker {
+                    None => 0,
+                    Some(crate::traps::target::PLAYER_TARGET) => PLAYER_HANDLE,
+                    Some(a) => object_handle(a),
+                });
+            }
+            if (TARGET_RECORD_OFFSET..TARGET_RECORD_OFFSET + 16).contains(&offset) {
+                let sys = if id == self.me.id {
+                    &self.me.sys
+                } else {
+                    &self.world.objects.get(id as usize)?.as_deref()?.sys
+                };
+                return Some(target_record_word(
+                    sys.target,
+                    offset - TARGET_RECORD_OFFSET,
+                ));
+            }
+            if id == self.me.id {
+                return self.me.sys.peek_word(offset);
+            }
+            return self
+                .world
+                .objects
+                .get(id as usize)?
+                .as_deref()?
+                .sys
+                .peek_word(offset);
+        }
+        None
+    }
+
     /// The object with this id: the calling object or another in the world.
     pub fn object(&mut self, id: ObjId) -> Result<&mut Object, Fault> {
         if id == self.me.id {
@@ -2573,6 +2681,7 @@ impl Ctx<'_> {
             .read_u32(handle)
             .or_else(|| self.world.static_read(handle))
             .or_else(|| self.self_handle_word(handle))
+            .or_else(|| self.object_word(handle).flatten())
     }
 
     /// Word 1 of an engine handle used as an AI object names the engine
@@ -2630,87 +2739,8 @@ impl Host for Machine<'_> {
     }
 
     fn peek(&self, address: u32) -> Option<u32> {
-        if let Some(offset) = address.checked_sub(PLAYER_HANDLE).filter(|o| *o < 0x1000) {
-            // An engine handle doubles as the AI object the scripts copy
-            // around (`memcpy` of the 16-byte struct): word 1 names the engine
-            // object, which here is the handle itself.
-            if offset < 16 {
-                return Some(if offset == 4 { PLAYER_HANDLE } else { 0 });
-            }
-            // Sora's damage record as a mission's OBJ_DAMAGE reads it
-            // (FUN_1403ce740): +0x14 the struck object, Sora; +0x10 the
-            // attacker. [I] The host keeps no attacker for Sora's hits, so
-            // it reads as no object, which `obj_is_player` (1:309) answers
-            // false as it would for the enemy that struck (TT04_MS107).
-            match offset.wrapping_sub(crate::damage::DAMAGE_RECORD_OFFSET) {
-                0x10 => return Some(0),
-                0x14 => return Some(PLAYER_HANDLE),
-                _ => {}
-            }
-            let sys = &self.ctx.world.player_proxy.as_ref()?.sys;
-            if (TARGET_RECORD_OFFSET..TARGET_RECORD_OFFSET + 16).contains(&offset) {
-                return Some(target_record_word(
-                    sys.target,
-                    offset - TARGET_RECORD_OFFSET,
-                ));
-            }
-            return sys.peek_word(offset);
-        }
-        if let Some((id, offset)) = object_field(address) {
-            if offset < 16 {
-                return Some(if offset == 4 { object_handle(id) } else { 0 });
-            }
-            if id != self.ctx.me.id
-                && self.ctx.world.in_list
-                && self
-                    .ctx
-                    .world
-                    .objects
-                    .get(id as usize)
-                    .is_none_or(Option::is_none)
-            {
-                return Some(0);
-            }
-            let record = offset.wrapping_sub(crate::damage::DAMAGE_RECORD_OFFSET);
-            if record == 0x10 || record == 0x14 {
-                // The damage record OBJ_DAMAGE receives (FUN_1403ce740): +0x10
-                // the attacker, +0x14 the struck object, as engine handles.
-                if record == 0x14 {
-                    return Some(object_handle(id));
-                }
-                let sys = if id == self.ctx.me.id {
-                    &self.ctx.me.sys
-                } else {
-                    &self.ctx.world.objects.get(id as usize)?.as_deref()?.sys
-                };
-                return Some(match sys.damage_attacker {
-                    None => 0,
-                    Some(crate::traps::target::PLAYER_TARGET) => PLAYER_HANDLE,
-                    Some(a) => object_handle(a),
-                });
-            }
-            if (TARGET_RECORD_OFFSET..TARGET_RECORD_OFFSET + 16).contains(&offset) {
-                let sys = if id == self.ctx.me.id {
-                    &self.ctx.me.sys
-                } else {
-                    &self.ctx.world.objects.get(id as usize)?.as_deref()?.sys
-                };
-                return Some(target_record_word(
-                    sys.target,
-                    offset - TARGET_RECORD_OFFSET,
-                ));
-            }
-            if id == self.ctx.me.id {
-                return self.ctx.me.sys.peek_word(offset);
-            }
-            return self
-                .ctx
-                .world
-                .objects
-                .get(id as usize)?
-                .as_deref()?
-                .sys
-                .peek_word(offset);
+        if let Some(word) = self.ctx.object_word(address) {
+            return word;
         }
         // Trigger 16's third argument is the effect FUN_1402c6b30 made, which
         // B_EX390 copies as an AI object: the word at +4 names an object. [I]
@@ -2858,6 +2888,47 @@ pub struct MissionState {
     /// World events `trap_worldflag_set` asked for (FUN_14041dcc0), for the
     /// host to mark (save+0x4038) and queue.
     pub world_events: Vec<u8>,
+    /// The save record edits the area's world scripts ask for, for the host
+    /// to carry out (natives 0:95..0:99).
+    pub save_calls: Vec<SaveCall>,
+}
+
+/// A party record a script holds (`trap_saveram_get_partram`, 0:61): the
+/// handle is this plus the character id it asked for.
+pub const PARTRAM_HANDLES: u32 = script::EXTERN_SEGMENT + 0x0e00_0000;
+
+/// A save edit a script asked for. `character` is the id the script gave
+/// 0:61; the host maps it to its record (FUN_1403a14e0 -> FUN_1403e60c0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveCall {
+    /// 0:95 FUN_14041e7a0: record +0xe, the level-up ability column
+    /// (Day 3's `tt_leveluptype`).
+    LevelUpType { character: u8, column: u8 },
+    /// 0:96 FUN_14041e7c0, 0:92 FUN_14041e740, 0:93 FUN_14041e760, 0:94
+    /// FUN_14041e780: the record's byte at `at` raised by `n` (+8 the AP,
+    /// +9 Strength, +0xa Magic, +0xb Defense bonus).
+    AddStat { character: u8, at: u8, n: u8 },
+    /// 0:75 FUN_14041def0 (`saveram_set_weapon`): record +0 and +2, the
+    /// weapon and the second weapon (TT04's Struggle weapon pick).
+    SetWeapon {
+        character: u8,
+        weapon: u16,
+        second: u16,
+    },
+    /// 0:97 FUN_14041e8d0: with `from` 100 one of the item's stock goes
+    /// (FUN_1403c4a40); otherwise the item leaves character `from`'s item
+    /// slots (the last slot holding it is emptied).
+    ItemReduce { item: u16, from: u32 },
+    /// 0:98 FUN_14041df40: the ability (equipped) into the first free slot
+    /// of form record `form` (FUN_1403a1410 -> FUN_1403a1680).
+    FormAbility { form: u8, ability: u16 },
+    /// 0:99 FUN_14041e7e0: the ability into the first free slot of the
+    /// record, equipped when asked (FUN_1403a1330).
+    AddAbility {
+        character: u8,
+        ability: u16,
+        equip: bool,
+    },
 }
 
 /// FUN_1403e1840: a trigger runs on a throw-away thread, with the object's

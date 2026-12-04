@@ -45,6 +45,9 @@ pub const CHEST: u32 = 0xffff_0300;
 pub const SHOP: u32 = 0xffff_0400;
 /// Command 0x37 "Save" (exec 0x37).
 const SAVE_COMMAND: u16 = 0x37;
+/// FUN_1403a89a0's mission signal: a reaction command was taken, its id
+/// the argument (FUN_1403aabe0(0x1f, id)).
+const COMMAND_TAKEN: i32 = 0x1f;
 /// Effect owners of the save points' glow (element 1, started with the
 /// object, FUN_140418e30) and of the pulse while Save heals (element 2 with
 /// se000 #29, FUN_140418a00).
@@ -245,6 +248,23 @@ pub struct State {
     /// The deck row (0..3) picked while an enemy's script held the decks
     /// ([`enemy_deck`]); carried out on the next tick.
     pub deck_pick: Option<usize>,
+    /// mgr+0xbe4: the command groups a script locked (bit g locks the
+    /// commands whose `cmd` +0x2e is g). The manager's set-up
+    /// (FUN_1403f27d0) clears it, so it starts clear with each room.
+    pub group_lock: u32,
+    /// The command manager's input is off (mgr+0x24 bit 0 set, +0xc30 bit
+    /// 0 clear: FUN_1403fd4c0 / FUN_1403fd5a0): no Triangle press and no
+    /// command menu update (FUN_1403fd690 skips FUN_1403dd280).
+    pub input_off: bool,
+    /// The HUD's layers are off (`event_layer_off`, FUN_1403ac280: the
+    /// command menu, the gauges and layers 7..10).
+    pub layers_off: bool,
+    /// The command menu's +0x24 bit 4: its set-up (FUN_1403b26b0) sets it
+    /// when no consumable has been obtained yet (save +0x36e8 empty), and
+    /// `command_enable_item` (1:322) clears it. While it is set, or the list
+    /// is still empty, the Items row is the blank command 0x68
+    /// (FUN_1403b27c0 in FUN_1403f36c0).
+    pub items_locked: bool,
 }
 
 impl Default for State {
@@ -264,6 +284,10 @@ impl Default for State {
             pulse: false,
             request_made: false,
             deck_pick: None,
+            group_lock: 0,
+            input_off: false,
+            layers_off: false,
+            items_locked: false,
         }
     }
 }
@@ -271,6 +295,42 @@ impl Default for State {
 /// The menu's record numbers for an enemy's deck rows (a party limit's
 /// special rows start at 100).
 pub const ENEMY_DECK: usize = 200;
+
+/// No consumable has been obtained yet: the save's list at +0x36e8 is empty
+/// (`DAT_1409acf98`, FUN_1403c47a0 fills it).
+/// [Rewrite] Some of the rewrite's grants (prize pickups, the sandbox's
+/// unlocks, made saves) fill the stock or Sora's item slots without the
+/// list, so a consumable held counts as one obtained.
+pub fn no_consumable_yet(game: &Game) -> bool {
+    if game.save.base.u16_at(save::state::FIRST_CONSUMABLES) != 0 {
+        return false;
+    }
+    let Some(items) = game.items.as_ref() else {
+        return true;
+    };
+    !game.save.items.iter().any(|r| {
+        r.kind == 0
+            && (items.stock.get(&r.id).is_some_and(|&n| n > 0) || items.slots.contains(&r.id))
+    })
+}
+
+/// FUN_1403b27c0: the Items row is the blank command 0x68 while the menu's
+/// bit 4 is set or no consumable has been obtained.
+pub fn items_blank(game: &Game) -> bool {
+    game.reaction.items_locked || no_consumable_yet(game)
+}
+
+/// FUN_1403f29c0 in FUN_140401d60: a command whose group (+0x2e, not 0)
+/// is locked shows dimmed (5) and cannot be used.
+pub fn group_locked(game: &Game, cmd: u16) -> bool {
+    let lock = game.reaction.group_lock;
+    lock != 0
+        && game
+            .reaction_commands
+            .as_ref()
+            .and_then(|c| c.rows.get(&cmd))
+            .is_some_and(|r| r.group != 0 && lock >> (r.group & 0x1f) & 1 != 0)
+}
 
 /// The deck rows a battle actor's script holds (`command_override_top`,
 /// FUN_1403b2910 → the manager's records 3..6, its object the target):
@@ -300,6 +360,41 @@ pub fn enemy_record(actors: &[GalleryActor], record: usize) -> Option<(u32, u16)
 pub const ENEMY_RECORD: usize = 100;
 
 impl State {
+    /// A script's switch of the HUD and the menu: `event_layer_off` (1:354:
+    /// FUN_1403ac280 hides the HUD's layers, FUN_1403fd4c0 turns the
+    /// manager's input off), `event_layer_on` (1:356: FUN_1403fd520 and
+    /// FUN_1403ac2a0, the reverse), `command_enable` (1:334: Sora's
+    /// manager's input on, FUN_1403fd5f0 inline) and `command_enable_item`
+    /// (1:322: the command menu's bit 4 clear, FUN_140430130).
+    pub fn switch_menu(&mut self, name: &str) {
+        match name {
+            "event_layer_off" => {
+                self.layers_off = true;
+                self.input_off = true;
+            }
+            "event_layer_on" => {
+                self.layers_off = false;
+                self.input_off = false;
+            }
+            "command_enable" => self.input_off = false,
+            "command_enable_item" => self.items_locked = false,
+            _ => {}
+        }
+    }
+
+    /// 1:365 (FUN_140430230): `lock` sets bit `group`; 1:366
+    /// (FUN_140430250) clears it, or every bit for group 0.
+    pub fn lock_group(&mut self, lock: bool, group: u32) {
+        let bit = 1u32 << (group & 0x1f);
+        if lock {
+            self.group_lock |= bit;
+        } else if group == 0 {
+            self.group_lock = 0;
+        } else {
+            self.group_lock &= !bit;
+        }
+    }
+
     /// The press this tick if it took `command` from `source`.
     pub fn pressed(&self, source: rc::Source) -> Option<u16> {
         self.press.filter(|p| p.source == source).map(|p| p.command)
@@ -696,7 +791,10 @@ pub fn tick(
     // (sora_capture.rs).
     let press = rc::press(
         &mut state.slot,
-        rc::Manager::default(),
+        rc::Manager {
+            no_input: state.input_off,
+            ..Default::default()
+        },
         triangle,
         row.as_ref(),
         |row| {
@@ -731,6 +829,12 @@ pub fn tick(
             // (FUN_14040a500), so nothing is left to hold.
             if (CHEST..CHEST + 0x100).contains(&c.target.owner) {
                 state.hold = None;
+            }
+            // FUN_1403a89a0 raises signal 0x1f with the command's id.
+            if command != 0 {
+                game.world_signals
+                    .mission_signals
+                    .push((COMMAND_TAKEN, i32::from(command)));
             }
             // FUN_1403a8b10: the command's use count.
             if let Some(&counter) = commands.counters.get(&command) {
@@ -965,6 +1069,7 @@ fn inputs(
             .partner_command(&game.clips)
             .zip(state.captor),
         no_shapes: game.limits.party_limit.is_some(),
+        group_lock: state.group_lock,
         ..Default::default()
     };
     let sora_target = rc::Target {
@@ -1179,7 +1284,7 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
                     .is_some_and(|r| player::limit_form::LIMITS.contains(&r.command));
             form || game.tours.deck && deck_tour::reaction(tick)
                 || game.tours.limit && limit_tour::reaction(tick)
-                || super::guest_limit_tour::reaction(tick)
+                || super::guest_limit_tour::reaction(game, tick)
         }
         rc::Source::Offered if c.target.owner == SUMMON => {
             game.tours.summon && summon_tour::mash(tick)
@@ -1193,8 +1298,13 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
             enemy_battle_tour::reaction_press(tick)
         }
         rc::Source::Offered => game.unattended.autoplay.is_some(),
+        // `KH2RW_TALK_PRESS=<tick>,...` [Test]: the ticks the autoplay
+        // takes Talk on instead (a talk room's tutorial can hold tick 60).
         rc::Source::Shape if c.target.owner == TALK => {
-            game.unattended.autoplay.is_some() && AUTOPLAY_TALK.contains(&tick)
+            game.unattended.autoplay.is_some()
+                && visual::env::var("KH2RW_TALK_PRESS").map_or(AUTOPLAY_TALK.contains(&tick), |v| {
+                    v.split(',').any(|t| t.trim().parse() == Ok(tick))
+                })
         }
         // The area tour takes every reaction command an enemy offers.
         rc::Source::Shape if game.tours.enemy_battle && enemy_battle_tour::presses_reactions() => {

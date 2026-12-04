@@ -4,7 +4,7 @@
 //! in [`super::service`]; each answer here that stands in for one says so.
 
 use crate::script::{Fault, Memory, Slot};
-use crate::world::{Ctx, TrapFn, status};
+use crate::world::{Ctx, PARTRAM_HANDLES, SaveCall, TrapFn, status};
 
 type Args = [Slot; 16];
 
@@ -17,6 +17,16 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (0, 70) => progress_is_second,
         (0, 73) => menuflag_reset,
         (0, 89) => menuflag_check,
+        (0, 61) => saveram_get_partram,
+        (0, 95) => partram_set_levelup_type,
+        (0, 75) => saveram_set_weapon,
+        (0, 92) => partram_add::<9>,
+        (0, 93) => partram_add::<0xa>,
+        (0, 94) => partram_add::<0xb>,
+        (0, 96) => partram_add::<8>,
+        (0, 97) => item_reduce,
+        (0, 98) => saveram_set_form_ability,
+        (0, 99) => partram_add_ability,
         (0, 84) => vector_angle,
         (1, 144) => obj_serial,
         (1, 154) => secure_mode_start,
@@ -27,13 +37,12 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 239) => is_unit_active,
         (1, 245) => target_clear_before_player,
         (1, 264) => secure_mode_end,
-        (1, 338) => answer_zero,
         (1, 350) => close_pete_curtain,
         (1, 351) => open_pete_curtain,
-        (1, 361) => answer_zero,
         (2, 26) => attack_exec_reflect,
         (2, 31) => attack_dup,
-        (2, 32) | (2, 33) => answer_zero,
+        (2, 32) => damage_blow::<0>,
+        (2, 33) => damage_blow::<1>,
         (2, 93) => damage_is_normal,
         (6, 61) => obj_is_hook,
         (10, 24) | (10, 38) | (10, 50) => answer_zero,
@@ -46,15 +55,27 @@ fn int(args: &mut Args, v: i32) {
     args[0] = Slot::int(v);
 }
 
-/// [U] The value comes from something the room does not keep, and nothing
-/// the enemies' scripts do hangs on it being more than 0: 1:196 FUN_14042e3d0
-/// the entrance (DAT_14071700a), 1:338 FUN_140431450 FUN_14040bb00's prize
-/// return, 1:361 FUN_1404312e0 FUN_1403c1be0's sheet level, 2:32 and 2:33 the
-/// damage record's attack row (+0xc, +0xe), 4:30 FUN_1403fb750's combo, 10:24
-/// and 10:38 and 10:50
-/// a friend's ability, its attack's finish, its sheet's MP (+0x180).
+/// [U] The value comes from something the room does not keep: 10:24, 10:38
+/// and 10:50 a friend's ability, its attack's finish and its sheet's MP
+/// (+0x180), which only Riku's party script (P_EH000) calls; party members
+/// are not run on their scripts here.
 fn answer_zero(_: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     int(args, 0);
+    Ok(())
+}
+
+/// 2:32 FUN_140431fa0 / 2:33 FUN_140431fe0 (`damage_blow_up`,
+/// `damage_blow_speed`): the damage record's attack row (+0x20) halfword at
+/// +0xc or +0xe, as a float: the hit's knock-up and knock speed (ATKP +12,
+/// +14). The Grandstander ball (F_TT020) hops by them.
+fn damage_blow<const K: usize>(
+    ctx: &mut Ctx<'_>,
+    _: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    let id = crate::world::object_field(args[0].value).map_or(0, |(id, _)| id);
+    let v = ctx.object(id)?.sys.damage_knockback[K];
+    args[0] = Slot::float(f32::from(v));
     Ok(())
 }
 
@@ -88,6 +109,107 @@ fn saveflag_check(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Res
     let bit = args[0].value;
     let word = ctx.world.save_flags.get((bit >> 5) as usize).copied();
     int(args, (word.unwrap_or(0) >> (bit & 31) & 1) as i32);
+    Ok(())
+}
+
+/// 0:61 FUN_14041deb0: the save's party record of a character
+/// (FUN_1403a14e0), as an address. The handle names the character; the
+/// host finds the record when it carries out the edit.
+fn saveram_get_partram(_: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let character = args[0].value & 0xff;
+    args[0] = Slot::address(PARTRAM_HANDLES + character);
+    Ok(())
+}
+
+/// The character a 0:61 handle names.
+fn partram(handle: u32) -> Option<u8> {
+    let c = handle.checked_sub(PARTRAM_HANDLES)?;
+    u8::try_from(c).ok()
+}
+
+/// 0:95 FUN_14041e7a0: record +0xe = the argument's low byte.
+fn partram_set_levelup_type(
+    ctx: &mut Ctx<'_>,
+    _: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    if let Some(character) = partram(args[0].value) {
+        let column = args[1].value as u8;
+        let call = SaveCall::LevelUpType { character, column };
+        ctx.world.mission.save_calls.push(call);
+    }
+    Ok(())
+}
+
+/// 0:92/0:93/0:94/0:96 (`partram_add_attack`, `_wisdom`, `_defence`,
+/// `_ap`): the record's byte at `AT` += the argument's low byte.
+fn partram_add<const AT: u8>(
+    ctx: &mut Ctx<'_>,
+    _: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    if let Some(character) = partram(args[0].value) {
+        let n = args[1].value as u8;
+        let call = SaveCall::AddStat {
+            character,
+            at: AT,
+            n,
+        };
+        ctx.world.mission.save_calls.push(call);
+    }
+    Ok(())
+}
+
+/// 0:75 FUN_14041def0: the character's weapon and second weapon (by
+/// character id, not a record handle).
+fn saveram_set_weapon(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let call = SaveCall::SetWeapon {
+        character: args[0].value as u8,
+        weapon: args[1].value as u16,
+        second: args[2].value as u16,
+    };
+    ctx.world.mission.save_calls.push(call);
+    Ok(())
+}
+
+/// 0:97 FUN_14041e8d0 (`item_reduce`).
+fn item_reduce(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let call = SaveCall::ItemReduce {
+        item: args[0].value as u16,
+        from: args[1].value,
+    };
+    ctx.world.mission.save_calls.push(call);
+    Ok(())
+}
+
+/// 0:98 FUN_14041df40 (`saveram_set_form_ability`).
+fn saveram_set_form_ability(
+    ctx: &mut Ctx<'_>,
+    _: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    let call = SaveCall::FormAbility {
+        form: args[0].value as u8,
+        ability: args[1].value as u16,
+    };
+    ctx.world.mission.save_calls.push(call);
+    Ok(())
+}
+
+/// 0:99 FUN_14041e7e0 (`partram_add_ability`).
+fn partram_add_ability(
+    ctx: &mut Ctx<'_>,
+    _: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    if let Some(character) = partram(args[0].value) {
+        let call = SaveCall::AddAbility {
+            character,
+            ability: args[1].value as u16,
+            equip: args[2].value != 0,
+        };
+        ctx.world.mission.save_calls.push(call);
+    }
     Ok(())
 }
 

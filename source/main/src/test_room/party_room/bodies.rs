@@ -39,6 +39,7 @@ pub fn spawn_weapon(
     materials: &mut Assets<FogMaterial>,
     images: &mut Assets<Image>,
 ) {
+    spawn_weapon2(commands, kind, root, member, meshes, materials, images);
     let Some(weapon) = &kind.weapon else {
         return;
     };
@@ -71,9 +72,78 @@ pub fn spawn_weapon(
                 member,
                 ordinal,
                 weapon: true,
+                second: false,
             });
         }
     }
+}
+
+/// Weapon slot 1's object (Mulan's Mushu) under `root` at its bind pose,
+/// hidden until a clip gives it a motion (`present`).
+fn spawn_weapon2(
+    commands: &mut Commands,
+    kind: &PartyKind,
+    root: Entity,
+    member: usize,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+) {
+    let Some(model) = &kind.weapon2 else {
+        return;
+    };
+    let Ok(bind) = model
+        .skinning
+        .bind_pose(data::model_pose::PoseProfile::Legacy)
+    else {
+        return;
+    };
+    let pose = unbits(&bind.position_bits);
+    for (ordinal, entity) in spawn_model(commands, model, &pose, root, meshes, materials, images) {
+        if let Some(entity) = entity {
+            commands.entity(entity).insert((
+                PartyPart {
+                    member,
+                    ordinal,
+                    weapon: true,
+                    second: true,
+                },
+                Visibility::Hidden,
+            ));
+        }
+    }
+}
+
+/// The attach code of an object's own matrix (FUN_1403b50f0 case 0x4002):
+/// SKLT's secondary bone for Mulan, whose Mushu flies about her origin.
+const OBJECT_MATRIX: usize = 0x4002;
+
+/// Weapon slot 1's vertices in the member's space: its own motion at the
+/// shown clip's key (FUN_1403c8cd0: a weapon plays its owner's slot), hung
+/// from the secondary joint of the pose shown. None while the clip gives it
+/// no motion, which hides it (FUN_1403efa60). [I] Not blended across a
+/// switch, and not tied to slot 0's draw state.
+fn second_pose(m: &MemberRt, s: &ShownPose) -> Option<Vec<Vec3>> {
+    let model = m.kind.weapon2.as_ref()?;
+    let (data, f) = m.shown()?;
+    let motion = data.weapon2_motion.as_ref()?;
+    let key = (data.key_start as usize + f) as f32;
+    let (pose, _) = model.skinning.sample_evaluated(motion, key).ok()?;
+    // FUN_1403b50f0: 0x4002 is the owner's object matrix (obj+0x808), the
+    // member's own space here; other codes from 0x4000 are not built.
+    let hand = match m.kind.hand2_bone {
+        OBJECT_MATRIX => Mat4::IDENTITY,
+        bone => s
+            .body
+            .get(bone)
+            .map(|j| Mat4::from_cols_array_2d(&j.matrix()))?,
+    };
+    Some(
+        unbits(&pose.position_bits)
+            .into_iter()
+            .map(|v| hand.transform_point3(v))
+            .collect(),
+    )
 }
 
 /// A thrown shield's bones in its member's space: it flies as an object of
@@ -157,6 +227,7 @@ pub fn spawn_body(
                 member,
                 ordinal,
                 weapon: false,
+                second: false,
             });
         }
     }
@@ -174,6 +245,9 @@ pub struct PartyPart {
     pub member: usize,
     pub ordinal: usize,
     pub weapon: bool,
+    /// A part of weapon slot 1's object (`PartyKind::weapon2`; `weapon` is
+    /// set too, so it leaves with the weapon).
+    pub second: bool,
 }
 
 /// What the room last showed of a member: the controller start it belongs
@@ -250,6 +324,9 @@ pub(super) fn pose_member(m: &MemberRt, shown: &mut ShownPose) -> Option<(Body, 
                 lengths: &kind.lengths,
                 from: &shown.from_body_chains,
                 to: &body_chains,
+                // No party motion carries an attachment list (T1098's count).
+                attach_from: &[],
+                attach_to: &[],
             },
             &shown.from_body,
             &body_target,
@@ -282,6 +359,8 @@ pub(super) fn pose_member(m: &MemberRt, shown: &mut ShownPose) -> Option<(Body, 
                     lengths: &kind.weapon_lengths,
                     from: &shown.from_weapon_chains,
                     to: &weapon_chains,
+                    attach_from: &[],
+                    attach_to: &[],
                 },
                 &shown.from_weapon,
                 &weapon_target,
@@ -356,6 +435,7 @@ pub fn present(
     members: Query<&PartyRoot>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<FogMaterial>>,
+    mut second_shown: Local<Vec<bool>>,
 ) {
     while shown.len() < game.party.len() {
         shown.push(ShownPose::default());
@@ -457,12 +537,62 @@ pub fn present(
             game.event(j);
         }
     }
+    // Weapon slot 1 (Mushu), posed once a member; its shown state logged.
+    let seconds: Vec<Option<Vec<Vec3>>> = game
+        .party
+        .iter()
+        .zip(shown.iter())
+        .map(|(m, s)| second_pose(m, s))
+        .collect();
+    second_shown.resize(seconds.len(), false);
+    for (i, pose) in seconds.iter().enumerate() {
+        let now = pose.is_some();
+        if second_shown[i] != now {
+            second_shown[i] = now;
+            let (tick, m) = (game.tick, &game.party[i]);
+            let e = serde_json::json!({"event":"party_weapon2","tick":tick,
+                "member":m.kind.name,"shown":now,"motion":m.follower.ctl.motion,
+                "slot":m.follower.ctl.clip.map(|c| c.slot)});
+            game.event(e);
+        }
+    }
     for (entity, part, handle, mut visibility, material) in &mut parts {
         let Some(m) = game.party.get(part.member) else {
             continue;
         };
+        // The party change's leaver (YS::CHANGEIN, FUN_1403e90e0 mode 0):
+        // its object alpha (`+0xa08`) runs 1 -> 0 over 8 ticks, body and
+        // weapon alike.
+        let fade = change_fade(&game, part.member);
+        if part.second {
+            let pose = seconds.get(part.member).and_then(Option::as_ref);
+            visibility.set_if_neq(if pose.is_some() {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            });
+            let (Some(pose), Some(model)) = (pose, &m.kind.weapon2) else {
+                continue;
+            };
+            if materials
+                .get(&material.0)
+                .is_some_and(|mat| (mat.base.base_color.alpha() - fade).abs() > 1e-4)
+                && let Some(mut mat) = materials.get_mut(&material.0)
+            {
+                set_alpha(&mut mat, fade);
+            }
+            let positions = model.parts[part.ordinal].indices.iter().map(|&i| {
+                pose.get(i as usize)
+                    .copied()
+                    .unwrap_or(Vec3::ZERO)
+                    .to_array()
+            });
+            visual::room::set_positions(&mut meshes, &handle.0, positions);
+            continue;
+        }
         // FUN_1403efa60's state: hidden (`+0x124` bit 8), or the colour
         // alpha while it fades in (`+0xa9c`).
+        let mut alpha = fade;
         if part.weapon {
             let shown = m.weapon_draw.shown || m.shield.is_some();
             visibility.set_if_neq(if shown {
@@ -473,26 +603,29 @@ pub fn present(
             if !shown {
                 continue;
             }
-            let alpha = if m.shield.is_some() {
-                1.
-            } else {
-                m.weapon_draw.alpha
-            };
-            if let Some(mut mat) = materials.get_mut(&material.0)
-                && (mat.base.base_color.alpha() - alpha).abs() > 1e-4
-            {
-                mat.base.base_color = mat.base.base_color.with_alpha(alpha);
-                mat.base.alpha_mode = if alpha < 1. {
-                    AlphaMode::Blend
-                } else {
-                    AlphaMode::Opaque
-                };
+            if m.shield.is_none() {
+                alpha *= m.weapon_draw.alpha;
             }
+        }
+        // Looked at first: `get_mut` marks the material changed. Mickey's
+        // fade-in of the friends (`mickey::friends_fade`) writes its own.
+        let mickey_fade = game
+            .mickey_state
+            .mickey_friends_fade
+            .iter()
+            .any(|(i, _)| *i == part.member);
+        if !mickey_fade
+            && materials
+                .get(&material.0)
+                .is_some_and(|mat| (mat.base.base_color.alpha() - alpha).abs() > 1e-4)
+            && let Some(mut mat) = materials.get_mut(&material.0)
+        {
+            set_alpha(&mut mat, alpha);
         }
         // Skinned on the GPU from its weapon root; while it fades in, it
         // sorts by its posed bounds, as the vertices written below would.
         if part.weapon && weapon_skinned(&m.kind) {
-            if m.weapon_draw.alpha < 1.
+            if alpha < 1.
                 && m.shield.is_none()
                 && let (Some(Some(bones)), Some(rigid), Some(weapon)) = (
                     weapon_bones.get(part.member),
@@ -538,8 +671,24 @@ pub fn present(
         } else {
             match body {
                 Body::Vertices(body) => (body, &m.kind.model),
-                // Skinned on the GPU from the root's matrices.
-                Body::Bones(_) => continue,
+                // Skinned on the GPU from the root's matrices; while it
+                // fades out, it sorts by its posed bounds.
+                Body::Bones(matrices) => {
+                    if alpha < 1.
+                        && let Some(rigid) = &m.kind.rigid
+                    {
+                        visual::mesh_upload::centre(
+                            handle.0.id(),
+                            entity,
+                            visual::skin::posed_centre(
+                                &m.kind.model.parts[part.ordinal].indices,
+                                rigid,
+                                matrices,
+                            ),
+                        );
+                    }
+                    continue;
+                }
             }
         };
         if frame.is_empty() {
@@ -555,4 +704,23 @@ pub fn present(
         // Unchanged parts (no new tick, no blend) are not uploaded again.
         visual::room::set_positions(&mut meshes, &handle.0, positions);
     }
+}
+
+/// Member `member`'s alpha in the party change's fade-out: 1 unless it is
+/// the leaver whose fade runs.
+fn change_fade(game: &Game, member: usize) -> f32 {
+    match game.party_state.change_in {
+        Some(c) if c.member == member && !c.loading => c.alpha.clamp(0., 1.),
+        _ => 1.,
+    }
+}
+
+/// A part's colour alpha, blended below 1 and opaque at 1.
+fn set_alpha(mat: &mut FogMaterial, alpha: f32) {
+    mat.base.base_color = mat.base.base_color.with_alpha(alpha);
+    mat.base.alpha_mode = if alpha < 1. {
+        AlphaMode::Blend
+    } else {
+        AlphaMode::Opaque
+    };
 }

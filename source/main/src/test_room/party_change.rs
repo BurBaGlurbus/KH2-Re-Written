@@ -22,9 +22,9 @@
 //! DAT_140623bac), waits until it has left the object list (FUN_1403bfb70),
 //! loads the reserve and places it (FUN_1403c2fc0: `finish_replace`); then
 //! FUN_1403e9090 moves the leaver into the row's slot 3 (FUN_1403e33f0) and
-//! clears the flag. [I] The fade is not drawn (as the forms' and summons'
-//! departures): the member shows until it ends, then is gone until the
-//! newcomer stands there. [I] The leaver keeps its HP in the reserve's record
+//! clears the flag. The fade is drawn on the leaver's body and weapon
+//! (`party_room::present`); FUN_1403e90e0 has no fade for the newcomer, who
+//! stands there at once. [I] The leaver keeps its HP in the reserve's record
 //! (0 after a KO); what the executable writes there was not traced.
 use super::party_room::{self, Reserve};
 use super::{AreaRes, Game, game_save, voice_slot};

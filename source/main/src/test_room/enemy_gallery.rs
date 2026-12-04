@@ -28,6 +28,8 @@ pub struct GalleryRoot(pub u64);
 pub struct GalleryPart {
     /// The colour and alpha last given to the part's material.
     shown: [f32; 4],
+    /// The stealth colour last given to it (w 0 when not stealth).
+    stealth: Vec4,
     actor: u64,
     ordinal: usize,
     revision: u64,
@@ -91,8 +93,8 @@ pub struct GalleryActor {
     /// pose a running blend started from with the motion serial it belongs
     /// to.
     shown_joints: Vec<motion_eval::World>,
-    shown_chains: Vec<motion_eval::ChainTop>,
-    blend_from: Option<(u64, Vec<motion_eval::World>, Vec<motion_eval::ChainTop>)>,
+    shown_chains: Snapshot,
+    blend_from: Option<(u64, Vec<motion_eval::World>, Snapshot)>,
     /// The motion serial of the shown battle pose.
     shown_serial: Option<u64>,
     /// The spawn record serial an area placed it with (0: summoned by hand).
@@ -140,7 +142,7 @@ impl GalleryActor {
         let serial = battle.brain.serial();
         let sampled = if forward_kinematics_only {
             self.shown_joints.clear();
-            self.shown_chains.clear();
+            self.shown_chains = Snapshot::default();
             sample(&self.kind, &motion, key, false, true, true)?
         } else {
             let (sampled, joints, chains) = sample_joints(&self.kind, &motion, key, !self.gpu)?;
@@ -171,8 +173,10 @@ impl GalleryActor {
                         &bone_helpers(&self.kind),
                         &motion_eval::ChainBlend {
                             lengths: &motion_eval::bone_lengths(&self.kind.model.skinning.bones),
-                            from: from_chains,
-                            to: &chains,
+                            from: &from_chains.0,
+                            to: &chains.0,
+                            attach_from: &from_chains.1,
+                            attach_to: &chains.1,
                         },
                         from,
                         &joints,
@@ -185,8 +189,9 @@ impl GalleryActor {
                 Some(shown) => {
                     let sampled = skin_joints(&self.kind, &shown, !self.gpu)?;
                     self.shown_joints = shown;
-                    // A blended pose's snapshot holds no chains.
-                    self.shown_chains.clear();
+                    // A blended pose's snapshot holds no chains and no
+                    // attachment list.
+                    self.shown_chains = Snapshot::default();
                     sampled
                 }
                 None => {
@@ -346,6 +351,21 @@ pub struct EnemyGallery {
     pending: Vec<Request>,
     garbage: Vec<(u64, Entity)>,
     location: Option<(Entity, Option<(u8, u8)>)>,
+    /// The object camera a fighter's script started (1:157 / 1:164 /
+    /// 1:219) while it plays: the actor and the event (`boss::fighter_camera`).
+    pub fighter_camera: Option<(u64, super::object_camera::Running)>,
+    /// The fighter camera's view on its last tick.
+    pub fighter_view: Option<super::boss::OverlayView>,
+    /// Camera mode 7, the scope (`boss::scope_view`).
+    pub scope: super::boss::ScopeCamera,
+    /// The fighters' calls on their pictures, for `summon_picture::tick`.
+    pub pictures: std::sync::Mutex<Vec<super::summon_picture::Call>>,
+    /// A view `camera_cancel` (1:223) with a nonzero argument kept for the
+    /// field camera, which takes it at its next update (FUN_140177f20(1)).
+    pub camera_hand_over: std::sync::Mutex<Option<super::boss::OverlayView>>,
+    /// The type-22 events of the object archives those cameras came from,
+    /// by object entry, read once.
+    pub camera_events: std::collections::HashMap<u32, super::object_camera::ArchiveEvents>,
 }
 
 impl EnemyGallery {
@@ -370,6 +390,12 @@ impl EnemyGallery {
             pending: Vec::new(),
             garbage: Vec::new(),
             location: None,
+            fighter_camera: None,
+            fighter_view: None,
+            scope: super::boss::ScopeCamera::default(),
+            pictures: std::sync::Mutex::new(Vec::new()),
+            camera_hand_over: std::sync::Mutex::new(None),
+            camera_events: std::collections::HashMap::new(),
         }
     }
 
@@ -430,6 +456,20 @@ impl EnemyGallery {
         {
             self.pending.push(Request::Motion { actor, choice });
         }
+    }
+
+    /// The catalog entries of the actors asked for and not made or armed
+    /// yet (a summon is made, then armed a step later).
+    pub fn pending_entries(&self) -> impl Iterator<Item = usize> + '_ {
+        self.pending.iter().filter_map(|r| match r {
+            Request::Summon { entry, .. } => Some(*entry),
+            Request::Battle { actor } => self
+                .actors
+                .iter()
+                .find(|a| a.id == *actor && a.battle.is_none())
+                .map(|a| a.entry),
+            _ => None,
+        })
     }
 
     /// An actor is still being made or armed.
@@ -776,6 +816,7 @@ pub fn service(params: ServiceParams) {
                 if let super::enemy_battle::Brain::Script(a) = &mut battle.brain {
                     let object = gallery.catalog.entries[actor.entry].object_id;
                     a.set_captured(super::boss::capture_lengths(&game.clips, object));
+                    a.set_capture_events(super::boss::capture_script_events(object));
                 }
                 let params = super::enemy_prepare::target_params(&gallery.source)?;
                 gallery.target_params = Some(params);
@@ -948,6 +989,7 @@ fn summon(
                 ordinal,
                 revision: 0,
                 shown: [1.; 4],
+                stealth: Vec4::ZERO,
             });
         }
     }
@@ -993,7 +1035,7 @@ fn summon(
         revision: 0,
         preview_idle: None,
         shown_joints: Vec::new(),
-        shown_chains: Vec::new(),
+        shown_chains: Snapshot::default(),
         blend_from: None,
         shown_serial: None,
         spawn_serial: 0,
@@ -1182,15 +1224,20 @@ fn bone_helpers(kind: &Kind) -> Vec<bool> {
         .collect()
 }
 
+/// What a pose snapshot keeps for a motion switch's blend: the motion's IK
+/// chains and its attachment list (FUN_1401c5d00).
+type Snapshot = (Vec<motion_eval::ChainTop>, Vec<(u16, u16)>);
+
 /// The evaluated pose at `frame` with its root motion taken out, its joints
-/// moved the same way and its IK chains (none for a raw-matrix motion).
+/// moved the same way, and its IK chains (none for a raw-matrix motion) and
+/// attachment list.
 #[allow(clippy::type_complexity)]
 fn sample_joints(
     kind: &Kind,
     motion: &motion::SelectedMotion,
     frame: f32,
     vertices: bool,
-) -> Result<(Sampled, Vec<motion_eval::World>, Vec<motion_eval::ChainTop>), String> {
+) -> Result<(Sampled, Vec<motion_eval::World>, Snapshot), String> {
     let (matrices, evaluated) = kind
         .model
         .skinning
@@ -1209,7 +1256,7 @@ fn sample_joints(
     Ok((
         finish_matrices(kind, &matrices, Vec3::from_array(root), vertices)?,
         joints,
-        evaluated.chains,
+        (evaluated.chains, evaluated.attachments),
     ))
 }
 
@@ -1510,21 +1557,36 @@ type SkeletonQuery = (
     &'static mut Visibility,
 );
 
+/// A gallery actor's root as [`present`] updates it.
+type RootQuery = (
+    Entity,
+    &'static GalleryRoot,
+    &'static mut Transform,
+    &'static mut Visibility,
+    Option<&'static mut visual::skin::SkinPose>,
+    Option<&'static mut super::face_animation::FaceAsks>,
+);
+
 pub fn present(
+    mut commands: Commands,
     gallery: Res<EnemyGallery>,
-    mut roots: Query<(
-        &GalleryRoot,
-        &mut Transform,
-        &mut Visibility,
-        Option<&mut visual::skin::SkinPose>,
-    )>,
+    mut roots: Query<RootQuery>,
     mut parts: Query<PartQuery, (Without<GalleryRoot>, Without<GallerySkeleton>)>,
     mut skeletons: Query<SkeletonQuery, Without<GalleryRoot>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<FogMaterial>>,
 ) {
-    for (root, mut transform, mut visibility, skin) in &mut roots {
+    for (entity, root, mut transform, mut visibility, skin, asks) in &mut roots {
         if let Some(actor) = gallery.actors.iter().find(|a| a.id == root.0) {
+            // Range trigger 0x17 (FUN_14040d810 -> FUN_1403cd890): the
+            // texture animation the playing motion asks for at its event
+            // frame (`face_animation`).
+            let asked = actor.battle.as_ref().map_or_else(Vec::new, |b| {
+                super::face_animation::motion_asks(&b.motion, b.frame)
+            });
+            if asks.is_some() || !asked.is_empty() {
+                super::face_animation::hand(&mut commands, entity, asks, &asked);
+            }
             if let Some(mut skin) = skin
                 && skin.revision != actor.revision
                 && skin.matrices.len() == actor.matrices.len()
@@ -1553,32 +1615,49 @@ pub fn present(
         Visibility::Inherited
     };
     for (entity, mut part, mesh, mut visibility, material) in &mut parts {
-        visibility.set_if_neq(model_visibility);
         // The object's alpha (+0xa08), scripts' fades and frame events 0x17
         // and 0x18, and its mesh group's colour (+0xac4). A part is opaque
-        // again once the fades have run out.
-        let shown = gallery
-            .actors
-            .iter()
-            .find(|a| a.id == part.actor)
-            .map_or([1.; 4], |a| {
-                let Some(b) = a.battle.as_ref() else {
-                    return [1., 1., 1., a.made_shown.0];
-                };
-                let group = a.kind.model.parts[part.ordinal].mesh_group;
-                let [r, g, b2, t] = b.brain.part_tint(group);
-                [r, g, b2, t * b.brain.shown().0]
-            });
-        if part.shown != shown {
+        // again once the fades have run out. A group `obj_set_stealth` marked
+        // is drawn only as stealth, and not while its part is fully faded
+        // (FUN_1401d1730's part-alpha test).
+        let (shown, stealth) =
+            gallery
+                .actors
+                .iter()
+                .find(|a| a.id == part.actor)
+                .map_or(([1.; 4], None), |a| {
+                    let Some(b) = a.battle.as_ref() else {
+                        return ([1., 1., 1., a.made_shown.0], None);
+                    };
+                    let group = a.kind.model.parts[part.ordinal].mesh_group;
+                    let [r, g, b2, t] = b.brain.part_tint(group);
+                    (
+                        [r, g, b2, t * b.brain.shown().0],
+                        b.brain.stealth_tint(group),
+                    )
+                });
+        let stealth = stealth.map_or(Vec4::ZERO, |[r, g, b]| Vec4::new(r, g, b, 1.));
+        visibility.set_if_neq(if stealth.w > 0. && shown[3] <= 0. {
+            Visibility::Hidden
+        } else {
+            model_visibility
+        });
+        // An event's fog change rebuilds the extension (cutscene.rs).
+        let stale = materials
+            .get(material.0.id())
+            .is_some_and(|m| m.extension.stealth != stealth);
+        if part.shown != shown || part.stealth != stealth || stale {
             part.shown = shown;
+            part.stealth = stealth;
             if let Some(mut m) = materials.get_mut(material.0.id()) {
                 let [r, g, b, a] = shown;
                 m.base.base_color = Color::srgba(r, g, b, a);
-                m.base.alpha_mode = if a < 1. {
+                m.base.alpha_mode = if a < 1. || stealth.w > 0. {
                     AlphaMode::Blend
                 } else {
                     AlphaMode::Opaque
                 };
+                m.extension.stealth = stealth;
             }
         }
         // A skinned part's vertices stay put; a see-through one still sorts

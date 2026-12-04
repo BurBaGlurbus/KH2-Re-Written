@@ -45,6 +45,12 @@ pub struct FxRequest {
     pub owner: u8,
 }
 
+/// The owner of the lion's skid dust (FUN_1403a92c0's `+0xdf8` handle).
+pub const LION_SKID_OWNER: u8 = 0xd9;
+/// The category FUN_1403a92c0 looks the dust up by in the map's container
+/// (FUN_140162530, FUN_1402c6730).
+const LION_SKID_CATEGORY: u64 = 0x4_0000_0000_0000;
+
 /// Where an element starts, when it is not Sora's own.
 #[derive(Clone, Copy, Debug)]
 pub enum Anchor {
@@ -152,6 +158,14 @@ pub fn sora_bone(game: &Game, bone: usize) -> Option<Vec3> {
     let pose = sora_pose(game);
     let m = model_bone(game, &pose, bone)?;
     Some(pose.root.transform_point3(m.w_axis.truncate()))
+}
+
+/// Sora's bone `bone`'s whole matrix in scene coordinates this frame (an
+/// object attached there turns with it).
+pub fn sora_bone_matrix(game: &Game, bone: usize) -> Option<Mat4> {
+    let pose = sora_pose(game);
+    let m = model_bone(game, &pose, bone)?;
+    Some(pose.root * m)
 }
 
 /// Sora's bone `bone` in model space this frame: the clip's whole skeleton,
@@ -345,6 +359,9 @@ struct Running {
     spark: u64,
     /// The Wisdom bullet it follows, with the element's scale.
     bullet: Option<(u64, [f32; 3])>,
+    /// An element that takes Sora's place and turn every tick, with its own
+    /// matrix under them (the lion's skid dust, FUN_1403a92c0).
+    root: Option<Mat>,
     /// The element's sound (sound > 0) and the ticks until it plays: it
     /// starts with the element, after its start wait.
     sound: Option<u32>,
@@ -393,6 +410,15 @@ pub struct DriveFx {
     prize_tt: Option<(Arc<Dpd>, ::effect::prize::Prize)>,
     /// `obj/PRIZE_PO.mdlx`'s, for Balloon Bounce's prizes (group = kind).
     prize_po: Option<(Arc<Dpd>, ::effect::prize::Prize)>,
+    /// `obj/PRIZE_COLOSSEUM.mdlx`'s, for the Coliseum's prizes (group =
+    /// template), taken from the Drive sources when one is first out.
+    prize_colosseum: Option<Option<(Arc<Dpd>, ::effect::prize::Prize)>>,
+    /// `obj/PRIZE_TR.mdlx`'s, for Space Paranoids' prizes (group 0), taken
+    /// from the Drive sources when one is first out.
+    prize_tr: Option<Option<(Arc<Dpd>, ::effect::prize::Prize)>>,
+    /// `obj/PRIZE_M_EX350_03.mdlx`'s, for Mushroom XIII's third game's
+    /// prizes, taken the same way.
+    prize_mushroom: Option<Option<(Arc<Dpd>, ::effect::prize::Prize)>>,
     running: Vec<Running>,
     rng: Rng,
     models: HashMap<(usize, i16), Option<ParsedModel>>,
@@ -537,12 +563,8 @@ impl DriveFx {
         prize_tt: Option<Arc<Pax>>,
         prize_po: Option<Arc<Pax>>,
     ) -> Self {
-        let sprites = |pax: Arc<Pax>| {
-            let dpd = pax.dpds.first()?.clone();
-            let sprites = ::effect::prize::Prize::new(&dpd)?;
-            Some((dpd, sprites))
-        };
-        let prize = prize.and_then(sprites);
+        let prize = prize.and_then(prize_sprites);
+        let sprites = prize_sprites;
         let prize_tt = prize_tt.and_then(sprites);
         let prize_po = prize_po.and_then(sprites);
         DriveFx {
@@ -559,6 +581,13 @@ impl DriveFx {
             ..Default::default()
         }
     }
+}
+
+/// A prize model's sprites: its effect's first DPD as program 203 groups.
+fn prize_sprites(pax: Arc<Pax>) -> Option<(Arc<Dpd>, ::effect::prize::Prize)> {
+    let dpd = pax.dpds.first()?.clone();
+    let sprites = ::effect::prize::Prize::new(&dpd)?;
+    Some((dpd, sprites))
 }
 
 /// A weapon slot's blade bone in Sora's model space and the Keyblade's reach
@@ -1051,6 +1080,10 @@ fn start_requests(
             } else {
                 0
             };
+            // The dust's place and turn are Sora's every tick: the map
+            // element's own translation and rotation are not used.
+            let root = (req.owner == LION_SKID_OWNER && camera.is_none())
+                .then(|| ::effect::instance_matrix([0.; 3], [0.; 3], scale));
             fx.running.push(Running {
                 instance,
                 dpd,
@@ -1067,6 +1100,7 @@ fn start_requests(
                 actor_element,
                 member_element,
                 bullet,
+                root,
                 trail: match anchor {
                     Anchor::Weapon(slot) | Anchor::RivalWeapon(_, slot)
                         if element.flags & 0x10000 != 0 =>
@@ -1090,6 +1124,42 @@ fn start_requests(
                 hidden: false,
             });
         }
+    }
+}
+
+/// FUN_1403a92c0's skid dust: while the lion (class kind 7) plays a skid
+/// (motion 203 or 204) and holds no dust, the element of category
+/// 0x4000000000000 in the map's container (FUN_140162530) starts and takes
+/// his place and turn every tick; outside those motions it is released
+/// (FUN_1402be8e0).
+fn lion_skid(game: &mut Game, fx: &DriveFx) {
+    use player::lion::{KIND, motion};
+    let lion = game.drive.as_ref().filter(|d| d.player_class().1 == KIND);
+    let skid = matches!(game.sora.player.action,
+        Action::Growth(m) if m == motion::SKID_LEFT || m == motion::SKID_RIGHT);
+    let held = fx
+        .running
+        .iter()
+        .any(|r| r.owner == LION_SKID_OWNER && r.rival.is_none() && !r.instance.is_released());
+    match (lion, skid) {
+        (Some(_), true) if !held => {
+            let Some(pax) = game.fx_state.map_pax.clone() else {
+                return;
+            };
+            let Some(id) = pax.by_category(LION_SKID_CATEGORY).map(|e| e.id) else {
+                return;
+            };
+            game.fx_state.fx_queue.push(Placed {
+                req: FxRequest {
+                    pax,
+                    id,
+                    owner: LION_SKID_OWNER,
+                },
+                anchor: Anchor::Sora,
+            });
+        }
+        (_, false) | (None, _) if held => game.fx_state.fx_release.push(LION_SKID_OWNER),
+        _ => {}
     }
 }
 
@@ -1213,6 +1283,9 @@ fn draw_running(
             && let Some((pos, dir)) = bullet_at(game, key)
         {
             r.instance.world = aimed(pos, dir, scale);
+        }
+        if let (Some(local), Some(own)) = (&r.root, own) {
+            r.instance.world = ::effect::math::mul(&to_game(own.root), local);
         }
         if let Some(left) = r.life.as_mut() {
             *left -= 1.;
@@ -1435,19 +1508,83 @@ fn prize_points(
             list.push(dpd.clone(), quads, &mut depth_quads);
         }
     }
-    // The Struggle's orbs (obj/PRIZE_TT.mdlx): group = the orb's template,
-    // at its pickup centre.
-    if let Some((dpd, prize)) = &fx.prize_tt
-        && !game.battle_rules.struggle_orbs.is_empty()
-    {
+    // The Coliseum's and Space Paranoids' prizes' models, each taken once
+    // one is out.
+    use super::struggle_orbs::OrbModel;
+    for model in [OrbModel::Colosseum, OrbModel::Tron, OrbModel::Mushroom] {
+        let out = game
+            .battle_rules
+            .struggle_orbs
+            .iter()
+            .any(|s| s.model == model);
+        let taken = match model {
+            OrbModel::Tron => fx.prize_tr.is_some(),
+            OrbModel::Mushroom => fx.prize_mushroom.is_some(),
+            _ => fx.prize_colosseum.is_some(),
+        };
+        if !out || taken {
+            continue;
+        }
+        let sprites = game
+            .drive
+            .as_ref()
+            .and_then(|d| match model {
+                OrbModel::Tron => d.src.prize_tr_pax.clone(),
+                OrbModel::Mushroom => d.src.prize_mushroom_pax.clone(),
+                _ => d.src.prize_colosseum_pax.clone(),
+            })
+            .and_then(prize_sprites);
+        if let Some((dpd, _)) = &sprites
+            && !fx.dpds.iter().any(|x| Arc::ptr_eq(x, dpd))
+        {
+            fx.dpds.push(dpd.clone());
+        }
+        let loaded = sprites.is_some();
+        match model {
+            OrbModel::Tron => fx.prize_tr = Some(sprites),
+            OrbModel::Mushroom => fx.prize_mushroom = Some(sprites),
+            _ => fx.prize_colosseum = Some(sprites),
+        }
+        let tick = game.tick;
+        let event = match model {
+            OrbModel::Tron => "tron_prize_model",
+            OrbModel::Mushroom => "mushroom_prize_model",
+            _ => "colosseum_prize_model",
+        };
+        game.event(serde_json::json!({"event":event,"tick":tick,
+            "loaded":loaded}));
+    }
+    // The Struggle's orbs (obj/PRIZE_TT.mdlx), the Coliseum's prizes
+    // (obj/PRIZE_COLOSSEUM.mdlx) and Space Paranoids' (obj/PRIZE_TR.mdlx):
+    // group = the orb's template, at its pickup centre.
+    for model in [
+        OrbModel::Struggle,
+        OrbModel::Colosseum,
+        OrbModel::Tron,
+        OrbModel::Mushroom,
+    ] {
+        let sprites = match model {
+            OrbModel::Struggle => fx.prize_tt.as_ref(),
+            OrbModel::Colosseum => fx.prize_colosseum.as_ref().and_then(Option::as_ref),
+            OrbModel::Tron => fx.prize_tr.as_ref().and_then(Option::as_ref),
+            OrbModel::Mushroom => fx.prize_mushroom.as_ref().and_then(Option::as_ref),
+        };
+        let Some((dpd, prize)) = sprites else {
+            continue;
+        };
         let mut list = Points::default();
-        for s in &game.battle_rules.struggle_orbs {
+        for s in game
+            .battle_rules
+            .struggle_orbs
+            .iter()
+            .filter(|s| s.model == model)
+        {
             let Some(frame) = prize.frame(s.template, s.orb.age, s.orb.seed) else {
                 continue;
             };
             let centre = to_world([
                 s.orb.position[0],
-                s.orb.position[1] + super::struggle_orbs::CENTRE,
+                s.orb.position[1] + s.centre(),
                 s.orb.position[2],
             ]);
             let v = ::effect::math::apply(&view, [centre[0], centre[1], centre[2], 1.]);
@@ -1457,10 +1594,13 @@ fn prize_points(
         if !list.is_empty() {
             let (tick, n) = (game.tick, list.len());
             if tick.is_multiple_of(30) {
-                game.event(
-                    serde_json::json!({"event":"struggle_orbs_drawn","tick":tick,
-                    "quads":n}),
-                );
+                let event = match model {
+                    OrbModel::Struggle => "struggle_orbs_drawn",
+                    OrbModel::Colosseum => "colosseum_prizes_drawn",
+                    OrbModel::Tron => "tron_prizes_drawn",
+                    OrbModel::Mushroom => "mushroom_prizes_drawn",
+                };
+                game.event(serde_json::json!({"event":event,"tick":tick,"quads":n}));
             }
             list.push(dpd.clone(), quads, &mut depth_quads);
         }
@@ -1546,6 +1686,7 @@ pub fn tick(
     let mut held = 0usize;
     let view_inverse = Mat4::from_cols_array_2d(&view).inverse();
     let camera_matrix = view_inverse.to_cols_array_2d();
+    lion_skid(&mut game, &fx);
     let mut requests: Vec<(Placed, Style)> = std::mem::take(&mut game.fx_state.fx_queue)
         .into_iter()
         .map(|p| (p, Style::default()))
@@ -1878,8 +2019,14 @@ pub fn present(
                 let texture = key
                     .texture
                     .map(|t| image(&mut fx, t, key.repeat, &mut images));
+                // [I] Batches of one layer all sit at the scene's origin, so
+                // their order is a tie. A sprite's alpha-blended parts go
+                // first and its additive parts over them, as a program 203
+                // shape draws them in its sequence (PRIZE_TR's dark disc,
+                // then its glow).
+                let after = f32::from(u8::from(key.blend != Blend::Alpha));
                 let m = materials.add(
-                    EffectMaterial::new(key.blend, texture, key.layer as f32 * 500., true)
+                    EffectMaterial::new(key.blend, texture, key.layer as f32 * 500. + after, true)
                         .writing_depth(key.depth_write),
                 );
                 fx.materials.insert(key, m.clone());

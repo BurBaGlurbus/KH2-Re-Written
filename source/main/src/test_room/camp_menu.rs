@@ -405,6 +405,7 @@ pub fn upload_camp_sheets(c: &mut CampRes, frame: &mut Ui2dFrame, images: &mut A
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn field_running(
     camp: Option<Res<CampRes>>,
     debug: Res<debug_menu::DebugMenu>,
@@ -413,6 +414,7 @@ pub fn field_running(
     mission_choice: Option<Res<mission_choice::MissionChoice>>,
     game_settings: Option<Res<crate::game_settings::GameSettings>>,
     game: Res<Game>,
+    hud: Option<Res<Hud>>,
 ) -> bool {
     // Another player in the room keeps playing: it never pauses.
     game.battle_rules.field_step
@@ -421,6 +423,9 @@ pub fn field_running(
                 && tutorial_pause.is_none_or(|p| !p.up())
                 && mission_choice.is_none_or(|p| !p.up())
                 && game_settings.is_none_or(|g| !g.up())
+                // A big chest's window is a mode of its own, as the camp is
+                // (FUN_1401595b0 -> FUN_1402e4950(7)).
+                && hud.is_none_or(|h| !h.treasure.event_up())
                 && (!debug.open || game.outfit_tour.is_some())
                 && game_over.is_none_or(|g| g.field_runs()))
 }
@@ -602,13 +607,53 @@ pub fn camp_tick(params: CampTickParams) {
     // (FUN_140103440): the camp under it takes no press, and a button held
     // when it closes is no new press.
     let overlay_up = game_settings.is_some_and(|g| g.up());
-    if overlay_up {
+    // [Rewrite] While a mod's key option waits for a press, the camp takes
+    // none (the press is the key).
+    if overlay_up
+        || crate::mods::code::key_capture().is_some()
+        || crate::mods::code::key_captured_pending()
+    {
         c.pad.pressed = 0;
         c.pad.repeat = 0;
         c.pad.released = 0;
     }
     // The debug menu holds the pad while it is open.
     if debug.open {
+        return;
+    }
+    // A big chest's window (FUN_1401595b0 -> FUN_1402e4950(7), state 7's
+    // task FUN_14031f5d0): the field is not stepped under it (`field_running`)
+    // and the frame counter goes on. Decide closes it: FUN_140158ee0 opens
+    // it with se000 #10, FUN_140159ae0 plays #24 at the confirm.
+    if let Some(h) = hud.as_deref_mut().filter(|h| h.treasure.event_up()) {
+        let confirm = c.pad.pressed & 0x4 != 0
+            || (game.unattended.autoplay.is_some() && tick.is_multiple_of(300));
+        let Hud {
+            sheets, treasure, ..
+        } = h;
+        // Played here, as the camp's own: the field's sound step waits.
+        for n in treasure.update_event(&sheets[0].sequence, confirm) {
+            game.event(
+                serde_json::json!({"event":"sound","tick":tick,"id":n,"cause":"treasure_event"}),
+            );
+            let Audio { output, banks, .. } = &mut *audio;
+            if let (Some(output), Ok(Some(r))) = (output.as_ref(), banks.request(n))
+                && let Ok(mut mixer) = output.mixer.lock()
+            {
+                for layer in r.layers {
+                    mixer.play(layer, n, r.volume, 1.);
+                }
+            }
+        }
+        if !treasure.event_up() {
+            game.event(serde_json::json!({"event":"treasure_event_closed","tick":tick}));
+        }
+        // The HUD is drawn again with the window's step.
+        h.updated = true;
+        // Another player's room keeps stepping (and counting) under it.
+        if !game.versus {
+            game.tick += 1;
+        }
         return;
     }
     if game.versus
@@ -664,6 +709,9 @@ pub fn camp_tick(params: CampTickParams) {
         // change (and are kept), and the page shows them.
         if !menu.data.mod_steps.is_empty() {
             apply_mod_steps(&mut menu.data);
+        }
+        if crate::mods::code::take_key_captured() {
+            menu.data.mod_pages = mod_pages();
         }
         // The settings pages apply as they change; while the overlay is up
         // its pages hold the settings and the camp's copy follows them.
@@ -979,23 +1027,31 @@ pub fn camp_tick(params: CampTickParams) {
             take_journal_puzzles(open, &mut c.stock, &mut c.puzzles);
             c.journal = None;
             game.event(serde_json::json!({"event":"journal_close","tick":tick}));
-            // FUN_140304ea0: the camp is rebuilt (its open sound) and the
-            // curtain lifts (FUN_14031a690).
-            let inputs = inputs
-                .as_mut()
-                .expect("camp inputs while the journal is open");
-            let panels = inputs.panels.take().expect("camp panels");
-            let (menu, s) = Camp::open(
-                layout,
-                camp_data(c, panels, game.items.as_ref(), &settings, &inputs.side),
-                c.memory,
-            );
-            c.open = Some(menu);
-            sounds.extend(s);
-            if let Some(cur) = c.curtain.as_mut() {
-                cur.uncover(&j.curtain.layout);
+            if world_menu_room::journal_closed(&mut game) {
+                // A world screen's journal: the screen comes back instead
+                // of the camp as the curtain lifts.
+                if let Some(cur) = c.curtain.as_mut() {
+                    cur.uncover(&j.curtain.layout);
+                }
+            } else {
+                // FUN_140304ea0: the camp is rebuilt (its open sound) and
+                // the curtain lifts (FUN_14031a690).
+                let inputs = inputs
+                    .as_mut()
+                    .expect("camp inputs while the journal is open");
+                let panels = inputs.panels.take().expect("camp panels");
+                let (menu, s) = Camp::open(
+                    layout,
+                    camp_data(c, panels, game.items.as_ref(), &settings, &inputs.side),
+                    c.memory,
+                );
+                c.open = Some(menu);
+                sounds.extend(s);
+                if let Some(cur) = c.curtain.as_mut() {
+                    cur.uncover(&j.curtain.layout);
+                }
+                game.event(serde_json::json!({"event":"camp_open","tick":tick}));
             }
-            game.event(serde_json::json!({"event":"camp_open","tick":tick}));
         }
     } else if c.curtain.is_none()
         && !tutorial_held
@@ -1713,6 +1769,16 @@ fn apply_mod_steps(data: &mut pause_menu::Data) {
             continue;
         };
         let Ok(mut v) = values.lock() else { continue };
+        if v.kind(shown.page, row) == Some(&code_mods::settings::Kind::Key) {
+            // A key option waits for the next press (taken by the field's
+            // mod tick, `mods::code::feed_key_capture`).
+            crate::mods::code::start_key_capture(&shown.mod_id, shown.page, row);
+            shown.rows = mod_rows(&v, shown.page);
+            if let Some(r) = shown.rows.get_mut(row) {
+                r.value = "Press a key".to_owned();
+            }
+            continue;
+        }
         v.step(shown.page, row, forward);
         shown.rows = mod_rows(&v, shown.page);
     }

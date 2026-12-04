@@ -56,9 +56,11 @@ fn thread_start(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resul
 }
 
 /// Effect commands on a handle `effect_start_bind` returned (the trap index
-/// `T`): 38 position, 39 rotation, 40 scale, 41 direction, 44 loop end, 51
-/// kill, 52 fade out, 66/67 pause and colour, 85 stop. The effect system is
-/// the host's; the command and its operands are recorded.
+/// `T`): 38 position, 39 scale, 40 rotation, 41 direction, 44 loop end, 51
+/// kill, 52 fade out, 66/67 pause and colour, 85 loop end with the element's
+/// +0xc bit 0 (FUN_1402be8f0). The effect system is the host's; the command
+/// and its operands are recorded. 67's colour has four lanes (FUN_14041e520):
+/// its alpha is passed as the bits of `words[1]`.
 fn effect_command<const T: u16>(
     ctx: &mut Ctx<'_>,
     m: &mut Memory<'_>,
@@ -73,10 +75,16 @@ fn effect_command<const T: u16>(
             ctx.read_f32(m, operand[0].value + 8)?,
         ])
     });
+    let second = if T == 67 {
+        ctx.read_f32(m, operand[0].value + 12)
+            .map_or(0, |a| if a.is_nan() { 0. } else { a }.to_bits())
+    } else {
+        operand[1].value
+    };
     ctx.world.events.push(Event::EffectCommand {
         trap: T,
         handle,
-        words: [operand[0].value, operand[1].value],
+        words: [operand[0].value, second],
         vector,
     });
     Ok(())
@@ -114,8 +122,27 @@ fn effect_is_active(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> R
 }
 
 /// 0:53 FUN_14041e2c0 -> FUN_1402be970: an effect position (own result cell).
+/// An element a motion's frame trigger started this tick, which the host has
+/// not taken yet, is where it starts: the executable has placed it already
+/// (Lingering Will's arrow threads read his bow's flash here, the tick it
+/// starts).
 fn effect_pos(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-    let p = ctx.env.effect_position(args[0].value).unwrap_or([0.; 3]);
+    let handle = args[0].value;
+    let p = ctx
+        .env
+        .effect_position(handle)
+        .or_else(|| {
+            let (object, id) = ctx.world.events.iter().rev().find_map(|e| match *e {
+                Event::MotionEffect {
+                    object,
+                    id,
+                    handle: h,
+                } if h == handle => Some((object, id)),
+                _ => None,
+            })?;
+            ctx.env.motion_effect_start(object, id)
+        })
+        .unwrap_or([0.; 3]);
     let cell = ctx.world.static_cell(0, 53, 0);
     for (k, lane) in [p[0], p[1], p[2], 1.0].iter().enumerate() {
         ctx.write_f32(m, cell + 4 * k as u32, *lane);

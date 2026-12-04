@@ -50,6 +50,29 @@ pub const LANGUAGES: [(&str, &str); 6] = [
     ("jp", "Japanese"),
 ];
 
+/// Graphics APIs the renderer can start on, saved by index. Auto lets the
+/// GPU library choose (Vulkan first, then DirectX 12). Index 3 was OpenGL,
+/// removed by burba's order (T1161 reverted); a file that still holds it
+/// reads as Auto.
+pub const GRAPHICS_APIS: [&str; 3] = ["Auto", "DirectX 12", "Vulkan"];
+
+/// The `GRAPHICS_APIS` this platform offers: all three on Windows, no
+/// DirectX on Linux, Auto alone elsewhere (Android keeps its Vulkan, then
+/// OpenGL ES, order).
+pub fn graphics_apis() -> &'static [u8] {
+    if cfg!(windows) {
+        &[0, 1, 2]
+    } else if cfg!(target_os = "linux") {
+        &[0, 2]
+    } else {
+        &[0]
+    }
+}
+
+/// The Graphics page's Graphics API row (after Motion Smoothing), shown
+/// where there is a choice.
+const GRAPHICS_API_ROW: usize = 12;
+
 /// Display mode: a window, a borderless window over the monitor, or
 /// exclusive fullscreen.
 pub const DISPLAY_MODES: [&str; 3] = ["Window", "Borderless", "Fullscreen"];
@@ -153,6 +176,9 @@ pub struct Settings {
     pub brightness: u8,
     /// Draw movement between the 60 Hz ticks (`smoothing`).
     pub motion_smoothing: bool,
+    /// Index into `GRAPHICS_APIS`, read once at start-up
+    /// (`main::early_renderer`): a change applies on the next start.
+    pub graphics_api: u8,
     /// 0..=10.
     pub master_volume: u8,
     pub music_volume: u8,
@@ -251,6 +277,7 @@ impl Default for Settings {
             anti_aliasing: false,
             brightness: 5,
             motion_smoothing: true,
+            graphics_api: 0,
             master_volume: 10,
             music_volume: 10,
             effects_volume: 10,
@@ -340,6 +367,9 @@ impl Settings {
         self.vision_severity = self.vision_severity.clamp(1, 10);
         self.button_icons = self.button_icons.min(3);
         self.keyboard_layout = self.keyboard_layout.min(2);
+        if !graphics_apis().contains(&self.graphics_api) {
+            self.graphics_api = 0;
+        }
         self
     }
 
@@ -362,7 +392,7 @@ impl Settings {
             help,
         };
         match page {
-            1 => vec![
+            1 => [
                 row(
                     "Display",
                     (
@@ -456,7 +486,22 @@ impl Settings {
                     on_off(self.motion_smoothing),
                     "Draw movement between game ticks above 60 FPS.",
                 ),
-            ],
+            ]
+            .into_iter()
+            .chain((graphics_apis().len() > 1).then(|| {
+                row(
+                    "Graphics API",
+                    (
+                        graphics_apis()
+                            .iter()
+                            .map(|&a| GRAPHICS_APIS[a as usize].to_owned())
+                            .collect(),
+                        graphics_api_choice(self.graphics_api),
+                    ),
+                    "DirectX 12 or Vulkan. Takes effect when the game next starts.",
+                )
+            }))
+            .collect(),
             2 => vec![
                 row(
                     "Master Volume",
@@ -623,6 +668,11 @@ impl Settings {
             }
             (1, 10) => self.vision_severity = bump(self.vision_severity, 1, 10),
             (1, 11) => self.motion_smoothing = !self.motion_smoothing,
+            (1, GRAPHICS_API_ROW) if graphics_apis().len() > 1 => {
+                let apis = graphics_apis();
+                let at = cycle(graphics_api_choice(self.graphics_api), apis.len());
+                self.graphics_api = apis[at];
+            }
             (2, 0) => self.master_volume = bump(self.master_volume, 0, 10),
             (2, 1) => self.music_volume = bump(self.music_volume, 0, 10),
             (2, 2) => self.effects_volume = bump(self.effects_volume, 0, 10),
@@ -770,6 +820,12 @@ fn screen_brightness_choice(v: i16) -> usize {
         / SCREEN_BRIGHTNESS_STEP) as usize
 }
 
+/// The Graphics API row's choice for a saved value (Auto when this
+/// platform does not offer it).
+fn graphics_api_choice(api: u8) -> usize {
+    graphics_apis().iter().position(|&a| a == api).unwrap_or(0)
+}
+
 fn frame_rate_choices() -> Vec<String> {
     ["V-Sync".to_owned(), "Unlimited".to_owned()]
         .into_iter()
@@ -788,4 +844,40 @@ pub fn language_name(code: &str) -> String {
         .iter()
         .find(|(c, _)| *c == code)
         .map_or_else(|| code.to_owned(), |(_, n)| (*n).to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Graphics API row steps through this platform's choices, the
+    /// choice survives a save and load, and a value the platform does not
+    /// offer reads as Auto: OpenGL's old index 3 among them.
+    #[test]
+    fn graphics_api_steps_saves_and_loads() {
+        let dir = std::env::temp_dir().join(format!("kh2rw-graphics-api-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("kh2fm-settings.json");
+        let mut s = Settings::default();
+        assert_eq!(s.graphics_api, 0);
+        for &api in graphics_apis().iter().skip(1) {
+            s.step(1, GRAPHICS_API_ROW, true, &[]);
+            assert_eq!(s.graphics_api, api);
+            s.save(&path).unwrap();
+            assert_eq!(Settings::load(&path).graphics_api, api);
+        }
+        if graphics_apis().len() > 1 {
+            let row = &s.rows(1, &[])[GRAPHICS_API_ROW];
+            assert_eq!(row.label, "Graphics API");
+            assert_eq!(row.choices.len(), graphics_apis().len());
+            s.step(1, GRAPHICS_API_ROW, true, &[]);
+        }
+        assert_eq!(s.graphics_api, 0);
+        for old in [3, 9] {
+            s.graphics_api = old;
+            s.save(&path).unwrap();
+            assert_eq!(Settings::load(&path).graphics_api, 0);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

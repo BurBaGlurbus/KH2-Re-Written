@@ -386,6 +386,7 @@ impl Skinning {
                     root_translation,
                     stats: Default::default(),
                     chains: Vec::new(),
+                    attachments: motion.attachments.clone(),
                 },
             ));
         }

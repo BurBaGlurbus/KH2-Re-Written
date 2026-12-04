@@ -350,6 +350,24 @@ impl Progress {
         )
     }
 
+    /// The flag words as kept (`word`'s layout), for a reader that tests
+    /// many flags at once (the code mods' snapshot).
+    pub fn words(&self) -> &[u32] {
+        &self.flags
+    }
+
+    /// [Rewrite] Clears `flag` alone, running nothing (a code mod's
+    /// `story_flag_set` with 0; the game itself never clears one).
+    pub fn clear(&mut self, flag: u32) {
+        if flag == 0xffff {
+            return;
+        }
+        let (w, bit) = Self::word(flag);
+        if let Some(v) = self.flags.get_mut(w) {
+            *v &= !bit;
+        }
+    }
+
     /// FUN_14039a980: 0xffff is never set.
     pub fn test(&self, flag: u32) -> bool {
         if flag == 0xffff {

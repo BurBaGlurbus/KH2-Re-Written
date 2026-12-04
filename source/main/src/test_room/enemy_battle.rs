@@ -271,6 +271,14 @@ impl Brain {
             _ => [1.; 4],
         }
     }
+    /// The stealth colour of mesh group `group` while `obj_set_stealth` has
+    /// it drawn as stealth.
+    pub fn stealth_tint(&self, group: u8) -> Option<[f32; 3]> {
+        match self {
+            Self::Script(a) => a.stealth_tint(group),
+            _ => None,
+        }
+    }
     pub fn scale_y(&self) -> f32 {
         match self {
             Self::Script(a) => a.scale_y(),
@@ -355,6 +363,14 @@ impl Brain {
                 true
             }
             Self::Dusk(_) | Self::Soldier(_) => false,
+        }
+    }
+    /// The ATKP sub-table of the motion windows' attacks: a script brain's
+    /// sheet attack level, 0 for the other brains.
+    pub fn attack_level(&self) -> u8 {
+        match self {
+            Self::Script(a) => a.attack_level(),
+            _ => 0,
         }
     }
     /// The attack objects a script brain placed (none for the other brains).
@@ -1561,6 +1577,64 @@ pub fn tick(
         return;
     }
     let tick = game.tick.saturating_sub(1);
+    // A limit camera's push (FUN_1403dba40 -> FUN_14040b0c0): each enemy's
+    // first body shape touching the cylinder on Sora is taken out of it.
+    // [I] Every battle actor still fighting stands for the exe's objects
+    // with +0x6c8 bit 4, and FUN_1403ba7d0's exception is not read.
+    if let Some((at, radius)) = game
+        .limits
+        .party_limit
+        .as_mut()
+        .and_then(|r| r.camera_push.take())
+    {
+        let ring = player::body_push::Shape {
+            kind: player::body_push::CYLINDER,
+            centre: at,
+            radius,
+            height: radius,
+        };
+        for actor in &mut gallery.actors {
+            let Some(battle) = actor.battle.as_mut() else {
+                continue;
+            };
+            if !battle.brain.alive() || battle.brain.gone() {
+                continue;
+            }
+            let shapes = super::actor_push::shapes(
+                &battle.assets.obj_shapes,
+                battle.brain.position(),
+                battle.brain.yaw(),
+            );
+            if let Some(shape) = shapes.iter().find(|s| player::body_push::overlap(s, &ring)) {
+                let d = player::body_push::separation(shape, &ring);
+                battle.brain.nudge([-d[0], 0., -d[2]]);
+                game.event(serde_json::json!({"event":"limit_camera_push","tick":tick,
+                    "actor":actor.id,"moved":[-d[0], -d[2]]}));
+            }
+        }
+        // The room's own enemy is one of those objects too: its body
+        // shapes, as Sora's push uses them (`room_enemy`).
+        let moved = game.enemy.as_mut().and_then(|rt| {
+            if !rt.enabled
+                || rt.enemy.gone
+                || rt.enemy.current_act() == Some(player::shadow::ActKind::Dead)
+            {
+                return None;
+            }
+            let shapes = super::actor_push::shapes(&rt.obj_shapes, rt.enemy.position, rt.enemy.yaw);
+            let shape = shapes
+                .iter()
+                .find(|s| player::body_push::overlap(s, &ring))?;
+            let d = player::body_push::separation(shape, &ring);
+            rt.enemy.position[0] -= d[0];
+            rt.enemy.position[2] -= d[2];
+            Some([-d[0], -d[2]])
+        });
+        if let Some(moved) = moved {
+            game.event(serde_json::json!({"event":"limit_camera_push","tick":tick,
+                "actor":"room","moved":moved}));
+        }
+    }
     let forward_kinematics_only = gallery.forward_kinematics_only;
     let Some(rt) = game.enemy.as_mut() else {
         return;
@@ -1675,8 +1749,9 @@ pub fn tick(
             }
             // Its effects on the tracked path: their state after the room's
             // last effect update, as the script's effect tests see it.
-            if battle.script_fx.is_some() {
+            if let Some(sfx) = battle.script_fx.as_mut() {
                 let base = super::enemy_script::ACTOR_FX_KEY | (actor.id & 0xff_ffff) << 32;
+                a.fx.pax = a.object_entry(a.object_id()).and_then(|e| sfx.pax(e));
                 a.fx.drawn = true;
                 a.fx.anchor = Some(player::magic::Anchor::Actor(actor.id));
                 a.fx.key_base = base;
@@ -1788,6 +1863,7 @@ pub fn tick(
                 .as_ref()
                 .map(|_| (game.sora.vitals.hp, game.sora.vitals.target.max_hp));
             a.facts.player_mp = Some((game.sora.player.mp.cur, game.sora.player.mp.max));
+            a.facts.player_level = game.sora.vitals.level;
             a.facts.lock_range = gallery.lock_range;
             a.facts.player_star = game.unattended.cheats.invincible
                 || game.sora.player.range_invulnerable(&game.clips)
@@ -1985,6 +2061,7 @@ pub fn tick(
                         bones: battle.bones.clone(),
                         position: actor.position,
                         yaw: actor.yaw,
+                        centres: battle.assets.centres,
                     });
                 }
                 // FUN_14040a2b0 at the object's creation, then FUN_14040a380
@@ -2096,6 +2173,23 @@ pub fn tick(
                         .enemy_voice_banks
                         .get(&battle.assets.object_id)
                         .copied();
+                    // FUN_1403eefc0: the battle archive's vibration table
+                    // finds the wave and FUN_14019ae60 starts it, whichever
+                    // object's motion reached the frame event.
+                    for id in reports.vibrations {
+                        let wave = game
+                            .vibrations
+                            .vibration
+                            .as_ref()
+                            .and_then(|l| l.find(id))
+                            .cloned();
+                        let found = wave.is_some();
+                        if let Some(wave) = wave {
+                            game.vibrations.rumble.start(&wave);
+                        }
+                        game.event(serde_json::json!({"event":"vibration_start","tick":tick,
+                            "actor":actor.id,"id":id,"found":found}));
+                    }
                     for (id, arg) in reports.voices {
                         let taken = match (bank, u32::try_from(id)) {
                             (Some(bank), Ok(line)) => game
@@ -2172,7 +2266,7 @@ pub fn tick(
         if let Some(battle) = &actor.battle
             && prior != (battle.brain.motion(), battle.brain.serial())
         {
-            game.event(serde_json::json!({"event":"enemy_battle_action","tick":tick,"actor":actor.id,"motion":battle.brain.motion(),"serial":battle.brain.serial(),"action":battle.brain.description(),"hp":battle.brain.hp(),"position":battle.brain.position()}));
+            game.event(serde_json::json!({"event":"enemy_battle_action","tick":tick,"actor":actor.id,"motion":battle.brain.motion(),"serial":battle.brain.serial(),"action":battle.brain.description(),"hp":battle.brain.hp(),"position":battle.brain.position(),"attack_level":battle.brain.attack_level()}));
         }
     }
     let rt = game.enemy.as_mut().expect("combat session retained");

@@ -16,8 +16,8 @@ use super::math::{native, read_native};
 use crate::script::{Fault, Memory, Slot};
 use crate::sysobj::class_flag;
 use crate::world::{
-    Ctx, Event, LIGHT_HANDLES, Light, MESSAGE_HANDLES, MUNNY_CAP, ObjId, PLAYER_OBJECT, SysRef,
-    TrapFn, VACUUM_HANDLES, Vacuum, status,
+    Ctx, Event, LIGHT_HANDLES, Light, MESSAGE_HANDLES, MUNNY_CAP, ObjId, PICTURE_HANDLES,
+    PLAYER_OBJECT, SysRef, TrapFn, VACUUM_HANDLES, Vacuum, status,
 };
 
 type Args = [Slot; 16];
@@ -31,9 +31,9 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 275) => recov_holylight,
         (1, 291) => levelup_unit,
         (1, 293) => event_control_off,
+        (1, 322) => command_enable_item,
         (1, 334) => command_enable,
         (1, 349) => effect_kill_all,
-        (1, 358) => sheet_attack_level,
         (2, 0) => exec_damage,
         (10, 43) => set_use_mp,
         // Lights.
@@ -83,7 +83,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 164) => object_camera_start_global,
         (1, 193) => camera_warp,
         (1, 207) => camera_watch,
-        (1, 223) => camera_cancel,
+        (1, 223) => camera_cancel_event,
         (1, 237) => command_override_top,
         (1, 281) => camera_begin_scope,
         (1, 283) => camera_end_scope,
@@ -111,7 +111,9 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 268) => action_lightcycle,
         (6, 62) => carpet_idle,
         (1, 278) => scatter_prize,
-        (1, 279) | (1, 363) | (6, 1) => prize_appear,
+        (1, 279) => prize_appear_tr,
+        (1, 363) => prize_appear_xaldin,
+        (6, 1) => prize_appear,
         (1, 327) => prize_get_all,
         (1, 342) => prize_appear_num,
         (1, 362) => treasure_get,
@@ -267,6 +269,35 @@ fn object_camera_start_global(
     camera_event(ctx, m, args)
 }
 
+/// 1:200 FUN_14042da80 (`obj_set_bg_collision_type`): the object's map
+/// collision class (obj+0x740 bits 3-6) becomes the argument's low four bits.
+/// The class picks the map polygons its body and its map-line queries meet
+/// (class 2: polygons with attribute bit 6).
+fn bg_collision_type(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let class = args[1].value & 0xf;
+    let sys = &mut ctx.object(id)?.sys;
+    sys.map_class = Some(class);
+    if let Some(body) = sys.map_body.as_mut() {
+        body.class = class;
+    }
+    Ok(())
+}
+
+/// 1:223 FUN_140430be0 (`camera_cancel`): while an event runs, it ends it
+/// (state 4) and keeps its last view for the field camera when the argument
+/// is nonzero (DAT_140b64fa0, as op 0x31 does). [U] The view is the host's:
+/// the request goes on with its argument; the object camera's event that
+/// `event_is_exec` reports ends here.
+fn camera_cancel_event(
+    ctx: &mut Ctx<'_>,
+    m: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    ctx.world.camera_event = None;
+    camera_cancel(ctx, m, args)
+}
+
 /// 8:3..8:5: the request is reported, and the crowd of lasers itself runs
 /// in the script's world ([`super::laser`]).
 fn crowd_laser_start(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
@@ -311,13 +342,12 @@ macro_rules! forward_traps {
 forward_traps! {
     bg_belt_conveyor = "bg_set_belt_conveyor", None, None, Some(0);
     bg_uvscroll_speed = "bg_set_uvscroll_speed", None, None, None;
-    bg_collision_type = "obj_set_bg_collision_type", Some(0), None, None;
     recov_holylight = "obj_recov_holylight", Some(0), None, None;
     levelup_unit = "obj_levelup_unit", Some(0), None, None;
     event_control_off = "event_control_off", None, None, None;
+    command_enable_item = "command_enable_item", None, None, None;
     command_enable = "command_enable", None, None, None;
     effect_kill_all = "obj_effect_kill_all", Some(0), None, None;
-    sheet_attack_level = "sheet_set_attack_level", None, None, None;
     set_use_mp = "obj_set_use_mp", Some(0), None, None;
     obj_camera_start = "obj_camera_start", Some(0), Some(2), None;
     command_override = "command_override", None, Some(2), None;
@@ -344,8 +374,6 @@ forward_traps! {
     event_layer_off = "event_layer_off", None, None, None;
     event_layer_on = "event_layer_on", None, None, None;
     obj_star = "obj_star", Some(0), None, None;
-    set_stealth = "obj_set_stealth", Some(0), None, None;
-    reset_stealth = "obj_reset_stealth", Some(0), None, None;
     disable_occ = "obj_disable_occ", Some(0), None, None;
     enable_occ = "obj_enable_occ", Some(0), None, None;
     disable_occ_bone = "obj_disable_occ_bone", Some(0), None, None;
@@ -353,7 +381,17 @@ forward_traps! {
     // 1:344 FUN_14042c500: the object's meshes are dropped (the host's).
     clear_occ = "obj_clear_occ", Some(0), None, None;
     carpet_idle = "obj_carpet_obj_idle", Some(0), None, None;
+    // `PRIZE_TR`'s prizes (objentry 0x74b, class 0xc: FUN_14042a920 keeps
+    // its pool in DAT_142af8b48). 1:278 FUN_14042c9e0 and 1:279
+    // FUN_1404313a0 (a NaN word read as 0) -> FUN_14042a980: `args[1]` of
+    // them at the object or at the vector; 1:327 FUN_140431430 ->
+    // FUN_14042a9d0: every one not taken yet flies into the object
+    // (FUN_140413650 mode 0). The host keeps the pool.
     scatter_prize = "obj_scatter_prize_tr", Some(0), None, None;
+    prize_appear_tr = "prize_appear_tr", None, None, Some(0);
+    // 1:363 FUN_140431610 (a NaN word read as 0) -> FUN_14042ad40: `args[1]`
+    // of `PRIZE_M_EX350_03`'s prizes (DAT_142af8b90) at the vector.
+    prize_appear_xaldin = "prize_appear_xaldin", None, None, Some(0);
     prize_appear = "prize_appear", None, None, Some(0);
     prize_get_all = "prize_get_all_tr", Some(0), None, None;
     prize_appear_num = "prize_appear_num", None, None, Some(0);
@@ -371,8 +409,8 @@ forward_traps! {
     reset_command_image = "obj_reset_command_image", Some(0), None, None;
     command_disable_group = "command_disable_group", None, None, None;
     command_enable_group = "command_enable_group", None, None, None;
-    picture_change = "picture_change", Some(0), None, None;
-    picture_set_pos = "picture_set_pos", Some(0), None, None;
+    picture_change = "picture_change", None, None, None;
+    picture_set_pos = "picture_set_pos", None, None, None;
     player_dice = "player_dice", None, None, None;
     dice_set_spec = "dice_set_spec", None, None, None;
     player_card = "player_card", None, None, None;
@@ -425,9 +463,32 @@ macro_rules! forward_object_traps {
 }
 
 forward_object_traps! {
-    show_picture = "obj_show_picture", Some(0);
     party_get_weapon = "party_get_weapon", Some(0);
     score_get = "score_get", None;
+}
+
+/// 1:285 FUN_14042beb0 -> FUN_1403db2a0: a scene (the second argument) of
+/// the object's 2LD starts as a layout task, whose handle comes back
+/// (FUN_1404ad240). The task is the host's: it gets the object, the scene
+/// and the handle (word 2), which `picture_change` (1:290) and
+/// `picture_set_pos` (1:315) name as their first argument.
+fn show_picture(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let object = object_of(ctx, m, args[0].value);
+    let handle = PICTURE_HANDLES + (ctx.world.pictures_shown % 0x10_0000) * 16;
+    ctx.world.pictures_shown += 1;
+    let mut words = [0u32; 8];
+    words[0] = args[0].value;
+    words[1] = args[1].value;
+    words[2] = handle;
+    ctx.world.events.push(Event::Service {
+        name: "obj_show_picture",
+        object,
+        other: None,
+        words,
+        vector: None,
+    });
+    args[0] = Slot::address(handle);
+    Ok(())
 }
 
 /// The final Xemnas' character id (objentry +0x4c, `B_EX170_LAST`).
@@ -1098,6 +1159,21 @@ fn set_parts_color(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Re
     let id = ctx.sys_of_ai(m, args[0].value)?;
     let (mask, color, ticks) = (args[1].value, args[2].value, args[3].as_float());
     ctx.object(id)?.sys.set_parts_color(mask, color, ticks);
+    Ok(())
+}
+
+/// 1:194 FUN_14042cbd0 -> FUN_1401a8990: the part's mesh groups are drawn
+/// as stealth.
+fn set_stealth(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    ctx.object(id)?.sys.set_stealth(args[1].value, true);
+    Ok(())
+}
+
+/// 1:195 FUN_14042cc00 -> FUN_1401a85e0.
+fn reset_stealth(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    ctx.object(id)?.sys.set_stealth(args[1].value, false);
     Ok(())
 }
 

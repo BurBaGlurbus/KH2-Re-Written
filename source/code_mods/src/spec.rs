@@ -6,8 +6,8 @@ use serde_json::{Map, Value};
 /// A host API version, `major.minor` (docs/modding/compatibility.md):
 /// a minor version only adds (new functions under new names, new event
 /// kinds, new groups); a major version may change or remove what was
-/// there. A mod made for `M.n` runs on a game whose API is `M.m` with
-/// `m >= n`.
+/// there. A mod made for `M.n` runs on a game whose API is `M.m` when the
+/// game has every function it imports (for `m < n` the Mods screen warns).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ApiVersion {
     pub major: u32,
@@ -57,14 +57,16 @@ impl ApiVersion {
     }
 
     /// Why a mod made for this version cannot run on `host`; None when it
-    /// can.
+    /// can. Only another major version refuses: a newer minor of the same
+    /// major runs while the game has every function it imports
+    /// (`check_imports` names any it lacks), as burba chose (T1076).
     pub fn refused_by(self, host: ApiVersion) -> Option<String> {
         if self.major == 0 {
             return Some(format!(
                 "\"api\" {self} is not a host API version (this game has {host})."
             ));
         }
-        if self.major > host.major || (self.major == host.major && self.minor > host.minor) {
+        if self.major > host.major {
             return Some(format!(
                 "This mod needs a newer Kingdom Hearts II Re:Written: it was made for host API \
                  {self}, and this build has {host}. Update the game."
@@ -85,7 +87,7 @@ impl ApiVersion {
 /// function its version in `api::ADDED`); raise `major` only for a change
 /// that breaks a mod made before, which the stability rules forbid unless
 /// nothing else can be done.
-pub const HOST_API: ApiVersion = ApiVersion::new(1, 2);
+pub const HOST_API: ApiVersion = ApiVersion::new(1, 3);
 
 /// The host API's major version (what `api_version` gives a mod; older code
 /// names it so).
@@ -112,10 +114,15 @@ pub enum Group {
     Models,
     /// Its own settings pages in the camp menu (`mod.json` `"settings"`).
     Settings,
+    /// Read and change the game's progress: munny, items, abilities, the
+    /// Drive gauge and story flags (host API 1.3). The Mods screen warns.
+    Save,
+    /// Bring the game's own enemies into the room (host API 1.3).
+    Spawn,
 }
 
 impl Group {
-    pub const LISTED: [Group; 13] = [
+    pub const LISTED: [Group; 15] = [
         Group::Input,
         Group::Player,
         Group::Control,
@@ -129,6 +136,8 @@ impl Group {
         Group::Attack,
         Group::Models,
         Group::Settings,
+        Group::Save,
+        Group::Spawn,
     ];
 
     pub fn name(self) -> &'static str {
@@ -147,6 +156,8 @@ impl Group {
             Group::Attack => "attack",
             Group::Models => "models",
             Group::Settings => "settings",
+            Group::Save => "save",
+            Group::Spawn => "spawn",
         }
     }
 
@@ -167,6 +178,8 @@ impl Group {
             Group::Attack => "hit the room's enemies with its own attacks",
             Group::Models => "show the game's own models in the field",
             Group::Settings => "keep its own settings, which you change in the camp menu",
+            Group::Save => "change your munny, items, abilities, Drive gauge and story progress",
+            Group::Spawn => "bring the game's own enemies into the room",
         }
     }
 
@@ -289,6 +302,11 @@ pub fn read(map: &Map<String, Value>, warnings: &mut Vec<String>) -> Option<Code
             Some(api) => {
                 if let Some(why) = api.refused_by(HOST_API) {
                     problems.push(why);
+                } else if api > HOST_API {
+                    warnings.push(format!(
+                        "It was made for host API {api}, newer than this game's {HOST_API}: it \
+                         runs while every function it uses is here (updating the game is best)."
+                    ));
                 }
                 if matches!(v, Value::Number(n) if !n.is_u64()) {
                     warnings.push(format!(

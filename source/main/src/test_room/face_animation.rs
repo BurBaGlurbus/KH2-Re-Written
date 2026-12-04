@@ -88,7 +88,12 @@ pub fn sora_asks(
 }
 
 /// Gives a model's root this frame's numbers.
-fn hand(commands: &mut Commands, entity: Entity, asks: Option<Mut<FaceAsks>>, asked: &[u16]) {
+pub(super) fn hand(
+    commands: &mut Commands,
+    entity: Entity,
+    asks: Option<Mut<FaceAsks>>,
+    asked: &[u16],
+) {
     match asks {
         Some(mut asks) => {
             if asks.0 != asked {
@@ -128,6 +133,23 @@ pub fn member_asks(
             .unwrap_or_default();
         hand(&mut commands, entity, asks, &asked);
     }
+}
+
+/// The numbers a motion's range triggers 0x17 ask for at event frame
+/// `frame` (its parameter 0), as an enemy's playing motion holds them.
+pub(super) fn motion_asks(motion: &data::motion::SelectedMotion, frame: f32) -> Vec<u16> {
+    let frame = frame.max(0.) as i32;
+    motion
+        .triggers
+        .iter()
+        .flat_map(|t| &t.records.ranges)
+        .filter(|r| {
+            r.trigger == 0x17
+                && i32::from(r.start_frame) <= frame
+                && (r.end_frame < 0 || frame <= i32::from(r.end_frame))
+        })
+        .filter_map(|r| r.parameters.first().map(|&n| n as u16))
+        .collect()
 }
 
 /// The townspeople's faces: the numbers each one's motion asks for at its

@@ -10,7 +10,8 @@ use visual::field_command_menu::{CommandMenu, Item, SHORTCUT_DECK, SHORTCUT_SELE
 /// holds it, 5 in the air: FUN_1403b6cf0); in Limit Form any other slot is that
 /// form's limit (0x1405c9678); a spell shows the tier its level has reached
 /// (FUN_1403b68b0, FUN_1403c5900), with FUN_140401d60's colour for its cost.
-/// FUN_1403b6cb0 greys what the Drive form masks.
+/// FUN_1403b6cb0 greys what the Drive form masks, FUN_1403f29c0 a command
+/// whose group a script locked.
 fn slot(game: &Game, k: usize) -> (u16, usize) {
     let Some(mg) = game.magic.as_ref() else {
         return (0, 5);
@@ -49,7 +50,9 @@ fn slot(game: &Game, k: usize) -> (u16, usize) {
         // Command 0 and anything else has no use from here.
         Some(_) => (cmd, 5),
     };
-    let colour = if drive.is_some_and(|d| d.masked(shown)) {
+    let colour = if drive.is_some_and(|d| d.masked(shown))
+        || super::reaction_command::group_locked(game, shown)
+    {
         5
     } else {
         colour

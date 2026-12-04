@@ -1,4 +1,5 @@
-//! A boss fight (boss_fight.rs) or `KH2RW_AREA_ENEMIES=1`: the current area's
+//! A boss fight (boss_fight.rs), the sandbox, story mode or
+//! `KH2RW_AREA_ENEMIES=1`: the current area's
 //! enemies and bosses (the objentry types `enemy_battle::supported` admits, in
 //! the spawn sets its programs name) with their AI, each
 //! with its spawn record's serial, so the scripts meet the map's ledges and
@@ -245,8 +246,13 @@ fn free_point(
     Vec3::new(v[0], v[1], v[2])
 }
 
+/// On in a boss fight, the sandbox and story mode (the game's own field has
+/// its area's enemies), or with `KH2RW_AREA_ENEMIES=1`.
 pub fn enabled() -> bool {
-    enemy_battle::boss_fight() || crate::sandbox::on() || visual::env::is_set("KH2RW_AREA_ENEMIES")
+    enemy_battle::boss_fight()
+        || crate::sandbox::on()
+        || super::story_events::enabled()
+        || visual::env::is_set("KH2RW_AREA_ENEMIES")
 }
 
 /// T638: the field's enter (FUN_140152cd0 / FUN_140152f40) makes the area's
@@ -443,6 +449,35 @@ fn gimmick_trace(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, tick: u
     }
 }
 
+/// FUN_1403df930: a set's entity whose objentry type is 0 (a player) is made
+/// as the player (FUN_1403a7cb0), so Sora wears that body; 0x236 is made
+/// from the place's `memt` row instead (FUN_140405190), which the room's
+/// enter already wears. Al05's Jafar fight (AL05_MS203, set b_60) puts Sora
+/// on the carpet (0x4ff) this way. The body lasts until the next place's
+/// enter wears that place's own.
+fn player_body(game: &mut Game, spawns: &[::area::Spawn], source: &AreaSource, tick: u64) {
+    const MEMT_PLAYER: u32 = 0x236;
+    let Some(s) = spawns.iter().find(|s| {
+        // 0x319, 0x31a and 0x3ee are never made from a set.
+        !matches!(s.entity.object, MEMT_PLAYER | 0x319 | 0x31a | 0x3ee)
+            && source
+                .object(s.entity.object)
+                .is_some_and(|o| o.object_type == 0)
+    }) else {
+        return;
+    };
+    let object = s.entity.object;
+    let already = game
+        .drive
+        .as_ref()
+        .is_some_and(|d| d.outfit == Some(object));
+    if !already {
+        super::drive_room::set_outfit(game, Some(object));
+    }
+    game.event(serde_json::json!({"event":"area_player_body","tick":tick,
+        "object":object,"serial":s.entity.serial,"already":already}));
+}
+
 pub fn tick(
     mut game: ResMut<Game>,
     mut gallery: ResMut<enemy_gallery::EnemyGallery>,
@@ -550,6 +585,7 @@ pub fn tick(
         }
         // Port Royal's prize objects leave their medals (medal_scatter.rs).
         super::medal_scatter::at_spawn(&mut game, &spawns, here.0, &area.source);
+        player_body(&mut game, &spawns, &area.source, tick);
         // What stays out, and why: its objentry row's type, or what it lacks.
         let skipped: Vec<_> = spawns
             .iter()

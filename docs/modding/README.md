@@ -15,8 +15,10 @@ screen's **MODS** screen. A code mod can carry replacement `files/` too.
 
 A code mod is a small program compiled to WebAssembly (`mod.wasm`) that the game runs
 in a sandbox, 60 times a second, while the field runs. It reads the pad, Sora, the
-camera, the room's collision and the game's events, and it can lock and move Sora,
-pose him, take the camera, draw its own HUD and play its own sound. It cannot touch
+camera, the room's collision, the room's enemies and the game's events, and it can lock
+and move Sora, pose him, take the camera, strike enemies, draw its own HUD, show the
+game's models and its own meshes in the world, play its own sound and give the player
+settings pages in the camp menu. It cannot touch
 your files, the network or other programs: it only has what the game hands it.
 
 **Every code mod must be open source and free.** Read the [terms](MOD-TERMS.md) before

@@ -334,8 +334,10 @@ fn mesh_create_show_delete() {
           (then (local.set $bits (i32.or (local.get $bits) (i32.const 8)))))
         (if (i32.eq (call $show (i32.const 99) (i32.const 2200) (i32.const 0)) (i32.const -4))
           (then (local.set $bits (i32.or (local.get $bits) (i32.const 16)))))
-        (if (i32.eq (call $show (local.get $id) (i32.const 2200) (i32.const 2)) (i32.const -1))
+        (if (i32.eq (call $show (local.get $id) (i32.const 2200) (i32.const 4)) (i32.const -1))
           (then (local.set $bits (i32.or (local.get $bits) (i32.const 32)))))
+        (if (i32.eqz (call $show (local.get $id) (i32.const 2200) (i32.const 3)))
+          (then (local.set $bits (i32.or (local.get $bits) (i32.const 128)))))
         (if (i32.eq (call $delete (i32.const 99)) (i32.const -4))
           (then (local.set $bits (i32.or (local.get $bits) (i32.const 64)))))
         (call $mp (local.get $bits))))"#;
@@ -347,9 +349,11 @@ fn mesh_create_show_delete() {
     started(&mut rt);
     rt.tick(&Arc::new(Snapshot::default()));
     let (_, r) = rt.requests().next().expect("running");
-    assert_eq!(r.mp, Some(127));
-    assert_eq!(r.mesh_draws.len(), 1);
-    assert!(r.mesh_draws[0].front);
+    assert_eq!(r.mp, Some(255));
+    assert_eq!(r.mesh_draws.len(), 2);
+    assert!(r.mesh_draws[0].front && !r.mesh_draws[0].lit);
+    // Flag 2 (1.3): lit by the area's light.
+    assert!(r.mesh_draws[1].front && r.mesh_draws[1].lit);
     match &r.meshes[..] {
         [
             frame::MeshOp::Put {
@@ -734,4 +738,558 @@ fn settings_get_and_text_from_a_mod() {
     }));
     let (_, r) = rt.requests().next().expect("running");
     assert_eq!((r.hp, r.mp), (Some(6), Some(0x700)));
+}
+
+/// The SDK (modding/sdk) declares exactly the host's functions, and says
+/// the host's API version: a function added without the SDK, or a minor
+/// bump in one and not the other, fails here.
+#[test]
+fn sdk_matches_host_api() {
+    let sys = include_str!("../../../modding/sdk/src/sys.rs");
+    let mut declared: Vec<&str> = sys
+        .split("fn ")
+        .skip(1)
+        .filter_map(|s| s.split('(').next())
+        .map(str::trim)
+        .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
+        .collect();
+    declared.sort_unstable();
+    let mut host: Vec<&str> = FUNCTIONS.iter().map(|(n, _)| *n).collect();
+    host.sort_unstable();
+    assert_eq!(declared, host, "modding/sdk/src/sys.rs and api::FUNCTIONS");
+
+    let newest = ADDED.iter().map(|(_, m)| *m).max().unwrap_or(0);
+    assert_eq!(
+        newest, HOST_API.minor,
+        "the newest api::ADDED entry is HOST_API's minor"
+    );
+    let lib = include_str!("../../../modding/sdk/src/lib.rs");
+    for line in [
+        format!("pub const API_MAJOR: u32 = {};", HOST_API.major),
+        format!("pub const API_MINOR: u32 = {};", HOST_API.minor),
+        format!("pub const API: &str = \"{HOST_API}\";"),
+    ] {
+        assert!(lib.contains(&line), "modding/sdk/src/lib.rs has `{line}`");
+    }
+}
+
+/// Only another major version refuses a mod: a newer minor is a warning,
+/// and a function the game lacks still keeps the module from running.
+#[test]
+fn newer_minor_runs_missing_function_refused() {
+    let read_api = |api: &str| {
+        let map: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(&format!(r#"{{"code": "mod.wasm", "api": {api}}}"#)).unwrap();
+        let mut warnings = Vec::new();
+        let spec = read(&map, &mut warnings).expect("a code mod");
+        (spec.problems, warnings)
+    };
+    let (problems, warnings) = read_api(r#""1.999""#);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(warnings.iter().any(|w| w.contains("newer")), "{warnings:?}");
+    assert_eq!(read_api(r#""2.0""#).0.len(), 1);
+    // kh2_api says 1.999 too: the module runs while it imports what is here.
+    let newer = r#"(module
+      (import "kh2" "tick_count" (func (result i64)))
+      (memory (export "memory") 1)
+      (func (export "kh2_api") (result i32) (i32.const 0x103e7))
+      (func (export "kh2_tick")))"#;
+    let mut spec = spec(&[], 16, 16);
+    spec.api = ApiVersion::new(1, 999);
+    assert!(check(newer.as_bytes(), &spec).is_ok());
+    let missing = newer.replace(
+        "tick_count\" (func (result i64))",
+        "not_yet_a_function\" (func)",
+    );
+    let why = check(missing.as_bytes(), &spec).expect_err("refused");
+    assert!(why.contains("not_yet_a_function"), "{why}");
+}
+
+/// `sound_game` plays a named game sound (its se000 number) and refuses a
+/// name the game does not have; `sound_game_name` lists the names.
+#[test]
+fn game_sounds_by_name() {
+    let wat = r#"(module
+      (import "kh2" "sound_game" (func $play (param i32 i32 f32 f32 f32) (result i32)))
+      (import "kh2" "sound_game_name" (func $name (param i32 i32 i32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "decide")
+      (data (i32.const 16) "no_such_sound")
+      (func (export "kh2_tick")
+        (drop (call $play (i32.const 0) (i32.const 6) (f32.const 1) (f32.const 1) (f32.const 0)))
+        (call $hp (i32.add
+          (i32.mul (i32.eq (call $play (i32.const 16) (i32.const 13) (f32.const 1) (f32.const 1) (f32.const 0)) (i32.const -4)) (i32.const 100))
+          (call $name (i32.const 1) (i32.const 64) (i32.const 32))))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "sounds",
+        wat,
+        spec(&[Group::Sound, Group::Control], 16, 16),
+    )]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    let (_, r) = rt.requests().next().expect("running");
+    assert!(
+        matches!(r.sounds[..], [frame::SoundOp::Game { sound: 2, .. }]),
+        "{:?}",
+        r.sounds
+    );
+    // -4 for the unknown name, and "decide" (index 1) is 6 bytes long.
+    assert_eq!(r.hp, Some(100 + 6));
+}
+
+/// `mouse_position` gives the pointer on the canvas (0 when there is
+/// none), `mouse_wheel` the wheel's turn.
+#[test]
+fn mouse_position_and_wheel() {
+    let wat = r#"(module
+      (import "kh2" "mouse_position" (func $pos (param i32) (result i32)))
+      (import "kh2" "mouse_wheel" (func $wheel (result f32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")
+        (call $hp (i32.add (i32.mul (call $pos (i32.const 0)) (i32.const 10000))
+          (i32.trunc_f32_s (f32.load (i32.const 0)))))
+        (call $mp (i32.trunc_f32_s (f32.mul (call $wheel) (f32.const 10))))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "mouse",
+        wat,
+        spec(&[Group::Input, Group::Control], 16, 16),
+    )]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    assert_eq!(rt.requests().next().expect("running").1.hp, Some(0));
+    rt.tick(&Arc::new(Snapshot {
+        tick: 1,
+        pointer: Some([640., 360.]),
+        wheel: 2.,
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    assert_eq!((r.hp, r.mp), (Some(10_640), Some(20)));
+}
+
+/// A `"key"` option: its default from a key or pad button name, shown by
+/// name, set to any key code or pad button, not stepped.
+#[test]
+fn key_settings() {
+    let spec = read_spec(
+        r#"{"code": "mod.wasm", "api": "1.3", "permissions": ["settings"], "settings": [
+          {"id": "keys", "options": [
+            {"id": "ride", "kind": "key", "default": "J"},
+            {"id": "jump", "kind": "key", "default": "pad south"},
+            {"id": "none", "kind": "key"}]}]}"#,
+    );
+    assert!(spec.problems.is_empty(), "{:?}", spec.problems);
+    let mut v = settings::Values::new(spec.settings.clone());
+    assert_eq!(
+        (v.get("keys.ride"), v.get("keys.jump"), v.get("keys.none")),
+        (Some(10), Some(settings::PAD), Some(0))
+    );
+    let opt = &spec.settings[0].options[1];
+    assert_eq!(opt.shown(settings::PAD), "Pad South");
+    assert_eq!(v.step(0, 0, true), Some(10));
+    v.set(0, 0, 53);
+    assert_eq!(
+        v.pages[0].options[0].shown(v.get("keys.ride").unwrap()),
+        "Space"
+    );
+    v.set(0, 0, 999);
+    assert_eq!(v.get("keys.ride"), Some(0));
+    let bad = read_spec(
+        r#"{"code": "mod.wasm", "api": "1.3", "permissions": ["settings"], "settings": [
+          {"id": "keys", "options": [{"id": "ride", "kind": "key", "default": "Jay"}]}]}"#,
+    );
+    assert!(
+        bad.problems.iter().any(|p| p.contains("Jay")),
+        "{:?}",
+        bad.problems
+    );
+}
+
+/// A `HIT` event reaches the mod with who struck (c) and whether it was
+/// guarded (w).
+#[test]
+fn hit_event_fields() {
+    let wat = r#"(module
+      (import "kh2" "event_next" (func $next (param i32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")
+        (if (call $next (i32.const 0))
+          (then
+            (call $hp (i32.add (i32.load (i32.const 0)) (i32.mul (i32.load (i32.const 12)) (i32.const -10))))
+            (call $mp (i32.trunc_f32_s (f32.add (f32.load (i32.const 16)) (f32.load (i32.const 28)))))))))"#;
+    let mut rt = Runtime::start(vec![start("hits", wat, spec(&[Group::Control], 16, 16))]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot {
+        events: vec![frame::Event {
+            kind: frame::event::HIT,
+            a: 12,
+            b: frame::event::who::SORA,
+            c: frame::event::who::PARTY - 1,
+            x: 40.,
+            w: 1.,
+            ..Default::default()
+        }],
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    // kind 7 + c (-3) × -10 = 37; x 40 + guarded 1 = 41.
+    assert_eq!((r.hp, r.mp), (Some(37), Some(41)));
+}
+
+/// `model_play` asks for a posed draw (its motion, time, loop and light);
+/// `model_motion_length` asks for the read, then gives the length.
+#[test]
+fn model_play_and_motion_length() {
+    let wat = r#"(module
+      (import "kh2" "model_play" (func $play (param i32 i32 i32 i32 f32 i32) (result i32)))
+      (import "kh2" "model_motion_length" (func $len (param i32 i32 i32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "P_EX100")
+      (data (i32.const 100) "\00\00\80\3f\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\80\3f\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\80\3f\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\80\3f")
+      (func (export "kh2_tick")
+        (call $hp (i32.sub
+          (call $play (i32.const 0) (i32.const 7) (i32.const 100) (i32.const 3) (f32.const 12.5) (i32.const 3))
+          (i32.mul (call $play (i32.const 0) (i32.const 7) (i32.const 100) (i32.const 3) (f32.const 0) (i32.const 4)) (i32.const 10))))
+        (call $mp (i32.add (i32.const 1000) (call $len (i32.const 0) (i32.const 7) (i32.const 3))))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "play",
+        wat,
+        spec(&[Group::Models, Group::Control], 16, 16),
+    )]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    let (_, r) = rt.requests().next().expect("running");
+    // 0 - (-1 × 10): the second call's flag 4 is refused.
+    assert_eq!((r.hp, r.mp), (Some(10), Some(1000)));
+    assert_eq!(r.models.len(), 1);
+    let m = &r.models[0];
+    assert_eq!(
+        (m.name.as_str(), m.lit, m.motion),
+        (
+            "P_EX100",
+            true,
+            Some(frame::ModelMotion {
+                slot: 3,
+                time: 12.5,
+                looped: true
+            })
+        )
+    );
+    assert_eq!(r.motion_loads, [("P_EX100".to_owned(), 3)]);
+    let motions = [(("P_EX100".to_owned(), 3), Some(90))]
+        .into_iter()
+        .collect();
+    rt.tick(&Arc::new(Snapshot {
+        tick: 1,
+        motions: Arc::new(motions),
+        ..Default::default()
+    }));
+    assert_eq!(rt.requests().next().expect("running").1.mp, Some(1090));
+}
+
+/// A synthetic RIFF WAVE: `tag`, channels, rate, bits and the data bytes.
+fn wave(tag: u16, channels: u16, rate: u32, bits: u16, data: &[u8]) -> Vec<u8> {
+    let mut b = b"RIFF\0\0\0\0WAVE".to_vec();
+    b.extend(b"LIST\x02\0\0\0xx"); // a chunk the reader skips
+    b.extend(b"fmt \x10\0\0\0");
+    b.extend(tag.to_le_bytes());
+    b.extend(channels.to_le_bytes());
+    b.extend(rate.to_le_bytes());
+    b.extend((rate * channels as u32 * bits as u32 / 8).to_le_bytes());
+    b.extend((channels * bits / 8).to_le_bytes());
+    b.extend(bits.to_le_bytes());
+    b.extend(b"data");
+    b.extend((data.len() as u32).to_le_bytes());
+    b.extend(data);
+    b
+}
+
+/// `sound_load` decodes a .wav into a clip (16-bit, 8-bit and float
+/// samples), writes channels, rate and frames, and refuses what it cannot
+/// read.
+#[test]
+fn sound_load_wav() {
+    use crate::decode::decode;
+    let pcm16 = wave(
+        1,
+        2,
+        22_050,
+        16,
+        &[0x00, 0x80, 0xff, 0x7f, 0x01, 0x00, 0x00, 0x00],
+    );
+    let d = decode(&pcm16).expect("16-bit");
+    assert_eq!(
+        (d.channels, d.rate, &d.samples[..]),
+        (2, 22_050, &[-32768, 32767, 1, 0][..])
+    );
+    let d = decode(&wave(1, 1, 8000, 8, &[0, 128, 255])).expect("8-bit");
+    assert_eq!(d.samples, [-32768, 0, 32512]);
+    let float: Vec<u8> = [1f32, -0.5].iter().flat_map(|f| f.to_le_bytes()).collect();
+    assert_eq!(
+        decode(&wave(3, 1, 48_000, 32, &float))
+            .expect("float")
+            .samples,
+        [32767, -16384]
+    );
+    assert!(
+        decode(&wave(1, 6, 48_000, 16, &[0; 12])).is_err(),
+        "six channels"
+    );
+    assert!(decode(b"MThd....").is_err());
+
+    let hex: String = pcm16.iter().map(|b| format!("\\{b:02x}")).collect();
+    let wat = format!(
+        r#"(module
+      (import "kh2" "sound_load" (func $load (param i32 i32 i32 i32 i32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 1000) "{hex}")
+      (data (i32.const 2000) "junk")
+      (func (export "kh2_tick")
+        (call $hp (call $load (i32.const 1000) (i32.const {len}) (i32.const 0) (i32.const 2) (i32.const 0)))
+        (call $mp (i32.add (i32.mul (i32.load (i32.const 8)) (i32.const 100))
+          (i32.mul (i32.eq (call $load (i32.const 2000) (i32.const 4) (i32.const -1) (i32.const -1) (i32.const 100)) (i32.const -1)) (i32.const 10))))))"#,
+        len = pcm16.len()
+    );
+    let mut rt = Runtime::start(vec![start(
+        "load",
+        &wat,
+        spec(&[Group::Sound, Group::Control], 16, 16),
+    )]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    let (_, r) = rt.requests().next().expect("running");
+    // Clip 1; 2 frames × 100, + 10 for the refused junk.
+    assert_eq!((r.hp, r.mp), (Some(1), Some(210)));
+    assert!(matches!(
+        &r.sounds[..],
+        [frame::SoundOp::Create {
+            id: 1,
+            channels: 2,
+            rate: 22_050,
+            looped: Some((0, 2)),
+            ..
+        }]
+    ));
+}
+
+/// Off the field (`screen`): the mod sees which screen, and what it makes
+/// waits for the field while its plays are dropped.
+#[test]
+fn screen_and_requests_kept_for_the_field() {
+    let wat = r#"(module
+      (import "kh2" "screen" (func $screen (result i32)))
+      (import "kh2" "texture_create" (func $tex (param i32 i32 i32 i32) (result i32)))
+      (import "kh2" "texture_update" (func $upd (param i32 i32 i32) (result i32)))
+      (import "kh2" "sound_create" (func $snd (param i32 i32 i32 i32 i32 i32) (result i32)))
+      (import "kh2" "sound_play" (func $play (param i32 f32 f32 f32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "tick_count" (func $tick (result i64)))
+      (memory (export "memory") 1)
+      (global $t (mut i32) (i32.const 0))
+      (func (export "kh2_tick")
+        (call $hp (call $screen))
+        (if (i64.eq (call $tick) (i64.const 1))
+          (then
+            (global.set $t (call $tex (i32.const 1) (i32.const 1) (i32.const 0) (i32.const 4)))
+            (drop (call $snd (i32.const 1) (i32.const 8000) (i32.const 0) (i32.const 2) (i32.const -1) (i32.const -1)))))
+        (drop (call $upd (global.get $t) (i32.const 0) (i32.const 4)))
+        (drop (call $play (i32.const 1) (f32.const 1) (f32.const 1) (f32.const 0)))))"#;
+    let mut new = spec(&[Group::Hud, Group::Sound, Group::Control], 16, 16);
+    new.api = EVERY_SCREEN;
+    let old = spec(&[Group::Hud, Group::Sound, Group::Control], 16, 16);
+    let mut rt = Runtime::start(vec![
+        start("outside", wat, new),
+        start("field-only", wat, old),
+    ]);
+    started(&mut rt);
+    for tick in 1..=5 {
+        rt.tick_off_field(&Arc::new(Snapshot {
+            tick,
+            screen: frame::screen::TITLE,
+            ..Default::default()
+        }));
+        for (_, r) in rt.requests() {
+            r.keep_for_field();
+        }
+    }
+    let seen: Vec<_> = rt
+        .requests()
+        .map(|(_, r)| (r.hp, r.textures.len()))
+        .collect();
+    // A mod made for 1.2 or before is ticked in the field only.
+    assert_eq!(seen[1], (None, 0));
+    let (_, r) = rt.requests().next().expect("running");
+    assert_eq!(r.hp, Some(frame::screen::TITLE as i32));
+    // One texture op (its last update), the clip made, no plays.
+    assert_eq!(r.textures.len(), 1, "{:?}", r.textures);
+    assert!(
+        matches!(r.sounds[..], [frame::SoundOp::Create { id: 1, .. }]),
+        "{:?}",
+        r.sounds
+    );
+}
+
+/// The `save` group reads the snapshot's progress; changes are taken only
+/// while the field runs, and a flag reads as the game tests it.
+#[test]
+fn save_reads_and_changes() {
+    let wat = r#"(module
+      (import "kh2" "munny" (func $munny (result i32)))
+      (import "kh2" "munny_set" (func $set (param i32) (result i32)))
+      (import "kh2" "item_set" (func $item (param i32 i32) (result i32)))
+      (import "kh2" "story_flag" (func $flag (param i32) (result i32)))
+      (import "kh2" "story_flag_set" (func $flag_set (param i32 i32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")
+        (call $hp (call $munny))
+        (call $mp (i32.add (i32.add
+          (i32.mul (call $flag (i32.const 0x412)) (i32.const 100))
+          (i32.mul (i32.eq (call $set (i32.add (call $munny) (i32.const 50))) (i32.const -2)) (i32.const 10)))
+          (i32.eq (call $item (i32.const 1) (i32.const 500)) (i32.const 0))))
+        (drop (call $flag_set (i32.const 0x412) (i32.const 0)))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "save",
+        wat,
+        spec(&[Group::Save, Group::Control], 16, 16),
+    )]);
+    started(&mut rt);
+    // Flag 0x412: world 1, word 8 + 0, bit 18.
+    let mut words = vec![0u32; 16];
+    words[8] = 1 << 18;
+    let view = frame::SaveView {
+        munny: Some(250),
+        story: Some(Arc::new(words)),
+        ..Default::default()
+    };
+    // In a menu: read, but nothing changed.
+    rt.tick(&Arc::new(Snapshot {
+        field: frame::field::MENU,
+        save: Some(view.clone()),
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    assert_eq!((r.hp, r.mp, r.save.len()), (Some(250), Some(110), 0));
+    // Running: the changes come back, the count kept to 99.
+    rt.tick(&Arc::new(Snapshot {
+        tick: 1,
+        field: frame::field::RUNNING,
+        save: Some(view),
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    assert_eq!(r.mp, Some(101));
+    assert_eq!(
+        r.save,
+        [
+            frame::SaveOp::Munny(300),
+            frame::SaveOp::Item(1, 99),
+            frame::SaveOp::StoryFlag(0x412, false)
+        ]
+    );
+}
+
+/// `enemy_spawn` takes a kind the game lists while the field runs, up to
+/// four a tick; `enemy_kind_name` names the kinds.
+#[test]
+fn enemy_spawn_kinds() {
+    let wat = r#"(module
+      (import "kh2" "enemy_spawn" (func $spawn (param i32 i32 f32 f32 f32 f32) (result i32)))
+      (import "kh2" "enemy_kind_count" (func $count (result i32)))
+      (import "kh2" "enemy_kind_name" (func $name (param i32 i32 i32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "M_TEST1")
+      (data (i32.const 16) "M_NONE")
+      (func (export "kh2_tick") (local $i i32) (local $ok i32)
+        (loop $five
+          (if (i32.eqz (call $spawn (i32.const 0) (i32.const 7) (f32.const 1) (f32.const 2) (f32.const 3) (f32.const 0)))
+            (then (local.set $ok (i32.add (local.get $ok) (i32.const 1)))))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br_if $five (i32.lt_s (local.get $i) (i32.const 5))))
+        (call $hp (i32.add (i32.mul (local.get $ok) (i32.const 10))
+          (i32.eq (call $spawn (i32.const 16) (i32.const 6) (f32.const 0) (f32.const 0) (f32.const 0) (f32.const 0)) (i32.const -4))))
+        (call $mp (i32.add (i32.mul (call $count) (i32.const 100))
+          (call $name (i32.const 1) (i32.const 64) (i32.const 32))))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "spawn",
+        wat,
+        spec(&[Group::Spawn, Group::Control], 16, 16),
+    )]);
+    started(&mut rt);
+    let kinds = Arc::new(vec!["M_TEST1".to_owned(), "M_TEST22".to_owned()]);
+    rt.tick(&Arc::new(Snapshot {
+        field: frame::field::RUNNING,
+        enemy_kinds: kinds.clone(),
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    // Four taken, the unknown kind refused; two kinds, the second 8 long.
+    assert_eq!((r.hp, r.mp), (Some(41), Some(208)));
+    assert_eq!(r.spawns.len(), 4);
+    assert_eq!(r.spawns[0].position, [1., 2., 3.]);
+    // In a menu none is taken.
+    rt.tick(&Arc::new(Snapshot {
+        tick: 1,
+        field: frame::field::MENU,
+        enemy_kinds: kinds,
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    assert_eq!((r.hp, r.spawns.len()), (Some(1), 0));
+}
+
+/// `item_name`, `item_find` and `item_kind` answer from the snapshot's
+/// names (`-2` before they are read).
+#[test]
+fn item_names_and_find() {
+    let wat = r#"(module
+      (import "kh2" "item_name" (func $name (param i32 i32 i32) (result i32)))
+      (import "kh2" "item_find" (func $find (param i32 i32) (result i32)))
+      (import "kh2" "item_kind" (func $kind (param i32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "potion")
+      (func (export "kh2_tick")
+        (call $hp (i32.add (i32.mul (call $find (i32.const 0) (i32.const 6)) (i32.const 100))
+          (call $name (i32.const 0x188) (i32.const 100) (i32.const 32))))
+        (call $mp (i32.add (call $kind (i32.const 0x188)) (i32.const 1000)))))"#;
+    let mut rt = Runtime::start(vec![start("names", wat, spec(&[Group::Control], 16, 16))]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    let (_, r) = rt.requests().next().expect("running");
+    // Not read yet: -2 each (hp kept to 0).
+    assert_eq!((r.hp, r.mp), (Some(0), Some(998)));
+    let names = vec![
+        frame::ItemName {
+            id: 1,
+            kind: 0,
+            name: "Potion".into(),
+        },
+        frame::ItemName {
+            id: 0x188,
+            kind: 0x13,
+            name: "Combo Plus".into(),
+        },
+    ];
+    rt.tick(&Arc::new(Snapshot {
+        tick: 1,
+        item_names: Arc::new(names),
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    // Potion is item 1 (100), "Combo Plus" is 10 long; an ability.
+    assert_eq!((r.hp, r.mp), (Some(110), Some(1019)));
 }

@@ -45,6 +45,13 @@ pub const ARROW_CLOSE: usize = 66;
 const TAIL_FACTORS: [f32; 4] = [-0.5, -0.15, 0.15, 0.5];
 /// se000 sound played on a page advance or close (FUN_1401dd170(0x18)).
 pub const ADVANCE_SOUND: u32 = 24;
+/// The choice cursor (window +0x420, the box's sequence): group 1 while a
+/// page's rows are chosen from, group 0 once one is decided (FUN_1403bce30).
+pub const CHOICE_CURSOR: usize = 1;
+pub const CHOICE_DECIDED: usize = 0;
+/// se000 sounds of the choice: the cursor moving (1) and the decide (2).
+pub const CHOICE_MOVE_SOUND: u32 = 1;
+pub const CHOICE_DECIDE_SOUND: u32 = 2;
 
 /// 03system `ftst` colours of the current world by id (FUN_1403ea860), for
 /// code 0x04.
@@ -263,6 +270,8 @@ pub struct Text {
     pub pad: u8,
     /// This frame's 0x09 icons (cells of the font image's `icon` plane).
     pub icons: Vec<Glyph>,
+    /// This frame's 0x15 choice rows: where each row's cursor goes.
+    pub rows: Vec<[f32; 2]>,
 }
 
 impl Text {
@@ -279,6 +288,7 @@ impl Text {
             palette: Arc::from([]),
             pad: 1,
             icons: Vec::new(),
+            rows: Vec::new(),
         };
         t.start_page(0, widths);
         t
@@ -321,6 +331,25 @@ impl Text {
         false
     }
 
+    /// The signals of this page's choice rows, in order (code `0x15 s`, an
+    /// i16; FUN_1403b0280 case 0x15).
+    pub fn page_choices(&self) -> Vec<i32> {
+        let mut out = Vec::new();
+        let mut i = self.page;
+        while let Some(&b) = self.bytes.get(i) {
+            match b {
+                0x00 | 0x10 => break,
+                0x15 => out.push(i32::from(i16::from_le_bytes([
+                    self.bytes.get(i + 1).copied().unwrap_or(0),
+                    self.bytes.get(i + 2).copied().unwrap_or(0),
+                ]))),
+                _ => {}
+            }
+            i = next(&self.bytes, i);
+        }
+        out
+    }
+
     /// The current page's extent (width, height), which FUN_1403afd90's
     /// alignments place by.
     pub fn page_size(&self) -> (i32, i32) {
@@ -340,6 +369,7 @@ impl Text {
         let mut word = self.colour;
         let mut out = Vec::new();
         self.icons.clear();
+        self.rows.clear();
         let mut i = self.page;
         let mut cursor_y = top;
         let mut budget = self.budget;
@@ -411,6 +441,16 @@ impl Text {
                             cursor_x += icon_advance(icon, k);
                         }
                         budget -= self.cost;
+                    }
+                    // FUN_1403b0280 case 0x15: a choice row. The pen moves
+                    // 32 right and the window keeps a place for its cursor
+                    // (window slot 5, FUN_1403bcd40): (x − 0x6e0, y − h/2 −
+                    // 0x730) in the exe's offset space, whose layout origin
+                    // is (0x700, 0x730), so 32 right of the pen and half a
+                    // line up: the hand points at the row's text.
+                    0x15 => {
+                        cursor_x += 32.;
+                        self.rows.push([cursor_x, cursor_y - (lh / 2) as f32]);
                     }
                     0x14 => {
                         let n = i16::from_le_bytes([
@@ -499,6 +539,22 @@ pub struct TalkWindow {
     auto_close: bool,
     /// The picture of code 0x0f: its player and absolute position.
     picture: Option<(Player, [i32; 2])>,
+    /// Mode 2: the page's choice rows, while they show.
+    choice: Option<Choice>,
+    /// This step's Up, Down and Decide for a choice (the owner's pad).
+    choice_input: [bool; 3],
+    /// The signal of the row decided, once its cursor has played out.
+    chosen: Option<i32>,
+}
+
+/// A page's choice (FUN_1403bce30 mode 2): the rows' signals, the selected
+/// row (+0x40c), whether it was decided (+0x408 == 2) and the cursor.
+#[derive(Clone)]
+struct Choice {
+    signals: Vec<i32>,
+    selected: usize,
+    decided: bool,
+    cursor: Player,
 }
 
 /// WINDOW_TUTORIAL's window type (+0x258 = 4): box groups 79, 80, 81.
@@ -532,7 +588,30 @@ impl TalkWindow {
             box_width: None,
             auto_close: false,
             picture: None,
+            choice: None,
+            choice_input: [false; 3],
+            chosen: None,
         }
+    }
+
+    /// The owner's Up, Down and Decide presses for the next step's choice.
+    pub fn set_choice_input(&mut self, up: bool, down: bool, decide: bool) {
+        self.choice_input = [up, down, decide];
+    }
+
+    /// Whether a page's choice rows are up and undecided.
+    pub fn choosing(&self) -> bool {
+        self.choice.as_ref().is_some_and(|c| !c.decided)
+    }
+
+    /// The selected choice row, while the rows show.
+    pub fn choice_row(&self) -> Option<usize> {
+        self.choice.as_ref().map(|c| c.selected)
+    }
+
+    /// The signal of the row decided (FUN_1403aabe0(signal, 0)), once.
+    pub fn take_chosen(&mut self) -> Option<i32> {
+        self.chosen.take()
     }
 
     /// YS::WINDOW_TUTORIAL (FUN_1403bb790, `system` false: it waits in
@@ -639,11 +718,51 @@ impl TalkWindow {
             }
             1 => {
                 if self.text.complete {
-                    // No choices: mode 1, the advance arrow.
-                    if !self.held {
+                    let signals = self.text.page_choices();
+                    if !signals.is_empty() {
+                        // Mode 2: the cursor on the first row.
+                        self.choice = Some(Choice {
+                            signals,
+                            selected: 0,
+                            decided: false,
+                            cursor: Player::new(&self.seq, CHOICE_CURSOR),
+                        });
+                    } else if !self.held {
+                        // No choices: mode 1, the advance arrow.
                         self.arrow = Some(Player::new(&self.seq, ARROW));
                     }
                     self.state = 2;
+                }
+            }
+            2 if self.choice.is_some() => {
+                let [up, down, decide] = std::mem::take(&mut self.choice_input);
+                let c = self.choice.as_mut().unwrap();
+                if !c.decided {
+                    // Decide first, then Up, then Down; each a fresh press.
+                    if decide {
+                        sounds.push(CHOICE_DECIDE_SOUND);
+                        Self::set(&mut c.cursor, &self.seq, CHOICE_DECIDED);
+                        c.decided = true;
+                    } else if up && c.selected > 0 {
+                        sounds.push(CHOICE_MOVE_SOUND);
+                        c.selected -= 1;
+                    } else if down && c.selected + 1 < c.signals.len() {
+                        sounds.push(CHOICE_MOVE_SOUND);
+                        c.selected += 1;
+                    }
+                } else if c.cursor.finished() {
+                    // The row's signal, then the next page or state 3.
+                    self.chosen = Some(c.signals[c.selected]);
+                    self.choice = None;
+                    if self.text.next_page(&self.widths) {
+                        self.state = 1;
+                        self.read_picture();
+                    } else {
+                        self.state = 3;
+                        if self.auto_close {
+                            self.state = 4;
+                        }
+                    }
                 }
             }
             2 => {
@@ -706,6 +825,9 @@ impl TalkWindow {
             && let Some(a) = self.arrow.as_mut()
         {
             a.update(&self.seq, 1.);
+        }
+        if let Some(c) = self.choice.as_mut() {
+            c.cursor.update(&self.seq, 1.);
         }
         sounds
     }
@@ -774,6 +896,17 @@ impl TalkWindow {
                 quads: glyph_quads(&self.text.icons),
                 z: 0,
                 sheet: icon_sheet,
+            });
+        }
+        // Mode 2: the cursor at the selected row's place (+0x414, +0x418).
+        if self.state > 1
+            && let Some(c) = &self.choice
+            && let Some(&at) = self.text.rows.get(c.selected)
+        {
+            out.push(Draw::Quads {
+                quads: self.seq.quads(&c.cursor, at, &m),
+                z: 0,
+                sheet,
             });
         }
         if self.state > 1

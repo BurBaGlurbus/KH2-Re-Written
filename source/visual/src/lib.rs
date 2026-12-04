@@ -2,6 +2,7 @@
 pub mod actor_light;
 pub mod actor_shadow;
 pub mod area_fog;
+pub mod circle_mask;
 pub mod controller;
 pub mod cycle_prompt;
 pub mod dialogue;

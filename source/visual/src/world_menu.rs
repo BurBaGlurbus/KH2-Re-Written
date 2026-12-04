@@ -24,6 +24,7 @@ const RIGHT: u64 = 0x80;
 const DECIDE: u64 = 0x4;
 const CANCEL: u64 = 0x8;
 const START: u64 = 0x100;
+const TRIANGLE: u64 = 0x1000;
 
 /// se000 in sound mode 1 (FUN_1402eb7b0(1)).
 const SOUND_CURSOR: u32 = 1;
@@ -41,10 +42,38 @@ const PRIO_GLOVE: u32 = 0x754a;
 const BACK: [usize; 3] = [0x1e, 0x1f, 0x20];
 const UPPER: [usize; 3] = [0x21, 0x22, 0x23];
 /// NEW badge and its seen form (layout groups 0x26 / 0x25).
-const BADGE_NEW: usize = 0x26;
-const BADGE_SEEN: usize = 0x25;
+const BADGES: [usize; 2] = [0x26, 0x25];
 /// FUN_1402f6610(hand, 0, 0, layout, 0xf, 0xe, 0): the glove and its dim.
 const GLOVE: usize = 0xf;
+
+/// tr's extras while menu flag 9 is set (FUN_14030ff30 / FUN_14030e9a0):
+/// the Light Cycle's minigame record (10), the Journal prompt's groups (in,
+/// out, idle) and tr message, the record line's groups, their priority, and
+/// the sys.bar texts after the number or in its place (kept under their full
+/// ids).
+const TR_JOURNAL_FLAG: i8 = 9;
+const TR_RECORD: usize = 10;
+const TR_PROMPT: [usize; 3] = [0x1f, 0x20, 0x21];
+const TR_PROMPT_LABEL: u16 = 0x432;
+const TR_SCORE: [usize; 3] = [0x27, 0x28, 0x29];
+const PRIO_EXTRA: u32 = 0x753b;
+pub const SYS_POINTS: u16 = 0xcb98;
+pub const SYS_NO_RECORD: u16 = 0xcb9b;
+/// Story flag 0x4837 (FUN_1402f5db0): everything shown.
+pub const SHOW_ALL: u32 = 0x4837;
+
+/// mu's soldier (FUN_14030e040): Tz::MenuObj slot 0 pasted at 0x7538, object
+/// 0x43f on motion 0x86 (variant 2; 0x87 is its fidget, FUN_1402ff480) at
+/// projection offset (0xb8, 0x1b9), tilted 8 degrees (+0x840), turned 32
+/// (+0x844), depth -345 (+0x858), and tied to the info window's layout
+/// (FUN_1402ff940).
+const MU_SOLDIER: u16 = 0x43f;
+const MU_SOLDIER_MOTION: u16 = 0x86;
+const MU_SOLDIER_AT: [f32; 2] = [184., 441.];
+const MU_SOLDIER_TILT: f32 = 8.;
+const MU_SOLDIER_TURN: f32 = 32.;
+const MU_SOLDIER_Z: f32 = -345.;
+const PRIO_MODEL: u32 = 0x7538;
 
 /// A row record (0x24 bytes): groups when not under the cursor (in, out,
 /// idle) and under it (in, out, idle, decided), the default-cursor byte,
@@ -133,6 +162,10 @@ pub struct Spec {
     pub open_sound: Option<u32>,
     /// The Coliseum cups: Yes jumps instead of answering.
     cups: Option<Cups>,
+    /// The NEW badge's layout groups: new, and seen.
+    badges: [usize; 2],
+    /// lm: Yes also sets the row's menu flag (FUN_140316890).
+    yes_flags: &'static [i8],
 }
 
 /// The cups' tables (0x1405bb208.., 0x1405bb210.., 0x1405bb218..): battle
@@ -178,6 +211,8 @@ pub const MU_MI: Spec = Spec {
     answers: &[0x2f, 0x30, 0x31],
     tables: TABLES,
     open_sound: None,
+    badges: BADGES,
+    yes_flags: &[],
     cups: None,
 };
 
@@ -217,6 +252,8 @@ pub const TR_TM: Spec = Spec {
         footer: [0x22, 0x23, 0x24],
     },
     open_sound: Some(0x465e),
+    badges: BADGES,
+    yes_flags: &[],
     cups: None,
 };
 
@@ -241,6 +278,8 @@ pub const HB_CO: Spec = Spec {
     answers: &[0x3c, 0x3d, 0x3e],
     tables: TABLES,
     open_sound: Some(0x1396),
+    badges: BADGES,
+    yes_flags: &[],
     cups: None,
 };
 
@@ -278,6 +317,8 @@ pub const HE_FT: Spec = Spec {
         footer: [0x22, 0x23, 0x24],
     },
     open_sound: None,
+    badges: BADGES,
+    yes_flags: &[],
     cups: None,
 };
 
@@ -347,6 +388,8 @@ pub const HE_CO: Spec = Spec {
     answers: &[0; 4],
     tables: CUP_TABLES,
     open_sound: None,
+    badges: BADGES,
+    yes_flags: &[],
     cups: Some(Cups {
         programs: [0xbd, 0xbe, 0xbf, 0xc0],
         records: [0, 1, 2, 3],
@@ -393,6 +436,8 @@ pub const TT_PT_A: Spec = Spec {
     answers: &[0x3c, 0x3d, 0x3e],
     tables: TT_PT_TABLES,
     open_sound: None,
+    badges: BADGES,
+    yes_flags: &[],
     cups: None,
 };
 
@@ -413,6 +458,8 @@ pub const TT_PT_B: Spec = Spec {
     answers: &[0x3f, 0x40, 0x41],
     tables: TT_PT_TABLES,
     open_sound: None,
+    badges: BADGES,
+    yes_flags: &[],
     cups: None,
 };
 
@@ -451,6 +498,8 @@ pub const HE_CO2: Spec = Spec {
     answers: &[0; 4],
     tables: CUP_TABLES,
     open_sound: None,
+    badges: BADGES,
+    yes_flags: &[],
     cups: Some(Cups {
         programs: [0xc1, 0xc2, 0xc3, 0xc4],
         records: [4, 5, 6, 7],
@@ -458,11 +507,88 @@ pub const HE_CO2: Spec = Spec {
     }),
 };
 
+/// Atlantica's song select (`lm_al.2ld`, signal 0x64, FUN_1403164c0 and
+/// its task FUN_140316890; tables 0x1405bb7a0..). The songs follow menu
+/// flags 0x1d..0x20; Yes sets the song's flag 0x17..0x1b.
+const LM_AL_CONFIRM: [Record; 2] = [
+    confirm(
+        [[0x2d, 0x2e, 0x2f, -1], [0x2a, 0x2b, 0x2c, -1]],
+        0,
+        0x14d3,
+        0x14d6,
+    ),
+    confirm(
+        [[0x2d, 0x2e, 0x2f, -1], [0x2a, 0x2b, 0x2c, -1]],
+        1,
+        0x14d4,
+        0x14d6,
+    ),
+];
+
+pub const LM_AL: Spec = Spec {
+    file: "lm_al.2ld",
+    bar: "lm",
+    seen: Some(6),
+    seen_first: 0,
+    rows: &[
+        rec(1, 0x14bf, [0x14c4, 0x14c5, 0x14c6], 0x14d5, NONE),
+        rec(
+            0,
+            0x14c0,
+            [0x14c7, 0x14c8, 0x14c9],
+            0x14d5,
+            [0x1d, -1, -1, -1],
+        ),
+        rec(
+            0,
+            0x14c1,
+            [0x14ca, 0x14cb, 0x14cc],
+            0x14d5,
+            [0x1e, -1, -1, -1],
+        ),
+        rec(
+            0,
+            0x14c2,
+            [0x14cd, 0x14ce, 0x14cf],
+            0x14d5,
+            [0x1f, -1, -1, -1],
+        ),
+        rec(
+            0,
+            0x14c3,
+            [0x14d0, 0x14d1, 0x14d2],
+            0x14d5,
+            [0x20, -1, -1, -1],
+        ),
+    ],
+    grey: None,
+    alt: None,
+    confirm: LM_AL_CONFIRM,
+    pictures: &[
+        [0, 2, 1],
+        [3, 5, 4],
+        [6, 8, 7],
+        [9, 0xb, 0xa],
+        [0xc, 0xe, 0xd],
+    ],
+    answers: &[0x3c, 0x3d, 0x3e, 0x3f, 0x40],
+    tables: Tables {
+        lines: [[0x33, 0x34, 0x35], [0x36, 0x37, 0x38], [0x39, 0x3a, 0x3b]],
+        footer: [0x1f, 0x20, 0x21],
+    },
+    open_sound: Some(0x2ef6),
+    badges: [0x23, 0x22],
+    yes_flags: &[0x17, 0x18, 0x19, 0x1a, 0x1b],
+    cups: None,
+};
+
 /// Which screen a signal opens (0x1405ba140's rows 3, 4, 5 and 9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Rows(&'static str),
     Ship,
+    /// Agrabah's carpet pages (`al_ca.2ld`).
+    Pages,
 }
 
 pub fn for_signal(signal: i32) -> Option<Kind> {
@@ -474,15 +600,26 @@ pub fn for_signal(signal: i32) -> Option<Kind> {
         0x59 => Some(Kind::Rows("he_co.")),
         0x16 => Some(Kind::Rows("he_co2")),
         0x62 => Some(Kind::Rows("tt_pt")),
+        0x64 => Some(Kind::Rows("lm_al")),
         0x76 => Some(Kind::Ship),
+        0x81 => Some(Kind::Pages),
         _ => None,
     }
 }
 
 pub fn spec(name: &str) -> Option<&'static Spec> {
-    [&MU_MI, &TR_TM, &HB_CO, &HE_FT, &HE_CO, &HE_CO2]
+    [&MU_MI, &TR_TM, &HB_CO, &HE_FT, &HE_CO, &HE_CO2, &LM_AL]
         .into_iter()
         .find(|s| s.file.starts_with(name))
+}
+
+/// The sys.bar texts a row screen draws (tr's record line).
+pub fn sys_messages(spec: &Spec) -> Vec<u16> {
+    if spec.file == TR_TM.file {
+        vec![SYS_POINTS, SYS_NO_RECORD]
+    } else {
+        Vec::new()
+    }
 }
 
 /// Every message a row screen shows.
@@ -496,6 +633,9 @@ pub fn messages(spec: &Spec) -> Vec<u16> {
     for r in all {
         out.extend([r.label, r.footer]);
         out.extend(r.lines);
+    }
+    if spec.file == TR_TM.file {
+        out.push(TR_PROMPT_LABEL);
     }
     out.retain(|&id| id != 0);
     out.sort_unstable();
@@ -519,6 +659,11 @@ pub struct State {
     /// A cup's Yes (FUN_14030a3b0): its battle program and the starting
     /// round as the entrance.
     pub jump: Option<(u16, u8)>,
+    /// Menu flags the screen set (lm's Yes), for the save.
+    pub flags_set: Vec<u8>,
+    /// The list cursor a return from the journal restores (FUN_14030ff30
+    /// pops the one FUN_1402e4ec0 queued).
+    pub resume_cursor: Option<usize>,
 }
 
 impl State {
@@ -575,6 +720,22 @@ pub struct RowMenu {
     pub sound_playing: bool,
     /// Each cup row's starting round (`DAT_140beee80` +0x46e0).
     starts: Vec<u32>,
+    /// tr's Journal prompt and Light Cycle record line, and whether the
+    /// list takes Triangle (list key 0x200).
+    prompt: Option<Id>,
+    score: Option<Id>,
+    triangle: bool,
+    /// Triangle was pressed on this row: the journal opens on its
+    /// Minigames page (kind 3) under the curtain, and the screen comes back
+    /// on this row after it.
+    pub journal: Option<usize>,
+    /// The screen's model (mu's soldier) for the host's model target: asked
+    /// once, ready when posed; the frames it has been up and the info
+    /// window's alpha it takes.
+    pub wanted_model: Option<(u16, u16)>,
+    pub model_ready: Option<(u16, u16)>,
+    model_ticks: u32,
+    model_alpha: f32,
 }
 
 impl RowMenu {
@@ -608,6 +769,7 @@ impl RowMenu {
     ) -> (Self, Vec<u32>) {
         let mut rows = Vec::new();
         let mut default = 0;
+        let resume = state.resume_cursor;
         for (i, r) in spec.rows.iter().enumerate() {
             let (mut r, mut picture, mut answer) = (
                 *r,
@@ -633,10 +795,21 @@ impl RowMenu {
             }
             rows.push((i, r, refused, answer, picture));
         }
+        if let Some(c) = resume.filter(|&c| c < rows.len()) {
+            default = c;
+        }
         let starts = vec![0; rows.len()];
         let seq = &layout.sequences[0];
         let mut m = Self {
             starts,
+            prompt: None,
+            score: None,
+            triangle: false,
+            journal: None,
+            wanted_model: (spec.file == MU_MI.file).then_some((MU_SOLDIER, MU_SOLDIER_MOTION)),
+            model_ready: None,
+            model_ticks: 0,
+            model_alpha: 0.,
             spec,
             state,
             messages,
@@ -654,7 +827,9 @@ impl RowMenu {
             substate: 0,
             exit: false,
             info: spec.rows[0],
-            sound_playing: spec.open_sound.is_some(),
+            // Back from the journal, FUN_14030fc70 stops the opening sound
+            // at once.
+            sound_playing: spec.open_sound.is_some() && resume.is_none(),
         };
         m.back.set_scene(BACK[0], Some(BACK[2]));
         m.upper.set_scene(UPPER[0], Some(UPPER[2]));
@@ -663,8 +838,100 @@ impl RowMenu {
         }
         m.build_rows(seq);
         m.show_picture();
-        let sounds = spec.open_sound.into_iter().collect();
+        m.extras(seq);
+        let sounds = if resume.is_none() {
+            spec.open_sound.into_iter().collect()
+        } else {
+            Vec::new()
+        };
         (m, sounds)
+    }
+
+    /// The soldier for the host to pose (`journal::ModelView`).
+    pub fn model_view(&self) -> Option<crate::pause_menu::journal::ModelView> {
+        if self.spec.file != MU_MI.file || self.done() {
+            return None;
+        }
+        Some(crate::pause_menu::journal::ModelView {
+            object: MU_SOLDIER,
+            motion: MU_SOLDIER_MOTION,
+            at: MU_SOLDIER_AT,
+            turn: MU_SOLDIER_TURN,
+            tilt: MU_SOLDIER_TILT,
+            scale: 1.,
+            z: MU_SOLDIER_Z,
+            drop: 0.,
+            hidden_parts: 0,
+            ticks: self.model_ticks,
+            alpha: self.model_alpha,
+            prio: PRIO_MODEL,
+        })
+    }
+
+    /// The info window's alpha: its first line's anchor.
+    fn info_alpha(&self, layout: &Layout) -> f32 {
+        self.spec.tables.lines[0]
+            .iter()
+            .find_map(|&g| {
+                [&self.back, &self.upper, &self.picture]
+                    .iter()
+                    .find_map(|t| anchor(layout, t, g))
+            })
+            .map_or(0., |a| a.color[3])
+    }
+
+    /// FUN_140310930: tr's row 1 is the alternative one.
+    fn alt_row(&self) -> bool {
+        self.spec.alt.is_some() && self.state.flag(0x44) && !self.state.flag(0x45)
+    }
+
+    /// tr while menu flag 9 is set (FUN_14030ff30 / FUN_14030e9a0): once
+    /// the Light Cycle record's state is 2 or more (or story flag 0x4837 is
+    /// set), the list takes Triangle (list key 0x200) and the Journal prompt
+    /// shows; the record line ("%d" and the points text when its state is 3,
+    /// else the no-record text) is drawn except while the cursor is on the
+    /// first row.
+    fn extras(&mut self, seq: &data::sprite_sequence::Sequence) {
+        if self.spec.file != TR_TM.file || !self.state.flag(TR_JOURNAL_FLAG) {
+            return;
+        }
+        let (state, value) = self
+            .state
+            .records
+            .get(TR_RECORD)
+            .copied()
+            .unwrap_or_default();
+        if state >= 2 || self.state.story_flags.contains(&SHOW_ALL) {
+            self.triangle = true;
+            let label = self.msg(TR_PROMPT_LABEL);
+            let id = self.sprites.create(
+                seq,
+                PRIO_EXTRA,
+                0,
+                TR_PROMPT[0],
+                Some(TR_PROMPT[2]),
+                Some(text(label, 2)),
+            );
+            self.prompt = Some(id);
+        }
+        let bytes = if state == 3 {
+            let mut v = crate::pause_menu::encode_number(&value.to_string());
+            v.extend(self.msg(SYS_POINTS));
+            v
+        } else {
+            self.msg(SYS_NO_RECORD)
+        };
+        let id = self.sprites.create(
+            seq,
+            PRIO_EXTRA,
+            0,
+            TR_SCORE[0],
+            Some(TR_SCORE[2]),
+            Some(text(bytes, 2)),
+        );
+        // FUN_140166bd0(100) on the line's tag.
+        self.sprites.get_mut(id).hidden = self.cursor == 0;
+        self.score = Some(id);
     }
 
     fn msg(&self, id: u16) -> Vec<u8> {
@@ -726,9 +993,9 @@ impl RowMenu {
             let want = if !unseen {
                 None
             } else if k == self.cursor {
-                Some(BADGE_SEEN)
+                Some(self.spec.badges[1])
             } else {
-                Some(BADGE_NEW)
+                Some(self.spec.badges[0])
             };
             match (self.badges[k], want) {
                 (None, Some(g)) => {
@@ -777,6 +1044,12 @@ impl RowMenu {
         self.close_confirm(seq);
         if let Some(g) = self.glove.take() {
             self.sprites.kill(g);
+        }
+        // FUN_140300c50: the prompt and the record line close too.
+        for (id, out) in [(self.prompt, TR_PROMPT[1]), (self.score, TR_SCORE[1])] {
+            if let Some(id) = id.filter(|&id| self.sprites.alive(id)) {
+                self.sprites.close(seq, id, out);
+            }
         }
     }
 
@@ -832,7 +1105,7 @@ impl RowMenu {
     pub fn frame(&mut self, layout: &Layout, trig: u64, repeat: u64) -> Vec<u32> {
         let seq = &layout.sequences[0];
         let mut sounds = Vec::new();
-        if !self.exit {
+        if !self.exit && self.journal.is_none() {
             if self.sound_playing && trig != 0 {
                 // FUN_1402eb840(0): the first press stops the opening sound.
                 self.sound_playing = false;
@@ -847,6 +1120,8 @@ impl RowMenu {
         }
         self.sprites.update(seq);
         self.place_glove(seq);
+        self.model_ticks += 1;
+        self.model_alpha = self.info_alpha(layout);
         sounds
     }
 
@@ -894,6 +1169,14 @@ impl RowMenu {
             }
             self.info = self.rows[self.cursor].1;
             self.badges(seq);
+            // FUN_14030f4b0: the record line shows on the Light Cycle's row
+            // (FUN_140167470 / FUN_140166bd0 by tag), not on the alternative
+            // one.
+            if let Some(s) = self.score
+                && !self.alt_row()
+            {
+                self.sprites.get_mut(s).hidden = self.cursor != 1;
+            }
             return;
         }
         // FUN_14030a620 cases -0xc / -0xd: the starting round.
@@ -933,6 +1216,13 @@ impl RowMenu {
         } else if trig & (CANCEL | START) != 0 {
             sounds.push(SOUND_BACK);
             self.start_exit(seq);
+        } else if trig & TRIANGLE != 0 && self.triangle {
+            // FUN_14030ecd0's -6: the decide sound (FUN_1402f6270), the
+            // cursor queued (FUN_1402e4ec0), journal kind 3 (FUN_1402e4930)
+            // and the menu queue's curtain (FUN_14031ad20(2) /
+            // FUN_14031adc0).
+            sounds.push(SOUND_DECIDE);
+            self.journal = Some(self.cursor);
         }
     }
 
@@ -985,7 +1275,18 @@ impl RowMenu {
                         let start = self.starts[self.cursor];
                         self.state.jump = Some((cups.programs[c], (start + 1) as u8));
                     }
-                    None => self.state.answer = self.rows[self.cursor].3,
+                    None => {
+                        self.state.answer = self.rows[self.cursor].3;
+                        let slot = self.rows[self.cursor].0;
+                        if let Some(&f) = self.spec.yes_flags.get(slot)
+                            && !self.state.flag(f)
+                        {
+                            if let Some(m) = self.state.menu_flags.get_mut(f as usize) {
+                                *m = true;
+                            }
+                            self.state.flags_set.push(f as u8);
+                        }
+                    }
                 }
                 self.start_exit(seq);
             } else {
@@ -1099,6 +1400,13 @@ impl RowMenu {
             self.lay_msg(layout, *table, &bytes, 0, font, &mut out);
         }
         self.lay_msg(layout, t.footer, &self.msg(info.footer), 0, font, &mut out);
+        // The soldier's paste at 0x7538, under the rows.
+        if let Some(v) = self.model_view().filter(|_| self.model_ready.is_some()) {
+            out.push((
+                Sheet::Model,
+                vec![crate::pause_menu::journal::model_quad(v.at, v.alpha)],
+            ));
+        }
         let seq = &layout.sequences[0];
         for (sheet, quads) in self.sprites.draw(seq, font) {
             out.push((
@@ -1121,6 +1429,8 @@ pub enum Sheet {
     Image(usize),
     Font,
     Icon,
+    /// The screen's Tz::MenuObj render (the journal's model target).
+    Model,
 }
 
 // ---- Row 9: Port Royal's helm (ca_na.2ld) --------------------------------
@@ -1137,6 +1447,20 @@ const SHIP_GO: [u16; 2] = [0x1849, 0x184a];
 const SHIP_BLOCKED: u16 = 0x47e5;
 /// The ship's place by story flag (0x1405bba78).
 const SHIP_PLACE: [(u32, usize); 4] = [(0x4040, 0), (0x4042, 2), (0x4043, 3), (0x4049, 2)];
+/// Each destination's anchor on the back layout: the flat group its prop
+/// plays in the back's in, out and idle scenes (0x1405bb9c8).
+const SHIP_ANCHOR: [[usize; 3]; 4] = [[3, 5, 4], [6, 8, 7], [9, 0xb, 0xa], [0xc, 0xe, 0xd]];
+/// The ship marker's SEQD 1 group by place, with flag 0x78 (0x1405bb9f8)
+/// and without (0x1405bba00).
+const SHIP_MARKER: [[usize; 4]; 2] = [[0x1b, 0x1c, 0x1d, 0x1e], [0x15, 0x16, 0x17, 0x18]];
+/// A destination's NEW mark (SEQD 2), and the group it turns to once seen.
+const SHIP_NEW: usize = 0x17;
+const SHIP_NEW_SEEN: usize = 0x18;
+/// The hands (FUN_1402f6610, SEQD 2): the destination list's glove and its
+/// dim form, and the Go / Quit list's.
+const SHIP_GLOVE: usize = 4;
+const SHIP_GLOVE_DIM: usize = 6;
+const SHIP_GO_GLOVE: usize = 0xc;
 
 pub fn ship_messages() -> Vec<u16> {
     let mut v: Vec<u16> = SHIP_NAMES.to_vec();
@@ -1156,7 +1480,11 @@ pub struct ShipMenu {
     list: Vec<usize>,
     cursor: usize,
     picture: Option<Id>,
-    marks: Vec<Option<Id>>,
+    /// Sprites laid on a destination's anchor (FUN_14034b4c0): the SEQD,
+    /// the sprite and the destination.
+    marks: Vec<(usize, Id, usize)>,
+    /// Each destination's NEW mark.
+    new_marks: [Option<Id>; 4],
     blocked: Option<Id>,
     frame: Option<Id>,
     go: Vec<Id>,
@@ -1164,7 +1492,10 @@ pub struct ShipMenu {
     page: u8,
     substate: u8,
     exit: bool,
+    /// Hand 0, on the current destination's place.
     glove: Option<Id>,
+    /// Hand 1, on the Go / Quit list's cursor row.
+    go_glove: Option<Id>,
     pub sound_playing: bool,
 }
 
@@ -1189,6 +1520,7 @@ impl ShipMenu {
             .iter()
             .find(|(f, _)| state.story_flags.contains(f))
             .map_or(0, |&(_, p)| p);
+        let ship_at = place;
         if place != 0 && !black_pearl {
             place -= 1;
         }
@@ -1202,6 +1534,7 @@ impl ShipMenu {
             cursor,
             picture: None,
             marks: Vec::new(),
+            new_marks: [None; 4],
             blocked: None,
             frame: None,
             go: Vec::new(),
@@ -1210,22 +1543,158 @@ impl ShipMenu {
             substate: 0,
             exit: false,
             glove: None,
+            go_glove: None,
             sound_playing: true,
         };
         m.back.set_scene(0, Some(1));
-        if layout.sequences.len() > 2 {
-            let seq = &layout.sequences[2];
-            for &d in &m.list.clone() {
-                let (f, g) = SHIP_DONE[d];
-                let mark = if f >= 0 && m.state.flag(f) {
-                    Some(m.sprites[2].create(seq, 0x753b, 2, g, None, None))
-                } else {
-                    None
-                };
-                m.marks.push(mark);
+        m.lay_marks(layout, ship_at);
+        (m, vec![0x4276])
+    }
+
+    /// FUN_140318c20's marks, each laid on a destination's anchor: the Black
+    /// Pearl's, the ship marker at its place, the done marks and the NEW
+    /// marks. The current destination's NEW mark turns to its seen group.
+    fn lay_marks(&mut self, layout: &Layout, place: usize) {
+        if let Some(seq) = layout.sequences.get(1) {
+            if !self.state.flag(0x39) {
+                let id = self.sprites[1].create(seq, 0x7533, 1, 0x1a, None, None);
+                self.marks.push((1, id, 1));
+            }
+            let g = SHIP_MARKER[usize::from(self.state.flag(0x78))][place];
+            let id = self.sprites[1].create(seq, 0x7534, 1, g, None, None);
+            self.marks.push((1, id, place));
+        }
+        let Some(seq) = layout.sequences.get(2) else {
+            return;
+        };
+        for (d, &(f, g)) in SHIP_DONE.iter().enumerate() {
+            if f >= 0 && self.state.flag(f) {
+                let id = self.sprites[2].create(seq, 0x753b, 2, g, None, None);
+                self.marks.push((2, id, d));
             }
         }
-        (m, vec![0x4276])
+        let current = self.destination();
+        for d in self.list.clone() {
+            let seen = self.state.seen.get(1).is_some_and(|v| v & (1 << d) != 0);
+            if seen {
+                continue;
+            }
+            let g = if d == current {
+                SHIP_NEW_SEEN
+            } else {
+                SHIP_NEW
+            };
+            let id = self.sprites[2].create(seq, 0x753c, 2, g, None, None);
+            self.marks.push((2, id, d));
+            self.new_marks[d] = Some(id);
+        }
+    }
+
+    /// FUN_140318b50: a destination the cursor reaches is seen, and its NEW
+    /// mark turns to the seen group.
+    fn see(&mut self, layout: &Layout, d: usize) {
+        mark_seen(&mut self.state, 1, d);
+        if let (Some(id), Some(seq)) = (self.new_marks[d], layout.sequences.get(2))
+            && self.sprites[2].alive(id)
+            && self.sprites[2].get(id).player.group != SHIP_NEW_SEEN
+        {
+            self.sprites[2].set(seq, id, SHIP_NEW_SEEN, None);
+        }
+    }
+
+    /// FUN_140317e80's hands. Once the back is idle, hand 0 sits on the
+    /// current destination's place, dimmed while the Go / Quit list is up;
+    /// hand 1 sits on that list's cursor row. They go at the exit.
+    fn place_gloves(&mut self, layout: &Layout) {
+        let Some(seq) = layout.sequences.get(2) else {
+            return;
+        };
+        let s = &mut self.sprites[2];
+        if self.exit {
+            for g in [self.glove.take(), self.go_glove.take()]
+                .into_iter()
+                .flatten()
+            {
+                s.kill(g);
+            }
+            return;
+        }
+        let idle = self.back.scene == 1;
+        let glove = match self.glove.filter(|&g| s.alive(g)) {
+            Some(g) => Some(g),
+            None if idle => Some(s.create(seq, PRIO_GLOVE, 2, SHIP_GLOVE, None, None)),
+            None => None,
+        };
+        self.glove = glove;
+        if let Some(g) = glove {
+            let want = if self.page == 1 {
+                SHIP_GLOVE_DIM
+            } else {
+                SHIP_GLOVE
+            };
+            if s.get(g).player.group != want {
+                s.set(seq, g, want, None);
+            }
+            let d = self.list[self.cursor.min(self.list.len() - 1)];
+            let sp = s.get_mut(g);
+            match anchor(layout, &self.back, SHIP_ANCHOR[d][2]) {
+                Some(a) => {
+                    sp.base = a.at;
+                    sp.multiplier[3] = a.color[3];
+                    sp.hidden = false;
+                }
+                None => sp.hidden = true,
+            }
+        }
+        let row = (self.page == 1 && self.substate != 2)
+            .then(|| self.go.get(self.go_cursor).copied())
+            .flatten()
+            .filter(|&r| s.alive(r));
+        match row {
+            Some(r) => {
+                let g = match self.go_glove.filter(|&g| s.alive(g)) {
+                    Some(g) => g,
+                    None => s.create(seq, PRIO_GLOVE, 2, SHIP_GO_GLOVE, None, None),
+                };
+                s.get_mut(g).parent = Some(r);
+                self.go_glove = Some(g);
+            }
+            None => {
+                if let Some(g) = self.go_glove.take() {
+                    s.kill(g);
+                }
+            }
+        }
+    }
+
+    /// The laid marks follow their destination's prop for the back's scene
+    /// (in, idle, out); they go when the back has gone.
+    fn place_marks(&mut self, layout: &Layout) {
+        let slot = match self.back.scene {
+            0 => 0,
+            2 => 1,
+            _ => 2,
+        };
+        let gone = self.exit && (self.back.dead || !self.back.player.alive());
+        for &(k, id, d) in &self.marks {
+            let s = &mut self.sprites[k];
+            if !s.alive(id) {
+                continue;
+            }
+            if gone {
+                s.kill(id);
+                continue;
+            }
+            let sp = s.get_mut(id);
+            match anchor(layout, &self.back, SHIP_ANCHOR[d][slot]) {
+                Some(a) => {
+                    sp.base = a.at;
+                    sp.multiplier[3] = a.color[3];
+                    sp.hidden = false;
+                }
+                None => sp.hidden = true,
+            }
+        }
     }
 
     fn msg(&self, id: u16) -> Vec<u8> {
@@ -1268,6 +1737,8 @@ impl ShipMenu {
             }
         }
         self.back.update(layout, 1.);
+        self.place_marks(layout);
+        self.place_gloves(layout);
         for (k, s) in self.sprites.iter_mut().enumerate() {
             if let Some(seq) = layout.sequences.get(k) {
                 s.update(seq);
@@ -1282,7 +1753,7 @@ impl ShipMenu {
                 self.substate = 1;
                 self.show_picture(layout);
                 let d = self.destination();
-                mark_seen(&mut self.state, 1, d);
+                self.see(layout, d);
             }
             return;
         }
@@ -1312,7 +1783,7 @@ impl ShipMenu {
             }
             self.show_picture(layout);
             let d = self.destination();
-            mark_seen(&mut self.state, 1, d);
+            self.see(layout, d);
             return;
         }
         let Some(seq) = layout.sequences.get(2) else {
@@ -1426,16 +1897,10 @@ impl ShipMenu {
             self.sprites[3].close(seq, p, SHIP_PICTURE[self.destination()][1]);
         }
         self.close_blocked(layout);
-        if let Some(seq) = layout.sequences.get(2) {
-            if let Some(f) = self.frame.filter(|&f| self.sprites[2].alive(f)) {
-                self.sprites[2].close(seq, f, 9);
-            }
-            for m in self.marks.iter().flatten() {
-                self.sprites[2].kill(*m);
-            }
-        }
-        if let Some(g) = self.glove.take() {
-            self.sprites[2].kill(g);
+        if let Some(seq) = layout.sequences.get(2)
+            && let Some(f) = self.frame.filter(|&f| self.sprites[2].alive(f))
+        {
+            self.sprites[2].close(seq, f, 9);
         }
     }
 
@@ -1493,10 +1958,194 @@ impl ShipMenu {
     }
 }
 
+// ---- Row 10: Agrabah's carpet pages (al_ca.2ld) ---------------------------
+
+/// The pages' scenes (in, out, idle; 0x1405bba9c) and the menu flag that adds
+/// each (0x1405bbab4).
+const PAGES: [([usize; 3], i8); 3] = [([2, 4, 3], 0x3c), ([5, 7, 6], 0x3d), ([8, 0xa, 9], 0x3e)];
+/// The layout's opening and closing scenes.
+const PAGES_OPEN: usize = 0;
+const PAGES_CLOSE: usize = 1;
+/// "Next" and "End" (al bar).
+const PAGES_NEXT: u16 = 0x1004;
+const PAGES_END: u16 = 0x1005;
+/// The prompt's groups (in, idle) and its close (SEQD 0).
+const PROMPT: (usize, usize) = (0xd, 0xe);
+const PROMPT_CLOSE: usize = 0xf;
+
+pub fn pages_messages() -> Vec<u16> {
+    vec![PAGES_NEXT, PAGES_END]
+}
+
+/// FUN_1403199a0 / FUN_140319a70: the carpet's pages. The layout plays its
+/// opening, then each page whose menu flag is set (in, idle, out), then its
+/// close. A page's idle holds until Decide; the prompt under it reads "Next",
+/// "End" on the last page, and closes with the last page.
+pub struct PagesMenu {
+    pub state: State,
+    messages: BTreeMap<u16, Vec<u8>>,
+    back: LayoutTask,
+    /// The scene list (FUN_140319a70's +0x140bef2c0).
+    scenes: Vec<usize>,
+    sprites: Sprites,
+    prompt: Option<Id>,
+    pub sound_playing: bool,
+}
+
+impl PagesMenu {
+    pub fn open(
+        layout: &Layout,
+        state: State,
+        messages: BTreeMap<u16, Vec<u8>>,
+    ) -> (Self, Vec<u32>) {
+        let mut scenes = vec![PAGES_OPEN];
+        for &([i, o, idle], f) in &PAGES {
+            if state.flag(f) {
+                scenes.extend([i, idle, o]);
+            }
+        }
+        scenes.push(PAGES_CLOSE);
+        let mut back = LayoutTask::new(layout, scenes[0]);
+        back.set_scene(scenes[0], Some(scenes[1]));
+        (
+            Self {
+                state,
+                messages,
+                back,
+                scenes,
+                sprites: Sprites::default(),
+                prompt: None,
+                sound_playing: false,
+            },
+            Vec::new(),
+        )
+    }
+
+    /// The page the scene belongs to (FUN_140319640): 0 the opening, 4 the
+    /// close, else 1..3.
+    fn page(scene: usize) -> usize {
+        match scene {
+            PAGES_OPEN => 0,
+            PAGES_CLOSE => 4,
+            s => PAGES
+                .iter()
+                .position(|(t, _)| t.contains(&s))
+                .map_or(usize::MAX, |p| p + 1),
+        }
+    }
+
+    /// FUN_140319fb0 + FUN_140319e70: queue the list's next scene and set the
+    /// prompt for this one.
+    fn queue(&mut self, layout: &Layout) {
+        let Some(i) = self.scenes.iter().position(|&s| s == self.back.scene) else {
+            return;
+        };
+        if let Some(&n) = self.scenes.get(i + 1) {
+            self.back.next = Some(n);
+        }
+        let Some(seq) = layout.sequences.first() else {
+            return;
+        };
+        let n = self.scenes.len();
+        if i + 2 == n {
+            if let Some(p) = self.prompt.filter(|&p| self.sprites.alive(p)) {
+                self.sprites.close(seq, p, PROMPT_CLOSE);
+            }
+            return;
+        }
+        let id = if i + 4 >= n { PAGES_END } else { PAGES_NEXT };
+        let bytes = self.messages.get(&id).cloned().unwrap_or_default();
+        match self.prompt.filter(|&p| self.sprites.alive(p)) {
+            Some(p) => {
+                if let Some(t) = self.sprites.get_mut(p).text.as_mut()
+                    && t.bytes != bytes
+                {
+                    t.bytes = bytes;
+                }
+            }
+            None => {
+                // FUN_140300790: the group's TextPositionX % 10 picks the
+                // alignment (1 centred, 2 right).
+                let align = match seq.groups.get(PROMPT.0).map(|g| g.text_position_x % 10) {
+                    Some(1) => 2,
+                    Some(2) => 1,
+                    _ => 0,
+                };
+                let p = self.sprites.create(
+                    seq,
+                    0x753c,
+                    0,
+                    PROMPT.0,
+                    Some(PROMPT.1),
+                    Some(text(bytes, align)),
+                );
+                self.prompt = Some(p);
+            }
+        }
+    }
+
+    pub fn frame(&mut self, layout: &Layout, trig: u64, _repeat: u64) -> Vec<u32> {
+        let mut sounds = Vec::new();
+        if !self.back.dead {
+            let page = Self::page(self.back.scene);
+            if self.back.next.is_none() && page < 4 {
+                self.queue(layout);
+            }
+            if (1..4).contains(&page)
+                && self.back.scene == PAGES[page - 1].0[2]
+                && trig & DECIDE != 0
+                && let Some(n) = self.back.next
+            {
+                // FUN_1402eb740(2, 1) and FUN_1402ec250: the idle gives way
+                // to the page's out at once.
+                sounds.push(SOUND_DECIDE);
+                self.back.set_scene(n, None);
+                self.queue(layout);
+            }
+        }
+        self.back.update(layout, 1.);
+        if let Some(seq) = layout.sequences.first() {
+            self.sprites.update(seq);
+        }
+        sounds
+    }
+
+    pub fn done(&self) -> bool {
+        (self.back.dead || !self.back.player.alive()) && self.sprites.list.iter().all(|x| x.dead)
+    }
+
+    pub fn draw(&self, layout: &Layout, font: &Font) -> Vec<(Sheet, Vec<Quad>)> {
+        let m = Modifiers::default();
+        let mut out = Vec::new();
+        if !self.back.dead {
+            for (prop, player, origin) in self.back.player.visible(layout, [0, 0]) {
+                out.push((
+                    Sheet::Image(prop.texture),
+                    layout.sequences[prop.sequence].quads(player, origin, &m),
+                ));
+            }
+        }
+        if let Some(seq) = layout.sequences.first() {
+            for (sheet, quads) in self.sprites.draw(seq, font) {
+                out.push((
+                    match sheet {
+                        sprite_player::Sheet::Art(i) => Sheet::Image(i),
+                        sprite_player::Sheet::Font => Sheet::Font,
+                        sprite_player::Sheet::Icon => Sheet::Icon,
+                    },
+                    quads,
+                ));
+            }
+        }
+        out
+    }
+}
+
 /// One of the world screens.
 pub enum Screen {
     Rows(Box<RowMenu>),
     Ship(Box<ShipMenu>),
+    Pages(Box<PagesMenu>),
 }
 
 impl Screen {
@@ -1504,6 +2153,7 @@ impl Screen {
         match self {
             Self::Rows(m) => m.frame(layout, trig, repeat),
             Self::Ship(m) => m.frame(layout, trig, repeat),
+            Self::Pages(m) => m.frame(layout, trig, repeat),
         }
     }
 
@@ -1511,6 +2161,7 @@ impl Screen {
         match self {
             Self::Rows(m) => m.done(),
             Self::Ship(m) => m.done(),
+            Self::Pages(m) => m.done(),
         }
     }
 
@@ -1518,6 +2169,7 @@ impl Screen {
         match self {
             Self::Rows(m) => m.draw(layout, font),
             Self::Ship(m) => m.draw(layout, font),
+            Self::Pages(m) => m.draw(layout, font),
         }
     }
 
@@ -1525,6 +2177,30 @@ impl Screen {
         match self {
             Self::Rows(m) => &m.state,
             Self::Ship(m) => &m.state,
+            Self::Pages(m) => &m.state,
+        }
+    }
+
+    /// The row screen, for the host's model target.
+    pub fn rows_mut(&mut self) -> Option<&mut RowMenu> {
+        match self {
+            Self::Rows(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// A row screen's Triangle: the journal is wanted, back on this row.
+    pub fn journal_wanted(&self) -> Option<usize> {
+        match self {
+            Self::Rows(m) => m.journal,
+            _ => None,
+        }
+    }
+
+    /// The journal could not open: the list takes presses again.
+    pub fn journal_refused(&mut self) {
+        if let Self::Rows(m) = self {
+            m.journal = None;
         }
     }
 
@@ -1533,6 +2209,7 @@ impl Screen {
         match self {
             Self::Rows(m) => m.sound_playing,
             Self::Ship(m) => m.sound_playing,
+            Self::Pages(m) => m.sound_playing,
         }
     }
 }

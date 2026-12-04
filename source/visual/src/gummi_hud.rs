@@ -18,9 +18,37 @@
 //! at 0.05 a tick while the ship is in the top-left corner (field x < −20,
 //! y < −70) and back to 1 when it leaves.
 //!
-//! [Not built] gb::MENU_GAUGE (the HP), MENU_RANK, MENU_ITEM, MENU_SWORDCOMBO,
-//! MENU_ITEMLIST and MENU_ADVICE; the goal task's HUD (FUN_140231aa0) and the
-//! HUD's close (state 3: FUN_1401f38f0 over 20 ticks).
+//! - gb::MENU_GAUGE (set-up FUN_140236360, frame FUN_140235cd0): the ship's
+//!   HP, on SEQD 3. Three frame parts (0x21, 0x27, 0x2a, each then its loop
+//!   0x22, 0x28, 0x2b) start 85 units right (FUN_1401f33d0(0x55)); the ring
+//!   (0x14, or 0x18 while the HP is low, FUN_140226260) and two bars sit at
+//!   the second part's shifted place. The bars (0x16, then
+//!   0x17) are each hidden under a gb::CIRCLE_MASK (`circle_mask`) whose
+//!   cover is the HP lost: 0x17's at once, (1 − hp/max)·360°, 0x16's at a
+//!   share that eases toward it by 0.1 a frame (+0x194, DAT_1406239f8), so
+//!   it trails a hit. The gauge fades as the others do while the ship is in
+//!   the bottom-right corner (field x > 120, y > 70).
+//!
+//! - gb::MENU_RANK (DAT_14072c548, frame FUN_140232fa0): each step up the
+//!   rank (FUN_1402333b0) restarts it on SEQD 6, shifted 85 right: a banner
+//!   (0x10 on the flight's first step, else 0x11) and the rank's picture
+//!   (ranks 1..5 groups 4..0, higher 5). Once the picture's place has moved
+//!   off zero, a rank of 7..16 adds its number (0x12..0x1b) there, drawn at
+//!   the picture's own alpha (its colour's alpha / 128). The parts stay
+//!   until the next step or the HUD's end.
+//!
+//! - The close (FUN_140211820 at the goal, the flight's phase 0xe): MEDAL,
+//!   SCORE and GAUGE go to state 3, which runs no frame and gives each part
+//!   a fade (FUN_1401f38f0(part, 20)): its alpha (+0x1c0) falls by a
+//!   twentieth of what it was each tick, to 0 (FUN_1401f33e0). RANK's
+//!   state 3 releases its parts at once (FUN_140232eb0).
+//!
+//! [Not built] MENU_GAUGE's row of 0x1b parts (one per FUN_1401f8140(·, 4),
+//! lit 0x1a by a count, or all 0x19), its SEQD 2 part (FUN_1401ffad0's
+//! 1..8) and its 0x1d part with a text (FUN_140225e00); MENU_ITEM,
+//! MENU_SWORDCOMBO, MENU_ITEMLIST and MENU_ADVICE; the goal task's HUD
+//! (FUN_140231aa0).
+use crate::circle_mask::CircleMask;
 use crate::field_command_menu::Font;
 use crate::sprite_player::{Id, Sprites};
 use data::sprite_sequence::{Quad, Sequence};
@@ -37,6 +65,28 @@ const CORNER: [f32; 2] = [-20., -70.];
 /// SEQD 8 holds the HUD's parts; SEQD 0 the medal value's pictures.
 const HUD: usize = 8;
 const PICTURES: usize = 0;
+/// SEQD 3: the HP gauge's parts.
+const GAUGE: usize = 3;
+/// SEQD 6: MENU_RANK's parts.
+const RANK: usize = 6;
+/// FUN_1401f33d0(part, 0x55).
+const GAUGE_SHIFT: f32 = 85.;
+/// DAT_1405b5330 / DAT_1405b5720: the ship's corner under the gauge.
+const GAUGE_CORNER: [f32; 2] = [120., 70.];
+/// DAT_1405b5738: the close's fade, in ticks.
+const CLOSE_TICKS: f32 = 20.;
+/// DAT_1406239f8: the trailing bar's ease a frame.
+const LAG_EASE: f32 = 0.1;
+/// FUN_140241d10: the masks' square.
+const MASK_SIZE: i32 = 100;
+/// DAT_1405b4fe4: a share of the HP to the masks' degrees.
+const FULL_TURN: f32 = 360.;
+/// The gauge's draw passes by sprite priority: the frame and ring, the
+/// trailing bar, the bar and the part drawn over them.
+const BACK: u32 = 1;
+const LAG_BAR: u32 = 2;
+const BAR: u32 = 3;
+const FRONT: u32 = 4;
 
 /// What the HUD shows this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,6 +99,19 @@ pub struct Numbers {
     /// The result's +6: ships destroyed.
     pub destroyed: u32,
     pub score: i32,
+    /// The ship's HP and maximum (FUN_140225f50 / FUN_140225f60) and
+    /// whether it is low (FUN_140226260); no gauge without them.
+    pub hp: Option<(i32, i32)>,
+    pub hp_low: bool,
+    /// The ship's hits so far and the last one's kind (HP +0x50: 2 light,
+    /// 3, 4 heavy). A new hit is FUN_1401ffdb0's one-update flag.
+    pub hits: u32,
+    pub hit_kind: u8,
+    /// The flight's rank, its steps so far and whether the last one was
+    /// the flight's first (MENU_RANK's +0x30).
+    pub rank: u8,
+    pub rank_steps: u32,
+    pub rank_first: bool,
 }
 
 struct Medal {
@@ -70,12 +133,45 @@ struct Score {
     alpha: f32,
 }
 
+struct Gauge {
+    /// +8, +0x10 (the place the rest follows), +0x18.
+    parts: [Id; 3],
+    /// +0x20.
+    ring: Id,
+    /// +0x30 (0x16) and +0x40 (0x17).
+    lag_bar: Id,
+    bar: Id,
+    /// +0x194: the trailing bar's share of the HP lost.
+    lag: f32,
+    /// +0x18c.
+    alpha: f32,
+    /// +0x170 (over the trailing bar) and +0x158 (over the bar).
+    masks: [CircleMask; 2],
+    /// The hits already shown.
+    hits_seen: u32,
+}
+
+/// MENU_RANK's parts: +8 the banner, +0x10 the picture, +0x18 the number.
+struct RankShow {
+    banner: Id,
+    picture: Id,
+    number: Option<Id>,
+    rank: u8,
+}
+
 #[derive(Default)]
 pub struct FlightHud {
     /// One sprite list per SEQD.
     sprites: Vec<Sprites>,
     medal: Option<Medal>,
     score: Option<Score>,
+    gauge: Option<Gauge>,
+    rank: Option<RankShow>,
+    /// The rank steps already shown.
+    rank_seen: u32,
+    /// Once closed: each part's list, the part and its fade a tick
+    /// (+0x1c4).
+    closing: Option<Vec<(usize, Id, f32)>>,
 }
 
 fn g(seq: &Sequence, group: usize) -> Option<&data::sprite_sequence::AnimationGroup> {
@@ -116,7 +212,158 @@ impl FlightHud {
     }
 
     fn make(&mut self, seqs: &[Sequence], seq: usize, group: usize, lp: Option<usize>) -> Id {
-        self.list(seq).create(&seqs[seq], 1, seq, group, lp, None)
+        self.list(seq)
+            .create(&seqs[seq], BACK, seq, group, lp, None)
+    }
+
+    /// FUN_140236360: the gauge's parts, in its order.
+    fn build_gauge(&mut self, seqs: &[Sequence], hits: u32) {
+        if seqs.get(GAUGE).is_none_or(|s| s.groups.len() <= 0x2b) {
+            return;
+        }
+        let part = |hud: &mut Self, group: usize, lp: Option<usize>, prio: u32| {
+            hud.list(GAUGE)
+                .create(&seqs[GAUGE], prio, GAUGE, group, lp, None)
+        };
+        let a = part(self, 0x21, Some(0x22), BACK);
+        let frame = part(self, 0x27, Some(0x28), BACK);
+        let ring = part(self, 0x14, None, BACK);
+        let lag_bar = part(self, 0x16, None, LAG_BAR);
+        let bar = part(self, 0x17, None, BAR);
+        let c = part(self, 0x2a, Some(0x2b), FRONT);
+        for id in [a, frame, c] {
+            self.list(GAUGE).get_mut(id).base = [GAUGE_SHIFT, 0.];
+        }
+        let mask = CircleMask {
+            centre: [0.; 2],
+            size: MASK_SIZE,
+            angle: 0.,
+        };
+        self.gauge = Some(Gauge {
+            parts: [a, frame, c],
+            ring,
+            lag_bar,
+            bar,
+            lag: 0.,
+            alpha: 1.,
+            masks: [mask; 2],
+            hits_seen: hits,
+        });
+    }
+
+    /// FUN_1402333b0 then FUN_140232fa0 state 1: the parts for a new rank.
+    fn show_rank(&mut self, seqs: &[Sequence], rank: u8, first: bool) {
+        if seqs.get(RANK).is_none_or(|s| s.groups.len() <= 0x1b) {
+            return;
+        }
+        if let Some(old) = self.rank.take() {
+            let list = self.list(RANK);
+            for id in [old.banner, old.picture].into_iter().chain(old.number) {
+                list.kill(id);
+            }
+        }
+        let picture = match rank {
+            1 => 4,
+            2 => 3,
+            3 => 2,
+            4 => 1,
+            5 => 0,
+            _ => 5,
+        };
+        let banner = self.make(seqs, RANK, if first { 0x10 } else { 0x11 }, None);
+        let picture = self.make(seqs, RANK, picture, None);
+        for id in [banner, picture] {
+            self.list(RANK).get_mut(id).base = [GAUGE_SHIFT, 0.];
+        }
+        self.rank = Some(RankShow {
+            banner,
+            picture,
+            number: None,
+            rank,
+        });
+    }
+
+    /// FUN_140232fa0 state 2: the number past rank 6 follows the picture.
+    fn rank_frame(&mut self, seqs: &[Sequence], mut r: RankShow) -> RankShow {
+        let p = self.list(RANK).get(r.picture);
+        let at = [p.offset[0] + p.ctx[0], p.offset[1] + p.ctx[1]];
+        let alpha = p.ctx_color[3];
+        match r.number {
+            None if (7..=16).contains(&r.rank) && at.map(|v| v as i32) != [0, 0] => {
+                let id = self.make(seqs, RANK, 0x12 + usize::from(r.rank - 7), None);
+                self.list(RANK).get_mut(id).base = [GAUGE_SHIFT, 0.];
+                r.number = Some(id);
+            }
+            Some(id) => {
+                let s = self.list(RANK).get_mut(id);
+                s.offset = at;
+                s.multiplier[3] = alpha;
+            }
+            None => {}
+        }
+        r
+    }
+
+    /// FUN_140235cd0's ring, bars and masks.
+    fn gauge_frame(
+        &mut self,
+        seqs: &[Sequence],
+        mut g: Gauge,
+        n: &Numbers,
+        ship: [f32; 2],
+        dt: f32,
+    ) -> Gauge {
+        let (hp, max) = n.hp.unwrap_or((1, 1));
+        // A part whose group has run out goes back to its loop.
+        for (id, group) in g.parts.into_iter().zip([0x22, 0x28, 0x2b]) {
+            if self.list(GAUGE).done(id) {
+                self.show(seqs, GAUGE, id, group);
+            }
+        }
+        // A hit plays its kind's group on the second part.
+        if n.hits > g.hits_seen {
+            g.hits_seen = n.hits;
+            let group = match n.hit_kind {
+                2 => Some(0x25),
+                3 => Some(0x24),
+                4 => Some(0x23),
+                _ => None,
+            };
+            if let Some(group) = group {
+                self.show(seqs, GAUGE, g.parts[1], group);
+            }
+        }
+        self.show(seqs, GAUGE, g.ring, if n.hp_low { 0x18 } else { 0x14 });
+        // FUN_1401f39c0 reads the place before FUN_1401f33d0's shift, which
+        // FUN_140235cd0 then adds (+0x55); the context here holds it already.
+        let at = self.list(GAUGE).context(g.parts[1]);
+        for id in [g.ring, g.lag_bar, g.bar] {
+            self.list(GAUGE).get_mut(id).base = at;
+        }
+        let lost = 1. - hp as f32 / max.max(1) as f32;
+        g.masks[0] = CircleMask {
+            centre: at,
+            size: MASK_SIZE,
+            angle: g.lag * FULL_TURN,
+        };
+        g.masks[1] = CircleMask {
+            centre: at,
+            size: MASK_SIZE,
+            angle: lost * FULL_TURN,
+        };
+        g.lag += (lost - g.lag) * LAG_EASE;
+        let under = ship[0] > GAUGE_CORNER[0] && ship[1] > GAUGE_CORNER[1];
+        g.alpha = if under {
+            g.alpha - dt * FADE_STEP
+        } else {
+            g.alpha + dt * FADE_STEP
+        }
+        .clamp(FADE_LOW, 1.);
+        let parts = g.parts.into_iter().chain([g.ring, g.lag_bar, g.bar]);
+        for id in parts.collect::<Vec<_>>() {
+            self.list(GAUGE).get_mut(id).multiplier[3] = g.alpha;
+        }
+        g
     }
 
     /// FUN_140233eb0 / FUN_140234e50 state 1: the parts.
@@ -165,9 +412,50 @@ impl FlightHud {
         }
     }
 
+    /// FUN_140211820: the HUD's close. The rank's parts go at once; every
+    /// other part fades from its alpha to 0 over 20 ticks.
+    pub fn close(&mut self) {
+        if self.closing.is_some() {
+            return;
+        }
+        if let Some(r) = self.rank.take() {
+            let list = self.list(RANK);
+            for id in [r.banner, r.picture].into_iter().chain(r.number) {
+                list.kill(id);
+            }
+        }
+        let mut fades = Vec::new();
+        for (k, list) in self.sprites.iter().enumerate() {
+            for (i, s) in list.list.iter().enumerate() {
+                if !s.dead {
+                    fades.push((k, Id(i), s.multiplier[3] / CLOSE_TICKS));
+                }
+            }
+        }
+        self.closing = Some(fades);
+    }
+
+    pub fn closed(&self) -> bool {
+        self.closing.is_some()
+    }
+
     /// One HUD frame (FUN_1402341c0, FUN_140235030), with the ship's field
-    /// offset for the fade.
+    /// offset for the fade. Once closed, the parts only play and fade
+    /// (FUN_1401f33e0).
     pub fn tick(&mut self, seqs: &[Sequence], n: &Numbers, ship: [f32; 2], dt: f32) {
+        if let Some(fades) = self.closing.take() {
+            for (k, s) in self.sprites.iter_mut().enumerate() {
+                if let Some(seq) = seqs.get(k) {
+                    s.update(seq);
+                }
+            }
+            for &(k, id, step) in &fades {
+                let s = self.sprites[k].get_mut(id);
+                s.multiplier[3] = (s.multiplier[3] - dt * step).max(0.);
+            }
+            self.closing = Some(fades);
+            return;
+        }
         if self.medal.is_none() {
             self.build(seqs);
         }
@@ -193,6 +481,21 @@ impl FlightHud {
         if let Some(s) = self.score.take() {
             let s = self.score_frame(seqs, s, n, fade);
             self.score = Some(s);
+        }
+        if self.gauge.is_none() && n.hp.is_some() {
+            self.build_gauge(seqs, n.hits);
+        }
+        if let Some(g) = self.gauge.take() {
+            let g = self.gauge_frame(seqs, g, n, ship, dt);
+            self.gauge = Some(g);
+        }
+        if n.rank_steps > self.rank_seen {
+            self.rank_seen = n.rank_steps;
+            self.show_rank(seqs, n.rank, n.rank_first);
+        }
+        if let Some(r) = self.rank.take() {
+            let r = self.rank_frame(seqs, r);
+            self.rank = Some(r);
         }
     }
 
@@ -325,18 +628,29 @@ impl FlightHud {
         s
     }
 
-    /// The draw list by SEQD (each SEQD draws from the image of its number).
-    pub fn draw(&self, seqs: &[Sequence]) -> Vec<(usize, Vec<Quad>)> {
+    /// The draw list by SEQD (each SEQD draws from the image of its number),
+    /// the gauge's bars with the masks over them.
+    pub fn draw(&self, seqs: &[Sequence]) -> Vec<(usize, Vec<Quad>, Option<CircleMask>)> {
         let font = Font {
             widths: &[],
             pad: 0,
         };
         let mut out = Vec::new();
-        for (k, s) in self.sprites.iter().enumerate() {
-            let Some(seq) = seqs.get(k) else { continue };
-            for (_, quads) in s.draw(seq, &font) {
-                out.push((k, quads));
+        let mut pass = |k: usize, prio: u32, mask: Option<CircleMask>| {
+            let (Some(s), Some(seq)) = (self.sprites.get(k), seqs.get(k)) else {
+                return;
+            };
+            for (_, quads) in s.draw_where(seq, &font, |p| p == prio) {
+                out.push((k, quads, mask));
             }
+        };
+        for k in 0..self.sprites.len() {
+            pass(k, BACK, None);
+        }
+        if let Some(g) = &self.gauge {
+            pass(GAUGE, LAG_BAR, Some(g.masks[0]));
+            pass(GAUGE, BAR, Some(g.masks[1]));
+            pass(GAUGE, FRONT, None);
         }
         out
     }

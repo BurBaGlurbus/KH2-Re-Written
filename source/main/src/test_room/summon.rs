@@ -156,13 +156,20 @@ pub struct Actor {
     /// `KH2_SUMMON_TRACE` is set: the log carries where its model is.
     traced: bool,
     /// The objects its script made that have a model and motions of their
-    /// own (Tinker Bell in Peter Pan's `appear`), by their id in its world,
-    /// and the entries whose model could not be read.
-    made: std::collections::HashMap<u32, Made>,
-    made_absent: std::collections::BTreeSet<u32>,
+    /// own (Tinker Bell in Peter Pan's `appear`).
+    made: MadeModels,
 }
 
-/// An object the summon's script made (`sysobj_appear`), as it is drawn.
+/// The objects a script made (`sysobj_appear`) that have a model and
+/// motions of their own, by their id in its world, and the entries whose
+/// model could not be read. The summons' and the party limits' props.
+#[derive(Default)]
+pub struct MadeModels {
+    made: std::collections::HashMap<u32, Made>,
+    absent: std::collections::BTreeSet<u32>,
+}
+
+/// An object a script made (`sysobj_appear`), as it is drawn.
 struct Made {
     id: u32,
     kind: Arc<Kind>,
@@ -236,9 +243,9 @@ pub struct Summoned {
     /// FUN_1403de610 has ended: the stop requests FUN_1403de460 made are
     /// taken back (FUN_1403de9b0).
     task_over: bool,
-    /// Scenes of an object's 2LD its script asked to show (model, scene),
-    /// for `summon_picture::tick`.
-    pictures: Vec<(String, usize)>,
+    /// The script's calls on the scenes of an object's 2LD, for
+    /// `summon_picture::tick`.
+    pictures: Vec<super::summon_picture::Call>,
 }
 
 /// FUN_1403de320: Peter Pan is out with Tinker Bell ready.
@@ -584,6 +591,38 @@ pub fn capture_parts(
     Some((body, part(1, 0x1_0000 + clip as usize)))
 }
 
+/// [`capture_parts`] for the victim of rig `rig` (`"%03d0"` of his class):
+/// FUN_1403c64a0 plays the slot's entries by name, the body under `rig` and
+/// the first weapon under the name one past it (`"0140"` / `"0141"` for
+/// Roxas), each group in four variants chosen as a set's are.
+pub fn capture_parts_named(
+    anb: &[u8],
+    clip: u16,
+    rig: [u8; 4],
+) -> Option<(
+    data::motion::SelectedMotion,
+    Option<data::motion::SelectedMotion>,
+)> {
+    let table = data::bar::read_bar(anb).ok()?;
+    let part = |name: [u8; 4], tag: usize| {
+        let group: Vec<usize> = (0..table.entries.len())
+            .filter(|&k| table.entries[k].name_bytes == name)
+            .collect();
+        let present = |k: usize| {
+            group
+                .get(k)
+                .is_some_and(|&i| table.entries[i].offset > 0 && table.entries[i].size > 0)
+        };
+        let e = &table.entries[group[data::motion::motion_set_index(present, 0, true, true)?]];
+        let bytes = anb.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+        data::motion::read_anb(bytes, tag).ok()
+    };
+    let mut weapon = rig;
+    weapon[3] = weapon[3].wrapping_add(1);
+    let body = part(rig, 0x1_0000 + clip as usize)?;
+    Some((body, part(weapon, 0x1_0000 + clip as usize)))
+}
+
 /// Sora's captured motions of every summon (the `sumn` rows' objects'
 /// sets, [`CAPTURE_SLOTS`]) for his kit: (clip id, body motion, Keyblade
 /// motion).
@@ -914,6 +953,7 @@ pub fn tick(
                 .as_ref()
                 .map(|_| (game.sora.vitals.hp, game.sora.vitals.target.max_hp)),
             player_mp: Some((game.sora.player.mp.cur, game.sora.player.mp.max)),
+            player_level: game.sora.vitals.level,
             player_velocity: velocity,
             stick: game.summon_stick,
             // [I] The projection's scale (+0x40) read as the follow
@@ -921,7 +961,7 @@ pub fn tick(
             camera: Some((
                 super::from_world(rig.camera.eye).to_array(),
                 super::from_world(rig.camera.look_at).to_array(),
-                320. / (rig.camera.mode.fov * 0.5).tan(),
+                320. / (rig.camera.fov() * 0.5).tan(),
             )),
             flight_spec: a.flight_spec,
             enemy_radius: super::party_limit::room_enemy_radius(game).unwrap_or(0.),
@@ -1180,7 +1220,7 @@ pub fn tick(
                 "bones":a.traced.then(|| bones_centre(a)).flatten(),
                 "mesh":a.traced.then(|| mesh_centre(a)).flatten(),"yaw":a.yaw(),
                 "sora_yaw":game.sora.player.yaw,
-                "made":a.made.values().map(|m| (m.id, m.position.to_array(), m.shown)).collect::<Vec<_>>(),
+                "made":a.made.made.values().map(|m| (m.id, m.position.to_array(), m.shown)).collect::<Vec<_>>(),
                 "keeps_colour":a.brain.keeps_colour(),
                 "sora_action":format!("{:?}", game.sora.player.action),
                 "sora_frame":game.sora.player.frame}),
@@ -1279,7 +1319,7 @@ pub fn in_limit(game: &Game) -> bool {
 }
 
 /// The picture scenes the summon's script asked for since the last call.
-pub fn take_pictures(game: &mut Game) -> Vec<(String, usize)> {
+pub fn take_pictures(game: &mut Game) -> Vec<super::summon_picture::Call> {
     game.summon
         .as_mut()
         .map(|s| std::mem::take(&mut s.pictures))
@@ -1295,10 +1335,23 @@ pub fn take_pictures(game: &mut Game) -> Vec<(String, usize)> {
 fn carry_out_requests(
     game: &mut Game,
     a: &mut Actor,
-    pictures: &mut Vec<(String, usize)>,
+    pictures: &mut Vec<super::summon_picture::Call>,
     rig: &mut super::CameraRig,
     tick: u64,
 ) {
+    for call in std::mem::take(&mut a.brain.picture_calls) {
+        use super::enemy_script::PictureCall;
+        match call {
+            // Shown below, with the presentations.
+            PictureCall::Show { .. } => {}
+            PictureCall::Change { handle, scene } => {
+                pictures.push(super::summon_picture::Call::Change { handle, scene });
+            }
+            PictureCall::Pos { handle, at } => {
+                pictures.push(super::summon_picture::Call::Pos { handle, at });
+            }
+        }
+    }
     for (name, object, words) in std::mem::take(&mut a.brain.presentations) {
         match name {
             "func_screen_whiteout" => {
@@ -1324,7 +1377,11 @@ fn carry_out_requests(
                     .and_then(|entry| a.models.get(&entry))
                     .map(|m| m.trim_end_matches(char::from(0)).to_string());
                 if let Some(model) = model {
-                    pictures.push((model, words[1] as usize));
+                    pictures.push(super::summon_picture::Call::Show {
+                        model,
+                        scene: words[1] as usize,
+                        handle: words[2],
+                    });
                 }
             }
             _ => {}
@@ -1441,62 +1498,96 @@ fn start_cameras(
 /// the first time it is seen.
 fn pose_made(game: &mut Game, a: &mut Actor, tick: u64) {
     let made = a.brain.made_fighters();
-    a.made.retain(|id, _| made.iter().any(|f| f.id == *id));
-    for f in made {
-        if !a.made.contains_key(&f.id) {
-            if a.made_absent.contains(&f.entry) {
-                continue;
+    for (id, entry, loaded) in a.made.pose(&a.source, &made) {
+        game.event(
+            serde_json::json!({"event":"summon_made","tick":tick,"id":id,
+            "entry":entry,"loaded":loaded}),
+        );
+    }
+}
+
+impl MadeModels {
+    /// Poses each of `made` where it stands, in the motion it plays, and
+    /// forgets those gone. Returns the objects seen for the first time: (id,
+    /// entry, model read).
+    pub fn pose(
+        &mut self,
+        source: &data::probe_source::ProbeSource,
+        made: &[super::enemy_script::MadeFighter],
+    ) -> Vec<(u32, u32, bool)> {
+        let mut seen = Vec::new();
+        self.made.retain(|id, _| made.iter().any(|f| f.id == *id));
+        for f in made {
+            if !self.made.contains_key(&f.id) {
+                if self.absent.contains(&f.entry) {
+                    continue;
+                }
+                let loaded = super::enemy_prepare::objects(source)
+                    .ok()
+                    .and_then(|objects| {
+                        let object = objects.iter().find(|o| o.object_id == f.entry)?;
+                        let entry = plain_entry(source, object).ok()?;
+                        let kind = load_entry_kind(source, &entry).ok()?;
+                        let clips = super::enemy_battle::made_kind(f.entry)?.clips.clone();
+                        Some((Arc::new(kind), clips))
+                    });
+                seen.push((f.id, f.entry, loaded.is_some()));
+                let Some((kind, clips)) = loaded else {
+                    self.absent.insert(f.entry);
+                    continue;
+                };
+                self.made.insert(
+                    f.id,
+                    Made {
+                        id: f.id,
+                        kind,
+                        clips,
+                        pose: Vec::new(),
+                        matrices: Vec::new(),
+                        revision: 0,
+                        position: Vec3::from_array(f.position),
+                        yaw: f.yaw,
+                        shown: false,
+                    },
+                );
             }
-            let loaded = super::enemy_prepare::objects(&a.source)
-                .ok()
-                .and_then(|objects| {
-                    let object = objects.iter().find(|o| o.object_id == f.entry)?;
-                    let entry = plain_entry(&a.source, object).ok()?;
-                    let kind = load_entry_kind(&a.source, &entry).ok()?;
-                    let clips = super::enemy_battle::made_kind(f.entry)?.clips.clone();
-                    Some((Arc::new(kind), clips))
-                });
-            game.event(
-                serde_json::json!({"event":"summon_made","tick":tick,"id":f.id,
-                "entry":f.entry,"loaded":loaded.is_some()}),
-            );
-            let Some((kind, clips)) = loaded else {
-                a.made_absent.insert(f.entry);
+            let Some(m) = self.made.get_mut(&f.id) else {
                 continue;
             };
-            a.made.insert(
-                f.id,
-                Made {
-                    id: f.id,
-                    kind,
-                    clips,
-                    pose: Vec::new(),
-                    matrices: Vec::new(),
-                    revision: 0,
-                    position: Vec3::from_array(f.position),
-                    yaw: f.yaw,
-                    shown: false,
-                },
-            );
-        }
-        let Some(m) = a.made.get_mut(&f.id) else {
-            continue;
-        };
-        m.position = Vec3::from_array(f.position);
-        m.yaw = f.yaw;
-        m.shown = !f.hidden && f.alpha > 0.;
-        let Some((_, motion, key)) = m.clips.pose_key(f.slot, f.tick, f.blending) else {
-            continue;
-        };
-        let gpu = gpu_skinned(&m.kind);
-        if let Ok(p) = sample(&m.kind, &motion, key, false, false, !gpu) {
-            if gpu {
-                m.matrices = p.matrices;
-            } else {
-                m.pose = p.points;
+            m.position = Vec3::from_array(f.position);
+            m.yaw = f.yaw;
+            m.shown = !f.hidden && f.alpha > 0.;
+            let Some((_, motion, key)) = m.clips.pose_key(f.slot, f.tick, f.blending) else {
+                continue;
+            };
+            let gpu = gpu_skinned(&m.kind);
+            if let Ok(p) = sample(&m.kind, &motion, key, false, false, !gpu) {
+                if gpu {
+                    m.matrices = p.matrices;
+                } else {
+                    m.pose = p.points;
+                }
+                m.revision += 1;
             }
-            m.revision += 1;
         }
+        seen
+    }
+
+    /// The models to draw, keyed `base | id + 1`.
+    fn drawn(&self, base: u64) -> impl Iterator<Item = Drawn<'_>> {
+        self.made
+            .values()
+            .filter(|m| !(m.pose.is_empty() && m.matrices.is_empty()))
+            .map(move |m| Drawn {
+                key: base | (u64::from(m.id) + 1) & 0xffff,
+                kind: &m.kind,
+                position: m.position,
+                rotation: Quat::from_rotation_y(m.yaw),
+                pose: &m.pose,
+                matrices: &m.matrices,
+                revision: m.revision,
+                shown: m.shown,
+            })
     }
 }
 
@@ -1783,7 +1874,6 @@ fn spawn(
         in_limit: false,
         traced: visual::env::is_set("KH2_SUMMON_TRACE"),
         made: Default::default(),
-        made_absent: Default::default(),
         flight_spec: flight.map(|w| {
             let mut p = actor_physics::ObjParams::defaults(sstm.fall_max);
             p.apply_prty(&w);
@@ -1967,6 +2057,20 @@ impl Spawner {
                 .map(|o| (o.object_id, o.clone()))
                 .collect(),
         }
+    }
+}
+
+impl Spawner {
+    /// The objects of type `kind` among `objects` get their motions read too
+    /// when made (a party limit's props, type 9).
+    pub fn drawing(mut self, objects: &[objentry::ObjectEntry], kind: u8) -> Self {
+        self.fighters.extend(
+            objects
+                .iter()
+                .filter(|o| o.object_type == kind)
+                .map(|o| (o.object_id, o.clone())),
+        );
+        self
     }
 }
 
@@ -2294,15 +2398,21 @@ struct Drawn<'a> {
     shown: bool,
 }
 
+/// The limit props' keys (above any summon's serial).
+const LIMIT_PROPS_KEY: u64 = 1 << 47;
+
 fn drawn(game: &Game) -> Vec<Drawn<'_>> {
+    let mut out = Vec::new();
+    if let Some(run) = game.limits.party_limit.as_ref() {
+        out.extend(run.props.drawn(LIMIT_PROPS_KEY));
+    }
     let Some((serial, a)) = game
         .summon
         .as_ref()
         .and_then(|s| Some((s.serial, s.actor.as_ref()?)))
     else {
-        return Vec::new();
+        return out;
     };
-    let mut out = Vec::new();
     if !a.gone() && !(a.pose.is_empty() && a.matrices.is_empty()) {
         out.push(Drawn {
             key: serial << 16,
@@ -2317,21 +2427,7 @@ fn drawn(game: &Game) -> Vec<Drawn<'_>> {
             shown: !a.brain.chicken_limit(),
         });
     }
-    for m in a.made.values() {
-        if m.pose.is_empty() && m.matrices.is_empty() {
-            continue;
-        }
-        out.push(Drawn {
-            key: serial << 16 | (u64::from(m.id) + 1) & 0xffff,
-            kind: &m.kind,
-            position: m.position,
-            rotation: Quat::from_rotation_y(m.yaw),
-            pose: &m.pose,
-            matrices: &m.matrices,
-            revision: m.revision,
-            shown: m.shown,
-        });
-    }
+    out.extend(a.made.drawn(serial << 16));
     out
 }
 

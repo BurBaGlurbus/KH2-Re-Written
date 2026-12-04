@@ -72,6 +72,138 @@ pub fn settings() -> Vec<(String, Arc<Mutex<code_mods::settings::Values>>)> {
     .unwrap_or_default()
 }
 
+/// A key option the camp menu waits on (`"kind": "key"`, host API 1.3):
+/// the mod, page and option, and whether a tick has passed since it began
+/// (so the press that chose the row is not taken as the key).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyCapture {
+    pub mod_id: String,
+    pub page: usize,
+    pub option: usize,
+    pub armed: bool,
+}
+
+static CAPTURE: Mutex<Option<KeyCapture>> = Mutex::new(None);
+/// A capture ended since the camp last looked (its rows show the new key).
+static CAPTURED: AtomicBool = AtomicBool::new(false);
+
+/// The camp menu waits for the next key or pad press for this option.
+pub fn start_key_capture(mod_id: &str, page: usize, option: usize) {
+    if let Ok(mut c) = CAPTURE.lock() {
+        *c = Some(KeyCapture {
+            mod_id: mod_id.to_owned(),
+            page,
+            option,
+            armed: false,
+        });
+    }
+}
+
+/// The option the camp waits on, if any.
+pub fn key_capture() -> Option<KeyCapture> {
+    CAPTURE.lock().ok()?.clone()
+}
+
+/// The field tick's presses for a waiting key option: the first arms it,
+/// later ones end it (Escape keeps the old key; any other key, mouse
+/// button or pad button is set). `keys` are the API's key bits, `pad` its
+/// button bits, both pressed this tick.
+pub fn feed_key_capture(keys: u128, pad: u32) {
+    let Ok(mut c) = CAPTURE.lock() else { return };
+    let Some(cap) = c.as_mut() else { return };
+    if !cap.armed {
+        cap.armed = true;
+        return;
+    }
+    const ESCAPE: u32 = 55;
+    let value = if keys & (1 << ESCAPE) != 0 {
+        None
+    } else if keys != 0 {
+        Some(keys.trailing_zeros() as i32)
+    } else if pad != 0 {
+        Some(code_mods::settings::PAD + pad.trailing_zeros() as i32)
+    } else {
+        return;
+    };
+    if let Some(v) = value
+        && let Some((_, values)) = settings().into_iter().find(|(id, _)| *id == cap.mod_id)
+        && let Ok(mut values) = values.lock()
+    {
+        values.set(cap.page, cap.option, v);
+    }
+    *c = None;
+    CAPTURED.store(true, Ordering::Relaxed);
+}
+
+/// A capture ended and the camp has not yet looked (its press is still
+/// the key's, not the camp's).
+pub fn key_captured_pending() -> bool {
+    CAPTURED.load(Ordering::Relaxed)
+}
+
+/// A capture ended since the last call.
+pub fn take_key_captured() -> bool {
+    CAPTURED.swap(false, Ordering::Relaxed)
+}
+
+/// The game's item names (abilities are items) for the mods, read once
+/// from the install's English text when the field first runs (host API
+/// 1.3: `item_name`, `item_find`); every screen's snapshot then has them.
+static ITEM_NAMES: OnceLock<Arc<Vec<code_mods::frame::ItemName>>> = OnceLock::new();
+static ITEM_NAMES_ASKED: AtomicBool = AtomicBool::new(false);
+
+/// The item names when read (empty before).
+pub fn item_names() -> Arc<Vec<code_mods::frame::ItemName>> {
+    ITEM_NAMES.get().cloned().unwrap_or_default()
+}
+
+/// Whether the item names should be read now (once, while code mods run);
+/// the reader then hands them to `set_item_names`.
+pub fn ask_item_names() -> bool {
+    RUNNING.load(Ordering::Relaxed) && !ITEM_NAMES_ASKED.swap(true, Ordering::Relaxed)
+}
+
+pub fn set_item_names(names: Vec<code_mods::frame::ItemName>) {
+    let _ = ITEM_NAMES.set(Arc::new(names));
+}
+
+/// A hit as the field's battle code lands it, for the mods' `HIT` events
+/// (host API 1.3): damage, struck, striker (`code_mods::frame::event::who`
+/// or an enemy id), where, and whether it was guarded.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HitNote {
+    pub damage: i32,
+    pub target: i32,
+    pub attacker: i32,
+    pub at: [f32; 3],
+    pub guarded: bool,
+}
+
+static HITS: Mutex<Vec<HitNote>> = Mutex::new(Vec::new());
+/// Code mods were started: only then are hits noted.
+static RUNNING: AtomicBool = AtomicBool::new(false);
+/// The most hits kept between two mod ticks.
+const HITS_KEPT: usize = 256;
+
+/// Notes a hit for the code mods (nothing when none run).
+pub fn note_hit(hit: HitNote) {
+    if !RUNNING.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Ok(mut h) = HITS.lock()
+        && h.len() < HITS_KEPT
+    {
+        h.push(hit);
+    }
+}
+
+/// The hits noted since the last call.
+pub fn take_hits() -> Vec<HitNote> {
+    HITS.lock()
+        .map(|mut h| std::mem::take(&mut *h))
+        .unwrap_or_default()
+}
+
 /// A mod id as a folder name.
 fn folder_name(id: &str) -> String {
     id.chars()
@@ -140,6 +272,7 @@ pub fn start(entries: &[Entry], state: &State) {
     );
     if let Ok(mut rt) = RUNTIME.lock() {
         *rt = Some(Runtime::start(starts));
+        RUNNING.store(true, Ordering::Relaxed);
     }
 }
 

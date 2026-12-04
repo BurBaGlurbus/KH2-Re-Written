@@ -403,13 +403,23 @@ pub(super) fn spawn_parts(
                 })
             })
             .clone();
-        let colours = match shade {
-            Some(_) if part.corner_colours.len() == part.indices.len() => part
-                .corner_colours
+        // The model's own vertex colours (0x80 = 1.0): the PC's model shader
+        // multiplies the texel by them (VS 015, `vc`). Characters carry none;
+        // many field objects, some bosses and weapons carry baked shading.
+        // Drawn without the shaded pass's blending, a part keeps its alpha.
+        let colours = if part.corner_colours.len() == part.indices.len() {
+            part.corner_colours
                 .iter()
-                .map(|c| c.map(|v| f32::from(v) / 128.))
-                .collect(),
-            _ => vec![[1.; 4]; part.indices.len()],
+                .map(|c| {
+                    let v = c.map(|v| f32::from(v) / 128.);
+                    match shade {
+                        Some(_) => v,
+                        None => [v[0], v[1], v[2], 1.],
+                    }
+                })
+                .collect()
+        } else {
+            vec![[1.; 4]; part.indices.len()]
         };
         let mesh = match &vertices {
             Parts::Posed(pose) => {
@@ -739,6 +749,7 @@ pub fn spawn_room(
                         if r.wrap[1] { r.scroll_ratio[1] } else { 0. },
                     ],
                     scale: r.scale,
+                    counts: None,
                 }
             });
             if blend == 0 {
@@ -1467,6 +1478,8 @@ pub fn setup(params: SetupParams) {
         // Blends in the PC's gamma space (the effects, T229).
         visual::effect_draw::scene_compositing(),
         visual::glow::camera(false, None),
+        // A limit camera event's SeqFocus (`room_camera::camera_control`).
+        visual::focus::Focus::default(),
     ));
     // The Drive change's afterimage (drivefx-02 §3): a feedback pass over
     // the scene, idle until a change turns it on.

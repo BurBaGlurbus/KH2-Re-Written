@@ -39,6 +39,15 @@ pub enum RoomWorld {
 }
 
 impl RoomWorld {
+    /// FUN_1403b9ac0 (`MapWorld::sweep_out`): Sora moved out of the walls
+    /// for a limit's camera. None on the flat test floor, which has no walls.
+    pub fn sweep_out(&self, at: player::Vec3, reach: f32, airborne: bool) -> Option<player::Vec3> {
+        match self {
+            RoomWorld::Triangles(_) => None,
+            RoomWorld::Map(w) => w.sweep_out(at, reach, airborne),
+        }
+    }
+
     /// The collision triangles in scene coordinates (code mods' `world`
     /// group).
     pub fn mod_triangles(&self) -> Vec<[Vec3; 3]> {
@@ -338,6 +347,9 @@ pub struct UvScroll {
     pub(super) speed: [f32; 2],
     pub(super) ratio: [f32; 2],
     pub(super) scale: [f32; 2],
+    /// The work's counts (+0x38, +0x3c) and the tick they were last
+    /// advanced to, once the room's field ticks have reached it.
+    pub(super) counts: Option<([i64; 2], u64)>,
 }
 
 /// TEXA workers of the current area (draw-02 section 1): frame scripts
@@ -401,13 +413,56 @@ pub fn texa_advance(workers: &mut TexaWorkers, tick: u64, images: &mut Assets<Im
 }
 
 /// UV scroll of the map's chunks: counts accumulate per tick as
-/// `(int)speed`, the offset is `((ratio * acc) >> 16 & 0xfff) / 4096`.
+/// `(int)(speed × the map's UV speed)` (FUN_1401c0e50; the speed is 1 until
+/// `bg_set_uvscroll_speed` sets it), the offset is
+/// `((ratio * acc) >> 16 & 0xfff) / 4096`.
 pub fn uv_scroll_tick(
     game: Res<Game>,
-    scrolls: Query<&UvScroll>,
+    mut scrolls: Query<&mut UvScroll>,
     mut materials: ResMut<Assets<FogMaterial>>,
 ) {
-    uv_scroll_apply(game.tick as i64, scrolls.iter(), &mut materials);
+    let speed = match &game.world {
+        RoomWorld::Map(w) => w.uv_speed,
+        RoomWorld::Triangles(_) => 1.,
+    };
+    for mut s in &mut scrolls {
+        let step = |k: usize| (speed * s.speed[k]) as i32 as i64;
+        let tick = game.tick;
+        // At speed 1 the counts start where `tick × (int)speed` puts them.
+        let (mut counts, last) = s.counts.unwrap_or_else(|| {
+            (
+                [0, 1].map(|k| tick as i64 * (s.speed[k] as i32 as i64)),
+                tick,
+            )
+        });
+        for _ in last..tick {
+            counts = [counts[0] + step(0), counts[1] + step(1)];
+        }
+        s.counts = Some((counts, tick.max(last)));
+        let (u, v) = (
+            uv_offset(counts[0], s.ratio[0]),
+            uv_offset(counts[1], s.ratio[1]),
+        );
+        set_uv(&s, u, v, &mut materials);
+    }
+}
+
+/// FUN_1401c0cf0: a count's UV offset.
+fn uv_offset(acc: i64, ratio: f32) -> f32 {
+    ((((ratio * acc as f32) as i64) >> 16) & 0xfff) as f32 / 4096.
+}
+
+fn set_uv(s: &UvScroll, u: f32, v: f32, materials: &mut Assets<FogMaterial>) {
+    let transform =
+        bevy::math::Affine2::from_translation(Vec2::new(u * s.scale[0], v * s.scale[1]));
+    // Only a changed offset touches the material (a write re-prepares it).
+    if materials
+        .get(&s.material)
+        .is_some_and(|m| m.base.uv_transform != transform)
+        && let Some(mut m) = materials.get_mut(&s.material)
+    {
+        m.base.uv_transform = transform;
+    }
 }
 
 /// Sets every scrolling chunk's UV offset for `tick`.
@@ -417,21 +472,9 @@ pub fn uv_scroll_apply<'a>(
     materials: &mut Assets<FogMaterial>,
 ) {
     for s in scrolls {
-        let off = |speed: f32, ratio: f32| -> f32 {
-            let acc = tick * (speed as i32 as i64);
-            ((((ratio * acc as f32) as i64) >> 16) & 0xfff) as f32 / 4096.
-        };
+        let off = |speed: f32, ratio: f32| uv_offset(tick * (speed as i32 as i64), ratio);
         let (u, v) = (off(s.speed[0], s.ratio[0]), off(s.speed[1], s.ratio[1]));
-        let transform =
-            bevy::math::Affine2::from_translation(Vec2::new(u * s.scale[0], v * s.scale[1]));
-        // Only a changed offset touches the material (a write re-prepares it).
-        if materials
-            .get(&s.material)
-            .is_some_and(|m| m.base.uv_transform != transform)
-            && let Some(mut m) = materials.get_mut(&s.material)
-        {
-            m.base.uv_transform = transform;
-        }
+        set_uv(s, u, v, materials);
     }
 }
 

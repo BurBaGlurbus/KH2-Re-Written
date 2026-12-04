@@ -622,12 +622,48 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
             }
             Fx::Scale(key, s) => {
                 for r in fx.running.iter_mut().filter(|r| r.key == key) {
-                    r.scl = Some([s, s, s]);
+                    // Logged as first set (a growing sphere sets it every tick).
+                    if r.scl.is_none() {
+                        log.push(serde_json::json!({"event":"spell_effect_scale","tick":tick,
+                            "key":key,"scale":s}));
+                    }
+                    r.scl = Some(s);
+                }
+            }
+            Fx::Rot(key, e) => {
+                for r in fx.running.iter_mut().filter(|r| r.key == key) {
+                    log.push(serde_json::json!({"event":"spell_effect_rot","tick":tick,
+                        "key":key,"euler":e}));
+                    r.rot = Some(e);
                 }
             }
             Fx::Fade(key, frames) => {
                 for r in fx.running.iter_mut().filter(|r| r.key == key) {
+                    log.push(serde_json::json!({"event":"spell_effect_fade","tick":tick,
+                        "key":key,"frames":frames}));
                     r.instance.fade_out(frames);
+                }
+            }
+            Fx::Pause(key, on) => {
+                for r in fx.running.iter_mut().filter(|r| r.key == key) {
+                    if r.instance.paused != on {
+                        log.push(serde_json::json!({"event":"spell_effect_pause","tick":tick,
+                            "key":key,"on":on}));
+                    }
+                    r.instance.paused = on;
+                }
+            }
+            // FUN_14041e520 -> FUN_1402be1e0: the instance colour (+0x30),
+            // 1.0 a lane's full value; a fade then scales its alpha.
+            Fx::Colour(key, c) => {
+                for r in fx.running.iter_mut().filter(|r| r.key == key) {
+                    if r.instance.colour != c {
+                        log.push(
+                            serde_json::json!({"event":"spell_effect_colour","tick":tick,
+                            "key":key,"colour":c}),
+                        );
+                    }
+                    r.instance.colour = c;
                 }
             }
             Fx::Kill(key) => {
@@ -637,6 +673,10 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
             }
             Fx::LoopEnd(key) => {
                 for r in fx.running.iter_mut().filter(|r| r.key == key) {
+                    if !r.instance.is_released() {
+                        log.push(serde_json::json!({"event":"spell_effect_loop_end",
+                            "tick":tick,"key":key}));
+                    }
                     r.instance.release();
                 }
             }
@@ -704,9 +744,9 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
         };
         r.instance.world = world;
         // The element's sound follows it, or is muted for the frame while
-        // it is not drawn or its object is stopped (FUN_1402be840,
-        // FUN_1402be7b0 -> FUN_1401df020).
-        let muted = bound.is_some_and(|t| t.muted);
+        // it is not drawn, its object is stopped or it is paused
+        // (FUN_1402be840, FUN_1402be7b0 -> FUN_1401df020).
+        let muted = bound.is_some_and(|t| t.muted) || r.instance.paused;
         if let Some(id) = r.followed {
             if muted {
                 game.sound_state.sound_mute.push(id);

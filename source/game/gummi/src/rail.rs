@@ -279,6 +279,9 @@ pub struct Camera {
     pub retake: bool,
     /// +0x10: the trailing offset added to the eye.
     pub offset: [f32; 3],
+    /// The ship destroyed or coming back (FUN_1401ffdd0 / FUN_1401ffe50):
+    /// the field's turn and the distance hold.
+    pub held: bool,
 }
 
 impl Default for Camera {
@@ -289,6 +292,7 @@ impl Default for Camera {
             turn: 0.,
             retake: false,
             offset: [0.; 3],
+            held: false,
         }
     }
 }
@@ -306,15 +310,18 @@ impl Camera {
         // The field turns toward its mode's angle (0 here).
         let error = wrap(0. - self.turn);
         let (threshold, rate) = if dt < 2. { (0.25, 0.05) } else { (0.5, 0.1) };
-        if threshold * DEGREE <= error.abs() {
-            let step = dt * 6. * DEGREE * (error.abs() / FRAC_PI_4).min(1.);
-            let step = if error < 0. { -step } else { step };
-            self.turn = wrap(self.turn + step);
-            self.retake = true;
-        } else {
-            self.turn = wrap(self.turn + wrap(error) * 0.1);
+        // Both hold while the ship is destroyed or coming back.
+        if !self.held {
+            if threshold * DEGREE <= error.abs() {
+                let step = dt * 6. * DEGREE * (error.abs() / FRAC_PI_4).min(1.);
+                let step = if error < 0. { -step } else { step };
+                self.turn = wrap(self.turn + step);
+                self.retake = true;
+            } else {
+                self.turn = wrap(self.turn + wrap(error) * 0.1);
+            }
+            self.distance += (CAMERA_DISTANCE - self.distance) * rate;
         }
-        self.distance += (CAMERA_DISTANCE - self.distance) * rate;
         // FUN_14013f850(M, out, turn): turn · M.
         let r = multiply(&axis_rotation(1, self.turn), &frame.matrix);
         let up = [-r[1][0], -r[1][1], -r[1][2]];
@@ -351,5 +358,159 @@ impl Camera {
             up,
             fov: FOV,
         }
+    }
+}
+
+/// The camera after the ship is destroyed (mode 4 of DAT_140729500, set by
+/// FUN_1401e26c0): each frame, after the rail camera (FUN_1401e2c40),
+/// FUN_1401e2810 turns the eye about the look point and moves it out.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Orbit {
+    /// DAT_140729554 +0 / +4 / +8: the turn about the rail's Y axis, then
+    /// its Z axis, and the distance added.
+    pub yaw: f32,
+    pub pitch: f32,
+    pub grow: f32,
+    /// +0xc / +0x10 / +0x14: their rates a frame.
+    pub yaw_rate: f32,
+    pub pitch_rate: f32,
+    pub grow_rate: f32,
+}
+
+/// DAT_140585efc and DAT_1405b4d44: past these the distance's and the Z
+/// turn's rates fall by DAT_1405aaa40 each frame.
+const ORBIT_GROW_LIMIT: f32 = 200.;
+const ORBIT_PITCH_LIMIT: f32 = 0.872_664_6;
+const ORBIT_SLOW: f32 = 0.9;
+
+impl Orbit {
+    /// FUN_1401e3940: four draws of the shared generator (DAT_140783ca0):
+    /// the Y rate 1..1.5 degrees, the Z rate 0.1..0.5 degrees, then each
+    /// one's sign (a negative draw turns it over).
+    pub fn new(mut draw: impl FnMut() -> u32) -> Self {
+        let unit = |d: u32| d as f32 * 2.328_306_4e-10;
+        let mut yaw_rate = unit(draw()) * 0.008_726_647 + 0.017_453_292;
+        let mut pitch_rate = unit(draw()) * 0.006_981_317 + 0.001_745_329_2;
+        if (draw() as i32) < 0 {
+            yaw_rate = -yaw_rate;
+        }
+        if (draw() as i32) < 0 {
+            pitch_rate = -pitch_rate;
+        }
+        Orbit {
+            yaw_rate,
+            pitch_rate,
+            grow_rate: 1.,
+            ..Orbit::default()
+        }
+    }
+
+    /// FUN_1401e2810 on this frame's view: the eye's offset from the look
+    /// point, in the rail's frame (FUN_1401e8300), turned by the turns as
+    /// they were (Y, then Z), at its length plus the new distance added
+    /// (FUN_1401e8140 back to the stage). The turns and the distance move
+    /// on by their rates first.
+    pub fn apply(&mut self, frame: &Frame, view: &mut View, dt: f32) {
+        let m = multiply(&axis_rotation(1, self.yaw), &axis_rotation(2, self.pitch));
+        self.yaw = wrap(dt * self.yaw_rate + self.yaw);
+        self.pitch = wrap(dt * self.pitch_rate + self.pitch);
+        self.grow += self.grow_rate * dt;
+        if ORBIT_GROW_LIMIT < self.grow {
+            self.grow_rate *= ORBIT_SLOW;
+        }
+        if ORBIT_PITCH_LIMIT < self.pitch.abs() {
+            self.pitch_rate *= ORBIT_SLOW;
+        }
+        turn_eye(frame, view, &m, self.grow);
+    }
+}
+
+/// The eye's offset from the look point, in the rail's frame (FUN_1401e8300),
+/// turned by `m` and set to its length plus `grow` (FUN_14013fcc0), back to
+/// the stage (FUN_1401e8140).
+fn turn_eye(frame: &Frame, view: &mut View, m: &Matrix, grow: f32) {
+    let r = &frame.matrix;
+    let d = sub(view.eye, view.look);
+    let mut local: [f32; 3] =
+        std::array::from_fn(|k| d[0] * r[k][0] + d[1] * r[k][1] + d[2] * r[k][2]);
+    let length = local.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if length != 0. {
+        local = local.map(|v| v / length);
+    }
+    let local = local.map(|v| v * (length + grow));
+    let turned: [f32; 3] = std::array::from_fn(|c| (0..3).map(|k| local[k] * m[k][c]).sum());
+    view.eye =
+        std::array::from_fn(|c| view.look[c] + (0..3).map(|k| turned[k] * r[k][c]).sum::<f32>());
+}
+
+/// The camera of the flight's opening (mode 2 of DAT_140729500, set by
+/// FUN_1401e2750): each frame, after the rail camera, FUN_1401e3340 turns the
+/// eye about the look point from half a turn round and 60 degrees up or down
+/// back to the rail's view, and brings it in from 180 nearer.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Approach {
+    /// DAT_140729524 +0 / +4 / +8: the turns (Y, then Z) and the distance
+    /// taken off.
+    pub yaw: f32,
+    pub pitch: f32,
+    pub near: f32,
+    /// +0xc / +0x10 / +0x14: their rates a frame.
+    pub yaw_rate: f32,
+    pub pitch_rate: f32,
+    pub near_rate: f32,
+}
+
+/// DAT_1405b4d44 / DAT_1405b4d40: inside these the turns' rates fall by
+/// DAT_1405b1c74 each frame.
+const APPROACH_YAW_SLOW: f32 = 0.872_664_6;
+const APPROACH_PITCH_SLOW: f32 = 0.698_131_7;
+const APPROACH_SLOW: f32 = 0.95;
+
+impl Approach {
+    /// FUN_1401e3b00: π and π/3, each turned over by a negative draw of the
+    /// shared generator (DAT_140783ca0), at 0.7 and 0.15 degrees a frame;
+    /// 180 taken off, coming back 1 a frame.
+    pub fn new(mut draw: impl FnMut() -> u32) -> Self {
+        let mut yaw = std::f32::consts::PI;
+        if (draw() as i32) < 0 {
+            yaw = -yaw;
+        }
+        let mut pitch = std::f32::consts::FRAC_PI_3;
+        if (draw() as i32) < 0 {
+            pitch = -pitch;
+        }
+        Approach {
+            yaw,
+            pitch,
+            near: 180.,
+            yaw_rate: 0.012_217_305,
+            pitch_rate: 0.002_617_994,
+            near_rate: 1.,
+        }
+    }
+
+    /// FUN_1401e3340 on this frame's view: the turns as they were, the
+    /// distance as it now is. The turns move toward 0 and stop there.
+    pub fn apply(&mut self, frame: &Frame, view: &mut View, dt: f32) {
+        let m = multiply(&axis_rotation(1, self.yaw), &axis_rotation(2, self.pitch));
+        let toward = |a: f32, rate: f32| {
+            if a > 0. {
+                (a - dt * rate).max(0.)
+            } else {
+                (a + dt * rate).min(0.)
+            }
+        };
+        self.yaw = toward(self.yaw, self.yaw_rate);
+        if self.yaw.abs() < APPROACH_YAW_SLOW {
+            self.yaw_rate *= APPROACH_SLOW;
+        }
+        self.pitch = toward(self.pitch, self.pitch_rate);
+        if self.pitch.abs() < APPROACH_PITCH_SLOW {
+            self.pitch_rate *= APPROACH_SLOW;
+        }
+        self.yaw = wrap(self.yaw);
+        self.pitch = wrap(self.pitch);
+        self.near = (self.near - dt * self.near_rate).max(0.);
+        turn_eye(frame, view, &m, -self.near);
     }
 }

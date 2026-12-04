@@ -60,6 +60,9 @@ pub struct InterpolatedMotion {
     pub external_effectors: Table,
     pub extra_sha256: String,
     pub extra_size: usize,
+    /// The extra block's attachment list ([`attachment_list`]): joint pairs
+    /// (a, b) a motion switch's blend puts a onto b (FUN_1401c3a30).
+    pub attachments: Vec<(u16, u16)>,
     /// The evaluator's decoded tables, made on first use (motion_eval.rs).
     #[serde(skip)]
     pub eval_plan: crate::motion_eval::EvalPlanSlot,
@@ -73,6 +76,51 @@ fn words<const N: usize>(bytes: &[u8]) -> [u32; N] {
 fn half(bytes: &[u8], at: usize) -> i16 {
     // A short read panics, as the slice index did.
     crate::bytes::i16_le(bytes, at).expect("motion data in range")
+}
+/// The attachment list of a motion's extra block, as FUN_1401c5d00 copies it
+/// into a pose snapshot (+0x20): the block (header word 2, read only when
+/// word 3, its size, is not 0) is a chain of records, each a tag word and a
+/// length in 16-byte units after its 16-byte head, ended by tag -1. The first
+/// tag-0 record's word 2 counts the pairs of shorts (joint a, joint b) that
+/// start 16 bytes into it. A malformed chain gives an empty list.
+fn attachment_list(body: &[u8], header: [u32; 4]) -> Vec<(u16, u16)> {
+    let word = |at: usize| {
+        body.get(at..at.checked_add(4)?)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+    };
+    if header[3] == 0 || header[2] == 0 {
+        return Vec::new();
+    }
+    let mut at = header[2] as usize;
+    for _ in 0..256 {
+        let (Some(tag), Some(units)) = (word(at), word(at + 4)) else {
+            return Vec::new();
+        };
+        match tag {
+            u32::MAX => return Vec::new(),
+            0 => {
+                let n = word(at + 8).unwrap_or(0).min(4096) as usize;
+                return (0..n)
+                    .map_while(|k| {
+                        let q = at + 16 + k * 4;
+                        let b = body.get(q..q + 4)?;
+                        Some((
+                            u16::from_le_bytes([b[0], b[1]]),
+                            u16::from_le_bytes([b[2], b[3]]),
+                        ))
+                    })
+                    .collect();
+            }
+            _ => match (units as usize)
+                .checked_mul(16)
+                .and_then(|n| at.checked_add(n + 16))
+            {
+                Some(next) if next < body.len() => at = next,
+                _ => return Vec::new(),
+            },
+        }
+    }
+    Vec::new()
 }
 fn count(value: u32) -> io::Result<usize> {
     if value > 262144 {
@@ -142,6 +190,7 @@ pub fn read_interpolated(bytes: &[u8]) -> io::Result<InterpolatedMotion> {
         .get(0x90..)
         .ok_or_else(|| invalid("motion reserved area absent"))?;
     let header = words::<4>(span(body, 0, 16)?);
+    let attachments = attachment_list(body, header);
     if header[0] == 1 {
         let raw = crate::raw_motion::read(bytes)?;
         let empty = |stride| Table {
@@ -173,6 +222,7 @@ pub fn read_interpolated(bytes: &[u8]) -> io::Result<InterpolatedMotion> {
             external_effectors: empty(2),
             extra_sha256: raw.extra_sha256.clone(),
             extra_size: raw.extra_size,
+            attachments,
             eval_plan: Default::default(),
             raw: Some(raw),
         });
@@ -313,6 +363,7 @@ pub fn read_interpolated(bytes: &[u8]) -> io::Result<InterpolatedMotion> {
         external_effectors,
         extra_sha256: format!("{:x}", Sha256::digest(extra)),
         extra_size: extra.len(),
+        attachments,
         eval_plan: Default::default(),
     })
 }
@@ -503,6 +554,7 @@ impl SelectedMotion {
                 external_effectors: table(),
                 extra_sha256: String::new(),
                 extra_size: 0,
+                attachments: Vec::new(),
                 eval_plan: Default::default(),
             },
             triggers: Vec::new(),

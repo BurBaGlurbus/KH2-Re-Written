@@ -78,6 +78,11 @@ pub struct FogExt {
     /// colour (0x80 = 1.0, cbShaderParam[1]) when w is set.
     #[uniform(100)]
     pub tint: Vec4,
+    /// A model group drawn as stealth (`obj_set_stealth`, FUN_1401d1730) when
+    /// w is set: no texture, the frame under it multiplied by rgb (0x80 =
+    /// 1.0, the stealth colour) in the exe's gamma space.
+    #[uniform(100)]
+    pub stealth: Vec4,
     /// The base material is unlit (copied from it by [`material`]): its
     /// pipeline is built without Bevy's lighting code, which an unlit draw
     /// never runs but whose registers slowed every fragment (T713: the
@@ -89,11 +94,15 @@ pub struct FogExt {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FogKey {
     unlit: bool,
+    stealth: bool,
 }
 
 impl From<&FogExt> for FogKey {
     fn from(ext: &FogExt) -> Self {
-        FogKey { unlit: ext.unlit }
+        FogKey {
+            unlit: ext.unlit,
+            stealth: ext.stealth.w > 0.5,
+        }
     }
 }
 
@@ -149,6 +158,30 @@ impl MaterialExtension for FogExt {
                 });
             }
         }
+        if key.bind_group_data.stealth
+            && let Some(fragment) = descriptor.fragment.as_mut()
+        {
+            // FUN_1401d1730 samples a copy of the frame at the fragment's own
+            // screen place (the 0x341 transform: x / width + 0.5 - 2048 /
+            // width) and colours it: here the target times the shader's
+            // colour. [I] the copy and the target are the same pixels; groups
+            // of one model that overlap multiply twice.
+            fragment.shader_defs.push("FOG_STEALTH".into());
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = Some(BlendState {
+                    color: BlendComponent {
+                        src_factor: BlendFactor::Dst,
+                        dst_factor: BlendFactor::Zero,
+                        operation: BlendOperation::Add,
+                    },
+                    alpha: BlendComponent {
+                        src_factor: BlendFactor::Zero,
+                        dst_factor: BlendFactor::One,
+                        operation: BlendOperation::Add,
+                    },
+                });
+            }
+        }
         if crate::glow::keeps_alpha(key.mesh_key) {
             if blend == MeshPipelineKey::BLEND_OPAQUE {
                 if let Some(fragment) = descriptor.fragment.as_mut() {
@@ -178,6 +211,7 @@ impl FogExt {
                         1.,
                     ),
                     tint: Vec4::ZERO,
+                    stealth: Vec4::ZERO,
                     unlit: false,
                 }
             }

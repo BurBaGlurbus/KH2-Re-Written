@@ -762,7 +762,8 @@ pub fn outline_glyphs(glyphs: &[Quad]) -> Vec<Quad> {
 /// FUN_1404070f0 lay it out (fonts 0..2 share the sys glyphs, cell 18x24,
 /// reference 18, spacing 5): `origin` is the top of the first line; each
 /// glyph's cell bottom sits at line top + lineH + 2. Alignment 1 / 2 moves
-/// left by the widest line's width / half of it. Font 1 (`shadow`) draws a
+/// left by the widest line's width / half of it; 3 is 2 and up by half the
+/// text's height, 4 is 2 and up by all of it, 5 only up by all of it. Font 1 (`shadow`) draws a
 /// black glyph at (+2, +1) with half alpha under each glyph. 0x07 replaces
 /// the RGB (alpha scaled) until 0x03; 0x09 draws an icon (FUN_140406ed0,
 /// text-codes-01 §1): a square of trunc(28k) − 4 px, 2 px right of the pen,
@@ -796,8 +797,21 @@ pub fn text_quads(
         .fold(0., f32::max);
     let x0 = match align {
         1 => origin[0] - w,
-        2 => origin[0] - (w as i32 >> 1) as f32,
+        2..=4 => origin[0] - (w as i32 >> 1) as f32,
         _ => origin[0],
+    };
+    // FUN_1403aeed0's 3, 4 and 5 also move up by half the text's height or
+    // all of it: each line's height plus the spacing between them, rounded
+    // up to even (FUN_1403aeaa0).
+    let h = {
+        let n = lines.len().max(1) as f32;
+        let h = (n * line_h + (n - 1.) * (LINE_SPACING + extra)) as i32;
+        (h + 1) & !1
+    };
+    let origin = match align {
+        3 => [origin[0], origin[1] - (h >> 1) as f32],
+        4 | 5 => [origin[0], origin[1] - h as f32],
+        _ => origin,
     };
     let shadow_rgba = [0., 0., 0., ((rgba[3] * 128.) as i32 >> 1) as f32 / 128.];
     let mut out = TextQuads::default();

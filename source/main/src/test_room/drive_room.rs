@@ -54,7 +54,7 @@ const SE_FORM_LEVEL: u32 = 26;
 pub const REVERT_LABEL: u32 = 0x81e4;
 /// The Drive and Revert commands (03system `cmd`), and Wisdom's Shoot.
 const CMD_REVERT: u16 = 5;
-const SHOOT: u16 = 0x16d;
+pub const SHOOT: u16 = 0x16d;
 /// The Limit row, the four limits and their follow-ups, for their names.
 const LIMIT_NAMES: [u16; 13] = [
     0x2c3, 0x2ba, 0x2bb, 0x2bc, 0x2bd, 0x2be, 0x2bf, 0x2c0, 0x2c1, 0x2c2, 0x2ab, 0x2ac, 0x2ae,
@@ -72,6 +72,9 @@ pub struct FormSources {
     /// rebuilt kit keeps them, and an area's captures add to them
     /// (`boss::area_captures`).
     pub base_external: std::sync::RwLock<Vec<character_kit::KitMotion>>,
+    /// The party limits' Sora motions for each other body key (objentry
+    /// +7) worn in his place: the lion's (20) holds Simba's limit.
+    pub worn_limits: HashMap<u8, Vec<character_kit::KitMotion>>,
     /// `memt` row 0 (FUN_140405190): the object id of each form.
     pub form_objects: [u16; 7],
     /// `memt`, whose other rows hold a world costume's forms.
@@ -130,6 +133,14 @@ pub struct FormSources {
     pub prize_tt_pax: Option<Arc<data::object_effect::Pax>>,
     /// `obj/PRIZE_PO.mdlx`'s: Balloon Bounce's prizes (objentry 0x5f6).
     pub prize_po_pax: Option<Arc<data::object_effect::Pax>>,
+    /// `obj/PRIZE_COLOSSEUM.mdlx`'s: the Coliseum rounds' prizes (objentry
+    /// 0x859). The presenter takes it when one is first out.
+    pub prize_colosseum_pax: Option<Arc<data::object_effect::Pax>>,
+    /// `obj/PRIZE_TR.mdlx`'s: Space Paranoids' prizes (objentry 0x74b).
+    pub prize_tr_pax: Option<Arc<data::object_effect::Pax>>,
+    /// `obj/PRIZE_M_EX350_03.mdlx`'s: Mushroom XIII's third game's prizes
+    /// (objentry 0x9d1).
+    pub prize_mushroom_pax: Option<Arc<data::object_effect::Pax>>,
     /// Lion Sora's dash numbers: his PRTY record (objentry +0x4e) and the
     /// SSTM fields ACTION_LKDASH reads.
     pub lion: Option<player::lion::Tuning>,
@@ -322,6 +333,7 @@ impl FormSources {
             objects: objects.to_vec(),
             base_object: base_object.to_owned(),
             base_external: Default::default(),
+            worn_limits: Default::default(),
             form_objects,
             memt: memt.to_vec(),
             sklt,
@@ -360,6 +372,9 @@ impl FormSources {
             prize_pax: None,
             prize_tt_pax: None,
             prize_po_pax: None,
+            prize_colosseum_pax: None,
+            prize_tr_pax: None,
+            prize_mushroom_pax: None,
             revert_label: Vec::new(),
             lion,
             lion_start,
@@ -844,6 +859,10 @@ impl FormSources {
                     let mut external = boss::chest_clips();
                     if rig != boss::capture_rig(1) {
                         external.extend(boss::rig_captures(rig));
+                    }
+                    // Its own party limits' motions (Simba's on the lion).
+                    if let Some(limits) = self.worn_limits.get(&object.weapon_joint) {
+                        external.extend(limits.iter().cloned());
                     }
                     external
                 } else {

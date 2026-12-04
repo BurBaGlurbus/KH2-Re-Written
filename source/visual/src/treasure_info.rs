@@ -81,6 +81,8 @@ pub struct TreasureInfo {
     current: Option<Slot>,
     boxes: VecDeque<BoxSlot>,
     events: VecDeque<EventSlot>,
+    /// Chest windows released since the last `take_boxes_ended`.
+    boxes_ended: u32,
 }
 
 impl TreasureInfo {
@@ -123,6 +125,11 @@ impl TreasureInfo {
             player: None,
             picture_player: None,
         });
+    }
+
+    /// True while a big chest's window is queued or up (state 7).
+    pub fn event_up(&self) -> bool {
+        !self.events.is_empty()
     }
 
     /// The image the chest's window shows.
@@ -182,6 +189,7 @@ impl TreasureInfo {
             return false;
         };
         if seq.groups.get(BOX_GROUP).is_none() {
+            self.boxes_ended += self.boxes.len() as u32;
             self.boxes.clear();
             return false;
         }
@@ -206,8 +214,15 @@ impl TreasureInfo {
         }
         if player.finished() {
             self.boxes.pop_front();
+            self.boxes_ended += 1;
         }
         false
+    }
+
+    /// How many chest windows were released (dk::TREASURE_BOX_INFO's first
+    /// method, FUN_140159100, which raises the area's signal 0x24 for each).
+    pub fn take_boxes_ended(&mut self) -> u32 {
+        std::mem::take(&mut self.boxes_ended)
     }
 
     /// One tick; true when a window starts (`FUN_1401dd170(10)`).

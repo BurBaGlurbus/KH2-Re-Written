@@ -46,6 +46,11 @@ pub const EPISODE_WORDS: usize = 4;
 pub const DRAW_GROUP_SET: usize = 0x4199;
 /// Shared EXP (camp status "Experience", FUN_140354340).
 pub const EXP: usize = 0x36e0;
+/// The first eight consumables obtained, in order, without repeats
+/// (FUN_1403c47a0: `DAT_1409acf98`; FUN_1403b26b0 tests it [its use is not
+/// traced]).
+pub const FIRST_CONSUMABLES: usize = 0x36e8;
+pub const FIRST_CONSUMABLE_COUNT: usize = 8;
 /// Shortcut command ids (camp Customize, `DAT_1409acfa8`).
 pub const SHORTCUTS: usize = 0x36f8;
 /// Sora's party record (record 1): equipped weapon item `u16`, level at

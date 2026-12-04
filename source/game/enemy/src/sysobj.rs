@@ -419,6 +419,9 @@ pub struct Sysobj {
     /// host sets it from the model; without it the object moves by
     /// [`Env::movement`].
     pub map_body: Option<crate::env::MapBody>,
+    /// The collision class `obj_set_bg_collision_type` (1:200) set (obj+0x740
+    /// bits 3-6); it stands over the class the model's body gives.
+    pub map_class: Option<u32>,
     /// obj+0x744 bit 0: the last solve found no floor under the body.
     pub no_floor: bool,
     /// obj+0x758: the floor normal the last solve left (engine frame).
@@ -485,6 +488,10 @@ pub struct Sysobj {
     /// +0x1c4 / +0x1c8: prize range and hit-back addition set by scripts.
     pub prize_range: i32,
     pub hitback_addition: i32,
+    /// Sheet +0x258 (0 when the sheet is made, FUN_1403c0010): the ATKP
+    /// sub-table its motion windows' attacks are read from (FUN_14040f1c0 ->
+    /// FUN_1403cf830 -> FUN_1403eafc0's key `(id << 8 | sub) << 8`).
+    pub attack_level: u8,
     /// The battle parameter sheet (ENMP) number the script bound.
     pub sheet: i32,
     /// +0x8c8 bit 6: sunk and slithering (Shadow).
@@ -592,8 +599,14 @@ pub struct Sysobj {
     pub class_flags: u32,
     /// +0x8c8 bit 5: the scissoring draw state (`obj_set_scissoring`).
     pub scissoring: bool,
-    /// +0x7e9..+0x7eb: the stealth colour (`obj_set_stealth_color`).
+    /// +0x7e9..+0x7eb: the stealth colour (`obj_set_stealth_color`): bytes
+    /// 1..3 of the object's draw record at +0x7b8, 0x80 each from
+    /// FUN_14019e060 (FUN_1403b3200).
     pub stealth_color: [u8; 3],
+    /// The parts (mesh-group part numbers) drawn as stealth: the mesh-group
+    /// flag 4 that `obj_set_stealth` sets (FUN_1401c2990), bit `n` for part
+    /// `n`.
+    pub stealth_parts: u32,
     /// +0xd1c: the medal count (`obj_set_medal`, `obj_get_medal`).
     pub medal: i32,
     /// +0xd20: the presents it carries (Halloween Town; spawn byte +0x31,
@@ -916,6 +929,7 @@ impl Sysobj {
             wished: [0.; 3],
             moved: [0.; 3],
             map_body: None,
+            map_class: None,
             no_floor: false,
             floor_normal: [0., -1., 0.],
             riding: None,
@@ -947,6 +961,7 @@ impl Sysobj {
             extra_pools: Vec::new(),
             prize_range: 0,
             hitback_addition: 0,
+            attack_level: 0,
             sheet: 0,
             shadow_move: false,
             turn_rate: 0.,
@@ -997,7 +1012,8 @@ impl Sysobj {
             state_flags: 0,
             class_flags: class_flag::ENEMY | class_flag::BATTLE,
             scissoring: false,
-            stealth_color: [0; 3],
+            stealth_color: [0x80; 3],
+            stealth_parts: 0,
             medal: 0,
             presents: 0,
             hitback: [0.; 4],

@@ -264,7 +264,8 @@ pub struct TreasureItem {
 /// Everything the journal shows besides its art.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct JournalData {
-    /// DAT_140bede94: 1 Jiminy's Journal, 2 Roxas's Journal.
+    /// DAT_140bede94: 1 Jiminy's Journal, 2 Roxas's Journal, 3 a minigame
+    /// terminal's Triangle (the Minigames page, FUN_1402f3d70's state 0xb).
     pub kind: u8,
     /// The game world id (DAT_140717008).
     pub world: i32,
@@ -937,6 +938,7 @@ impl Journal {
         }
         let first = match kind {
             1 => NOTES_PAGE,
+            3 => lists::MINIGAMES_NOTES,
             2 => {
                 world = ROXAS_WORLD;
                 ROXAS_NOTES

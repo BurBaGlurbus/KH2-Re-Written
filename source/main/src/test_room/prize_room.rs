@@ -183,9 +183,11 @@ pub fn tick(game: &mut Game, tick: u64) {
         save,
         treasure: super::room_state::Treasure { treasure_items, .. },
         party,
+        mission,
         ..
     } = game;
     let drained = std::mem::take(prize_drain);
+    let status_drain = mission.as_ref().is_some_and(|m| m.prize_drain());
     let body_lift = magic.as_ref().map_or(85., |m| m.src.body_lift);
     let system = drive.as_ref().and_then(|d| d.src.system_pax.clone());
     // The Drive form Sora is in (0 without one).
@@ -253,7 +255,9 @@ pub fn tick(game: &mut Game, tick: u64) {
                 );
             }
         }
-        if !player.dead() && drop.collected_by(body) {
+        // FUN_1403f7df0: with the status drain a box Sora may take is his
+        // wherever it lies.
+        if !player.dead() && (drop.collected_by(body) || (status_drain && drop.collectable)) {
             if let Some(i) = items.as_mut() {
                 i.give(drop.item);
             }
@@ -304,7 +308,10 @@ pub fn tick(game: &mut Game, tick: u64) {
         // FUN_1403dc0d0 (Aladdin's limit): every prize that has started
         // to fall goes to Sora, wherever it lies.
         let taken = orb.collected_by(at, draw) || (drained && orb.falling());
-        if !player.dead() && !refused && taken {
+        // FUN_1403dbea0: with the status drain (FUN_1403abd40) every prize
+        // goes to Sora at once, before his own tests [I: from when the prize
+        // starts to fall, as its take step is reached].
+        if (status_drain && orb.falling()) || (!player.dead() && !refused && taken) {
             collected.push((i, None));
             continue;
         }
@@ -542,20 +549,20 @@ pub fn grant_exp(
         // room's equipment bonuses stay on top.
         let (old, new) = (levels[l as usize - 2], levels[l as usize - 1]);
         // The level's panel (FUN_1403ed7d0): the raised stats, then the
-        // growth ability of the first path [I: no save picks one].
+        // growth ability of the record's column (+0xe).
+        let column = usize::from(vitals.growth_column.min(2));
         let critical = rt.difficulty == combat::Difficulty::Critical;
         rt.panels.push(super::level_growth::Panel {
             kind: visual::level_up::Kind::Level,
             character: 0,
             level: l,
-            lines: super::level_growth::level_lines(&old, &new, critical, 0),
+            lines: super::level_growth::level_lines(&old, &new, critical, column),
         });
         rt.level_effect = true;
         vitals.attacker.strength += new.strength as i32 - old.strength as i32;
         vitals.attacker.magic += new.magic as i32 - old.magic as i32;
         vitals.target.defense += new.defense as i32 - old.defense as i32;
-        // [I] the first growth choice's ability.
-        let learned = new.abilities[0];
+        let learned = new.abilities[column];
         if learned != 0 {
             rt.learned.push(learned);
         }

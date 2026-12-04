@@ -187,11 +187,14 @@ pub fn tick(
     let (Some(open), Some(src)) = (choice.open.as_mut(), choice.src.as_ref()) else {
         return;
     };
-    let pressed = match (game.unattended.autoplay.is_some(), autoplay_choice(tick)) {
-        (true, Some(p)) => p,
-        _ => camp.as_ref().map_or(0, |c| c.pad.pressed),
+    // The list moves on the repeat mask and decides on the press, so an
+    // unattended press is both.
+    let (pressed, repeat) = match (game.unattended.autoplay.is_some(), autoplay_choice(tick)) {
+        (true, Some(p)) => (p, p),
+        _ => camp
+            .as_ref()
+            .map_or((0, 0), |c| (c.pad.pressed, c.pad.repeat)),
     };
-    let repeat = camp.as_ref().map_or(0, |c| c.pad.repeat);
     let seq = &src.pause.layout.sequences[0];
     open.menu.update_sprites(seq);
     let out = open.menu.frame(seq, pressed, repeat);
