@@ -75,6 +75,23 @@ const ROUTE_MUSIC: [&str; 9] = [
 /// (DAT_140623b9c, FUN_140211160 state 1).
 const GOAL_MUSIC_FADE: f32 = 18.;
 const FAIL_MUSIC_FADE: f32 = 0.6;
+/// The keys of the opening's first sound and of the route's sound.
+const OPENING_SOUND_KEY: u32 = 8_500_002;
+const ROUTE_SOUND_KEY: u32 = 8_500_003;
+/// FUN_140212460: the route's sound, se020 (bank 20) number route 1..9
+/// (the table at 0x14072d4f0, while FUN_140151b20() < 9). FUN_140212450
+/// fades it over 0x1e0 of FUN_1401de500's units (240 a second,
+/// FUN_1402124d0) at the goal and on the ship's destruction.
+const ROUTE_SOUND_BANK: u32 = 20_000;
+const ROUTE_SOUND_FADE: f32 = 2.;
+
+/// What `fx` does with the opening's effect this tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpeningEffect {
+    Start,
+    Release,
+    Free,
+}
 
 /// The mixer key the flight's sounds play under.
 const SOUND_KEY: u32 = 8_500_000;
@@ -221,6 +238,21 @@ struct Flight {
     ship_destroy_effect: bool,
     /// A fade of the stream to start this tick, in seconds.
     music_fade: Option<f32>,
+    /// The stream may start (the opening's fade out); it waits for its
+    /// decode.
+    music_go: bool,
+    /// Sounds to start under their own key, and fades of those keys
+    /// (seconds), for this tick.
+    keyed_sounds: Vec<(u32, u32)>,
+    key_fades: Vec<(u32, f32)>,
+    /// The opening (FUN_14020ff40) and its camera; the tick the flight
+    /// started playing once it is done.
+    opening: gummi::goal::Opening,
+    approach: Option<gummi::rail::Approach>,
+    pub(crate) playing_since: Option<u64>,
+    /// The opening's effect (element 0x32) to start, release or free this
+    /// tick, for `fx`.
+    opening_effect: Option<OpeningEffect>,
     /// The goal's task (FUN_140231aa0) and the screen fader both it and
     /// the clear sequence start, with this tick's cover opacity.
     goal_task: Option<gummi::goal::GoalTask>,
@@ -427,6 +459,53 @@ fn setup(
     ));
 }
 
+/// One run of the opening (FUN_14020ff40) and what its steps ask. The stage
+/// and the ship wait for it. [I] Its skip (bit 4 of FUN_14039b780(0),
+/// Decide) is read as the flight pad's decide press. [Not built] The party
+/// voice of the launch (FUN_140217c60: a random line of the voice bank
+/// FUN_140212380 loads, at the ship).
+fn opening(f: &mut Flight, skip: bool) {
+    use gummi::goal::{self, OpeningStep};
+    let Some(step) = f.opening.tick(1., skip) else {
+        return;
+    };
+    let fade = goal::OPENING_SOUND_FADE / 60.;
+    match step {
+        OpeningStep::Start => {
+            let rng = &mut f.prize_rng;
+            f.approach = Some(gummi::rail::Approach::new(|| rng.draw()));
+            f.opening_effect = Some(OpeningEffect::Start);
+            f.keyed_sounds
+                .push((goal::OPENING_SOUND, OPENING_SOUND_KEY));
+        }
+        OpeningStep::Launch => {
+            f.key_fades.push((OPENING_SOUND_KEY, fade));
+            f.sounds.push(goal::LAUNCH_SOUND);
+            f.opening_effect = Some(OpeningEffect::Release);
+        }
+        OpeningStep::Skipped => {}
+        OpeningStep::FadeOut => {
+            f.fader = Some(goal::Fader::white_out(goal::OPENING_FADE_OUT));
+            f.key_fades.push((OPENING_SOUND_KEY, fade));
+            if (1..=9).contains(&f.route) {
+                f.keyed_sounds
+                    .push((ROUTE_SOUND_BANK + u32::from(f.route), ROUTE_SOUND_KEY));
+            }
+            f.music_go = true;
+        }
+        OpeningStep::Play => {
+            f.approach = None;
+            f.opening_effect = Some(OpeningEffect::Free);
+            f.fader = Some(goal::Fader::white_in(goal::OPENING_FADE_IN));
+            f.playing_since = Some(f.tick);
+        }
+    }
+    let (tick, state) = (f.tick, f.opening.state);
+    f.log
+        .push(serde_json::json!({"event":"gummi_opening","tick":tick,
+        "step":format!("{step:?}"),"state":state,"skip":skip}));
+}
+
 /// The stage and its camera for one 60 Hz tick (FUN_1401e8a30, then
 /// FUN_1401e2c40), the ship (FUN_1401fd1e0) and its gun (FUN_1401fd040,
 /// FUN_1401f0f00) and shots (FUN_1402228b0).
@@ -446,10 +525,17 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     if let Some(orbit) = f.orbit.as_mut() {
         orbit.apply(&frame, &mut view, 1.);
     }
+    if let Some(approach) = f.approach.as_mut() {
+        approach.apply(&frame, &mut view, 1.);
+    }
     f.view = Some(view);
     f.frame = Some(frame);
+    // The unattended input runs from the flight's start.
     if f.autoplay.is_some() {
-        (f.stick, f.raw) = autoplay_input(f.tick);
+        (f.stick, f.raw) = match f.playing_since {
+            Some(t) => autoplay_input(f.tick - t),
+            None => ([0.; 3], 0),
+        };
     }
     f.pad.update_raw(f.raw, controller::MODE_GUMMI, 1.);
     let pad = Pad {
@@ -457,6 +543,19 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         held: f.pad.held,
         pressed: f.pad.pressed,
     };
+    if !f.opening.done() {
+        if f.tick.is_multiple_of(60) {
+            let (tick, approach) = (f.tick, f.approach);
+            f.log
+                .push(serde_json::json!({"event":"gummi_opening_view","tick":tick,
+                "eye":view.eye,"look":view.look,"approach":format!("{approach:?}")}));
+        }
+        opening(f, pad.pressed & gummi::ship::button::FIRE != 0);
+        if let Some(fader) = f.fader.as_mut() {
+            f.fade = fader.tick(1.);
+        }
+        return;
+    }
     if f.ship.state == gummi::ship::State::Init {
         f.ship.start();
     }
@@ -604,6 +703,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
                 FailStep::FadeOut => {
                     f.fader = Some(gummi::goal::Fader::white_out(gummi::goal::FAIL_HOLD));
                     f.music_fade = Some(FAIL_MUSIC_FADE);
+                    f.key_fades.push((ROUTE_SOUND_KEY, ROUTE_SOUND_FADE));
                 }
                 FailStep::Menu => {
                     f.failed = true;
@@ -717,6 +817,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
                     f.goal_effect_start = true;
                     f.sounds.push(gummi::goal::SOUND);
                     f.music_fade = Some(GOAL_MUSIC_FADE);
+                    f.key_fades.push((ROUTE_SOUND_KEY, ROUTE_SOUND_FADE));
                 }
                 Step::Carry { ahead } => {
                     f.goal_effect = Some(ahead);
@@ -1129,7 +1230,10 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 ex,
                 rail,
                 camera: Camera::default(),
-                progress: 0.,
+                // FUN_1401e7fd0 (phase 3) runs the stage's update once in
+                // state 2, so the stage waits through the opening one unit
+                // along (its camera trails from there).
+                progress: 1.,
                 view: None,
                 frame: None,
                 ship: Ship {
@@ -1180,6 +1284,13 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 ship_hit_effects: 0,
                 ship_destroy_effect: false,
                 music_fade: None,
+                music_go: false,
+                keyed_sounds: Vec::new(),
+                key_fades: Vec::new(),
+                opening: gummi::goal::Opening::default(),
+                approach: None,
+                playing_since: None,
+                opening_effect: None,
                 goal_task: None,
                 fader: None,
                 fade: 0.,
@@ -1967,13 +2078,14 @@ fn play_sounds(mut flight: ResMut<Flight>, mut sound: ResMut<FlightAudio>) {
         banks,
         music,
     } = &mut *sound;
-    // The stream starts once it is decoded (FUN_140537420(name, 0x3fff)),
-    // unless the flight is already ending.
-    if let Some(slot) = music
+    // The stream starts at the opening's fade out (FUN_140212060:
+    // FUN_140537420(name, 0x3fff)) once it is decoded, unless the flight is
+    // already ending.
+    if let Some(slot) = music.as_ref().filter(|_| f.music_go)
         && let Some(decoded) = slot.lock().ok().and_then(|mut r| r.take())
     {
         *music = None;
-        let ending = f.music_fade.is_some() || f.goal.is_some() || f.failure.is_some();
+        let ending = f.goal.is_some() || f.failure.is_some();
         let mut played = false;
         if let (Ok(m), Some(out), false) = (&decoded, output.as_ref(), ending)
             && let Ok(mut mixer) = out.mixer.lock()
@@ -1994,6 +2106,29 @@ fn play_sounds(mut flight: ResMut<Flight>, mut sound: ResMut<FlightAudio>) {
         f.log
             .push(serde_json::json!({"event":"gummi_music_fade","tick":tick,
             "seconds":seconds}));
+    }
+    for (key, seconds) in std::mem::take(&mut f.key_fades) {
+        if let Some(out) = output.as_ref()
+            && let Ok(mut mixer) = out.mixer.lock()
+        {
+            mixer.fade(key, 0., seconds, audio::FadeEnd::Stop);
+        }
+    }
+    for (id, key) in std::mem::take(&mut f.keyed_sounds) {
+        let request = banks.request(id).ok().flatten();
+        let mut played = false;
+        if let (Some(request), Some(out)) = (request.as_ref(), output.as_ref())
+            && let Ok(mut mixer) = out.mixer.lock()
+        {
+            for clip in request.layers.clone() {
+                mixer.play(clip, key, request.volume, 1.);
+            }
+            played = true;
+        }
+        f.log.push(
+            serde_json::json!({"event":"gummi_sound","tick":tick,"id":id,
+            "key":key,"found":request.is_some(),"played":played}),
+        );
     }
     if f.sounds.is_empty() {
         return;

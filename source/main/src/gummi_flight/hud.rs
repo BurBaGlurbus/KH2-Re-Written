@@ -43,6 +43,11 @@ pub fn tick(flight: Res<Flight>, mut hud: ResMut<Hud>) {
     let Some(menu) = menu.as_ref() else {
         return;
     };
+    // FUN_1401e1ba0's phase 6: the HUD opens (FUN_140211b80) 30 ticks after
+    // the opening.
+    if !hud_open(f) {
+        return;
+    }
     // The flight's phase 0xe (the goal reached) or 10 (the ship destroyed)
     // closes the HUD (FUN_140211820).
     if (f.goal.is_some() || f.failure.is_some()) && !hud.closed() {
@@ -74,12 +79,20 @@ pub fn tick(flight: Res<Flight>, mut hud: ResMut<Hud>) {
     );
 }
 
+/// Whether the HUD has opened: [`gummi::goal::HUD_WAIT`] after the flight
+/// started playing.
+fn hud_open(f: &Flight) -> bool {
+    f.playing_since
+        .is_some_and(|t| f.tick as f32 > t as f32 + gummi::goal::HUD_WAIT)
+}
+
 pub fn draw(
+    flight: Res<Flight>,
     mut hud: ResMut<Hud>,
     frame: Option<ResMut<Ui2dFrame>>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let Some(mut frame) = frame else {
+    let (Some(mut frame), true) = (frame, hud_open(&flight)) else {
         return;
     };
     let Hud { menu, hud, sheets } = &mut *hud;

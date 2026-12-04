@@ -208,8 +208,8 @@ pub const FAIL_END_WAIT: f32 = 70.;
 pub enum FailStep {
     /// State 0 (FUN_1401e26c0): the camera's orbit (mode 4, [`crate::rail::Orbit`]).
     Orbit,
-    /// State 1 done: the music fades over 6 s (FUN_140212020(DAT_140623b9c)),
-    /// the flight's sound 0x1e0 is changed (FUN_140212450 -> FUN_1401de500)
+    /// State 1 done: the music fades (FUN_140212020(DAT_140623b9c), 6), the
+    /// route's sound fades over 0x1e0 / 240 s (FUN_140212450 -> FUN_1401de500)
     /// and the screen fades out to white over [`FAIL_HOLD`] ticks
     /// (FUN_14020f580).
     FadeOut,
@@ -267,5 +267,108 @@ impl Failure {
 
     pub fn done(&self) -> bool {
         self.state >= 5
+    }
+}
+
+/// The opening's waits (FUN_14020ff40): DAT_1405b5330 before the launch,
+/// DAT_1405b5578 after it, DAT_1405b53a4 for the fade out and
+/// DAT_140623bd4 for the fade in.
+pub const OPENING_LOOK: f32 = 120.;
+pub const OPENING_LAUNCH: f32 = 150.;
+pub const OPENING_FADE_OUT: f32 = 40.;
+pub const OPENING_FADE_IN: f32 = 60.;
+/// FUN_1401e1ba0's phase 6: DAT_140623bcc ticks after the opening, the HUD
+/// opens (FUN_140211b80) and the flight plays (phase 8).
+pub const HUD_WAIT: f32 = 30.;
+/// The opening's sounds: FUN_140212650(0xf36ae) as it starts (kept, and faded
+/// over DAT_140623bcc ticks at the launch, FUN_1402124d0), and
+/// FUN_140212650(0xf36b0) at the launch.
+pub const OPENING_SOUND: u32 = 997_038;
+pub const LAUNCH_SOUND: u32 = 997_040;
+pub const OPENING_SOUND_FADE: f32 = 30.;
+/// The opening's effect on the ship (FUN_1402c6b30(container, 0x32)).
+pub const OPENING_ELEMENT: u16 = 0x32;
+
+/// What a tick of the opening asks of the flight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpeningStep {
+    /// State 0: the camera's approach (mode 2, [`crate::rail::Approach`]),
+    /// the effect [`OPENING_ELEMENT`] on the ship and [`OPENING_SOUND`].
+    Start,
+    /// State 2, [`OPENING_LOOK`] after state 1's own: the first sound fades,
+    /// [`LAUNCH_SOUND`] plays, a party voice is picked (FUN_140217c60) and the
+    /// effect is released (FUN_1402be8e0).
+    Launch,
+    /// State 2 skipped by Decide: the voice only.
+    Skipped,
+    /// State 6: the screen fades out to white over [`OPENING_FADE_OUT`]
+    /// (FUN_14020f580), the first sound fades, the route's sound
+    /// (FUN_140212460) and the music (FUN_140212060) start.
+    FadeOut,
+    /// State 7's end: the camera's rail mode (FUN_1401e2700), the effect is
+    /// freed (FUN_1402be8a0) and the screen fades in over
+    /// [`OPENING_FADE_IN`] (FUN_14020f4f0). The flight starts: the stage
+    /// (FUN_1401e8130) and the ship (FUN_140200b50).
+    Play,
+}
+
+/// The flight's opening: FUN_1401e1ba0's battle phases 4 and 5 run
+/// FUN_14020ff40 until it returns 0.
+///
+/// Its timer (+8) counts `dt` after each run and restarts at 0 on each
+/// change but 6's. Decide skips the waits of states 1, 2 and 5 (bit 4 of
+/// FUN_14039b780(0)), at once while there is no notice. [Not built] The
+/// unlock notice of state 3 (FUN_140233a40) and the start banner
+/// (DAT_14072c5e8: shown by state 1's end, closed at the launch); the banner
+/// is taken as never busy.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Opening {
+    /// +0x10.
+    pub state: u8,
+    pub timer: f32,
+}
+
+impl Opening {
+    /// One run of FUN_14020ff40, `dt` ticks after the last.
+    pub fn tick(&mut self, dt: f32, skip: bool) -> Option<OpeningStep> {
+        let mut step = None;
+        let mut restart = true;
+        match self.state {
+            0 => {
+                self.state = 1;
+                step = Some(OpeningStep::Start);
+            }
+            1 if OPENING_LOOK < self.timer || skip => self.state = 2,
+            2 if OPENING_LOOK < self.timer => {
+                self.state = 5;
+                step = Some(OpeningStep::Launch);
+            }
+            2 if skip => {
+                self.state = 6;
+                step = Some(OpeningStep::Skipped);
+            }
+            5 if OPENING_LAUNCH < self.timer || skip => self.state = 6,
+            // State 6 runs on into 7 in the same run, timer kept.
+            6 => {
+                self.state = 7;
+                restart = false;
+                step = Some(OpeningStep::FadeOut);
+            }
+            7 if OPENING_FADE_OUT < self.timer => {
+                self.state = 8;
+                step = Some(OpeningStep::Play);
+            }
+            8.. => return None,
+            _ => restart = false,
+        }
+        if restart {
+            self.timer = 0.;
+        }
+        self.timer += dt;
+        step
+    }
+
+    pub fn done(&self) -> bool {
+        self.state >= 8
     }
 }

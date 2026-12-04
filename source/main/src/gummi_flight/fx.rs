@@ -48,6 +48,9 @@ const SHIP_HIT_ELEMENT: u16 = 1;
 /// start, 1, 0, 0) on the ship's matrix, as the hit's).
 const SHIP_DESTROY_ELEMENT: u16 = 2;
 const SHIP_HIT_HANDLES: u64 = 0x3_0000_0000;
+/// The opening's effect (element 0x32, FUN_14020ff40), which follows the
+/// ship (FUN_1402102b0) until it is freed.
+const OPENING_HANDLE: u64 = 6;
 const FLASH_HANDLES: u64 = 0x2_0000_0000;
 
 /// The pools that hand one element a list (FUN_14021ea80, FUN_14021f7c0,
@@ -393,19 +396,30 @@ fn ship_hit(
         *row = [axis[0], axis[1], axis[2], 0.];
     }
     base[3] = [at[0], at[1], at[2], 1.];
-    let mut elements = vec![SHIP_HIT_ELEMENT; std::mem::take(&mut f.ship_hit_effects) as usize];
+    let mut elements: Vec<(u16, Option<u64>)> =
+        vec![(SHIP_HIT_ELEMENT, None); std::mem::take(&mut f.ship_hit_effects) as usize];
     if std::mem::take(&mut f.ship_destroy_effect) {
-        elements.push(SHIP_DESTROY_ELEMENT);
+        elements.push((SHIP_DESTROY_ELEMENT, None));
     }
-    for element in elements {
+    match f.opening_effect.take() {
+        Some(super::OpeningEffect::Start) => {
+            elements.push((gummi::goal::OPENING_ELEMENT, Some(OPENING_HANDLE)));
+        }
+        Some(super::OpeningEffect::Release) => fx.release(OPENING_HANDLE),
+        Some(super::OpeningEffect::Free) => fx.stop(OPENING_HANDLE, step),
+        None => {}
+    }
+    for (element, own) in elements {
         let Some(e) = pax.by_id(element) else {
             step.log
                 .push(serde_json::json!({"event":"gummi_ship_effect_absent","element":element}));
             continue;
         };
         let local = ::effect::instance_matrix(e.translation, e.rotation, e.scale);
-        let handle = SHIP_HIT_HANDLES + ffx.ship_hits;
-        ffx.ship_hits += 1;
+        let handle = own.unwrap_or_else(|| {
+            ffx.ship_hits += 1;
+            SHIP_HIT_HANDLES + ffx.ship_hits - 1
+        });
         fx.start(
             handle,
             &pax,
