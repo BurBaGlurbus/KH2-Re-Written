@@ -49,7 +49,7 @@ in T1163's runs it lost only the few points of Sora's combo hits, so the mission
 | release build | PASS |
 | `tt34k` and before: tt34 program 157, `--enemy-combat-tour`, 9000 ticks | FAIL before: no 1305..1307 hit; captures two ticks apart |
 | `tt34m`: the same with this change | PASS. Captures last their clips (253 at 803, 259 at 1229, ...); 1305 hits for 12 at 1530, 1306 for 12 at 1894, 1307 for 24 at 3682; HP 300 to 206 by 9000 |
-| The fight to its end (signal 16, event 315) | NOT RUN: the tour does not finish the boss in 9000 ticks |
+| `tt34o`: the same with `KH2RW_TOUR_LOW=1500 KH2RW_TOUR_LOW_PERCENT=10 KH2RW_TOUR_RC_MASH=1` | PASS. 1305 at 1528, 1306 at 1888, 1307 at 3669 takes the last 24 HP; mission end with code 16 at 3670, event 315 at 3858 jumps to tt00 with programs 51 |
 | Other bosses' captures with trigger 7 | NOT RUN |
 | Compared with the installed game | NOT RUN |
 
@@ -62,8 +62,8 @@ in T1163's runs it lost only the few points of Sora's combo hits, so the mission
 
 ## Verdict
 
-PASS at run level for the strikes; the fight's end NOT RUN.
+PASS at run level for the strikes and the fight's end (with the tour's low-HP setup).
 
 ## Next
 
-#189: finish the tt34 fight (a tour that keeps taking the reaction commands) and check signal 16 and event 315.
+#189: tt00 program 51 after event 315 (the next stretch of the chain).
