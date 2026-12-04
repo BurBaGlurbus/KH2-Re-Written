@@ -9,16 +9,18 @@
 //! fails, `RenderPlugin` creates the device itself with the same settings.
 //!
 //! [Rewrite] The Graphics page's Graphics API (`Settings::graphics_api`)
-//! limits the adapter to DirectX 12, Vulkan or OpenGL; `WGPU_BACKEND` still
-//! overrides it. When the chosen API has no adapter, its device fails or the
-//! device lacks what the renderer needs (`missing`), the device is made again
-//! on Auto (every API), so the setting never stops the game from starting.
+//! limits the adapter to DirectX 12 or Vulkan; `WGPU_BACKEND` still
+//! overrides it. When the chosen API (or the variable's) has no adapter or
+//! its device fails, the device is made again on Auto, so neither stops the
+//! game from starting. OpenGL is not built in (burba removed it; T1161
+//! reverted), so `WGPU_BACKEND=gl` lands on Auto that way.
 use bevy::prelude::*;
 use bevy::render::{
     Render, RenderApp, RenderPlugin,
-    render_resource::DownlevelFlags,
     renderer::{RenderAdapterInfo, initialize_renderer},
-    settings::{Backends, MemoryHints, RenderCreation, RenderResources, WgpuSettings},
+    settings::{
+        Backends, InstanceFlags, MemoryHints, RenderCreation, RenderResources, WgpuSettings,
+    },
     view::window::{ExtractedWindows, create_surfaces},
 };
 use std::collections::HashMap;
@@ -34,21 +36,21 @@ impl EarlyRenderer {
         Self(std::thread::spawn(move || {
             let chosen = backends_of(api);
             let first = create(&gpu_settings(chosen));
-            let lacks = first.as_ref().and_then(missing);
-            if first.is_some() && lacks.is_none() {
+            let from_env = Backends::from_env().is_some();
+            // Auto was tried already.
+            if first.is_some() || (chosen.is_none() && !from_env) {
                 return first;
             }
-            // Auto was tried already, or WGPU_BACKEND chose for the run (a
-            // device that lacks something still runs then, as asked).
-            if chosen.is_none() || Backends::from_env().is_some() {
-                return first;
-            }
-            eprintln!(
-                "GPU: {} could not start{}; using Auto",
-                GRAPHICS_APIS[api as usize],
-                lacks.map_or(String::new(), |l| format!(" (the device has no {l})"))
-            );
-            create(&gpu_settings(None))
+            let name = if from_env {
+                format!(
+                    "WGPU_BACKEND={}",
+                    std::env::var("WGPU_BACKEND").unwrap_or_default()
+                )
+            } else {
+                GRAPHICS_APIS[api as usize].to_owned()
+            };
+            eprintln!("GPU: {name} could not start; using Auto");
+            create(&auto_settings())
         }))
     }
 
@@ -67,7 +69,7 @@ impl EarlyRenderer {
                 }
             }
             _ => RenderPlugin {
-                render_creation: RenderCreation::Automatic(Box::new(gpu_settings(None))),
+                render_creation: RenderCreation::Automatic(Box::new(auto_settings())),
                 ..Default::default()
             },
         }
@@ -124,23 +126,11 @@ fn keep_minimized_size(
     }
 }
 
-/// What the device lacks that the game's pictures need, if anything. The
-/// cameras blend on sRGB values (`CompositingSpace::Srgb`, as the PC's
-/// shaders do), which Bevy draws into an `Rgba8Unorm` texture read through
-/// an sRGB view, and the HUD canvas writes its sRGB image through a plain
-/// view: both are texture view formats, which wgpu's OpenGL backend does
-/// not have, so Bevy stops at the first frame there.
-fn missing(resources: &RenderResources) -> Option<&'static str> {
-    let flags = resources.3.get_downlevel_capabilities().flags;
-    (!flags.contains(DownlevelFlags::VIEW_FORMATS)).then_some("texture view formats")
-}
-
 /// The wgpu backend of a `GRAPHICS_APIS` index (None: Auto).
 fn backends_of(api: u8) -> Option<Backends> {
     match api {
         1 => Some(Backends::DX12),
         2 => Some(Backends::VULKAN),
-        3 => Some(Backends::GL),
         _ => None,
     }
 }
@@ -188,5 +178,16 @@ fn gpu_settings(chosen: Option<Backends>) -> WgpuSettings {
     {
         settings.backends = Some(chosen);
     }
+    settings
+}
+
+/// Auto whatever `WGPU_BACKEND` says: every backend built in, with the
+/// DirectX 12 validation flag Bevy drops for a run limited to others.
+fn auto_settings() -> WgpuSettings {
+    let mut settings = gpu_settings(None);
+    settings.backends = Some(Backends::all());
+    settings
+        .instance_flags
+        .insert(InstanceFlags::VALIDATION_INDIRECT_CALL);
     settings
 }

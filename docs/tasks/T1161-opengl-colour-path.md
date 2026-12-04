@@ -1,5 +1,9 @@
 # T1161 — OpenGL draws the game (linear compositing path)
 
+**Reverted 2026-12-04** (commit `d61c6dd2`): burba asked for OpenGL to be removed entirely. The code below is
+gone, the OpenGL choice left the Graphics API setting and wgpu's OpenGL backend is no longer built in (see T1160,
+"OpenGL removed"). This record is kept for what it found.
+
 Owner Claude, 2026-12-04. burba chose to build OpenGL support instead of hiding the choice; it was passed on through
 the project's coordinator ("Build OpenGL support"). Gate: none moves. This is a PC convenience of the rewrite. The
 exe has no OpenGL renderer. Prerequisites: T1160 (the Graphics API setting), T229 (blending in the PC's gamma
@@ -86,7 +90,7 @@ was not run, by the project's rule.
 
 ## Verdict
 
-PASS: OpenGL starts and draws the test room from both the setting and `WGPU_BACKEND`, and DirectX 12 and Vulkan
+Reverted. Before the revert: PASS: OpenGL starts and draws the test room from both the setting and `WGPU_BACKEND`, and DirectX 12 and Vulkan
 are unchanged. Blends differ from the PC on OpenGL (see above). Play by a person is NOT RUN.
 
 ## Next

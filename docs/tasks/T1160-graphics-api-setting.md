@@ -1,5 +1,8 @@
 # T1160 — Graphics API choice on the Graphics page
 
+**2026-12-04: OpenGL removed** by burba's order ("get rid of open gl entirely"); see "OpenGL removed" at the end.
+The setting now offers Auto, DirectX 12 and Vulkan.
+
 Owner Claude, 2026-12-04, requested by burba through the project's coordinator ("in settings menu make it so you
 can change from directx, Vulkan, and opengl").
 Gate: none moves; a PC convenience of the rewrite, not an exe option. Prerequisites: the early renderer (T433),
@@ -83,3 +86,38 @@ not run (see Findings).
 
 - If OpenGL should really draw: a linear-compositing path for GL devices (cameras, overlay sheets, HUD canvas,
   effect blends), or hide the OpenGL choice. This is burba's decision.
+
+## OpenGL removed (2026-12-04)
+
+burba's words: "get rid of open gl entirely". The coordinator passed this on. Commits: `d61c6dd2` reverts T1161's
+OpenGL colour path. The next commit removes the choice.
+
+- `GRAPHICS_APIS` is Auto, DirectX 12, Vulkan. Windows offers all three, Linux offers Auto and Vulkan, and
+  elsewhere there is still no row. OpenGL's old saved index 3 reads as Auto (the existing clamp). The row's help
+  reads "DirectX 12 or Vulkan".
+- `source/main/Cargo.toml` no longer turns on `bevy_render`'s `gles`, and `Cargo.lock` loses that line. wgpu's
+  OpenGL backend is not built in on Windows or Linux. Android's own build is unchanged.
+- `early_renderer`:
+  - The view-format check (`missing`) is gone, as it only ever caught OpenGL.
+  - When `WGPU_BACKEND` names a backend that does not start, the device is now made on Auto too, with
+    `GPU: WGPU_BACKEND=<value> could not start; using Auto`. Before, Bevy stopped there.
+  - The Auto retry and `RenderPlugin`'s own creation use every built-in backend whatever the variable says
+    (`auto_settings`).
+  - The DirectX 12 minimize fix stays.
+
+| Check (OpenGL removed) | Result |
+| --- | --- |
+| `cargo fmt` (rustfmt --check on the changed files) | PASS |
+| `cargo clippy -p visual -p main --lib --bins --locked -- -D warnings` | PASS |
+| `cargo test -p visual --lib --locked graphics_api_steps_saves_and_loads` (now also: a saved 3, OpenGL, reads as Auto) | PASS |
+| `tools/Build-Launcher.ps1` release build | PASS. Other threads' uncommitted edits were in the tree (fog, enemy scripts); this change touches none of their files |
+| Run, Auto | PASS: `GPU: NVIDIA GeForce RTX 2070 SUPER (Vulkan, created during the load)`, no errors; capture identical to this record's first Auto capture (0 pixels) |
+| Run, setting DirectX 12 | PASS: `GPU: NVIDIA GeForce RTX 2070 SUPER (Dx12, created during the load)`, no errors. Captures at ticks 300/450/600/750 match Vulkan's exactly; tick 600 matches the first DirectX 12 capture (0 pixels) |
+| Run, `WGPU_BACKEND=gl` | PASS: `GPU: WGPU_BACKEND=gl could not start; using Auto`, then the Vulkan line, exit 0. Bevy's "no GPU" panic message is printed once from the caught first try |
+| Run, a settings file that still says OpenGL (`graphics_api: 3`) | PASS: Vulkan line (Auto), no message |
+
+One finding is unexplained. An earlier release build of the same source drew one sparkle of Donald's spell
+differently at tick 600 on DirectX 12: 7,644 pixels in a 100 x 100 px box, seen in both of that build's runs.
+Vulkan in that build matched. A build with `gles` back on matched again, and so did the final build without it.
+No DirectX 12 code changes with that feature, so this reads as an ordering effect of the binary, not a drawing
+difference. It was not chased further.

@@ -51,17 +51,19 @@ pub const LANGUAGES: [(&str, &str); 6] = [
 ];
 
 /// Graphics APIs the renderer can start on, saved by index. Auto lets the
-/// GPU library choose (Vulkan first, then DirectX 12, then OpenGL).
-pub const GRAPHICS_APIS: [&str; 4] = ["Auto", "DirectX 12", "Vulkan", "OpenGL"];
+/// GPU library choose (Vulkan first, then DirectX 12). Index 3 was OpenGL,
+/// removed by burba's order (T1161 reverted); a file that still holds it
+/// reads as Auto.
+pub const GRAPHICS_APIS: [&str; 3] = ["Auto", "DirectX 12", "Vulkan"];
 
-/// The `GRAPHICS_APIS` this platform offers: all four on Windows, no
+/// The `GRAPHICS_APIS` this platform offers: all three on Windows, no
 /// DirectX on Linux, Auto alone elsewhere (Android keeps its Vulkan, then
 /// OpenGL ES, order).
 pub fn graphics_apis() -> &'static [u8] {
     if cfg!(windows) {
-        &[0, 1, 2, 3]
+        &[0, 1, 2]
     } else if cfg!(target_os = "linux") {
-        &[0, 2, 3]
+        &[0, 2]
     } else {
         &[0]
     }
@@ -496,7 +498,7 @@ impl Settings {
                             .collect(),
                         graphics_api_choice(self.graphics_api),
                     ),
-                    "DirectX 12, Vulkan or OpenGL. Takes effect when the game next starts.",
+                    "DirectX 12 or Vulkan. Takes effect when the game next starts.",
                 )
             }))
             .collect(),
@@ -850,7 +852,7 @@ mod tests {
 
     /// The Graphics API row steps through this platform's choices, the
     /// choice survives a save and load, and a value the platform does not
-    /// offer reads as Auto.
+    /// offer reads as Auto: OpenGL's old index 3 among them.
     #[test]
     fn graphics_api_steps_saves_and_loads() {
         let dir = std::env::temp_dir().join(format!("kh2rw-graphics-api-{}", std::process::id()));
@@ -871,9 +873,11 @@ mod tests {
             s.step(1, GRAPHICS_API_ROW, true, &[]);
         }
         assert_eq!(s.graphics_api, 0);
-        s.graphics_api = 9;
-        s.save(&path).unwrap();
-        assert_eq!(Settings::load(&path).graphics_api, 0);
+        for old in [3, 9] {
+            s.graphics_api = old;
+            s.save(&path).unwrap();
+            assert_eq!(Settings::load(&path).graphics_api, 0);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
