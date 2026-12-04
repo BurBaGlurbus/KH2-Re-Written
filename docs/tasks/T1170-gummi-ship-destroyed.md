@@ -30,8 +30,8 @@ The flight ended the moment the ship's HP ran out and handed nothing back ("[Not
 - The flight's manager (FUN_1401e1ba0) sees state 4 in phase 8 and goes to phase 10 instead of the goal's 0xe: it
   closes the HUD (FUN_140211820) and runs FUN_140211160 until it returns 0:
   - state 0: the camera's mode 4 (FUN_1401e26c0, FUN_1401e3940);
-  - state 1, after 60 ticks: the music fades over 6 s (FUN_140212020), the sound 0x1e0 changes (FUN_140212450) and
-    the screen fades to white over 60 ticks (FUN_14020f580);
+  - state 1, after 60 ticks: the music fades (FUN_140212020(6), 600 of the engine's units; built in T1172), the sound
+    0x1e0 changes (FUN_140212450) and the screen fades to white over 60 ticks (FUN_14020f580);
   - state 2, after 60 more: fader entry 1 with length 0 and colour 0 (its opacity is 0 / 0 and draws nothing);
   - state 3, after 70 more: done. The mode becomes 0x34 (FUN_1401e2210).
 - Mode 4's camera (FUN_1401e2810) runs after the rail camera, which holds its turn and distance while the ship is

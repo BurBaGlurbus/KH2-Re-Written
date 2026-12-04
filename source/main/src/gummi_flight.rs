@@ -50,7 +50,31 @@ const FAR: f32 = 12_000_000.;
 struct FlightAudio {
     output: Option<audio::Output>,
     banks: visual::sound::Banks,
+    /// The route's stream, decoding; taken when it starts.
+    music: Option<visual::sound::MusicSlot>,
 }
+
+/// The mixer key of the flight's stream.
+const MUSIC_KEY: u32 = 8_500_001;
+/// FUN_140212060's streams (the table at 0x14072d470, indexed by the route
+/// 0..=8, FUN_140151b20, held to 0..=9). Its tenth row is an empty name.
+const ROUTE_MUSIC: [&str; 9] = [
+    "GM1_Asteroid",
+    "GM1_Asteroid",
+    "GM2_Highway",
+    "GM2_Highway",
+    "GM3_Cloud",
+    "GM3_Cloud",
+    "GM4_Floating",
+    "GM4_Floating",
+    "GM5_Senkan",
+];
+/// FUN_140212020(x) fades the stream over x * 100 (DAT_140623be4) of the
+/// engine's units, taken as milliseconds as for the title (T076): the goal's
+/// 180 (DAT_140623bec, FUN_140210730 state 0) and the destroyed ship's 6
+/// (DAT_140623b9c, FUN_140211160 state 1).
+const GOAL_MUSIC_FADE: f32 = 18.;
+const FAIL_MUSIC_FADE: f32 = 0.6;
 
 /// The mixer key the flight's sounds play under.
 const SOUND_KEY: u32 = 8_500_000;
@@ -68,7 +92,7 @@ const SHOT_SOUND: u32 = 997_202;
 const ENEMY_SHOT_SOUNDS: [u32; 5] = [997_201, 997_204, 997_203, 997_205, 997_206];
 
 /// The flight's banks, read from the source (`gumibattle/se/`).
-fn flight_audio(library: &mut Library) -> FlightAudio {
+fn flight_audio(library: &mut Library, route: u8) -> FlightAudio {
     let mut banks = visual::sound::Banks::default();
     let mut loaded = Vec::new();
     // [I] se020 is loaded only while FUN_140151b20() < 9 (not traced):
@@ -93,7 +117,17 @@ fn flight_audio(library: &mut Library) -> FlightAudio {
         "Gummi sound: banks {loaded:?}, output {}",
         if output.is_some() { "open" } else { "none" }
     );
-    FlightAudio { output, banks }
+    let name = ROUTE_MUSIC[usize::from(route.clamp(1, 9) - 1)];
+    let music = library
+        .read(&format!("vagstream/{name}.win32.scd"))
+        .map(visual::sound::decode_music_in_background)
+        .map_err(|e| eprintln!("Gummi music {name}: {e}"))
+        .ok();
+    FlightAudio {
+        output,
+        banks,
+        music,
+    }
 }
 
 /// The running flight.
@@ -185,6 +219,8 @@ struct Flight {
     ship_hit_effects: u32,
     /// The destruction's effect (element 2) for the next `fx` tick.
     ship_destroy_effect: bool,
+    /// A fade of the stream to start this tick, in seconds.
+    music_fade: Option<f32>,
     /// The goal's task (FUN_140231aa0) and the screen fader both it and
     /// the clear sequence start, with this tick's cover opacity.
     goal_task: Option<gummi::goal::GoalTask>,
@@ -543,8 +579,8 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     // closes (`hud`), the camera holds and orbits, the screen fades out and
     // the game-over list (mode 0x34) follows in the world map.
     // FUN_1401fe240 also starts the destruction's effect (element 2 on the
-    // ship's matrix, `fx`). [Not built] The parts' break (FUN_1401fa630), the
-    // music's fade and the sound 0x1e0's change; state 5, where the
+    // ship's matrix, `fx`). [Not built] The parts' break (FUN_1401fa630) and
+    // the sound 0x1e0's change; state 5, where the
     // ship comes back (the HP's +0x40 above 0, FUN_140211450), is not
     // modelled.
     if f.ship.state == gummi::ship::State::Dead && f.failure.is_none() {
@@ -567,6 +603,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
                 }
                 FailStep::FadeOut => {
                     f.fader = Some(gummi::goal::Fader::white_out(gummi::goal::FAIL_HOLD));
+                    f.music_fade = Some(FAIL_MUSIC_FADE);
                 }
                 FailStep::Menu => {
                     f.failed = true;
@@ -679,6 +716,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
                 Step::Start => {
                     f.goal_effect_start = true;
                     f.sounds.push(gummi::goal::SOUND);
+                    f.music_fade = Some(GOAL_MUSIC_FADE);
                 }
                 Step::Carry { ahead } => {
                     f.goal_effect = Some(ahead);
@@ -1071,7 +1109,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         param.max_speed,
         missile.map(|m| (m.speed, m.life)),
     );
-    let audio_banks = flight_audio(&mut library);
+    let audio_banks = flight_audio(&mut library, route);
     let (flight_fx, effects) = fx::load(&mut library);
     let flight_hud = hud::load(&source, &library);
     let autoplaying = autoplay.is_some();
@@ -1141,6 +1179,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 goal_effect: None,
                 ship_hit_effects: 0,
                 ship_destroy_effect: false,
+                music_fade: None,
                 goal_task: None,
                 fader: None,
                 fade: 0.,
@@ -1922,11 +1961,43 @@ fn draw_enemies(
 /// FUN_1401deb50 are not built), 25 at most at once.
 fn play_sounds(mut flight: ResMut<Flight>, mut sound: ResMut<FlightAudio>) {
     let f = &mut *flight;
+    let tick = f.tick;
+    let FlightAudio {
+        output,
+        banks,
+        music,
+    } = &mut *sound;
+    // The stream starts once it is decoded (FUN_140537420(name, 0x3fff)),
+    // unless the flight is already ending.
+    if let Some(slot) = music
+        && let Some(decoded) = slot.lock().ok().and_then(|mut r| r.take())
+    {
+        *music = None;
+        let ending = f.music_fade.is_some() || f.goal.is_some() || f.failure.is_some();
+        let mut played = false;
+        if let (Ok(m), Some(out), false) = (&decoded, output.as_ref(), ending)
+            && let Ok(mut mixer) = out.mixer.lock()
+        {
+            mixer.play(m.clip.clone(), MUSIC_KEY, m.volume, 1.);
+            played = true;
+        }
+        f.log
+            .push(serde_json::json!({"event":"gummi_music","tick":tick,
+            "decoded":decoded.is_ok(),"played":played}));
+    }
+    if let Some(seconds) = f.music_fade.take() {
+        if let Some(out) = output.as_ref()
+            && let Ok(mut mixer) = out.mixer.lock()
+        {
+            mixer.fade(MUSIC_KEY, 0., seconds, audio::FadeEnd::Stop);
+        }
+        f.log
+            .push(serde_json::json!({"event":"gummi_music_fade","tick":tick,
+            "seconds":seconds}));
+    }
     if f.sounds.is_empty() {
         return;
     }
-    let tick = f.tick;
-    let FlightAudio { output, banks } = &mut *sound;
     for id in std::mem::take(&mut f.sounds) {
         let request = banks.request(id).ok().flatten();
         let mut played = false;
