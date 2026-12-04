@@ -324,7 +324,7 @@ impl EffectMaterial {
             params: Vec4::new(
                 blend.mode(),
                 f32::from(u8::from(texture.is_some())),
-                f32::from(u8::from(srgb && gamma_blending())),
+                f32::from(u8::from(srgb)),
                 0.,
             ),
             texture,
@@ -406,36 +406,11 @@ impl Material for EffectMaterial {
     }
 }
 
-/// Whether the cameras blend on sRGB values ([`compositing`]). Bevy draws
-/// that into an `Rgba8Unorm` main texture with an sRGB view format, and the
-/// HUD canvas writes its sRGB image through a plain view; wgpu's OpenGL
-/// backend has no texture view formats. There the cameras composite in
-/// linear light instead, so blends run on linear values [rewrite: the
-/// faint edges of additive sprites brighten, as the module notes]; the
-/// device is read once at start-up ([`crate::opengl`]).
-pub fn gamma_blending() -> bool {
-    !crate::opengl::on()
-}
-
-/// The compositing of the cameras that blend as the PC does: sRGB, or
-/// linear where the device cannot ([`gamma_blending`]).
-pub fn compositing() -> CompositingSpace {
-    if gamma_blending() {
-        CompositingSpace::Srgb
-    } else {
-        CompositingSpace::Linear
-    }
-}
-
 /// The scene camera's compositing as the PC's: blends on the stored sRGB
 /// values (`CompositingSpace::Srgb`, an `Rgba8Unorm` main texture), with
 /// the PBR materials' linear output encoded to sRGB in their tone mapping
-/// (marked by the grading, see [`EffectPlugin`]). Without
-/// [`gamma_blending`]: linear compositing and no mark, Bevy's own path.
+/// (marked by the grading, see [`EffectPlugin`]).
 pub fn scene_compositing() -> (CompositingSpace, ColorGrading) {
-    if !gamma_blending() {
-        return (CompositingSpace::Linear, ColorGrading::default());
-    }
     let mut grading = ColorGrading::default();
     for section in [
         &mut grading.shadows,

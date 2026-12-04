@@ -61,16 +61,7 @@ const FLOATS: usize = 9;
 /// read back for comparisons.
 pub fn prepare_target(image: &mut Image) {
     image.texture_descriptor.usage |= TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC;
-    if crate::effect_draw::gamma_blending() {
-        image.texture_descriptor.view_formats = &[DRAWN];
-    }
-}
-
-/// The resolve's target: the HUD image through the `DRAWN` view, or, on a
-/// device without view formats (OpenGL), the sRGB image itself with the
-/// resolve decoding the gamma values so its encode stores the same bytes.
-fn resolve_format() -> Option<TextureFormat> {
-    crate::effect_draw::gamma_blending().then_some(DRAWN)
+    image.texture_descriptor.view_formats = &[DRAWN];
 }
 
 /// The canvas's pixel size at `scale` pixels per layout unit across and
@@ -472,15 +463,12 @@ fn init_pipelines(
         fragment: Some(FragmentState {
             shader,
             entry_point: Some("resolve".into()),
-            shader_defs: match resolve_format() {
-                Some(_) => Vec::new(),
-                None => vec!["SRGB_TARGET".into()],
-            },
             targets: vec![Some(ColorTargetState {
-                format: resolve_format().unwrap_or(TextureFormat::Rgba8UnormSrgb),
+                format: DRAWN,
                 blend: None,
                 write_mask: ColorWrites::ALL,
             })],
+            ..default()
         }),
         ..default()
     });
@@ -729,7 +717,7 @@ fn draw(
     let diagnostics = diagnostics.as_deref();
     let target = image.texture.create_view(&TextureViewDescriptor {
         label: Some("hud canvas target"),
-        format: resolve_format(),
+        format: Some(DRAWN),
         ..default()
     });
     {

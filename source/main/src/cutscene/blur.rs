@@ -11,7 +11,7 @@
 //! steps, so the 60 Hz presentation does not feed back twice per update.
 use bevy::{
     asset::RenderAssetUsages,
-    camera::{ScalingMode, visibility::RenderLayers},
+    camera::{CompositingSpace, ScalingMode, visibility::RenderLayers},
     core_pipeline::tonemapping::{DebandDither, Tonemapping},
     mesh::PrimitiveTopology,
     prelude::*,
@@ -153,7 +153,7 @@ impl Blur {
                         Msaa::Off,
                         Tonemapping::None,
                         DebandDither::Disabled,
-                        visual::effect_draw::compositing(),
+                        CompositingSpace::Srgb,
                         layer,
                         Projection::Orthographic(OrthographicProjection {
                             scaling_mode: ScalingMode::Fixed {

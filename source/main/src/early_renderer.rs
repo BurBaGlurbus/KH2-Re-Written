@@ -10,13 +10,13 @@
 //!
 //! [Rewrite] The Graphics page's Graphics API (`Settings::graphics_api`)
 //! limits the adapter to DirectX 12, Vulkan or OpenGL; `WGPU_BACKEND` still
-//! overrides it. When the chosen API has no adapter or its device fails, the
-//! device is made again on Auto (every API), so the setting never stops the
-//! game from starting. On OpenGL the renderer works around what the backend
-//! lacks (`visual::opengl`, `opengl_device`).
+//! overrides it. When the chosen API has no adapter, its device fails or the
+//! device lacks what the renderer needs (`missing`), the device is made again
+//! on Auto (every API), so the setting never stops the game from starting.
 use bevy::prelude::*;
 use bevy::render::{
     Render, RenderApp, RenderPlugin,
+    render_resource::DownlevelFlags,
     renderer::{RenderAdapterInfo, initialize_renderer},
     settings::{Backends, MemoryHints, RenderCreation, RenderResources, WgpuSettings},
     view::window::{ExtractedWindows, create_surfaces},
@@ -33,16 +33,22 @@ impl EarlyRenderer {
     pub fn start(api: u8) -> Self {
         Self(std::thread::spawn(move || {
             let chosen = backends_of(api);
-            let first = create(&gpu_settings(chosen)).and_then(opengl_device);
-            // Auto was tried already, or WGPU_BACKEND chose for the run.
-            if first.is_some() || chosen.is_none() || Backends::from_env().is_some() {
+            let first = create(&gpu_settings(chosen));
+            let lacks = first.as_ref().and_then(missing);
+            if first.is_some() && lacks.is_none() {
+                return first;
+            }
+            // Auto was tried already, or WGPU_BACKEND chose for the run (a
+            // device that lacks something still runs then, as asked).
+            if chosen.is_none() || Backends::from_env().is_some() {
                 return first;
             }
             eprintln!(
-                "GPU: {} could not start; using Auto",
-                GRAPHICS_APIS[api as usize]
+                "GPU: {} could not start{}; using Auto",
+                GRAPHICS_APIS[api as usize],
+                lacks.map_or(String::new(), |l| format!(" (the device has no {l})"))
             );
-            create(&gpu_settings(None)).and_then(opengl_device)
+            create(&gpu_settings(None))
         }))
     }
 
@@ -55,10 +61,6 @@ impl EarlyRenderer {
                     "GPU: {} ({:?}, created during the load)",
                     info.name, info.backend
                 );
-                if is_opengl(&resources) {
-                    visual::opengl::set(true);
-                    eprintln!("GPU: OpenGL: the cameras blend in linear light");
-                }
                 RenderPlugin {
                     render_creation: RenderCreation::Manual(resources),
                     ..Default::default()
@@ -122,35 +124,15 @@ fn keep_minimized_size(
     }
 }
 
-/// Whether the device is wgpu's OpenGL backend, which has no texture view
-/// formats: the cameras' sRGB compositing and the HUD canvas's plain view
-/// need them (Bevy stopped at the first frame), so the renderer takes its
-/// OpenGL paths (`visual::opengl`).
-fn is_opengl(resources: &RenderResources) -> bool {
-    Backends::from(resources.2.backend) == Backends::GL
-}
-
-/// An OpenGL device made again with fewer storage textures per shader
-/// stage than Bevy's screen-space ambient occlusion needs (5), so that
-/// plugin stays unloaded: its depth preprocess gathers from a comparison
-/// sampler, which GLSL refuses, and Bevy quit while compiling it. The game
-/// never uses it. Other devices are kept as they are; None when the second
-/// device fails.
-fn opengl_device(resources: RenderResources) -> Option<RenderResources> {
-    if !is_opengl(&resources) {
-        return Some(resources);
-    }
-    let mut limits = resources.3.limits();
-    if limits.max_storage_textures_per_shader_stage < 5 {
-        return Some(resources);
-    }
-    limits.max_storage_textures_per_shader_stage = 4;
-    let mut settings = gpu_settings(Some(Backends::GL));
-    // WGPU_BACKEND may have named more than OpenGL.
-    settings.backends = Some(Backends::GL);
-    settings.constrained_limits = Some(limits);
-    drop(resources);
-    create(&settings)
+/// What the device lacks that the game's pictures need, if anything. The
+/// cameras blend on sRGB values (`CompositingSpace::Srgb`, as the PC's
+/// shaders do), which Bevy draws into an `Rgba8Unorm` texture read through
+/// an sRGB view, and the HUD canvas writes its sRGB image through a plain
+/// view: both are texture view formats, which wgpu's OpenGL backend does
+/// not have, so Bevy stops at the first frame there.
+fn missing(resources: &RenderResources) -> Option<&'static str> {
+    let flags = resources.3.get_downlevel_capabilities().flags;
+    (!flags.contains(DownlevelFlags::VIEW_FORMATS)).then_some("texture view formats")
 }
 
 /// The wgpu backend of a `GRAPHICS_APIS` index (None: Auto).

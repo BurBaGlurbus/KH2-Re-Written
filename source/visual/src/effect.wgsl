@@ -30,9 +30,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     c = clamp(c, vec4<f32>(0.0), vec4<f32>(1.0));
     var rgb = c.rgb;
     if params.v.z < 0.5 {
-        // A linear-light target: hand the blender linear values (the exact
-        // sRGB decode, as the target's encode inverts it).
-        rgb = select(pow((rgb + 0.055) / 1.055, vec3<f32>(2.4)), rgb / 12.92, rgb <= vec3<f32>(0.04045));
+        // A linear-light target: hand the blender linear values.
+        rgb = pow(rgb, vec3<f32>(2.2));
     }
     let mode = params.v.x;
     if mode < 0.5 {

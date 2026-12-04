@@ -64,12 +64,5 @@ fn resolve(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     if c.a <= 0.0 {
         return vec4<f32>(0.0);
     }
-    let rgb = min(c.rgb / c.a, vec3<f32>(1.0));
-#ifdef SRGB_TARGET
-    // The sRGB image itself (OpenGL has no plain view of it): decode, so
-    // the target's encode stores the gamma values.
-    return vec4<f32>(select(pow((rgb + 0.055) / 1.055, vec3<f32>(2.4)), rgb / 12.92, rgb <= vec3<f32>(0.04045)), min(c.a, 1.0));
-#else
-    return vec4<f32>(rgb, min(c.a, 1.0));
-#endif
+    return vec4<f32>(min(c.rgb / c.a, vec3<f32>(1.0)), min(c.a, 1.0));
 }

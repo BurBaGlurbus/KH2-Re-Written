@@ -21,12 +21,9 @@ use bevy::{
             ColorTargetState, ColorWrites, Extent3d, FragmentState, MapMode, Operations,
             PipelineCache, RenderPassColorAttachment, RenderPassDescriptor,
             RenderPipelineDescriptor, ShaderStages, TexelCopyBufferInfo, TexelCopyBufferLayout,
-            TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
+            TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
             TextureViewDescriptor,
-            binding_types::{
-                texture_2d, texture_2d_multisampled, texture_depth_2d,
-                texture_depth_2d_multisampled, uniform_buffer,
-            },
+            binding_types::{texture_depth_2d, texture_depth_2d_multisampled, uniform_buffer},
         },
         renderer::{RenderContext, RenderDevice, ViewQuery},
         view::{ExtractedView, ViewDepthTexture},
@@ -124,59 +121,28 @@ fn init_pipeline(
         });
         ProbeVariant { layout, id }
     };
-    // OpenGL's shaders cannot load from a depth texture: the depth is bound
-    // as an unfilterable float texture there (`crate::opengl`).
-    let opengl = crate::opengl::on();
-    let defs = |multisampled: bool| {
-        let mut defs: Vec<ShaderDefVal> = Vec::new();
-        if multisampled {
-            defs.push("MULTISAMPLED".into());
-        }
-        if opengl {
-            defs.push("FLOAT_DEPTH".into());
-        }
-        defs
-    };
-    let float = TextureSampleType::Float { filterable: false };
     let single = variant(
         BindGroupLayoutDescriptor::new(
             "lens probe layout",
-            &if opengl {
-                BindGroupLayoutEntries::sequential(
-                    ShaderStages::FRAGMENT,
-                    (texture_2d(float), uniform_buffer::<UVec4>(false)),
-                )
-            } else {
-                BindGroupLayoutEntries::sequential(
-                    ShaderStages::FRAGMENT,
-                    (texture_depth_2d(), uniform_buffer::<UVec4>(false)),
-                )
-            },
+            &BindGroupLayoutEntries::sequential(
+                ShaderStages::FRAGMENT,
+                (texture_depth_2d(), uniform_buffer::<UVec4>(false)),
+            ),
         ),
-        defs(false),
+        Vec::new(),
     );
     let multisampled = variant(
         BindGroupLayoutDescriptor::new(
             "lens probe multisampled layout",
-            &if opengl {
-                BindGroupLayoutEntries::sequential(
-                    ShaderStages::FRAGMENT,
-                    (
-                        texture_2d_multisampled(float),
-                        uniform_buffer::<UVec4>(false),
-                    ),
-                )
-            } else {
-                BindGroupLayoutEntries::sequential(
-                    ShaderStages::FRAGMENT,
-                    (
-                        texture_depth_2d_multisampled(),
-                        uniform_buffer::<UVec4>(false),
-                    ),
-                )
-            },
+            &BindGroupLayoutEntries::sequential(
+                ShaderStages::FRAGMENT,
+                (
+                    texture_depth_2d_multisampled(),
+                    uniform_buffer::<UVec4>(false),
+                ),
+            ),
         ),
-        defs(true),
+        vec!["MULTISAMPLED".into()],
     );
     commands.insert_resource(ProbePipeline {
         single,

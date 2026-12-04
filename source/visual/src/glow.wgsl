@@ -22,25 +22,9 @@ fn vertex(in: Vertex) -> Output {
     return out;
 }
 
-// An sRGB main texture (OpenGL's linear compositing) stores linear light;
-// the glow works on the gamma values as the PC's does.
-fn to_gamma(c: vec3<f32>) -> vec3<f32> {
-    return select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
-}
-
-fn to_linear(c: vec3<f32>) -> vec3<f32> {
-    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
-}
-
 @fragment
 fn copy(in: Output) -> @location(0) vec4<f32> {
-    let c = textureSample(source, bilinear, in.uv);
-#ifdef SRGB_MAIN
-    // The add into an sRGB main texture.
-    return vec4<f32>(to_linear(c.rgb), c.a);
-#else
-    return c;
-#endif
+    return textureSample(source, bilinear, in.uv);
 }
 
 // The stencil test (== 0xff): the mask is this pixel's alpha, however the
@@ -52,11 +36,7 @@ fn masked(in: Output) -> @location(0) vec4<f32> {
     if stencil < 0.5 {
         discard;
     }
-#ifdef SRGB_MAIN
-    return vec4<f32>(to_gamma(colour.rgb), 1.0);
-#else
     return vec4<f32>(colour.rgb, 1.0);
-#endif
 }
 
 @fragment
