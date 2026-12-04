@@ -46,7 +46,7 @@ T1166's runs reached tt05 (Day 4) after event 403 and stopped there: the area's 
 | program 5, MS405 (Setzer) | `tt05u`, `tt05v` | PASS. Event 411; end at 1131; event 412 with two gifts (items 305, 538), to tt08 |
 | tt08 → di 1 → tt08 → di 1 → di 2 → tt21 → eh 0 → tt01 → tt02 | `tt08a` .. `tt02c` | PASS. Events 413, 997, 414, 998, 999, 415, 501, 501, 502, each on arrival |
 | tt02 entrance 50 (program 12): no entry; arrival in tt09 | `tt02d`, `tt9x` | PASS. Event 503 on tt09's arrival, then 504 (tt24) and 505 (tt11) |
-| Day 5's wonders: tt10 / tt12 entries wait for signals 9, 10, 11 | `tt10y`, `tt12y` | NOT RUN. Their raisers were not traced |
+| Day 5 with flag 2157: tt09, tt10, tt11, tt12, tt36 | `tt10y`, `tt12y`, `tt9w`, `tt36w` | No entry fires on arrival. tt10 / tt12's signals 9, 10, 11 are the job board's rows (programs 120, 171, 121, 125: the WORK missions); the wonders run in tt10's map-program world script `tt_mistery`, which starts. The story's next step was NOT RUN |
 | Compared with the installed game | — | NOT RUN |
 
 The runs moved Sora with `--story-resume` and the place of a hand-over save (`place.py`, the save's own checksum);
@@ -64,5 +64,6 @@ PASS at run level for the chain from tt05 Day 4 to tt11 (event 505); no code cha
 
 ## Next
 
-#189: what raises signals 9..11 in tt10 and tt12 on Day 5 (the wonders); the 1000-tick hold after the Struggle
-rounds.
+#189: what `tt_mistery` and the wonders' objects raise on Day 5 (flag 2158 onward); Pence's signal 0x65, menu 0x6b
+(`tt_my_2ld`, FUN_140315100 / FUN_140314880), which the rewrite has no screen for; the 1000-tick hold after the
+Struggle rounds.
