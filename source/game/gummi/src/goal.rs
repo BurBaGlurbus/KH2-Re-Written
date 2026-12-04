@@ -197,3 +197,75 @@ impl Fader {
         if self.fading_in { 1. - v } else { v }
     }
 }
+
+/// The ship's destruction's waits (FUN_140211160): DAT_140623bd4 twice, then
+/// DAT_1405b5720.
+pub const FAIL_HOLD: f32 = 60.;
+pub const FAIL_END_WAIT: f32 = 70.;
+
+/// What a tick of the destruction's sequence asks of the flight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailStep {
+    /// State 0 (FUN_1401e26c0): the camera's orbit (mode 4, [`crate::rail::Orbit`]).
+    Orbit,
+    /// State 1 done: the music fades over 6 s (FUN_140212020(DAT_140623b9c)),
+    /// the flight's sound 0x1e0 is changed (FUN_140212450 -> FUN_1401de500)
+    /// and the screen fades out to white over [`FAIL_HOLD`] ticks
+    /// (FUN_14020f580).
+    FadeOut,
+    /// The sequence has ended: the game-over list (mode 0x34) takes over.
+    Menu,
+}
+
+/// The flight after the ship is destroyed: FUN_1401e1ba0's battle phases 10
+/// and 0xb, which close the HUD (FUN_140211820) and run FUN_140211160 until it
+/// returns 0, then hand over to mode 0x34 (FUN_1401e2210).
+///
+/// Its timer (DAT_14072c080) counts `dt` after each run and restarts at 0 on
+/// the changes out of states 0, 1 and 2. State 2's end also starts fader
+/// entry 1 with length 0 and colour 0 (FUN_14020f220(0, 1, 1)); its opacity
+/// is 0 / 0, which draws nothing, so it is not modelled.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Failure {
+    /// DAT_14072c084.
+    pub state: u8,
+    pub timer: f32,
+}
+
+impl Failure {
+    /// One run of FUN_140211160, `dt` ticks after the last.
+    pub fn tick(&mut self, dt: f32) -> Option<FailStep> {
+        let mut step = None;
+        match self.state {
+            0 => {
+                self.state = 1;
+                self.timer = 0.;
+                step = Some(FailStep::Orbit);
+            }
+            1 if FAIL_HOLD < self.timer => {
+                self.state = 2;
+                self.timer = 0.;
+                step = Some(FailStep::FadeOut);
+            }
+            2 if FAIL_HOLD < self.timer => {
+                self.state = 3;
+                self.timer = 0.;
+            }
+            // State 3 moves on without restarting the timer; state 4 returns
+            // 0 at once.
+            3 if FAIL_END_WAIT < self.timer => self.state = 4,
+            4 => {
+                self.state = 5;
+                return Some(FailStep::Menu);
+            }
+            5.. => return None,
+            _ => {}
+        }
+        self.timer += dt;
+        step
+    }
+
+    pub fn done(&self) -> bool {
+        self.state >= 5
+    }
+}

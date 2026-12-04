@@ -43,8 +43,9 @@ pub fn tick(flight: Res<Flight>, mut hud: ResMut<Hud>) {
     let Some(menu) = menu.as_ref() else {
         return;
     };
-    // The flight's phase 0xe (the goal reached) closes the HUD.
-    if f.goal.is_some() && !hud.closed() {
+    // The flight's phase 0xe (the goal reached) or 10 (the ship destroyed)
+    // closes the HUD (FUN_140211820).
+    if (f.goal.is_some() || f.failure.is_some()) && !hud.closed() {
         hud.close();
         println!(
             "{}",

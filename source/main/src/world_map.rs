@@ -306,17 +306,19 @@ struct WorldMap {
     /// [Test aid] The result panel after mission select, with the numbers of
     /// `KH2RW_GUMMI_RESULT` (no flight is built).
     gummi_result: Option<(visual::gummi_result::ResultPanel, u8)>,
-    /// The after-clear menu (0x35) after the result panel, for its route.
-    gummi_list: Option<(visual::gummi_list::ListMenu, u8)>,
+    /// The after-clear menu (0x35) after the result panel, or the game-over
+    /// one (0x34) after a destroyed ship, for its route, level and EX.
+    gummi_list: Option<(visual::gummi_list::ListMenu, u8, u8, bool)>,
     /// A flight chosen in mission select (route, level, EX): the world map
     /// ends and the flight part starts (`gummi_flight`).
     flight: Option<(u8, u8, bool)>,
     /// The Gummi menu's World Map, answered Yes (route 1..=9): the world map
     /// ends and opens again at the route's entrance (`reenter_map`).
     reenter: Option<u8>,
-    /// `--gummi-result <route>:<level>:<ex>:<score>:<medals>:<destroyed>:<rank>:<rank up>`:
-    /// a flight's numbers, for the result panel as the map opens again.
-    gummi_return: Option<[u32; 8]>,
+    /// `--gummi-result <route>:<level>:<ex>:<score>:<medals>:<destroyed>:<rank>:<rank up>:<failed>`:
+    /// a flight's numbers, for the result panel as the map opens again (or,
+    /// failed, the game-over list).
+    gummi_return: Option<[u32; 9]>,
     /// The install, the manifest and this map's other arguments, which a
     /// flight hands back.
     launch: (PathBuf, PathBuf, Vec<String>),
@@ -1250,7 +1252,7 @@ fn draw_ui(
         pad: 1,
     };
     // The after-clear menu over its own black backdrop.
-    if let (Some((list, _)), Some(menu)) = (&wm.gummi_list, ui.ui.gummi_lists.as_ref()) {
+    if let (Some((list, ..)), Some(menu)) = (&wm.gummi_list, ui.ui.gummi_lists.as_ref()) {
         for (sheet, quads) in list.draw(&menu.layout.sequences, &font) {
             let slot = match sheet {
                 world_map_menu::Sheet::Image(k) => ui.gummi_list_images.get(k).copied(),

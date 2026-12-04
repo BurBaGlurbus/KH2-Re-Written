@@ -430,7 +430,8 @@ impl Ship {
     /// / 0x10 are not modelled. The HP's hit kind drives the gauge's hit
     /// part (FUN_1401ffdb0 / FUN_1401ffa80). True when it struck.
     pub fn hit(&mut self, p: &PlayerParam, damage: i32) -> bool {
-        if self.invincible > 0. || self.goal_guard {
+        // Flag 0x10 (destroyed) also turns a hit away.
+        if self.invincible > 0. || self.goal_guard || self.state == State::Dead {
             return false;
         }
         self.invincible = p.hit_invincible;

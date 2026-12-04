@@ -188,6 +188,12 @@ struct Flight {
     goal_task: Option<gummi::goal::GoalTask>,
     fader: Option<gummi::goal::Fader>,
     fade: f32,
+    /// The ship destroyed: the sequence up to the game-over list
+    /// (`gummi::goal::Failure`), the camera's orbit, and the list's turn
+    /// (the flight hands back to the world map for it).
+    failure: Option<gummi::goal::Failure>,
+    orbit: Option<gummi::rail::Orbit>,
+    failed: bool,
     /// `--wm <arg>`...: the world map's own arguments, handed back with the
     /// result when the flight ends.
     back: Vec<String>,
@@ -398,7 +404,11 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         f.finished = true;
         return;
     };
-    f.view = Some(f.camera.update(&f.rail, &frame, 1.));
+    let mut view = f.camera.update(&f.rail, &frame, 1.);
+    if let Some(orbit) = f.orbit.as_mut() {
+        orbit.apply(&frame, &mut view, 1.);
+    }
+    f.view = Some(view);
     f.frame = Some(frame);
     if f.autoplay.is_some() {
         (f.stick, f.raw) = autoplay_input(f.tick);
@@ -480,6 +490,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     let ship_at = ship_place(f, &frame);
     let anchor = frame.position;
     let mut struck = Vec::new();
+    let tick = f.tick;
     {
         let Flight {
             enemy_flying,
@@ -500,6 +511,15 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             }
             true
         });
+        // [Tour aid] KH2RW_GUMMI_DESTROY=<tick>: a hit of the ship's whole HP
+        // then.
+        if visual::env::var("KH2RW_GUMMI_DESTROY").and_then(|v| v.trim().parse::<u64>().ok())
+            == Some(tick)
+            && let Some(max) = ship.hp.map(|h| h.max)
+            && ship.hit(param, max)
+        {
+            struck.push(max);
+        }
     }
     for damage in struck {
         // The ship's next update sees the hit's flag 1 and takes medal
@@ -516,14 +536,44 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         );
     }
     update_rank(f);
-    // The ship destroyed (flag 0x10, FUN_14020fdc0(6)): the flight ends.
-    // [Not built] The failure's screens.
-    if f.ship.state == gummi::ship::State::Dead {
+    // The ship destroyed (flag 0x10, FUN_14020fdc0(6); FUN_1401fe240 state
+    // 4): battle phase 10 (FUN_1401e1ba0) instead of the goal's, the HUD
+    // closes (`hud`), the camera holds and orbits, the screen fades out and
+    // the game-over list (mode 0x34) follows in the world map.
+    // [Not built] The explosion effect (FUN_1401fe240: element 2 at +0x240),
+    // the music's fade and the sound 0x1e0's change; state 5, where the
+    // ship comes back (the HP's +0x40 above 0, FUN_140211450), is not
+    // modelled.
+    if f.ship.state == gummi::ship::State::Dead && f.failure.is_none() {
         let tick = f.tick;
         f.log
             .push(serde_json::json!({"event":"gummi_ship_destroyed","tick":tick}));
-        f.finished = true;
-        return;
+        f.failure = Some(gummi::goal::Failure::default());
+        f.camera.held = true;
+    }
+    if let Some(mut failure) = f.failure {
+        let step = failure.tick(1.);
+        f.failure = Some(failure);
+        if let Some(step) = step {
+            use gummi::goal::FailStep;
+            match step {
+                FailStep::Orbit => {
+                    let rng = &mut f.prize_rng;
+                    f.orbit = Some(gummi::rail::Orbit::new(|| rng.draw()));
+                }
+                FailStep::FadeOut => {
+                    f.fader = Some(gummi::goal::Fader::white_out(gummi::goal::FAIL_HOLD));
+                }
+                FailStep::Menu => {
+                    f.failed = true;
+                    f.finished = true;
+                }
+            }
+            let tick = f.tick;
+            f.log
+                .push(serde_json::json!({"event":"gummi_fail_step","tick":tick,
+                "step":format!("{step:?}"),"orbit":f.orbit.map(|o| [o.yaw_rate, o.pitch_rate])}));
+        }
     }
     if f.tick.is_multiple_of(30) {
         let tick = f.tick;
@@ -610,7 +660,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     }
     // FUN_1401e8c80 -> battle phase 0xe: FUN_1402104b0 guards the ship and
     // the clear sequence runs (`gummi::goal`) until the result screen.
-    if f.goal.is_none() && f.rail.at_goal(f.progress) {
+    if f.goal.is_none() && f.failure.is_none() && f.rail.at_goal(f.progress) {
         let (tick, progress) = (f.tick, f.progress);
         f.log
             .push(serde_json::json!({"event":"gummi_goal","tick":tick,"progress":progress}));
@@ -731,9 +781,9 @@ fn finish(
     }
     // [Not built] The flight's score and medals; the destroyed count is the
     // script's.
-    // A destroyed ship hands back no result.
-    let destroyed = flight.ship.state == gummi::ship::State::Dead;
-    if !window_closed && flight.autoplay.is_none() && !flight.back.is_empty() && !destroyed {
+    // A destroyed ship hands back the place for its game-over list (the
+    // last field, 1).
+    if !window_closed && flight.autoplay.is_none() && !flight.back.is_empty() {
         let mut args = vec![
             "wm".to_owned(),
             flight.root.to_string_lossy().into_owned(),
@@ -742,7 +792,7 @@ fn finish(
         args.extend(flight.back.iter().cloned());
         args.push("--gummi-result".into());
         args.push(format!(
-            "{}:{}:{}:{}:{}:{}:{}:{}",
+            "{}:{}:{}:{}:{}:{}:{}:{}:{}",
             flight.route,
             flight.level,
             u8::from(flight.ex),
@@ -750,7 +800,8 @@ fn finish(
             flight.medal.best,
             destroyed_count(&flight),
             flight.rank.value,
-            u8::from(flight.rank.up)
+            u8::from(flight.rank.up),
+            u8::from(flight.failed)
         ));
         crate::save_files::start_next(args);
     }
@@ -1088,6 +1139,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 goal_task: None,
                 fader: None,
                 fade: 0.,
+                failure: None,
+                orbit: None,
+                failed: false,
                 back,
                 root,
                 manifest,
