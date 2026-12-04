@@ -717,6 +717,15 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
     let Some(mut talk) = talk else { return };
     let tick = game.tick;
     let autoplay = game.unattended.autoplay.is_some();
+    // `simulate` left this tick's Up, Down and Decide queued while Sora was
+    // held by the talk: they are the window's alone, taken every tick (also
+    // the tick the talk ends, so the press closing it does not swing the
+    // Keyblade).
+    let choice_presses = if game.talking {
+        game.input_queues.take_choice_presses()
+    } else {
+        [false; 3]
+    };
     // Talk taken from the reaction slot this tick (reaction_command.rs: the
     // NPC's sphere, cmd 31, through the command manager's search).
     let rc = game.reaction.pressed_on(reaction_command::TALK).is_some();
@@ -833,25 +842,28 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
         // A page's choice rows (FUN_1403bce30 mode 2) take Up, Down and
         // Decide; the row decided raises its signal (FUN_1403aabe0(s, 0)),
         // as Day 3's "Is strength important?" raises 9 on "You bet it is!".
+        // T1182: these used to be read from the queues here, after
+        // `simulate` had already emptied them, so a person's presses never
+        // reached the rows and the talk softlocked.
         if w.choosing() {
-            let q = &mut game.input_queues;
-            let mut up = std::mem::take(&mut q.menu_up_queued);
-            let mut down = std::mem::take(&mut q.menu_down_queued);
-            let mut decide = std::mem::take(&mut q.attack_queued);
-            if autoplay {
-                // `KH2RW_TALK_CHOICE=<row>` [Test]: the unattended run
-                // moves to that row and decides it (else the first row).
-                let row = visual::env::var("KH2RW_TALK_CHOICE")
-                    .and_then(|v| v.trim().parse::<usize>().ok())
-                    .unwrap_or(0);
-                let at = w.choice_row().unwrap_or(0);
-                up = at > row;
-                down = at < row;
-                decide = at == row && tick.is_multiple_of(30);
-            }
+            let [up, down, decide] = choice_presses;
             w.set_choice_input(up, down, decide);
         }
         sounds.extend(w.step(advance));
+        if autoplay && w.choosing() {
+            // `KH2RW_TALK_CHOICE=<row>` [Test]: the unattended run moves to
+            // that row and decides it (else the first row), pressing into
+            // the queues for the next tick as the pad does (room_input.rs),
+            // so its presses take a person's way through `simulate`.
+            let row = visual::env::var("KH2RW_TALK_CHOICE")
+                .and_then(|v| v.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            let at = w.choice_row().unwrap_or(0);
+            let q = &mut game.input_queues;
+            q.menu_up_queued |= at > row;
+            q.menu_down_queued |= at < row;
+            q.attack_queued |= at == row && tick.is_multiple_of(30);
+        }
         if let Some(signal) = w.take_chosen() {
             game.event(serde_json::json!({"event":"talk_choice","tick":tick,"signal":signal}));
             game.world_signals.mission_signals.push((signal, 0));

@@ -1769,27 +1769,22 @@ pub fn simulate(
     );
     let deck_buttons = deck.buttons;
     let scripted_menu = deck.scripted;
-    let (up, down) = tour_input::up_down(&game, &deck, tick).unwrap_or_else(|| {
-        let queued = (
-            game.input_queues.menu_up_queued,
-            game.input_queues.menu_down_queued,
-        );
-        game.input_queues.menu_up_queued = false;
-        game.input_queues.menu_down_queued = false;
-        queued
-    });
-    let (stick, jump, decide) = tour_input::field(&game, &deck, tick).unwrap_or_else(|| {
+    // A field talk's Up, Down and Decide stay queued for its window's
+    // choice (`talk_tick`, after this system); `field_presses` keeps them
+    // from Sora. A talk reads the queues even in a tour, as an unattended
+    // run's choice presses arrive there like a person's.
+    let talking = game.talking;
+    let (up, down) = tour_input::up_down(&game, &deck, tick)
+        .filter(|_| !talking)
+        .unwrap_or_else(|| game.input_queues.take_menu_up_down(talking));
+    let field_tour = tour_input::field(&game, &deck, tick).filter(|_| !talking);
+    let (stick, jump, decide) = field_tour.unwrap_or_else(|| {
         // The left-stick vector past the game's 60-unit dead zone (up is
         // negative in PADDATA), magnitude capped at 1.
         let [x, y, magnitude] = controller::analog(game.input_queues.pad_data.left);
         let stick = Vec2::new(x, -y).normalize_or_zero() * magnitude;
-        let queued = (
-            game.input_queues.jump_queued,
-            game.input_queues.attack_queued,
-        );
-        game.input_queues.jump_queued = false;
-        game.input_queues.attack_queued = false;
-        (stick, queued.0, queued.1)
+        let (jump, decide) = game.input_queues.take_jump_decide(talking);
+        (stick, jump, decide)
     });
     game.input_queues.decide_now = decide;
     let FieldPresses {

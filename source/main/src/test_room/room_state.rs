@@ -544,6 +544,7 @@ pub struct TargetState {
 }
 
 /// The pad and the presses queued for the field's next tick.
+#[derive(Default)]
 pub struct InputQueues {
     /// The room's pad record (logical bits, pad mode 1 in the field) and
     /// this tick's PADDATA (stick bytes).
@@ -573,6 +574,42 @@ pub struct InputQueues {
     pub advance_queued: bool,
     /// The field's decide press this tick.
     pub decide_now: bool,
+}
+
+impl InputQueues {
+    /// `simulate`'s menu Up and Down. While a field talk holds Sora they
+    /// stay queued for the talk window's choice: `talk_tick` runs after
+    /// `simulate` and takes them (FUN_1403bce30 mode 2 reads the pad
+    /// itself, not through Sora's controls).
+    pub fn take_menu_up_down(&mut self, talking: bool) -> (bool, bool) {
+        let queued = (self.menu_up_queued, self.menu_down_queued);
+        if !talking {
+            self.menu_up_queued = false;
+            self.menu_down_queued = false;
+        }
+        queued
+    }
+
+    /// `simulate`'s jump and decide; the decide stays queued during a talk
+    /// as [`Self::take_menu_up_down`]'s presses do.
+    pub fn take_jump_decide(&mut self, talking: bool) -> (bool, bool) {
+        let queued = (self.jump_queued, self.attack_queued);
+        self.jump_queued = false;
+        if !talking {
+            self.attack_queued = false;
+        }
+        queued
+    }
+
+    /// `talk_tick`'s Up, Down and Decide, taken every tick of a talk so a
+    /// press made while a page reads does not decide the next page's choice.
+    pub fn take_choice_presses(&mut self) -> [bool; 3] {
+        [
+            std::mem::take(&mut self.menu_up_queued),
+            std::mem::take(&mut self.menu_down_queued),
+            std::mem::take(&mut self.attack_queued),
+        ]
+    }
 }
 
 /// Requests to open the camp, the save menu and the shop, and the presses that ask.
@@ -1150,3 +1187,32 @@ pub type CameraOnly = (
 
 /// Sora's body parts and the Keyblade's.
 pub type SoraOrWeapon = Or<(With<SoraPart>, With<WeaponPart>)>;
+
+#[cfg(test)]
+mod tests {
+    use super::InputQueues;
+
+    /// T1182: a field talk's choice gets the presses `simulate` saw (it
+    /// runs first), and they are gone after; outside a talk `simulate`
+    /// keeps taking them.
+    #[test]
+    fn talk_choice_keeps_presses_from_simulate() {
+        let mut q = InputQueues {
+            menu_down_queued: true,
+            attack_queued: true,
+            jump_queued: true,
+            ..Default::default()
+        };
+        assert_eq!(q.take_menu_up_down(true), (false, true));
+        assert_eq!(q.take_jump_decide(true), (true, true));
+        assert!(!q.jump_queued);
+        assert_eq!(q.take_choice_presses(), [false, true, true]);
+        assert_eq!(q.take_choice_presses(), [false; 3]);
+
+        q.menu_up_queued = true;
+        q.attack_queued = true;
+        assert_eq!(q.take_menu_up_down(false), (true, false));
+        assert_eq!(q.take_jump_decide(false), (false, true));
+        assert_eq!(q.take_choice_presses(), [false; 3]);
+    }
+}
