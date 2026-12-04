@@ -31,6 +31,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 275) => recov_holylight,
         (1, 291) => levelup_unit,
         (1, 293) => event_control_off,
+        (1, 322) => command_enable_item,
         (1, 334) => command_enable,
         (1, 349) => effect_kill_all,
         (2, 0) => exec_damage,
@@ -344,6 +345,7 @@ forward_traps! {
     recov_holylight = "obj_recov_holylight", Some(0), None, None;
     levelup_unit = "obj_levelup_unit", Some(0), None, None;
     event_control_off = "event_control_off", None, None, None;
+    command_enable_item = "command_enable_item", None, None, None;
     command_enable = "command_enable", None, None, None;
     effect_kill_all = "obj_effect_kill_all", Some(0), None, None;
     set_use_mp = "obj_set_use_mp", Some(0), None, None;

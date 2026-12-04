@@ -234,6 +234,22 @@ fn command_menu(
                 r.colour = 5;
             }
         }
+        // FUN_1403f36c0: before the first consumable, or until a script's
+        // `command_enable_item`, the Items row is the blank command 0x68
+        // (FUN_1403b27c0), which opens nothing.
+        if reaction_command::items_blank(game) {
+            let names = game.reaction_commands.as_ref().map(|r| &r.names);
+            if let Some(r) = m.menu.items.get_mut(2) {
+                r.label = names
+                    .and_then(|n| n.get(&second_deck::BLANK))
+                    .cloned()
+                    .unwrap_or_default();
+                r.colour = 5;
+            }
+            if let Some(o) = m.menu.opens.get_mut(2) {
+                *o = None;
+            }
+        }
         // Riding a board (FUN_1404064d0): the menu's rows are the mode's
         // three commands, the fourth stays empty.
         if let Some(rows) = boards.menu().or_else(|| minigames.vehicle_menu()) {

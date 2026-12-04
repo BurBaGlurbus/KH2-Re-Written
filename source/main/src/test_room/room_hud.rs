@@ -19,6 +19,9 @@ use visual::gauge::{Draw, FriendGauge, FriendStats, Texture};
 use visual::hud::Sheet;
 use visual::{field_command_menu, pause_menu};
 
+/// The area signal a chest window's release raises (FUN_140159100).
+const TREASURE_BOX_CLOSED: i32 = 0x24;
+
 /// HUD frame: test-room debug keys (F4 blow hit, F5/F6 HP -/+2, F7/F8 MP -/+10, F9 drive +10)
 /// or the unattended script change stats, then the gauge logic runs.
 #[allow(clippy::too_many_arguments)]
@@ -373,6 +376,15 @@ pub fn hud_tick(
         game.sound_requests
             .sound_queue
             .push((SE_TREASURE, "treasure_window"));
+    }
+    // FUN_140159100: each chest window's release raises the area's signal
+    // 0x24 (Day 3's dream waits on it for the Items tutorial).
+    for _ in 0..treasure.take_boxes_ended() {
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"treasure_box_closed","tick":tick}));
+        game.world_signals
+            .mission_signals
+            .push((TREASURE_BOX_CLOSED, 0));
     }
     // A big chest's window (FUN_140158ee0) runs in `camp_tick`, with the
     // field stopped under it.

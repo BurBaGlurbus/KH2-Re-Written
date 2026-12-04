@@ -259,6 +259,12 @@ pub struct State {
     /// The HUD's layers are off (`event_layer_off`, FUN_1403ac280: the
     /// command menu, the gauges and layers 7..10).
     pub layers_off: bool,
+    /// The command menu's +0x24 bit 4: its set-up (FUN_1403b26b0) sets it
+    /// when no consumable has been obtained yet (save +0x36e8 empty), and
+    /// `command_enable_item` (1:322) clears it. While it is set, or the list
+    /// is still empty, the Items row is the blank command 0x68
+    /// (FUN_1403b27c0 in FUN_1403f36c0).
+    pub items_locked: bool,
 }
 
 impl Default for State {
@@ -281,6 +287,7 @@ impl Default for State {
             group_lock: 0,
             input_off: false,
             layers_off: false,
+            items_locked: false,
         }
     }
 }
@@ -288,6 +295,30 @@ impl Default for State {
 /// The menu's record numbers for an enemy's deck rows (a party limit's
 /// special rows start at 100).
 pub const ENEMY_DECK: usize = 200;
+
+/// No consumable has been obtained yet: the save's list at +0x36e8 is empty
+/// (`DAT_1409acf98`, FUN_1403c47a0 fills it).
+/// [Rewrite] Some of the rewrite's grants (prize pickups, the sandbox's
+/// unlocks, made saves) fill the stock or Sora's item slots without the
+/// list, so a consumable held counts as one obtained.
+pub fn no_consumable_yet(game: &Game) -> bool {
+    if game.save.base.u16_at(save::state::FIRST_CONSUMABLES) != 0 {
+        return false;
+    }
+    let Some(items) = game.items.as_ref() else {
+        return true;
+    };
+    !game.save.items.iter().any(|r| {
+        r.kind == 0
+            && (items.stock.get(&r.id).is_some_and(|&n| n > 0) || items.slots.contains(&r.id))
+    })
+}
+
+/// FUN_1403b27c0: the Items row is the blank command 0x68 while the menu's
+/// bit 4 is set or no consumable has been obtained.
+pub fn items_blank(game: &Game) -> bool {
+    game.reaction.items_locked || no_consumable_yet(game)
+}
 
 /// FUN_1403f29c0 in FUN_140401d60: a command whose group (+0x2e, not 0)
 /// is locked shows dimmed (5) and cannot be used.
@@ -332,8 +363,9 @@ impl State {
     /// A script's switch of the HUD and the menu: `event_layer_off` (1:354:
     /// FUN_1403ac280 hides the HUD's layers, FUN_1403fd4c0 turns the
     /// manager's input off), `event_layer_on` (1:356: FUN_1403fd520 and
-    /// FUN_1403ac2a0, the reverse) and `command_enable` (1:334: Sora's
-    /// manager's input on, FUN_1403fd5f0 inline).
+    /// FUN_1403ac2a0, the reverse), `command_enable` (1:334: Sora's
+    /// manager's input on, FUN_1403fd5f0 inline) and `command_enable_item`
+    /// (1:322: the command menu's bit 4 clear, FUN_140430130).
     pub fn switch_menu(&mut self, name: &str) {
         match name {
             "event_layer_off" => {
@@ -345,6 +377,7 @@ impl State {
                 self.input_off = false;
             }
             "command_enable" => self.input_off = false,
+            "command_enable_item" => self.items_locked = false,
             _ => {}
         }
     }

@@ -382,6 +382,23 @@ fn write_flags(game: &mut Game, flags: &[u32]) {
     }
 }
 
+/// A mission's or world script's `command_enable_item` (1:322,
+/// FUN_140430130): the command menu's bit 4 is cleared.
+/// [I] Their other menu switches (1:334, 1:354, 1:356) are dropped, as
+/// before; the field's script objects' are carried out (boss::requests).
+pub fn item_switches(game: &mut Game, switches: &mut Vec<&'static str>) {
+    for name in switches.drain(..) {
+        if name == "command_enable_item" {
+            game.reaction.switch_menu(name);
+            let tick = game.tick;
+            game.event(
+                serde_json::json!({"event":"command_input","tick":tick,"call":name,
+                "items_locked":game.reaction.items_locked}),
+            );
+        }
+    }
+}
+
 /// Each field tick: a new area starts its world scripts (trigger 2 once);
 /// the area's signals reach their trigger 10, then their main threads run
 /// with 1:301 answered; their save edits are carried out; a 1:296 opens the
@@ -411,6 +428,9 @@ pub fn tick(
             t.area = Some(key);
             t.scripts.clear();
             t.signals.clear();
+            // The command menu's set-up (FUN_1403b26b0) with the area's
+            // Sora: no consumable yet locks the Items row.
+            game.reaction.items_locked = super::reaction_command::no_consumable_yet(&game);
             let indexes = &a.current.state.setup.world_scripts;
             let ard = crate::area::world_code(key.0)
                 .filter(|_| !indexes.is_empty())
@@ -459,6 +479,7 @@ pub fn tick(
         flags.clone_from(brain.save_flags_mut());
         asked.append(&mut brain.tutorials);
         raised.append(&mut brain.signals);
+        item_switches(&mut game, &mut brain.menu_switches);
         edits.append(&mut brain.mission_state().save_calls);
         // [I] The mission natives (table 4) act on the area's mission
         // (DAT_142a10500), which its own script drives (boss.rs); a world

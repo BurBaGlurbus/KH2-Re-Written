@@ -2308,6 +2308,8 @@ pub fn mission_tick(
         // Its 1:296 calls (FUN_1404316e0) open the system tutorial window,
         // which the field's tutorial host draws (field_tutorial.rs).
         game.world_signals.tutorials.append(&mut script.tutorials);
+        // Its 1:322 calls give the Items command back (TT32_MS303).
+        super::field_tutorial::item_switches(&mut game, &mut script.menu_switches);
         // Its 1:155 calls on the player: TT14_MS110 heals Roxas by his
         // maximum when he reaches his floor.
         let heals = std::mem::take(&mut script.sora_hp);

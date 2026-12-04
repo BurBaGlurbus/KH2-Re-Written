@@ -950,8 +950,9 @@ pub struct ScriptBrain {
     /// `command_disable_group` (1:365, true) and `command_enable_group`
     /// (1:366, false) with their group, in call order.
     pub command_groups: Vec<(bool, u32)>,
-    /// `event_layer_off` (1:354), `event_layer_on` (1:356) and
-    /// `command_enable` (1:334), in call order.
+    /// `event_layer_off` (1:354), `event_layer_on` (1:356),
+    /// `command_enable` (1:334) and `command_enable_item` (1:322), in call
+    /// order.
     pub menu_switches: Vec<&'static str>,
     /// Names of the engine services the script called that are not translated.
     pub unsupported: std::collections::BTreeSet<&'static str>,
@@ -2585,9 +2586,14 @@ impl ScriptBrain {
                     .push((name == "command_disable_group", words[0])),
                 // 1:354 FUN_140430690, 1:356 FUN_1404306b0, 1:334
                 // FUN_140430150: the HUD's layers and the command manager's
-                // input (reaction_command::State::switch_menu).
+                // input; 1:322 FUN_140430130: the Items command
+                // (reaction_command::State::switch_menu).
                 Event::Service {
-                    name: name @ ("event_layer_off" | "event_layer_on" | "command_enable"),
+                    name:
+                        name @ ("event_layer_off"
+                        | "event_layer_on"
+                        | "command_enable"
+                        | "command_enable_item"),
                     ..
                 } => self.menu_switches.push(name),
                 Event::Service {
