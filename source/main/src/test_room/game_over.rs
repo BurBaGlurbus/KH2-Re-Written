@@ -255,6 +255,9 @@ pub struct Rt {
     pub steps: bool,
     /// Mickey's roll passed: the list is definition 10's prompt.
     pub mickey: bool,
+    /// The room's ambient bed, silenced at the fall and started again when
+    /// the game over ends.
+    ambient: Option<u32>,
 }
 
 impl Rt {
@@ -272,6 +275,7 @@ impl Rt {
             fell_at,
             steps: true,
             mickey: false,
+            ambient: None,
         }
     }
 
@@ -509,6 +513,10 @@ pub fn tick(
                 res.src.mickey.is_some() && super::mickey::roll(&mut game, area.as_deref());
             let mut r = Rt::new((game.sora.player.position, game.sora.player.yaw));
             r.mickey = mickey;
+            // FUN_140155800 -> FUN_140155750: the ambient bed fades out over
+            // 0x1e0 units, 2 s (room_sound's bed change). The music fades in
+            // room_music (DEATH_FADE).
+            r.ambient = game.sound_state.ambient.take();
             res.rt = Some(r);
             let tick = game.tick;
             game.event(serde_json::json!({"event":"game_over_start","tick":tick}));
@@ -565,9 +573,7 @@ pub fn tick(
         Phase::Reraise => {
             r.steps = true;
             if game.sora.vitals.hp > 0 {
-                *rt = None;
-                let tick = game.tick;
-                game.event(serde_json::json!({"event":"game_over_end","tick":tick}));
+                end(rt, &mut game);
                 return;
             }
         }
@@ -599,8 +605,7 @@ pub fn tick(
                         game.event(serde_json::json!({"event":"mickey_prompt",
                             "tick":tick,"result":MICKEY_COMES}));
                         if super::mickey::arrive(&mut game, area.as_deref()) {
-                            *rt = None;
-                            game.event(serde_json::json!({"event":"game_over_end","tick":tick}));
+                            end(rt, &mut game);
                             return;
                         }
                         r.mickey = false;
@@ -632,9 +637,7 @@ pub fn tick(
         }
         Phase::Reload => {
             if r.reload_tick() {
-                *rt = None;
-                let tick = game.tick;
-                game.event(serde_json::json!({"event":"game_over_end","tick":tick}));
+                end(rt, &mut game);
             }
         }
     }
@@ -644,6 +647,19 @@ pub fn tick(
         let (real, frame) = (res_real, r.frame());
         game.event(serde_json::json!({"event":"game_over_phase","phase":format!("{:?}",r.phase),"real":real,"event_frame":frame}));
     }
+}
+
+/// The game over is over: the room's ambient bed starts again
+/// (FUN_140155790 -> FUN_140155380; a Continue's reload starts it the same
+/// way).
+fn end(rt: &mut Option<Rt>, game: &mut Game) {
+    if let Some(r) = rt.take()
+        && game.sound_state.ambient.is_none()
+    {
+        game.sound_state.ambient = r.ambient;
+    }
+    let tick = game.tick;
+    game.event(serde_json::json!({"event":"game_over_end","tick":tick}));
 }
 
 /// Continue: `FUN_1403a5650` restores every member's HP and the room loads

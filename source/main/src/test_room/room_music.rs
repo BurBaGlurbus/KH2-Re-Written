@@ -2,6 +2,7 @@
 //! distance and the fades between them.
 
 use super::enemy_gallery;
+use super::game_over::GameOverRes;
 use super::room_area::AreaRes;
 use super::room_sound::Audio;
 use super::room_state::Game;
@@ -68,6 +69,13 @@ pub const BATTLE_OUT: f32 = 3.;
 
 pub const FIELD_RESUME: f32 = 2.;
 
+/// Sora's fall: the game-over task (FUN_1403fc7a0 -> FUN_140155800 ->
+/// FUN_1401dc100(0x3c0)) fades both BGM slots to 0 over 0x3c0 units, 4 s
+/// (FUN_1401df310: units / 240 * 1000 ms), and stops them. The ramp is
+/// straight (DynamicValue FUN_1400861a0 with curve bits 0, read by
+/// FUN_140086260) and music takes no volume curve (FUN_14007aab0).
+pub const DEATH_FADE: f32 = 0x3c0 as f32 / 240.;
+
 /// Battle when an enemy is within this horizontal distance; switch after
 /// the target differs 45 frames (to battle) or 120 (to field), at once
 /// in the first 30 frames after a reset.
@@ -113,6 +121,8 @@ pub fn music_tick(
     audio: Res<Audio>,
     gallery: Res<enemy_gallery::EnemyGallery>,
     area: Option<Res<AreaRes>>,
+    game_over: Option<Res<GameOverRes>>,
+    mut fell: Local<bool>,
 ) {
     let Some(mut m) = music else { return };
     let m = &mut *m;
@@ -137,6 +147,34 @@ pub fn music_tick(
     // Something else has the voices.
     if game.menu_asks.music_held {
         return;
+    }
+    // Sora's game over: the music fades out once and the manager is off
+    // (FUN_140155800 clears DAT_140abad18) until the game over ends.
+    if game_over.as_ref().is_some_and(|g| g.rt.is_some()) {
+        if !*fell {
+            *fell = true;
+            if let Ok(mut mixer) = output.mixer.lock() {
+                for key in MUSIC_KEYS {
+                    mixer.fade(key, 0., DEATH_FADE, audio::FadeEnd::Stop);
+                }
+            }
+            game.event(
+                serde_json::json!({"event":"bgm_death_fade","tick":tick,"seconds":DEATH_FADE}),
+            );
+        }
+        return;
+    }
+    if std::mem::take(&mut *fell) {
+        // FUN_140155790 (Reraise, Mickey; a Continue reloads the room): the
+        // field track starts again from its top at 0x3000 (FUN_1401dc2c0)
+        // in field state. [inferred: the restart waits for the game over's
+        // end here]
+        crate::field_music::forget();
+        m.started = false;
+        m.battle = false;
+        m.counter = 0;
+        m.since_reset = 0;
+        game.event(serde_json::json!({"event":"bgm_after_game_over","tick":tick}));
     }
     // The area's field track number (its pair's first).
     let field_track = area.as_ref().and_then(|a| {
