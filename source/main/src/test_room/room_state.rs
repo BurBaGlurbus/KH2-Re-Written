@@ -4,6 +4,7 @@
 
 use super::clip_poses::ClipPoses;
 use super::field_npcs::SnapshotCamera;
+use super::journal_model::JournalModelCamera;
 use super::menu_models::MenuCamera;
 use super::room_area::{RoomWorld, to_world};
 use super::room_effects::EffectRequest;
@@ -1176,13 +1177,18 @@ impl Game {
 /// The weapon root, distinct from Sora's root transform.
 pub type WeaponOnly = (With<WeaponRoot>, Without<SoraRoot>);
 
-/// The camera never shares a transform with Sora's hierarchy.
+/// The camera never shares a transform with Sora's hierarchy. The model
+/// targets' cameras (the camp members', the journal / shop / world screen
+/// model's) are left out too: one of them matching made `single_mut` fail
+/// and the room's camera stood still for good after the shop showed its
+/// Moogle (T1184).
 pub type CameraOnly = (
     With<Camera3d>,
     Without<SoraRoot>,
     Without<WeaponRoot>,
     Without<SnapshotCamera>,
     Without<MenuCamera>,
+    Without<JournalModelCamera>,
 );
 
 /// Sora's body parts and the Keyblade's.
