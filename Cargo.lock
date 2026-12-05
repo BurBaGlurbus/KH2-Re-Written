@@ -155,7 +155,7 @@ dependencies = [
 
 [[package]]
 name = "android"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "android_log-sys",
  "bevy",
@@ -256,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "area"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "data",
 ]
@@ -418,7 +418,7 @@ dependencies = [
 
 [[package]]
 name = "audio"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "cpal",
 ]
@@ -1746,7 +1746,7 @@ dependencies = [
 
 [[package]]
 name = "code_mods"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "data",
  "lewton",
@@ -1778,7 +1778,7 @@ dependencies = [
 
 [[package]]
 name = "collision"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "data",
 ]
@@ -2136,7 +2136,7 @@ dependencies = [
 
 [[package]]
 name = "creator"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "data",
  "serde_json",
@@ -2263,7 +2263,7 @@ checksum = "0c87e182de0887fd5361989c677c4e8f5000cd9491d6d563161a8f3a5519fc7f"
 
 [[package]]
 name = "data"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -2377,7 +2377,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "effect"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "data",
  "glam",
@@ -2435,7 +2435,7 @@ dependencies = [
 
 [[package]]
 name = "enemy"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "player",
 ]
@@ -2484,7 +2484,7 @@ dependencies = [
 
 [[package]]
 name = "event"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "data",
 ]
@@ -2870,7 +2870,7 @@ dependencies = [
 
 [[package]]
 name = "gummi"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "enemy",
 ]
@@ -3251,7 +3251,7 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
 name = "main"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "area",
  "audio",
@@ -3316,7 +3316,7 @@ dependencies = [
 
 [[package]]
 name = "minigame"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "data",
 ]
@@ -3343,7 +3343,7 @@ dependencies = [
 
 [[package]]
 name = "movie"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "windows",
  "windows-core",
@@ -4050,7 +4050,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "player"
-version = "1.0.0"
+version = "1.1.0"
 
 [[package]]
 name = "png"
@@ -4484,7 +4484,7 @@ dependencies = [
 
 [[package]]
 name = "save"
-version = "1.0.0"
+version = "1.1.0"
 
 [[package]]
 name = "scoped-tls"
@@ -5094,7 +5094,7 @@ dependencies = [
 
 [[package]]
 name = "validation"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5132,7 +5132,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "visual"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "audio",
  "bevy",
@@ -6105,7 +6105,7 @@ dependencies = [
 
 [[package]]
 name = "world_map"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "area",
  "gummi",

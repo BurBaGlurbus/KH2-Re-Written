@@ -53,7 +53,7 @@ exclude = ["source/android/android-activity", "modding"]
 android-activity = { path = "source/android/android-activity" }
 
 [workspace.package]
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "Apache-2.0"
