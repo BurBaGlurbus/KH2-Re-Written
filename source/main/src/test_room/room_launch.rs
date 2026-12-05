@@ -1941,9 +1941,11 @@ pub(super) fn prepare_with(
     player.fmab = std::mem::take(&mut loaded.fmab);
     if autoplay.is_some() {
         // The unattended run strikes Sora with blows and recovers with
-        // Retaliating Slash (ability bit 101), which is unequipped by
-        // default.
+        // Retaliating Slash (ability bit 101) or Aerial Recovery, and guards;
+        // the room starts with every ability unequipped.
         player.abilities.set(101);
+        player.abilities.set(player::abilities::bit::GUARD);
+        player.abilities.set(player::abilities::bit::AERIAL_RECOVERY);
     }
     if let Some(h) = &loaded.hud {
         player.mp = magic::Mp::new(h.stats.1);

@@ -173,13 +173,11 @@ fn build(
     let mut slots = Vec::new();
     let mut ap = 0;
     for item in items.iter().filter(|r| r.kind == 0x13) {
-        for n in 0..available.get(&item.id).copied().unwrap_or(0) {
-            let equipped = n == 0
-                && matches!(
-                    item.amount,
-                    abilities::bit::GUARD | abilities::bit::AERIAL_RECOVERY
-                );
-            slots.push(item.id | if equipped { 0x8000 } else { 0 });
+        // Every ability starts unequipped (burba, 2026-12-05): the player
+        // turns on what they want in Abilities. The installed key-1 rows'
+        // Guard and Aerial Recovery equip bits are not taken.
+        for _ in 0..available.get(&item.id).copied().unwrap_or(0) {
+            slots.push(item.id);
             ap += (item.weapon_stats >> 8) as i32;
         }
     }
