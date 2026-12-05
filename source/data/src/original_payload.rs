@@ -205,7 +205,13 @@ fn decode_payload_limited(
         let status = decoder
             .decompress(&bytes, &mut output, FlushDecompress::Finish)
             .map_err(|_| invalid("invalid original zlib stream/checksum"))?;
-        if status != Status::StreamEnd || decoder.total_out() != expected as u64 {
+        // A stream longer than its header says keeps the header's length:
+        // the exe inflates into a buffer of that size and ignores zlib's
+        // "buffer full" result (FUN_140107760 / FUN_140107620 around
+        // uncompress FUN_1404696f0). Some installed remaster pictures run
+        // 12 bytes past their declared length (map/tt14.map -42.dds).
+        let overlong = decoder.total_out() > expected as u64;
+        if !overlong && (status != Status::StreamEnd || decoder.total_out() != expected as u64) {
             return Err(invalid(
                 "original zlib output length/termination differs from header",
             ));

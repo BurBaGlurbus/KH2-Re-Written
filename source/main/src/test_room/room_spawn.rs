@@ -566,10 +566,16 @@ pub fn spawn_room(
                     .get(i)
                     .and_then(Option::as_ref)
                     .filter(|_| !animated);
-                let (w, h, px) = match hd {
-                    Some(hd) => (hd.width, hd.height, hd.pixels_rgba.clone()),
-                    None => r.crop_rgba(t),
-                };
+                // The HD image keeps its mip chain on the exe's
+                // anisotropic map sampler (`visual::room::map_sampler`).
+                if let Some(hd) = hd {
+                    let mut levels = vec![hd.pixels_rgba.clone()];
+                    levels.extend(part.hd_mips.get(i).into_iter().flatten().cloned());
+                    return visual::room::mipped_region_image(
+                        hd.width, hd.height, levels, r.wrap, images,
+                    );
+                }
+                let (w, h, px) = r.crop_rgba(t);
                 visual::room::region_image(w, h, px, r.wrap, animated, images)
             })
             .collect();

@@ -113,7 +113,12 @@ fn estimate(map: &[u8], replacements: &[ReplacementSample], room: Option<&Loaded
             .iter()
             .flat_map(|room| room.textures.iter().chain(room.hd.iter().flatten()))
             .map(|t| t.pixels_rgba.len() + t.packed_indices.len() + t.clut_rgba.len())
-            .sum()
+            .sum::<usize>()
+            + r.rooms
+                .iter()
+                .flat_map(|room| room.hd_mips.iter().flatten())
+                .map(Vec::len)
+                .sum::<usize>()
     });
     let hd: usize = replacements.iter().map(|r| r.bytes.len()).sum();
     (map.len() + hd + 2 * textures) as u64

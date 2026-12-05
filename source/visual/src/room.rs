@@ -26,6 +26,11 @@ pub struct Room {
     /// Per texture (same order), its HD remaster image of the environment's
     /// region when exactly one replacement matches it (the PC draws that one).
     pub hd: Vec<Option<DecodedTexture>>,
+    /// Per texture (same order), the HD image's smaller mip levels after
+    /// its full-size one (`hd`'s pixels), each half the last down to 1 x 1:
+    /// the DDS file's own chain, or box-filtered from the full level when
+    /// the file's chain is not one this reader decodes. Empty without HD.
+    pub hd_mips: Vec<Vec<Vec<u8>>>,
     /// Per chunk, the background group bit of its DOCT group (FUN_140186380
     /// entry byte +1), or `NO_GROUP` for models without a DOCT (sky).
     pub chunk_bits: Vec<u8>,
@@ -588,7 +593,7 @@ pub fn load_room_archive(
                 );
             }
         }
-        let hd = hd_textures(
+        let (hd, hd_mips) = hd_textures(
             bank,
             entry.offset as usize,
             &textures,
@@ -608,6 +613,7 @@ pub fn load_room_archive(
             model,
             textures,
             hd,
+            hd_mips,
             chunk_bits,
             regions,
             uv_scroll,
@@ -646,15 +652,21 @@ pub fn load_room_archive(
 /// its base texture (`model_texture_routing`, the rule the model textures
 /// use). A map's image holds only the environment's region, already cropped,
 /// at the original size or a whole multiple of it (true colour where the
-/// original is indexed). The images decode on several threads.
+/// original is indexed), with its smaller mip levels. The images decode on
+/// several threads.
 fn hd_textures(
     bank: &[u8],
     bank_offset: usize,
     textures: &[DecodedTexture],
     regions: &std::collections::HashMap<usize, EnvRegion>,
     replacements: &[ReplacementSample],
-) -> Vec<Option<DecodedTexture>> {
-    let none = || textures.iter().map(|_| None).collect::<Vec<_>>();
+) -> (Vec<Option<DecodedTexture>>, Vec<Vec<Vec<u8>>>) {
+    let none = || {
+        (
+            textures.iter().map(|_| None).collect::<Vec<_>>(),
+            textures.iter().map(|_| Vec::new()).collect(),
+        )
+    };
     // The replacements of this bank's bytes.
     let inside: Vec<&ReplacementSample> = replacements
         .iter()
@@ -691,14 +703,15 @@ fn hd_textures(
                 .find(|r| r.metadata.ordinal == ordinal)
         })
         .collect();
-    crate::par::map_indexed(textures.len(), |i| {
+    let decoded = crate::par::map_indexed(textures.len(), |i| {
         let t = &textures[i];
         let Some(r) = chosen[i] else {
             return Ok::<_, ()>(None);
         };
-        let Some((width, height, pixels_rgba)) = base_level(r) else {
+        let Some((width, height, mut levels)) = mip_levels(r) else {
             return Ok(None);
         };
+        let pixels_rgba = levels.remove(0);
         // The image is the environment's region (its CLAMP crop), at the
         // original size or a whole multiple of it.
         let [.., cw, ch] = regions
@@ -706,31 +719,130 @@ fn hd_textures(
             .map_or([0, 0, t.width, t.height], |r| r.crop);
         let k = width / cw.max(1);
         let whole = k >= 1 && width == cw * k && height == ch * k;
-        Ok(whole.then(|| DecodedTexture {
-            environment_ordinal: t.environment_ordinal,
-            width,
-            height,
-            indexed_bits_per_pixel: 0,
-            upload_psm: 0,
-            packed_indices: Vec::new(),
-            clut_rgba: Vec::new(),
-            pixels_rgba,
+        Ok(whole.then(|| {
+            let texture = DecodedTexture {
+                environment_ordinal: t.environment_ordinal,
+                width,
+                height,
+                indexed_bits_per_pixel: 0,
+                upload_psm: 0,
+                packed_indices: Vec::new(),
+                clut_rgba: Vec::new(),
+                pixels_rgba,
+            };
+            (texture, levels)
         }))
-    })
-    .unwrap_or_else(|()| none())
+    });
+    match decoded {
+        Ok(images) => images
+            .into_iter()
+            .map(|d| match d {
+                Some((t, mips)) => (Some(t), mips),
+                None => (None, Vec::new()),
+            })
+            .unzip(),
+        Err(()) => none(),
+    }
 }
 
-/// The full-size image of a replacement: a single image, or the first level
-/// of a BC3 mip chain (the form the map textures take).
-fn base_level(r: &ReplacementSample) -> Option<(u32, u32, Vec<u8>)> {
+/// Every mip level of a replacement, full size first. The installed map
+/// images are DDS files with their whole chain (DXT5, or plain pixels in a
+/// few); the PC samples that chain (`map_sampler`). A chain this reader
+/// does not decode (the plain-pixel files) gets box-filtered levels from
+/// the full-size one [rewrite approximation of the file's own levels].
+fn mip_levels(r: &ReplacementSample) -> Option<(u32, u32, Vec<Vec<u8>>)> {
     let length = r.metadata.declared_decompressed_length as usize;
-    if let Ok(d) = data::hd_image::decode_hd_image(&r.bytes, length) {
-        return Some((d.width, d.height, d.pixels_rgba));
+    if let Ok(chain) = data::hd_image::decode_bc3_mip_chain(&r.bytes, length) {
+        let level = chain.layout.levels.first()?;
+        return Some((level.width, level.height, chain.levels_rgba));
     }
-    let chain = data::hd_image::decode_bc3_mip_chain(&r.bytes, length).ok()?;
-    let level = chain.layout.levels.first()?;
-    let pixels = chain.levels_rgba.into_iter().next()?;
-    Some((level.width, level.height, pixels))
+    let d = data::hd_image::decode_hd_image(&r.bytes, length).ok()?;
+    let levels = box_mips(d.width, d.height, d.pixels_rgba);
+    Some((d.width, d.height, levels))
+}
+
+/// `pixels` (RGBA8, `width` x `height`) and each level below it down to
+/// 1 x 1, every texel the mean of the 2 x 2 above it (a side already 1
+/// stays 1).
+pub fn box_mips(width: u32, height: u32, pixels: Vec<u8>) -> Vec<Vec<u8>> {
+    let (mut w, mut h) = (width as usize, height as usize);
+    let mut levels = vec![pixels];
+    while w > 1 || h > 1 {
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let above = levels.last().expect("a level");
+        let mut out = vec![0u8; nw * nh * 4];
+        for y in 0..nh {
+            for x in 0..nw {
+                let xs = [2 * x, (2 * x + 1).min(w - 1)];
+                let ys = [2 * y, (2 * y + 1).min(h - 1)];
+                for c in 0..4 {
+                    let sum: u32 = ys
+                        .iter()
+                        .flat_map(|&sy| xs.iter().map(move |&sx| (sy * w + sx) * 4 + c))
+                        .map(|i| u32::from(above[i]))
+                        .sum();
+                    out[(y * nw + x) * 4 + c] = ((sum + 2) / 4) as u8;
+                }
+            }
+        }
+        levels.push(out);
+        (w, h) = (nw, nh);
+    }
+    levels
+}
+
+/// The exe's map sampler: program 13 (the map's, draw-01 §4.5) has flag
+/// word bit 1 clear, which picks the anisotropic one of its two samplers
+/// (FUN_1401121d0: index `(u * 2 | v) * 2 | !flags >> 1 & 1`), made in
+/// FUN_140124060 as D3D12 filter 0x55 ANISOTROPIC, MaxAnisotropy 4, LOD
+/// 0..FLT_MAX, bias 0, address WRAP or CLAMP by the region.
+pub fn map_sampler(wrap: [bool; 2]) -> ImageSampler {
+    let mode = |w: bool| {
+        if w {
+            ImageAddressMode::Repeat
+        } else {
+            ImageAddressMode::ClampToEdge
+        }
+    };
+    let mut sampler = ImageSamplerDescriptor {
+        address_mode_u: mode(wrap[0]),
+        address_mode_v: mode(wrap[1]),
+        ..default()
+    };
+    sampler.set_anisotropic_filter(4);
+    ImageSampler::Descriptor(sampler)
+}
+
+/// A map HD image with its mip levels (`levels`, full size first, as
+/// `mip_levels` gives them) on the exe's map sampler. The pixels live only
+/// on the GPU. An image longer than the device takes goes through
+/// `static_rgba_image` (halved to fit, one level).
+pub fn mipped_region_image(
+    width: u32,
+    height: u32,
+    mut levels: Vec<Vec<u8>>,
+    wrap: [bool; 2],
+    images: &mut Assets<Image>,
+) -> Handle<Image> {
+    let side = crate::texture_limit::max_side();
+    if width > side || height > side || levels.len() < 2 {
+        return region_image(width, height, levels.swap_remove(0), wrap, false, images);
+    }
+    let count = levels.len() as u32;
+    let mut image = Image::new_uninit(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_descriptor.mip_level_count = count;
+    image.data = Some(levels.concat());
+    image.sampler = map_sampler(wrap);
+    images.add(image)
 }
 
 pub fn upload(texture: &DecodedTexture, images: &mut Assets<Image>) -> Handle<Image> {
