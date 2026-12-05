@@ -882,6 +882,9 @@ pub fn area_transition(params: AreaTransitionParams) {
         *to = game_save::row_with_presets(*to, &next.members.presets);
     }
     party_room::follow_party_table(&mut game, next.world);
+    // The members' objects are made anew at the entrance's FRIEND places,
+    // or round Sora (party_room/entry.rs).
+    party_room::place_at_entrance(&mut game, party_room::friend_places(&next.spawns));
     // The Light Cycle's missions spawn its rider as the player (T463).
     let mut members = next.members.clone();
     members.player = player::light_cycle::place_player(

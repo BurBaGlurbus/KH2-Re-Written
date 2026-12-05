@@ -1780,6 +1780,24 @@ impl Follower {
         self.request = Some(Request::start(party_motion::IDLE, 0., None));
     }
 
+    /// The member's object is made anew at a new area's entrance: it stands
+    /// at `at` facing `yaw`, with nothing of the old area's moves left (an
+    /// attack, a knock-back slide, a fall or a hop). A KO stays.
+    pub fn enter_area(&mut self, at: Vec3, yaw: f32) {
+        self.position = at;
+        self.yaw = yaw;
+        self.gait = Gait::Stand;
+        self.speed = 0.;
+        self.attack = None;
+        self.reaction = None;
+        self.slide = None;
+        self.air = None;
+        self.hop = None;
+        self.wait = None;
+        self.fall = 0.;
+        self.ground_disp = [0.; 3];
+    }
+
     /// One tick of the hop (FUN_1403cbdd0 in mode 2): it waits for the jump
     /// motion's take-off, then the velocity keeps its inertia, gravity pulls
     /// and the fall motion starts five ticks before the apex; the floor ends

@@ -38,6 +38,8 @@ pub use bodies::{
     spawn_weapon,
 };
 use bodies::{bone_matrices, unbits};
+mod entry;
+pub use entry::{friend_places, place_at_entrance};
 mod hits;
 pub use hits::{heal_member, prize_rates, probe_claw, receive};
 mod loading;

@@ -2217,6 +2217,11 @@ pub(super) fn prepare_with(
     if let Some(image) = &load_image {
         game_save::apply_game(&mut game, image);
     }
+    // The first area's members stand at its entrance's FRIEND places, not
+    // inside Sora (party_room/entry.rs).
+    if let Some(a) = &area_res {
+        party_room::place_at_entrance(&mut game, party_room::friend_places(&a.current.spawns));
+    }
     debug_menu::tour_spell_tiers(&mut game);
     // FUN_1403f2290 after the magic slots are built: the shortcut slots hold
     // their spells' current tiers.
