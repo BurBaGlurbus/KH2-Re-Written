@@ -1,18 +1,19 @@
 //! The file menu's screens (`menu/<lang>/save.2ld`): the save point's rows,
 //! the four-row file cards, the question and message windows. The rules are
 //! `save::menu`; this draws them with the 2LD's sequences. Sequence 0 holds
-//! the frame, tab, rows, windows and cursor, sequence 1 the eight card
-//! pictures, sequence 2 the world icons (survey S6; tables at 0x1405ba3d0 ..
-//! 0x1405ba670 and 0x1405bbb68 .. 0x1405bbbd8).
+//! the frame, tab, rows, windows, hand, LightCur, help, munny and time
+//! panels and the scroll bar, sequence 1 the eight card pictures, sequence 2
+//! the world icons (survey S6; tables at 0x1405ba3d0 .. 0x1405ba670 and
+//! 0x1405bbb68 .. 0x1405bbbd8; builders FUN_1402eb150 / FUN_140306040).
 
 use crate::{
     menu_screen::{self, Menu2ld},
     pause_menu::encode_number,
-    sprite_player::{Id, Sheet, Sprites, Text},
+    sprite_player::{self, Id, LightCur, Sheet, Sprites, Text},
 };
 use data::{
-    menu_layout::LayoutTask,
-    sprite_sequence::{Quad, Sequence},
+    menu_layout::{Layout, LayoutTask},
+    sprite_sequence::{Modifiers, Player, Quad, Sequence, color},
 };
 use save::{
     menu::{Backend, Dialog, Event, Input, Menu, Purpose, ROWS, message},
@@ -56,6 +57,7 @@ pub fn message_ids() -> Vec<u32> {
         m::OK,
         m::LEVEL,
         m::MUNNY,
+        ENDING_PLACE,
     ];
     ids.extend(m::DIFFICULTY.iter().flatten());
     ids
@@ -82,12 +84,17 @@ impl Texts {
 /// Layout scene numbers of save.2ld's LAYD `save`: open, idle, close.
 const SCENE: [usize; 3] = [0, 1, 2];
 
-/// Priorities: frame < tab/help < rows/cards < dialog.
+/// Priorities: frame < tab/help < panels < rows/cards < hand < dialog.
 const PRIO_TAB: u32 = 0x7558;
+const PRIO_PANEL: u32 = 0x755d;
 const PRIO_ROWS: u32 = 0x755f;
 const PRIO_CARD_ART: u32 = 0x7560;
 const PRIO_CARD_TEXT: u32 = 0x7561;
+const PRIO_LIGHT: u32 = 0x7562;
 const PRIO_DIALOG: u32 = 0x7570;
+
+/// The place the ending's save menu names (DAT_140bee0c1 set).
+const ENDING_PLACE: u32 = 0xce7b;
 
 /// Sequence 0 groups: tab (in, out, idle), top rows (appear, close, idle,
 /// selected), file cards, question and notice rows.
@@ -97,20 +104,53 @@ const CARD: [usize; 4] = [86, 88, 87, 85];
 const CHOICE: [usize; 4] = [25, 27, 26, 24];
 /// The message window (open, idle, close).
 const WINDOW: [usize; 3] = [4, 5, 6];
-/// Where the rows and cards sit.
-const TOP_PITCH: f32 = 34.;
-const CARD_PITCH: f32 = 72.;
-/// The card group's own translation (its y, 0x1405ba..: A213 T=(244,106)).
-const CARD_ORIGIN_Y: f32 = 106.;
+/// The hand on the cursor row (appear, idle bounce, close), parented to
+/// the row like the camp's glove.
+const GLOVE: [usize; 3] = [11, 12, 13];
+/// The LightCur orb (appear, idle, close; 0x1405ba418) and the tab's own
+/// orb (0x1405ba558).
+const LIGHT: [usize; 3] = [15, 16, 17];
+/// The help text (in, out) and the layout elements it hangs off, one per
+/// scene (FUN_1402fa1d0).
+const HELP: [usize; 2] = [76, 77];
+const HELP_PARENTS: [usize; 3] = [21, 22, 23];
+/// Help colours: the save layout's green, the load layout's orange.
+const HELP_SAVE_COLOUR: u32 = 0x803cf03c;
+const HELP_LOAD_COLOUR: u32 = 0x803cb4ff;
+/// The place name (Tz::LayMsg) follows these layout elements; right
+/// aligned, orange.
+const PLACE_PARENTS: [usize; 3] = [70, 71, 72];
+/// The orange of the card numbers' circle (sequence 0 anim colour), which
+/// the card texts and place name share.
+const ORANGE: u32 = 0x801f84ff;
+/// The munny and time panels (appear, idle, close) and their digit groups
+/// (FUN_1402fb450(·, 0x13, 0x1c, "CEDIKJ"), FUN_140324690(·, 0x13, 0x30,
+/// 0x26, "IKJ")).
+const MUNNY_PANEL: [usize; 3] = [67, 68, 69];
+const TIME_PANEL: [usize; 3] = [73, 74, 75];
+const MUNNY_DIGIT: usize = 28;
+const TIME_DIGIT: usize = 38;
+const COLON: usize = 48;
+const BLANK: usize = 19;
+/// The list's frame box (FUN_140322730 → FUN_1403006f0: appear, idle,
+/// close).
+const LIST_FRAME: [usize; 3] = [82, 83, 84];
+/// The list's scroll bar (FUN_1402fa930, table 0x1405ba538, by part: in,
+/// idle, out): the track, then on it the thumb's top, middle and bottom.
+const SCROLL: [[usize; 3]; 4] = [[55, 56, 57], [61, 62, 63], [58, 59, 60], [64, 65, 66]];
+/// Row pitches: each entry group's TextPositionX (79: 26, 86: 60).
+const TOP_PITCH: f32 = 26.;
+const CARD_PITCH: f32 = 60.;
 const TEXT_SIZE: f32 = 15.;
 /// Centre of the message window's box (its parts span -191..194 and
 /// -91..95 around the group's translation, 256, 192).
 const DIALOG_AT: [f32; 2] = [257.5, 194.];
 /// The size the font's widths are given for (`sprite_player`).
 const FONT_REFERENCE: f32 = 18.;
-const CARD_TEXT_SIZE: f32 = 13.;
+const CARD_TEXT_SIZE: f32 = 14.;
 /// Card text slots (x, y, align) from table 0x1405bbbd0: level, munny,
-/// difficulty, place, time, message.
+/// difficulty, place, time, message. They are measured from the card row's
+/// context (the number circle, (40, 99) in the card group).
 const CARD_TEXT: [(f32, f32, u8); 6] = [
     (120., -14., 0),
     (300., -14., 1),
@@ -127,6 +167,8 @@ const WORLD_ICON: [usize; 19] = [
 const BACKGROUND: [usize; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 /// Icon group a world with the "final" flag shows.
 const FINAL_ICON: usize = 20;
+/// The slot number, centred in its circle.
+const NUMBER_AT: (f32, f32, u8) = (10., -1., 2);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shown {
@@ -163,7 +205,19 @@ pub struct FileMenu {
     dialog_seq: Sequence,
     widths: Vec<u8>,
     help: Option<Id>,
+    help_offset: [f32; 2],
     frames: u32,
+    glove: Option<Id>,
+    light: LightCur,
+    tab_light: Option<Id>,
+    list_frame: Option<Id>,
+    scrollbar: Vec<Id>,
+    /// The munny and time panels with their digits (save point and ending
+    /// only), and the place name.
+    panels: Option<[Id; 2]>,
+    munny_digits: Vec<Player>,
+    time_digits: Vec<Player>,
+    place: Option<Vec<u8>>,
 }
 
 struct Card {
@@ -213,7 +267,17 @@ impl FileMenu {
             dialog_seq: layout.sequences[0].clone(),
             widths,
             help: None,
+            help_offset: [0.; 2],
             frames: 0,
+            glove: None,
+            light: LightCur::default(),
+            tab_light: None,
+            list_frame: None,
+            scrollbar: Vec::new(),
+            panels: None,
+            munny_digits: Vec::new(),
+            time_digits: Vec::new(),
+            place: None,
         }
     }
 
@@ -231,15 +295,32 @@ impl FileMenu {
         t
     }
 
+    /// A list row's label: white, at the row's context like the camp's.
+    fn label(bytes: Vec<u8>) -> Text {
+        let mut t = Text::new(bytes, TEXT_SIZE);
+        t.group_position = false;
+        t
+    }
+
+    /// The save point and ending show the place, munny and time; the
+    /// title's Load list does not.
+    fn has_panels(&self) -> bool {
+        !matches!(self.menu.kind(), save::menu::Kind::Title)
+    }
+
     fn clear(&mut self) {
         for id in self
             .top_rows
             .drain(..)
             .chain(self.tab.take())
-            .chain(self.help.take())
+            .chain(self.tab_light.take())
+            .chain(self.glove.take())
+            .chain(self.list_frame.take())
+            .chain(self.scrollbar.drain(..))
         {
             self.s0.kill(id);
         }
+        self.light.kill(&mut self.s0);
         for c in self.cards.drain(..) {
             self.s0.kill(c.row);
             self.s1.kill(c.picture);
@@ -278,6 +359,9 @@ impl FileMenu {
         }
         self.menu.tick(backend);
         let events = self.menu.take_events();
+        if self.panels.is_none() && self.has_panels() && !self.closing {
+            self.build_panels(&layout.sequences[0], backend);
+        }
         self.sync(layout);
         self.frame.update(layout, 1.);
         self.s0.update(&layout.sequences[0]);
@@ -285,7 +369,44 @@ impl FileMenu {
         self.s2.update(&layout.sequences[2]);
         self.s3.update(&self.dialog_seq);
         self.s4.update(&layout.sequences[2]);
+        self.place_help(layout);
+        self.place_lights(&layout.sequences[0]);
+        self.place_cards();
         events
+    }
+
+    /// FUN_1402eb150's panels for a save point (and the ending): munny and
+    /// time from the live state, and the place name.
+    fn build_panels(&mut self, seq0: &Sequence, backend: &mut dyn Backend) {
+        let s = Summary::of(&backend.capture());
+        let munny = self.s0.create(
+            seq0,
+            PRIO_PANEL,
+            0,
+            MUNNY_PANEL[0],
+            Some(MUNNY_PANEL[1]),
+            None,
+        );
+        let time = self.s0.create(
+            seq0,
+            PRIO_PANEL,
+            0,
+            TIME_PANEL[0],
+            Some(TIME_PANEL[1]),
+            None,
+        );
+        self.panels = Some([munny, time]);
+        self.munny_digits = digits(seq0, &munny_groups(s.munny));
+        self.time_digits = digits(seq0, &time_groups(s.frames));
+        self.place = Some(match self.menu.kind() {
+            save::menu::Kind::Ending => self.texts.message(ENDING_PLACE),
+            _ => self
+                .texts
+                .places
+                .get(&(s.world, s.area))
+                .cloned()
+                .unwrap_or_else(|| self.texts.unknown_place.clone()),
+        });
     }
 
     /// Start the close animation (the exit scene) and finish when done.
@@ -300,8 +421,25 @@ impl FileMenu {
             for c in &self.cards {
                 self.s0.close(seq0, c.row, CARD[1]);
             }
-            if let Some(t) = self.tab {
-                self.s0.close(seq0, t, TAB[1]);
+            let closing = [
+                (self.tab, TAB[1]),
+                (self.tab_light, LIGHT[2]),
+                (self.glove, GLOVE[2]),
+                (self.light.id, LIGHT[2]),
+                (self.help, HELP[1]),
+                (self.list_frame, LIST_FRAME[2]),
+                (self.panels.map(|p| p[0]), MUNNY_PANEL[2]),
+                (self.panels.map(|p| p[1]), TIME_PANEL[2]),
+            ];
+            let bar = self
+                .scrollbar
+                .iter()
+                .zip(SCROLL)
+                .map(|(&id, g)| (Some(id), g[2]));
+            for (id, group) in closing.into_iter().chain(bar.collect::<Vec<_>>()) {
+                if let Some(id) = id.filter(|&i| self.s0.alive(i)) {
+                    self.s0.close(seq0, id, group);
+                }
             }
         }
     }
@@ -344,17 +482,22 @@ impl FileMenu {
             Shown::Top => {
                 if let Some((rows, cursor)) = top {
                     self.top_rows_sync(seq0, rows.len(), cursor);
-                    self.set_help(seq0, rows.get(cursor).map(|r| r.1));
                 }
             }
             Shown::List(p) => {
                 let _ = list;
                 self.list_sync(layout, p);
-                let help = self.menu.help();
-                self.set_help(seq0, help);
             }
             Shown::None => {}
         }
+        // FUN_1402eb620: the help follows the screen; a question hides it.
+        let help = if dialog.is_some() {
+            None
+        } else {
+            self.menu.help()
+        };
+        self.set_help(seq0, help);
+        self.driver(seq0);
         if dialog_key != self.dialog_key {
             self.clear_dialog();
             self.dialog_key = dialog_key;
@@ -367,47 +510,150 @@ impl FileMenu {
         }
     }
 
+    /// FUN_1402fa1d0: a live help swaps its text (and fades in again if it
+    /// was fading out); otherwise it is made on the layout element with
+    /// that element's (LightPositionX, TextPositionY). FUN_1402fa720 fades
+    /// it out (G77).
     fn set_help(&mut self, seq0: &Sequence, id: Option<u32>) {
-        let bytes = id.map(|i| self.texts.message(i)).unwrap_or_default();
-        match self.help {
-            Some(h) => {
-                self.s0.get_mut(h).text = Some(Self::text(bytes, TEXT_SIZE, 0));
+        let Some(id) = id else {
+            if let Some(h) = self.help.take()
+                && self.s0.alive(h)
+            {
+                self.s0.close(seq0, h, HELP[1]);
             }
-            None => {
-                let h = self.s0.create(
-                    seq0,
-                    PRIO_TAB,
-                    0,
-                    22,
-                    None,
-                    Some(Self::text(bytes, TEXT_SIZE, 0)),
-                );
-                self.s0.get_mut(h).hidden = true;
-                let mut t = Self::text(Vec::new(), TEXT_SIZE, 0);
-                t.group_position = true;
-                self.s0.get_mut(h).text = Some(t);
-                self.help = Some(h);
+            return;
+        };
+        let bytes = self.texts.message(id);
+        if let Some(h) = self.help
+            && self.s0.alive(h)
+        {
+            let s = self.s0.get_mut(h);
+            if let Some(t) = s.text.as_mut()
+                && t.bytes != bytes
+            {
+                t.bytes = bytes;
+            }
+            if self.s0.get(h).player.group != HELP[0] {
+                self.s0.set(seq0, h, HELP[0], None);
+            }
+            return;
+        }
+        let mut t = Text::new(bytes, seq0.groups[HELP[0]].text_scale as f32);
+        t.colour = match self.menu.kind() {
+            save::menu::Kind::Title => HELP_LOAD_COLOUR,
+            _ => HELP_SAVE_COLOUR,
+        };
+        let h = self.s0.create(seq0, PRIO_TAB, 0, HELP[0], None, Some(t));
+        let g = &seq0.groups[HELP_PARENTS[1]];
+        self.help_offset = [g.light_position_x as f32, g.text_position_y as f32];
+        self.help = Some(h);
+    }
+
+    /// The help's parent is the layout element of the current scene: its
+    /// context, with its alpha as the colour multiplier (0x200|0x400).
+    fn place_help(&mut self, layout: &Layout) {
+        let Some(h) = self.help.filter(|&h| self.s0.alive(h)) else {
+            return;
+        };
+        let found = HELP_PARENTS
+            .iter()
+            .find_map(|&g| crate::world_map_menu::anchor(layout, &self.frame, g));
+        let Some(a) = found else { return };
+        let s = self.s0.get_mut(h);
+        s.base = a.at;
+        s.offset = self.help_offset;
+        s.multiplier = [1., 1., 1., a.color[3]];
+    }
+
+    /// The rows the hand and LightCur follow: the top rows or the cards.
+    fn cursor_row(&self) -> Option<Id> {
+        match self.shown {
+            Shown::Top => self.top_rows.get(self.top_cursor).copied(),
+            Shown::List(_) => self.cards.get(self.menu.cursor.row).map(|c| c.row),
+            Shown::None => None,
+        }
+        .filter(|&r| self.s0.alive(r))
+    }
+
+    /// The hand on the cursor row and the LightCur (as the camp's driver,
+    /// FUN_140303cd0).
+    fn driver(&mut self, seq0: &Sequence) {
+        let Some(row) = self.cursor_row() else {
+            return;
+        };
+        match self.glove {
+            Some(g) if self.s0.alive(g) => self.s0.get_mut(g).parent = Some(row),
+            _ => {
+                let g = self
+                    .s0
+                    .create(seq0, PRIO_LIGHT, 0, GLOVE[0], Some(GLOVE[1]), None);
+                self.s0.get_mut(g).parent = Some(row);
+                self.glove = Some(g);
+            }
+        }
+        if self.light.id.is_none_or(|l| !self.s0.alive(l)) {
+            let l = self
+                .s0
+                .create(seq0, PRIO_LIGHT, 0, LIGHT[0], Some(LIGHT[1]), None);
+            self.light = LightCur::new(l);
+        }
+    }
+
+    /// A row's light point: its context + its group's (LightPositionX,
+    /// TextPositionY).
+    fn light_point(&self, seq0: &Sequence, id: Id) -> [f32; 2] {
+        let c = self.s0.context(id);
+        let g = &seq0.groups[self.s0.get(id).player.group];
+        [
+            c[0] + g.light_position_x as f32,
+            c[1] + g.text_position_y as f32,
+        ]
+    }
+
+    /// After the sprite update: the LightCur glides to the cursor row, the
+    /// tab's orb sits on the tab.
+    fn place_lights(&mut self, seq0: &Sequence) {
+        if self.light.id.is_some_and(|l| self.s0.alive(l))
+            && let Some(row) = self.cursor_row()
+        {
+            let t = self.light_point(seq0, row);
+            self.light.place(&mut self.s0, t);
+        }
+        if let (Some(tab), Some(l)) = (self.tab, self.tab_light)
+            && self.s0.alive(tab)
+            && self.s0.alive(l)
+        {
+            let t = self.light_point(seq0, tab);
+            self.s0.get_mut(l).base = t;
+        }
+    }
+
+    /// The card pictures, icons and texts follow their row's context and
+    /// alpha (they are the row's children, +0x1e0).
+    fn place_cards(&mut self) {
+        for c in &self.cards {
+            if !self.s0.alive(c.row) {
+                continue;
+            }
+            let at = self.s0.context(c.row);
+            let a = self.s0.child_alpha(c.row);
+            let follow = |s: &mut crate::sprite_player::Sprite| {
+                s.base = [0., 0.];
+                s.offset = at;
+                s.multiplier = [1., 1., 1., a];
+            };
+            follow(self.s1.get_mut(c.picture));
+            for &id in std::iter::once(&c.icon).chain(&c.texts) {
+                follow(self.s2.get_mut(id));
             }
         }
     }
 
+    /// The top rows (entry table 0x1405ba580). This screen has no tab.
     fn build_top(&mut self, seq0: &Sequence, cursor: usize) {
-        let label = match self.menu.kind() {
-            save::menu::Kind::Title => message::LOAD,
-            save::menu::Kind::SavePoint { .. } | save::menu::Kind::Ending => message::SAVE,
-        };
-        let tab = self.s0.create(
-            seq0,
-            PRIO_TAB,
-            0,
-            TAB[0],
-            Some(TAB[2]),
-            Some(Self::text(self.texts.message(label), TEXT_SIZE, 0)),
-        );
-        self.tab = Some(tab);
         let rows = self.menu.top_rows();
         for (i, (label, _)) in rows.iter().enumerate() {
-            let text = self.row_text(self.texts.message(*label), seq0, TOP_ROW[0]);
+            let text = Self::label(self.texts.message(*label));
             let queued = if i == cursor { TOP_ROW[3] } else { TOP_ROW[2] };
             let id = self
                 .s0
@@ -427,6 +673,7 @@ impl FileMenu {
             self.s0.set(seq0, id, group, None);
         }
         self.top_cursor = cursor;
+        self.light.retarget();
     }
 
     fn build_list(&mut self, layout: &data::menu_layout::Layout, purpose: Purpose) {
@@ -441,9 +688,25 @@ impl FileMenu {
             0,
             TAB[0],
             Some(TAB[2]),
-            Some(Self::text(self.texts.message(label), TEXT_SIZE, 0)),
+            Some(Self::label(self.texts.message(label))),
         );
         self.tab = Some(tab);
+        let l = self
+            .s0
+            .create(seq0, PRIO_TAB + 1, 0, LIGHT[0], Some(LIGHT[1]), None);
+        self.tab_light = Some(l);
+        let f = self
+            .s0
+            .create(seq0, PRIO_ROWS, 0, LIST_FRAME[0], Some(LIST_FRAME[1]), None);
+        self.list_frame = Some(f);
+        for (k, g) in SCROLL.iter().enumerate() {
+            let s = self.s0.create(seq0, PRIO_ROWS, 0, g[0], Some(g[1]), None);
+            if let Some(&track) = self.scrollbar.first().filter(|_| k > 0) {
+                self.s0.attach(s, track);
+                self.s0.get_mut(s).die_with_parent = true;
+            }
+            self.scrollbar.push(s);
+        }
         for i in 0..ROWS {
             let row = self
                 .s0
@@ -473,6 +736,7 @@ impl FileMenu {
         let start = self.menu.window_start();
         let seq0 = &layout.sequences[0];
         // Rows idle or selected.
+        let mut moved = false;
         for (i, c) in self.cards.iter().enumerate() {
             let group = if i == cursor.row { CARD[3] } else { CARD[2] };
             if self.s0.get(c.row).player.group != group
@@ -480,8 +744,13 @@ impl FileMenu {
                 && self.s0.get(c.row).player.group != CARD[0]
             {
                 self.s0.set(seq0, c.row, group, None);
+                moved = true;
             }
         }
+        if moved {
+            self.light.retarget();
+        }
+        self.place_scrollbar(seq0, start);
         // Contents once per window position, slot and slot-list change
         // (a save or a delete rewrites a card).
         let key = start * 1000 + cursor.slot;
@@ -495,7 +764,6 @@ impl FileMenu {
         let seq2 = &layout.sequences[2];
         for i in 0..ROWS {
             let slot = (start + i) % SLOT_COUNT;
-            let base = [0., CARD_ORIGIN_Y + CARD_PITCH * i as f32];
             // Drop the old text sprites.
             for t in std::mem::take(&mut self.cards[i].texts) {
                 self.s2.kill(t);
@@ -504,19 +772,38 @@ impl FileMenu {
             let card = &self.cards[i];
             self.s1.set(seq1, card.picture, bg, None);
             self.s2.set(seq2, card.icon, icon, None);
-            self.s1.get_mut(card.picture).base = [0., 0.];
-            self.s1.get_mut(card.picture).offset = base;
-            self.s2.get_mut(card.icon).offset = base;
             let mut ids = Vec::new();
             for (bytes, (x, y, align)) in texts {
-                let mut t = Self::text(bytes, CARD_TEXT_SIZE, align);
+                let mut t = Text::new(bytes, CARD_TEXT_SIZE);
+                t.align = align;
+                t.group_position = false;
+                t.colour = ORANGE;
                 t.offset = [x, y];
                 let id = self.s2.create(seq2, PRIO_CARD_TEXT, 2, 0, None, Some(t));
-                self.s2.get_mut(id).offset = base;
                 ids.push(id);
             }
             self.cards[i].texts = ids;
         }
+        self.place_cards();
+    }
+
+    /// FUN_1402facd0: the thumb's length and place for 99 slots shown four
+    /// at a time.
+    fn place_scrollbar(&mut self, seq0: &Sequence, start: usize) {
+        let &[_, top, middle, bottom] = self.scrollbar.as_slice() else {
+            return;
+        };
+        let total = SLOT_COUNT;
+        let length = seq0.groups[SCROLL[0][0]].text_scale as f32;
+        let t = seq0.groups[SCROLL[2][0]].text_scale as f32;
+        let scale = ROWS as f32 / total as f32 * length / t;
+        let y = ((length / total as f32) * start.min(total - ROWS) as f32) as i32 as f32;
+        let thumb = (t * scale) as i32 as f32;
+        self.s0.get_mut(top).offset = [0., y];
+        let m = self.s0.get_mut(middle);
+        m.offset = [0., y];
+        m.scale = [1., scale];
+        self.s0.get_mut(bottom).offset = [0., y + thumb];
     }
 
     /// FUN_140323250 for one slot: picture group, icon group and the text
@@ -528,7 +815,7 @@ impl FileMenu {
         purpose: Purpose,
     ) -> (usize, usize, Vec<(Vec<u8>, (f32, f32, u8))>) {
         let number = encode_number(&format!("{:02}", slot + 1));
-        let mut out = vec![(number, (50., -8., 2))];
+        let mut out = vec![(number, NUMBER_AT)];
         let Some(card) = self.menu.slots().get(slot) else {
             return (0, 0, out);
         };
@@ -662,12 +949,128 @@ impl FileMenu {
         for b in menu_screen::draw(menu, &self.frame, [0, 0]) {
             art.push((b.image, b.quads));
         }
+        let seq0 = &layout.sequences[0];
         let mut sheets = Vec::new();
         sheets.extend(self.s1.draw(&layout.sequences[1], font));
-        sheets.extend(self.s0.draw(&layout.sequences[0], font));
+        sheets.extend(self.s0.draw_where(seq0, font, |p| p < PRIO_ROWS));
+        sheets.push((Sheet::Art(0), self.digit_quads(seq0)));
+        sheets.extend(self.place_quads(layout, font));
+        sheets.extend(self.s0.draw_where(seq0, font, |p| p >= PRIO_ROWS));
         sheets.extend(self.s2.draw(&layout.sequences[2], font));
         sheets.extend(self.s3.draw(&self.dialog_seq, font));
         sheets.extend(self.s4.draw(&layout.sequences[2], font));
         Draw { art, sheets }
     }
+
+    /// Tz::MultiSeq: from the panel's context + (LightPositionX,
+    /// TextPositionY), each digit at the cursor, which then moves left by
+    /// its group's TextPositionX; alpha follows the panel (0x200|0x400).
+    fn digit_quads(&self, seq0: &Sequence) -> Vec<Quad> {
+        let mut out = Vec::new();
+        let Some(panels) = self.panels else {
+            return out;
+        };
+        for (panel, players) in panels
+            .into_iter()
+            .zip([&self.munny_digits, &self.time_digits])
+        {
+            let s = self.s0.get(panel);
+            if s.dead {
+                continue;
+            }
+            let g = &seq0.groups[s.player.group];
+            let c = self.s0.context(panel);
+            let mut x = c[0] + g.light_position_x as f32;
+            let y = c[1] + g.text_position_y as f32;
+            let m = Modifiers {
+                color: [1., 1., 1., s.ctx_color[3]],
+                ..Modifiers::default()
+            };
+            for p in players {
+                out.extend(seq0.quads(p, [x, y], &m));
+                x -= seq0.groups[p.group].text_position_x as f32;
+            }
+        }
+        out
+    }
+
+    /// Tz::LayMsg: the place name on its layout element, right-aligned.
+    fn place_quads(
+        &self,
+        layout: &Layout,
+        font: &crate::field_command_menu::Font,
+    ) -> Vec<(Sheet, Vec<Quad>)> {
+        let Some(name) = self.place.as_ref() else {
+            return Vec::new();
+        };
+        let Some(a) = PLACE_PARENTS
+            .iter()
+            .find_map(|&g| crate::world_map_menu::anchor(layout, &self.frame, g))
+        else {
+            return Vec::new();
+        };
+        let g = &layout.sequences[a.sequence].groups[a.group];
+        let mut rgba = color(ORANGE);
+        rgba[3] *= a.color[3];
+        let q = sprite_player::text_quads(
+            name,
+            [
+                a.at[0] + g.light_position_x as f32,
+                a.at[1] + g.text_position_y as f32,
+            ],
+            TEXT_SIZE,
+            1,
+            g.ui_padding as f32,
+            rgba,
+            true,
+            font,
+        );
+        let mut out = vec![(Sheet::Font, q.glyphs)];
+        if !q.icons.is_empty() {
+            out.push((Sheet::Icon, q.icons));
+        }
+        out
+    }
+}
+
+/// Munny digit groups, ones first: blanks after the first leading zero
+/// except the ones digit; 6 slots.
+fn munny_groups(value: u32) -> Vec<usize> {
+    let mut v = value % 1_000_000;
+    (0..6)
+        .map(|k| {
+            let g = if k == 0 || v > 0 {
+                MUNNY_DIGIT + (v % 10) as usize
+            } else {
+                BLANK
+            };
+            v /= 10;
+            g
+        })
+        .collect()
+}
+
+/// Clock groups (h = t/216000, m = t%216000/3600): minute ones and tens,
+/// the colon, then up to 3 hour digits; 9 slots.
+fn time_groups(frames: u32) -> Vec<usize> {
+    let minutes = frames % 216_000 / 3600;
+    let mut g = vec![
+        TIME_DIGIT + (minutes % 10) as usize,
+        TIME_DIGIT + (minutes / 10) as usize,
+        COLON,
+    ];
+    let mut h = frames / 216_000;
+    for k in 0..3 {
+        if k > 0 && h == 0 {
+            break;
+        }
+        g.push(TIME_DIGIT + (h % 10) as usize);
+        h /= 10;
+    }
+    g.resize(9, BLANK);
+    g
+}
+
+fn digits(seq: &Sequence, groups: &[usize]) -> Vec<Player> {
+    groups.iter().map(|&g| Player::new(seq, g)).collect()
 }

@@ -278,7 +278,12 @@ impl Menu {
                     })
                     .map_or(0, |(i, _)| i)
             });
-        self.cursor = Cursor { slot, row: 0 };
+        // FUN_1402f8c90: the first four slots open with the window at the
+        // top; a later slot opens on the bottom row.
+        self.cursor = Cursor {
+            slot,
+            row: slot.min(ROWS - 1),
+        };
     }
 
     pub fn kind(&self) -> Kind {
@@ -407,16 +412,34 @@ impl Menu {
         }
     }
 
+    /// FUN_1402f78d0: the cursor walks the four rows and the window moves
+    /// only past the top or bottom row. The window never wraps on its own:
+    /// one step past the last slot returns to slot 1 on the top row, and one
+    /// step before slot 1 goes to the last slot on the bottom row. A page
+    /// moves the window by four and stops at either end.
     fn step_cursor(&mut self, delta: isize) {
-        let n = SLOT_COUNT as isize;
-        let slot = (self.cursor.slot as isize + delta).rem_euclid(n) as usize;
-        let row = (self.cursor.row as isize + delta).clamp(0, ROWS as isize - 1) as usize;
-        self.cursor = Cursor { slot, row };
+        let last = (SLOT_COUNT - ROWS) as isize;
+        let rows = ROWS as isize;
+        let mut row = self.cursor.row as isize;
+        let mut window = self.cursor.slot as isize - row;
+        match delta {
+            1 if row < rows - 1 => row += 1,
+            1 if window < last => window += 1,
+            1 => (window, row) = (0, 0),
+            -1 if row > 0 => row -= 1,
+            -1 if window > 0 => window -= 1,
+            -1 => (window, row) = (last, rows - 1),
+            d => window = (window + d).clamp(0, last),
+        }
+        self.cursor = Cursor {
+            slot: (window + row) as usize,
+            row: row as usize,
+        };
     }
 
     /// The first slot shown in the four-row window.
     pub fn window_start(&self) -> usize {
-        (self.cursor.slot + SLOT_COUNT - self.cursor.row) % SLOT_COUNT
+        self.cursor.slot - self.cursor.row
     }
 
     /// One press. Timed screens advance with [`Menu::tick`].
