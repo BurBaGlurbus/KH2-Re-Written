@@ -6,7 +6,7 @@ this change, built and checked in a private export of HEAD. Source: the selected
 15194255, validated at each run; the install was only read. Plain Ghidra 12.1.4, headless, read-only
 project copy.
 
-Private evidence (outside the checkout): `C:\Users\ANIMA\kh2-cmk\` (`mickey-spec.md`, decompiles
+Private evidence (outside the checkout): `%USERPROFILE%\kh2-cmk\` (`mickey-spec.md`, decompiles
 `out\m1`..`out\m6`, `out\vt2`, mission flags from the `msn_flags` probe, runs `run-al03b`,
 `run-al03c` and their `.jsonl` logs).
 

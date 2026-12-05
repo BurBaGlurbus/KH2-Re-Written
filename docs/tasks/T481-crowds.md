@@ -5,7 +5,7 @@ objects and battle presentation (P19/P24 work); no gameplay gate moves. Build: l
 change, built in a private export of HEAD. Source: the selected Steam KH2FM build 15194255, validated at
 each run; the install was only read. Plain Ghidra 12.1.4, headless, read-only project copy.
 
-Private evidence (outside the checkout): `C:\Users\ANIMA\kh2-cmk\` (`crowd-spec.md`, decompiles
+Private evidence (outside the checkout): `%USERPROFILE%\kh2-cmk\` (`crowd-spec.md`, decompiles
 `out\vt1`, `out\d1`..`out\d4`, spawn scan `scan.txt`, runs `run-hb17*`, `run-mu07*`).
 
 ## What the executable does

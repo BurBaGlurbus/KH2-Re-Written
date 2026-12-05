@@ -9,7 +9,7 @@ only, through the usual bound and verified session.
 
 All of this is rewrite design: the original has no mods. Nothing here is a claim about the original's behaviour.
 
-Private evidence, outside Git: `C:\Users\ANIMA\kh2-mods-out\` (`run-title.sh`, the test mods folders `mods`,
+Private evidence, outside Git: `%USERPROFILE%\kh2-mods-out\` (`run-title.sh`, the test mods folders `mods`,
 `mods-many`, `mods-empty`, `mods-orig`, `mods-bad`, the capture sets `base`, `ui1`-`ui3`, `many`, `empty`,
 `orig`, `bad`, `final`, `idle`, their `.err` output and logs).
 

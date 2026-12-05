@@ -11,7 +11,7 @@ by a mod the player turned on. Prerequisites: T734. Build identity: `wt/openkh-m
 `OpenKh.Patcher/PatcherProcessor.cs` (`PatchAreaDataScript`, `PatchBdscript`, `CreateImageImd`,
 `PatchImageImz`, the `fac` arm), `docs/tool/GUI.ModsManager/creatingMods.md`.
 
-Private evidence, outside Git: `C:\Users\ANIMA\kh2-mods-out\` (`dump-ard`, `dump-ard2`: the entries of 48 areas;
+Private evidence, outside Git: `%USERPROFILE%\kh2-mods-out\` (`dump-ard`, `dump-ard2`: the entries of 48 areas;
 `dump-obj`: 19 enemy models; `dump-files`, `dump-files3`: `70landing.bar`, `10font.bar`, `menu/us/title.2ld`).
 
 ## Changes

@@ -6,7 +6,7 @@ this change, built in a private export of HEAD (the shared folder held other ses
 work). Source: the selected Steam KH2FM build 15194255, validated at each run; the install was only
 read. Plain Ghidra 12.1.4, headless, read-only project copy; no Ghidra MCP.
 
-Private evidence (outside the checkout): `C:\Users\ANIMA\kh2-cmk\` (decompiles `out\d1`..`out\d4`,
+Private evidence (outside the checkout): `%USERPROFILE%\kh2-cmk\` (decompiles `out\d1`..`out\d4`,
 the spawn scan `scan.txt`, runs `run-hb08b` and `hb08b.jsonl`).
 
 ## What the executable does

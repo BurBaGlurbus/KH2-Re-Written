@@ -6,7 +6,7 @@ every mode measured, GPU skinning of the remaining CPU-skinned models ("Yes, mov
 functions split by hand, and the world map's loading screen held until its shaders are ready ("Yes, hold the
 loading screen"). Gate: P30 maintenance and performance engineering; no gameplay gate moves. Prerequisites: T230,
 T312, T316, T427, T430, T431 (the earlier speed passes), T433 (the one-window host), T614 (character shadows).
-Build: worktree `C:\Users\ANIMA\kh2-refactor-wt`, branch `refactor/readability-speed`, rebased onto local `main`
+Build: worktree `%USERPROFILE%\kh2-refactor-wt`, branch `refactor/readability-speed`, rebased onto local `main`
 `d3937e2d` (T630), package 0.1.2, Rust 1.99.0 Windows MSVC, Bevy 0.19.1. Source: the selected Steam KH2FM build,
 validated at each run; the install was only read. Not merged and not pushed: burba holds the merge.
 

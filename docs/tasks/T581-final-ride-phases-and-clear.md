@@ -4,7 +4,7 @@ Owner Claude, 2026-11-11, requested by burba in the project thread (issue #171, 
 KH2FM), briefed by the coordinator to resume the stopped session's worktree. Gate: development of the final ride
 (issue #171); no final gate is inferred. Prerequisites: T490 (minigame crate, `MG_EHSidecar` ride, vehicle deck),
 T140 (game over), T206 / T317 (boss fights, mission scripts). Build identity: worktree branch `wt/dragon-ride`
-(`C:\Users\ANIMA\kh2-dragon-wt`) on `39294601`, package 0.1.2, not merged into `main` and not pushed by the
+(`%USERPROFILE%\kh2-dragon-wt`) on `39294601`, package 0.1.2, not merged into `main` and not pushed by the
 coordinator's order. Source: the selected Steam KH2FM install, read only and validated by the room on every run (its
 log reports the source as `quarantined_unqualified`, as for earlier rooms); no other build was used.
 

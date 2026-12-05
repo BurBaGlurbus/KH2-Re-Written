@@ -8,7 +8,7 @@ owner's Steam KH2FM, read only. Primary source: OpenKH at `41ac7b5fc542e92aa56b6
 `OpenKh.Egs/EgsTools.cs` (`Patch`, `AddFile`, `ReplaceFile`, `ReplaceRemasteredAssets`, `SDasset` with `BAR`,
 `RAW`, `PAX`, `TM2`, `IMD`, `IMZ`), `OpenKh.Common/StreamExtensions.cs` (reads past the end give zeros).
 
-Private evidence, outside Git: `C:\Users\ANIMA\kh2-mods-out\` (`mod-check-1.txt` .. `mod-check-3.txt`,
+Private evidence, outside Git: `%USERPROFILE%\kh2-mods-out\` (`mod-check-1.txt` .. `mod-check-3.txt`,
 `hd-scan-paths.txt`, `hd-scan-2.txt`, captures `ta-hb6`).
 
 ## What was missing, for every mod

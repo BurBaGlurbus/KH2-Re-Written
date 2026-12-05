@@ -9,7 +9,7 @@ Source: the owner's Steam KH2FM (Steam build 15194255), read only. Blender 5.1.2
 
 Private evidence, outside Git: the session's scratch folder (`models/`, `anim/`: synthetic test models, Sora's
 exported rig and the spin clip in `.glb/.fbx/.blend`; `mods-*`: Studio scripts' projects; `shots/`, `before/`,
-`after/`: Studio pictures) and `C:\Users\ANIMA\kh2-mods-out\` (`imp-gear`, `anim-clip`, `anim2-clip`,
+`after/`: Studio pictures) and `%USERPROFILE%\kh2-mods-out\` (`imp-gear`, `anim-clip`, `anim2-clip`,
 `anim2-plain`, `anim3-blend`, `combo-spell`: test-room captures, `.jsonl` logs and `.err`).
 
 The work's commits are titled T750 (5c004fe3..03a9f0b4); the number was taken by another branch's record

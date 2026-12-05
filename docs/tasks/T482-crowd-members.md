@@ -6,7 +6,7 @@ Follows T481. Gate: field objects and battle (P19/P24 work); no gameplay gate mo
 held other sessions' unfinished work). Source: the selected Steam KH2FM build 15194255, validated at
 each run; the install was only read. Plain Ghidra 12.1.4, headless, read-only project copy.
 
-Private evidence (outside the checkout): `C:\Users\ANIMA\kh2-cmk\` (`crowd-spec.md`, decompiles
+Private evidence (outside the checkout): `%USERPROFILE%\kh2-cmk\` (`crowd-spec.md`, decompiles
 `out\d3`, `out\d5`..`out\d7`, constants `out\k2.txt`, `out\k3.txt`, runs `run-hb17f`, `run-hb17j` and
 their `.jsonl` logs).
 

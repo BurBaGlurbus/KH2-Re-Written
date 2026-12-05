@@ -12,7 +12,7 @@ Source: the owner's Steam KH2FM (Steam build 15194255), read only.
 
 Private evidence, outside Git: the session's scratch folder (`mods-a`, `mods-b`: synthetic mods folders made by the
 Studio's script; `shots`: the program's pictures; `game-hp`, `game-enemy`: the proof mods) and
-`C:\Users\ANIMA\kh2-mods-out\flow-base`, `flow-hp`, `flow-enemy` (captures, `.jsonl` logs and `.err` of the three
+`%USERPROFILE%\kh2-mods-out\flow-base`, `flow-hp`, `flow-enemy` (captures, `.jsonl` logs and `.err` of the three
 test-room runs).
 
 ## Changes

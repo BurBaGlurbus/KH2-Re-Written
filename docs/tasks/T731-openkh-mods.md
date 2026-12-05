@@ -13,7 +13,7 @@ Rewrite design; the mod format is OpenKH's. Primary source: OpenKH at commit
 examples in `docs/tool/GUI.ModsManager/creatingMods.md`. No OpenKH code or mod is in this repository; NOTICE names
 what was followed.
 
-Private evidence, outside Git: `C:\Users\ANIMA\kh2-mods-out\` (`openkh-src` the clone, `openkh-test-src` and
+Private evidence, outside Git: `%USERPROFILE%\kh2-mods-out\` (`openkh-src` the clone, `openkh-test-src` and
 `mods-openkh` a test mod written for this task and zipped one folder in, `mods-openkh-bad`, the capture sets
 `openkh`, `openkh2`, `openkh-bad` and their output).
 

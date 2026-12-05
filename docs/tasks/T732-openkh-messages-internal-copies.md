@@ -9,7 +9,7 @@ only. Primary source: OpenKH at `41ac7b5fc542e92aa56b6b9b89973360877a5d96` (`Ope
 `MsgSerializer.Text.cs`, `Internals/InternationalSystemEncode.cs`, `InternationalSystemDecode.cs`, `Msg.cs`;
 `OpenKh.Patcher/PatcherProcessor.cs` `PatchKh2Msg`, `CopyFile`, `PatchFile`).
 
-Private evidence, outside Git: `C:\Users\ANIMA\kh2-mods-out\` (`mods-msg`, the capture sets `msg-base`, `msg-mod`,
+Private evidence, outside Git: `%USERPROFILE%\kh2-mods-out\` (`mods-msg`, the capture sets `msg-base`, `msg-mod`,
 `msg-mod2`, `msg-heading.png`).
 
 ## Changes

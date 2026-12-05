@@ -11,7 +11,7 @@ owner's Steam KH2FM, read only. Primary source: OpenKH at `41ac7b5fc542e92aa56b6
 `OpenKh.Kh2/{Objentry,Slct,Localset,Jigsaw,Place,Soundinfo,Libretto}.cs`, `OpenKh.Kh2/Mixdata/*_LP.cs`,
 `OpenKh.Kh2/Ard/SpawnPoint.cs`, `docs/tool/GUI.ModsManager/{creatingMods,listpatch_information}.md`.
 
-Private evidence, outside Git: `C:\Users\ANIMA\kh2-mods-out\` (`dump-lists`: one installed table of every kind,
+Private evidence, outside Git: `%USERPROFILE%\kh2-mods-out\` (`dump-lists`: one installed table of every kind,
 named by kind; `dump-files2`, `dump-files3`: every world's `soundinfo` and `libretto`, `menu/us/mixdata.bar`;
 `dump-ard`, `dump-spawn`: the entries of six areas and their 77 spawn sets).
 

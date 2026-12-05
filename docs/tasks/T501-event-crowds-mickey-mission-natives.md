@@ -6,7 +6,7 @@ battle, events and game over (P19/P23/P24 work); no gameplay gate moves. Build: 
 Source: the selected Steam KH2FM build 15194255, validated at each run; the install was only
 read. Plain Ghidra 12.1.4, headless, read-only project copies.
 
-Private evidence (outside the checkout): `C:\Users\ANIMA\kh2-cmk\ea\` (`crowd\out\ce1`..`ce5`, the
+Private evidence (outside the checkout): `%USERPROFILE%\kh2-cmk\ea\` (`crowd\out\ce1`..`ce5`, the
 SeqMob and tag decompiles in `seph\out\t1`..`t6`, `mickey\out\mk1`..`mk5`, `rf1`..`rf3`, `fs1`,
 `fd1`, `natives\out\n1`, run logs `mickey\al03d.jsonl`..`al03f.jsonl`,
 `natives\zz-eh23-*.jsonl`, crowd event captures `crowd\run-*`), and the probe `ea\zz_probe.rs`.

@@ -3,7 +3,7 @@
 Owner Claude, 2026-11-06, requested by burba in the project thread ("yes do all of that", keeping #25 open to finish it). Issue #25 (`party_reset`, the fade flags). Gate: development of the story in the test room; no final gate is inferred.
 Prerequisites: T364-T368. Build identity: branch `issue-25-resets` from local `main` at `89a6d68` plus this change, package 0.1.2. Source: the selected Steam KH2FM build, validated each run; the install was only read. Plain Ghidra 12.1.4 headless on a read-only project copy.
 
-Private evidence (outside the checkout): `research\issues-20261106\out\d21` (FUN_1403a5650, FUN_1403a46e0, FUN_140154dd0, FUN_140154e20, FUN_1402e4950), `d22` (FUN_140154ee0), `d23` (FUN_140152990, FUN_140156520), `d24` (FUN_14015f770, FUN_1401561b0); `C:\Users\ANIMA\kh2-ev25\g1` (FUN_1403c04c0, FUN_1403c07e0, FUN_1403c0860, FUN_1403c2040, FUN_140400830, FUN_1403a5790); `research\issues-20261101\events\events-spec.md`, `jumps_tt.txt`; run `d1` under `%USERPROFILE%\kh2-issues-out\i25\`.
+Private evidence (outside the checkout): `research\issues-20261106\out\d21` (FUN_1403a5650, FUN_1403a46e0, FUN_140154dd0, FUN_140154e20, FUN_1402e4950), `d22` (FUN_140154ee0), `d23` (FUN_140152990, FUN_140156520), `d24` (FUN_14015f770, FUN_1401561b0); `%USERPROFILE%\kh2-ev25\g1` (FUN_1403c04c0, FUN_1403c07e0, FUN_1403c0860, FUN_1403c2040, FUN_140400830, FUN_1403a5790); `research\issues-20261101\events\events-spec.md`, `jumps_tt.txt`; run `d1` under `%USERPROFILE%\kh2-issues-out\i25\`.
 
 ## What the executable does
 

@@ -5,7 +5,7 @@ worked was the menu art one", then (22:36Z the day before) "it needs to work acr
 Branch `wt/openkh-mods`. Gate: none advanced; no game rule changes. Prerequisites: T745. Build identity:
 `wt/openkh-mods` at `55c63bea`, package 0.1.2, Rust 1.99.0. Source: the owner's Steam KH2FM, read only.
 
-The folder (`..\KH2FinalRewrite-mods\mods`, kept outside Git; copies in `C:\Users\ANIMA\kh2-mods-out\user-mods`):
+The folder (`..\KH2FinalRewrite-mods\mods`, kept outside Git; copies in `%USERPROFILE%\kh2-mods-out\user-mods`):
 `HD Original Title Screen Steam Release.kh2pcpatch`, `Chain CM.kh2pcpatch` (KHPCPatchManager), `Flowmotion And
 Shotlock For KH2 V1.7.0 ...zip` and `Kingdom Hearts II FM - Terra and Aqua Ally ...zip` (OpenKH mods).
 

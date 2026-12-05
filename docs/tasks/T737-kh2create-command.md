@@ -5,7 +5,7 @@ Ai too so they can code it easy"). Gate: none advanced; rewrite design. Prerequi
 `wt/creator-tool` at `5c98abe9`, package 0.1.2, Rust 1.99.0, development profile. Source: the owner's Steam KH2FM,
 read only (bound and verified through the launcher's settings by the command).
 
-Private evidence, outside Git: `C:\Users\ANIMA\kh2-mods-out\kit-try\` (the mod the command made, its packed
+Private evidence, outside Git: `%USERPROFILE%\kh2-mods-out\kit-try\` (the mod the command made, its packed
 `.kh2mod`), `create-2.jsonl`.
 
 ## Changes

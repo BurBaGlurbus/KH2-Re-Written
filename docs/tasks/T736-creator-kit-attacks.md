@@ -11,7 +11,7 @@ The design, what is decided and what is still a plan: `docs/creator-kit.md`. Thr
 and a command-line tool before an in-game editor; reusing animations before importing new ones; spells on the six
 existing behaviours before new behaviours); the work follows the first of each until they answer.
 
-Private evidence, outside Git: `C:\Users\ANIMA\kh2-mods-out\` (`dump-mset`: the installed `obj/P_EX100.mset` and
+Private evidence, outside Git: `%USERPROFILE%\kh2-mods-out\` (`dump-mset`: the installed `obj/P_EX100.mset` and
 `obj/W_EX010.mset` by the `file_dump` example; `mods-create/sky-test`; `growth-base.jsonl`, `create-1.jsonl`).
 
 ## What was found

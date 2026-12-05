@@ -8,7 +8,7 @@ mod the player turned on. Prerequisites: T732. Build identity: local `main` at `
 `OpenKh.Kh2/BaseTable.cs`, `OpenKh.Kh2/SystemData/{Trsr,Item,Cmd,Sklt}.cs`,
 `OpenKh.Kh2/Battle/{Fmlv,Lvup,Bons,Atkp,Plrp,Enmp,Przt,Magc,Btlv,Vtbl,Limt}.cs`.
 
-Private evidence, outside Git: `C:\Users\ANIMA\kh2-mods-out\` (`dump-files`: the entries of the installed
+Private evidence, outside Git: `%USERPROFILE%\kh2-mods-out\` (`dump-files`: the entries of the installed
 `00battle.bin` and `03system.bin` written by the `file_dump` example; `mods-list`; `growth-base.jsonl`,
 `growth-mod.jsonl`).
 

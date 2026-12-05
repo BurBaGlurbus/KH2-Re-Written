@@ -9,7 +9,7 @@ Steam KH2FM, read only, through the usual bound and verified session.
 
 All of this is rewrite design: the original has no mods.
 
-Private evidence, outside Git: `C:\Users\ANIMA\kh2-mods-out\` (`mods-packed` with a `.kh2mod` made by PowerShell's
+Private evidence, outside Git: `%USERPROFILE%\kh2-mods-out\` (`mods-packed` with a `.kh2mod` made by PowerShell's
 `Compress-Archive`, the capture sets `packed` and `packed2`, their logs; `first`, an empty folder the launcher was
 opened in once).
 

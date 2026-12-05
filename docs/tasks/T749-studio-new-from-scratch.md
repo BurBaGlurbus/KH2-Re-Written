@@ -9,7 +9,7 @@ branch `wt/creator-tool` from `efa55f88`, package 0.1.2, Rust 1.99.0. Source: th
 15194255), read only.
 
 Private evidence, outside Git: the session's scratch folder (`game-items`, `game-magic`, `game-six`, `game-combo`,
-`game-drive`: the proof mods; `mods-*`: Studio scripts' projects; `shots`) and `C:\Users\ANIMA\kh2-mods-out\`
+`game-drive`: the proof mods; `mods-*`: Studio scripts' projects; `shots`) and `%USERPROFILE%\kh2-mods-out\`
 (`items-gear`, `magic-own`, `combo-growth`, `six-limit`, `base-limit`, `six-summon`, `drive-cost`: captures,
 `.jsonl` logs and `.err` of the test-room runs).
 
