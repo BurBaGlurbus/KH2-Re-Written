@@ -12,6 +12,7 @@ It is not affiliated with or endorsed by Square Enix or Disney.
 To play it you need your own Steam copy of Kingdom Hearts HD 1.5 + 2.5 ReMIX, which the program reads at runtime.
 
 > **Status: very early.** The worlds can be explored and it works as a sandbox, but most of the game is not finished yet.
+> This is an AI-written project: the code is written with Claude Code under the owner's direction, and playtested by the owner.
 
 ## Getting started
 
@@ -43,8 +44,6 @@ How to install one, and how to make and export one from the template, is in [doc
 Made by TheGlurbus ([@BurBaGlurbus](https://github.com/BurBaGlurbus)).
 The game's file formats are read following [OpenKH](https://git.openkh.dev/).
 Everyone else whose work helped is in [CREDITS.md](CREDITS.md).
-
-This is an AI-written project: the code is written with Claude Code under the owner's direction, and playtested by the owner.
 
 ## Disclaimer
 
