@@ -14,7 +14,16 @@
 //! (0 on 4:3). FUN_14017a790 places the 80 × 80 background, the four 8-unit
 //! edges and corners; FUN_140179fe0 draws them, the picture clipped to the
 //! square and the cursor rotated by the player's heading, every piece at
-//! colour (128, 128, 128) and alpha 0x60. The picture scrolls with the
+//! colour (128, 128, 128) and alpha 0x60.
+//!
+//! The background and the frame pieces never show their colour: their
+//! packets (FUN_140179c20) set FRAME_1 to 0x00ffffff_000800d8, whose
+//! FBMSK masks red, green and blue, so they only write destination alpha
+//! (0x60 for the untextured background, PRIM 0x106; 0x60 × the texture's
+//! alpha for the pieces, PRIM 0x116, whose gold texels fade outward). The
+//! picture (PRIM 0x156) then blends with ALPHA_1 0x54, (Cs − Cd) × Ad + Cd:
+//! it shows at 0x60 inside the square and fades out over the 8-unit
+//! border, a soft dark square with no gold edge. The picture scrolls with the
 //! player within `view / 2 − 48` of its origin; past that (always, for the
 //! 96-pixel views of the shipped maps) it stays and the cursor moves.
 //! Nothing else (enemies, chests) is marked.
@@ -151,6 +160,71 @@ pub struct Radar {
     /// The player's game-world position and heading (atan2(f.x, f.z)) as
     /// last updated; `None` hides the radar.
     player: Option<([f32; 3], f32)>,
+    /// `radar.tm2`'s alpha, for the destination alpha its pieces write.
+    frame: Option<FrameAlpha>,
+}
+
+/// `radar.tm2`'s alpha plane (0..1, 0x80 = 1) and its texels per 1/16
+/// original texel.
+struct FrameAlpha {
+    alpha: Vec<f32>,
+    size: [usize; 2],
+    texel_scale: f32,
+}
+
+impl FrameAlpha {
+    /// Bilinear alpha at `uv` (1/16 original texels), clamped to the edge.
+    fn sample(&self, uv: [f32; 2]) -> f32 {
+        let [w, h] = self.size;
+        let (u, v) = (
+            uv[0] * self.texel_scale - 0.5,
+            uv[1] * self.texel_scale - 0.5,
+        );
+        let (x0, y0) = (u.floor(), v.floor());
+        let (fx, fy) = (u - x0, v - y0);
+        let at = |x: f32, y: f32| {
+            let x = (x.max(0.) as usize).min(w - 1);
+            let y = (y.max(0.) as usize).min(h - 1);
+            self.alpha[y * w + x]
+        };
+        let top = at(x0, y0) + (at(x0 + 1., y0) - at(x0, y0)) * fx;
+        let bottom = at(x0, y0 + 1.) + (at(x0 + 1., y0 + 1.) - at(x0, y0 + 1.)) * fx;
+        top + (bottom - top) * fy
+    }
+}
+
+/// The destination alpha weight (of 0x60) at `p`, relative to the square's
+/// top left: 1 over the background, the frame piece's texture alpha over
+/// the border (texture coordinates spread over the piece, then flipped).
+fn border_weight(frame: &FrameAlpha, p: [f32; 2]) -> f32 {
+    let inside = |v: f32| (8. ..=88.).contains(&v);
+    if inside(p[0] - 400.) && inside(p[1]) {
+        return 1.;
+    }
+    let Some(piece) = pieces().into_iter().find(|piece| {
+        (piece.at[0]..=piece.at[0] + piece.size[0]).contains(&p[0])
+            && (piece.at[1]..=piece.at[1] + piece.size[1]).contains(&p[1])
+    }) else {
+        return 0.;
+    };
+    let [mut u0, mut v0, mut u1, mut v1] = piece.uv.map(|v| v as f32);
+    if piece.flip & 1 != 0 {
+        std::mem::swap(&mut u0, &mut u1);
+    }
+    if piece.flip & 2 != 0 {
+        std::mem::swap(&mut v0, &mut v1);
+    }
+    let fx = (p[0] - piece.at[0]) / piece.size[0];
+    let fy = (p[1] - piece.at[1]) / piece.size[1];
+    frame.sample([u0 + (u1 - u0) * fx, v0 + (v1 - v0) * fy])
+}
+
+/// Where the picture is cut along one axis of the square (relative to its
+/// top left at `start`): the border at the original texel centres, the
+/// background in one span.
+fn cuts(start: f32) -> Vec<f32> {
+    let band = |from: f32| (0..8).map(move |k| start + from + k as f32 * 8. / 7.);
+    band(0.).chain(band(88.)).collect()
 }
 
 /// One frame piece: layout rect, uv in 1/16 texels, flip (bit 0
@@ -199,7 +273,28 @@ impl Radar {
             y: y as f32,
             whole: y,
             player: None,
+            frame: None,
         }
+    }
+
+    /// `radar.tm2` (`rgba` of `size`, `texel_scale` texels per 1/16
+    /// original texel): its alpha decides how the picture fades out over
+    /// the border. Until then the picture shows at 0x60 in the whole square.
+    pub fn set_frame(&mut self, rgba: &[u8], size: [u32; 2], texel_scale: f32) {
+        let size = size.map(|v| v as usize);
+        if size[0] == 0 || size[1] == 0 || rgba.len() < size[0] * size[1] * 4 {
+            return;
+        }
+        self.frame = Some(FrameAlpha {
+            alpha: rgba
+                .iter()
+                .skip(3)
+                .step_by(4)
+                .map(|&a| a as f32 / 255.)
+                .collect(),
+            size,
+            texel_scale,
+        });
     }
 
     /// FUN_14017a770, and the player the next draw shows (`None` hides it).
@@ -208,32 +303,15 @@ impl Radar {
         self.player = player;
     }
 
-    /// FUN_140179fe0: the frame from `frame_sheet` (radar.tm2, uv in 1/16
-    /// texels), the picture from `picture_sheet` (uv in 1/16 texels too)
-    /// clipped to the square, then the cursor.
+    /// FUN_140179fe0: the picture from `picture_sheet` (uv in 1/16 texels)
+    /// clipped to the square, weighted by the destination alpha the
+    /// background and frame pieces left (they draw no colour), then the
+    /// cursor from `frame_sheet` (radar.tm2, uv in 1/16 texels).
     pub fn draw(&self, frame_sheet: usize, picture_sheet: usize) -> Vec<Draw> {
         let Some((p, heading)) = self.player else {
             return Vec::new();
         };
         let (x, y) = (self.origin, (self.whole + TOP) as f32);
-        let mut frame = Vec::new();
-        for piece in pieces() {
-            let [l, t] = [x + piece.at[0], y + piece.at[1]];
-            let [r, b] = [l + piece.size[0], t + piece.size[1]];
-            let [mut u0, mut v0, mut u1, mut v1] = piece.uv;
-            if piece.flip & 1 != 0 {
-                std::mem::swap(&mut u0, &mut u1);
-            }
-            if piece.flip & 2 != 0 {
-                std::mem::swap(&mut v0, &mut v1);
-            }
-            frame.push(Quad {
-                corners: [[l, t], [r, t], [l, b], [r, b]],
-                uv: [u0, v0, u1, v1],
-                colors: colour(),
-                blend: 0,
-            });
-        }
         let (top_left, shift) = layout(&self.picture, p);
         let [w, h] = self.picture.size.map(|v| v as f32);
         let (l, t) = (x + top_left[0], y + top_left[1]);
@@ -258,14 +336,29 @@ impl Radar {
             colors: colour(),
             blend: 0,
         };
+        let picture = match &self.frame {
+            None => clip_quad(&map, square).into_iter().collect(),
+            Some(frame) => {
+                let (xs, ys) = (cuts(x + 400.), cuts(y));
+                let mut quads = Vec::new();
+                for (cy0, cy1) in ys.iter().zip(&ys[1..]) {
+                    for (cx0, cx1) in xs.iter().zip(&xs[1..]) {
+                        let Some(mut q) = clip_quad(&map, [*cx0, *cy0, *cx1, *cy1]) else {
+                            continue;
+                        };
+                        for (colour, corner) in q.colors.iter_mut().zip(q.corners) {
+                            let at = [corner[0] - x, corner[1] - y];
+                            colour[3] = ALPHA * border_weight(frame, at);
+                        }
+                        quads.push(q);
+                    }
+                }
+                quads
+            }
+        };
         vec![
             Draw::Quads {
-                quads: frame,
-                z: 0,
-                sheet: frame_sheet,
-            },
-            Draw::Quads {
-                quads: clip_quad(&map, square).into_iter().collect(),
+                quads: picture,
                 z: 0,
                 sheet: picture_sheet,
             },

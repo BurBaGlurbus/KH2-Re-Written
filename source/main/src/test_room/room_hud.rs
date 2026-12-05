@@ -452,7 +452,8 @@ pub fn hud_tick(
             .flatten();
         let Hud { radar, slots, .. } = &mut *hud;
         *radar = loaded.map(|l| {
-            let r = visual::radar::Radar::new(l.picture, visual::radar::WIDE_ORIGIN, slots);
+            let mut r = visual::radar::Radar::new(l.picture, visual::radar::WIDE_ORIGIN, slots);
+            r.set_frame(&l.frame.rgba, l.frame.size, l.frame.texel_scale);
             (r, l.texture, l.frame)
         });
     }
@@ -1076,7 +1077,10 @@ pub fn hud_present(
             });
         }
     }
+    // [Rewrite] The debug line: the installed game draws nothing here, so it
+    // shows only while inspection enemies from the debug menu are out.
     if !debug.visible()
+        && !gallery.actors.is_empty()
         && let Some((sheet, widths)) = menu_font.as_ref()
     {
         let font = field_command_menu::Font { widths, pad: 1 };
