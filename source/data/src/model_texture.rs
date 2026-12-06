@@ -21,6 +21,24 @@ pub struct Environment {
     pub address: [u32; 6],
     pub tex0: [u32; 12],
 }
+impl Environment {
+    /// The page's texels the environment's CLAMP register lets it read: x,
+    /// y, width, height. REGION_CLAMP (2) keeps MINU..=MAXU, REGION_REPEAT
+    /// (3) the first MINU + 1 texels (the mask); REPEAT and CLAMP read the
+    /// whole page (`visual::room::EnvRegion`, draw-01 §4.6).
+    pub fn region_crop(&self) -> [u32; 4] {
+        let [wms, wmt, minu, maxu, minv, maxv] = self.address;
+        let (w, h) = (1u32 << self.tex0[3].min(10), 1u32 << self.tex0[4].min(10));
+        let axis = |mode: u32, min: u32, max: u32, size: u32| match mode {
+            2 if max >= min && max < size => (min, max - min + 1),
+            3 if min < size => (0, min + 1),
+            _ => (0, size),
+        };
+        let (x, cw) = axis(wms, minu, maxu, w);
+        let (y, ch) = axis(wmt, minv, maxv, h);
+        [x, y, cw, ch]
+    }
+}
 #[derive(Debug, Serialize)]
 pub struct ImageView {
     pub environment_ordinal: usize,

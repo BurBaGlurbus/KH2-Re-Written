@@ -715,12 +715,9 @@ fn change_fade(game: &Game, member: usize) -> f32 {
     }
 }
 
-/// A part's colour alpha, blended below 1 and opaque at 1.
+/// A part's colour alpha, blended below 1 and alpha-tested at 1
+/// (`visual::actor_alpha`).
 fn set_alpha(mat: &mut FogMaterial, alpha: f32) {
     mat.base.base_color = mat.base.base_color.with_alpha(alpha);
-    mat.base.alpha_mode = if alpha < 1. {
-        AlphaMode::Blend
-    } else {
-        AlphaMode::Opaque
-    };
+    mat.base.alpha_mode = visual::actor_alpha::at(alpha);
 }

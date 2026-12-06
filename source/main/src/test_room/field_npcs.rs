@@ -433,11 +433,7 @@ pub fn field_npc_present(
             && (m.base.base_color.alpha() - n.fade).abs() > 1e-4
         {
             m.base.base_color = m.base.base_color.with_alpha(n.fade);
-            m.base.alpha_mode = if n.fade < 1. {
-                AlphaMode::Blend
-            } else {
-                AlphaMode::Opaque
-            };
+            m.base.alpha_mode = visual::actor_alpha::at(n.fade);
         }
         let kind = &kinds[n.kind];
         let frame = match n.pose(&kind.anims) {

@@ -1670,7 +1670,7 @@ pub fn present(
                 m.base.alpha_mode = if a < 1. || stealth.w > 0. {
                     AlphaMode::Blend
                 } else {
-                    AlphaMode::Opaque
+                    visual::actor_alpha::REST
                 };
                 m.extension.stealth = stealth;
             }

@@ -199,29 +199,6 @@ fn build_anim(model: &InspectionModel, m: InterpolatedMotion) -> Result<BobAnim>
     })
 }
 
-/// Places the model's region-sized remaster images in their pages (the
-/// regions from each environment's CLAMP register, as the field map's).
-fn fit_hd_regions(model: &mut InspectionModel, bank: &[u8]) {
-    let Some(set) = model.textures.as_mut().and_then(std::sync::Arc::get_mut) else {
-        return;
-    };
-    let Ok(layout) = data::model_texture::read_layout(bank) else {
-        return;
-    };
-    let crops: Vec<_> = layout
-        .environments
-        .iter()
-        .enumerate()
-        .map(|(ordinal, env)| {
-            let (w, h) = (1u32 << env.tex0[3], 1u32 << env.tex0[4]);
-            let a = env.address;
-            let region = crate::room::EnvRegion::new(a[0], a[1], [a[2], a[3], a[4], a[5]], [w, h]);
-            (ordinal, region.crop)
-        })
-        .collect();
-    set.fit_hd_regions(&crops);
-}
-
 /// Reads every BOB model and the placement table of a map archive, with the
 /// map's remaster images for the models' textures.
 /// A model's own data starts after 0x90 bytes the runtime keeps for its object.
@@ -337,9 +314,8 @@ pub fn load(
                 bank_arg,
                 replacements,
             )?;
-            if let Some((bank, ..)) = bank_arg {
-                fit_hd_regions(&mut model, bank);
-            }
+            // (Region-sized remaster images are fitted to their pages as
+            // the textures are read: `InspectionTextures::fit_hd_regions`.)
             model.merge_parts_by_texture();
             let mut anims = Vec::new();
             if let Some(bytes) = motions

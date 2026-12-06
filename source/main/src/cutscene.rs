@@ -1011,17 +1011,10 @@ fn setup(
                     && let Ok(binding) = second.bind_hd_or_original(route.environment_ordinal)
                     && let Some(image) = binding.image_index
                 {
-                    let level = &second.images[image].levels[0];
+                    let levels = &second.images[image].levels;
                     let handle = second_shared
                         .entry((ai, route.environment_ordinal))
-                        .or_insert_with(|| {
-                            rgba_image(
-                                level.width,
-                                level.height,
-                                level.pixels_rgba.clone(),
-                                &mut images,
-                            )
-                        });
+                        .or_insert_with(|| model_image(levels, &mut images));
                     second_texture = Some(handle.clone());
                 }
                 uvs = route
@@ -1051,19 +1044,27 @@ fn setup(
                         .and_then(|b| b.image_index)
                 };
                 if let Some(image) = image {
-                    let level = &set.images[image].levels[0];
+                    let levels = &set.images[image].levels;
+                    let level = &levels[0];
                     let (handle, _) = shared
                         .entry((ai, route.environment_ordinal))
                         .or_insert_with(|| {
-                            (
-                                rgba_image(
+                            // A painted page keeps its pixels (`texa`).
+                            let handle = if animated {
+                                let handle = rgba_image(
                                     level.width,
                                     level.height,
                                     level.pixels_rgba.clone(),
                                     &mut images,
-                                ),
-                                level.width,
-                            )
+                                );
+                                if let Some(mut image) = images.get_mut(&handle) {
+                                    image.sampler = visual::room::map_sampler([false; 2]);
+                                }
+                                handle
+                            } else {
+                                model_image(levels, &mut images)
+                            };
+                            (handle, level.width)
                         });
                     texture = Some(handle.clone());
                 }
@@ -1083,6 +1084,9 @@ fn setup(
                 drawn = drawn.with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, classes);
             }
             let drawn = meshes.add(drawn);
+            // A part with word 0 bit 0 draws again in the blended pass
+            // (`visual::actor_alpha`).
+            let blended = !part.source_is_opaque;
             // The model's second skin over the part, on the same mesh, shown
             // by the actor's texture fades.
             if let Some(image) = second_texture {
@@ -1107,30 +1111,37 @@ fn setup(
                     SecondSkin,
                 ));
             }
-            commands.spawn((
-                ChildOf(root),
-                Mesh3d(drawn),
-                // As the room's actors: the area's fog, and the glow pass's
-                // stencil of 0 for a model (FUN_1401bb350), so actors do not
-                // bloom.
-                MeshMaterial3d(fog_materials.add_fogged(StandardMaterial {
-                    base_color: Color::WHITE,
-                    base_color_texture: texture,
-                    unlit: true,
-                    cull_mode: None,
-                    alpha_mode: if part.source_is_opaque {
-                        AlphaMode::Opaque
-                    } else {
-                        AlphaMode::Mask(0.5)
+            let id = commands
+                .spawn((
+                    ChildOf(root),
+                    Mesh3d(drawn.clone()),
+                    // As the room's actors: the area's fog, and the glow pass's
+                    // stencil of 0 for a model (FUN_1401bb350), so actors do not
+                    // bloom.
+                    MeshMaterial3d(fog_materials.add_fogged(StandardMaterial {
+                        base_color: Color::WHITE,
+                        base_color_texture: texture,
+                        unlit: true,
+                        cull_mode: None,
+                        alpha_mode: visual::actor_alpha::REST,
+                        ..default()
+                    })),
+                    Transform::default(),
+                    ActorPart {
+                        actor: ai,
+                        part: pi,
                     },
-                    ..default()
-                })),
-                Transform::default(),
-                ActorPart {
-                    actor: ai,
-                    part: pi,
-                },
-            ));
+                ))
+                .id();
+            if blended {
+                commands.spawn((
+                    ChildOf(id),
+                    Mesh3d(drawn),
+                    Transform::default(),
+                    Visibility::Inherited,
+                    visual::actor_alpha::AlphaPass,
+                ));
+            }
         }
     }
     let size = windows
@@ -1940,10 +1951,8 @@ fn present(
             m.base.base_color.set_alpha(alpha);
             m.base.alpha_mode = if alpha < 1. || second {
                 AlphaMode::Blend
-            } else if event.actors[part.actor].model.parts[part.part].source_is_opaque {
-                AlphaMode::Opaque
             } else {
-                AlphaMode::Mask(0.5)
+                visual::actor_alpha::REST
             };
         }
         let group = event.actors[part.actor].model.parts[part.part].mesh_group as i16;
@@ -2942,4 +2951,19 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
 /// launcher menu.
 pub fn main(args: Vec<PathBuf>, _interactive: bool) -> std::process::ExitCode {
     crate::host::run_program("event", args)
+}
+
+/// A model texture on the PC's model sampler (program 11: anisotropic 4),
+/// through the remaster picture's mip chain where it has one.
+fn model_image(
+    levels: &[data::model_inspection_textures::TextureLevel],
+    images: &mut Assets<Image>,
+) -> Handle<Image> {
+    visual::room::mipped_region_image(
+        levels[0].width,
+        levels[0].height,
+        levels.iter().map(|l| l.pixels_rgba.clone()).collect(),
+        [false; 2],
+        images,
+    )
 }

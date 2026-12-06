@@ -41,10 +41,18 @@ pub struct TextureLinks {
     pub duplicate_candidate_offsets: Vec<u64>,
     pub runtime_verified: bool,
 }
+/// The bits of an offset that name the place a replacement is for. The exe
+/// keys each loaded replacement by its offset's low 24 bits
+/// (FUN_14012cd80: `ReplaceEntry +0x54 = offset & 0xffffff`), so the flag
+/// bits above them (0x2000_0000 on most pictures, 0x4000_0000 or
+/// 0x6000_0000 on some: B_EX330's, M_EX680's) do not keep a picture from
+/// its texture.
+const PLACE_BITS: u64 = 0xff_ffff;
+
 fn matching(offset: u64, replacements: &[ReplacementMetadata]) -> Vec<u32> {
     replacements
         .iter()
-        .filter(|r| i64::from(r.original_asset_offset) == offset as i64)
+        .filter(|r| (r.original_asset_offset as u32 as u64) & PLACE_BITS == offset & PLACE_BITS)
         .map(|r| r.ordinal)
         .collect()
 }

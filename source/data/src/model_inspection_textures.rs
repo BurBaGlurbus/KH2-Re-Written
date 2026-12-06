@@ -466,14 +466,25 @@ fn read_one_set(
         .map(|replacement| admit(replacement.borrow(), total_rgba).unwrap_or(Admitted::Skip))
         .collect();
     images.extend(decode_admitted(replacements, &plans).into_iter().flatten());
-    Ok(InspectionTextures {
+    let mut set = InspectionTextures {
         texture_bar_ordinal,
         modes: modes.to_vec(),
         images,
         links,
         play,
         second: None,
-    })
+    };
+    // A remaster picture made for an environment's CLAMP region only (Sora's
+    // crown, B_EX240's, M_EX680's, every map object's) goes into its page,
+    // so the model's UVs, which address the page, find it.
+    let crops: Vec<_> = layout
+        .environments
+        .iter()
+        .enumerate()
+        .map(|(ordinal, env)| (ordinal, env.region_crop()))
+        .collect();
+    set.fit_hd_regions(&crops);
+    Ok(set)
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -526,14 +537,17 @@ impl InspectionTextures {
             let region = &self.images[hd].levels[0];
             let (pw, ph) = (page.width, page.height);
             let (rw, rh) = (region.width, region.height);
+            // An environment that reads its whole page draws its picture
+            // whole, whatever its scale.
+            if [x, y, cw, ch] == [0, 0, pw, ph] {
+                continue;
+            }
             let whole_of = |w: u32, h: u32| {
                 let k = rw / w.max(1);
                 (k >= 1 && rw == w * k && rh == h * k).then_some(k)
             };
             // The region first: a map's images all match their region.
-            let whole_page = [x, y, cw, ch] == [0, 0, pw, ph];
             let fitted = match whole_of(cw, ch) {
-                Some(_) if whole_page => continue,
                 Some(k) if x + cw <= pw && y + ch <= ph => {
                     let (w, h) = (pw * k, ph * k);
                     let mut pixels = vec![0u8; (w * h * 4) as usize];

@@ -265,11 +265,7 @@ pub fn first_person_fade(
         }
         if let Some(mut m) = materials.get_mut(&material.0) {
             m.base.base_color = m.base.base_color.with_alpha(alpha);
-            m.base.alpha_mode = if alpha < 1. {
-                AlphaMode::Blend
-            } else {
-                AlphaMode::Opaque
-            };
+            m.base.alpha_mode = visual::actor_alpha::at(alpha);
         }
     }
 }

@@ -178,11 +178,15 @@ pub fn model_texture(
     {
         return handle.clone();
     }
-    let level = &set.images[image].levels[0];
-    let handle = visual::room::static_rgba_image(
-        level.width,
-        level.height,
-        level.pixels_rgba.clone(),
+    // The PC samples a character's texture with its model sampler
+    // (program 11: D3D12 ANISOTROPIC, MaxAnisotropy 4) through the
+    // picture's mip chain where the remaster file has one.
+    let levels = &set.images[image].levels;
+    let handle = visual::room::mipped_region_image(
+        levels[0].width,
+        levels[0].height,
+        levels.iter().map(|l| l.pixels_rgba.clone()).collect(),
+        [false; 2],
         images,
     );
     cache.push((Arc::downgrade(set), image, handle.clone()));
@@ -382,7 +386,7 @@ pub(super) fn spawn_parts(
                 if uvs.iter().flatten().any(|c| !(0. ..=1.).contains(c))
                     && let Some(mut image) = images.get_mut(&handle)
                 {
-                    image.sampler = visual::room::repeating_nearest();
+                    image.sampler = visual::room::map_sampler([true; 2]);
                 }
                 texture = Some(handle);
             }
@@ -398,7 +402,9 @@ pub(super) fn spawn_parts(
                     base_color_texture: texture,
                     unlit: true,
                     cull_mode: None,
-                    alpha_mode: alpha.unwrap_or(AlphaMode::Opaque),
+                    // Unshaded (a character, weapon or summon), the
+                    // opaque pass's alpha test (`visual::actor_alpha`).
+                    alpha_mode: alpha.unwrap_or(visual::actor_alpha::REST),
                     ..default()
                 })
             })
@@ -452,14 +458,31 @@ pub(super) fn spawn_parts(
         } else {
             mesh
         };
+        let mesh = meshes.add(mesh);
         let mut entity = commands.spawn((
             ChildOf(parent),
-            Mesh3d(meshes.add(mesh)),
+            Mesh3d(mesh.clone()),
             MeshMaterial3d(material.clone()),
             Transform::default(),
         ));
         if let Parts::Skinned(_) = &vertices {
             entity.insert(visual::skin::SkinnedPart(parent));
+        }
+        // A character's part with word 0 bit 0 draws again in the blended
+        // pass (FUN_1401d0320, `visual::actor_alpha`).
+        if shade.is_none() && part.attributes & 1 != 0 {
+            let id = entity.id();
+            let mut pass = commands.spawn((
+                ChildOf(id),
+                Mesh3d(mesh),
+                Transform::default(),
+                Visibility::Inherited,
+                visual::actor_alpha::AlphaPass,
+            ));
+            if let Parts::Skinned(_) = &vertices {
+                pass.insert(visual::skin::SkinnedPart(parent));
+            }
+            entity = commands.entity(id);
         }
         if let Some(set) = &model.textures {
             let environment = model.texture_routes[0].parts[ordinal].environment_ordinal;

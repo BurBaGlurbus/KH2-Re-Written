@@ -812,11 +812,7 @@ pub fn friends_fade(
         };
         if (m.base.base_color.alpha() - alpha).abs() > 1e-4 {
             m.base.base_color = m.base.base_color.with_alpha(alpha);
-            m.base.alpha_mode = if alpha < 1. {
-                AlphaMode::Blend
-            } else {
-                AlphaMode::Opaque
-            };
+            m.base.alpha_mode = visual::actor_alpha::at(alpha);
         }
     }
     *faded = now;
