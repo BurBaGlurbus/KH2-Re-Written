@@ -1097,7 +1097,7 @@ fn setup(
                         base_color: Color::WHITE.with_alpha(0.),
                         base_color_texture: Some(image),
                         unlit: true,
-                        cull_mode: None,
+                        cull_mode: visual::actor_alpha::CULL,
                         alpha_mode: AlphaMode::Blend,
                         depth_bias: 1.,
                         ..default()
@@ -1122,7 +1122,7 @@ fn setup(
                         base_color: Color::WHITE,
                         base_color_texture: texture,
                         unlit: true,
-                        cull_mode: None,
+                        cull_mode: visual::actor_alpha::CULL,
                         alpha_mode: visual::actor_alpha::REST,
                         ..default()
                     })),

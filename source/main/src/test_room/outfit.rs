@@ -380,7 +380,7 @@ pub fn crown(
                 base_color: Color::WHITE,
                 base_color_texture: Some(texture),
                 unlit: true,
-                cull_mode: None,
+                cull_mode: visual::actor_alpha::CULL,
                 // The crown's patch has holes, and its last image is empty.
                 alpha_mode: AlphaMode::Mask(0.5),
                 ..default()

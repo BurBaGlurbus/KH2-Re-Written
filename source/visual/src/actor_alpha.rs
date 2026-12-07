@@ -22,6 +22,17 @@ use crate::area_fog::FogMaterial;
 /// The opaque pass's alpha test (PS 039 `alphaRef`, AREF 0x78 of 0x80).
 pub const REST: AlphaMode = AlphaMode::Mask(239.5 / 255.);
 
+/// The face an actor's triangles are culled on. FUN_1401bde90 draws a
+/// skinned model's four vertex buffers: the even ones (strip function 0x00,
+/// both sides) with no culling, the odd ones (0x20 / 0x30, one side) with
+/// D3D11_CULL_BACK. `data::model_geometry` already gives a two-sided strip
+/// entry both windings and a one-sided one its own, so culling every part
+/// draws both as the PC does. Nearly every character triangle is one-sided
+/// (Axel 4165 of 4208, Sora 2928 of 2976), so drawn unculled a coat or
+/// sleeve showed its inside through its openings.
+pub const CULL: Option<bevy::render::render_resource::Face> =
+    Some(bevy::render::render_resource::Face::Back);
+
 /// A character material's blending at object alpha `alpha` (1 = 0x80):
 /// the opaque pass's test at full, the blended pass under it.
 pub fn at(alpha: f32) -> AlphaMode {

@@ -401,9 +401,13 @@ pub(super) fn spawn_parts(
                     base_color: Color::WHITE,
                     base_color_texture: texture,
                     unlit: true,
-                    cull_mode: None,
-                    // Unshaded (a character, weapon or summon), the
-                    // opaque pass's alpha test (`visual::actor_alpha`).
+                    // Unshaded (a character, weapon or summon): its one-sided
+                    // triangles culled and the opaque pass's alpha test
+                    // (`visual::actor_alpha`).
+                    cull_mode: match alpha {
+                        Some(_) => None,
+                        None => visual::actor_alpha::CULL,
+                    },
                     alpha_mode: alpha.unwrap_or(visual::actor_alpha::REST),
                     ..default()
                 })
