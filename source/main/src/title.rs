@@ -644,16 +644,17 @@ fn start_title(s: &mut Session) {
         && s.fade.state == fade::State::Idle
         && !music_pending
     {
-        // The sandbox title keeps its three rows; its Theater is the
-        // Cutscenes screen's.
+        // The sandbox title has four rows (New Game, Sandbox, Cutscenes,
+        // Mods) on the Theater title's layout; its Theater is the Cutscenes
+        // screen's.
         let sandbox = crate::sandbox::on();
         let unlocked = s.theater.as_ref().is_some_and(|t| t.unlocked) && !sandbox;
-        let mut t = Title::new(&s.menu.layout, s.first_boot, unlocked);
+        let mut t = Title::new(&s.menu.layout, s.first_boot, unlocked || sandbox);
         // Back from a Theater scene (FUN_1402b4590 with the theater bit):
-        // the list opens again on the same rows.
+        // the list opens again on the same rows (the third row in both).
         if s.theater.as_ref().is_some_and(|t| t.resume.is_some()) {
             t.state = State::Theater;
-            t.cursor = if sandbox { 1 } else { 2 };
+            t.cursor = 2;
         }
         t.continue_only = sandbox;
         let scene = t.main.scene;
@@ -693,9 +694,11 @@ fn new_game_dialog(s: &mut Session, t: &mut Title, events: &mut Vec<Event>) {
                 s.dialog = None;
                 s.event(serde_json::json!({"event":"new_game_dialog","tick":tick,
                     "confirmed":confirmed,"mode":values[0],"vibration_on":values[1] == 0}));
-                if confirmed && !crate::sandbox::on() {
+                if confirmed {
                     // Story mode: the fresh image the room starts
-                    // from, and story events on (crate::story).
+                    // from, and story events on (crate::story). The
+                    // sandbox title's New Game leaves the sandbox.
+                    crate::sandbox::disable();
                     s.loaded_image = Some(Box::new(crate::story::new_game(crate::story::Choice {
                         difficulty: values[0] as u8,
                         vibration: values[1] == 0,
@@ -1350,6 +1353,11 @@ fn launch_file_args() -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
 /// Decodes the title for the host (`crate::host`), which shows the loading
 /// screen meanwhile.
 pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
+    // A New Game left the sandbox (`crate::sandbox::disable`); the title
+    // the story returns to is the sandbox's again, and story mode waits
+    // for the next New Game.
+    crate::sandbox::restore();
+    crate::story::disable();
     if args.is_empty() {
         args = launch_file_args()?;
     }

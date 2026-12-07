@@ -21,6 +21,12 @@ pub fn enable() {
     ON.store(true, Ordering::Relaxed);
 }
 
+/// The title again: the next New Game turns story mode on afresh, and its
+/// Sandbox row runs without it.
+pub fn disable() {
+    ON.store(false, Ordering::Relaxed);
+}
+
 /// The first area: tt01, entrance 0, programs 52 (DAT_14074d238).
 pub const START: (u8, u8, u8, i16) = (2, 1, 0, 52);
 /// Save +0x2498: difficulty (0 Beginner, 1 Standard, 2 Proud, 3 Critical).

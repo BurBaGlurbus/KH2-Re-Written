@@ -34,7 +34,8 @@ pub const SCREEN_FADE: u32 = 0x3c;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// The sandbox's one row [rewrite design]: leaves like New Game.
+    /// The sandbox title's Sandbox row [rewrite design]: leaves like New
+    /// Game, for the sandbox's world map.
     Continue,
     NewGame,
     Load,
@@ -83,7 +84,8 @@ pub struct Title {
     pub state: State,
     pub timer: f32,
     pub leaving: bool,
-    /// The sandbox's title: Continue, Cutscenes and Mods [rewrite design].
+    /// The sandbox's title: New Game, Sandbox, Cutscenes and Mods on the
+    /// four-row layout (`theater` set) [rewrite design].
     pub continue_only: bool,
 }
 
@@ -202,7 +204,12 @@ impl Title {
         } else if trig & bits::DECIDE != 0 {
             use Row::Go;
             let rows: &[Row] = if self.continue_only {
-                &[Go(Action::Continue), Row::Cutscenes, Row::Mods]
+                &[
+                    Go(Action::NewGame),
+                    Go(Action::Continue),
+                    Row::Cutscenes,
+                    Row::Mods,
+                ]
             } else if self.theater {
                 &[
                     Go(Action::NewGame),
@@ -310,29 +317,28 @@ impl Title {
     }
 }
 
-/// The sandbox's Continue, Cutscenes and Mods rows [rewrite design]: title.2ld has no
-/// such labels, so they are set from the letters of its own row labels, in
-/// image 8's texels: the `(left, right)` columns of each letter, the label
-/// band it is cut from and its scale (the I, U and S come from the smaller
-/// SQUARE ENIX line, scaled to the rows' cap height). CONTINUE takes NEW
-/// GAME's place, CUTSCENES takes LOAD's and MODS takes BACK's (the
-/// three-row title's third row), so the layout's own three cursor scenes
-/// light them.
+/// The sandbox title's Sandbox, Cutscenes and Mods rows [rewrite design]:
+/// title.2ld has no such labels, so they are set from the letters of its
+/// own row labels, in image 8's texels: the `(left, right)` columns of each
+/// letter, the label band it is cut from and its scale (the U, S and X come
+/// from the smaller SQUARE ENIX line, scaled to the rows' cap height). The
+/// sandbox title is the four-row (Theater) title: NEW GAME stays, SANDBOX
+/// takes LOAD's place, CUTSCENES takes THEATER's and MODS takes BACK's, so
+/// the layout's own four cursor scenes light them.
 pub mod continue_row {
     use data::sprite_sequence::Quad;
 
-    /// The sandbox title's rows: Continue, Cutscenes, Mods.
-    pub const ROWS: usize = 3;
+    /// The sandbox title's rows: New Game, Sandbox, Cutscenes, Mods.
+    pub const ROWS: usize = 4;
     /// The image the rows are drawn from (title.2ld image 8).
     pub const IMAGE: usize = 8;
-    /// The NEW GAME label's texel band: the quads that draw it become
-    /// CONTINUE.
-    pub const NEW_GAME_UV: [i32; 4] = [0, 33, 255, 53];
-    /// The LOAD label's texel band: the quads that draw it become
-    /// CUTSCENES.
+    /// The LOAD label's texel band: the quads that draw it become SANDBOX.
     pub const LOAD_UV: [i32; 4] = [0, 57, 255, 77];
-    /// The BACK label's texel band (the three-row title's third row): the
-    /// quads that draw it become MODS.
+    /// The THEATER label's texel band: the quads that draw it become
+    /// CUTSCENES. Its band starts a texel above its letters' (81), where
+    /// the other labels' bands start at their letters' band.
+    pub const THEATER_UV: [i32; 4] = [0, 80, 255, 100];
+    /// The BACK label's texel band: the quads that draw it become MODS.
     pub const BACK_UV: [i32; 4] = [0, 133, 255, 153];
     /// A label band of image 8: top and bottom texel rows, and the scale
     /// that brings its letters to the rows' cap height.
@@ -377,27 +383,22 @@ pub mod continue_row {
         (2, 10, SMALL, 1.3),    // S
     ];
 
-    /// Each letter: columns, band, and a widening that gives the small
-    /// line's narrower I and U the rows' stroke and letter widths.
+    /// SANDBOX: the S and X of the small line, the A, D and O of LOAD, the
+    /// N of NEW GAME, the B of BACK. The small line's letters are widened
+    /// to the rows' stroke and letter widths.
     #[rustfmt::skip]
-    const LETTERS: [Letter; 8] = [
-        (39, 52, BACK, 1.),     // C
+    const SANDBOX: [Letter; 7] = [
+        (2, 10, SMALL, 1.3),    // S
+        (37, 50, LOAD, 1.),     // A
+        (3, 16, ROW, 1.),       // N
+        (55, 68, LOAD, 1.),     // D
+        (3, 16, BACK, 1.),      // B
         (19, 32, LOAD, 1.),     // O
-        (3, 16, ROW, 1.),       // N
-        (2, 15, THEATER, 1.),   // T
-        (96, 99, SMALL, 1.3),   // I
-        (3, 16, ROW, 1.),       // N
-        (25, 34, SMALL, 1.2),   // U
-        (21, 33, ROW, 1.),      // E
+        (101, 111, SMALL, 1.15), // X
     ];
 
-    /// The CONTINUE letters in place of one NEW GAME quad (same colours and
-    /// blend; its left edge and band top are the label's).
-    pub fn letters(label: &Quad) -> Vec<Quad> {
-        spell(label, &LETTERS)
-    }
-
-    /// `word` in place of one label quad.
+    /// `word` in place of one label quad (same colours and blend; its left
+    /// edge and band top are the label's).
     fn spell(label: &Quad, word: &[Letter]) -> Vec<Quad> {
         let x0 = label.corners[0][0];
         let y0 = label.corners[0][1];
@@ -429,10 +430,14 @@ pub mod continue_row {
         for q in quads.drain(..) {
             if q.uv == BACK_UV {
                 out.extend(spell(&q, &MODS));
-            } else if q.uv == NEW_GAME_UV {
-                out.extend(letters(&q));
             } else if q.uv == LOAD_UV {
-                out.extend(spell(&q, &CUTSCENES));
+                out.extend(spell(&q, &SANDBOX));
+            } else if q.uv == THEATER_UV {
+                let mut band = q;
+                for c in &mut band.corners {
+                    c[1] += 1.;
+                }
+                out.extend(spell(&band, &CUTSCENES));
             } else {
                 out.push(q);
             }

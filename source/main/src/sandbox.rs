@@ -1,21 +1,37 @@
-//! The 1.0 sandbox the launcher starts: the title with one row, Continue,
-//! then the world map with every world open and every field area's enemies
+//! The 1.0 sandbox the launcher starts: the title's Sandbox row opens the
+//! world map with every world open and every field area's enemies
 //! placed as the game places them. No story flag is set anywhere: the map's
 //! symbols and each area's programs come from the state the installed story
 //! tables end with (`Progress::open_sandbox`), and story events stay off.
 //! [rewrite design, not a mode of the original]
 //!
 //! The launcher marks its children with `KH2RW_SANDBOX`; a program started
-//! by hand takes `--sandbox` instead.
+//! by hand takes `--sandbox` instead. The title's New Game leaves the
+//! sandbox for the story (`disable`).
 
 /// Set on every program of the sandbox chain started by this one.
 pub const ENV: &str = "KH2RW_SANDBOX";
 
 static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// New Game was chosen on the sandbox title: the story runs instead.
+static OFF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Whether this process belongs to the sandbox.
 pub fn on() -> bool {
-    ON.load(std::sync::atomic::Ordering::Relaxed) || visual::env::is_set(ENV)
+    !OFF.load(std::sync::atomic::Ordering::Relaxed)
+        && (ON.load(std::sync::atomic::Ordering::Relaxed) || visual::env::is_set(ENV))
+}
+
+/// The title's New Game: this process and the programs it starts leave the
+/// sandbox.
+pub fn disable() {
+    OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The title again (a save point's Title Screen, a game over's): the
+/// process's sandbox mark holds as it was started.
+pub fn restore() {
+    OFF.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Turns the sandbox on for this process; the programs it starts get `ENV`
@@ -28,6 +44,8 @@ pub fn enable() {
 pub fn mark(command: &mut std::process::Command) {
     if on() {
         command.env(ENV, "1");
+    } else {
+        command.env_remove(ENV);
     }
 }
 
