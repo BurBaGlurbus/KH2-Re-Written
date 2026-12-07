@@ -28,6 +28,7 @@ pub mod gummi_list;
 pub mod gummi_menu;
 pub mod gummi_pause;
 pub mod gummi_result;
+pub mod gummi_treasure;
 pub mod hud;
 pub mod hud_canvas;
 pub mod hud_slots;

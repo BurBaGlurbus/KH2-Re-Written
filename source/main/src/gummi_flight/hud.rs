@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use data::{path_lookup::Library, probe_source::ProbeSource};
 use visual::gummi_hud::{FlightHud, Numbers};
 use visual::gummi_result::{ResultEvent, ResultInput, ResultPanel};
+use visual::gummi_treasure::{Entry, TreasureList};
 use visual::menu_screen::Menu2ld;
 use visual::overlay::Ui2dFrame;
 use visual::world_map_menu::Sheet;
@@ -28,9 +29,103 @@ pub struct Hud {
     route_name: Vec<u8>,
     font: Option<visual::hud::SystemFont>,
     font_sheet: Option<usize>,
+    /// The Treasure List: the box's label (message 0x184b), the level's
+    /// treasures and rank prizes, the list once the window is up, and the
+    /// font's icon plane its texts' icons draw from.
+    treasure_label: Vec<u8>,
+    treasures: Vec<Entry>,
+    prizes: [Option<Entry>; 6],
+    treasure: Option<TreasureList>,
+    icons: Option<visual::hud::SystemFont>,
+    icon_sheet: Option<usize>,
 }
 
-pub fn load(source: &ProbeSource, library: &Library, route: u8) -> Hud {
+/// The box's label (FUN_140238500).
+const TREASURE_LABEL: u32 = 0x184b;
+
+/// `gumibattle/treasure.bin` for this route and level as the list shows it
+/// (FUN_140208240, FUN_1402082e0 with 0x1405b5550's slots 6, 5, .. 0), with
+/// each item's name and kind icon (`gumibattle/item.bin`, FUN_1402093c0 /
+/// FUN_140209340) from `msg/us/gumi.bar` and its bit in the handed-over save
+/// (DAT_1409ba810). Returns the box's label, the left list (the first
+/// clear's prize, then the treasures by place) and the prizes by
+/// FUN_1402082e0's argument 1..=6. [I] The route byte is the flight's route
+/// less one, as rank.bin's.
+fn treasure_entries(
+    source: &ProbeSource,
+    library: &mut Library,
+    route: u8,
+    level: u8,
+    ex: bool,
+    save: Option<&[u8]>,
+) -> (Vec<u8>, Vec<Entry>, [Option<Entry>; 6]) {
+    use data::gummi_table::{read_items, read_treasure};
+    let table = library
+        .read("gumibattle/treasure.bin")
+        .ok()
+        .and_then(|b| read_treasure(&b))
+        .unwrap_or_default();
+    let items = library
+        .read("gumibattle/item.bin")
+        .ok()
+        .and_then(|b| read_items(&b))
+        .unwrap_or_default();
+    let r = route.saturating_sub(1);
+    let prize_level = gummi::rules::table_level(level, ex);
+    const SLOTS: [u8; 7] = [6, 5, 4, 3, 2, 1, 0];
+    let prize = |n: usize| {
+        table
+            .iter()
+            .find(|t| t.route == r && t.level == prize_level && t.stage == 0 && t.slot == SLOTS[n])
+    };
+    let treasure = |k: u8| {
+        table
+            .iter()
+            .find(|t| t.route == r && t.level == level && t.stage == k)
+    };
+    let left: Vec<_> = prize(0)
+        .into_iter()
+        .chain((1..=254).filter_map(treasure))
+        .collect();
+    let right: [Option<&data::gummi_table::Treasure>; 6] = std::array::from_fn(|n| prize(n + 1));
+    let mut ids = vec![TREASURE_LABEL];
+    let item = |id: u32| items.iter().find(|i| i.id == id);
+    for t in left.iter().chain(right.iter().flatten()) {
+        let i = item(t.item);
+        ids.push(i.map_or(0, |i| i.name));
+        ids.push(data::gummi_table::item_icon_message(i.map(|i| i.kind)));
+    }
+    let texts = library
+        .find("msg/us/gumi.bar")
+        .map(|f| (f.index, f.ordinal, f.name_hash))
+        .and_then(|(i, o, h)| visual::hud::load_messages_optional(source, i, o, h, &ids).ok())
+        .unwrap_or_default();
+    let text = |k: usize| texts.get(k).cloned().flatten().unwrap_or_default();
+    let mut k = 1;
+    let mut entry = |t: &data::gummi_table::Treasure| {
+        let e = Entry {
+            name: text(k),
+            icon: text(k + 1),
+            obtained: save.is_some_and(|s| gummi::record::obtained(s, t.bit)),
+        };
+        k += 2;
+        e
+    };
+    let left: Vec<Entry> = left.into_iter().map(&mut entry).collect();
+    let right = right.map(|t| t.map(&mut entry));
+    (text(0), left, right)
+}
+
+pub fn load(
+    source: &ProbeSource,
+    library: &mut Library,
+    route: u8,
+    level: u8,
+    ex: bool,
+    save: Option<&[u8]>,
+) -> Hud {
+    let (treasure_label, treasures, prizes) =
+        treasure_entries(source, library, route, level, ex, save);
     let menu = library
         .find(SPRITES)
         .ok_or_else(|| format!("{SPRITES} is not in the installed packages").into())
@@ -40,13 +135,20 @@ pub fn load(source: &ProbeSource, library: &Library, route: u8) -> Hud {
             .find(name)
             .map(|f| (f.index, f.ordinal, f.name_hash))
     };
-    let font = find("msg/us/fontimage.bar")
+    let mut planes = find("msg/us/fontimage.bar")
         .zip(find("msg/us/fontinfo.bar"))
-        .and_then(|(image, info)| {
-            visual::hud::load_system_font(source, image, info)
-                .map_err(|e| eprintln!("Gummi window font unavailable: {e}"))
-                .ok()
-        });
+        .map(|(image, info)| {
+            visual::hud::load_fonts(source, image, info, &[b"sys\0", b"icon"])
+                .into_iter()
+                .map(|p| {
+                    p.map_err(|e| eprintln!("Gummi window font unavailable: {e}"))
+                        .ok()
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default()
+        .into_iter();
+    let (font, icons) = (planes.next().flatten(), planes.next().flatten());
     let id = ::world_map::gummi::route_name(route) & 0x7fff;
     let route_name = find("msg/us/sys.bar")
         .and_then(|(i, o, h)| visual::hud::load_messages_optional(source, i, o, h, &[id]).ok())
@@ -57,6 +159,10 @@ pub fn load(source: &ProbeSource, library: &Library, route: u8) -> Hud {
             menu: Some(menu),
             route_name,
             font,
+            treasure_label,
+            treasures,
+            prizes,
+            icons,
             ..Hud::default()
         },
         Err(e) => {
@@ -76,6 +182,10 @@ pub fn window_tick(mut flight: ResMut<Flight>, mut hud: ResMut<Hud>) {
         window,
         window_shown,
         route_name,
+        treasure_label,
+        treasures,
+        prizes,
+        treasure,
         ..
     } = &mut *hud;
     let Some(menu) = menu.as_ref() else {
@@ -92,6 +202,12 @@ pub fn window_tick(mut flight: ResMut<Flight>, mut hud: ResMut<Hud>) {
                 .then(|| gummi::rules::shown_threshold(saved.rank, &r.thresholds).max(0) as u32)
         });
         let kind = f.rank.row.as_ref().map_or(f.level - 1, |r| r.kind);
+        *treasure = Some(TreasureList::new(
+            first,
+            f.ex,
+            treasures.clone(),
+            prizes.clone(),
+        ));
         *window = Some(ResultPanel::window(ResultInput {
             route_name: route_name.clone(),
             level: f.level,
@@ -102,21 +218,69 @@ pub fn window_tick(mut flight: ResMut<Flight>, mut hud: ResMut<Hud>) {
             first,
             target,
         }));
+        if let Some(w) = window.as_mut() {
+            w.treasure_label = Some(treasure_label.clone());
+        }
         f.log.push(
             serde_json::json!({"event":"gummi_window_open","tick":f.tick,
             "first":first,"kind":kind,"target":target,"saved_rank":saved.rank}),
         );
     }
     let Some(w) = window.as_mut() else {
+        // The list's close plays on past the window's.
+        if let Some(t) = treasure.as_mut() {
+            f.sounds.extend(t.tick(seqs, 0));
+        }
         return;
     };
+    let mut list_sounds = Vec::new();
     if !f.window {
+        // FUN_1402381c0: the close also closes the list.
+        if let Some(t) = treasure.as_mut()
+            && f.treasure_open
+        {
+            list_sounds.extend(t.close());
+        }
+        f.treasure_open = false;
         w.close();
+    } else {
+        // FUN_140238500 while the window is up: Triangle opens or closes
+        // the list. [Tour aid] KH2RW_GUMMI_TREASURE_KEYS=<tick>:<hex bits>,...
+        // presses on the flight pad at those ticks.
+        let extra = visual::env::var("KH2RW_GUMMI_TREASURE_KEYS").map_or(0, |v| {
+            v.split(',')
+                .filter_map(|p| p.split_once(':'))
+                .filter(|(t, _)| t.trim().parse::<u64>().ok() == Some(f.tick))
+                .filter_map(|(_, b)| u64::from_str_radix(b.trim(), 16).ok())
+                .fold(0, |a, b| a | b)
+        });
+        f.treasure_pressed = f.pad.pressed | extra;
+        if f.treasure_pressed & visual::gummi_treasure::pad::TOGGLE != 0
+            && let Some(t) = treasure.as_mut()
+        {
+            if f.treasure_open {
+                list_sounds.extend(t.close());
+            } else {
+                t.open();
+            }
+            f.treasure_open = !f.treasure_open;
+            f.log.push(serde_json::json!({"event":"gummi_treasure_list",
+                "tick":f.tick,"open":f.treasure_open}));
+        }
     }
     for e in w.tick(seqs, false) {
         let ResultEvent::Sound(id) = e;
         f.sounds.push(id);
     }
+    if let Some(t) = treasure.as_mut() {
+        let pressed = if f.treasure_open {
+            f.treasure_pressed
+        } else {
+            0
+        };
+        list_sounds.extend(t.tick(seqs, pressed));
+    }
+    f.sounds.extend(list_sounds);
     if w.done {
         *window = None;
         f.log
@@ -232,11 +396,17 @@ pub fn window_draw(
         window,
         font,
         font_sheet,
+        treasure,
+        icons,
+        icon_sheet,
         ..
     } = &mut *hud;
-    let (Some(menu), Some(w)) = (menu.as_mut(), window.as_ref()) else {
+    let Some(menu) = menu.as_mut() else {
         return;
     };
+    if window.is_none() && !treasure.as_ref().is_some_and(TreasureList::is_open) {
+        return;
+    }
     let sheets = upload(sheets, menu, &mut frame, &mut images);
     if font_sheet.is_none()
         && let Some(f) = font.as_mut()
@@ -248,12 +418,28 @@ pub fn window_draw(
             f.texel_scale as f32,
         ));
     }
+    if icon_sheet.is_none()
+        && let Some(f) = icons.as_mut()
+    {
+        *icon_sheet = Some(frame.add_sheet(
+            &mut images,
+            std::mem::take(&mut f.rgba),
+            f.size,
+            f.texel_scale as f32,
+        ));
+    }
     let widths = font.as_ref().map_or(&[][..], |f| &f.widths[..]);
     let text_font = visual::field_command_menu::Font { widths, pad: 0 };
-    for (sheet, quads) in w.draw(&menu.layout.sequences, &text_font) {
+    let seqs = &menu.layout.sequences;
+    let parts = window
+        .iter()
+        .flat_map(|w| w.draw(seqs, &text_font))
+        .chain(treasure.iter().flat_map(|t| t.draw(seqs, &text_font)));
+    for (sheet, quads) in parts {
         let to = match sheet {
             Sheet::Image(k) => sheets.get(k).copied().flatten(),
             Sheet::Font => *font_sheet,
+            Sheet::Icon => *icon_sheet,
             _ => None,
         };
         if let Some(to) = to {

@@ -340,6 +340,9 @@ pub struct Opening {
     /// +0x10.
     pub state: u8,
     pub timer: f32,
+    /// The Treasure List is up (FUN_140211b30, the window's +0x169): state 2
+    /// waits for Decide instead of launching.
+    pub held: bool,
 }
 
 impl Opening {
@@ -356,7 +359,7 @@ impl Opening {
                 self.state = 2;
                 step = Some(OpeningStep::Window);
             }
-            2 if OPENING_LOOK < self.timer => {
+            2 if OPENING_LOOK < self.timer && !self.held => {
                 self.state = 5;
                 step = Some(OpeningStep::Launch);
             }

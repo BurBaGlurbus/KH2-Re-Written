@@ -68,6 +68,9 @@ pub struct ResultPanel {
     pub done: bool,
     /// The mission window's close: the alpha every part loses a tick.
     fading: Option<f32>,
+    /// The mission window's "Treasure List" box label (message 0x184b),
+    /// laid by [`Self::treasure_box`] as the window is built.
+    pub treasure_label: Option<Vec<u8>>,
 }
 
 /// The mission window's states (after the result's 0..=2).
@@ -100,6 +103,7 @@ impl ResultPanel {
             pending: Vec::new(),
             done: false,
             fading: None,
+            treasure_label: None,
         }
     }
 
@@ -108,13 +112,34 @@ impl ResultPanel {
     /// FUN_140238a30): the route's name, then, unless the record is a level-1
     /// one never cleared (`first`, FUN_140209980), the saved record's column
     /// as the result's left one and the next rank's target. [`Self::close`]
-    /// is state 9 (FUN_1402381c0). [Not built] The text box Decide's
-    /// neighbour opens (FUN_140238500, message 0x184b), which holds the
-    /// opening while it is up.
+    /// is state 9 (FUN_1402381c0). With [`Self::treasure_label`] set,
+    /// [`Self::treasure_box`] adds the "Treasure List" box.
     pub fn window(input: ResultInput) -> Self {
         let mut p = Self::new(input);
         p.state = WINDOW_OPEN;
         p
+    }
+
+    /// FUN_140238500's box (+0x150): group 0x5c, then 0x5d, 0x55 right,
+    /// with Triangle's glyph and `label` (message 0x184b) as the exe writes
+    /// them before the message: `0a 14`, `11 da ff 25 00`, `09 df`,
+    /// `11 00 00 20 00`, `0a 0e`. [I] The pen moves are taken as offsets from
+    /// the box's context and `0a` as the size in pixels; the two parts are
+    /// the sprite's two texts.
+    fn treasure_box(&mut self, seqs: &[Sequence], label: Vec<u8>) {
+        let glyph = crate::field_command_menu::TRIANGLE_GLYPH;
+        let part = |bytes: Vec<u8>, size: f32, offset: [f32; 2]| {
+            let mut t = Text::new(bytes, size);
+            t.offset = offset;
+            t.group_position = false;
+            t.keep_rgb = false;
+            t
+        };
+        let icon = part(vec![0x09, glyph], 20., [-38., 37.]);
+        let text = part(label, 14., [0., 32.]);
+        if let Some(p) = self.sprite(seqs, 7, 0x5c, 0x5d, SHIFT, Some(icon)) {
+            self.sprites[p.seq].get_mut(p.id).after = Some(text);
+        }
     }
 
     /// FUN_1402381c0: every part fades out over [`WINDOW_FADE`] ticks; the
@@ -353,6 +378,9 @@ impl ResultPanel {
         match self.state {
             WINDOW_OPEN => {
                 out = self.build_window(seqs);
+                if let Some(label) = self.treasure_label.take() {
+                    self.treasure_box(seqs, label);
+                }
                 self.state = WINDOW_SHOWN;
             }
             // A record whose rank went up before skips the banner (state 1,
