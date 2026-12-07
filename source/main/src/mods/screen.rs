@@ -19,6 +19,11 @@
 //! it uses, its limits, whether it runs, and the files it needs. Those files
 //! are asked for by the launcher as the game starts (`crate::launcher`), so
 //! turning such a mod on asks for a restart.
+//!
+//! A mod with optional parts (an OpenKH mod's `collectionOptional` assets)
+//! opens their list on Right: each part On or Off with Decide, off until
+//! chosen as in OpenKH, saved in `mods.json`; Left or Esc goes back. A mod
+//! of nothing but Lua scripts or DLLs is marked "Lua" in the list.
 use super::{Entry, Mod, State};
 use crate::game_settings::title_host::TitleHost;
 use crate::game_settings::{self, GameSettings, Host, Press};
@@ -114,6 +119,10 @@ pub struct ModsMenu {
     /// news (an export is running, or done).
     note: Option<(String, bool)>,
     export: Option<Export>,
+    /// The optional parts' list is up: the mod's id and the row chosen.
+    options: Option<(String, usize)>,
+    /// An optional part was turned on or off since the game started.
+    options_changed: bool,
     script_next: usize,
     repeat: game_settings::Repeat,
 }
@@ -141,6 +150,8 @@ impl ModsMenu {
             logos: HashMap::new(),
             note: None,
             export: None,
+            options: None,
+            options_changed: false,
             script_next: 0,
             repeat: Default::default(),
         }
@@ -191,7 +202,16 @@ impl ModsMenu {
         now.sort_unstable();
         let mut then: Vec<&str> = super::applied().iter().map(|(id, _)| id.as_str()).collect();
         then.sort_unstable();
-        now != then || self.needs_asked()
+        now != then || self.needs_asked() || self.options_changed
+    }
+
+    /// The mod whose optional parts are listed, when they are.
+    fn options_of(&self) -> Option<(&Mod, usize)> {
+        let (id, row) = self.options.as_ref()?;
+        self.entries.iter().find_map(|e| match e {
+            Entry::Mod(m) if m.id == *id && !m.optional.is_empty() => Some((&**m, *row)),
+            _ => None,
+        })
     }
 
     /// A mod that is on needs a file the player was not asked for yet (the
@@ -369,8 +389,57 @@ pub fn tick(
         }
     }
 
+    // The optional parts' list takes the presses while it is up.
+    if m.options.is_some() {
+        let Some((chosen, row)) = m.options_of().map(|(c, r)| (c.clone(), r)) else {
+            // (Its mod left the folder.)
+            m.options = None;
+            return;
+        };
+        let parts = chosen.optional.len();
+        if (p.up || p.down) && parts > 1 {
+            let row = if p.down {
+                (row + 1) % parts
+            } else {
+                (row + parts - 1) % parts
+            };
+            m.options = Some((chosen.id.clone(), row));
+            menu.play(Cue::Cursor);
+        } else if p.decide {
+            let part = &chosen.optional[row.min(parts - 1)];
+            let on = !m.state.option_on(&chosen.id, &part.name);
+            m.state.set_option(&chosen.id, &part.name, on);
+            m.options_changed = true;
+            m.note = super::save_state(&m.data_dir, &m.state)
+                .err()
+                .map(|e| (format!("Your choice could not be saved: {e}."), true));
+            m.lost = super::active_files(&m.entries, &m.state).1;
+            menu.play(Cue::Decide);
+            host.event(serde_json::json!({"event":"mod_option_set","tick":tick,
+                "mod":chosen.id,"part":part.name,"on":on,"saved":m.note.is_none()}));
+        } else if p.back || p.left {
+            m.options = None;
+            m.note = None;
+            menu.play(Cue::Back);
+        }
+        return;
+    }
+
     let rows = m.rows();
-    if (p.up || p.down) && rows > 1 {
+    if p.right
+        && let Some(Entry::Mod(chosen)) = m.entries.get(m.cursor)
+    {
+        // The chosen mod's optional parts.
+        if chosen.optional.is_empty() {
+            menu.play(Cue::Refused);
+        } else {
+            m.options = Some((chosen.id.clone(), 0));
+            m.note = None;
+            menu.play(Cue::Decide);
+            host.event(serde_json::json!({"event":"mod_options","tick":tick,
+                "mod":chosen.id,"parts":chosen.optional.len()}));
+        }
+    } else if (p.up || p.down) && rows > 1 {
         m.cursor = if p.down {
             (m.cursor + 1) % rows
         } else {
@@ -539,7 +608,21 @@ fn fit(art: &Art, text: &str, size: f32, width: f32) -> String {
 /// What the list's row `row` says: its words, their colour, and its state
 /// word with its colour.
 fn row_words(m: &ModsMenu, row: usize) -> (String, [f32; 4], &'static str, [f32; 4]) {
+    if let Some((e, _)) = m.options_of() {
+        return match e.optional.get(row) {
+            Some(p) if m.state.option_on(&e.id, &p.name) => (p.name.clone(), WHITE, "On", GOLD),
+            Some(p) => (p.name.clone(), DIM, "Off", DIM),
+            None => (String::new(), DIM, "", DIM),
+        };
+    }
     match m.entries.get(row) {
+        // Lua only: nothing of it can change the game, on or off.
+        Some(Entry::Mod(e)) if e.lua_only() => (
+            e.name.clone(),
+            if m.state.on(e) { WHITE } else { DIM },
+            "Lua",
+            WARN,
+        ),
         Some(Entry::Mod(e)) if m.state.on(e) => (e.name.clone(), WHITE, "On", GOLD),
         Some(Entry::Mod(e)) => (e.name.clone(), DIM, "Off", DIM),
         Some(Entry::Broken { id, .. }) => (id.clone(), WARN, "!", WARN),
@@ -557,7 +640,19 @@ fn help(m: &ModsMenu) -> String {
     } else {
         ""
     };
+    if let Some((e, row)) = m.options_of() {
+        return match e.optional.get(row) {
+            Some(p) if m.state.option_on(&e.id, &p.name) => {
+                format!("Turn this part off.{pending}")
+            }
+            Some(_) => format!("Turn this part on.{pending}"),
+            None => String::new(),
+        };
+    }
     match m.entries.get(m.cursor) {
+        Some(Entry::Mod(e)) if e.lua_only() => {
+            "Lua only: this mod does nothing in Re:Written.".to_owned()
+        }
         Some(Entry::Mod(e)) if m.state.on(e) => format!("Turn this mod off.{pending}"),
         Some(Entry::Mod(_)) => format!("Turn this mod on.{pending}"),
         Some(Entry::Broken { .. }) => "This is not a mod the game can use.".into(),
@@ -668,6 +763,10 @@ fn details(
     if !e.packed {
         files.push_str("      Folder");
     }
+    if !e.optional.is_empty() {
+        let chosen = m.state.parts_on(e).count();
+        files.push_str(&format!("      Options {chosen} of {}", e.optional.len()));
+    }
     let (state, colour) = if on { ("On", GOLD) } else { ("Off", DIM) };
     art.text(f, state, [x, top + 58.], 15., 0, colour, 1);
     art.text(f, &files, [x + 44., top + 60.], 12., 0, DIM, 1);
@@ -689,7 +788,7 @@ fn details(
     if let Some(Err(why)) = logo {
         warnings.push(format!("The logo could not be shown: {why}."));
     }
-    if e.files.is_empty() && e.edits.is_empty() && e.code.is_none() {
+    if e.files.is_empty() && e.edits.is_empty() && e.code.is_none() && !e.lua_only() {
         warnings.push(if e.openkh {
             "Nothing of it can be applied here, so it changes nothing.".to_owned()
         } else {
@@ -707,6 +806,54 @@ fn details(
     }
     for w in warnings {
         y = paragraph(art, f, &w, 12., WARN, left, y) + 2.;
+    }
+}
+
+/// The optional parts' pane: the mod's name, and the chosen part's name,
+/// what it changes, and whether it can do anything here.
+fn options_details(m: &ModsMenu, e: &Mod, row: usize, art: &Art, f: &mut Ui2dFrame) {
+    let [left, top, right, _] = PANE;
+    art.text(
+        f,
+        &fit(art, &e.name, 22., right - left),
+        [left, top],
+        22.,
+        0,
+        WHITE,
+        1,
+    );
+    let mut y = paragraph(
+        art,
+        f,
+        "Optional parts. Each one is off until you turn it on, as in OpenKH's Mods Manager. They apply only while the mod itself is on.",
+        14.,
+        WHITE,
+        left,
+        top + 40.,
+    ) + 8.;
+    let Some(part) = e.optional.get(row) else {
+        return;
+    };
+    y = paragraph(art, f, &part.name, 14., GOLD, left, y) + 2.;
+    let n = part.files.len() + part.edits.len();
+    let what = match n {
+        0 => "Changes no files".to_owned(),
+        1 => "Changes 1 file".to_owned(),
+        n => format!("Changes {n} files"),
+    };
+    y = paragraph(art, f, &what, 12., DIM, left, y) + 2.;
+    if part.never_run {
+        paragraph(
+            art,
+            f,
+            "Lua or a DLL: it works only inside the original game's program and does nothing here.",
+            12.,
+            WARN,
+            left,
+            y,
+        );
+    } else if !m.state.on(e) {
+        paragraph(art, f, "The mod is Off.", 12., WARN, left, y);
     }
 }
 
@@ -891,7 +1038,12 @@ pub fn draw(
     };
     let first = anchor(menu, f, 0);
     let second = anchor(menu, f, 1);
-    let rows = m.rows();
+    let options = m.options_of().map(|(e, row)| (e.optional.len(), row));
+    let rows = options.map_or_else(|| m.rows(), |(parts, _)| parts);
+    let (scroll, cursor) = match options {
+        Some((_, row)) => (row.saturating_sub(VISIBLE - 1), row),
+        None => (m.scroll, m.cursor),
+    };
     let mut light = None;
     let mut labels: Vec<(usize, Vec<DrawText>)> = Vec::new();
     // Where the rows' words start (the cursor's row is drawn shifted; its
@@ -899,8 +1051,8 @@ pub fn draw(
     let mut words_left = f32::MAX;
     if let (Some(first), Some(second)) = (first, second) {
         let pitch = [second.p[0] - first.p[0], second.p[1] - first.p[1]];
-        for slot in 0..VISIBLE.min(rows.saturating_sub(m.scroll)) {
-            let row = m.scroll + slot;
+        for slot in 0..VISIBLE.min(rows.saturating_sub(scroll)) {
+            let row = scroll + slot;
             let at = Block {
                 p: [
                     first.p[0] + pitch[0] * slot as f32,
@@ -908,7 +1060,7 @@ pub fn draw(
                 ],
                 ..first
             };
-            let on = row == m.cursor;
+            let on = row == cursor;
             let anim = if on { 4 } else { 0 };
             let key = KEY_ROW + slot as u32 * 2;
             let (texts, _) = menu.node(f, key, sheet, (700, 701), anim, Some(at));
@@ -955,16 +1107,21 @@ pub fn draw(
         }
     }
     // More rows above or below the ones shown.
-    if m.scroll > 0 {
+    if scroll > 0 {
         art.text(f, "...", [PANE[0] - 40., PANE[1] - 14.], 12., 6, GOLD, 0);
     }
-    if m.scroll + VISIBLE < rows {
+    if scroll + VISIBLE < rows {
         art.text(f, "...", [PANE[0] - 40., PANE[3] + 78.], 12., 6, GOLD, 0);
     }
 
     art.text(f, "MODS", [-432., -197.], 24., 1, [0.05, 0.04, 0.02, 1.], 0);
 
     match m.entries.get(m.cursor) {
+        _ if options.is_some() => {
+            if let Some((e, row)) = m.options_of() {
+                options_details(m, e, row, art, f);
+            }
+        }
         Some(Entry::Mod(e)) => details(m, e, m.logos.get(&e.id), art, brush, f),
         Some(Entry::Broken { id, why }) => {
             let [left, top, right, _] = PANE;
@@ -1026,6 +1183,13 @@ pub fn draw(
     }
     let hints = match (m.ask.is_some(), m.entries.get(m.cursor)) {
         (true, _) => "Enter  Decide      Esc  Back",
+        _ if options.is_some() => "Enter  On / Off      Esc  Back",
+        (_, Some(Entry::Mod(e))) if !e.optional.is_empty() && !e.packed => {
+            "Enter  On / Off      Right  Options      Insert  Export .kh2mod      Esc  Back"
+        }
+        (_, Some(Entry::Mod(e))) if !e.optional.is_empty() => {
+            "Enter  On / Off      Right  Options      Esc  Back"
+        }
         (_, Some(Entry::Mod(e))) if !e.packed => {
             "Enter  On / Off      Insert  Export .kh2mod      Esc  Back"
         }

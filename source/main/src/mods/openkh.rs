@@ -28,18 +28,25 @@
 //!   (`data::imgd_write`);
 //! - a source of type `internal`: one of the game's own files, as
 //!   installed, in another's place;
-//! - a method the patcher does not know, as `copy` (its own fallback).
+//! - a method the patcher does not know, as `copy` (its own fallback);
+//! - `raw/<path>`: the file's whole record as the package stores it, which
+//!   OpenKH's EgsTools writes into the package unchanged, header, HD
+//!   pictures and all (`Change::Record`);
+//! - `required: true`: the change is made only when the installed game has
+//!   the file (PatcherProcessor skips the name otherwise);
+//! - `collectionOptional`: the asset is an optional part (`OptionalPart`),
+//!   off until the player turns it on on the Mods screen, as OpenKH's
+//!   collection options are (keyed by the asset's name).
 //!
 //! What is not: the other games' methods (`bbsarc`, `kh1ardresource`),
 //! Japanese and Turkish message text (refused when its file is read; an
-//! install without Japanese never reads it), `raw/` files, and `scripts/` and
-//! `dlls/`: Lua mods poke the original exe's memory, which this game does
-//! not have, and nothing of a mod is ever run. Those are left out and the
-//! Mods screen says how many and which. Assets for `platform: ps2` or
-//! another game are skipped as OpenKH skips them on PC;
-//! `collectionOptional` assets stay off, as they are in OpenKH until the
-//! player turns them on.
-use super::{Contents, Entry, Mod, ModEdits, ModFile, clean, find, own_path};
+//! install without Japanese never reads it), and `scripts/` and `dlls/`:
+//! Lua mods poke the original exe's memory, which this game does not have,
+//! and nothing of a mod is ever run. Those are left out and the Mods screen
+//! says how many and which; a mod of nothing else is marked Lua only.
+//! Assets for `platform: ps2` or another game are skipped as OpenKH skips
+//! them on PC.
+use super::{Contents, Entry, Mod, ModEdits, ModFile, OptionalPart, clean, find, own_path};
 use data::mod_files::{
     BarEdit, Change, PictureMethod, PictureSource, Source, Target, bar_entry_type,
 };
@@ -265,6 +272,101 @@ fn bar_edits(
     edits
 }
 
+/// What a mod's assets (or one optional part's) come to.
+#[derive(Default)]
+struct Bucket {
+    files: Vec<ModFile>,
+    edits: Vec<ModEdits>,
+    required: Vec<String>,
+    /// Lua scripts and DLLs, which are never run.
+    never_run: usize,
+    /// Changes, and changes left out (not counting `never_run`).
+    changes: usize,
+    unsupported: usize,
+}
+
+/// Whether a game path is a Lua script or a DLL, for the original exe.
+fn never_run(lower: &str) -> bool {
+    lower.starts_with("scripts/")
+        || lower.starts_with("dlls/")
+        // (Mods that load their own DLL into the original game put it under
+        // `dll/`.)
+        || lower.starts_with("dll/")
+        || lower.ends_with(".dll")
+}
+
+/// What one asset of `mod.yml` does, under each of its names, added to
+/// `into`; what cannot be applied is noted in `out`.
+fn take_asset(
+    asset: &Map<String, Value>,
+    contents: &Contents,
+    out: &mut LeftOut,
+    into: &mut Bucket,
+) {
+    let method = text(asset, "method").to_ascii_lowercase();
+    let sources = list(asset, "source");
+    let more = list(asset, "multi");
+    let required = yes(asset, "required");
+    let names = std::iter::once(text(asset, "name"))
+        .chain(more.iter().map(|m| text(m, "name")))
+        .filter(|n| !n.is_empty());
+    for name in names {
+        let before = out.reasons.values().sum::<usize>();
+        let path = own_path(name).unwrap_or_default();
+        let lower = path.to_ascii_lowercase();
+        if !path.is_empty() && never_run(&lower) {
+            into.never_run += 1;
+            continue;
+        }
+        into.changes += 1;
+        if path.is_empty() {
+            out.add("a path outside the game's files");
+        } else if lower.starts_with("raw/") {
+            // The file's whole stored record (EgsTools' `raw` folder: the
+            // path after `raw/` is the game file's own).
+            let target = path["raw/".len()..].to_owned();
+            match change(&method, contents, &sources, out) {
+                Some(Change::Replace(source)) if !target.is_empty() => {
+                    if required {
+                        into.required.push(target.clone());
+                    }
+                    into.edits.push(ModEdits {
+                        path: target,
+                        change: Change::Record(source),
+                    });
+                }
+                Some(_) => out.add("raw files made by a method other than copy"),
+                None => {}
+            }
+        } else {
+            match change(&method, contents, &sources, out) {
+                // A whole file, or one remastered picture, replaced.
+                Some(Change::Replace(source)) => {
+                    if let Some(target) = Target::of(&path) {
+                        if required {
+                            into.required.push(target.path().to_owned());
+                        }
+                        into.files.push(ModFile { target, source });
+                    }
+                }
+                Some(_) if lower.starts_with("remastered/") => {
+                    out.add("edits inside a remastered picture");
+                }
+                Some(change) => {
+                    if required {
+                        into.required.push(path.clone());
+                    }
+                    into.edits.push(ModEdits { path, change });
+                }
+                None => {}
+            }
+        }
+        if out.reasons.values().sum::<usize>() > before {
+            into.unsupported += 1;
+        }
+    }
+}
+
 /// The OpenKH mod that `contents` holds.
 pub(super) fn read(
     id: String,
@@ -314,8 +416,8 @@ pub(super) fn read(
     }
 
     let mut out = LeftOut::default();
-    let (mut files, mut edits) = (Vec::new(), Vec::new());
-    let (mut changes, mut unsupported, mut optional) = (0usize, 0usize, 0usize);
+    let mut main = Bucket::default();
+    let mut optional = Vec::new();
     for asset in list(map, "assets") {
         let for_game = text(asset, "game");
         if text(asset, "platform").eq_ignore_ascii_case("ps2")
@@ -324,54 +426,45 @@ pub(super) fn read(
             continue;
         }
         if yes(asset, "collectionOptional") {
-            optional += 1;
+            let mut part = Bucket::default();
+            take_asset(asset, contents, &mut out, &mut part);
+            optional.push(OptionalPart {
+                name: text(asset, "name").to_owned(),
+                files: part.files,
+                edits: part.edits,
+                required: part.required,
+                never_run: part.never_run > 0,
+            });
             continue;
         }
-        let method = text(asset, "method").to_ascii_lowercase();
-        let sources = list(asset, "source");
-        let more = list(asset, "multi");
-        let names = std::iter::once(text(asset, "name"))
-            .chain(more.iter().map(|m| text(m, "name")))
-            .filter(|n| !n.is_empty());
-        for name in names {
-            changes += 1;
-            let before = out.reasons.values().sum::<usize>();
-            let path = own_path(name).unwrap_or_default();
-            let lower = path.to_ascii_lowercase();
-            if path.is_empty() {
-                out.add("a path outside the game's files");
-            } else if lower.starts_with("scripts/")
-                || lower.starts_with("dlls/")
-                // (Mods that load their own DLL into the original game put
-                // it under `dll/`.)
-                || lower.starts_with("dll/")
-                || lower.ends_with(".dll")
-            {
-                out.add("scripts and DLLs, which are never run");
-            } else if lower.starts_with("raw/") {
-                out.add("raw files");
-            } else {
-                match change(&method, contents, &sources, &mut out) {
-                    // A whole file, or one remastered picture, replaced.
-                    Some(Change::Replace(source)) => {
-                        if let Some(target) = Target::of(&path) {
-                            files.push(ModFile { target, source });
-                        }
-                    }
-                    Some(_) if lower.starts_with("remastered/") => {
-                        out.add("edits inside a remastered picture");
-                    }
-                    Some(change) => edits.push(ModEdits { path, change }),
-                    None => {}
-                }
-            }
-            if out.reasons.values().sum::<usize>() > before {
-                unsupported += 1;
-            }
-        }
+        take_asset(asset, contents, &mut out, &mut main);
     }
+    let Bucket {
+        files,
+        edits,
+        required,
+        never_run,
+        changes,
+        unsupported,
+    } = main;
 
     let mut warnings = Vec::new();
+    if never_run > 0 && files.is_empty() && edits.is_empty() {
+        warnings.push(format!(
+            "Lua only, does nothing in Re:Written: {} Lua script{} or DLL{}, which work only inside the original game's program. Turning it on changes nothing.",
+            if never_run == 1 { "it is a" } else { "all its changes are" },
+            if never_run == 1 { "" } else { "s" },
+            if never_run == 1 { "" } else { "s" },
+        ));
+    } else if never_run > 0 {
+        warnings.push(format!(
+            "{never_run} of its {} changes {} Lua script{} or DLL{}, which never run here; the rest is applied.",
+            never_run + changes,
+            if never_run == 1 { "is a" } else { "are" },
+            if never_run == 1 { "" } else { "s" },
+            if never_run == 1 { "" } else { "s" },
+        ));
+    }
     if unsupported > 0 {
         let reasons: Vec<&str> = out.reasons.keys().map(String::as_str).collect();
         let n = unsupported;
@@ -393,10 +486,12 @@ pub(super) fn read(
             if n == 1 { "" } else { "s" }
         ));
     }
-    if optional > 0 {
+    if !optional.is_empty() {
+        let n = optional.len();
         warnings.push(format!(
-            "{optional} optional part{} left off (OpenKH's collection options are not offered here).",
-            if optional == 1 { " is" } else { "s are" }
+            "It has {n} optional part{}, off until you turn {} on: press Right to choose.",
+            if n == 1 { "" } else { "s" },
+            if n == 1 { "it" } else { "them" },
         ));
     }
     let needs: Vec<&str> = list(map, "dependencies")
@@ -440,6 +535,9 @@ pub(super) fn read(
         enemies: Vec::new(),
         models: Vec::new(),
         code: None,
+        optional,
+        required,
+        never_run,
         warnings,
     }))
 }

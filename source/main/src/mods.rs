@@ -135,8 +135,47 @@ pub struct Mod {
     pub models: Vec<ItemModel>,
     /// Its program, when it is a code mod (`code`).
     pub code: Option<Box<code::CodeMod>>,
+    /// The parts the player may add on the Mods screen (an OpenKH asset's
+    /// `collectionOptional`), off until chosen (`State::options`).
+    pub optional: Vec<OptionalPart>,
+    /// Paths it changes only when the installed game has the file (an
+    /// OpenKH asset's `required: true`); for a file the game lacks the
+    /// change is left out, as OpenKH leaves it out.
+    pub required: Vec<String>,
+    /// How many of its changes are Lua scripts or DLLs, which are never run
+    /// here (an OpenKH mod's `scripts/` and `dlls/`).
+    pub never_run: usize,
     /// What the Mods screen says is wrong with it (it still loads).
     pub warnings: Vec<String>,
+}
+
+impl Mod {
+    /// Only Lua scripts or DLLs: nothing of it can ever do anything here.
+    pub fn lua_only(&self) -> bool {
+        self.never_run > 0
+            && self.files.is_empty()
+            && self.edits.is_empty()
+            && self.code.is_none()
+            && self.creations.is_empty()
+            && self.spells.is_empty()
+            && self.items.is_empty()
+            && self.enemies.is_empty()
+    }
+}
+
+/// One optional part of a mod (OpenKH's `collectionOptional`): an asset
+/// the player turns on or off by itself on the Mods screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptionalPart {
+    /// The asset's name in `mod.yml` (its game path): what OpenKH and
+    /// `mods.json` know it by.
+    pub name: String,
+    pub files: Vec<ModFile>,
+    pub edits: Vec<ModEdits>,
+    /// Paths of it kept to installed files (`Mod::required`).
+    pub required: Vec<String>,
+    /// It is a Lua script or a DLL, which never runs here.
+    pub never_run: bool,
 }
 
 /// One thing found in the mods folder.
@@ -171,6 +210,10 @@ pub struct State {
     /// start: mod id -> need ids (asked again only from Settings).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skipped: BTreeMap<String, BTreeSet<String>>,
+    /// The optional parts turned on: mod id -> the parts' names
+    /// (`OptionalPart::name`). A part not listed is off, as in OpenKH.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub options: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl State {
@@ -179,6 +222,33 @@ impl State {
             .get(&m.id)
             .copied()
             .unwrap_or(m.enabled_by_default)
+    }
+
+    /// Whether the optional part `name` of a mod is turned on.
+    pub fn option_on(&self, mod_id: &str, name: &str) -> bool {
+        self.options.get(mod_id).is_some_and(|o| o.contains(name))
+    }
+
+    /// Turns the optional part `name` of a mod on or off.
+    pub fn set_option(&mut self, mod_id: &str, name: &str, on: bool) {
+        if on {
+            self.options
+                .entry(mod_id.to_owned())
+                .or_default()
+                .insert(name.to_owned());
+        } else if let Some(o) = self.options.get_mut(mod_id) {
+            o.remove(name);
+            if o.is_empty() {
+                self.options.remove(mod_id);
+            }
+        }
+    }
+
+    /// The optional parts of `m` that are turned on.
+    pub fn parts_on<'a>(&'a self, m: &'a Mod) -> impl Iterator<Item = &'a OptionalPart> + 'a {
+        m.optional
+            .iter()
+            .filter(move |p| self.option_on(&m.id, &p.name))
     }
 
     /// The file chosen for a mod's need.
@@ -798,6 +868,9 @@ fn read_mod(
         enemies,
         models,
         code,
+        optional: Vec::new(),
+        required: Vec::new(),
+        never_run: 0,
         warnings,
     }))
 }
@@ -1121,7 +1194,18 @@ pub fn active_files(
         Entry::Mod(m) if state.on(m) => Some(m),
         _ => None,
     }) {
-        for f in &m.files {
+        for path in m
+            .required
+            .iter()
+            .chain(state.parts_on(m).flat_map(|p| &p.required))
+        {
+            files.require_installed(path);
+        }
+        for f in m
+            .files
+            .iter()
+            .chain(state.parts_on(m).flat_map(|p| &p.files))
+        {
             let key = match &f.target {
                 Target::Original { .. } => (false, f.target.name_hash(), String::new()),
                 Target::Remastered { name, .. } => {
@@ -1144,7 +1228,11 @@ pub fn active_files(
         Entry::Mod(m) if state.on(m) => Some(m),
         _ => None,
     }) {
-        for e in &m.edits {
+        for e in m
+            .edits
+            .iter()
+            .chain(state.parts_on(m).flat_map(|p| &p.edits))
+        {
             files.add_change(&e.path, e.change.clone());
         }
     }
@@ -1221,9 +1309,28 @@ pub fn check_against(entries: &mut [Entry], known: &HashSet<[u8; 16]>) {
             .map(|f| f.target.path())
             .chain(m.edits.iter().map(|e| e.path.as_str()))
             .collect();
+        // Changes kept to installed files (`required: true`) for files this
+        // install lacks are left out, as OpenKH leaves them out.
+        let required: Vec<&str> = m
+            .required
+            .iter()
+            .map(String::as_str)
+            .filter(|p| !is_known(p))
+            .collect();
+        if let Some(first) = required.first() {
+            let n = required.len();
+            m.warnings.push(format!(
+                "{n} of its changes {} only for files the game already has (\"required\" in mod.yml), and this install has no {first}{}; {} left out, as OpenKH leaves {}.",
+                if n == 1 { "is" } else { "are" },
+                if n == 1 { String::new() } else { format!(" or {} more", n - 1) },
+                if n == 1 { "it is" } else { "they are" },
+                if n == 1 { "it" } else { "them" },
+            ));
+        }
         let missing: Vec<&str> = m
             .files
             .iter()
+            .filter(|f| !required.contains(&f.target.path()))
             .filter(|f| match &f.target {
                 Target::Original { path } => !is_known(path),
                 Target::Remastered { path, .. } => {
@@ -1668,6 +1775,109 @@ mod tests {
         assert_eq!(made.len(), 3);
         assert!(fresh.join("mods/README.txt").is_file() && fresh.join(STATE).is_file());
         assert!(make_first_files(&fresh.join("mods"), &fresh).is_empty());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// OpenKH's optional parts, `raw/` records, `required: true` and Lua-only
+    /// mods, on synthetic bytes: an optional part is off until chosen (and
+    /// an old `mods.json` reads), a raw record decodes to its file, a
+    /// required change for a file the game lacks is named, and a mod of
+    /// nothing but Lua is marked so.
+    #[test]
+    fn openkh_options_raw_required_and_lua_only() {
+        let root = std::env::temp_dir().join(format!("kh2rw-okh-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let put = |path: &str, bytes: &[u8]| {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        };
+        // A stored record kept plain (-2: neither packed nor scrambled):
+        // decompressed length, no HD pictures, the tag, a date, the bytes.
+        let mut record = Vec::new();
+        for word in [8i32, 0, -2, -1] {
+            record.extend_from_slice(&word.to_le_bytes());
+        }
+        record.extend_from_slice(b"RAWBYTES");
+        put("a-mixed/raw.bin", &record);
+        put("a-mixed/opt.bin", b"optional");
+        put("a-mixed/req.bin", b"required");
+        put(
+            "a-mixed/mod.yml",
+            b"title: Mixed
+assets:
+- name: raw/obj/RAW.bin
+  method: copy
+  source:
+  - name: raw.bin
+- name: obj/OPT.bin
+  method: copy
+  collectionOptional: true
+  source:
+  - name: opt.bin
+- name: obj/REQ.bin
+  method: copy
+  required: true
+  source:
+  - name: req.bin
+- name: scripts/x.lua
+  method: copy
+  source:
+  - name: x.lua
+",
+        );
+        put(
+            "b-lua/mod.yml",
+            b"title: Lua
+assets:
+- name: scripts/a.lua
+  method: copy
+  source:
+  - name: a.lua
+- name: dlls/b.dll
+  method: copy
+  source:
+  - name: b.dll
+",
+        );
+        let mut entries = scan(&root);
+        let mods: Vec<&Mod> = entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Mod(m) => Some(&**m),
+                Entry::Broken { .. } => None,
+            })
+            .collect();
+        let (mixed, lua) = (mods[0], mods[1]);
+        assert!(matches!(
+            mixed.edits.as_slice(),
+            [ModEdits { path, change: Change::Record(_) }] if path == "obj/RAW.bin"
+        ));
+        assert_eq!(mixed.optional.len(), 1);
+        assert_eq!(mixed.optional[0].name, "obj/OPT.bin");
+        assert_eq!(mixed.required, ["obj/REQ.bin"]);
+        assert_eq!((mixed.never_run, mixed.lua_only()), (1, false));
+        assert!(lua.lua_only() && lua.warnings[0].starts_with("Lua only"));
+        let Change::Record(source) = &mixed.edits[0].change else {
+            unreachable!()
+        };
+        let (file, pictures) =
+            data::mod_files::decode_record(&source.read(1 << 20).unwrap(), 1 << 20).unwrap();
+        assert!(file == b"RAWBYTES" && pictures.is_empty());
+
+        // An old mods.json has no options: every part stays off.
+        let mut state: State = serde_json::from_str("{\"enabled\":{}}").unwrap();
+        let off = active_files(&entries, &state).0.len();
+        state.set_option(&mixed.id, "obj/OPT.bin", true);
+        assert_eq!(active_files(&entries, &state).0.len(), off + 1);
+        assert!(serde_json::to_string(&State::default()).unwrap() == "{\"enabled\":{}}");
+
+        // An install with none of these files: the required one is named.
+        check_against(&mut entries, &HashSet::new());
+        let Entry::Mod(mixed) = &entries[0] else {
+            unreachable!()
+        };
+        assert!(mixed.warnings.iter().any(|w| w.contains("obj/REQ.bin")));
         let _ = fs::remove_dir_all(&root);
     }
 }

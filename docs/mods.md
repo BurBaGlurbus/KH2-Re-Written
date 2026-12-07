@@ -179,16 +179,17 @@ Almost everything an OpenKH mod can do for Kingdom Hearts II is applied. The Mod
 | `platform: ps2`, or a `game` other than `kh2` | Skipped, as OpenKH skips them on PC |
 | `bbsarc`, `kh1ardresource` (methods for other games) | Left out |
 | `kh2msg` with `language: jp`, `je` or `tr` | Left out where a file would have to be written in them (the Japanese and Turkish encodings are not written); changes to files this install does not have are passed over, as in OpenKH |
-| Names under `raw/` | Left out |
-| `scripts/` (Lua) and `dlls/` | Never run, and never will be: see below |
-| `collectionOptional` parts | Left off, as they are in OpenKH until chosen; there is no screen to choose them here |
+| Names under `raw/` (a file's whole record as the package stores it, HD pictures and all) | Applied: the record stands for the file and all its HD pictures, over any other mod's change to that file, as OpenKH's patcher writes it into the package unchanged |
+| `required: true` | Applied: the change is made only when the game has the file. For a file this install lacks it is left out, as OpenKH leaves it out, and the Mods screen says which |
+| `scripts/` (Lua) and `dlls/` | Never run, and never will be: see below. A mod with nothing else is marked **Lua** in the list |
+| `collectionOptional` parts | Off until you turn them on, as in OpenKH: select the mod and press Right to list its optional parts, then Enter to turn each On or Off (Left or Esc goes back). The choice is kept in `mods.json` |
 | `dependencies` | Named on the Mods screen; you install them yourself |
 
 So a mod that swaps files (models, textures, sounds, whole archives or entries inside them), changes text, edits any of the game's tables (treasures, items, levels, bonuses, attacks, commands, shops, party and enemy stats, movement, rooms' music and more), places enemies, rewrites room or AI scripts, or replaces pictures works in full. Where OpenKH's own behaviour is odd (a float where it wants a whole number is refused, a palette's alpha is halved but a 32-bit picture's is not), the same thing happens here, so a mod comes out as OpenKH would build it.
 
 ### Lua mods do not work here
 
-Many OpenKH mods are Lua scripts in `scripts/` (often with a DLL such as LuaBackend). They do not change the game's files: while the original game runs, they read and write its memory at addresses inside the original `KINGDOM HEARTS II FINAL MIX.exe`. This game is a different program with its own memory, so those addresses mean nothing here, and a script cannot be made to work by translating it. Nothing in a mod is ever run by this game, for safety as well. A mod that is only Lua does nothing; a mod with both files and Lua gets its files applied and says on the Mods screen that its scripts were left out. If you want a Lua mod's effect, it has to be made again as a change to the game's files (a `listpatch`, a script, a `.kh2mod`), as a [code mod](modding/README.md), or asked for as a feature of this game.
+Many OpenKH mods are Lua scripts in `scripts/` (often with a DLL such as LuaBackend). The Mods screen marks a mod that is nothing but Lua scripts or DLLs with **Lua** in place of On or Off, and says "Lua only, does nothing in Re:Written" beside it; a mod with files as well says how many of its changes are Lua. They do not change the game's files: while the original game runs, they read and write its memory at addresses inside the original `KINGDOM HEARTS II FINAL MIX.exe`. This game is a different program with its own memory, so those addresses mean nothing here, and a script cannot be made to work by translating it. Nothing in a mod is ever run by this game, for safety as well. A mod that is only Lua does nothing; a mod with both files and Lua gets its files applied and says on the Mods screen that its scripts were left out. If you want a Lua mod's effect, it has to be made again as a change to the game's files (a `listpatch`, a script, a `.kh2mod`), as a [code mod](modding/README.md), or asked for as a feature of this game.
 
 Message ids are the ones in the game's files, as OpenKH's tools show them (`0x432e`, not `0xc32e`).
 
@@ -240,7 +241,9 @@ The game's own settings file, `kh2fm-settings.json`, is written a moment later, 
 - `mod_files::take_left_out` gives every mod file or change left out since the last call (unreadable, a change that could not be made, the game's own standing in).
 - `mod_files::or_installed` wraps a reader of one file: when it fails and a mod changes that file, the read is made again with every mod set aside. Use it where a screen would otherwise refuse to load over one mod file.
 - A `.kh2mod` is never unpacked to disk. Its directory is read when the mods folder is scanned, and each file is read out of it (and its CRC-32 checked) when the game asks for the file it replaces.
-- Which mods are on is kept in `mods.json` beside the launcher's settings (`launcher.json`), by the mod's file or folder name.
+- Which mods are on is kept in `mods.json` beside the launcher's settings (`launcher.json`), by the mod's file or folder name. An OpenKH mod's optional parts that are on are kept there too, under `options` (mod name -> the parts' asset names); a `mods.json` without it reads as before, every part off.
+- An OpenKH `raw/` file is a whole stored package record (`data::mod_files::Change::Record`, decoded by `mod_files::decode_record` as the installed records are). `required: true` paths are kept out of the files the mods add (`ModFiles::require_installed`).
+- KH1's PC remaster keeps an index into a table of PS2 texture sizes in the top byte of each HD picture's original offset (OpenKH commit a6b382d). Kingdom Hearts II's does not: across the installed packages that byte is only 0x00, 0x20, 0x40 or 0x60 and does not follow the HD picture's scale (`hd_scale_bits` example), and the game keys a picture by the offset's low 24 bits (`model_texture_routing`). Nothing of that fix applies here.
 - The enabled mods are applied once, as the process starts, before any part reads a file. Parts keep what they decoded, which is why a change asks for a restart.
 - Every session still binds and verifies the installed source as before; a mod never changes what is checked.
 - Unattended runs (`--autoplay...`, tours, the chain test) load no mods, so captures and comparisons stay on the installed files. `KH2RW_MODS_DIR=<folder>` names another mods folder, lets an unattended run load it, and keeps that run's `mods.json` in that folder.

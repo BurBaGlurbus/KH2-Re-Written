@@ -105,6 +105,10 @@ impl Source {
     }
 }
 
+/// The most a file in a mod's whole stored record may hold when only its
+/// pictures are wanted.
+const MOD_RECORD_FILE_LIMIT: u32 = 512 << 20;
+
 /// The most one HD picture of a mod may hold. The game's own are at most
 /// 32 MiB; mods bring 4096 x 4096 uncompressed ones (64 MiB, more with
 /// their smaller levels).
@@ -214,6 +218,11 @@ pub enum Change {
     /// texts describe put in place of the ones with their ids, or added
     /// (`area_script_write`).
     Scripts(Vec<Source>),
+    /// Mythril Studio's Area step (`creator::area`): it is an area's script
+    /// entry; the commands these texts give (OpenKH's areadatascript text
+    /// with no `Program` line) put at the end of every program in it
+    /// (`area_script_write::append`).
+    AreaAppend(Vec<Source>),
     /// `bdscript`: an enemy script assembled, whole, from this text
     /// (`bdscript_write`).
     Bdscript(Source),
@@ -223,6 +232,12 @@ pub enum Change {
     /// The Creator Kit's part in the game file at this path: new rows and
     /// motion slots for what the enabled mods create (`creations`).
     Creations(Creations, String),
+    /// An OpenKH mod's `raw/<path>`: the file's whole record as a package
+    /// stores it (the asset header, its HD pictures' headers and every
+    /// payload, as OpenKH's EgsTools writes a `raw` file into the package
+    /// unchanged). It stands for the file and all of its HD pictures, over
+    /// every other mod's change to that file (`raw_record`).
+    Record(Source),
 }
 
 /// Which picture method a `Change::Pictures` is.
@@ -272,6 +287,11 @@ pub fn apply_change(old: &[u8], change: &Change, limit: u64) -> std::io::Result<
             crate::probe_source::read_installed(file, u32::try_from(limit).unwrap_or(u32::MAX))
         }),
         Change::Replace(source) => source.read(limit),
+        Change::Record(source) => Ok(decode_record(
+            &source.read(RECORD_LIMIT)?,
+            u32::try_from(limit).unwrap_or(u32::MAX),
+        )?
+        .0),
         Change::Bar(edits) => apply_edits(old, edits, limit),
         Change::Messages(lists) => {
             let invalid = |m: String| std::io::Error::new(std::io::ErrorKind::InvalidData, m);
@@ -325,6 +345,16 @@ pub fn apply_change(old: &[u8], change: &Change, limit: u64) -> std::io::Result<
                 let programs = crate::area_script_write::compile(&source)
                     .map_err(|e| std::io::Error::new(e.kind(), format!("{name}: {e}")))?;
                 script = crate::area_script_write::patch(&script, &programs)?;
+            }
+            Ok(script)
+        }
+        Change::AreaAppend(texts) => {
+            let mut script = old.to_vec();
+            for text in texts {
+                let name = text.describe();
+                let source = String::from_utf8_lossy(&text.read(limit)?).into_owned();
+                script = crate::area_script_write::append(&script, &source)
+                    .map_err(|e| std::io::Error::new(e.kind(), format!("{name}: {e}")))?;
             }
             Ok(script)
         }
@@ -456,6 +486,12 @@ pub struct ModFiles {
     /// Changes made to a file as it is read, by the MD5 of its path, in the
     /// order they are made (each mod's on top of the ones before).
     edits: HashMap<[u8; 16], Vec<(String, Change)>>,
+    /// Whole stored records (`Change::Record`) by the MD5 of the file's
+    /// path: the last one added stands.
+    records: HashMap<[u8; 16], Source>,
+    /// Paths a mod changes only when the installed game has the file (an
+    /// OpenKH asset's `required: true`): never a file the mods add.
+    required: std::collections::HashSet<[u8; 16]>,
 }
 
 /// What a mod file replaces.
@@ -543,20 +579,35 @@ impl ModFiles {
         }
     }
 
-    /// Adds `change` to the file at `path`, after the ones already there.
+    /// Adds `change` to the file at `path`, after the ones already there. A
+    /// whole record (`Change::Record`) takes the file's place instead, over
+    /// any added before it.
     pub fn add_change(&mut self, path: &str, change: Change) {
         self.paths
             .entry(crate::path_lookup::md5(path.as_bytes()))
             .or_insert_with(|| path.to_owned());
+        if let Change::Record(source) = change {
+            self.records
+                .insert(crate::path_lookup::md5(path.as_bytes()), source);
+            return;
+        }
         self.edits
             .entry(crate::path_lookup::md5(path.as_bytes()))
             .or_default()
             .push((path.to_owned(), change));
     }
 
+    /// Marks `path` as changed only when the installed game has it (OpenKH's
+    /// `required: true`): no mod's file or change for it is ever a file
+    /// added to the game.
+    pub fn require_installed(&mut self, path: &str) {
+        self.required
+            .insert(crate::path_lookup::md5(path.as_bytes()));
+    }
+
     /// How many files are replaced or edited.
     pub fn len(&self) -> usize {
-        self.originals.len() + self.remastered.len() + self.edits.len()
+        self.originals.len() + self.remastered.len() + self.edits.len() + self.records.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -671,6 +722,8 @@ pub(crate) fn provided() -> Option<(u64, Vec<[u8; 16]>)> {
         .originals
         .keys()
         .chain(active.edits.keys())
+        .chain(active.records.keys())
+        .filter(|hash| !active.required.contains(*hash))
         .copied()
         .collect();
     hashes.sort_unstable();
@@ -757,12 +810,81 @@ pub fn added(name_hash: &[u8; 16], limit: u32) -> Option<Vec<u8>> {
 
 /// Whether an enabled mod brings a file for a path, whole or by changes.
 pub fn provides(name_hash: &[u8; 16]) -> bool {
-    active().is_some_and(|a| a.originals.contains_key(name_hash) || a.edits.contains_key(name_hash))
+    active().is_some_and(|a| {
+        a.originals.contains_key(name_hash)
+            || a.edits.contains_key(name_hash)
+            || a.records.contains_key(name_hash)
+    })
+}
+
+/// Whether an enabled mod may add the file for a path the installed game
+/// lacks: it brings one, and does not keep it to an installed file
+/// (`ModFiles::require_installed`).
+pub fn adds(name_hash: &[u8; 16]) -> bool {
+    provides(name_hash) && active().is_some_and(|a| !a.required.contains(name_hash))
+}
+
+/// The most a whole stored record of a mod (`Change::Record`) may hold:
+/// the file and every HD picture of it.
+const RECORD_LIMIT: u64 = 1 << 30;
+
+/// A stored package record's file and HD pictures (`Change::Record`),
+/// decoded as the installed packages are, with no mod applied to them. The
+/// file is at most `limit` bytes.
+pub fn decode_record(
+    record: &[u8],
+    limit: u32,
+) -> std::io::Result<(Vec<u8>, Vec<crate::replacement_payload::ReplacementSample>)> {
+    as_installed(|| {
+        let entry = crate::HedEntry {
+            name_hash: [0; 16],
+            package_offset: 0,
+            stored_length: u32::try_from(record.len()).map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "the record is over 4 GB")
+            })?,
+            original_length: 0,
+        };
+        let mut reader = std::io::Cursor::new(record);
+        let file =
+            crate::original_payload::read_original_limited(&mut reader, &entry, limit)?.bytes;
+        let pictures = crate::replacement_payload::read_all_replacements(&mut reader, &entry)?;
+        Ok((file, pictures))
+    })
+}
+
+/// The enabled mods' whole stored record for the file whose path hashes to
+/// `name_hash`, decoded: its bytes (at most `limit`) and HD pictures. None
+/// when no mod brings one; a warning and None when it cannot be read.
+fn raw_record(
+    name_hash: &[u8; 16],
+    limit: u32,
+) -> Option<(Vec<u8>, Vec<crate::replacement_payload::ReplacementSample>)> {
+    let active = active()?;
+    let source = active.records.get(name_hash)?;
+    match source
+        .read(RECORD_LIMIT)
+        .and_then(|bytes| decode_record(&bytes, limit))
+    {
+        Ok(decoded) => Some(decoded),
+        Err(e) => {
+            left_out(
+                "Mod file skipped (the game's own is used)",
+                source.describe(),
+                &e,
+            );
+            None
+        }
+    }
 }
 
 /// The enabled mods' bytes for the file whose path hashes to `name_hash`.
+/// A whole stored record (`Change::Record`) stands over any other mod's
+/// file for it, as OpenKH's EgsTools writes a `raw` file over the rest.
 pub fn original(name_hash: &[u8; 16], limit: u32) -> Option<Vec<u8>> {
     let active = active()?;
+    if active.records.contains_key(name_hash) {
+        return raw_record(name_hash, limit).map(|(bytes, _)| bytes);
+    }
     let mut bytes = read(active.originals.get(name_hash)?, u64::from(limit))?;
     widen_nested_bars(&mut bytes);
     Some(bytes)
@@ -825,6 +947,11 @@ fn widen_nested_bars(bytes: &mut [u8]) {
 /// left out with a warning.
 pub fn edited(name_hash: &[u8; 16], bytes: &[u8], limit: u32) -> Option<Vec<u8>> {
     let active = active()?;
+    // (A whole stored record is the file as it ends up: OpenKH writes it
+    // over everything the other methods made.)
+    if active.records.contains_key(name_hash) {
+        return None;
+    }
     let sets = active.edits.get(name_hash)?;
     let mut out: Option<Vec<u8>> = None;
     for (path, change) in sets {
@@ -853,10 +980,11 @@ pub fn edited(name_hash: &[u8; 16], bytes: &[u8], limit: u32) -> Option<Vec<u8>>
 /// to `name_hash`.
 pub fn has_pictures(name_hash: &[u8; 16]) -> bool {
     active().is_some_and(|a| {
-        a.remastered
-            .keys()
-            .chain(a.nested.keys())
-            .any(|(hash, _)| hash == name_hash)
+        a.records.contains_key(name_hash)
+            || a.remastered
+                .keys()
+                .chain(a.nested.keys())
+                .any(|(hash, _)| hash == name_hash)
     })
 }
 
@@ -883,6 +1011,11 @@ pub fn patched_pictures(
     let Some(active) = active() else {
         return installed;
     };
+    // A whole stored record brings the file's pictures as they are, in
+    // place of the installed ones and of any other mod's.
+    if active.records.contains_key(name_hash) {
+        return raw_record(name_hash, MOD_RECORD_FILE_LIMIT).map_or(installed, |(_, p)| p);
+    }
     let pictures = active.pictures_for(name_hash);
     if pictures.is_empty() {
         return installed;

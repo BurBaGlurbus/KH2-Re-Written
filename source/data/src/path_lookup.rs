@@ -61,7 +61,7 @@ impl Library {
             })
             .collect();
         // A file no package has, brought by an enabled mod.
-        if found.is_empty() && crate::mod_files::provides(&hash) {
+        if found.is_empty() && crate::mod_files::adds(&hash) {
             return vec![Found {
                 index: MODS,
                 ordinal: 0,
