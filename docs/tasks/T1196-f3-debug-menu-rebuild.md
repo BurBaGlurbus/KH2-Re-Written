@@ -36,14 +36,19 @@ World files follow the `WORLDS` order (zz es tt di hb bb he al mu po lk lm dc wi
 - `player::debug_config`: CONFIG's settings, process-wide, at the game's behaviour by default (100 %, off): Sora's,
   the party's and the enemies' damage, EXP rate, move speed, Drive at any time, infinite items, button turbo. Hooked
   at the damage, EXP, item use, Drive selection, walk/run speed and pad paths.
-- `test_room::debug_menu`: the top list now follows the E3 2014 KH2FM+ demo's developer menu, after OpenKH's page:
-  STATUS (gauges, level, form, motion with its `dbg/` name, position, area, programs, event jump name, memory),
-  CONFIG (the EDIT settings, Enemy AI off, Free ability, the cheats, extension rows), MAPJUMP (rooms, boss fights,
-  Outfits, Crown), LOCALSET (event jumps by world, grouped missions / Theater / events, warping with the jump's
-  program), PROGRESS (story flags on and off), SIGNAL (send a mission signal), ITEM (the original categories, all
-  items, Magic, Growth), MISSION (warp to a mission's area with its program), OBJENTRY (every 00objentry record by
-  its 25 types, named from OpenKH's object list, spawned 1 to 50 at a time in a ring, plus the old enemy gallery and
-  preview), SYSTEM (game speed 0.1x to 3x, play time presets), then Unused, Tuning and Help.
+- `test_room::debug_menu`: burba's tab layout is kept (Sora, Enemies, Warp, Help, plus a new System tab), and the
+  original developers' menu (the E3 2014 KH2FM+ demo, after OpenKH's page) is folded into it rather than replacing it.
+  burba first saw an all-new top list and asked to keep the layout, adding what was missing.
+  - Sora: Status details (the original STATUS: gauges, level, form, motion with its `dbg/` name, position, area,
+    programs, event jump name, memory), Edit settings (the original CONFIG/EDIT: the rates, move speed, Drive any
+    time, infinite items, button turbo, Free ability, Reset), Items, Items by category (the original categories),
+    then the existing rows.
+  - Enemies: the battle enemy (Freeze enemies), Spawn objects (the original OBJENTRY: every 00objentry record under
+    its 25 types, named from OpenKH's object list, spawned 1 to 50 at a time in a ring), Unused models, then the
+    existing summon and preview rows.
+  - Warp: this world's start, boss fights, Events (the original LOCALSET event jumps grouped missions / Theater /
+    events, MISSION, PROGRESS story flags on and off, SIGNAL), then the worlds.
+  - System: the original SYSTEM's game speed (0.1x to 3x) and play time presets, and Tuning.
 - Unused: OpenKH's 51 unused models, read from the install; worn through Outfits where an outfit has the model, else
   spawned as a bind-pose prop; a model the install lacks says so, and one that fails to load says so.
 - Tuning: PRTY, SSTM (fall limit, ledge search box, lock-on range), PLYR (target search), FMAB rows by level and MAGI
@@ -52,6 +57,11 @@ World files follow the `WORLDS` order (zz es tt di hb bb he al mu po lk lm dc wi
 - OpenKH's object list is bundled as `source/data/src/openkh_objects.tsv` (Apache-2.0), credited in CREDITS.md and
   NOTICE.
 
+## Commits
+
+The first version (the all-new top list) was swept into `ffc48c7c` (T1194's record commit) by another thread's
+commit from the shared index; the layout change that keeps burba's tabs is the T1196 commit after it.
+
 ## Checks
 
 - `cargo test -p data --lib --locked debug_names`: 1 passed (`name_files_read`, synthetic bytes). The only test run.
@@ -59,7 +69,7 @@ World files follow the `WORLDS` order (zz es tt di hb bb he al mu po lk lm dc wi
   warnings`: PASS. (Without `--no-deps`, another thread's pending change in `creator` fails clippy; not this task's.)
 - `rustfmt --check` on every file this task touched: PASS. `cargo fmt --all --check` not run: other threads' files are
   mid-edit in the shared checkout.
-- Release launcher (`tools/Build-Launcher.ps1`): see the verdict.
+- Release launcher (`tools/Build-Launcher.ps1`, the working tree after 07adeea7): PASS, `target/release/KH2RW Launcher.exe`.
 - The dbg readers were checked against the installed files' counts (progress 18/8/230/2/161/55/92/61/59/63/47/67/24/
   39/61/17/72/54/72; 151 world flags, 63 bonus levels, 77 signals, 207 motions, 154 event motions, 119 menu flags,
   7 members, 152 test entries).
@@ -84,5 +94,5 @@ PASS at build and reader level; the game run NOT RUN.
 
 ## Next
 
-Run the menu in the game: open each page, spawn an OBJENTRY object and an Unused model, warp by LOCALSET and
+Run the menu in the game: open each tab and page, spawn an OBJENTRY object and an Unused model, warp by LOCALSET and
 MISSION, set and clear a flag, nudge and Reset a Tuning value; capture the pages for the record.

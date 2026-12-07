@@ -33,7 +33,6 @@ fn row(label: &str, action: Action, enabled: bool) -> Row {
 }
 
 pub(super) fn status_rows(menu: &DebugMenu, game: &Game, area: Option<&AreaRes>) -> Vec<Row> {
-    let battle = game.enemy.as_ref();
     let v = &game.sora.vitals;
     let p = &game.sora.player;
     let drive = game.drive.as_ref();
@@ -82,46 +81,10 @@ pub(super) fn status_rows(menu: &DebugMenu, game: &Game, area: Option<&AreaRes>)
         menu.memory
             .map_or_else(|| "-".into(), |m| format!("{m:.2} GiB")),
     ));
-    let level = battle.map(|b| (v.level, (v.level as usize) < b.sora_levels.len()));
-    list.extend([
-        section("Do"),
-        row("Restore HP, MP and Drive", Action::Restore, true),
-        Row {
-            value: level.map_or_else(Vec::new, |(l, _)| text(&format!("Lv {l}"))),
-            ..row("Level up", Action::LevelUp, level.is_some_and(|l| l.1))
-        },
-        Row {
-            value: next_bonus(game).map_or_else(Vec::new, |id| text(&format!("No. {id}"))),
-            ..row(
-                "Bonus level",
-                Action::BonusLevel,
-                next_bonus(game).is_some(),
-            )
-        },
-        row("Knock Sora out", Action::KnockOut, battle.is_some()),
-        Row {
-            value: if drive.is_some() {
-                text(form)
-            } else {
-                Vec::new()
-            },
-            ..row("Drive form", Action::Page(Page::Forms), drive.is_some())
-        },
-        section("Display"),
-        Row {
-            value: on_off(game.unattended.perf_overlay),
-            ..row("Performance overlay", Action::TogglePerfOverlay, true)
-        },
-        Row {
-            value: on_off(game.unattended.show_collision),
-            ..row("Collision overlay", Action::ToggleCollisionOverlay, true)
-        },
-    ]);
     list
 }
 
-pub(super) fn config_rows(game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
-    let battle = game.enemy.as_ref();
+pub(super) fn config_rows(game: &Game) -> Vec<Row> {
     let mut list = vec![section("EDIT")];
     list.extend(Setting::ALL.iter().map(|&s| Row {
         value: text(&s.value()),
@@ -134,34 +97,7 @@ pub(super) fn config_rows(game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
         },
         row("Free ability", Action::FreeAbility, true),
         row("Reset EDIT", Action::ResetConfig, true),
-        section("Cheats"),
-        Row {
-            value: on_off(game.unattended.cheats.invincible),
-            ..row("Invincible", Action::ToggleInvincible, battle.is_some())
-        },
-        Row {
-            value: on_off(game.sora.player.abilities.has(enemy_target::SCAN_BIT)),
-            ..row(
-                "Scan",
-                Action::ToggleScan,
-                game.sora_record
-                    .ability_slots
-                    .iter()
-                    .any(|s| s & 0x7fff == enemy_target::SCAN_ITEM),
-            )
-        },
-        row(
-            "Give all puzzle pieces",
-            Action::PuzzlePieces,
-            camp.is_some(),
-        ),
-        row(
-            "Unlock everything",
-            Action::UnlockAll,
-            game.party_state.party_reload.is_some(),
-        ),
     ]);
-    list.extend(extension_rows(game));
     list
 }
 

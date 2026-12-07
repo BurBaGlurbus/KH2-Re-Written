@@ -179,6 +179,45 @@ fn shifted<T: Copy + PartialEq>(all: &[T], at: T, by: i32) -> T {
     all[(index + by).rem_euclid(all.len() as i32) as usize]
 }
 
+/// The menu's own tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum HomeTab {
+    /// Restore, level, cheats, items, Drive forms, growth, outfits, and the
+    /// status and EDIT settings pages.
+    #[default]
+    Sora,
+    /// The room's battle enemy, summoning, the object spawner, the unused
+    /// models and the summoned enemies.
+    Enemies,
+    /// The worlds with installed rooms, boss fights, event jumps, missions,
+    /// story flags and signals.
+    Warp,
+    /// Game speed, play time and the Tuning values.
+    System,
+    /// Controls, pages and hotkeys.
+    Help,
+}
+
+impl HomeTab {
+    const ALL: [Self; 5] = [
+        Self::Sora,
+        Self::Enemies,
+        Self::Warp,
+        Self::System,
+        Self::Help,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Sora => "Sora",
+            Self::Enemies => "Enemies",
+            Self::Warp => "Warp",
+            Self::System => "System",
+            Self::Help => "Help",
+        }
+    }
+}
+
 /// The tabs of the enemy animation preview.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum PreviewTab {
@@ -253,18 +292,15 @@ fn kind_heading(kind: u8) -> &'static str {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
-    /// The top list: the original menu's entries, then ours.
-    #[default]
-    Home,
-    /// HP, MP, Drive, level, the motion playing, the place and memory, with
-    /// restore, level and form rows.
+    /// One of the menu's own tabs.
+    Home(HomeTab),
+    /// HP, MP, Drive, level, the motion playing, the place and memory
+    /// (the original menu's STATUS).
     Status,
-    /// The EDIT settings and the cheats.
+    /// The original menu's EDIT settings: rates, speed, Drive, items, turbo.
     Config,
-    /// Warp to any installed room, the boss fights and the party models.
-    MapJump,
     /// One world's rooms.
     Rooms(u8),
     /// The sandbox's boss fights (`crate::sandbox::BOSSES`).
@@ -279,7 +315,7 @@ enum Page {
     Progress(u8),
     /// The mission signals (`dbg/signal.bin`).
     Signals,
-    /// The item categories.
+    /// The item categories of the original menu.
     ItemMenu,
     /// One category's items (an index into `ITEM_GROUPS`), or every item.
     Items(Option<u8>),
@@ -290,17 +326,13 @@ enum Page {
     /// The worlds with missions (`dbg/mission-<world>.dbg`).
     MissionWorlds,
     Missions(u8),
-    /// The battle enemy, the object spawner and the summoned enemies.
-    ObjEntry,
-    /// Objentry records of one type (255: every type).
+    /// Objentry records of one type (`objects::ALL`: every type).
     Objects(u8),
     Roster(enemy_catalog::Category),
     /// The summoned enemies.
     Actors,
     /// The animation preview of the selected summoned enemy.
     Preview(PreviewTab),
-    /// Game speed and play time.
-    System,
     /// Every body of Sora and Roxas.
     Outfits,
     /// The crown on Sora's model.
@@ -311,8 +343,12 @@ enum Page {
     Tuning,
     /// One block's values.
     Tune(tuning::Block),
-    /// Controls, pages and hotkeys.
-    Help,
+}
+
+impl Default for Page {
+    fn default() -> Self {
+        Self::Home(HomeTab::default())
+    }
 }
 
 impl Page {
@@ -325,7 +361,7 @@ impl Page {
                 | Self::Roster(_)
                 | Self::Actors
                 | Self::Preview(PreviewTab::Motions | PreviewTab::Actions)
-                | Self::MapJump
+                | Self::Home(HomeTab::Warp)
                 | Self::Rooms(_)
                 | Self::Bosses
                 | Self::LocalSet(_)
@@ -356,6 +392,10 @@ impl Page {
     /// The tab labels of the strip, and the open one's place.
     fn tabs(self) -> Option<(Vec<&'static str>, usize)> {
         match self {
+            Self::Home(tab) => Some((
+                HomeTab::ALL.iter().map(|t| t.label()).collect(),
+                place(&HomeTab::ALL, tab),
+            )),
             Self::Preview(tab) => Some((
                 PreviewTab::ALL.iter().map(|t| t.label()).collect(),
                 place(&PreviewTab::ALL, tab),
@@ -367,6 +407,7 @@ impl Page {
     /// The page `by` tabs along, on a page with tabs.
     fn next_tab(self, by: i32) -> Option<Self> {
         match self {
+            Self::Home(tab) => Some(Self::Home(shifted(&HomeTab::ALL, tab, by))),
             Self::Preview(tab) => Some(Self::Preview(shifted(&PreviewTab::ALL, tab, by))),
             _ => None,
         }
@@ -374,34 +415,40 @@ impl Page {
 
     /// Whether `self` and `other` share a tab strip.
     fn same_strip(self, other: Self) -> bool {
-        matches!((self, other), (Self::Preview(_), Self::Preview(_)))
+        matches!(
+            (self, other),
+            (Self::Home(_), Self::Home(_)) | (Self::Preview(_), Self::Preview(_))
+        )
     }
 
-    /// The page Back returns to; none on the top list (Back closes).
+    /// The page Back returns to; none on the menu's own tabs (Back closes).
     fn parent(self) -> Option<Self> {
         Some(match self {
-            Self::Home => return None,
+            Self::Home(_) => return None,
             Self::Status
             | Self::Config
-            | Self::MapJump
+            | Self::ItemMenu
+            | Self::Items(None)
+            | Self::Magic
+            | Self::Forms
+            | Self::Growth
+            | Self::Outfits
+            | Self::Crown => Self::Home(HomeTab::Sora),
+            Self::Items(Some(_)) => Self::ItemMenu,
+            Self::Objects(_) | Self::Roster(_) | Self::Actors | Self::Unused => {
+                Self::Home(HomeTab::Enemies)
+            }
+            Self::Preview(_) => Self::Actors,
+            Self::Rooms(_)
+            | Self::Bosses
             | Self::LocalWorlds
             | Self::ProgressWorlds
             | Self::Signals
-            | Self::ItemMenu
-            | Self::MissionWorlds
-            | Self::ObjEntry
-            | Self::System
-            | Self::Unused
-            | Self::Tuning
-            | Self::Help => Self::Home,
-            Self::Forms => Self::Status,
-            Self::Rooms(_) | Self::Bosses | Self::Outfits | Self::Crown => Self::MapJump,
+            | Self::MissionWorlds => Self::Home(HomeTab::Warp),
             Self::LocalSet(_) => Self::LocalWorlds,
             Self::Progress(_) => Self::ProgressWorlds,
-            Self::Items(_) | Self::Magic | Self::Growth => Self::ItemMenu,
             Self::Missions(_) => Self::MissionWorlds,
-            Self::Objects(_) | Self::Roster(_) | Self::Actors => Self::ObjEntry,
-            Self::Preview(_) => Self::Actors,
+            Self::Tuning => Self::Home(HomeTab::System),
             Self::Tune(_) => Self::Tuning,
         })
     }
@@ -409,60 +456,74 @@ impl Page {
     fn title(self) -> String {
         let world = |w: u8| area::world_name(w).to_string();
         match self {
-            Self::Home => "Debug Menu".into(),
-            Self::Status => "STATUS".into(),
-            Self::Config => "CONFIG".into(),
-            Self::MapJump => "MAPJUMP".into(),
+            Self::Home(_) => "Debug Menu".into(),
+            Self::Status => "Status".into(),
+            Self::Config => "Edit Settings".into(),
             Self::Rooms(w) => world(w),
             Self::Bosses => "Boss Fights".into(),
-            Self::LocalWorlds => "LOCALSET".into(),
+            Self::LocalWorlds => "Event Jumps".into(),
             Self::LocalSet(w) => world(w),
-            Self::ProgressWorlds => "PROGRESS".into(),
+            Self::ProgressWorlds => "Story Flags".into(),
             Self::Progress(w) => world(w),
-            Self::Signals => "SIGNAL".into(),
-            Self::ItemMenu => "ITEM".into(),
-            Self::Items(None) => "All Items".into(),
+            Self::Signals => "Mission Signals".into(),
+            Self::ItemMenu => "Item Categories".into(),
+            Self::Items(None) => "Items".into(),
             Self::Items(Some(g)) => ITEM_GROUPS[usize::from(g) % ITEM_GROUPS.len()].0.into(),
             Self::Magic => "Magic".into(),
             Self::Forms => "Drive Form".into(),
             Self::Growth => "Growth Abilities".into(),
-            Self::MissionWorlds => "MISSION".into(),
+            Self::MissionWorlds => "Missions".into(),
             Self::Missions(w) => world(w),
-            Self::ObjEntry => "OBJENTRY".into(),
-            Self::Objects(t) => objects::type_name(t).into(),
+            Self::Objects(t) => format!("Spawn {}", objects::type_name(t)),
             Self::Roster(category) => format!("Summon {}", category.label()),
             Self::Actors => "Summoned Enemies".into(),
             Self::Preview(_) => "Enemy Preview".into(),
-            Self::System => "SYSTEM".into(),
             Self::Outfits => "Outfits".into(),
             Self::Crown => "Crown".into(),
             Self::Unused => "Unused Models".into(),
             Self::Tuning => "Tuning".into(),
             Self::Tune(block) => block.title(),
-            Self::Help => "Help".into(),
         }
     }
 
-    /// Where the page sits, for pages with no tab strip.
+    /// Where the page sits, for pages with no tab strip: its tab, then the
+    /// pages between.
     fn path(self) -> String {
-        match (self, self.parent()) {
-            (Self::Home | Self::Preview(_), _) | (_, None) => String::new(),
-            (_, Some(Self::Home)) => format!("Debug Menu / {}", self.title()),
-            (_, Some(up)) => format!("{} / {}", up.title(), self.title()),
+        if matches!(self, Self::Home(_) | Self::Preview(_)) {
+            return String::new();
         }
+        let mut parts = vec![self.title()];
+        let mut at = self;
+        while let Some(up) = at.parent() {
+            match up {
+                Self::Home(tab) => {
+                    parts.push(tab.label().into());
+                    break;
+                }
+                _ => parts.push(up.title()),
+            }
+            at = up;
+        }
+        parts.reverse();
+        parts.join(" / ")
     }
 
     /// The keys and buttons the page takes.
     fn hints(self) -> &'static str {
         match self {
-            Self::Help => "Up/Down scroll   Esc/B back",
-            Self::Home => "Enter/A open   Esc/B close   F2 help",
-            Self::Status | Self::ItemMenu | Self::ObjEntry => {
-                "Enter/A select   Left/Right change   Esc/B back"
+            Self::Home(HomeTab::Help) => "Up/Down scroll   Tab, LB/RB tabs   Esc/B close",
+            Self::Home(HomeTab::Warp) => {
+                "Enter/A open   type to search   Tab, LB/RB tabs   Esc/B close"
             }
-            Self::Config | Self::System => "Left/Right change   Enter/A select   Esc/B back",
-            Self::MapJump | Self::LocalWorlds | Self::ProgressWorlds | Self::MissionWorlds => {
-                "Enter/A open   type to search   Esc/B back"
+            Self::Home(HomeTab::System) => {
+                "Left/Right change   Enter/A open   Tab, LB/RB tabs   Esc/B close"
+            }
+            Self::Home(_) => "Enter/A select   Tab, LB/RB tabs   Esc/B close   F2 help",
+            Self::Status => "Esc/B back",
+            Self::Config => "Left/Right change   Enter/A select   Esc/B back",
+            Self::ItemMenu => "Enter/A open   Esc/B back",
+            Self::LocalWorlds | Self::ProgressWorlds | Self::MissionWorlds => {
+                "Enter/A open   Esc/B back"
             }
             Self::Items(_) => "Left/Right change   type to search   Esc/B back",
             Self::Magic => "Left/Right change tier   Esc/B back",
@@ -470,7 +531,8 @@ impl Page {
             Self::Growth => "Left/Right change level   Esc/B back",
             Self::Outfits => "Enter/A wear   type to search   Esc/B back",
             Self::Crown => "Enter/A choose   Left/Right change count   Esc/B back",
-            Self::Roster(_) | Self::Objects(_) => "Enter/A spawn   type to search   Esc/B back",
+            Self::Roster(_) => "Enter/A summon   type to search   Esc/B back",
+            Self::Objects(_) => "Enter/A spawn   type to search   Esc/B back",
             Self::Unused => "Enter/A wear or spawn   type to search   Esc/B back",
             Self::Actors => "Enter/A preview   type to search   Esc/B back",
             Self::Preview(PreviewTab::Motions | PreviewTab::Actions) => {
@@ -485,7 +547,8 @@ impl Page {
             }
             Self::Progress(_) => "Enter/A set or clear   type to search   Esc/B back",
             Self::Signals => "Enter/A send   type to search   Esc/B back",
-            Self::Tuning | Self::Tune(_) => "Left/Right nudge   Enter/A open   Esc/B back",
+            Self::Tuning => "Enter/A open   type to search   Esc/B back",
+            Self::Tune(_) => "Left/Right nudge   Esc/B back",
         }
     }
 }
@@ -611,14 +674,15 @@ impl Action {
             Self::Section | Self::Info => "",
             Self::Page(page) => match page {
                 Page::Status => "Sora's gauges, the motion playing, the place and memory.",
-                Page::Config => "Damage and EXP rates, speed, Drive, items, turbo and cheats.",
-                Page::MapJump => "Warp to any installed room, a boss fight or a party model.",
+                Page::Config => {
+                    "Damage and EXP rates, speed, Drive any time, items, turbo, Free ability."
+                }
                 Page::LocalWorlds => "Event jumps by world, named by the developers' files.",
                 Page::LocalSet(_) => "This world's event jumps: missions, story events, scenes.",
                 Page::ProgressWorlds => "Set or clear story flags by their developer names.",
                 Page::Progress(_) => "This world's story flags.",
                 Page::Signals => "Send a mission signal, such as MISSION_COMPLETE.",
-                Page::ItemMenu => "Items by the original menu's categories.",
+                Page::ItemMenu => "Items by the original debug menu's categories.",
                 Page::Items(None) => "Every item the item table names.",
                 Page::Items(Some(_)) => "This category's items.",
                 Page::Magic => "Pick each spell's tier, such as Thunder, Thundara or Thundaga.",
@@ -626,7 +690,6 @@ impl Action {
                 Page::Growth => "Change the levels of Sora's growth abilities.",
                 Page::MissionWorlds => "Start a mission by its developer name.",
                 Page::Missions(_) => "This world's missions.",
-                Page::ObjEntry => "The battle enemy, the object spawner and summoned enemies.",
                 Page::Objects(_) => "Spawn objects of this type in front of Sora.",
                 Page::Outfits => "Wear any Sora, Roxas, Donald or Goofy model the install has.",
                 Page::Crown => "The Final Mix crown: it follows the Proofs Sora holds.",
@@ -640,12 +703,10 @@ impl Action {
                 Page::Preview(_) => "Play, step and inspect the selected enemy's motions.",
                 Page::Rooms(_) => "Show this world's installed rooms.",
                 Page::Bosses => "Fight a boss in its own area, placed by its battle program.",
-                Page::System => "Game speed and play time.",
                 Page::Unused => "Models the install has that the game never uses.",
                 Page::Tuning => "Live 03system values: nudge them while playing, then Reset.",
                 Page::Tune(_) => "Nudge this block's values.",
-                Page::Help => "Controls, pages and hotkeys.",
-                Page::Home => "",
+                Page::Home(_) => "",
             },
             Self::Restore => "Fill HP, MP and the Drive gauge. A form's timer keeps running.",
             Self::KnockOut => "Drop Sora's HP to 0: the KO motion and the game over.",
@@ -795,8 +856,8 @@ pub struct DebugMenu {
     page: Page,
     cursor: usize,
     top: usize,
-    /// The top list's cursor, for reopening.
-    home: usize,
+    /// The last of the menu's own tabs and its cursor, for reopening.
+    home: (HomeTab, usize),
     /// The arrow being held and for how many ticks.
     held: Option<(Dir, u32)>,
     /// The current world's saved launcher start (read on opening Warp).
@@ -827,10 +888,10 @@ impl Default for DebugMenu {
     fn default() -> Self {
         Self {
             open: false,
-            page: Page::Home,
+            page: Page::default(),
             cursor: 0,
             top: 0,
-            home: 0,
+            home: (HomeTab::default(), 0),
             held: None,
             saved: None,
             notice: None,
@@ -866,19 +927,19 @@ impl DebugMenu {
         self.search = search.into();
     }
 
-    /// Opens page number `n` for the unattended tour: the top list,
-    /// STATUS, MAPJUMP, Help, the end of Help, the ITEM BATTLE page, the
-    /// preview's Enemy tab, an all-items search, Drive Form, Growth
-    /// Abilities and the Heartless list.
+    /// Opens the menu's own page number `n` for the unattended tour: the
+    /// Sora, Enemies, Warp and Help tabs, the end of Help, Items, the
+    /// preview's Enemy tab, an Items search, Drive Form, Growth Abilities
+    /// and the Heartless list.
     pub fn show_tour_page(&mut self, n: usize) {
         self.open = true;
         let (page, cursor, search) = match n {
-            0 => (Page::Home, 0, ""),
-            1 => (Page::Status, 0, ""),
-            2 => (Page::MapJump, 0, ""),
-            3 => (Page::Help, 0, ""),
-            4 => (Page::Help, usize::MAX, ""),
-            5 => (Page::Items(Some(0)), 3, ""),
+            0 => (Page::Home(HomeTab::Sora), 0, ""),
+            1 => (Page::Home(HomeTab::Enemies), 0, ""),
+            2 => (Page::Home(HomeTab::Warp), 0, ""),
+            3 => (Page::Home(HomeTab::Help), 0, ""),
+            4 => (Page::Home(HomeTab::Help), usize::MAX, ""),
+            5 => (Page::Items(None), 3, ""),
             6 => (Page::Preview(PreviewTab::Enemy), 0, ""),
             7 => (Page::Items(None), 0, "potion"),
             8 => (Page::Forms, 0, ""),
@@ -931,14 +992,15 @@ impl DebugMenu {
     }
 
     /// Where the menu reopens: the preview where it was left, otherwise the
-    /// top list.
+    /// last of the menu's own tabs.
     fn reopen(&mut self, keep_preview: bool) {
         if keep_preview && matches!(self.page, Page::Preview(_))
             || matches!(self.page, Page::Outfits | Page::Crown)
         {
             self.top = 0;
         } else {
-            self.go_to(Page::Home, self.home);
+            let (tab, cursor) = self.home;
+            self.go_to(Page::Home(tab), cursor);
         }
         self.slide = 0.;
     }
@@ -1340,18 +1402,16 @@ const HELP: &[(&str, &[(&str, &str)])] = &[
     (
         "Pages",
         &[
-            ("STATUS", "Gauges, motion, place, memory"),
-            ("CONFIG", "Damage, EXP, speed, cheats"),
-            ("MAPJUMP", "Rooms, bosses, outfits, crown"),
-            ("LOCALSET", "Event jumps by developer name"),
-            ("PROGRESS", "Story flags on and off"),
-            ("SIGNAL", "Send a mission signal"),
-            ("ITEM", "Items by the original categories"),
-            ("MISSION", "Start a mission"),
-            ("OBJENTRY", "Spawn objects and enemies"),
-            ("SYSTEM", "Game speed, play time"),
-            ("Unused", "Unused models in the install"),
-            ("Tuning", "Live 03system values"),
+            ("Sora", "Restore, level, cheats, items"),
+            ("Status details", "Gauges, motion, place, memory"),
+            ("Edit settings", "Damage, EXP, speed, turbo"),
+            ("Outfits", "Sora, Roxas, Donald, Goofy"),
+            ("Crown", "Copper, silver, gold crown"),
+            ("Enemies", "Battle enemy, summon, spawn"),
+            ("Unused models", "Models the game never uses"),
+            ("Enemy Preview", "Play and inspect motions"),
+            ("Warp", "Rooms, event jumps, flags"),
+            ("System", "Game speed, play time, Tuning"),
             ("Help", "This page"),
         ],
     ),
@@ -1422,47 +1482,154 @@ fn extension_rows(game: &Game) -> Vec<Row> {
         .collect()
 }
 
-/// The top list: the original menu's pages, then ours.
-fn home_rows(game: &Game, area: Option<&AreaRes>) -> Vec<Row> {
-    let open = |label: &str, page: Page, value: String| Row {
+/// The Sora tab: status, the cheats and the EDIT settings, items, forms,
+/// growth and the party models.
+fn sora_rows(game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
+    let row = |label: &str, action: Action, enabled: bool| Row {
         label: text(label),
-        value: text(&value),
-        action: Action::Page(page),
-        enabled: true,
+        value: Vec::new(),
+        action,
+        enabled,
     };
-    let here = area.map_or_else(String::new, |a| {
-        format!(
-            "{}{:02}",
-            ::area::progress::WORLDS[a.current.world as usize],
-            a.current.area
-        )
+    let battle = game.enemy.as_ref();
+    let level = battle.map(|b| {
+        let level = game.sora.vitals.level;
+        (level, (level as usize) < b.sora_levels.len())
     });
+    let drive = game.drive.as_ref();
+    let form = drive
+        .filter(|d| d.active)
+        .and_then(|d| FORMS.iter().find(|&&(f, _)| f == d.form))
+        .map_or("None", |&(_, name)| name);
+    let mut rows = vec![
+        section("Status"),
+        row("Status details", Action::Page(Page::Status), true),
+        row("Restore HP, MP and Drive", Action::Restore, true),
+        Row {
+            value: level.map_or_else(Vec::new, |(l, _)| text(&format!("Lv {l}"))),
+            ..row("Level up", Action::LevelUp, level.is_some_and(|l| l.1))
+        },
+        Row {
+            value: next_bonus(game).map_or_else(Vec::new, |id| text(&format!("No. {id}"))),
+            ..row(
+                "Bonus level",
+                Action::BonusLevel,
+                next_bonus(game).is_some(),
+            )
+        },
+        row("Knock Sora out", Action::KnockOut, battle.is_some()),
+        section("Cheats"),
+        Row {
+            value: on_off(game.unattended.cheats.invincible),
+            ..row("Invincible", Action::ToggleInvincible, battle.is_some())
+        },
+        Row {
+            value: on_off(game.sora.player.abilities.has(enemy_target::SCAN_BIT)),
+            ..row(
+                "Scan",
+                Action::ToggleScan,
+                game.sora_record
+                    .ability_slots
+                    .iter()
+                    .any(|s| s & 0x7fff == enemy_target::SCAN_ITEM),
+            )
+        },
+        row("Edit settings", Action::Page(Page::Config), true),
+        section("Display"),
+        Row {
+            value: on_off(game.unattended.perf_overlay),
+            ..row("Performance overlay", Action::TogglePerfOverlay, true)
+        },
+    ];
+    rows.extend(extension_rows(game));
+    rows.extend([
+        section("Items and forms"),
+        row(
+            "Items",
+            Action::Page(Page::Items(None)),
+            game.items.is_some() || camp.is_some(),
+        ),
+        row(
+            "Items by category",
+            Action::Page(Page::ItemMenu),
+            game.items.is_some() || camp.is_some(),
+        ),
+        row("Magic", Action::Page(Page::Magic), game.magic.is_some()),
+        Row {
+            value: if drive.is_some() {
+                text(form)
+            } else {
+                Vec::new()
+            },
+            ..row("Drive form", Action::Page(Page::Forms), drive.is_some())
+        },
+        row("Growth abilities", Action::Page(Page::Growth), true),
+        Row {
+            value: text(
+                drive
+                    .and_then(|d| {
+                        let id = d.outfit?;
+                        d.src.outfits.iter().find(|o| o.object_id == id)
+                    })
+                    .map_or("Default", |o| o.label.as_str()),
+            ),
+            ..row(
+                "Outfits",
+                Action::Page(Page::Outfits),
+                drive.is_some_and(|d| !d.src.outfits.is_empty()),
+            )
+        },
+        Row {
+            value: text(match game.unattended.cheats.crown {
+                Some(level) => outfit::CROWN_NAMES[usize::from(level).min(3)],
+                None => "Proofs",
+            }),
+            ..row("Crown", Action::Page(Page::Crown), drive.is_some())
+        },
+        row(
+            "Give all puzzle pieces",
+            Action::PuzzlePieces,
+            camp.is_some(),
+        ),
+        row(
+            "Unlock everything",
+            Action::UnlockAll,
+            game.party_state.party_reload.is_some(),
+        ),
+    ]);
+    rows
+}
+
+/// The System tab: game speed, play time and Tuning.
+fn system_tab_rows(menu: &DebugMenu, game: &Game) -> Vec<Row> {
+    let mut list = status::system_rows(menu, game);
+    list.extend([
+        section("Values"),
+        Row {
+            label: text("Tuning"),
+            value: Vec::new(),
+            action: Action::Page(Page::Tuning),
+            enabled: true,
+        },
+    ]);
+    list
+}
+
+/// The Warp tab's event lists, from the install's `dbg/` files.
+fn warp_event_rows() -> Vec<Row> {
     let named = crate::dev_names::names().is_some_and(|n| !n.is_empty());
-    let dbg = |page: Page, label: &str| Row {
+    let open = |label: &str, page: Page| Row {
+        label: text(label),
+        value: Vec::new(),
+        action: Action::Page(page),
         enabled: named,
-        ..open(label, page, String::new())
     };
     vec![
-        section("DEBUG"),
-        open(
-            "STATUS",
-            Page::Status,
-            format!("Lv {}", game.sora.vitals.level),
-        ),
-        open("CONFIG", Page::Config, String::new()),
-        section("FIELD"),
-        open("MAPJUMP", Page::MapJump, here),
-        dbg(Page::LocalWorlds, "LOCALSET"),
-        dbg(Page::ProgressWorlds, "PROGRESS"),
-        dbg(Page::Signals, "SIGNAL"),
-        open("ITEM", Page::ItemMenu, String::new()),
-        dbg(Page::MissionWorlds, "MISSION"),
-        open("OBJENTRY", Page::ObjEntry, String::new()),
-        section("SYSTEM"),
-        open("SYSTEM", Page::System, String::new()),
-        open("Unused models", Page::Unused, String::new()),
-        open("Tuning", Page::Tuning, String::new()),
-        open("Help", Page::Help, String::new()),
+        section("Events"),
+        open("Event jumps", Page::LocalWorlds),
+        open("Missions", Page::MissionWorlds),
+        open("Story flags", Page::ProgressWorlds),
+        open("Mission signals", Page::Signals),
     ]
 }
 
@@ -1546,8 +1713,9 @@ fn item_menu_rows(game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
     list
 }
 
-/// OBJENTRY: the battle enemy, the object spawner by type, the enemy
-/// gallery and the summoned enemies.
+/// The Enemies tab: the battle enemy, the object spawner by type (the
+/// original menu's OBJENTRY), the unused models, the enemy gallery and the
+/// summoned enemies.
 fn objentry_rows(menu: &DebugMenu, game: &Game, gallery: &enemy_gallery::EnemyGallery) -> Vec<Row> {
     use enemy_catalog::Category;
     let battle = game.enemy.as_ref();
@@ -1571,7 +1739,7 @@ fn objentry_rows(menu: &DebugMenu, game: &Game, gallery: &enemy_gallery::EnemyGa
         ),
         Row {
             value: on_off(game.unattended.cheats.enemy_frozen),
-            ..row("Enemy AI off", Action::ToggleFreezeBattleTarget, true)
+            ..row("Freeze enemies", Action::ToggleFreezeBattleTarget, true)
         },
         section("Spawn objects"),
         Row {
@@ -1597,7 +1765,11 @@ fn objentry_rows(menu: &DebugMenu, game: &Game, gallery: &enemy_gallery::EnemyGa
             });
         }
     }
-    list.push(section("Enemy gallery"));
+    list.push(Row {
+        value: text(&unused::MODELS.len().to_string()),
+        ..row("Unused models", Action::Page(Page::Unused), true)
+    });
+    list.push(section("Summon"));
     list.extend(
         [Category::Heartless, Category::Nobody, Category::Unresolved]
             .into_iter()
@@ -1672,47 +1844,21 @@ fn object_rows(t: u8, gallery: &enemy_gallery::EnemyGallery) -> Vec<Row> {
         .collect()
 }
 
-/// MAPJUMP: this world's start, the boss fights, the worlds, and the party
-/// models.
-fn map_jump_rows(menu: &DebugMenu, game: &Game, area: Option<&AreaRes>) -> Vec<Row> {
+/// The Warp tab: this world's start, the boss fights, the event lists and
+/// the worlds.
+fn map_jump_rows(menu: &DebugMenu, area: Option<&AreaRes>) -> Vec<Row> {
     let row = |label: &str, action: Action, enabled: bool| Row {
         label: text(label),
         value: Vec::new(),
         action,
         enabled,
     };
-    let drive = game.drive.as_ref();
-    let party = [
-        section("Party"),
-        Row {
-            value: text(
-                drive
-                    .and_then(|d| {
-                        let id = d.outfit?;
-                        d.src.outfits.iter().find(|o| o.object_id == id)
-                    })
-                    .map_or("Default", |o| o.label.as_str()),
-            ),
-            ..row(
-                "Outfits",
-                Action::Page(Page::Outfits),
-                drive.is_some_and(|d| !d.src.outfits.is_empty()),
-            )
-        },
-        Row {
-            value: text(match game.unattended.cheats.crown {
-                Some(level) => outfit::CROWN_NAMES[usize::from(level).min(3)],
-                None => "Proofs",
-            }),
-            ..row("Crown", Action::Page(Page::Crown), drive.is_some())
-        },
-    ];
     let Some(area) = area else {
         let mut list = vec![
             section("Warp"),
             row("Warping needs a game room loaded", Action::Info, false),
         ];
-        list.extend(party);
+        list.extend(warp_event_rows());
         return list;
     };
     let busy = area.transition.is_some() || area.pending.is_some();
@@ -1733,8 +1879,9 @@ fn map_jump_rows(menu: &DebugMenu, game: &Game, area: Option<&AreaRes>) -> Vec<R
             )
         },
         row("Boss fights", Action::Page(Page::Bosses), !busy),
-        section("Worlds"),
     ];
+    list.extend(warp_event_rows());
+    list.push(section("Worlds"));
     list.extend(
         (0..::area::progress::WORLDS.len() as u8)
             .filter(|&w| !area.source.rooms(w).is_empty())
@@ -1747,7 +1894,6 @@ fn map_jump_rows(menu: &DebugMenu, game: &Game, area: Option<&AreaRes>) -> Vec<R
                 ..row(area::world_name(w), Action::Page(Page::Rooms(w)), !busy)
             }),
     );
-    list.extend(party);
     list
 }
 
@@ -1846,11 +1992,12 @@ fn rows(
         enabled,
     };
     match page {
-        Page::Home => home_rows(game, area),
+        Page::Home(HomeTab::Sora) => sora_rows(game, camp),
+        Page::Home(HomeTab::Enemies) => objentry_rows(menu, game, gallery),
+        Page::Home(HomeTab::Warp) => map_jump_rows(menu, area),
+        Page::Home(HomeTab::System) => system_tab_rows(menu, game),
         Page::Status => status::status_rows(menu, game, area),
-        Page::Config => status::config_rows(game, camp),
-        Page::System => status::system_rows(menu, game),
-        Page::MapJump => map_jump_rows(menu, game, area),
+        Page::Config => status::config_rows(game),
         Page::LocalWorlds => field::local_worlds(),
         Page::LocalSet(w) => field::local_set(w, area),
         Page::ProgressWorlds => field::progress_worlds(),
@@ -1860,12 +2007,11 @@ fn rows(
         Page::Missions(w) => field::missions(w, area),
         Page::ItemMenu => item_menu_rows(game, camp),
         Page::Items(group) => item_rows(group, game, camp),
-        Page::ObjEntry => objentry_rows(menu, game, gallery),
         Page::Objects(t) => object_rows(t, gallery),
         Page::Unused => unused_rows(game, gallery),
         Page::Tuning => tuning_rows(game, gallery),
         Page::Tune(block) => tune_rows(block, game, gallery),
-        Page::Help => HELP
+        Page::Home(HomeTab::Help) => HELP
             .iter()
             .flat_map(|&(heading, entries)| {
                 std::iter::once(section(heading)).chain(entries.iter().map(|&(what, keys)| Row {
@@ -2311,7 +2457,7 @@ fn leads_to(action: Action, page: Page, selected: Option<u64>) -> bool {
 fn arrive(menu: &mut DebugMenu, area: Option<&AreaRes>) {
     let Some(area) = area else { return };
     match menu.page {
-        Page::MapJump => {
+        Page::Home(HomeTab::Warp) => {
             let code = ::area::progress::WORLDS[area.current.world as usize];
             menu.saved = crate::launcher::saved_start(&crate::launcher::data_dir(), code);
         }
@@ -2925,7 +3071,7 @@ pub fn tick(params: TickParams) {
             menu.open = true;
             sounds.push(SOUND_OPEN);
             if input.help {
-                menu.go_to(Page::Help, 0);
+                menu.go_to(Page::Home(HomeTab::Help), 0);
             } else {
                 menu.reopen(gallery.selected_actor().is_some());
             }
@@ -3000,8 +3146,8 @@ pub fn tick(params: TickParams) {
             sounds.push(SOUND_CURSOR);
         }
         let selected = list.get(menu.cursor);
-        if help && menu.page != Page::Help {
-            menu.slide_to(Page::Help, 0, 1.);
+        if help && menu.page != Page::Home(HomeTab::Help) {
+            menu.slide_to(Page::Home(HomeTab::Help), 0, 1.);
             sounds.push(SOUND_CURSOR);
         } else if tab != 0
             && let Some(next) = menu.page.next_tab(tab)
@@ -3063,8 +3209,8 @@ pub fn tick(params: TickParams) {
             }
         }
     }
-    if menu.page == Page::Home {
-        menu.home = menu.cursor;
+    if let Page::Home(tab) = menu.page {
+        menu.home = (tab, menu.cursor);
     }
     play_sounds(&sounds, audio.as_deref_mut(), &mut game);
     // The preview keeps playing behind its own tabs (the field is paused
@@ -3118,7 +3264,7 @@ fn build_view(
     let selected = list.get(menu.cursor);
     let (description, notice) = match &menu.notice {
         Some((notice, _)) => (notice.clone(), true),
-        None if menu.page == Page::Help => (
+        None if menu.page == Page::Home(HomeTab::Help) => (
             "Menu controls: the keyboard key, then the controller button after /.".into(),
             false,
         ),
