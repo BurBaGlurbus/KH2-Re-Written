@@ -133,6 +133,24 @@ pub struct Gate {
     pub signal: i32,
 }
 
+/// A type-8 object whose reaction runs its placement's talk script
+/// (FUN_1403a8b10 execute 0x1e / 0x1f → FUN_140400cd0) when that script is
+/// more than one signal the area jumps on: the examine points (F_EX000),
+/// such as the Mansion library's book ("Read The Book", 639), whose message
+/// ends in choice rows (0xa, 0xb, 0xc, 0x33). The talk window runs it as a
+/// townsperson's.
+#[derive(Clone, Copy, Debug)]
+pub struct TalkPoint {
+    /// Scene position (Y up) and yaw.
+    pub position: Vec3,
+    pub yaw: f32,
+    pub shape: data::object_collision::Entry,
+    /// The command offered (the spawn record's +0x2c for argument 0x83).
+    pub command: u16,
+    /// Libretto (talk) id.
+    pub talk: u16,
+}
+
 /// Where a signal's area entry sends the game (FUN_1403f60d0 → FUN_1403a46e0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignalJump {
@@ -292,6 +310,8 @@ pub struct LoadedArea {
     /// row, or a SAVE_POINT (0x23a) (FUN_1403a8b10, FUN_1402eb490).
     pub world_points: Vec<bool>,
     pub gates: Vec<Gate>,
+    /// Type-8 objects whose reaction runs a talk script (`TalkPoint`).
+    pub talk_points: Vec<TalkPoint>,
     /// Objects whose reaction opens a shop (`signal` is its id).
     pub shops: Vec<Gate>,
     /// The SHOP_POINTs among them: objentry id, scene position and yaw.

@@ -95,13 +95,16 @@ pub const NPC_TOUR_END: u64 = 420;
 /// One tick of every townsperson, and the choice of whom Talk addresses:
 /// the nearest with a script whose reaction sphere holds Sora
 /// (FUN_140407de0). Talking NPCs stand still; after a talk they face Sora
-/// and wait 60 ticks (rtn after_talk, npc-01 §2.4).
+/// and wait 60 ticks (rtn after_talk, npc-01 §2.4). The area's talk points
+/// (`TalkPoint`: examine points such as F_EX000) are candidates too, by
+/// their own REACTION shape.
 pub fn field_npc_tick(
     mut game: ResMut<Game>,
     area: Option<ResMut<AreaRes>>,
     talk: Option<ResMut<Talk>>,
     mut tour_poses: Local<HashMap<u16, Vec<Vec3>>>,
     mut sora_push: Local<Vec3>,
+    mut talk_point: Local<Option<(u8, u8, usize)>>,
 ) {
     let (Some(mut area), Some(mut talk)) = (area, talk) else {
         return;
@@ -171,7 +174,59 @@ pub fn field_npc_tick(
                 }
             }
         }
+        // A talk point whose REACTION shape holds Sora, nearer than any
+        // townsperson.
+        let point = current
+            .talk_points
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                point_command(&game, p.command) && current.scripts.contains_key(&p.talk)
+            })
+            .filter_map(|(k, p)| {
+                let centre = p.position + Vec3::Y * f32::from(p.shape.position_height);
+                let d = centre - (sora + Vec3::Y * SORA_OBJ[2]);
+                let (r, h) = (
+                    f32::from(p.shape.radius) + SORA_OBJ[0],
+                    f32::from(p.shape.height) + SORA_OBJ[1],
+                );
+                ((d.x * d.x + d.z * d.z) / (r * r) + d.y * d.y / (h * h) < 1.)
+                    .then(|| (d.x.hypot(d.z), k))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .filter(|&(d, _)| best.is_none_or(|(b, _)| d < b));
+        if let Some((_, k)) = point {
+            let p = current.talk_points[k];
+            talk.position = p.position;
+            talk.yaw = p.yaw;
+            talk.home_yaw = p.yaw;
+            talk.reaction_shape = Some(p.shape);
+            talk.spawn_command = p.command;
+            // [U] The object has no TARGET shape for the talk camera
+            // (FUN_140175e50): its REACTION shape stands in.
+            talk.target = Shape {
+                bone: 0,
+                offset: Vec3::ZERO,
+                pos_h: f32::from(p.shape.position_height),
+                radius: f32::from(p.shape.radius),
+                height: f32::from(p.shape.height),
+            };
+            talk.bones = vec![HashMap::new()];
+            let here = (current.world, current.area, k);
+            if *talk_point != Some(here) {
+                talk.script = current.scripts[&p.talk].clone();
+                talk.lines = current.lines.clone();
+                *talk_point = Some(here);
+                let tick = game.tick;
+                game.event(serde_json::json!({"event":"talk_point","tick":tick,
+                    "talk":p.talk,"command":p.command,"position":p.position.to_array()}));
+            }
+            *talk_npc = None;
+        } else {
+            *talk_point = None;
+        }
         match best {
+            _ if point.is_some() => {}
             Some((_, i)) => {
                 let n = &current.npcs[i];
                 let kind = &source.kinds[n.kind];
@@ -691,6 +746,17 @@ pub fn talk_camera(talk: &Talk, player: Vec3) -> (Vec3, Vec3) {
     let centre = talk.position + turn * (m.transform_point3(s.offset) + Vec3::Y * s.pos_h);
     let toward = ((player - centre) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::Z);
     (centre + toward * s.radius + Vec3::Y * s.height, centre)
+}
+
+/// Whether a talk point's command runs its talk script: FUN_1403a8b10's
+/// execute 0x1e (F_EX000's "Examine" rows) as well as Talk's 0x1f.
+fn point_command(game: &Game, command: u16) -> bool {
+    talk_command(game, command)
+        || game
+            .reaction_commands
+            .as_ref()
+            .and_then(|c| c.rows.get(&command))
+            .is_some_and(|r| r.exec == 0x1e)
 }
 
 /// Whether a townsperson's spawn command starts a talk: the dispatcher's

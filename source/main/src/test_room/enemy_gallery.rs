@@ -675,6 +675,12 @@ impl EnemyGallery {
         self.status = "Inspection actors cleared".into();
     }
 
+    /// Whether the room change to `here` has been seen (and its clear done):
+    /// actors queued before it would be cleared with the room left.
+    pub fn observed(&self, here: (u8, u8)) -> bool {
+        self.location.is_some_and(|(_, at)| at == Some(here))
+    }
+
     fn observe_location(&mut self, location: (Entity, Option<(u8, u8)>)) {
         if self.location.is_some_and(|previous| previous != location) {
             self.clear();

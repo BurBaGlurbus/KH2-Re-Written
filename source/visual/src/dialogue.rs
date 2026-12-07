@@ -151,6 +151,26 @@ fn next(bytes: &[u8], i: usize) -> usize {
     }
 }
 
+/// Every choice row's signal in a message, all pages (code `0x15 s`, as
+/// `Text::page_choices` reads one page).
+pub fn message_choices(bytes: &[u8]) -> Vec<i32> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        if b == 0x00 {
+            break;
+        }
+        if b == 0x15 {
+            out.push(i32::from(i16::from_le_bytes([
+                bytes.get(i + 1).copied().unwrap_or(0),
+                bytes.get(i + 2).copied().unwrap_or(0),
+            ])));
+        }
+        i = next(bytes, i);
+    }
+    out
+}
+
 /// International glyph index (FUN_1403ae520): byte − 0x20, with 0x46 read
 /// as 0x34 unless a neighbour is 0x66.
 pub(crate) fn glyph_index(bytes: &[u8], i: usize) -> Option<usize> {

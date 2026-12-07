@@ -408,7 +408,10 @@ fn place(
     }
     let [x, y, z] = s.entity.position;
     let at = at.unwrap_or(Vec3::new(x, -y, -z));
-    let carried = super::enemy_script::Carried::of(world, s.entity.raw[0x31]);
+    let carried = super::enemy_script::Carried {
+        command: s.entity.reaction,
+        ..super::enemy_script::Carried::of(world, s.entity.raw[0x31])
+    };
     gallery.queue_spawn_with(
         entry,
         at,
@@ -506,9 +509,16 @@ fn gimmick_trace(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, tick: u
         .filter_map(|a| {
             let e = &gallery.catalog.entries[a.entry];
             e.model_name.starts_with("F_").then(|| {
+                let rc = a.battle.as_ref().map(|b| {
+                    let shapes: Vec<_> = b.pose.reactions.iter().map(|(s, k, arg)| {
+                        let on = b.brain.reaction_offered(i32::from(*arg), i32::from(s.group), b.assets.default_groups);
+                        serde_json::json!([k, arg, s.group, on, s.centre.to_array(), s.radius, s.height])
+                    }).collect();
+                    serde_json::json!({"active":b.brain.reaction_active(),"spawn":b.brain.spawn_command(),"shapes":shapes})
+                });
                 serde_json::json!({"actor":a.id,"model":e.model_name,
                     "position":a.position.to_array(),"yaw":a.yaw,
-                    "motion":a.motion_choice,"error":a.error})
+                    "motion":a.motion_choice,"error":a.error,"rc":rc})
             })
         })
         .collect();
@@ -597,7 +607,10 @@ pub fn tick(
     let here = (area.current.world, area.current.area);
     let load = area.loads;
     if state.placed != Some((here.0, here.1, load)) {
-        if tick < 30 {
+        // The gallery clears its actors when it sees the room change
+        // (`enemy_gallery::service`, which may run after this in the frame):
+        // the new room's objects wait for that clear.
+        if tick < 30 || !gallery.observed(here) {
             return;
         }
         state.placed = Some((here.0, here.1, load));

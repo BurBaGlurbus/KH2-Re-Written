@@ -23,6 +23,7 @@ mod status;
 mod tuning;
 mod unused;
 
+pub(crate) use field::story_jump;
 pub use unused::note_failed;
 
 use super::camp_load::ELEMENT_ITEMS;

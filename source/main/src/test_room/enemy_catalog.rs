@@ -208,13 +208,14 @@ impl Catalog {
             // Objentry.cs names 3/12 bosses and 4/21 normal enemies. Keep
             // every candidate and every direct journal enemy, without treating
             // boss type as proof of Heartless/Nobody species.
-            // The objects a boss's fight searches for only in such a fight
-            // (`enemy_battle::supported`).
+            // The objects a boss's fight searches for, and the field's
+            // gimmicks story mode makes; `enemy_battle::supported` decides
+            // whether the room places them.
+            let model = String::from_utf8_lossy(&object.model_name);
             let gimmick = matches!(object.object_type, 8 | 13 | 23)
                 && (super::enemy_battle::fight_objects()
-                    || super::enemy_battle::field_gimmick(&String::from_utf8_lossy(
-                        &object.model_name,
-                    )));
+                    || super::enemy_battle::field_gimmick(&model)
+                    || super::enemy_battle::story_gimmick_name(&model));
             if !matches!(object.object_type, 3 | 4 | 12 | 21)
                 && !gimmick
                 && !journal.iter().any(|j| j.object == object.object_id)

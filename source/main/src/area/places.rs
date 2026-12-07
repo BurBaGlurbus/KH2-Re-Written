@@ -222,20 +222,28 @@ impl AreaSource {
     /// with a jump: FUN_140407de0 offers the shape's command (0x83 names the
     /// placement's own, entity +0x2c); FUN_1403a8b10's execute 0x1e runs the
     /// placement's talk script (FUN_140400cd0, whose libretto op 3 raises the
-    /// signal) and execute 0x7f raises the command's argument.
+    /// signal) and execute 0x7f raises the command's argument. A talk
+    /// whose script raises no signal the area answers (a choice, or text
+    /// alone) is a `TalkPoint` instead: the talk window runs it. A
+    /// townsperson (type 15) whose command is execute 0x7f raises its
+    /// argument the same way (Hollow Bastion's N_HB010 offers 157, signal
+    /// 9); [I] the gate stays at its spawn point. The shops' signals are
+    /// `shops`'.
     pub(super) fn gates(
         &mut self,
         code: &str,
         spawns: &[Spawn],
         events: &[EventEntry],
-    ) -> Vec<Gate> {
+    ) -> (Vec<Gate>, Vec<TalkPoint>) {
         let mut out = Vec::new();
+        let mut talks = Vec::new();
         for s in spawns {
             let Some(&i) = self.object_index.get(&s.entity.object) else {
                 continue;
             };
             let o = &self.objects[i];
-            if o.object_type != 8 {
+            let townsperson = o.object_type == 15;
+            if o.object_type != 8 && !townsperson {
                 continue;
             }
             let name = String::from_utf8_lossy(&o.model_name)
@@ -260,17 +268,37 @@ impl AreaSource {
                     0x83 => s.entity.reaction,
                     c => c,
                 };
+                let exec = self.commands.get(&command).map(|&(e, _)| e);
+                if townsperson
+                    && !matches!(self.commands.get(&command), Some(&(0x7f, a))
+                        if !matches!(a, 0x13 | 0x66..=0x75 | 0x83..=0x85 | 0x8a))
+                {
+                    continue;
+                }
                 let signal = match self.commands.get(&command).copied() {
                     Some((0x1e | 0x1f, _)) => self.talk_signal(code, s.entity.talk),
                     Some((0x7f, argument)) => Some(i32::from(argument)),
                     _ => None,
                 };
-                let Some(signal) = signal else { continue };
                 // Reaction commands on F_TR010 and F_EX000 raise a world
                 // screen's signal (FUN_1403aabe0 → FUN_1402e4570, table
                 // 0x1405ba140): the screen answers, not an event entry.
-                let menu = visual::world_menu::for_signal(signal).is_some();
-                if menu || self.signal_jump(events, signal).is_some() {
+                let answered = signal.is_some_and(|signal| {
+                    visual::world_menu::for_signal(signal).is_some()
+                        || self.signal_jump(events, signal).is_some()
+                });
+                if !answered && matches!(exec, Some(0x1e | 0x1f)) && s.entity.talk != 0 {
+                    let [x, y, z] = s.entity.position;
+                    talks.push(TalkPoint {
+                        position: Vec3::new(x, -y, -z),
+                        yaw: s.entity.rotation[1],
+                        shape,
+                        command,
+                        talk: s.entity.talk,
+                    });
+                    continue;
+                }
+                if let Some(signal) = signal.filter(|_| answered) {
                     let [x, y, z] = s.entity.position;
                     out.push(Gate {
                         position: Vec3::new(x, -y, -z),
@@ -281,7 +309,7 @@ impl AreaSource {
                 }
             }
         }
-        out
+        (out, talks)
     }
 
     /// The shopkeepers (type 15) and SHOP_POINTs (0x14): their REACTION shape's

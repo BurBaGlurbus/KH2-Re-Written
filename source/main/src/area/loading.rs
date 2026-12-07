@@ -489,7 +489,7 @@ impl AreaSource {
         let world_points = self.world_points(&spawns);
         let chests = self.chests(world, area, &spawns);
         let pieces = self.pieces(world, area, &spawns);
-        let gates = self.gates(code, &spawns, &state.setup.events);
+        let (gates, talk_points) = self.gates(code, &spawns, &state.setup.events);
         // Every placement of the active points: a town's shopkeepers pop in by
         // zone (spawn type 2), which `activate` passes over.
         let placed: Vec<_> = state
@@ -587,6 +587,7 @@ impl AreaSource {
                 save_entrances,
                 world_points,
                 gates,
+                talk_points,
                 shops,
                 shop_points,
                 members,
@@ -722,8 +723,12 @@ impl AreaSource {
                 };
                 let id = u16::from_le_bytes([rec[0], rec[1]]);
                 let off = u32::from_le_bytes(rec[4..8].try_into().unwrap()) as usize;
+                // The type-8 objects' talks too (`TalkPoint`).
                 let wanted = npcs.iter().any(|n| n.talk == id)
-                    || deferred.iter().any(|d| d.spawn.entity.talk == id);
+                    || deferred.iter().any(|d| d.spawn.entity.talk == id)
+                    || spawns
+                        .iter()
+                        .any(|s| s.entity.talk == id && types.get(&s.entity.object) == Some(&8));
                 if wanted && let Some(script) = entry.get(off..) {
                     scripts.insert(id, dialogue::read_script(script));
                 }

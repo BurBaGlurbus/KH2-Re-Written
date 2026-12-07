@@ -158,14 +158,55 @@ pub fn tick(
     area: Option<ResMut<AreaRes>>,
     camp: Option<Res<CampRes>>,
     mut arrived: Local<Option<u32>>,
+    mut step_taken: Local<bool>,
 ) {
-    if !enabled() {
-        return;
-    }
     let (Some(mut area), Some(camp)) = (area, camp) else {
         return;
     };
     let a = &mut *area;
+    // `KH2RW_STORY_STEP=<n>` [Test]: the F3 Story chain page's step `n`,
+    // taken once the first room has settled: the room's objects are placed
+    // from tick 30 on, and a warp before the start room's scene is up let
+    // the room change clear the new room's objects as they were made.
+    if !*step_taken && game.tick >= 30 && a.transition.is_none() && a.pending.is_none() {
+        *step_taken = true;
+        if let Some(n) = visual::env::var("KH2RW_STORY_STEP").and_then(|v| v.trim().parse().ok()) {
+            let message = super::debug_menu::story_jump(n, a);
+            let tick = game.tick;
+            game.event(
+                serde_json::json!({"event":"story_step","tick":tick,"step":n,
+                "message":message}),
+            );
+            return;
+        }
+    }
+    // `KH2RW_TOUR_SORA_AT=<tick>:<x>:<y>:<z>[:<hold>:<yaw>]` [Tour aid]:
+    // Sora stands there (the field's frame) at that tick, beside a gimmick
+    // or a person the run must use; with `hold`, for that many ticks more,
+    // facing `yaw`.
+    if let Some(v) = visual::env::var("KH2RW_TOUR_SORA_AT") {
+        let n: Vec<f32> = v.split(':').filter_map(|t| t.trim().parse().ok()).collect();
+        let (at, hold, yaw) = match n[..] {
+            [t, x, y, z] => (Some((t, [x, y, z])), 0., None),
+            [t, x, y, z, hold, yaw] => (Some((t, [x, y, z])), hold, Some(yaw)),
+            _ => (None, 0., None),
+        };
+        if let Some((t, p)) = at
+            && (t as u64..=(t + hold) as u64).contains(&game.tick)
+        {
+            game.sora.player.position = p;
+            if let Some(yaw) = yaw {
+                game.sora.player.yaw = yaw;
+            }
+            let tick = game.tick;
+            if tick == t as u64 {
+                game.event(serde_json::json!({"event":"tour_sora_at","tick":tick,"at":p}));
+            }
+        }
+    }
+    if !enabled() {
+        return;
+    }
     if a.transition.is_some() || a.pending.is_some() {
         return;
     }
@@ -203,9 +244,61 @@ pub fn tick(
         game.event(record);
         return;
     }
+    // The area's points (kind, id, the +0x1c signal word, flags): what of
+    // the field can raise the signals its entries wait on.
+    let points: Vec<_> = a
+        .current
+        .state
+        .objects
+        .iter()
+        .map(|o| (o.point.kind, o.point.id, o.point.header_word(), o.flags))
+        .collect();
+    let waiting: Vec<_> = a
+        .current
+        .state
+        .setup
+        .events
+        .iter()
+        .filter(|e| e.signal > 0)
+        .map(|e| (e.signal, e.spawn_id, e.flag))
+        .collect();
+    // What the room's talks can raise: each townsperson's and talk point's
+    // script (its op-3 signals and its messages' choice rows) and the gates.
+    let talks = a
+        .current
+        .npcs
+        .iter()
+        .map(|n| n.talk)
+        .chain(a.current.deferred.iter().map(|d| d.spawn.entity.talk))
+        .chain(a.current.talk_points.iter().map(|p| p.talk))
+        .filter(|&t| t != 0);
+    let mut talk_signals = std::collections::BTreeSet::new();
+    for talk in talks {
+        for op in a.current.scripts.get(&talk).into_iter().flatten() {
+            match op {
+                visual::dialogue::Op::Signal(n) => {
+                    talk_signals.insert(*n as i32);
+                }
+                visual::dialogue::Op::Message(id) => {
+                    if let Some(text) = a.current.lines.get(id) {
+                        talk_signals.extend(visual::dialogue::message_choices(text));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let gate_signals: Vec<_> = a.current.gates.iter().map(|g| g.signal).collect();
+    let talk_points: Vec<_> = a
+        .current
+        .talk_points
+        .iter()
+        .map(|p| (p.talk, p.command, p.position.to_array()))
+        .collect();
     let record = serde_json::json!({"event":"story_arrival","tick":game.tick,
         "world":a.current.world,"area":a.current.area,"programs":a.current.programs,
-        "loads":a.loads});
+        "loads":a.loads,"points":points,"waiting":waiting,
+        "talk_signals":talk_signals,"gate_signals":gate_signals,"talk_points":talk_points});
     game.event(record);
     // Load-time writes: op 0x19 (FUN_1403a24c0).
     for flag in a.current.state.setup.set_flags.clone() {

@@ -797,6 +797,9 @@ pub fn script_attacks(world: &EnemyWorld) -> Vec<ScriptAttack> {
 pub struct Carried {
     pub medals: i32,
     pub presents: i32,
+    /// The spawn record's reaction command (+0x2c): what a REACTION shape
+    /// with argument 0x83 offers (rc::shape_command).
+    pub command: u16,
 }
 
 impl Carried {
@@ -806,11 +809,11 @@ impl Carried {
             (_, 0) => Self::default(),
             (0x0e, n) => Self {
                 presents: n.into(),
-                medals: 0,
+                ..Self::default()
             },
             (0x10, n) => Self {
                 medals: n.into(),
-                presents: 0,
+                ..Self::default()
             },
             _ => Self::default(),
         }
@@ -3320,6 +3323,10 @@ impl ScriptBrain {
     }
     pub fn targetable(&self) -> bool {
         self.object.targetable()
+    }
+    /// The spawn record's reaction command ([`Carried::command`]).
+    pub fn spawn_command(&self) -> u16 {
+        self.setup.carried.command
     }
     pub fn record_mut(&mut self) -> &mut combat::HitRecord {
         &mut self.object.sys.record

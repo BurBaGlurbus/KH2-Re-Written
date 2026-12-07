@@ -146,6 +146,13 @@ impl Brain {
             _ => false,
         }
     }
+    /// The spawn record's reaction command (0 when there is none).
+    pub fn spawn_command(&self) -> u16 {
+        match self {
+            Self::Script(a) => a.spawn_command(),
+            _ => 0,
+        }
+    }
     /// FUN_1403ab6f0's test of one enemy-class object for the battle state:
     /// a boss-class object (+0x6c8 bit 10) always counts; one of team 2
     /// (+0x4dc) counts within `range` of Sora horizontally, or anywhere when
@@ -926,28 +933,46 @@ const FALLBACK_SHEET: u16 = 0x45;
 /// Objects that can fight in the room: the bosses and the ordinary enemies
 /// (objentry types 3, 12 and 4, 21, OpenKH Objentry.cs's names), each run by
 /// its own object script. The objects a boss's fight searches for (8, 13 and
-/// 23) only in a boss fight, or with `KH2RW_ENEMY_BOSSES` for unattended runs.
+/// 23) only in a boss fight, or with `KH2RW_ENEMY_BOSSES` for unattended runs,
+/// and the field's gimmicks of those types as [`field_gimmick`] allows.
 pub fn supported(e: &Entry) -> bool {
     matches!(e.object_type, 3 | 4 | 12 | 21)
         || (matches!(e.object_type, 8 | 13 | 23)
             && (fight_objects() || field_gimmick(&e.model_name)))
 }
 
-/// `KH2RW_FIELD_GIMMICKS=<model>[,<model>...]|all` [Test]: the field rooms'
-/// gimmick objects (types 8, 13, 23: `F_` models) of these models take part
-/// as the objects of a boss's fight do. Off by default while each type is
-/// checked; [`CHECKED_GIMMICKS`] are on.
+/// The field rooms' gimmick objects (types 8, 13, 23: `F_` models) take
+/// part as the objects of a boss's fight do: [`CHECKED_GIMMICKS`] always,
+/// every one in story mode ([`story_gimmick`]: their scripts raise the
+/// signals the story waits on, Day 5's jobs among them), and in the sandbox
+/// only those `KH2RW_FIELD_GIMMICKS=<model>[,<model>...]|all` [Test] names
+/// (which also stands in for story mode's choice when set).
 pub fn field_gimmick(model: &str) -> bool {
     let name = model.trim_end_matches('\0');
     if CHECKED_GIMMICKS.contains(&name) {
         return true;
     }
     let Some(list) = visual::env::var("KH2RW_FIELD_GIMMICKS") else {
-        return false;
+        return story_gimmick(name);
     };
     list.split(',')
         .map(str::trim)
         .any(|m| m == "all" || m.eq_ignore_ascii_case(name))
+}
+
+/// Story mode's gimmicks: all but those another system of the room makes
+/// itself (the skateboards, `skateboard_room`; the light cycles,
+/// `light_cycle_race`; the Hundred Acre Wood games' props, `pooh_room`).
+fn story_gimmick(name: &str) -> bool {
+    super::story_events::enabled() && story_gimmick_name(name)
+}
+
+/// The gimmicks story mode makes (`story_gimmick` less the mode): the
+/// catalog keeps them all, as story mode can start after it is read (F3's
+/// Story chain page).
+pub fn story_gimmick_name(name: &str) -> bool {
+    let name = name.trim_end_matches('\0');
+    !name.starts_with("F_TT010") && name != "F_TR140" && !name.contains("F_PO")
 }
 
 /// The gimmick objects that take part without `KH2RW_FIELD_GIMMICKS`: the

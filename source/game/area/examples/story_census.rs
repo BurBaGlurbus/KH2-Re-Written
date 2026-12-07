@@ -11,6 +11,7 @@
 //!   program (`0x8000_0000 | world << 16 | program`: op 1 records) and which entries jump to one
 //!   (`world << 16 | program`);
 //! - `--dump-ard tt10 <dir>` or `--dump-ard msn/us/<name>.bar <dir>`: every BAR entry to a file;
+//! - `--dump-file <path> <out>`: one installed file as it is;
 //! - `--zz`: what world 0's flags write into the program table.
 use area::progress::{self, Progress};
 use area::script::{self, Location, ScriptRandom};
@@ -354,6 +355,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
+    if let Some(i) = args.iter().position(|a| a == "--dump-file") {
+        // One installed file as it is.
+        std::fs::write(&args[i + 2], w.library.read(&args[i + 1])?)?;
+        return Ok(());
+    }
     if let Some(i) = args.iter().position(|a| a == "--dump-ard") {
         // Every BAR entry of one ARD as `<dir>/<index>-<type>-<name>.bin`.
         // A name with a '/' is a whole path ("msn/us/TT10_WORK_TIMBER.bar").
@@ -368,6 +374,35 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(d) = bytes.get(e.offset as usize..e.offset as usize + e.size as usize) {
                 let n = name4(u32::from_le_bytes(e.name_bytes));
                 std::fs::write(dir.join(format!("{k:02}-{}-{n}.bin", e.entry_type)), d)?;
+            }
+        }
+        return Ok(());
+    }
+    if let Some(i) = args.iter().position(|a| a == "--dump-scripts") {
+        // Every object model's scripts (BAR type 3) as `<dir>/<model>.bin`.
+        let dir = PathBuf::from(&args[i + 1]);
+        let objentry = w.library.read("00objentry.bin")?;
+        let count = u32::from_le_bytes(objentry[4..8].try_into()?) as usize;
+        let mut seen = std::collections::HashSet::new();
+        for k in 0..count {
+            let Some(row) = objentry.get(8 + k * 0x60..8 + (k + 1) * 0x60) else {
+                break;
+            };
+            let end = row[8..40].iter().position(|&b| b == 0).unwrap_or(32);
+            let model = String::from_utf8_lossy(&row[8..8 + end]).into_owned();
+            if model.is_empty() || !seen.insert(model.clone()) {
+                continue;
+            }
+            let Ok(bytes) = w.library.read(&format!("obj/{model}.mdlx")) else {
+                continue;
+            };
+            let Ok(b) = bar::read_bar(&bytes) else {
+                continue;
+            };
+            for e in b.entries.iter().filter(|e| e.entry_type == 3) {
+                if let Some(d) = bytes.get(e.offset as usize..e.offset as usize + e.size as usize) {
+                    std::fs::write(dir.join(format!("{model}.bin")), d)?;
+                }
             }
         }
         return Ok(());

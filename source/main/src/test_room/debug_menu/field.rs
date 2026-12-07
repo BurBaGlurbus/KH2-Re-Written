@@ -302,12 +302,19 @@ pub(super) fn story_part(part: u16, area: Option<&AreaRes>) -> Vec<Row> {
 /// entries are turned on, and the room warps to the step's place with its
 /// programs. A step that waits on a signal says which.
 fn story_hop(index: u16, menu: &mut DebugMenu, area: &mut AreaRes) -> Option<String> {
+    let message = story_jump(index, area)?;
+    menu.open = false;
+    Some(message)
+}
+
+/// `story_hop` without the menu: also `KH2RW_STORY_STEP=<n>` [Test], which an
+/// unattended run takes on its first field tick (`story_events::tick`).
+pub(crate) fn story_jump(index: u16, area: &mut AreaRes) -> Option<String> {
     let (walk, progress) = area.source.story_walk(Some(usize::from(index)))?;
     let hop = walk.hops.last()?.clone();
     *area.source.progress_mut() = progress;
     story_events::choose_story();
     warp_with(area, (hop.world, hop.area, hop.entrance), hop.request);
-    menu.open = false;
     let what = hop
         .event_name()
         .map_or_else(String::new, |e| format!(" (event {e})"));

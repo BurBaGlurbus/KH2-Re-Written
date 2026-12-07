@@ -938,15 +938,16 @@ fn inputs(
         }
         for &(ref shape, kind, argument) in &battle.pose.reactions {
             // Kind 14 offers the command a clashed attack left (+0xcf0) and
-            // argument 0x83 the spawn record's: [U] neither is kept by the
-            // room's actors (no clash command, no spawn record).
+            // argument 0x83 the spawn record's (+0x2c). [U] The clash
+            // command isn't kept; actors made without a spawn record have 0.
             if kind != data::object_collision::REACTION {
                 continue;
             }
             let Ok(argument) = u16::try_from(argument) else {
                 continue;
             };
-            let command = rc::shape_command(5, argument, 0, None);
+            let spawn = Some(battle.brain.spawn_command()).filter(|&c| c != 0);
+            let command = rc::shape_command(5, argument, 0, spawn);
             if command == 0x83 {
                 continue;
             }
@@ -1308,6 +1309,15 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
                 && visual::env::var("KH2RW_TALK_PRESS").map_or(AUTOPLAY_TALK.contains(&tick), |v| {
                     v.split(',').any(|t| t.trim().parse() == Ok(tick))
                 })
+        }
+        // `KH2RW_RC_PRESS=<tick>,...` [Test]: an unattended run takes an
+        // object's command at those ticks (a story run's job objects).
+        rc::Source::Shape
+            if game.unattended.autoplay.is_some()
+                && visual::env::var("KH2RW_RC_PRESS")
+                    .is_some_and(|v| v.split(',').any(|t| t.trim().parse() == Ok(tick))) =>
+        {
+            true
         }
         // The area tour takes every reaction command an enemy offers.
         rc::Source::Shape if game.tours.enemy_battle && enemy_battle_tour::presses_reactions() => {
