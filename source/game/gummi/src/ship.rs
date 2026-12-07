@@ -190,6 +190,9 @@ pub struct Ship {
     /// Flag 0x4000: rolling; 0x80: a dodge runs.
     pub rolling: bool,
     pub dodging: bool,
+    /// DAT_1409ba860 bit 1 (the pause menu's Y Axis Reverse): FUN_1401ffe80
+    /// takes the move direction's y as the stick's times -1 (DAT_140623c48).
+    pub y_reverse: bool,
     /// Enemy shots that struck, and their damage in all ([U] the ship's HP,
     /// FUN_14052e5d0 over the chosen ship's blocks into obj+0x570, is not
     /// read).
@@ -352,7 +355,7 @@ impl Ship {
         let slow = 1.;
         let [sx, sy, mag] = pad.stick;
         if mag > 0. {
-            self.move_dir = [sx, sy];
+            self.move_dir = [sx, if self.y_reverse { -sy } else { sy }];
             self.speed = (self.speed + 2. * acc).min(mag * vmax);
         } else {
             self.speed -= 2. * ks * p.decel;

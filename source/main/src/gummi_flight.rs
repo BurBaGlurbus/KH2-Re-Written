@@ -17,6 +17,7 @@
 //! the field's room renderer.
 mod fx;
 mod hud;
+mod pause;
 
 use crate::test_room::spawn_room;
 use bevy::{
@@ -55,8 +56,10 @@ struct FlightAudio {
     /// and 7) and the number it registers under. FUN_140212420 plays a line
     /// from it by its place in the bank, apart from the flight's banks.
     voice: Option<(visual::sound::Banks, u16)>,
-    /// The route's stream, decoding; taken when it starts.
+    /// The route's stream, decoding; taken when it starts; and its volume
+    /// once it plays.
     music: Option<visual::sound::MusicSlot>,
+    music_volume: Option<f32>,
 }
 
 /// FUN_140212380's bank for the English voice.
@@ -122,8 +125,14 @@ fn flight_audio(library: &mut Library, route: u8) -> FlightAudio {
     let mut loaded = Vec::new();
     // [I] se020 is loaded only while FUN_140151b20() < 9 (not traced):
     // always here.
-    for name in ["se997", "se998", "se020"] {
-        match library.read(&format!("gumibattle/se/{name}.win32.scd")) {
+    // se000 (bank 0) holds the pause menu's system sounds.
+    for name in [
+        "gumibattle/se/se997",
+        "gumibattle/se/se998",
+        "gumibattle/se/se020",
+        "se/se000",
+    ] {
+        match library.read(&format!("{name}.win32.scd")) {
             Ok(bytes) => match banks.insert(bytes) {
                 Ok(n) => loaded.push(n),
                 Err(e) => eprintln!("Gummi sound bank {name}: {e}"),
@@ -164,6 +173,7 @@ fn flight_audio(library: &mut Library, route: u8) -> FlightAudio {
         banks,
         voice,
         music,
+        music_volume: None,
     }
 }
 
@@ -292,6 +302,17 @@ struct Flight {
     failure: Option<gummi::goal::Failure>,
     orbit: Option<gummi::rail::Orbit>,
     failed: bool,
+    /// The pause menu is up (`pause`): the flight holds; its frames so far.
+    paused: bool,
+    pause_frames: u64,
+    /// The pause menu's settings (DAT_1409ba860 bits 0..2 and the
+    /// vibration).
+    settings: visual::gummi_pause::Settings,
+    /// The stream's level to set this tick (of its full volume).
+    music_level: Option<f32>,
+    /// The pause menu's Retry, Gummi Menu or World Map: the flight ends and
+    /// hands it back.
+    quit: Option<visual::gummi_pause::Choice>,
     /// `--wm <arg>`...: the world map's own arguments, handed back with the
     /// result when the flight ends.
     back: Vec<String>,
@@ -549,6 +570,11 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         return;
     }
     let f = &mut *flight;
+    // The pause menu (`pause::tick`) reads the pad; the flight holds.
+    if f.paused {
+        f.pad.update_raw(f.raw, controller::MODE_GUMMI, 1.);
+        return;
+    }
     f.tick += 1;
     // Past the rail's last point the stage stops (its state 5); the clear
     // sequence goes on at the last frame.
@@ -598,12 +624,37 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     if f.ship.state == gummi::ship::State::Init {
         f.ship.start();
     }
+    // FUN_1401e2110: Start while the ship plays (+0x5d8 == 2) pauses.
+    // [Tour aid] KH2RW_GUMMI_PAUSE=<tick>: Start pressed then.
+    let tour_pause = visual::env::var("KH2RW_GUMMI_PAUSE")
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        == Some(f.tick);
+    if f.ship.state == gummi::ship::State::Playing
+        && f.goal.is_none()
+        && f.failure.is_none()
+        && (tour_pause || pad.pressed & pause::PAUSE_BUTTON != 0)
+    {
+        f.paused = true;
+        f.pause_frames = 0;
+        f.music_level = Some(pause::MUSIC_LOW);
+        let tick = f.tick;
+        f.log
+            .push(serde_json::json!({"event":"gummi_pause_open","tick":tick}));
+        return;
+    }
     // [Note] FUN_1401fe860's sound site (0x1401fe96f, se997 #77) is its
     // camera view switch (FUN_1401ea0d0 / FUN_1401ea150), not the dodge;
     // the flight keeps field mode 0, so it plays nothing.
     f.ship.tick(&f.param, &pad, 1.);
-    // FUN_1401fd040: the fire button asks every gun block to fire.
-    if f.ship.state == gummi::ship::State::Playing && pad.pressed & gummi::ship::button::FIRE != 0 {
+    // FUN_1401fd040: the fire button asks every gun block to fire; with
+    // Rapid Fire's Full Auto (DAT_1409ba860 bit 0) the guns read the held
+    // buttons (pad word 0) instead of the new presses (word 2).
+    let fire = if f.settings.rapid {
+        pad.held
+    } else {
+        pad.pressed
+    };
+    if f.ship.state == gummi::ship::State::Playing && fire & gummi::ship::button::FIRE != 0 {
         f.gun.trigger();
     }
     let fired = f.gun.tick(1.);
@@ -909,6 +960,9 @@ fn present(flight: Res<Flight>, mut cameras: Query<&mut Transform, With<FlightCa
         .looking_at(to_scene(view.look), to_scene(view.up));
 }
 
+/// [Test] Frames of the pause before a capture due during it is taken.
+const PAUSE_CAPTURE_WAIT: u64 = 40;
+
 fn finish(
     mut commands: Commands,
     mut flight: ResMut<Flight>,
@@ -920,6 +974,8 @@ fn finish(
         && !flight.capture_pending
         && let Some(&at) = flight.captures.get(flight.captures_taken)
         && flight.tick >= at
+        // A capture due while paused waits for the menu to settle.
+        && (!flight.paused || flight.pause_frames >= PAUSE_CAPTURE_WAIT)
     {
         flight.capture_pending = true;
         time.pause();
@@ -983,11 +1039,23 @@ fn finish(
             destroyed_count(&flight),
             flight.rank.value,
             u8::from(flight.rank.up),
-            u8::from(flight.failed)
+            result_end(&flight)
         ));
         crate::save_files::start_next(args);
     }
     exit.write(AppExit::Success);
+}
+
+/// The result's last field: 0 cleared, 1 the ship destroyed (the
+/// game-over list), or the pause menu's 2 Retry, 3 Gummi Menu, 4 World Map.
+fn result_end(f: &Flight) -> u8 {
+    use visual::gummi_pause::Choice;
+    match f.quit {
+        Some(Choice::Retry) => 2,
+        Some(Choice::GummiMenu) => 3,
+        Some(Choice::WorldMap) => 4,
+        _ => u8::from(f.failed),
+    }
 }
 
 /// Decodes a flight for the host (`crate::host`): `kh2fm gummi <Steam-root>
@@ -1252,6 +1320,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let audio_banks = flight_audio(&mut library, route);
     let (flight_fx, effects) = fx::load(&mut library);
     let flight_hud = hud::load(&source, &library, route);
+    let flight_pause = pause::load(&source, &library);
     let autoplaying = autoplay.is_some();
     let (root, manifest) = (args[0].clone(), args[1].clone());
     Ok(crate::host::Part::new(
@@ -1260,6 +1329,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             app.insert_resource(audio_banks)
                 .insert_resource(flight_fx)
                 .insert_resource(flight_hud)
+                .insert_resource(flight_pause)
                 .insert_resource(effects)
                 .insert_resource(EnemyModels(enemy_models))
                 .insert_resource(DrawnEnemies::default());
@@ -1339,6 +1409,11 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 failure: None,
                 orbit: None,
                 failed: false,
+                paused: false,
+                pause_frames: 0,
+                settings: visual::gummi_pause::Settings::default(),
+                music_level: None,
+                quit: None,
                 back,
                 root,
                 manifest,
@@ -1357,7 +1432,15 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             .add_systems(Startup, setup)
             .add_systems(
                 FixedUpdate,
-                (tick, fx::tick, hud::tick, hud::window_tick, play_sounds).chain(),
+                (
+                    tick,
+                    pause::tick,
+                    (fx::tick, hud::tick, hud::window_tick)
+                        .chain()
+                        .run_if(|f: Res<Flight>| !f.paused),
+                    play_sounds,
+                )
+                    .chain(),
             )
             .add_systems(PreUpdate, read_input)
             .add_systems(
@@ -1368,6 +1451,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                     fx::present,
                     hud::draw,
                     hud::window_draw,
+                    pause::draw,
                     draw_fade,
                     finish,
                 )
@@ -2121,6 +2205,7 @@ fn play_sounds(mut flight: ResMut<Flight>, mut sound: ResMut<FlightAudio>) {
         banks,
         voice,
         music,
+        music_volume,
     } = &mut *sound;
     if let Some(line) = f.voice_line.take() {
         let request = voice
@@ -2152,12 +2237,25 @@ fn play_sounds(mut flight: ResMut<Flight>, mut sound: ResMut<FlightAudio>) {
         if let (Ok(m), Some(out), false) = (&decoded, output.as_ref(), ending)
             && let Ok(mut mixer) = out.mixer.lock()
         {
-            mixer.play(m.clip.clone(), MUSIC_KEY, m.volume, 1.);
+            let level = if f.paused { pause::MUSIC_LOW } else { 1. };
+            mixer.play(m.clip.clone(), MUSIC_KEY, m.volume * level, 1.);
+            *music_volume = Some(m.volume);
             played = true;
         }
         f.log
             .push(serde_json::json!({"event":"gummi_music","tick":tick,
             "decoded":decoded.is_ok(),"played":played}));
+    }
+    // FUN_1405374a0: the stream's level, at once.
+    if let Some(level) = f.music_level.take()
+        && f.music_fade.is_none()
+        && let (Some(volume), Some(out)) = (*music_volume, output.as_ref())
+        && let Ok(mut mixer) = out.mixer.lock()
+    {
+        mixer.fade(MUSIC_KEY, volume * level, 0., audio::FadeEnd::Hold);
+        f.log
+            .push(serde_json::json!({"event":"gummi_music_level","tick":tick,
+            "level":level}));
     }
     if let Some(seconds) = f.music_fade.take() {
         if let Some(out) = output.as_ref()

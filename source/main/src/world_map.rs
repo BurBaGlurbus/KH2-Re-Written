@@ -317,7 +317,8 @@ struct WorldMap {
     reenter: Option<u8>,
     /// `--gummi-result <route>:<level>:<ex>:<score>:<medals>:<destroyed>:<rank>:<rank up>:<failed>`:
     /// a flight's numbers, for the result panel as the map opens again (or,
-    /// failed, the game-over list).
+    /// failed, the game-over list; 2, 3 and 4 are the pause menu's Retry,
+    /// Gummi Menu and World Map).
     gummi_return: Option<[u32; 9]>,
     /// The install, the manifest and this map's other arguments, which a
     /// flight hands back.

@@ -130,12 +130,27 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
     ) = wm.gummi_return.take()
     {
         let route = route.clamp(1, 9) as u8;
+        let (level, ex) = (level.clamp(1, 3) as u8, ex != 0);
+        // The pause menu's Retry (the flight again, FUN_1401e1630), Gummi
+        // Menu and World Map: no result panel.
+        if failed >= 2 {
+            wm.log.push(
+                serde_json::json!({"event":"gummi_pause_return","tick":wm.tick,
+                "route":route,"choice":failed}),
+            );
+            match failed {
+                2 => wm.flight = Some((route, level, ex)),
+                3 => open_gummi_menu(wm, ui, route),
+                _ => {}
+            }
+            return true;
+        }
         if failed != 0 {
             open_gummi_list(
                 wm,
                 ui,
                 visual::gummi_list::Kind::GameOver,
-                (route, level.clamp(1, 3) as u8, ex != 0),
+                (route, level, ex),
             );
             return true;
         }
@@ -143,8 +158,8 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
             wm,
             ui,
             route,
-            level.clamp(1, 3) as u8,
-            ex != 0,
+            level,
+            ex,
             [score, medals, destroyed, rank, rank_up],
         );
         return true;
@@ -171,24 +186,8 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
                     "route":route,"level":level,"ex":ex,"again":true}),
                 );
                 wm.flight = Some((route, level, ex));
-            } else if result == 2
-                && let Some((m, data)) = ui.ui.gummi.as_ref()
-            {
-                let missions = ui
-                    .ui
-                    .routes
-                    .get(&route)
-                    .map(|p| p.missions)
-                    .unwrap_or_default();
-                let top = visual::gummi_menu::GummiMenu::new(
-                    &m.layout,
-                    data,
-                    route.saturating_sub(1),
-                    ui.ui.message(gummi::route_name(route)),
-                    missions,
-                    false,
-                );
-                wm.gummi = Some((top, route));
+            } else if result == 2 {
+                open_gummi_menu(wm, ui, route);
             }
         }
         return true;
@@ -293,6 +292,28 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
         }
     }
     true
+}
+
+/// Opens the Gummi menu's top for `route` (FUN_140151930's Gummi Menu).
+fn open_gummi_menu(wm: &mut WorldMap, ui: &UiRes, route: u8) {
+    let Some((m, data)) = ui.ui.gummi.as_ref() else {
+        return;
+    };
+    let missions = ui
+        .ui
+        .routes
+        .get(&route)
+        .map(|p| p.missions)
+        .unwrap_or_default();
+    let top = visual::gummi_menu::GummiMenu::new(
+        &m.layout,
+        data,
+        route.saturating_sub(1),
+        ui.ui.message(gummi::route_name(route)),
+        missions,
+        false,
+    );
+    wm.gummi = Some((top, route));
 }
 
 /// Opens a three-row list (`gm_ps.2ld`) for the flight `(route, level, ex)`.

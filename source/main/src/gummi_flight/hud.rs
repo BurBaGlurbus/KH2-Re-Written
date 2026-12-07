@@ -191,6 +191,32 @@ fn upload<'a>(
     })
 }
 
+impl Hud {
+    /// The system font's sheet on the 2D layer (uploaded once) and its
+    /// glyph widths.
+    pub fn font(
+        &mut self,
+        frame: &mut Ui2dFrame,
+        images: &mut Assets<Image>,
+    ) -> (Option<usize>, Vec<u8>) {
+        if self.font_sheet.is_none()
+            && let Some(f) = self.font.as_mut()
+        {
+            self.font_sheet = Some(frame.add_sheet(
+                images,
+                std::mem::take(&mut f.rgba),
+                f.size,
+                f.texel_scale as f32,
+            ));
+        }
+        let widths = self
+            .font
+            .as_ref()
+            .map_or_else(Vec::new, |f| f.widths.clone());
+        (self.font_sheet, widths)
+    }
+}
+
 /// The mission window on the 2D layer, its text in the system font.
 pub fn window_draw(
     mut hud: ResMut<Hud>,

@@ -1,0 +1,181 @@
+//! The flight's pause (FUN_1401e2110 -> mode 0x33): Start while the ship
+//! plays opens `visual::gummi_pause` on `file/us/gm_ps.2ld`; the flight
+//! holds until it closes. Its settings stay with the flight (FUN_1401e2080
+//! writes them back to DAT_1409ba860).
+
+use super::Flight;
+use bevy::prelude::*;
+use data::{path_lookup::Library, probe_source::ProbeSource};
+use visual::gummi_pause::{CHOICE_TEXTS, Choice, PauseMenu, TEXTS};
+use visual::menu_screen::Menu2ld;
+use visual::overlay::Ui2dFrame;
+use visual::world_map_menu::Sheet;
+
+const MENU: &str = "file/us/gm_ps.2ld";
+
+/// FUN_1401e2110 opens the menu on logical 0x2 (Start).
+pub const PAUSE_BUTTON: u64 = 0x2;
+/// FUN_1405374a0(0x1800) at the open: the stream at 0x1800 of 0x3fff;
+/// FUN_1401e2080 sets 0x3fff back on Continue.
+pub const MUSIC_LOW: f32 = 0x1800 as f32 / 0x3fff as f32;
+
+#[derive(Resource, Default)]
+pub struct Pause {
+    menu: Option<Menu2ld>,
+    texts: Vec<Vec<u8>>,
+    list: Option<PauseMenu>,
+    sheets: Option<Vec<Option<usize>>>,
+}
+
+pub fn load(source: &ProbeSource, library: &Library) -> Pause {
+    let find = |name: &str| {
+        library
+            .find(name)
+            .map(|f| (f.index, f.ordinal, f.name_hash))
+    };
+    let menu = find(MENU)
+        .ok_or_else(|| format!("{MENU} is not in the installed packages").into())
+        .and_then(|(i, o, h)| visual::menu_screen::load(source, i, o, h));
+    let ids: Vec<u32> = TEXTS
+        .iter()
+        .chain(CHOICE_TEXTS.iter().flatten())
+        .copied()
+        .collect();
+    // The texts are gumi.bar's, else sys.bar's.
+    let read = |name: &str| {
+        find(name)
+            .and_then(|(i, o, h)| visual::hud::load_messages_optional(source, i, o, h, &ids).ok())
+            .unwrap_or_default()
+    };
+    let (gumi, sys) = (read("msg/us/gumi.bar"), read("msg/us/sys.bar"));
+    let texts = (0..ids.len())
+        .map(|k| {
+            gumi.get(k)
+                .cloned()
+                .flatten()
+                .or_else(|| sys.get(k).cloned().flatten())
+                .unwrap_or_default()
+        })
+        .collect();
+    match menu {
+        Ok(menu) => Pause {
+            menu: Some(menu),
+            texts,
+            ..Pause::default()
+        },
+        Err(e) => {
+            eprintln!("Gummi pause menu unavailable: {e}");
+            Pause::default()
+        }
+    }
+}
+
+/// The menu for one tick while the flight is paused.
+pub fn tick(mut flight: ResMut<Flight>, mut pause: ResMut<Pause>) {
+    let f = &mut *flight;
+    if !f.paused {
+        return;
+    }
+    let Pause {
+        menu, texts, list, ..
+    } = &mut *pause;
+    let Some(menu) = menu.as_ref() else {
+        // No menu to show: the pause closes as Continue.
+        f.paused = false;
+        f.music_level = Some(1.);
+        return;
+    };
+    let seqs = &menu.layout.sequences;
+    let list = list.get_or_insert_with(|| {
+        let text = |k: usize| texts.get(k).cloned().unwrap_or_default();
+        PauseMenu::new(
+            seqs,
+            std::array::from_fn(text),
+            std::array::from_fn(|s| std::array::from_fn(|k| text(TEXTS.len() + s * 2 + k))),
+            f.settings,
+            f.level,
+        )
+    });
+    f.pause_frames += 1;
+    // [Tour aid] KH2RW_GUMMI_PAUSE_KEYS=<frame>:<pad bits>,...: pressed on
+    // that frame of the pause (1 is its first).
+    let extra = visual::env::var("KH2RW_GUMMI_PAUSE_KEYS").map_or(0, |v| {
+        v.split(',')
+            .filter_map(|p| {
+                let (t, b) = p.split_once(':')?;
+                let b = b.trim().trim_start_matches("0x");
+                (t.trim().parse::<u64>().ok()? == f.pause_frames)
+                    .then(|| u64::from_str_radix(b, 16).ok())?
+            })
+            .fold(0, |a, b| a | b)
+    });
+    let before = (list.cursor, list.settings);
+    let sounds = list.tick(seqs, f.pad.pressed | extra, f.pad.repeat | extra);
+    f.sounds.extend(sounds);
+    if (list.cursor, list.settings) != before {
+        f.log.push(serde_json::json!({"event":"gummi_pause_menu",
+            "frame":f.pause_frames,"cursor":list.cursor,
+            "settings":format!("{:?}", list.settings)}));
+    }
+    let Some(choice) = list.result else {
+        return;
+    };
+    // FUN_1401e2080: the settings back; Continue raises the stream again,
+    // the others end the flight through the mode system.
+    f.settings = list.settings;
+    f.ship.y_reverse = f.settings.y_reverse;
+    pause.list = None;
+    f.paused = false;
+    f.log.push(
+        serde_json::json!({"event":"gummi_pause_closed","tick":f.tick,
+        "frames":f.pause_frames,"choice":format!("{choice:?}"),
+        "settings":format!("{:?}", f.settings)}),
+    );
+    if choice == Choice::Continue {
+        f.music_level = Some(1.);
+    } else {
+        f.quit = Some(choice);
+        f.finished = true;
+    }
+}
+
+/// The menu on the 2D layer over the HUD, its text in the system font.
+pub fn draw(
+    mut pause: ResMut<Pause>,
+    mut hud: ResMut<super::hud::Hud>,
+    frame: Option<ResMut<Ui2dFrame>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let Some(mut frame) = frame else {
+        return;
+    };
+    let Pause {
+        menu, list, sheets, ..
+    } = &mut *pause;
+    let (Some(menu), Some(list)) = (menu.as_mut(), list.as_ref()) else {
+        return;
+    };
+    let sheets = sheets.get_or_insert_with(|| {
+        (0..menu.image_sizes.len())
+            .map(|k| {
+                let t = menu.replacements.get_mut(k).and_then(Option::take)?;
+                Some(frame.add_sheet(&mut images, t.rgba, t.size, t.texel_scale))
+            })
+            .collect()
+    });
+    let (font_sheet, widths) = hud.font(&mut frame, &mut images);
+    let text_font = visual::field_command_menu::Font {
+        widths: &widths,
+        pad: 0,
+    };
+    for (sheet, quads) in list.draw(&menu.layout.sequences, &text_font) {
+        let to = match sheet {
+            Sheet::Image(k) => sheets.get(k).copied().flatten(),
+            Sheet::Font => font_sheet,
+            _ => None,
+        };
+        if let Some(to) = to {
+            frame.draws.push((to, quads));
+        }
+    }
+}
