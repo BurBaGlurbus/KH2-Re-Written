@@ -197,7 +197,7 @@ openkh_bonus_events.tsv, openkh_icons.tsv, read by data/src/openkh_names.rs)
 are the id-and-name rows of OpenKH docs/kh2/dictionary/enemy.md,
 commands.md, events.md and icons.md at commit
 2fc6c2c4a9783a7ab0124e2a82cd71fcbae4404b, under Apache-2.0, reduced to
-tab-separated text with unnamed rows left out (T1197).
+tab-separated text with unnamed rows left out (T1198).
 
 Multiplayer and everything from KINGDOM HEARTS III moved to the project
 Kingdom Hearts: Connected (T309), with their notices. This repository holds no

@@ -1,4 +1,4 @@
-# T1197 — OpenKH name lists in the F3 menu and the logs; F3 leftovers: unused Keyblades, Free ability in every form, CAPTURE, FRIEND
+# T1198 — OpenKH name lists in the F3 menu and the logs; F3 leftovers: unused Keyblades, Free ability in every form, CAPTURE, FRIEND
 
 Owner Claude, 2026-12-07, requested by burba through the project's coordinator ("build the remaining usable OpenKH
 items into KH2 Re:Written"). Gate: development aid in the test room; no gate moves and no game rule changes at their
@@ -74,6 +74,11 @@ Private evidence (outside the checkout): the downloaded dictionary pages and the
 - A held unused Keyblade takes its own attack spheres if its archive has them; if it has none Sora's swings hit
   nothing.
 - OpenKH's names are community labels; some are guesses (their own pages say so for a few).
+
+## Number
+
+First committed as T1197 in `d378b243`; renumbered to T1198 because `a95b5fa7` (the Gummi launch voice)
+also took T1197 and keeps it.
 
 ## Verdict
 
