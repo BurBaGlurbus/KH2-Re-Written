@@ -691,13 +691,16 @@ pub fn tick(
         }
         // `KH2RW_TOUR_GATE=<tick>`: Sora stands at the area's first gate from
         // tick 20 and presses Triangle from that tick on, until he is free to
-        // take it [tour setup].
+        // take it [tour setup]. With `KH2RW_TOUR_SORA_AT` set, that places
+        // him instead (a gate on a pedestal, as the Pit Cell's core).
         if let Some(at) = gate_tour_tick()
             && let Some(g) = a.current.gates.first()
             && tick >= 20
             && tick < at + 120
         {
-            game.sora.player.position = g.position.to_array();
+            if visual::env::var("KH2RW_TOUR_SORA_AT").is_none() {
+                game.sora.player.position = g.position.to_array();
+            }
             game.input_queues.rc_queued = tick >= at;
         }
         // `KH2RW_TOUR_SHOP_POINT=<tick>`: the same before the area's first

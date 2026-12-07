@@ -341,6 +341,13 @@ pub fn read_image(path: &Path) -> Result<SaveData, String> {
     SaveData::from_bytes(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// New Game's image (`story::new_game`): no record for Sora and the
+/// dialog's config word set (a blank image's is 0).
+pub fn is_new_game_image(data: &SaveData) -> bool {
+    let p = Persistent::read(data);
+    p.records[0].max_hp == 0 && p.config != 0
+}
+
 /// The story state a save holds, on a progress whose scripts are loaded: the
 /// load replaces it whole (FUN_1402ed0e0), so no flag script runs.
 pub fn apply_progress(progress: &mut Progress, data: &SaveData) {

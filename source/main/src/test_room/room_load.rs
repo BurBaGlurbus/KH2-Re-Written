@@ -1227,6 +1227,12 @@ pub fn load(
                             AreaSource::open(source, &story).map_err(|e| e.to_string())?;
                         if let Some(image) = &image {
                             game_save::apply_progress(src.progress_mut(), image);
+                            // New Game's blank image: the story state the
+                            // game has before tt01 (START_1 and its INIT
+                            // flags, `area::story_chain::START_FLAG`).
+                            if game_save::is_new_game_image(image) {
+                                ::area::story_chain::new_game_flags(src.progress_mut());
+                            }
                         }
                         let (room, loaded) = src
                             .load(world, number, entrance, programs)

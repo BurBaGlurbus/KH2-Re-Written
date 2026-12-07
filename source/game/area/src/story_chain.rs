@@ -27,6 +27,25 @@ use std::collections::HashSet;
 /// New Game's first place: tt01, entrance 0, programs 52 (DAT_14074d238).
 pub const START: (u8, u8, u8, i16) = (2, 1, 0, 52);
 
+/// TT's START_1. Its script sets SCENARIO_1_OPEN (0x815) and every world's
+/// INIT flag, and each INIT script writes its world's first area programs
+/// (Space Paranoids' INIT 0x442d puts the Pit Cell, tr01, on map program 2,
+/// the one that places the energy core's Investigate, command 264 -> signal
+/// 9). A save the installed game wrote during the prologue holds START_1,
+/// SCENARIO_1_OPEN and all the INIT flags, with tr01's programs [2, 0, 1].
+/// [I: where the executable sets it after New Game's blank image
+/// (FUN_1401523a0) is not traced; no flag script, area op 0x19, entry or
+/// link record names it except 0x815's, so the new game takes it here.]
+pub const START_FLAG: u32 = 0x800;
+
+/// The story state a new game has before its first area: START_1 with its
+/// scripts ([`START_FLAG`]).
+pub fn new_game_flags(progress: &mut Progress) {
+    if !progress.test(START_FLAG) {
+        progress.set(START_FLAG);
+    }
+}
+
 /// The areas a world can have in the program table.
 const AREAS: u8 = progress::AREAS_PER_WORLD as u8;
 
@@ -291,6 +310,7 @@ pub fn walk(
         entrance: e0,
         request: [p0; 3],
     };
+    new_game_flags(&mut progress);
     progress.programs[usize::from(w0) * progress::AREAS_PER_WORLD + usize::from(a0)] = [p0; 3];
     let mut spent: Spent = HashSet::new();
     let mut worlds_seen: Vec<u8> = vec![w0];
