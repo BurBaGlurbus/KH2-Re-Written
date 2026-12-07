@@ -1058,6 +1058,15 @@ fn field_after_step(
         } else if menu {
             game.world_signals.world_menu_wanted = Some(signal);
             None
+        } else if story_events::enabled()
+            && ::area::script::find_entry(&a.current.state.setup.events, signal, -1).is_some()
+        {
+            // FUN_1403aabe0 in the story: the area's entry answers the
+            // signal with its event and flag before its jump
+            // (`story_events::tick`; the Pit Cell's 9 plays event 105, SP's
+            // terminal's 0x3c event 107).
+            game.world_signals.story_signals.push((signal, -1));
+            None
         } else {
             a.source.signal_jump(&a.current.state.setup.events, signal)
         };

@@ -928,7 +928,13 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
         }
         if let Some(signal) = w.take_chosen() {
             game.event(serde_json::json!({"event":"talk_choice","tick":tick,"signal":signal}));
-            game.world_signals.mission_signals.push((signal, 0));
+            // The same FUN_1403aabe0 as op 3's: a world screen's signal
+            // opens the screen (FUN_1402e4570).
+            if visual::world_menu::for_signal(signal).is_some() {
+                game.world_signals.world_menu_wanted = Some(signal);
+            } else {
+                game.world_signals.mission_signals.push((signal, 0));
+            }
         }
     }
     for w in &mut talk.closing {

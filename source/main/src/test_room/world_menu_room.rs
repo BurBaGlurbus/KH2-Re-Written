@@ -40,6 +40,8 @@ pub struct WorldMenuUp {
     pub signal: i32,
     /// The world the screen was opened in (DAT_140717008), for the journal.
     pub world: i32,
+    /// The screen's frames so far (`tour_keys`).
+    pub frames: u64,
 }
 
 /// The 2LD, its image sheets and the world bar's texts.
@@ -287,6 +289,7 @@ pub fn open(
         screen,
         signal,
         world,
+        frames: 0,
     });
 }
 
@@ -359,6 +362,21 @@ fn play(audio: &mut Audio, game: &mut Game, sounds: &[u32]) {
     }
 }
 
+/// `KH2RW_TOUR_WORLD_MENU_KEYS=<frame>:<bits>,...` [Tour aid]: presses on
+/// the screen's own frames (0 as it opens), for an unattended run to choose
+/// a row (a terminal's world screen on a story step).
+fn tour_keys(frame: u64) -> u64 {
+    let Some(v) = visual::env::var("KH2RW_TOUR_WORLD_MENU_KEYS") else {
+        return 0;
+    };
+    v.split(',')
+        .filter_map(|k| {
+            let (at, bits) = k.split_once(':')?;
+            (at.parse::<u64>().ok()? == frame).then(|| bits.parse::<u64>().ok())?
+        })
+        .fold(0, |acc, b| acc | b)
+}
+
 /// The screen's frame while it's up. Returns true while it holds the pad.
 pub fn tick(c: &mut CampRes, game: &mut Game, audio: &mut Audio) -> bool {
     let Some(up) = c.world_menu.as_mut() else {
@@ -369,8 +387,10 @@ pub fn tick(c: &mut CampRes, game: &mut Game, audio: &mut Audio) -> bool {
     let (pressed, repeat) = if c.curtain.is_some() {
         (0, 0)
     } else {
-        (c.pad.pressed, c.pad.repeat)
+        let tour = tour_keys(up.frames);
+        (c.pad.pressed | tour, c.pad.repeat | tour)
     };
+    up.frames += 1;
     let sounds = up.screen.frame(&up.menu.layout, pressed, repeat);
     // The field is paused: the screen's frame keeps the clock (as the shop's).
     game.tick += 1;
