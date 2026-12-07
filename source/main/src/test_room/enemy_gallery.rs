@@ -885,6 +885,9 @@ pub fn service(params: ServiceParams) {
             Request::Motion { actor, choice } => load_motion(&mut gallery, actor, choice),
         };
         if let Err(error) = result {
+            if let Some(model) = summoned.as_deref() {
+                super::debug_menu::note_failed(model, &error.to_string());
+            }
             if let Some(id) = battle_actor
                 && let Some(game) = game.as_deref_mut()
             {

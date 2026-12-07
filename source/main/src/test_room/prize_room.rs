@@ -467,6 +467,8 @@ fn kill(
     let exp = enemy_prizes::kill_exp(enemy_exp, level_exp, critical, boost);
     // FUN_1403ed110: No Experience (ability bit 116) takes the kill's EXP.
     if !player.abilities.has(abilities::bit::NO_EXPERIENCE) {
+        // [Rewrite debug] The debug menu's EXP rate (100 % by default).
+        let exp = player::debug_config::scale_u32(exp, &player::debug_config::EXP_RATE);
         let to_next = grant_exp(rt, vitals, exp, log, tick);
         // FUN_14017ca70 at the enemy's point (FUN_1403b58c0: its TARGET
         // shape [I: the kind 0x11 point], else its position).

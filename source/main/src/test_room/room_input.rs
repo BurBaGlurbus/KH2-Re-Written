@@ -46,6 +46,12 @@ pub fn read_pad(
     if menu || debug.open {
         return;
     }
+    // [Rewrite debug] The debug menu's button turbo: a held attack button
+    // presses again every fourth tick.
+    if player::debug_config::on(&player::debug_config::TURBO) && game.tick.is_multiple_of(4) {
+        let held = game.input_queues.pad.held & 0x4;
+        game.input_queues.pad.pressed |= held;
+    }
     let p = game.input_queues.pad.pressed;
     // L1 held (logical bit 23) shows the shortcut menu: the face buttons
     // (logical bits 24-27) then pick its four slots instead of acting

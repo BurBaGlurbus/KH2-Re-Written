@@ -9,6 +9,8 @@ impl AreaSource {
     /// programs for that point of the story.
     pub fn open(source: Arc<ProbeSource>, story: &[(u32, u32)]) -> Result<Self> {
         let mut library = Library::open(&source)?;
+        // The developers' names, for the debug menu and the logs.
+        crate::dev_names::load(&mut library);
         let progress_bytes = library.read("00progress.bin")?;
         let table = bar::read_bar(&progress_bytes)?;
         let scripts = progress::WORLDS

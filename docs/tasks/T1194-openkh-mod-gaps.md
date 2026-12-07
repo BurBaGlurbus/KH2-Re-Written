@@ -60,16 +60,21 @@ changed. Gray or blinking modded faces, if seen, have another cause; T1193's str
 - `cargo test -p main --locked --lib openkh_options_raw_required_and_lua_only`: PASS (synthetic: an optional part off
   until chosen, an old `mods.json`, a plain raw record decoded, the required line, a Lua-only mod).
 - `cargo check -p main --locked --examples --tests`: PASS (once other threads' half-saved files compiled).
-- `mod_check` on the test mods folder: see the results section.
-- Mods screen by a person: NOT RUN. A room with the raw save menu on: NOT RUN.
-
-## Results
-
-(filled below)
+- `mod_check` on `%USERPROFILE%/kh2-mods-out/raw-test/mods` (the Xion mod's `raw/menu/us/save.2ld` under a test
+  `mod.yml`, and OpenKH's mod template as published): PASS, "2 mods read; 2 with every checked file reading", the raw
+  save menu 1 of 1 read and 1 of 1 loads as the game makes it work; the template 9 of 11 read (the other two are the
+  `jp` files this install lacks, passed over) and 9 of 9 loads. (`mod_check` still lists the template's
+  `menu/jp/title.2ld` as a file new to the game: its own count does not know `required`; the game's does.)
+- `raw_record_check` example on the raw save menu: PASS, the file decodes to 524,192 bytes (its header's 0x7ffa0) and
+  its three HD pictures decode (1024x1024, 2048x1029, 3400x1700).
+- Release launcher rebuilt with `tools/Build-Launcher.ps1`: PASS (`target/release/KH2RW Launcher.exe`).
+- Mods screen by a person: NOT RUN. A room with the raw save menu on: NOT RUN. No public KH2 mod has a non-Lua
+  optional part (the 10 KH2 ones in the 281-mod corpus are Lua scripts of KH PC Speedrun Tools), so the Options list
+  was checked on synthetic bytes only.
 
 ## Verdict
 
-PASS at build and unit level; the real-mod check below; screen and game run NOT RUN.
+PASS at build, unit and reader level; the Mods screen and a game run NOT RUN.
 
 Next: none asked. If a modded face blinks gray, compare its strip and patch sizes (T1193) rather than the offset's top
 byte.

@@ -1334,7 +1334,8 @@ fn sora_takes_claw(
             *hero_hit_tick = Some(tick);
         }
         let damage = if counted {
-            combat::damage_with(&rt.shadow_attacker, &attack, &vitals.target, &state)
+            let d = combat::damage_with(&rt.shadow_attacker, &attack, &vitals.target, &state);
+            player::debug_config::scale(d, &player::debug_config::ENEMY_DAMAGE)
         } else {
             0
         };

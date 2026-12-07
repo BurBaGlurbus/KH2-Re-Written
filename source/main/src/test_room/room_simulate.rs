@@ -1184,6 +1184,20 @@ fn sora_own_step(game: &mut Game, input: &Input, tick: u64) -> player::Step {
         sora.player.yaw += turn;
         rode = Some((carry, turn));
     }
+    // [Rewrite debug] The debug menu's move speed (100 % by default).
+    let scaled;
+    let params = match player::debug_config::percent(&player::debug_config::MOVE_SPEED) {
+        100 => &*params,
+        p => {
+            let k = p as f32 / 100.;
+            scaled = player::Params {
+                walk_speed: params.walk_speed * k,
+                run_speed: params.run_speed * k,
+                ..*params
+            };
+            &scaled
+        }
+    };
     let step = sora.player.tick(input, params, clips, world);
     // [Log] FUN_1403bab20 held Sora at an edge this tick off a ride
     // (a range 0x1d, a knock-slide); a ride's own refusals are in

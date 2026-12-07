@@ -204,7 +204,10 @@ pub fn tick(game: &mut Game, tick: u64) {
     {
         // FUN_1403f6790: the slot empties at the trigger.
         rt.pending.push((HEAL_DELAY, *id));
-        *id = 0;
+        // [Rewrite debug] The debug menu's endless items keep the slot.
+        if !player::debug_config::on(&player::debug_config::INFINITE_ITEMS) {
+            *id = 0;
+        }
         // FUN_1403f6b30's first update: system element 0 (se000 #100)
         // starts unbound and its translation is replaced by the centre of
         // the user's kind-8 entry (FUN_1403b5650(user, 8, -1) then

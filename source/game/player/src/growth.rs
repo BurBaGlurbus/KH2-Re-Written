@@ -135,6 +135,16 @@ impl Fmab {
         Some(Fmab { rows })
     }
 
+    /// Every row (none: an empty offset).
+    pub fn rows(&self) -> &[Option<Row>] {
+        &self.rows
+    }
+
+    /// Every row, to change in place (the debug menu's Tuning page).
+    pub fn rows_mut(&mut self) -> &mut [Option<Row>] {
+        &mut self.rows
+    }
+
     /// FUN_1403e92d0: the row of `level` (1-based); an index past the
     /// table or an empty offset reads row 0.
     pub fn row(&self, level: u8) -> Option<&Row> {

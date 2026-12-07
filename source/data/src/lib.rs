@@ -16,6 +16,7 @@ pub mod clip_import;
 pub mod command_table;
 pub mod creations;
 pub mod ctd;
+pub mod debug_names;
 pub mod enemy_actions;
 pub mod event_script;
 pub mod event_viewer;

@@ -836,7 +836,8 @@ pub fn area_transition(params: AreaTransitionParams) {
         "main_total_ms":started.elapsed().as_secs_f64() * 1e3}),
     );
     game.event(serde_json::json!({"event":"area_enter","world":world,"area":number,
-        "entrance":entrance,"programs":next.programs,"bg_mask":format!("{:#x}", next.state.setup.bg_mask),
+        "entrance":entrance,"programs":next.programs,
+        "jump_name":crate::dev_names::jump(world, number, next.programs[2]),"bg_mask":format!("{:#x}", next.state.setup.bg_mask),
         "spawn":position.to_array(),"yaw":yaw,
         "save_points":next.save_points.iter().map(|(p, _)| p.to_array()).collect::<Vec<_>>(),
         "bob_models":next.bobs.models.len(),

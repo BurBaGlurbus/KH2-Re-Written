@@ -1392,7 +1392,12 @@ impl DriveRt {
             level: gauge.level,
             busy: self.active || self.change.is_some(),
             player_form: self.form,
-            party: forms::party_requirement(form, &self.members(), self.area_rate),
+            // [Rewrite debug] Drive at any time waives the party.
+            party: if player::debug_config::on(&player::debug_config::DRIVE_ANY_TIME) {
+                0
+            } else {
+                forms::party_requirement(form, &self.members(), self.area_rate)
+            },
             limit_barred: false,
             locked: false,
         }

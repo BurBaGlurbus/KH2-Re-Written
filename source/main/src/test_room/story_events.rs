@@ -326,7 +326,8 @@ fn run_entry(
     });
     game.event(
         serde_json::json!({"event":"story_signal","tick":tick,"signal":signal,"world":here.0,
-        "area":here.1,"programs":a.current.programs,"flag":flag,"story_event":name,"skipped":skip,
+        "area":here.1,"programs":a.current.programs,"flag":flag,
+        "flag_name":flag.and_then(|f| crate::dev_names::progress(f as u16 as u32)),"story_event":name,"skipped":skip,
         "jump":format!("{jump:?}")}),
     );
     // FUN_1403ac750 state 9 with kind 0: an event with no jump gives the

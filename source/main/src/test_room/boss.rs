@@ -2164,7 +2164,10 @@ pub fn mission_tick(
     }
     let signals = std::mem::take(&mut game.world_signals.mission_signals);
     for &(code, arg) in &signals {
-        game.event(serde_json::json!({"event":"mission_signal","tick":tick,"code":code,"arg":arg}));
+        game.event(
+            serde_json::json!({"event":"mission_signal","tick":tick,"code":code,"arg":arg,
+            "name":crate::dev_names::signal(code)}),
+        );
     }
     // FUN_1403f4980: the area's world scripts get them on their trigger 10
     // too (field_tutorial.rs runs them).
@@ -2277,7 +2280,7 @@ pub fn mission_tick(
                     a.source.progress_mut().set(flag);
                     let tick = game.tick;
                     game.event(serde_json::json!({"event":"script_progress_flag",
-                        "tick":tick,"flag":flag}));
+                        "tick":tick,"flag":flag,"name":crate::dev_names::progress(flag)}));
                 }
             }
             enemy::world::set_progress_words(a.source.progress().flag_words());

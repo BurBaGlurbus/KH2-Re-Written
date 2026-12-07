@@ -12,6 +12,7 @@ pub mod abilities;
 pub mod actor_physics;
 pub mod body_push;
 pub mod combat;
+pub mod debug_config;
 pub mod drive;
 pub mod dusk;
 pub mod enemy_prizes;

@@ -21,6 +21,8 @@ pub enum Category {
     Heartless,
     Nobody,
     Unresolved,
+    /// [Rewrite debug] Any objentry record the debug menu spawned.
+    Object,
 }
 impl Category {
     pub fn label(self) -> &'static str {
@@ -28,6 +30,7 @@ impl Category {
             Self::Heartless => "Heartless",
             Self::Nobody => "Nobodies",
             Self::Unresolved => "Other enemy candidates",
+            Self::Object => "Spawned objects",
         }
     }
 }

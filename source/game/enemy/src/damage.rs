@@ -369,6 +369,8 @@ impl Object {
             self.change_hp(world, env, d, pool);
             return d;
         }
+        // [Rewrite debug] The debug menu's damage rates (100 % by default).
+        d = player::debug_config::damage(d, hit.by_leader, hit.by_party);
         if p.hp - d <= p.min && self.kill_veto(hit) {
             d = (p.hp - p.min - 1).max(0);
         }

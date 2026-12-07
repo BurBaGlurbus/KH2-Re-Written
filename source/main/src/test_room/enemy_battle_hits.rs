@@ -806,6 +806,8 @@ fn actor_aim_and_prizes(
         );
         // FUN_1403ed110: No Experience (bit 116) takes the kill's EXP.
         if !player.abilities.has(player::abilities::bit::NO_EXPERIENCE) {
+            // [Rewrite debug] The debug menu's EXP rate (100 % by default).
+            let exp = player::debug_config::scale_u32(exp, &player::debug_config::EXP_RATE);
             let to_next = super::prize_room::grant_exp(rt, vitals, exp, log, tick);
             // FUN_14017ca70 at the actor's TARGET point (FUN_1403b58c0),
             // else its body's centre.
@@ -1720,7 +1722,8 @@ fn sora_takes_hit(
             antiform: player.drive.antiform(),
         };
         let damage = if counted {
-            combat::damage_with(&battle.assets.attacker, &attack, &vitals.target, &state)
+            let d = combat::damage_with(&battle.assets.attacker, &attack, &vitals.target, &state);
+            player::debug_config::scale(d, &player::debug_config::ENEMY_DAMAGE)
         } else {
             0
         };

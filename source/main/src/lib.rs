@@ -12,6 +12,7 @@ pub mod chests;
 pub mod crowds;
 pub mod cutscene;
 pub mod cutscene_menu;
+pub mod dev_names;
 pub mod early_renderer;
 pub mod ending;
 pub mod event_log;
