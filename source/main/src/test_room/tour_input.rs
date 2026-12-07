@@ -155,6 +155,23 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
             // every n ticks and the autoplay's stick.
             let (stick, jump, _) = autoplay_input(tick);
             (stick, jump, tick.is_multiple_of(every))
+        } else if let Some((_, x)) = game
+            .sora
+            .player
+            .cycle_tuning
+            .and_then(|_| visual::env::var("KH2RW_CYCLE_LEAN"))
+            .and_then(|v| {
+                let (t, x) = v.split_once(':')?;
+                Some((t.trim().parse::<u64>().ok()?, x.trim().parse::<f32>().ok()?))
+            })
+            .filter(|&(from, _)| tick >= from)
+        {
+            // `KH2RW_CYCLE_LEAN=<tick>:<x>` [Test]: on the Light Cycle, the
+            // stick's x held at x from that tick (the cycle drifts sideways
+            // into the track's walls).
+            let (mut stick, jump, attack) = autoplay_input(tick);
+            stick.x = x;
+            (stick, jump, attack)
         } else {
             autoplay_input(tick)
         }

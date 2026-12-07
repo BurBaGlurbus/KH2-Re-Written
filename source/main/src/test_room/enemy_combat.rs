@@ -380,8 +380,16 @@ impl EnemyCombat {
                     object_collision::default_groups(bytes).map_err(|e| e.to_string())?,
                 )
             }
-            // A script-only object can have none.
-            [] if bones == 0 => (Vec::new(), 0),
+            // A script-only object can have none, and so can a field
+            // gimmick that takes part (`enemy_battle::field_gimmick`):
+            // F_TR100, the Light Cycle track's walls, has bones, no entry 23
+            // and its own collision meshes (T1200).
+            [] if bones == 0
+                || (matches!(object.object_type, 8 | 13 | 23)
+                    && super::enemy_battle::field_gimmick(&entry.model_name)) =>
+            {
+                (Vec::new(), 0)
+            }
             _ => return Err("combat collision entry absent or ambiguous".into()),
         };
         // [I] With no bones its shapes stand on the object's origin.
