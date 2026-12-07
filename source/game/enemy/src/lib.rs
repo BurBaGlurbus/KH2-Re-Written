@@ -18,6 +18,7 @@ pub mod reaction;
 pub mod route;
 pub mod rtn;
 pub mod script;
+pub mod stop;
 pub mod sysobj;
 pub mod trap_table;
 pub mod traps;

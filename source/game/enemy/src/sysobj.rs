@@ -624,9 +624,9 @@ pub struct Sysobj {
     /// (`obj_is_pirate_shade`, FUN_1403baa90).
     pub pirate_entry: bool,
     pub shade_state: u8,
-    /// Stop requests (+0x64c, `enemy_stop_all_start`): a stopped object does
-    /// not advance.
-    pub stop_requests: Vec<u32>,
+    /// Stop requests (+0x64c, `enemy_stop_all_start`, `obj_stop`) and the
+    /// flags the battle file's stop table gives them ([`crate::stop`]).
+    pub stop: crate::stop::Requests,
     /// The attacker kept for friendly fire (+0xd40, `enemy_set_attacker`).
     pub friend_attacker: Option<u32>,
     /// The attack type byte (ATKP +4) and the hit part (record +0x25) of the
@@ -1021,7 +1021,7 @@ impl Sysobj {
             objentry_type: 0,
             pirate_entry: false,
             shade_state: 0,
-            stop_requests: Vec::new(),
+            stop: crate::stop::Requests::default(),
             friend_attacker: None,
             damage_attack_type: 0,
             damage_parts: 0,
@@ -1192,13 +1192,14 @@ impl Sysobj {
     }
 
     /// FUN_1403d3570 (BTLOBJ vt+0xb8, "cannot be damaged"): +0x120 bit 8,
-    /// motion range 0x1b (+0x18c bit 22), a stop request with bit 2, or the
+    /// motion range 0x1b (+0x18c bit 22), a stop request whose table flags
+    /// hold bit 2 (FUN_14040a900), or the
     /// +0x120 bits that hide an object from searches. [U] The pause and
     /// mission-lock terms (FUN_140152940, FUN_1403a57f0) are the host's.
     pub fn invulnerable(&self) -> bool {
         self.flags & 0x100 != 0
             || self.motion.flags.word & 0x40_0000 != 0
-            || self.stop_requests.iter().any(|r| r & 4 != 0)
+            || self.stop.no_damage()
             || self.flags & 0x1008_0000 != 0
     }
 

@@ -454,6 +454,33 @@ pub fn form_levels(fmlv: &[u8]) -> io::Result<Vec<FormLevel>> {
         .collect()
 }
 
+/// One row of the stop table: a stop request's id and the flags it gives an
+/// object (executable: FUN_1403eed10 looks the id up, FUN_14040a9a0 ORs the
+/// flags of an object's requests into object +0x64c).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StopRow {
+    pub id: u16,
+    pub flags: u16,
+}
+
+/// The stop table (u32 version, u32 count, 4-byte rows sorted by id: the
+/// executable finds a row with bsearch).
+pub fn stop_rows(stop: &[u8]) -> io::Result<Vec<StopRow>> {
+    let count = u32_at(stop, 4)? as usize;
+    if count > 0x1000 {
+        return Err(invalid("STOP count implausible"));
+    }
+    (0..count)
+        .map(|k| {
+            let r = 8 + k * 4;
+            Ok(StopRow {
+                id: u16_at(stop, r)?,
+                flags: u16_at(stop, r + 2)?,
+            })
+        })
+        .collect()
+}
+
 /// The ability lists of the plrp records whose key is `key` and whose
 /// character byte has bit 7 set (a Drive form record: index `byte & 0x7f`),
 /// in table order: FUN_1403e4530 adds each non-zero u16 of the 32 at +0xc

@@ -518,6 +518,9 @@ impl Object {
     /// the script (main thread, then acts), then root motion and physics.
     pub fn tick(&mut self, world: &mut World, env: &dyn Env) {
         self.run_pending_init(world, env);
+        // FUN_1403bfd30: the timed stop requests count down (FUN_14040a830)
+        // before the stop test.
+        self.sys.stop.tick(world.frame_time);
         self.decay_revenge(world.frame_time);
         self.hold_or_let_go(world, env);
         // The tail of BTLOBJ vt+0x10, FUN_1403b4980: the movement request

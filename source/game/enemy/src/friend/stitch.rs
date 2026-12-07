@@ -470,15 +470,15 @@ pub fn test(action: Action, world: &World, me: &Object, f: &mut Friend, env: &dy
     }
 }
 
-/// FUN_1403dbaa0(0x11): every enemy takes stop request 0x11.
+/// FUN_1403dbaa0(0x11): every enemy that is not dead takes stop request
+/// 0x11 (FUN_1403b6730, no time limit).
 fn stop_enemies(world: &mut World) {
     for o in world.objects.iter_mut().flatten() {
         let sys = &mut o.sys;
         if sys.class_flags & class_flag::ENEMY != 0
-            && !sys.stop_requests.contains(&0x11)
-            && sys.stop_requests.len() < 4
+            && sys.state_flags & crate::sysobj::state_flag::DEAD_MARKED == 0
         {
-            sys.stop_requests.push(0x11);
+            sys.stop.start(0x11, 0.);
         }
     }
 }

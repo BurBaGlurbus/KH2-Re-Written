@@ -460,7 +460,9 @@ impl Object {
                 None => self.apply_actions(None, actions),
             }
         }
+        // FUN_1403d2e80: the dead mark ends the object's stop requests.
         self.sys.state_flags |= state_flag::DEAD_MARKED;
+        self.sys.stop.clear();
         if self.sys.class_flags & class_flag::BOSS != 0 {
             let handle = world.next_effect_handle();
             world.dead_boss_effect = Some(handle);
@@ -487,7 +489,7 @@ impl Object {
         self.sys.attached.is_some()
             && combat::reaction_class(self.sys.damage_reaction as u8) & !2 != 0
             && !self.sys.damage_exec
-            && !self.sys.stop_requests.iter().any(|r| r & 2 != 0)
+            && !self.sys.stop.no_reaction()
     }
 
     /// FUN_1403d2fe0: the engine's reaction to the record's (overridden)
@@ -500,7 +502,7 @@ impl Object {
     /// reactions instead, which are not ported.
     fn react(&mut self, env: &dyn Env) {
         let sys = &mut self.sys;
-        if sys.stop_requests.iter().any(|r| r & 2 != 0) {
+        if sys.stop.no_reaction() {
             return;
         }
         let reaction = sys.damage_reaction as u8;

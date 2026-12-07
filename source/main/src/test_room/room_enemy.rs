@@ -215,6 +215,7 @@ pub fn load_enemy(
     sora_target_radius: f32,
 ) -> Result<EnemySource, Box<dyn std::error::Error>> {
     use data::battle_tables;
+    super::enemy_combat::keep_stop_table(battle);
     let mut models =
         model_inspection::read_selected_models(source, &base.join(&config.model_selection))?;
     if models.is_empty() {

@@ -2931,9 +2931,10 @@ impl ScriptBrain {
     pub fn camera_event_running(&self) -> bool {
         self.world.camera_event.is_some()
     }
-    /// The object has stop requests (+0x64c, FUN_1403baad0).
+    /// The object's stop requests stop it (+0x64c bit 0 from the stop
+    /// table, FUN_1403baad0).
     pub fn stopped(&self) -> bool {
-        !self.object.sys.stop_requests.is_empty()
+        self.object.sys.stop.stopped()
     }
     /// FUN_1403bab20's test of a ridden object: its motion's range 0x26
     /// (`+0x18c` bit 28) or its type-13 class bit (`+0x6c8` bit 15) lets an

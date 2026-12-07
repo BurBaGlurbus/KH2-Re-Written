@@ -56,6 +56,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (2, 97) => set_attacker,
         (6, 45) => hide_shadow,
         (6, 49) => is_stop,
+        (6, 50) => obj_stop_start,
         (6, 56) => target_set_group,
         (6, 57) => target_get_group,
         (6, 60) => set_stealth_color,
@@ -285,10 +286,13 @@ fn search_by_glance(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> R
 }
 
 /// 6:46 FUN_14053ea60: every object but the two given starts a stop request
-/// (`key`), the party-class ones only while their own target is stopped.
+/// (`key`, for the third argument's ticks; FUN_1403b6730 skips a dead one).
+/// [U] The executable gives it to an object of class bit 6 only while the
+/// object at its +0xbf8 is stopped; that test is not made here.
 fn rc_stop_all(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let first = ctx.sys_of_ai(m, args[0].value)?;
     let key = args[1].value;
+    let time = args[2].as_float();
     let second = ctx.sys_of_ai(m, args[3].value)?;
     let mut ids: Vec<ObjId> = ctx.world.objects.iter().flatten().map(|o| o.id).collect();
     ids.push(ctx.me.id);
@@ -297,8 +301,37 @@ fn rc_stop_all(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result
             continue;
         }
         let sys = &mut ctx.object(id)?.sys;
-        if !sys.stop_requests.contains(&key) && sys.stop_requests.len() < 4 {
-            sys.stop_requests.push(key);
+        if sys.state_flags & state_flag::DEAD_MARKED == 0 {
+            sys.stop.start(key, time);
+        }
+    }
+    Ok(())
+}
+
+/// 6:50 FUN_14053eb20 (FUN_1403b4320 inline): every object whose objentry
+/// type bit is in `mask` (type 0 for one of class bit 7) and that is not
+/// dead starts stop request `key` with no time limit.
+fn obj_stop_start(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let key = args[0].value;
+    let mask = args[1].value;
+    let me = ctx.me.id;
+    let ids: Vec<_> = ctx
+        .world
+        .objects
+        .iter()
+        .flatten()
+        .map(|o| o.id)
+        .chain(std::iter::once(me))
+        .collect();
+    for id in ids {
+        let sys = &mut ctx.object(id)?.sys;
+        let kind = if sys.class_flags & class_flag::LEADER != 0 {
+            0
+        } else {
+            u32::from(sys.objentry_type)
+        };
+        if (mask >> (kind & 0x1f)) & 1 != 0 && sys.state_flags & state_flag::DEAD_MARKED == 0 {
+            sys.stop.start(key, 0.);
         }
     }
     Ok(())
@@ -649,12 +682,12 @@ fn hide_shadow(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result
 }
 
 /// 6:49 FUN_14053de60 -> FUN_1403baad0: the object is stopped. [U] Only the
-/// stop requests (+0x64c bit 0) are modelled; the other two conditions (a
+/// stop requests (+0x64c bit 0, from the stop table) are modelled; the other two conditions (a
 /// global stop for class bits 2 and 6, DAT_142a24edc and FUN_14038ee40) read
 /// the engine's global stop state.
 fn is_stop(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
-    let stopped = !ctx.object(id)?.sys.stop_requests.is_empty();
+    let stopped = ctx.object(id)?.sys.stop.stopped();
     flag(args, stopped);
     Ok(())
 }
@@ -725,8 +758,8 @@ fn clear_hitback(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resu
 
 /// 7:0 FUN_14053f2a0 -> FUN_1403dbaa0(key): every object of class bit 4
 /// (the enemies) starts a stop request `key` (FUN_1403b6730); 6:46
-/// `obj_rc_stop_all` does the same for the other objects. A request is
-/// kept once per key (the table holds four).
+/// `obj_rc_stop_all` does the same for the other objects. A key already
+/// held takes the new time (none); FUN_1403b6730 skips a dead object.
 fn stop_all_start(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let key = args[0].value;
     let me = ctx.me.id;
@@ -743,8 +776,8 @@ fn stop_all_start(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Res
         if sys.class_flags & class_flag::ENEMY == 0 {
             continue;
         }
-        if !sys.stop_requests.contains(&key) && sys.stop_requests.len() < 4 {
-            sys.stop_requests.push(key);
+        if sys.state_flags & state_flag::DEAD_MARKED == 0 {
+            sys.stop.start(key, 0.);
         }
     }
     Ok(())
@@ -764,7 +797,7 @@ fn stop_end_all(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Resul
         .chain(std::iter::once(me))
         .collect();
     for id in ids {
-        ctx.object(id)?.sys.stop_requests.retain(|k| *k != key);
+        ctx.object(id)?.sys.stop.end(key);
     }
     Ok(())
 }
@@ -872,6 +905,8 @@ fn dead_mark(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(
     let sys = &mut ctx.object(id)?.sys;
     if sys.state_flags & state_flag::DEAD_MARKED == 0 {
         sys.state_flags |= state_flag::DEAD_MARKED;
+        // FUN_1403d4a40: the dead mark ends the object's stop requests.
+        sys.stop.clear();
         let unit = sys.unit;
         ctx.world.events.push(Event::Service {
             name: "obj_dead_mark",

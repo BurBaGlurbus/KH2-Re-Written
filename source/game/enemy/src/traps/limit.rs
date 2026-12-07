@@ -6,7 +6,7 @@
 //! scene starts and the reaction commands.
 
 use crate::script::{Fault, Memory, Slot};
-use crate::sysobj::Fade;
+use crate::sysobj::{Fade, state_flag};
 use crate::world::{Ctx, Event, Light, ObjId, PLAYER_HANDLE, PLAYER_OBJECT, TrapFn, object_handle};
 
 type Args = [Slot; 16];
@@ -143,6 +143,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (2, 63) => limit_reference,
         (2, 89) => limit_reset_special_command,
         (6, 6) => obj_stop,
+        (6, 7) => obj_restart,
         (6, 10) => obj_is_hit_attack,
         (6, 17) => lockon_show,
         (6, 18) => lockon_hide,
@@ -154,21 +155,32 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (7, 13) => magic_calc_speed,
         (7, 36) => limit_reset_hit_counter,
         (8, 0) => obj_target_radius,
+        (10, 11) => obj_stop,
         _ => return None,
     })
 }
 
 /// 6:6 FUN_14053de20 -> FUN_1403b6730: the object, unless it is dead
-/// (+0x9b8 bit 2), takes stop request `key` (FUN_14040a920 on +0x64c; the
-/// table holds four). [U] The request's third word (the number the scripts
-/// pass as 0.0) is not kept.
+/// (+0x9b8 bit 2), takes stop request `key` for the third word's ticks
+/// (FUN_14040a920 on +0x64c; 0 lasts until ended). 10:11
+/// `obj_set_stop_timer` (FUN_140536650) is the same call.
 fn obj_stop(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
     let key = args[1].value;
+    let time = args[2].as_float();
     let sys = &mut ctx.object(id)?.sys;
-    if sys.hp > 0 && !sys.stop_requests.contains(&key) && sys.stop_requests.len() < 4 {
-        sys.stop_requests.push(key);
+    if sys.state_flags & state_flag::DEAD_MARKED == 0 {
+        sys.stop.start(key, time);
     }
+    Ok(())
+}
+
+/// 6:7 FUN_14053dea0 -> FUN_1403b6750: the object ends stop request `key`
+/// (FUN_14040a770).
+fn obj_restart(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let key = args[1].value;
+    ctx.object(id)?.sys.stop.end(key);
     Ok(())
 }
 

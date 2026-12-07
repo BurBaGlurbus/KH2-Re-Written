@@ -288,6 +288,17 @@ fn map_body(
     })
 }
 
+/// FUN_1403f4c30 -> FUN_1403eed50: the battle file's stop table, which the
+/// objects' stop requests read their flags from ([`enemy::stop`]).
+pub fn keep_stop_table(battle: &[u8]) {
+    if let Some(rows) = payload(battle, b"stop")
+        .ok()
+        .and_then(|b| battle_tables::stop_rows(b).ok())
+    {
+        enemy::stop::set_table(rows.iter().map(|r| (r.id, r.flags)).collect());
+    }
+}
+
 fn payload<'a>(bytes: &'a [u8], name: &[u8; 4]) -> Result<&'a [u8]> {
     let table = bar::read_bar(bytes).map_err(|e| e.to_string())?;
     let entries: Vec<_> = table
@@ -425,6 +436,7 @@ impl EnemyCombat {
             .collect::<Result<Vec<_>>>()?;
         let spheres = camera_spheres(&collision, bones);
         let battle = super::enemy_prepare::read(source, "00battle.bin")?;
+        keep_stop_table(&battle);
         let enmp_id = crate::mods::enemy_stand_in(binding.enmp_id);
         let enemy =
             battle_tables::enemy(payload(&battle, b"enmp")?, enmp_id).map_err(|e| e.to_string())?;
