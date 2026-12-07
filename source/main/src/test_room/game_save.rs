@@ -1196,6 +1196,16 @@ pub fn refresh_clock(game: &mut Game, path: &std::path::Path) {
     }
 }
 
+/// Save +0x2498: 0 Beginner, 1 Standard, 2 Proud, 3 Critical.
+fn difficulty_of(value: u32) -> combat::Difficulty {
+    match value {
+        0 => combat::Difficulty::Beginner,
+        2 => combat::Difficulty::Proud,
+        3 => combat::Difficulty::Critical,
+        _ => combat::Difficulty::Standard,
+    }
+}
+
 /// FUN_1402ed0e0 for what the field keeps: Sora, the party, the forms, the
 /// item slots and the magic. The room's own Shadow stays out of a loaded game.
 pub fn apply_game(game: &mut Game, data: &SaveData) {
@@ -1213,8 +1223,17 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
         rt.enabled = false;
     }
     // An image with no record for Sora (no game behind it) holds only the
-    // story: the room keeps its own numbers.
+    // story: the room keeps its own numbers. New Game's image
+    // (`story::new_game`) is one too, but it carries the dialog's choice:
+    // its config word is set (0x40a / 0x40b; a blank image's is 0), so its
+    // difficulty and config apply.
     if p.records[0].max_hp == 0 {
+        if p.config != 0 {
+            game.config_flags = p.config;
+            if let Some(rt) = game.enemy.as_mut() {
+                rt.difficulty = difficulty_of(p.difficulty);
+            }
+        }
         return;
     }
     game.config_flags = p.config;
@@ -1229,12 +1248,7 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
     if let Some(rt) = g.enemy.as_mut() {
         rt.exp_total = p.exp;
         rt.munny = p.munny;
-        rt.difficulty = match p.difficulty {
-            0 => combat::Difficulty::Beginner,
-            2 => combat::Difficulty::Proud,
-            3 => combat::Difficulty::Critical,
-            _ => combat::Difficulty::Standard,
-        };
+        rt.difficulty = difficulty_of(p.difficulty);
         rt.bonus_taken = read_bits(data, state::BONUS_BITS, state::BONUS_BIT_BYTES)
             .into_iter()
             .map(|b| b as u8)
@@ -1380,7 +1394,12 @@ impl<'a> CampContext<'a> {
 pub fn apply_camp(c: &mut CampRes, ctx: &CampContext, data: &SaveData) {
     let p = Persistent::read(data);
     let r = p.records[0];
+    // New Game's image: the dialog's choice only (`apply_game`).
     if r.max_hp == 0 {
+        if p.config != 0 {
+            c.config_flags = p.config;
+            c.game_mode = p.difficulty;
+        }
         return;
     }
     c.config_flags = p.config;
