@@ -50,9 +50,17 @@ const FAR: f32 = 12_000_000.;
 struct FlightAudio {
     output: Option<audio::Output>,
     banks: visual::sound::Banks,
+    /// The party's voice bank (FUN_140212380:
+    /// `voice/us/gumibattle/gumi.win32.scd`, the `jp` folder for languages 0
+    /// and 7) and the number it registers under. FUN_140212420 plays a line
+    /// from it by its place in the bank, apart from the flight's banks.
+    voice: Option<(visual::sound::Banks, u16)>,
     /// The route's stream, decoding; taken when it starts.
     music: Option<visual::sound::MusicSlot>,
 }
+
+/// FUN_140212380's bank for the English voice.
+const VOICE_BANK: &str = "voice/us/gumibattle/gumi.win32.scd";
 
 /// The mixer key of the flight's stream.
 const MUSIC_KEY: u32 = 8_500_001;
@@ -123,6 +131,16 @@ fn flight_audio(library: &mut Library, route: u8) -> FlightAudio {
             Err(e) => eprintln!("Gummi sound bank {name}: {e}"),
         }
     }
+    let voice = library
+        .read(VOICE_BANK)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| {
+            let mut bank = visual::sound::Banks::default();
+            let n = bank.insert(bytes).map_err(|e| e.to_string())?;
+            Ok((bank, n))
+        })
+        .map_err(|e| eprintln!("Gummi voice bank: {e}"))
+        .ok();
     let output = match audio::Output::open() {
         Ok(o) => Some(o),
         Err(e) => {
@@ -131,7 +149,8 @@ fn flight_audio(library: &mut Library, route: u8) -> FlightAudio {
         }
     };
     eprintln!(
-        "Gummi sound: banks {loaded:?}, output {}",
+        "Gummi sound: banks {loaded:?}, voice {:?}, output {}",
+        voice.as_ref().map(|v| v.1),
         if output.is_some() { "open" } else { "none" }
     );
     let name = ROUTE_MUSIC[usize::from(route.clamp(1, 9) - 1)];
@@ -143,6 +162,7 @@ fn flight_audio(library: &mut Library, route: u8) -> FlightAudio {
     FlightAudio {
         output,
         banks,
+        voice,
         music,
     }
 }
@@ -179,6 +199,8 @@ struct Flight {
     rng: enemy::world::Lcg,
     /// Sound requests (`bank * 1000 + id`) of this tick, played after it.
     sounds: Vec<u32>,
+    /// A line of the voice bank to play after this tick (FUN_140212420).
+    voice_line: Option<u32>,
     /// The result's destroyed count (+6, FUN_140209920): the destroys
     /// FUN_140214350 rewards and the scripts' own 3:114 calls.
     rewards: u32,
@@ -467,9 +489,10 @@ fn setup(
 
 /// One run of the opening (FUN_14020ff40) and what its steps ask. The stage
 /// and the ship wait for it. [I] Its skip (bit 4 of FUN_14039b780(0),
-/// Decide) is read as the flight pad's decide press. [Not built] The party
-/// voice of the launch (FUN_140217c60: a random line of the voice bank
-/// FUN_140212380 loads, at the ship).
+/// Decide) is read as the flight pad's decide press. The launch, or its
+/// skip, picks a party voice line (FUN_140217c60) with the shared generator.
+/// [I] The game places the line at the ship (FUN_1401e6ba0); like the
+/// flight's other sounds it plays here without a place.
 fn opening(f: &mut Flight, skip: bool) {
     use gummi::goal::{self, OpeningStep};
     let Some(step) = f.opening.tick(1., skip) else {
@@ -489,9 +512,13 @@ fn opening(f: &mut Flight, skip: bool) {
             f.window = false;
             f.key_fades.push((OPENING_SOUND_KEY, fade));
             f.sounds.push(goal::LAUNCH_SOUND);
+            f.voice_line = Some(goal::party_voice(f.prize_rng.draw()));
             f.opening_effect = Some(OpeningEffect::Release);
         }
-        OpeningStep::Skipped => f.window = false,
+        OpeningStep::Skipped => {
+            f.window = false;
+            f.voice_line = Some(goal::party_voice(f.prize_rng.draw()));
+        }
         OpeningStep::FadeOut => {
             f.fader = Some(goal::Fader::white_out(goal::OPENING_FADE_OUT));
             f.key_fades.push((OPENING_SOUND_KEY, fade));
@@ -558,7 +585,11 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
                 .push(serde_json::json!({"event":"gummi_opening_view","tick":tick,
                 "eye":view.eye,"look":view.look,"approach":format!("{approach:?}")}));
         }
-        opening(f, pad.pressed & gummi::ship::button::FIRE != 0);
+        // [Tour aid] KH2RW_GUMMI_SKIP=<tick>: Decide pressed then.
+        let tour_skip = visual::env::var("KH2RW_GUMMI_SKIP")
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            == Some(f.tick);
+        opening(f, tour_skip || pad.pressed & gummi::ship::button::FIRE != 0);
         if let Some(fader) = f.fader.as_mut() {
             f.fade = fader.tick(1.);
         }
@@ -1257,6 +1288,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 flashes: Vec::new(),
                 rng: enemy::world::Lcg::default(),
                 sounds: Vec::new(),
+                voice_line: None,
                 rewards: 0,
                 prizes: Vec::new(),
                 prize_rng: gummi::prize::Lcg::default(),
@@ -2087,8 +2119,27 @@ fn play_sounds(mut flight: ResMut<Flight>, mut sound: ResMut<FlightAudio>) {
     let FlightAudio {
         output,
         banks,
+        voice,
         music,
     } = &mut *sound;
+    if let Some(line) = f.voice_line.take() {
+        let request = voice
+            .as_mut()
+            .and_then(|(bank, n)| bank.request(u32::from(*n) * 1000 + line).ok().flatten());
+        let mut played = false;
+        if let (Some(request), Some(out)) = (request.as_ref(), output.as_ref())
+            && let Ok(mut mixer) = out.mixer.lock()
+        {
+            for clip in request.layers.clone() {
+                mixer.play(clip, SOUND_KEY, request.volume, 1.);
+            }
+            played = true;
+        }
+        f.log.push(
+            serde_json::json!({"event":"gummi_voice","tick":tick,"line":line,
+            "found":request.is_some(),"played":played}),
+        );
+    }
     // The stream starts at the opening's fade out (FUN_140212060:
     // FUN_140537420(name, 0x3fff)) once it is decoded, unless the flight is
     // already ending.

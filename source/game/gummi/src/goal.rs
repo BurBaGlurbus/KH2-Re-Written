@@ -288,6 +288,16 @@ pub const LAUNCH_SOUND: u32 = 997_040;
 pub const OPENING_SOUND_FADE: f32 = 30.;
 /// The opening's effect on the ship (FUN_1402c6b30(container, 0x32)).
 pub const OPENING_ELEMENT: u16 = 0x32;
+/// The lines FUN_140217c60 picks from at the launch, by a draw of the shared
+/// generator (DAT_140783ca0) over 0x2aaaaaab: lines 0, 1, 7, 8, 13 and 14 of
+/// the voice bank FUN_140212380 loads.
+const PARTY_VOICES: [u32; 6] = [0, 1, 7, 8, 13, 14];
+
+/// FUN_140217c60's pick for a draw of the shared generator: the line it
+/// plays from the flight's voice bank (FUN_140212420).
+pub fn party_voice(draw: u32) -> u32 {
+    PARTY_VOICES[(draw / 0x2aaa_aaab) as usize]
+}
 
 /// What a tick of the opening asks of the flight.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -300,10 +310,10 @@ pub enum OpeningStep {
     /// ship idles). Launch and Skipped close it (FUN_140211b50: state 9).
     Window,
     /// State 2, [`OPENING_LOOK`] after state 1's own: the first sound fades,
-    /// [`LAUNCH_SOUND`] plays, a party voice is picked (FUN_140217c60) and the
-    /// effect is released (FUN_1402be8e0).
+    /// [`LAUNCH_SOUND`] plays, a party voice is picked ([`party_voice`]) and
+    /// the effect is released (FUN_1402be8e0).
     Launch,
-    /// State 2 skipped by Decide: the voice only.
+    /// State 2 skipped by Decide: the party voice only.
     Skipped,
     /// State 6: the screen fades out to white over [`OPENING_FADE_OUT`]
     /// (FUN_14020f580), the first sound fades, the route's sound
