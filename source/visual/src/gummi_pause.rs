@@ -12,6 +12,13 @@
 //! mission level 3 (FUN_1402f8f00 mask 0x40); left or right on a setting
 //! row flips it; decide on Continue, Retry, Gummi Menu or World Map closes
 //! with that choice (0x1405baa68), and cancel closes as Continue.
+//!
+//! Decide on Advice Log opens its page (FUN_1402ef430) on SEQD 0: the
+//! title window (0x755d, groups 7 -> 8, message 0x4903), the page window
+//! (0x755e, groups 10 -> 11, message 0x4906 and the page's number as
+//! "%02d") and the page's picture (0x755f, groups 1 -> 2, its texture
+//! `gumibattle/advice/<lang>/advice_%03d.imz`). The pages are
+//! `gumibattle/advice.bin`'s ([`advice_pages`]).
 use crate::field_command_menu::Font;
 use crate::sprite_player::{self, Id, Sprites, Text};
 use crate::world_map_menu::Sheet;
@@ -39,6 +46,14 @@ pub const CHOICE_TEXTS: [[u32; 2]; 4] = [
 const FIRST_SETTING: usize = 3;
 const ADVICE: usize = 2;
 const CAMERA: usize = 6;
+/// The Advice Log's SEQD and groups: (open, idle, close).
+const ADVICE_SEQ: usize = 0;
+const ADVICE_TITLE: [usize; 3] = [7, 8, 9];
+const ADVICE_PAGE: [usize; 3] = [10, 11, 0xc];
+const ADVICE_PICTURE: [usize; 3] = [1, 2, 3];
+/// The sheet number the page's picture draws on ([`Sheet::Image`]); the
+/// caller binds it to the loaded picture.
+pub const PICTURE_SHEET: usize = 0x755f;
 const NOT_CHOSEN: usize = 0x1b;
 const CHOSEN: usize = 0x1c;
 
@@ -88,6 +103,59 @@ impl Settings {
     }
 }
 
+/// One page of the Advice Log: its picture's number (`advice_%03d.imz`)
+/// and the number its page window shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AdvicePage {
+    pub id: u8,
+    pub key: i8,
+}
+
+/// FUN_1402f0e20's page list from `gumibattle/advice.bin` (a count at +4,
+/// 0x40-byte records from +8: +0 id, +4 kind, +0x14 page number): the
+/// records of kind 0, or whose id's bit is set in DAT_1409ba868
+/// (`unlocked`), one per page number, in rising page order.
+pub fn advice_pages(bytes: &[u8], unlocked: impl Fn(u32) -> bool) -> Vec<AdvicePage> {
+    let word = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let count = word(4).unwrap_or(0) as usize;
+    let mut pages: Vec<AdvicePage> = Vec::new();
+    for k in 0..count {
+        let at = 8 + k * 0x40;
+        let (Some(id), Some(kind), Some(key)) = (word(at), word(at + 4), word(at + 0x14)) else {
+            break;
+        };
+        if kind != 0 && !unlocked(id) {
+            continue;
+        }
+        let page = AdvicePage {
+            id: id as u8,
+            key: key as u8 as i8,
+        };
+        if pages.iter().all(|p| p.key != page.key) {
+            pages.push(page);
+        }
+    }
+    // The exe's exchange sort, rising by the signed page number.
+    pages.sort_by_key(|p| p.key);
+    pages
+}
+
+/// The Advice Log page while it is up.
+struct Advice {
+    sprites: Sprites,
+    title: Id,
+    page: Id,
+    picture: Option<Id>,
+    index: usize,
+    /// The page whose picture is wanted next (DAT_140bee490 +10).
+    want: Option<usize>,
+    closing: bool,
+}
+
 /// How the menu closed (the menu's byte 3, 0x1405baa68).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -107,6 +175,10 @@ pub struct PauseMenu {
     camera_open: bool,
     pub result: Option<Choice>,
     opened: bool,
+    /// The Advice Log's pages, title (0x4903) and page label (0x4906).
+    pages: Vec<AdvicePage>,
+    advice_texts: [Vec<u8>; 2],
+    advice: Option<Advice>,
 }
 
 impl PauseMenu {
@@ -165,6 +237,9 @@ impl PauseMenu {
             camera_open: level == 3,
             result: None,
             opened: false,
+            pages: Vec::new(),
+            advice_texts: [Vec::new(), Vec::new()],
+            advice: None,
         };
         menu.show_settings(seq);
         menu
@@ -189,6 +264,176 @@ impl PauseMenu {
                 }
             }
         }
+    }
+
+    /// The Advice Log's pages and its two texts (title 0x4903, page label
+    /// 0x4906).
+    pub fn set_advice(&mut self, pages: Vec<AdvicePage>, title: Vec<u8>, label: Vec<u8>) {
+        self.pages = pages;
+        self.advice_texts = [title, label];
+    }
+
+    /// The Advice Log page's picture to load now (`advice_%03d.imz`): a
+    /// page is wanted and the last picture has faded out.
+    pub fn picture_wanted(&self) -> Option<u8> {
+        let a = self.advice.as_ref()?;
+        if a.closing || a.picture.is_some_and(|p| a.sprites.alive(p)) {
+            return None;
+        }
+        Some(self.pages.get(a.want?)?.id)
+    }
+
+    /// The wanted picture is loaded (FUN_1402ef1d0): it opens on group 1.
+    pub fn picture_loaded(&mut self, seqs: &[Sequence]) {
+        let seq = &seqs[ADVICE_SEQ];
+        if let Some(a) = self.advice.as_mut() {
+            a.want = None;
+            a.picture = Some(a.sprites.create(
+                seq,
+                0x755f,
+                PICTURE_SHEET,
+                ADVICE_PICTURE[0],
+                Some(ADVICE_PICTURE[1]),
+                None,
+            ));
+        }
+    }
+
+    /// The page window's text: 0x4906 and the page number as "%02d"
+    /// (FUN_1402f1af0).
+    fn page_text(&self, index: usize) -> Vec<u8> {
+        let mut t = self.advice_texts[1].clone();
+        let key = self.pages.get(index).map_or(0, |p| p.key);
+        t.extend(crate::pause_menu::encode_number(&format!("{key:02}")));
+        t
+    }
+
+    /// Decide on Advice Log (FUN_1402ef830, row 2): the title and page
+    /// windows open and the first page is wanted.
+    fn open_advice(&mut self, seqs: &[Sequence]) {
+        if self.pages.is_empty() {
+            return;
+        }
+        let seq = &seqs[ADVICE_SEQ];
+        let mut sprites = Sprites::default();
+        let text = |bytes: Vec<u8>| {
+            let mut t = Text::new(bytes, 15.);
+            t.align = 2;
+            t.group_position = false;
+            t
+        };
+        let title = sprites.create(
+            seq,
+            0x755d,
+            IMAGE,
+            ADVICE_TITLE[0],
+            Some(ADVICE_TITLE[1]),
+            Some(text(self.advice_texts[0].clone())),
+        );
+        let page = sprites.create(
+            seq,
+            0x755e,
+            IMAGE,
+            ADVICE_PAGE[0],
+            Some(ADVICE_PAGE[1]),
+            Some(text(self.page_text(0))),
+        );
+        self.advice = Some(Advice {
+            sprites,
+            title,
+            page,
+            picture: None,
+            index: 0,
+            want: Some(0),
+            closing: false,
+        });
+    }
+
+    /// FUN_1402ef430 for one frame: up / down five pages, left / right one
+    /// (past the first or last to the other end, or to the end first),
+    /// cancel closes the windows and the picture back to the list.
+    fn advice_tick(&mut self, seqs: &[Sequence], pressed: u64, repeat: u64, out: &mut Vec<u32>) {
+        let seq = &seqs[ADVICE_SEQ];
+        let count = self.pages.len();
+        let Some(a) = self.advice.as_mut() else {
+            return;
+        };
+        if a.closing {
+            a.sprites.update(seq);
+            let gone = [Some(a.title), Some(a.page), a.picture]
+                .into_iter()
+                .flatten()
+                .all(|id| !a.sprites.alive(id));
+            if gone {
+                self.advice = None;
+            }
+            return;
+        }
+        // State 0: a press skips the windows' opening.
+        if repeat & 0xf8 != 0 {
+            for (id, groups) in [(a.title, ADVICE_TITLE), (a.page, ADVICE_PAGE)] {
+                if a.sprites.get(id).player.group == groups[0] {
+                    a.sprites.set(seq, id, groups[1], None);
+                }
+            }
+        }
+        let step: i64 = if pressed & pad::UP != 0 {
+            -5
+        } else if pressed & pad::DOWN != 0 {
+            5
+        } else if pressed & pad::LEFT != 0 {
+            -1
+        } else if pressed & pad::RIGHT != 0 {
+            1
+        } else {
+            0
+        };
+        if step != 0 {
+            out.push(sound::MOVE);
+            let (cur, n) = (a.index as i64, count as i64);
+            let to = cur + step;
+            a.index = if to < 0 {
+                if cur == 0 { n - 1 } else { 0 }
+            } else if to < n {
+                to
+            } else if cur < n - 1 {
+                n - 1
+            } else {
+                0
+            } as usize;
+            a.want = Some(a.index);
+            if let Some(p) = a.picture {
+                a.sprites.close(seq, p, ADVICE_PICTURE[2]);
+            }
+            let index = a.index;
+            let text = self.page_text(index);
+            if let Some(a) = self.advice.as_mut()
+                && let Some(t) = a.sprites.get_mut(a.page).text.as_mut()
+            {
+                t.bytes = text;
+            }
+        } else if pressed & pad::CANCEL != 0 {
+            out.push(sound::CANCEL);
+            a.closing = true;
+            a.sprites.close(seq, a.title, ADVICE_TITLE[2]);
+            a.sprites.close(seq, a.page, ADVICE_PAGE[2]);
+            if let Some(p) = a.picture {
+                a.sprites.close(seq, p, ADVICE_PICTURE[2]);
+            }
+        }
+        if let Some(a) = self.advice.as_mut() {
+            a.sprites.update(seq);
+        }
+    }
+
+    /// The Advice Log is up.
+    pub fn advice_open(&self) -> bool {
+        self.advice.is_some()
+    }
+
+    /// The page shown (its place in the list), while the Advice Log is up.
+    pub fn advice_index(&self) -> Option<usize> {
+        self.advice.as_ref().map(|a| a.index)
     }
 
     fn skipped(&self, row: usize) -> bool {
@@ -227,6 +472,8 @@ impl PauseMenu {
         if !self.opened {
             self.opened = true;
             out.push(sound::OPEN);
+        } else if self.advice.is_some() {
+            self.advice_tick(seqs, pressed, repeat, &mut out);
         } else if self.result.is_none() {
             let setting = (FIRST_SETTING..FIRST_SETTING + 4).contains(&self.cursor);
             let before = self.cursor;
@@ -243,9 +490,10 @@ impl PauseMenu {
                         out.push(sound::DECIDE);
                         self.result = Some(c);
                     }
-                    // [Not built] The Advice Log's page (FUN_1402ef430,
-                    // sprites 0x755d / 0x755e, message 0x4903).
-                    None if self.cursor == ADVICE => {}
+                    None if self.cursor == ADVICE => {
+                        out.push(sound::DECIDE);
+                        self.open_advice(seqs);
+                    }
                     None => out.push(sound::REFUSED),
                 }
             } else if pressed & pad::CANCEL != 0 {
@@ -267,9 +515,15 @@ impl PauseMenu {
     }
 
     pub fn draw(&self, seqs: &[Sequence], font: &Font) -> Vec<(Sheet, Vec<Quad>)> {
+        let advice = self
+            .advice
+            .as_ref()
+            .map(|a| a.sprites.draw(&seqs[ADVICE_SEQ], font))
+            .unwrap_or_default();
         self.sprites
             .draw(&seqs[SEQ], font)
             .into_iter()
+            .chain(advice)
             .map(|(sheet, quads)| {
                 (
                     match sheet {

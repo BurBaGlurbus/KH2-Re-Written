@@ -1320,7 +1320,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let audio_banks = flight_audio(&mut library, route);
     let (flight_fx, effects) = fx::load(&mut library);
     let flight_hud = hud::load(&source, &library, route);
-    let flight_pause = pause::load(&source, &library);
+    let flight_pause = pause::load(&source, &mut library);
     let autoplaying = autoplay.is_some();
     let (root, manifest) = (args[0].clone(), args[1].clone());
     Ok(crate::host::Part::new(
