@@ -11,8 +11,9 @@
 //! animation the first tick nothing asks.
 //!
 //! The pictures: the remaster keeps a node's images as one strip at a whole
-//! multiple of the patch, and the page's own replacement at the same
-//! multiple; a page in a given state is that replacement with each node's
+//! multiple of the patch (`TexturePlay::strip`, the picture made for the
+//! node's own chunk), and the page's own replacement at the same multiple;
+//! a page in a given state is that replacement with each node's
 //! strip image over its rectangle. Pages are made when first shown and
 //! shared by every model of the same textures.
 //! [rewrite design: the exe patches the texture as it draws each object]
@@ -23,7 +24,7 @@
 use super::FogMaterial;
 use super::room_spawn::model_texture;
 use bevy::prelude::*;
-use data::model_inspection_textures::{ImageIdentity, InspectionTextures, TextureMode};
+use data::model_inspection_textures::{InspectionTextures, TextureMode};
 use data::model_texture_play::Patch;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -343,21 +344,6 @@ type Pictures = Vec<(
 /// The most pictures kept; the oldest goes first (a part showing it keeps it).
 const PICTURES: usize = 96;
 
-/// A node's strip in the set: a replacement of the patch's width at a whole
-/// multiple and its images below one another.
-pub fn strip(set: &InspectionTextures, patch: &Patch) -> Option<(u32, usize)> {
-    let count = patch.images.len() as u32;
-    set.images.iter().enumerate().find_map(|(i, image)| {
-        if !matches!(image.identity, ImageIdentity::Replacement { .. }) {
-            return None;
-        }
-        let level = &image.levels[0];
-        let k = level.width / patch.width.max(1);
-        (k > 1 && level.width == patch.width * k && level.height == patch.height * k * count)
-            .then_some((k, i))
-    })
-}
-
 /// The remaster's page of an animated environment: its multiple of the
 /// original and its image in the set, when the page's replacement and every
 /// node's strip are at that one multiple.
@@ -371,7 +357,7 @@ pub fn remaster_page(set: &InspectionTextures, environment: usize) -> Option<(u3
         .play
         .iter()
         .filter(|p| p.patch.environment == environment)
-        .map(|p| strip(set, &p.patch));
+        .map(|p| p.strip);
     let (k, _) = nodes.next()??;
     if !nodes.all(|s| s.is_some_and(|(sk, _)| sk == k)) {
         return None;
@@ -412,10 +398,7 @@ fn picture(
         .ok()?
         .image_index?;
     let original = &set.images[original].levels[0];
-    let strips: Vec<Option<(u32, usize)>> = nodes
-        .iter()
-        .map(|n| strip(set, &set.play[n.play].patch))
-        .collect();
+    let strips: Vec<Option<(u32, usize)>> = nodes.iter().map(|n| set.play[n.play].strip).collect();
     // The remaster's strips at one multiple; else the original page with
     // the original images.
     let k = strips

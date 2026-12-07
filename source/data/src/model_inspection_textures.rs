@@ -155,6 +155,13 @@ pub struct InspectionTextures {
 pub struct TexturePlay {
     pub patch: crate::model_texture_play::Patch,
     pub clut_rgba: Vec<u8>,
+    /// The remaster's strip of the patch's images: its image in the set and
+    /// its multiple of the patch. The exe uploads image `n` from its pointer
+    /// into the chunk (FUN_1401bfe60) and finds a remaster picture by that
+    /// pointer's file offset (FUN_14012aa20), so the strip is the picture
+    /// made for a place inside the patch's own chunk, its images one below
+    /// another (some strips hold one more than the PS2 images).
+    pub strip: Option<(u32, usize)>,
 }
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
@@ -442,9 +449,10 @@ fn read_one_set(
                 .then(|| TexturePlay {
                     clut_rgba: target.clut_rgba.clone(),
                     patch,
+                    strip: None,
                 })
         })
-        .collect();
+        .collect::<Vec<_>>();
     let mut images: Vec<_> = decoded
         .into_iter()
         .map(|i| TextureImage {
@@ -466,6 +474,37 @@ fn read_one_set(
         .map(|replacement| admit(replacement.borrow(), total_rgba).unwrap_or(Admitted::Skip))
         .collect();
     images.extend(decode_admitted(replacements, &plans).into_iter().flatten());
+    // Each patch's strip: the picture made for its chunk, when it is a
+    // column of whole multiples of the patch with a row for every image.
+    let mut play = play;
+    for p in &mut play {
+        let (from, to) = (
+            asset_offset + p.patch.chunk.start,
+            asset_offset + p.patch.chunk.end,
+        );
+        let Some(ordinal) = metadata.iter().find_map(|m| {
+            let at = (m.original_asset_offset as u32 & 0xff_ffff) as usize;
+            (from..to).contains(&at).then_some(m.ordinal)
+        }) else {
+            continue;
+        };
+        let Some(index) = images.iter().position(|i| {
+            matches!(i.identity, ImageIdentity::Replacement { replacement_ordinal } if replacement_ordinal == ordinal)
+        }) else {
+            continue;
+        };
+        let level = &images[index].levels[0];
+        let (width, height) = (p.patch.width.max(1), p.patch.height.max(1));
+        let k = level.width / width;
+        let rows = level.height.checked_div(height * k).unwrap_or(0);
+        if k > 1
+            && level.width == width * k
+            && level.height == height * k * rows
+            && rows as usize >= p.patch.images.len()
+        {
+            p.strip = Some((k, index));
+        }
+    }
     let mut set = InspectionTextures {
         texture_bar_ordinal,
         modes: modes.to_vec(),
@@ -600,13 +639,15 @@ impl InspectionTextures {
                         matches!(t.kind, TargetKind::Base) && t.environment_ordinal == environment
                     })
                     .ok_or_else(|| invalid("base texture target missing"))?;
+                // Two pictures recorded for the one offset (B_CA040's pairs)
+                // are one picture to the exe, which takes the first entry
+                // of its list keyed there (FUN_14012aa20): the first here.
                 binding.status = if target.matching_replacement_ordinals.is_empty() {
                     BindingStatus::UnmatchedHdBase
-                } else if target.matching_replacement_ordinals.len() != 1
-                    || self
-                        .links
-                        .duplicate_candidate_offsets
-                        .contains(&target.candidate_original_asset_offset)
+                } else if self
+                    .links
+                    .duplicate_candidate_offsets
+                    .contains(&target.candidate_original_asset_offset)
                 {
                     BindingStatus::AmbiguousHdBase
                 } else {

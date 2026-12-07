@@ -85,9 +85,9 @@ impl Texa {
                     .enumerate()
                     .filter_map(|(play, p)| {
                         let (image, texture_width) = shared.get(&(ai, p.patch.environment))?;
-                        use crate::test_room::face_animation::{remaster_page, strip};
+                        use crate::test_room::face_animation::remaster_page;
                         let (scale, strip) = match remaster_page(set, p.patch.environment) {
-                            Some((k, _)) => (k, strip(set, &p.patch).map(|(_, i)| i)),
+                            Some((k, _)) => (k, p.strip.map(|(_, i)| i)),
                             None => (1, None),
                         };
                         Some(PatchState {

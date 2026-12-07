@@ -36,20 +36,16 @@ pub fn read_first_replacements<R: Read + Seek>(
 
 /// Read every declared replacement, or reject the container before returning a
 /// partial list. Limits apply to count and cumulative padded/output allocation.
+/// The exe reads a file's pictures without a count of its own: a menu, a
+/// world map object archive or a Gummi file holds more than 64 (title.2ld
+/// 84, npack/worldobj.bar 131, gumiblock/tex.bar 132), and a list over the
+/// old 64 / 128 MiB bound used to lose the file's whole HD set, so every
+/// file takes the map bounds.
 pub fn read_all_replacements<R: Read + Seek>(
     reader: &mut R,
     entry: &HedEntry,
 ) -> io::Result<Vec<ReplacementSample>> {
-    // (A file the enabled mods change or bring pictures for can hold more
-    // than the game's own ever does: every language's copies in one list.)
-    let limits = if crate::mod_files::has_pictures(&entry.name_hash)
-        || crate::mod_files::provides(&entry.name_hash)
-    {
-        Limits::MAP
-    } else {
-        Limits::INSPECTION
-    };
-    read_replacements(reader, entry, Some(limits))
+    read_replacements(reader, entry, Some(Limits::MAP))
 }
 
 /// `read_all_replacements` for a field map, whose textures and effects carry

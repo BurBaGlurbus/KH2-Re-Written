@@ -56,6 +56,10 @@ pub struct Patch {
     pub images: Vec<Vec<u8>>,
     /// The model's default (idle) animation, when it names one.
     pub default_animation: Option<usize>,
+    /// Where the chunk lies in its texture, tag to end (`read_patches`; empty
+    /// from `read_body` alone). The remaster's strip of the patch's images
+    /// is the picture made for a place inside it.
+    pub chunk: std::ops::Range<usize>,
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -156,6 +160,7 @@ pub fn read_body(body: &[u8]) -> io::Result<Option<Patch>> {
         animations,
         images,
         default_animation,
+        chunk: 0..0,
     }))
 }
 
@@ -168,7 +173,10 @@ pub fn read_patches(bytes: &[u8]) -> io::Result<Vec<Patch>> {
         let body = bytes
             .get(start..start + chunk.length)
             .ok_or_else(|| invalid("TEXA chunk exceeds the texture"))?;
-        patches.extend(read_body(body)?);
+        patches.extend(read_body(body)?.map(|patch| Patch {
+            chunk: chunk.offset..start + chunk.length,
+            ..patch
+        }));
     }
     Ok(patches)
 }
