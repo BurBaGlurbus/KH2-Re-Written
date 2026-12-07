@@ -467,6 +467,35 @@ pub fn patch(old: &[u8], programs: &[(i16, Vec<u8>)]) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
+/// The script entry `old` with the commands `text` gives (no `Program`
+/// line) put at the end of every one of its programs (Mythril Studio's Area
+/// step, `creator::area`: a room's own programs keep theirs and run these
+/// after, whichever program the story picks). An entry with no programs
+/// stays as it is.
+pub fn append(old: &[u8], text: &str) -> io::Result<Vec<u8>> {
+    let mut programs = compile(&format!("Program 0
+{text}"))?;
+    let Some((_, more)) = programs.pop() else {
+        return Ok(old.to_vec());
+    };
+    if more.is_empty() {
+        return Ok(old.to_vec());
+    }
+    let found = blocks(old);
+    if found.is_empty() {
+        return Ok(old.to_vec());
+    }
+    let list: Vec<(i16, Vec<u8>)> = found
+        .into_iter()
+        .map(|(id, block)| {
+            let mut body = block[4..].to_vec();
+            body.extend(&more);
+            (id, body)
+        })
+        .collect();
+    patch(old, &list)
+}
+
 fn i32_at(b: &[u8], at: usize) -> Parsed<i32> {
     crate::bytes::i32_le(b, at).ok_or_else(|| "the script ends early".to_owned())
 }
