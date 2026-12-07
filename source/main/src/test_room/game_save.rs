@@ -671,9 +671,13 @@ pub fn at_world_point(game: &Game, area: Option<&AreaRes>) -> bool {
 }
 
 /// The image the world map starts from: the running game with the map and
-/// the entrance beside the world left (FUN_140154e20), and that entrance.
+/// the entrance beside the world left (FUN_140154e20), and that entrance;
+/// the area's answer to WORLD_EXIT is in it (`story_events::world_exit`).
 fn world_map_image(game: &Game, c: &CampRes, area: Option<&AreaRes>) -> (SaveData, u8, u8) {
     let mut image = capture(game, c, area);
+    if let Some(a) = area {
+        super::story_events::world_exit(a, &mut image);
+    }
     let from = image.u8_at(field::WORLD);
     let target = ::area::world_state::world_map_entry(from);
     image.set_u8(field::WORLD, target.world);

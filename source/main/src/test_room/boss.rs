@@ -2878,6 +2878,8 @@ const MEDAL_REACH: f32 = 100.;
 /// its velocity it keeps (DAT_1406239f8).
 const MEDAL_SPEED: f32 = 20.;
 const MEDAL_KEEP: f32 = 0.1;
+/// The signal a medal's pick-up raises.
+const MEDAL_TAKEN: i32 = 0x11;
 
 /// The medals of the Grim Reaper's fight. A free one falls as a prize does and
 /// Sora collects it when it has landed; a flying one homes on its object
@@ -2911,6 +2913,10 @@ pub fn medal_tick(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery) {
             m.orb.tick(floor);
             if m.orb.collected_by(sora, draw) && !game.sora.player.dead() {
                 team.medals.player += 1;
+                // FUN_14040b670 / FUN_14040b420: the count goes up and
+                // FUN_1403aabe0(0x11, 0) tells the mission and the area
+                // (Port Royal's first-medal hints, ca09..ca15).
+                game.world_signals.mission_signals.push((MEDAL_TAKEN, 0));
             } else {
                 kept.push(m);
             }

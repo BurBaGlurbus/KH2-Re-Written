@@ -16,7 +16,7 @@
 //! area waiting on a signal, the world's first unset flag after which an
 //! arrival fires (a script's own write), and last the world map (a world
 //! whose default landing fires, FUN_1403e4190, or whose first unset flag
-//! opens one). Those choices are the walk's guess, lowest flag first; the
+//! opens one); leaving for the map raises WORLD_EXIT first. Those choices are the walk's guess, lowest flag first; the
 //! game's order comes from the player. The walk is a development aid (the
 //! census example, the F3 Story chain page), not a game rule.
 use crate::progress::{self, Progress};
@@ -220,6 +220,7 @@ fn landing(
 }
 
 /// A waiting entry (signal above 0) of `areas` of the place's world.
+/// WORLD_EXIT is not one: only leaving for the map raises it (`world_exit`).
 fn waiting(
     source: &mut impl Source,
     progress: &Progress,
@@ -243,6 +244,7 @@ fn waiting(
             .enumerate()
             .filter(|(i, e)| {
                 e.signal > 0
+                    && e.signal != WORLD_EXIT
                     && e.flag.is_none_or(|f| f < 0 || !progress.test(f as u32))
                     && (e.flag.is_some_and(|f| f >= 0) || e.jump.is_some() || e.event.is_some())
                     && !spent.contains(&(place.world, area, p, *i))
@@ -405,6 +407,9 @@ pub fn walk(
             }
         }
         if pick.is_none() {
+            // Off to the world map from here (a save point, or the kind-4
+            // jump that left `pending` at -1).
+            world_exit(&setup0.events, &mut progress);
             progress.play_queued_world_events();
             let mut order: Vec<u8> = (1..progress::WORLDS.len() as u8)
                 .filter(|&x| x != world_state::WORLD_MAP)
@@ -576,3 +581,30 @@ pub fn walk(
 /// The event signal FUN_1403ac000 raises when an event that held the field
 /// ends.
 pub const EVENT_END: i32 = 0x4c;
+
+/// WORLD_EXIT: FUN_140154e20 raises it (FUN_1403aabe0(0x21, 0)) before every
+/// world-map request.
+pub const WORLD_EXIT: i32 = 0x21;
+
+/// FUN_140154e20 → FUN_1403aabe0(0x21, 0): leaving for the world map, from a
+/// save point's menu (FUN_140151000) or an entry's kind-4 jump
+/// (FUN_1403a46e0), first raises WORLD_EXIT to the area's entries. The
+/// entry it picks writes its flag and menu flag (FUN_1403f61a0); the story's
+/// answers have no event and no jump (EH_OUT, 125_OUT, MINNIE_CANCEL). The
+/// flag set, if any.
+///
+/// [I] An answering entry's event or jump would be left out: FUN_140152990's
+/// map request follows the raise at once.
+pub fn world_exit(events: &[EventEntry], progress: &mut Progress) -> Option<i16> {
+    let e = &events[script::find_entry(events, WORLD_EXIT, 0)?];
+    let flag = e.flag.filter(|&f| f >= 0);
+    if let Some(f) = flag
+        && !progress.test(f as u32)
+    {
+        progress.set(f as u32);
+    }
+    if let Some(f) = e.e0c.filter(|&f| f >= 0) {
+        progress.set_menu_flag(f as u32);
+    }
+    flag
+}

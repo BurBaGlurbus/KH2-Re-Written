@@ -252,6 +252,22 @@ pub fn door(
     run_entry(game, camp, a, index, 1, Some(target), false)
 }
 
+/// FUN_140154e20 → FUN_1403aabe0(0x21, 0) (`story_chain::world_exit`):
+/// leaving for the world map first raises WORLD_EXIT to the area's entries;
+/// the flag the answer writes goes into `image`, the world map's hand-off.
+/// The flag set, if any.
+pub fn world_exit(a: &AreaRes, image: &mut save::data::SaveData) -> Option<i16> {
+    if !enabled() {
+        return None;
+    }
+    let events = &a.current.state.setup.events;
+    ::area::script::find_entry(events, ::area::story_chain::WORLD_EXIT, 0)?;
+    let mut progress = a.source.progress().clone();
+    let flag = ::area::story_chain::world_exit(events, &mut progress);
+    *image = game_save::story_image(&progress, image);
+    flag
+}
+
 /// FUN_1403f61a0 and what follows it for the entry a signal picked. `door` is
 /// the stored target kind 3 goes on to (`DAT_140717028`); `skip` leaves the
 /// event out. False when the entry is one this step can't carry out, which
@@ -700,6 +716,10 @@ fn start_event(
     // A world-map jump: the save holds the map's entrance beside `world`
     // (FUN_140154e20) and the event program starts the map after it.
     let (world, number, entrance) = if then_map {
+        if let Some(flag) = world_exit(a, &mut image) {
+            let tick = game.tick;
+            game.event(serde_json::json!({"event":"story_world_exit","tick":tick,"flag":flag}));
+        }
         let t = ::area::world_state::world_map_entry(world);
         (t.world, t.area, t.entrance)
     } else {
