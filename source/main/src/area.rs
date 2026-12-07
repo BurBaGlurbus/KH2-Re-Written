@@ -233,12 +233,13 @@ fn entry_jump(entry: &EventEntry, program_areas: &[Vec<(u16, u16)>]) -> Option<S
 
 /// FUN_14039fbc0(0x7a, 2): where FUN_1403a46e0's redirect lands.
 fn redirect_target(program_areas: &[Vec<(u16, u16)>]) -> Option<SignalJump> {
-    let t = world_state::resolve_program(program_areas, 2, 0x7a)?;
+    let (world, program) = progress::WONDERS_PROGRAM;
+    let t = world_state::resolve_program(program_areas, world, program)?;
     Some(SignalJump::Field {
         world: t.world,
         area: t.area,
         entrance: t.entrance,
-        programs: [0x7a; 3],
+        programs: [program as i16; 3],
     })
 }
 

@@ -118,6 +118,20 @@ const LEVEL_FLAGS: [u32; 11] = [
 /// The world of FUN_1403a5330's stages.
 const STAGE_WORLD: u8 = 0x10;
 
+/// Where FUN_1403a46e0 sends a jump to the world map instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapRedirect {
+    /// Hollow Bastion area 0, entrance 0, the table's programs.
+    HollowBastion,
+    /// A jump by program id (FUN_14039fbc0): `world`'s `program`, all three
+    /// programs that id.
+    Program { world: u8, program: u16 },
+}
+
+/// FUN_1403a46e0's place-jump redirect: world 2's program 0x7a (Day 5's
+/// event 506 in tt10) while every wonder is done.
+pub const WONDERS_PROGRAM: (u8, u16) = (2, 0x7a);
+
 #[derive(Clone)]
 pub struct Progress {
     flags: Vec<u32>,
@@ -185,6 +199,21 @@ impl Progress {
             battle_log: None,
             sandbox_battles: Vec::new(),
         }
+    }
+
+    /// [Rewrite] A copy at New Game's state: the same flag scripts, 'dsa'
+    /// list, `btlv` rows and world map tables, nothing set, and world event 0
+    /// run as a new game runs it (FUN_1403df060). The F3 Story chain page
+    /// replays the story from here.
+    pub fn fresh(&self) -> Self {
+        let mut p = Self::new(self.scripts.clone());
+        p.world_tables = self.world_tables.clone();
+        p.battle_rows = self.battle_rows.clone();
+        p.battle_bits = vec![0; self.battle_bits.len()];
+        p.dsa = self.dsa.clone();
+        p.dsa_state = vec![[0; 2]; self.dsa.len()];
+        p.start_world_events();
+        p
     }
 
     /// Gives the progress the world map tables, so that setting a flag also
@@ -508,6 +537,33 @@ impl Progress {
         if let Some(w) = self.area_seen.get_mut(world as usize) {
             *w |= 1u64 << (area & 63);
         }
+    }
+
+    /// FUN_1403a46e0: once flags 0x86e to 0x871 (the four wonders) are set
+    /// and 0x872 is not, a jump to a place (kinds 1 to 3) lands on
+    /// [`WONDERS_PROGRAM`] instead.
+    pub fn wonders_redirect(&self) -> bool {
+        !self.test(0x872) && (0x86e..=0x871).all(|f| self.test(f))
+    }
+
+    /// FUN_1403a46e0 on a jump to the world map (kind 4): Hollow Bastion
+    /// while 0x1071 is set without 0x1072 and one of 0x140f, 0x1822, 0x200b
+    /// is; else world 0x12's program 0x40 while 0x8cd is clear and 0x3834 or
+    /// 0x1c1c is set; else the map itself (None).
+    pub fn world_map_redirect(&self) -> Option<MapRedirect> {
+        let hollow = self.test(0x1071)
+            && !self.test(0x1072)
+            && (self.test(0x140f) || self.test(0x1822) || self.test(0x200b));
+        if hollow {
+            return Some(MapRedirect::HollowBastion);
+        }
+        if self.test(0x8cd) || !(self.test(0x3834) || self.test(0x1c1c)) {
+            return None;
+        }
+        Some(MapRedirect::Program {
+            world: 0x12,
+            program: 0x40,
+        })
     }
 
     /// FUN_1403a5330, on entering an area: the Port Royal ship stages.

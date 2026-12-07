@@ -65,8 +65,12 @@ impl AreaSource {
                 }
             }
         }
-        // Every area is reachable: no story-blocked destination.
-        progress.unblock_all();
+        // Outside New Game's story every area is reachable: no story-blocked
+        // destination. In the story the flag scripts' blocks (ops 2 to 5) and
+        // world 0x10's table (FUN_1403a53a0) stand, as in the game.
+        if !crate::story::on() {
+            progress.unblock_all();
+        }
         if crate::sandbox::on() {
             progress.open_sandbox();
         }

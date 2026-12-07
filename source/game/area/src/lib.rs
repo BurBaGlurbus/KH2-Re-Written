@@ -4,6 +4,7 @@
 pub mod defeat_memory;
 pub mod progress;
 pub mod script;
+pub mod story_chain;
 pub mod world_state;
 pub mod zone;
 

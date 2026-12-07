@@ -441,43 +441,35 @@ impl AreaSource {
         let Some(SignalJump::WorldMap(_)) = jump else {
             return jump;
         };
-        let p = &self.progress;
-        let hollow = p.test(0x1071)
-            && !p.test(0x1072)
-            && (p.test(0x140f) || p.test(0x1822) || p.test(0x200b));
-        if hollow {
-            return Some(SignalJump::Field {
+        match self.progress.world_map_redirect() {
+            None => jump,
+            Some(progress::MapRedirect::HollowBastion) => Some(SignalJump::Field {
                 world: 4,
                 area: 0,
                 entrance: 0,
                 programs: [-1; 3],
-            });
+            }),
+            Some(progress::MapRedirect::Program { world, program }) => {
+                let t = world_state::resolve_program(&self.program_areas, world, program)?;
+                Some(SignalJump::Field {
+                    world: t.world,
+                    area: t.area,
+                    entrance: t.entrance,
+                    programs: [program as i16; 3],
+                })
+            }
         }
-        if p.test(0x8cd) || !(p.test(0x3834) || p.test(0x1c1c)) {
-            return jump;
-        }
-        let t = world_state::resolve_program(&self.program_areas, 0x12, 0x40)?;
-        Some(SignalJump::Field {
-            world: t.world,
-            area: t.area,
-            entrance: t.entrance,
-            programs: [0x40; 3],
-        })
     }
 
     pub fn entry_jump(&self, entry: &EventEntry) -> Option<SignalJump> {
         self.redirect(self.world_map_place(entry_jump(entry, &self.program_areas)))
     }
 
-    /// FUN_1403a46e0: once flags 0x86e to 0x871 are all set and 0x872 isn't,
-    /// a jump to a place (kinds 1 to 3) lands on program 0x7a of world 2
-    /// instead.
+    /// FUN_1403a46e0 (`Progress::wonders_redirect`): a jump to a place lands
+    /// on world 2's program 0x7a while every wonder is done.
     pub fn redirect(&self, jump: Option<SignalJump>) -> Option<SignalJump> {
-        let p = &self.progress;
         match jump {
-            Some(SignalJump::Field { .. })
-                if !p.test(0x872) && (0x86e..=0x871).all(|f| p.test(f)) =>
-            {
+            Some(SignalJump::Field { .. }) if self.progress.wonders_redirect() => {
                 redirect_target(&self.program_areas).or(jump)
             }
             _ => jump,
