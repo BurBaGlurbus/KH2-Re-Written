@@ -769,7 +769,8 @@ pub fn tick(
             game.offers_seen += 1;
         }
         game.event(serde_json::json!({"event":"reaction_offer","tick":tick,
-            "command":offer.map(|o| o.command()),"owner":offer.map(|o| o.candidate.target.owner),
+            "command":offer.map(|o| o.command()),
+            "command_name":offer.and_then(|o| crate::dev_names::command(o.command())),"owner":offer.map(|o| o.candidate.target.owner),
             "source":offer.map(|o| format!("{:?}", o.candidate.source)),
             "priority":offer.map(|o| o.priority),"mode":offer.map(|o| o.candidate.mode),
             "score":offer.map(|o| o.score)}));
@@ -841,7 +842,8 @@ pub fn tick(
                 game.hit_state.command_presses.push(counter);
             }
             game.event(serde_json::json!({"event":"reaction_taken","tick":tick,
-                "command":command,"source":format!("{:?}", c.source),"owner":c.target.owner}));
+                "command":command,"command_name":crate::dev_names::command(command),
+                "source":format!("{:?}", c.source),"owner":c.target.owner}));
             carry_out(
                 &mut game,
                 actors,
@@ -883,7 +885,8 @@ pub fn tick(
     if let Some((k, owner, command)) = picked {
         let row = commands.rows.get(&command).copied();
         game.event(serde_json::json!({"event":"enemy_deck_pick","tick":tick,
-            "row":k,"command":command,"owner":owner}));
+            "row":k,"command":command,"command_name":crate::dev_names::command(command),
+            "owner":owner}));
         if row.is_some_and(|r| r.exec != 0) {
             if let Some(&counter) = commands.counters.get(&command) {
                 game.hit_state.command_presses.push(counter);

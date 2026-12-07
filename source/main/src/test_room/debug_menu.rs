@@ -15,6 +15,7 @@
 //! page takes. Lists with many rows take typed letters as a search: only
 //! rows containing them stay. The enemy animation preview has its own tabs
 //! and keeps playing behind the menu.
+mod bodies;
 mod config;
 mod field;
 mod objects;
@@ -343,6 +344,17 @@ enum Page {
     Tuning,
     /// One block's values.
     Tune(tuning::Block),
+    /// Every bonus level of 00battle `bons`, named by OpenKH's GET BONUS
+    /// event list.
+    Bonuses,
+    /// The items that show icon `n` (03system ITEM +0x17, OpenKH's names).
+    IconItems(u8),
+    /// The PLAYER objects (the original menu's CAPTURE).
+    Capture,
+    /// The party members (the original menu's FRIEND).
+    Friends,
+    /// The FRIEND objects party member `character` can take the body of.
+    FriendBodies(u8),
 }
 
 impl Default for Page {
@@ -371,6 +383,10 @@ impl Page {
                 | Self::Objects(_)
                 | Self::Unused
                 | Self::Tuning
+                | Self::Bonuses
+                | Self::IconItems(_)
+                | Self::Capture
+                | Self::FriendBodies(_)
         )
     }
 
@@ -433,8 +449,12 @@ impl Page {
             | Self::Forms
             | Self::Growth
             | Self::Outfits
-            | Self::Crown => Self::Home(HomeTab::Sora),
-            Self::Items(Some(_)) => Self::ItemMenu,
+            | Self::Crown
+            | Self::Bonuses
+            | Self::Capture
+            | Self::Friends => Self::Home(HomeTab::Sora),
+            Self::Items(Some(_)) | Self::IconItems(_) => Self::ItemMenu,
+            Self::FriendBodies(_) => Self::Friends,
             Self::Objects(_) | Self::Roster(_) | Self::Actors | Self::Unused => {
                 Self::Home(HomeTab::Enemies)
             }
@@ -483,6 +503,12 @@ impl Page {
             Self::Unused => "Unused Models".into(),
             Self::Tuning => "Tuning".into(),
             Self::Tune(block) => block.title(),
+            Self::Bonuses => "Bonus Levels".into(),
+            Self::IconItems(icon) => data::openkh_names::icon(icon)
+                .map_or_else(|| format!("Icon {icon}"), data::openkh_names::ascii),
+            Self::Capture => "Capture".into(),
+            Self::Friends => "Friend".into(),
+            Self::FriendBodies(_) => "Friend Body".into(),
         }
     }
 
@@ -549,6 +575,11 @@ impl Page {
             Self::Signals => "Enter/A send   type to search   Esc/B back",
             Self::Tuning => "Enter/A open   type to search   Esc/B back",
             Self::Tune(_) => "Left/Right nudge   Esc/B back",
+            Self::Bonuses => "Enter/A take   type to search   Esc/B back",
+            Self::IconItems(_) => "Left/Right change   type to search   Esc/B back",
+            Self::Capture => "Enter/A become   type to search   Esc/B back",
+            Self::Friends => "Enter/A open   Esc/B back",
+            Self::FriendBodies(_) => "Enter/A wear   type to search   Esc/B back",
         }
     }
 }
@@ -641,6 +672,12 @@ enum Action {
     Tune(tuning::Field),
     /// Every Tuning value back to the game's.
     ResetTuning,
+    /// Takes bonus level `id` (00battle `bons`).
+    Bonus(u8),
+    /// Becomes objentry record `index` (a PLAYER object).
+    Capture(u16),
+    /// Party member `character` takes objentry record `index`'s body.
+    Friend(u8, u16),
 }
 
 impl Action {
@@ -706,6 +743,11 @@ impl Action {
                 Page::Unused => "Models the install has that the game never uses.",
                 Page::Tuning => "Live 03system values: nudge them while playing, then Reset.",
                 Page::Tune(_) => "Nudge this block's values.",
+                Page::Bonuses => "Every bonus level, named by its GET BONUS event (OpenKH).",
+                Page::IconItems(_) => "The items that show this icon.",
+                Page::Capture => "Become any PLAYER object: a form, Sora, or a body worn.",
+                Page::Friends => "Put a party member in another FRIEND object's body.",
+                Page::FriendBodies(_) => "The FRIEND objects this member can take the body of.",
                 Page::Home(_) => "",
             },
             Self::Restore => "Fill HP, MP and the Drive gauge. A form's timer keeps running.",
@@ -765,16 +807,23 @@ impl Action {
             Self::MissionJump(..) => "Warp to the area that starts this mission.",
             Self::SpawnCount => "Left/Right: 1, 3, 5, 10, 20, 30 or 50, as the room allows.",
             Self::SpawnObject(_) => "Spawn this object in front of Sora, in its bind pose.",
-            Self::Unused(_) => "Wear it where Outfits can, otherwise spawn it in front of Sora.",
+            Self::Unused(_) => {
+                "Keyblades go in Sora's hand (again: back); bodies are worn, the rest spawned."
+            }
             Self::Setting(s) => s.describe(),
             Self::FreeAbility => {
-                "High Jump, Quick Run, Aerial Dodge and Glide at their top level, equipped."
+                "Equip High Jump, Quick Run, Aerial Dodge and Glide at their top level."
             }
             Self::ResetConfig => "Every CONFIG setting back to the game's behaviour.",
             Self::GameSpeed => "Left/Right change how fast the game runs. Music keeps its pace.",
             Self::PlayTime => "Left/Right set the play time the save and the camp show.",
             Self::Tune(_) => "Left/Right nudge the value by 5%. The game's files are untouched.",
             Self::ResetTuning => "Every value back to what the game's files hold.",
+            Self::Bonus(_) => "Take this bonus level now, if Sora has not taken it.",
+            Self::Capture(_) => "Become this object. The menu closes.",
+            Self::Friend(..) => {
+                "The member wears this body and keeps its own stats. The menu closes."
+            }
         }
     }
 }
@@ -1291,13 +1340,21 @@ fn on_off(on: bool) -> Vec<u8> {
     text(if on { "On" } else { "Off" })
 }
 
-/// A catalog enemy's name as the game prints it. An enemy with no known
-/// name is "Unidentified enemy"; its model code stays in the value column.
+/// A catalog enemy's name as the game prints it. An enemy the journal does
+/// not name takes OpenKH's object list's name for its record (so `_RTN` and
+/// `_BTL` variants have their own), else is "Unidentified enemy"; its model
+/// code stays in the value column.
 fn entry_name(entry: &enemy_catalog::Entry) -> Vec<u8> {
     match &entry.name_bytes {
         Some(bytes) => bytes.clone(),
-        None if entry.category == enemy_catalog::Category::Unresolved => text("Unidentified enemy"),
-        None => text(&entry.name),
+        None if entry.name != entry.model_name => text(&entry.name),
+        None => match crate::dev_names::object_entry_label(entry.object_id, &entry.model_name) {
+            Some(label) => text(&label),
+            None if entry.category == enemy_catalog::Category::Unresolved => {
+                text("Unidentified enemy")
+            }
+            None => text(&entry.name),
+        },
     }
 }
 
@@ -1517,6 +1574,11 @@ fn sora_rows(game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
                 next_bonus(game).is_some(),
             )
         },
+        row(
+            "Bonus levels",
+            Action::Page(Page::Bonuses),
+            battle.is_some() && drive.is_some(),
+        ),
         row("Knock Sora out", Action::KnockOut, battle.is_some()),
         section("Cheats"),
         Row {
@@ -1579,6 +1641,12 @@ fn sora_rows(game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
                 drive.is_some_and(|d| !d.src.outfits.is_empty()),
             )
         },
+        row("Capture", Action::Page(Page::Capture), drive.is_some()),
+        row(
+            "Friend",
+            Action::Page(Page::Friends),
+            !game.party.is_empty(),
+        ),
         Row {
             value: text(match game.unattended.cheats.crown {
                 Some(level) => outfit::CROWN_NAMES[usize::from(level).min(3)],
@@ -1670,6 +1738,23 @@ fn item_rows(group: Option<u8>, game: &Game, camp: Option<&CampRes>) -> Vec<Row>
     list
 }
 
+/// The items whose icon (03system ITEM +0x17) is `icon`.
+fn icon_item_rows(icon: u8, game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
+    let Some(c) = camp else { return Vec::new() };
+    c.source
+        .items
+        .table
+        .iter()
+        .filter(|r| r.icon == icon && r.name.iter().any(|&b| b >= 0x20))
+        .map(|r| Row {
+            label: r.name.clone(),
+            value: text(&stock_of(game, camp, r.id).to_string()),
+            action: Action::Item(r.id),
+            enabled: true,
+        })
+        .collect()
+}
+
 /// The ITEM page: the categories, then the spell and growth pages.
 fn item_menu_rows(game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
     let usable = game.items.is_some() || camp.is_some();
@@ -1703,6 +1788,26 @@ fn item_menu_rows(game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
             count.to_string(),
             count > 0,
         ));
+    }
+    if let Some(c) = camp {
+        list.push(section("By icon"));
+        for (icon, name) in data::openkh_names::icons() {
+            let count = c
+                .source
+                .items
+                .table
+                .iter()
+                .filter(|r| r.icon == icon && r.name.iter().any(|&b| b >= 0x20))
+                .count();
+            if count > 0 {
+                list.push(open(
+                    &data::openkh_names::ascii(name),
+                    Page::IconItems(icon),
+                    count.to_string(),
+                    true,
+                ));
+            }
+        }
     }
     list.extend([
         open("All items", Page::Items(None), String::new(), usable),
@@ -1907,12 +2012,17 @@ fn unused_rows(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> Vec<Row> {
         .enumerate()
         .map(|(i, (&(model, label), &found))| {
             let wear = outfits.is_some_and(|o| o.iter().any(|o| o.model == model));
+            let held = crate::keyblade_model::held().as_deref() == Some(model);
             Row {
                 label: text(label),
                 value: text(&if unused::failure(model).is_some() {
                     format!("{model} failed to load")
                 } else if !found {
                     format!("{model} not in install")
+                } else if held {
+                    format!("{model} held")
+                } else if unused::keyblade(model) {
+                    format!("{model} hold")
                 } else if wear {
                     format!("{model} wear")
                 } else {
@@ -2011,6 +2121,11 @@ fn rows(
         Page::Unused => unused_rows(game, gallery),
         Page::Tuning => tuning_rows(game, gallery),
         Page::Tune(block) => tune_rows(block, game, gallery),
+        Page::Bonuses => status::bonus_rows(game),
+        Page::IconItems(icon) => icon_item_rows(icon, game, camp),
+        Page::Capture => bodies::capture_rows(game, gallery),
+        Page::Friends => bodies::friend_rows(game),
+        Page::FriendBodies(character) => bodies::friend_body_rows(character, game, gallery),
         Page::Home(HomeTab::Help) => HELP
             .iter()
             .flat_map(|&(heading, entries)| {
@@ -2335,6 +2450,18 @@ fn rows(
                                 ),
                         )
                     },
+                    Row {
+                        value: text(&actor.battle.as_ref().map_or_else(String::new, |b| {
+                            let id = b.assets.enmp_id;
+                            match data::openkh_names::enemy(id) {
+                                Some(name) => {
+                                    format!("ENMP {id} {}", data::openkh_names::ascii(name))
+                                }
+                                None => format!("ENMP {id}"),
+                            }
+                        })),
+                        ..row("Stats sheet", Action::Info, actor.battle.is_some())
+                    },
                     row(
                         "Defeat this enemy",
                         Action::DefeatSummoned,
@@ -2587,7 +2714,32 @@ fn act(
             let bonus_table = game.drive.as_ref()?.src.growth.bons.clone();
             let Game { enemy, sora, .. } = game;
             super::level_growth::apply_bonus(enemy.as_mut()?, sora, &bonus_table, id).ok()?;
-            Some(format!("Bonus level {id}"))
+            Some(status::bonus_title(id))
+        }
+        Action::Bonus(id) => {
+            let bonus_table = game.drive.as_ref()?.src.growth.bons.clone();
+            let Game { enemy, sora, .. } = game;
+            let new =
+                super::level_growth::apply_bonus(enemy.as_mut()?, sora, &bonus_table, id).ok()?;
+            Some(if new {
+                status::bonus_title(id)
+            } else {
+                "Already taken".into()
+            })
+        }
+        Action::Capture(index) => {
+            let record = objects::records(&gallery.source)
+                .get(usize::from(index))?
+                .clone();
+            menu.open = false;
+            bodies::capture(game, &record)
+        }
+        Action::Friend(character, index) => {
+            let record = objects::records(&gallery.source)
+                .get(usize::from(index))?
+                .clone();
+            menu.open = false;
+            Some(bodies::befriend(game, character, &record))
         }
         Action::ToggleInvincible => {
             game.unattended.cheats.invincible = !game.unattended.cheats.invincible;
@@ -2798,6 +2950,17 @@ fn act(
         }
         Action::Unused(index) => {
             let &(model, label) = unused::MODELS.get(usize::from(index))?;
+            if unused::keyblade(model) {
+                let d = game.drive.as_mut()?;
+                let back = crate::keyblade_model::held().as_deref() == Some(model);
+                d.hold_keyblade((!back).then_some(model));
+                menu.open = false;
+                return Some(if back {
+                    "Back to the equipped Keyblade".into()
+                } else {
+                    format!("Sora holds {label}")
+                });
+            }
             let worn = game
                 .drive
                 .as_ref()
@@ -2841,6 +3004,9 @@ fn act(
         }
         Action::Setting(setting) => {
             setting.change(step);
+            if setting == config::Setting::FreeAbility {
+                drive_room::rebuild_abilities(game, None);
+            }
             None
         }
         Action::FreeAbility => Some(status::free_ability(game, camp)),

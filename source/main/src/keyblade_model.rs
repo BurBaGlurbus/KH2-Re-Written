@@ -8,6 +8,24 @@
 //! the Kingdom Key resolving to the room's own weapon model).
 use data::{item_table, objentry::ObjectEntry, weapon_entry};
 use std::collections::HashMap;
+use std::sync::Mutex;
+
+/// [Rewrite debug] A weapon model the debug menu put in Sora's main hand
+/// in place of the equipped Keyblade's (the Unused page's Keyblades).
+static HELD: Mutex<Option<String>> = Mutex::new(None);
+
+/// The weapon model the debug menu holds in Sora's hand, if any.
+pub fn held() -> Option<String> {
+    HELD.lock().ok()?.clone()
+}
+
+/// Holds `model` in Sora's hand (none: the equipped Keyblade). The kit
+/// must be rebuilt to show it (`DriveRt::hold_keyblade`).
+pub fn hold(model: Option<&str>) {
+    if let Ok(mut held) = HELD.lock() {
+        *held = model.map(str::to_owned);
+    }
+}
 
 /// Item category of a Keyblade.
 const KEYBLADE: u8 = 2;

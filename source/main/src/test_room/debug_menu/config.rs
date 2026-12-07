@@ -16,6 +16,7 @@ pub enum Setting {
     DriveAnyTime,
     InfiniteItems,
     Turbo,
+    FreeAbility,
 }
 
 enum Store {
@@ -24,7 +25,7 @@ enum Store {
 }
 
 impl Setting {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::MoveSpeed,
         Self::PlayerDamage,
         Self::AllyDamage,
@@ -33,6 +34,7 @@ impl Setting {
         Self::DriveAnyTime,
         Self::InfiniteItems,
         Self::Turbo,
+        Self::FreeAbility,
     ];
 
     fn store(self) -> Store {
@@ -45,6 +47,7 @@ impl Setting {
             Self::DriveAnyTime => Store::Switch(&dc::DRIVE_ANY_TIME),
             Self::InfiniteItems => Store::Switch(&dc::INFINITE_ITEMS),
             Self::Turbo => Store::Switch(&dc::TURBO),
+            Self::FreeAbility => Store::Switch(&dc::FREE_ABILITY),
         }
     }
 
@@ -58,6 +61,7 @@ impl Setting {
             Self::DriveAnyTime => "Drive any time",
             Self::InfiniteItems => "Infinite items",
             Self::Turbo => "Button turbo",
+            Self::FreeAbility => "Free ability",
         }
     }
 
@@ -75,6 +79,9 @@ impl Setting {
             Self::DriveAnyTime => "Drive with no gauge and no party member needed.",
             Self::InfiniteItems => "A used item stays in its slot.",
             Self::Turbo => "Holding the attack button keeps attacking.",
+            Self::FreeAbility => {
+                "High Jump, Quick Run, Aerial Dodge and Glide at top level in every form, 0 AP."
+            }
         }
     }
 

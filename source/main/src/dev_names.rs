@@ -44,24 +44,15 @@ pub fn jump(world: u8, area: u8, program: i16) -> Option<&'static str> {
     names()?.jump_name(world, area, u16::try_from(program).ok()?)
 }
 
-/// The OpenKH object list's description of model `model` (bundled; see
-/// `data/src/openkh_objects.tsv` and NOTICE).
-pub fn object_label(model: &str) -> Option<&'static str> {
-    static LIST: OnceLock<std::collections::HashMap<&'static str, &'static str>> = OnceLock::new();
-    LIST.get_or_init(|| {
-        let mut map = std::collections::HashMap::new();
-        for line in include_str!("../../data/src/openkh_objects.tsv").lines() {
-            if line.starts_with('#') {
-                continue;
-            }
-            let mut parts = line.splitn(3, '\t');
-            let (_, Some(file), Some(label)) = (parts.next(), parts.next(), parts.next()) else {
-                continue;
-            };
-            map.entry(file).or_insert(label);
-        }
-        map
-    })
-    .get(model)
-    .copied()
+/// OpenKH's object list's description of objentry record `id` with model
+/// `model` (bundled; see `data::openkh_names` and NOTICE), in plain ASCII
+/// for the menu font: the record's own row first, so `_RTN` / `_BTL`
+/// variants keep their own names, else the model's row.
+pub fn object_entry_label(id: u32, model: &str) -> Option<String> {
+    data::openkh_names::object(id, model).map(data::openkh_names::ascii)
+}
+
+/// OpenKH's name for 03system command `id`, for the logs.
+pub fn command(id: u16) -> Option<&'static str> {
+    data::openkh_names::command(id)
 }

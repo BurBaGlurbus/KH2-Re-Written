@@ -95,7 +95,7 @@ pub(super) fn config_rows(game: &Game) -> Vec<Row> {
             value: on_off(game.unattended.cheats.enemy_frozen),
             ..row("Enemy AI off", Action::ToggleFreezeBattleTarget, true)
         },
-        row("Free ability", Action::FreeAbility, true),
+        row("Growth at top level", Action::FreeAbility, true),
         row("Reset EDIT", Action::ResetConfig, true),
     ]);
     list
@@ -152,6 +152,46 @@ pub(super) fn system_act(action: Action, step: i32, menu: &mut DebugMenu, game: 
         }
         _ => {}
     }
+}
+
+/// A bonus level's line: its id and OpenKH's GET BONUS event name.
+pub(super) fn bonus_title(id: u8) -> String {
+    match data::openkh_names::bonus_event(id) {
+        Some(name) => format!("Bonus level {id}: {}", data::openkh_names::ascii(name)),
+        None => format!("Bonus level {id}"),
+    }
+}
+
+/// The Bonus Levels page: every id of 00battle `bons` with a row for Sora,
+/// Donald or Goofy, named by its GET BONUS event; taken ones say so.
+pub(super) fn bonus_rows(game: &Game) -> Vec<Row> {
+    let (Some(battle), Some(drive)) = (game.enemy.as_ref(), game.drive.as_ref()) else {
+        return vec![row("Needs a battle room", Action::Info, false)];
+    };
+    let table = &drive.src.growth.bons;
+    let count = table
+        .get(4..8)
+        .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let mut ids: Vec<u8> = (0..count)
+        .filter_map(|k| table.get(8 + k * 16))
+        .copied()
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids.into_iter()
+        .map(|id| {
+            let name = data::openkh_names::bonus_event(id)
+                .map_or_else(|| format!("Bonus {id}"), data::openkh_names::ascii);
+            Row {
+                value: text(&if battle.bonus_taken.contains(&id) {
+                    format!("{id} taken")
+                } else {
+                    id.to_string()
+                }),
+                ..row(&name, Action::Bonus(id), true)
+            }
+        })
+        .collect()
 }
 
 /// Free ability: the growth abilities at their top level, equipped.

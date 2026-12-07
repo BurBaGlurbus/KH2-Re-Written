@@ -553,7 +553,14 @@ impl FormSources {
         } else {
             None
         };
+        // [Rewrite debug] A weapon model the debug menu put in the main hand.
+        let held = crate::keyblade_model::held();
         let model_of = |item: u16| -> Option<&str> {
+            if item == weapons.main
+                && let Some(held) = held.as_deref()
+            {
+                return Some(held);
+            }
             keyblades
                 .model(item)
                 .or_else(|| base_keyblades.as_ref().and_then(|k| k.model(item)))
@@ -1523,6 +1530,16 @@ impl DriveRt {
     /// background and swapped in when ready (the weapon-change list,
     /// FUN_14036afa0 / FUN_14036b210, replaces the weapon objects).
     pub fn keyblades_changed(&mut self, main: u16) {
+        crate::keyblade_model::hold(None);
+        self.rebuild_shown(main, None);
+    }
+
+    /// [Rewrite debug] Sora's hand holds weapon model `model` in place of
+    /// the equipped Keyblade (none: the equipped one again), as the debug
+    /// menu's Unused page asks; an equip change puts the equipped one back.
+    pub fn hold_keyblade(&mut self, model: Option<&str>) {
+        crate::keyblade_model::hold(model);
+        let main = self.main_weapon;
         self.rebuild_shown(main, None);
     }
 
@@ -2136,6 +2153,8 @@ pub fn rebuild_abilities(game: &mut Game, sora: Option<&[u16]>) {
         &game.sora_record.equipment,
         form.as_ref(),
     );
+    // [Rewrite debug] The debug menu's Free ability, in every form.
+    player::debug_config::free_ability(&mut game.sora.player.abilities, &player::abilities::GROWTH);
     // FUN_1403c1d90 rebuilds the stat totals and the abilities together.
     game.refresh_gear();
 }
@@ -2988,7 +3007,8 @@ pub fn limit_tick(game: &mut Game) {
                 d.limit_running = true;
             }
             game.event(
-                serde_json::json!({"event":"limit_start","tick":tick,"cmd":cmd,"cost":cost}),
+                serde_json::json!({"event":"limit_start","tick":tick,"cmd":cmd,
+                "command_name":crate::dev_names::command(cmd),"cost":cost}),
             );
         }
         Err(e) => {

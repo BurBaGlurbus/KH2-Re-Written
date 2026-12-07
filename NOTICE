@@ -191,7 +191,13 @@ tab-separated text. Its page layout follows the OpenKH page on the KH2FM+
 E3 2014 demo debug menu (docs/remasters/15plus25/demo_debug.md), and its
 Unused page lists the model names of the OpenKH page on unused KH2 content
 (docs/kh2/unused.md) with labels of our own (T1196). The models themselves
-are read from the player's install.
+are read from the player's install. The enemy, command, GET BONUS event and
+item icon names (source/data/src/openkh_enemies.tsv, openkh_commands.tsv,
+openkh_bonus_events.tsv, openkh_icons.tsv, read by data/src/openkh_names.rs)
+are the id-and-name rows of OpenKH docs/kh2/dictionary/enemy.md,
+commands.md, events.md and icons.md at commit
+2fc6c2c4a9783a7ab0124e2a82cd71fcbae4404b, under Apache-2.0, reduced to
+tab-separated text with unnamed rows left out (T1197).
 
 Multiplayer and everything from KINGDOM HEARTS III moved to the project
 Kingdom Hearts: Connected (T309), with their notices. This repository holds no

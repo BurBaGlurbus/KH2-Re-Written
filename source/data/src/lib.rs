@@ -67,6 +67,7 @@ pub mod object_collision_meshes;
 pub mod object_effect;
 pub mod objentry;
 pub mod ogg;
+pub mod openkh_names;
 pub mod original_payload;
 pub mod party_records;
 pub mod path_lookup;

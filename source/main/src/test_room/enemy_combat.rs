@@ -328,6 +328,7 @@ impl EnemyCombat {
     pub fn summary(&self) -> serde_json::Value {
         serde_json::json!({
             "object_id":self.object_id,"character":self.character,"enmp":self.enmp_id,
+            "enmp_name":data::openkh_names::enemy(self.enmp_id),
             "level":self.level,"difficulty":format!("{:?}",self.difficulty),
             "hp":self.stats.max_hp,"defense":self.stats.defense,
             "damage_cap":self.stats.cap,"damage_min":self.stats.min,

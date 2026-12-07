@@ -69,11 +69,12 @@ pub fn model(record: &ObjectEntry) -> String {
     String::from_utf8_lossy(&record.model_name).into_owned()
 }
 
-/// A record's label: OpenKH's description of its model, else the model.
+/// A record's label: OpenKH's description of the record (its own row, so
+/// `_RTN` / `_BTL` variants keep theirs), else of its model, else the model.
 pub fn label(record: &ObjectEntry) -> String {
     let model = model(record);
-    match crate::dev_names::object_label(&model) {
-        Some(label) => label.to_owned(),
+    match crate::dev_names::object_entry_label(record.object_id, &model) {
+        Some(label) => label,
         None if model.is_empty() => format!("Object {}", record.object_id),
         None => model,
     }

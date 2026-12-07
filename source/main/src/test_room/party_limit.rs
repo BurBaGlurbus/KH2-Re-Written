@@ -1441,6 +1441,7 @@ pub fn start(game: &mut Game, command: u16, tick: u64) -> Result<(), String> {
     }
     game.event(
         serde_json::json!({"event":"party_limit_start","tick":tick,"command":command,
+        "command_name":crate::dev_names::command(command),
         "file":l.row.file_name(),"time":time,"cost":cost,
         "members":members.iter().map(|m| m.0).collect::<Vec<_>>(),"faded":faded}),
     );

@@ -244,7 +244,8 @@ pub fn tour(game: &mut Game) {
             let Fighter { player, vitals, .. } = &*sora;
             prize_room::log_event(
                 log,
-                serde_json::json!({"event":"bonus_level","tick":tick,"id":id,"taken":taken,
+                serde_json::json!({"event":"bonus_level","tick":tick,"id":id,
+                "name":data::openkh_names::bonus_event(id),"taken":taken,
                 "max_hp":vitals.target.max_hp,"hp":vitals.hp,"max_mp":player.mp.max,
                 "mp":player.mp.cur,"drive_max":player.drive.max,"learned":rt.learned}),
             );

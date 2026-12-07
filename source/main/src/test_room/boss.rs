@@ -3068,7 +3068,8 @@ fn end_mission(game: &mut Game, area: Option<&AreaRes>, code: i32, arg: i32) {
     let tick = game.tick;
     game.event(
         serde_json::json!({"event":"mission_end","tick":tick,"code":code,"arg":arg,
-        "bonus":bonus,"sound":sound,"clear_overlay":clear}),
+        "bonus":bonus,"bonus_name":data::openkh_names::bonus_event(bonus),"sound":sound,
+        "clear_overlay":clear}),
     );
 }
 

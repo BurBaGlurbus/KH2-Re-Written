@@ -64,6 +64,12 @@ pub const MODELS: [(&str, &str); 51] = [
     ("W_EX030_Z0", "Save the King shield"),
 ];
 
+/// Whether `model` is a Keyblade Sora can hold (`W_EX010_*`); the unused
+/// staff and shields belong to Donald and Goofy and are spawned.
+pub fn keyblade(model: &str) -> bool {
+    model.starts_with("W_EX010_")
+}
+
 /// Which of `MODELS` the install has, read once.
 pub fn installed(source: &ProbeSource) -> &'static [bool] {
     static FOUND: OnceLock<Vec<bool>> = OnceLock::new();

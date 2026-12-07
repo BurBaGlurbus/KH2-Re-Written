@@ -22,6 +22,9 @@ pub static DRIVE_ANY_TIME: AtomicBool = AtomicBool::new(false);
 pub static INFINITE_ITEMS: AtomicBool = AtomicBool::new(false);
 /// A held attack button presses again every few ticks.
 pub static TURBO: AtomicBool = AtomicBool::new(false);
+/// The original menu's FREE ABILITY: the growth abilities at their top
+/// level in Sora's base form and every Drive form, taking no slot or AP.
+pub static FREE_ABILITY: AtomicBool = AtomicBool::new(false);
 
 pub fn percent(setting: &AtomicU32) -> u32 {
     setting.load(Relaxed)
@@ -78,7 +81,27 @@ pub fn reset() {
     ] {
         p.store(100, Relaxed);
     }
-    for b in [&DRIVE_ANY_TIME, &INFINITE_ITEMS, &TURBO] {
+    for b in [&DRIVE_ANY_TIME, &INFINITE_ITEMS, &TURBO, &FREE_ABILITY] {
         b.store(false, Relaxed);
+    }
+}
+
+/// With [`FREE_ABILITY`] on, every growth family of `growth` (High Jump,
+/// Quick Run, Aerial Dodge, Glide, Dodge Roll) is at its highest level
+/// that has an ability bit, on top of what the slots give, in any form.
+/// Dodge Roll is left as the slots have it: the original's list stops at
+/// Glide.
+pub fn free_ability(
+    abilities: &mut crate::abilities::Abilities,
+    growth: &crate::abilities::GrowthTable,
+) {
+    if !on(&FREE_ABILITY) {
+        return;
+    }
+    for (family, bits) in growth.iter().enumerate().take(4) {
+        if let Some(level) = (0..bits.len()).rev().find(|&l| bits[l] != 0) {
+            abilities.set(u16::from(bits[level]));
+            abilities.growth[family] = abilities.growth[family].max(level as u8 + 1);
+        }
     }
 }
