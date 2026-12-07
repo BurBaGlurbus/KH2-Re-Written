@@ -355,6 +355,11 @@ enum Page {
     Friends,
     /// The FRIEND objects party member `character` can take the body of.
     FriendBodies(u8),
+    /// The story walk's parts (`area::story_chain`): runs of steps in one
+    /// world.
+    StoryParts,
+    /// One part's steps (its index in `field::story_parts`).
+    StoryPart(u16),
 }
 
 impl Default for Page {
@@ -387,6 +392,7 @@ impl Page {
                 | Self::IconItems(_)
                 | Self::Capture
                 | Self::FriendBodies(_)
+                | Self::StoryPart(_)
         )
     }
 
@@ -464,7 +470,9 @@ impl Page {
             | Self::LocalWorlds
             | Self::ProgressWorlds
             | Self::Signals
-            | Self::MissionWorlds => Self::Home(HomeTab::Warp),
+            | Self::MissionWorlds
+            | Self::StoryParts => Self::Home(HomeTab::Warp),
+            Self::StoryPart(_) => Self::StoryParts,
             Self::LocalSet(_) => Self::LocalWorlds,
             Self::Progress(_) => Self::ProgressWorlds,
             Self::Missions(_) => Self::MissionWorlds,
@@ -504,6 +512,8 @@ impl Page {
             Self::Tuning => "Tuning".into(),
             Self::Tune(block) => block.title(),
             Self::Bonuses => "Bonus Levels".into(),
+            Self::StoryParts => "Story Chain".into(),
+            Self::StoryPart(p) => field::story_part_title(p),
             Self::IconItems(icon) => data::openkh_names::icon(icon)
                 .map_or_else(|| format!("Icon {icon}"), data::openkh_names::ascii),
             Self::Capture => "Capture".into(),
@@ -576,6 +586,8 @@ impl Page {
             Self::Tuning => "Enter/A open   type to search   Esc/B back",
             Self::Tune(_) => "Left/Right nudge   Esc/B back",
             Self::Bonuses => "Enter/A take   type to search   Esc/B back",
+            Self::StoryParts => "Enter/A open   Esc/B back",
+            Self::StoryPart(_) => "Enter/A play from here   type to search   Esc/B back",
             Self::IconItems(_) => "Left/Right change   type to search   Esc/B back",
             Self::Capture => "Enter/A become   type to search   Esc/B back",
             Self::Friends => "Enter/A open   Esc/B back",
@@ -655,6 +667,8 @@ enum Action {
     Signal(u32),
     /// Mission `index` of a world's mission file.
     MissionJump(u8, u16),
+    /// Step `index` of the story walk (`area::story_chain`).
+    StoryHop(u16),
     /// How many objects a spawn places.
     SpawnCount,
     /// Spawns objentry record `index` (of `DebugMenu::objects`).
@@ -744,6 +758,10 @@ impl Action {
                 Page::Tuning => "Live 03system values: nudge them while playing, then Reset.",
                 Page::Tune(_) => "Nudge this block's values.",
                 Page::Bonuses => "Every bonus level, named by its GET BONUS event (OpenKH).",
+                Page::StoryParts => {
+                    "Every story step from New Game, walked from the game's own data."
+                }
+                Page::StoryPart(_) => "This part's story steps, in the walk's order.",
                 Page::IconItems(_) => "The items that show this icon.",
                 Page::Capture => "Become any PLAYER object: a form, Sora, or a body worn.",
                 Page::Friends => "Put a party member in another FRIEND object's body.",
@@ -805,6 +823,9 @@ impl Action {
             }
             Self::Signal(_) => "Send this signal to the running mission and the area's scripts.",
             Self::MissionJump(..) => "Warp to the area that starts this mission.",
+            Self::StoryHop(_) => {
+                "The story replayed from New Game up to this step; warp there and play it."
+            }
             Self::SpawnCount => "Left/Right: 1, 3, 5, 10, 20, 30 or 50, as the room allows.",
             Self::SpawnObject(_) => "Spawn this object in front of Sora, in its bind pose.",
             Self::Unused(_) => {
@@ -1698,6 +1719,12 @@ fn warp_event_rows() -> Vec<Row> {
         open("Missions", Page::MissionWorlds),
         open("Story flags", Page::ProgressWorlds),
         open("Mission signals", Page::Signals),
+        Row {
+            label: text("Story chain"),
+            value: Vec::new(),
+            action: Action::Page(Page::StoryParts),
+            enabled: true,
+        },
     ]
 }
 
@@ -2122,6 +2149,8 @@ fn rows(
         Page::Tuning => tuning_rows(game, gallery),
         Page::Tune(block) => tune_rows(block, game, gallery),
         Page::Bonuses => status::bonus_rows(game),
+        Page::StoryParts => field::story_parts(area),
+        Page::StoryPart(p) => field::story_part(p, area),
         Page::IconItems(icon) => icon_item_rows(icon, game, camp),
         Page::Capture => bodies::capture_rows(game, gallery),
         Page::Friends => bodies::friend_rows(game),
@@ -2922,9 +2951,11 @@ fn act(
             gallery.clear();
             Some("Summons cleared".into())
         }
-        Action::LocalJump(..) | Action::MissionJump(..) | Action::Flag(_) | Action::Signal(_) => {
-            field::act(action, menu, game, area)
-        }
+        Action::LocalJump(..)
+        | Action::MissionJump(..)
+        | Action::Flag(_)
+        | Action::Signal(_)
+        | Action::StoryHop(_) => field::act(action, menu, game, area),
         Action::SpawnCount => {
             let at = menu.spawn_count as i32 + step;
             menu.spawn_count = at.clamp(0, objects::COUNTS.len() as i32 - 1) as usize;

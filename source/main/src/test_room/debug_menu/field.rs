@@ -1,10 +1,18 @@
 //! LOCALSET, PROGRESS, SIGNAL and MISSION: the original debug menu's
 //! editors, filled from the install's `dbg/` name files
 //! (`crate::dev_names`). An install without the files shows empty lists.
+//! The Story chain pages list the story walk (`area::story_chain`) and put
+//! any of its steps in the room.
 use super::super::room_area::AreaRes;
 use super::super::room_state::Game;
+use super::super::story_events;
 use super::*;
+use ::area::story_chain::{Reach, Walk};
 use data::debug_names::{DebugNames, Jump, Mission};
+use std::sync::{Arc, Mutex};
+
+/// The story walk, made once per process when its page first opens.
+static STORY: Mutex<Option<Arc<Walk>>> = Mutex::new(None);
 
 fn names() -> Option<&'static DebugNames> {
     crate::dev_names::names()
@@ -184,6 +192,137 @@ pub(super) fn missions(world: u8, area: Option<&AreaRes>) -> Vec<Row> {
         .collect()
 }
 
+/// The story walk (made with the room's install when first asked for).
+fn story(area: Option<&AreaRes>) -> Option<Arc<Walk>> {
+    let mut cached = STORY.lock().ok()?;
+    if cached.is_none() {
+        *cached = area?.source.story_walk(None).map(|(w, _)| Arc::new(w));
+    }
+    cached.clone()
+}
+
+/// The walk's parts: runs of steps in one world, `(first, end, world)`.
+fn parts(walk: &Walk) -> Vec<(usize, usize, u8)> {
+    let mut out: Vec<(usize, usize, u8)> = Vec::new();
+    for (i, h) in walk.hops.iter().enumerate() {
+        match out.last_mut() {
+            Some(p) if p.2 == h.world => p.1 = i + 1,
+            _ => out.push((i, i + 1, h.world)),
+        }
+    }
+    out
+}
+
+pub(super) fn story_parts(area: Option<&AreaRes>) -> Vec<Row> {
+    let Some(walk) = story(area) else {
+        return vec![row(
+            "The story walk needs a game room loaded",
+            String::new(),
+            Action::Info,
+            false,
+        )];
+    };
+    let events = walk.hops.iter().filter(|h| h.event.is_some()).count();
+    let mut list = vec![section(&format!(
+        "{} steps, {events} events, to {}",
+        walk.hops.len(),
+        walk.stop
+    ))];
+    for (i, (first, end, world)) in parts(&walk).into_iter().enumerate() {
+        list.push(row(
+            &format!("{}. {}", i + 1, area::world_name(world)),
+            format!("{}-{end}", first + 1),
+            Action::Page(Page::StoryPart(i as u16)),
+            true,
+        ));
+    }
+    list
+}
+
+pub(super) fn story_part_title(part: u16) -> String {
+    let walk = STORY.lock().ok().and_then(|c| c.clone());
+    walk.and_then(|w| {
+        let (first, end, world) = *parts(&w).get(usize::from(part))?;
+        Some(format!("{} {}-{end}", area::world_name(world), first + 1))
+    })
+    .unwrap_or_else(|| "Story Chain".into())
+}
+
+/// How the walk reached a step, short.
+fn reach_text(reach: &Reach) -> String {
+    let flag = |f: u32| {
+        names()
+            .and_then(|n| n.progress_name(f))
+            .map_or_else(|| format!("flag {f:#x}"), str::to_owned)
+    };
+    match reach {
+        Reach::Arrival(0) => String::new(),
+        Reach::Arrival(s) => format!("after signal {s:#x}"),
+        Reach::Walk => "walk in".into(),
+        Reach::Raised(s, _) => names()
+            .and_then(|n| n.signal_name(*s as u32))
+            .map_or_else(|| format!("signal {s:#x}"), |n| format!("on {n}")),
+        Reach::ScriptFlag(f) => format!("after {}", flag(*f)),
+        Reach::WorldMap => "world map".into(),
+        Reach::LandingFlag(f) => format!("world map, {}", flag(*f)),
+    }
+}
+
+pub(super) fn story_part(part: u16, area: Option<&AreaRes>) -> Vec<Row> {
+    let Some(walk) = story(area) else {
+        return Vec::new();
+    };
+    let Some(&(first, end, _)) = parts(&walk).get(usize::from(part)) else {
+        return Vec::new();
+    };
+    let can = free(area);
+    (first..end)
+        .map(|i| {
+            let h = &walk.hops[i];
+            let what = match (h.event_name(), h.flag.filter(|&f| f >= 0)) {
+                (Some(e), _) => format!("Event {e}"),
+                (None, Some(f)) => names()
+                    .and_then(|n| n.progress_name(f as u32))
+                    .map_or_else(|| format!("Flag {f:#x}"), str::to_owned),
+                (None, None) => "Jump".into(),
+            };
+            let how = reach_text(&h.reach);
+            row(
+                &format!("{} {what}", i + 1),
+                format!("{}{:02} {how}", code(h.world), h.area),
+                Action::StoryHop(i as u16),
+                can && has_room(area, h.world, h.area),
+            )
+        })
+        .collect()
+}
+
+/// Puts story step `index` in the room: the story state the walk had on
+/// arriving there (replayed from New Game) replaces the room's, the story's
+/// entries are turned on, and the room warps to the step's place with its
+/// programs. A step that waits on a signal says which.
+fn story_hop(index: u16, menu: &mut DebugMenu, area: &mut AreaRes) -> Option<String> {
+    let (walk, progress) = area.source.story_walk(Some(usize::from(index)))?;
+    let hop = walk.hops.last()?.clone();
+    *area.source.progress_mut() = progress;
+    story_events::choose_story();
+    warp_with(area, (hop.world, hop.area, hop.entrance), hop.request);
+    menu.open = false;
+    let what = hop
+        .event_name()
+        .map_or_else(String::new, |e| format!(" (event {e})"));
+    Some(match hop.reach {
+        Reach::Raised(s, _) => format!(
+            "Story step {}{what}: send {} from Mission signals",
+            index + 1,
+            names()
+                .and_then(|n| n.signal_name(s as u32))
+                .map_or_else(|| format!("signal {s:#x}"), str::to_owned)
+        ),
+        _ => format!("Story step {}{what}", index + 1),
+    })
+}
+
 /// Runs a FIELD editor row.
 pub(super) fn act(
     action: Action,
@@ -191,6 +330,9 @@ pub(super) fn act(
     game: &mut Game,
     area: Option<&mut AreaRes>,
 ) -> Option<String> {
+    if let Action::StoryHop(index) = action {
+        return story_hop(index, menu, area?);
+    }
     let n = names()?;
     match action {
         Action::LocalJump(world, i) => {

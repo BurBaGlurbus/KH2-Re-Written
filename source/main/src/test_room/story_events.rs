@@ -39,9 +39,21 @@ pub(crate) const OTHER_HANDLERS: [i32; 32] = [
     0x75, 0x83, 0x84, 0x85, 0x8a, 0x16, 0x46, 0x4f, 0x57, 0x58, 0x59, 0x62, 0x64, 0x65, 0x76, 0x81,
 ];
 
-/// Never in the sandbox, which has no story (crate::sandbox).
+/// Set when the F3 Story chain page put a story point in the room: from
+/// then on the story's entries run here, also in the sandbox.
+static CHOSEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The F3 Story chain page chose a story point (`CHOSEN`).
+pub fn choose_story() {
+    CHOSEN.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Never in the sandbox, which has no story (crate::sandbox), unless a
+/// story point was chosen in F3.
 pub fn enabled() -> bool {
-    !crate::sandbox::on() && (visual::env::is_set("KH2RW_STORY_EVENTS") || crate::story::on())
+    CHOSEN.load(std::sync::atomic::Ordering::Relaxed)
+        || !crate::sandbox::on()
+            && (visual::env::is_set("KH2RW_STORY_EVENTS") || crate::story::on())
 }
 
 /// The event name's bytes (a type-22 entry's name).
