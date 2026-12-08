@@ -413,6 +413,24 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .filter_map(|t| u32::from_str_radix(t.trim_start_matches("0x"), 16).ok())
             .collect();
         setters(&raw_scripts, &mut w.library, &want);
+        // 00progress `link` records (FUN_1403f0ea0, run after every flag):
+        // a story flag set once `need` of its conditions hold.
+        for link in tables.links.iter().filter(|l| l.result.kind == 1) {
+            let f = u32::from(link.result.id);
+            if want.contains(&f) {
+                let held: Vec<String> = link
+                    .conditions
+                    .iter()
+                    .filter(|c| c.kind != 0)
+                    .map(|c| format!("{}:{:#06x}", c.kind, c.id))
+                    .collect();
+                println!(
+                    "{f:#06x}: 00progress link, {} of {}",
+                    link.need,
+                    held.join(" ")
+                );
+            }
+        }
         return Ok(());
     }
     if args.iter().any(|a| a == "--zz") {
