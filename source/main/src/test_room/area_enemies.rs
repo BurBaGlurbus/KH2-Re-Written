@@ -938,10 +938,9 @@ pub fn tick(
     // gets past a fight it can't win. Sora takes no damage (F3's
     // Invincible), and from that tick, every `every` ticks (60), each
     // placed enemy (objentry types 3, 4, 0x15) still standing is defeated as
-    // F3's "Defeat this enemy" does, so its own dead act runs and the counts
-    // and missions see it go down. A boss (class flag BOSS) drops to 1 HP
-    // instead, as `KH2RW_TOUR_LOW` does: its mission learns of its death
-    // from its own damage path, so Sora's next blow must land.
+    // F3's "Defeat this enemy" does: it dies by the game's death path
+    // (`Object::die`), so its dead act runs and the counts and missions see
+    // it go down (a boss's signal 4 is its mission's clear).
     if let Some((from, every)) = tour_defeat() {
         game.unattended.cheats.invincible = true;
         if tick >= from && (tick - from).is_multiple_of(every) {
@@ -954,14 +953,8 @@ pub fn tick(
                 let Some(b) = a.battle.as_mut().filter(|b| fighter && b.brain.alive()) else {
                     continue;
                 };
-                if matches!(&b.brain, enemy_battle::Brain::Script(s) if s.boss()) {
-                    if b.brain.hp() > 1 {
-                        b.brain.set_hp(1);
-                    }
-                } else {
-                    b.brain.defeat();
-                    defeated.push(a.spawn_serial);
-                }
+                b.brain.defeat();
+                defeated.push(a.spawn_serial);
             }
             if !defeated.is_empty() {
                 game.event(serde_json::json!({"event":"tour_defeat","tick":tick,

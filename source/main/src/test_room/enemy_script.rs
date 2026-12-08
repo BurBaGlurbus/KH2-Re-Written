@@ -3728,11 +3728,16 @@ impl ScriptBrain {
         self.object.sys.set_pool_hp(0, hp);
     }
 
-    /// Development command: force the death path.
+    /// Development command: force the death path. Pool 0 drops to 0 and the
+    /// object dies as a killing hit would make it (BTLOBJ vt+0xb0,
+    /// `Object::die`): the `dead` act, the dead mark, and the death's event
+    /// signal (4 with the entry id for a boss, which its mission turns into
+    /// the clear; 0x4b with the serial for an ordinary enemy).
     pub fn defeat(&mut self) {
         if !self.object.targetable() {
             return;
         }
+        self.object.sys.set_pool_hp(0, 0);
         self.object.sys.hp = 0;
         let env = BrainEnv {
             own_collider: self.collider,
@@ -3748,9 +3753,10 @@ impl ScriptBrain {
             commands: &self.commands,
             fx: &self.fx,
         };
-        let actions = self.object.acts.start(b"dead");
-        self.object
-            .apply_actions(Some((&mut self.world, &env)), actions);
+        self.object.die(&mut self.world, Some(&env));
+        self.drain_events();
+        self.take_player_queue();
+        self.record_faults();
     }
 
     /// Development command: a fresh object at the spawn point.
