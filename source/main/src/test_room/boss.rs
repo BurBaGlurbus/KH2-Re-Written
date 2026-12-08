@@ -2376,6 +2376,18 @@ pub fn mission_tick(
         for delta in heals {
             sora_hp_change(&mut game, delta);
         }
+        // `KH2RW_TOUR_MISSION_END=<tick>:<code>` [Tour aid]: once, at or
+        // after that tick, the running mission ends with that code (7
+        // complete, 0x10 boss down) as its script's call would, so an
+        // unattended story run gets past a mission it can't play.
+        if let Some((at, code)) = tour_mission_end()
+            && tick >= at
+            && game.mission.as_ref().is_some_and(|m| m.end.is_none())
+            && !TOUR_MISSION_ENDED.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            game.event(serde_json::json!({"event":"tour_mission_end","tick":tick,"code":code}));
+            end_mission(&mut game, area.as_deref(), code, -1);
+        }
         for call in calls {
             game.event(serde_json::json!({"event":"mission_call","tick":tick,
                 "call":format!("{call:?}")}));
@@ -3026,6 +3038,22 @@ fn complete_code(mission: Option<&Mission>, area: Option<&AreaRes>, arg: i32) ->
                 .is_some_and(|f| f >= 0 && a.source.progress().test(f as u32))
         });
     if again { REPEAT_CLEAR } else { 7 }
+}
+
+/// The tour's mission end is taken once (`tour_mission_end`).
+static TOUR_MISSION_ENDED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// `KH2RW_TOUR_MISSION_END=<tick>:<code>` (see `mission_tick`).
+fn tour_mission_end() -> Option<(u64, i32)> {
+    let v = visual::env::var("KH2RW_TOUR_MISSION_END")?;
+    let (at, code) = v.split_once(':')?;
+    let code = code.trim();
+    let code = match code.strip_prefix("0x") {
+        Some(h) => i32::from_str_radix(h, 16).ok()?,
+        None => code.parse().ok()?,
+    };
+    Some((at.trim().parse().ok()?, code))
 }
 
 /// FUN_1403a41e0: the mission ends with `code` and `arg`. With the kind-2

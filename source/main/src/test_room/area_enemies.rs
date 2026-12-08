@@ -74,6 +74,29 @@ fn counted(source: &AreaSource, object: u32) -> bool {
 /// its unit's count drops (unless the unit is disabled); the unit's last
 /// raises 3, and the area's last 2. [U] The second condition on the
 /// object (its +0x9f0 record's +0x30 below 100) is not modelled.
+/// `KH2RW_TOUR_DEFEAT=<tick>[:<every>]` (see `tick`).
+fn tour_defeat() -> Option<(u64, u64)> {
+    let v = visual::env::var("KH2RW_TOUR_DEFEAT")?;
+    let mut n = v.split(':').map(|t| t.trim().parse::<u64>().ok());
+    let from = n.next()??;
+    let every = n.next().flatten().unwrap_or(60).max(1);
+    Some((from, every))
+}
+
+/// The object a placed actor was made from (its spawn record's, by serial).
+fn gallery_object(area: &AreaRes, serial: u16) -> Option<u32> {
+    if serial == 0 {
+        return None;
+    }
+    area.current
+        .state
+        .objects
+        .iter()
+        .flat_map(|o| o.point.entities.iter())
+        .find(|e| e.serial == serial)
+        .map(|e| e.object)
+}
+
 fn units_tick(
     state: &mut AreaEnemies,
     gallery: &enemy_gallery::EnemyGallery,
@@ -909,6 +932,41 @@ pub fn tick(
             let wave = area.current.state.objects[object].wave;
             game.event(serde_json::json!({"event":"area_group_spawn","tick":tick,
                 "point":area.current.state.objects[object].point.id,"wave":wave,"enemies":placed}));
+        }
+    }
+    // `KH2RW_TOUR_DEFEAT=<tick>[:<every>]` [Tour aid]: an unattended story run
+    // gets past a fight it can't win. Sora takes no damage (F3's
+    // Invincible), and from that tick, every `every` ticks (60), each
+    // placed enemy (objentry types 3, 4, 0x15) still standing is defeated as
+    // F3's "Defeat this enemy" does, so its own dead act runs and the counts
+    // and missions see it go down. A boss (class flag BOSS) drops to 1 HP
+    // instead, as `KH2RW_TOUR_LOW` does: its mission learns of its death
+    // from its own damage path, so Sora's next blow must land.
+    if let Some((from, every)) = tour_defeat() {
+        game.unattended.cheats.invincible = true;
+        if tick >= from && (tick - from).is_multiple_of(every) {
+            let mut defeated = Vec::new();
+            for a in &mut gallery.actors {
+                let id = gallery_object(area, a.spawn_serial);
+                let fighter = id
+                    .and_then(|o| area.source.object(o))
+                    .is_some_and(|o| matches!(o.object_type, 3 | 4 | 0x15));
+                let Some(b) = a.battle.as_mut().filter(|b| fighter && b.brain.alive()) else {
+                    continue;
+                };
+                if matches!(&b.brain, enemy_battle::Brain::Script(s) if s.boss()) {
+                    if b.brain.hp() > 1 {
+                        b.brain.set_hp(1);
+                    }
+                } else {
+                    b.brain.defeat();
+                    defeated.push(a.spawn_serial);
+                }
+            }
+            if !defeated.is_empty() {
+                game.event(serde_json::json!({"event":"tour_defeat","tick":tick,
+                    "serials":defeated}));
+            }
         }
     }
     // The fallen the list keeps (FUN_1403ffd90's dead branch): those whose
