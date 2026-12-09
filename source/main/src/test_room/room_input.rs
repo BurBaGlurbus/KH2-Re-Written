@@ -112,6 +112,14 @@ pub fn party_names() -> Vec<&'static str> {
 
 pub(super) static FIELD_PARTY: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
 
+/// `KH2RW_TOUR_RC_SHAPE` [Tour aid]: the autoplay's own script (jumps,
+/// attacks, spells, guards, debug blows, camp) stays off, so Sora stands
+/// free for the command the aid takes; the opening walk stays (it brings him
+/// out of the room's start stance).
+pub fn autoplay_quiet() -> bool {
+    visual::env::is_set("KH2RW_TOUR_RC_SHAPE")
+}
+
 /// Scripted input for unattended verification runs.
 pub fn autoplay_input(tick: u64) -> (Vec2, bool, bool) {
     let stick = match tick {
@@ -124,6 +132,9 @@ pub fn autoplay_input(tick: u64) -> (Vec2, bool, bool) {
     let jump = matches!(tick, 300 | 560 | 1520);
     // (spell slots are scripted in `simulate`)
     let attack = matches!(tick, 400 | 410 | 440 | 470 | 500 | 575 | 590 | 610 | 630);
+    if autoplay_quiet() {
+        return (stick, false, false);
+    }
     (stick, jump, attack)
 }
 

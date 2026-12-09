@@ -520,7 +520,7 @@ fn stream(
     }
 }
 
-/// `KH2RW_FIELD_GIMMICKS` [Test]: each gimmick actor's place, motion and
+/// `KH2RW_FIELD_GIMMICKS` [Test]: each gimmick actor's (and type-9 object's) place, motion and
 /// fault every 60 frames, to see which of them move (#164's riding check).
 fn gimmick_trace(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, tick: u64) {
     if !tick.is_multiple_of(60) || visual::env::var("KH2RW_FIELD_GIMMICKS").is_none() {
@@ -531,7 +531,7 @@ fn gimmick_trace(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, tick: u
         .iter()
         .filter_map(|a| {
             let e = &gallery.catalog.entries[a.entry];
-            e.model_name.starts_with("F_").then(|| {
+            (e.model_name.starts_with("F_") || e.object_type == 9).then(|| {
                 let rc = a.battle.as_ref().map(|b| {
                     let shapes: Vec<_> = b.pose.reactions.iter().map(|(s, k, arg)| {
                         let on = b.brain.reaction_offered(i32::from(*arg), i32::from(s.group), b.assets.default_groups);

@@ -212,7 +212,7 @@ impl Catalog {
             // gimmicks story mode makes; `enemy_battle::supported` decides
             // whether the room places them.
             let model = String::from_utf8_lossy(&object.model_name);
-            let gimmick = matches!(object.object_type, 8 | 13 | 23)
+            let gimmick = matches!(object.object_type, 8 | 9 | 13 | 23)
                 && (super::enemy_battle::fight_objects()
                     || super::enemy_battle::field_gimmick(&model)
                     || super::enemy_battle::story_gimmick_name(&model));

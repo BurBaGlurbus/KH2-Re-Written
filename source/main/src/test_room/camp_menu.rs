@@ -589,6 +589,8 @@ pub fn camp_tick(params: CampTickParams) {
         } else if game.versus {
             // A screen's script's keys.
             std::mem::take(&mut game.menu_asks.camp_press)
+        } else if super::room_input::autoplay_quiet() {
+            0
         } else {
             AUTOPLAY_CAMP
                 .iter()

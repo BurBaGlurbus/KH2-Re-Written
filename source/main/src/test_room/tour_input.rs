@@ -309,6 +309,7 @@ pub fn casts(
         && game.ability_tour.is_none()
         && game.unattended.autoplay_end != AUTOPLAY_TALK_END
         && !layer_on(game)
+        && !super::room_input::autoplay_quiet()
     {
         cast = match tick {
             700 => Some(magic::FIRE),

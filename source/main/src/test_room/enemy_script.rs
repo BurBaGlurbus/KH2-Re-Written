@@ -1035,6 +1035,10 @@ pub struct ScriptBrain {
     pub sora_faced: Option<f32>,
     /// `obj_sysjump` on Sora: the upward speeds of the falls to start.
     pub sora_sysjumps: Vec<f32>,
+    /// `sysobj_motion_start` on Sora: his own motion slot and blend.
+    pub sora_motion_starts: Vec<(usize, f32)>,
+    /// `obj_idle` on Sora: his held reaction command is cleared.
+    pub sora_idle: bool,
     proxy_falling: bool,
     /// HP changes (`obj_add_hp`: delta) and MP charges
     /// (`obj_start_mpdrive`: the factor) the script made on Sora.
@@ -1539,6 +1543,8 @@ impl ScriptBrain {
             member_serials: Vec::new(),
             sora_faced: None,
             sora_sysjumps: Vec::new(),
+            sora_motion_starts: Vec::new(),
+            sora_idle: false,
             proxy_falling: false,
             sora_hp: Vec::new(),
             sora_mpdrive: Vec::new(),
@@ -3211,6 +3217,10 @@ impl ScriptBrain {
         if let Some(up) = self.world.player_sysjump.take() {
             self.sora_sysjumps.push(up);
         }
+        if let Some(start) = self.world.player_motion_start.take() {
+            self.sora_motion_starts.push(start);
+        }
+        self.sora_idle |= std::mem::take(&mut self.world.player_idle);
         if let Some(p) = self.world.player_proxy.as_mut() {
             self.sora_pushed.append(&mut p.sys.motion_queue);
             // `method_obj_jump` on Sora (FUN_1403cbb00).

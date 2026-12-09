@@ -554,6 +554,12 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         let members_motions = std::mem::take(&mut a.members_motions);
         let faced = a.sora_faced.take();
         let sysjumps = std::mem::take(&mut a.sora_sysjumps);
+        let starts = std::mem::take(&mut a.sora_motion_starts);
+        // `obj_idle` on Sora: FUN_1403a7330 clears the held command
+        // (+0xdd8), so the shape's command is offered again (BB08's push).
+        if std::mem::take(&mut a.sora_idle) {
+            game.reaction.hold = None;
+        }
         // FUN_1403aabe0's signals go to the mission's trigger 10.
         game.world_signals.mission_signals.append(&mut a.signals);
         if !captures.is_empty() {
@@ -564,6 +570,17 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
             game.reaction.captor = Some(actor.id as u32);
         }
         play_on_sora(game, object, &captures, &pushed);
+        // `sysobj_motion_start` on Sora (1:11): his own set's slot
+        // (FUN_1403c8cd0 takes it from Sora's sets and clears the captor's),
+        // which ends a captured motion; BB08's servant lets go of a push
+        // (capture 253, looping) with motion 0.
+        for (slot, blend) in starts {
+            let played = u16::try_from(slot)
+                .is_ok_and(|m| game.sora.player.capture_motion(m, blend, &game.clips));
+            let tick = game.tick;
+            game.event(serde_json::json!({"event":"boss_sora_motion","tick":tick,
+                "object":object,"slot":slot,"blend":blend,"played":played}));
+        }
         // `obj_set_dir` / `obj_reset_pos` on Sora (FUN_1403b6420,
         // FUN_1403b6100): he faces and stands where the script says, as a
         // capture after them expects (its root motion starts there).

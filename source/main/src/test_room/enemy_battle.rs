@@ -937,7 +937,7 @@ const FALLBACK_SHEET: u16 = 0x45;
 /// and the field's gimmicks of those types as [`field_gimmick`] allows.
 pub fn supported(e: &Entry) -> bool {
     matches!(e.object_type, 3 | 4 | 12 | 21)
-        || (matches!(e.object_type, 8 | 13 | 23)
+        || (matches!(e.object_type, 8 | 9 | 13 | 23)
             && (fight_objects() || field_gimmick(&e.model_name)))
 }
 

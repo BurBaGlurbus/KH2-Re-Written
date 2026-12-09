@@ -242,6 +242,9 @@ fn motion_start(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resul
     obj.sys.motion_queue.clear();
     obj.sys
         .motion_start(slot.max(0) as usize, blend, env.clips(obj.sys.model));
+    if id == crate::world::PLAYER_OBJECT {
+        ctx.world.player_motion_start = Some((slot.max(0) as usize, blend));
+    }
     followers_start(ctx, id, slot, blend, true);
     Ok(())
 }
@@ -920,10 +923,15 @@ fn motion_time(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result
     Ok(())
 }
 
-/// 1:74 FUN_14042d0e0: return to the ground physics mode.
+/// 1:74 FUN_14042d0e0: return to the ground physics mode (FUN_1403b4da0
+/// with mode 0, whose enter hook runs; Sora's, FUN_1403a7330, clears his
+/// held reaction command, which the host carries out).
 fn idle(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
     ctx.object(id)?.sys.to_ground_mode();
+    if id == crate::world::PLAYER_OBJECT {
+        ctx.world.player_idle = true;
+    }
     Ok(())
 }
 

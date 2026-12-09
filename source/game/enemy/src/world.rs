@@ -1522,6 +1522,13 @@ pub struct World {
     /// `obj_sysjump` on Sora (1:128): the upward speed his fall starts at,
     /// for the host to carry out.
     pub player_sysjump: Option<f32>,
+    /// `sysobj_motion_start` on Sora (1:11): his own motion slot and blend,
+    /// which ends a captured motion (BB08's servant lets go of a push with
+    /// motion 0), for the host to carry out.
+    pub player_motion_start: Option<(usize, f32)>,
+    /// `obj_idle` on Sora (1:74 -> FUN_1403b4da0(obj, 0)): his ground mode's
+    /// enter hook, FUN_1403a7330, clears the held reaction command (+0xdd8).
+    pub player_idle: bool,
     /// The limit hover's spec (DAT_142b59470, `obj_limit_hover_set_spec`):
     /// walk, run, turn, steering inertia, fast and slow inertia, the speed
     /// between them, hover height and climb speed.
@@ -1628,6 +1635,8 @@ impl Default for World {
             members_faced: Vec::new(),
             player_faced: None,
             player_sysjump: None,
+            player_motion_start: None,
+            player_idle: false,
             hover_spec: [0.; 9],
             patn: Vec::new(),
             sheets: None,

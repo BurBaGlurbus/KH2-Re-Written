@@ -1882,7 +1882,10 @@ pub fn simulate(
             )
         });
         let guarding = matches!(game.sora.player.action, Action::Guard | Action::GuardRecoil);
-        !game.tours.magic && !game.tours.sephiroth && AUTOPLAY_GUARDS.contains(&tick)
+        !game.tours.magic
+            && !game.tours.sephiroth
+            && !super::room_input::autoplay_quiet()
+            && AUTOPLAY_GUARDS.contains(&tick)
             || game.tours.limit_form && limit_form_tour::guard(tick, claw, guarding)
             || game.tours.magic && magic_tour::guard(tick, game.unattended.magic_shift).0
             || game.tours.enemy_battle

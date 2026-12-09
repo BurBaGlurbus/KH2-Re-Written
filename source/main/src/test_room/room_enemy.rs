@@ -1487,6 +1487,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
             && !*sephiroth_tour
             && !*magic_tour
             && !*versus
+            && !super::room_input::autoplay_quiet()
             && AUTOPLAY_BLOWS.contains(&tick));
     let act_at_start = rt.enemy.current_act();
     let place = if *magic_tour {

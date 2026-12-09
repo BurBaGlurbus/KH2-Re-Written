@@ -716,6 +716,40 @@ pub fn tick(
             game.input_queues.rc_queued = tick >= at;
         }
     }
+    // `KH2RW_TOUR_RC_SHAPE=<command>` [Tour aid]: while Sora stands free,
+    // he is put on the floor inside a battle actor's shape that offers this
+    // command, a little out from its centre on the side away from the actor
+    // and facing it (FUN_140407de0's facing and cone tests dim a command
+    // taken from the centre itself), so `KH2RW_RC_PRESS` takes it again
+    // after a use moved the actor or him out of it (BB08's servant: Push,
+    // 53, a few units a push).
+    if game.unattended.autoplay.is_some()
+        && let Some(command) =
+            visual::env::var("KH2RW_TOUR_RC_SHAPE").and_then(|v| v.trim().parse::<u16>().ok())
+        && matches!(
+            game.sora.player.action,
+            player::Action::Idle
+                | player::Action::Walk
+                | player::Action::Run
+                | player::Action::StanceSwitch
+        )
+        && let Some(s) = inputs
+            .shapes
+            .iter()
+            .find(|s| s.command == command && s.owner < SORA)
+        && {
+            let [x, _, z] = game.sora.player.position;
+            (x - s.centre[0]).hypot(z - s.centre[2]) > s.radius
+        }
+        && let Some(owner) = actors.iter().find(|a| a.id as u32 == s.owner)
+    {
+        let centre = Vec3::from_array(s.centre);
+        let out = ((centre - owner.position) * Vec3::new(1., 0., 1.)).normalize_or_zero();
+        let at = centre + out * s.radius * 0.6;
+        let floor = player::World::floor(&game.world, at.x, at.z, at.y + 30.).unwrap_or(at.y);
+        game.sora.player.position = [at.x, floor, at.z];
+        game.sora.player.yaw = (-out.x).atan2(-out.z);
+    }
     let world = World {
         commands: &commands,
         actors,
@@ -858,7 +892,16 @@ pub fn tick(
                 &mut minigames,
             );
         }
-        Some(rc::Press::Refused) => game.sound_requests.sound_queue.push((5, "menu_denied")),
+        Some(rc::Press::Refused) => {
+            game.sound_requests.sound_queue.push((5, "menu_denied"));
+            // [Run log] What dims a shown command (FUN_140402130's locks).
+            let action = format!("{:?}", game.sora.player.action);
+            game.event(serde_json::json!({"event":"reaction_refused","tick":tick,
+                "command":shown.map(|c| c.command),"flags":row.map(|r| r.flags),
+                "no_control":inputs.sora.no_control,"won":inputs.sora.won,
+                "battle":inputs.sora.battle,"group_lock":inputs.sora.group_lock,
+                "action":action}));
+        }
         Some(rc::Press::Ignored) => {
             // [Run log] Why a shown command was not taken.
             let action = format!(
@@ -1314,9 +1357,13 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
                 })
         }
         // `KH2RW_RC_PRESS=<tick>,...` [Test]: an unattended run takes an
-        // object's command at those ticks (a story run's job objects).
-        rc::Source::Shape
+        // object's command at those ticks (a story run's job objects), the
+        // held one too (mode 8: a push pressed again, BB08's servant); with
+        // `KH2RW_TOUR_RC_SHAPE=<command>`, that command only.
+        rc::Source::Shape | rc::Source::Hold
             if game.unattended.autoplay.is_some()
+                && visual::env::var("KH2RW_TOUR_RC_SHAPE")
+                    .is_none_or(|v| v.trim().parse() == Ok(c.command))
                 && visual::env::var("KH2RW_RC_PRESS")
                     .is_some_and(|v| v.split(',').any(|t| t.trim().parse() == Ok(tick))) =>
         {
