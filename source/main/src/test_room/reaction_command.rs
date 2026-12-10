@@ -13,7 +13,8 @@
 //!   limit starts as the deck's command would.
 //!
 //! A taken command is held (+0xdd8, FUN_1403a89a0) and shows in mode 8 until
-//! another source outranks it or Sora's next command or hit clears it.
+//! another source outranks it, Sora's next command or hit clears it, or he can
+//! act again (FUN_1403a92c0).
 use super::enemy_gallery::{EnemyGallery, GalleryActor};
 use super::field_npcs::{REACTION_SPHERE, SORA_OBJ, Talk};
 use super::room_area::AreaRes;
@@ -569,6 +570,14 @@ pub fn tick(
     if state.hold.is_some() && (state.request_made || game.sora.player.dead()) {
         state.hold = None;
     }
+    // Sora's update (FUN_1403a92c0) also clears +0xdd8 on every frame he
+    // can act again (FUN_1403bfb30: his class's vt+0x78, a bare `ret` taken
+    // as true, and an ANB range 0..2 over his motion frame, +0x18c & 0x1c).
+    // So a taken command stays on the slot only while the motion it started
+    // plays; one that starts none (Talk, Save) is let go at once.
+    if state.hold.is_some() && game.sora.player.in_command_range(&game.clips) {
+        state.hold = None;
+    }
     // A held follow-up of a summon's limit is the summon's to take
     // (trigger 23 of its script): once that limit is over nothing can
     // decide it (FUN_1403b6950 on a target that is gone or out of its
@@ -862,8 +871,11 @@ pub fn tick(
         save_heal(&mut game, &mut state.save_timer);
     }
     save_point_effects(&mut game, &mut state, area.as_deref(), healing, offer);
-    if offer.map(|o| o.command()) != state.offer.map(|o| o.command()) {
-        if offer.is_some() {
+    // [Run log] Logged when the command, its source or its mode changes.
+    let seen =
+        |o: Option<rc::Offer>| o.map(|o| (o.command(), o.candidate.source, o.candidate.mode));
+    if seen(offer) != seen(state.offer) {
+        if offer.is_some() && offer.map(|o| o.command()) != state.offer.map(|o| o.command()) {
             game.offers_seen += 1;
         }
         game.event(serde_json::json!({"event":"reaction_offer","tick":tick,
