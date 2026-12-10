@@ -8,16 +8,16 @@
 //! which runs the result (its notices, prizes and Treasure List), the save
 //! write and the after-clear menu.
 //!
-//! [Not built] The ship is not drawn: the exe builds it from the chosen
-//! blueprint (DAT_1409a8880), one object per block, and the blocks' meshes
-//! are not located in the installed packages (no `obj/G_BL500.mdlx`). Its
-//! rules fly a ship with one G_BL500 gun block (entry 0x1ed), the gun they
-//! fire.
+//! The ship's body is built from its plan's blocks (`body`, the Highwind
+//! blueprint's [I]). [Not built] Its guns and parts with models of their
+//! own. Its rules fly a ship with one G_BL500 gun block (entry 0x1ed), the
+//! gun they fire.
 //!
 //! The battle mode loads `gumibattle/gm<route><level>.gbx` (FUN_1401f6f70)
 //! and the stage map it names (FUN_1401e7d10), an ordinary map BAR drawn by
 //! the field's room renderer.
 mod advice;
+mod body;
 mod fx;
 mod hud;
 mod pause;
@@ -1415,6 +1415,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             ids
         }
     );
+    let ship_body = body::load(&mut library);
     let missile_bytes = library.read("gumibattle/missileparam.bin").ok();
     let missile = missile_bytes
         .as_deref()
@@ -1474,6 +1475,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 .insert_resource(effects)
                 .insert_resource(EnemyModels(enemy_models))
                 .insert_resource(DrawnEnemies::default());
+            if let Some(b) = ship_body {
+                app.insert_resource(b);
+            }
             app.insert_resource(Flight {
                 route,
                 level,
@@ -1598,6 +1602,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 (
                     present,
                     draw_enemies,
+                    body::draw,
                     fx::present,
                     hud::draw,
                     hud::window_draw,

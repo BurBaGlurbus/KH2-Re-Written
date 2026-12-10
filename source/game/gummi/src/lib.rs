@@ -15,6 +15,7 @@ pub mod rules;
 pub mod score;
 pub mod script;
 pub mod ship;
+pub mod ship_model;
 pub mod treasure;
 
 pub use record::{
