@@ -1286,7 +1286,18 @@ fn draw_ui(
         ));
         let seqs = &menu.layout.sequences;
         let notice = wm.gummi_handout.window.draw(seqs, &font);
-        for (sheet, quads) in panel.draw(seqs, &font).into_iter().chain(notice) {
+        let list = wm
+            .gummi_handout
+            .list
+            .iter()
+            .flat_map(|l| l.draw(seqs, &font))
+            .collect::<Vec<_>>();
+        for (sheet, quads) in panel
+            .draw(seqs, &font)
+            .into_iter()
+            .chain(notice)
+            .chain(list)
+        {
             let slot = match sheet {
                 world_map_menu::Sheet::Image(k) => ui.gummi_sprite_images.get(k).copied(),
                 world_map_menu::Sheet::Font => Some(ui.font),

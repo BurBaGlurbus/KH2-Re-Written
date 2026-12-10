@@ -69,9 +69,9 @@ pub(super) fn gummi_save_write(
 /// clear's prize shows the window's first-clear look (FUN_140233870), a
 /// rank prize the prize look with its item (FUN_1402337d0), each with sound
 /// 0xf372f and a 60-frame hold that Decide cuts short. With none left and
-/// the window gone the hand-out is over (+0x1c5). [I] Decide counts on the
-/// frame it is pressed. [Not built] What follows (+0x1c5 -> state 8: the
-/// Treasure List box with the found marks).
+/// the window gone (FUN_1402338e0) the hand-out is over (+0x1c5). Decide
+/// (+0x1c4) counts on the frame it is pressed: FUN_1402378a0 sets it from
+/// the pad and clears it at the end of every frame.
 #[derive(Default)]
 pub(super) struct Handout {
     /// +0x17c: the next place in the order; +0x178: the hold.
@@ -79,6 +79,58 @@ pub(super) struct Handout {
     hold: f32,
     pub done: bool,
     pub window: visual::gummi_item_window::ItemWindow,
+    /// State 8: the box is up, and the Treasure List it opens with
+    /// Triangle (FUN_140211b40 / FUN_140211b20), and whether it is open
+    /// (+0x169).
+    boxed: bool,
+    pub list: Option<visual::gummi_treasure::TreasureList>,
+    list_open: bool,
+}
+
+/// The Treasure List's box label (message 0x184b, FUN_140238500).
+const TREASURE_LABEL: u32 = 0x184b;
+
+/// The result's Treasure List: the first clear's prize and the level's
+/// treasures by place, and the rank prizes (as the flight's opening lists
+/// them, `gummi_flight::hud`), each obtained by the save's bit or found in
+/// the flight.
+fn result_list(
+    data: &visual::gummi_menu::GummiData,
+    save: Option<&[u8]>,
+    found: &[u32],
+    route: u8,
+    (level, ex, first): (u8, bool, bool),
+) -> visual::gummi_treasure::TreasureList {
+    use visual::gummi_treasure::Entry;
+    let r = route.saturating_sub(1);
+    let prize_level = ::gummi::rules::table_level(level, ex);
+    let rows = &data.treasure_rows;
+    let prize = |n: usize| {
+        rows.iter().find(|t| {
+            t.route == r && t.level == prize_level && t.stage == 0 && usize::from(t.slot) == 6 - n
+        })
+    };
+    let treasure = |k: u8| {
+        rows.iter()
+            .find(|t| t.route == r && t.level == level && t.stage == k)
+    };
+    let text = |id: u32| data.texts.get(&id).cloned().unwrap_or_default();
+    let entry = |t: &data::gummi_table::Treasure| {
+        let item = data.items.iter().find(|i| i.id == t.item);
+        Entry {
+            name: item.map_or_else(Vec::new, |i| text(i.name)),
+            icon: text(data::gummi_table::item_icon_message(item.map(|i| i.kind))),
+            obtained: save.is_some_and(|s| ::gummi::obtained(s, t.bit)),
+            found: found.contains(&t.bit),
+        }
+    };
+    let left = prize(0)
+        .into_iter()
+        .chain((1..=254).filter_map(treasure))
+        .map(entry)
+        .collect();
+    let right = std::array::from_fn(|n| prize(n + 1).map(entry));
+    visual::gummi_treasure::TreasureList::new(first, ex, left, right)
 }
 
 /// The hold after each prize (0x42700000).
@@ -144,7 +196,7 @@ fn handout_tick(
                         "tick":wm.tick,"prize":n,"bit":row.bit,"item":row.item,
                         "named":item.is_some()}));
                 }
-                None if !h.window.showing() => {
+                None if !h.window.is_open() => {
                     h.done = true;
                     wm.log
                         .push(serde_json::json!({"event":"gummi_handout_done","tick":wm.tick}));
@@ -306,23 +358,80 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
             let visual::gummi_result::ResultEvent::Sound(id) = e;
             wm.sounds.push(id);
         }
-        let (input, timer) = (panel.input(), panel.timer());
+        let (input, timer, first) = (panel.input(), panel.timer(), panel.first());
+        let seqs = &menu.layout.sequences;
         if let Some((_, data)) = ui.ui.gummi.as_ref() {
-            handout_tick(
-                wm,
-                data,
-                &menu.layout.sequences,
-                route,
-                input,
-                timer,
-                decide,
-            );
+            handout_tick(wm, data, seqs, route, input, timer, decide);
+            if wm.gummi_handout.list.is_none() {
+                let save = wm.gummi_save.as_ref().map(|s| s.bytes());
+                let (level, ex, _) = input;
+                let list = result_list(data, save, &wm.gummi_found, route, (level, ex, first));
+                wm.gummi_handout.list = Some(list);
+            }
         } else {
             wm.gummi_handout.done = true;
         }
         let Some((panel, _)) = wm.gummi_result.as_mut() else {
             return true;
         };
+        // State 8: the box, then Triangle opens or closes the list.
+        let h = &mut wm.gummi_handout;
+        if h.done && !h.boxed {
+            h.boxed = true;
+            let label = ui
+                .ui
+                .gummi
+                .as_ref()
+                .and_then(|(_, d)| d.texts.get(&TREASURE_LABEL).cloned())
+                .unwrap_or_default();
+            let prize_found = ui.ui.gummi.as_ref().is_some_and(|(_, d)| {
+                d.treasure_rows
+                    .iter()
+                    .any(|t| t.stage == 0 && wm.gummi_found.contains(&t.bit))
+            });
+            for e in panel.show_treasure_box(seqs, label, prize_found) {
+                let visual::gummi_result::ResultEvent::Sound(id) = e;
+                wm.sounds.push(id);
+            }
+            wm.log.push(
+                serde_json::json!({"event":"gummi_result_box","tick":wm.tick,
+                "prize_found":prize_found}),
+            );
+        }
+        let h = &mut wm.gummi_handout;
+        if h.boxed
+            && pressed & world_map::landing::pad::TRIANGLE != 0
+            && let Some(list) = h.list.as_mut()
+        {
+            if h.list_open {
+                wm.sounds.extend(list.close());
+            } else {
+                list.open();
+            }
+            h.list_open = !h.list_open;
+            wm.log.push(
+                serde_json::json!({"event":"gummi_result_list","tick":wm.tick,
+                "open":h.list_open}),
+            );
+        }
+        let h = &mut wm.gummi_handout;
+        if let Some(list) = h.list.as_mut() {
+            use world_map::landing::pad;
+            let scroll = if h.list_open {
+                (if pressed & pad::UP != 0 {
+                    visual::gummi_treasure::pad::UP
+                } else {
+                    0
+                }) | (if pressed & pad::DOWN != 0 {
+                    visual::gummi_treasure::pad::DOWN
+                } else {
+                    0
+                })
+            } else {
+                0
+            };
+            wm.sounds.extend(list.tick(seqs, scroll));
+        }
         if panel.done && !was_done {
             wm.log
                 .push(serde_json::json!({"event":"gummi_result_done","tick":wm.tick}));

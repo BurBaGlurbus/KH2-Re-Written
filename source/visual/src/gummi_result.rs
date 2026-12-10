@@ -142,6 +142,24 @@ impl ResultPanel {
         }
     }
 
+    /// The result's state 8 (FUN_1402378a0): once the prizes are handed out
+    /// the same box comes up (FUN_140238500), with sound 0xf3731 since the
+    /// ship is no longer idling (FUN_1401ffe40), and the 0x7a part when a
+    /// prize went on the found list at the goal (FUN_1402076c0,
+    /// DAT_140af4265).
+    pub fn show_treasure_box(
+        &mut self,
+        seqs: &[Sequence],
+        label: Vec<u8>,
+        prize_found: bool,
+    ) -> Vec<ResultEvent> {
+        self.treasure_box(seqs, label);
+        if prize_found {
+            self.sprite(seqs, 7, 0x7a, -1, SHIFT, None);
+        }
+        vec![ResultEvent::Sound(0xf3731)]
+    }
+
     /// FUN_1402381c0: every part fades out over [`WINDOW_FADE`] ticks; the
     /// panel is `done` once they have.
     pub fn close(&mut self) {

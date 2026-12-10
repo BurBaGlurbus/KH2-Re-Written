@@ -15,8 +15,10 @@
 //! (FUN_1402082e0(1..=6), slots 5..0), each named; obtained ones carry the
 //! mark, and the lowest one not obtained the next-prize marker (0x7b).
 //!
-//! [Not built] The marks of treasures found in this flight (0x79,
-//! DAT_140af5330's list): the list opens before the flight starts.
+//! A row on the flight's found list (DAT_140af5330, FUN_1402087e0) counts
+//! as obtained too, and carries the found mark (0x79) at its text: the
+//! result's list (gb::MENU_RESULT state 8) shows them; before a flight the
+//! list is empty.
 use crate::field_command_menu::Font;
 use crate::sprite_player::{self, Id, Sprites};
 use crate::world_map_menu::Sheet;
@@ -34,6 +36,7 @@ const TRACK: usize = 0x76;
 const THUMB: usize = 0x78;
 const OBTAINED: usize = 0x74;
 const NEXT_PRIZE: usize = 0x7b;
+const FOUND: usize = 0x79;
 /// DAT_1405b6310: how far the thumb travels over the whole list.
 const THUMB_TRAVEL: f32 = 155.;
 /// FUN_140211690: the name sits this far right of the kind's icon.
@@ -56,12 +59,21 @@ pub mod pad {
 }
 
 /// One treasure or prize: its name, its kind's icon message
-/// (FUN_140209340) and whether its bit is set in the save (FUN_1402087c0).
+/// (FUN_140209340), whether its bit is set in the save (FUN_1402087c0) and
+/// whether it is on the flight's found list (FUN_1402087e0).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Entry {
     pub name: Vec<u8>,
     pub icon: Vec<u8>,
     pub obtained: bool,
+    pub found: bool,
+}
+
+impl Entry {
+    /// Shown as obtained: in the save or found in this flight.
+    fn had(&self) -> bool {
+        self.obtained || self.found
+    }
 }
 
 /// FUN_1403ae620: a message's letters (an icon counts as one), up to a
@@ -108,6 +120,7 @@ pub struct TreasureList {
     /// +0xec: the first row shown.
     scroll: i32,
     left_marks: [Option<Id>; ROWS],
+    left_found: [Option<Id>; ROWS],
     right_marks: [Option<Id>; ROWS],
     right_next: [Option<Id>; ROWS],
 }
@@ -269,22 +282,33 @@ impl TreasureList {
         (at, text, g.ui_padding as f32)
     }
 
-    /// FUN_14023c290's marks: one per shown row whose entry is obtained.
+    /// FUN_14023c290's marks: one per shown row whose entry is obtained,
+    /// and the found mark at the text of one found in this flight.
     fn lay_left(&mut self, seq: &Sequence) {
         let Some(panel) = self.left else { return };
-        let (at, _, pitch) = self.origin(panel, seq);
+        let (at, text, pitch) = self.origin(panel, seq);
         for k in 0..ROWS {
-            let entry = self.entries.get(self.scroll as usize + k);
-            let mut mark = self.left_marks[k];
+            let entry = self.entries.get(self.scroll as usize + k).cloned();
+            let (mut mark, mut found) = (self.left_marks[k], self.left_found[k]);
+            let y = k as f32 * pitch;
             match entry {
-                Some(e) if e.obtained => {
-                    let place = [at[0], at[1] + k as f32 * pitch];
+                Some(e) if e.had() => {
                     let id = *mark.get_or_insert_with(|| self.spawn(seq, OBTAINED, None));
-                    self.sprites.get_mut(id).base = place;
+                    self.sprites.get_mut(id).base = [at[0], at[1] + y];
+                    if e.found {
+                        let id = *found.get_or_insert_with(|| self.spawn(seq, FOUND, None));
+                        self.sprites.get_mut(id).base = [text[0], text[1] + y];
+                    } else {
+                        self.free(&mut found);
+                    }
                 }
-                _ => self.free(&mut mark),
+                _ => {
+                    self.free(&mut mark);
+                    self.free(&mut found);
+                }
             }
             self.left_marks[k] = mark;
+            self.left_found[k] = found;
         }
     }
 
@@ -297,10 +321,16 @@ impl TreasureList {
             let row = ROWS - 1 - n;
             let Some(e) = &self.prizes[n] else { continue };
             let y = row as f32 * pitch;
-            if e.obtained {
+            let found = e.found;
+            if e.had() {
                 if self.right_marks[row].is_none() {
                     let id = self.spawn(seq, OBTAINED, Some([at[0], at[1] + y]));
                     self.right_marks[row] = Some(id);
+                }
+                // The found mark takes the NEXT marker's slot.
+                if found && self.right_next[row].is_none() {
+                    let id = self.spawn(seq, FOUND, Some([text[0], text[1] + y]));
+                    self.right_next[row] = Some(id);
                 }
             } else if next {
                 if self.right_next[row].is_none() {
@@ -323,8 +353,9 @@ impl TreasureList {
                 self.free(&mut t);
                 self.free(&mut h);
                 for k in 0..ROWS {
-                    let mut m = self.left_marks[k].take();
+                    let (mut m, mut f) = (self.left_marks[k].take(), self.left_found[k].take());
                     self.free(&mut m);
+                    self.free(&mut f);
                 }
             }
             if let Some(r) = self.right {
@@ -385,7 +416,7 @@ impl TreasureList {
                     break;
                 };
                 let y = at[1] + k as f32 * pitch;
-                if e.obtained {
+                if e.had() {
                     text(&e.icon, [at[0], y], size, rgba);
                     text(&e.name, [at[0] + NAME_X, y], size, rgba);
                 } else {

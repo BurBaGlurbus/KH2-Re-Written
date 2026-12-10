@@ -37,11 +37,6 @@ impl ItemWindow {
         self.state != 0
     }
 
-    /// Shown and not yet closing (FUN_140233720 answers 1).
-    pub fn showing(&self) -> bool {
-        matches!(self.state, 1 | 2)
-    }
-
     /// FUN_140233820 (and the prize openers): a window still up is freed,
     /// and this one starts with 120 frames to show.
     pub fn open(&mut self, notice: Notice, icon: Vec<u8>, name: Vec<u8>) {

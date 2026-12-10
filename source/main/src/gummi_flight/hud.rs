@@ -117,6 +117,7 @@ fn treasure_entries(
             name: text(k),
             icon: text(k + 1),
             obtained: save.is_some_and(|s| gummi::record::obtained(s, t.bit)),
+            found: false,
         };
         k += 2;
         e
