@@ -86,20 +86,6 @@ fn tour_defeat() -> Option<(u64, u64)> {
     Some((from, every))
 }
 
-/// The object a placed actor was made from (its spawn record's, by serial).
-fn gallery_object(area: &AreaRes, serial: u16) -> Option<u32> {
-    if serial == 0 {
-        return None;
-    }
-    area.current
-        .state
-        .objects
-        .iter()
-        .flat_map(|o| o.point.entities.iter())
-        .find(|e| e.serial == serial)
-        .map(|e| e.object)
-}
-
 fn units_tick(
     state: &mut AreaEnemies,
     gallery: &enemy_gallery::EnemyGallery,
@@ -946,7 +932,8 @@ pub fn tick(
     // `KH2RW_TOUR_DEFEAT=<tick>[:<every>]` [Tour aid]: an unattended story run
     // gets past a fight it can't win. Sora takes no damage (F3's
     // Invincible), and from that tick, every `every` ticks (60), each
-    // placed enemy (objentry types 3, 4, 0x15) still standing is defeated as
+    // placed enemy (objentry types 3, 4, 12, 0x15: the fighters
+    // `enemy_battle::supported` makes) still standing is defeated as
     // F3's "Defeat this enemy" does: it dies by the game's death path
     // (`Object::die`), so its dead act runs and the counts and missions see
     // it go down (a boss's signal 4 is its mission's clear).
@@ -955,19 +942,25 @@ pub fn tick(
         if tick >= from && (tick - from).is_multiple_of(every) {
             let mut defeated = Vec::new();
             // `KH2RW_TOUR_DEFEAT_MODELS=<model>,..`: objects of these models
-            // go down too (breakable props a player would strike).
+            // go down too (breakable props a player would strike);
+            // `KH2RW_TOUR_DEFEAT_SPARE=<model>,..`: these stay up (a boss
+            // whose fight ends by the enemies it makes).
             let also: Vec<String> = visual::env::var("KH2RW_TOUR_DEFEAT_MODELS")
+                .map(|v| v.split(',').map(|m| m.trim().to_owned()).collect())
+                .unwrap_or_default();
+            let spare: Vec<String> = visual::env::var("KH2RW_TOUR_DEFEAT_SPARE")
                 .map(|v| v.split(',').map(|m| m.trim().to_owned()).collect())
                 .unwrap_or_default();
             let g = &mut *gallery;
             let catalog = &g.catalog;
             for a in g.actors.iter_mut() {
-                let id = gallery_object(area, a.spawn_serial);
-                let model = &catalog.entries[a.entry].model_name;
-                let fighter = id
-                    .and_then(|o| area.source.object(o))
-                    .is_some_and(|o| matches!(o.object_type, 3 | 4 | 0x15))
-                    || also.iter().any(|m| m == model);
+                // The actor's own objentry type: the ones a script makes
+                // (Demyx's water forms) have no spawn record.
+                let entry = &catalog.entries[a.entry];
+                let model = &entry.model_name;
+                let fighter = (matches!(entry.object_type, 3 | 4 | 12 | 0x15)
+                    || also.iter().any(|m| m == model))
+                    && !spare.iter().any(|m| m == model);
                 let Some(b) = a.battle.as_mut().filter(|b| fighter && b.brain.alive()) else {
                     continue;
                 };

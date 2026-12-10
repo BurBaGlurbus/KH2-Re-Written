@@ -57,6 +57,8 @@ pub struct GalleryActor {
     pub made: Option<(u64, u32)>,
     /// A made object's alpha and whether it is hidden.
     pub made_shown: (f32, bool),
+    /// Made by another object's script (`made` before its fight starts).
+    pub script_made: bool,
     pub battle: Option<super::enemy_battle::BattleActor>,
     pub id: u64,
     pub entry: usize,
@@ -641,13 +643,18 @@ impl EnemyGallery {
     /// engine frees them (FUN_1403bfd30: a leaving object whose fade ran out
     /// goes to its class's vt+0x38 and is marked for removal, `+0x120` bit
     /// 28), so the list's places come back for later waves. Returns their
-    /// ids. Actors the area did not place (spawn serial 0) stay.
+    /// ids. Actors the area did not place (spawn serial 0) stay, unless
+    /// another object's script made them: Demyx's water forms in HE17_MS105
+    /// come and go a hundred times, and his count of those standing waits
+    /// for each new one's place.
     pub fn reap_gone(&mut self) -> Vec<u64> {
         let mut out = Vec::new();
         let mut i = 0;
         while i < self.actors.len() {
             let a = &self.actors[i];
-            if a.spawn_serial == 0 || !a.battle.as_ref().is_some_and(|b| b.brain.gone()) {
+            if (a.spawn_serial == 0 && !a.script_made)
+                || !a.battle.as_ref().is_some_and(|b| b.brain.gone())
+            {
                 i += 1;
                 continue;
             }
@@ -882,6 +889,7 @@ pub fn service(params: ServiceParams) {
                     a.spawn_args = args;
                     a.spawn_carried = carried;
                     a.made = made;
+                    a.script_made = made.is_some();
                     if made.is_some() {
                         let actor = a.id;
                         gallery.pending.push(Request::Battle { actor });
@@ -1067,6 +1075,7 @@ fn summon(
         spawn_carried: Default::default(),
         made: None,
         made_shown: (1., false),
+        script_made: false,
     });
     gallery.selected = Some(id);
     gallery.status = format!("Summoned inspection actor {id}; select a source motion slot");
