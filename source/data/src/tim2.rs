@@ -31,25 +31,6 @@ const MAX_SIDE: u32 = 4096;
 
 /// The picture whose `TIM2` magic is at `at` in `b`.
 pub fn read(b: &[u8], at: usize) -> io::Result<Picture> {
-    decode(b, at, false, None)
-}
-
-/// The picture at `at` with its palette put in order as the GS stores a
-/// 256-colour palette (CSM1, the palette type's bit 0x80 clear: in each 32
-/// colours the third eight and the second trade places), as Birth by
-/// Sleep's model pictures are [OpenKH OpenKh.Imaging/Tm2.cs SortClut,
-/// commit 41ac7b5, Apache-2.0; see NOTICE].
-pub fn read_sorted(b: &[u8], at: usize) -> io::Result<Picture> {
-    decode(b, at, true, None)
-}
-
-/// `read_sorted` of other pixels in the picture's own format and palette,
-/// `width` by `height` (a Birth by Sleep face's frame, `bbs_txa`).
-pub fn read_sorted_with(b: &[u8], at: usize, pixels: &[u8], width: u32, height: u32) -> io::Result<Picture> {
-    decode(b, at, true, Some((pixels, width, height)))
-}
-
-fn decode(b: &[u8], at: usize, sort: bool, other: Option<(&[u8], u32, u32)>) -> io::Result<Picture> {
     if b.get(at..at + 4) != Some(b"TIM2") {
         return Err(invalid("not a TIM2 picture"));
     }
@@ -59,28 +40,19 @@ fn decode(b: &[u8], at: usize, sort: bool, other: Option<(&[u8], u32, u32)>) -> 
     let header_size = usize::from(u16_at(b, q + 12)?);
     let colours = usize::from(u16_at(b, q + 14)?);
     let kind = *b.get(q + 19).ok_or_else(|| invalid("TIM2 header"))?;
-    let csm1 = sort && colours == 256 && b.get(q + 18).is_some_and(|t| t & 0x80 == 0);
-    let (mut w, mut h) = (u32::from(u16_at(b, q + 20)?), u32::from(u16_at(b, q + 22)?));
+    let (w, h) = (u32::from(u16_at(b, q + 20)?), u32::from(u16_at(b, q + 22)?));
     if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
         return Err(invalid("TIM2 picture size"));
     }
     let start = q + header_size;
-    let mut pixels = b
+    let pixels = b
         .get(start..start + image_size)
         .ok_or_else(|| invalid("TIM2 pixels past the end"))?;
-    if let Some((p, ow, oh)) = other {
-        (pixels, w, h) = (p, ow, oh);
-    }
     let clut = b
         .get(start + image_size..start + image_size + clut_size)
         .ok_or_else(|| invalid("TIM2 palette past the end"))?;
     let n = (w * h) as usize;
     let palette = |i: usize| -> io::Result<[u8; 4]> {
-        let i = if csm1 {
-            (i & !0x18) | ((i & 0x08) << 1) | ((i & 0x10) >> 1)
-        } else {
-            i
-        };
         if i >= colours {
             return Err(invalid("TIM2 palette index past the palette"));
         }
@@ -125,18 +97,6 @@ fn decode(b: &[u8], at: usize, sort: bool, other: Option<(&[u8], u32, u32)>) -> 
         height: h,
         rgba,
     })
-}
-
-/// The picture made `width` by `height` (a Birth by Sleep face frame
-/// scaled to its HD picture's size).
-pub fn scaled(p: Picture, width: u32, height: u32) -> Picture {
-    if (p.width, p.height) == (width, height) {
-        return p;
-    }
-    let rgba = image::RgbaImage::from_raw(p.width, p.height, p.rgba)
-        .map(|i| image::imageops::resize(&i, width, height, image::imageops::FilterType::Triangle).into_raw())
-        .unwrap_or_else(|| vec![0; (width * height * 4) as usize]);
-    Picture { width, height, rgba }
 }
 
 /// Every picture in `b` (an L2D holds several), up to `limit`, in order.
