@@ -22,6 +22,20 @@ pub use crate::name_hash::md5;
 /// mod brings (`mod_files::added`): no package holds it.
 pub const MODS: &str = "a mod";
 
+/// An index path found on disk, kept for the life of the program (a found
+/// index is named as `Found::index`, like the six fixed ones). Each name is
+/// kept once.
+fn intern(name: String) -> &'static str {
+    static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(known) = names.iter().find(|n| **n == name) {
+        return known;
+    }
+    let kept: &'static str = Box::leak(name.into_boxed_str());
+    names.push(kept);
+    kept
+}
+
 /// The six checked indexes of one bound source, opened once.
 pub struct Library {
     indexes: Vec<(&'static str, CheckedIndex)>,
@@ -42,6 +56,57 @@ impl Library {
             .map(|&name| Ok((name, source.open_index(name)?)))
             .collect::<Result<Vec<_>>>()?;
         Ok(Self { indexes })
+    }
+
+    /// The indexes of a source of any game of the collection
+    /// (`ProbeSource::bind_game`), in the order it reads them. A KH2
+    /// source opens as `open`.
+    pub fn open_game(source: &ProbeSource) -> Result<Self> {
+        if source.game().id == validation::KH2.id {
+            return Self::open(source);
+        }
+        let indexes = source
+            .indexes()
+            .into_iter()
+            .map(|name| {
+                let name = intern(name);
+                Ok((name, source.open_index_installed(name)?))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self { indexes })
+    }
+
+    /// The package record of a found name (its sizes), None for a mod's.
+    pub fn entry(&self, found: &Found) -> Option<&crate::HedEntry> {
+        let (_, checked) = self.indexes.iter().find(|(i, _)| *i == found.index)?;
+        checked
+            .inventory
+            .entries
+            .get(found.ordinal)
+            .filter(|e| e.name_hash == found.name_hash)
+    }
+
+    /// The first `want` bytes of a found file, decoding no more of it than
+    /// they need (`original_payload::read_original_prefix`).
+    pub fn read_found_prefix(&mut self, found: &Found, want: usize) -> Result<Vec<u8>> {
+        let (_, checked) = self
+            .indexes
+            .iter_mut()
+            .find(|(i, _)| *i == found.index)
+            .ok_or("index not open")?;
+        let entry = checked
+            .inventory
+            .entries
+            .get(found.ordinal)
+            .ok_or("entry outside index")?;
+        if entry.name_hash != found.name_hash {
+            return Err("entry identity mismatch".into());
+        }
+        Ok(original_payload::read_original_prefix(
+            &mut checked.reader,
+            entry,
+            want,
+        )?)
     }
 
     /// Every index holding `name`, in package order.
@@ -154,6 +219,31 @@ impl Library {
         name: &str,
     ) -> Result<Vec<crate::replacement_payload::ReplacementSample>> {
         self.read_replacements_with(name, crate::replacement_payload::read_map_replacements)
+    }
+
+    /// `read_replacements` of one found copy (a name held by several
+    /// packages: the copy the caller chose); none for a mod's file.
+    pub fn read_replacements_found(
+        &mut self,
+        found: &Found,
+    ) -> Result<Vec<crate::replacement_payload::ReplacementSample>> {
+        if found.index == MODS {
+            return Ok(Vec::new());
+        }
+        let (_, checked) = self
+            .indexes
+            .iter_mut()
+            .find(|(i, _)| *i == found.index)
+            .ok_or("index not open")?;
+        let entry = checked
+            .inventory
+            .entries
+            .get(found.ordinal)
+            .ok_or("entry outside index")?;
+        if entry.name_hash != found.name_hash {
+            return Err("entry identity mismatch".into());
+        }
+        Ok(crate::replacement_payload::read_all_replacements(&mut checked.reader, entry)?)
     }
 
     /// The installed remaster picture `picture` of the installed file

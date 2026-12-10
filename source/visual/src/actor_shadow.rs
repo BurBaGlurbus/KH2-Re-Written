@@ -196,7 +196,14 @@ pub fn depth_fade(depth: f32) -> f32 {
 struct Grid {
     triangles: Vec<[Vec3; 3]>,
     cells: HashMap<(i32, i32), Vec<u32>>,
+    /// The triangles over more cells than `WIDE_CELLS` (a room's far
+    /// ground or sky plane can lie over hundreds of millions): they are in
+    /// no cell, and every search looks at each of them.
+    wide: Vec<u32>,
 }
+
+/// The most cells one triangle is filed in.
+const WIDE_CELLS: i64 = 256;
 
 fn cell_of(v: f32) -> i32 {
     (v / GRID).floor() as i32
@@ -207,9 +214,17 @@ impl Grid {
         let index = self.triangles.len() as u32;
         let min = t[0].min(t[1]).min(t[2]);
         let max = t[0].max(t[1]).max(t[2]);
-        for x in cell_of(min.x)..=cell_of(max.x) {
-            for z in cell_of(min.z)..=cell_of(max.z) {
-                self.cells.entry((x, z)).or_default().push(index);
+        let (x0, x1) = (cell_of(min.x), cell_of(max.x));
+        let (z0, z1) = (cell_of(min.z), cell_of(max.z));
+        let across = i64::from(x1) - i64::from(x0) + 1;
+        let deep = i64::from(z1) - i64::from(z0) + 1;
+        if across.saturating_mul(deep) > WIDE_CELLS {
+            self.wide.push(index);
+        } else {
+            for x in x0..=x1 {
+                for z in z0..=z1 {
+                    self.cells.entry((x, z)).or_default().push(index);
+                }
             }
         }
         self.triangles.push(t);
@@ -218,17 +233,19 @@ impl Grid {
     /// Each triangle whose bounds meet `[min, max]`, once.
     fn within(&self, min: Vec3, max: Vec3, out: &mut Vec<u32>) {
         out.clear();
+        let meets = |i: &u32| {
+            let t = &self.triangles[*i as usize];
+            let (a, b) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
+            a.cmple(max).all() && b.cmpge(min).all()
+        };
         for x in cell_of(min.x)..=cell_of(max.x) {
             for z in cell_of(min.z)..=cell_of(max.z) {
                 if let Some(list) = self.cells.get(&(x, z)) {
-                    out.extend(list.iter().copied().filter(|&i| {
-                        let t = &self.triangles[i as usize];
-                        let (a, b) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
-                        a.cmple(max).all() && b.cmpge(min).all()
-                    }));
+                    out.extend(list.iter().copied().filter(meets));
                 }
             }
         }
+        out.extend(self.wide.iter().copied().filter(meets));
         out.sort_unstable();
         out.dedup();
     }
@@ -263,9 +280,9 @@ impl ShadowReceivers {
     /// point `GROUND_RAY_ABOVE` over it.
     pub fn ground_below(&self, at: Vec3) -> Option<f32> {
         let top = at.y + GROUND_RAY_ABOVE;
-        let list = self.floors.cells.get(&(cell_of(at.x), cell_of(at.z)))?;
+        let list = self.floors.cells.get(&(cell_of(at.x), cell_of(at.z)));
         let mut best: Option<f32> = None;
-        for &i in list {
+        for &i in list.into_iter().flatten().chain(&self.floors.wide) {
             let [a, b, c] = self.floors.triangles[i as usize];
             let Some(y) = height_at(a, b, c, at.x, at.z) else {
                 continue;
@@ -907,5 +924,65 @@ impl Plugin for ActorShadowPlugin {
                     .after(main_opaque_pass_3d)
                     .before(main_transparent_pass_3d),
             );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A triangle over a great many cells (the World of Nothing's far
+    /// ground lies over hundreds of millions, and filing it cell by cell
+    /// held a room for minutes) is filed in none, and is still found by
+    /// every search, as a small one is.
+    #[test]
+    fn a_wide_triangle_is_found_without_being_filed_in_every_cell() {
+        let far = GRID * 20_000.;
+        let wide = [
+            Vec3::new(-far, 0., -far),
+            Vec3::new(far, 0., -far),
+            Vec3::new(0., 0., far),
+        ];
+        let small = [
+            Vec3::new(10., 50., 10.),
+            Vec3::new(60., 50., 10.),
+            Vec3::new(10., 50., 60.),
+        ];
+        let mut grid = Grid::default();
+        grid.add(wide);
+        grid.add(small);
+        assert_eq!(grid.wide, vec![0]);
+        assert_eq!(grid.cells.values().map(Vec::len).sum::<usize>(), 1);
+        let mut found = Vec::new();
+        grid.within(
+            Vec3::new(0., -10., 0.),
+            Vec3::new(30., 60., 30.),
+            &mut found,
+        );
+        assert_eq!(found, vec![0, 1]);
+        grid.within(
+            Vec3::new(GRID * 500., -10., 0.),
+            Vec3::new(GRID * 500. + 30., 10., 30.),
+            &mut found,
+        );
+        assert_eq!(found, vec![0]);
+        grid.within(Vec3::new(0., 20., 0.), Vec3::new(5., 30., 5.), &mut found);
+        assert!(found.is_empty());
+
+        let mut floors = ShadowReceivers::default();
+        floors.add_floor(wide);
+        floors.add_floor(small);
+        // Over both: the higher one; with the ray starting under the small
+        // one, or far from it: the wide one.
+        assert_eq!(floors.ground_below(Vec3::new(20., 60., 20.)), Some(50.));
+        assert_eq!(
+            floors.ground_below(Vec3::new(20., 30. - GROUND_RAY_ABOVE, 20.)),
+            Some(0.)
+        );
+        assert_eq!(
+            floors.ground_below(Vec3::new(GRID * 900., 5., 0.)),
+            Some(0.)
+        );
+        assert_eq!(ShadowReceivers::default().ground_below(Vec3::ZERO), None);
     }
 }

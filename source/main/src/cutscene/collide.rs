@@ -24,9 +24,10 @@
 //! The ground action's own displacement (FUN_140422350) is taken as zero:
 //! an event object has no move request [I]. The motion root's change
 //! (FUN_1403b7ca0, `root_motion`) is added to the displacement every tick.
-use super::Event;
+use super::{ActorRuntime, Event};
 use bevy::prelude::*;
 use collision::{Body, Query, Solved, World};
+use event::Timeline;
 use player::actor_physics::{Arc, PHYSICS_STEP};
 use std::collections::HashMap;
 
@@ -225,9 +226,9 @@ impl Grounds {
 
 /// The script's position of actor `id` at `frame` and the placement it
 /// came from (the drawn placement before the turn about the body centre).
-fn script_position(event: &Event, id: i16, frame: f32) -> Option<([f32; 3], Option<i32>)> {
-    let state = event.timeline.actor_at(id, frame)?;
-    let moved = event.timeline.motion.pose(id, frame);
+fn script_position(timeline: &Timeline, id: i16, frame: f32) -> Option<([f32; 3], Option<i32>)> {
+    let state = timeline.actor_at(id, frame)?;
+    let moved = timeline.motion.pose(id, frame);
     let placed = state.placement.map(|p| p.frame);
     let position = moved.position.or(state.placement.map(|p| p.position))?;
     Some((position, placed))
@@ -236,26 +237,25 @@ fn script_position(event: &Event, id: i16, frame: f32) -> Option<([f32; 3], Opti
 /// The script's turn of actor `id` at `frame` (degrees), as the event
 /// player draws it: the placement's, its yaw replaced while a turn (0x29)
 /// runs.
-fn script_turn(event: &Event, id: i16, frame: f32) -> [f32; 3] {
-    let placed = event
-        .timeline
+fn script_turn(timeline: &Timeline, id: i16, frame: f32) -> [f32; 3] {
+    let placed = timeline
         .actor_at(id, frame)
         .and_then(|s| s.placement)
         .map_or([0.; 3], |p| p.rotation);
-    let moved = event.timeline.motion.pose(id, frame);
+    let moved = timeline.motion.pose(id, frame);
     [placed[0], moved.ry.unwrap_or(placed[1]), placed[2]]
 }
 
 /// The motion root's change this tick and the root itself, both in the
 /// y-down world (`root_motion`); zero for an actor without its motion.
 fn root_change(
-    event: &Event,
-    actor: &super::ActorRuntime,
+    timeline: &Timeline,
+    actor: &ActorRuntime,
     frame: f32,
     clock: &mut Option<super::root_motion::Clock>,
     landed: Option<super::landing::Landed>,
 ) -> ([f32; 3], [f32; 3]) {
-    let Some(state) = event.timeline.actor_at(actor.id, frame) else {
+    let Some(state) = timeline.actor_at(actor.id, frame) else {
         return ([0.; 3], [0.; 3]);
     };
     // The record's motion, or after a landing the set's (`landing`).
@@ -285,7 +285,7 @@ fn root_change(
             .map_or(Vec3::ZERO, |l| Vec3::from_array(l.translation))
     };
     let change = super::root_motion::advance(clock, key, at, root);
-    let turn = super::frame::scene_rotation(script_turn(event, actor.id, frame));
+    let turn = super::frame::scene_rotation(script_turn(timeline, actor.id, frame));
     (
         super::root_motion::to_world(turn, change),
         super::root_motion::to_world(turn, root(at.frame)),
@@ -300,6 +300,27 @@ pub fn step(event: Res<Event>, bg: Res<super::BgGroups>, mut grounds: ResMut<Gro
     if *NO_EVENT_COLLISION {
         return;
     }
+    step_objects(
+        &event.timeline,
+        &event.actors,
+        event.frame,
+        bg.initial,
+        &mut grounds,
+        |line| eprintln!("{line}"),
+    );
+}
+
+/// One tick of every event object at event frame `frame`: its root motion
+/// and, with a map body, the map collision. `initial` is the background
+/// groups the event starts with; `report` takes the test log's lines.
+pub(super) fn step_objects(
+    timeline: &Timeline,
+    actors: &[ActorRuntime],
+    frame: f32,
+    initial: u64,
+    grounds: &mut Grounds,
+    mut report: impl FnMut(serde_json::Value),
+) {
     let Grounds {
         world,
         mask: shown_mask,
@@ -307,10 +328,10 @@ pub fn step(event: Res<Event>, bg: Res<super::BgGroups>, mut grounds: ResMut<Gro
         actors: objects,
         on: was_on,
         landed,
-    } = &mut *grounds;
+    } = grounds;
     // The collision's groups follow the event's background groups.
     if let Some(world) = world.as_mut() {
-        let mask = event.timeline.bg_mask(bg.initial, event.frame);
+        let mask = timeline.bg_mask(initial, frame);
         if mask != *shown_mask {
             for bit in 0..64u8 {
                 let on = mask >> bit & 1 != 0;
@@ -322,12 +343,11 @@ pub fn step(event: Res<Event>, bg: Res<super::BgGroups>, mut grounds: ResMut<Gro
         }
     }
     let world = world.as_ref();
-    let frame = event.frame;
-    for (index, actor) in event.actors.iter().enumerate() {
+    for (index, actor) in actors.iter().enumerate() {
         if !actor.root_motion && actor.body.is_none() {
             continue;
         }
-        let Some((script, placed)) = script_position(&event, actor.id, frame) else {
+        let Some((script, placed)) = script_position(timeline, actor.id, frame) else {
             // The object went away; the next one starts afresh.
             objects.remove(&index);
             was_on.remove(&index);
@@ -335,22 +355,17 @@ pub fn step(event: Res<Event>, bg: Res<super::BgGroups>, mut grounds: ResMut<Gro
             continue;
         };
         // A new record leaves the landed motions.
-        if let Some(state) = event.timeline.actor_at(actor.id, frame)
+        if let Some(state) = timeline.actor_at(actor.id, frame)
             && landed
                 .get(&index)
                 .is_some_and(|l| super::landing::left(*l, state.animation.start))
         {
             landed.remove(&index);
         }
-        let attached = event::map_collision::attached(&event.timeline, actor.id, frame);
+        let attached = event::map_collision::attached(timeline, actor.id, frame);
         let on = actor.body.is_some()
             && world.is_some()
-            && event::map_collision::switched_on(
-                &event.timeline.other,
-                &event.timeline,
-                actor.id,
-                frame,
-            )
+            && event::map_collision::switched_on(&timeline.other, timeline, actor.id, frame)
             && !attached;
         let g = objects
             .entry(index)
@@ -358,7 +373,7 @@ pub fn step(event: Res<Event>, bg: Res<super::BgGroups>, mut grounds: ResMut<Gro
         // FUN_1403b7ca0: nothing for an object with a parent.
         let (root, shown) = if actor.root_motion && !attached {
             root_change(
-                &event,
+                timeline,
                 actor,
                 frame,
                 &mut g.clock,
@@ -398,7 +413,7 @@ pub fn step(event: Res<Event>, bg: Res<super::BgGroups>, mut grounds: ResMut<Gro
         // FUN_1403b7890 / FUN_1403cb940: the set's motion 5, then 0.
         if change == Some(Change::Land)
             && actor.landing.is_some()
-            && let Some(state) = event.timeline.actor_at(actor.id, frame)
+            && let Some(state) = timeline.actor_at(actor.id, frame)
         {
             landed.insert(
                 index,
@@ -410,12 +425,11 @@ pub fn step(event: Res<Event>, bg: Res<super::BgGroups>, mut grounds: ResMut<Gro
         }
         let switched = was_on.insert(index, on) != Some(on);
         if switched || change.is_some() {
-            eprintln!(
-                "{}",
+            report(
                 serde_json::json!({"event":"event_collision","actor":actor.id,
                     "frame":frame.floor() as i32,"on":on,"change":change.map(|c| format!("{c:?}")),
                     "script":g.script,"position":g.position,"root":g.root,
-                    "land_motion":change == Some(Change::Land) && actor.landing.is_some()})
+                    "land_motion":change == Some(Change::Land) && actor.landing.is_some()}),
             );
         }
     }

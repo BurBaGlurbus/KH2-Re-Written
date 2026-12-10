@@ -2,11 +2,12 @@
 //! `[u16 size][u16 opcode][payload]` records ended by a zero size. Record
 //! layouts follow the opcodes the PC event player reads; opcodes this crate
 //! does not decode are kept as raw payloads.
+use serde::{Deserialize, Serialize};
 use std::io;
 
 /// One camera channel key: interpolation code (top 3 bits of the flag word),
 /// key time (low 29 bits, sign-extended), value and Hermite tangents.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CameraKey {
     pub interpolation: u8,
     pub time: i32,
@@ -16,19 +17,19 @@ pub struct CameraKey {
 }
 
 /// Opcode 0x13: eight key channels — eye x/y/z, target x/y/z, roll, fov.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CameraData {
     pub id: i16,
     pub channels: [Vec<CameraKey>; 8],
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Voice {
     pub frame: i16,
     pub name: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Load {
     Actor {
         object: u16,
@@ -54,7 +55,7 @@ pub enum Load {
     },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Command {
     /// 0x00
     Project {
@@ -574,7 +575,7 @@ pub enum Command {
 
 /// One point of a 0x1E path (authoring space, y and z flipped like the
 /// cameras).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SplinePoint {
     pub position: [f32; 3],
     pub handle_a: [f32; 3],
@@ -584,7 +585,7 @@ pub struct SplinePoint {
 }
 
 /// One entry of 0x4E: an actor's light rig over `start..end`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LightRig {
     pub actor: i16,
     pub start: i16,
@@ -688,7 +689,7 @@ fn load(opcode: u16, payload: &[u8]) -> io::Result<Load> {
 }
 
 /// `record` is the payload after the 4-byte header; `size` the record size.
-fn command(opcode: u16, record: &[u8]) -> io::Result<Command> {
+pub(crate) fn command(opcode: u16, record: &[u8]) -> io::Result<Command> {
     let mut c = Cursor {
         bytes: record,
         at: 0,

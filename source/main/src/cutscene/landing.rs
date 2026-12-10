@@ -16,6 +16,7 @@ use data::motion::InterpolatedMotion;
 use std::sync::Arc;
 
 /// An object's set motions 5 (land) and 0 (what is queued after it).
+#[derive(Clone)]
 pub struct Motions {
     pub land: Arc<InterpolatedMotion>,
     pub after: Option<Arc<InterpolatedMotion>>,

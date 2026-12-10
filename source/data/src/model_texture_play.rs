@@ -83,11 +83,22 @@ fn offset_at(body: &[u8], at: usize) -> io::Result<usize> {
 
 /// Parses one TEXA chunk body; `None` for depths other than 8 bits.
 pub fn read_body(body: &[u8]) -> io::Result<Option<Patch>> {
+    read_depth(body, 8, 1)
+}
+
+/// Parses one TEXA chunk body of 32-bit images (`data::texture_footer`,
+/// a user's RGBA picture's): each image is `width * height` RGBA pixels;
+/// `None` for other depths.
+pub fn read_rgba_body(body: &[u8]) -> io::Result<Option<Patch>> {
+    read_depth(body, 32, 4)
+}
+
+fn read_depth(body: &[u8], depth: u16, bytes_per_pixel: usize) -> io::Result<Option<Patch>> {
     let h = |i: usize| u16_at(body, i * 2);
     if body.len() < 40 {
         return Err(invalid("short TEXA header"));
     }
-    if h(3)? != 8 {
+    if h(3)? != depth {
         return Ok(None);
     }
     let (min_id, max_id) = (h(4)?, h(5)?);
@@ -135,7 +146,7 @@ pub fn read_body(body: &[u8]) -> io::Result<Option<Patch>> {
         }
         animations.push(records);
     }
-    let size = (width * height) as usize;
+    let size = (width * height) as usize * bytes_per_pixel;
     let mut images = Vec::with_capacity(image_count);
     for i in 0..image_count {
         let start = pixels_at + i * size;

@@ -175,6 +175,58 @@ pub fn read_original_limited<R: Read + Seek>(
     })
 }
 
+/// The first `want` bytes of an entry's original payload, reading and
+/// inflating no more than they need: a listing's look at what a file is.
+/// The installed bytes only (no mod is applied).
+pub fn read_original_prefix<R: Read + Seek>(
+    reader: &mut R,
+    entry: &HedEntry,
+    want: usize,
+) -> io::Result<Vec<u8>> {
+    let invalid = |message| io::Error::new(io::ErrorKind::InvalidData, message);
+    let package_end = reader.seek(SeekFrom::End(0))?;
+    if entry.stored_length < 16
+        || entry
+            .package_offset
+            .checked_add(entry.stored_length as u64)
+            .is_none_or(|end| end > package_end)
+    {
+        return Err(invalid("original indexed range exceeds package"));
+    }
+    reader.seek(SeekFrom::Start(entry.package_offset))?;
+    let mut seed = [0; 16];
+    reader.read_exact(&mut seed)?;
+    let header = read_asset_header(&seed, entry.stored_length)?;
+    let tag = header.compression_tag;
+    let stored = if tag >= 0 {
+        tag as u32
+    } else {
+        header.decompressed_length
+    } as usize;
+    // Compressed, a few KiB of the stream hold the first bytes; stored
+    // plainly, the transform needs at most its first 256.
+    let take = stored.min(if tag >= 0 { 8 << 10 } else { want.max(256) });
+    reader.seek(SeekFrom::Start(
+        entry.package_offset + 16 + header.remastered_asset_count as u64 * 48,
+    ))?;
+    let mut bytes = vec![0; take];
+    reader.read_exact(&mut bytes)?;
+    if tag > -2 {
+        transform_prefix(&seed, &mut bytes);
+    }
+    if tag < 0 {
+        bytes.truncate(want);
+        return Ok(bytes);
+    }
+    let mut output = vec![0; want.min(header.decompressed_length as usize)];
+    let mut decoder = Decompress::new(true);
+    decoder
+        .decompress(&bytes, &mut output, FlushDecompress::None)
+        .map_err(|_| invalid("invalid original zlib stream"))?;
+    output.truncate(decoder.total_out() as usize);
+    Ok(output)
+}
+
 pub(crate) fn decode_payload(
     seed: &[u8; 16],
     tag: i32,

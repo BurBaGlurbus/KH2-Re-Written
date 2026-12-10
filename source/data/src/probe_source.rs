@@ -17,6 +17,10 @@ const MANIFEST_LIMIT: u64 = 8 * 1024 * 1024;
 pub struct ProbeSource {
     root: PathBuf,
     manifest: SourceManifest,
+    /// The game of the collection this source is (KH2 unless bound with
+    /// `bind_game`), and the files its manifest must list.
+    game: &'static validation::Game,
+    files: Vec<(String, &'static str)>,
     // Set only by `bind_session`: one admission (full scan, or the session
     // check with per-chunk verification of every read) serves the session.
     session: Option<std::sync::OnceLock<()>>,
@@ -336,6 +340,17 @@ pub(crate) fn read_installed(path: &str, limit: u32) -> std::io::Result<Vec<u8>>
 
 impl ProbeSource {
     pub fn bind(root: &Path, manifest_path: &Path) -> ProbeResult<Self> {
+        Self::bind_game(root, manifest_path, &validation::KH2)
+    }
+
+    /// `bind` for any game of the collection: its manifest (made by
+    /// `validation::scan_game`) must list exactly the game's files found
+    /// in the folder now (`validation::game_files`; KH2's fixed set).
+    pub fn bind_game(
+        root: &Path,
+        manifest_path: &Path,
+        game: &'static validation::Game,
+    ) -> ProbeResult<Self> {
         let root = fs::canonicalize(root)?;
         let mut bytes = Vec::new();
         // Schema 2 lists ~16k chunk digests for the whole collection.
@@ -346,7 +361,7 @@ impl ProbeSource {
             return Err("source manifest exceeds inspection limit".into());
         }
         let manifest: SourceManifest = serde_json::from_slice(&bytes)?;
-        let required = validation::required_files();
+        let required = validation::game_files(&root, game);
         let chunks_ok = manifest.schema_version == 1
             || (manifest.schema_version == validation::SCHEMA
                 && validation::chunk_identity(&manifest.files) == manifest.chunk_identity
@@ -375,6 +390,8 @@ impl ProbeSource {
         Ok(Self {
             root,
             manifest,
+            game,
+            files: required,
             session: None,
             indexes: Mutex::new(Vec::new()),
             added: Mutex::new(None),
@@ -387,6 +404,40 @@ impl ProbeSource {
     pub fn bind_session(root: &Path, manifest_path: &Path) -> ProbeResult<Self> {
         let mut source = Self::bind(root, manifest_path)?;
         source.session = Some(std::sync::OnceLock::new());
+        source.note_bound(root, manifest_path);
+        Ok(source)
+    }
+
+    /// `bind_session` for any game of the collection (`bind_game`). Only a
+    /// KH2 source is where `read_installed` reads from.
+    pub fn bind_game_session(
+        root: &Path,
+        manifest_path: &Path,
+        game: &'static validation::Game,
+    ) -> ProbeResult<Self> {
+        let mut source = Self::bind_game(root, manifest_path, game)?;
+        source.session = Some(std::sync::OnceLock::new());
+        if game.id == validation::KH2.id {
+            source.note_bound(root, manifest_path);
+        }
+        Ok(source)
+    }
+
+    /// The game of the collection this source is.
+    pub fn game(&self) -> &'static validation::Game {
+        self.game
+    }
+
+    /// The source's indexes (`.hed`), in the order the game reads them.
+    pub fn indexes(&self) -> Vec<String> {
+        self.files
+            .iter()
+            .filter(|(path, _)| path.ends_with(".hed"))
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+
+    fn note_bound(&self, root: &Path, manifest_path: &Path) {
         // Where `read_installed` reads from, should a mod ask for one of
         // the game's own files.
         if let Ok(mut bound) = LAST_BOUND.lock() {
@@ -395,7 +446,6 @@ impl ProbeSource {
                 *bound = Some(key);
             }
         }
-        Ok(source)
     }
 
     pub fn content_identity(&self) -> &str {
@@ -408,7 +458,7 @@ impl ProbeSource {
         if self.session.as_ref().is_some_and(|s| s.get().is_some()) {
             return Ok(());
         }
-        let fresh = validation::scan_with(&self.root, false)?;
+        let fresh = validation::scan_game(&self.root, self.game, false, None)?;
         if fresh.content_identity != self.manifest.content_identity
             || fresh.files.iter().any(|observed| {
                 self.manifest
@@ -444,9 +494,11 @@ impl ProbeSource {
         if self.manifest.schema_version < validation::SCHEMA {
             return self.verify_full_source();
         }
-        let whole: Vec<(String, &str)> = validation::required_files()
-            .into_iter()
+        let whole: Vec<(String, &str)> = self
+            .files
+            .iter()
             .filter(|(p, _)| !p.ends_with(".pkg"))
+            .cloned()
             .collect();
         let fresh = validation::inspect_files(&self.root, &whole, false)?;
         for observed in &fresh {
@@ -462,12 +514,12 @@ impl ProbeSource {
                 .into());
             }
         }
-        for (relative, _) in validation::required_files() {
+        for (relative, _) in &self.files {
             if !relative.ends_with(".pkg") {
                 continue;
             }
-            let expected = self.expected(&relative)?;
-            let meta = fs::metadata(self.root.join(&relative))?;
+            let expected = self.expected(relative)?;
+            let meta = fs::metadata(self.root.join(relative))?;
             if meta.len() != expected.size
                 || meta.modified()?.duration_since(UNIX_EPOCH)?.as_nanos()
                     != expected.modified_unix_nanos
@@ -564,11 +616,12 @@ impl ProbeSource {
         if self.session.as_ref().is_some_and(|s| s.get().is_none()) {
             return Err("session source not admitted yet (verify_session)".into());
         }
-        if !validation::required_files()
+        if !self
+            .files
             .iter()
             .any(|(name, _)| name == relative && name.ends_with(".hed"))
         {
-            return Err("index is outside the inspected KH2 candidate set".into());
+            return Err("index is outside the inspected candidate set".into());
         }
         let expected = self
             .manifest
@@ -660,7 +713,7 @@ impl ProbeSource {
         if self.session.as_ref().is_some_and(|s| s.get().is_none()) {
             return Err("session source not admitted yet (verify_session)".into());
         }
-        let relative = validation::KH2_EXECUTABLE;
+        let relative = self.game.executable;
         let expected = self
             .manifest
             .files

@@ -748,7 +748,7 @@ const LIMT: &[Fd] = &[
 
 /// The kinds `records` reads: tables a creation of Mythril Studio starts
 /// from a copy of one record of (Mythril Studio's docs/creator-kit.md).
-pub const RECORD_KINDS: [&str; 6] = ["enmp", "plrp", "cmd", "limt", "fmlv", "item"];
+pub const RECORD_KINDS: [&str; 7] = ["enmp", "plrp", "cmd", "limt", "fmlv", "item", "atkp"];
 
 /// The records of a table of kind `kind` (one of `RECORD_KINDS`), each with
 /// every field by the name a mod's YAML uses, so a record changed and
@@ -763,6 +763,7 @@ pub fn records(kind: &str, bytes: &[u8]) -> io::Result<Vec<Map<String, Value>>> 
         "fmlv" => (FMLV, 2),
         // The items; their numbers rows after them are left out.
         "item" => (ITEM, 6),
+        "atkp" => (ATKP, 6),
         other => {
             return Err(invalid(format!(
                 "the list type \"{other}\" is not read as records"
@@ -788,6 +789,166 @@ pub fn records(kind: &str, bytes: &[u8]) -> io::Result<Vec<Map<String, Value>>> 
             rec
         })
         .collect())
+}
+
+/// The kinds `view` reads.
+pub const VIEW_KINDS: [&str; 9] = [
+    "prty", "fmab", "sstm", "lvup", "bons", "przt", "btlv", "trsr", "shop",
+];
+
+/// A record's decimal fields as decimals (`read_record` keeps their bits),
+/// so the value shown and given back is the number a mod writes.
+fn decimals(fields: &[Fd], mut rec: Rec) -> Rec {
+    for fd in fields.iter().filter(|fd| matches!(fd.kind, K::F32) && fd.count == 1) {
+        if let Some(bits) = rec.get(fd.name).and_then(Value::as_i64) {
+            let v = f32::from_bits(bits as u32);
+            if v.is_finite() {
+                rec.insert(fd.name.to_owned(), Value::from(f64::from(v)));
+            }
+        }
+    }
+    rec
+}
+
+fn name_of(names: Names, value: i64) -> Option<&'static str> {
+    names.iter().find(|(_, v)| *v == value).map(|(n, _)| *n)
+}
+
+/// The table `bytes` of kind `kind` (one of `VIEW_KINDS`) in the shape
+/// `patch` takes for it, every record whole, so a part of it given back to
+/// `patch` changes nothing else: `prty` a map of character to record,
+/// `fmab` `{ Entries: { level: record } }`, `sstm` one record, `lvup` a
+/// map of character to `{ level: record }`, `bons` a map of reward to
+/// `{ character: record }`, `przt` and `btlv` a list of records, `trsr` a
+/// map of id to record, `shop` its four helper lists (`ShopEntryHelpers`,
+/// `InventoryEntryHelpers` with `InventoryIndex`, `ProductEntryHelpers` and
+/// `ValidProductEntryHelpers` with `ProductIndex`). Decimals come out as
+/// decimals.
+pub fn view(kind: &str, bytes: &[u8]) -> io::Result<Value> {
+    let list = |records: Vec<Rec>| Value::Array(records.into_iter().map(Value::Object).collect());
+    Ok(match kind {
+        "prty" => {
+            let mut out = Rec::new();
+            for (name, index) in PRTY_CHARACTERS {
+                if let Some(at) = offset_of(bytes, *index as usize + 1)? {
+                    let rec = decimals(PRTY, record_at(bytes, at, PRTY)?);
+                    out.insert((*name).to_owned(), Value::Object(rec));
+                }
+            }
+            Value::Object(out)
+        }
+        "fmab" => {
+            let mut entries = Rec::new();
+            let count = u32_at(bytes, 0)? as usize;
+            for level in 0..count.min(64) {
+                if let Some(at) = offset_of(bytes, level)? {
+                    let rec = decimals(FMAB, record_at(bytes, at, FMAB)?);
+                    entries.insert(level.to_string(), Value::Object(rec));
+                }
+            }
+            let mut out = Rec::new();
+            out.insert("Entries".into(), Value::Object(entries));
+            Value::Object(out)
+        }
+        "sstm" => Value::Object(decimals(SSTM, record_at(bytes, 0, SSTM)?)),
+        "lvup" => {
+            let size = record_size(LEVEL);
+            let mut out = Rec::new();
+            let mut at = 0x40;
+            for character in 1..=13 {
+                let count = u32_at(bytes, at)? as usize;
+                let mut levels = Rec::new();
+                for i in 0..count.min(1000) {
+                    let rec = record_at(bytes, at + 4 + i * size, LEVEL)?;
+                    levels.insert((i + 1).to_string(), Value::Object(rec));
+                }
+                at += 4 + count * size;
+                let name = name_of(CHARACTERS, character)
+                    .map_or_else(|| character.to_string(), str::to_owned);
+                out.insert(name, Value::Object(levels));
+            }
+            Value::Object(out)
+        }
+        "bons" => {
+            let mut out = Rec::new();
+            for rec in read_table(bytes, BONS, false, 2)?.records {
+                let Some(character) = name_of(CHARACTERS, int(&rec, "CharacterId")) else {
+                    continue;
+                };
+                let reward = int(&rec, "RewardId").to_string();
+                if let Some(by) = out
+                    .entry(reward)
+                    .or_insert_with(|| Value::Object(Rec::new()))
+                    .as_object_mut()
+                {
+                    by.insert(character.to_owned(), Value::Object(rec));
+                }
+            }
+            Value::Object(out)
+        }
+        "przt" => list(read_table(bytes, PRZT, false, 2)?.records),
+        "btlv" => list(read_table(bytes, BTLV, false, 1)?.records),
+        "trsr" => {
+            let mut out = Rec::new();
+            for rec in read_table(bytes, TRSR, true, 3)?.records {
+                out.insert(int(&rec, "Id").to_string(), Value::Object(rec));
+            }
+            Value::Object(out)
+        }
+        "shop" => {
+            const HEAD: usize = 0x10;
+            let counts = [u16_at(bytes, 6)?, u16_at(bytes, 8)?, u16_at(bytes, 10)?].map(usize::from);
+            let valid_at = u32_at(bytes, 12)? as usize;
+            let (shop_size, stock_size) = (record_size(SHOP_ENTRY), record_size(INVENTORY));
+            let stock_base = HEAD + counts[0] * shop_size;
+            let product_base = stock_base + counts[1] * stock_size;
+            let mut shops = Vec::new();
+            for i in 0..counts[0] {
+                let mut rec = record_at(bytes, HEAD + i * shop_size, SHOP_ENTRY)?;
+                let start = (int(&rec, "InventoryOffset") - stock_base as i64) / stock_size as i64;
+                rec.remove("InventoryOffset");
+                rec.remove("Reserved");
+                rec.insert("InventoryStartIndex".into(), Value::from(start));
+                shops.push(rec);
+            }
+            let mut stocks = Vec::new();
+            for i in 0..counts[1] {
+                let mut rec = record_at(bytes, stock_base + i * stock_size, INVENTORY)?;
+                let start = (int(&rec, "ProductOffset") - product_base as i64) / 2;
+                rec.remove("ProductOffset");
+                rec.remove("Reserved");
+                rec.insert("ProductStartIndex".into(), Value::from(start));
+                rec.insert("InventoryIndex".into(), Value::from(i as i64));
+                stocks.push(rec);
+            }
+            let products = |at: usize, count: usize| -> io::Result<Vec<Rec>> {
+                (0..count)
+                    .map(|i| {
+                        let mut rec = record_at(bytes, at + i * 2, PRODUCT)?;
+                        rec.insert("ProductIndex".into(), Value::from(i as i64));
+                        Ok(rec)
+                    })
+                    .collect()
+            };
+            let mut out = Rec::new();
+            out.insert("ShopEntryHelpers".into(), list(shops));
+            out.insert("InventoryEntryHelpers".into(), list(stocks));
+            out.insert(
+                "ProductEntryHelpers".into(),
+                list(products(product_base, counts[2])?),
+            );
+            out.insert(
+                "ValidProductEntryHelpers".into(),
+                list(products(valid_at, bytes.len().saturating_sub(valid_at) / 2)?),
+            );
+            Value::Object(out)
+        }
+        other => {
+            return Err(invalid(format!(
+                "the list type \"{other}\" is not viewed"
+            )));
+        }
+    })
 }
 
 /// The kinds of list `patch` knows.

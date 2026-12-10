@@ -406,11 +406,12 @@ pub fn crown_level(game: &Game, camp: Option<&CampRes>) -> usize {
 }
 
 /// The faces on the HUD: the body each gauge shows, and a body's face still
-/// loading, for Sora and his two members.
+/// loading, for Sora and his members (a third with a code mod's
+/// `party_full`).
 #[derive(Default)]
 pub struct FaceLoads {
-    shown: [Option<String>; 3],
-    loading: [Option<FaceLoad>; 3],
+    shown: [Option<String>; 4],
+    loading: [Option<FaceLoad>; 4],
 }
 
 type FaceLoad = (String, std::thread::JoinHandle<Option<hud::Sheet>>);
@@ -457,15 +458,20 @@ pub fn hud_faces(mut hud: Option<ResMut<Hud>>, game: Res<Game>, mut faces: Local
         d.shown_model(),
         game.party.first().map(|m| m.kind.name.to_owned()),
         game.party.get(1).map(|m| m.kind.name.to_owned()),
+        game.party.get(2).map(|m| m.kind.name.to_owned()),
     ];
     for (slot, want) in wants.into_iter().enumerate() {
         let Some(want) = want else { continue };
-        // The room started on these.
+        // The room started on these; a member that joined later (a code
+        // mod's `party_full`) has no face yet, so its own loads.
+        let started = slot == 0 || hud.friend_faces[slot - 1].is_some();
         let shown = faces.shown[slot].get_or_insert_with(|| {
             if slot == 0 {
                 d.src.base_model().to_owned()
-            } else {
+            } else if started {
                 want.clone()
+            } else {
+                String::new()
             }
         });
         if faces.loading[slot]

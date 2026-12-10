@@ -15,6 +15,9 @@ use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
 use std::time::UNIX_EPOCH;
 use validation::{KH2_EXECUTABLE, SourceManifest};
+/// The collection's games (`validation::GAMES`), for programs built on the
+/// launcher.
+pub use validation::{BBS, GAMES, Game, KH2, game};
 
 const APP_ID: &str = "2552430";
 pub const SETTINGS: &str = "launcher.json";
@@ -128,8 +131,11 @@ pub fn make_first_files(dir: &Path) -> Vec<String> {
     made
 }
 
+/// Whether `folder` is the collection's: it holds the program of one of its
+/// games (the games table, `validation::GAMES`), KH2's or another's.
 pub fn has_executable(folder: &Path) -> bool {
     folder.join(KH2_EXECUTABLE).is_file()
+        || GAMES.iter().any(|g| folder.join(g.executable).is_file())
 }
 
 /// The game folder at most three levels below `folder` (a Steam library,
@@ -296,9 +302,14 @@ fn bound(folder: PathBuf, manifest_path: PathBuf, m: SourceManifest) -> Bound {
 /// and every required file has the size and time it was hashed at. No
 /// file is read.
 fn quick_match(folder: &Path, manifest_path: &Path) -> Option<Bound> {
+    quick_match_game(folder, manifest_path, &validation::KH2)
+}
+
+/// `quick_match` against `game`'s files (`validation::game_files`).
+fn quick_match_game(folder: &Path, manifest_path: &Path, game: &Game) -> Option<Bound> {
     let bytes = read_limited(manifest_path, MANIFEST_LIMIT).ok()?;
     let m: SourceManifest = serde_json::from_slice(&bytes).ok()?;
-    let required = validation::required_files();
+    let required = validation::game_files(folder, game);
     if m.canonical_source_path != folder
         || m.qualification != "quarantined_unqualified"
         || validation::content_identity(&m.files) != m.content_identity
@@ -318,6 +329,21 @@ fn quick_match(folder: &Path, manifest_path: &Path) -> Option<Bound> {
 
 /// `source-manifest-NN.json` files in `dir`, newest number first.
 fn manifests_in(dir: &Path) -> Vec<PathBuf> {
+    manifests_named(dir, &manifest_prefix(&validation::KH2))
+}
+
+/// Where a game's manifests are named from: KH2's `source-manifest-NN.json`
+/// as always, another game's `<id>-source-manifest-NN.json` beside them.
+fn manifest_prefix(game: &Game) -> String {
+    if game.id == validation::KH2.id {
+        "source-manifest-".into()
+    } else {
+        format!("{}-source-manifest-", game.id)
+    }
+}
+
+/// `<prefix>NN.json` files in `dir`, newest number first.
+fn manifests_named(dir: &Path, prefix: &str) -> Vec<PathBuf> {
     let mut list: Vec<PathBuf> = fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -326,7 +352,7 @@ fn manifests_in(dir: &Path) -> Vec<PathBuf> {
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("source-manifest-") && n.ends_with(".json"))
+                .is_some_and(|n| n.starts_with(prefix) && n.ends_with(".json"))
         })
         .collect();
     list.sort();
@@ -341,7 +367,7 @@ pub fn quick_check(dir: &Path, folder: &Path, hint: Option<&Path>) -> Result<Bou
         .map_err(|e| CheckError::Rejected(format!("This folder can't be opened ({e}).")))?;
     if !has_executable(&folder) {
         return Err(CheckError::Rejected(format!(
-            "There is no \"{KH2_EXECUTABLE}\" in this folder. Choose the \"KINGDOM HEARTS -HD 1.5+2.5 ReMIX-\" folder Steam installed. To find it, right-click the game in Steam and choose Manage > Browse local files."
+            "None of the collection's programs (\"{KH2_EXECUTABLE}\" or another of its games') is in this folder. Choose the \"KINGDOM HEARTS -HD 1.5+2.5 ReMIX-\" folder Steam installed. To find it, right-click the game in Steam and choose Manage > Browse local files."
         )));
     }
     hint.map(Path::to_path_buf)
@@ -351,19 +377,81 @@ pub fn quick_check(dir: &Path, folder: &Path, hint: Option<&Path>) -> Result<Bou
         .ok_or(CheckError::NeedsScan)
 }
 
+/// Whether `folder` is the whole KINGDOM HEARTS HD 1.5+2.5 ReMIX collection
+/// (`validation::collection_check`); Err says what is missing.
+pub fn collection_check(folder: &Path) -> Result<(), String> {
+    let folder = fs::canonicalize(folder)
+        .map_err(|e| format!("This folder can't be opened ({e})."))?;
+    validation::collection_check(&folder)
+}
+
+/// Binds `folder` for `game` (any of the collection): an existing manifest
+/// of the game in `dir` when its files still have their sizes and times,
+/// else a full scan into a new one (`full_scan_game`), its total in
+/// `total` and the bytes hashed so far in `progress`.
+pub fn bind_game(
+    dir: &Path,
+    folder: &Path,
+    game: &Game,
+    progress: &AtomicU64,
+    total: &AtomicU64,
+) -> Result<Bound, String> {
+    let folder =
+        fs::canonicalize(folder).map_err(|e| format!("The game folder can't be opened ({e})."))?;
+    if game.id == validation::KH2.id {
+        return match quick_check(dir, &folder, None) {
+            Ok(b) => Ok(b),
+            Err(CheckError::Rejected(why)) => Err(why),
+            Err(CheckError::NeedsScan) => {
+                total.store(validation::required_bytes(&folder), std::sync::atomic::Ordering::Relaxed);
+                full_scan(dir, &folder, progress)
+            }
+        };
+    }
+    if validation::find_packages(&folder, game).is_empty() {
+        return Err(format!(
+            "{} has no packages in this folder (Image/dt/{}_*.hed).",
+            game.name, game.prefix
+        ));
+    }
+    if let Some(b) = manifests_named(dir, &manifest_prefix(game))
+        .iter()
+        .find_map(|path| quick_match_game(&folder, path, game))
+    {
+        return Ok(b);
+    }
+    total.store(
+        validation::game_bytes(&folder, game),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    full_scan_game(dir, &folder, game, progress)
+}
+
 /// Hashes the folder in full and writes a new manifest into `dir`.
 pub fn full_scan(dir: &Path, folder: &Path, progress: &AtomicU64) -> Result<Bound, String> {
+    full_scan_game(dir, folder, &validation::KH2, progress)
+}
+
+/// `full_scan` of `game`'s files, into its own manifest
+/// (`<id>-source-manifest-NN.json`; KH2's are named as always).
+pub fn full_scan_game(
+    dir: &Path,
+    folder: &Path,
+    game: &Game,
+    progress: &AtomicU64,
+) -> Result<Bound, String> {
     let folder = fs::canonicalize(folder).map_err(|e| e.to_string())?;
-    let manifest =
-        validation::scan_with_progress(&folder, true, progress).map_err(|e| e.to_string())?;
+    let manifest = validation::scan_game(&folder, game, true, Some(progress))
+        .map_err(|e| e.to_string())?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let dir = fs::canonicalize(dir).map_err(|e| e.to_string())?;
     if dir.starts_with(&folder) {
         return Err("The launcher's files cannot live inside the game folder.".into());
     }
     let bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+    let prefix = manifest_prefix(game);
     for n in 1..100 {
-        let path = dir.join(format!("source-manifest-{n:02}.json"));
+        let path = dir.join(format!("{prefix}{n:02}.json"));
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
                 file.write_all(&bytes)

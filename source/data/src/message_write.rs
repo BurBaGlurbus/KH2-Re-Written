@@ -168,6 +168,77 @@ pub fn encode_text(text: &str) -> io::Result<Vec<u8>> {
     Ok(out)
 }
 
+/// An encoded message (International system) in OpenKH's message syntax,
+/// as `encode_text` reads it back: its commands as `{:name arguments}`,
+/// symbols as `{symbol}`, and bytes it cannot name as `{:unk XX}`; the
+/// end left off. Mythril Studio's text editor shows the game's own words
+/// with their codes this way, so a change keeps them.
+pub fn decode_text(encoded: &[u8]) -> String {
+    use crate::message_text::{InternationalContent as C, decode_international_system};
+    let hex = |bytes: &[u8]| {
+        bytes
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let Ok(segments) = decode_international_system(encoded) else {
+        return crate::creations::plain_text(encoded);
+    };
+    let mut out = String::new();
+    for segment in segments {
+        let bytes = segment.encoded;
+        match segment.content {
+            C::Text(text) => out.push_str(&text),
+            C::Complex(symbol) => {
+                out.push('{');
+                out.push_str(symbol);
+                out.push('}');
+            }
+            C::Command => {
+                let (Some(&code), arguments) = (bytes.first(), bytes.get(1..).unwrap_or(&[])) else {
+                    continue;
+                };
+                if code == 0 {
+                    continue;
+                }
+                if Some(code) == message_text::tabulation_code() {
+                    out.push('\t');
+                    continue;
+                }
+                let Some(&(name, _, length)) = COMMANDS.iter().find(|(_, c, _)| *c == code) else {
+                    out.push_str(&format!("{{:unk {}}}", hex(bytes)));
+                    continue;
+                };
+                if arguments.len() < length {
+                    out.push_str(&format!("{{:unk {}}}", hex(bytes)));
+                    continue;
+                }
+                let text = match name {
+                    "reset" | "clear" | "unk0d" => format!("{{:{name}}}"),
+                    "color" => format!("{{:color #{}}}", hex(arguments).replace(' ', "")),
+                    "icon" => match ICONS.iter().find(|(id, _)| *id == arguments[0]) {
+                        Some((_, icon)) => format!("{{:icon {icon}}}"),
+                        None => format!("{{:unk {}}}", hex(bytes)),
+                    },
+                    "scale" | "width" => format!("{{:{name} {}}}", arguments[0]),
+                    "position" => {
+                        let x = i16::from_le_bytes([arguments[0], arguments[1]]);
+                        let y = i16::from_le_bytes([arguments[2], arguments[3]]);
+                        format!("{{:position {x},{y}}}")
+                    }
+                    _ => format!("{{:{name} {}}}", hex(arguments)),
+                };
+                out.push_str(&text);
+            }
+            C::Unsupported { .. } | C::UnmappedTable => {
+                out.push_str(&format!("{{:unk {}}}", hex(bytes)));
+            }
+        }
+    }
+    out
+}
+
 /// The message file `original` (or nothing: a new one) with each of
 /// `changes` (a message's id and its encoded bytes) replaced or added,
 /// written in id order.
@@ -212,7 +283,7 @@ pub fn message_id(text: &str) -> Option<u16> {
 
 /// The icon names of `{:icon name}` and their numbers.
 #[rustfmt::skip]
-const ICONS: [(u8, &str); 239] = [
+pub const ICONS: [(u8, &str); 239] = [
     (0, "item-consumable"), (1, "item-tent"), (2, "item-key"), (3, "ability-unequip"),
     (4, "weapon-keyblade"), (5, "weapon-staff"), (6, "weapon-shield"), (7, "armor"),
     (8, "magic"), (9, "material"), (10, "exclamation-mark"), (11, "question-mark"),
