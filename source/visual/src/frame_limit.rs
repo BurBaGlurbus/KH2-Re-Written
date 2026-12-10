@@ -106,3 +106,24 @@ fn lock_ticks(
         TimeUpdateStrategy::Automatic
     };
 }
+
+/// A rate for a picture that moves every frame on a display of `display`
+/// frames a second: the display's rate divided by 1 to 4, the fastest whose
+/// frame time holds `busy` (seconds a frame's work takes, without the cap's
+/// sleep) with room (x1.15), so the frames come on an even beat of the
+/// display rather than on one refresh and then two in turn, which reads as
+/// judder. A faster one is taken back only with more room (x1.4), so it
+/// does not flap. Never under 30. `step` is the divisor kept between calls.
+/// [rewrite design, from Mythril Studio's views]
+pub fn even_rate(display: u32, busy: f32, step: &mut u32) -> u32 {
+    let fits = |d: u32, room: f32| d as f32 / display as f32 >= busy * room;
+    let slowest = (1..=4).filter(|d| display / d >= 30).max().unwrap_or(1);
+    *step = (*step).clamp(1, slowest);
+    while *step < slowest && !fits(*step, 1.15) {
+        *step += 1;
+    }
+    while *step > 1 && fits(*step - 1, 1.4) {
+        *step -= 1;
+    }
+    (display / *step).max(30)
+}

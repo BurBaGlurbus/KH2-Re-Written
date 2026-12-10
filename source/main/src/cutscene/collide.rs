@@ -190,6 +190,13 @@ pub struct Grounds {
     pub on: HashMap<usize, bool>,
     /// The last landing per actor index (`landing`).
     pub landed: HashMap<usize, super::landing::Landed>,
+    /// Each object's `offset` the tick before. [rewrite design]
+    pub before: HashMap<usize, Vec3>,
+    /// How far the drawn picture is past the last tick, in ticks (0..1),
+    /// set by the presenter each frame: above 60 frames a second a falling
+    /// object's offset goes on between ticks (`offset`). 0 elsewhere.
+    /// [rewrite design]
+    pub ahead: f32,
 }
 
 impl Grounds {
@@ -201,6 +208,8 @@ impl Grounds {
             actors: HashMap::new(),
             on: HashMap::new(),
             landed: HashMap::new(),
+            before: HashMap::new(),
+            ahead: 0.,
         }
     }
 
@@ -217,8 +226,22 @@ impl Grounds {
     }
 
     /// Where the object stands against where the script put it (added to
-    /// the drawn placement).
+    /// the drawn placement). A picture drawn between two ticks (`ahead`)
+    /// carries a fall on from the tick before, as the script's own moves
+    /// are drawn at the picture's frame; an object on the ground stands as
+    /// the last tick left it (a looping walk's root wraps within a tick).
+    /// [rewrite design: the original draws once a tick]
     pub fn offset(&self, actor: usize) -> Option<Vec3> {
+        let now = self.offset_at_tick(actor)?;
+        let falling = self.actors.get(&actor).is_some_and(|g| g.arc.is_some());
+        Some(match self.before.get(&actor) {
+            Some(before) if falling && self.ahead > 0. => now + (now - *before) * self.ahead,
+            _ => now,
+        })
+    }
+
+    /// `offset` as the last tick left it.
+    fn offset_at_tick(&self, actor: usize) -> Option<Vec3> {
         let g = self.actors.get(&actor)?;
         Some(Vec3::from_array(g.position) - Vec3::from_array(g.script) - Vec3::from_array(g.root))
     }
@@ -321,6 +344,11 @@ pub(super) fn step_objects(
     grounds: &mut Grounds,
     mut report: impl FnMut(serde_json::Value),
 ) {
+    grounds.before = grounds
+        .actors
+        .keys()
+        .filter_map(|&i| Some((i, grounds.offset_at_tick(i)?)))
+        .collect();
     let Grounds {
         world,
         mask: shown_mask,
@@ -328,6 +356,7 @@ pub(super) fn step_objects(
         actors: objects,
         on: was_on,
         landed,
+        ..
     } = grounds;
     // The collision's groups follow the event's background groups.
     if let Some(world) = world.as_mut() {

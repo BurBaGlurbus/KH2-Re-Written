@@ -11,6 +11,7 @@ mod landing;
 mod layout;
 mod load;
 mod musical;
+mod pacing;
 mod root_motion;
 pub(crate) mod screen;
 mod slope_tilt;
@@ -1661,8 +1662,9 @@ fn present(
     mut shadow_logged: Local<HashMap<i16, (bool, i32, bool)>>,
     grounds: Res<collide::Grounds>,
 ) {
-    let frame = event.frame + fixed.overstep_fraction() * (EVENT_FPS / TICK_HZ as f32);
-    let frame = frame.min(event.timeline.end_frame.max(1) as f32);
+    // The event at this picture's moment between two ticks
+    // (`pacing::drawn_frame`).
+    let frame = pacing::drawn_frame(&event, &fixed);
     let mut poses: HashMap<usize, Vec<[f32; 3]>> = HashMap::new();
     // Bone matrices and root transforms for AttachEffect type 1.
     let mut bones: HashMap<usize, Vec<Mat4>> = HashMap::new();
@@ -2073,6 +2075,7 @@ fn resize_scene(
 #[allow(clippy::too_many_arguments)]
 fn compose(
     event: Res<Event>,
+    fixed: Res<Time<Fixed>>,
     overlay: Res<Overlay>,
     pause: Res<Pause>,
     mut frame: ResMut<Ui2dFrame>,
@@ -2108,8 +2111,9 @@ fn compose(
             }],
         ));
     }
-    let f = event.frame;
-    // Fade layers B and A, then the letterbox bars on top (screen-spec 1).
+    // The fades and subtitles at the picture's frame, as the actors.
+    let f = pacing::drawn_frame(&event, &fixed);
+    // Fade layers B and A (no letterbox bars: none are drawn in a scene).
     let fades = &event.timeline.fades;
     let layer = |frame: &mut Ui2dFrame, index: usize| {
         let start = if index == 2 {
@@ -2918,6 +2922,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 Update,
                 (
                     stage::movie_picture,
+                    pacing::grounds_ahead,
                     present,
                     room_objects,
                     fx::present,
@@ -2930,6 +2935,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                     compose,
                     musical::compose,
                     finish,
+                    pacing::rate,
                 )
                     .chain(),
             );
