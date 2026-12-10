@@ -184,6 +184,24 @@ fn load_gummi(source: &ProbeSource, library: &mut Library) -> Result<(Menu2ld, G
         .ok()
         .and_then(|b| data::gummi_table::read_items(&b))
         .unwrap_or_default();
+    let advice = library
+        .read("gumibattle/advice.bin")
+        .map(|b| ::gummi::advice::read(&b))
+        .unwrap_or_default();
+    let advice_layout = library
+        .read("gumibattle/advice/us/advice.lad")
+        .ok()
+        .and_then(|b| data::menu_layout::read_layd(&b).ok())
+        .map(|l| l.sequences)
+        .unwrap_or_default();
+    let mut advice_pictures = HashMap::new();
+    for r in advice.iter().filter(|r| r.kind >= 6) {
+        if !advice_pictures.contains_key(&r.id)
+            && let Some(p) = visual::gummi_advice_notice::stored_picture(library, r.id)
+        {
+            advice_pictures.insert(r.id, p);
+        }
+    }
     Ok((
         layout,
         GummiData {
@@ -193,6 +211,9 @@ fn load_gummi(source: &ProbeSource, library: &mut Library) -> Result<(Menu2ld, G
             treasures,
             treasure_rows,
             items,
+            advice,
+            advice_layout,
+            advice_pictures,
             texts,
         },
     ))

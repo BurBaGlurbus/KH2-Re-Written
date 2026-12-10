@@ -112,3 +112,49 @@ pub fn pick<'a>(records: &'a [Advice], save: &[u8], flight: Flight) -> Option<&'
     }
     best
 }
+
+/// What the result's start sets for its notices: FUN_140209b50's flags
+/// (DAT_140af7210 a first clear opened levels 1 and 2, DAT_140af7211 level
+/// 3 opened, DAT_140af7214.. this level's EX opened) and FUN_1402080f0's
+/// DAT_140af5734 (the item for every treasure was given).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ResultFlags {
+    pub first: bool,
+    pub third: bool,
+    pub ex: bool,
+    pub all_treasures: bool,
+}
+
+/// gb::MENU_RESULT state 6 (FUN_140238820): the notices to show before the
+/// result's columns, in the order of its list (DAT_1405b6280: kinds 6, 7,
+/// 8, 10, then 11 for `level`), each the first record of its kind
+/// (FUN_140233c10; kind 11's with `arg` = the level, FUN_140233c90).
+/// [Not built] Kind 9, one notice per item FUN_140205a40 added
+/// (DAT_140af0690), with the item's name in its message; the list's fifth
+/// entry is taken as 9 [I: the decompile drops it].
+pub fn result_notices(records: &[Advice], flags: ResultFlags, level: u8) -> Vec<Advice> {
+    let first_of = |kind: u32| records.iter().find(|r| r.kind == kind).copied();
+    let mut out = Vec::new();
+    for (kind, on) in [
+        (6, flags.first),
+        (7, flags.third),
+        (8, flags.all_treasures),
+        (10, flags.all_treasures),
+    ] {
+        if on && let Some(r) = first_of(kind) {
+            out.push(r);
+        }
+    }
+    if flags.ex
+        && let Some(r) = records
+            .iter()
+            .find(|r| r.kind == 11 && r.arg == u32::from(level))
+    {
+        out.push(*r);
+    }
+    out
+}
+
+/// State 7 takes Decide once the result has run this long (DAT_140623bd4;
+/// the panel's timer, which the banner's wait has already run up).
+pub const RESULT_NOTICE_WAIT: u32 = 60;

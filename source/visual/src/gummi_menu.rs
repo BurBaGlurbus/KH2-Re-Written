@@ -33,6 +33,12 @@ pub struct GummiData {
     /// prize notices.
     pub treasure_rows: Vec<data::gummi_table::Treasure>,
     pub items: Vec<data::gummi_table::GummiItem>,
+    /// `gumibattle/advice.bin`, `advice.lad`'s sequences and the pictures of
+    /// the result's notices (kinds 6 and up), for gb::MENU_RESULT states 6
+    /// and 7.
+    pub advice: Vec<gummi::advice::Advice>,
+    pub advice_layout: Vec<data::sprite_sequence::Sequence>,
+    pub advice_pictures: HashMap<u32, crate::gummi_advice_notice::StoredPicture>,
     /// `msg/<lang>/gumi.bar` by id.
     pub texts: HashMap<u32, Vec<u8>>,
 }

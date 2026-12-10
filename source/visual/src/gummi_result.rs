@@ -66,6 +66,9 @@ pub struct ResultPanel {
     /// Timed parts still to start: (frame, seq, appear, loop, column, sound).
     pending: Vec<(u32, usize, i32, i32, f32, Option<u32>)>,
     pub done: bool,
+    /// States 6 and 7 (FUN_140238820): notices to show between the banner
+    /// and the columns; the columns wait while this holds.
+    pub hold: bool,
     /// The mission window's close: the alpha every part loses a tick.
     fading: Option<f32>,
     /// The mission window's "Treasure List" box label (message 0x184b),
@@ -102,6 +105,7 @@ impl ResultPanel {
             rows: Vec::new(),
             pending: Vec::new(),
             done: false,
+            hold: false,
             fading: None,
             treasure_label: None,
         }
@@ -421,7 +425,7 @@ impl ResultPanel {
             }
             1 => {
                 self.timer += 1;
-                if self.timer >= BANNER_FRAMES {
+                if self.timer >= BANNER_FRAMES && !self.hold {
                     if !self.input.first {
                         out.push(ResultEvent::Sound(0xf372c));
                         self.build_left(seqs);
@@ -568,6 +572,12 @@ impl ResultPanel {
 
     /// The result's frames since its columns started (+0x164; 1000 once
     /// Decide showed everything).
+    /// The banner's wait is over and the notices hold the columns (states
+    /// 6 and 7).
+    pub fn waiting(&self) -> bool {
+        self.state == 1 && self.timer >= BANNER_FRAMES && self.hold
+    }
+
     pub fn timer(&self) -> u32 {
         self.timer
     }

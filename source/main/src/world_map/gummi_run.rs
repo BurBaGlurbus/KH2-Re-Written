@@ -3,14 +3,57 @@
 
 use super::*;
 
-/// The result's save write (FUN_140210730 state 4): the treasures the
-/// flight found (FUN_1402080f0: each one's bit), the unlocks
-/// (FUN_140209b50) on the save as it was, then on decide the record write
-/// (FUN_140209750) with the treasure share (FUN_1402083d0), into the loaded
-/// save and the image the field starts from. [Not built] FUN_1402080f0's
-/// gift of item 0x58 once every treasure is found, the found items
-/// themselves (FUN_140209290) and the prizes; the route panel keeps the
-/// records it loaded.
+/// The result's start (FUN_140210730 state 4, once its first wait is over,
+/// before the panel opens): the treasures the flight found (FUN_1402080f0:
+/// their bits, their items and the 0x58 gift), then the unlocks
+/// (FUN_140209b50) on the save as it was, into the loaded save and the image
+/// the field starts from. Its flags pick the result's notices (states 6 and
+/// 7). The route panel keeps the records it loaded.
+pub(super) fn gummi_result_start(
+    wm: &mut WorldMap,
+    data: &visual::gummi_menu::GummiData,
+    route: u8,
+    (level, ex, run): (u8, bool, ::gummi::Mission),
+) -> ::gummi::advice::ResultFlags {
+    let r = route.saturating_sub(1);
+    let mut block = run;
+    block.route = r;
+    block.level = level;
+    let images = wm
+        .gummi_save
+        .iter_mut()
+        .chain(wm.field.as_mut().map(|f| &mut f.image));
+    let rows: Vec<(u32, u32)> = data.treasure_rows.iter().map(|t| (t.bit, t.item)).collect();
+    let mut log = None;
+    for image in images {
+        let mut bytes = image.bytes().to_vec();
+        let given = ::gummi::record::write_found(&mut bytes, &rows, &wm.gummi_found);
+        if let Some(mut records) = ::gummi::read_records(&bytes) {
+            let unlocked = ::gummi::rules::unlock(&mut records, r, level, ex, &block);
+            ::gummi::write_records(&mut bytes, &records);
+            log.get_or_insert((given, unlocked));
+        }
+        image.set_slice(0, &bytes);
+        image.seal();
+    }
+    let (given, unlocked) = log.unwrap_or_default();
+    let flags = ::gummi::advice::ResultFlags {
+        first: unlocked.first,
+        third: unlocked.third,
+        ex: unlocked.ex[usize::from(level.clamp(1, 3)) - 1],
+        all_treasures: given.contains(&::gummi::record::ALL_TREASURES_ITEM),
+    };
+    wm.log.push(
+        serde_json::json!({"event":"gummi_result_start","tick":wm.tick,
+        "found":wm.gummi_found,"given":given,"unlocked":format!("{unlocked:?}"),
+        "flags":format!("{flags:?}")}),
+    );
+    flags
+}
+
+/// The result's decide (FUN_140209750): the record write with the treasure
+/// share (FUN_1402083d0), into the loaded save and the image the field
+/// starts from.
 pub(super) fn gummi_save_write(
     wm: &mut WorldMap,
     data: &visual::gummi_menu::GummiData,
@@ -27,16 +70,10 @@ pub(super) fn gummi_save_write(
         .chain(wm.field.as_mut().map(|f| &mut f.image));
     let mut log = None;
     let found = std::mem::take(&mut wm.gummi_found);
-    let rows: Vec<(u32, u32)> = data.treasure_rows.iter().map(|t| (t.bit, t.item)).collect();
-    let mut given = Vec::new();
     for image in images {
-        let mut bytes = image.bytes().to_vec();
-        given = ::gummi::record::write_found(&mut bytes, &rows, &found);
-        image.set_slice(0, &bytes);
         let Some(mut records) = ::gummi::read_records(image.bytes()) else {
             continue;
         };
-        let unlocked = ::gummi::rules::unlock(&mut records, r, level, ex, &block);
         // Normal and EX treasures of the level count together.
         let share = ::gummi::rules::treasure_share(data.treasures.iter().copied(), r, level, |b| {
             ::gummi::obtained(image.bytes(), b)
@@ -48,16 +85,15 @@ pub(super) fn gummi_save_write(
         image.seal();
         log.get_or_insert((
             ::gummi::record::settings(image.bytes()),
-            unlocked,
             records[::gummi::record_index(r, level, ex)],
             share,
         ));
     }
-    if let Some((settings, unlocked, record, share)) = log {
+    if let Some((settings, record, share)) = log {
         wm.log.push(
             serde_json::json!({"event":"gummi_save_write","tick":wm.tick,
-            "route":route,"level":level,"ex":ex,"unlocked":format!("{unlocked:?}"),
-            "record":format!("{record:?}"),"share":share,"found":found,"given":given,"settings":settings}),
+            "route":route,"level":level,"ex":ex,
+            "record":format!("{record:?}"),"share":share,"found":found,"settings":settings}),
         );
     }
 }
@@ -84,6 +120,50 @@ pub(super) struct Handout {
     boxed: bool,
     pub list: Option<visual::gummi_treasure::TreasureList>,
     list_open: bool,
+    /// The result's start has run (`gummi_result_start`); states 6 and 7:
+    /// the notices still to show, the window, its picture (to upload, then
+    /// its slot on the 2D layer) and the frames since the result began.
+    started: bool,
+    notices: std::collections::VecDeque<::gummi::advice::Advice>,
+    pub notice: visual::gummi_advice_notice::AdviceNotice,
+    pub notice_picture: Option<visual::gummi_advice_notice::Picture>,
+    pub notice_slot: Option<usize>,
+    elapsed: u32,
+}
+
+/// States 6 and 7 (FUN_140238820, FUN_1402378a0 case 7): while the panel
+/// waits after its banner, each notice opens on `advice.lad` with its
+/// picture and message, takes Decide once the result has run
+/// [`::gummi::advice::RESULT_NOTICE_WAIT`] frames, and when its window is
+/// gone the next one opens; with none left the columns go on.
+fn notices_tick(
+    wm: &mut WorldMap,
+    data: &visual::gummi_menu::GummiData,
+    waiting: bool,
+    decide: bool,
+) -> bool {
+    let h = &mut wm.gummi_handout;
+    h.elapsed += 1;
+    let seqs = &data.advice_layout;
+    wm.sounds.extend(h.notice.tick(seqs));
+    if !waiting || h.notice.is_open() {
+        if waiting && decide && h.elapsed >= ::gummi::advice::RESULT_NOTICE_WAIT {
+            h.notice.close();
+        }
+        return h.notices.is_empty() && !h.notice.is_open();
+    }
+    let Some(r) = h.notices.pop_front() else {
+        return true;
+    };
+    let text = data.texts.get(&r.message).cloned().unwrap_or_default();
+    h.notice_picture = data.advice_pictures.get(&r.id).and_then(|p| p.decode());
+    wm.log.push(
+        serde_json::json!({"event":"gummi_result_notice","tick":wm.tick,
+        "kind":r.kind,"id":r.id,"message":r.message,"text":!text.is_empty(),
+        "picture":h.notice_picture.is_some()}),
+    );
+    h.notice.show(text);
+    false
 }
 
 /// The Treasure List's box label (message 0x184b, FUN_140238500).
@@ -347,6 +427,31 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
         }
         return true;
     }
+    // The result's start: the save's found treasures and unlocks, and the
+    // notices they ask for.
+    if let (Some((panel, route)), Some((_, data))) =
+        (wm.gummi_result.as_ref(), ui.ui.gummi.as_ref())
+        && !wm.gummi_handout.started
+    {
+        let (route, input) = (*route, panel.input());
+        wm.gummi_handout.started = true;
+        let flags = gummi_result_start(wm, data, route, input);
+        let notices = ::gummi::advice::result_notices(&data.advice, flags, input.0);
+        if let Some((panel, _)) = wm.gummi_result.as_mut() {
+            panel.hold = !notices.is_empty();
+        }
+        wm.gummi_handout.notices = notices.into();
+    }
+    if let (Some((panel, _)), Some((_, data))) = (wm.gummi_result.as_ref(), ui.ui.gummi.as_ref())
+        && (panel.hold || wm.gummi_handout.notice.is_open())
+    {
+        let waiting = panel.waiting();
+        let decide = pressed & world_map::landing::pad::DECIDE != 0;
+        let over = notices_tick(wm, data, waiting, decide);
+        if over && let Some((panel, _)) = wm.gummi_result.as_mut() {
+            panel.hold = false;
+        }
+    }
     if let (Some((panel, route)), Some(menu)) =
         (wm.gummi_result.as_mut(), ui.ui.gummi_sprites.as_ref())
     {
@@ -358,9 +463,13 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
             wm.sounds.push(id);
         }
         let (input, timer, first) = (panel.input(), panel.timer(), panel.first());
+        // The hand-out is state 5's, after the notices (states 6 and 7).
+        let held = panel.hold;
         let seqs = &menu.layout.sequences;
         if let Some((_, data)) = ui.ui.gummi.as_ref() {
-            handout_tick(wm, data, seqs, route, input, timer, decide);
+            if !held {
+                handout_tick(wm, data, seqs, route, input, timer, decide);
+            }
             if wm.gummi_handout.list.is_none() {
                 let save = wm.gummi_save.as_ref().map(|s| s.bytes());
                 let (level, ex, _) = input;
@@ -438,7 +547,11 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
         // [Not built] The save write and the after-clear menu (0x35): decide
         // on the finished panel returns to the map.
         if was_done && decide && wm.gummi_handout.done {
-            wm.gummi_handout = Handout::default();
+            // The notice picture's slot is kept for the next result's.
+            wm.gummi_handout = Handout {
+                notice_slot: wm.gummi_handout.notice_slot,
+                ..Handout::default()
+            };
             wm.log
                 .push(serde_json::json!({"event":"gummi_result_closed","tick":wm.tick}));
             let first = panel.first();

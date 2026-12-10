@@ -1251,6 +1251,7 @@ fn draw_ui(
     ui: Res<UiRes>,
     mut frame: ResMut<Ui2dFrame>,
     mut camp: ResMut<CampHost>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     let layout = &ui.ui.layout.layout;
     let seq = &layout.sequences[world_map_menu::SEQUENCE];
@@ -1306,6 +1307,33 @@ fn draw_ui(
             };
             if let Some(s) = slot {
                 frame.draws.push((s, quads));
+            }
+        }
+        // States 6 and 7: an unlock notice on `advice.lad`, its picture as
+        // image 0 (a new one takes the last one's slot).
+        let h = &mut wm.gummi_handout;
+        if let Some(p) = h.notice_picture.take() {
+            let slot = frame.add_sheet(&mut images, p.rgba, p.size, p.scale);
+            if let Some(old) = h.notice_slot {
+                let sheet = frame.sheets.pop().expect("the sheet just added");
+                let previous = frame.sheets[old].image.id();
+                frame.rebind(old, sheet);
+                images.remove(previous);
+            } else {
+                h.notice_slot = Some(slot);
+            }
+        }
+        if let (true, Some((_, data))) = (h.notice.is_open(), ui.ui.gummi.as_ref()) {
+            for (sheet, quads) in h.notice.draw(&data.advice_layout, &font) {
+                let slot = match sheet {
+                    world_map_menu::Sheet::Image(0) => h.notice_slot,
+                    world_map_menu::Sheet::Font => Some(ui.font),
+                    world_map_menu::Sheet::Icon => Some(ui.icon),
+                    _ => None,
+                };
+                if let Some(s) = slot {
+                    frame.draws.push((s, quads));
+                }
             }
         }
         return;

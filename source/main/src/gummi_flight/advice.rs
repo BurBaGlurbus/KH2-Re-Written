@@ -5,11 +5,11 @@
 //! world map's save (FUN_1402c7e70).
 
 use super::Flight;
-use super::pause::{Picture, decode, stored_picture};
 use bevy::prelude::*;
 use data::path_lookup::Library;
 use data::sprite_sequence::Sequence;
 use visual::gummi_advice_notice::AdviceNotice;
+use visual::gummi_advice_notice::{Picture, stored_picture};
 use visual::overlay::Ui2dFrame;
 use visual::world_map_menu::Sheet;
 
@@ -36,7 +36,7 @@ pub fn load(
     let empty = [];
     let record = *gummi::advice::pick(&records, save.unwrap_or(&empty), flight)?;
     let layout = data::menu_layout::read_layd(&library.read(LAYOUT).ok()?).ok()?;
-    let picture = decode(&stored_picture(library, u8::try_from(record.id).ok()?)?)?;
+    let picture = stored_picture(library, record.id)?.decode()?;
     Some(Notice {
         record,
         seqs: layout.sequences,
@@ -54,7 +54,7 @@ pub fn step(f: &mut Flight, step: gummi::goal::OpeningStep) {
         return;
     };
     match step {
-        OpeningStep::Notice => n.window.show(),
+        OpeningStep::Notice => n.window.show(Vec::new()),
         OpeningStep::NoticeClosed => {
             n.window.close();
             let id = n.record.id;

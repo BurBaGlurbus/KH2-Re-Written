@@ -6,6 +6,7 @@
 use super::Flight;
 use bevy::prelude::*;
 use data::{path_lookup::Library, probe_source::ProbeSource};
+use visual::gummi_advice_notice::{Picture, StoredPicture, stored_picture};
 use visual::gummi_pause::{AdvicePage, CHOICE_TEXTS, Choice, PICTURE_SHEET, PauseMenu, TEXTS};
 use visual::menu_screen::Menu2ld;
 use visual::overlay::Ui2dFrame;
@@ -22,21 +23,6 @@ pub const MUSIC_LOW: f32 = 0x1800 as f32 / 0x3fff as f32;
 /// The Advice Log's texts: its title and the page label.
 const ADVICE_TEXTS: [u32; 2] = [0x4903, 0x4906];
 
-/// An Advice Log page's picture as stored: the remaster's picture (bytes,
-/// declared length) and the original IMGD's width, or the original IMGD
-/// when there is no remaster one.
-pub(super) enum Stored {
-    Hd(Vec<u8>, usize, u16),
-    Original(Vec<u8>),
-}
-
-/// A decoded picture: RGBA, size, HD texels per original texel.
-pub(super) struct Picture {
-    pub(super) rgba: Vec<u8>,
-    pub(super) size: [u32; 2],
-    pub(super) scale: f32,
-}
-
 #[derive(Resource, Default)]
 pub struct Pause {
     menu: Option<Menu2ld>,
@@ -46,55 +32,10 @@ pub struct Pause {
     /// The Advice Log's pages (`gumibattle/advice.bin`) and their pictures
     /// by number, kept encoded until shown.
     pages: Vec<AdvicePage>,
-    pictures: std::collections::HashMap<u8, Stored>,
+    pictures: std::collections::HashMap<u8, StoredPicture>,
     /// The picture to upload, and the 2D layer's slot it goes in.
     picture: Option<Picture>,
     picture_slot: Option<usize>,
-}
-
-/// `gumibattle/advice/us/advice_%03d.imz` (FUN_1402ef430's name) as stored:
-/// the first IMGD's remaster picture, or the IMGD itself.
-pub(super) fn stored_picture(library: &mut Library, id: u8) -> Option<Stored> {
-    let name = format!("gumibattle/advice/us/advice_{id:03}.imz");
-    let bytes = library.read(&name).ok()?;
-    let imgd = data::menu_layout::read_imgz(&bytes)
-        .ok()?
-        .into_iter()
-        .next()?;
-    let width = data::image_structure::read_imgd_header(imgd).ok()?.width;
-    match library
-        .read_replacements(&name)
-        .ok()
-        .and_then(|mut r| r.pop())
-    {
-        Some(r) => Some(Stored::Hd(
-            r.bytes,
-            r.metadata.declared_decompressed_length as usize,
-            width,
-        )),
-        None => Some(Stored::Original(imgd.to_vec())),
-    }
-}
-
-pub(super) fn decode(stored: &Stored) -> Option<Picture> {
-    match stored {
-        Stored::Hd(bytes, length, width) => {
-            let d = data::hd_image::decode_hd_image(bytes, *length).ok()?;
-            Some(Picture {
-                scale: (d.width as f32 / f32::from((*width).max(1))).max(1.),
-                size: [d.width, d.height],
-                rgba: d.pixels_rgba,
-            })
-        }
-        Stored::Original(imgd) => {
-            let (w, h, rgba) = data::imgd_write::rgba(imgd).ok()?;
-            Some(Picture {
-                rgba,
-                size: [w, h],
-                scale: 1.,
-            })
-        }
-    }
 }
 
 /// `save`'s seen-advice bits list their pages (FUN_1402f0e20); `notice`,
@@ -145,7 +86,7 @@ pub fn load(
         .unwrap_or_default();
     let pictures = pages
         .iter()
-        .filter_map(|p| Some((p.id, stored_picture(library, p.id)?)))
+        .filter_map(|p| Some((p.id, stored_picture(library, u32::from(p.id))?)))
         .collect();
     match menu {
         Ok(menu) => Pause {
@@ -215,7 +156,7 @@ pub fn tick(mut flight: ResMut<Flight>, mut pause: ResMut<Pause>) {
     f.sounds.extend(sounds);
     // The Advice Log's next picture (FUN_1402e3a00(6, ..) -> FUN_1402ef1d0).
     if let Some(id) = list.picture_wanted() {
-        *picture = pictures.get(&id).and_then(decode);
+        *picture = pictures.get(&id).and_then(StoredPicture::decode);
         f.log
             .push(serde_json::json!({"event":"gummi_advice_picture",
             "frame":f.pause_frames,"page":id,"decoded":picture.is_some(),
