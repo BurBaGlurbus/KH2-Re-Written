@@ -535,6 +535,34 @@ fn sora_actor(game: &Game, captor: Option<u32>) -> rc::Actor {
     }
 }
 
+/// FUN_1403ba4c0 on Sora: no search at all this tick, so the slot empties
+/// (FUN_140408520 clears it when the search finds nothing). The search runs
+/// only while:
+/// - he is not dead (+0x9b8 bit 2);
+/// - he was posed (+0x9b8 bit 10, set after every pose; always so here);
+/// - +0x120 bit 6 is clear (only FUN_140390510 and FUN_14039a350 set it,
+///   for world map objects; never Sora);
+/// - motion range 34 does not hold (+0x18c bit 27, FUN_14040d810 case 0x22);
+/// - FUN_1403baad0 finds him not stopped. Of its terms, the summon appearing
+///   does not count for him (+0x6c8 & 0x44: his class is PARTY), as
+///   `room_sound::sound_owner_seen` takes it; no minigame pool parks him and
+///   no world map scene plays in the room. [U] His stop requests (+0x64c)
+///   are not kept by the room;
+/// - [U] his class record's flag bit 13 (the record his +0xc names) is clear.
+///
+/// The caller's DAT_142a11400 bit 14 is cleared by FUN_1401cb180 (a party
+/// limit's end); [U] where it is set was not found, so it is left out.
+fn search_off(game: &Game) -> bool {
+    let p = &game.sora.player;
+    let frame = p.motion_frame(&game.clips);
+    let range_34 = p
+        .clip(&game.clips)
+        .windows
+        .iter()
+        .any(|w| w.2 == 34 && (w.0..=w.1).contains(&frame));
+    p.dead() || range_34
+}
+
 /// FUN_1403b2340's reaction part, every tick before Sora's update.
 #[allow(clippy::too_many_arguments)]
 pub fn tick(
@@ -1182,6 +1210,7 @@ fn inputs(
         // as limit scenes too, T210).
         limit: game.limits.party_limit.is_some(),
         won: game.battle_rules.battle_won,
+        disabled: search_off(game),
         leader: true,
         hold: state.hold,
         // Range 25 of Sora's motion (+0x18c bit 20, +0x638) with the
