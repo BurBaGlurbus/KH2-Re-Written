@@ -18,6 +18,7 @@
 mod fx;
 mod hud;
 mod pause;
+mod treasure;
 
 use crate::test_room::spawn_room;
 use bevy::{
@@ -222,6 +223,8 @@ struct Flight {
     prize_rng: gummi::prize::Lcg,
     prize_spawns: Vec<([f32; 3], gummi::prize::Kind)>,
     medals: u32,
+    /// The treasures enemies carry, those in flight and those found.
+    treasures: treasure::Treasures,
     /// The medal value (`gummi::medal`): its rises and the hits' losses.
     medal: gummi::medal::Medals,
     /// The score (`gummi::score`).
@@ -391,6 +394,17 @@ fn update_rank(f: &mut Flight) {
                     .push(serde_json::json!({"event":"gummi_rank","tick":tick,
                     "rank":f.rank.value,"value":value,"kind":row.kind}));
             }
+        }
+        // State 2 once (DAT_140af4264): the prizes the run earned go on the
+        // found list.
+        2 if !f.treasures.goal_done => {
+            let first = f.saved.is_none_or(|m| m.level == 1 && !m.cleared);
+            let added = f.treasures.goal(first, u32::from(f.rank.value));
+            let tick = f.tick;
+            f.log
+                .push(serde_json::json!({"event":"gummi_goal_prizes","tick":tick,
+                "first":first,"rank":f.rank.value,"added":added,
+                "found":f.treasures.found}));
         }
         _ => {}
     }
@@ -716,6 +730,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     }
     run_scripts(f, &frame, &models);
     update_prizes(f, &frame);
+    treasure::update(f);
     f.last_matrix = Some(frame.matrix);
     // The enemy shots (FUN_14023d8d0) and their hits on the ship
     // (FUN_14021ee20 -> FUN_1401ff340).
@@ -831,7 +846,12 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     // is spent [I].
     let mut hits = Vec::new();
     {
-        let Flight { shots, script, .. } = &mut *f;
+        let Flight {
+            shots,
+            script,
+            tick,
+            ..
+        } = &mut *f;
         shots.retain(|s| {
             let at = in_frame(&frame.matrix, s.position);
             match script.shot(at, HIT_REACH, s.damage) {
@@ -842,13 +862,33 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
                 None => true,
             }
         });
+        // [Tour aid] KH2RW_GUMMI_TREASURE_SHOT=<ticks>: every so many ticks
+        // a shot of 1e6 damage at each enemy carrying a treasure, so an
+        // unattended flight drops them.
+        if visual::env::var("KH2RW_GUMMI_TREASURE_SHOT")
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .is_some_and(|n| n > 0 && tick.is_multiple_of(n))
+        {
+            let carriers: Vec<[f32; 3]> = script
+                .enemies
+                .iter()
+                .filter(|e| !e.destroyed() && !e.gone)
+                .filter(|e| gummi::treasure::carried(&e.params) != 0)
+                .map(|e| e.position)
+                .collect();
+            hits.extend(
+                carriers
+                    .into_iter()
+                    .filter_map(|at| script.shot(at, 1., 1_000_000)),
+            );
+        }
     }
     for (enemy, destroyed) in hits {
         let tick = f.tick;
         // FUN_140214350 (killed): unless obj+0x470 bit 9, the destroy;
         // unless bit 11, the reward (the result's count, the ship's share,
-        // FUN_1402144f0's body) and the prizes (FUN_140214570; obj+0x21c's
-        // prize table is not kept).
+        // FUN_1402144f0's body) and a carried treasure (obj+0x21c) the save
+        // lacks, or else the prizes (FUN_140214570).
         if destroyed {
             let flags = f
                 .scripted
@@ -859,7 +899,9 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
                 f.rewards += 1;
                 let object = f.script.enemies[enemy].object;
                 score_destroyed(f, object);
-                if let Some(r) = f.enemy_records.get(&object) {
+                if !treasure::drop(f, enemy)
+                    && let Some(r) = f.enemy_records.get(&object)
+                {
                     let (kind0, kind2) = (r[0xd], r[0xe]);
                     f.log.push(serde_json::json!({"event":"gummi_enemy_prizes",
                         "tick":tick,"enemy":enemy,"kind0":kind0,"kind2":kind2,
@@ -1046,6 +1088,11 @@ fn finish(
             u8::from(flight.rank.up),
             result_end(&flight)
         ));
+        if !flight.treasures.found.is_empty() {
+            args.push("--gummi-found".into());
+            let bits: Vec<String> = flight.treasures.found.iter().map(u32::to_string).collect();
+            args.push(bits.join(","));
+        }
         crate::save_files::start_next(args);
     }
     exit.write(AppExit::Success);
@@ -1226,6 +1273,21 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         enemy_param.len()
     );
     let programs = enemy_programs(&mut library, &stage);
+    // The spawn slots whose enemy carries a treasure (obj+0x21c).
+    let carriers: Vec<(usize, usize, u32)> = stage
+        .spawn_groups()
+        .iter()
+        .enumerate()
+        .flat_map(|(g, group)| {
+            group
+                .params
+                .iter()
+                .enumerate()
+                .map(move |(k, p)| (g, k, gummi::treasure::carried(p)))
+        })
+        .filter(|c| c.2 != 0)
+        .collect();
+    eprintln!("Gummi treasures carried (group, slot, place): {carriers:?}");
     // FUN_1401fb8b0 -> FUN_14052e5d0: the ship's HP from its blueprint.
     let ship_hp = (|| -> Option<i32> {
         let plans = library.read("gumimenu/planset.bin").ok()?;
@@ -1280,9 +1342,26 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         gummi::record::route_missions(save.bytes(), route)[usize::from(ex)][usize::from(level - 1)]
     });
     let rank_skip = saved.is_some_and(|m| m.level == 1 && !m.cleared);
+    // FUN_140208240's table: the treasures enemies may carry.
+    let treasures = library
+        .read("gumibattle/treasure.bin")
+        .ok()
+        .and_then(|b| data::gummi_table::read_treasure(&b))
+        .map(|table| {
+            treasure::Treasures::new(
+                &table,
+                (route, level, ex),
+                save_image.as_ref().map(|s| s.bytes()),
+            )
+        })
+        .unwrap_or_default();
     eprintln!(
         "Gummi rank: row {:?}, skipped {rank_skip}",
         rank_row.as_ref().map(|r| (r.kind, r.thresholds))
+    );
+    eprintln!(
+        "Gummi treasures placed (place, bit, saved): {:?}",
+        treasures.placed()
     );
     let mut scripted_ids: Vec<_> = programs.keys().copied().collect();
     scripted_ids.sort_unstable();
@@ -1375,6 +1454,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 prize_rng: gummi::prize::Lcg::default(),
                 prize_spawns: Vec::new(),
                 medals: 0,
+                treasures,
                 medal: gummi::medal::Medals::default(),
                 score: gummi::score::Score::default(),
                 rank: Rank {
@@ -1680,6 +1760,18 @@ fn script_events(f: &mut Flight, enemy: usize, events: Vec<gummi::script::Event>
                 queue_prizes(f, enemy, kind0, kind2);
                 serde_json::json!({"event":"gummi_enemy_prizes","tick":tick,"enemy":enemy,
                     "kind0":kind0,"kind2":kind2})
+            }
+            gummi::script::Event::Treasure {
+                carried,
+                kind0,
+                kind2,
+            } => {
+                let dropped = treasure::drop(f, enemy);
+                if !dropped {
+                    queue_prizes(f, enemy, kind0, kind2);
+                }
+                serde_json::json!({"event":"gummi_enemy_treasure","tick":tick,"enemy":enemy,
+                    "carried":carried,"dropped":dropped,"kind0":kind0,"kind2":kind2})
             }
             gummi::script::Event::Sound { id, position } => {
                 if let Ok(id) = u32::try_from(id) {

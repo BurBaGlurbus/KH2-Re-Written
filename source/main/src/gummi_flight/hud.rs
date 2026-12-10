@@ -5,6 +5,7 @@ use super::{Flight, destroyed_count};
 use bevy::prelude::*;
 use data::{path_lookup::Library, probe_source::ProbeSource};
 use visual::gummi_hud::{FlightHud, Numbers};
+use visual::gummi_item_window::ItemWindow;
 use visual::gummi_result::{ResultEvent, ResultInput, ResultPanel};
 use visual::gummi_treasure::{Entry, TreasureList};
 use visual::menu_screen::Menu2ld;
@@ -38,10 +39,18 @@ pub struct Hud {
     treasure: Option<TreasureList>,
     icons: Option<visual::hud::SystemFont>,
     icon_sheet: Option<usize>,
+    /// Every row of the list by its bit, and the item window
+    /// (FUN_140233580) a treasure picked up opens.
+    by_bit: Vec<(u32, Entry)>,
+    item_window: ItemWindow,
 }
 
 /// The box's label (FUN_140238500).
 const TREASURE_LABEL: u32 = 0x184b;
+
+/// The list's label, its left panel's rows, the rank prizes, and every
+/// row by its bit.
+type Entries = (Vec<u8>, Vec<Entry>, [Option<Entry>; 6], Vec<(u32, Entry)>);
 
 /// `gumibattle/treasure.bin` for this route and level as the list shows it
 /// (FUN_140208240, FUN_1402082e0 with 0x1405b5550's slots 6, 5, .. 0), with
@@ -49,7 +58,8 @@ const TREASURE_LABEL: u32 = 0x184b;
 /// FUN_140209340) from `msg/us/gumi.bar` and its bit in the handed-over save
 /// (DAT_1409ba810). Returns the box's label, the left list (the first
 /// clear's prize, then the treasures by place) and the prizes by
-/// FUN_1402082e0's argument 1..=6. [I] The route byte is the flight's route
+/// FUN_1402082e0's argument 1..=6, and every row by its bit (the item
+/// window's text). [I] The route byte is the flight's route
 /// less one, as rank.bin's.
 fn treasure_entries(
     source: &ProbeSource,
@@ -58,7 +68,7 @@ fn treasure_entries(
     level: u8,
     ex: bool,
     save: Option<&[u8]>,
-) -> (Vec<u8>, Vec<Entry>, [Option<Entry>; 6]) {
+) -> Entries {
     use data::gummi_table::{read_items, read_treasure};
     let table = library
         .read("gumibattle/treasure.bin")
@@ -111,9 +121,18 @@ fn treasure_entries(
         k += 2;
         e
     };
+    let bits: Vec<u32> = left
+        .iter()
+        .chain(right.iter().flatten())
+        .map(|t| t.bit)
+        .collect();
     let left: Vec<Entry> = left.into_iter().map(&mut entry).collect();
     let right = right.map(|t| t.map(&mut entry));
-    (text(0), left, right)
+    let by_bit = bits
+        .into_iter()
+        .zip(left.iter().chain(right.iter().flatten()).cloned())
+        .collect();
+    (text(0), left, right, by_bit)
 }
 
 pub fn load(
@@ -124,7 +143,7 @@ pub fn load(
     ex: bool,
     save: Option<&[u8]>,
 ) -> Hud {
-    let (treasure_label, treasures, prizes) =
+    let (treasure_label, treasures, prizes, by_bit) =
         treasure_entries(source, library, route, level, ex, save);
     let menu = library
         .find(SPRITES)
@@ -163,6 +182,7 @@ pub fn load(
             treasures,
             prizes,
             icons,
+            by_bit,
             ..Hud::default()
         },
         Err(e) => {
@@ -186,12 +206,28 @@ pub fn window_tick(mut flight: ResMut<Flight>, mut hud: ResMut<Hud>) {
         treasures,
         prizes,
         treasure,
+        by_bit,
+        item_window,
         ..
     } = &mut *hud;
     let Some(menu) = menu.as_ref() else {
         return;
     };
     let seqs = &menu.layout.sequences;
+    // FUN_140208cd0's state 3: FUN_140233820 on the treasure picked up.
+    for (bit, item) in std::mem::take(&mut f.treasures.picked) {
+        let e = by_bit.iter().find(|(b, _)| *b == bit).map(|(_, e)| e);
+        item_window.open(
+            gummi::treasure::Notice::Treasure,
+            e.map_or_else(Vec::new, |e| e.icon.clone()),
+            e.map_or_else(Vec::new, |e| e.name.clone()),
+        );
+        f.log.push(
+            serde_json::json!({"event":"gummi_item_window","tick":f.tick,
+            "bit":bit,"item":item,"named":e.is_some()}),
+        );
+    }
+    item_window.tick(seqs, 1.);
     if f.window && !*window_shown {
         *window_shown = true;
         let saved = f.saved.unwrap_or_default();
@@ -399,12 +435,16 @@ pub fn window_draw(
         treasure,
         icons,
         icon_sheet,
+        item_window,
         ..
     } = &mut *hud;
     let Some(menu) = menu.as_mut() else {
         return;
     };
-    if window.is_none() && !treasure.as_ref().is_some_and(TreasureList::is_open) {
+    if window.is_none()
+        && !treasure.as_ref().is_some_and(TreasureList::is_open)
+        && !item_window.is_open()
+    {
         return;
     }
     let sheets = upload(sheets, menu, &mut frame, &mut images);
@@ -434,7 +474,8 @@ pub fn window_draw(
     let parts = window
         .iter()
         .flat_map(|w| w.draw(seqs, &text_font))
-        .chain(treasure.iter().flat_map(|t| t.draw(seqs, &text_font)));
+        .chain(treasure.iter().flat_map(|t| t.draw(seqs, &text_font)))
+        .chain(item_window.draw(seqs, &text_font));
     for (sheet, quads) in parts {
         let to = match sheet {
             Sheet::Image(k) => sheets.get(k).copied().flatten(),

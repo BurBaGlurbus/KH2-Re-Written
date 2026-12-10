@@ -320,6 +320,9 @@ struct WorldMap {
     /// failed, the game-over list; 2, 3 and 4 are the pause menu's Retry,
     /// Gummi Menu and World Map).
     gummi_return: Option<[u32; 9]>,
+    /// `--gummi-found <bit>,...`: the treasures that flight found, for the
+    /// save write (FUN_1402080f0).
+    gummi_found: Vec<u32>,
     /// The install, the manifest and this map's other arguments, which a
     /// flight hands back.
     launch: (PathBuf, PathBuf, Vec<String>),

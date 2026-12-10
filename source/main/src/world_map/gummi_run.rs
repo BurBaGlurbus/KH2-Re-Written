@@ -3,11 +3,14 @@
 
 use super::*;
 
-/// The result's save write (FUN_140210730 state 4): the unlocks
+/// The result's save write (FUN_140210730 state 4): the treasures the
+/// flight found (FUN_1402080f0: each one's bit), the unlocks
 /// (FUN_140209b50) on the save as it was, then on decide the record write
 /// (FUN_140209750) with the treasure share (FUN_1402083d0), into the loaded
-/// save and the image the field starts from. [Not built] The prizes, so no
-/// treasure bit changes here; the route panel keeps the records it loaded.
+/// save and the image the field starts from. [Not built] FUN_1402080f0's
+/// gift of item 0x58 once every treasure is found, the found items
+/// themselves (FUN_140209290) and the prizes; the route panel keeps the
+/// records it loaded.
 pub(super) fn gummi_save_write(
     wm: &mut WorldMap,
     data: &visual::gummi_menu::GummiData,
@@ -23,7 +26,15 @@ pub(super) fn gummi_save_write(
         .iter_mut()
         .chain(wm.field.as_mut().map(|f| &mut f.image));
     let mut log = None;
+    let found = std::mem::take(&mut wm.gummi_found);
     for image in images {
+        for &bit in &found {
+            let at = ::gummi::record::TREASURE_BITS + (bit as usize >> 5) * 4;
+            if let Some(w) = image.bytes().get(at..at + 4) {
+                let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]) | 1 << (bit & 31);
+                image.set_slice(at, &w.to_le_bytes());
+            }
+        }
         let Some(mut records) = ::gummi::read_records(image.bytes()) else {
             continue;
         };
@@ -47,7 +58,7 @@ pub(super) fn gummi_save_write(
         wm.log.push(
             serde_json::json!({"event":"gummi_save_write","tick":wm.tick,
             "route":route,"level":level,"ex":ex,"unlocked":format!("{unlocked:?}"),
-            "record":format!("{record:?}"),"share":share}),
+            "record":format!("{record:?}"),"share":share,"found":found}),
         );
     }
 }

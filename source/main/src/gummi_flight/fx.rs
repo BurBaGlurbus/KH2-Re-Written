@@ -52,6 +52,9 @@ const SHIP_HIT_HANDLES: u64 = 0x3_0000_0000;
 /// ship (FUN_1402102b0) until it is freed.
 const OPENING_HANDLE: u64 = 6;
 const FLASH_HANDLES: u64 = 0x2_0000_0000;
+/// A treasure in flight's element (0x29 or 0x2a) under `TREASURE_HANDLES` +
+/// its number.
+const TREASURE_HANDLES: u64 = 0x4_0000_0000;
 
 /// The pools that hand one element a list (FUN_14021ea80, FUN_14021f7c0,
 /// FUN_1402209c0): the kind, its handle and the list's length.
@@ -96,6 +99,8 @@ pub struct FlightFx {
     /// their element's own transform.
     ship_hits: u64,
     ship_hit_live: Vec<(u64, ::effect::math::Mat)>,
+    /// The treasures whose element runs (their numbers).
+    treasures: Vec<u64>,
 }
 
 /// An element of the container by category (FUN_1402c6730).
@@ -185,6 +190,7 @@ pub fn tick(mut flight: ResMut<Flight>, mut fx: ResMut<Effects>, mut ffx: ResMut
     shots(f, &mut fx, &mut ffx, &mut step, &matrix);
     goal(f, &mut fx, &ffx, &mut step, &matrix);
     ship_hit(f, &mut fx, &mut ffx, &mut step, &matrix);
+    treasures(f, &mut fx, &mut ffx, &mut step, &matrix);
     let FlightFx { prizes, rng, .. } = &mut *ffx;
     if let Some((dpd, sprites, mask)) = prizes.as_ref() {
         let mut order: Vec<usize> = (0..f.prizes.len()).collect();
@@ -445,6 +451,60 @@ fn ship_hit(
             }
             None => false,
         });
+}
+
+/// FUN_140208cd0's effect: state 0 starts the row's element
+/// ([`gummi::treasure::effect_element`]); each frame it is drawn at the
+/// treasure's place through the rail frame (FUN_1401e8140) at the
+/// treasure's size. [I] Its turn is the rail frame's, as the goal's; it is
+/// stopped when the treasure is done.
+fn treasures(
+    f: &mut Flight,
+    fx: &mut Effects,
+    ffx: &mut FlightFx,
+    step: &mut Step,
+    matrix: &gummi::rail::Matrix,
+) {
+    let Some(pax) = ffx.pax.clone() else {
+        return;
+    };
+    let live: Vec<(u64, u16, [f32; 3], f32)> = f
+        .treasures
+        .flying
+        .iter()
+        .map(|t| {
+            let element = gummi::treasure::effect_element(t.row.flag);
+            (t.serial, element, t.item.at, t.item.scale)
+        })
+        .collect();
+    for &n in &ffx.treasures {
+        if !live.iter().any(|l| l.0 == n) {
+            fx.stop(TREASURE_HANDLES + n, step);
+        }
+    }
+    ffx.treasures.retain(|n| live.iter().any(|l| l.0 == *n));
+    for (n, id, at, s) in live {
+        let handle = TREASURE_HANDLES + n;
+        if !ffx.treasures.contains(&n) {
+            ffx.treasures.push(n);
+            fx.start(
+                handle,
+                &pax,
+                Start::Object { actor: 0, id },
+                |_: usize, _: i16| None,
+                step,
+            );
+        }
+        if let Some(i) = fx.instance_mut(handle) {
+            let mut m = ::effect::math::IDENTITY;
+            for (row, axis) in m.iter_mut().zip(matrix).take(3) {
+                *row = [axis[0] * s, axis[1] * s, axis[2] * s, 0.];
+            }
+            let p = in_frame(matrix, at);
+            m[3] = [p[0], p[1], p[2], 1.];
+            i.world = m;
+        }
+    }
 }
 
 /// The looks the pooled lists' draws stepped (frame, cleared alpha), back

@@ -24,6 +24,7 @@ pub mod gauge;
 pub mod glow;
 pub mod gpu_passes;
 pub mod gummi_hud;
+pub mod gummi_item_window;
 pub mod gummi_list;
 pub mod gummi_menu;
 pub mod gummi_pause;

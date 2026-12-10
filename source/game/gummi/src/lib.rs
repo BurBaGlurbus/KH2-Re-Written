@@ -13,6 +13,7 @@ pub mod rules;
 pub mod score;
 pub mod script;
 pub mod ship;
+pub mod treasure;
 
 pub use record::{
     Mission, RECORD_BYTES, RECORD_COUNT, RECORDS, obtained, read_records, record_index,

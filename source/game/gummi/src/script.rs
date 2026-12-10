@@ -301,6 +301,13 @@ pub enum Event {
         kind0: u8,
         kind2: u8,
     },
+    /// 3:166: a carried treasure (obj+0x21c) drops: the treasure, or the
+    /// prizes of 3:135 when the save has it (FUN_1402146a0).
+    Treasure {
+        carried: u32,
+        kind0: u8,
+        kind2: u8,
+    },
 }
 
 /// One enemy's running script.
@@ -1035,12 +1042,26 @@ impl Calls<'_, '_> {
                     });
                 }
             }
-            // FUN_1402288a0 -> FUN_1402146a0: with obj+0x21c set, a prize
-            // table's drop (FUN_140208240) or 3:135's. [U] obj+0x21c is not
-            // kept (answered 0 by 3:167), so nothing drops here.
-            166 => {}
-            // FUN_1402288c0 -> FUN_140214d20: obj+0x21c != 0. [U] Not kept.
-            167 => args[0] = Slot::int(0),
+            // FUN_1402288a0 -> FUN_1402146a0: unless obj+0x470 bit 11, a
+            // carried treasure (obj+0x21c, the spawn block's +0x1c) drops:
+            // its treasure.bin row's (FUN_140208240), or 3:135's prizes when
+            // the save has it. Nothing without one.
+            166 => {
+                let carried = crate::treasure::carried(&self.frame.enemy.params);
+                if self.state.flags_470 & 0x800 == 0 && carried != 0 {
+                    let (kind0, kind2) = self.frame.record.map_or((0, 0), |r| (r[0xd], r[0xe]));
+                    self.events.push(Event::Treasure {
+                        carried,
+                        kind0,
+                        kind2,
+                    });
+                }
+            }
+            // FUN_1402288c0 -> FUN_140214d20: obj+0x21c != 0.
+            167 => {
+                let carried = crate::treasure::carried(&self.frame.enemy.params);
+                args[0] = Slot::int(i32::from(carried != 0));
+            }
             // FUN_140227520 -> FUN_1401e63c0: obj+0x3dc = -1 / v.
             113 => self.state.rate_3dc = -1. / float(args[1]),
             // FUN_1401e7240: obj+0x48 scaled by 0.

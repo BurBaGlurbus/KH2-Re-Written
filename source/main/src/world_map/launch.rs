@@ -35,6 +35,7 @@ struct MapOptions {
     load_image_path: Option<PathBuf>,
     save_dump: Option<PathBuf>,
     gummi_return: Option<[u32; 9]>,
+    gummi_found: Vec<u32>,
     launch: Vec<String>,
 }
 
@@ -59,12 +60,13 @@ fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
     let mut load_image_path: Option<PathBuf> = None;
     let mut save_dump: Option<PathBuf> = None;
     let mut gummi_return: Option<[u32; 9]> = None;
+    let mut gummi_found: Vec<u32> = Vec::new();
     // The arguments a flight hands back: all but the save and the result.
     let mut launch = Vec::new();
     {
         let mut it = args[2..].iter().map(|a| a.to_string_lossy().into_owned());
         while let Some(a) = it.next() {
-            if a == "--load-image" || a == "--gummi-result" {
+            if a == "--load-image" || a == "--gummi-result" || a == "--gummi-found" {
                 it.next();
             } else {
                 launch.push(a);
@@ -128,6 +130,12 @@ fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
                     .collect::<std::result::Result<_, _>>()?;
                 gummi_return = Some(std::array::from_fn(|k| n.get(k).copied().unwrap_or(0)));
             }
+            // The treasure bits a flight found (its DAT_140af5330 list).
+            Some("--gummi-found") => {
+                for b in value()?.split(',').filter(|b| !b.trim().is_empty()) {
+                    gummi_found.push(b.trim().parse()?);
+                }
+            }
             // World-event bits to mark seen (FUN_1403deab0), as a save would
             // hold them.
             Some("--seen") => {
@@ -187,6 +195,7 @@ fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
         load_image_path,
         save_dump,
         gummi_return,
+        gummi_found,
         launch,
     })
 }
@@ -215,6 +224,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         load_image_path,
         save_dump,
         gummi_return,
+        gummi_found,
         launch,
     } = parse_map_options(&args)?;
     let sandbox = crate::sandbox::on();
@@ -520,6 +530,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         flight: None,
         reenter: None,
         gummi_return,
+        gummi_found,
         launch: (args[0].clone(), args[1].clone(), launch),
         jump: None,
         commands,
