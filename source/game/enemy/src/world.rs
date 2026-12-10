@@ -1484,6 +1484,10 @@ pub struct World {
     pub hit_mark: [[f32; 4]; 2],
     /// DAT_142a11400 bits scripts set (see [`status`]).
     pub status: u32,
+    /// `command_cage_on` / `_off` (FUN_1403ab690 / FUN_1403ab4a0): the
+    /// battle state DAT_142a11404 is held at 2, which FUN_1403ab4a0 leaves
+    /// alone, until the cage is off (HB16_MS404B/C on their edge zone).
+    pub command_cage: bool,
     /// `unit_enable` / `unit_disable` calls in order: (spawn point id,
     /// enabled). The host applies them to its area's point table
     /// (FUN_140431000 / FUN_140430ff0 clear or set bit 0 of the first
@@ -1621,6 +1625,7 @@ impl Default for World {
             engine_rng: Lcg::default(),
             hit_mark: [[0.; 4]; 2],
             status: 0,
+            command_cage: false,
             unit_requests: Vec::new(),
             ring_counter: 0,
             crt_seed: 1,
@@ -2512,7 +2517,14 @@ impl Ctx<'_> {
                 && let Some((ranges, state)) = self.env.player_motion_ranges()
             {
                 let flags = &mut proxy.sys.motion.flags;
-                flags.ranges = ranges;
+                flags.ranges = ranges & 0xf;
+                // Range 0x15 (bit 4): +0x18c bit 18, during which a thread
+                // hooked to him waits (FUN_1403d7280).
+                if ranges & 0x10 != 0 {
+                    flags.word |= 0x4_0000;
+                } else {
+                    flags.word &= !0x4_0000;
+                }
                 match state {
                     Some(v) => {
                         flags.word |= 0x20_0000;

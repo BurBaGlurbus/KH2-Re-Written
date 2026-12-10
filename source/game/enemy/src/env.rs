@@ -460,7 +460,8 @@ pub trait Env {
         None
     }
     /// Sora's motion as his own clip has it this tick, when the host plays
-    /// him: the range 0x10..=0x13 bits (ctl+0x154) and the value of a range
+    /// him: the range 0x10..=0x13 bits (ctl+0x154), range 0x15 as bit 4
+    /// (+0x18c bit 18), and the value of a range
     /// 0x1a (+0x18c bit 21 with +0x638).
     fn player_motion_ranges(&self) -> Option<(u8, Option<u16>)> {
         None

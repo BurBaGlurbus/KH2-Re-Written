@@ -108,6 +108,8 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 26) => area_battle_set,
         (1, 310) => obj_get_weight,
         (1, 317) => no_gameover,
+        (1, 117) => command_cage_on,
+        (1, 118) => command_cage_off,
         (1, 268) => action_lightcycle,
         (6, 62) => carpet_idle,
         (1, 278) => scatter_prize,
@@ -925,6 +927,21 @@ fn obj_get_weight(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Res
     let id = ctx.sys_of_ai(m, args[0].value)?;
     let weight = ctx.object(id)?.sys.entry_weight;
     args[0] = Slot::float(weight);
+    Ok(())
+}
+
+/// 1:117 FUN_1403ab690: the command cage. FUN_1403ad610(6) and the battle
+/// state DAT_142a11404 = 2, which FUN_1403ab4a0 then keeps. [U] What
+/// FUN_1403ad610's request 6 does is not traced.
+fn command_cage_on(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Result<(), Fault> {
+    ctx.world.command_cage = true;
+    Ok(())
+}
+
+/// 1:118 FUN_1403ab4a0 (after FUN_1403ad5e0(6)): the battle state is
+/// worked out again from the enemies near Sora, as every frame.
+fn command_cage_off(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Result<(), Fault> {
+    ctx.world.command_cage = false;
     Ok(())
 }
 

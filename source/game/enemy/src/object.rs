@@ -592,6 +592,15 @@ impl Object {
             {
                 continue;
             }
+            // FUN_1403d7280: a hook waits while its holder's motion holds
+            // range 0x15 (+0x18c bit 18): F_TR030's Freeze lets Sora's
+            // capture reach its marks before the hook's own wait starts.
+            if let Some(holder) = t.hooked
+                && self.holder_word(world, env, holder) & 0x4_0000 != 0
+            {
+                kept.push(t);
+                continue;
+            }
             run_thread(world, env, self, &mut t.thread);
             if !t.thread.finished() {
                 kept.push(t);
@@ -602,6 +611,35 @@ impl Object {
         // Threads the steps started come after the old ones.
         kept.append(&mut self.threads);
         self.threads = kept;
+    }
+
+    /// The +0x18c word of a hook's holder; for Sora his own clip's range
+    /// 0x15 this tick (his stand-in is refreshed only when a script reads
+    /// him, and a held hook does not).
+    fn holder_word(&self, world: &World, env: &dyn Env, holder: ObjId) -> u32 {
+        if holder == self.id {
+            return self.sys.motion.flags.word;
+        }
+        if holder == crate::world::PLAYER_OBJECT {
+            return match env.player_motion_ranges() {
+                Some((ranges, _)) if !world.player_scripted => {
+                    if ranges & 0x10 != 0 {
+                        0x4_0000
+                    } else {
+                        0
+                    }
+                }
+                _ => world
+                    .player_proxy
+                    .as_ref()
+                    .map_or(0, |o| o.sys.motion.flags.word),
+            };
+        }
+        world
+            .objects
+            .get(holder as usize)
+            .and_then(|o| o.as_ref())
+            .map_or(0, |o| o.sys.motion.flags.word)
     }
 
     fn hook_of(&self, world: &World, holder: ObjId) -> Option<u32> {

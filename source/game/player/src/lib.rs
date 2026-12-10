@@ -180,8 +180,9 @@ pub struct Clip {
     /// a reaction command every tick), 25 and 26: (start, end, id, first
     /// parameter) (FUN_14040d810).
     pub windows: Vec<(u32, u32, u8, i16)>,
-    /// Frame trigger 9: a one-frame script mark (ctl+0x155 bit 0).
-    pub marks: Vec<u32>,
+    /// Frame triggers 9..=0xc: one-frame script marks (ctl+0x155 bits
+    /// 0..3, `obj_motion_check_trigger` pulses 1..4): frame and bit.
+    pub marks: Vec<(u32, u8)>,
     /// Frame trigger 14: a battle voice (`vtbl` row n of the character).
     pub voices: Vec<(u32, i16)>,
     /// Frame trigger 2: a footstep (first parameter p0, which selects the
@@ -1145,14 +1146,16 @@ impl Player {
 
     /// Range triggers 0x10..=0x13 on the current frame as bits 0..=3: the
     /// motion's script window bits (ctl+0x154) that
-    /// `trap_obj_motion_check_range` reads (FUN_14042d1e0).
+    /// `trap_obj_motion_check_range` reads (FUN_14042d1e0); bit 4 range
+    /// 0x15 (+0x18c bit 18, which holds a thread hooked to him).
     pub fn script_ranges(&self, clips: &Clips) -> u8 {
         let frame = self.motion_frame(clips);
         self.clip(clips)
             .windows
             .iter()
-            .filter(|w| (16..=19).contains(&w.2) && (w.0..=w.1).contains(&frame))
-            .fold(0, |bits, w| bits | 1 << (w.2 - 16))
+            .filter(|w| (16..=19).contains(&w.2) || w.2 == 21)
+            .filter(|w| (w.0..=w.1).contains(&frame))
+            .fold(0, |bits, w| bits | 1 << (w.2 - 16).min(4))
     }
 
     /// Motion range 13 on the current frame (+0x18c bit 15): an object

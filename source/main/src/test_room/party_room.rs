@@ -2152,6 +2152,7 @@ pub fn tick(game: &mut Game, tick: u64) {
             },
         drive,
         items,
+        mission_state,
         ..
     } = game;
     let struck_last = std::mem::take(party_struck);
@@ -2174,6 +2175,10 @@ pub fn tick(game: &mut Game, tick: u64) {
             d.x.hypot(d.z) < BATTLE_RANGE
         });
     party_battle.update(wanted);
+    // A command cage holds the battle state (DAT_142a11404 = 2).
+    if mission_state.command_cage {
+        party_battle.on = true;
+    }
     let battle = party_battle.on;
     let system_pax = drive.as_ref().and_then(|d| d.src.system_pax.clone());
     let body = player::Body {

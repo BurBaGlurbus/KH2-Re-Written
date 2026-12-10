@@ -744,6 +744,76 @@ pub fn tick(
             );
         }
     }
+    // `KH2RW_TOUR_GOTO=<tick>:<point>[,..]` [Tour aid]: an unattended run
+    // walks nowhere, so at each tick Sora is put at the centre of that area
+    // point's first zone, and those who follow him come after (Minnie in
+    // DC02_MS100 offers her Finish only inside zone tag 417).
+    if let Some(v) = visual::env::var("KH2RW_TOUR_GOTO") {
+        for one in v.split(',') {
+            let n: Vec<u64> = one
+                .split(':')
+                .filter_map(|p| p.trim().parse().ok())
+                .collect();
+            if n.len() != 2 || n[0] != tick {
+                continue;
+            }
+            let centre = area
+                .current
+                .state
+                .objects
+                .iter()
+                .find(|o| u64::from(o.point.id) == n[1])
+                .and_then(|o| o.zones.first().map(|z| z.center));
+            if let Some([x, y, z]) = centre {
+                let to = [x, -y, -z];
+                game.sora.player.position = to;
+                game.event(serde_json::json!({"event":"tour_goto","tick":tick,
+                    "point":n[1],"to":to,"authored_debug_placement":true}));
+            }
+        }
+    }
+    // `KH2RW_TOUR_LEAD=<model>:<point>:<step>:<every>` [Tour aid]: an escort
+    // the player leads. Every `every` ticks Sora stands `step` units from
+    // the first actor of that model toward the centre of that point's first
+    // zone (at the centre once it is nearer), as a player walks ahead and
+    // waits for the one he calls (Minnie's Call Over reaches 2000 and is
+    // off within 300 of her, DC02_MS100).
+    if let Some(v) = visual::env::var("KH2RW_TOUR_LEAD") {
+        let n: Vec<&str> = v.split(':').collect();
+        let num = |i: usize| n.get(i).and_then(|t| t.trim().parse::<f32>().ok());
+        if let (Some(model), Some(point), Some(step), Some(every)) =
+            (n.first(), num(1), num(2), num(3))
+            && every >= 1.
+            && tick.is_multiple_of(every as u64)
+        {
+            let centre = area
+                .current
+                .state
+                .objects
+                .iter()
+                .find(|o| f32::from(o.point.id) == point)
+                .and_then(|o| o.zones.first().map(|z| z.center));
+            let led = gallery.actors.iter().find_map(|a| {
+                (gallery.catalog.entries[a.entry].model_name == *model)
+                    .then(|| a.battle.as_ref().map(|b| b.brain.position()))
+                    .flatten()
+            });
+            if let (Some([x, y, z]), Some(from)) = (centre, led) {
+                let goal = Vec3::new(x, -y, -z);
+                let from = Vec3::from_array(from);
+                let way = goal - from;
+                let to = if way.length() <= step {
+                    goal
+                } else {
+                    from + way.normalize() * step
+                };
+                game.sora.player.position = to.to_array();
+                game.event(serde_json::json!({"event":"tour_lead","tick":tick,
+                    "from":from.to_array(),"to":to.to_array(),"left":way.length(),
+                    "authored_debug_placement":true}));
+            }
+        }
+    }
     // [Tour setup] And he goes to the nearest enemy still fighting, so its
     // close-range acts and its reaction commands come up.
     // A ride tour (`KH2RW_TOUR_RIDE`) keeps Sora where it dropped him.

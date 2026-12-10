@@ -1841,12 +1841,16 @@ pub fn tick(
                 super::boss::capture_slot(motion).map_or(u32::from(motion), |s| s as u32),
                 game.sora.player.motion_played_out(&game.clips),
             ));
-            // Frame trigger 9 marks his motion passed this tick (Xigbar's
-            // Warp Snipe capture sends the shot back on one).
+            // Frame triggers 9..=0xc his motion passed this tick, bits 0..3
+            // (Xigbar's Warp Snipe capture sends the shot back on 9;
+            // F_TR030's Freeze capture unlocks the Pit Cell on 10).
             let clip = game.sora.player.clip(&game.clips);
-            a.facts.player_pulses = Some(u8::from(
-                clip.marks.iter().any(|&f| game.sora.player.passed(f)),
-            ));
+            a.facts.player_pulses = Some(
+                clip.marks
+                    .iter()
+                    .filter(|&&(f, _)| game.sora.player.passed(f))
+                    .fold(0u8, |bits, &(_, bit)| bits | 1 << bit),
+            );
             // The final Xemnas's lasers test these (FUN_1403b5650(obj, 1, -1)):
             // Sora's first OBJ shape about his origin, and the first party
             // member's where he stands, in the engine's (x, -y, -z).

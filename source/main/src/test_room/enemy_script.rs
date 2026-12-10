@@ -1455,6 +1455,11 @@ impl ScriptBrain {
         self.world.status
     }
 
+    /// `command_cage_on` holds (DAT_142a11404 = 2).
+    pub fn command_cage(&self) -> bool {
+        self.world.command_cage
+    }
+
     /// The mission's records and counts the host loads and stores.
     pub fn mission_state(&mut self) -> &mut enemy::world::MissionState {
         &mut self.world.mission

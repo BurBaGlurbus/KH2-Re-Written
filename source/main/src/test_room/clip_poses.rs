@@ -339,8 +339,9 @@ pub fn clip_for(
             0 | 1 => clip.actionable.push((start, stop)),
             // Script windows (16..19), reaction offers (20), the partner's
             // command (25), the state (26) and the hold (13, +0x18c bit 15:
-            // what is attached to him with flag 1 stays, FUN_1403b4980).
-            13 | 16..=20 | 25 | 26 => {
+            // what is attached to him with flag 1 stays, FUN_1403b4980) and
+            // 21 (+0x18c bit 18: a thread hooked to him waits, FUN_1403d7280).
+            13 | 16..=21 | 25 | 26 => {
                 let p = record.parameters.first().copied().unwrap_or(0);
                 clip.windows.push((start, stop, record.trigger, p));
             }
@@ -430,7 +431,7 @@ pub fn clip_for(
                 record.parameters.first().copied().unwrap_or(0),
                 record.parameters.get(1).copied().unwrap_or(0),
             )),
-            9 => clip.marks.push(frame),
+            9..=0xc => clip.marks.push((frame, record.trigger - 9)),
             14 => {
                 if let Some(&n) = record.parameters.first() {
                     clip.voices.push((frame, n));

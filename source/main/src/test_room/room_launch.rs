@@ -1035,6 +1035,7 @@ fn start_mission_state() -> super::room_state::MissionState {
         no_gameover: false,
         no_gameover_raised: false,
         pete_curtain: false,
+        command_cage: false,
         choice_wanted: None,
     }
 }

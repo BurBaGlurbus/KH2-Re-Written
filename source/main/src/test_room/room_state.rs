@@ -704,6 +704,9 @@ pub struct MissionState {
     /// DAT_142a11400 bit 20 (`status_close_pete_curtain`) as the mission's
     /// script left it: one of the terms that shut camera mode 6's follow gate.
     pub pete_curtain: bool,
+    /// The command cage the mission's script holds (`command_cage_on`):
+    /// the battle state stays on (DAT_142a11404 = 2).
+    pub command_cage: bool,
     /// A mission's end asked for a mode-8 list (FUN_1403a3540): the
     /// definition and whether the mission was the Coliseum's (kind 0x1e).
     pub choice_wanted: Option<(u16, bool)>,

@@ -864,12 +864,18 @@ impl FormSources {
                 // class 1 like base Sora ("0010"), so a form takes his
                 // captures under the same ids.
                 external: if worn {
-                    // A body of another rig takes the captures made for it.
+                    // A body takes the captures made for its rig: a world's
+                    // Sora (P_EX100_TR and the like, class 1) base Sora's,
+                    // the chests' among them (F_TR030's Freeze plays its
+                    // slot 252 "0010" on Space Paranoids' Sora), and a body
+                    // of another rig its own besides the chests'.
                     let rig = boss::capture_rig(object.weapon_joint);
-                    let mut external = boss::chest_clips();
-                    if rig != boss::capture_rig(1) {
-                        external.extend(boss::rig_captures(rig));
-                    }
+                    let mut external = if rig == boss::capture_rig(1) {
+                        Vec::new()
+                    } else {
+                        boss::chest_clips()
+                    };
+                    external.extend(boss::rig_captures(rig));
                     // Its own party limits' motions (Simba's on the lion).
                     if let Some(limits) = self.worn_limits.get(&object.weapon_joint) {
                         external.extend(limits.iter().cloned());
@@ -2312,6 +2318,10 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
     // in Antiform cannot revert).
     let target = game.versus || battle;
     d.battle.update(target);
+    // A command cage holds the battle state (DAT_142a11404 = 2).
+    if game.mission_state.command_cage {
+        d.battle.on = true;
+    }
     // The party slots (FUN_1403c3270): Donald and Goofy when in the room;
     // a member the form took is unavailable.
     d.real_party = !game.party.is_empty();
