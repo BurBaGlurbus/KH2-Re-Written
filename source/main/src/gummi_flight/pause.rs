@@ -25,16 +25,16 @@ const ADVICE_TEXTS: [u32; 2] = [0x4903, 0x4906];
 /// An Advice Log page's picture as stored: the remaster's picture (bytes,
 /// declared length) and the original IMGD's width, or the original IMGD
 /// when there is no remaster one.
-enum Stored {
+pub(super) enum Stored {
     Hd(Vec<u8>, usize, u16),
     Original(Vec<u8>),
 }
 
 /// A decoded picture: RGBA, size, HD texels per original texel.
-struct Picture {
-    rgba: Vec<u8>,
-    size: [u32; 2],
-    scale: f32,
+pub(super) struct Picture {
+    pub(super) rgba: Vec<u8>,
+    pub(super) size: [u32; 2],
+    pub(super) scale: f32,
 }
 
 #[derive(Resource, Default)]
@@ -54,7 +54,7 @@ pub struct Pause {
 
 /// `gumibattle/advice/us/advice_%03d.imz` (FUN_1402ef430's name) as stored:
 /// the first IMGD's remaster picture, or the IMGD itself.
-fn stored_picture(library: &mut Library, id: u8) -> Option<Stored> {
+pub(super) fn stored_picture(library: &mut Library, id: u8) -> Option<Stored> {
     let name = format!("gumibattle/advice/us/advice_{id:03}.imz");
     let bytes = library.read(&name).ok()?;
     let imgd = data::menu_layout::read_imgz(&bytes)
@@ -76,7 +76,7 @@ fn stored_picture(library: &mut Library, id: u8) -> Option<Stored> {
     }
 }
 
-fn decode(stored: &Stored) -> Option<Picture> {
+pub(super) fn decode(stored: &Stored) -> Option<Picture> {
     match stored {
         Stored::Hd(bytes, length, width) => {
             let d = data::hd_image::decode_hd_image(bytes, *length).ok()?;
@@ -97,7 +97,14 @@ fn decode(stored: &Stored) -> Option<Picture> {
     }
 }
 
-pub fn load(source: &ProbeSource, library: &mut Library) -> Pause {
+/// `save`'s seen-advice bits list their pages (FUN_1402f0e20); `notice`,
+/// the opening's advice, is listed too once it has shown.
+pub fn load(
+    source: &ProbeSource,
+    library: &mut Library,
+    save: Option<&[u8]>,
+    notice: Option<u32>,
+) -> Pause {
     let find = |name: &str| {
         library
             .find(name)
@@ -128,11 +135,13 @@ pub fn load(source: &ProbeSource, library: &mut Library) -> Pause {
                 .unwrap_or_default()
         })
         .collect();
-    // [Not built] DAT_1409ba868's advice bits are not kept: the pages
-    // of kind 0 are listed.
     let pages = library
         .read("gumibattle/advice.bin")
-        .map(|b| visual::gummi_pause::advice_pages(&b, |_| false))
+        .map(|b| {
+            visual::gummi_pause::advice_pages(&b, |id| {
+                notice == Some(id) || save.is_some_and(|s| gummi::advice::seen(s, id))
+            })
+        })
         .unwrap_or_default();
     let pictures = pages
         .iter()

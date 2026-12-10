@@ -15,6 +15,7 @@
 //! The battle mode loads `gumibattle/gm<route><level>.gbx` (FUN_1401f6f70)
 //! and the stage map it names (FUN_1401e7d10), an ordinary map BAR drawn by
 //! the field's room renderer.
+mod advice;
 mod fx;
 mod hud;
 mod pause;
@@ -315,6 +316,10 @@ struct Flight {
     /// The pause menu's settings (DAT_1409ba860 bits 0..2 and the
     /// vibration).
     settings: visual::gummi_pause::Settings,
+    /// The opening's advice notice, and the advice ids seen this flight
+    /// (handed back as `--gummi-advice`).
+    advice: Option<advice::Notice>,
+    advice_seen: Vec<u32>,
     /// The stream's level to set this tick (of its full volume).
     music_level: Option<f32>,
     /// The pause menu's Retry, Gummi Menu or World Map: the flight ends and
@@ -546,7 +551,8 @@ fn opening(f: &mut Flight, skip: bool) {
             f.keyed_sounds
                 .push((goal::OPENING_SOUND, OPENING_SOUND_KEY));
         }
-        OpeningStep::Window => f.window = true,
+        OpeningStep::Window | OpeningStep::NoticeClosed => f.window = true,
+        OpeningStep::Notice => {}
         OpeningStep::Launch => {
             f.window = false;
             f.key_fades.push((OPENING_SOUND_KEY, fade));
@@ -574,6 +580,7 @@ fn opening(f: &mut Flight, skip: bool) {
             f.playing_since = Some(f.tick);
         }
     }
+    advice::step(f, step);
     let (tick, state) = (f.tick, f.opening.state);
     f.log
         .push(serde_json::json!({"event":"gummi_opening","tick":tick,
@@ -622,6 +629,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         held: f.pad.held,
         pressed: f.pad.pressed,
     };
+    advice::tick(f);
     if !f.opening.done() {
         if f.tick.is_multiple_of(60) {
             let (tick, approach) = (f.tick, f.approach);
@@ -634,7 +642,13 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             .and_then(|v| v.trim().parse::<u64>().ok())
             == Some(f.tick);
         f.opening.held = f.treasure_open;
-        opening(f, tour_skip || pad.pressed & gummi::ship::button::FIRE != 0);
+        // [Tour aid] Unattended, Decide closes the advice notice as soon as
+        // the opening takes it.
+        let notice_skip = f.autoplay.is_some() && f.opening.state == 3;
+        opening(
+            f,
+            tour_skip || notice_skip || pad.pressed & gummi::ship::button::FIRE != 0,
+        );
         if let Some(fader) = f.fader.as_mut() {
             f.fade = fader.tick(1.);
         }
@@ -1092,6 +1106,11 @@ fn finish(
         // settings word; they go back with the result.
         args.push("--gummi-settings".into());
         args.push(flight.settings.bits().to_string());
+        if !flight.advice_seen.is_empty() {
+            args.push("--gummi-advice".into());
+            let ids: Vec<String> = flight.advice_seen.iter().map(u32::to_string).collect();
+            args.push(ids.join(","));
+        }
         if !flight.treasures.found.is_empty() {
             args.push("--gummi-found".into());
             let bits: Vec<String> = flight.treasures.found.iter().map(u32::to_string).collect();
@@ -1421,7 +1440,26 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         ex,
         save_image.as_ref().map(|s| s.bytes()),
     );
-    let flight_pause = pause::load(&source, &mut library);
+    let advice = advice::load(
+        &mut library,
+        save_image.as_ref().map(|s| s.bytes()),
+        gummi::advice::Flight {
+            route,
+            level,
+            first: saved.is_none_or(|m| m.level == 1 && !m.cleared),
+        },
+    );
+    let notice_picked = advice.is_some();
+    eprintln!(
+        "Gummi advice notice: {:?}",
+        advice.as_ref().map(|n| (n.record.id, n.record.page))
+    );
+    let flight_pause = pause::load(
+        &source,
+        &mut library,
+        save_image.as_ref().map(|s| s.bytes()),
+        advice.as_ref().map(|n| n.record.id),
+    );
     let autoplaying = autoplay.is_some();
     let (root, manifest) = (args[0].clone(), args[1].clone());
     Ok(crate::host::Part::new(
@@ -1500,7 +1538,10 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 music_go: false,
                 keyed_sounds: Vec::new(),
                 key_fades: Vec::new(),
-                opening: gummi::goal::Opening::default(),
+                opening: gummi::goal::Opening {
+                    notice: notice_picked,
+                    ..Default::default()
+                },
                 approach: None,
                 playing_since: None,
                 window: false,
@@ -1517,6 +1558,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 paused: false,
                 pause_frames: 0,
                 settings,
+                advice,
+                advice_seen: Vec::new(),
                 music_level: None,
                 quit: None,
                 back,
@@ -1556,6 +1599,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                     fx::present,
                     hud::draw,
                     hud::window_draw,
+                    advice::draw,
                     pause::draw,
                     draw_fade,
                     finish,

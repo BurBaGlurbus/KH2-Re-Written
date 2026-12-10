@@ -62,6 +62,7 @@ fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
     let mut gummi_return: Option<[u32; 9]> = None;
     let mut gummi_found: Vec<u32> = Vec::new();
     let mut gummi_settings: Option<u8> = None;
+    let mut gummi_advice: Vec<u32> = Vec::new();
     // The arguments a flight hands back: all but the save and the result.
     let mut launch = Vec::new();
     {
@@ -71,6 +72,7 @@ fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
                 || a == "--gummi-result"
                 || a == "--gummi-found"
                 || a == "--gummi-settings"
+                || a == "--gummi-advice"
             {
                 it.next();
             } else {
@@ -144,6 +146,12 @@ fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
             // The flight's pause settings (DAT_1409ba860 bits 0..2), which
             // FUN_1401e2080 wrote into the save.
             Some("--gummi-settings") => gummi_settings = Some(value()?.trim().parse()?),
+            // The advice a flight's opening showed (FUN_1402c7e70's bits).
+            Some("--gummi-advice") => {
+                for id in value()?.split(',').filter(|b| !b.trim().is_empty()) {
+                    gummi_advice.push(id.trim().parse()?);
+                }
+            }
             // World-event bits to mark seen (FUN_1403deab0), as a save would
             // hold them.
             Some("--seen") => {
@@ -184,9 +192,16 @@ fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
             _ => return Err("unknown world map option".into()),
         }
     }
-    if let (Some(bits), Some(image)) = (gummi_settings, load_image.as_mut()) {
+    if let Some(image) = load_image.as_mut()
+        && (gummi_settings.is_some() || !gummi_advice.is_empty())
+    {
         let mut bytes = image.bytes().to_vec();
-        ::gummi::record::set_settings(&mut bytes, bits);
+        if let Some(bits) = gummi_settings {
+            ::gummi::record::set_settings(&mut bytes, bits);
+        }
+        for &id in &gummi_advice {
+            ::gummi::advice::set_seen(&mut bytes, id);
+        }
         image.set_slice(0, &bytes);
         image.seal();
     }

@@ -23,6 +23,7 @@ pub mod frame_limit;
 pub mod gauge;
 pub mod glow;
 pub mod gpu_passes;
+pub mod gummi_advice_notice;
 pub mod gummi_hud;
 pub mod gummi_item_window;
 pub mod gummi_list;

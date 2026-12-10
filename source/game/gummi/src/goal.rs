@@ -309,6 +309,14 @@ pub enum OpeningStep {
     /// (FUN_140211b70: gb::MENU_RESULT state 1, which shows it while the
     /// ship idles). Launch and Skipped close it (FUN_140211b50: state 9).
     Window,
+    /// State 1 ends with an advice notice picked at state 0 (FUN_140233a40,
+    /// opened by FUN_140211670): it shows (FUN_140211680) and state 3 waits
+    /// for Decide; the timer runs on.
+    Notice,
+    /// State 3's Decide: the notice closes (FUN_140211650), its advice is
+    /// marked seen (FUN_1402c7e70) and the mission window opens as at
+    /// [`OpeningStep::Window`].
+    NoticeClosed,
     /// State 2, [`OPENING_LOOK`] after state 1's own: the first sound fades,
     /// [`LAUNCH_SOUND`] plays, a party voice is picked ([`party_voice`]) and
     /// the effect is released (FUN_1402be8e0).
@@ -330,11 +338,12 @@ pub enum OpeningStep {
 /// FUN_14020ff40 until it returns 0.
 ///
 /// Its timer (+8) counts `dt` after each run and restarts at 0 on each
-/// change but 6's. Decide skips the waits of states 1, 2 and 5 (bit 4 of
-/// FUN_14039b780(0)), at once while there is no notice. [Not built] The
-/// unlock notice of state 3 (FUN_140233a40) and the start banner
-/// (DAT_14072c5e8: shown by state 1's end, closed at the launch); the banner
-/// is taken as never busy.
+/// change but 6's and 1's to 3. Decide skips the waits of states 1, 2 and
+/// 5 (bit 4 of FUN_14039b780(0)), and closes state 3's notice: at once while
+/// there is no notice, else once the run's whole time (+0xc) reaches
+/// [`crate::advice::NOTICE_HOLD`]. [Not built] The start banner
+/// (DAT_14072c5e8: shown by state 1's end, closed at the launch) is taken as
+/// never busy.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Opening {
     /// +0x10.
@@ -343,11 +352,16 @@ pub struct Opening {
     /// The Treasure List is up (FUN_140211b30, the window's +0x169): state 2
     /// waits for Decide instead of launching.
     pub held: bool,
+    /// An advice notice was picked at state 0 (+0x20).
+    pub notice: bool,
+    /// +0xc: every run's time, never restarted.
+    pub total: f32,
 }
 
 impl Opening {
     /// One run of FUN_14020ff40, `dt` ticks after the last.
     pub fn tick(&mut self, dt: f32, skip: bool) -> Option<OpeningStep> {
+        let skip = skip && (!self.notice || crate::advice::NOTICE_HOLD <= self.total);
         let mut step = None;
         let mut restart = true;
         match self.state {
@@ -355,9 +369,18 @@ impl Opening {
                 self.state = 1;
                 step = Some(OpeningStep::Start);
             }
+            1 if (OPENING_LOOK < self.timer || skip) && self.notice => {
+                self.state = 3;
+                restart = false;
+                step = Some(OpeningStep::Notice);
+            }
             1 if OPENING_LOOK < self.timer || skip => {
                 self.state = 2;
                 step = Some(OpeningStep::Window);
+            }
+            3 if skip => {
+                self.state = 2;
+                step = Some(OpeningStep::NoticeClosed);
             }
             2 if OPENING_LOOK < self.timer && !self.held => {
                 self.state = 5;
@@ -385,6 +408,7 @@ impl Opening {
             self.timer = 0.;
         }
         self.timer += dt;
+        self.total += dt;
         step
     }
 
