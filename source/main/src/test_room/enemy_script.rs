@@ -1455,6 +1455,12 @@ impl ScriptBrain {
         self.world.status
     }
 
+    /// The host took this tick's captures of Sora to play them.
+    pub fn take_sora_captures(&mut self) -> Vec<(i32, f32)> {
+        self.world.player_capture_unplayed = false;
+        std::mem::take(&mut self.sora_captures)
+    }
+
     /// `command_cage_on` holds (DAT_142a11404 = 2).
     pub fn command_cage(&self) -> bool {
         self.world.command_cage
@@ -3421,6 +3427,44 @@ impl ScriptBrain {
     pub fn gone(&self) -> bool {
         self.object.sys.gone
     }
+    /// A hook on Sora this object started still runs: the exe keeps it on
+    /// Sora (+0xd48, FUN_1403d76d0) and his update runs it after the object
+    /// is gone (F_TR160's let-go capture after its `obj_leave`).
+    pub fn holds_player_hook(&self) -> bool {
+        self.object
+            .threads
+            .iter()
+            .any(|t| t.hooked == Some(PLAYER_OBJECT))
+    }
+
+    /// A gone object's hooks on Sora, alone (its other threads went with it).
+    pub fn tick_player_hooks(&mut self, room: &RoomWorld, player: Vec3, rng: &mut ScriptRandom) {
+        self.player = player;
+        self.world.rng.0 = rng.0;
+        self.object
+            .threads
+            .retain(|t| t.hooked == Some(PLAYER_OBJECT));
+        let env = BrainEnv {
+            own_collider: self.collider,
+            own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
+            room: Some(room),
+            clips: ClipView {
+                base: &self.clips,
+                captured: &self.captured,
+            },
+            player,
+            player_yaw: self.player_yaw,
+            facts: self.facts,
+            commands: &self.commands,
+            fx: &self.fx,
+        };
+        self.object.tick_threads(&mut self.world, &env);
+        self.drain_events();
+        self.take_player_queue();
+        rng.0 = self.world.rng.0;
+        self.record_faults();
+    }
+
     /// The script's class hide (1:133 / 1:134).
     pub fn hidden(&self) -> bool {
         self.object.sys.hidden

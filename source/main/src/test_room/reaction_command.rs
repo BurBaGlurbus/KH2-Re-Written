@@ -265,6 +265,9 @@ pub struct State {
     /// is still empty, the Items row is the blank command 0x68
     /// (FUN_1403b27c0 in FUN_1403f36c0).
     pub items_locked: bool,
+    /// [Tour aid] Where `KH2RW_TOUR_RC_SHAPE` found Sora before it first
+    /// stood him by a shape.
+    pub aid_home: Option<[f32; 3]>,
 }
 
 impl Default for State {
@@ -288,6 +291,7 @@ impl Default for State {
             input_off: false,
             layers_off: false,
             items_locked: false,
+            aid_home: None,
         }
     }
 }
@@ -723,7 +727,9 @@ pub fn tick(
     // and facing it (FUN_140407de0's facing and cone tests dim a command
     // taken from the centre itself), so `KH2RW_RC_PRESS` takes it again
     // after a use moved the actor or him out of it (BB08's servant: Push,
-    // 53, a few units a push).
+    // 53, a few units a push). Inside the shape with the command shown
+    // dimmed (an idle Sora facing away: F_TR160's Freeze in TR03_MS103) he
+    // is placed and turned the same way.
     // A command the aid took and that its actor's script did not let go of
     // (`obj_idle` on Sora) stays held (mode 8) and outranks the shapes; a
     // player's next request (a step, a swing) would clear it (FUN_1403a89a0),
@@ -738,7 +744,7 @@ pub fn tick(
         state.hold = None;
     }
     if game.unattended.autoplay.is_some()
-        && let Some(commands) = rc_shape_commands()
+        && let Some(shape_commands) = rc_shape_commands()
         && matches!(
             game.sora.player.action,
             player::Action::Idle
@@ -746,7 +752,7 @@ pub fn tick(
                 | player::Action::Run
                 | player::Action::StanceSwitch
         )
-        && let Some(s) = commands.iter().find_map(|&command| {
+        && let Some(s) = shape_commands.iter().find_map(|&command| {
             inputs.shapes.iter().find(|s| {
                 s.command == command
                     && s.owner < SORA
@@ -765,15 +771,45 @@ pub fn tick(
         && {
             let [x, _, z] = game.sora.player.position;
             (x - s.centre[0]).hypot(z - s.centre[2]) > s.radius
+                || state
+                    .offer
+                    .is_some_and(|o| o.command() == s.command && o.candidate.mode == rc::MODE_DIM)
         }
         && let Some(owner) = actors.iter().find(|a| a.id as u32 == s.owner)
     {
         let centre = Vec3::from_array(s.centre);
-        let out = ((centre - owner.position) * Vec3::new(1., 0., 1.)).normalize_or_zero();
-        let at = centre + out * s.radius * 0.6;
+        let flat = Vec3::new(1., 0., 1.);
+        let mut out = ((centre - owner.position) * flat).normalize_or_zero();
+        if out == Vec3::ZERO {
+            // A shape about the actor itself: from the side Sora is on.
+            out = ((Vec3::from_array(game.sora.player.position) - centre) * flat)
+                .normalize_or(Vec3::Z);
+        }
+        // Within the record's reach of the centre too (F_TR160's shape is
+        // 2000 across; past the record's distance the offer is dimmed).
+        let reach = commands
+            .rows
+            .get(&s.command)
+            .map_or(s.radius, |r| match r.distance {
+                0 => s.radius,
+                d => s.radius.min(f32::from(d)),
+            });
+        let at = centre + out * reach * 0.6;
         let floor = player::World::floor(&game.world, at.x, at.z, at.y + 30.).unwrap_or(at.y);
+        state.aid_home.get_or_insert(game.sora.player.position);
         game.sora.player.position = [at.x, floor, at.z];
         game.sora.player.yaw = (-out.x).atan2(-out.z);
+    }
+    // [Tour aid] A place the aid stood him on that does not hold him once
+    // the shape's object goes (F_TR160's beam leaves after its Freeze, its
+    // shape reaching past the arena's edge): falling well below where the
+    // aid found him, he is put back there.
+    if game.unattended.autoplay.is_some()
+        && rc_shape_commands().is_some()
+        && let Some(home) = state.aid_home
+        && game.sora.player.position[1] < home[1] - 500.
+    {
+        game.sora.player.position = home;
     }
     let world = World {
         commands: &commands,

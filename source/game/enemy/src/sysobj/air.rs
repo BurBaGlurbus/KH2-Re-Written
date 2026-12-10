@@ -871,6 +871,13 @@ impl Sysobj {
         }
         // `+0x744` bit 0 from the solve; without a body, the floor within
         // one unit.
+        // A flyer by its objentry (+0x48 bit 3) with no body here does not
+        // leave: the exe gives it the flying body class (1 + that bit), and
+        // the floor-within-a-unit stand-in would drop the ones placed in the
+        // air (Space Paranoids' F_TR160) out of the room. [I]
+        if self.map_body.is_none() && self.entry_fly {
+            return;
+        }
         let on_floor = if self.map_body.is_some() {
             !self.no_floor
         } else {

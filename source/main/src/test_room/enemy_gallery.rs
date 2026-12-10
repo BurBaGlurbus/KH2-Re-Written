@@ -657,6 +657,9 @@ impl EnemyGallery {
             let a = &self.actors[i];
             if (a.spawn_serial == 0 && !a.script_made)
                 || !a.battle.as_ref().is_some_and(|b| b.brain.gone())
+                || a.battle.as_ref().is_some_and(|b| {
+                    matches!(&b.brain, super::enemy_battle::Brain::Script(s) if s.holds_player_hook())
+                })
             {
                 i += 1;
                 continue;

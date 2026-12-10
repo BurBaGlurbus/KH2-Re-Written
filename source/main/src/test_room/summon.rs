@@ -1049,7 +1049,7 @@ pub fn tick(
         }
         // `reraise` captures Sora: motion 252, then idle.
         if s.aside.is_some() {
-            let captures = std::mem::take(&mut a.brain.sora_captures);
+            let captures = a.brain.take_sora_captures();
             let pushed = std::mem::take(&mut a.brain.sora_pushed);
             super::boss::play_on_sora(game, u32::from(TINKER_BELL), &captures, &pushed);
         }

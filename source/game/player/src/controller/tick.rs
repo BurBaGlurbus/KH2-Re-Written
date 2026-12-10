@@ -234,7 +234,12 @@ impl Player {
         if self.armed && !self.battle_flag && (looped || ended) {
             self.armed = false;
         }
+        // A set whose two idles are of one stance (Space Paranoids' Sora has
+        // no battle idle of its own) has no stance to switch to; the test
+        // would start motion 6 again each time it ends. [I]
+        let two_stances = (clips.idle.slot & 3 < 2) != (clips.field_idle.slot & 3 < 2);
         if self.action == Action::Idle
+            && two_stances
             && (self.played_variant < 2) != self.armed
             && self.stance_switch(clips).is_some()
         {

@@ -521,7 +521,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
                 a.set_capture_events(capture_script_events(object));
             }
         }
-        let captures = std::mem::take(&mut a.sora_captures);
+        let captures = a.take_sora_captures();
         let pushed = std::mem::take(&mut a.sora_pushed);
         let presentations = std::mem::take(&mut a.presentations);
         match a.command_image.take() {

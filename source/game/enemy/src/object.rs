@@ -621,6 +621,12 @@ impl Object {
             return self.sys.motion.flags.word;
         }
         if holder == crate::world::PLAYER_OBJECT {
+            // A capture of his the host has not played yet: the exe starts
+            // it at once with its ranges (FUN_1403c8a40), so the hook waits
+            // to read them (F_TR160's Freeze hooks with no wait of its own).
+            if world.player_capture_unplayed {
+                return 0x4_0000;
+            }
             return match env.player_motion_ranges() {
                 Some((ranges, _)) if !world.player_scripted => {
                     if ranges & 0x10 != 0 {

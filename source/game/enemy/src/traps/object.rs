@@ -888,6 +888,9 @@ fn motion_capture(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Res
         *v = victim;
         *b = blend;
     }
+    if victim == crate::world::PLAYER_OBJECT {
+        ctx.world.player_capture_unplayed = true;
+    }
     int(args, token);
     Ok(())
 }

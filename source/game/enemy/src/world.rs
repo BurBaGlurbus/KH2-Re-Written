@@ -1533,6 +1533,10 @@ pub struct World {
     /// `obj_idle` on Sora (1:74 -> FUN_1403b4da0(obj, 0)): his ground mode's
     /// enter hook, FUN_1403a7330, clears the held reaction command (+0xdd8).
     pub player_idle: bool,
+    /// A script captured Sora (`obj_motion_capture`) and the host has not
+    /// played it on him yet; a hook on him waits meanwhile (the exe starts
+    /// the capture at once with its ranges, FUN_1403c8a40).
+    pub player_capture_unplayed: bool,
     /// The limit hover's spec (DAT_142b59470, `obj_limit_hover_set_spec`):
     /// walk, run, turn, steering inertia, fast and slow inertia, the speed
     /// between them, hover height and climb speed.
@@ -1642,6 +1646,7 @@ impl Default for World {
             player_sysjump: None,
             player_motion_start: None,
             player_idle: false,
+            player_capture_unplayed: false,
             hover_spec: [0.; 9],
             patn: Vec::new(),
             sheets: None,

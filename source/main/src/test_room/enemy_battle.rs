@@ -1527,6 +1527,11 @@ impl BattleActor {
                     rng,
                 ),
             }
+        } else if !self.paused
+            && let Brain::Script(a) = &mut self.brain
+            && a.holds_player_hook()
+        {
+            a.tick_player_hooks(world, player, rng);
         }
         if let Some(f) = self.brain.fault() {
             return Err(f);
