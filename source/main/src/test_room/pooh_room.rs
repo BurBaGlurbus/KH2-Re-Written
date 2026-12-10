@@ -146,7 +146,8 @@ fn say(game: &mut Game, object: u32, index: u64, line: u16, priority: i32) {
 }
 
 /// `KH2RW_POOH_TOUR=1` (unattended): every offered Bounce is taken, and the
-/// stick sways left and right. [Tour setup.]
+/// stick sways left and right (in Balloon Bounce it leans toward the
+/// nearest balloon instead). [Tour setup.]
 fn tour() -> bool {
     visual::env::is_set("KH2RW_POOH_TOUR")
 }
@@ -1232,7 +1233,16 @@ pub fn tick(
     link.active = true;
     let [x, y, magnitude] = controller::analog(game.input_queues.pad_data.left);
     let stick = if tour() {
-        [((tick as f32) * 0.02).sin(), 0.]
+        // [Tour setup] The balloon nearest Sora across the play plane.
+        let [px, py, _] = g.player.pos;
+        let near = g.world.balloons.iter().min_by(|a, b| {
+            let d = |q: &[f32; 3]| (q[0] - px).hypot(q[1] - py);
+            d(&a.pos).total_cmp(&d(&b.pos))
+        });
+        match near {
+            Some(b) => [((b.pos[0] - px) / 50.).clamp(-1., 1.), 0.],
+            None => [((tick as f32) * 0.02).sin(), 0.],
+        }
     } else {
         let v = Vec2::new(x, -y).normalize_or_zero() * magnitude;
         [v.x, v.y]
@@ -1431,6 +1441,12 @@ pub fn tick(
                     serde_json::json!({"event":"balloon_bounce_counter","tick":tick,
                     "counter":number,"value":value}),
                 );
+            }
+            // FUN_1403fa230's 0x7b (the counter full) and the timer's 0x4a
+            // go to the area's mission script too, as the slider's do: its
+            // trigger 10 ends the mission on them.
+            pooh::Event::Signal { signal, arg } => {
+                game.world_signals.mission_signals.push((signal, arg))
             }
             _ => {}
         }
