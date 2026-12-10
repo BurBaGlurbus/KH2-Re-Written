@@ -396,7 +396,9 @@ fn act_sweep(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, since: 
 
 /// `KH2RW_TOUR_KEEP=<distance>`: Sora is put back to that distance from the
 /// nearest script actor whenever he is farther (a player walking in) [tour
-/// setup].
+/// setup]. `KH2RW_TOUR_KEEP_CYCLE=<model>:<ticks>`: instead, from the
+/// actors of that model in turn, the next one every that many ticks (a
+/// player trying each of Space Paranoids' twenty F_TR020 cores).
 fn keep_near(game: &mut Game, gallery: &enemy_gallery::EnemyGallery) {
     let Some(keep) = visual::env::var("KH2RW_TOUR_KEEP")
         .map(str::to_owned)
@@ -406,13 +408,32 @@ fn keep_near(game: &mut Game, gallery: &enemy_gallery::EnemyGallery) {
     };
     let sora = game.sora.player.position;
     let flat = |p: [f32; 3]| ((p[0] - sora[0]).powi(2) + (p[2] - sora[2]).powi(2)).sqrt();
-    let nearest = gallery
-        .actors
-        .iter()
-        .filter_map(|a| a.battle.as_ref())
-        .filter(|b| matches!(b.brain, enemy_battle::Brain::Script(_)) && b.brain.alive())
-        .map(|b| b.brain.position())
-        .min_by(|a, b| flat(*a).total_cmp(&flat(*b)));
+    let cycle = visual::env::var("KH2RW_TOUR_KEEP_CYCLE").and_then(|v| {
+        let (model, ticks) = v.split_once(':')?;
+        Some((
+            model.to_owned(),
+            ticks.parse::<u64>().ok().filter(|&t| t > 0)?,
+        ))
+    });
+    let nearest = if let Some((model, ticks)) = cycle {
+        let of_model: Vec<[f32; 3]> = gallery
+            .actors
+            .iter()
+            .filter(|a| gallery.catalog.entries[a.entry].model_name == model)
+            .filter_map(|a| a.battle.as_ref())
+            .filter(|b| b.brain.alive())
+            .map(|b| b.brain.position())
+            .collect();
+        (!of_model.is_empty()).then(|| of_model[(game.tick / ticks) as usize % of_model.len()])
+    } else {
+        gallery
+            .actors
+            .iter()
+            .filter_map(|a| a.battle.as_ref())
+            .filter(|b| matches!(b.brain, enemy_battle::Brain::Script(_)) && b.brain.alive())
+            .map(|b| b.brain.position())
+            .min_by(|a, b| flat(*a).total_cmp(&flat(*b)))
+    };
     if let Some(p) = nearest
         && flat(p) > keep
     {
