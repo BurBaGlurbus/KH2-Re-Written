@@ -334,6 +334,18 @@ impl Brain {
             Self::Soldier(a) => format!("{:?}", a.current_act()),
         }
     }
+    /// [Tour aid] See [`super::enemy_script::ScriptBrain::route_progress`].
+    pub fn route_progress(&self) -> Option<(f32, [f32; 3])> {
+        match self {
+            Self::Script(a) => a.route_progress(),
+            _ => None,
+        }
+    }
+    pub fn tour_place(&mut self, at: [f32; 3]) {
+        if let Self::Script(a) = self {
+            a.tour_place(at);
+        }
+    }
     pub fn defeat(&mut self) {
         match self {
             Self::Script(a) => a.defeat(),
@@ -1600,7 +1612,11 @@ pub fn tick(
     mut game: ResMut<Game>,
     mut gallery: ResMut<EnemyGallery>,
     minigames: Res<super::minigame_room::MinigameLink>,
+    area: Option<Res<super::room_area::AreaRes>>,
 ) {
+    let place = area
+        .as_ref()
+        .map(|a| (i32::from(a.current.world), i32::from(a.current.area)));
     // What created hits start where they landed, as they land (a hit stop
     // or not).
     super::move_runner::land(&mut game);
@@ -1800,6 +1816,7 @@ pub fn tick(
             // A battle actor fights: the battle flag (DAT_142a11404), and
             // whether Sora cannot be damaged (`obj_is_star`).
             a.facts.battle = true;
+            a.facts.place = place;
             a.facts.event_running = super::mickey::event_current(&game);
             a.facts.balloons = [(0, 0); 4];
             a.facts.area_cost_rest = game.world_signals.area_cost_rest;

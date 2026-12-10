@@ -716,16 +716,29 @@ pub fn tick(
             game.input_queues.rc_queued = tick >= at;
         }
     }
-    // `KH2RW_TOUR_RC_SHAPE=<command>` [Tour aid]: while Sora stands free,
-    // he is put on the floor inside a battle actor's shape that offers this
-    // command, a little out from its centre on the side away from the actor
+    // `KH2RW_TOUR_RC_SHAPE=<command>[,<command>...]` [Tour aid]: while Sora
+    // stands free, he is put on the floor inside a battle actor's shape that
+    // offers the first of these commands any shape offers now (its group
+    // on), a little out from its centre on the side away from the actor
     // and facing it (FUN_140407de0's facing and cone tests dim a command
     // taken from the centre itself), so `KH2RW_RC_PRESS` takes it again
     // after a use moved the actor or him out of it (BB08's servant: Push,
     // 53, a few units a push).
+    // A command the aid took and that its actor's script did not let go of
+    // (`obj_idle` on Sora) stays held (mode 8) and outranks the shapes; a
+    // player's next request (a step, a swing) would clear it (FUN_1403a89a0),
+    // so with Sora free again the aid lets it go.
     if game.unattended.autoplay.is_some()
-        && let Some(command) =
-            visual::env::var("KH2RW_TOUR_RC_SHAPE").and_then(|v| v.trim().parse::<u16>().ok())
+        && rc_shape_commands().is_some()
+        && matches!(
+            game.sora.player.action,
+            player::Action::Idle | player::Action::StanceSwitch
+        )
+    {
+        state.hold = None;
+    }
+    if game.unattended.autoplay.is_some()
+        && let Some(commands) = rc_shape_commands()
         && matches!(
             game.sora.player.action,
             player::Action::Idle
@@ -733,10 +746,22 @@ pub fn tick(
                 | player::Action::Run
                 | player::Action::StanceSwitch
         )
-        && let Some(s) = inputs
-            .shapes
-            .iter()
-            .find(|s| s.command == command && s.owner < SORA)
+        && let Some(s) = commands.iter().find_map(|&command| {
+            inputs.shapes.iter().find(|s| {
+                s.command == command
+                    && s.owner < SORA
+                    && actors.iter().any(|a| {
+                        a.id as u32 == s.owner
+                            && a.battle.as_ref().is_some_and(|b| {
+                                b.brain.reaction_offered(
+                                    i32::from(command),
+                                    i32::from(s.group),
+                                    b.assets.default_groups,
+                                )
+                            })
+                    })
+            })
+        })
         && {
             let [x, _, z] = game.sora.player.position;
             (x - s.centre[0]).hypot(z - s.centre[2]) > s.radius
@@ -1307,6 +1332,12 @@ fn exec_modes(game: &Game, commands: &Commands) -> HashMap<u16, u8> {
     modes
 }
 
+/// `KH2RW_TOUR_RC_SHAPE`'s commands [Tour aid].
+fn rc_shape_commands() -> Option<Vec<u16>> {
+    visual::env::var("KH2RW_TOUR_RC_SHAPE")
+        .map(|v| v.split(',').filter_map(|c| c.trim().parse().ok()).collect())
+}
+
 /// The tours' Triangle presses, each on its own source's offer as before.
 fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
     let Some(c) = shown else { return false };
@@ -1362,8 +1393,7 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
         // `KH2RW_TOUR_RC_SHAPE=<command>`, that command only.
         rc::Source::Shape | rc::Source::Hold
             if game.unattended.autoplay.is_some()
-                && visual::env::var("KH2RW_TOUR_RC_SHAPE")
-                    .is_none_or(|v| v.trim().parse() == Ok(c.command))
+                && rc_shape_commands().is_none_or(|l| l.contains(&c.command))
                 && visual::env::var("KH2RW_RC_PRESS")
                     .is_some_and(|v| v.split(',').any(|t| t.trim().parse() == Ok(tick))) =>
         {
@@ -1439,11 +1469,17 @@ fn carry_out(
                     (t.centre.distance(Vec3::from_array(at)) < 1.).then_some(a.id)
                 })
             });
-            if let Some(battle) = actors
-                .iter_mut()
-                .find(|a| a.id as u32 == c.target.owner)
-                .and_then(|a| a.battle.as_mut())
+            if let Some(k) = actors
+                .iter()
+                .position(|a| a.id as u32 == c.target.owner && a.battle.is_some())
             {
+                let (before, rest) = actors.split_at_mut(k);
+                let Some((target, after)) = rest.split_first_mut() else {
+                    return;
+                };
+                let Some(battle) = target.battle.as_mut() else {
+                    return;
+                };
                 // FUN_1403a8b10's default branch, Sora's side first: his
                 // combo counters, the record's +0x25 on his physics mode
                 // and his knock-slide.
@@ -1469,10 +1505,31 @@ fn carry_out(
                     }
                     _ => {}
                 }
-                // FUN_1403b5fa0: trigger 11 on the target's script.
+                // FUN_1403b5fa0: trigger 11 on the target's script, with the
+                // engine's one object list: F_BB100's Sprinkle looks for
+                // Mrs. Potts and Cogsworth (`obj_search_by_entry`).
+                let lend = |me: &mut super::enemy_battle::Brain,
+                            others: &mut [super::enemy_gallery::GalleryActor],
+                            back: bool| {
+                    if let super::enemy_battle::Brain::Script(me) = me {
+                        for other in others.iter_mut() {
+                            if let Some(other) = super::enemy_battle::fighter_brain(other) {
+                                if back {
+                                    other.take_back_objects(me);
+                                } else {
+                                    other.lend_objects(me);
+                                }
+                            }
+                        }
+                    }
+                };
+                lend(&mut battle.brain, before, false);
+                lend(&mut battle.brain, after, false);
                 battle
                     .brain
                     .command(c.command, c.target.group, c.target.attack);
+                lend(&mut battle.brain, before, true);
+                lend(&mut battle.brain, after, true);
                 let action = format!("{:?}", game.sora.player.action);
                 let frame = game.sora.player.frame;
                 game.event(serde_json::json!({"event":"reaction_executed","tick":tick,

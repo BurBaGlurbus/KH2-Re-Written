@@ -42,6 +42,9 @@ pub struct AreaEnemies {
     /// The group zone the tour put Sora in last, and when.
     tour_zone: usize,
     tour_moved: Option<u64>,
+    /// `KH2RW_TOUR_UNSTICK`: each walker's nearest approach to its goal,
+    /// when it was reached, the goal, and the last tick it walked.
+    tour_unstick: std::collections::HashMap<u64, (f32, u64, [f32; 3], u64)>,
     /// The low bits of the last summoned fighter's serial.
     summon_serial: u16,
     /// The free-point search's generator and lap counter (DAT_142ae5d78).
@@ -521,9 +524,15 @@ fn stream(
 }
 
 /// `KH2RW_FIELD_GIMMICKS` [Test]: each gimmick actor's (and type-9 object's) place, motion and
-/// fault every 60 frames, to see which of them move (#164's riding check).
+/// fault every 60 frames (`KH2RW_FIELD_GIMMICKS_EVERY=<frames>` for another
+/// interval), to see which of them move (#164's riding check).
 fn gimmick_trace(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, tick: u64) {
-    if !tick.is_multiple_of(60) || visual::env::var("KH2RW_FIELD_GIMMICKS").is_none() {
+    if !tick.is_multiple_of(
+        visual::env::var("KH2RW_FIELD_GIMMICKS_EVERY")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(60),
+    ) || visual::env::var("KH2RW_FIELD_GIMMICKS").is_none()
+    {
         return;
     }
     let gimmicks: Vec<_> = gallery
@@ -945,11 +954,20 @@ pub fn tick(
         game.unattended.cheats.invincible = true;
         if tick >= from && (tick - from).is_multiple_of(every) {
             let mut defeated = Vec::new();
-            for a in &mut gallery.actors {
+            // `KH2RW_TOUR_DEFEAT_MODELS=<model>,..`: objects of these models
+            // go down too (breakable props a player would strike).
+            let also: Vec<String> = visual::env::var("KH2RW_TOUR_DEFEAT_MODELS")
+                .map(|v| v.split(',').map(|m| m.trim().to_owned()).collect())
+                .unwrap_or_default();
+            let g = &mut *gallery;
+            let catalog = &g.catalog;
+            for a in g.actors.iter_mut() {
                 let id = gallery_object(area, a.spawn_serial);
+                let model = &catalog.entries[a.entry].model_name;
                 let fighter = id
                     .and_then(|o| area.source.object(o))
-                    .is_some_and(|o| matches!(o.object_type, 3 | 4 | 0x15));
+                    .is_some_and(|o| matches!(o.object_type, 3 | 4 | 0x15))
+                    || also.iter().any(|m| m == model);
                 let Some(b) = a.battle.as_mut().filter(|b| fighter && b.brain.alive()) else {
                     continue;
                 };
@@ -959,6 +977,64 @@ pub fn tick(
             if !defeated.is_empty() {
                 game.event(serde_json::json!({"event":"tour_defeat","tick":tick,
                     "serials":defeated}));
+            }
+        }
+    }
+    // `KH2RW_TOUR_UNSTICK=<ticks>` [Tour aid]: an unattended run can't
+    // steer the servants Sora leads, and a path walker whose hop can't
+    // clear a ledge (BB12's last lantern stands two 130-unit steps above
+    // the room; the walkers hop 42) makes no headway. One in a forward walk
+    // act that has not come 60 units nearer its path's next node in that
+    // many ticks is stood on the node; Mrs. Potts' `move_jump` hops at her
+    // target, Sora, and one stuck below him is stood by him.
+    if let Some(wait) = visual::env::var("KH2RW_TOUR_UNSTICK").and_then(|v| v.parse::<u64>().ok()) {
+        let sora = game.sora.player.position;
+        for a in &mut gallery.actors {
+            let Some(b) = a.battle.as_mut() else {
+                continue;
+            };
+            let act = b.brain.description();
+            let at = b.brain.position();
+            let next = match act.as_str() {
+                "move_pass" | "move_path" => b.brain.route_progress().map(|(_, n)| n),
+                "move_jump" if sora[1] - at[1] > 100. => Some([sora[0], sora[1], sora[2] + 120.]),
+                _ => None,
+            };
+            // A walk act that ends and starts again (`move_selector`
+            // between hops) is one walk; a longer pause starts afresh.
+            let Some(next) = next else {
+                if state
+                    .tour_unstick
+                    .get(&a.id)
+                    .is_some_and(|s| tick - s.3 > 30)
+                {
+                    state.tour_unstick.remove(&a.id);
+                }
+                continue;
+            };
+            // A walker below its goal by more than a hop is judged by the
+            // climb left (sliding along a ledge is no headway).
+            let rise = next[1] - at[1];
+            let gap = if rise > 100. {
+                rise
+            } else {
+                (at[0] - next[0]).hypot(at[2] - next[2])
+            };
+            let seen = state
+                .tour_unstick
+                .entry(a.id)
+                .or_insert((gap, tick, next, tick));
+            seen.3 = tick;
+            // A path's next node counts as new ground; Sora moving does not.
+            let new_node =
+                act != "move_jump" && (seen.2[0] - next[0]).hypot(seen.2[2] - next[2]) > 30.;
+            if new_node || gap < seen.0 - 60. {
+                *seen = (gap, tick, next, tick);
+            } else if tick - seen.1 >= wait {
+                b.brain.tour_place(next);
+                state.tour_unstick.remove(&a.id);
+                game.event(serde_json::json!({"event":"tour_unstick","tick":tick,
+                    "actor":a.id,"to":next}));
             }
         }
     }

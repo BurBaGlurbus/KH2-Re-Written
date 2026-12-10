@@ -943,6 +943,7 @@ pub fn tick(
         let velocity = a.sora_velocity(game.sora.player.position);
         a.brain.facts = super::enemy_script::HostFacts {
             battle: super::second_deck::battle(game),
+            place: a.brain.facts.place,
             balloons: [(0, 0); 4],
             area_cost_rest: game.world_signals.area_cost_rest,
             drive_time: game.sora.player.drive.time,

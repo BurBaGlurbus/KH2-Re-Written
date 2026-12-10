@@ -120,7 +120,6 @@ impl Sysobj {
             return;
         }
         let clips = env.clips(self.model);
-        let no_control = self.motion.flags.word & motion::flag::NO_CONTROL != 0;
         let reacting = self.reaction != Reaction::None && self.hp > 0;
         // FUN_1403b89a0's carried branch drops what the object rode
         // (FUN_140409f30); any other object that moves takes its ride first.
@@ -132,10 +131,13 @@ impl Sysobj {
         if reacting {
             self.update_reaction(clips, env);
         }
-        if !reacting
-            && !no_control
-            && let Some(desired) = self.wish_yaw
-        {
+        // FUN_1403b4780 turns the heading (+0x68c) toward the wished one
+        // (+0x7a8) every frame after the mode routine, gated only by the
+        // direct-facing bit (+0x9b8 bit 3), not by the motion's no-control
+        // range: Beast's Castle's servants (N_BB060, N_BB070) turn toward
+        // their path while they land and hop the way they face once control
+        // returns.
+        if !reacting && let Some(desired) = self.wish_yaw {
             let delta = wrap(desired - self.yaw);
             let step = self.turn_rate.max(0.) * 2.;
             self.yaw = wrap(self.yaw + delta.clamp(-step, step));

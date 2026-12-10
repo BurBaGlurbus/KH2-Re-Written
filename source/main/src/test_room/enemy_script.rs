@@ -199,6 +199,9 @@ impl EnemyClips for NoClips {
 pub struct HostFacts {
     /// The battle flag (DAT_142a11404).
     pub battle: bool,
+    /// The current world and area (`area_world` 1:23, `area_area` 1:24),
+    /// when the room is a place of the game.
+    pub place: Option<(i32, i32)>,
     /// The scripts' message balloons and their states (handle 0: none),
     /// for `method_message_is_end` (1:48).
     pub balloons: [(u32, u8); 4],
@@ -649,7 +652,10 @@ impl Env for BrainEnv<'_> {
         ])
     }
     fn area_world(&self) -> i32 {
-        2
+        self.facts.place.map_or(2, |p| p.0)
+    }
+    fn area_number(&self) -> i32 {
+        self.facts.place.map_or(0, |p| p.1)
     }
 }
 
@@ -2934,6 +2940,25 @@ impl ScriptBrain {
 
     pub fn position(&self) -> Vec3 {
         self.object.sys.position
+    }
+
+    /// [Tour aid] `KH2RW_TOUR_UNSTICK`: how far the object is along the walk
+    /// path it walks forward, and the scene place of the path's next node;
+    /// none unless it has a node to reach (`set_path_target_point`) more
+    /// than a node on.
+    pub fn route_progress(&self) -> Option<(f32, Vec3)> {
+        let s = &self.object.sys;
+        let route = s.route.as_ref().filter(|r| !r.active && r.forward)?;
+        if route.stop_index < 0 || route.stop_index as f32 - route.t <= 1. {
+            return None;
+        }
+        let p = route.point(route.t.floor() as i32 + 1);
+        Some((route.t, [p[0], -p[1], -p[2]]))
+    }
+
+    /// [Tour aid] Stand the object at `at` (scene), as if it had got there.
+    pub fn tour_place(&mut self, at: Vec3) {
+        self.object.sys.position = at;
     }
     /// An object camera of this script's world is the current event
     /// (`World::camera_event`, FUN_1403db2f0 -> FUN_1403ad2d0).

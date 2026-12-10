@@ -512,13 +512,17 @@ impl Sysobj {
             arc = actor_physics::Arc::launch(self.position[1], 0.);
             self.sampler.reset();
         }
-        if self.sampler.due(0.) {
+        if self.sampler.due(self.move_speed) {
             let dt = actor_physics::PHYSICS_STEP;
-            // Without a move request the take-off velocity decays (FUN_1403b7ad0).
+            // FUN_1403cb100 -> FUN_1403b7ad0: the move request (+0x10
+            // direction, +0x1c speed) steers the velocity; without one the
+            // take-off velocity decays. N_BB070 (Mrs. Potts) hops toward
+            // her target this way, a jump of speed 1 with `obj_set_movement`
+            // each tick.
             velocity = actor_physics::steer(
                 velocity,
-                [0.; 2],
-                0.,
+                [self.move_direction[0], self.move_direction[2]],
+                self.move_speed,
                 actor_physics::AIR_INERTIA,
                 actor_physics::AIR_DRAG,
             );

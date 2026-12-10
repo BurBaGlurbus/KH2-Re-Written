@@ -269,13 +269,16 @@ pub fn centre_offsets(entries: &[object_collision::Entry], groups: u32) -> [Vec3
 /// when the object entry's +0x48 bit 3 is set. FUN_1403df930 builds
 /// objentry types 3 and 12 (bosses, FUN_1403f8da0), 4 and 21 (ordinary
 /// enemies, FUN_140419e30 / FUN_14041ab50) on FUN_1403db840 and type 13 on
-/// FUN_14041a210, which all start with FUN_140411700.
+/// FUN_14041a210, which all start with FUN_140411700. Every object's base
+/// (FUN_1403d2da0 -> FUN_1403da940) reads the body; type 9 (FUN_140406940:
+/// Beast's Castle's servants, the Sidecar) clears the class bits of +0x740,
+/// so it walks on the polygons Sora does (class 0).
 fn map_body(
     collision: &[object_collision::Entry],
     object_type: u8,
     flags: u16,
 ) -> Option<enemy::env::MapBody> {
-    if !matches!(object_type, 3 | 4 | 12 | 13 | 21) {
+    if !matches!(object_type, 3 | 4 | 9 | 12 | 13 | 21) {
         return None;
     }
     let e = collision.iter().find(|e| e.kind == 0 || e.kind == 4)?;
@@ -284,7 +287,11 @@ fn map_body(
         height: f32::from(e.height),
         offset: f32::from(e.position_height),
         mode: u32::from(e.kind != 0),
-        class: 1 + u32::from(flags >> 3 & 1),
+        class: if object_type == 9 {
+            0
+        } else {
+            1 + u32::from(flags >> 3 & 1)
+        },
     })
 }
 
