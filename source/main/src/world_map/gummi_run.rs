@@ -63,6 +63,99 @@ pub(super) fn gummi_save_write(
     }
 }
 
+/// FUN_140239580's last part: once the columns are up (frame 300, or 60
+/// with no rank), each prize the flight found goes out in the order
+/// DAT_140623d10 / DAT_1405b62f0 give (FUN_1402082e0's 0..=6): the first
+/// clear's prize shows the window's first-clear look (FUN_140233870), a
+/// rank prize the prize look with its item (FUN_1402337d0), each with sound
+/// 0xf372f and a 60-frame hold that Decide cuts short. With none left and
+/// the window gone the hand-out is over (+0x1c5). [I] Decide counts on the
+/// frame it is pressed. [Not built] What follows (+0x1c5 -> state 8: the
+/// Treasure List box with the found marks).
+#[derive(Default)]
+pub(super) struct Handout {
+    /// +0x17c: the next place in the order; +0x178: the hold.
+    next: usize,
+    hold: f32,
+    pub done: bool,
+    pub window: visual::gummi_item_window::ItemWindow,
+}
+
+/// The hold after each prize (0x42700000).
+const HANDOUT_HOLD: f32 = 60.;
+/// FUN_140212650(0xf372f).
+const HANDOUT_SOUND: u32 = 0xf372f;
+
+/// The frame the hand-out may start: DAT_140623bf8 (300) once the rank's
+/// sprite is up, else DAT_140623bd4 (60), the columns' last.
+fn handout_start(rank: u8) -> u32 {
+    if rank != 0 { 300 } else { 60 }
+}
+
+/// One frame of the hand-out for the result of route `route`.
+fn handout_tick(
+    wm: &mut WorldMap,
+    data: &visual::gummi_menu::GummiData,
+    seqs: &[data::sprite_sequence::Sequence],
+    route: u8,
+    (level, ex, run): (u8, bool, ::gummi::Mission),
+    timer: u32,
+    decide: bool,
+) {
+    let h = &mut wm.gummi_handout;
+    if !h.done && timer >= handout_start(run.rank) {
+        h.hold -= 1.;
+        if decide || h.hold <= 0. {
+            h.hold = 0.;
+            let level_byte = ::gummi::rules::table_level(level, ex);
+            let prize = |n: usize| {
+                data.treasure_rows.iter().find(|t| {
+                    t.route == route.saturating_sub(1)
+                        && t.level == level_byte
+                        && t.stage == 0
+                        && usize::from(t.slot) == 6 - n
+                })
+            };
+            let mut shown = None;
+            while let Some(&n) = ::gummi::treasure::RESULT_PRIZE_ORDER.get(h.next) {
+                h.next += 1;
+                if let Some(row) = prize(n).filter(|r| wm.gummi_found.contains(&r.bit)) {
+                    shown = Some((n, *row));
+                    break;
+                }
+            }
+            match shown {
+                Some((n, row)) => {
+                    let item = data.items.iter().find(|i| i.id == row.item);
+                    let text = |id: u32| data.texts.get(&id).cloned().unwrap_or_default();
+                    let notice = if n == 0 {
+                        ::gummi::treasure::Notice::FirstClear
+                    } else {
+                        ::gummi::treasure::Notice::Prize
+                    };
+                    h.window.open(
+                        notice,
+                        text(data::gummi_table::item_icon_message(item.map(|i| i.kind))),
+                        item.map_or_else(Vec::new, |i| text(i.name)),
+                    );
+                    h.hold = HANDOUT_HOLD;
+                    wm.sounds.push(HANDOUT_SOUND);
+                    wm.log.push(serde_json::json!({"event":"gummi_prize_notice",
+                        "tick":wm.tick,"prize":n,"bit":row.bit,"item":row.item,
+                        "named":item.is_some()}));
+                }
+                None if !h.window.showing() => {
+                    h.done = true;
+                    wm.log
+                        .push(serde_json::json!({"event":"gummi_handout_done","tick":wm.tick}));
+                }
+                None => {}
+            }
+        }
+    }
+    h.window.tick(seqs, 1.);
+}
+
 /// Opens the result panel for a flight's numbers (score, medals,
 /// destroyed, rank, rank up) on route `route`'s `level`.
 pub(super) fn open_gummi_result(
@@ -213,13 +306,31 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
             let visual::gummi_result::ResultEvent::Sound(id) = e;
             wm.sounds.push(id);
         }
+        let (input, timer) = (panel.input(), panel.timer());
+        if let Some((_, data)) = ui.ui.gummi.as_ref() {
+            handout_tick(
+                wm,
+                data,
+                &menu.layout.sequences,
+                route,
+                input,
+                timer,
+                decide,
+            );
+        } else {
+            wm.gummi_handout.done = true;
+        }
+        let Some((panel, _)) = wm.gummi_result.as_mut() else {
+            return true;
+        };
         if panel.done && !was_done {
             wm.log
                 .push(serde_json::json!({"event":"gummi_result_done","tick":wm.tick}));
         }
         // [Not built] The save write and the after-clear menu (0x35): decide
         // on the finished panel returns to the map.
-        if was_done && decide {
+        if was_done && decide && wm.gummi_handout.done {
+            wm.gummi_handout = Handout::default();
             wm.log
                 .push(serde_json::json!({"event":"gummi_result_closed","tick":wm.tick}));
             let first = panel.first();

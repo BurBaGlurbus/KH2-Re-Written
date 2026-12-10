@@ -323,6 +323,9 @@ struct WorldMap {
     /// `--gummi-found <bit>,...`: the treasures that flight found, for the
     /// save write (FUN_1402080f0).
     gummi_found: Vec<u32>,
+    /// The result's prize hand-out (FUN_140239580's end) and its item
+    /// window.
+    gummi_handout: gummi_run::Handout,
     /// The install, the manifest and this map's other arguments, which a
     /// flight hands back.
     launch: (PathBuf, PathBuf, Vec<String>),
@@ -1281,7 +1284,9 @@ fn draw_ui(
                 blend: 0,
             }],
         ));
-        for (sheet, quads) in panel.draw(&menu.layout.sequences, &font) {
+        let seqs = &menu.layout.sequences;
+        let notice = wm.gummi_handout.window.draw(seqs, &font);
+        for (sheet, quads) in panel.draw(seqs, &font).into_iter().chain(notice) {
             let slot = match sheet {
                 world_map_menu::Sheet::Image(k) => ui.gummi_sprite_images.get(k).copied(),
                 world_map_menu::Sheet::Font => Some(ui.font),

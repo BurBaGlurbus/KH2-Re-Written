@@ -531,6 +531,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         reenter: None,
         gummi_return,
         gummi_found,
+        gummi_handout: Default::default(),
         launch: (args[0].clone(), args[1].clone(), launch),
         jump: None,
         commands,

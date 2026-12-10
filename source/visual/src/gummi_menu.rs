@@ -29,6 +29,10 @@ pub struct GummiData {
     pub digits: Vec<DigitStyle>,
     /// `gumibattle/treasure.bin` rows as (route, level byte, obtained bit).
     pub treasures: Vec<(u8, u8, u32)>,
+    /// The same rows whole, and `gumibattle/item.bin`, for the result's
+    /// prize notices.
+    pub treasure_rows: Vec<data::gummi_table::Treasure>,
+    pub items: Vec<data::gummi_table::GummiItem>,
     /// `msg/<lang>/gumi.bar` by id.
     pub texts: HashMap<u32, Vec<u8>>,
 }

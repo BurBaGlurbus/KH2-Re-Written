@@ -173,11 +173,17 @@ fn load_gummi(source: &ProbeSource, library: &mut Library) -> Result<(Menu2ld, G
     let entries = data::gummi_table::read_menu_entries(&library.read("gumimenu/menuentry.bar")?)
         .ok_or("menuentry.bar unreadable")?;
     let texts = message_table(&library.read("msg/us/gumi.bar")?)?;
-    let treasures = data::gummi_table::read_treasure(&library.read("gumibattle/treasure.bin")?)
-        .ok_or("treasure.bin unreadable")?
+    let treasure_rows = data::gummi_table::read_treasure(&library.read("gumibattle/treasure.bin")?)
+        .ok_or("treasure.bin unreadable")?;
+    let treasures = treasure_rows
         .iter()
         .map(|t| (t.route, t.level, t.bit))
         .collect();
+    let items = library
+        .read("gumibattle/item.bin")
+        .ok()
+        .and_then(|b| data::gummi_table::read_items(&b))
+        .unwrap_or_default();
     Ok((
         layout,
         GummiData {
@@ -185,6 +191,8 @@ fn load_gummi(source: &ProbeSource, library: &mut Library) -> Result<(Menu2ld, G
             transitions,
             digits,
             treasures,
+            treasure_rows,
+            items,
             texts,
         },
     ))
