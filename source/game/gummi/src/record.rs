@@ -133,8 +133,8 @@ pub fn found_items(item: u32) -> impl Iterator<Item = u32> {
 /// row of treasure.bin (`rows`: bit and item) has its bit and the stock
 /// holds no 0x58, queues 0x58; FUN_1402092a0 adds what was queued (each
 /// found row's items, FUN_1402081e0) to the stock, a byte that wraps.
-/// Returns the items added. [Not built] FUN_140205a40, run between the two
-/// FUN_1402092a0 calls, which queues more items by a check of its own.
+/// Returns the items added. FUN_140205a40, run between the two
+/// FUN_1402092a0 calls, is [`crate::blueprint::give_blueprints`].
 pub fn write_found(save: &mut [u8], rows: &[(u32, u32)], found: &[u32]) -> Vec<u32> {
     let mut queued: Vec<u32> = found
         .iter()

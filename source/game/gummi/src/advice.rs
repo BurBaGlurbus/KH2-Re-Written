@@ -126,13 +126,17 @@ pub struct ResultFlags {
 }
 
 /// gb::MENU_RESULT state 6 (FUN_140238820): the notices to show before the
-/// result's columns, in the order of its list (DAT_1405b6280: kinds 6, 7,
-/// 8, 10, then 11 for `level`), each the first record of its kind
-/// (FUN_140233c10; kind 11's with `arg` = the level, FUN_140233c90).
-/// [Not built] Kind 9, one notice per item FUN_140205a40 added
-/// (DAT_140af0690), with the item's name in its message; the list's fifth
-/// entry is taken as 9 [I: the decompile drops it].
-pub fn result_notices(records: &[Advice], flags: ResultFlags, level: u8) -> Vec<Advice> {
+/// result's columns, in the order of its list (DAT_1405b6280's 6, 7, 8, 10,
+/// then 9 and 11 from the stack), each the first record of its kind
+/// (FUN_140233c10; kind 11's with `arg` = the level, FUN_140233c90). Kind 9
+/// comes once per blueprint the result's start gave (FUN_140205a40's list,
+/// DAT_140af0690, counted by +0x1c8), carrying the item for its message.
+pub fn result_notices(
+    records: &[Advice],
+    flags: ResultFlags,
+    level: u8,
+    blueprints: &[u32],
+) -> Vec<(Advice, Option<u32>)> {
     let first_of = |kind: u32| records.iter().find(|r| r.kind == kind).copied();
     let mut out = Vec::new();
     for (kind, on) in [
@@ -142,15 +146,32 @@ pub fn result_notices(records: &[Advice], flags: ResultFlags, level: u8) -> Vec<
         (10, flags.all_treasures),
     ] {
         if on && let Some(r) = first_of(kind) {
-            out.push(r);
+            out.push((r, None));
         }
+    }
+    if let Some(r) = first_of(9) {
+        out.extend(blueprints.iter().map(|&item| (r, Some(item))));
     }
     if flags.ex
         && let Some(r) = records
             .iter()
             .find(|r| r.kind == 11 && r.arg == u32::from(level))
     {
-        out.push(*r);
+        out.push((*r, None));
+    }
+    out
+}
+
+/// FUN_1403ae030 as kind 9's message uses it: the item's name in place of
+/// the message's 0x0d [I: the code's other forms not traced].
+pub fn with_name(message: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(message.len() + name.len());
+    for &b in message {
+        if b == 0x0d {
+            out.extend_from_slice(name);
+        } else {
+            out.push(b);
+        }
     }
     out
 }

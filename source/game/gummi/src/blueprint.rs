@@ -1,0 +1,344 @@
+//! Gummi blueprints: the blocks a ship plan uses (`gumimenu/gumiblockdata.bin`,
+//! FUN_1405293d0) and the plans the blueprint items name
+//! (`gumimenu/<lang>/planinfo.bar`, FUN_14052d070), and the check that gives a
+//! blueprint once the stock could build its ship (FUN_140205a40 with
+//! FUN_14052d140), at the result's start.
+//!
+//! The block table is a u32 count, then 0x80 bytes a block:
+//! - +0 its id (u16, what plans' ability lists name);
+//! - +0xc its cost (i16);
+//! - +0x32 the stock item that counts it (i16). Item 1 is the shared pool
+//!   that the plain blocks draw from (FUN_140529070(1)).
+//!
+//! planinfo.bar holds one entry (named "0000"), itself a BAR:
+//! - its first "plan" entry pairs each plan id with its entry in that BAR;
+//! - the second lists the blueprints, 0x20 bytes each: +0 a kind (0 for the
+//!   items the check gives), +2/+4/+6 the plan ids of the ship and its two
+//!   Teeny ships (-1 for none), +8 the description, +0xc the item.
+//!
+//! A plan counts its plain blocks at +8 and its other blocks at +0xa, both
+//! kept 4 bytes each from +0xd8's offset, with the block table's index as the
+//! first byte. Each block's colour is a byte from +0xe0's offset, indexing a
+//! table of 4-byte entries at +0x10. Up to +0xc (at most 12) ability block
+//! ids follow from +0xdc's offset, ended by one below 1.
+use crate::record::ITEM_COUNTS;
+
+/// The blueprint items FUN_140205a40 checks (FUN_140206040's table).
+pub const BLUEPRINTS: std::ops::RangeInclusive<u32> = 0xd2..=0xef;
+
+/// The block whose ability lists count as Teeny ship slots (block +0x32).
+const TEENY_SLOT_ITEM: i16 = 0x8f;
+
+/// The items a colour from 0x40 up needs: 0x40 + 8k.. takes item
+/// DAT_140600488[k].
+const COLOUR_ITEMS: [u32; 8] = [150, 151, 152, 153, 154, 155, 156, 157];
+
+fn u16_at(b: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
+}
+
+fn i16_at(b: &[u8], at: usize) -> Option<i16> {
+    Some(i16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
+}
+
+fn i32_at(b: &[u8], at: usize) -> Option<i32> {
+    Some(i32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
+}
+
+fn u32_at(b: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// One record of the block table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Block {
+    pub id: u16,
+    pub cost: i16,
+    pub item: i16,
+}
+
+/// `gumimenu/gumiblockdata.bin`'s blocks.
+pub fn read_blocks(bytes: &[u8]) -> Option<Vec<Block>> {
+    let count = usize::try_from(i32_at(bytes, 0)?).ok()?;
+    (0..count)
+        .map(|k| {
+            let r = bytes.get(4 + k * 0x80..4 + (k + 1) * 0x80)?;
+            Some(Block {
+                id: u16_at(r, 0)?,
+                cost: i16_at(r, 0xc)?,
+                item: i16_at(r, 0x32)?,
+            })
+        })
+        .collect()
+}
+
+/// The block of id `id` (FUN_140528fb0); the table's first when none has it.
+fn by_id(blocks: &[Block], id: i32) -> Option<&Block> {
+    blocks
+        .iter()
+        .find(|b| i32::from(b.id) == id)
+        .or_else(|| blocks.first())
+}
+
+/// The stock count of item `item` (FUN_140529070): item 1 is the plain block
+/// pool, made of items 1 to 4 (one, five, ten and twenty blocks).
+pub fn stock(save: &[u8], item: u32) -> i32 {
+    let at = |i: u32| i32::from(save.get(ITEM_COUNTS + i as usize).copied().unwrap_or(0));
+    if item == 1 {
+        (at(2) + (at(3) + at(4) * 2) * 2) * 5 + at(1)
+    } else {
+        at(item)
+    }
+}
+
+/// How many of a block the stock holds (FUN_140529210).
+fn held(save: &[u8], block: &Block) -> i32 {
+    u32::try_from(block.item).map_or(0, |i| stock(save, i))
+}
+
+/// A ship plan's bytes, as planinfo.bar or a saved ship keeps them.
+#[derive(Clone, Copy)]
+pub struct Plan<'a>(pub &'a [u8]);
+
+impl Plan<'_> {
+    fn plain(&self) -> usize {
+        i16_at(self.0, 8).map_or(0, |n| n.max(0) as usize)
+    }
+
+    fn other(&self) -> usize {
+        i16_at(self.0, 0xa).map_or(0, |n| n.max(0) as usize)
+    }
+
+    /// Block `k`'s index in the block table.
+    fn block(&self, k: usize) -> Option<usize> {
+        let at = u32_at(self.0, 0xd8)? as usize;
+        self.0.get(at + 4 * k).map(|&b| usize::from(b))
+    }
+
+    /// Block `k`'s colour (the table at +0x10 by the byte at +0xe0's
+    /// offset).
+    fn colour(&self, k: usize) -> Option<i16> {
+        let at = u32_at(self.0, 0xe0)? as usize;
+        let c = usize::from(*self.0.get(at + k)?);
+        i16_at(self.0, 0x10 + c * 4)
+    }
+
+    /// The ability block ids: +0xc's count (taken as 0 outside 0..=12), up
+    /// to the first below 1.
+    fn abilities(&self) -> Vec<i32> {
+        let n = match self.0.get(0xc).map(|&b| b as i8) {
+            Some(n @ 0..=12) => n as usize,
+            _ => 0,
+        };
+        let Some(at) = u32_at(self.0, 0xdc) else {
+            return Vec::new();
+        };
+        (0..n)
+            .map_while(|k| i32_at(self.0, at as usize + 4 * k).filter(|&id| id >= 1))
+            .collect()
+    }
+}
+
+/// A colour from 0x40 up needs its item (FUN_140529340).
+fn colour_held(save: &[u8], colour: i16) -> bool {
+    if colour < 0x40 {
+        return true;
+    }
+    let k = (i32::from(colour) - 0x40) >> 3;
+    usize::try_from(k)
+        .ok()
+        .and_then(|k| COLOUR_ITEMS.get(k))
+        .is_some_and(|&item| stock(save, item) != 0)
+}
+
+/// FUN_14052d140 with its last argument 0: whether the stock builds the
+/// ship and its Teeny ships.
+pub fn buildable(save: &[u8], blocks: &[Block], parts: [Option<Plan>; 3]) -> bool {
+    let [Some(ship), teeny1, teeny2] = parts else {
+        return false;
+    };
+    let block_at = |i: usize| blocks.get(i);
+    // How many parts to check: with a first Teeny ship, the slots (two with
+    // item 0xac) less the ship's slot abilities must leave one, or two when
+    // there is a second.
+    let mut extra = 0;
+    if teeny1.is_some() {
+        let used = ship
+            .abilities()
+            .iter()
+            .filter(|&&id| by_id(blocks, id).is_some_and(|b| b.item == TEENY_SLOT_ITEM))
+            .count() as i32;
+        let slots = if stock(save, 0xac) != 0 { 2 } else { 0 };
+        extra = slots - used;
+        if extra == 2 {
+            if teeny2.is_none() {
+                extra = 1;
+            }
+        } else if extra != 1 || teeny2.is_some() {
+            return false;
+        }
+    }
+    let parts: Vec<Plan> = [Some(ship), teeny1, teeny2]
+        .into_iter()
+        .take(extra as usize + 1)
+        .collect::<Option<_>>()
+        .unwrap_or_default();
+    if parts.is_empty() {
+        return false;
+    }
+    // The plain blocks against the pool, the others against their items.
+    let pool = stock(save, 1);
+    let mut plain = 0;
+    let mut counts = vec![0i32; 256];
+    for p in &parts {
+        plain += p.plain() as i32;
+        if pool < plain {
+            return false;
+        }
+        for k in p.plain()..p.plain() + p.other() {
+            if let Some(i) = p.block(k) {
+                counts[i] += 1;
+            }
+        }
+    }
+    for (i, b) in blocks.iter().enumerate().take(256) {
+        if held(save, b) < counts[i] {
+            return false;
+        }
+    }
+    for (n, p) in parts.iter().enumerate() {
+        // The cost cap: the ship's is (item 0xaa + 6) hundreds plus (item
+        // 0xaf + 1) hundreds per slot ability; a Teeny ship's (0xaf + 1).
+        let teeny_cap = (stock(save, 0xaf) + 1) * 100;
+        let cap = if n == 0 {
+            let slots = p
+                .abilities()
+                .iter()
+                .filter(|&&id| by_id(blocks, id).is_some_and(|b| b.item == TEENY_SLOT_ITEM))
+                .count() as i32;
+            (stock(save, 0xaa) + 6) * 100 + slots * teeny_cap
+        } else {
+            teeny_cap
+        };
+        let cost: i32 = (0..p.plain() + p.other())
+            .filter_map(|k| block_at(p.block(k)?))
+            .map(|b| i32::from(b.cost))
+            .sum();
+        if cap < cost {
+            return false;
+        }
+        if !(0..p.plain() + p.other()).all(|k| p.colour(k).is_none_or(|c| colour_held(save, c))) {
+            return false;
+        }
+        // Each ability as many times as it is listed, and their cost
+        // against (item 0xae) x 4 + 8.
+        let abilities = p.abilities();
+        let mut seen: Vec<(i32, i32)> = Vec::new();
+        for &id in &abilities {
+            match seen.iter_mut().find(|s| s.0 == id) {
+                Some(s) => s.1 += 1,
+                None => seen.push((id, 1)),
+            }
+        }
+        for &(id, n) in &seen {
+            if by_id(blocks, id).map_or(0, |b| held(save, b)) < n {
+                return false;
+            }
+        }
+        let cost: i32 = abilities
+            .iter()
+            .filter_map(|&id| by_id(blocks, id))
+            .map(|b| i32::from(b.cost))
+            .sum();
+        if stock(save, 0xae) * 4 + 8 < cost {
+            return false;
+        }
+    }
+    true
+}
+
+/// A BAR's entries as (offset, size).
+fn bar_entries(b: &[u8]) -> Option<Vec<(usize, usize)>> {
+    if b.get(..3)? != b"BAR" {
+        return None;
+    }
+    let n = usize::try_from(i32_at(b, 4)?).ok()?;
+    (0..n)
+        .map(|k| {
+            let at = 0x10 + k * 0x10;
+            Some((u32_at(b, at + 8)? as usize, u32_at(b, at + 12)? as usize))
+        })
+        .collect()
+}
+
+/// planinfo.bar read for the check.
+pub struct PlanInfo {
+    inner: Vec<u8>,
+    entries: Vec<(usize, usize)>,
+}
+
+impl PlanInfo {
+    /// The file's first BAR entry ("0000", FUN_14052d070's pick).
+    pub fn read(bytes: &[u8]) -> Option<Self> {
+        let (off, size) = *bar_entries(bytes)?.first()?;
+        let inner = bytes.get(off..off + size)?.to_vec();
+        let entries = bar_entries(&inner)?;
+        Some(Self { inner, entries })
+    }
+
+    fn entry(&self, k: usize) -> Option<&[u8]> {
+        let &(off, size) = self.entries.get(k)?;
+        self.inner.get(off..off + size)
+    }
+
+    /// Plan `id` (FUN_1405301d0): the first "plan" entry's pair for it
+    /// names its entry [I: the pair's second short taken as the entry's
+    /// index; FUN_1403a6420's arguments are lost in the decompile].
+    fn plan(&self, id: i16) -> Option<Plan<'_>> {
+        if id < 0 {
+            return None;
+        }
+        let index = self.entry(0)?;
+        let n = usize::try_from(i32_at(index, 0)?).ok()?;
+        let entry = (0..n)
+            .find_map(|k| (i16_at(index, 4 + k * 8)? == id).then(|| i16_at(index, 6 + k * 8))?)?;
+        self.entry(usize::try_from(entry).ok()?).map(Plan)
+    }
+
+    /// Blueprint `item`'s ship and Teeny ships (FUN_14052ce80: the second
+    /// "plan" entry's kind-0 row for the item), or `None` without a row.
+    pub fn blueprint(&self, item: u32) -> Option<[Option<Plan<'_>>; 3]> {
+        let rows = self.entry(1)?;
+        let n = usize::try_from(i32_at(rows, 0)?).ok()?;
+        let row = (0..n).map(|k| 4 + k * 0x20).find(|&at| {
+            i16_at(rows, at) == Some(0) && i32_at(rows, at + 0xc) == Some(item as i32)
+        })?;
+        Some(std::array::from_fn(|k| {
+            i16_at(rows, row + 2 + 2 * k).and_then(|id| self.plan(id))
+        }))
+    }
+}
+
+/// FUN_140205a40: each blueprint item the stock holds none of whose ship
+/// the stock could build is given (one queued, FUN_140209290) and listed
+/// for the result's kind-9 notices (DAT_140af0690). Returns them in order.
+pub fn give_blueprints(save: &mut [u8], blocks: &[Block], plans: &PlanInfo) -> Vec<u32> {
+    let mut given = Vec::new();
+    for item in BLUEPRINTS {
+        if stock(save, item) >= 1 {
+            continue;
+        }
+        if plans
+            .blueprint(item)
+            .is_some_and(|parts| parts[0].is_some() && buildable(save, blocks, parts))
+        {
+            given.push(item);
+        }
+    }
+    for &item in &given {
+        if let Some(n) = save.get_mut(ITEM_COUNTS + item as usize) {
+            *n = n.wrapping_add(1);
+        }
+    }
+    given
+}

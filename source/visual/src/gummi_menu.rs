@@ -39,6 +39,10 @@ pub struct GummiData {
     pub advice: Vec<gummi::advice::Advice>,
     pub advice_layout: Vec<data::sprite_sequence::Sequence>,
     pub advice_pictures: HashMap<u32, crate::gummi_advice_notice::StoredPicture>,
+    /// `gumimenu/gumiblockdata.bin` and `gumimenu/<lang>/planinfo.bar`, for
+    /// the blueprints the result's start gives.
+    pub blocks: Vec<gummi::blueprint::Block>,
+    pub plans: Option<gummi::blueprint::PlanInfo>,
     /// `msg/<lang>/gumi.bar` by id.
     pub texts: HashMap<u32, Vec<u8>>,
 }

@@ -14,7 +14,7 @@ pub(super) fn gummi_result_start(
     data: &visual::gummi_menu::GummiData,
     route: u8,
     (level, ex, run): (u8, bool, ::gummi::Mission),
-) -> ::gummi::advice::ResultFlags {
+) -> (::gummi::advice::ResultFlags, Vec<u32>) {
     let r = route.saturating_sub(1);
     let mut block = run;
     block.route = r;
@@ -27,26 +27,31 @@ pub(super) fn gummi_result_start(
     let mut log = None;
     for image in images {
         let mut bytes = image.bytes().to_vec();
-        let given = ::gummi::record::write_found(&mut bytes, &rows, &wm.gummi_found);
+        let mut given = ::gummi::record::write_found(&mut bytes, &rows, &wm.gummi_found);
+        let blueprints = data.plans.as_ref().map_or_else(Vec::new, |plans| {
+            ::gummi::blueprint::give_blueprints(&mut bytes, &data.blocks, plans)
+        });
+        given.extend(&blueprints);
         if let Some(mut records) = ::gummi::read_records(&bytes) {
             let unlocked = ::gummi::rules::unlock(&mut records, r, level, ex, &block);
             ::gummi::write_records(&mut bytes, &records);
-            log.get_or_insert((given, unlocked));
+            log.get_or_insert((given, unlocked, blueprints));
         }
         image.set_slice(0, &bytes);
         image.seal();
     }
-    let (given, unlocked) = log.unwrap_or_default();
+    let (given, unlocked, blueprints) = log.unwrap_or_default();
     let flags = ::gummi::advice::ResultFlags {
         first: unlocked.first,
         third: unlocked.third,
         ex: unlocked.ex[usize::from(level.clamp(1, 3)) - 1],
         all_treasures: given.contains(&::gummi::record::ALL_TREASURES_ITEM),
     };
+    let flags = (flags, blueprints);
     wm.log.push(
         serde_json::json!({"event":"gummi_result_start","tick":wm.tick,
         "found":wm.gummi_found,"given":given,"unlocked":format!("{unlocked:?}"),
-        "flags":format!("{flags:?}")}),
+        "flags":format!("{:?}", flags.0),"blueprints":flags.1}),
     );
     flags
 }
@@ -124,7 +129,7 @@ pub(super) struct Handout {
     /// the notices still to show, the window, its picture (to upload, then
     /// its slot on the 2D layer) and the frames since the result began.
     started: bool,
-    notices: std::collections::VecDeque<::gummi::advice::Advice>,
+    notices: std::collections::VecDeque<(::gummi::advice::Advice, Option<u32>)>,
     pub notice: visual::gummi_advice_notice::AdviceNotice,
     pub notice_picture: Option<visual::gummi_advice_notice::Picture>,
     pub notice_slot: Option<usize>,
@@ -152,14 +157,25 @@ fn notices_tick(
         }
         return h.notices.is_empty() && !h.notice.is_open();
     }
-    let Some(r) = h.notices.pop_front() else {
+    let Some((r, item)) = h.notices.pop_front() else {
         return true;
     };
-    let text = data.texts.get(&r.message).cloned().unwrap_or_default();
+    let mut text = data.texts.get(&r.message).cloned().unwrap_or_default();
+    // Kind 9: the blueprint's name (FUN_1402093c0, item.bin) in the message.
+    if let Some(item) = item {
+        let name = data
+            .items
+            .iter()
+            .find(|i| i.id == item)
+            .and_then(|i| data.texts.get(&i.name))
+            .cloned()
+            .unwrap_or_default();
+        text = ::gummi::advice::with_name(&text, &name);
+    }
     h.notice_picture = data.advice_pictures.get(&r.id).and_then(|p| p.decode());
     wm.log.push(
         serde_json::json!({"event":"gummi_result_notice","tick":wm.tick,
-        "kind":r.kind,"id":r.id,"message":r.message,"text":!text.is_empty(),
+        "kind":r.kind,"id":r.id,"message":r.message,"item":item,"text":!text.is_empty(),
         "picture":h.notice_picture.is_some()}),
     );
     h.notice.show(text);
@@ -435,8 +451,8 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
     {
         let (route, input) = (*route, panel.input());
         wm.gummi_handout.started = true;
-        let flags = gummi_result_start(wm, data, route, input);
-        let notices = ::gummi::advice::result_notices(&data.advice, flags, input.0);
+        let (flags, blueprints) = gummi_result_start(wm, data, route, input);
+        let notices = ::gummi::advice::result_notices(&data.advice, flags, input.0, &blueprints);
         if let Some((panel, _)) = wm.gummi_result.as_mut() {
             panel.hold = !notices.is_empty();
         }

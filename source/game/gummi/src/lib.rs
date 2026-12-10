@@ -2,6 +2,7 @@
 //! what a flight's result writes to them (ranks, medals, score, prizes,
 //! treasure share, unlocks), from the exe's gumi battle code.
 pub mod advice;
+pub mod blueprint;
 pub mod enemy;
 pub mod goal;
 pub mod medal;
