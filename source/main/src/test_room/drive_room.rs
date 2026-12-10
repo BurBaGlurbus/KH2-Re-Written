@@ -1568,6 +1568,12 @@ impl DriveRt {
     /// (the forms hold them too), and the one on screen is rebuilt in the
     /// background and swapped in when ready, as a Keyblade change does (a
     /// worn body holds its own rig's).
+    /// A rebuilt kit waits to replace the one on screen
+    /// ([`rebuild_weapons`] swaps it in once loaded).
+    pub fn kit_rebuilding(&self) -> bool {
+        self.reweapon.is_some()
+    }
+
     pub fn base_kit_changed(&mut self) {
         self.ready.clear();
         self.stash.clear();

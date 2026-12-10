@@ -1210,7 +1210,8 @@ fn inputs(
         // as limit scenes too, T210).
         limit: game.limits.party_limit.is_some(),
         won: game.battle_rules.battle_won,
-        disabled: search_off(game),
+        // [Rewrite] Nor while the kit lacks a capture a command may start.
+        disabled: search_off(game) || super::boss::captures_loading(game),
         leader: true,
         hold: state.hold,
         // Range 25 of Sora's motion (+0x18c bit 20, +0x638) with the

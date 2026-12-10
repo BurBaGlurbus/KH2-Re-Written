@@ -115,6 +115,23 @@ pub fn capture_clip(object: u32, slot: i32) -> Option<u16> {
     Some(clip_id(index, slot))
 }
 
+/// [Rewrite] A captured motion registered for this area is not in Sora's kit
+/// yet: [`area_captures`] rebuilds the kit in the background and swaps it in
+/// once loaded, a few seconds after the room. The installed game plays the
+/// captor's own slot at once (FUN_1403c65e0), so it never waits. A command
+/// taken before the swap left the capture unplayed (BB08's servant: Sora
+/// stood while her script went on, and her Push was not offered again).
+pub fn captures_loading(game: &Game) -> bool {
+    if game.drive.as_ref().is_none_or(|d| !d.kit_rebuilding()) {
+        return false;
+    }
+    captures().iter().enumerate().any(|(i, (_, slots))| {
+        slots
+            .iter()
+            .any(|&s| game.clips.scripted_clip(clip_id(i, s)).is_none())
+    })
+}
+
 /// The captor's slot a capture clip id stands for: FUN_1403c6cc0 writes
 /// that slot to the victim's +0x180, so his motion id reads as it.
 pub fn capture_slot(clip: u16) -> Option<usize> {
