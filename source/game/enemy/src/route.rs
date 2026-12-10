@@ -732,6 +732,16 @@ impl Route {
         [direction[0], direction[1], direction[2], 1.0]
     }
 
+    /// FUN_14054f980: the direction to follow the path, looking the route's
+    /// +0x24 on with the whole weight on the path, w the route's +0x14 (both
+    /// constructors, FUN_14054e130 and FUN_14054e3f0, write DAT_140623bac
+    /// there).
+    pub fn movement(&mut self, position: &V4, facing: &V4) -> V4 {
+        let mut v = self.follow_direction(position, facing, self.radius, 1.0);
+        v[3] = 8.0;
+        v
+    }
+
     /// FUN_14054f9d0: the point `ahead` units further along the path from
     /// the place nearest `position`, which is replaced by that nearest place.
     /// `None` when the end of a path that does not turn is reached.

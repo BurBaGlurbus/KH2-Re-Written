@@ -182,6 +182,17 @@ fn reverse_path_way(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> R
     Ok(())
 }
 
+/// FUN_1403b86a0: the route's movement (FUN_14054f980) for the object, or
+/// a zero vector of w 0 without a route.
+pub(super) fn movement(ctx: &mut Ctx<'_>, id: ObjId) -> Result<V4, Fault> {
+    if !has_route(ctx, id)? {
+        return Ok([0.0; 4]);
+    }
+    let (at, face) = (position(ctx, id)?, facing(ctx, id)?);
+    let route = ctx.object(id)?.sys.route.as_mut().expect("checked");
+    Ok(route.movement(&at, &face))
+}
+
 fn path_direction(
     ctx: &mut Ctx<'_>,
     m: &mut Memory<'_>,

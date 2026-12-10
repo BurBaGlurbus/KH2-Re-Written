@@ -302,12 +302,14 @@ fn open_pete_curtain(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Res
 }
 
 /// 1:178 FUN_14042d930 -> FUN_1403b86a0: with no route (+0x630 null) a zero
-/// vector of w 0, in the trap's own cell. [I] A route's movement is not
-/// answered.
+/// vector of w 0, else the route's movement (FUN_14054f980) from the
+/// object's position and facing (+0x680), in the trap's own cell.
 fn path_movement(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let v = super::route::movement(ctx, id)?;
     let cell = ctx.world.static_cell(1, 178, 0);
-    for k in 0..4 {
-        ctx.write_f32(m, cell + k * 4, 0.);
+    for (k, lane) in v.iter().enumerate() {
+        ctx.write_f32(m, cell + 4 * k as u32, *lane);
     }
     args[0] = Slot::address(cell);
     Ok(())

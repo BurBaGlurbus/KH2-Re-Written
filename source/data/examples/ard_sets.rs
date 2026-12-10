@@ -71,6 +71,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     for s in &p.signals {
                         println!("      signal id {:#x} arg {} kind {}", s.id, s.arg, s.kind);
                     }
+                    // The zones' shapes and the walk paths' points.
+                    for a in &p.activators {
+                        println!(
+                            "      activator shape {} option {} center {:?} extent {:?}",
+                            a.shape, a.option, a.center, a.extent
+                        );
+                    }
+                    for w in &p.walk_paths {
+                        println!("      walk path {:?} points {:?}", w.header, w.points);
+                    }
                 }
             }
             13 => println!("#{i} record {name} {} bytes: {:02x?}", e.size, bytes),
