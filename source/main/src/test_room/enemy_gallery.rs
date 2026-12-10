@@ -19,7 +19,10 @@ use visual::area_fog::{AddFogged, FogMaterial};
 pub const MAX_ACTORS: usize = 64;
 /// The playback speeds the preview steps through.
 pub const SPEEDS: [f32; 9] = [0.1, 0.25, 0.5, 0.75, 1., 1.5, 2., 3., 4.];
-const MAX_PENDING: usize = 32;
+/// Requests waiting for the next spawn step: an area's whole placement
+/// (up to [MAX_ACTORS] summons) and the fights they start. At 32, mu01's
+/// thirty props left the last three of MU01_MS102's five Shadows out.
+const MAX_PENDING: usize = 2 * MAX_ACTORS;
 
 #[derive(Component)]
 pub struct GalleryRoot(pub u64);
