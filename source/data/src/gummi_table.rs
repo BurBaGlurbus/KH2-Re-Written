@@ -3,7 +3,8 @@
 //! records from +8 (FUN_14014c780 reads them with the exe's own format
 //! strings, "4c 16i 60c" and "2i 4c 1i 16c"). Also the Gummi menu's item
 //! records (`gumimenu/menuentry.bar`) and its layout transitions
-//! (`gumimenu/<lang>/gumimenu.bar` entry `0004`).
+//! (`gumimenu/<lang>/gumimenu.bar` entry `0004`), and the flight's item table
+//! (`gumibattle/item.bin`).
 
 /// A rank.bin record (0x80 bytes): the thresholds of one route and level.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +74,41 @@ pub fn read_treasure(bytes: &[u8]) -> Option<Vec<Treasure>> {
             })
         })
         .collect()
+}
+
+/// A `gumibattle/item.bin` record (0x10 bytes; DAT_140af5908, loaded by
+/// FUN_1402094d0): an item's id, its name (a `msg/<lang>/gumi.bar` message,
+/// FUN_1402093c0) and its kind (+8), which picks its icon message
+/// ([`item_icon_message`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GummiItem {
+    pub id: u32,
+    pub name: u32,
+    pub kind: u8,
+}
+
+pub fn read_items(bytes: &[u8]) -> Option<Vec<GummiItem>> {
+    records(bytes, 0x10)?
+        .map(|r| {
+            Some(GummiItem {
+                id: u32::from_le_bytes(r[0..4].try_into().ok()?),
+                name: u32::from_le_bytes(r[4..8].try_into().ok()?),
+                kind: r[8],
+            })
+        })
+        .collect()
+}
+
+/// FUN_140209340: the icon message (`gumi.bar`) an item's kind draws with;
+/// an item missing from the table draws as kind -1.
+pub fn item_icon_message(kind: Option<u8>) -> u32 {
+    match kind {
+        Some(9) => 0x467e,
+        Some(10) => 0x467f,
+        Some(11) => 0x4681,
+        Some(12) => 0x4680,
+        _ => 0x467d,
+    }
 }
 
 /// A `menuentry.bar` record (0x100 bytes, one BAR entry per item id): what
