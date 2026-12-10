@@ -82,6 +82,10 @@ Private, outside the checkout: `kh2-story-flags-out/runs/a668a`,
   - DEAD_ALL at 2400, then mission end code 7.
   - Story flag TRAP_CLEAR (7213) at 2542, then the hop to AL13
     entrance 50 with event 153.
+- a671a, the free replay AL13_TRAP_FREE (step 671), same aids and
+  3000 frames: the five DEAD_GROUPs at the same ticks, then DEAD_ALL and
+  mission end code 7 at 2400. The hop to AL13 entrance 51 follows at
+  2542. Its mission needed no change of its own.
 
 ## Checks
 
@@ -105,6 +109,11 @@ Private, outside the checkout: `kh2-story-flags-out/runs/a668a`,
 
 PASS for the test run. P11 is not advanced.
 
+This commit's code landed inside efe385d2 (the T1252 Gummi commit of
+another thread, which shares this checkout's index). The record's
+second commit adds the AL13_TRAP_FREE run.
+
 ## Next
 
-AL13_TRAP_FREE (step 671).
+Agrabah's skipped missions all play through. Next: 100 Acre Wood
+(PO06_MS101, PO07_MS201, PO08_MS301).
