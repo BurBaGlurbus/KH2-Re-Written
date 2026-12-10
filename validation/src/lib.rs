@@ -14,181 +14,6 @@ use std::{
 
 pub const KH2_EXECUTABLE: &str = "KINGDOM HEARTS II FINAL MIX.exe";
 const PACKAGES: [&str; 6] = ["first", "second", "third", "fourth", "fifth", "sixth"];
-
-/// A game of the KINGDOM HEARTS HD 1.5+2.5 ReMIX collection: its program
-/// and the name its packages start with (`Image/<folder>/PREFIX_first.hed`
-/// and its `.pkg`, or `PREFIX.hed` alone). The packages themselves are
-/// found on disk (`find_packages`), not listed here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Game {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub executable: &'static str,
-    pub prefix: &'static str,
-    /// The manifest's product text.
-    pub product: &'static str,
-    pub executable_role: &'static str,
-    pub package_role: &'static str,
-}
-
-pub const KH1: Game = Game {
-    id: "kh1",
-    name: "KINGDOM HEARTS FINAL MIX",
-    executable: "KINGDOM HEARTS FINAL MIX.exe",
-    prefix: "kh1",
-    product: "KINGDOM HEARTS FINAL MIX (Steam collection candidate)",
-    executable_role: "kh1_executable_candidate",
-    package_role: "kh1_package_candidate",
-};
-
-pub const RECOM: Game = Game {
-    id: "recom",
-    name: "KINGDOM HEARTS Re:Chain of Memories",
-    executable: "KINGDOM HEARTS Re_Chain of Memories.exe",
-    prefix: "Recom",
-    product: "KINGDOM HEARTS Re:Chain of Memories (Steam collection candidate)",
-    executable_role: "recom_executable_candidate",
-    package_role: "recom_package_candidate",
-};
-
-pub const KH2: Game = Game {
-    id: "kh2",
-    name: "KINGDOM HEARTS II FINAL MIX",
-    executable: KH2_EXECUTABLE,
-    prefix: "kh2",
-    product: "KINGDOM HEARTS II FINAL MIX (Steam collection candidate)",
-    executable_role: "kh2_executable_candidate",
-    package_role: "kh2_package_candidate",
-};
-
-pub const BBS: Game = Game {
-    id: "bbs",
-    name: "KINGDOM HEARTS Birth by Sleep FINAL MIX",
-    executable: "KINGDOM HEARTS Birth by Sleep FINAL MIX.exe",
-    prefix: "bbs",
-    product: "KINGDOM HEARTS Birth by Sleep FINAL MIX (Steam collection candidate)",
-    executable_role: "bbs_executable_candidate",
-    package_role: "bbs_package_candidate",
-};
-
-/// The movie player: only movies (and one package of its menus).
-pub const THEATER: Game = Game {
-    id: "theater",
-    name: "KINGDOM HEARTS Theater",
-    executable: "KINGDOM HEARTS Theater.exe",
-    prefix: "Theater",
-    product: "KINGDOM HEARTS Theater (Steam collection candidate)",
-    executable_role: "theater_executable_candidate",
-    package_role: "theater_package_candidate",
-};
-
-/// The collection's games, in the collection's own order.
-pub static GAMES: [Game; 5] = [KH1, RECOM, KH2, BBS, THEATER];
-
-/// The game with this id (`kh1`, `recom`, `kh2`, `bbs`, `theater`).
-pub fn game(id: &str) -> Option<&'static Game> {
-    GAMES.iter().find(|g| g.id == id)
-}
-
-/// Package names in the order the games read them.
-const ORDER: [&str; 10] = [
-    "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth",
-];
-
-/// Where a package's stem (`kh2_first`) sorts among `prefix`'s, None when
-/// it is not one of them: the prefix alone first, then first, second ...
-/// tenth, then any other name.
-fn package_key(prefix: &str, stem: &str) -> Option<(usize, String)> {
-    let head = stem.get(..prefix.len())?;
-    if !head.eq_ignore_ascii_case(prefix) {
-        return None;
-    }
-    let rest = &stem[prefix.len()..];
-    if rest.is_empty() {
-        return Some((0, String::new()));
-    }
-    let rest = rest.strip_prefix('_')?.to_ascii_lowercase();
-    Some(match ORDER.iter().position(|o| *o == rest) {
-        Some(n) => (n + 1, rest),
-        None => (ORDER.len() + 1, rest),
-    })
-}
-
-/// Every `Image/<any folder>/PREFIX_*.hed` of `game` under `root` that has
-/// its `.pkg` beside it, as relative paths in the order the game reads
-/// them (first, second, third ... then any other names). For KH2 on a
-/// whole install this is `required_files`' six indexes, in their order.
-pub fn find_packages(root: &Path, game: &Game) -> Vec<String> {
-    let mut found: Vec<((usize, String), String, String)> = Vec::new();
-    for folder in fs::read_dir(root.join("Image")).into_iter().flatten().flatten() {
-        if !folder.file_type().is_ok_and(|t| t.is_dir()) {
-            continue;
-        }
-        let folder_name = folder.file_name().to_string_lossy().into_owned();
-        for file in fs::read_dir(folder.path()).into_iter().flatten().flatten() {
-            let name = file.file_name().to_string_lossy().into_owned();
-            let Some(stem) = name.strip_suffix(".hed") else {
-                continue;
-            };
-            let Some(key) = package_key(game.prefix, stem) else {
-                continue;
-            };
-            if !file.file_type().is_ok_and(|t| t.is_file())
-                || !folder.path().join(format!("{stem}.pkg")).is_file()
-            {
-                continue;
-            }
-            let path = format!("Image/{folder_name}/{name}");
-            found.push((key, folder_name.clone(), path));
-        }
-    }
-    found.sort();
-    found.into_iter().map(|(_, _, path)| path).collect()
-}
-
-/// `game`'s files to scan: its program, then each found index with its
-/// package. KH2 keeps its fixed set (`required_files`), so manifests made
-/// before still bind.
-pub fn game_files(root: &Path, game: &Game) -> Vec<(String, &'static str)> {
-    if game.id == KH2.id {
-        return required_files();
-    }
-    let mut files = vec![(game.executable.to_owned(), game.executable_role)];
-    for hed in find_packages(root, game) {
-        let pkg = format!("{}.pkg", hed.trim_end_matches(".hed"));
-        files.push((hed, game.package_role));
-        files.push((pkg, game.package_role));
-    }
-    files
-}
-
-/// Whether `root` is the KINGDOM HEARTS HD 1.5+2.5 ReMIX collection: the
-/// KH2 program and its six packages as this build reads them, and at least
-/// Birth by Sleep's packages. Err says what is missing.
-pub fn collection_check(root: &Path) -> Result<(), String> {
-    let wanted = "Choose the \"KINGDOM HEARTS -HD 1.5+2.5 ReMIX-\" folder Steam installed (in Steam: right-click the game, Manage, Browse local files).";
-    if !root.join(KH2_EXECUTABLE).is_file() {
-        return Err(format!(
-            "There is no \"{KH2_EXECUTABLE}\" in this folder. {wanted}"
-        ));
-    }
-    let kh2: Vec<String> = required_files()
-        .into_iter()
-        .map(|(path, _)| path)
-        .filter(|path| path.ends_with(".hed"))
-        .collect();
-    if find_packages(root, &KH2) != kh2 {
-        return Err(format!(
-            "KINGDOM HEARTS II FINAL MIX's packages here are not the six it reads (Image/dt/kh2_first to kh2_sixth). Verify the game's files in Steam. {wanted}"
-        ));
-    }
-    if find_packages(root, &BBS).is_empty() {
-        return Err(format!(
-            "This folder has no Birth by Sleep packages (Image/dt/bbs_*.hed), so it is not the whole KINGDOM HEARTS HD 1.5+2.5 ReMIX collection. {wanted}"
-        ));
-    }
-    Ok(())
-}
 /// Schema 2 also records the SHA-256 of every CHUNK_SIZE-byte chunk, so a
 /// session can verify exactly the bytes it reads against the full scan.
 pub const SCHEMA: u32 = 2;
@@ -491,48 +316,8 @@ pub fn scan_with_progress(
     scan_counted(root, with_chunks, Some(progress))
 }
 
-/// The scan of one game of the collection (`game_files`): KH2's is `scan`.
-pub fn scan_game(
-    root: &Path,
-    game: &Game,
-    with_chunks: bool,
-    progress: Option<&AtomicU64>,
-) -> io::Result<SourceManifest> {
-    if game.id == KH2.id {
-        return scan_counted(root, with_chunks, progress);
-    }
-    let canonical = fs::canonicalize(root)?;
-    let files = game_files(&canonical, game);
-    if files.len() < 3 {
-        return Err(invalid(format!(
-            "no {} packages (Image/*/{}_*.hed with its .pkg) in this folder",
-            game.name, game.prefix
-        )));
-    }
-    scan_files(root, &files, game.product, with_chunks, progress)
-}
-
-/// Total size of `game`'s files (`required_bytes` for any game).
-pub fn game_bytes(root: &Path, game: &Game) -> u64 {
-    game_files(root, game)
-        .iter()
-        .filter_map(|(relative, _)| fs::metadata(root.join(relative)).ok())
-        .map(|m| m.len())
-        .sum()
-}
-
 fn scan_counted(
     root: &Path,
-    with_chunks: bool,
-    progress: Option<&AtomicU64>,
-) -> io::Result<SourceManifest> {
-    scan_files(root, &required_files(), KH2.product, with_chunks, progress)
-}
-
-fn scan_files(
-    root: &Path,
-    list: &[(String, &str)],
-    product: &str,
     with_chunks: bool,
     progress: Option<&AtomicU64>,
 ) -> io::Result<SourceManifest> {
@@ -542,7 +327,7 @@ fn scan_files(
             "select the installed game folder, not a file or cache",
         ));
     }
-    let files = inspect_files_counted(&root, list, with_chunks, progress)?;
+    let files = inspect_files_counted(&root, &required_files(), with_chunks, progress)?;
     if let Some(empty) = files.iter().find(|f| f.size == 0) {
         return Err(invalid(format!(
             "empty required candidate file: {}; finish/verify the Steam installation",
@@ -566,7 +351,7 @@ fn scan_files(
         schema_version: SCHEMA,
         chunk_identity: chunk_identity(&files),
         canonical_source_path: root,
-        product: product.into(),
+        product: "KINGDOM HEARTS II FINAL MIX (Steam collection candidate)".into(),
         observed_app_id: steam_matches
             .then(|| vdf_value(&metadata, "appid"))
             .flatten(),
@@ -625,39 +410,4 @@ pub fn safe_output(root: &Path, output: &Path) -> io::Result<PathBuf> {
         return Err(invalid("output already exists; choose a new manifest path"));
     }
     Ok(output)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// KH2's found packages, in any order on disk, sort to the six this
-    /// build has always read, in their order.
-    #[test]
-    fn kh2_found_order_is_the_old_six() {
-        let mut stems = vec![
-            "kh2_sixth",
-            "kh2_third",
-            "kh2_first",
-            "kh2_fifth",
-            "kh2_second",
-            "kh2_fourth",
-            "bbs_first",
-            "Recom",
-        ];
-        stems.retain(|s| package_key(KH2.prefix, s).is_some());
-        stems.sort_by_key(|s| package_key(KH2.prefix, s));
-        let old: Vec<String> = required_files()
-            .into_iter()
-            .map(|(p, _)| p)
-            .filter(|p| p.ends_with(".hed"))
-            .collect();
-        let found: Vec<String> = stems
-            .iter()
-            .map(|s| format!("Image/dt/{s}.hed"))
-            .collect();
-        assert_eq!(found, old);
-        assert_eq!(package_key(RECOM.prefix, "Recom"), Some((0, String::new())));
-        assert_eq!(package_key(BBS.prefix, "kh2_first"), None);
-    }
 }
