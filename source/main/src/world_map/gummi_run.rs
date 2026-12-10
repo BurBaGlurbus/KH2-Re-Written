@@ -544,8 +544,8 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
             wm.log
                 .push(serde_json::json!({"event":"gummi_result_done","tick":wm.tick}));
         }
-        // [Not built] The save write and the after-clear menu (0x35): decide
-        // on the finished panel returns to the map.
+        // Decide on the finished panel: the record write (FUN_140209750),
+        // then the after-clear menu (0x35), or the map after a first clear.
         if was_done && decide && wm.gummi_handout.done {
             // The notice picture's slot is kept for the next result's.
             wm.gummi_handout = Handout {

@@ -2,9 +2,11 @@
 //! stage moving along its rail with the flight camera, from the start to
 //! the goal (`gummi::rail`); the ship flying in the field plane on the
 //! stick with its dodge, bank and roll, and its basic gun's shots
-//! (`gummi::ship`). The enemies, the HUD and the goal event are not built
-//! yet [Not built]; at the goal the flight hands its result back to the
-//! world map, whose result panel and after-clear menu already run.
+//! (`gummi::ship`); the stage's scripted enemies, their shots and prizes,
+//! the HUD, the pause menu, the opening's advice notice and the goal
+//! sequence. At the goal the flight hands its result back to the world map,
+//! which runs the result (its notices, prizes and Treasure List), the save
+//! write and the after-clear menu.
 //!
 //! [Not built] The ship is not drawn: the exe builds it from the chosen
 //! blueprint (DAT_1409a8880), one object per block, and the blocks' meshes
@@ -1078,8 +1080,8 @@ fn finish(
     for line in flight.log.drain(..) {
         println!("{line}");
     }
-    // [Not built] The flight's score and medals; the destroyed count is the
-    // script's.
+    // The result string carries the score, the best medal value and the
+    // script's destroyed count.
     // A destroyed ship hands back the place for its game-over list (the
     // last field, 1).
     if !window_closed && flight.autoplay.is_none() && !flight.back.is_empty() {

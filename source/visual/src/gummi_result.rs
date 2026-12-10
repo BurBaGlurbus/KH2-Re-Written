@@ -2,9 +2,11 @@
 //! `gumibattle/sprite/<lang>/sprite.bar`, a 2LD whose SEQD k draws from image
 //! k. Every sprite is a player on one SEQD group: its appear, then its loop
 //! once the appear has ended. The right column (this run) sits 85 units right
-//! of the layout, the left column (the saved record) 85 left. [Not built] The
-//! unlock notices (advice.bin), the prizes and the HUD item window, the
-//! Treasure List prompt and panel, "COMPLETION BONUS!".
+//! of the layout, the left column (the saved record) 85 left. The unlock
+//! notices (`gummi_advice_notice`), the prize hand-out (`gummi_item_window`)
+//! and the Treasure List (`gummi_treasure`, [`ResultPanel::show_treasure_box`]) are
+//! played beside it by the world map, which holds the panel with
+//! [`ResultPanel::hold`].
 use crate::field_command_menu::Font;
 use crate::sprite_player::{self, Id, Sprites, Text};
 use crate::world_map_menu::Sheet;
