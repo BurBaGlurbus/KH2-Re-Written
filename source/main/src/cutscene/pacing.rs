@@ -4,21 +4,28 @@
 //! clock's overstep), so the motions, the script's moves and turns, the
 //! camera, the fades and the subtitles move on every frame drawn.
 //!
-//! An event is drawn at the display's refresh rate, as Mythril Studio's
-//! stage plays a game cutscene (its views at the display's rate, divided
-//! so the frames come on an even beat: `visual::frame_limit::even_rate`).
-//! The original holds 60; with the raw motions sampled between their
-//! stored poses (`data::raw_motion`) a faster display shows the in-between
-//! poses. [rewrite design]
+//! How fast is the Graphics page's Cutscene Frame Rate (the settings file,
+//! read again when it changes): Monitor (the default) draws at the
+//! display's refresh rate, as Mythril Studio's stage plays a game cutscene
+//! (its views at the display's rate, divided so the frames come on an even
+//! beat: `visual::frame_limit::even_rate`); Frame Rate holds the Frame Rate
+//! setting's cap, as in the field; a number holds that rate. The original
+//! holds 60; with the raw motions sampled between their stored poses
+//! (`data::raw_motion`) a faster display shows the in-between poses.
+//! [rewrite design]
 //!
 //! Aids: `KH2RW_EVENT_RATE=N` draws at N frames a second (an unattended
-//! run keeps 60 without it); `KH2RW_EVENT_FPS=N` holds the picture between
+//! run keeps 60 without it or a settings file named by
+//! `KH2RW_SETTINGS_FILE`); `KH2RW_EVENT_FPS=N` holds the picture between
 //! N pictures a second (the Studio's "Cutscene frame rate");
 //! `KH2RW_EVENT_FRAME_LOG=1` prints each drawn frame's event frame and
 //! wall time (`event_drawn` lines), to see the pacing.
 use super::{EVENT_FPS, Event, TICK_HZ, collide};
 use bevy::prelude::*;
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime};
 use visual::frame_limit::{FrameLimit, ORIGINAL_FPS, even_rate};
+use visual::settings::{CUTSCENE_DISPLAY, CUTSCENE_FRAME_RATE, Settings};
 
 /// `KH2RW_EVENT_FPS=N`: the frame drawn holds between N pictures a second.
 static EVENT_PICTURES: std::sync::LazyLock<Option<f32>> = std::sync::LazyLock::new(|| {
@@ -94,12 +101,53 @@ pub(super) fn grounds_ahead(fixed: Res<Time<Fixed>>, mut grounds: ResMut<collide
     }
 }
 
-/// The frame cap while the event plays: the refresh rate of the window's
+/// The player's Cutscene Frame Rate and Frame Rate, from the settings file
+/// the rooms keep (`KH2RW_SETTINGS_FILE` first; an unattended run reads
+/// none without it), read again when the file changes.
+#[derive(Default)]
+pub(super) struct Chosen {
+    path: Option<PathBuf>,
+    started: bool,
+    modified: Option<SystemTime>,
+    checked: Option<Instant>,
+    settings: Option<Settings>,
+}
+
+impl Chosen {
+    fn refresh(&mut self, unattended: bool) -> Option<&Settings> {
+        if !self.started {
+            self.started = true;
+            self.path = std::env::var_os("KH2RW_SETTINGS_FILE")
+                .map(PathBuf::from)
+                .or_else(|| {
+                    (!unattended)
+                        .then(|| crate::launcher::install::data_dir().join("kh2fm-settings.json"))
+                });
+        }
+        let path = self.path.as_ref()?;
+        let now = Instant::now();
+        if self
+            .checked
+            .is_none_or(|at| now - at >= Duration::from_millis(500))
+        {
+            self.checked = Some(now);
+            let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+            if self.settings.is_none() || modified != self.modified {
+                self.modified = modified;
+                self.settings = Some(Settings::load(path));
+            }
+        }
+        self.settings.as_ref()
+    }
+}
+
+/// The frame cap while the event plays (None: no cap): by the Cutscene
+/// Frame Rate setting, Monitor being the refresh rate of the window's
 /// monitor on an even beat (`even_rate`, from the frame's own work; the
 /// Studio takes the fastest monitor's, which on a 60 Hz screen beside a
-/// faster one made frames of uneven length), the original's 60
-/// for an unattended run, `KH2RW_EVENT_RATE` when set. Once the event is
-/// over the cap goes back to the original's, for the part that follows.
+/// faster one made frames of uneven length); the original's 60 for an
+/// unattended run, `KH2RW_EVENT_RATE` when set. Once the event is over the
+/// cap goes back to the original's, for the part that follows.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn rate(
     event: Res<Event>,
@@ -111,6 +159,7 @@ pub(super) fn rate(
     mut busy: Local<f32>,
     mut step: Local<u32>,
     mut logged: Local<u64>,
+    mut chosen: Local<Chosen>,
 ) {
     let now = std::time::Instant::now();
     let measured = last.map_or(0., |at| (now - at).as_secs_f32());
@@ -121,14 +170,22 @@ pub(super) fn rate(
         *busy += (work - *busy) * (measured / 0.5).min(1.);
     }
     let display = display_rate(windows.single().ok(), &monitors);
-    let fps = match *EVENT_RATE {
-        _ if event.finished => ORIGINAL_FPS,
-        Some(n) if n > 0 => n,
-        None if event.autoplay.is_some() => ORIGINAL_FPS,
-        _ => even_rate(display, *busy, &mut step) as u16,
+    let settings = chosen.refresh(event.autoplay.is_some());
+    let mut monitor = || Some(even_rate(display, *busy, &mut step) as u16);
+    let fps = match (*EVENT_RATE, settings) {
+        _ if event.finished => Some(ORIGINAL_FPS),
+        (Some(n), _) if n > 0 => Some(n),
+        (Some(_), _) => monitor(),
+        (None, None) if event.autoplay.is_some() => Some(ORIGINAL_FPS),
+        (None, None) => monitor(),
+        (None, Some(s)) => match s.cutscene_rate {
+            CUTSCENE_DISPLAY => monitor(),
+            CUTSCENE_FRAME_RATE => s.frame_limit(),
+            n => Some(n),
+        },
     };
-    if limit.fps != Some(fps) {
-        limit.fps = Some(fps);
+    if limit.fps != fps {
+        limit.fps = fps;
     }
     if *FRAME_LOG {
         *logged += 1;

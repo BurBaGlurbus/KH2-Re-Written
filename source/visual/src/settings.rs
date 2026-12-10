@@ -34,6 +34,16 @@ pub const RENDER_SCALES: [u16; 6] = [50, 75, 100, 125, 150, 200];
 /// Frame caps offered with V-Sync off (frames per second).
 pub const FRAME_CAPS: [u16; 7] = [30, 60, 90, 120, 144, 165, 240];
 
+/// The Cutscene Frame Rate row's choices (`Settings::cutscene_rate`): the
+/// window's monitor (`CUTSCENE_DISPLAY`), the Frame Rate setting
+/// (`CUTSCENE_FRAME_RATE`), or a fixed rate. [rewrite design, as Mythril
+/// Studio's "Cutscene frame rate"]
+pub const CUTSCENE_RATES: [u16; 7] = [CUTSCENE_DISPLAY, CUTSCENE_FRAME_RATE, 30, 60, 120, 144, 240];
+/// Cutscenes at the refresh rate of the window's monitor.
+pub const CUTSCENE_DISPLAY: u16 = 0;
+/// Cutscenes at the Frame Rate setting.
+pub const CUTSCENE_FRAME_RATE: u16 = 1;
+
 /// The Custom cap's range and step on the Graphics page.
 pub const CUSTOM_CAP_MIN: u16 = 30;
 pub const CUSTOM_CAP_MAX: u16 = 500;
@@ -69,9 +79,11 @@ pub fn graphics_apis() -> &'static [u8] {
     }
 }
 
-/// The Graphics page's Graphics API row (after Motion Smoothing), shown
+/// The Graphics page's Cutscene Frame Rate row (after Motion Smoothing).
+const CUTSCENE_RATE_ROW: usize = 12;
+/// The Graphics page's Graphics API row (after Cutscene Frame Rate), shown
 /// where there is a choice.
-const GRAPHICS_API_ROW: usize = 12;
+const GRAPHICS_API_ROW: usize = 13;
 
 /// Display mode: a window, a borderless window over the monitor, or
 /// exclusive fullscreen.
@@ -176,6 +188,8 @@ pub struct Settings {
     pub brightness: u8,
     /// Draw movement between the 60 Hz ticks (`smoothing`).
     pub motion_smoothing: bool,
+    /// How fast cutscenes are drawn: a `CUTSCENE_RATES` value.
+    pub cutscene_rate: u16,
     /// Index into `GRAPHICS_APIS`, read once at start-up
     /// (`main::early_renderer`): a change applies on the next start.
     pub graphics_api: u8,
@@ -277,6 +291,7 @@ impl Default for Settings {
             anti_aliasing: false,
             brightness: 5,
             motion_smoothing: true,
+            cutscene_rate: CUTSCENE_DISPLAY,
             graphics_api: 0,
             master_volume: 10,
             music_volume: 10,
@@ -369,6 +384,9 @@ impl Settings {
         self.keyboard_layout = self.keyboard_layout.min(2);
         if !graphics_apis().contains(&self.graphics_api) {
             self.graphics_api = 0;
+        }
+        if !CUTSCENE_RATES.contains(&self.cutscene_rate) {
+            self.cutscene_rate = CUTSCENE_DISPLAY;
         }
         self
     }
@@ -485,6 +503,21 @@ impl Settings {
                     "Motion Smoothing",
                     on_off(self.motion_smoothing),
                     "Draw movement between game ticks above 60 FPS.",
+                ),
+                row(
+                    "Cutscene Frame Rate",
+                    (
+                        CUTSCENE_RATES
+                            .iter()
+                            .map(|&r| match r {
+                                CUTSCENE_DISPLAY => "Monitor".to_owned(),
+                                CUTSCENE_FRAME_RATE => "Frame Rate".to_owned(),
+                                n => format!("{n} FPS"),
+                            })
+                            .collect(),
+                        cutscene_rate_choice(self.cutscene_rate),
+                    ),
+                    "Cutscenes at the monitor's refresh rate, the Frame Rate setting, or a fixed rate.",
                 ),
             ]
             .into_iter()
@@ -668,6 +701,13 @@ impl Settings {
             }
             (1, 10) => self.vision_severity = bump(self.vision_severity, 1, 10),
             (1, 11) => self.motion_smoothing = !self.motion_smoothing,
+            (1, CUTSCENE_RATE_ROW) => {
+                let at = cycle(
+                    cutscene_rate_choice(self.cutscene_rate),
+                    CUTSCENE_RATES.len(),
+                );
+                self.cutscene_rate = CUTSCENE_RATES[at];
+            }
             (1, GRAPHICS_API_ROW) if graphics_apis().len() > 1 => {
                 let apis = graphics_apis();
                 let at = cycle(graphics_api_choice(self.graphics_api), apis.len());
@@ -824,6 +864,11 @@ fn screen_brightness_choice(v: i16) -> usize {
 /// platform does not offer it).
 fn graphics_api_choice(api: u8) -> usize {
     graphics_apis().iter().position(|&a| a == api).unwrap_or(0)
+}
+
+/// `rate`'s place among `CUTSCENE_RATES` (Monitor when it is none of them).
+fn cutscene_rate_choice(rate: u16) -> usize {
+    CUTSCENE_RATES.iter().position(|&r| r == rate).unwrap_or(0)
 }
 
 fn frame_rate_choices() -> Vec<String> {
