@@ -101,6 +101,21 @@ impl Settings {
             _ => self.camera_reverse ^= true,
         }
     }
+
+    /// From DAT_1409ba860's bits 0..2; the vibration is the config's.
+    pub fn from_bits(bits: u8, vibration_off: bool) -> Self {
+        Self {
+            rapid: bits & 1 != 0,
+            y_reverse: bits & 2 != 0,
+            camera_reverse: bits & 4 != 0,
+            vibration_off,
+        }
+    }
+
+    /// DAT_1409ba860's bits 0..2.
+    pub fn bits(&self) -> u8 {
+        u8::from(self.rapid) | u8::from(self.y_reverse) << 1 | u8::from(self.camera_reverse) << 2
+    }
 }
 
 /// One page of the Advice Log: its picture's number (`advice_%03d.imz`)

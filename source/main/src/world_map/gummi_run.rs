@@ -27,14 +27,12 @@ pub(super) fn gummi_save_write(
         .chain(wm.field.as_mut().map(|f| &mut f.image));
     let mut log = None;
     let found = std::mem::take(&mut wm.gummi_found);
+    let rows: Vec<(u32, u32)> = data.treasure_rows.iter().map(|t| (t.bit, t.item)).collect();
+    let mut given = Vec::new();
     for image in images {
-        for &bit in &found {
-            let at = ::gummi::record::TREASURE_BITS + (bit as usize >> 5) * 4;
-            if let Some(w) = image.bytes().get(at..at + 4) {
-                let w = u32::from_le_bytes([w[0], w[1], w[2], w[3]]) | 1 << (bit & 31);
-                image.set_slice(at, &w.to_le_bytes());
-            }
-        }
+        let mut bytes = image.bytes().to_vec();
+        given = ::gummi::record::write_found(&mut bytes, &rows, &found);
+        image.set_slice(0, &bytes);
         let Some(mut records) = ::gummi::read_records(image.bytes()) else {
             continue;
         };
@@ -49,16 +47,17 @@ pub(super) fn gummi_save_write(
         image.set_slice(0, &bytes);
         image.seal();
         log.get_or_insert((
+            ::gummi::record::settings(image.bytes()),
             unlocked,
             records[::gummi::record_index(r, level, ex)],
             share,
         ));
     }
-    if let Some((unlocked, record, share)) = log {
+    if let Some((settings, unlocked, record, share)) = log {
         wm.log.push(
             serde_json::json!({"event":"gummi_save_write","tick":wm.tick,
             "route":route,"level":level,"ex":ex,"unlocked":format!("{unlocked:?}"),
-            "record":format!("{record:?}"),"share":share,"found":found}),
+            "record":format!("{record:?}"),"share":share,"found":found,"given":given,"settings":settings}),
         );
     }
 }

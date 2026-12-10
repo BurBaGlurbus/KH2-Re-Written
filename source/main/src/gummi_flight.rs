@@ -1088,6 +1088,10 @@ fn finish(
             u8::from(flight.rank.up),
             result_end(&flight)
         ));
+        // FUN_1401e2080 wrote the pause menu's choices into the save's
+        // settings word; they go back with the result.
+        args.push("--gummi-settings".into());
+        args.push(flight.settings.bits().to_string());
         if !flight.treasures.found.is_empty() {
             args.push("--gummi-found".into());
             let bits: Vec<String> = flight.treasures.found.iter().map(u32::to_string).collect();
@@ -1342,6 +1346,13 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         gummi::record::route_missions(save.bytes(), route)[usize::from(ex)][usize::from(level - 1)]
     });
     let rank_skip = saved.is_some_and(|m| m.level == 1 && !m.cleared);
+    // DAT_1409ba860: the pause menu's choices kept in the save.
+    let settings = visual::gummi_pause::Settings::from_bits(
+        save_image
+            .as_ref()
+            .map_or(0, |s| gummi::record::settings(s.bytes())),
+        false,
+    );
     // FUN_140208240's table: the treasures enemies may carry.
     let treasures = library
         .read("gumibattle/treasure.bin")
@@ -1437,6 +1448,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 frame: None,
                 ship: Ship {
                     hp: ship_hp.map(gummi::ship::Hp::new),
+                    y_reverse: settings.y_reverse,
                     ..Ship::default()
                 },
                 param,
@@ -1504,7 +1516,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 failed: false,
                 paused: false,
                 pause_frames: 0,
-                settings: visual::gummi_pause::Settings::default(),
+                settings,
                 music_level: None,
                 quit: None,
                 back,

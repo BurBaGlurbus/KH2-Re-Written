@@ -96,6 +96,72 @@ pub fn obtained(save: &[u8], bit: u32) -> bool {
         .is_some_and(|w| w >> (bit & 31) & 1 != 0)
 }
 
+/// The Gummi settings word (save +0x10fb0; DAT_1409ba860): bits 0..2 are
+/// the pause menu's Rapid Fire, Y Axis and Camera choices, copied into the
+/// menu at its open and back at its close (FUN_1401e2080).
+pub const SETTINGS: usize = 0x10fb0;
+
+/// The pause menu's three setting bits of a save image.
+pub fn settings(save: &[u8]) -> u8 {
+    save.get(SETTINGS).map_or(0, |b| b & 7)
+}
+
+/// Sets the pause menu's three setting bits, keeping the word's others.
+pub fn set_settings(save: &mut [u8], bits: u8) {
+    if let Some(b) = save.get_mut(SETTINGS) {
+        *b = *b & !7 | bits & 7;
+    }
+}
+
+/// The Gummi item stock (save +0x10e60, one byte per item id;
+/// DAT_1409ba710, read by FUN_140209410).
+pub const ITEM_COUNTS: usize = 0x10e60;
+
+/// The item a save gets once every treasure row's bit is set
+/// (FUN_1402080f0), if it holds none yet.
+pub const ALL_TREASURES_ITEM: u32 = 0x58;
+
+/// The items finding a treasure row queues (FUN_1402081e0 through
+/// FUN_140209290): its own, and for item 0x62 also 0x6a..=0x6d.
+pub fn found_items(item: u32) -> impl Iterator<Item = u32> {
+    let extra = if item == 0x62 { 0x6a..0x6e } else { 0..0 };
+    std::iter::once(item).chain(extra)
+}
+
+/// The save write's treasure part (FUN_140210730 state 4): FUN_1402080f0
+/// sets the bit of each row on the flight's found list, then, when every
+/// row of treasure.bin (`rows`: bit and item) has its bit and the stock
+/// holds no 0x58, queues 0x58; FUN_1402092a0 adds what was queued (each
+/// found row's items, FUN_1402081e0) to the stock, a byte that wraps.
+/// Returns the items added. [Not built] FUN_140205a40, run between the two
+/// FUN_1402092a0 calls, which queues more items by a check of its own.
+pub fn write_found(save: &mut [u8], rows: &[(u32, u32)], found: &[u32]) -> Vec<u32> {
+    let mut queued: Vec<u32> = found
+        .iter()
+        .filter_map(|bit| rows.iter().find(|(b, _)| b == bit))
+        .flat_map(|&(_, item)| found_items(item))
+        .collect();
+    for &bit in found {
+        let at = TREASURE_BITS + (bit as usize >> 5) * 4;
+        if let Some(w) = save.get_mut(at..at + 4) {
+            let v = u32::from_le_bytes([w[0], w[1], w[2], w[3]]) | 1 << (bit & 31);
+            w.copy_from_slice(&v.to_le_bytes());
+        }
+    }
+    let all = rows.iter().all(|&(bit, _)| obtained(save, bit));
+    let stock = |save: &[u8], item: u32| save.get(ITEM_COUNTS + item as usize).copied();
+    if all && stock(save, ALL_TREASURES_ITEM).is_some_and(|n| n == 0) {
+        queued.push(ALL_TREASURES_ITEM);
+    }
+    queued.retain(|&item| item < 0x100);
+    for &item in &queued {
+        if let Some(n) = save.get_mut(ITEM_COUNTS + item as usize) {
+            *n = n.wrapping_add(1);
+        }
+    }
+    queued
+}
+
 /// All 54 records of a save image.
 pub fn read_records(save: &[u8]) -> Option<[Mission; RECORD_COUNT]> {
     let mut out = [Mission::default(); RECORD_COUNT];
