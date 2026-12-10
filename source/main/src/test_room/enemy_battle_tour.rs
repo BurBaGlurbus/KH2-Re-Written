@@ -415,16 +415,16 @@ fn keep_near(game: &mut Game, gallery: &enemy_gallery::EnemyGallery) {
             ticks.parse::<u64>().ok().filter(|&t| t > 0)?,
         ))
     });
-    let nearest = if let Some((model, ticks)) = cycle {
+    let nearest = if let Some((model, ticks)) = &cycle {
         let of_model: Vec<[f32; 3]> = gallery
             .actors
             .iter()
-            .filter(|a| gallery.catalog.entries[a.entry].model_name == model)
+            .filter(|a| gallery.catalog.entries[a.entry].model_name == *model)
             .filter_map(|a| a.battle.as_ref())
             .filter(|b| b.brain.alive())
             .map(|b| b.brain.position())
             .collect();
-        (!of_model.is_empty()).then(|| of_model[(game.tick / ticks) as usize % of_model.len()])
+        (!of_model.is_empty()).then(|| of_model[(game.tick / *ticks) as usize % of_model.len()])
     } else {
         gallery
             .actors
@@ -434,6 +434,70 @@ fn keep_near(game: &mut Game, gallery: &enemy_gallery::EnemyGallery) {
             .map(|b| b.brain.position())
             .min_by(|a, b| flat(*a).total_cmp(&flat(*b)))
     };
+    // `KH2RW_TOUR_KEEP_AIM=<model,...>:<act>[:<act>,...]`: while an actor
+    // of those models is in the first act (Halloween Town's trio fainted),
+    // Sora stands on the far side of the nearest actor of the cycle's model
+    // from it, facing it, so what he knocks flies at it (the catch boxes);
+    // otherwise he keeps near the nearest of those actors not in the acts
+    // after it (fighting the ones not caught) [tour setup].
+    if let Some((models, act, skip)) = visual::env::var("KH2RW_TOUR_KEEP_AIM").and_then(|v| {
+        let mut parts = v.split(':');
+        let models: Vec<String> = parts.next()?.split(',').map(str::to_owned).collect();
+        let act = parts.next()?.to_owned();
+        let skip: Vec<String> = parts
+            .next()
+            .map(|l| l.split(',').map(str::to_owned).collect())
+            .unwrap_or_default();
+        Some((models, act, skip))
+    }) {
+        let aimed = |want_act: bool| {
+            gallery
+                .actors
+                .iter()
+                .filter(|a| models.contains(&gallery.catalog.entries[a.entry].model_name))
+                .filter_map(|a| a.battle.as_ref())
+                .filter(|b| {
+                    let now = b.brain.description();
+                    b.brain.alive()
+                        && (now == act) == want_act
+                        && (want_act || !skip.contains(&now))
+                })
+                .map(|b| b.brain.position())
+                .min_by(|a, b| flat(*a).total_cmp(&flat(*b)))
+        };
+        let tool = cycle.as_ref().and_then(|(model, _)| {
+            let g = aimed(true)?;
+            gallery
+                .actors
+                .iter()
+                .filter(|a| gallery.catalog.entries[a.entry].model_name == *model)
+                .filter_map(|a| a.battle.as_ref())
+                .map(|b| b.brain.position())
+                .min_by(|a, b| {
+                    let d = |q: &[f32; 3]| (q[0] - g[0]).hypot(q[2] - g[2]);
+                    d(a).total_cmp(&d(b))
+                })
+                .map(|p| (p, g))
+        });
+        if let Some((p, g)) = tool {
+            let (dx, dz) = (p[0] - g[0], p[2] - g[2]);
+            let len = dx.hypot(dz).max(1e-3);
+            let player = &mut game.sora.player;
+            player.position[0] = p[0] + dx / len * keep;
+            player.position[2] = p[2] + dz / len * keep;
+            player.yaw = (-dx).atan2(-dz);
+            return;
+        }
+        if let Some(p) = aimed(false).or_else(|| aimed(true))
+            && flat(p) > keep
+        {
+            let d = flat(p);
+            let pos = &mut game.sora.player.position;
+            pos[0] = p[0] + (sora[0] - p[0]) * keep / d;
+            pos[2] = p[2] + (sora[2] - p[2]) * keep / d;
+        }
+        return;
+    }
     if let Some(p) = nearest
         && flat(p) > keep
     {

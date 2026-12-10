@@ -607,9 +607,9 @@ struct Hits<'a> {
     sora_damages: &'a mut Vec<(i32, u8)>,
     cheats: &'a mut super::debug_menu::Cheats,
     enemy_battle_tour: &'a mut bool,
-    /// The carriers of Sora's windows that reached an actor this tick, and
-    /// the attack (`enemy_window_volumes`).
-    carried_hits: Vec<(u64, u16)>,
+    /// The carriers of Sora's windows that reached an actor this tick, the
+    /// attack and the struck actor (`enemy_window_volumes`).
+    carried_hits: Vec<(u64, u16, u64)>,
 }
 
 /// The fields of a gallery actor the phases read or set beside its battle.
@@ -950,7 +950,7 @@ fn actor_takes_hit(
         // A window Sora owns on another actor: that actor's OBJ_ATTACK runs
         // whether or not this one could be damaged (FUN_1403d1730 -> vt+0xe0).
         if let Some(from) = v.from_actor {
-            cx.carried_hits.push((from, v.atkp));
+            cx.carried_hits.push((from, v.atkp, actor.id));
         }
         let rows = &rt.steps[&(v.atkp, v.sub)];
         let (aid, group) = rt.instance_ids[&v.key];
@@ -2081,23 +2081,46 @@ pub fn tick(
         party_takes_attacks(&mut cx, &mut actor, battle, at, member_samples);
         sora_takes_hit(&mut cx, &mut actor, battle, at, incoming);
     }
-    // The carriers' OBJ_ATTACK (EH_G_EX290's: ATKP 1626 that reached its
-    // boss reference ends it, `290_dead`). [I] The struck actor is no object
-    // of the carrier's script world, so Sora's object stands in as the
-    // victim; the ride's carrier cannot bind its boss reference either
-    // (its search runs in its own world), and the two compare equal.
-    for (from, atkp) in std::mem::take(&mut cx.carried_hits) {
-        if let Some(battle) = actors
-            .iter_mut()
-            .find(|a| a.id == from)
-            .and_then(|a| a.battle.as_mut())
+    // The carriers' OBJ_ATTACK with the struck object (EH_G_EX290's: ATKP
+    // 1626 that reached its boss reference ends it, `290_dead`;
+    // F_NM170_CATCH's ATKP 877 that reached one of the trio catches it).
+    // The struck fighter's objects stand in the carrier's list while it
+    // runs, as in its tick. [I] A struck actor without a script world of
+    // its own has Sora's object stand in.
+    for (from, atkp, struck) in std::mem::take(&mut cx.carried_hits) {
+        let Some(c) = actors.iter().position(|a| a.id == from) else {
+            continue;
+        };
+        let lent = actors
+            .iter()
+            .position(|a| a.id == struck)
+            .filter(|&v| v != c)
+            .and_then(|v| {
+                let (carrier, victim) = if c < v {
+                    let (a, b) = actors.split_at_mut(v);
+                    (&mut a[c], &mut b[0])
+                } else {
+                    let (a, b) = actors.split_at_mut(c);
+                    (&mut b[0], &mut a[v])
+                };
+                let me = super::enemy_battle::fighter_brain(carrier)?;
+                let other = super::enemy_battle::fighter_brain(victim)?;
+                let id = other.object_id();
+                other.lend_objects(me);
+                me.attack_reached_object(id, i32::from(atkp));
+                other.take_back_objects(me);
+                Some(())
+            });
+        if lent.is_none()
+            && let Some(battle) = actors[c].battle.as_mut()
         {
             battle.brain.attack_reached_player(None, atkp);
-            event(
-                &mut *cx.log,
-                serde_json::json!({"event":"carried_attack_reached","tick":tick,"actor":from,"atkp":atkp}),
-            );
         }
+        event(
+            &mut *cx.log,
+            serde_json::json!({"event":"carried_attack_reached","tick":tick,"actor":from,
+                "atkp":atkp,"struck":struck,"as_object":lent.is_some()}),
+        );
     }
     apply_pulls(rt, actors, &pulls, move_runner, world, log, tick);
 }

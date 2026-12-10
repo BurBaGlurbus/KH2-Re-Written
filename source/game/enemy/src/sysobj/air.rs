@@ -827,9 +827,13 @@ impl Sysobj {
     }
 
     /// FUN_1403ba9a0: true while the object is airborne or in a special state;
-    /// an act first run waits for it to clear.
+    /// an act first run waits for it to clear. The mode's +0xc bit 0 is the
+    /// jumps' and the blow's (mode 4, 0x1c1: F_NM170_CATCH's Capture hop
+    /// waits on it before its landing motion). [U] Magnet's ground hold
+    /// (0x311) has the bit too and is left out here.
     pub fn air_blocked(&self) -> bool {
         self.is_jump()
+            || self.blow.is_some()
             || self.motion.flags.word
                 & (motion::flag::GRAVITY_FROZEN | motion::flag::GRAVITY_FROZEN_2)
                 != 0

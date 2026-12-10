@@ -2448,6 +2448,20 @@ impl Ctx<'_> {
                 return Some(0);
             }
             let record = offset.wrapping_sub(crate::damage::DAMAGE_RECORD_OFFSET);
+            if record < 0x10 {
+                // The record's +0x00: the blow's direction (FUN_1403ce740,
+                // the attack's vt+0x10 or, for type 5, toward the struck
+                // object), in the script's frame; w 0. F_NM170_CATCH faces
+                // along it (1:79) when Capture strikes it.
+                let sys = if id == self.me.id {
+                    &self.me.sys
+                } else {
+                    &self.world.objects.get(id as usize)?.as_deref()?.sys
+                };
+                let d = sys.damage_direction;
+                let v = [d[0], -d[1], -d[2], 0.];
+                return Some(v[(record / 4) as usize].to_bits());
+            }
             if record == 0x10 || record == 0x14 {
                 // The damage record OBJ_DAMAGE receives (FUN_1403ce740): +0x10
                 // the attacker, +0x14 the struck object, as engine handles.

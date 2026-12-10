@@ -3207,6 +3207,16 @@ impl ScriptBrain {
     /// OBJ_ATTACK (FUN_140410ce0) with Sora and the attack: a script attack
     /// object (`slot`) or a motion window's attack `param_id`.
     pub fn attack_reached_player(&mut self, slot: Option<usize>, param_id: i32) {
+        self.attack_reached(PLAYER_OBJECT, slot, param_id);
+    }
+
+    /// The same for a motion window's attack `param_id` that reached another
+    /// fighter's object `victim` (lent into this world for the call).
+    pub fn attack_reached_object(&mut self, victim: u32, param_id: i32) {
+        self.attack_reached(victim, None, param_id);
+    }
+
+    fn attack_reached(&mut self, victim: u32, slot: Option<usize>, param_id: i32) {
         let env = BrainEnv {
             own_collider: self.collider,
             own_pose: self.own_pose.as_ref().map(|p| (self.object.id, p)),
@@ -3222,7 +3232,7 @@ impl ScriptBrain {
             fx: &self.fx,
         };
         self.object
-            .attack_reached(&mut self.world, &env, PLAYER_OBJECT, slot, param_id);
+            .attack_reached(&mut self.world, &env, victim, slot, param_id);
         self.drain_events();
         self.take_player_queue();
         self.record_faults();

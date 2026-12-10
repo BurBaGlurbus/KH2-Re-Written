@@ -1084,12 +1084,21 @@ fn jump_direct(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result
     Ok(())
 }
 
-/// 1:129 FUN_14042b550 -> FUN_1403d3e50: knock the object away with this
-/// velocity.
+/// 1:129 FUN_14042b550 -> FUN_1403d3e50: knock the object away. The
+/// vector's x/z give only the heading (normalised, FUN_140142080), its w the
+/// horizontal speed (FUN_14013fcc0), and its y the vertical speed with the
+/// sign turned (`^ DAT_140623eb0`): F_NM170_CATCH's Capture blow passes
+/// (facing, 5, 80).
 fn obj_blow(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
     let v = read_native(ctx, m, args[1].value)?;
-    ctx.object(id)?.sys.blow_now([v[0], v[1], v[2]]);
+    let len = v[0].hypot(v[2]);
+    let (x, z) = if len != 0. {
+        (v[0] / len, v[2] / len)
+    } else {
+        (v[0], v[2])
+    };
+    ctx.object(id)?.sys.blow_now([x * v[3], -v[1], z * v[3]]);
     Ok(())
 }
 
