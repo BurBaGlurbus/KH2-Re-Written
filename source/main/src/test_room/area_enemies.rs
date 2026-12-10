@@ -129,9 +129,13 @@ fn units_tick(
     }
 }
 
-/// A placed enemy joins its unit's count.
+/// A placed enemy joins its unit's count, unless the room's load already
+/// counted it (a group point's enemy, `count_waiting`).
 fn join_unit(state: &mut AreaEnemies, source: &AreaSource, s: &::area::Spawn) {
-    if !counted(source, s.entity.object) || s.entity.serial == 0 {
+    if !counted(source, s.entity.object)
+        || s.entity.serial == 0
+        || state.unit_of.contains_key(&s.entity.serial)
+    {
         return;
     }
     if state.units.len() <= s.point {
@@ -139,6 +143,32 @@ fn join_unit(state: &mut AreaEnemies, source: &AreaSource, s: &::area::Spawn) {
     }
     state.units[s.point] += 1;
     state.unit_of.insert(s.entity.serial, s.point);
+}
+
+/// FUN_1403ff550 at the room's load: a group point's ordinary enemy (spawn
+/// type 2) whose serial the list does not hold joins its unit's count now,
+/// before it stands (its maker, FUN_1403fe6f0, adds nothing), so the
+/// area's last-enemy signal waits for the groups still to come (Agrabah's
+/// AL13 climb). [U] Its other terms (DAT_142a11428's type cap, type 0x10's
+/// FUN_140551d20) are not modelled.
+fn count_waiting(state: &mut AreaEnemies, source: &AreaSource, objects: &[::area::SpawnObject]) {
+    for (unit, o) in objects.iter().enumerate() {
+        for e in &o.point.entities {
+            if e.spawn_type != 2
+                || e.serial == 0
+                || !counted(source, e.object)
+                || state.listed.contains(e.serial)
+                || state.unit_of.contains_key(&e.serial)
+            {
+                continue;
+            }
+            if state.units.len() <= unit {
+                state.units.resize(unit + 1, 0);
+            }
+            state.units[unit] += 1;
+            state.unit_of.insert(e.serial, unit);
+        }
+    }
 }
 
 /// The map as the free-point search sees it (as the script brain's
@@ -690,6 +720,7 @@ pub fn tick(
                 placed.push(p);
             }
         }
+        count_waiting(&mut state, &area.source, &area.current.state.objects);
         // Port Royal's prize objects leave their medals (medal_scatter.rs).
         super::medal_scatter::at_spawn(&mut game, &spawns, here.0, &area.source);
         player_body(&mut game, &spawns, &area.source, tick);

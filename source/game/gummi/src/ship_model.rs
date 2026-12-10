@@ -417,6 +417,99 @@ pub fn build(plan: &[u8], blocks: &[u8], shapes: &[u8]) -> Option<Body> {
     Some(body)
 }
 
+/// A block of the plan's second list: a part with a model of its own (a
+/// gun, an engine, a wing), made as its object (FUN_1402061d0 loads each
+/// with FUN_1401e23d0; FUN_140205c20 makes and places it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    /// The object's id (`50gumientry.bin`), the record's +0x02.
+    pub object: u16,
+    /// Its place on the ship, a row-vector matrix in the plan's grid
+    /// (FUN_14052e940).
+    pub matrix: [[f32; 4]; 4],
+    /// The colour group whose texture it takes (+0xe0 table,
+    /// FUN_14052e420).
+    pub group: u8,
+    /// An odd count of mirrors (FUN_14052fc70): its faces turn round.
+    pub mirrored: bool,
+}
+
+/// The plan's second-list parts (+0x0a entries after the first list's),
+/// each placed as FUN_14052e940 does: the turn from +1's bits 0..5, the
+/// mirror (bits 12..14) scaling rows 0..2, then at the cell (times 10)
+/// plus half the turned size, plus the turn offset of +1's bits 6..7
+/// turned, less the grid's origin (+0x02's nibbles and +0x04..+0x06, five
+/// each).
+pub fn parts(plan: &[u8], blocks: &[u8]) -> Option<Vec<Part>> {
+    let first = usize::try_from(i16_at(plan, 8)?.max(0)).ok()?;
+    let count = usize::try_from(i16_at(plan, 0xa)?.max(0)).ok()?;
+    let block_count = usize::try_from(u32_at(blocks, 0)?).ok()?;
+    let entries = u32_at(plan, 0xd8)? as usize;
+    let groups = u32_at(plan, 0xe0)? as usize;
+    let centre = u16_at(plan, 2)?;
+    let origin: [f32; 3] = std::array::from_fn(|a| {
+        let n = i32::from(plan[4 + a] as i8) + i32::from((centre >> (4 * a)) & 0xf);
+        -(n as f32) * HALF
+    });
+    let mut out = Vec::with_capacity(count);
+    for k in first..first + count {
+        let entry = plan.get(entries + 4 * k..entries + 4 * k + 4)?;
+        let index = usize::from(entry[0]);
+        if index >= block_count {
+            continue;
+        }
+        let rec = blocks.get(4 + index * 0x80..4 + (index + 1) * 0x80)?;
+        let place = u16::from_le_bytes([entry[2], entry[3]]);
+        // FUN_1402566b0: rows 1 and 2 from +1's bits 3..5 and 0..2, row 0
+        // their cross product.
+        let mut m = identity();
+        if let Some(d) = DIRECTIONS.get(usize::from((entry[1] >> 3) & 7)) {
+            m[1] = [d[0], d[1], d[2], 0.];
+        }
+        if let Some(d) = DIRECTIONS.get(usize::from(entry[1] & 7)) {
+            m[2] = [d[0], d[1], d[2], 0.];
+        }
+        m[0] = cross(m[1], m[2]);
+        // FUN_1405299a0's offset for the turn of bits 6..7, turned.
+        let mut offset = [0.; 4];
+        let off = u32_at(rec, 0x28)?;
+        if off != u32::MAX {
+            let at = off as usize + 8 + usize::from(entry[1] >> 6) * 12;
+            for (a, v) in offset.iter_mut().take(3).enumerate() {
+                *v = f32_at(blocks, at + 4 * a).unwrap_or(0.);
+            }
+            offset = apply(&m, offset);
+        }
+        let mut mirrors = 0;
+        for (a, row) in m.iter_mut().take(3).enumerate() {
+            if place & (0x1000 << a) != 0 {
+                mirrors += 1;
+                for v in row {
+                    *v = -*v;
+                }
+            }
+        }
+        let size = [
+            f32::from(rec[9]) * CELL,
+            f32::from(rec[10]) * CELL,
+            f32::from(rec[11]) * CELL,
+            0.,
+        ];
+        let half = apply(&m, size);
+        let cell = [place & 0xf, (place >> 4) & 0xf, (place >> 8) & 0xf];
+        for a in 0..3 {
+            m[3][a] = f32::from(cell[a]) * CELL + half[a].abs() * 0.5 + offset[a] + origin[a];
+        }
+        out.push(Part {
+            object: u16_at(rec, 2)?,
+            matrix: m,
+            group: *plan.get(groups + k)?,
+            mirrored: mirrors % 2 == 1,
+        });
+    }
+    Some(out)
+}
+
 /// The plan's colour `group`'s texture: the CLUT (`gumiblock/tex.bar`'s
 /// "clt" entry) and pixel (its "pxl" entry) indices at +0x12 and +0x13 of
 /// the group's 4-byte entry at +0x10 (FUN_14052b4e0).

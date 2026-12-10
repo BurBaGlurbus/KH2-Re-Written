@@ -6,10 +6,15 @@
 //! [I] The flown ship is the Highwind blueprint's (item 0xd2): the game
 //! builds the one the ship select left in its slot (FUN_140151c80, filled
 //! by FUN_1402437f0), and the select is not built.
-//! [Not built] The Teeny ships (FUN_140151cc0), the plan's other blocks
-//! (guns and parts with their own models, FUN_1401e23d0), the light on the
-//! body (its packets carry normals) and the shared 8-bit layer of the
-//! textures (the last "pxl"/"clt" entries).
+//! The plan's second-list blocks are parts with models of their own (guns,
+//! engines, wings: `50gumientry.bin` objects, FUN_1401e23d0), each placed
+//! on the ship by FUN_140205c20 (`gummi::ship_model::parts`) and drawn in
+//! its set's first pose.
+//! [Not built] The Teeny ships (FUN_140151cc0), the parts' colour group
+//! (FUN_14052e420 hands each its group's texture, +0x270), their motions
+//! and their own rules, the light on the body (its packets carry normals)
+//! and the shared 8-bit layer of the textures (the last "pxl"/"clt"
+//! entries).
 use super::{Flight, to_scene};
 use bevy::prelude::*;
 use data::path_lookup::Library;
@@ -26,7 +31,136 @@ const TEXTURE_SIZE: (u32, u32) = (256, 128);
 pub(super) struct ShipBody {
     body: gummi::ship_model::Body,
     pictures: Vec<Option<Vec<u8>>>,
+    /// The parts with a model, and where each sits on the ship.
+    /// With its colour group, and whether it is mirrored.
+    parts: Vec<(Transform, u8, bool, std::sync::Arc<PartModel>)>,
     holder: Option<Entity>,
+}
+
+/// A part's place on the ship as the body's holder sees it: the exe's
+/// row-vector matrix with the model's y and z negated on both sides.
+fn part_transform(m: &[[f32; 4]; 4]) -> Transform {
+    let flip = Vec3::new(1., -1., -1.);
+    let col = |k: usize| Vec3::new(m[k][0], m[k][1], m[k][2]) * flip * flip[k];
+    let t = Vec3::new(m[3][0], m[3][1], m[3][2]) * flip;
+    Transform::from_matrix(Mat4::from_cols(
+        col(0).extend(0.),
+        col(1).extend(0.),
+        col(2).extend(0.),
+        t.extend(1.),
+    ))
+}
+
+/// A part's model: its meshes in the bind pose (positions by corner) with
+/// their UVs. The part's archive holds no texture: it wears its colour
+/// group's (FUN_14052e420).
+pub(super) struct PartModel {
+    meshes: Vec<PartMesh>,
+}
+
+/// One mesh of a part: positions, UVs and vertex colours by corner.
+type PartMesh = (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[f32; 4]>);
+
+/// `obj/<model>.mdlx`'s model (its type-4 entry) in its bind pose.
+fn part_model(library: &mut Library, model: &str) -> Option<PartModel> {
+    let archive = library.read(&format!("obj/{model}.mdlx")).ok()?;
+    let bar = data::bar::read_bar(&archive).ok()?;
+    let entry = bar.entries.iter().find(|e| e.entry_type == 4)?;
+    let at = usize::try_from(entry.offset).ok()?;
+    let bytes = archive.get(at..at + entry.size as usize)?;
+    let model = data::model_inspection::model_from_payload(bytes, None, &[]).ok()?;
+    let geometry = data::model_geometry::read_geometry(bytes).ok()?;
+    let routes = data::model_inspection_textures::read_uv_routes(
+        bytes,
+        &geometry,
+        1,
+        &[data::model_inspection_textures::UvProfile::Kkdf2IntegerTruncated],
+    )
+    .ok()?;
+    let pose: Vec<[f32; 3]> = model
+        .poses
+        .first()?
+        .position_bits
+        .iter()
+        .map(|p| p.map(f32::from_bits))
+        .collect();
+    let route = routes.first()?;
+    let mut meshes = Vec::new();
+    for (k, part) in model.parts.iter().enumerate() {
+        let uvs: Vec<[f32; 2]> = route
+            .parts
+            .get(k)?
+            .expanded_uv_bits
+            .iter()
+            .map(|uv| uv.map(f32::from_bits))
+            .collect();
+        if part.indices.is_empty() || uvs.len() != part.indices.len() {
+            continue;
+        }
+        let positions = part
+            .indices
+            .iter()
+            .map(|&i| pose.get(i as usize).copied())
+            .collect::<Option<Vec<_>>>()?;
+        let colours = if part.corner_colours.len() == part.indices.len() {
+            part.corner_colours
+                .iter()
+                .map(|c| {
+                    let v = c.map(|v| f32::from(v) / 128.);
+                    [v[0], v[1], v[2], 1.]
+                })
+                .collect()
+        } else {
+            vec![[1.; 4]; part.indices.len()]
+        };
+        meshes.push((positions, uvs, colours));
+    }
+    Some(PartModel { meshes })
+}
+
+/// The parts' models (`50gumientry.bin`'s model name, `obj/<model>.mdlx`),
+/// each with where it sits on the ship and its colour group.
+fn part_models(
+    library: &mut Library,
+    parts: &[gummi::ship_model::Part],
+) -> Vec<(Transform, u8, bool, std::sync::Arc<PartModel>)> {
+    let Some(objects) = library
+        .read("50gumientry.bin")
+        .ok()
+        .and_then(|b| data::objentry::read(&b).ok())
+    else {
+        return Vec::new();
+    };
+    let mut models: std::collections::HashMap<u16, Option<std::sync::Arc<PartModel>>> =
+        std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for part in parts {
+        let model = models
+            .entry(part.object)
+            .or_insert_with(|| {
+                let o = objects
+                    .iter()
+                    .find(|o| o.object_id == u32::from(part.object))?;
+                let name = String::from_utf8_lossy(&o.model_name)
+                    .trim_end_matches('\0')
+                    .to_string();
+                let model = part_model(library, &name);
+                if model.is_none() {
+                    eprintln!("Gummi ship part {:#x}: no model ({name})", part.object);
+                }
+                model.map(std::sync::Arc::new)
+            })
+            .clone();
+        if let Some(model) = model {
+            out.push((
+                part_transform(&part.matrix),
+                part.group,
+                part.mirrored,
+                model,
+            ));
+        }
+    }
+    out
 }
 
 /// Material `(clt, pxl)`'s picture: the pixel entry's 4-bit indices
@@ -72,15 +206,20 @@ pub(super) fn load(library: &mut Library) -> Option<ShipBody> {
             picture(clt.get(usize::from(c))?.1, pxl.get(usize::from(p))?.1)
         })
         .collect();
+    let parts = gummi::ship_model::parts(plan.0, &blocks).unwrap_or_default();
+    let drawn = part_models(library, &parts);
     eprintln!(
-        "Gummi ship body: {} corners, {} strip corners, {} triangles",
+        "Gummi ship body: {} corners, {} strip corners, {} triangles, {} of {} parts drawn",
         body.positions.len(),
         body.strip.len(),
-        body.triangles().len()
+        body.triangles().len(),
+        drawn.len(),
+        parts.len()
     );
     Some(ShipBody {
         body,
         pictures,
+        parts: drawn,
         holder: None,
     })
 }
@@ -169,6 +308,51 @@ pub(super) fn draw(
             MeshMaterial3d(material),
             Transform::default(),
         ));
+    }
+    // Each part wears its colour group's texture.
+    let mut group_materials: std::collections::HashMap<(u8, bool), Handle<FogMaterial>> =
+        std::collections::HashMap::new();
+    for (transform, group, mirrored, model) in &body.parts {
+        let material = group_materials
+            .entry((*group, *mirrored))
+            .or_insert_with(|| {
+                let texture = body
+                    .pictures
+                    .get(usize::from(*group))
+                    .cloned()
+                    .flatten()
+                    .map(|rgba| {
+                        visual::room::rgba_image(TEXTURE_SIZE.0, TEXTURE_SIZE.1, rgba, &mut images)
+                    });
+                materials.add_fogged(StandardMaterial {
+                    base_color: Color::WHITE,
+                    base_color_texture: texture,
+                    unlit: true,
+                    // A mirrored part's faces turn round (FUN_140229ea0's +0x248 bit 3).
+                    cull_mode: if *mirrored {
+                        None
+                    } else {
+                        visual::actor_alpha::CULL
+                    },
+                    alpha_mode: visual::actor_alpha::REST,
+                    ..default()
+                })
+            })
+            .clone();
+        let part = commands
+            .spawn((ChildOf(holder), *transform, Visibility::default()))
+            .id();
+        for (positions, uvs, colours) in &model.meshes {
+            let order: Vec<u32> = (0..positions.len() as u32).collect();
+            let mesh =
+                visual::room::part_mesh(&order, positions.clone(), uvs.clone(), colours.clone());
+            commands.spawn((
+                ChildOf(part),
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(material.clone()),
+                Transform::default(),
+            ));
+        }
     }
     body.holder = Some(holder);
 }

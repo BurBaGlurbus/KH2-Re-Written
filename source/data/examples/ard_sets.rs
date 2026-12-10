@@ -48,7 +48,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 String::from_utf8_lossy(&o.model_name).into_owned()
                             });
                         println!(
-                            "    entity obj {} {model} type {} arg {} serial {} a1 {:#x} a2 {:#x} pos {:?} talk {} react {} radius {}",
+                            "    entity obj {} {model} type {} arg {} serial {} a1 {:#x} a2 {:#x} pos {:?} talk {} react {} radius {} need {}",
                             en.object,
                             en.spawn_type,
                             en.spawn_arg,
@@ -58,7 +58,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             en.position,
                             en.talk,
                             en.reaction,
-                            en.radius
+                            en.radius,
+                            en.required_count
                         );
                     }
                     println!(
