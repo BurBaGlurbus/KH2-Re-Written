@@ -1373,6 +1373,7 @@ pub fn load(
         prize_colosseum_pax,
         prize_tr_pax,
         prize_mushroom_pax,
+        prize_he_pax,
     ) = match data::path_lookup::Library::open(source) {
         Ok(mut library) => (
             drive_room::object_pax(&mut library, &config.player_object_name),
@@ -1383,8 +1384,9 @@ pub fn load(
             drive_room::file_pax(&mut library, "obj/PRIZE_COLOSSEUM.mdlx"),
             drive_room::file_pax(&mut library, "obj/PRIZE_TR.mdlx"),
             drive_room::file_pax(&mut library, "obj/PRIZE_M_EX350_03.mdlx"),
+            drive_room::file_pax(&mut library, "obj/PRIZE_HE.mdlx"),
         ),
-        Err(_) => (None, None, None, None, None, None, None, None),
+        Err(_) => (None, None, None, None, None, None, None, None, None),
     };
     let system_pax = config
         .effects
@@ -1522,6 +1524,7 @@ pub fn load(
         f.prize_colosseum_pax = prize_colosseum_pax.map(Arc::new);
         f.prize_tr_pax = prize_tr_pax.map(Arc::new);
         f.prize_mushroom_pax = prize_mushroom_pax.map(Arc::new);
+        f.prize_he_pax = prize_he_pax.map(Arc::new);
         if let Ok(library) = data::path_lookup::Library::open(source) {
             f.outfits = outfit::catalog(&objects, |path| library.find(path).is_some());
         }

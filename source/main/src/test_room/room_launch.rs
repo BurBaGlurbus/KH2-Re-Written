@@ -2216,6 +2216,9 @@ pub(super) fn prepare_with(
     game.battle_rules.struggle_prize = area_res
         .as_ref()
         .is_some_and(|a| struggle_orbs::has_prize(&a.current.state));
+    if let Some(a) = area_res.as_ref() {
+        struggle_orbs::note_hercules_prize(&a.current.state);
+    }
     if let Some(image) = &load_image {
         game_save::apply_game(&mut game, image);
     }

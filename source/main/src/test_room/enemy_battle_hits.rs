@@ -751,6 +751,20 @@ fn actor_aim_and_prizes(
                 &mut || rt.rng.range(0., 1.),
             );
         }
+        // FUN_140414700: and with Phil's training prize up, its prizes.
+        if super::struggle_orbs::hercules_prize() {
+            let n = super::struggle_orbs::hercules_spawn(
+                struggle_orbs,
+                &prize.counts,
+                [at[0], floor.max(at[1]) + 20., at[2]],
+                &mut || rt.rng.range(0., 1.),
+            );
+            event(
+                log,
+                serde_json::json!({"event":"hercules_prizes","tick":tick,"actor":actor.id,
+                    "count":n}),
+            );
+        }
         for (kind, count) in
             player::enemy_prizes::drops(&prize.counts, rates.jackpot, rates.converter)
         {

@@ -901,6 +901,7 @@ pub fn area_transition(params: AreaTransitionParams) {
     });
     game.battle_rules.colosseum_prize = boss::has_colosseum_prize(&next.state);
     game.battle_rules.struggle_prize = struggle_orbs::has_prize(&next.state);
+    struggle_orbs::note_hercules_prize(&next.state);
     game.battle_rules.struggle_orbs.clear();
     game.mission_state.no_gameover_raised = false;
     // FUN_14039ca10 -> FUN_1403bf810: the control-off bits start clear.

@@ -21,6 +21,15 @@
 //! (`prize_appear_xaldin`, 1:363 -> FUN_14042ad40) live 120 ticks, and each
 //! one Sora takes adds 1 to the mission's count 0 (slot 44, FUN_14042ac50 ->
 //! FUN_1403fb2b0).
+//!
+//! Olympus Coliseum's training prizes (`PRIZE_HE`, objentry 0x5f3, placed
+//! in he00's `b_4a` for Phil's training) are made by every prize drop while
+//! one is in the room (FUN_1403dc170 -> FUN_140414700): for each of the drop
+//! row's nine counts, that many prizes of the kind's group (0x1405d098e:
+//! groups 0, 0, 1, 0, 0, 1, 1, 1, 1). Each one Sora takes (slot 44,
+//! FUN_140414600) adds its group's points (0x1405d0478: 10 for group 0, 1
+//! for group 1) to the mission's count 0 (FUN_1403fb2b0), the count
+//! HE00_MS104A/B fill to clear.
 use super::room_area::RoomWorld;
 use super::room_state::Game;
 use super::{enemy_gallery, enemy_script};
@@ -55,6 +64,16 @@ const TRON_FADE: f32 = 12.;
 /// height; FUN_14042ad40 sets each one's life (+0x3c) to 120.
 const MUSHROOM_CENTRE: f32 = 22.8;
 const MUSHROOM_LIFE: f32 = 120.;
+/// Templates 0x1405d0458 (`PRIZE_HE`'s): group 0 is the big prize, group 1
+/// the small one, each with its centre's height. Their sounds are the
+/// Struggle's. FUN_1403dc950 leaves FUN_140412d40's life (900 ticks).
+pub const PRIZE_HE: u32 = 0x5f3;
+const HE_CENTRE: [f32; 2] = [37.2, 21.7];
+const HE_LIFE: f32 = 900.;
+/// 0x1405d0478: a taken `PRIZE_HE`'s points by its group.
+const HE_POINTS: [i32; 2] = [10, 1];
+/// 0x1405d098e: the group of each drop kind's `PRIZE_HE`.
+const HE_GROUP: [u8; 9] = [0, 0, 1, 0, 0, 1, 1, 1, 1];
 
 /// The model an orb is drawn from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +86,8 @@ pub enum OrbModel {
     Tron,
     /// `obj/PRIZE_M_EX350_03.mdlx`: a prize of Mushroom XIII's third game.
     Mushroom,
+    /// `obj/PRIZE_HE.mdlx`: a prize of Phil's training.
+    Hercules,
 }
 
 impl OrbModel {
@@ -76,6 +97,7 @@ impl OrbModel {
         match self {
             OrbModel::Tron => Some((TRON_CENTRE, TRON_LIFE)),
             OrbModel::Mushroom => Some((MUSHROOM_CENTRE, MUSHROOM_LIFE)),
+            OrbModel::Hercules => Some((HE_CENTRE[0], HE_LIFE)),
             _ => None,
         }
     }
@@ -109,8 +131,51 @@ impl StruggleOrb {
             OrbModel::Colosseum => COLOSSEUM_CENTRE[usize::from(self.template.min(1))],
             OrbModel::Tron => TRON_CENTRE,
             OrbModel::Mushroom => MUSHROOM_CENTRE,
+            OrbModel::Hercules => HE_CENTRE[usize::from(self.template.min(1))],
         }
     }
+}
+
+/// FUN_140414700's prizes for one drop at `at`: for each of the row's nine
+/// counts (`counts`, the przt row's +2, unscaled), that many `PRIZE_HE` of
+/// the kind's group, each with FUN_1403dc950's random velocity.
+pub fn hercules_spawn(
+    orbs: &mut Vec<StruggleOrb>,
+    counts: &[u8; 9],
+    at: [f32; 3],
+    random: &mut impl FnMut() -> f32,
+) -> u32 {
+    let mut n = 0;
+    for (&count, &template) in counts.iter().zip(&HE_GROUP) {
+        for _ in 0..count {
+            let r = [random(), random(), random()];
+            orbs.push(StruggleOrb {
+                orb: Orb::spawn(0, at, r),
+                template,
+                model: OrbModel::Hercules,
+                taker: None,
+            });
+            n += 1;
+        }
+    }
+    n
+}
+
+static HE_PRIZE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// [Host] Whether the room's sets hold a `PRIZE_HE` (FUN_1404146a0 keeps
+/// the one made in DAT_142aea3d0), noted when a place is entered.
+pub fn note_hercules_prize(area: &::area::Area) {
+    let here = area
+        .objects
+        .iter()
+        .any(|o| o.point.entities.iter().any(|e| e.object == PRIZE_HE));
+    HE_PRIZE.store(here, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether drops make `PRIZE_HE` prizes here.
+pub fn hercules_prize() -> bool {
+    HE_PRIZE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// FUN_140414b50's prizes for one kill at `at`: `small` of template 1 and
@@ -261,6 +326,8 @@ struct Ticked {
     sounds: Vec<(u32, &'static str, [f32; 3])>,
     tron_taken: u32,
     mushroom_taken: u32,
+    /// `PRIZE_HE` points taken (each prize's group's).
+    hercules_points: i32,
 }
 
 /// One tick of a pool prize (FUN_140413240): it falls and bounces
@@ -284,9 +351,10 @@ fn pool_tick(
         };
         return to.is_some_and(|p| s.orb.fly(p));
     }
-    let Some((centre, life)) = s.model.pool() else {
+    let Some((_, life)) = s.model.pool() else {
         return false;
     };
+    let centre = s.centre();
     let [x, y, z] = s.orb.position;
     let floor = world.floor(x, z, y + 30.).unwrap_or(y.min(0.));
     if s.orb.tick(floor).is_some() {
@@ -299,14 +367,20 @@ fn pool_tick(
         return left > 0.;
     }
     let (at, draw, free) = sora;
-    if free && s.orb.falling() && within(&s.orb, centre, at, draw) {
+    // `KH2RW_TOUR_PRIZES=1` [Tour aid]: an unattended Sora, who does not
+    // walk to them, takes each pool prize from wherever it falls.
+    let reach = within(&s.orb, centre, at, draw)
+        || visual::env::var("KH2RW_TOUR_PRIZES").is_some_and(|v| v == "1");
+    if free && s.orb.falling() && reach {
         let to = middle(at);
         s.orb.take_off_raised(centre, to, 0);
         out.sounds.push((PICKUP_SOUND, "pool_prize_pickup", to));
-        if s.model == OrbModel::Tron {
-            out.tron_taken += 1;
-        } else {
-            out.mushroom_taken += 1;
+        match s.model {
+            OrbModel::Tron => out.tron_taken += 1,
+            OrbModel::Hercules => {
+                out.hercules_points += HE_POINTS[usize::from(s.template.min(1))];
+            }
+            _ => out.mushroom_taken += 1,
         }
     }
     true
@@ -339,6 +413,7 @@ fn tick_orbs(
             sounds.extend(o.sounds);
             out.tron_taken += o.tron_taken;
             out.mushroom_taken += o.mushroom_taken;
+            out.hercules_points += o.hercules_points;
             return keep;
         }
         // FUN_14040ff50 → FUN_140413650 mode 0: a taken orb flies into its
@@ -462,6 +537,22 @@ pub fn step(game: &mut Game, actors: &[enemy_gallery::GalleryActor], tick: u64) 
         game.event(
             serde_json::json!({"event":"mushroom_prizes_taken","tick":tick,
             "count":out.mushroom_taken,"mission_count":count}),
+        );
+    }
+    // FUN_140414600 -> FUN_1403fb2b0(points, 0): the same rule, by the
+    // prize's group's points.
+    if out.hercules_points > 0 {
+        let count = enemy_script::fighters_teamwork()
+            .lock()
+            .ok()
+            .and_then(|mut t| {
+                let c = t.defined_count(0).filter(|_| t.life.running())?;
+                t.set_count(0, c.value + out.hercules_points);
+                t.count(0).map(|c| c.value)
+            });
+        game.event(
+            serde_json::json!({"event":"hercules_prizes_taken","tick":tick,
+            "points":out.hercules_points,"mission_count":count}),
         );
     }
     for side in taken {
