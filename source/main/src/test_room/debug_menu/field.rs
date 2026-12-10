@@ -314,7 +314,13 @@ pub(crate) fn story_jump(index: u16, area: &mut AreaRes) -> Option<String> {
     let hop = walk.hops.last()?.clone();
     *area.source.progress_mut() = progress;
     story_events::choose_story();
-    warp_with(area, (hop.world, hop.area, hop.entrance), hop.request);
+    // [Tour aid] `KH2RW_STORY_ENTRANCE=<n>`: the step's place by that
+    // entrance. A walk hop takes entrance 0, not the door a player comes
+    // through (hb22's switches, spawn type 1, stand only by entrance 2).
+    let entrance = visual::env::var("KH2RW_STORY_ENTRANCE")
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(hop.entrance);
+    warp_with(area, (hop.world, hop.area, entrance), hop.request);
     let what = hop
         .event_name()
         .map_or_else(String::new, |e| format!(" (event {e})"));

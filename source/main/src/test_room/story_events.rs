@@ -170,6 +170,12 @@ pub fn tick(
     // the room change clear the new room's objects as they were made.
     if !*step_taken && game.tick >= 30 && a.transition.is_none() && a.pending.is_none() {
         *step_taken = true;
+        // `KH2RW_TOUR_DAMAGE=<percent>` [Tour aid]: the debug menu's player
+        // damage rate, for a tour Sora far below the level the story has
+        // reached (hb22's switches heal 1 HP every 6 ticks).
+        if let Some(p) = visual::env::var("KH2RW_TOUR_DAMAGE").and_then(|v| v.trim().parse().ok()) {
+            player::debug_config::set_percent(&player::debug_config::PLAYER_DAMAGE, p);
+        }
         if let Some(n) = visual::env::var("KH2RW_STORY_STEP").and_then(|v| v.trim().parse().ok()) {
             let message = super::debug_menu::story_jump(n, a);
             let tick = game.tick;
