@@ -152,6 +152,15 @@ fn show_gifts(game: &mut Game) {
     game.treasure.treasure_events.extend(items);
 }
 
+/// The area load the story last arrived at (`u32::MAX`: none yet).
+static ARRIVED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
+
+/// Whether the story has arrived at area load `loads`: until then the
+/// signals raised there are dropped (read by the tour aids).
+pub fn arrived(loads: u32) -> bool {
+    ARRIVED.load(std::sync::atomic::Ordering::Relaxed) == loads
+}
+
 /// Once per arrival, when the area is up.
 pub fn tick(
     mut game: ResMut<Game>,
@@ -235,6 +244,7 @@ pub fn tick(
     }
     game.world_signals.story_signals.clear();
     *arrived = Some(a.loads);
+    ARRIVED.store(a.loads, std::sync::atomic::Ordering::Relaxed);
     take_gifts_over();
     // An event with no jump ended: the field is back in place (here a reload
     // at the place it left), Sora where he stood, and FUN_1403ac000's 0x4c

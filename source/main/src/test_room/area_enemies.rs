@@ -45,6 +45,8 @@ pub struct AreaEnemies {
     /// `KH2RW_TOUR_UNSTICK`: each walker's nearest approach to its goal,
     /// when it was reached, the goal, and the last tick it walked.
     tour_unstick: std::collections::HashMap<u64, (f32, u64, [f32; 3], u64)>,
+    /// `KH2RW_TOUR_DEFEAT`: the last tick an event was current.
+    tour_event_at: u64,
     /// The low bits of the last summoned fighter's serial.
     summon_serial: u16,
     /// The free-point search's generator and lap counter (DAT_142ae5d78).
@@ -1090,9 +1092,23 @@ pub fn tick(
     // F3's "Defeat this enemy" does: it dies by the game's death path
     // (`Object::die`), so its dead act runs and the counts and missions see
     // it go down (a boss's signal 4 is its mission's clear).
+    //
+    // Nobody falls while an event is current (a mission's start overlay),
+    // nor in the 30 ticks after one: a player can't strike then, and a
+    // mission script that waits on `event_is_exec` (1:34) clears its result
+    // word once the event ends (MU09_MS108 loses a boss down before then).
+    // Nor before the story has arrived in the room: the signals raised
+    // before then are dropped (HB08_MS102's DEAD_GROUP 56 opens its next
+    // waves).
     if let Some((from, every)) = tour_defeat() {
         game.unattended.cheats.invincible = true;
-        if tick >= from && (tick - from).is_multiple_of(every) {
+        if super::current_event::is_current(&game)
+            || super::story_events::enabled() && !super::story_events::arrived(area.loads)
+        {
+            state.tour_event_at = tick;
+        }
+        let quiet = tick >= state.tour_event_at + 30;
+        if quiet && tick >= from && (tick - from).is_multiple_of(every) {
             let mut defeated = Vec::new();
             // `KH2RW_TOUR_DEFEAT_MODELS=<model>,..`: objects of these models
             // go down too (breakable props a player would strike);
