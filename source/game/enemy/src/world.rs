@@ -284,6 +284,7 @@ pub struct Teamwork {
     pub keys: HashMap<i32, u32>,
     pub words: Vec<u32>,
     pub medals: Medals,
+    pub presents: Presents,
     /// Signals waiting on an object's HP (the list at DAT_142a112b8).
     pub reserved: Vec<ReservedSignal>,
     /// The floor a script set on the player's HP (1:231 on his sheet, pool
@@ -982,6 +983,16 @@ pub struct ReservedSignal {
     pub object: ObjId,
     pub code: i32,
     pub argument: i32,
+}
+
+/// Halloween Town's presents on Sora: the leader's +0xd20 (FUN_1403f8770
+/// adds one when he takes a present box) and the blows he took this tick,
+/// each of which drops one (FUN_1403d2fe0 case 4 -> FUN_1403f8310) when the
+/// host next lands the boxes.
+#[derive(Debug, Default)]
+pub struct Presents {
+    pub player: i32,
+    pub blows: u32,
 }
 
 /// The medals out in the room (FUN_14040b5a0's prize list) and Sora's count.

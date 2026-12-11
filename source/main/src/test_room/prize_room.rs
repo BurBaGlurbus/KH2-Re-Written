@@ -16,6 +16,22 @@ pub const HEAL_OWNER: u8 = 0xf7;
 /// [I] A dropped box against the map's walls.
 const BOX_RADIUS: f32 = 30.;
 
+/// FUN_1403f8310's signal: the leader lost this many presents.
+const PRESENTS_LOST: i32 = 0x50;
+/// FUN_1403f8770's signal: the leader took a present.
+const PRESENT_TAKEN: i32 = 0x51;
+
+/// `n` present boxes fall from `at` (FUN_1403f8310: FUN_1403df930(0x883,
+/// place, 0) each), to land and wait for Sora as item boxes do.
+pub fn drop_presents(rt: &mut EnemyRuntime, n: i32, at: [f32; 3]) {
+    for _ in 0..n.max(0) {
+        let id = rt.next_drop;
+        rt.next_drop += 1;
+        let r = [(); 4].map(|_| rt.rng.range(0., 1.));
+        rt.drops.push(enemy_prizes::ItemDrop::present(id, at, r));
+    }
+}
+
 /// One line of the unattended log.
 pub fn log_event(log: &mut Option<std::fs::File>, record: serde_json::Value) {
     crate::event_log::write_to(log, &record);
@@ -184,6 +200,7 @@ pub fn tick(game: &mut Game, tick: u64) {
         treasure: super::room_state::Treasure { treasure_items, .. },
         party,
         mission,
+        world_signals,
         ..
     } = game;
     let drained = std::mem::take(prize_drain);
@@ -209,6 +226,25 @@ pub fn tick(game: &mut Game, tick: u64) {
         }
     }
     rt.was_dead = dead;
+    // FUN_1403f8310(sora, 1) for each blow he took: one present (if he
+    // has one) falls from him, and the leader's signal 0x50 says how many.
+    let mut presents_taken = 0;
+    if let Ok(mut t) = super::enemy_script::fighters_teamwork().lock() {
+        for _ in 0..std::mem::take(&mut t.presents.blows) {
+            let n = t.presents.player.min(1);
+            if n > 0 {
+                let at = player.position;
+                drop_presents(rt, n, [at[0], at[1] + 20., at[2]]);
+            }
+            t.presents.player -= n.max(0);
+            world_signals.mission_signals.push((PRESENTS_LOST, n));
+            log_event(
+                log,
+                serde_json::json!({"event":"presents_lost","tick":tick,"count":n,
+                    "left":t.presents.player}),
+            );
+        }
+    }
     // The item boxes fall, bounce and rest; Sora in range takes one
     // (FUN_1403f7df0 → FUN_1403f8770 adds the item), it flies to his middle
     // and its name shows as it arrives (FUN_1403f8590 → FUN_1401595d0). A full
@@ -220,7 +256,9 @@ pub fn tick(game: &mut Game, tick: u64) {
             if !player.dead() && drop.fly(anchor) {
                 return true;
             }
-            treasure_items.push(drop.item);
+            if !drop.is_present() {
+                treasure_items.push(drop.item);
+            }
             return false;
         }
         let floor = world
@@ -257,7 +295,15 @@ pub fn tick(game: &mut Game, tick: u64) {
         }
         // FUN_1403f7df0: with the status drain a box Sora may take is his
         // wherever it lies.
-        if !player.dead() && (drop.collected_by(body) || (status_drain && drop.collectable)) {
+        let take =
+            !player.dead() && (drop.collected_by(body) || (status_drain && drop.collectable));
+        if take && drop.is_present() {
+            // FUN_1403f8770 for 0x883: the leader's signal 0x51 with 1, then
+            // his count (+0xd20) up.
+            presents_taken += 1;
+            drop.take_off(anchor);
+            sound_at.push((enemy_prizes::BOX_FLY_SOUND, "box_fly", drop.position));
+        } else if take {
             if let Some(i) = items.as_mut() {
                 i.give(drop.item);
             }
@@ -274,6 +320,19 @@ pub fn tick(game: &mut Game, tick: u64) {
         }
         true
     });
+    if presents_taken > 0
+        && let Ok(mut t) = super::enemy_script::fighters_teamwork().lock()
+    {
+        for _ in 0..presents_taken {
+            world_signals.mission_signals.push((PRESENT_TAKEN, 1));
+            t.presents.player += 1;
+        }
+        log_event(
+            log,
+            serde_json::json!({"event":"presents_taken","tick":tick,"count":presents_taken,
+                "held":t.presents.player}),
+        );
+    }
     // A collected prize flies into its collector's middle, read live
     // (FUN_1404130a0), and goes when its time is up or the collector is
     // gone. [I] A member's middle is Sora's lift above where it stands.

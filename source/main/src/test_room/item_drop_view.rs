@@ -1,7 +1,7 @@
 //! The treasure boxes of dropped items: the object of the item's box style
 //! (`player::enemy_prizes::box_style`, objects 0x3b8..0x3bb = the yellow,
-//! red, blue and green `PRIZE_BOX_*` models), shown at the drop's place
-//! until it is picked up.
+//! red, blue and green `PRIZE_BOX_*` models) and Halloween Town's presents
+//! (`PRIZE_BOX_NM`), shown at the drop's place until it is picked up.
 use super::room_area::SceneRoot;
 use super::room_spawn::spawn_model;
 use super::room_state::Game;
@@ -11,11 +11,12 @@ use data::probe_source::ProbeSource;
 use std::collections::HashMap;
 use visual::area_fog::FogMaterial;
 
-const BOXES: [(u32, &str); 4] = [
+const BOXES: [(u32, &str); 5] = [
     (0x3b8, "PRIZE_BOX_YELLOW"),
     (0x3b9, "PRIZE_BOX_RED"),
     (0x3ba, "PRIZE_BOX_BLUE"),
     (0x3bb, "PRIZE_BOX_GREEN"),
+    (player::enemy_prizes::PRESENT_BOX, "PRIZE_BOX_NM"),
 ];
 
 #[derive(Resource, Default)]

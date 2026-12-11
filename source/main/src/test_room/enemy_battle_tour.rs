@@ -408,6 +408,22 @@ fn keep_near(game: &mut Game, gallery: &enemy_gallery::EnemyGallery) {
     };
     let sora = game.sora.player.position;
     let flat = |p: [f32; 3]| ((p[0] - sora[0]).powi(2) + (p[2] - sora[2]).powi(2)).sqrt();
+    // `KH2RW_TOUR_FETCH`: Sora first steps onto the nearest box resting on
+    // the ground (Halloween Town's presents) [tour setup].
+    if visual::env::is_set("KH2RW_TOUR_FETCH")
+        && let Some(p) = game.enemy.as_ref().and_then(|e| {
+            e.drops
+                .iter()
+                .filter(|d| d.rested && d.flight.is_none())
+                .map(|d| d.position)
+                .min_by(|a, b| flat(*a).total_cmp(&flat(*b)))
+        })
+    {
+        let pos = &mut game.sora.player.position;
+        pos[0] = p[0];
+        pos[2] = p[2];
+        return;
+    }
     let cycle = visual::env::var("KH2RW_TOUR_KEEP_CYCLE").and_then(|v| {
         let (model, ticks) = v.split_once(':')?;
         Some((

@@ -1331,6 +1331,12 @@ impl ScriptBrain {
         s.class_flags & enemy::sysobj::class_flag::BATTLE != 0 && (s.medal >= 1 || s.presents >= 1)
     }
 
+    /// FUN_140419b40 / FUN_140419ec0: a dead object lets all its presents
+    /// fall (FUN_1403f8310 with +0xd20); the count left is 0.
+    pub fn take_presents(&mut self) -> i32 {
+        std::mem::take(&mut self.object.sys.presents).max(0)
+    }
+
     /// FUN_14040b9e0: a medal reached this object (+0xd1c).
     pub fn add_medal(&mut self, n: i32) {
         self.object.sys.medal += n;

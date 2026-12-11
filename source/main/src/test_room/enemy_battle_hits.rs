@@ -809,6 +809,23 @@ fn actor_aim_and_prizes(
             }
         }
     }
+    // FUN_140419b40 / FUN_140419ec0: a dead object's presents fall where it
+    // stands (FUN_1403f8310, Halloween Town); not the leader's, so no
+    // signal.
+    if defeated && let super::enemy_battle::Brain::Script(a) = &mut battle.brain {
+        let n = a.take_presents();
+        if n > 0 {
+            let at = a.position();
+            let floor = world
+                .floor(at[0], at[2], at[1] + 30.)
+                .unwrap_or(at[1].max(0.));
+            super::prize_room::drop_presents(rt, n, [at[0], floor.max(at[1]) + 20., at[2]]);
+            event(
+                log,
+                serde_json::json!({"event":"presents_fall","tick":tick,"actor":actor.id,"count":n}),
+            );
+        }
+    }
     if defeated {
         defeated_keys.push(battle.assets.character);
         let low = vitals.hp * 2 <= vitals.target.max_hp;
@@ -1788,6 +1805,14 @@ fn sora_takes_hit(
         }
         if counted && player.react(&hit, &battle.assets.sstm, clips).is_some() {
             *action_started = tick;
+        }
+        // FUN_1403d2fe0 case 4 on the leader: a blow costs Sora a present
+        // (FUN_1403f8310(sora, 1)); `prize_room::tick` drops it.
+        if counted
+            && combat::reaction_class(hit.reaction) == 4
+            && let Ok(mut t) = super::enemy_script::fighters_teamwork().lock()
+        {
+            t.presents.blows += 1;
         }
         player.drive.damaged(
             damage,

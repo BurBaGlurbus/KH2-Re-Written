@@ -356,6 +356,11 @@ pub fn box_style(index: u8) -> Option<(u32, f32)> {
     TABLE.get(index as usize).copied()
 }
 
+/// Halloween Town's present (objentry 0x883, `PRIZE_BOX_NM`): a box of the
+/// same class as an item's, which FUN_1403f8770 counts on its taker
+/// (+0xd20) instead of giving an item.
+pub const PRESENT_BOX: u32 = 0x883;
+
 /// YS::ACTION_PRIZEBOX's tick FUN_1403f8500: gravity, its cap and the drag.
 const BOX_GRAVITY: f32 = 1.5;
 const BOX_FALL_MAX: f32 = 25.;
@@ -425,6 +430,22 @@ impl ItemDrop {
             bounces: 0,
             flight: None,
         }
+    }
+
+    /// A present box (FUN_1403f8310: FUN_1403df930(0x883, place, 0)), its
+    /// start velocity drawn as an item box's (FUN_1403f8950). [I] Its
+    /// scale (+0xbb4) is 1 and its heading 0: no table or draw sets them on
+    /// this path.
+    pub fn present(id: u32, at: Vec3, r: [f32; 4]) -> ItemDrop {
+        ItemDrop {
+            yaw: 0.,
+            ..ItemDrop::spawn(id, 0, (PRESENT_BOX, 1.), at, r)
+        }
+    }
+
+    /// Whether this is a present rather than an item.
+    pub fn is_present(&self) -> bool {
+        self.object == PRESENT_BOX
     }
 
     /// One tick of the fall to `floor` (FUN_1403f8500, FUN_1403f88c0); the
