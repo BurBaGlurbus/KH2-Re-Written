@@ -2514,6 +2514,19 @@ pub fn mission_tick(
                 enemy::world::MissionCall::ResetPauseMode => {}
             }
         }
+    } else if let Some(a) = area.as_deref_mut() {
+        // With no mission the field's objects' flags (0:14) still reach the
+        // area's progress: F_HB070's `dead` act sets FM_MAP1_ROCK_OFF in
+        // hb21, which has none.
+        for flag in enemy::world::take_progress_requests() {
+            if !a.source.progress().test(flag) {
+                a.source.progress_mut().set(flag);
+                let tick = game.tick;
+                game.event(serde_json::json!({"event":"script_progress_flag",
+                    "tick":tick,"flag":flag,"name":crate::dev_names::progress(flag)}));
+            }
+        }
+        enemy::world::set_progress_words(a.source.progress().flag_words());
     }
     // FUN_1403a35c0's states 3 and 4. Each overlay's frame advances at the
     // event rate (30 per second, half a frame per tick) times the game
