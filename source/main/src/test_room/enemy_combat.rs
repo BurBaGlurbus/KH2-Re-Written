@@ -390,8 +390,10 @@ impl EnemyCombat {
             // A script-only object can have none, and so can a field
             // gimmick that takes part (`enemy_battle::field_gimmick`):
             // F_TR100, the Light Cycle track's walls, has bones, no entry 23
-            // and its own collision meshes (T1200).
+            // and its own collision meshes (T1200). Nor has Halloween
+            // Town's wrapping gun, which Sora stands in (`nm_gun`).
             [] if bones == 0
+                || super::nm_gun::is_gun(entry.object_id)
                 || (matches!(object.object_type, 8 | 13 | 23)
                     && super::enemy_battle::field_gimmick(&entry.model_name)) =>
             {

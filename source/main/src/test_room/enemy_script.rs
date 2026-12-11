@@ -75,6 +75,9 @@ pub struct BrainFx {
     /// until the room's effect update tracks it (the exe places an effect
     /// as it starts it, so `effect_pos` a frame later is already there).
     starts: std::collections::HashMap<u32, Vec3>,
+    /// Handle -> the way a bound element's +Z pointed as it started (scene
+    /// frame), for `effect_dir` before the effect update tracks it.
+    start_dirs: std::collections::HashMap<u32, Vec3>,
     /// This brain's running effects after the room's last effect update.
     pub live: std::collections::HashMap<u64, player::magic::FxLive>,
     /// The PAX of the brain's own object, for where a motion's frame
@@ -117,6 +120,13 @@ impl BrainFx {
             _ => self.starts.get(&handle).copied(),
         }
     }
+    fn direction(&self, handle: u32) -> Option<Vec3> {
+        let &(key, _) = self.handles.get(&handle)?;
+        match self.live.get(&key) {
+            Some(l) if l.tracked => Some(l.dir),
+            _ => self.start_dirs.get(&handle).copied(),
+        }
+    }
 }
 
 /// Where the room starts element `id` of the object's own PAX bound to it
@@ -124,12 +134,37 @@ impl BrainFx {
 /// object was last drawn in: the bone's matrix (the origin for 0x4000) on
 /// the element's translation. [I] The body-centre codes take the origin.
 fn bound_start(pax: &data::object_effect::Pax, pose: &OwnPose, id: u16) -> Option<Vec3> {
-    use glam::{Mat4, Quat, Vec4};
     let element = pax.by_id(id).filter(|e| e.flags & 1 != 0)?;
+    let bone = bound_matrix(pose, element.bone);
+    let t = element.translation;
+    let p = bone.transform_point3(glam::Vec3::new(t[0], -t[1], -t[2]));
+    p.is_finite().then(|| p.to_array())
+}
+
+/// Which way the bound element's own +Z points as it starts (scene frame):
+/// what `effect_dir` (0:54, FUN_14041e380) reads, the effect's matrix on
+/// (0, 0, 1, 0). The element's rotation and scale (`effect::instance_matrix`)
+/// under the bone's matrix; BindOnlyPos (flag 4) keeps its own rotation.
+fn bound_direction(pax: &data::object_effect::Pax, pose: &OwnPose, id: u16) -> Option<Vec3> {
+    let element = pax.by_id(id).filter(|e| e.flags & 1 != 0)?;
+    let own = ::effect::instance_matrix([0.; 3], element.rotation, element.scale);
+    let z = glam::Vec3::new(own[2][0], -own[2][1], -own[2][2]);
+    let d = if element.flags & 4 != 0 {
+        z
+    } else {
+        bound_matrix(pose, element.bone).transform_vector3(z)
+    };
+    d.is_finite().then(|| d.to_array())
+}
+
+/// The bone matrix a bound element of `bone` starts on (scene frame, taking
+/// the element's own vectors with Y and Z turned).
+fn bound_matrix(pose: &OwnPose, bone: i16) -> glam::Mat4 {
+    use glam::{Mat4, Quat, Vec4};
     let root = Mat4::from_rotation_translation(Quat::from_rotation_y(pose.yaw), pose.position);
     let flip = Mat4::from_diagonal(Vec4::new(1., -1., -1., 1.));
     let [body, heal] = pose.centres;
-    let bone = match element.bone {
+    match bone {
         // FUN_1403b50f0's codes, as `spell_fx` reads them for an actor.
         0x4001 | 0x4003..=0x4008 => root * Mat4::from_translation(body),
         0x4009 => root * Mat4::from_translation(heal),
@@ -139,10 +174,7 @@ fn bound_start(pax: &data::object_effect::Pax, pose: &OwnPose, id: u16) -> Optio
             .map_or(root, |m| {
                 root * Mat4::from_translation(-pose.bones.removed_root) * *m * flip
             }),
-    };
-    let t = element.translation;
-    let p = bone.transform_point3(glam::Vec3::new(t[0], -t[1], -t[2]));
-    p.is_finite().then(|| p.to_array())
+    }
 }
 
 /// The command records the motion-window test reads (FUN_1403b6950).
@@ -326,6 +358,14 @@ impl Env for BrainEnv<'_> {
     /// engine's, (x, -y, -z), as `effect_set_pos` writes it the other way.
     fn effect_position(&self, handle: u32) -> Option<Vec3> {
         self.fx.position(handle).map(|p| [p[0], -p[1], -p[2]])
+    }
+    /// The scene's direction; `effect_dir` turns it to the engine's.
+    fn effect_direction(&self, handle: u32) -> Option<Vec3> {
+        self.fx.direction(handle)
+    }
+    fn motion_effect_direction(&self, object: u32, id: u16) -> Option<Vec3> {
+        let (_, pose) = self.own_pose.filter(|&(own, _)| own == object)?;
+        bound_direction(self.fx.pax.as_deref()?, pose, id)
     }
     fn motion_effect_start(&self, object: u32, id: u16) -> Option<Vec3> {
         let (_, pose) = self.own_pose.filter(|&(own, _)| own == object)?;
@@ -674,6 +714,8 @@ pub struct ScriptAttack {
     pub radius: f32,
     /// Sora's team (1) is in the attack's team mask.
     pub hits_sora: bool,
+    /// The enemies' team (2) is in the attack's team mask.
+    pub hits_enemies: bool,
     /// What its hits measure their direction from: a script's attack is a
     /// `YS::ATTACK_MAGIC` (FUN_1404373e0).
     pub strike: combat::StrikeFrom,
@@ -783,6 +825,7 @@ pub fn script_attacks(world: &EnemyWorld) -> Vec<ScriptAttack> {
                 previous: Some(v(a.previous)),
                 radius: a.current_radius(),
                 hits_sora: a.can_hit_team(SORA_TEAM),
+                hits_enemies: a.can_hit_team(2),
                 strike: attack_strike_from(a),
                 rc: (a.rc.0 > 0).then(|| ScriptRc {
                     command: a.rc.0 as u16,
@@ -2419,6 +2462,12 @@ impl ScriptBrain {
                     if let Some(p) = start {
                         self.fx.starts.insert(handle, p);
                     }
+                    if let (Some(pax), Some(pose)) = (&self.fx.pax, &self.own_pose)
+                        && object == self.object.id
+                        && let Some(d) = bound_direction(pax, pose, id)
+                    {
+                        self.fx.start_dirs.insert(handle, d);
+                    }
                     self.fx
                         .calls
                         .push((object, player::magic::Fx::Start { key, id, bound, at }));
@@ -3415,6 +3464,28 @@ impl ScriptBrain {
     }
     pub fn motion(&self) -> usize {
         self.object.sys.motion.slot
+    }
+    /// The playing motion ended on its last step (+0x18c bit 1).
+    pub fn motion_ended(&self) -> bool {
+        self.object.sys.motion_ended()
+    }
+    /// The host plays motion `slot` on the object, as its player class's
+    /// FUN_1403c86a0(+0x158, slot, 0, 0) does (`nm_gun`).
+    pub fn play_motion(&mut self, slot: usize) -> bool {
+        let clips = ClipView {
+            base: &self.clips,
+            captured: &self.captured,
+        };
+        self.object.sys.motion_start(slot, 0., &clips)
+    }
+    /// The wrapping gun's numbers its script set (`obj_set_cannon_*`).
+    pub fn cannon(&self) -> enemy::sysobj::Cannon {
+        self.object.sys.cannon
+    }
+    /// Turn the object to `yaw` (scene frame), as the player class's
+    /// action turns its +0x680 (FUN_1403b65f0).
+    pub fn set_yaw(&mut self, yaw: f32) {
+        self.object.sys.yaw = yaw;
     }
     pub fn elapsed(&self) -> u32 {
         self.object.sys.motion.tick

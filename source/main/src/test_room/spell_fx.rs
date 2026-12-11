@@ -410,6 +410,13 @@ impl Running {
         let m = self.instance.world;
         point_from_effect([m[3][0], m[3][1], m[3][2]])
     }
+
+    /// The instance matrix on (0, 0, 1, 0) (FUN_14041e380), in the
+    /// simulation's space.
+    fn sim_dir(&self) -> [f32; 3] {
+        let m = self.instance.world;
+        point_from_effect([m[2][0], m[2][1], m[2][2]])
+    }
 }
 
 #[derive(Resource, Default)]
@@ -543,6 +550,7 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                         FxLive {
                             alive: false,
                             pos: at.unwrap_or_default(),
+                            dir: [0.; 3],
                             tracked: false,
                         },
                     );
@@ -802,6 +810,7 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
             FxLive {
                 alive: !r.instance.finished(),
                 pos: r.sim_pos(),
+                dir: r.sim_dir(),
                 tracked: true,
             },
         );

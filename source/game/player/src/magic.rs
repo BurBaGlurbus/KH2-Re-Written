@@ -375,6 +375,8 @@ pub struct FxLive {
     pub alive: bool,
     /// `effect_pos`, in the simulation's space.
     pub pos: Vec3,
+    /// `effect_dir`: the effect's matrix on its own +Z (simulation space).
+    pub dir: Vec3,
     /// False when no effect runs for the handle (no PAX, no element): the
     /// scripts then keep their own timers.
     pub tracked: bool,

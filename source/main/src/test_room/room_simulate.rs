@@ -1376,6 +1376,7 @@ fn field_presses(
         || area.is_some_and(|a| a.transition.is_some())
         || boards.riding()
         || carpet_room::riding()
+        || super::nm_gun::riding()
         || minigames.holds_sora(pooh)
         || game.summon.as_ref().is_some_and(|s| s.holds_sora);
     let (stick, jump, decide) = if talking {

@@ -218,6 +218,7 @@ impl Catalog {
                     || super::enemy_battle::story_gimmick_name(&model));
             if !matches!(object.object_type, 3 | 4 | 12 | 21)
                 && !gimmick
+                && !super::nm_gun::is_gun(object.object_id)
                 && !journal.iter().any(|j| j.object == object.object_id)
             {
                 continue;

@@ -542,6 +542,11 @@ pub trait Env {
     fn motion_effect_start(&self, _object: u32, _id: u16) -> Option<Vec3> {
         None
     }
+    /// Which way that element's own +Z points as it starts, in the host's
+    /// frame (as [`Env::effect_direction`]).
+    fn motion_effect_direction(&self, _object: u32, _id: u16) -> Option<Vec3> {
+        None
+    }
 }
 
 /// A host with nothing in it: a flat floor at zero, no motion data, Sora at

@@ -98,6 +98,9 @@ struct Volume {
     /// The one battle actor the volume strikes: a direct strike of the
     /// actor's own script on itself (`enemy_strike_volumes`).
     only_actor: Option<u64>,
+    /// The attack's team mask (+0x39), for an enemy's window that strikes
+    /// the other actors of the teams in it (`enemy_window_volumes`).
+    teams: Option<u8>,
 }
 type VolumeCentre = (Vec3, f32, f32, Option<Vec3>);
 
@@ -237,6 +240,7 @@ fn sora_volumes(
                 container: None,
                 from_actor: None,
                 only_actor: None,
+                teams: None,
             });
         }
     }
@@ -274,6 +278,7 @@ fn sora_volumes(
                 container: None,
                 from_actor: None,
                 only_actor: None,
+                teams: None,
             });
         }
     }
@@ -320,6 +325,7 @@ fn push_other_volumes(
                 container: None,
                 from_actor: None,
                 only_actor: None,
+                teams: None,
             });
         }
     }
@@ -347,6 +353,7 @@ fn push_other_volumes(
             container: None,
             from_actor: None,
             only_actor: None,
+            teams: None,
         });
     }
     // Code mods' attack volumes (`mod_hooks`): Sora's numbers, struck from
@@ -375,6 +382,7 @@ fn push_other_volumes(
             container: None,
             from_actor: None,
             only_actor: None,
+            teams: None,
         });
     }
     // The final ride's vehicle attacks (minigame_room.rs): Laser's homing
@@ -402,6 +410,7 @@ fn push_other_volumes(
             container: None,
             from_actor: None,
             only_actor: None,
+            teams: None,
         });
     }
     // The party's attacks (party_room::tick, one tick old).
@@ -428,6 +437,7 @@ fn push_other_volumes(
             container: pv.container.clone(),
             from_actor: None,
             only_actor: None,
+            teams: None,
         });
     }
 }
@@ -453,11 +463,28 @@ fn sora_owns(assets: &super::enemy_combat::EnemyCombat, atkp: u16) -> bool {
 /// they strike the other actors as his own volumes do, with his numbers,
 /// and never him. The final ride's gauge enemies take this way into the
 /// dragon (EH_G_EX290's `blow_to_boss`, motion 181, ATKP 1626 of team 1).
+///
+/// The other windows strike the other actors too, as an attack of any object
+/// strikes any object whose team its mask holds: FUN_1403cf830 gives a row of
+/// team 0 its owner's team (+0x4dc, 3 read as 4) and the mask leaves team 0
+/// and that team out. The battle objects are team 2 (FUN_140411700), so their
+/// windows pass over each other; Lock, Shock and Barrel's toys (team 0) in
+/// Halloween Town's Wrapping Room strike the presents (team 2), whose
+/// OBJ_DAMAGE takes ATKP 268, 272 and 277 as `hit_trio`. [I] Such a window
+/// strikes with the owner's ENMP numbers through Sora's hit path, as the
+/// windows he owns do, and is tested only against the actors (Sora takes the
+/// windows as before).
 fn enemy_window_volumes(
     volumes: &mut Vec<Volume>,
     rt: &mut super::room_enemy::EnemyRuntime,
     actors: &[GalleryActor],
 ) {
+    let teams: Vec<i32> = actors
+        .iter()
+        .filter_map(|a| a.battle.as_ref())
+        .filter(|b| b.error.is_none() && b.brain.alive())
+        .map(|b| b.brain.team())
+        .collect();
     for actor in actors {
         let Some(battle) = actor.battle.as_ref() else {
             continue;
@@ -466,12 +493,19 @@ fn enemy_window_volumes(
             continue;
         }
         for w in &battle.windows {
-            if !w.active(battle.frame)
-                || !sora_owns(&battle.assets, w.id)
-                || !ensure_attack_rows(rt, w.id, 0)
-            {
+            if !w.active(battle.frame) || !ensure_attack_rows(rt, w.id, 0) {
                 continue;
             }
+            let mask = if sora_owns(&battle.assets, w.id) {
+                None
+            } else {
+                let row_team = rt.steps[&(w.id, 0)][0].team;
+                let mask = attack_mask(row_team, battle.brain.team());
+                if !teams.iter().any(|&t| team_in(mask, t)) {
+                    continue;
+                }
+                Some(mask)
+            };
             let centres = battle
                 .pose
                 .attacks
@@ -492,13 +526,92 @@ fn enemy_window_volumes(
                 magic: None,
                 guard: false,
                 member: None,
-                stats: None,
+                stats: mask.map(|_| battle.assets.attacker),
                 origin: Some(actor.position),
                 swept: false,
                 pax: None,
                 container: None,
                 from_actor: Some(actor.id),
                 only_actor: None,
+                teams: mask,
+            });
+        }
+    }
+}
+
+/// FUN_1403cf830's team mask (+0x39) for an ATKP row of `row_team` its owner
+/// of team `owner` plays.
+fn attack_mask(row_team: u8, owner: i32) -> u8 {
+    let t = if row_team == 0 {
+        owner as u32 & 0xff
+    } else {
+        u32::from(row_team)
+    };
+    let t = if t == 3 { 4 } else { t };
+    !((1u32.checked_shl(t).unwrap_or(0) | 1) as u8)
+}
+
+/// The mask holds `team`.
+fn team_in(mask: u8, team: i32) -> bool {
+    (0..8).contains(&team) && mask >> team & 1 != 0
+}
+
+/// Volume keys of the wrapping gun's shots (`nm_gun`): the gun's actor, the
+/// shot's serial and its attack slot. [rewrite design: the key space]
+const GUN_SHOT_KEY: u64 = 1 << 54;
+
+/// Halloween Town's wrapping gun is the player (YS::NMPLAYER), so the shots
+/// its script's magic threads place (F_NM180's `attack_new` of ATKP 972..974,
+/// team 4) are the player's attacks: they strike the other actors (the
+/// presents' OBJ_DAMAGE counts them) and never the gun or Sora, who stands
+/// in it. A shot that strikes is marked hit, which ends its thread.
+fn gun_shot_volumes(
+    volumes: &mut Vec<Volume>,
+    rt: &mut super::room_enemy::EnemyRuntime,
+    actors: &[GalleryActor],
+) {
+    for actor in actors {
+        let Some(battle) = actor.battle.as_ref() else {
+            continue;
+        };
+        if battle.error.is_some()
+            || !battle.brain.alive()
+            || !super::nm_gun::is_gun(battle.assets.object_id)
+        {
+            continue;
+        }
+        for a in battle.brain.script_attacks() {
+            let (Ok(atkp), Ok(sub), Ok(slot)) = (
+                u16::try_from(a.id),
+                u8::try_from(a.extra.max(0)),
+                u16::try_from(a.slot),
+            ) else {
+                continue;
+            };
+            if !a.hits_enemies || !ensure_attack_rows(rt, atkp, sub) {
+                continue;
+            }
+            let at = Vec3::from_array(a.position);
+            volumes.push(Volume {
+                key: GUN_SHOT_KEY
+                    | (actor.id & 0xffff) << 32
+                    | (a.serial & 0xffff) << 16
+                    | u64::from(slot),
+                atkp,
+                sub,
+                centres: vec![(at, a.radius, a.radius, a.previous.map(Vec3::from_array))],
+                moving: a.previous.map(|p| at - Vec3::from_array(p)),
+                magic: None,
+                guard: false,
+                member: None,
+                stats: None,
+                origin: Some(actor.position),
+                swept: true,
+                pax: None,
+                container: None,
+                from_actor: Some(actor.id),
+                only_actor: None,
+                teams: None,
             });
         }
     }
@@ -562,6 +675,7 @@ fn enemy_strike_volumes(
                 container: None,
                 from_actor: None,
                 only_actor: Some(actor.id),
+                teams: None,
             });
         }
     }
@@ -610,6 +724,9 @@ struct Hits<'a> {
     /// The carriers of Sora's windows that reached an actor this tick, the
     /// attack and the struck actor (`enemy_window_volumes`).
     carried_hits: Vec<(u64, u16, u64)>,
+    /// The wrapping gun's shots that struck an actor this tick: the gun and
+    /// the attack's slot (`gun_shot_volumes`).
+    gun_hits: Vec<(u64, usize)>,
 }
 
 /// The fields of a gallery actor the phases read or set beside its battle.
@@ -896,6 +1013,7 @@ fn outgoing_contact(
             if v.guard
                 || v.from_actor == Some(actor)
                 || v.only_actor.is_some_and(|only| only != actor)
+                || v.teams.is_some_and(|m| !team_in(m, battle.brain.team()))
                 || !battle.brain.targetable()
                 || battle.brain.record_mut().has(aid)
                 || outgoing.is_some()
@@ -968,6 +1086,11 @@ fn actor_takes_hit(
         // whether or not this one could be damaged (FUN_1403d1730 -> vt+0xe0).
         if let Some(from) = v.from_actor {
             cx.carried_hits.push((from, v.atkp, actor.id));
+        }
+        if v.key & GUN_SHOT_KEY != 0
+            && let Some(from) = v.from_actor
+        {
+            cx.gun_hits.push((from, (v.key & 0xffff) as usize));
         }
         let rows = &rt.steps[&(v.atkp, v.sub)];
         let (aid, group) = rt.instance_ids[&v.key];
@@ -1311,12 +1434,14 @@ fn sora_attack_candidates(
             strike: None,
         })
         .collect();
+    // The wrapping gun's shots are Sora's own (`gun_shot_volumes`).
+    let gun = super::nm_gun::is_gun(battle.assets.object_id);
     for a in battle.brain.script_attacks() {
         let (Ok(id), Ok(sub)) = (u16::try_from(a.id), u8::try_from(a.extra.max(0))) else {
             continue;
         };
         // The attack's team mask has to include Sora's team.
-        if !a.hits_sora {
+        if !a.hits_sora || gun {
             continue;
         }
         candidates.push(Candidate {
@@ -1987,6 +2112,7 @@ pub fn tick(
     );
     enemy_window_volumes(&mut volumes, rt, actors);
     enemy_strike_volumes(&mut volumes, rt, actors);
+    gun_shot_volumes(&mut volumes, rt, actors);
     gallery_targets.clear();
     for volume in &volumes {
         rt.instance_seen.insert(volume.key, tick);
@@ -2069,6 +2195,7 @@ pub fn tick(
         cheats: &mut *cheats,
         enemy_battle_tour: &mut *enemy_battle_tour,
         carried_hits: Vec::new(),
+        gun_hits: Vec::new(),
     };
     for actor in actors.iter_mut() {
         let Some(battle) = actor.battle.as_mut() else {
@@ -2112,6 +2239,15 @@ pub fn tick(
     // The struck fighter's objects stand in the carrier's list while it
     // runs, as in its tick. [I] A struck actor without a script world of
     // its own has Sora's object stand in.
+    for (from, slot) in std::mem::take(&mut cx.gun_hits) {
+        if let Some(battle) = actors
+            .iter_mut()
+            .find(|a| a.id == from)
+            .and_then(|a| a.battle.as_mut())
+        {
+            battle.brain.mark_script_attack(slot);
+        }
+    }
     for (from, atkp, struck) in std::mem::take(&mut cx.carried_hits) {
         let Some(c) = actors.iter().position(|a| a.id == from) else {
             continue;

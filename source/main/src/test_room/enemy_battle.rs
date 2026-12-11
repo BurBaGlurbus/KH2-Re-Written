@@ -131,6 +131,14 @@ impl Brain {
     }
     /// +0x6c8, the victim's class bits. The hand ports are ordinary
     /// enemies (ENEMY | ZAKO, objentry type 4).
+    /// +0x4dc: the team (the hand ports' Heartless are team 2,
+    /// FUN_140411700).
+    pub fn team(&self) -> i32 {
+        match self {
+            Self::Script(a) => a.team(),
+            _ => 2,
+        }
+    }
     pub fn class_flags(&self) -> u32 {
         use enemy::sysobj::class_flag;
         match self {
@@ -947,8 +955,11 @@ const FALLBACK_SHEET: u16 = 0x45;
 /// its own object script. The objects a boss's fight searches for (8, 13 and
 /// 23) only in a boss fight, or with `KH2RW_ENEMY_BOSSES` for unattended runs,
 /// and the field's gimmicks of those types as [`field_gimmick`] allows.
+/// Halloween Town's wrapping gun, a player object (type 0), runs its own
+/// script as a room actor too (`nm_gun`).
 pub fn supported(e: &Entry) -> bool {
     matches!(e.object_type, 3 | 4 | 12 | 21)
+        || super::nm_gun::is_gun(e.object_id)
         || (matches!(e.object_type, 8 | 9 | 13 | 23)
             && (fight_objects() || field_gimmick(&e.model_name)))
 }

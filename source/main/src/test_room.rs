@@ -27,6 +27,7 @@ pub mod field_tutorial;
 pub mod light_cycle_race;
 pub mod medal_scatter;
 pub mod mickey;
+pub mod nm_gun;
 pub mod mickey_deck;
 pub mod mission_choice;
 pub mod mission_readout;

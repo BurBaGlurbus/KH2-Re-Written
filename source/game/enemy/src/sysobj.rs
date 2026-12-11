@@ -525,6 +525,13 @@ pub struct Sysobj {
     /// +0xd4c: the gauge's limit, 100.0 at creation; `enemy_set_karma_limit`
     /// stores the script's float (FUN_140431e30).
     pub karma_limit: f32,
+    /// Halloween Town's wrapping gun (YS::NMPLAYER, its constructor
+    /// FUN_1404044d0): +0xe08 and +0xe18, the two camera points in the
+    /// object's own frame (`obj_set_cannon_camera_offset`, 1:330), and
+    /// +0xe28..+0xe34, the turn per frame and its limit about Y, then about
+    /// X, in radians (`obj_set_cannon_param`, 1:333). ACTION_NMGUN
+    /// (FUN_140424440) turns by them.
+    pub cannon: Cannon,
     /// The damage record's original reaction (+0x27): the ATKP reaction
     /// before the `patn` override. [`Sysobj::damage_reaction`] is the one
     /// played (+0x26).
@@ -976,6 +983,7 @@ impl Sysobj {
             team: 0,
             revenge: 0.,
             karma_limit: 100.,
+            cannon: Cannon::default(),
             damage_orig_reaction: 0,
             attacker: None,
             collision: Vec::new(),
@@ -1256,5 +1264,31 @@ impl Sysobj {
     /// +0x18c bit 9: the playing clip holds the actor out of control.
     pub fn no_control(&self) -> bool {
         self.motion.flags.word & motion::flag::NO_CONTROL != 0
+    }
+}
+
+/// The wrapping gun's numbers (see [`Sysobj::cannon`]), as the script set
+/// them, in the script's frame (Y down).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cannon {
+    /// +0xe08 and +0xe18.
+    pub camera: [[f32; 4]; 2],
+    /// +0xe28 turn, +0xe2c limit (Y); +0xe30 turn, +0xe34 limit (X).
+    pub turn: [f32; 4],
+}
+
+impl Default for Cannon {
+    /// FUN_1404044d0's: (0, -200, 200), (0, 0, -100); 3 and 45 degrees, 1
+    /// and 15 degrees.
+    fn default() -> Self {
+        Self {
+            camera: [[0., -200., 200., 1.], [0., 0., -100., 1.]],
+            turn: [
+                f32::from_bits(0x3d56_7750),
+                f32::from_bits(0x3f49_0fdb),
+                f32::from_bits(0x3c8e_fa35),
+                f32::from_bits(0x3e86_0a92),
+            ],
+        }
     }
 }

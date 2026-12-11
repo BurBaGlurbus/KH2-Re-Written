@@ -26,6 +26,8 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 269) => lightcycle_movement,
         (1, 305) => camera_eye,
         (1, 306) => camera_at,
+        (1, 330) => set_cannon_camera_offset,
+        (1, 333) => set_cannon_param,
         _ => return None,
     })
 }
@@ -86,6 +88,30 @@ fn camera_at(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(
         .camera_at()
         .map_or([0., 0., 0., 1.], |p| [p[0], p[1], p[2], 1.]);
     return_shared(ctx, m, args, v);
+    Ok(())
+}
+
+/// 1:330 FUN_14042c180: the gun's two camera points (+0xe08 from the
+/// second argument, +0xe18 from the third), NaN lanes zeroed in place.
+fn set_cannon_camera_offset(
+    ctx: &mut Ctx<'_>,
+    m: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let first = read_sanitized(ctx, m, args[1].value)?;
+    let second = read_sanitized(ctx, m, args[2].value)?;
+    ctx.object(id)?.sys.cannon.camera = [first, second];
+    Ok(())
+}
+
+/// 1:333 FUN_14042c250 -> FUN_1404049a0: the turn per frame and its limit,
+/// about Y then X, in degrees (times DAT_1405b15b4, pi / 180).
+fn set_cannon_param(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let degree = f32::from_bits(0x3c8e_fa35);
+    let turn = [1, 2, 3, 4].map(|k| args[k].as_float() * degree);
+    ctx.object(id)?.sys.cannon.turn = turn;
     Ok(())
 }
 

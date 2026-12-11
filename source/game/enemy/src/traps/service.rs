@@ -1159,10 +1159,25 @@ fn host_vector(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result
 /// 0:54 FUN_14041e380: the direction an effect faces (its matrix applied to
 /// the default forward vector).
 fn effect_dir(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    // The effect's matrix on (0, 0, 1, 0). A handle trigger 0x10 just gave
+    // the script has no running effect yet: the element's own start, as
+    // `effect_pos` (0:53) reads it.
+    let handle = args[0].value;
     let v = ctx
         .env
-        .effect_direction(args[0].value)
-        .map_or([0., 0., 0., 1.], |d| [d[0], d[1], d[2], 1.]);
+        .effect_direction(handle)
+        .or_else(|| {
+            let (object, id) = ctx.world.events.iter().rev().find_map(|e| match *e {
+                crate::world::Event::MotionEffect {
+                    object,
+                    id,
+                    handle: h,
+                } if h == handle => Some((object, id)),
+                _ => None,
+            })?;
+            ctx.env.motion_effect_direction(object, id)
+        })
+        .map_or([0.; 4], |d| [d[0], d[1], d[2], 0.]);
     let cell = ctx.world.static_cell(0, 54, 0);
     for (k, lane) in native(v).iter().enumerate() {
         ctx.write_f32(m, cell + 4 * k as u32, *lane);

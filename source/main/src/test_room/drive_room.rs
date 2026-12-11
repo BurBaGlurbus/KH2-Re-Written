@@ -2389,6 +2389,8 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
         && !game.tours.sephiroth
         && game.outfit_tour.is_none()
         && !(game.tours.enemy_battle && super::drive_tour::enabled())
+        // In the wrapping gun the deck is the gun's (`nm_gun`).
+        && !super::nm_gun::riding()
     {
         use player::limit_form::{INFINITY, STRIKE_RAID};
         match game.tick {

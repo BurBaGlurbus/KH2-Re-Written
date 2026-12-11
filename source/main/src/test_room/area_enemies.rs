@@ -585,8 +585,10 @@ fn gimmick_trace(game: &mut Game, gallery: &enemy_gallery::EnemyGallery, tick: u
 fn player_body(game: &mut Game, spawns: &[::area::Spawn], source: &AreaSource, tick: u64) {
     const MEMT_PLAYER: u32 = 0x236;
     let Some(s) = spawns.iter().find(|s| {
-        // 0x319, 0x31a and 0x3ee are never made from a set.
+        // 0x319, 0x31a and 0x3ee are never made from a set. The wrapping
+        // gun is a room actor Sora stands in (`nm_gun`), not his body.
         !matches!(s.entity.object, MEMT_PLAYER | 0x319 | 0x31a | 0x3ee)
+            && !super::nm_gun::is_gun(s.entity.object)
             && source
                 .object(s.entity.object)
                 .is_some_and(|o| o.object_type == 0)

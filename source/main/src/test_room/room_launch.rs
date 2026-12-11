@@ -2747,6 +2747,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
             .init_resource::<minigame_room::MinigameLink>()
             .init_resource::<skateboard_room::Boards>()
             .init_resource::<carpet_room::Carpet>()
+            .init_resource::<super::nm_gun::NmGun>()
             .init_resource::<light_cycle_race::CycleBody>()
             .init_resource::<pooh_room::Pooh>()
             .init_resource::<pooh_room::PoohLink>()
@@ -2806,6 +2807,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             minigame_room::tick,
                             skateboard_room::tick,
                             carpet_room::tick,
+                            super::nm_gun::tick,
                             pooh_room::tick,
                         )
                             .chain()
@@ -2884,6 +2886,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             piece::present,
                             skateboard_room::present,
                             carpet_room::present,
+                            super::nm_gun::present,
                             pooh_room::present,
                             light_cycle_race::present,
                         )

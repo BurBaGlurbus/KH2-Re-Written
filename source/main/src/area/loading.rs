@@ -377,6 +377,7 @@ impl AreaSource {
             candidates.extend(ids.into_iter().filter(|&i| i != location.programs[0]));
         }
         let mut chosen = None;
+        let mut asked = None;
         for (n, &candidate) in candidates.iter().enumerate() {
             let mut location = Location {
                 world,
@@ -397,6 +398,23 @@ impl AreaSource {
                 chosen = Some((state, spawns, location));
                 break;
             }
+            if n == 0 && request[0] != -1 {
+                asked = Some((state, spawns, location));
+            }
+        }
+        // [I] A jump that names its map program keeps that program's sets
+        // even when they place no player at this entrance (nm10's map
+        // program 63, the Wrapping Room's machines for NM10_MS203); Sora and
+        // the members stand where the first program with a player puts them.
+        if let (Some((state, mut own, location)), Some((_, spawns, _))) = (asked, chosen.as_ref()) {
+            let party = [::area::PLAYER, ::area::FRIEND_1, ::area::FRIEND_2];
+            own.extend(
+                spawns
+                    .iter()
+                    .filter(|s| party.contains(&s.entity.object))
+                    .cloned(),
+            );
+            chosen = Some((state, own, location));
         }
         let (mut state, mut spawns, mut location) = chosen.ok_or("area scripts did not run")?;
         // The sandbox: an area the finished story leaves without enemies
