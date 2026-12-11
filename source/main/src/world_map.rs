@@ -81,6 +81,9 @@ mod loading;
 use loading::{
     Loaded, MotionMap, ObjectRead, RangeMap, TriggerMap, blend, map_body, read_model, read_object,
 };
+mod made;
+pub use made::game_symbols;
+use made::present_made;
 mod map_events;
 use map_events::event_tick;
 mod present;

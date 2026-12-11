@@ -34,7 +34,9 @@
 //!   names a room of another world (`"to": "hb04"`) is a point of type 3
 //!   with a signal of its own (`JUMP_SIGNAL` and up), and the room's `evt`
 //!   script gets that signal's entry with the jump (`AreaSettings`,
-//!   `SetJump Type 1`: the place by world, room and entrance);
+//!   `SetJump Type 1`: the place by world, room and entrance). A door whose
+//!   `to` is `"world map"` leaves for the world map the same way
+//!   (`SetJump Type 4`): the map opens beside the world left;
 //! - `Spawn "<set>"` and the area's settings put at the end of every program
 //!   of the room's `map` script, and the settings at the end of every program
 //!   of its `btl` and `evt` scripts (`Change::AreaAppend`), so they hold
@@ -204,6 +206,13 @@ pub struct Thing {
 /// next. (The game's own rooms use small numbers, and a signal is 16 bits
 /// in a script's entry.)
 pub const JUMP_SIGNAL: i64 = 20000;
+
+/// The world map's code: a door `"to": "world map"` leads there (kept as a
+/// door into this world's room 0, which is how the game names the map).
+pub const WORLD_MAP: &str = "wm";
+
+/// What a door's `to` says to lead to the world map.
+pub const TO_WORLD_MAP: &str = "world map";
 
 /// A box that raises a signal, or shows and hides layers of the room.
 #[derive(Clone, Debug, PartialEq)]
@@ -544,12 +553,15 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
         // A door's target: a room number of this world, or a room's name
         // (`"hb04"`), which may be another world's.
         let (to, to_world) = match t.get("to") {
+            Some(Value::String(name)) if name.trim().eq_ignore_ascii_case(TO_WORLD_MAP) => {
+                (0, Some(WORLD_MAP.to_owned()))
+            }
             Some(Value::String(name)) => {
                 let (code, n) = door_room(name).ok_or_else(|| {
                     problem(
                         &at("to"),
                         "is not a room: a world's code or a made world's own name, and a room number from 00 to 63",
-                        "\"hb04\", \"sky_port01\", or a room number of this world",
+                        "\"hb04\", \"sky_port01\", \"world map\", or a room number of this world",
                     )
                 })?;
                 (i64::from(n), (code != world).then_some(code))
@@ -1059,6 +1071,15 @@ impl Area {
     pub fn event_text(&self) -> String {
         let mut out = self.settings_text();
         for (signal, world, to, entrance) in self.jumps() {
+            // The world map: the game's jump of type 4, which names the
+            // world left.
+            if world == WORLD_MAP {
+                out.push_str(&format!(
+                    "AreaSettings {signal} -1\n\tSetJump Type 4 World {} Area 0 Entrance 0 LocalSet 0 FadeType 1\n\tSetPartyMenu 0\n",
+                    self.world.to_ascii_uppercase()
+                ));
+                continue;
+            }
             out.push_str(&format!(
                 "AreaSettings {signal} -1\n\tSetJump Type 1 World {} Area {to} Entrance {entrance} LocalSet 0 FadeType 1\n\tSetPartyMenu 0\n",
                 world.to_ascii_uppercase()
@@ -1138,8 +1159,7 @@ impl Area {
                 index: 0,
                 entry_type: 12,
                 content: Change::Lists(vec![(
-                    made("closed exits", "Exits: shut
-".to_owned()),
+                    made("closed exits", "Exits: shut\n".to_owned()),
                     "spawnexits".into(),
                 )]),
             });

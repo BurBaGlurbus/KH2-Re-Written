@@ -217,12 +217,17 @@ pub fn resolve_program(areas: &[Vec<(u16, u16)>], world: u8, program: u16) -> Op
 }
 
 /// FUN_140154e20: the world map, at the entrance beside `from_world` (0
-/// when the table has none).
+/// when the table has none). A made world on the map has an entrance number
+/// of its own past the game's (`data::worlds::map_entrance`): the map
+/// starts at its entrance 0 with the cursor beside that world's symbol
+/// [rewrite design].
 pub fn world_map_entry(from_world: u8) -> Target {
     let entrance = WORLD_MAP_ENTRANCES
         .iter()
         .find(|&&(_, w)| w == from_world)
-        .map_or(0, |&(e, _)| e);
+        .map(|&(e, _)| e)
+        .or_else(|| data::worlds::map_entrance(from_world))
+        .unwrap_or(0);
     Target::at(WORLD_MAP, 0, entrance)
 }
 
@@ -278,7 +283,12 @@ fn clear_bit(words: &mut [u32], n: u32) {
 
 impl WorldState {
     pub fn record(&self, world: u8) -> Option<&WorldRecord> {
-        self.records.get(world as usize)
+        // A made world is open from the start: no story flag closes it
+        // [rewrite design].
+        static OPEN: WorldRecord = WorldRecord { state: 2, landing_set: 0, value: 0, flags: 0 };
+        self.records
+            .get(world as usize)
+            .or_else(|| data::worlds::is_made(world).then_some(&OPEN))
     }
 
     /// FUN_1403f1e10: slot `n` (1-based).

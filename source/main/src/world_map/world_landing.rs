@@ -511,7 +511,7 @@ pub(super) fn landing_ahead(
         return;
     }
     st.started = Some(target);
-    let Some(code) = ::area::progress::WORLDS.get(target.world as usize) else {
+    let Some(code) = ::area::progress::world_code(target.world) else {
         return;
     };
     let image = landing_image(wm, h, target, camp);
@@ -554,7 +554,7 @@ pub(super) fn start_field(
     unattended: bool,
     image: &save::data::SaveData,
 ) -> serde_json::Value {
-    let Some(code) = ::area::progress::WORLDS.get(target.world as usize) else {
+    let Some(code) = ::area::progress::world_code(target.world) else {
         return serde_json::json!({"event":"field_rejected","reason":"world outside the table"});
     };
     if target.area == 0xff {

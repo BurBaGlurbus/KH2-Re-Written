@@ -33,6 +33,139 @@ const FIRST: [char; 4] = ['x', 'y', 'q', 'j'];
 /// The world a made world is like when its recipe names none: Twilight Town.
 pub const LIKE: u8 = 2;
 
+/// A picture a mod brings for a made world: its size and its RGBA bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    pub size: [u32; 2],
+    pub rgba: Vec<u8>,
+}
+
+/// A place a landing on a made world puts Sora, and its picture on the
+/// landing menu (None: the world's symbol).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Landing {
+    pub area: u8,
+    pub entrance: u8,
+    pub picture: Option<std::sync::Arc<Picture>>,
+}
+
+/// A made world's place on the world map.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MapSpot {
+    /// Where its symbol stands: x and z in the map's own units (Twilight
+    /// Town's symbol is at 4137, 3551; Hollow Bastion's at 2993, -3147).
+    pub at: [i32; 2],
+    /// Its symbol's picture (None: the test symbol) and how wide it is
+    /// drawn, in the map's units.
+    pub picture: Option<std::sync::Arc<Picture>>,
+    pub width: u16,
+    /// Where a landing puts Sora, the first first on the menu. Empty: the
+    /// world's first room.
+    pub landings: Vec<Landing>,
+    /// What the landing menu says about the world.
+    pub about: String,
+}
+
+/// The widest a made world's symbol is drawn, and the narrowest, in the
+/// map's units (the game's own symbols are about 1500 to 3000 wide).
+pub const SYMBOL_WIDTHS: [u16; 2] = [400, 4000];
+
+/// How wide a symbol is drawn when its recipe does not say.
+pub const SYMBOL_WIDTH: u16 = 1600;
+
+/// How far from the map's middle a symbol may stand (the game's own stand
+/// within 12000 of it, The World That Never Was at 15000).
+pub const MAP_REACH: i32 = 16000;
+
+/// The most pixels a side of a mod's picture keeps (a larger one is made
+/// smaller as it is read).
+const PICTURE_SIDE: u32 = 512;
+
+/// A mod's picture file (a PNG), read: None when it is not a picture.
+pub fn picture(bytes: &[u8]) -> Option<Picture> {
+    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?;
+    let image = if image.width().max(image.height()) > PICTURE_SIDE {
+        image.resize(PICTURE_SIDE, PICTURE_SIDE, image::imageops::FilterType::Triangle)
+    } else {
+        image
+    };
+    let image = image.into_rgba8();
+    let size = [image.width(), image.height()];
+    (size[0] > 0 && size[1] > 0).then(|| Picture { size, rgba: image.into_raw() })
+}
+
+/// The test symbol: what a made world shows on the map when its recipe
+/// names no picture of its own. A small planet with a ring, drawn here
+/// (256 by 256), so that Mythril Studio and the game show the same one.
+pub fn test_symbol() -> Picture {
+    const SIDE: u32 = 256;
+    let mut rgba = vec![0u8; (SIDE * SIDE * 4) as usize];
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t.clamp(0., 1.));
+    // Coverage of an edge at signed distance `d` (inside is negative).
+    let cover = |d: f32| (0.5 - d).clamp(0., 1.);
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let (px, py) = (x as f32 + 0.5 - 128., y as f32 + 0.5 - 128.);
+            // (colour, alpha) layers, back to front.
+            let mut colour = [0f32; 3];
+            let mut alpha = 0f32;
+            let mut over = |c: [f32; 3], a: f32| {
+                let a = a.clamp(0., 1.);
+                let out = a + alpha * (1. - a);
+                if out > 0. {
+                    colour = [0, 1, 2].map(|k| (c[k] * a + colour[k] * alpha * (1. - a)) / out);
+                }
+                alpha = out;
+            };
+            // The ring: an ellipse turned a little, in two bands.
+            let (s, c) = (-0.35f32).sin_cos();
+            let (rx, ry) = (px * c - py * s, px * s + py * c);
+            let ring = ((rx / 118.).powi(2) + (ry / 30.).powi(2)).sqrt();
+            let band = |from: f32, to: f32| cover((from - ring) * 30.).min(cover((ring - to) * 30.));
+            let ring_alpha = band(0.80, 1.0).max(0.6 * band(0.66, 0.76));
+            let ring_colour = mix([1.0, 0.86, 0.42], [1.0, 0.62, 0.22], (ring - 0.66) / 0.34);
+            // The far half of the ring goes behind the planet.
+            if ry < 0. {
+                over(ring_colour, ring_alpha);
+            }
+            // The planet: lit from the upper left, with two soft bands.
+            let d = (px * px + py * py).sqrt();
+            let lit = ((px + 34.).powi(2) + (py + 40.).powi(2)).sqrt() / 150.;
+            let mut body = mix([0.55, 0.93, 0.98], [0.10, 0.22, 0.56], lit);
+            let stripe = ((py + px * 0.25) / 15.).sin() * 0.5 + 0.5;
+            body = mix(body, [0.30, 0.78, 0.74], 0.22 * stripe);
+            over(body, cover(d - 74.));
+            // Its rim, so that it reads on a bright sky.
+            over([0.04, 0.08, 0.26], 0.85 * cover((d - 74.).abs() - 1.6));
+            if ry >= 0. {
+                over(ring_colour, ring_alpha);
+            }
+            let at = ((y * SIDE + x) * 4) as usize;
+            for k in 0..3 {
+                rgba[at + k] = (colour[k].clamp(0., 1.) * 255. + 0.5) as u8;
+            }
+            rgba[at + 3] = (alpha * 255. + 0.5) as u8;
+        }
+    }
+    Picture { size: [SIDE, SIDE], rgba }
+}
+
+/// The first entrance of the world map that stands for a made world: the
+/// map is entered beside the world left, and entrance `MAP_ENTRANCE + k` is
+/// beside made world number `19 + k` (the game's own are 0 to 21).
+pub const MAP_ENTRANCE: u8 = 100;
+
+/// The world map's entrance beside the made world `index`.
+pub fn map_entrance(index: u8) -> Option<u8> {
+    made(index)?.map.as_ref()?;
+    MAP_ENTRANCE.checked_add(index.checked_sub(GAME_COUNT)?)
+}
+
+/// The made world the world map's `entrance` is beside.
+pub fn of_map_entrance(entrance: u8) -> Option<Made> {
+    made(GAME_COUNT.checked_add(entrance.checked_sub(MAP_ENTRANCE)?)?).filter(|m| m.map.is_some())
+}
+
 /// A world a mod added.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Made {
@@ -55,6 +188,8 @@ pub struct Made {
     /// A room of the game to stand in when the world is not there (a save
     /// made in it, loaded without its mod): world, room, entrance.
     pub back: Option<(u8, u8, u8)>,
+    /// Its place on the world map (None: it is not on the map).
+    pub map: Option<MapSpot>,
 }
 
 static MADE: RwLock<Vec<Made>> = RwLock::new(Vec::new());
@@ -96,6 +231,7 @@ pub fn register(id: &str, name: &str) -> Option<u8> {
         battle_level: 1,
         first: (0, 0),
         back: None,
+        map: None,
     });
     Some(index)
 }
@@ -112,6 +248,13 @@ pub fn set(index: u8, change: impl FnOnce(&mut Made)) {
 pub fn made(index: u8) -> Option<Made> {
     let made = MADE.read().unwrap_or_else(|e| e.into_inner());
     made.get(usize::from(index).checked_sub(usize::from(GAME_COUNT))?).cloned()
+}
+
+/// Whether `index` is a made world of this run.
+pub fn is_made(index: u8) -> bool {
+    usize::from(index)
+        .checked_sub(usize::from(GAME_COUNT))
+        .is_some_and(|k| k < MADE.read().unwrap_or_else(|e| e.into_inner()).len())
 }
 
 /// Every made world, in number order.

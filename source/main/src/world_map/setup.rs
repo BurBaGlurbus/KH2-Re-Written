@@ -172,6 +172,14 @@ pub(super) fn setup(
         wm.bg_mask,
         Some(&blend),
     );
+    super::made::spawn(
+        &mut commands,
+        &wm,
+        root,
+        &mut meshes,
+        &mut materials,
+        &mut images,
+    );
     for (i, a) in wm.actors.iter().enumerate() {
         let Some(model) = &a.model else { continue };
         let actor_root = commands

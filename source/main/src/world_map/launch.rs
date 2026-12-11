@@ -283,8 +283,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         } else {
             Some(world)
         };
-        if let Some(code) = left.and_then(|w| ::area::progress::WORLDS.get(w as usize)) {
-            (*code).clone_into(&mut from);
+        if let Some(code) = left.and_then(::area::progress::world_code) {
+            code.clone_into(&mut from);
         }
     }
     let source = Arc::new(ProbeSource::bind_session(&args[0], &args[1])?);
@@ -298,10 +298,13 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
     eprintln!("Validating the selected KH2FM source, then loading the world map...");
     source.verify_session()?;
     let from_world = ::area::progress::world_index(&from).ok_or("unknown world code")?;
-    let target = map_entrance.map_or_else(
+    let mut target = map_entrance.map_or_else(
         || world_state::world_map_entry(from_world),
         |e| world_state::Target::at(world_state::WORLD_MAP, 0, e),
     );
+    // Beside a made world: the map's entrance 0, and the cursor at that
+    // world's symbol.
+    let made_from = made::entrance(&mut target);
     let mut src = AreaSource::open(Arc::clone(&source), &story)?;
     if let Some(image) = &load_image {
         crate::test_room::game_save::apply_progress(src.progress_mut(), image);
@@ -491,6 +494,14 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         // +0x24: ActionDash's speed (FUN_140563a70 / FUN_1405639e0).
         dash_speed = f32::from_bits(record.words[9]);
     }
+    made::place(
+        &mut actors,
+        cursor,
+        &src,
+        &commands,
+        made_from.as_ref(),
+        at.is_some(),
+    );
     let body = map_body(&actors[cursor].shapes).unwrap_or(area::SORA_BODY);
     timer.mark("wm: system tables and area");
     let collision = Some(loaded.take_collision());
@@ -652,6 +663,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         "actors":wm.actors.iter().map(|a| serde_json::json!({
             "kind":match a.kind { Kind::Cursor => "cursor".to_owned(), Kind::Symbol(e) => format!("symbol {:#x} world {}", e.object, e.world), Kind::Gumi(r) => format!("gumi {r}") },
             "drawn":a.drawn,"reacts":a.reacts,"yaw":a.yaw,"motion":a.motion,"motions":a.motions.keys().collect::<Vec<_>>(),"position":a.position,
+            "close":a.shapes.iter().filter(|s| s.kind == 7).map(|s| (s.position, s.radius, s.height)).collect::<Vec<_>>(),
+            "target":a.shapes.iter().filter(|s| s.kind == object_collision::TARGET).map(|s| (s.position, s.radius)).collect::<Vec<_>>(),
+            "push":a.push.iter().map(|s| (s.shape, s.position, s.radius, s.height)).collect::<Vec<_>>(),
             "reaction":a.shapes.iter().filter(|s| s.kind == object_collision::REACTION).map(|s| (shape_at(a, s), s.radius, s.argument)).collect::<Vec<_>>()})).collect::<Vec<_>>(),
         "cursor_motions":wm.actors[cursor].motions.iter().map(|(k, m)| (k, m.frame_window().ok())).collect::<Vec<_>>(),
         "cursor_params":{"walk":params.walk,"run":params.run,"turn":params.turn,"inertia":params.word10,"drag":params.word11,"prty":prty_index,"dash":wm.dash_speed,"lock_range":wm.lock_range},
@@ -952,6 +966,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
                     (
                         apply_draw_groups,
                         present,
+                        present_made,
                         journal_model_present,
                         present_widgets,
                         widget_faces,

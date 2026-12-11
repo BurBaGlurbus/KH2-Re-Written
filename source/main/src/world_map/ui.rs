@@ -6,7 +6,7 @@
 //! what the info panel and the landing menu show, prepared from the story
 //! state at load.
 use crate::area::AreaSource;
-use ::area::world_state::{LandingGrid, Target};
+use ::area::world_state::{GridCell, LandingGrid, Target};
 use data::{bar, journal_table, path_lookup::Library, probe_source::ProbeSource, sprite_sequence};
 use std::collections::HashMap;
 use visual::gummi_menu::GummiData;
@@ -381,11 +381,116 @@ impl Ui {
             );
         }
         for &w in worlds {
-            let mut prepared = ui.prepare(src, w, &stories);
-            prepared.battle_level = levels.map(|l| l[w as usize]);
+            let prepared = match data::worlds::made(w) {
+                Some(made) => ui.prepare_made(src, &made),
+                None => {
+                    let mut prepared = ui.prepare(src, w, &stories);
+                    prepared.battle_level = levels.and_then(|l| l.get(w as usize).copied());
+                    prepared
+                }
+            };
             ui.worlds.insert(w, prepared);
         }
         Ok(ui)
+    }
+
+    /// The panel's and menu's contents for a made world [rewrite design]:
+    /// its name and its enemies' level from its recipe, and its landing
+    /// spots by their rooms' place names, each with the world's symbol (or
+    /// a picture of its own) in its box. It has no story, episodes or
+    /// visit count.
+    fn prepare_made(&mut self, src: &AreaSource, made: &data::worlds::Made) -> Prepared {
+        let text = super::made::text;
+        let landings = super::made::landings(src, made);
+        let spot = made.map.as_ref();
+        // A picture as a landing picture: on a card of the game's own
+        // pictures' size, whole and in the middle.
+        let card = self.pictures.first().map(|t| (t.size, t.texel_scale));
+        let mut add = |p: &data::worlds::Picture| -> Option<usize> {
+            let (size, texel_scale) = card?;
+            let from = image::RgbaImage::from_raw(p.size[0], p.size[1], p.rgba.clone())?;
+            let fit = (size[0] as f32 / p.size[0] as f32).min(size[1] as f32 / p.size[1] as f32) * 0.9;
+            let (w, h) = (
+                ((p.size[0] as f32 * fit) as u32).max(1),
+                ((p.size[1] as f32 * fit) as u32).max(1),
+            );
+            let small = image::imageops::resize(&from, w, h, image::imageops::FilterType::Triangle);
+            let mut canvas = image::RgbaImage::from_pixel(size[0], size[1], image::Rgba([8, 20, 14, 255]));
+            image::imageops::overlay(
+                &mut canvas,
+                &small,
+                i64::from((size[0] - w) / 2),
+                i64::from((size[1] - h) / 2),
+            );
+            self.pictures.push(Texture {
+                rgba: canvas.into_raw(),
+                size,
+                texel_scale,
+            });
+            Some(self.pictures.len() - 1)
+        };
+        let symbol = match spot.and_then(|s| s.picture.as_deref()) {
+            Some(p) => add(p),
+            None => add(&data::worlds::test_symbol()),
+        };
+        let pictures = landings
+            .iter()
+            .map(|l| l.picture.as_deref().and_then(&mut add).or(symbol))
+            .collect();
+        let cells: Vec<Option<GridCell>> = landings
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                Some(GridCell {
+                    point: i as u8,
+                    picture: 0,
+                    blocked: None,
+                    target: Target::at(made.index, l.area, l.entrance),
+                })
+            })
+            .collect();
+        let cell_names = landings
+            .iter()
+            .map(|l| {
+                src.place_name(made.index, l.area)
+                    .cloned()
+                    .unwrap_or_else(|| text(&data::worlds::room_name(made.index, l.area)))
+            })
+            .collect();
+        let default_target = cells.first().copied().flatten().map_or(Target::NONE, |c| c.target);
+        // What the menu says of the world, where the game's worlds tell
+        // their story so far; it has no next objective.
+        let about = spot
+            .map(|s| super::made::wrapped(&s.about, 34, 3))
+            .filter(|a| !a.is_empty());
+        let texts = MenuTexts {
+            rows: [
+                text(&format!("Land on {}", made.name)),
+                self.message(landing::CANCEL_ROW),
+            ],
+            cell_names,
+            labels: world_map_menu::label_messages()
+                .into_iter()
+                .map(|id| self.message(id))
+                .collect(),
+            story: [about.map_or_else(|| text("---"), |a| text(&a)), text("---")],
+            notice: self.message(landing::BLOCKED_NOTICE),
+            heading: self.message(landing::EPISODE_HEADING),
+            episodes: Vec::new(),
+        };
+        Prepared {
+            grid: LandingGrid {
+                placed: cells.len(),
+                cells,
+            },
+            default_target,
+            episodes: Vec::new(),
+            texts,
+            pictures,
+            name: text(&made.name),
+            visits: None,
+            battle_level: Some(made.battle_level),
+        }
     }
 
     /// The panel's and menu's contents for `world` from the story state.

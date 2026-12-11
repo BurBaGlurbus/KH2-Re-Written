@@ -8,6 +8,14 @@
 //!   "id": "sky_port",
 //!   "like": "tt",
 //!   "first": "yard",
+//!   "battle_level": 7,
+//!   "map": {
+//!     "at": [1500, 1200],
+//!     "symbol": "create/worlds/sky-port.png",
+//!     "size": 1600,
+//!     "about": "A port above the clouds.",
+//!     "landings": [ { "room": "yard", "entrance": 0 } ]
+//!   },
 //!   "rooms": [
 //!     { "map": "yard", "card": [80, 60] },
 //!     { "map": "backlot", "card": [420, 60] },
@@ -34,6 +42,16 @@
 //!   has nothing of its own: the command menu's look, the colours of its
 //!   text, its messages, who is in the party.
 //! - `battle_level` is the level of its enemies (1 without one).
+//! - `map` puts the world on the world map (without it the world is reached
+//!   through rooms only). `at` is where its symbol stands, x and z in the
+//!   map's own units (Twilight Town's is at 4137, 3551; Hollow Bastion's at
+//!   2993, -3147). `symbol` is a PNG of the mod, drawn `size` units wide and
+//!   turned to the camera; without one the world shows the test symbol.
+//!   `landings` are the places the landing menu offers, the first first:
+//!   a room of the world and an entrance of it (and a `picture` of the mod
+//!   for its box on the menu, else the symbol's); without any, a landing
+//!   puts Sora in the first room. `about` is what the menu says of the
+//!   world. A made world is open from the start: no story flag closes it.
 //!
 //! [`check`] says what would go wrong in play: an exit that leads nowhere,
 //! a room nothing leads to, more rooms than a world holds.
@@ -57,6 +75,31 @@ pub struct Room {
     pub card: [f32; 2],
 }
 
+/// One place the landing menu offers: a room of the world by its map
+/// recipe's name, an entrance of it, and its picture on the menu.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LandingSpot {
+    pub room: String,
+    pub entrance: u8,
+    pub picture: Option<String>,
+}
+
+/// The world's place on the world map.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Map {
+    /// Where the symbol stands: x and z in the map's units.
+    pub at: [i32; 2],
+    /// The symbol's picture, a PNG of the mod (None: the test symbol).
+    pub symbol: Option<String>,
+    /// How wide the symbol is drawn, in the map's units.
+    pub size: u16,
+    pub about: String,
+    pub landings: Vec<LandingSpot>,
+}
+
+/// The most places a landing menu offers (the game's menu has 8 boxes).
+pub const LANDINGS_MOST: usize = 8;
+
 /// A world recipe, read.
 #[derive(Clone, Debug, PartialEq)]
 pub struct World {
@@ -69,6 +112,101 @@ pub struct World {
     pub battle_level: u8,
     pub first: Option<String>,
     pub rooms: Vec<Room>,
+    /// Its place on the world map (None: it is not on the map).
+    pub map: Option<Map>,
+}
+
+/// A picture's place in the mod: a PNG's path from the mod's folder.
+fn picture_path(v: Option<&Value>, field: &str) -> Result<Option<String>, Problem> {
+    match v {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(p))
+            if !p.is_empty()
+                && !p.starts_with('/')
+                && !p.contains(['\\', ':'])
+                && !p.split('/').any(|part| part == ".." || part.is_empty())
+                && p.to_ascii_lowercase().ends_with(".png") =>
+        {
+            Ok(Some(p.clone()))
+        }
+        Some(_) => Err(problem(
+            field,
+            "is not a picture of the mod",
+            "a PNG's path from the mod's folder, such as \"create/worlds/sky-port.png\"",
+        )),
+    }
+}
+
+/// The recipe's `map` block.
+fn read_map(v: &Value) -> Result<Map, Problem> {
+    if !v.is_object() {
+        return Err(problem("map", "is not a block", "{ \"at\": [1500, 1200] }"));
+    }
+    let reach = i64::from(data::worlds::MAP_REACH);
+    let at = match v.get("at") {
+        None | Some(Value::Null) => [0, 0],
+        Some(Value::Array(a))
+            if a.len() == 2
+                && a.iter().all(|n| n.as_f64().is_some_and(|n| n.abs() <= reach as f64)) =>
+        {
+            [a[0].as_f64().unwrap_or(0.).round() as i32, a[1].as_f64().unwrap_or(0.).round() as i32]
+        }
+        Some(_) => {
+            return Err(problem(
+                "map.at",
+                "is not a place on the map",
+                &format!("[x, z], each from -{reach} to {reach}"),
+            ));
+        }
+    };
+    let [narrow, wide] = data::worlds::SYMBOL_WIDTHS;
+    let size = match v.get("size") {
+        None | Some(Value::Null) => data::worlds::SYMBOL_WIDTH,
+        Some(n) => match n.as_f64().filter(|n| (f64::from(narrow)..=f64::from(wide)).contains(n)) {
+            Some(n) => n.round() as u16,
+            None => {
+                return Err(problem("map.size", "is not a symbol's width", &format!("a number from {narrow} to {wide}")));
+            }
+        },
+    };
+    let about = match v.get("about") {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s.clone(),
+        Some(_) => return Err(problem("map.about", "is not text", "a line or two about the world")),
+    };
+    let mut landings = Vec::new();
+    match v.get("landings") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(list)) => {
+            for (i, l) in list.iter().enumerate() {
+                let room = l
+                    .get("room")
+                    .and_then(Value::as_str)
+                    .filter(|m| !m.is_empty())
+                    .ok_or_else(|| {
+                        problem(&format!("map.landings[{i}].room"), "is not a room's name", "one of rooms' map names")
+                    })?
+                    .to_owned();
+                let entrance = match l.get("entrance") {
+                    None | Some(Value::Null) => 0,
+                    Some(n) => match n.as_u64().filter(|n| *n <= 255) {
+                        Some(n) => n as u8,
+                        None => {
+                            return Err(problem(
+                                &format!("map.landings[{i}].entrance"),
+                                "is not an entrance",
+                                "a number from 0 to 255",
+                            ));
+                        }
+                    },
+                };
+                let picture = picture_path(l.get("picture"), &format!("map.landings[{i}].picture"))?;
+                landings.push(LandingSpot { room, entrance, picture });
+            }
+        }
+        Some(_) => return Err(problem("map.landings", "is not a list", "[ { \"room\": \"yard\" } ]")),
+    }
+    Ok(Map { at, symbol: picture_path(v.get("symbol"), "map.symbol")?, size, about, landings })
 }
 
 fn problem(field: &str, what: &str, expected: &str) -> Problem {
@@ -176,7 +314,11 @@ pub fn read(recipe: &Value) -> Result<World, Problem> {
         Some(Value::String(f)) => Some(f.clone()),
         Some(_) => return Err(problem("first", "is not a room's name", "one of rooms' map names")),
     };
-    Ok(World { name, id, like, battle_level, first, rooms })
+    let map = match recipe.get("map") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(read_map(v)?),
+    };
+    Ok(World { name, id, like, battle_level, first, rooms, map })
 }
 
 /// Puts the world on the game's list (`data::worlds`) and answers its
@@ -235,9 +377,11 @@ pub fn register_folder(folder: &std::path::Path) -> usize {
 }
 
 /// What the game needs of a world once its rooms are read: the room and
-/// entrance a visit starts at, and a room of the game one of its exits
-/// leads to (where a save made in the world opens without the mod).
-pub fn settle(world: &World, rooms: &[Facts]) {
+/// entrance a visit starts at, a room of the game one of its exits leads
+/// to (where a save made in the world opens without the mod), and its
+/// place on the world map. `file` reads a file of the mod by its path (the
+/// map's pictures).
+pub fn settle(world: &World, rooms: &[Facts], file: &dyn Fn(&str) -> Option<Vec<u8>>) {
     let Some(index) = data::worlds::index(&world.id) else {
         return;
     };
@@ -254,14 +398,48 @@ pub fn settle(world: &World, rooms: &[Facts]) {
         .filter(|f| f.room.as_ref().is_some_and(|(w, _)| w == code))
         .flat_map(|f| &f.exits)
         .find_map(|e| {
-            let w = data::worlds::index(&e.to.0).filter(|w| data::worlds::of_game(*w))?;
+            // (Not the world map: a save opens in a room.)
+            let w = data::worlds::index(&e.to.0)
+                .filter(|w| data::worlds::of_game(*w) && e.to.0 != area::WORLD_MAP)?;
             Some((w, e.to.1, u8::try_from(e.entrance).ok()?))
         });
+    let picture = |path: &Option<String>| {
+        path.as_ref()
+            .and_then(|p| file(p))
+            .and_then(|b| data::worlds::picture(&b))
+            .map(std::sync::Arc::new)
+    };
+    let map = world.map.as_ref().map(|m| {
+        let mut landings: Vec<data::worlds::Landing> = m
+            .landings
+            .iter()
+            .take(LANDINGS_MOST)
+            .filter_map(|l| {
+                let room = rooms.iter().find(|f| f.map == l.room)?;
+                let (_, n) = room.room.as_ref().filter(|(w, _)| w == code)?;
+                Some(data::worlds::Landing { area: *n, entrance: l.entrance, picture: picture(&l.picture) })
+            })
+            .collect();
+        // Without a landing of its own, a landing starts a visit.
+        if landings.is_empty()
+            && let Some(n) = first
+        {
+            landings.push(data::worlds::Landing { area: n, entrance: 0, picture: None });
+        }
+        data::worlds::MapSpot {
+            at: m.at,
+            picture: picture(&m.symbol),
+            width: m.size,
+            landings,
+            about: m.about.clone(),
+        }
+    });
     data::worlds::set(index, |m| {
         if let Some(n) = first {
             m.first = (n, 0);
         }
         m.back = back;
+        m.map = map;
     });
 }
 
@@ -346,6 +524,53 @@ pub fn facts(map: &str, recipe: Option<&Value>) -> Facts {
     out
 }
 
+/// What is wrong with the world's place on the world map, in plain words
+/// (none without a `map` block: the world is then reached through rooms
+/// only). `has_file` says whether the mod has a file.
+pub fn check_map(world: &World, rooms: &[Facts], has_file: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let Some(map) = &world.map else {
+        return out;
+    };
+    let code = data::worlds::index(&world.id).map(data::worlds::code_or_zz);
+    let own = |f: &Facts| f.new && f.room.as_ref().map(|(w, _)| w.as_str()) == code;
+    if let Some(p) = map.symbol.as_ref().filter(|p| !has_file(p)) {
+        out.push(format!("The world map symbol's picture, {p}, is not in the mod: the test symbol is shown."));
+    }
+    if map.landings.len() > LANDINGS_MOST {
+        out.push(format!(
+            "The world has {} landing spots and the landing menu shows {LANDINGS_MOST}: the rest are left out.",
+            map.landings.len()
+        ));
+    }
+    for (i, l) in map.landings.iter().enumerate() {
+        let n = i + 1;
+        match rooms.iter().find(|f| f.map == l.room) {
+            None => out.push(format!("Landing spot {n} is in {}, which is not one of the world's rooms.", l.room)),
+            Some(f) if !own(f) => out.push(format!(
+                "Landing spot {n} is in {}, a room of the game: a landing on this world leads to its own rooms.",
+                words(f)
+            )),
+            Some(f) if !f.entrances.contains(&i64::from(l.entrance)) => out.push(format!(
+                "Landing spot {n} is at entrance {} of {}, which has none such.",
+                l.entrance,
+                words(f)
+            )),
+            Some(_) => {}
+        }
+        if let Some(p) = l.picture.as_ref().filter(|p| !has_file(p)) {
+            out.push(format!("Landing spot {n}'s picture, {p}, is not in the mod: the symbol's is shown."));
+        }
+    }
+    if map.landings.is_empty() && !world.first.as_ref().is_some_and(|name| rooms.iter().any(|f| &f.map == name && own(f))) {
+        out.push(
+            "The world is on the world map and a landing has nowhere to lead: give it a landing spot, or mark one of its own rooms as the first."
+                .to_owned(),
+        );
+    }
+    out
+}
+
 /// A room's name for a message.
 fn words(f: &Facts) -> String {
     match &f.room {
@@ -416,7 +641,7 @@ pub fn check(world: &World, rooms: &[Facts], game_room: &dyn Fn(&str, u8) -> boo
                         ));
                     }
                 }
-                None if game_room(&e.to.0, e.to.1) => {}
+                None if e.to.0 == area::WORLD_MAP || game_room(&e.to.0, e.to.1) => {}
                 None => out.push(format!(
                     "In {}, {exit} leads to room {}, which is not a room of the world or of the game.",
                     words(f),
