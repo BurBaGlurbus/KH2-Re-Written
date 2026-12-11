@@ -976,6 +976,13 @@ fn walk_with(
         }
         let signal = std::mem::replace(&mut pending, 0);
         let map = signal == -1;
+        // The room's arrival (`test_room::chest`): the area is seen, and a
+        // Port Royal area sets its ship stage (FUN_1403a5330: ca01_on,
+        // ca08_on, ca14_on, ca16_on).
+        if !map {
+            progress.see_area(place.world, place.area);
+            progress.enter_stage_area(place.world, place.area);
+        }
         let mut pick = (!map)
             .then(|| script::find_entry(&setup0.events, signal, 0))
             .flatten()
