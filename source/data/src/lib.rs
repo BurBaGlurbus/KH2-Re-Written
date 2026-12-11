@@ -18,6 +18,7 @@ pub mod creations;
 pub mod ctd;
 pub mod debug_names;
 pub mod enemy_actions;
+pub mod enemy_pattern;
 pub mod event_script;
 pub mod event_viewer;
 pub mod font;

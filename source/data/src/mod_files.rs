@@ -226,6 +226,14 @@ pub enum Change {
     /// `bdscript`: an enemy script assembled, whole, from this text
     /// (`bdscript_write`).
     Bdscript(Source),
+    /// Mythril Studio's enemy attack pattern (`enemy_pattern`): it is an
+    /// enemy's model file; the pattern this JSON gives written into its
+    /// script.
+    EnemyPattern(Source),
+    /// Mythril Studio's made enemy (`enemy_pattern::Made`): it is the object
+    /// table; the record of the game's object this JSON names (`like`)
+    /// copied under the made enemy's own id (`object`).
+    MadeEnemy(Source),
     /// `imgd`, `imgz`, `fac`: pictures made from the mod's PNG (or IMGD)
     /// files (`imgd_write`).
     Pictures(PictureMethod, Vec<PictureSource>),
@@ -383,6 +391,26 @@ pub fn apply_change(old: &[u8], change: &Change, limit: u64) -> std::io::Result<
             let name = text.describe();
             let source = String::from_utf8_lossy(&text.read(limit)?).into_owned();
             crate::bdscript_write::assemble(&source)
+                .map_err(|e| std::io::Error::new(e.kind(), format!("{name}: {e}")))
+        }
+        Change::EnemyPattern(text) => {
+            let name = text.describe();
+            let invalid = |m: String| std::io::Error::new(std::io::ErrorKind::InvalidData, m);
+            let v: serde_json::Value = serde_json::from_slice(&text.read(limit)?)
+                .map_err(|e| invalid(format!("{name}: {e}")))?;
+            let pattern =
+                crate::enemy_pattern::read(&v).map_err(|e| invalid(format!("{name}: {e}")))?;
+            crate::enemy_pattern::patch_model(old, &pattern)
+                .map_err(|e| std::io::Error::new(e.kind(), format!("{name}: {e}")))
+        }
+        Change::MadeEnemy(text) => {
+            let name = text.describe();
+            let invalid = |m: String| std::io::Error::new(std::io::ErrorKind::InvalidData, m);
+            let v: serde_json::Value = serde_json::from_slice(&text.read(limit)?)
+                .map_err(|e| invalid(format!("{name}: {e}")))?;
+            let made =
+                crate::enemy_pattern::read_made(&v).map_err(|e| invalid(format!("{name}: {e}")))?;
+            crate::enemy_pattern::objects_with(old, &made)
                 .map_err(|e| std::io::Error::new(e.kind(), format!("{name}: {e}")))
         }
     }

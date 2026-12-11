@@ -334,6 +334,14 @@ impl Brain {
             Self::Soldier(a) => a.fault.map(|f| format!("{f:?}")),
         }
     }
+    /// The running act's place in its script's act table (a script's
+    /// enemy only).
+    pub fn act_index(&self) -> Option<usize> {
+        match self {
+            Self::Script(a) => a.act_index(),
+            _ => None,
+        }
+    }
     pub fn description(&self) -> String {
         match self {
             Self::Script(a) => a.description(),
@@ -1942,6 +1950,7 @@ pub fn tick(
                     .is_some_and(|_| game.sora.vitals.invulnerable > 0.);
         }
         let prior = (battle.brain.motion(), battle.brain.serial());
+        let prior_act = battle.brain.act_index();
         // The engine's one object list: the others' objects, while it runs.
         if let Brain::Script(me) = &mut battle.brain {
             for other in before.iter_mut().chain(after.iter_mut()) {
@@ -2336,6 +2345,13 @@ pub fn tick(
             && prior != (battle.brain.motion(), battle.brain.serial())
         {
             game.event(serde_json::json!({"event":"enemy_battle_action","tick":tick,"actor":actor.id,"motion":battle.brain.motion(),"serial":battle.brain.serial(),"action":battle.brain.description(),"hp":battle.brain.hp(),"position":battle.brain.position(),"attack_level":battle.brain.attack_level()}));
+        }
+        // [Test] An act that began with the motion kept (a pattern's step
+        // whose act plays none of its own): the run log names it too.
+        else if let Some(battle) = &actor.battle
+            && prior_act != battle.brain.act_index()
+        {
+            game.event(serde_json::json!({"event":"enemy_battle_act","tick":tick,"actor":actor.id,"action":battle.brain.description()}));
         }
     }
     let rt = game.enemy.as_mut().expect("combat session retained");

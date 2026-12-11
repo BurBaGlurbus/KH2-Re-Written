@@ -1266,6 +1266,25 @@ pub fn active_files(
         .flatten()
         .collect();
     let _ = NEW_ENEMIES.set(enemies);
+    // The made enemies with objects of their own (`creator::pattern::made`),
+    // as their mods' edits of the object table carry them.
+    data::enemy_pattern::set_made(
+        entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Mod(m) if state.on(m) => Some(m.edits.iter()),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|e| match &e.change {
+                data::mod_files::Change::MadeEnemy(text) => {
+                    let text = text.read(1 << 20).ok()?;
+                    data::enemy_pattern::read_made(&serde_json::from_slice(&text).ok()?).ok()
+                }
+                _ => None,
+            })
+            .collect(),
+    );
     let models: Vec<ItemModel> = entries
         .iter()
         .filter_map(|e| match e {

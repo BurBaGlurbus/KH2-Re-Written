@@ -1321,7 +1321,21 @@ impl ScriptBrain {
         spawner: Option<Box<dyn enemy::world::Spawner>>,
         adopted: Option<Box<Object>>,
     ) -> Result<Self, String> {
-        let payload = script_payload(source, model)?;
+        let mut payload = script_payload(source, model)?;
+        // A made enemy's own object (`data::enemy_pattern::Made`): its
+        // pattern in its own copy of the script, the model's file left as
+        // it is. A pattern the script cannot take is said and left out.
+        if let Some(made) = data::enemy_pattern::made(setup.entry_id)
+            && let Some(pattern) = &made.pattern
+        {
+            match data::enemy_pattern::patch_script(&payload, pattern) {
+                Ok(patched) => payload = patched,
+                Err(why) => eprintln!(
+                    "The attack pattern of object {} ({model}) was left out: {why}",
+                    setup.entry_id
+                ),
+            }
+        }
         register_cameras(source, model, setup.entry_id);
         if setup.object_id != 0 {
             super::enemy_battle::register_fighter_kind(setup.entry_id, &clips);
@@ -3590,6 +3604,11 @@ impl ScriptBrain {
     pub fn hidden(&self) -> bool {
         self.object.sys.hidden
     }
+    /// The running act's place in the act table.
+    pub fn act_index(&self) -> Option<usize> {
+        self.object.acts.current
+    }
+
     pub fn description(&self) -> String {
         self.object
             .acts

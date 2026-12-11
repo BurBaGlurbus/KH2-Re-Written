@@ -26,11 +26,16 @@ pub struct EnmpSheets {
     pub enmp: std::sync::Arc<Vec<u8>>,
     pub lvpm: std::sync::Arc<Vec<u8>>,
     pub battle_level: u16,
+    /// The object whose script binds them: a made enemy's own object binds
+    /// its own row where the script names the row it is based on
+    /// (`data::enemy_pattern::made_row`).
+    pub object: u32,
 }
 
 impl enemy::world::SheetSource for EnmpSheets {
     fn sheet(&self, id: i32) -> Option<enemy::world::Sheet> {
-        let id = crate::mods::enemy_stand_in(u16::try_from(id).ok()?);
+        let id = data::enemy_pattern::made_row(self.object, u16::try_from(id).ok()?);
+        let id = crate::mods::enemy_stand_in(id);
         let e = battle_tables::enemy_or_fallback(&self.enmp, id).ok()?;
         let level = if e.level == 0 {
             self.battle_level
@@ -455,7 +460,8 @@ impl EnemyCombat {
         let spheres = camera_spheres(&collision, bones);
         let battle = super::enemy_prepare::read(source, "00battle.bin")?;
         keep_stop_table(&battle);
-        let enmp_id = crate::mods::enemy_stand_in(binding.enmp_id);
+        let enmp_id = data::enemy_pattern::made_row(entry.object_id, binding.enmp_id);
+        let enmp_id = crate::mods::enemy_stand_in(enmp_id);
         let enemy =
             battle_tables::enemy(payload(&battle, b"enmp")?, enmp_id).map_err(|e| e.to_string())?;
         let level = if enemy.level == 0 {
@@ -537,6 +543,7 @@ impl EnemyCombat {
             enmp: std::sync::Arc::new(payload(&battle, b"enmp")?.to_vec()),
             lvpm: std::sync::Arc::new(payload(&battle, b"lvpm")?.to_vec()),
             battle_level,
+            object: entry.object_id,
         };
         let patn = battle_tables::reaction_patterns(payload(&battle, b"patn")?)
             .map_err(|e| e.to_string())?;

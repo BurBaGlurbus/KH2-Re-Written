@@ -8,6 +8,7 @@ pub mod area;
 pub mod import;
 pub mod look;
 pub mod map;
+pub mod pattern;
 pub mod recipe;
 pub mod tables;
 pub mod world;

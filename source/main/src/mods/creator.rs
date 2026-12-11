@@ -245,6 +245,34 @@ pub(super) fn read_edits(
             out.push(super::ModEdits { path, change });
         }
     }
+    // Enemies: an attack pattern (Mythril Studio's Pattern step), written
+    // into the enemy's own script as the mod is applied
+    // (`creator::pattern`).
+    for edit in read_kind(
+        mod_name,
+        contents,
+        &format!("{}/", ::creator::tables::ENEMIES),
+        &|_: &str, file: &str, text: &[u8]| {
+            let v: serde_json::Value = serde_json::from_slice(text).map_err(|e| {
+                ::creator::recipe::Problem::new("", &format!("it is not JSON ({e})"), "JSON")
+            })?;
+            let name = v
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(file)
+                .to_owned();
+            ::creator::pattern::edit(&v, &format!("{mod_name}: enemy recipe {name}"))
+        },
+        warnings,
+    )
+    .into_iter()
+    .flatten()
+    {
+        out.push(super::ModEdits {
+            path: edit.0,
+            change: edit.1,
+        });
+    }
     out
 }
 
