@@ -777,29 +777,44 @@ pub fn tick(
             );
         }
     }
-    // `KH2RW_TOUR_GOTO=<tick>:<point>[,..]` [Tour aid]: an unattended run
-    // walks nowhere, so at each tick Sora is put at the centre of that area
-    // point's first zone, and those who follow him come after (Minnie in
-    // DC02_MS100 offers her Finish only inside zone tag 417).
+    // `KH2RW_TOUR_GOTO=<tick>:<point>[:<back>][,..]` [Tour aid]: an
+    // unattended run walks nowhere, so at each tick Sora is put at the
+    // centre of that area point's first zone, and those who follow him come
+    // after (Minnie in DC02_MS100 offers her Finish only inside zone tag
+    // 417). With `back`, he stands that far before the zone on the side its
+    // facing enters from, turned to go in: an exit of mode 1 or 2 takes
+    // only a player walking in its way (`direction_ok`), as an exploring
+    // run then does (HB24_CONFINE_3 ends at a door, signal 1).
     if let Some(v) = visual::env::var("KH2RW_TOUR_GOTO") {
         for one in v.split(',') {
             let n: Vec<u64> = one
                 .split(':')
                 .filter_map(|p| p.trim().parse().ok())
                 .collect();
-            if n.len() != 2 || n[0] != tick {
+            if !(2..=3).contains(&n.len()) || n[0] != tick {
                 continue;
             }
-            let centre = area
+            let zone = area
                 .current
                 .state
                 .objects
                 .iter()
                 .find(|o| u64::from(o.point.id) == n[1])
-                .and_then(|o| o.zones.first().map(|z| z.center));
-            if let Some([x, y, z]) = centre {
-                let to = [x, -y, -z];
+                .and_then(|o| o.zones.first());
+            if let Some(zone) = zone {
+                let [x, y, z] = zone.center;
+                // The way in (`direction_ok`'s heading, engine axes, z
+                // flipped to the scene's).
+                let way = ::area::forward(-zone.rot_y - std::f32::consts::FRAC_PI_2);
+                let back = n.get(2).map_or(0., |&b| b as f32);
+                let to = [x - way[0] * back, -y, -z + way[2] * back];
                 game.sora.player.position = to;
+                if back > 0. {
+                    game.sora.player.yaw = way[0].atan2(-way[2]);
+                    // He walks in for the next 90 ticks.
+                    *TOUR_WALK.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some((tick + 90, [way[0], -way[2]]));
+                }
                 game.event(serde_json::json!({"event":"tour_goto","tick":tick,
                     "point":n[1],"to":to,"authored_debug_placement":true}));
             }
@@ -1254,4 +1269,17 @@ pub fn tick(
         gallery.select(id);
         gallery.queue_battle();
     }
+}
+
+/// `KH2RW_TOUR_GOTO`'s walk in: until which tick, and the way (scene x, z)
+/// [Tour aid].
+static TOUR_WALK: std::sync::Mutex<Option<(u64, [f32; 2])>> = std::sync::Mutex::new(None);
+
+/// The way `KH2RW_TOUR_GOTO` has Sora walk at `tick`, if any [Tour aid].
+pub fn tour_walk(tick: u64) -> Option<[f32; 2]> {
+    TOUR_WALK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .filter(|&(until, _)| tick < until)
+        .map(|(_, way)| way)
 }

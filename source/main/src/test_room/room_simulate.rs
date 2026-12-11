@@ -1461,6 +1461,11 @@ fn field_presses(
         }
         _ => (direction, stick),
     };
+    // [Tour aid] `KH2RW_TOUR_GOTO` with a distance walks him into the zone.
+    let (direction, stick) = match super::area_enemies::tour_walk(tick) {
+        Some(way) => (Vec2::from_array(way), Vec2::Y),
+        None => (direction, stick),
+    };
     // The decide button executes the command under the cursor; Attack
     // (icon 1) is the only command this room implements.
     let back =
