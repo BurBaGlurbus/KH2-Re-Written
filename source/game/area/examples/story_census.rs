@@ -12,7 +12,11 @@
 //!   (`world << 16 | program`);
 //! - `--dump-ard tt10 <dir>` or `--dump-ard msn/us/<name>.bar <dir>`: every BAR entry to a file;
 //! - `--dump-file <path> <out>`: one installed file as it is;
-//! - `--zz`: what world 0's flags write into the program table.
+//! - `--zz`: what world 0's flags write into the program table;
+//! - `--flag-table <out.tsv>`: one row per story flag and per world flag:
+//!   the walk's step that sets it, and every setter the data and the exe
+//!   have (flag scripts, entries, set-on-load, links, script traps 0:14 and
+//!   0:19 in object, mission and area scripts, the exe's own rules).
 use area::progress::{self, Progress};
 use area::script::{self, Location, ScriptRandom};
 use area::story_chain::{self, AreaScripts, Reach};
@@ -89,8 +93,15 @@ impl story_chain::Source for World {
 }
 
 /// Who names each wanted flag: 00progress op 12 (set) and op 7 (clear),
-/// and every area program's op 0x19 (set on load) and entry flags.
-fn setters(scripts: &[Option<Vec<u8>>], library: &mut Library, want: &[u32]) {
+/// and every area program's op 0x19 (set on load) and entry flags. Each find
+/// goes to `out(key, kind, line)`: the flag (or the wanted program key), a
+/// short kind and the line `--setters` prints.
+fn setters(
+    scripts: &[Option<Vec<u8>>],
+    library: &mut Library,
+    want: &dyn Fn(u32) -> bool,
+    out: &mut dyn FnMut(u32, String, String),
+) {
     for (world, script) in scripts.iter().enumerate() {
         let Some(script) = script else { continue };
         let read = |at: usize| {
@@ -118,31 +129,38 @@ fn setters(scripts: &[Option<Vec<u8>>], library: &mut Library, want: &[u32]) {
                         let v: Vec<u16> = (0..4)
                             .filter_map(|k| read(at + 2 + (r * 4 + k) * 2))
                             .collect();
-                        if v.len() == 4
-                            && v[1..].iter().any(|&p| {
-                                p != 0xffff
-                                    && want.contains(
-                                        &(0x8000_0000 | (world as u32) << 16 | u32::from(p)),
-                                    )
-                            })
-                        {
-                            println!(
-                                "program write {}={:?} in flag {:#06x}'s script",
-                                place_name(world as u8, v[0] as u8),
-                                &v[1..],
-                                world * 0x400 + slot
-                            );
+                        if v.len() != 4 {
+                            continue;
+                        }
+                        for &p in &v[1..] {
+                            let key = 0x8000_0000 | (world as u32) << 16 | u32::from(p);
+                            if p != 0xffff && want(key) {
+                                out(
+                                    key,
+                                    "program".into(),
+                                    format!(
+                                        "program write {}={:?} in flag {:#06x}'s script",
+                                        place_name(world as u8, v[0] as u8),
+                                        &v[1..],
+                                        world * 0x400 + slot
+                                    ),
+                                );
+                            }
                         }
                     }
                 }
                 if op == 12 || op == 7 {
                     for k in 0..n as usize {
                         if let Some(f) = read(at + 2 + k * 2)
-                            && want.contains(&u32::from(f))
+                            && want(u32::from(f))
                         {
-                            println!(
-                                "{f:#06x}: 00progress op {op} in flag {:#06x}'s script",
-                                world * 0x400 + slot
+                            out(
+                                u32::from(f),
+                                format!("op{op}<{:#06x}", world * 0x400 + slot),
+                                format!(
+                                    "{f:#06x}: 00progress op {op} in flag {:#06x}'s script",
+                                    world * 0x400 + slot
+                                ),
                             );
                         }
                     }
@@ -177,11 +195,15 @@ fn setters(scripts: &[Option<Vec<u8>>], library: &mut Library, want: &[u32]) {
                             0x19 => c.args.iter().map(|&a| a & 0xffff).collect(),
                             _ => Vec::new(),
                         };
-                        for f in named.into_iter().filter(|f| want.contains(f)) {
-                            println!(
-                                "{f:#06x}: {} {} program {id} op 0x19 (set on load)",
-                                place_name(world as u8, area),
-                                name4(u32::from_le_bytes(e.name_bytes))
+                        let group = name4(u32::from_le_bytes(e.name_bytes));
+                        let place = place_name(world as u8, area);
+                        for f in named.into_iter().filter(|&f| want(f)) {
+                            out(
+                                f,
+                                format!("load:{place} {group} {id}"),
+                                format!(
+                                    "{f:#06x}: {place} {group} program {id} op 0x19 (set on load)"
+                                ),
                             );
                         }
                         if c.op == 0x0c {
@@ -204,27 +226,29 @@ fn setters(scripts: &[Option<Vec<u8>>], library: &mut Library, want: &[u32]) {
                                             .collect();
                                         if j.len() == 6
                                             && j[0] == 2
-                                            && want.contains(&(0x10000 * j[1] as u32 + j[4] as u32))
+                                            && want(0x10000 * j[1] as u32 + j[4] as u32)
                                         {
-                                            println!(
-                                                "jump to {}:{}: {} {} program {id} entry signal {}",
-                                                j[1],
-                                                j[4],
-                                                place_name(world as u8, area),
-                                                name4(u32::from_le_bytes(e.name_bytes)),
-                                                a[0] as u16 as i16
+                                            out(
+                                                0x10000 * j[1] as u32 + j[4] as u32,
+                                                "jump".into(),
+                                                format!(
+                                                    "jump to {}:{}: {place} {group} program {id} entry signal {}",
+                                                    j[1], j[4], a[0] as u16 as i16
+                                                ),
                                             );
                                         }
                                         k += 4
                                     }
                                     6 => k += (v as usize) + 1,
                                     _ => {
-                                        if sub == 2 && want.contains(&v) {
-                                            println!(
-                                                "{v:#06x}: {} {} program {id} entry signal {} (set when fired)",
-                                                place_name(world as u8, area),
-                                                name4(u32::from_le_bytes(e.name_bytes)),
-                                                a[0] as u16 as i16
+                                        if sub == 2 && want(v) {
+                                            let signal = a[0] as u16 as i16;
+                                            out(
+                                                v,
+                                                format!("entry:{place} {group} {id} {signal:#x}"),
+                                                format!(
+                                                    "{v:#06x}: {place} {group} program {id} entry signal {signal} (set when fired)"
+                                                ),
                                             );
                                         }
                                         k += 1;
@@ -237,6 +261,262 @@ fn setters(scripts: &[Option<Vec<u8>>], library: &mut Library, want: &[u32]) {
             }
         }
     }
+}
+
+/// A script's flag traps: 0:14 (`trap_progress_set_flag`, FUN_14041db40)
+/// and 0:19 (`trap_worldflag_set`, FUN_14041dcc0), each with the value the
+/// instruction before it pushes (None: computed). A linear read, as the
+/// script's act callbacks are not reached from its triggers.
+fn script_flag_traps(bytes: &[u8]) -> Vec<(u16, Option<u32>)> {
+    let Ok(p) = data::bdscript::Program::read(bytes) else {
+        return Vec::new();
+    };
+    let end = (bytes.len().saturating_sub(16) / 2) as u32;
+    let mut at = p.code_start;
+    let mut pushed = None;
+    let mut out = Vec::new();
+    while at < end {
+        match p.instruction(at) {
+            Ok(i) => {
+                if let Some((0, n @ (14 | 19))) = i.trap() {
+                    out.push((n, pushed));
+                }
+                // Class 0 mode 0: push of a 32-bit immediate.
+                pushed = (i.opcode & 0x3f == 0).then(|| i.operands[0] | i.operands[1] << 16);
+                at += i.words;
+            }
+            Err(_) => {
+                pushed = None;
+                at += 1;
+            }
+        }
+    }
+    out
+}
+
+/// The flags the exe sets by its own rules, not from data.
+const EXE_RULES: [(u32, &str); 16] = [
+    (0x2408, "exe:torn page (FUN_14039aa80)"),
+    (0x2410, "exe:torn page (FUN_14039aa80)"),
+    (0x2418, "exe:torn page (FUN_14039aa80)"),
+    (0x2420, "exe:torn page (FUN_14039aa80)"),
+    (0x2427, "exe:torn page (FUN_14039aa80)"),
+    (0x2c26, "exe:atlantica (FUN_14039a9c0)"),
+    (0x2c27, "exe:atlantica (FUN_14039a9c0)"),
+    (0x2c28, "exe:atlantica (FUN_14039a9c0)"),
+    (0x2c2d, "exe:atlantica (FUN_14039a9c0)"),
+    (0x1807, "exe:0x102b rule (FUN_14039afc0)"),
+    (0x4848, "exe:ending (FUN_14039ac40)"),
+    (0x4849, "exe:ending (FUN_14039ac40)"),
+    (0x4040, "exe:ship stage (FUN_1403a5330)"),
+    (0x4042, "exe:ship stage (FUN_1403a5330)"),
+    (0x4043, "exe:ship stage (FUN_1403a5330)"),
+    (0x4049, "exe:ship stage (FUN_1403a5330)"),
+];
+
+/// `--flag-table`: see the module comment.
+fn flag_table(
+    w: &mut World,
+    raw_scripts: &[Option<Vec<u8>>],
+    progress: &Progress,
+    tables: &WorldTables,
+    out_path: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let ranges = progress.story_ranges();
+    let story = |f: u32| ranges.iter().any(|&(a, b)| (a..=b).contains(&f));
+    let mut by: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    let mut world_by: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    setters(raw_scripts, &mut w.library, &story, &mut |f, kind, _| {
+        by.entry(f).or_default().push(kind)
+    });
+    for link in &tables.links {
+        let held: Vec<String> = link
+            .conditions
+            .iter()
+            .filter(|c| c.kind != 0)
+            .map(|c| format!("{}:{:#x}", c.kind, c.id))
+            .collect();
+        let kind = format!("link {} of [{}]", link.need, held.join(" "));
+        match link.result.kind {
+            1 => by.entry(u32::from(link.result.id)).or_default().push(kind),
+            2 => world_by
+                .entry(u32::from(link.result.id))
+                .or_default()
+                .push(kind),
+            _ => {}
+        }
+    }
+    for e in &tables.events {
+        if e.trigger != 0 && e.trigger != 0xffff {
+            world_by
+                .entry(u32::from(e.id))
+                .or_default()
+                .push(format!("trigger {:#06x}", e.trigger));
+        }
+    }
+    for (f, rule) in EXE_RULES {
+        by.entry(f).or_default().push(rule.into());
+    }
+    // Scripts: every object model's (objentry), every mission's (the
+    // missions' names list and the walk's), every area BAR's type-3 entry.
+    let mut scripts: Vec<(String, Vec<u8>)> = Vec::new();
+    let objentry = w.library.read("00objentry.bin")?;
+    let count = u32::from_le_bytes(objentry[4..8].try_into()?) as usize;
+    let mut seen = std::collections::HashSet::new();
+    for k in 0..count {
+        let Some(row) = objentry.get(8 + k * 0x60..8 + (k + 1) * 0x60) else {
+            break;
+        };
+        let end = row[8..40].iter().position(|&b| b == 0).unwrap_or(32);
+        let model = String::from_utf8_lossy(&row[8..8 + end]).into_owned();
+        if model.is_empty() || !seen.insert(model.clone()) {
+            continue;
+        }
+        if let Ok(bytes) = w.library.read(&format!("obj/{model}.mdlx"))
+            && let Ok(b) = bar::read_bar(&bytes)
+        {
+            for e in b.entries.iter().filter(|e| e.entry_type == 3) {
+                if let Some(d) = bytes.get(e.offset as usize..e.offset as usize + e.size as usize) {
+                    scripts.push((format!("obj:{model}"), d.to_vec()));
+                }
+            }
+        }
+    }
+    let mut missions: Vec<String> = w
+        .names
+        .missions
+        .iter()
+        .flatten()
+        .map(|m| m.name.clone())
+        .collect();
+    let (walk, _) = story_chain::walk(w, progress.clone(), tables, 2000, None);
+    missions.extend(
+        walk.hops
+            .iter()
+            .flat_map(|h| h.missions.iter().map(|m| m.1.clone())),
+    );
+    missions.sort();
+    missions.dedup();
+    let mut mission_files = 0;
+    for name in &missions {
+        let Ok(bytes) = w.library.read(&format!("msn/us/{name}.bar")) else {
+            continue;
+        };
+        mission_files += 1;
+        if let Ok(b) = bar::read_bar(&bytes) {
+            for e in b.entries.iter().filter(|e| e.entry_type == 3) {
+                if let Some(d) = bytes.get(e.offset as usize..e.offset as usize + e.size as usize) {
+                    scripts.push((format!("msn:{name}"), d.to_vec()));
+                }
+            }
+        }
+    }
+    for (world, code) in progress::WORLDS.iter().enumerate() {
+        for area in 0..64u8 {
+            let Ok(bytes) = w.library.read(&format!("ard/us/{code}{area:02}.ard")) else {
+                continue;
+            };
+            let Ok(b) = bar::read_bar(&bytes) else {
+                continue;
+            };
+            for e in b.entries.iter().filter(|e| e.entry_type == 3) {
+                if let Some(d) = bytes.get(e.offset as usize..e.offset as usize + e.size as usize) {
+                    scripts.push((format!("ard:{}", place_name(world as u8, area)), d.to_vec()));
+                }
+            }
+        }
+    }
+    let mut computed: BTreeMap<String, usize> = BTreeMap::new();
+    for (who, bytes) in &scripts {
+        for (trap, value) in script_flag_traps(bytes) {
+            let table = if trap == 14 { &mut by } else { &mut world_by };
+            match value {
+                Some(v) => {
+                    let v = if trap == 14 { v & 0xffff } else { v };
+                    let kind = format!("{who} 0:{trap}");
+                    let list = table.entry(v).or_default();
+                    if !list.contains(&kind) {
+                        list.push(kind);
+                    }
+                }
+                None => *computed.entry(format!("{who} 0:{trap}")).or_default() += 1,
+            }
+        }
+    }
+    // The walk's step that sets each flag: the state before each hop, from
+    // New Game (step 0) to the end.
+    let mut story_step: HashMap<u32, usize> = HashMap::new();
+    let mut world_step: HashMap<u32, usize> = HashMap::new();
+    for n in 0..=walk.hops.len() {
+        let until = (n < walk.hops.len()).then_some(n);
+        let (_, state) = story_chain::walk(w, progress.clone(), tables, 2000, until);
+        for &(a, b) in &ranges {
+            for f in a..=b {
+                if state.test(f) {
+                    story_step.entry(f).or_insert(n);
+                }
+            }
+        }
+        for named in &w.names.world_flags {
+            if state.world.event_seen(named.id) {
+                world_step.entry(named.id).or_insert(n);
+            }
+        }
+    }
+    let step = |s: Option<&usize>| s.map_or("-".to_string(), |&n| n.to_string());
+    let mut text = String::from("kind\tid\tworld\tstep\tname\tsetters\n");
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for &(a, b) in &ranges {
+        for f in a..=b {
+            let setters = by.get(&f).cloned().unwrap_or_default();
+            // (Op 7 clears.)
+            let class = if story_step.contains_key(&f) {
+                "walk"
+            } else if setters.iter().all(|s| s.starts_with("op7")) {
+                "no setter"
+            } else {
+                "setter off the walk"
+            };
+            *counts.entry(format!("story {class}")).or_default() += 1;
+            text += &format!(
+                "story\t{f:#06x}\t{}\t{}\t{}\t{}\n",
+                progress::WORLDS.get((f >> 10) as usize).unwrap_or(&"??"),
+                step(story_step.get(&f)),
+                w.names.progress_name(f).unwrap_or(""),
+                setters.join("; ")
+            );
+        }
+    }
+    for named in &w.names.world_flags {
+        let setters = world_by.get(&named.id).cloned().unwrap_or_default();
+        let class = if world_step.contains_key(&named.id) {
+            "walk"
+        } else if setters.is_empty() {
+            "no setter"
+        } else {
+            "setter off the walk"
+        };
+        *counts.entry(format!("world {class}")).or_default() += 1;
+        text += &format!(
+            "world\t{}\t-\t{}\t{}\t{}\n",
+            named.id,
+            step(world_step.get(&named.id)),
+            named.name,
+            setters.join("; ")
+        );
+    }
+    std::fs::write(out_path, text)?;
+    println!(
+        "{} scripts ({} mission files); walk {} hops",
+        scripts.len(),
+        mission_files,
+        walk.hops.len()
+    );
+    for (class, n) in &counts {
+        println!("{class}: {n}");
+    }
+    println!("traps with a computed value: {computed:?}");
+    Ok(())
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -412,7 +692,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             .split(',')
             .filter_map(|t| u32::from_str_radix(t.trim_start_matches("0x"), 16).ok())
             .collect();
-        setters(&raw_scripts, &mut w.library, &want);
+        setters(
+            &raw_scripts,
+            &mut w.library,
+            &|f| want.contains(&f),
+            &mut |_, _, line| println!("{line}"),
+        );
         // 00progress `link` records (FUN_1403f0ea0, run after every flag):
         // a story flag set once `need` of its conditions hold.
         for link in tables.links.iter().filter(|l| l.result.kind == 1) {
@@ -432,6 +717,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         return Ok(());
+    }
+    if let Some(i) = args.iter().position(|a| a == "--flag-table") {
+        let out = args.get(i + 1).ok_or("--flag-table <out.tsv>")?.clone();
+        return flag_table(&mut w, &raw_scripts, &progress, &tables, &out);
     }
     if args.iter().any(|a| a == "--zz") {
         // World 0's flags: what each writes into the program table.
