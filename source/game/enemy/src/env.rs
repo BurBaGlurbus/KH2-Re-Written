@@ -322,6 +322,12 @@ pub trait Env {
     fn walk_unit(&self, _id: u32) -> Option<u32> {
         None
     }
+    /// Bit 3 of a unit's word this frame (FUN_1403ff000): Sora stands in
+    /// one of its point's zones, the point on. `None`: the host keeps no
+    /// units.
+    fn unit_zone_hit(&self, _unit: u32) -> Option<bool> {
+        None
+    }
     /// How far across a zone (along its first axis, 0 to 1) a position is
     /// (FUN_140421100).
     fn zone_progress(&self, _zone: u32, _position: Vec3) -> f32 {

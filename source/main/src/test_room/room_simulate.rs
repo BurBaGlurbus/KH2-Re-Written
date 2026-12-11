@@ -920,7 +920,10 @@ fn field_after_step(
         let mission_pending =
             !game.mission_state.mission_tried && !a.current.state.setup.missions.is_empty();
         let event_running = current_event::is_current(game) || mission_pending;
-        for request in area::requests(&mut a.current.state, &probe, event_running, is_blocked) {
+        let requests = area::requests(&mut a.current.state, &probe, event_running, is_blocked);
+        // The scripts read each unit's zone-hit bit (1:239).
+        super::area_units::set_zone_hits(&a.current.state.objects);
+        for request in requests {
             if let ::area::Request::Blocked { world, area: dest } = &request {
                 a.guide = a.source.blocked_text(*world, *dest);
                 a.guide_hold = 360;

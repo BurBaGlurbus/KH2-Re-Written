@@ -342,9 +342,14 @@ fn is_hover(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<()
 }
 
 /// 1:239 FUN_14042dbb0: 0 only for an object of a unit (+0x9e8) without bit 3
-/// of its word. [I] The room keeps no unit records: always 1.
-fn is_unit_active(_: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-    int(args, 1);
+/// of its word: Sora is in none of its point's zones this frame (or the
+/// point is off). Space Paranoids' light walls (`tr_wall`, `tr_block`) leave
+/// on 0. A host without units answers 1.
+fn is_unit_active(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let unit = ctx.object(id)?.sys.unit;
+    let off = unit.and_then(|u| ctx.env.unit_zone_hit(u)) == Some(false);
+    int(args, i32::from(!off));
     Ok(())
 }
 

@@ -94,6 +94,27 @@ impl AreaUnits {
     }
 }
 
+/// Bit 3 of each unit's word (FUN_1403ff000 sets it while Sora stands in
+/// one of the point's zones), in the units' order, as the area's last tick
+/// left it.
+fn zone_hits() -> &'static RwLock<Vec<bool>> {
+    static HITS: RwLock<Vec<bool>> = RwLock::new(Vec::new());
+    &HITS
+}
+
+/// After the area's tick: each unit's zone-hit bit.
+pub fn set_zone_hits(objects: &[::area::SpawnObject]) {
+    if let Ok(mut h) = zone_hits().write() {
+        h.clear();
+        h.extend(objects.iter().map(|o| o.flags & 8 != 0));
+    }
+}
+
+/// Unit `unit`'s zone-hit bit, `None` before the area's first tick.
+pub fn zone_hit(unit: u32) -> Option<bool> {
+    zone_hits().read().ok()?.get(unit as usize).copied()
+}
+
 fn store() -> &'static RwLock<Option<Arc<AreaUnits>>> {
     static STORE: RwLock<Option<Arc<AreaUnits>>> = RwLock::new(None);
     &STORE
@@ -108,5 +129,9 @@ pub fn current() -> Option<Arc<AreaUnits>> {
 pub fn set_current(units: Option<AreaUnits>) {
     if let Ok(mut s) = store().write() {
         *s = units.map(Arc::new);
+    }
+    // The last room's bits until the new area's first tick.
+    if let Ok(mut h) = zone_hits().write() {
+        h.clear();
     }
 }

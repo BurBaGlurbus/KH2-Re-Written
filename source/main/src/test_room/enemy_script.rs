@@ -624,6 +624,9 @@ impl Env for BrainEnv<'_> {
     fn walk_unit(&self, id: u32) -> Option<u32> {
         super::area_units::current()?.unit_of_point(id)
     }
+    fn unit_zone_hit(&self, unit: u32) -> Option<bool> {
+        super::area_units::zone_hit(unit)
+    }
     fn target_radius(&self, id: u32) -> Option<f32> {
         (id == ENEMY).then_some(self.facts.enemy_radius)
     }
