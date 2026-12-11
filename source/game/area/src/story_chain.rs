@@ -13,12 +13,19 @@
 //! order: an entry of this place waiting on another signal (a talk choice, a
 //! mission's end, a window's close: the walk raises it), another area of the
 //! world whose arrival fires (the player walks there), an entry of another
-//! area waiting on a signal, the world's first unset flag after which an
-//! arrival fires (a script's own write), and last the world map (a world
-//! whose default landing fires, FUN_1403e4190, or whose first unset flag
-//! opens one); leaving for the map raises WORLD_EXIT first. Those choices are the walk's guess, lowest flag first; the
-//! game's order comes from the player. The walk is a development aid (the
-//! census example, the F3 Story chain page), not a game rule.
+//! area waiting on a signal, then the world map with no guess: a flagged
+//! entry still waiting in the world being left, a world whose default
+//! landing (FUN_1403e4190) or another of its areas fires on arrival, or a
+//! world with an entry waiting on a signal. Only when none of that fires
+//! does it guess: the world's first unset flag after which an arrival fires
+//! (a script's own write), then a world whose first unset flag opens one.
+//! Leaving for the map raises WORLD_EXIT first. Worlds go unvisited first,
+//! and once The World That Never Was is open, Twilight Town and eh last.
+//! After the ending the walk goes on from the clear save (FUN_14039ac40's
+//! flags and place) and guesses nothing. Those choices are the walk's,
+//! lowest flag first; the game's order comes from the player. The walk is a
+//! development aid (the census example, the F3 Story chain page), not a
+//! game rule.
 use crate::progress::{self, Progress};
 use crate::script::{self, AreaSetup, EventEntry, Location, ScriptRandom};
 use crate::world_state::{self, WorldTables};
@@ -45,6 +52,11 @@ pub fn new_game_flags(progress: &mut Progress) {
         progress.set(START_FLAG);
     }
 }
+
+/// eh's START (0x4800): its script opens Twilight Town's last part.
+const FINAL_WORLD_OPEN: u32 = 0x4800;
+/// The worlds of the story's last chain: Twilight Town and eh.
+const FINAL_CHAIN: [u8; 2] = [2, 18];
 
 /// The areas a world can have in the program table.
 const AREAS: u8 = progress::AREAS_PER_WORLD as u8;
@@ -112,9 +124,18 @@ impl Hop {
 #[derive(Clone, Debug, Default)]
 pub struct Walk {
     pub hops: Vec<Hop>,
-    /// Why it stopped ("the ending", "hop limit", ...).
+    /// Why it stopped ("nothing fires ...", "hop limit", ...).
     pub stop: String,
+    /// The hops before the ending; the rest are played from the clear
+    /// save's place with the clear's flags (`after_ending`).
+    pub ending: Option<usize>,
 }
+
+/// The clear FUN_14039ac40 writes when the ending's screen opens: flags
+/// 0x4848 and 0x4849, and the place "before the last battle", eh18
+/// entrance 99, where a clear save starts.
+const CLEAR_FLAGS: [u32; 2] = [0x4848, 0x4849];
+const CLEAR_PLACE: (u8, u8, u8) = (0x12, 0x12, 99);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Place {
@@ -177,13 +198,24 @@ fn live(progress: &Progress, e: &EventEntry) -> bool {
 }
 
 /// Entries waiting on a signal, lowest flag first; flagless ones (a job
-/// board's rows, a minigame's choices) after every flagged one.
+/// board's rows, a minigame's choices) after every flagged one, and a
+/// mission's failure (MISSION_FAILED) last: the player wins Day 4's first
+/// Struggle match (406_END_L) before the walk tries losing it.
 fn rank(e: &EventEntry) -> i32 {
-    match e.flag {
-        Some(f) if f >= 0 => i32::from(f),
-        _ => 0x10000 + e.signal,
-    }
+    let failed = if e.signal == MISSION_FAILED {
+        0x20000
+    } else {
+        0
+    };
+    failed
+        + match e.flag {
+            Some(f) if f >= 0 => i32::from(f),
+            _ => 0x10000 + e.signal,
+        }
 }
+
+/// MISSION_FAILED, the signal a lost mission raises.
+const MISSION_FAILED: i32 = 8;
 
 /// The candidate entry the walk would fire next.
 struct Pick {
@@ -270,6 +302,26 @@ fn waiting(
             })
             .min_by_key(|(_, e)| rank(e))
             .map(|(i, e)| (i, rank(e), e.signal, e.spawn_id));
+        // The last of a mission's own results ends it instead: Port Royal's
+        // six medallion areas each raise 0x11 (ca09_ms_ht ...), and the one
+        // collected last raises MISSION_COMPLETE (mission_success), which
+        // its program also waits on.
+        let complete = pick.and_then(|(_, _, signal, _)| {
+            s.events.iter().enumerate().find(|(i, e)| {
+                e.signal == MISSION_COMPLETE
+                    && signal != MISSION_COMPLETE
+                    && e.flag.is_some_and(|f| f >= 0 && !progress.test(f as u32))
+                    && !spent.contains(&(place.world, area, p, *i))
+            })
+        });
+        let pick = match (pick, complete) {
+            (Some((_, _, signal, _)), Some((i, e)))
+                if last_of_signal(source, progress, spent, place.world, area, signal) =>
+            {
+                Some((i, rank(e), e.signal, e.spawn_id))
+            }
+            _ => pick,
+        };
         if let Some((index, r, signal, arg)) = pick
             && best.as_ref().is_none_or(|b| r < b.0)
         {
@@ -291,6 +343,29 @@ fn waiting(
         }
     }
     best.map(|b| b.1)
+}
+
+/// MISSION_COMPLETE: a won mission's signal.
+const MISSION_COMPLETE: i32 = 7;
+
+/// No other area of the world still waits on `signal` with an unset flag.
+fn last_of_signal(
+    source: &mut impl Source,
+    progress: &Progress,
+    spent: &Spent,
+    world: u8,
+    area: u8,
+    signal: i32,
+) -> bool {
+    !(0..AREAS).filter(|&a| a != area).any(|a| {
+        setup(source, progress, world, a, 0, [-1; 3]).is_some_and(|(s, p)| {
+            s.events.iter().enumerate().any(|(i, e)| {
+                e.signal == signal
+                    && e.flag.is_some_and(|f| f >= 0 && !progress.test(f as u32))
+                    && !spent.contains(&(world, a, p, i))
+            })
+        })
+    })
 }
 
 /// Walks from New Game. `until`: stop before firing hop number `until`
@@ -317,7 +392,12 @@ pub fn walk(
     let mut walk = Walk {
         hops: Vec::new(),
         stop: "hop limit".into(),
+        ending: None,
     };
+    // After the ending the walk goes on from the clear save, guessing no
+    // flag: what is left is what the player can still do (cups, Final Mix
+    // fights, replays).
+    let mut after_ending = false;
     // The signal the place raises next: 0 on arrival, 0x4c after an event
     // with no jump, −1 for the world map.
     let mut pending = 0i32;
@@ -393,7 +473,83 @@ pub fn walk(
                 (0..AREAS).filter(|&a| a != place.area),
             );
         }
-        if pick.is_none() && !map {
+        let mut order: Vec<u8> = (1..progress::WORLDS.len() as u8)
+            .filter(|&x| x != world_state::WORLD_MAP)
+            .collect();
+        // Once The World That Never Was is open (eh START, which the four
+        // second visits open through `link`), Twilight Town and eh go last:
+        // their chain runs to the ending, and the walk takes every other
+        // world's story first (the Pride Lands' and Space Paranoids' second
+        // visits, Hollow Bastion's last part need not come before it).
+        let final_open = progress.test(FINAL_WORLD_OPEN);
+        order.sort_by_key(|x| {
+            (
+                worlds_seen.contains(x),
+                final_open && FINAL_CHAIN.contains(x),
+                *x,
+            )
+        });
+        if pick.is_none() {
+            // Off to the world map from here (a save point, or the kind-4
+            // jump that left `pending` at -1): a world whose landing, or
+            // another of its areas, fires as the story stands. The player
+            // finds what the story offers before the walk guesses a flag
+            // (DC 108 sends him back to Merlin in hb13 before 109).
+            let mut trial = progress.clone();
+            world_exit(&setup0.events, &mut trial);
+            trial.play_queued_world_events();
+            // First a flagged entry still waiting in the world being left (a
+            // talk the story opens for a while: Hollow Bastion's 601 between
+            // its 507 and 516).
+            let left = (place.world != world_state::WORLD_MAP)
+                .then(|| landing(source, &trial, tables, place.world))
+                .flatten()
+                .and_then(|to| waiting(source, &trial, &spent, to, 0..AREAS))
+                .filter(|p| p.setup.events[p.index].flag.is_some_and(|f| f >= 0));
+            let found = left.or_else(|| {
+                order.iter().find_map(|&world| {
+                    let to = landing(source, &trial, tables, world)?;
+                    if let Some((setup, programs, index)) = arrival(source, &trial, &spent, to) {
+                        return Some(Pick {
+                            place: to,
+                            setup,
+                            programs,
+                            index,
+                            reach: Reach::WorldMap,
+                        });
+                    }
+                    (0..AREAS).filter(|&a| a != to.area).find_map(|area| {
+                        let at = Place {
+                            world,
+                            area,
+                            entrance: 0,
+                            request: [-1; 3],
+                        };
+                        arrival(source, &trial, &spent, at).map(|(setup, programs, index)| Pick {
+                            place: at,
+                            setup,
+                            programs,
+                            index,
+                            reach: Reach::WorldMap,
+                        })
+                    })
+                })
+            });
+            // Then a world with an entry waiting on a signal (a talk, a
+            // mission's end): Port Royal's medallions end its second visit
+            // only once all are in.
+            let found = found.or_else(|| {
+                order.iter().find_map(|&world| {
+                    let to = landing(source, &trial, tables, world)?;
+                    waiting(source, &trial, &spent, to, 0..AREAS)
+                })
+            });
+            if found.is_some() {
+                progress = trial;
+                pick = found;
+            }
+        }
+        if pick.is_none() && !map && !after_ending {
             let world = u32::from(place.world);
             let range = progress
                 .story_ranges()
@@ -427,25 +583,9 @@ pub fn walk(
             }
         }
         if pick.is_none() {
-            // Off to the world map from here (a save point, or the kind-4
-            // jump that left `pending` at -1).
             world_exit(&setup0.events, &mut progress);
             progress.play_queued_world_events();
-            let mut order: Vec<u8> = (1..progress::WORLDS.len() as u8)
-                .filter(|&x| x != world_state::WORLD_MAP)
-                .collect();
-            order.sort_by_key(|x| (worlds_seen.contains(x), *x));
-            pick = order.iter().find_map(|&world| {
-                let to = landing(source, &progress, tables, world)?;
-                arrival(source, &progress, &spent, to).map(|(setup, programs, index)| Pick {
-                    place: to,
-                    setup,
-                    programs,
-                    index,
-                    reach: Reach::WorldMap,
-                })
-            });
-            if pick.is_none() {
+            if pick.is_none() && !after_ending {
                 'worlds: for &world in &order {
                     let Some((first, last)) = progress
                         .story_ranges()
@@ -585,8 +725,22 @@ pub fn walk(
                     };
                 }
             },
+            Some(j) if matches!(j[0], 5 | 6) && !after_ending => {
+                walk.ending = Some(walk.hops.len());
+                after_ending = true;
+                for f in CLEAR_FLAGS {
+                    progress.set(f);
+                }
+                let (world, area, entrance) = CLEAR_PLACE;
+                place = Place {
+                    world,
+                    area,
+                    entrance,
+                    request: [-1; 3],
+                };
+            }
             Some(j) if matches!(j[0], 5 | 6) => {
-                walk.stop = "the ending".into();
+                walk.stop = "the ending, again".into();
                 break;
             }
             Some(j) => {

@@ -813,8 +813,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     let events = walk.hops.iter().filter(|h| h.event.is_some()).count();
     println!(
-        "\nstopped after {} hops: {}; events {events}; worlds {worlds:?}; walk {:.1} s",
+        "\nstopped after {} hops (the ending after {}): {}; events {events}; worlds {worlds:?}; walk {:.1} s",
         walk.hops.len(),
+        walk.ending.map_or("-".into(), |n| n.to_string()),
         walk.stop,
         took.as_secs_f32()
     );
