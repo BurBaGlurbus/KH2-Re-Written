@@ -480,11 +480,29 @@ impl Hop {
 #[derive(Clone, Debug, Default)]
 pub struct Walk {
     pub hops: Vec<Hop>,
+    /// The other outcomes the walk passed by: an entry of a hop's place
+    /// and programs, live with its flag clear when the walk took another
+    /// (losing a mission, quitting a minigame, the other answer of a
+    /// choice). The walk takes one outcome; these show the rest are open
+    /// from the same state.
+    pub branches: Vec<Branch>,
     /// Why it stopped ("nothing fires ...", "hop limit", ...).
     pub stop: String,
     /// The hops before the ending; the rest are played from the clear
     /// save's place with the clear's flags (`after_ending`).
     pub ending: Option<usize>,
+}
+
+/// An entry the walk could have taken instead of a hop's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Branch {
+    /// The hop it stands beside.
+    pub hop: usize,
+    pub world: u8,
+    pub area: u8,
+    pub programs: [i16; 3],
+    pub signal: i32,
+    pub flag: u32,
 }
 
 /// The clear FUN_14039ac40 writes when the ending's screen opens: flags
@@ -1079,6 +1097,7 @@ fn walk_with(
     let mut worlds_seen: Vec<u8> = vec![w0];
     let mut walk = Walk {
         hops: Vec::new(),
+        branches: Vec::new(),
         stop: "hop limit".into(),
         ending: None,
     };
@@ -1462,6 +1481,22 @@ fn walk_with(
         }
         place = pick.place;
         spent.insert((place.world, place.area, pick.programs, pick.index));
+        for (i, other) in pick.setup.events.iter().enumerate() {
+            if i != pick.index
+                && let Some(f) = other.flag.filter(|&f| f >= 0)
+                && live(&progress, other)
+                && Some(f) != e.flag
+            {
+                walk.branches.push(Branch {
+                    hop: walk.hops.len(),
+                    world: place.world,
+                    area: place.area,
+                    programs: pick.programs,
+                    signal: other.signal,
+                    flag: f as u32,
+                });
+            }
+        }
         // FUN_1403f61a0.
         if let Some(f) = e.flag.filter(|&f| f >= 0)
             && !progress.test(f as u32)

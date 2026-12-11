@@ -460,6 +460,11 @@ fn flag_table(
         }
     }
     let step = |s: Option<&usize>| s.map_or("-".to_string(), |&n| n.to_string());
+    // A flag the walk passed by: another outcome of a hop (`b<hop>`).
+    let mut branch: HashMap<u32, &story_chain::Branch> = HashMap::new();
+    for b in &walk.branches {
+        branch.entry(b.flag).or_insert(b);
+    }
     let mut text = String::from("kind\tid\tworld\tstep\tname\tsetters\n");
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for &(a, b) in &ranges {
@@ -468,6 +473,8 @@ fn flag_table(
             // (Op 7 clears.)
             let class = if story_step.contains_key(&f) {
                 "walk"
+            } else if branch.contains_key(&f) {
+                "branch of the walk"
             } else if setters.iter().all(|s| s.starts_with("op7")) {
                 "no setter"
             } else {
@@ -477,7 +484,10 @@ fn flag_table(
             text += &format!(
                 "story\t{f:#06x}\t{}\t{}\t{}\t{}\n",
                 progress::WORLDS.get((f >> 10) as usize).unwrap_or(&"??"),
-                step(story_step.get(&f)),
+                match (story_step.get(&f), branch.get(&f)) {
+                    (None, Some(b)) => format!("b{} {:#x}", b.hop, b.signal),
+                    (s, _) => step(s),
+                },
                 w.names.progress_name(f).unwrap_or(""),
                 setters.join("; ")
             );
