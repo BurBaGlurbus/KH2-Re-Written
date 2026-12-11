@@ -232,8 +232,16 @@ pub fn journal_world(world: i32) -> i32 {
         16 => 12,
         17 => 13,
         18 => 14,
+        // (A world a mod added: its own journal world.)
+        w if (19..=255).contains(&w) => data::journal_table::journal_world(w as u8) as i32,
         _ => -1,
     }
+}
+
+/// Whether a journal world has Notes: the game's 15 (the exe tests the
+/// world as an unsigned byte), and a world a mod added.
+fn has_notes(world: i32) -> bool {
+    (world as u8) < 0xf || data::journal_table::game_world_of_made(world).is_some()
 }
 
 /// What the save reports for the conditional rows (FUN_140334540 Ansem
@@ -832,7 +840,7 @@ fn tab_labels(state: u8, world: i32) -> (u16, u16) {
     let r = if k > 1 { 0 } else { k + 1 };
     let mut right = TABS[r];
     // The world as the exe's unsigned byte.
-    if world as u8 > 0xe {
+    if !has_notes(world) {
         let other = if k == 2 { 0 } else { 2 };
         if l == 1 {
             left = TABS[other];
@@ -932,6 +940,13 @@ impl Journal {
         let mut kind = data.kind;
         if kind != 2 {
             world = journal_world(data.world);
+            // (A made world without a page of its own opens the world
+            // grid, as a place with no journal world does.)
+            if data::journal_table::game_world_of_made(world).is_some()
+                && !data.worlds.iter().any(|r| r.world as i32 == world && data.flag(r.unlock))
+            {
+                world = -1;
+            }
             if world < 0 {
                 kind = 0;
             }
@@ -1420,6 +1435,13 @@ impl Journal {
                 self.cells.push(k);
             }
         }
+        // (The worlds mods added that have a page, after the game's, as far
+        // as the grid has cells.)
+        for (k, w) in self.data.worlds.iter().enumerate() {
+            if w.world >= data::journal_table::MADE_WORLD && self.flag(w.unlock) && self.cells.len() < 0x12 {
+                self.cells.push(k);
+            }
+        }
         let n = self.cells.len();
         for &r in rows.iter().take(n) {
             self.sprites.set(seq, r, CELL, None);
@@ -1428,10 +1450,14 @@ impl Journal {
         if self.data.world_icons {
             for (k, &row) in self.cells.clone().iter().enumerate() {
                 let w = &self.data.worlds[row];
-                let image = if self.flag(w.unlock) {
-                    w.world as usize
-                } else {
-                    16
+                // (A made world shows the icon of the world it borrows
+                // from; the locked image where that world has none.)
+                let image = match data::journal_table::game_world_of_made(w.world as i32) {
+                    Some(made) => {
+                        usize::try_from(data::journal_table::journal_world(data::worlds::base(made))).unwrap_or(16)
+                    }
+                    None if self.flag(w.unlock) => w.world as usize,
+                    None => 16,
                 };
                 self.pictures.push(Picture {
                     prio: BASE + 1,
@@ -1449,7 +1475,10 @@ impl Journal {
         let target = if self.world < 0 { 0x0f } else { self.world };
         let mut cursor = None;
         let mut count = 0;
-        for w in &self.data.worlds {
+        if data::journal_table::game_world_of_made(target).is_some() {
+            cursor = self.cells.iter().position(|&k| self.data.worlds[k].world as i32 == target);
+        }
+        for w in self.data.worlds.iter().filter(|_| cursor.is_none()) {
             if w.world < 0x14 && (self.flag(w.unlock) || show_all) {
                 if w.world as i32 == target {
                     cursor = Some(count);
@@ -1846,7 +1875,7 @@ impl Journal {
     fn tab_valid(&self, input: In) -> bool {
         let (l, r) = tab_targets(self.state, self.world);
         let target = if input == In::R1 { r } else { l };
-        target != NOTES_PAGE || (self.world as u8) < 0xf
+        target != NOTES_PAGE || has_notes(self.world)
     }
 
     /// FUN_1403260f0.
@@ -1883,7 +1912,7 @@ impl Journal {
                 self.world = w;
                 self.slide(seq, 0, 1);
                 self.hide_help(seq);
-                self.pending = Some(if w < 0xf { NOTES_PAGE } else { COLLECTION_PAGE });
+                self.pending = Some(if has_notes(w) { NOTES_PAGE } else { COLLECTION_PAGE });
                 self.substate = 2;
             }
             In::R2 | In::L2 | In::Triangle | In::None => {}

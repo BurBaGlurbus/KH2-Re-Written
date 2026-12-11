@@ -298,6 +298,11 @@ impl Progress {
         if let Some(tables) = self.world_tables.clone() {
             self.world.enter_area_with_world_point(&tables, world, area);
         }
+        // (A made world's room with a world point: its landing spot on the
+        // world map is open from now on, `data::worlds::landing_point`.)
+        if let Some(point) = data::worlds::landing_point(world, area) {
+            self.world.touch_point(point);
+        }
     }
 
     /// The 'dsa' entry: `u16 count`, then `count` `{world, area}` bytes.

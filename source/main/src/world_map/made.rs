@@ -67,15 +67,30 @@ pub(super) fn entrance(target: &mut world_state::Target) -> Option<data::worlds:
 }
 
 /// The places a landing on `made` offers: its landing spots whose rooms
-/// the mods of this run bring.
+/// the mods of this run bring, a world point's only once Sora has been in
+/// its room. With none of them open, the world's first room.
 pub(super) fn landings(src: &AreaSource, made: &data::worlds::Made) -> Vec<data::worlds::Landing> {
     let rooms = src.rooms(made.index);
-    made.map
+    let there: Vec<&data::worlds::Landing> =
+        made.map.iter().flat_map(|m| &m.landings).filter(|l| rooms.contains(&l.area)).collect();
+    let open: Vec<data::worlds::Landing> = there
         .iter()
-        .flat_map(|m| &m.landings)
-        .filter(|l| rooms.contains(&l.area))
-        .cloned()
-        .collect()
+        .filter(|l| {
+            !l.reach
+                || data::worlds::landing_point(made.index, l.area)
+                    .is_none_or(|p| src.progress().world.point_touched(p))
+        })
+        .map(|l| (*l).clone())
+        .collect();
+    if open.is_empty() && !there.is_empty() && rooms.contains(&made.first.0) {
+        return vec![data::worlds::Landing {
+            area: made.first.0,
+            entrance: made.first.1,
+            picture: None,
+            reach: false,
+        }];
+    }
+    open
 }
 
 /// Words as one of the game's messages. A character the game's font does

@@ -123,6 +123,50 @@ pub struct World {
     pub map: Option<Map>,
     /// What it takes from worlds of the game, and its own party and music.
     pub assets: Assets,
+    /// Its page in Jiminy's Journal (None: it has none).
+    pub journal: Option<Journal>,
+}
+
+/// A world recipe's `journal`: the world's page in Jiminy's Journal.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Journal {
+    /// What the page says about the world.
+    pub text: String,
+    /// Its Objective line (None: none).
+    pub objective: Option<String>,
+}
+
+/// How long a journal page's text may be, in letters.
+pub const JOURNAL_TEXT_MOST: usize = 600;
+
+fn read_journal(v: &Value) -> Result<Journal, Problem> {
+    let words = |v: Option<&Value>, field: &str, most: usize| -> Result<Option<String>, Problem> {
+        match v {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) if s.trim().is_empty() => Ok(None),
+            Some(Value::String(s)) => {
+                if s.chars().count() > most {
+                    return Err(problem(field, "is too long", &format!("{most} letters at most")));
+                }
+                if let Err(e) = data::message_write::encode_text(s) {
+                    return Err(problem(field, &format!("cannot be written in the game's letters: {e}"), "plain letters"));
+                }
+                Ok(Some(s.clone()))
+            }
+            Some(_) => Err(problem(field, "is not text", "a few lines about the world")),
+        }
+    };
+    match v {
+        Value::String(_) => Ok(Journal {
+            text: words(Some(v), "journal", JOURNAL_TEXT_MOST)?.unwrap_or_default(),
+            objective: None,
+        }),
+        Value::Object(_) => Ok(Journal {
+            text: words(v.get("text"), "journal.text", JOURNAL_TEXT_MOST)?.unwrap_or_default(),
+            objective: words(v.get("objective"), "journal.objective", 120)?,
+        }),
+        _ => Err(problem("journal", "is not a journal page", "a text, or { \"text\": \"...\", \"objective\": \"...\" }")),
+    }
 }
 
 /// A world recipe's `assets` block: for each the world of the game it is
@@ -463,7 +507,12 @@ pub fn read(recipe: &Value) -> Result<World, Problem> {
         None | Some(Value::Null) => Assets::default(),
         Some(v) => read_assets(v)?,
     };
-    Ok(World { name, id, like, battle_level, first, rooms, map, assets })
+    // (A page with no text is no page.)
+    let journal = match recipe.get("journal") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(read_journal(v)?).filter(|j| !j.text.is_empty()),
+    };
+    Ok(World { name, id, like, battle_level, first, rooms, map, assets, journal })
 }
 
 /// Puts the world on the game's list (`data::worlds`) and answers its
@@ -498,6 +547,10 @@ pub fn register(world: &World) -> Option<u8> {
         m.like = like.unwrap_or(data::worlds::LIKE);
         m.battle_level = world.battle_level;
         m.assets = assets;
+        m.journal = world.journal.as_ref().map(|j| data::worlds::Journal {
+            text: j.text.clone(),
+            objective: j.objective.clone(),
+        });
     });
     Some(index)
 }
@@ -582,14 +635,33 @@ pub fn settle(world: &World, rooms: &[Facts], file: &dyn Fn(&str) -> Option<Vec<
             .filter_map(|l| {
                 let room = rooms.iter().find(|f| f.map == l.room)?;
                 let (_, n) = room.room.as_ref().filter(|(w, _)| w == code)?;
-                Some(data::worlds::Landing { area: *n, entrance: l.entrance, picture: picture(&l.picture) })
+                Some(data::worlds::Landing {
+                    area: *n,
+                    entrance: l.entrance,
+                    picture: picture(&l.picture),
+                    reach: false,
+                })
             })
             .collect();
+        // The world's rooms with a world point, each a landing spot once
+        // Sora has been there (a room that is a landing spot already stays
+        // as its landing says).
+        for room in rooms.iter().filter(|f| f.new) {
+            let Some((_, n)) = room.room.as_ref().filter(|(w, _)| w == code) else {
+                continue;
+            };
+            if let Some(entrance) = room.world_point.and_then(|e| u8::try_from(e).ok())
+                && landings.len() < LANDINGS_MOST
+                && !landings.iter().any(|l| l.area == *n)
+            {
+                landings.push(data::worlds::Landing { area: *n, entrance, picture: None, reach: true });
+            }
+        }
         // Without a landing of its own, a landing starts a visit.
         if landings.is_empty()
             && let Some(n) = first
         {
-            landings.push(data::worlds::Landing { area: n, entrance: 0, picture: None });
+            landings.push(data::worlds::Landing { area: n, entrance: 0, picture: None, reach: false });
         }
         data::worlds::MapSpot {
             at: m.at,
@@ -632,6 +704,9 @@ pub struct Facts {
     pub new: bool,
     /// The entrances the recipe places (a made room always has entrance 0).
     pub entrances: Vec<i64>,
+    /// The entrance beside the room's world point (a save point with the
+    /// World Map row), when it has one: a landing spot once reached.
+    pub world_point: Option<i64>,
     pub exits: Vec<Exit>,
     /// Why the recipe could not be read.
     pub problem: Option<String>,
@@ -656,6 +731,7 @@ pub fn facts(map: &str, recipe: Option<&Value>) -> Facts {
             out.room = Some((a.world.clone(), a.area));
             out.new = a.new;
             out.entrances = a.entrances().iter().map(|e| e.0).collect();
+            out.world_point = a.world_point_entrance();
             let names: Vec<String> = recipe
                 .pointer("/area/things")
                 .and_then(Value::as_array)

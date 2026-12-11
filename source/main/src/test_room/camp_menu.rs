@@ -996,7 +996,11 @@ pub fn camp_tick(params: CampTickParams) {
             c.open = None;
             game.event(serde_json::json!({"event":"camp_close","tick":tick}));
             if let (Some(kind), Some(j)) = (kind, &c.journal_source) {
-                let data = journal_data(c, j, kind, 2, game.tours.journal);
+                // (In a world a mod added the journal opens on that
+                // world's page, if it has one.)
+                let here = area.as_deref().map_or(0, |a| a.current.world);
+                let world = if ::data::worlds::is_made(here) { i32::from(here) } else { 2 };
+                let data = journal_data(c, j, kind, world, game.tours.journal);
                 let (opened, s) = Journal::open(&j.book.layout, data);
                 game.event(serde_json::json!({"event":"journal_open","tick":tick,
                     "kind":kind,"state":opened.state}));
@@ -1819,7 +1823,7 @@ pub fn journal_data(
     } else {
         c.puzzles.clone()
     };
-    journal::JournalData {
+    let mut data = journal::JournalData {
         kind,
         world,
         worlds: j.worlds.clone(),
@@ -1932,7 +1936,88 @@ pub fn journal_data(
         },
         moogle_names: j.moogle_names.clone(),
         seen_synthesis: c.seen_synthesis.clone(),
+    };
+    made_journal_worlds(&mut data);
+    data
+}
+
+/// A story flag that is always set: what lists a made world's page.
+const MADE_WORLD_FLAG: u16 = 0xfffe;
+
+/// How many letters a line of a made world's journal text holds.
+const MADE_JOURNAL_LINE: usize = 36;
+
+/// The worlds mods added, as the journal's own tables would hold them: a
+/// `worl` row for each (its chests are listed under its name), and for a
+/// world with a page (`data::worlds::Journal`) the flag that lists it and a
+/// `stor` row with its text. Their messages take ids the journal's texts do
+/// not use.
+fn made_journal_worlds(data: &mut journal::JournalData) {
+    use ::data::journal_table::{Story, World};
+    let mut next = 0xff00u16;
+    let mut text = |data: &mut journal::JournalData, words: &str, wrap: Option<usize>| -> u16 {
+        let lines = match wrap {
+            Some(most) => wrap_words(words, most),
+            None => words.to_owned(),
+        };
+        let mut bytes = ::data::message_write::encode_text(&lines).unwrap_or_default();
+        if bytes.last() == Some(&0) {
+            bytes.pop();
+        }
+        while data.texts.contains_key(&next) {
+            next -= 1;
+        }
+        data.texts.insert(next, bytes);
+        next
+    };
+    let mut any = false;
+    for m in ::data::worlds::all_made() {
+        let world = ::data::journal_table::journal_world(m.index);
+        if world < 0 {
+            continue;
+        }
+        let name = text(data, &m.name, None);
+        data.worlds.push(World {
+            world,
+            code: String::new(),
+            names: [name; 2],
+            alt_names: [name; 2],
+            unlock: if m.journal.is_some() { MADE_WORLD_FLAG } else { 0xffff },
+            alt_flag: 0xffff,
+        });
+        if let Some(page) = &m.journal {
+            any = true;
+            let summary = text(data, &page.text, Some(MADE_JOURNAL_LINE));
+            let objective = match &page.objective {
+                Some(o) => text(data, o, Some(MADE_JOURNAL_LINE)),
+                None => journal::NO_STORY,
+            };
+            data.stories.push(Story { world, summary, objective, entry: summary, flag: MADE_WORLD_FLAG });
+        }
     }
+    if any {
+        data.flags.push(MADE_WORLD_FLAG);
+    }
+}
+
+/// `words` broken into lines of `most` letters at most, at spaces; its own
+/// line breaks kept.
+fn wrap_words(words: &str, most: usize) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for own in words.lines() {
+        let mut line = String::new();
+        for word in own.split_whitespace() {
+            if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > most {
+                out.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        out.push(line);
+    }
+    out.join("\n")
 }
 
 /// The save point's file menu (FUN_1403a8b10 case 0x37 → FUN_1402e78e0):

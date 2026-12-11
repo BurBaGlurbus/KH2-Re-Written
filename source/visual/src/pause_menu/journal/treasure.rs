@@ -78,6 +78,12 @@ pub(super) struct Page {
     pub(super) seen_maps_at_open: HashSet<u16>,
 }
 
+/// A chest of a room a mod added: listed from the start (its row has no
+/// story flag; `creator::area`).
+fn made_chest(t: &data::journal_table::Treasure) -> bool {
+    t.kind == 0 && data::worlds::is_made(t.game_world)
+}
+
 impl Journal {
     /// The rows behind this page's NEW mark in world `w`: available, and for
     /// the first number of each pair not seen when the journal opened.
@@ -96,7 +102,7 @@ impl Journal {
                 .treasures
                 .iter()
                 .enumerate()
-                .filter(|(_, t)| world(t) && self.data.chest_available(t))
+                .filter(|(_, t)| world(t) && (self.data.chest_available(t) || made_chest(t)))
                 .map(|(k, _)| k as u16)
                 .collect()
         }
@@ -125,6 +131,10 @@ impl Journal {
     }
 
     fn treasure_world_unlocked(&self, w: u8) -> bool {
+        // (A made world's chests are listed under its name, page or none.)
+        if data::journal_table::game_world_of_made(i32::from(w)).is_some() {
+            return true;
+        }
         self.data
             .worlds
             .iter()
@@ -213,7 +223,7 @@ impl Journal {
                         item: t.item,
                     });
                 }
-            } else if t.kind == 0 && t.flag & 0xf7ff != 0 && (self.flag(t.flag) || all) {
+            } else if made_chest(t) || t.kind == 0 && t.flag & 0xf7ff != 0 && (self.flag(t.flag) || all) {
                 entries.push(Entry {
                     world: world as u8,
                     opened: t.opened != 0 && self.data.opened_bits.contains(&t.opened),
@@ -226,7 +236,14 @@ impl Journal {
         self.treasure.opened_count = entries.iter().filter(|e| e.opened).count();
         let mut blocks = Vec::new();
         let mut row = 0;
-        for w in 0..15u8 {
+        // (After the game's 15, the worlds mods added that have a chest.)
+        let mut made: Vec<u8> = entries
+            .iter()
+            .map(|e| e.world)
+            .filter(|w| data::journal_table::game_world_of_made(i32::from(*w)).is_some())
+            .collect();
+        made.dedup();
+        for w in (0..15u8).chain(made) {
             let first = entries.iter().position(|e| e.world == w).unwrap_or(0);
             let n = entries.iter().filter(|e| e.world == w).count();
             let mut rows = n.div_ceil(COLS);
@@ -471,6 +488,7 @@ impl Journal {
     }
 
     /// The journal world's second name by its index.
+    /// (A made world's row is one the journal's caller added.)
     fn world_name_by_index(&self, w: u8) -> Vec<u8> {
         let Some(r) = self.data.worlds.iter().find(|r| r.world == w as i8) else {
             return Vec::new();

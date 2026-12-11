@@ -49,6 +49,54 @@ pub struct Landing {
     pub area: u8,
     pub entrance: u8,
     pub picture: Option<std::sync::Arc<Picture>>,
+    /// A world point of the room (a save point with the World Map row):
+    /// the landing menu lists it once Sora has been in the room, as it
+    /// lists the game's own ([`landing_point`]).
+    pub reach: bool,
+}
+
+/// The world points left for made worlds: the save keeps 64, and the game
+/// has 54 (`00worldpoint.bin`).
+pub const MADE_POINTS: [u32; 2] = [54, 63];
+
+/// The world point of a made world's room that is a landing spot once
+/// reached: one of the save's points the game leaves free, picked by the
+/// world's own name and the room, so it is the same on every start (the
+/// next free one where two would share). None: the room is no such landing
+/// spot, or no point is left; the landing is then listed from the start.
+pub fn landing_point(world: u8, area: u8) -> Option<u32> {
+    let [first, last] = MADE_POINTS;
+    let count = u64::from(last - first + 1);
+    let made = MADE.read().unwrap_or_else(|e| e.into_inner());
+    let mut names: Vec<(&str, u8, u8)> = made
+        .iter()
+        .flat_map(|m| {
+            m.map
+                .iter()
+                .flat_map(|spot| &spot.landings)
+                .filter(|l| l.reach)
+                .map(|l| (m.id.as_str(), m.index, l.area))
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    let mut taken: Vec<u32> = Vec::new();
+    for (id, index, room) in names {
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for b in id.bytes().chain([room]) {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let point = (0..count)
+            .map(|k| first + ((h % count + k) % count) as u32)
+            .find(|p| !taken.contains(p));
+        if let Some(p) = point {
+            taken.push(p);
+        }
+        if (index, room) == (world, area) {
+            return point;
+        }
+    }
+    None
 }
 
 /// A made world's place on the world map.
@@ -168,6 +216,16 @@ pub fn of_map_entrance(entrance: u8) -> Option<Made> {
     made(GAME_COUNT.checked_add(entrance.checked_sub(MAP_ENTRANCE)?)?).filter(|m| m.map.is_some())
 }
 
+/// A made world's page in Jiminy's Journal.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Journal {
+    /// What the page says about the world: its Summary, and its entry on
+    /// the Story page.
+    pub text: String,
+    /// Its Objective (None: the journal's own "none" line).
+    pub objective: Option<String>,
+}
+
 /// A world a mod added.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Made {
@@ -194,6 +252,9 @@ pub struct Made {
     pub map: Option<MapSpot>,
     /// What it takes from worlds of the game, and its own party and music.
     pub assets: Assets,
+    /// Its page in Jiminy's Journal (None: it has none; its chests are
+    /// listed all the same).
+    pub journal: Option<Journal>,
 }
 
 /// What of a world of the game a made world can take, each on its own.
@@ -274,6 +335,7 @@ pub fn register(id: &str, name: &str) -> Option<u8> {
         back: None,
         map: None,
         assets: Assets::default(),
+        journal: None,
     });
     Some(index)
 }

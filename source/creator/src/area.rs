@@ -271,6 +271,11 @@ fn talk_entry(talks: &[(u16, Vec<u16>)]) -> Vec<u8> {
     out
 }
 
+/// The save point whose menu has the World Map row (the game's world
+/// point): a room of a made world that holds one is a landing spot on the
+/// world map once Sora has been there. 570 is the plain save point.
+pub const WORLD_POINT: i64 = 569;
+
 /// The signal of a room's first door into another world; the next has the
 /// next. (The game's own rooms use small numbers, and a signal is 16 bits
 /// in a script's entry.)
@@ -885,6 +890,21 @@ impl Area {
     /// `tt05`.
     pub fn room(&self) -> String {
         format!("{}{:02}", self.world, self.area)
+    }
+
+    /// The entrance a landing at the room's world point arrives at: the one
+    /// nearest that save point. None: the room has no world point (a save
+    /// point thing whose object is [`WORLD_POINT`]).
+    pub fn world_point_entrance(&self) -> Option<i64> {
+        let point = self
+            .things
+            .iter()
+            .find(|t| t.kind == ThingKind::Save && t.object == WORLD_POINT)?;
+        let far = |at: [f32; 3]| (0..3).map(|k| (at[k] - point.at[k]).powi(2)).sum::<f32>();
+        self.entrances()
+            .into_iter()
+            .min_by(|a, b| far(a.1).total_cmp(&far(b.1)))
+            .map(|e| e.0)
     }
 
     /// The room's archive.

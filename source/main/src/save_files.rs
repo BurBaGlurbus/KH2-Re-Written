@@ -343,7 +343,18 @@ fn now() -> i64 {
 
 impl Backend for FileBackend {
     fn slots(&self) -> Vec<Slot> {
-        slots::list(&self.container)
+        // (A save made in a made world holds the world's way back: its
+        // card shows the made room, when the world is there in this run.)
+        let mut list = slots::list(&self.container);
+        for (slot, place) in &self.made.slots {
+            if let Some(Slot::Valid { summary, .. }) = list.get_mut(*slot)
+                && let Some(world) = data::worlds::index(&place.world).filter(|w| data::worlds::is_made(*w))
+            {
+                summary.world = world;
+                summary.area = place.area;
+            }
+        }
+        list
     }
 
     fn load(&mut self, slot: usize) -> Option<SaveData> {

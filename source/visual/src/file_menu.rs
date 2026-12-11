@@ -378,7 +378,14 @@ impl FileMenu {
     /// FUN_1402eb150's panels for a save point (and the ending): munny and
     /// time from the live state, and the place name.
     fn build_panels(&mut self, seq0: &Sequence, backend: &mut dyn Backend) {
-        let s = Summary::of(&backend.capture());
+        let live = backend.capture();
+        let mut s = Summary::of(&live);
+        // (The summary knows the game's worlds only: a made world's number
+        // is kept, so the panel names its room.)
+        let world = live.u8_at(save::slots::field::WORLD);
+        if data::worlds::is_made(world) {
+            s.world = world;
+        }
         let munny = self.s0.create(
             seq0,
             PRIO_PANEL,
@@ -853,7 +860,9 @@ impl FileMenu {
                 } else if s.background_flag {
                     9
                 } else {
-                    WORLD_ICON[(s.world as usize).min(18)]
+                    // (A made world shows the icon of the world it borrows
+                    // from.)
+                    WORLD_ICON[(data::worlds::base(s.world) as usize).min(18)]
                 };
                 let bg = BACKGROUND[(s.background as usize) % 8];
                 let icon = if s.final_flag { FINAL_ICON } else { icon };
