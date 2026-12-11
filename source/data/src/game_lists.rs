@@ -1254,6 +1254,9 @@ pub fn patch(kind: &str, old: &[u8], yaml: &Value) -> io::Result<Vec<u8>> {
         "level" => mixdata(old, yaml, MOOGLE_LEVEL, b"MILV", "Title"),
         // Not a merge: the mod's YAML is the whole spawn set.
         "spawnpoint" => spawn_points(yaml),
+        // Mythril Studio's room maker: the spawn set with its exits shut
+        // (the YAML is not read).
+        "spawnexits" => spawn_exits_off(old),
         other => Err(invalid(format!("the list type \"{other}\" is not built"))),
     }
 }
@@ -2360,6 +2363,59 @@ fn yaml_record(fields: &[Fd], rec: &Rec) -> Value {
         map.insert(fd.name.to_owned(), value);
     }
     Value::Object(map)
+}
+
+/// A spawn set with its exits shut: every point of type 1 (an entrance's
+/// or an exit's) loses its zones, so no walk into one leaves the room.
+/// Everything else is copied byte for byte. For a room a mod builds in
+/// place of one of the game's, whose own ways out lead through walls that
+/// are no longer there (`creator::area`, `close_exits`).
+fn spawn_exits_off(old: &[u8]) -> io::Result<Vec<u8>> {
+    if old.len() < 8 {
+        return Ok(old.to_vec());
+    }
+    let count = u32_at(old, 4)? as usize;
+    let mut out = old[..8].to_vec();
+    let mut at = 8;
+    let slice = |from: usize, len: usize| -> io::Result<&[u8]> {
+        from.checked_add(len)
+            .and_then(|end| old.get(from..end))
+            .ok_or_else(|| invalid("the spawn set ends early"))
+    };
+    for _ in 0..count.min(0x1000) {
+        let head = record_at(old, at, SPAWN_HEAD)?;
+        let head_bytes = slice(at, record_size(SPAWN_HEAD))?;
+        at += head_bytes.len();
+        let n = |key: &str| usize::try_from(int(&head, key)).unwrap_or(0);
+        let entities = slice(at, n("EntityCount") * record_size(SPAWN_ENTITY))?;
+        at += entities.len();
+        let zones = slice(at, n("EventActivatorCount") * record_size(SPAWN_ACTIVATOR))?;
+        at += zones.len();
+        let rest_from = at;
+        for _ in 0..n("WalkPathCount") {
+            let path = record_at(old, at, SPAWN_PATH)?;
+            at += record_size(SPAWN_PATH);
+            at += usize::try_from(int(&path, "Count")).unwrap_or(0) * record_size(SPAWN_POSITION);
+        }
+        at += n("ReturnParameterCount") * record_size(SPAWN_RETURN);
+        at += n("SignalCount") * record_size(SPAWN_SIGNAL);
+        let rest = slice(rest_from, at - rest_from)?;
+        let shut = int(&head, "Type") == 1 && !zones.is_empty();
+        let mut head_out = head_bytes.to_vec();
+        if shut {
+            // (EventActivatorCount, the i16 at +6.)
+            head_out[6..8].copy_from_slice(&0i16.to_le_bytes());
+        }
+        out.extend(head_out);
+        out.extend(entities);
+        if !shut {
+            out.extend(zones);
+        }
+        out.extend(rest);
+    }
+    // (Anything after the last point stays.)
+    out.extend(old.get(at..).unwrap_or_default());
+    Ok(out)
 }
 
 /// A spawn set as the YAML OpenKH's tool writes for it (field names and
