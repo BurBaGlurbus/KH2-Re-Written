@@ -152,6 +152,76 @@ pub struct MadePlace {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MadePlaces {
     slots: std::collections::BTreeMap<usize, MadePlace>,
+    /// The made worlds' story flags each save holds, by slot, as
+    /// `data::made_story::state` writes them (each world by its own name).
+    flags: std::collections::BTreeMap<usize, serde_json::Value>,
+}
+
+/// The made worlds' story flags of the running game (`data::made_story`),
+/// kept beside the hand-over image as one program hands the game to the
+/// next. [rewrite design: the save's own format has no room for them]
+pub fn made_flags_path() -> PathBuf {
+    saves_dir(&crate::launcher::data_dir()).join("made-flags.json")
+}
+
+/// Writes the flags set now beside the hand-over image.
+pub fn keep_made_flags() {
+    let path = made_flags_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(text) = serde_json::to_vec_pretty(&data::made_story::state()) {
+        let _ = std::fs::write(path, text);
+    }
+}
+
+/// Once as a program starts: the made worlds' flags the program before it
+/// handed on, when it was started with a hand-over image of a game under
+/// way. Any other start (the title, New Game's image, a room started by
+/// itself) has none set.
+pub fn start_made_flags() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let args: Vec<String> = std::env::args().collect();
+        let under_way = args
+            .iter()
+            .position(|a| a == "--load-image")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|bytes| SaveData::from_bytes(&bytes).ok())
+            .is_some_and(|image| !crate::test_room::game_save::is_new_game_image(&image));
+        let path = made_flags_path();
+        if under_way {
+            if let Some(v) = std::fs::read(&path)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            {
+                data::made_story::restore(&v);
+            }
+        } else if path.is_file() {
+            data::made_story::restore(&serde_json::Value::Null);
+            keep_made_flags();
+        }
+        // `KH2RW_MADE_FLAGS=<world>:<flag>[,...]` [test aid]: these flags
+        // are set as the program starts (and not written anywhere).
+        if let Ok(list) = std::env::var("KH2RW_MADE_FLAGS") {
+            for text in list.split(',') {
+                if let Ok(flag) = data::made_story::set_flag(text.trim(), "") {
+                    data::made_story::raise(&flag);
+                }
+            }
+        }
+    });
+}
+
+/// Sets a made world's flag and keeps it for the next program. True when
+/// it was not set before.
+pub fn raise_made_flag(flag: &data::made_story::Flag) -> bool {
+    let new = data::made_story::raise(flag);
+    if new {
+        keep_made_flags();
+    }
+    new
 }
 
 /// The made places' file name beside the container.
@@ -177,6 +247,13 @@ impl MadePlaces {
                 out.slots.insert(slot, MadePlace { world: world.to_owned(), area, entrance });
             }
         }
+        for (slot, flags) in v.get("flags").and_then(|s| s.as_object()).into_iter().flatten() {
+            if let Ok(slot) = slot.parse::<usize>()
+                && flags.as_object().is_some_and(|o| !o.is_empty())
+            {
+                out.flags.insert(slot, flags.clone());
+            }
+        }
         out
     }
 
@@ -191,7 +268,13 @@ impl MadePlaces {
                 )
             })
             .collect();
-        let text = serde_json::to_vec_pretty(&serde_json::json!({ "slots": slots }))?;
+        let mut file = serde_json::json!({ "slots": slots });
+        if !self.flags.is_empty() {
+            let flags: serde_json::Map<String, serde_json::Value> =
+                self.flags.iter().map(|(slot, f)| (slot.to_string(), f.clone())).collect();
+            file["flags"] = serde_json::Value::Object(flags);
+        }
+        let text = serde_json::to_vec_pretty(&file)?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -370,6 +453,12 @@ impl Backend for FileBackend {
 
     fn load(&mut self, slot: usize) -> Option<SaveData> {
         let image = slots::load(&self.container, slot)?;
+        // The made worlds' story flags the save holds, in place of those
+        // set now (a container kept in memory leaves the running game's).
+        if self.made_file.is_some() {
+            data::made_story::restore(self.made.flags.get(&slot).unwrap_or(&serde_json::Value::Null));
+            keep_made_flags();
+        }
         Some(image_from_slot(image, self.made.slots.get(&slot)))
     }
 
@@ -378,16 +467,23 @@ impl Backend for FileBackend {
         if slots::store(&mut self.container, slot, &image, now()).is_err() {
             return false;
         }
-        let changed = match place {
+        let mut changed = match place {
             Some(place) => self.made.slots.insert(slot, place.clone()) != Some(place),
             None => self.made.slots.remove(&slot).is_some(),
+        };
+        // The made worlds' story flags set now go with the save.
+        let flags = data::made_story::state();
+        changed |= if flags.as_object().is_some_and(|o| !o.is_empty()) {
+            self.made.flags.insert(slot, flags.clone()) != Some(flags)
+        } else {
+            self.made.flags.remove(&slot).is_some()
         };
         self.persist() && (!changed || self.persist_made())
     }
 
     fn delete(&mut self, slot: usize) -> bool {
         slots::delete(&mut self.container, slot);
-        let changed = self.made.slots.remove(&slot).is_some();
+        let changed = self.made.slots.remove(&slot).is_some() | self.made.flags.remove(&slot).is_some();
         self.persist() && (!changed || self.persist_made())
     }
 

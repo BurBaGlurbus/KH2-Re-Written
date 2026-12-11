@@ -282,7 +282,7 @@ impl AreaSource {
         let setup = script::run(&location, scripts, &mut self.rng, &mut game)
             .map_err(|e| format!("{name}: area scripts did not run: {e:?}"))?;
         let mut state = Area::new(world, area, 0, setup, |n| {
-            entry(12, n).and_then(|d| ard::spawn_set(d).ok())
+            entry(12, n).and_then(|d| spawn_set_now(d, world, area, &self.progress))
         });
         let spawns = state.activate(|id| types.get(&id).copied()).to_vec();
         let points = self.save_points(&spawns);
@@ -389,7 +389,7 @@ impl AreaSource {
                 continue;
             };
             let mut state = Area::new(world, area, entrance, setup, |n| {
-                entry(12, n).and_then(|d| ard::spawn_set(d).ok())
+                entry(12, n).and_then(|d| spawn_set_now(d, world, area, &self.progress))
             });
             let spawns = state.activate(|id| types.get(&id).copied()).to_vec();
             if Area::player_spawn(&spawns).is_some() || n + 1 == candidates.len() {
@@ -442,7 +442,7 @@ impl AreaSource {
                     continue;
                 };
                 let mut next = Area::new(world, area, entrance, setup, |n| {
-                    entry(12, n).and_then(|d| ard::spawn_set(d).ok())
+                    entry(12, n).and_then(|d| spawn_set_now(d, world, area, &self.progress))
                 });
                 if has_enemies(&next) {
                     spawns = next.activate(|id| types.get(&id).copied()).to_vec();
@@ -785,4 +785,15 @@ impl AreaSource {
         }
         (npcs, deferred, scripts, lines)
     }
+}
+
+/// A room's spawn set as it stands now: without the points of a made room
+/// whose story flag rule does not hold (`data::made_story`).
+fn spawn_set_now(d: &[u8], world: u8, area: u8, progress: &Progress) -> Option<ard::SpawnSet> {
+    let mut set = ard::spawn_set(d).ok()?;
+    if data::made_story::room_has_points(world, area) {
+        set.points
+            .retain(|p| data::made_story::point_shown(world, area, p.id, &|flag| progress.test(flag)));
+    }
+    Some(set)
 }

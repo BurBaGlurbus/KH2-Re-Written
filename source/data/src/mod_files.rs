@@ -234,6 +234,13 @@ pub enum Change {
     /// table; the record of the game's object this JSON names (`like`)
     /// copied under the made enemy's own id (`object`).
     MadeEnemy(Source),
+    /// What a made room says about story flags (`made_story::Room`), for
+    /// the running game: its file is left as it is.
+    MadeStory {
+        world: u8,
+        area: u8,
+        room: std::sync::Arc<crate::made_story::Room>,
+    },
     /// `imgd`, `imgz`, `fac`: pictures made from the mod's PNG (or IMGD)
     /// files (`imgd_write`).
     Pictures(PictureMethod, Vec<PictureSource>),
@@ -413,6 +420,7 @@ pub fn apply_change(old: &[u8], change: &Change, limit: u64) -> std::io::Result<
             crate::enemy_pattern::objects_with(old, &made)
                 .map_err(|e| std::io::Error::new(e.kind(), format!("{name}: {e}")))
         }
+        Change::MadeStory { .. } => Ok(old.to_vec()),
     }
 }
 

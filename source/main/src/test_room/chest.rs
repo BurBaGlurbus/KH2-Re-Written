@@ -388,6 +388,13 @@ fn open(game: &mut Game, chest: &mut Chest, camp: Option<&mut CampRes>) {
         if let Some(c) = camp.as_mut() {
             c.journal_save.opened_bits.push(chest.bit);
         }
+        // A made room's chest sets its story flag (`data::made_story`).
+        if let Some(flag) = data::made_story::chest_flag(chest.bit)
+            && crate::save_files::raise_made_flag(&flag)
+        {
+            game.event(serde_json::json!({"event":"made_flag","tick":tick,
+                "flag":data::made_story::words(&flag),"by":"chest","bit":chest.bit}));
+        }
     }
     // FUN_1403a1b20 hands it to the box window, which waits out Sora's motion.
     // A big chest's waits in the ring for its event's op 0x3b.

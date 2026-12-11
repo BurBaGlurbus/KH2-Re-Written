@@ -824,6 +824,17 @@ fn command_menu(
 /// what it asks for, the party, the battle state and the Drive form's
 /// updates.
 #[allow(clippy::too_many_arguments)]
+/// A made room's door that its story flag rule keeps shut says its words
+/// on the guide line while Sora stands at it (`data::made_story`).
+fn made_door_shut(game: &mut Game, a: &mut AreaRes, words: &str, tick: u64) {
+    if a.guide_hold == 0 {
+        game.event(serde_json::json!({"event":"door_shut","tick":tick,
+            "why":"a story flag of a made world","says":words}));
+    }
+    a.guide = data::message_write::encode_text(words).ok();
+    a.guide_hold = 120;
+}
+
 fn field_after_step(
     game: &mut Game,
     mut area: Option<&mut AreaRes>,
@@ -911,7 +922,23 @@ fn field_after_step(
         game.world_signals.actor_zones = tags;
         game.world_signals.mission_signals.extend(posted);
         let blocked = a.source.blocked_destinations();
-        let is_blocked = |w: u8, d: u8| blocked.contains(&(w, d));
+        // A made room's door that waits on a story flag
+        // (`data::made_story`) is shut as a story-blocked exit is; what it
+        // says is kept for the guide line.
+        let shut_door = std::cell::RefCell::new(None::<String>);
+        let here = (a.current.world, a.current.area);
+        let source = &a.source;
+        let is_blocked = |w: u8, d: u8| {
+            if blocked.contains(&(w, d)) {
+                return true;
+            }
+            let shut = data::made_story::door_shut(here.0, here.1, (w, d), &|f| source.story_flag(f));
+            let is_shut = shut.is_some();
+            if is_shut {
+                *shut_door.borrow_mut() = shut;
+            }
+            is_shut
+        };
         // [U] FUN_1403abc80's status bits and DAT_142a10500 are not read;
         // the current event is. The place's mission loads with the place in
         // the original (FUN_1403a3fd0) and its start event is current from
@@ -923,6 +950,9 @@ fn field_after_step(
         let requests = area::requests(&mut a.current.state, &probe, event_running, is_blocked);
         // The scripts read each unit's zone-hit bit (1:239).
         super::area_units::set_zone_hits(&a.current.state.objects);
+        if let Some(words) = shut_door.into_inner() {
+            made_door_shut(game, a, &words, tick);
+        }
         for request in requests {
             if let ::area::Request::Blocked { world, area: dest } = &request {
                 a.guide = a.source.blocked_text(*world, *dest);
@@ -996,6 +1026,24 @@ fn field_after_step(
             } else if let ::area::Request::CyclePrompt { mask, show } = request {
                 game.world_signals.cycle_prompt.ask(mask, show);
             } else if let ::area::Request::Signal { signal, id } = request {
+                // A made room's box sets its story flag, and its jump that
+                // waits on one stays shut and asks again
+                // (`data::made_story`).
+                let here = (a.current.world, a.current.area);
+                if let Some(flag) = data::made_story::box_flag(here.0, here.1, id)
+                    && crate::save_files::raise_made_flag(&flag)
+                {
+                    game.event(serde_json::json!({"event":"made_flag","tick":tick,
+                        "flag":data::made_story::words(&flag),"by":"box","point":id}));
+                }
+                let shut = data::made_story::jump_shut(here.0, here.1, i64::from(signal), &|f| {
+                    a.source.story_flag(f)
+                });
+                if let Some(words) = shut {
+                    a.current.state.set_unit(u32::from(id), true);
+                    made_door_shut(game, a, &words, tick);
+                    continue;
+                }
                 // FUN_1403fe320 type 3: FUN_1403aabe0(hdr+0x1c, id), once.
                 game.world_signals
                     .mission_signals

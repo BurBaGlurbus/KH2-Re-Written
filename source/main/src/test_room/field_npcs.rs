@@ -138,6 +138,19 @@ pub fn field_npc_tick(
     {
         game.sora.player.position = [n.position.x + 30., n.position.y, n.position.z];
     }
+    // A made room's person sets a story flag as the talk ends
+    // (`data::made_story`).
+    if *was_talking
+        && talk.active.is_none()
+        && let Some(i) = *talk_npc
+        && let Some(n) = current.npcs.get(i)
+        && let Some(flag) = data::made_story::talk_flag(current.world, current.area, n.talk)
+        && crate::save_files::raise_made_flag(&flag)
+    {
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"made_flag","tick":tick,
+            "flag":data::made_story::words(&flag),"by":"talk","talk":n.talk}));
+    }
     let sora = Vec3::from_array(game.sora.player.position);
     let talking = talk.active.is_some();
     let talks = |command: u16| talk_command(&game, command);

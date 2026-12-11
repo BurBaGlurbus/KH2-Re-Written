@@ -640,7 +640,13 @@ pub fn tick(
                 m.hp = 1;
             }
         }
-        if tick == 240 {
+        // [Tour aid] `KH2RW_TOUR_SAVE_AT=<tick>`: the press comes then, for
+        // a room whose save point is ready a few ticks later (the file
+        // menu's own presses are `KH2RW_SAVE_TOUR_KEYS`).
+        let press = visual::env::var("KH2RW_TOUR_SAVE_AT")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(240);
+        if tick == press {
             game.input_queues.rc_queued = true;
         }
         if tick == SAVE_TOUR_END - 1 {

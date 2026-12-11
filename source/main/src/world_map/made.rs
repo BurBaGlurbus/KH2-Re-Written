@@ -175,6 +175,15 @@ pub(super) fn place(
             );
             continue;
         }
+        // A world that waits on a story flag (`data::made_story`) stands
+        // on the map once the flag is set.
+        if !data::made_story::world_open(made.index, &|flag| src.story_flag(flag)) {
+            eprintln!(
+                "{} is not on the world map yet: the story flag it waits on is not set.",
+                made.name
+            );
+            continue;
+        }
         let [width, _] = drawn_size(spot);
         let reach = (width * 0.75).max(REACH);
         let shape = |kind: u8, argument: i16, position: [f32; 3], radius: f32, height: f32| {

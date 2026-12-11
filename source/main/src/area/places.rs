@@ -669,6 +669,12 @@ impl AreaSource {
         self.progress.blocked_destinations()
     }
 
+    /// Whether one of the game's story flags is set, for a made world's
+    /// rule that waits on it (`data::made_story`).
+    pub fn story_flag(&self, flag: u32) -> bool {
+        self.progress.test(flag)
+    }
+
     /// FUN_1403f0470 → FUN_1403ad9a0: the disable-reason message of a
     /// blocked destination; a word with no message falls back to sys 0xadc.
     pub fn blocked_text(&mut self, world: u8, area: u8) -> Option<Vec<u8>> {

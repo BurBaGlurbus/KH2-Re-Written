@@ -65,6 +65,7 @@
 //!   `trsr` id, its place among the room's chests and the bit of the save
 //!   that remembers it opened, none of them another mod's.
 use crate::recipe::Problem;
+use data::made_story::{Flag, Rule};
 use data::mod_files::{BarEdit, Change, Source};
 use serde_json::Value;
 use std::sync::Arc;
@@ -101,6 +102,10 @@ pub const PARTY: [&str; 7] = [
     "W_FRIEND_ONLY",
     "DONALD_ONLY",
 ];
+
+/// What a story flag's name is, for a problem's line.
+const FLAG_WORDS: &str =
+    "a flag's name such as \"gate_open\", another made world's as \"sky_port:gate_open\", or one of the game's as \"game:5123\"";
 
 /// The spawn set's name when the recipe gives none.
 pub const SET: &str = "xm00";
@@ -203,6 +208,14 @@ pub struct Thing {
     pub to_world: Option<String>,
     pub entrance: i64,
     pub size: [f32; 3],
+    /// When it stands (a door: when it is open), by story flags
+    /// (`after`, `until`; `data::made_story`).
+    pub rule: Rule,
+    /// The flag it sets: a chest when opened, a person when the talk ends.
+    pub sets: Option<Flag>,
+    /// What the game says at a door while its rule shuts it (`shut`;
+    /// empty: `data::made_story::SHUT`).
+    pub shut: String,
 }
 
 /// The talk number of a room's first person who says words of the recipe's
@@ -301,6 +314,8 @@ pub struct Zone {
     /// Sora walks in.
     pub show: Vec<u8>,
     pub hide: Vec<u8>,
+    /// The story flag set as Sora walks in.
+    pub sets: Option<Flag>,
 }
 
 /// The first number of a room's own music (`music_file`): the game's own
@@ -603,6 +618,11 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
         return Err(problem("area.set", "is not a name of four letters", "\"xm00\""));
     }
     let list = |key: &str| a.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+    // Whose flags a flag's bare name means: the room's world, a made one
+    // by its own name.
+    let story_world = data::worlds::index(&world)
+        .and_then(data::worlds::made)
+        .map_or_else(|| world.clone(), |m| m.id);
     let mut things = Vec::new();
     for (i, t) in list("things").iter().enumerate() {
         let at = |key: &str| format!("area.things[{i}].{key}");
@@ -658,7 +678,62 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
             to_world,
             entrance: whole(t.get("entrance"), &at("entrance"), 0, [0, 255])?,
             size: three(t.get("size"), &at("size"), [300., 250., 120.])?,
+            rule: data::made_story::rule(t, &story_world)
+                .map_err(|(key, why)| problem(&at(key), &why, FLAG_WORDS))?,
+            sets: data::made_story::sets(t, &story_world)
+                .map_err(|(key, why)| problem(&at(key), &why, FLAG_WORDS))?,
+            shut: match t.get("shut") {
+                None | Some(Value::Null) => String::new(),
+                Some(Value::String(words))
+                    if kind == ThingKind::Door
+                        && words.chars().count() <= data::made_story::MOST_SHUT
+                        && data::message_write::encode_text(words).is_ok() =>
+                {
+                    words.clone()
+                }
+                Some(_) => {
+                    return Err(problem(
+                        &at("shut"),
+                        "is not what a shut door says",
+                        "on a door with after or until: words the game's letters can show, 80 at most",
+                    ));
+                }
+            },
         });
+        let last = &things[things.len() - 1];
+        if kind == ThingKind::Entrance && !last.rule.is_empty() {
+            return Err(problem(
+                &at("after"),
+                "is on an entrance, which is always there",
+                "after and until on anything but an entrance",
+            ));
+        }
+        if last.sets.is_some()
+            && !(kind == ThingKind::Chest
+                || (kind == ThingKind::Person && (last.talk != 0 || !last.says.is_empty())))
+        {
+            return Err(problem(
+                &at("sets"),
+                "is on a thing that sets no flag",
+                "sets on a chest (when it is opened), a person who talks (when the talk ends) or a box (when Sora walks in)",
+            ));
+        }
+    }
+    // Two ways out into one room open together: the game asks about an
+    // exit by the room it leads to.
+    for (i, t) in things.iter().enumerate() {
+        if t.kind == ThingKind::Door
+            && t.to_world.is_none()
+            && things[..i]
+                .iter()
+                .any(|d| d.kind == ThingKind::Door && d.to_world.is_none() && d.to == t.to && d.rule != t.rule)
+        {
+            return Err(problem(
+                &format!("area.things[{i}].after"),
+                "differs from another door into the same room",
+                "the same after and until on every door of the room that leads into one room",
+            ));
+        }
     }
     // People who say words of the recipe's own: each takes a talk number
     // of the room's. (The words go in the world's own message file, which
@@ -716,6 +791,8 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
             signal: whole(z.get("signal"), &at("signal"), 0, [0, 0xffff])?,
             show: groups("show")?,
             hide: groups("hide")?,
+            sets: data::made_story::sets(z, &story_world)
+                .map_err(|(key, why)| problem(&at(key), &why, FLAG_WORDS))?,
         });
     }
     let mut paths = Vec::new();
@@ -1019,15 +1096,47 @@ impl Area {
     /// The spawn set as OpenKH's spawn script YAML, its chests numbered as
     /// `chests` says.
     pub fn spawn_yaml_of(&self, chests: &[ChestNumbers]) -> String {
+        self.spawn_parts(chests).0
+    }
+
+    /// What the room says about story flags (`data::made_story`): the
+    /// points, doors and jumps that wait on one, and the chests, talks and
+    /// boxes that set one. `chests` as [`Self::spawn_yaml_of`] takes them.
+    pub fn story_of(&self, chests: &[ChestNumbers]) -> data::made_story::Room {
+        self.spawn_parts(chests).1
+    }
+
+    /// What the room says about story flags, its chests numbered among
+    /// every mod read (`what` as [`Self::edits`] takes it).
+    pub fn story(&self, what: &str) -> data::made_story::Room {
+        self.story_of(&self.chests(what, &mut numbers()))
+    }
+
+    /// The spawn set, and what it says about story flags (the two name the
+    /// same points).
+    fn spawn_parts(&self, chests: &[ChestNumbers]) -> (String, data::made_story::Room) {
         let mut out = String::new();
+        let mut story = data::made_story::Room::default();
         let mut point = FIRST_POINT;
-        // Everything but the doors, on one point that is always made.
+        // Each chest's place among the room's chests.
+        let mut chest_of = vec![0usize; self.things.len()];
         let mut chest = 0;
-        let mut entities = Vec::new();
         for (i, t) in self.things.iter().enumerate() {
-            if matches!(t.kind, ThingKind::Door | ThingKind::Entrance) {
-                continue;
+            if t.kind == ThingKind::Chest {
+                chest_of[i] = chest;
+                if let (Some(flag), Some(c)) = (&t.sets, chests.get(chest)) {
+                    story.chests.push((c.bit, flag.clone()));
+                }
+                chest += 1;
             }
+            if t.kind == ThingKind::Person
+                && let Some(flag) = &t.sets
+            {
+                story.talks.push((t.talk as u16, flag.clone()));
+            }
+        }
+        let placed = |t: &Thing| !matches!(t.kind, ThingKind::Door | ThingKind::Entrance);
+        let entity = |i: usize, t: &Thing| -> Vec<(&str, String)> {
             let mut fields = vec![
                 ("ObjectId", t.object.to_string()),
                 ("PositionX", float(t.at[0])),
@@ -1041,9 +1150,8 @@ impl Area {
                 ("Serial", Self::serial(i).to_string()),
             ];
             if t.kind == ThingKind::Chest {
-                let place = chests.get(chest).map_or(FIRST_CHEST, |c| c.place);
+                let place = chests.get(chest_of[i]).map_or(FIRST_CHEST, |c| c.place);
                 fields.push(("Argument1", place.to_string()));
-                chest += 1;
             }
             // (A person who talks: the talk's number, which OpenKH calls
             // ReactionCommand, and the Talk command itself, 31, as the
@@ -1052,8 +1160,17 @@ impl Area {
                 fields.push(("ReactionCommand", t.talk.to_string()));
                 fields.push(("Command", "31".into()));
             }
-            entities.push(fields);
-        }
+            fields
+        };
+        // Everything but the doors that waits on no flag, on one point
+        // that is always made.
+        let entities: Vec<Vec<(&str, String)>> = self
+            .things
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| placed(t) && t.rule.is_empty())
+            .map(|(i, t)| entity(i, t))
+            .collect();
         if !entities.is_empty() || !self.paths.is_empty() {
             head(&mut out, 0, point, [0, 0, 0, 0]);
             list(&mut out, "Entities", &entities);
@@ -1128,9 +1245,17 @@ impl Area {
             if t.to_world.is_some() {
                 let s = jump.to_le_bytes();
                 head(&mut out, 3, point, [s[0], s[1], s[2], s[3]]);
+                if !t.rule.is_empty() {
+                    story.jumps.push((jump, t.rule.clone(), t.shut.clone()));
+                }
                 jump += 1;
             } else {
                 head(&mut out, 1, point, [t.to as u8, t.entrance as u8, 0, 0]);
+                if !t.rule.is_empty() {
+                    story
+                        .doors
+                        .push(((self.world_index(), t.to as u8), t.rule.clone(), t.shut.clone()));
+                }
             }
             out.push_str("  Entities: []\n  EventActivators:\n");
             activator(&mut out, 0, t.at, t.size, t.turn, [0, 0]);
@@ -1141,9 +1266,12 @@ impl Area {
         // and hides layers (a zone for each pair of them).
         for z in &self.boxes {
             let switches = !z.show.is_empty() || !z.hide.is_empty();
-            if !switches || z.signal != 0 {
+            if !switches || z.signal != 0 || z.sets.is_some() {
                 let s = z.signal.to_le_bytes();
                 head(&mut out, 3, point, [s[0], s[1], s[2], s[3]]);
+                if let Some(flag) = &z.sets {
+                    story.boxes.push((point as u16, flag.clone()));
+                }
                 out.push_str("  Entities: []\n  EventActivators:\n");
                 activator(&mut out, z.shape, z.at, z.size, z.turn, [0, 0]);
                 out.push_str("  WalkPath: []\n  ReturnParameters: []\n  Signals: []\n");
@@ -1161,7 +1289,30 @@ impl Area {
                 point += 1;
             }
         }
-        out
+        // The things that wait on a story flag: a point for each rule,
+        // after the others (whose numbers stay as they were), which the
+        // game makes only while the rule holds.
+        let mut rules: Vec<&Rule> = Vec::new();
+        for t in self.things.iter().filter(|t| placed(t) && !t.rule.is_empty()) {
+            if !rules.contains(&&t.rule) {
+                rules.push(&t.rule);
+            }
+        }
+        for rule in rules {
+            let entities: Vec<Vec<(&str, String)>> = self
+                .things
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| placed(t) && t.rule == *rule)
+                .map(|(i, t)| entity(i, t))
+                .collect();
+            head(&mut out, 0, point, [0, 0, 0, 0]);
+            list(&mut out, "Entities", &entities);
+            out.push_str("  EventActivators: []\n  WalkPath: []\n  ReturnParameters: []\n  Signals: []\n");
+            story.points.push((point as u16, rule.clone()));
+            point += 1;
+        }
+        (out, story)
     }
 
     /// The area's settings as OpenKH's areadatascript commands.
@@ -1329,6 +1480,18 @@ impl Area {
         }
         if !ard.is_empty() {
             out.push((self.ard(), Change::Bar(ard)));
+        }
+        // What the room says about story flags, for the running game.
+        let story = self.story_of(&chests);
+        if !story.is_empty() {
+            out.push((
+                self.ard(),
+                Change::MadeStory {
+                    world: self.world_index(),
+                    area: self.area,
+                    room: Arc::new(story),
+                },
+            ));
         }
         // What its people say: their talk scripts in an entry of the room's
         // own in the world's talk file, and the words in the world's

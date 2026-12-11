@@ -36,6 +36,7 @@ pub mod journal_table;
 pub mod l2d;
 pub mod l2d_play;
 pub mod limit_file;
+pub mod made_story;
 pub mod map_write;
 pub mod member_table;
 pub mod menu_font;

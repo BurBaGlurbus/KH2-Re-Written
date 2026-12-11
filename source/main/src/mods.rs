@@ -1285,6 +1285,22 @@ pub fn active_files(
             })
             .collect(),
     );
+    // What the rooms of the mods that are on say about story flags
+    // (`data::made_story`), and the flags the program before handed on.
+    crate::save_files::start_made_flags();
+    data::made_story::clear_rooms();
+    for edit in entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Mod(m) if state.on(m) => Some(m.edits.iter()),
+            _ => None,
+        })
+        .flatten()
+    {
+        if let data::mod_files::Change::MadeStory { world, area, room } = &edit.change {
+            data::made_story::add_room(*world, *area, room);
+        }
+    }
     let models: Vec<ItemModel> = entries
         .iter()
         .filter_map(|e| match e {

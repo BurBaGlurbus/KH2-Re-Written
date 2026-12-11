@@ -69,7 +69,11 @@
 //!   a room of the world and an entrance of it (and a `picture` of the mod
 //!   for its box on the menu, else the symbol's); without any, a landing
 //!   puts Sora in the first room. `about` is what the menu says of the
-//!   world. A made world is open from the start: no story flag closes it.
+//!   world. A made world is open from the start, or with `"after"` (and
+//!   `"until"`) in its `map` block once a story flag is set: one of a made
+//!   world's own (`"sky_port:gate_open"`, or a bare name for this world's)
+//!   or one of the game's by its number (`"game:5123"`); until then its
+//!   symbol does not stand on the map (`data::made_story`).
 //!
 //! [`check`] says what would go wrong in play: an exit that leads nowhere,
 //! a room nothing leads to, more rooms than a world holds.
@@ -119,6 +123,9 @@ pub struct Map {
     pub model_spin: u16,
     pub about: String,
     pub landings: Vec<LandingSpot>,
+    /// When the world stands on the map, by story flags (`after`,
+    /// `until`; `data::made_story`). Empty: from the start.
+    pub rule: data::made_story::Rule,
 }
 
 /// The most places a landing menu offers (the game's menu has 8 boxes).
@@ -351,7 +358,7 @@ fn picture_path(v: Option<&Value>, field: &str) -> Result<Option<String>, Proble
 }
 
 /// The recipe's `map` block.
-fn read_map(v: &Value) -> Result<Map, Problem> {
+fn read_map(v: &Value, world: &str) -> Result<Map, Problem> {
     if !v.is_object() {
         return Err(problem("map", "is not a block", "{ \"at\": [1500, 1200] }"));
     }
@@ -459,6 +466,13 @@ fn read_map(v: &Value) -> Result<Map, Problem> {
         model_spin,
         about,
         landings,
+        rule: data::made_story::rule(v, world).map_err(|(key, why)| {
+            problem(
+                &format!("map.{key}"),
+                &why,
+                "a flag's name such as \"gate_open\" (this world's own), another made world's as \"sky_port:gate_open\", or one of the game's as \"game:5123\"",
+            )
+        })?,
     })
 }
 
@@ -569,7 +583,7 @@ pub fn read(recipe: &Value) -> Result<World, Problem> {
     };
     let map = match recipe.get("map") {
         None | Some(Value::Null) => None,
-        Some(v) => Some(read_map(v)?),
+        Some(v) => Some(read_map(v, &id)?),
     };
     let assets = match recipe.get("assets") {
         None | Some(Value::Null) => Assets::default(),
@@ -620,6 +634,8 @@ pub fn register(world: &World) -> Option<u8> {
             objective: j.objective.clone(),
         });
     });
+    // When it stands on the world map.
+    data::made_story::set_world(index, world.map.as_ref().map(|m| m.rule.clone()).unwrap_or_default());
     Some(index)
 }
 
@@ -804,6 +820,10 @@ pub struct Facts {
     /// World Map row), when it has one: a landing spot once reached.
     pub world_point: Option<i64>,
     pub exits: Vec<Exit>,
+    /// The story flags its things, doors and boxes wait on, and those they
+    /// set (`data::made_story`).
+    pub waits: Vec<data::made_story::Flag>,
+    pub sets: Vec<data::made_story::Flag>,
     /// Why the recipe could not be read.
     pub problem: Option<String>,
 }
@@ -828,6 +848,18 @@ pub fn facts(map: &str, recipe: Option<&Value>) -> Facts {
             out.new = a.new;
             out.entrances = a.entrances().iter().map(|e| e.0).collect();
             out.world_point = a.world_point_entrance();
+            out.waits = a
+                .things
+                .iter()
+                .flat_map(|t| [t.rule.after.clone(), t.rule.until.clone()])
+                .flatten()
+                .collect();
+            out.sets = a
+                .things
+                .iter()
+                .filter_map(|t| t.sets.clone())
+                .chain(a.boxes.iter().filter_map(|b| b.sets.clone()))
+                .collect();
             let names: Vec<String> = recipe
                 .pointer("/area/things")
                 .and_then(Value::as_array)
@@ -1049,6 +1081,36 @@ pub fn check(world: &World, rooms: &[Facts], game_room: &dyn Fn(&str, u8) -> boo
     for (f, reached) in rooms.iter().zip(&reached) {
         if !reached && f.problem.is_none() {
             out.push(format!("Nothing leads to {}: no exit of another room goes there.", words(f)));
+        }
+    }
+    // A flag of the world's own that something waits on and nothing sets
+    // (a name typed two ways). Another world's flags are that world's.
+    let own = |f: &&data::made_story::Flag| {
+        matches!(f, data::made_story::Flag::Made { world: w, .. } if *w == world.id)
+    };
+    let map_rule = world.map.as_ref().map(|m| &m.rule);
+    let mut told: Vec<&data::made_story::Flag> = Vec::new();
+    for (place, flag) in rooms
+        .iter()
+        .flat_map(|f| f.waits.iter().map(move |w| (words(f), w)))
+        .chain(
+            map_rule
+                .into_iter()
+                .flat_map(|r| [r.after.as_ref(), r.until.as_ref()])
+                .flatten()
+                .map(|w| ("the world map".to_owned(), w)),
+        )
+        .filter(|(_, w)| own(w))
+    {
+        if !told.contains(&flag) && !rooms.iter().any(|f| f.sets.contains(flag)) {
+            told.push(flag);
+            let name = match flag {
+                data::made_story::Flag::Made { name, .. } => name.as_str(),
+                data::made_story::Flag::Game(_) => "",
+            };
+            out.push(format!(
+                "In {place}, something waits on the flag {name}, which nothing in the world sets."
+            ));
         }
     }
     out
