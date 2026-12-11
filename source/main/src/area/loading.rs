@@ -725,13 +725,23 @@ impl AreaSource {
         }
         // Talk scripts: libretto-<world>.bar type-2 entry (kh2_first #474 for
         // tt): {u32 3, i32 count, count × {u16 talk, u16 kind, u32 offset}}.
+        // (The game's files hold one such entry. A made world's holds one
+        // for each room whose people say words of their own,
+        // `creator::area`.)
         let mut scripts = HashMap::new();
-        if let Ok(bytes) = self.library.read(&format!("libretto-{code}.bar"))
-            && let Ok(table) = bar::read_bar(&bytes)
-            && let Some(e) = table.entries.iter().find(|e| e.entry_type == 2)
-            && let Some(entry) = bytes.get(e.offset as usize..e.offset as usize + e.size as usize)
-            && entry.len() >= 8
-        {
+        let talk_file = self.library.read(&format!("libretto-{code}.bar")).unwrap_or_default();
+        let talk_entries: Vec<&[u8]> = bar::read_bar(&talk_file)
+            .map(|table| {
+                table
+                    .entries
+                    .iter()
+                    .filter(|e| e.entry_type == 2)
+                    .filter_map(|e| talk_file.get(e.offset as usize..e.offset as usize + e.size as usize))
+                    .filter(|entry| entry.len() >= 8)
+                    .collect()
+            })
+            .unwrap_or_default();
+        for entry in talk_entries {
             let count = i32::from_le_bytes(entry[4..8].try_into().unwrap()).max(0) as usize;
             for r in 0..count {
                 let Some(rec) = entry.get(8 + r * 8..16 + r * 8) else {

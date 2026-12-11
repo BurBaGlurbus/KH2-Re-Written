@@ -39,8 +39,15 @@
 //!   game hands the world a number and a file code when the mod is read
 //!   ([`register`], `data::worlds`); neither is written anywhere.
 //! - `like` is the world of the game the made world borrows from where it
-//!   has nothing of its own: the command menu's look, the colours of its
-//!   text, its messages, who is in the party.
+//!   names no other: the command menu's look, the colours of its text, the
+//!   talk window, its footsteps and battle voices.
+//! - `assets` chooses each of those on its own, and gives what is the
+//!   world's own: `menu` (a world's code, with a digit for which of its
+//!   command menus: `"hb2"`), `colours`, `window`, `footsteps` and `voices`
+//!   (a world's code each), `friend` (the world whose friend joins the party
+//!   here; none without it), `party` (the party setting of rooms that give
+//!   none, an area script's `Party` word) and `music` (`[field, battle]`,
+//!   what rooms that give none play).
 //! - `battle_level` is the level of its enemies (1 without one).
 //! - `map` puts the world on the world map (without it the world is reached
 //!   through rooms only). `at` is where its symbol stands, x and z in the
@@ -114,6 +121,140 @@ pub struct World {
     pub rooms: Vec<Room>,
     /// Its place on the world map (None: it is not on the map).
     pub map: Option<Map>,
+    /// What it takes from worlds of the game, and its own party and music.
+    pub assets: Assets,
+}
+
+/// A world recipe's `assets` block: for each the world of the game it is
+/// taken from (its two letters; None: the `like` world), and what is the
+/// world's own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Assets {
+    /// The command menu's look: a world's code and which of its menus.
+    pub menu: Option<(String, u8)>,
+    pub colours: Option<String>,
+    pub window: Option<String>,
+    pub footsteps: Option<String>,
+    pub voices: Option<String>,
+    /// The world whose friend joins the party (None: no friend).
+    pub friend: Option<String>,
+    /// The party setting of rooms that give none (one of `area::PARTY`).
+    pub party: Option<String>,
+    /// The field and battle music of rooms that give none.
+    pub music: Option<[u16; 2]>,
+}
+
+/// The worlds of the game with a friend of their own (03system `memt`).
+pub const FRIEND_WORLDS: [&str; 9] = ["bb", "he", "al", "mu", "lk", "nm", "ca", "tr", "eh"];
+
+fn read_assets(v: &Value) -> Result<Assets, Problem> {
+    if !v.is_object() {
+        return Err(problem("assets", "is not a block", "{ \"menu\": \"hb\", \"music\": [52, 53] }"));
+    }
+    let world = |key: &str| -> Result<Option<String>, Problem> {
+        match v.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(code)) if area::WORLDS.contains(&code.to_ascii_lowercase().as_str()) => {
+                Ok(Some(code.to_ascii_lowercase()))
+            }
+            Some(_) => Err(problem(
+                &format!("assets.{key}"),
+                "is not a world of the game",
+                "its two letters, such as \"hb\"",
+            )),
+        }
+    };
+    let menu = match v.get("menu") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => {
+            let text = text.to_ascii_lowercase();
+            let (code, digit) = text.split_at(text.len().min(2));
+            let variant = match digit {
+                "" => Some(0),
+                d if d.len() == 1 => d.parse::<u8>().ok(),
+                _ => None,
+            };
+            match variant.filter(|_| area::WORLDS.contains(&code)) {
+                Some(n) => Some((code.to_owned(), n)),
+                None => {
+                    return Err(problem(
+                        "assets.menu",
+                        "is not a command menu of the game",
+                        "a world's two letters, with a digit for which of its menus: \"tt\", \"hb2\"",
+                    ));
+                }
+            }
+        }
+        Some(_) => {
+            return Err(problem("assets.menu", "is not a command menu of the game", "such as \"hb2\""));
+        }
+    };
+    let party = match v.get("party") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(p)) if area::PARTY.contains(&p.as_str()) => Some(p.clone()),
+        Some(_) => {
+            return Err(problem("assets.party", "is not a party setting", "one of NO_FRIEND, DEFAULT, W_FRIEND, W_FRIEND_IN, W_FRIEND_FIX, W_FRIEND_ONLY, DONALD_ONLY"));
+        }
+    };
+    let music = match v.get("music") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(m)) if m.len() == 2 && m.iter().all(|n| n.as_u64().is_some_and(|n| n <= 0xffff)) => {
+            Some([m[0].as_u64().unwrap_or(0) as u16, m[1].as_u64().unwrap_or(0) as u16])
+        }
+        Some(_) => {
+            return Err(problem("assets.music", "is not two music numbers", "[field, battle], such as [52, 53]"));
+        }
+    };
+    Ok(Assets {
+        menu,
+        colours: world("colours")?,
+        window: world("window")?,
+        footsteps: world("footsteps")?,
+        voices: world("voices")?,
+        friend: world("friend")?,
+        party,
+        music,
+    })
+}
+
+/// What would go wrong with a world's assets, in plain words. `game_file`
+/// says whether the game has a file (always yes without the game).
+pub fn check_assets(world: &World, game_file: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let a = &world.assets;
+    let mut out = Vec::new();
+    if let Some((code, n)) = &a.menu
+        && !game_file(&format!("field2d/us/{code}{n}command.2dd"))
+    {
+        out.push(format!(
+            "The command menu {code}{n} is not one of the game's (it has no field2d/us/{code}{n}command.2dd). Most worlds have only their menu 0."
+        ));
+    }
+    if let Some(code) = &a.window
+        && !game_file(&format!("msg/us/{code}.bar"))
+    {
+        out.push(format!("The world {code} has no talk window to take (no msg/us/{code}.bar)."));
+    }
+    if let Some(code) = &a.voices
+        && !game_file(&format!("voice/us/battle/{code}0_sora.win32.scd"))
+    {
+        out.push(format!(
+            "The world {code} has no battle voices to take (no voice/us/battle/{code}0_sora.win32.scd): the party would fight without voices."
+        ));
+    }
+    if let Some(code) = &a.friend
+        && !FRIEND_WORLDS.contains(&code.as_str())
+    {
+        out.push(format!("The world {code} has no friend who joins the party: nobody would come."));
+    }
+    if a.friend.is_none()
+        && a.party.as_deref().is_some_and(|p| p.starts_with("W_FRIEND"))
+    {
+        out.push(format!(
+            "The party setting {} asks for the world's friend, and the world has none: choose whose friend joins (assets.friend).",
+            a.party.as_deref().unwrap_or_default()
+        ));
+    }
+    out
 }
 
 /// A picture's place in the mod: a PNG's path from the mod's folder.
@@ -318,7 +459,11 @@ pub fn read(recipe: &Value) -> Result<World, Problem> {
         None | Some(Value::Null) => None,
         Some(v) => Some(read_map(v)?),
     };
-    Ok(World { name, id, like, battle_level, first, rooms, map })
+    let assets = match recipe.get("assets") {
+        None | Some(Value::Null) => Assets::default(),
+        Some(v) => read_assets(v)?,
+    };
+    Ok(World { name, id, like, battle_level, first, rooms, map, assets })
 }
 
 /// Puts the world on the game's list (`data::worlds`) and answers its
@@ -329,10 +474,30 @@ pub fn read(recipe: &Value) -> Result<World, Problem> {
 pub fn register(world: &World) -> Option<u8> {
     let index = data::worlds::register(&world.id, &world.name)?;
     let like = data::worlds::index(&world.like).filter(|w| data::worlds::of_game(*w));
+    let of_game = |code: &Option<String>| {
+        code.as_deref().and_then(data::worlds::index).filter(|w| data::worlds::of_game(*w))
+    };
+    let a = &world.assets;
+    let assets = data::worlds::Assets {
+        menu: a.menu.as_ref().and_then(|(code, _)| of_game(&Some(code.clone()))),
+        menu_variant: a.menu.as_ref().map_or(0, |(_, n)| *n),
+        colours: of_game(&a.colours),
+        window: of_game(&a.window),
+        steps: of_game(&a.footsteps),
+        voices: of_game(&a.voices),
+        friend: of_game(&a.friend),
+        party: a
+            .party
+            .as_deref()
+            .and_then(|p| area::PARTY.iter().position(|name| *name == p))
+            .map(|p| p as u8),
+        music: a.music,
+    };
     data::worlds::set(index, |m| {
         m.name = world.name.clone();
         m.like = like.unwrap_or(data::worlds::LIKE);
         m.battle_level = world.battle_level;
+        m.assets = assets;
     });
     Some(index)
 }

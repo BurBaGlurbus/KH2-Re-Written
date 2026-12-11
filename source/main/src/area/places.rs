@@ -372,9 +372,21 @@ impl AreaSource {
     /// (Donald and Goofy) [I].
     pub fn members(&self, world: u8, area: u8, party_set: &[u32]) -> Members {
         let variant = self.command_variant(world, area);
-        let objects = self
-            .members
-            .objects(world, variant, |flag| self.progress.test(flag));
+        // (A made world's friend is the friend of the world its recipe
+        // names: of that world's rows only the world's friend, member 3,
+        // so Sora, Donald and Goofy stay as they are everywhere and do not
+        // take that world's shapes. Without a friend nobody stands there:
+        // the rows of every world would give Riku. Its rooms that set no
+        // party take the world's own setting.)
+        const WORLD_FRIEND: usize = 3;
+        let mut objects = self.members.objects(world, variant, |flag| self.progress.test(flag));
+        if !data::worlds::of_game(world) {
+            objects[WORLD_FRIEND] = data::worlds::friend(world).map_or(0, |theirs| {
+                self.members.objects(theirs, variant, |flag| self.progress.test(flag))[WORLD_FRIEND]
+            });
+        }
+        let own_party: Vec<u32> = data::worlds::party(world).map(u32::from).into_iter().collect();
+        let party_set = if party_set.is_empty() { own_party.as_slice() } else { party_set };
         let mut record = member_table::NEW_RECORD;
         let presets: Vec<u32> = if party_set.is_empty() {
             self.members.presets.get(1).copied().into_iter().collect()
@@ -424,21 +436,23 @@ impl AreaSource {
         }
         let bytes = self.library.read(&format!("libretto-{code}.bar")).ok()?;
         let table = bar::read_bar(&bytes).ok()?;
-        let e = table.entries.iter().find(|e| e.entry_type == 2)?;
-        let entry = bytes.get(e.offset as usize..e.offset as usize + e.size as usize)?;
-        let count = i32::from_le_bytes(entry.get(4..8)?.try_into().ok()?).max(0) as usize;
-        (0..count).find_map(|r| {
-            let rec = entry.get(8 + r * 8..16 + r * 8)?;
-            if u16::from_le_bytes([rec[0], rec[1]]) != talk {
-                return None;
-            }
-            let at = u32::from_le_bytes(rec[4..8].try_into().ok()?) as usize;
-            dialogue::read_script(entry.get(at..)?)
-                .into_iter()
-                .find_map(|op| match op {
-                    Op::Signal(n) => Some(n as i32),
-                    _ => None,
-                })
+        // (Every talk entry: a made world's file has one for each room.)
+        table.entries.iter().filter(|e| e.entry_type == 2).find_map(|e| {
+            let entry = bytes.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+            let count = i32::from_le_bytes(entry.get(4..8)?.try_into().ok()?).max(0) as usize;
+            (0..count).find_map(|r| {
+                let rec = entry.get(8 + r * 8..16 + r * 8)?;
+                if u16::from_le_bytes([rec[0], rec[1]]) != talk {
+                    return None;
+                }
+                let at = u32::from_le_bytes(rec[4..8].try_into().ok()?) as usize;
+                dialogue::read_script(entry.get(at..)?)
+                    .into_iter()
+                    .find_map(|op| match op {
+                        Op::Signal(n) => Some(n as i32),
+                        _ => None,
+                    })
+            })
         })
     }
 
@@ -557,13 +571,11 @@ impl AreaSource {
     /// world-independent `zz0command.2dd` when the Config's command menu
     /// is the default one (FUN_1402e5380: save config bit 6).
     pub fn command_layout(&self, world: u8, area: u8, language: &str, default: bool) -> String {
-        // (A made world has the look of the world it borrows from.)
-        command_layout(
-            progress::world_code(data::worlds::base(world)).unwrap_or("zz"),
-            self.command_variant(world, area),
-            language,
-            default,
-        )
+        // (A made world has the menu its recipe names: a world of the
+        // game's, and which of its menus.)
+        let (of, variant) = data::worlds::menu(world)
+            .unwrap_or_else(|| (world, self.command_variant(world, area)));
+        command_layout(progress::world_code(of).unwrap_or("zz"), variant, language, default)
     }
 
     /// The installed copy of `name`, and the source to read it from.
@@ -587,6 +599,10 @@ impl AreaSource {
     pub(super) fn bgm_pair(&self, world: u8, area: u8, ard: Option<[u16; 2]>) -> [u16; 2] {
         if let Some(p) = ard {
             return p;
+        }
+        // (A made world's rooms that set no music play the world's own.)
+        if let Some(own) = data::worlds::music(world) {
+            return own;
         }
         let word = |o: usize| {
             self.arif

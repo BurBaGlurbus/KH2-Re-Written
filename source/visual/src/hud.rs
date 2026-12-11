@@ -439,9 +439,13 @@ pub fn load_window_sheet(
 }
 
 /// The world whose column of a 19-wide table answers for `world`: a world a
-/// mod added has the colours of the world it borrows from (`data::worlds`).
+/// mod added has the colours of the world its recipe names for them
+/// (`data::worlds`).
 fn table_world(world: usize) -> usize {
-    usize::from(data::worlds::base(u8::try_from(world).unwrap_or(u8::MAX)))
+    usize::from(data::worlds::asset(
+        u8::try_from(world).unwrap_or(u8::MAX),
+        data::worlds::Asset::Colours,
+    ))
 }
 
 /// 03system 'ftst' text colour: after {u32 1, u32 count}, 0x50-byte records

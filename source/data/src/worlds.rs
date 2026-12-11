@@ -7,9 +7,11 @@
 //! registered, in the order mods are read, and hold for this run of the
 //! game only: nothing kept between runs may hold them.
 //!
-//! What the game keeps in 19-wide tables (the command menu's look, text
-//! colours, the world's messages, its party) a made world borrows from one
-//! world of the game, its `like` world, until it brings its own.
+//! What the game keeps in 19-wide tables or in files named by a world's
+//! code (the command menu's look, text colours, the talk window, footsteps,
+//! battle voices) a made world takes from a world of the game: each from the
+//! world its recipe names for it ([`Assets`]), else from its `like` world.
+//! Its friend, its party and its music are its own or none.
 
 use std::sync::RwLock;
 
@@ -190,6 +192,45 @@ pub struct Made {
     pub back: Option<(u8, u8, u8)>,
     /// Its place on the world map (None: it is not on the map).
     pub map: Option<MapSpot>,
+    /// What it takes from worlds of the game, and its own party and music.
+    pub assets: Assets,
+}
+
+/// What of a world of the game a made world can take, each on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asset {
+    /// The command menu's look (`<world><n>command.2dd`).
+    Menu,
+    /// The colours of its text (03system `ftst`).
+    Colours,
+    /// The talk window's art (the world's message file).
+    Window,
+    /// Its footsteps (`12soundinfo`).
+    Steps,
+    /// The party's battle voices (`voice/us/battle/<world>0_*`).
+    Voices,
+}
+
+/// A made world's choices: for each asset the world of the game it is
+/// taken from (None: the `like` world), and what is the world's own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Assets {
+    pub menu: Option<u8>,
+    /// Which of that world's command menus (the digit in the file's name;
+    /// Hollow Bastion has 0, 1 and 2).
+    pub menu_variant: u8,
+    pub colours: Option<u8>,
+    pub window: Option<u8>,
+    pub steps: Option<u8>,
+    pub voices: Option<u8>,
+    /// The world of the game whose friend joins the party here (None: no
+    /// friend, the party is Sora, Donald and Goofy).
+    pub friend: Option<u8>,
+    /// The party setting of rooms that give none (the area script's
+    /// `Party` values: 0 NO_FRIEND, 1 DEFAULT, 2 W_FRIEND, ...).
+    pub party: Option<u8>,
+    /// The field and battle music of rooms that give none.
+    pub music: Option<[u16; 2]>,
 }
 
 static MADE: RwLock<Vec<Made>> = RwLock::new(Vec::new());
@@ -232,6 +273,7 @@ pub fn register(id: &str, name: &str) -> Option<u8> {
         first: (0, 0),
         back: None,
         map: None,
+        assets: Assets::default(),
     });
     Some(index)
 }
@@ -302,6 +344,51 @@ pub fn base(index: u8) -> u8 {
     } else {
         made(index).map_or(LIKE, |m| m.like.min(GAME_COUNT - 1))
     }
+}
+
+/// The world of the game `index` takes `what` from: itself, or for a made
+/// world the one its recipe names for it, else its `like` world.
+pub fn asset(index: u8, what: Asset) -> u8 {
+    if of_game(index) {
+        return index;
+    }
+    let Some(m) = made(index) else {
+        return LIKE;
+    };
+    let own = match what {
+        Asset::Menu => m.assets.menu,
+        Asset::Colours => m.assets.colours,
+        Asset::Window => m.assets.window,
+        Asset::Steps => m.assets.steps,
+        Asset::Voices => m.assets.voices,
+    };
+    own.unwrap_or(m.like).min(GAME_COUNT - 1)
+}
+
+/// A made world's command menu: the world of the game and which of its
+/// menus (None: `index` is a world of the game, whose rooms say which).
+pub fn menu(index: u8) -> Option<(u8, u8)> {
+    let m = made(index)?;
+    Some((m.assets.menu.unwrap_or(m.like).min(GAME_COUNT - 1), m.assets.menu_variant))
+}
+
+/// The world whose friend joins the party in `index`: itself, or for a made
+/// world the one its recipe names (None: it has no friend).
+pub fn friend(index: u8) -> Option<u8> {
+    if of_game(index) {
+        return Some(index);
+    }
+    made(index)?.assets.friend.filter(|w| of_game(*w))
+}
+
+/// The party setting of a made world's rooms that give none.
+pub fn party(index: u8) -> Option<u8> {
+    made(index)?.assets.party
+}
+
+/// The field and battle music of a made world's rooms that give none.
+pub fn music(index: u8) -> Option<[u16; 2]> {
+    made(index)?.assets.music
 }
 
 /// A room's name as recipes and saves write it: `tt05`, `sky_port05`.

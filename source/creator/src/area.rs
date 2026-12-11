@@ -189,6 +189,9 @@ pub struct Thing {
     pub turn: f32,
     /// A person's talk (libretto) id.
     pub talk: i64,
+    /// What a person of a made world says, a window for each: the room
+    /// gives the person a talk number of its own ([`SAYS_TALK`]).
+    pub says: Vec<String>,
     /// A chest's item and its `trsr` id.
     pub item: i64,
     pub treasure: Option<i64>,
@@ -200,6 +203,72 @@ pub struct Thing {
     pub to_world: Option<String>,
     pub entrance: i64,
     pub size: [f32; 3],
+}
+
+/// The talk number of a room's first person who says words of the recipe's
+/// own (`says`): 32 such people a room, the rooms one after another. (The
+/// game's own talk numbers are small.)
+pub const SAYS_TALK: i64 = 20000;
+
+/// The most people of one room who say words of their own, and the most
+/// windows one of them says.
+pub const SAYS_PEOPLE: usize = 32;
+pub const SAYS_LINES: usize = 8;
+
+/// A person's `says`: one text, or a list of them, a window each.
+fn says(v: Option<&Value>, field: &str) -> Result<Vec<String>, Problem> {
+    let lines: Vec<String> = match v {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::String(one)) => vec![one.clone()],
+        Some(Value::Array(many)) if many.iter().all(Value::is_string) => {
+            many.iter().filter_map(Value::as_str).map(str::to_owned).collect()
+        }
+        Some(_) => {
+            return Err(problem(field, "is not words to say", "a text, or a list of texts: [\"Hello!\", \"Nice day.\"]"));
+        }
+    };
+    if lines.len() > SAYS_LINES {
+        return Err(problem(field, "is more than a person says at once", "8 texts at most"));
+    }
+    for line in &lines {
+        if line.trim().is_empty() {
+            return Err(problem(field, "has a text with no words", "words in each text"));
+        }
+        if data::message_write::encode_text(line).is_err() {
+            return Err(problem(
+                field,
+                "has a letter the game's font lacks, or a code the game does not know",
+                "plain letters, and text codes such as {:clear}",
+            ));
+        }
+    }
+    Ok(lines)
+}
+
+/// A talk script entry (`libretto-<world>.bar`, type 2) of the people who
+/// say words of their own: {u32 3, i32 count, count x {u16 talk, u16 0,
+/// u32 offset}}, then each talk's script, a "show message" (op 1) for each
+/// window and the end (as the game's own entries are laid out).
+fn talk_entry(talks: &[(u16, Vec<u16>)]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend(3u32.to_le_bytes());
+    out.extend((talks.len() as i32).to_le_bytes());
+    let mut at = 8 + talks.len() * 8;
+    let mut scripts = Vec::new();
+    for (talk, messages) in talks {
+        out.extend(talk.to_le_bytes());
+        out.extend(0u16.to_le_bytes());
+        out.extend((at as u32).to_le_bytes());
+        for id in messages {
+            scripts.extend(1u16.to_le_bytes());
+            scripts.extend(1u16.to_le_bytes());
+            scripts.extend(u32::from(*id).to_le_bytes());
+        }
+        scripts.extend([0u8; 4]);
+        at += messages.len() * 8 + 4;
+    }
+    out.extend(scripts);
+    out
 }
 
 /// The signal of a room's first door into another world; the next has the
@@ -574,6 +643,7 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
             at: three(t.get("at"), &at("at"), [0.; 3])?,
             turn: number(t.get("turn"), &at("turn"), 0.)? as f32,
             talk: whole(t.get("talk"), &at("talk"), 0, [0, 0xffff])?,
+            says: says(t.get("says"), &at("says"))?,
             item: whole(t.get("item"), &at("item"), 0, [0, 0xffff])?,
             treasure: match t.get("treasure") {
                 None | Some(Value::Null) => None,
@@ -584,6 +654,31 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
             entrance: whole(t.get("entrance"), &at("entrance"), 0, [0, 255])?,
             size: three(t.get("size"), &at("size"), [300., 250., 120.])?,
         });
+    }
+    // People who say words of the recipe's own: each takes a talk number
+    // of the room's. (The words go in the world's own message file, which
+    // only a made world has to itself.)
+    let mut speakers = 0;
+    for (i, t) in things.iter_mut().enumerate() {
+        if t.says.is_empty() {
+            continue;
+        }
+        let field = format!("area.things[{i}].says");
+        if t.kind != ThingKind::Person {
+            return Err(problem(&field, "is on a thing that is not a person", "says on a person only"));
+        }
+        if !data::worlds::index(&world).is_some_and(data::worlds::is_made) {
+            return Err(problem(
+                &field,
+                "is in a room of a world of the game, whose people say what the game's talk numbers hold",
+                "says in a room of a made world; here a talk number of the game (talk)",
+            ));
+        }
+        if speakers == SAYS_PEOPLE {
+            return Err(problem(&field, "is one person too many who say words of their own", "32 such people a room"));
+        }
+        t.talk = SAYS_TALK + i64::from(area) * SAYS_PEOPLE as i64 + speakers as i64;
+        speakers += 1;
     }
     let layers = crate::map::layers(recipe)?;
     let mut boxes = Vec::new();
@@ -797,6 +892,16 @@ impl Area {
         format!("ard/us/{}.ard", self.room())
     }
 
+    /// Whether a file the room changes starts from nothing, the game
+    /// having none: a new room's archive, and a made world's own talk and
+    /// message files.
+    pub fn starts_empty(&self, path: &str) -> bool {
+        (self.new && path == self.ard())
+            || (crate::world::is_made(&self.world)
+                && (path == format!("libretto-{}.bar", self.world)
+                    || path == format!("msg/us/{}.bar", self.world)))
+    }
+
     pub fn world_index(&self) -> u8 {
         data::worlds::index(&self.world).unwrap_or(0)
     }
@@ -920,8 +1025,12 @@ impl Area {
                 fields.push(("Argument1", place.to_string()));
                 chest += 1;
             }
+            // (A person who talks: the talk's number, which OpenKH calls
+            // ReactionCommand, and the Talk command itself, 31, as the
+            // game's own townspeople carry them.)
             if t.kind == ThingKind::Person && t.talk != 0 {
                 fields.push(("ReactionCommand", t.talk.to_string()));
+                fields.push(("Command", "31".into()));
             }
             entities.push(fields);
         }
@@ -1200,6 +1309,44 @@ impl Area {
         }
         if !ard.is_empty() {
             out.push((self.ard(), Change::Bar(ard)));
+        }
+        // What its people say: their talk scripts in an entry of the room's
+        // own in the world's talk file, and the words in the world's
+        // message file (a message for each window, numbered by the room,
+        // the person and the window).
+        let mut talks = Vec::new();
+        let mut words = Vec::new();
+        for (k, t) in self.things.iter().filter(|t| !t.says.is_empty()).enumerate() {
+            let first = (usize::from(self.area) * SAYS_PEOPLE + k) * SAYS_LINES + 1;
+            let ids: Vec<u16> = (0..t.says.len()).map(|line| (first + line) as u16).collect();
+            words.extend(ids.iter().copied().zip(t.says.iter().cloned()));
+            talks.push((t.talk as u16, ids));
+        }
+        if !talks.is_empty() {
+            out.push((
+                format!("libretto-{}.bar", self.world),
+                Change::Bar(vec![BarEdit {
+                    name: format!("r{:02}", self.area),
+                    index: 0,
+                    entry_type: 2,
+                    content: Change::Replace(Source::Made {
+                        name: format!("{what} (what its people say)"),
+                        bytes: Arc::new(talk_entry(&talks)),
+                    }),
+                }]),
+            ));
+            out.push((
+                format!("msg/us/{}.bar", self.world),
+                Change::Bar(vec![BarEdit {
+                    name: self.world.clone(),
+                    index: 0,
+                    entry_type: 2,
+                    content: Change::Messages(vec![(
+                        made("its people's words", crate::tables::messages_yaml(&words)),
+                        "en".into(),
+                    )]),
+                }]),
+            ));
         }
         let treasures = self.treasure_yaml_of(&chests);
         let mut system = Vec::new();
