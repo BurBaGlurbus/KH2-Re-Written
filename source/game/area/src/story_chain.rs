@@ -122,6 +122,101 @@ pub fn bonus_gains(battle: &[u8], id: u8) -> (u8, Vec<u16>) {
     )
 }
 
+/// A mission script's munny-total flags: its end routine pays the job
+/// (trap 1:280, `trap_sheet_add_munny`), then compares the save's munny
+/// (trap 1:261 = 0x105, `trap_sheet_munny`, FUN_1404311c0: save+0x2440)
+/// with thresholds, each branch setting its flag with trap 0:14, the last
+/// (below every threshold) with none. Twilight Town's Day 2 jobs
+/// (TT06_WORK_LETTER and its kind): 2000 -> 206_END_work03, 1200 ->
+/// work02_03, 800 -> work02_02, 200 -> work02_01, less -> work01.
+/// (threshold, flag) pairs, lowest first; empty for a script without
+/// them.
+pub fn job_total_flags(bytes: &[u8]) -> Vec<(u32, u32)> {
+    let Ok(p) = data::bdscript::Program::read(bytes) else {
+        return Vec::new();
+    };
+    let end = (bytes.len().saturating_sub(16) / 2) as u32;
+    let mut at = p.code_start;
+    let (mut seen_total, mut want_threshold) = (false, false);
+    let mut threshold: Option<u32> = None;
+    let mut pushed = None;
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    while at < end {
+        let Ok(i) = p.instruction(at) else {
+            pushed = None;
+            at += 1;
+            continue;
+        };
+        let immediate = (i.opcode & 0x3f == 0).then(|| i.operands[0] | i.operands[1] << 16);
+        if i.trap() == Some((1, 0x105)) {
+            seen_total = true;
+            want_threshold = true;
+        } else if want_threshold && immediate.is_some() {
+            threshold = immediate;
+            want_threshold = false;
+        } else if i.trap() == Some((0, 14))
+            && seen_total
+            && let Some(flag) = pushed
+            && !out.iter().any(|&(_, f)| f == flag & 0xffff)
+        {
+            out.push((threshold.unwrap_or(0), flag & 0xffff));
+        } else if i.opcode == 0x0007 && i.operands[0] != 0 {
+            // A branch's jump to the routine's end: the next branch tests
+            // again, or is the one below every threshold.
+            threshold = None;
+        }
+        pushed = immediate;
+        at += i.words;
+    }
+    if out.len() < 2 {
+        return Vec::new();
+    }
+    out.sort_unstable();
+    out
+}
+
+/// A won job mission raises the munny past its next threshold and sets
+/// that branch's flag. [walk: one threshold per job, lowest first, and the
+/// goal (2000, which ends Day 2) with the board's sixth and last job, so
+/// every job is done and every flag of the table set; a player's pay
+/// depends on how he did each job, and his run sets the flags his own
+/// totals reach.]
+fn take_job_total(
+    source: &mut impl Source,
+    progress: &mut Progress,
+    jobs: &mut usize,
+    missions: &[(u32, String)],
+) {
+    for (_, name) in missions {
+        let Some(bar) = source.file(&format!("msn/us/{name}.bar")) else {
+            continue;
+        };
+        let Ok(table) = data::bar::read_bar(&bar) else {
+            continue;
+        };
+        let flags = table
+            .entries
+            .iter()
+            .filter(|e| e.entry_type == 3)
+            .filter_map(|e| bar.get(e.offset as usize..e.offset as usize + e.size as usize))
+            .map(job_total_flags)
+            .find(|f| !f.is_empty());
+        let Some(flags) = flags else { continue };
+        // The last threshold (the day's goal) with the board's last job.
+        let board = JOB_BOARD.count();
+        let k = if *jobs + 1 >= board {
+            flags.len() - 1
+        } else {
+            (*jobs).min(flags.len() - 2)
+        };
+        let (_, flag) = flags[k];
+        *jobs += 1;
+        if !progress.test(flag) {
+            progress.set(flag);
+        }
+    }
+}
+
 /// The Drive gauge stops at nine bars (FUN_1403edf90).
 const DRIVE_BARS_MAX: u8 = 9;
 
@@ -364,6 +459,23 @@ fn rank(e: &EventEntry) -> i32 {
             Some(f) if f >= 0 => i32::from(f),
             _ => 0x10000 + e.signal,
         }
+}
+
+/// Twilight Town's job board answers (`visual::world_menu::TT_PT_A/B`,
+/// FUN_140313bc0): its jobs' signals.
+const JOB_BOARD: std::ops::RangeInclusive<i32> = 0x3c..=0x41;
+const TWILIGHT_TOWN: u8 = 2;
+
+/// `rank`, with Twilight Town's job board first among the entries with no
+/// flag: the player takes every job the board offers before he talks on
+/// (Hayner ends Day 2 once one job is done; the job total's flags need
+/// them all). [walk: the order is the player's.]
+fn waiting_rank(world: u8, e: &EventEntry) -> i32 {
+    if world == TWILIGHT_TOWN && JOB_BOARD.contains(&e.signal) && e.flag.is_none_or(|f| f < 0) {
+        0xff00 + e.signal
+    } else {
+        rank(e)
+    }
 }
 
 /// MISSION_FAILED, the signal a lost mission raises.
@@ -717,8 +829,8 @@ fn waiting(
                     && (e.flag.is_some_and(|f| f >= 0) || e.jump.is_some() || e.event.is_some())
                     && !spent.contains(&(place.world, area, p, *i))
             })
-            .min_by_key(|(_, e)| rank(e))
-            .map(|(i, e)| (i, rank(e), e.signal, e.spawn_id));
+            .min_by_key(|(_, e)| waiting_rank(place.world, e))
+            .map(|(i, e)| (i, waiting_rank(place.world, e), e.signal, e.spawn_id));
         // The last of a mission's own results ends it instead: Port Royal's
         // six medallion areas each raise 0x11 (ca09_ms_ht ...), and the one
         // collected last raises MISSION_COMPLETE (mission_success), which
@@ -823,6 +935,7 @@ fn walk_with(
     let mut spent = Spent::default();
     let mut taken: HashSet<u16> = HashSet::new();
     let mut bonuses: HashSet<u8> = HashSet::new();
+    let mut jobs = 0usize;
     let mut battle: Option<Option<Vec<u8>>> = None;
     let mut worlds_seen: Vec<u8> = vec![w0];
     let mut walk = Walk {
@@ -1222,6 +1335,9 @@ fn walk_with(
             &e.gifts,
             &worlds_seen,
         );
+        if e.signal == MISSION_COMPLETE {
+            take_job_total(source, &mut progress, &mut jobs, &pick.setup.missions);
+        }
         if matches!(e.signal, MISSION_COMPLETE | MISSION_DEADBOSS) {
             take_bonus(
                 source,
