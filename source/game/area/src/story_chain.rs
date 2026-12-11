@@ -486,6 +486,15 @@ pub struct Walk {
     /// choice). The walk takes one outcome; these show the rest are open
     /// from the same state.
     pub branches: Vec<Branch>,
+    /// With `walk_detours` only: entries of a room of the hop's world, as
+    /// the room stands after the hop (its stored programs), live with
+    /// their flag clear: what stepping back into that room offers. Each
+    /// flag once, at the first hop it is open.
+    pub detours: Vec<Branch>,
+    /// Flags the walk set whose own script clears them again at once
+    /// (EH_LASTBOSS_RESET at the clear), with the hop they were set at:
+    /// no state between hops holds them.
+    pub pulsed: Vec<(usize, u32)>,
     /// Why it stopped ("nothing fires ...", "hop limit", ...).
     pub stop: String,
     /// The hops before the ending; the rest are played from the clear
@@ -1075,9 +1084,87 @@ pub fn walk(
     until: Option<usize>,
 ) -> (Walk, Progress) {
     let mut objects = source.take_objects();
-    let out = walk_with(source, &mut objects, progress, tables, max_hops, until);
+    let out = walk_with(
+        source,
+        &mut objects,
+        progress,
+        tables,
+        max_hops,
+        until,
+        false,
+    );
     source.keep_objects(objects);
     out
+}
+
+/// `walk` to the end, also filling `Walk::detours` (slower: every room of
+/// the world is read after each hop).
+pub fn walk_detours(
+    source: &mut impl Source,
+    progress: Progress,
+    tables: &WorldTables,
+    max_hops: usize,
+) -> (Walk, Progress) {
+    let mut objects = source.take_objects();
+    let out = walk_with(source, &mut objects, progress, tables, max_hops, None, true);
+    source.keep_objects(objects);
+    out
+}
+
+/// `Walk::detours` after a hop: each room of `world` as it stands.
+fn scan_detours(
+    source: &mut impl Source,
+    progress: &Progress,
+    world: u8,
+    hop: usize,
+    seen: &mut HashSet<u32>,
+    out: &mut Vec<Branch>,
+) {
+    for area in 0..progress::AREAS_PER_WORLD as u8 {
+        if source.scripts(world, area).is_none() {
+            continue;
+        }
+        let Some((s, programs)) = setup(source, progress, world, area, 0, [-1; 3]) else {
+            continue;
+        };
+        for e in &s.events {
+            if let Some(f) = e.flag.filter(|&f| f >= 0)
+                && live(progress, e)
+                && seen.insert(f as u32)
+            {
+                out.push(Branch {
+                    hop,
+                    world,
+                    area,
+                    programs,
+                    signal: e.signal,
+                    flag: f as u32,
+                });
+                // And the room once that entry is taken, the player still
+                // in it (a door out and back in: he04's 125_OUT, then
+                // 125_In).
+                let mut after = progress.clone();
+                after.set(f as u32);
+                if let Some((s2, programs2)) = setup(source, &after, world, area, 0, [-1; 3]) {
+                    for e2 in &s2.events {
+                        if let Some(f2) = e2.flag.filter(|&f| f >= 0)
+                            && live(&after, e2)
+                            && seen.insert(f2 as u32)
+                        {
+                            out.push(Branch {
+                                hop,
+                                world,
+                                area,
+                                programs: programs2,
+                                signal: e2.signal,
+                                flag: f2 as u32,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn walk_with(
@@ -1087,6 +1174,7 @@ fn walk_with(
     tables: &WorldTables,
     max_hops: usize,
     until: Option<usize>,
+    detours: bool,
 ) -> (Walk, Progress) {
     let (w0, a0, e0, p0) = START;
     let mut place = Place {
@@ -1103,9 +1191,12 @@ fn walk_with(
     let mut jobs = 0usize;
     let mut battle: Option<Option<Vec<u8>>> = None;
     let mut worlds_seen: Vec<u8> = vec![w0];
+    let mut detours_seen: HashSet<u32> = HashSet::new();
     let mut walk = Walk {
         hops: Vec::new(),
         branches: Vec::new(),
+        detours: Vec::new(),
+        pulsed: Vec::new(),
         stop: "hop limit".into(),
         ending: None,
     };
@@ -1540,6 +1631,16 @@ fn walk_with(
             );
         }
         walk.hops.push(hop);
+        if detours {
+            scan_detours(
+                source,
+                &progress,
+                place.world,
+                walk.hops.len() - 1,
+                &mut detours_seen,
+                &mut walk.detours,
+            );
+        }
         let wonders = progress.wonders_redirect();
         match e.jump {
             None => pending = crate::story_chain::EVENT_END,
@@ -1611,6 +1712,9 @@ fn walk_with(
                 after_ending = true;
                 for f in CLEAR_FLAGS {
                     progress.set(f);
+                    if !progress.test(f) {
+                        walk.pulsed.push((walk.hops.len() - 1, f));
+                    }
                 }
                 let (world, area, entrance) = CLEAR_PLACE;
                 place = Place {

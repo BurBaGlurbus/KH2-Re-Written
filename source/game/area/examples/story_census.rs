@@ -377,7 +377,7 @@ fn flag_table(
         .flatten()
         .map(|m| m.name.clone())
         .collect();
-    let (walk, _) = story_chain::walk(w, progress.clone(), tables, 2000, None);
+    let (walk, _) = story_chain::walk_detours(w, progress.clone(), tables, 2000);
     missions.extend(
         walk.hops
             .iter()
@@ -465,6 +465,15 @@ fn flag_table(
     for b in &walk.branches {
         branch.entry(b.flag).or_insert(b);
     }
+    // Set and cleared again by its own script within one hop.
+    for &(hop, f) in &walk.pulsed {
+        story_step.entry(f).or_insert(hop + 1);
+    }
+    // A flag a room offers when the player steps back in (`r<hop>`).
+    let mut detour: HashMap<u32, &story_chain::Branch> = HashMap::new();
+    for b in &walk.detours {
+        detour.entry(b.flag).or_insert(b);
+    }
     let mut text = String::from("kind\tid\tworld\tstep\tname\tsetters\n");
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for &(a, b) in &ranges {
@@ -475,6 +484,8 @@ fn flag_table(
                 "walk"
             } else if branch.contains_key(&f) {
                 "branch of the walk"
+            } else if detour.contains_key(&f) {
+                "room revisit"
             } else if setters.iter().all(|s| s.starts_with("op7")) {
                 "no setter"
             } else {
@@ -484,9 +495,16 @@ fn flag_table(
             text += &format!(
                 "story\t{f:#06x}\t{}\t{}\t{}\t{}\n",
                 progress::WORLDS.get((f >> 10) as usize).unwrap_or(&"??"),
-                match (story_step.get(&f), branch.get(&f)) {
-                    (None, Some(b)) => format!("b{} {:#x}", b.hop, b.signal),
-                    (s, _) => step(s),
+                match (story_step.get(&f), branch.get(&f), detour.get(&f)) {
+                    (None, Some(b), _) => format!("b{} {:#x}", b.hop, b.signal),
+                    (None, None, Some(b)) => format!(
+                        "r{} {} {:?} {:#x}",
+                        b.hop,
+                        place_name(b.world, b.area),
+                        b.programs,
+                        b.signal
+                    ),
+                    (s, _, _) => step(s),
                 },
                 w.names.progress_name(f).unwrap_or(""),
                 setters.join("; ")
