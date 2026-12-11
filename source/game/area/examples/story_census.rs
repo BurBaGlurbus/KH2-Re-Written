@@ -430,6 +430,14 @@ fn flag_table(
                 None => *computed.entry(format!("{who} 0:{trap}")).or_default() += 1,
             }
         }
+        // A flag its start trigger keeps in the work for a computed 0:14.
+        for v in story_chain::work_flags(bytes) {
+            let kind = format!("{who} 0:14 work");
+            let list = by.entry(v & 0xffff).or_default();
+            if !list.contains(&kind) {
+                list.push(kind);
+            }
+        }
     }
     // The walk's step that sets each flag: the state before each hop, from
     // New Game (step 0) to the end.

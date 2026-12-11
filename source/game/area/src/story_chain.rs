@@ -217,6 +217,142 @@ fn take_job_total(
     }
 }
 
+/// A mission script's flags passed in by its start trigger: the trigger
+/// pushes literals and calls the routine that keeps them in the mission's
+/// work (`pop.to` mode 2), and a later trap 0:14 sets the flag a work word
+/// holds. TT04_MS00 keeps STRUGGLE_ON2 (0x8e9) that way and sets it when
+/// the replay is won with 10 or more (trap 4:42); TT04_MS01, STRUGGLE_ON3.
+/// Each trigger is followed straight on through its calls (branches fall
+/// through, traps leave the stack as it is), far enough for that start.
+pub fn work_flags(bytes: &[u8]) -> Vec<u32> {
+    let Ok(p) = data::bdscript::Program::read(bytes) else {
+        return Vec::new();
+    };
+    let end = (bytes.len().saturating_sub(16) / 2) as u32;
+    // The work words a trap 0:14 reads its flag from.
+    let mut slots = Vec::new();
+    let mut at = p.code_start;
+    let mut last: Option<(u16, u32)> = None;
+    while at < end {
+        let Ok(i) = p.instruction(at) else {
+            last = None;
+            at += 1;
+            continue;
+        };
+        if i.trap() == Some((0, 14))
+            && let Some(slot) = last
+            && !slots.contains(&slot)
+        {
+            slots.push(slot);
+        }
+        last = (i.opcode & 0x3f == 0x30).then(|| (i.opcode >> 6, i.operands[0]));
+        at += i.words;
+    }
+    // Only the mission's own work (mode 2) is followed.
+    slots.retain(|&(mode, _)| mode == 2);
+    if slots.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for t in &p.triggers {
+        let mut stack: Vec<Option<u32>> = Vec::new();
+        let mut locals: HashMap<u32, Option<u32>> = HashMap::new();
+        let mut work: HashMap<u32, Option<u32>> = HashMap::new();
+        let mut pc = t.address;
+        for _ in 0..256 {
+            let Ok(i) = p.instruction(pc) else { break };
+            let (class, sub) = (i.opcode & 15, i.opcode >> 6);
+            let mut next = pc + i.words;
+            match class {
+                0 => stack.push(match i.opcode & 0x30 {
+                    0 => Some(i.operands[0] | i.operands[1] << 16),
+                    0x30 if sub == 0 => locals.get(&i.operands[0]).copied().flatten(),
+                    0x30 if sub == 2 => work.get(&i.operands[0]).copied().flatten(),
+                    _ => None,
+                }),
+                1 => {
+                    let v = stack.pop().flatten();
+                    match sub {
+                        0 => {
+                            locals.insert(i.operands[0], v);
+                        }
+                        2 => {
+                            work.insert(i.operands[0], v);
+                        }
+                        _ => {}
+                    }
+                }
+                3 | 5 => {
+                    stack.pop();
+                    stack.push(None);
+                }
+                6 => {
+                    stack.pop();
+                    stack.pop();
+                    stack.push(None);
+                }
+                7 => {
+                    if sub == 0 {
+                        next = i.target.unwrap_or(next);
+                    } else {
+                        stack.pop();
+                    }
+                }
+                // A call: its frame is new; it pops what the caller pushed.
+                8 | 11 => {
+                    locals.clear();
+                    next = i.target.unwrap_or(next);
+                }
+                9 => match sub {
+                    3 => {
+                        stack.pop();
+                    }
+                    5 => stack.push(stack.last().copied().flatten()),
+                    0 | 6..=9 => {}
+                    _ => break,
+                },
+                _ => {}
+            }
+            pc = next;
+        }
+        for (_, k) in &slots {
+            if let Some(Some(f)) = work.get(k)
+                && *f != 0
+                && !out.contains(f)
+            {
+                out.push(*f);
+            }
+        }
+    }
+    out
+}
+
+/// A played mission sets the flags its start passed into its work (the
+/// Struggle replays' next tournament). [walk: the player wins the way that
+/// sets them; TT04_MS00 needs 10 or more.]
+fn take_work_flags(source: &mut impl Source, progress: &mut Progress, missions: &[(u32, String)]) {
+    for (_, name) in missions {
+        let Some(bar) = source.file(&format!("msn/us/{name}.bar")) else {
+            continue;
+        };
+        let Ok(table) = data::bar::read_bar(&bar) else {
+            continue;
+        };
+        let flags: Vec<u32> = table
+            .entries
+            .iter()
+            .filter(|e| e.entry_type == 3)
+            .filter_map(|e| bar.get(e.offset as usize..e.offset as usize + e.size as usize))
+            .flat_map(work_flags)
+            .collect();
+        for f in flags {
+            if !progress.test(f) {
+                progress.set(f);
+            }
+        }
+    }
+}
+
 /// The Drive gauge stops at nine bars (FUN_1403edf90).
 const DRIVE_BARS_MAX: u8 = 9;
 
@@ -878,6 +1014,9 @@ fn waiting(
 const MISSION_COMPLETE: i32 = 7;
 /// MISSION_DEADBOSS: a mission won by its boss's defeat.
 const MISSION_DEADBOSS: i32 = 0x10;
+/// The signals a minigame's end menu raises: Retry and Quit.
+const MINIGAME_RETRY: i32 = 0x8b;
+const MINIGAME_QUIT: i32 = 0x8d;
 
 /// No other area of the world still waits on `signal` with an unset flag.
 fn last_of_signal(
@@ -1344,6 +1483,9 @@ fn walk_with(
         );
         if e.signal == MISSION_COMPLETE {
             take_job_total(source, &mut progress, &mut jobs, &pick.setup.missions);
+        }
+        if matches!(e.signal, MISSION_COMPLETE | MINIGAME_RETRY | MINIGAME_QUIT) {
+            take_work_flags(source, &mut progress, &pick.setup.missions);
         }
         if matches!(e.signal, MISSION_COMPLETE | MISSION_DEADBOSS) {
             take_bonus(
