@@ -1072,6 +1072,10 @@ pub struct ScriptBrain {
     /// `obj_set_movement` (1:111) on Sora: the heading and speed his
     /// jump's flight takes this tick.
     pub sora_steer: Option<([f32; 3], f32)>,
+    /// `obj_move_request` (1:89, FUN_1403b9a70) on Sora: this tick's move
+    /// request (+0xa58 heading, +0xa64 speed), which FUN_1403b89a0 adds to
+    /// his movement times the frame time.
+    pub sora_request: Option<([f32; 3], f32)>,
     /// Where the script put Sora and the heading it gave him
     /// (`obj_reset_pos` / `obj_set_dir` on him; Marluxia's Lob Scythe
     /// puts him at the arena's centre before its capture).
@@ -1609,6 +1613,7 @@ impl ScriptBrain {
             sora_falls: Vec::new(),
             sora_jumps: Vec::new(),
             sora_steer: None,
+            sora_request: None,
             sora_placed: None,
             members_placed: Vec::new(),
             members_faced: Vec::new(),
@@ -3347,6 +3352,13 @@ impl ScriptBrain {
                 self.sora_steer = Some((p.sys.move_direction, p.sys.move_speed));
                 p.sys.move_speed = 0.;
             }
+            // `obj_move_request` on Sora: F_CA050's Launch walks him round
+            // the barrel with it, each tick, until he stands on its axis.
+            if p.sys.request_speed != 0. {
+                self.sora_request = Some((p.sys.request_direction, p.sys.request_speed));
+            }
+            p.sys.request_direction = [0.; 3];
+            p.sys.request_speed = 0.;
             let falling = p.sys.falling();
             if falling && !self.proxy_falling {
                 let m = p.sys.jump_motions;

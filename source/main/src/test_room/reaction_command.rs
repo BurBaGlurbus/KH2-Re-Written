@@ -793,6 +793,11 @@ pub fn tick(
             inputs.shapes.iter().find(|s| {
                 s.command == command
                     && s.owner < SORA
+                    // With `KH2RW_TOUR_RC_ROTATE`, the actor whose turn it is.
+                    && rc_rotate().is_none_or(|_| {
+                        let turn = RC_ROTATE_LAST.load(std::sync::atomic::Ordering::Relaxed);
+                        turn == 0 || u64::from(s.owner) == turn
+                    })
                     && actors.iter().any(|a| {
                         a.id as u32 == s.owner
                             && a.battle.as_ref().is_some_and(|b| {
@@ -847,6 +852,48 @@ pub fn tick(
         && game.sora.player.position[1] < home[1] - 500.
     {
         game.sora.player.position = home;
+    }
+    // `KH2RW_TOUR_RC_ROTATE=<ticks>` [Tour aid]: every that many ticks Sora
+    // goes on to the next actor of the same objentry row as an owner of
+    // the aid's command, and the aid above takes its shape once its pose
+    // is near: several alike (CA03_MS106's five barrels, where only a lit
+    // one counts) each get their turn.
+    if game.unattended.autoplay.is_some()
+        && let Some(commands) = rc_shape_commands()
+        && let Some(every) = rc_rotate()
+        && every > 0
+        && tick.is_multiple_of(every)
+        // Not while he carries or throws (a barrel's Launch holds him).
+        && matches!(
+            game.sora.player.action,
+            player::Action::Idle
+                | player::Action::Walk
+                | player::Action::Run
+                | player::Action::StanceSwitch
+        )
+        && let Some(entry) = inputs.shapes.iter().find_map(|s| {
+            commands.contains(&s.command).then(|| {
+                actors
+                    .iter()
+                    .find(|a| a.id as u32 == s.owner)
+                    .map(|a| a.entry)
+            })?
+        })
+    {
+        let last = RC_ROTATE_LAST.load(std::sync::atomic::Ordering::Relaxed);
+        let mut alike: Vec<_> = actors
+            .iter()
+            .filter(|a| {
+                a.entry == entry && a.battle.as_ref().is_some_and(|b| b.brain.reaction_active())
+            })
+            .collect();
+        alike.sort_by_key(|a| a.id);
+        if let Some(next) = alike.iter().find(|a| a.id > last).or(alike.first()) {
+            RC_ROTATE_LAST.store(next.id, std::sync::atomic::Ordering::Relaxed);
+            let at = next.position + Vec3::new(120., 0., 0.);
+            let floor = player::World::floor(&game.world, at.x, at.z, at.y + 30.).unwrap_or(at.y);
+            game.sora.player.position = [at.x, floor, at.z];
+        }
     }
     let world = World {
         commands: &commands,
@@ -1408,6 +1455,14 @@ fn exec_modes(game: &Game, commands: &Commands) -> HashMap<u16, u8> {
         }
     }
     modes
+}
+
+/// The actor `KH2RW_TOUR_RC_ROTATE` put Sora by last [Tour aid].
+static RC_ROTATE_LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `KH2RW_TOUR_RC_ROTATE`'s period [Tour aid].
+fn rc_rotate() -> Option<u64> {
+    visual::env::var("KH2RW_TOUR_RC_ROTATE").and_then(|v| v.trim().parse().ok())
 }
 
 /// `KH2RW_TOUR_RC_SHAPE`'s commands [Tour aid].

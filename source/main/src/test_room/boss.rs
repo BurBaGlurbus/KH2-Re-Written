@@ -501,6 +501,8 @@ pub enum Watch {
 /// `screen_fadeout` / `screen_fadein` (0:87 / 0:88, FUN_14041de30 /
 /// FUN_14041de70) the same with white 0).
 pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
+    // The scripts' move requests on Sora this tick (`obj_move_request`).
+    let mut requested = [0f32; 3];
     for actor in actors.iter_mut() {
         let Some(battle) = actor.battle.as_mut() else {
             continue;
@@ -566,6 +568,12 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         let falls = std::mem::take(&mut a.sora_falls);
         let jumps = std::mem::take(&mut a.sora_jumps);
         let steer = a.sora_steer.take();
+        if let Some((direction, speed)) = a.sora_request.take() {
+            // FUN_1403b89a0: heading × speed × the frame time (1 at 60 fps).
+            for k in 0..3 {
+                requested[k] += direction[k] * speed;
+            }
+        }
         let placed = a.sora_placed.take();
         let members_placed = std::mem::take(&mut a.members_placed);
         let members_faced = std::mem::take(&mut a.members_faced);
@@ -842,7 +850,8 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         let (tick, at) = (game.tick, game.sora.player.position);
         game.event(serde_json::json!({"event":"belt_push","tick":tick,"push":p,"position":at}));
     }
-    game.sora.player.push = pull;
+    // FUN_1403b89a0 sums the move request and the pull into one move.
+    game.sora.player.push = [0, 1, 2].map(|k| pull[k] + requested[k]);
     game.party_state.party_push = party;
     // The lights' scene tint (FUN_1403f7040), over every actor's pool.
     let mut tint = [0x80u32; 3];
