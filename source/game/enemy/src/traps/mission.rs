@@ -755,17 +755,45 @@ fn set_gauge(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(
 }
 
 /// 4:9 FUN_140433750 -> FUN_1403fbcb0: gauge `args[1]` moves by the value.
-/// [I] Below a frame time threshold the executable scales the change for
-/// PO01_MS501, TT12_WORK_BOX, HB32_FM_VEX, TR04_MS104/TR07_MS203 and
-/// EH15_MS104; not carried over.
+/// While the frame time (DAT_140717480) is below 2 (DAT_140623b18), that
+/// is at 60 fps, some missions' gauges move by half (DAT_140623a4c, 0.5),
+/// as the 60 fps patch keeps them at their 30 fps pace.
 fn add_gauge(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let (delta, index) = (args[0].as_float(), args[1].as_int());
+    let fast = ctx.world.frame_time < 2.0;
     with_running(ctx, |t| {
+        let delta = if fast {
+            gauge_pace(&t.mission_name, delta)
+        } else {
+            delta
+        };
         if let Some(g) = t.gauge(index) {
             t.set_gauge(index, g.value + delta);
         }
     });
     Ok(())
+}
+
+/// FUN_140433750's halving at 60 fps: PO01_MS501, TT12_WORK_BOX and
+/// HB32_FM_VEX always, TR04_MS104 a fall, TR07_MS203 a rise, and
+/// EH15_MS104 a change of -5 (DAT_140623c80) or more. A name holds one of
+/// these (`strstr`).
+fn gauge_pace(mission: &str, delta: f32) -> f32 {
+    let half = |d: f32| d * 0.5;
+    let mut d = delta;
+    if ["PO01_MS501", "TT12_WORK_BOX", "HB32_FM_VEX"]
+        .iter()
+        .any(|n| mission.contains(n))
+    {
+        d = half(d);
+    }
+    if mission.contains(if d < 0.0 { "TR04_MS104" } else { "TR07_MS203" }) {
+        d = half(d);
+    }
+    if mission.contains("EH15_MS104") && -5.0 <= d {
+        d = half(d);
+    }
+    d
 }
 
 /// 4:10 FUN_140433760: gauge `args[1]` takes its maximum times the ratio.

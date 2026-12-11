@@ -446,9 +446,16 @@ fn is_culling(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<
     Ok(())
 }
 
-/// 1:57 FUN_14042ee80: physics state bit 0.
+/// 1:57 FUN_14042ee80: physics state bit 0. [I] On Sora, whether he is off
+/// the ground (the host runs his physics; F_TT110's hook reads it during
+/// the jump onto the animal).
 fn is_jump(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
+    if id == crate::world::PLAYER_OBJECT {
+        let air = ctx.env.player_air();
+        int(args, air as i32);
+        return Ok(());
+    }
     let jumping = ctx.object(id)?.sys.is_jump();
     int(args, jumping as i32);
     Ok(())

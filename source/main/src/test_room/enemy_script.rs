@@ -977,6 +977,8 @@ pub struct ScriptBrain {
     player: Vec3,
     /// Sora's heading, set by the host before each tick.
     pub player_yaw: f32,
+    /// Where Sora stood last tick, for his velocity (`player_velocity`).
+    last_player: Option<Vec3>,
     /// The game state the host passes in before each tick.
     pub facts: HostFacts,
     /// The object's OBJ radius for the wall test (EnemyCombat::wall_radius).
@@ -1067,6 +1069,9 @@ pub struct ScriptBrain {
     pub sora_falls: Vec<(i32, i32)>,
     /// `method_obj_jump` on Sora: heading, apex height and speed.
     pub sora_jumps: Vec<([f32; 3], f32, f32)>,
+    /// `obj_set_movement` (1:111) on Sora: the heading and speed his
+    /// jump's flight takes this tick.
+    pub sora_steer: Option<([f32; 3], f32)>,
     /// Where the script put Sora and the heading it gave him
     /// (`obj_reset_pos` / `obj_set_dir` on him; Marluxia's Lob Scythe
     /// puts him at the arena's centre before its capture).
@@ -1563,6 +1568,7 @@ impl ScriptBrain {
             spawn: position,
             player: position,
             player_yaw: 0.,
+            last_player: None,
             facts: HostFacts::default(),
             wall_radius: 0.,
             fault: None,
@@ -1602,6 +1608,7 @@ impl ScriptBrain {
             sora_pushed: Vec::new(),
             sora_falls: Vec::new(),
             sora_jumps: Vec::new(),
+            sora_steer: None,
             sora_placed: None,
             members_placed: Vec::new(),
             members_faced: Vec::new(),
@@ -1752,6 +1759,11 @@ impl ScriptBrain {
 
     pub fn tick(&mut self, room: &RoomWorld, player: Vec3, rng: &mut ScriptRandom) {
         self.player = player;
+        // Sora's step since the last tick (+0xa38).
+        self.facts.player_velocity = self
+            .last_player
+            .map_or([0.; 3], |p| [0, 1, 2].map(|k| player[k] - p[k]));
+        self.last_player = Some(player);
         self.world.rng.0 = rng.0;
         self.offers = [None; 8];
         self.offer_targets = [None; 8];
@@ -3327,6 +3339,13 @@ impl ScriptBrain {
             // `method_obj_jump` on Sora (FUN_1403cbb00).
             if let Some(jump) = p.sys.take_pending_jump() {
                 self.sora_jumps.push(jump);
+            }
+            // FUN_1403b9da0 on Sora: the move request (+0xa28) his jump's
+            // physics reads; a script that steers him sets it each tick
+            // (F_TT110's hook thread, toward the animal he jumped at).
+            if p.sys.move_speed > 0. {
+                self.sora_steer = Some((p.sys.move_direction, p.sys.move_speed));
+                p.sys.move_speed = 0.;
             }
             let falling = p.sys.falling();
             if falling && !self.proxy_falling {

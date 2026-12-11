@@ -847,6 +847,38 @@ pub fn tick(
             }
         }
     }
+    // `KH2RW_TOUR_CHASE=<model>:<distance>:<every>[:<until>]` [Tour aid]: an
+    // animal that runs from the player. Every `every` ticks, before tick
+    // `until`, Sora stands `distance` units from the first actor of that
+    // model, on his side of it, as a player who chases it (F_TT110 offers its command within 300,
+    // TT12_WORK_BOX).
+    if let Some(v) = visual::env::var("KH2RW_TOUR_CHASE") {
+        let n: Vec<&str> = v.split(':').collect();
+        let num = |i: usize| n.get(i).and_then(|t| t.trim().parse::<f32>().ok());
+        if let (Some(model), Some(distance), Some(every)) = (n.first(), num(1), num(2))
+            && every >= 1.
+            && num(3).is_none_or(|until| (tick as f32) < until)
+            && tick.is_multiple_of(every as u64)
+            && let Some(at) = gallery.actors.iter().find_map(|a| {
+                (gallery.catalog.entries[a.entry].model_name == *model)
+                    .then(|| a.battle.as_ref().map(|b| b.brain.position()))
+                    .flatten()
+            })
+        {
+            let at = Vec3::from_array(at);
+            let sora = Vec3::from_array(game.sora.player.position);
+            let away = Vec3::new(sora.x - at.x, 0., sora.z - at.z);
+            let away = if away.length() > 1. {
+                away.normalize()
+            } else {
+                Vec3::Z
+            };
+            let to = at + away * distance;
+            game.sora.player.position = [to.x, sora.y, to.z];
+            game.event(serde_json::json!({"event":"tour_chase","tick":tick,
+                "at":at.to_array(),"to":to.to_array(),"authored_debug_placement":true}));
+        }
+    }
     // [Tour setup] And he goes to the nearest enemy still fighting, so its
     // close-range acts and its reaction commands come up.
     // A ride tour (`KH2RW_TOUR_RIDE`) keeps Sora where it dropped him.

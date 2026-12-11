@@ -565,6 +565,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         let mpdrive = std::mem::take(&mut a.sora_mpdrive);
         let falls = std::mem::take(&mut a.sora_falls);
         let jumps = std::mem::take(&mut a.sora_jumps);
+        let steer = a.sora_steer.take();
         let placed = a.sora_placed.take();
         let members_placed = std::mem::take(&mut a.members_placed);
         let members_faced = std::mem::take(&mut a.members_faced);
@@ -646,6 +647,16 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
             let tick = game.tick;
             game.event(serde_json::json!({"event":"boss_sora_jump","tick":tick,
                 "direction":direction,"height":height,"speed":speed}));
+        }
+        // `obj_set_movement` on Sora while a script's jump carries him: the
+        // flight takes the heading and speed (F_TT110's RcJumpOn homes on
+        // the animal).
+        if let Some((direction, speed)) = steer
+            && game.sora.player.steer_script_jump(direction, speed)
+        {
+            let tick = game.tick;
+            game.event(serde_json::json!({"event":"boss_sora_steer","tick":tick,
+                "direction":direction,"speed":speed}));
         }
         // `obj_sysjump` on Sora (1:128 -> his action's jump slot): a fall
         // from where he is that starts going up (M_EX770's Snag: 10).
@@ -2051,6 +2062,7 @@ pub fn mission_tick(
                             ..Default::default()
                         };
                         t.sounds.clear();
+                        t.mission_name.clone_from(&name);
                         t.gauges.clone_from(&m.gauges);
                         t.gauge_signals.clear();
                         // A new mission's counts and combo counter

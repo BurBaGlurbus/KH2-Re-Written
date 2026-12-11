@@ -321,6 +321,9 @@ pub struct Teamwork {
     pub munny: u32,
     /// A new munny total a script made (1:280), for the host to keep.
     pub munny_set: Option<u32>,
+    /// The running mission's name (the mission object's +0x40), which
+    /// `mission_add_gauge` matches (FUN_140433750).
+    pub mission_name: String,
 }
 
 /// The munny cap FUN_140302470 holds the save to.
@@ -2529,6 +2532,8 @@ impl Ctx<'_> {
                 if self.world.player_placed.is_none() {
                     proxy.sys.position = self.env.player_position();
                 }
+                // His last step (+0xa38), for `obj_get_moved` (1:62) on him.
+                proxy.sys.moved = self.env.player_velocity();
                 if self.world.player_faced.is_none() {
                     proxy.sys.yaw = self.env.player_yaw();
                 }
@@ -2583,6 +2588,18 @@ impl Ctx<'_> {
                     proxy.sys.capture_held = Some(slot);
                 } else if held != slot {
                     proxy.sys.capture_held = None;
+                }
+            }
+            // +0x18c bit 14 (`obj_motion_is_capture`, 1:101) on him: he
+            // plays a captured motion. The host loops a captured clip that
+            // has played its length (F_TT110's ride, slot 254, whose loop
+            // starts at its first frame) until he starts one of his own, so
+            // the bit lasts while he is held in it. [I]
+            if proxy.sys.capture.is_none() {
+                if proxy.sys.capture_held.is_some() {
+                    proxy.sys.motion.flags.word |= 1 << 14;
+                } else {
+                    proxy.sys.motion.flags.word &= !(1 << 14);
                 }
             }
             if !self.world.player_scripted

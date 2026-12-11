@@ -56,6 +56,22 @@ impl Player {
         self.scripted_air = true;
     }
 
+    /// `obj_set_movement` (1:111) on him during a script's jump: the
+    /// flight's horizontal velocity takes the request's heading and speed.
+    /// Returns false when no script's jump carries him.
+    pub fn steer_script_jump(&mut self, direction: [f32; 3], speed: f32) -> bool {
+        if !self.scripted_air {
+            return false;
+        }
+        let len = direction[0].hypot(direction[2]);
+        self.air_velocity = if len > 0. {
+            [direction[0] / len * speed, direction[2] / len * speed]
+        } else {
+            [0.; 2]
+        };
+        true
+    }
+
     /// `obj_sysjump` (1:128): leave the ground into a fall that starts at
     /// `vertical_up` (Y up), from where he is, with no horizontal speed.
     pub fn script_fall(&mut self, vertical_up: f32) {
