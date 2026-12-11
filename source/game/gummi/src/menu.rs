@@ -272,6 +272,14 @@ pub mod ship {
 
     /// The scroll bar's three items of `page` (DAT_14073c378, three apart):
     /// up end, middle, down end.
+    /// The last check's answers (FUN_14024ffb0 → FUN_1402746d0): START (row
+    /// value 0, text 0x4038) and BACK (row value 1, text 0x4039), the
+    /// first selected, no help text on either.
+    pub const LAST_CHECK_ROWS: [usize; 2] = [0x31, 0x32];
+    /// Cancel waits this long after the last check opens (DAT_140623b20 =
+    /// 2.0 seconds of `clock()`, taken here as frames at 60 per second).
+    pub const LAST_CHECK_CANCEL_FRAMES: u32 = 120;
+
     pub fn scroll_items(page: usize) -> [usize; 3] {
         [0x23f + 3 * page, 0x240 + 3 * page, 0x241 + 3 * page]
     }

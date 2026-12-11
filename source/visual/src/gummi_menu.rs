@@ -437,10 +437,32 @@ struct ShipScreen {
     marks: Vec<usize>,
 }
 
+/// The last check's phase (DAT_140afc0c4: bit 1 the answers are up, bit 0
+/// START was taken).
+enum CheckPhase {
+    /// The lastcheck scene; decide brings the answers up.
+    Wait,
+    /// START / BACK; the selector's cursor.
+    Answers { rows: [usize; 2], cursor: usize },
+    /// START taken: the layout goes ("none"); decide takes off.
+    Launch,
+}
+
+/// The last check before the flight (gm::LASTCHECK, FUN_14024ffb0).
+struct LastCheck {
+    level: u8,
+    ex: bool,
+    ship: Option<Ship>,
+    /// Frames since it opened (cancel waits for 2 seconds).
+    frames: u32,
+    phase: CheckPhase,
+}
+
 enum Screen {
     Top { rows: [usize; 3] },
     Mission(MissionScreen),
     Ship(ShipScreen),
+    LastCheck(LastCheck),
 }
 
 /// The two-answer window over the top menu (FUN_140275a40 with 0x4ab0,
@@ -745,7 +767,6 @@ impl GummiMenu {
     /// page's items and its title (the layout moves from mission select,
     /// scenes 20 then 21).
     fn open_ship(&mut self, layout: &Layout, data: &GummiData, level: u8, ex: bool) {
-        self.play_transition(data, "mission", "body");
         let page = self.ship_page.min(2);
         let cursor = self.ship_cursor;
         let prompt = self.items.open_at(
@@ -818,6 +839,98 @@ impl GummiMenu {
         self.lay_ship(layout, data, s, true);
     }
 
+    /// FUN_14024ffb0's frame. Decide brings START / BACK up (FUN_14024feb0
+    /// sets bit 1); START hides the layout and the next decide takes off
+    /// (bits 0, then 3); cancel, or BACK, goes back to ship select once 2
+    /// seconds have passed. [Not built] FUN_14027b450's object (0x5d38
+    /// 25000) and the voices FUN_140271c50 stops.
+    fn last_check_tick(
+        &mut self,
+        layout: &Layout,
+        data: &GummiData,
+        mut c: LastCheck,
+        pressed: u64,
+        repeat: u64,
+        out: &mut Vec<MenuEvent>,
+    ) -> Option<LastCheck> {
+        c.frames += 1;
+        let cancel_ok = c.frames > ship::LAST_CHECK_CANCEL_FRAMES;
+        let mut back = false;
+        match &mut c.phase {
+            CheckPhase::Wait => {
+                if pressed & rules::pad::DECIDE != 0 {
+                    out.push(MenuEvent::Sound(rules::sound::DECIDE));
+                    let rows = std::array::from_fn(|k| {
+                        let entry = ship::LAST_CHECK_ROWS[k];
+                        let text = data.text(data.entries[entry].text);
+                        self.items.open(layout, data, entry, None, text, k == 0)
+                    });
+                    self.items.set_text(self.help, Vec::new());
+                    c.phase = CheckPhase::Answers { rows, cursor: 0 };
+                } else if pressed & rules::pad::CANCEL != 0 && cancel_ok {
+                    out.push(MenuEvent::Sound(rules::sound::CANCEL));
+                    back = true;
+                }
+            }
+            CheckPhase::Answers { rows, cursor } => {
+                let rows = *rows;
+                let before = *cursor;
+                match rules::selector(cursor, 2, pressed, repeat) {
+                    Step::Moved => {
+                        out.push(MenuEvent::Sound(rules::sound::MOVE));
+                        self.items.select(layout, rows[before], false);
+                        self.items.select(layout, rows[*cursor], true);
+                    }
+                    Step::Decide(0) => {
+                        out.push(MenuEvent::Sound(rules::sound::DECIDE));
+                        for k in rows {
+                            self.items.close(layout, k);
+                        }
+                        // Scene "none" (FUN_140252e50 with 0xd): no
+                        // transition is listed; the layout is hidden.
+                        self.layout.dead = true;
+                        c.phase = CheckPhase::Launch;
+                    }
+                    Step::Decide(_) => {
+                        out.push(MenuEvent::Sound(rules::sound::DECIDE));
+                        back = cancel_ok;
+                    }
+                    Step::Cancel => {
+                        out.push(MenuEvent::Sound(rules::sound::CANCEL));
+                        back = cancel_ok;
+                    }
+                    Step::None => {}
+                }
+                if back {
+                    for k in rows {
+                        self.items.close(layout, k);
+                    }
+                }
+            }
+            CheckPhase::Launch => {
+                if pressed & rules::pad::DECIDE != 0 {
+                    self.items.close(layout, self.help);
+                    let choice = Choice::Fly {
+                        level: c.level,
+                        ex: c.ex,
+                        ship: c.ship,
+                    };
+                    self.chosen = Some(choice);
+                    out.push(MenuEvent::Chosen(choice));
+                }
+            }
+        }
+        if back {
+            // FUN_1402434d0 back to state 2; its open (FUN_14024f570) plays
+            // lastcheck → body and opens the page and cell kept.
+            self.play_transition(data, "lastcheck", "body");
+            out.push(MenuEvent::Screen("body"));
+            self.open_ship(layout, data, c.level, c.ex);
+            return None;
+        }
+        Some(c)
+    }
+
     /// FUN_14024f2c0's frame.
     fn ship_tick(
         &mut self,
@@ -848,23 +961,25 @@ impl GummiMenu {
                     return Some(s);
                 };
                 // The state record keeps the cell and page; plans 0..2 go to
-                // the flight's slots (FUN_1402437f0). [Not built] the Teeny
-                // ship screen (page 0 with item 0xac and Teeny ships,
-                // FUN_14052e080) and the last check before the flight.
+                // the flight's slots (FUN_1402437f0), then the last check.
+                // [Not built] the Teeny ship screen (page 0 with item 0xac
+                // and Teeny ships, FUN_14052e080).
                 self.ship_page = s.page;
                 self.ship_cursor = s.grid.cursor;
                 self.close_ship_page(layout, &mut s);
-                for k in [s.title, s.prompt, self.help] {
+                for k in [s.title, s.prompt] {
                     self.items.close(layout, k);
                 }
                 self.play_transition(data, "body", "lastcheck");
-                let choice = Choice::Fly {
+                out.push(MenuEvent::Screen("lastcheck"));
+                self.screen = Screen::LastCheck(LastCheck {
                     level: s.level,
                     ex: s.ex,
                     ship: cell.ship,
-                };
-                self.chosen = Some(choice);
-                out.push(MenuEvent::Chosen(choice));
+                    frames: 0,
+                    phase: CheckPhase::Wait,
+                });
+                return None;
             }
             GridStep::Cancel => {
                 // Back to mission select on the chosen level (FUN_1402434d0;
@@ -1158,6 +1273,7 @@ impl GummiMenu {
             if self.any_ship() {
                 self.items.close(layout, self.banner);
                 out.push(MenuEvent::Screen("body"));
+                self.play_transition(data, "mission", "body");
                 self.open_ship(layout, data, level, ex);
                 return None;
             }
@@ -1249,6 +1365,13 @@ impl GummiMenu {
                 Screen::Ship(s) => {
                     if let Some(s) = self.ship_tick(layout, data, s, pressed, repeat, &mut out) {
                         self.screen = Screen::Ship(s);
+                    }
+                }
+                Screen::LastCheck(c) => {
+                    if let Some(c) =
+                        self.last_check_tick(layout, data, c, pressed, repeat, &mut out)
+                    {
+                        self.screen = Screen::LastCheck(c);
                     }
                 }
             }
