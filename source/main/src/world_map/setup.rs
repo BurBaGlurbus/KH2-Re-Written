@@ -80,6 +80,9 @@ pub(super) fn apply_world_state(
                     wm.eh_symbol = Some(a.position);
                 }
             }
+            // A made world's route (`made::place_routes`) is always there
+            // and has no route lines on the map.
+            Kind::Gumi(route) if route >= data::worlds::ROUTE => a.drawn = true,
             Kind::Gumi(route) => {
                 let look = objects::gumi_look(route, state);
                 a.drawn = look.drawn;

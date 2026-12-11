@@ -70,6 +70,107 @@ pub(super) fn entrance(target: &mut world_state::Target) -> Option<data::worlds:
     made
 }
 
+/// The made world whose Gummi route a world-map entrance stands for
+/// (`data::worlds::ROUTE_ENTRANCE`): where its flight comes back to. The
+/// map starts at its entrance 0 and the cursor is put beside that route's
+/// object ([`place_routes`]).
+pub(super) fn route_entrance(target: &mut world_state::Target) -> Option<data::worlds::Made> {
+    let made = data::worlds::of_route_entrance(target.entrance)?;
+    target.entrance = 0;
+    Some(made)
+}
+
+/// Whether made world `made`'s route has been flown to its end: its
+/// story flag (`data::worlds::ROUTE_FLAG`).
+fn route_flag(made: &data::worlds::Made) -> data::made_story::Flag {
+    data::made_story::Flag::Made {
+        world: made.id.clone(),
+        name: data::worlds::ROUTE_FLAG.to_owned(),
+    }
+}
+
+/// A flight of made world `world`'s route came to its end: its flag is
+/// set and kept. True when this flight was the first, so the world's
+/// symbol is not on the map yet.
+pub(super) fn route_flown(world: u8) -> bool {
+    data::worlds::made(world).is_some_and(|made| crate::save_files::raise_made_flag(&route_flag(&made)))
+}
+
+/// A map route's flight and, for a made world's route, the world: route
+/// `data::worlds::ROUTE + k` flies the flight its recipe names; the game's
+/// own nine are their own.
+pub(super) fn flight(route: u8) -> (u8, Option<u8>) {
+    match data::worlds::of_route(route) {
+        Some((made, r)) => (r.flight, Some(made.index)),
+        None => (route, None),
+    }
+}
+
+/// [In progress, open item G: written and compiling, not yet run in the
+/// game. Without a `route` in a world's recipe nothing here is reached.]
+/// Puts the made worlds' Gummi routes among the map's actors: each a copy
+/// of the route object of the game's flight it flies (its model, motions
+/// and shapes, so the cursor's route command and the close-up treat it as
+/// one of the game's), at the place its recipe gives, numbered
+/// `data::worlds::ROUTE + k`. The cursor is put beside the route a flight
+/// came back from (`from`), unless the run named its place itself.
+pub(super) fn place_routes(
+    actors: &mut Vec<Actor>,
+    cursor: usize,
+    from: Option<&data::worlds::Made>,
+    cursor_fixed: bool,
+) {
+    for made in data::worlds::all_made() {
+        let (Some(route), Some(number)) = (
+            made.map.as_ref().and_then(|m| m.route.as_ref()),
+            data::worlds::route_number(made.index),
+        ) else {
+            continue;
+        };
+        let Some(source) = actors
+            .iter()
+            .position(|a| matches!(a.kind, Kind::Gumi(r) if r == route.flight))
+        else {
+            eprintln!(
+                "{}'s Gummi route is not on the world map: the map has no route object of flight {}.",
+                made.name, route.flight
+            );
+            continue;
+        };
+        let a = &actors[source];
+        let copy = Actor {
+            live_sounds: Vec::new(),
+            kind: Kind::Gumi(number),
+            model: a.model.clone(),
+            motions: a.motions.clone(),
+            triggers: a.triggers.clone(),
+            ranges: a.ranges.clone(),
+            push: a.push.clone(),
+            weight: a.weight,
+            position: [route.at[0] as f32, a.position[1], route.at[1] as f32],
+            yaw: a.yaw,
+            motion: a.motion,
+            time: 0.,
+            drawn: true,
+            tint: [1.; 4],
+            shapes: a.shapes.clone(),
+            reacts: false,
+            pax: a.pax.clone(),
+            hidden_parts: 0,
+            clock: None,
+            held: [None; 3],
+            episode_effect: None,
+            applied: (0, 0),
+            blend: 0.,
+        };
+        actors.push(copy);
+        if !cursor_fixed && from.is_some_and(|f| f.index == made.index) {
+            actors[cursor].position[0] = route.at[0] as f32;
+            actors[cursor].position[2] = route.at[1] as f32 - REACH * 0.5;
+        }
+    }
+}
+
 /// The places a landing on `made` offers: its landing spots whose rooms
 /// the mods of this run bring, a world point's only once Sora has been in
 /// its room. With none of them open, the world's first room.
@@ -180,6 +281,15 @@ pub(super) fn place(
         if !data::made_story::world_open(made.index, &|flag| src.story_flag(flag)) {
             eprintln!(
                 "{} is not on the world map yet: the story flag it waits on is not set.",
+                made.name
+            );
+            continue;
+        }
+        // A world behind a Gummi route stands on the map once the route
+        // has been flown to its end.
+        if spot.route.is_some() && !data::made_story::is_set(&made.id, data::worlds::ROUTE_FLAG) {
+            eprintln!(
+                "{} is not on the world map yet: its Gummi route has not been flown.",
                 made.name
             );
             continue;

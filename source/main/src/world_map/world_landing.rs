@@ -72,9 +72,17 @@ pub(super) fn landing_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
                 // on its top screen (FUN_140243bc0: level 1, not EX). With
                 // its files missing the run ends as a jump does.
                 Some(Outcome::Route(route)) => {
-                    let missions = ui.ui.routes.get(&route).map(|p| p.missions);
+                    let panel = ui.ui.routes.get(&route);
+                    let missions = panel.map(|p| p.missions);
+                    let own_name = panel.map(|p| p.name.clone());
+                    // A made world's route flies one of the game's flights
+                    // (`made::place_routes`): from here on the route is
+                    // that flight's, and the world is kept beside it.
+                    let (route, made_route) = made::flight(route);
+                    wm.made_route = made_route;
                     if let Some((menu, data)) = ui.ui.gummi.as_ref() {
-                        let name = ui.ui.message(gummi::route_name(route));
+                        let name =
+                            own_name.unwrap_or_else(|| ui.ui.message(gummi::route_name(route)));
                         let mut top = visual::gummi_menu::GummiMenu::new(
                             &menu.layout,
                             data,
@@ -85,7 +93,8 @@ pub(super) fn landing_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
                         );
                         top.set_ships(super::gummi_run::ship_pages(wm, data));
                         wm.log.push(serde_json::json!({"event":"gummi_menu_open",
-                            "tick":wm.tick,"route":route,"items":top.items()}));
+                            "tick":wm.tick,"route":route,"made_world":made_route,
+                            "items":top.items()}));
                         wm.gummi = Some((top, route));
                     } else {
                         wm.log
@@ -296,10 +305,15 @@ fn hand_over_at_route(
     camp: Option<&crate::test_room::world_map_camp::WorldMapCamp>,
     route: u8,
 ) -> bool {
+    // (A made world's route has an entrance of its own past the game's:
+    // `data::worlds::ROUTE_ENTRANCE`.)
     let target = world_state::Target {
         world: 0xf,
         area: 0,
-        entrance: 13 + route.saturating_sub(1),
+        entrance: wm
+            .made_route
+            .and_then(data::worlds::route_entrance)
+            .unwrap_or(13 + route.saturating_sub(1)),
         spawn: None,
     };
     let image = match (&wm.field, &wm.gummi_save) {

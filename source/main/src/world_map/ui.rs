@@ -361,21 +361,28 @@ impl Ui {
                 Some((name.to_owned(), sheet))
             });
         for &r in routes {
+            // A made world's route shows the flight it flies, under the
+            // name its recipe gives it (`data::worlds::Route`).
+            let made = data::worlds::of_route(r).map(|(_, route)| route);
+            let flight = made.as_ref().map_or(r, |route| route.flight);
             let texts = MenuTexts {
                 rows: [
-                    ui.message(gummi::route_row(r)),
+                    ui.message(gummi::route_row(flight)),
                     ui.message(landing::CANCEL_ROW),
                 ],
                 ..MenuTexts::default()
             };
-            let name = ui.message(gummi::route_name(r));
+            let name = match made.as_ref().and_then(|route| route.name.as_deref()) {
+                Some(name) => super::made::text(name),
+                None => ui.message(gummi::route_name(flight)),
+            };
             ui.routes.insert(
                 r,
                 PreparedRoute {
                     texts,
                     name,
                     missions: save.map_or([[Mission::default(); 3]; 2], |s| {
-                        gummi::route_missions(s, r)
+                        gummi::route_missions(s, flight)
                     }),
                 },
             );

@@ -74,6 +74,14 @@
 //!   world's own (`"sky_port:gate_open"`, or a bare name for this world's)
 //!   or one of the game's by its number (`"game:5123"`); until then its
 //!   symbol does not stand on the map (`data::made_story`).
+//!   [In progress, open item G: written and compiling, not yet run in the
+//!   game; no recipe has the key yet.]
+//!   `"route": { "flight": 3, "at": [7600, -900], "name": "Cloud Lane" }`
+//!   puts a Gummi route on the map that leads to the world: the route
+//!   object of the game's flight 3 (1 to 9) at a place of its own, under a
+//!   name of its own. It flies that flight, and the world's symbol stands
+//!   on the map once it has been flown to its end (the world's flag
+//!   `route_flown`, `data::worlds::Route`).
 //!
 //! [`check`] says what would go wrong in play: an exit that leads nowhere,
 //! a room nothing leads to, more rooms than a world holds.
@@ -126,6 +134,8 @@ pub struct Map {
     /// When the world stands on the map, by story flags (`after`,
     /// `until`; `data::made_story`). Empty: from the start.
     pub rule: data::made_story::Rule,
+    /// The Gummi route that leads to the world.
+    pub route: Option<data::worlds::Route>,
 }
 
 /// The most places a landing menu offers (the game's menu has 8 boxes).
@@ -455,6 +465,62 @@ fn read_map(v: &Value, world: &str) -> Result<Map, Problem> {
                 .ok_or_else(|| problem(&format!("map.{key}"), "is not a whole number", expected)),
         }
     };
+    let route = match v.get("route") {
+        None | Some(Value::Null) => None,
+        Some(r) if r.is_object() => {
+            let flight = r
+                .get("flight")
+                .and_then(Value::as_u64)
+                .filter(|n| (1..=9).contains(n))
+                .ok_or_else(|| {
+                    problem(
+                        "map.route.flight",
+                        "is not one of the game's flights",
+                        "a number from 1 to 9, the game's nine flights in their own order",
+                    )
+                })? as u8;
+            let at = match r.get("at") {
+                Some(Value::Array(a))
+                    if a.len() == 2
+                        && a.iter().all(|n| n.as_f64().is_some_and(|n| n.abs() <= reach as f64)) =>
+                {
+                    [a[0].as_f64().unwrap_or(0.).round() as i32, a[1].as_f64().unwrap_or(0.).round() as i32]
+                }
+                _ => {
+                    return Err(problem(
+                        "map.route.at",
+                        "is not a place on the map",
+                        &format!("[x, z], each from -{reach} to {reach}"),
+                    ));
+                }
+            };
+            let most = data::worlds::ROUTE_NAME_MOST;
+            let name = match r.get("name") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(s)) if s.is_empty() => None,
+                Some(Value::String(s))
+                    if s.chars().count() <= most && data::message_write::encode_text(s).is_ok() =>
+                {
+                    Some(s.clone())
+                }
+                Some(_) => {
+                    return Err(problem(
+                        "map.route.name",
+                        "is not a route's name",
+                        &format!("{most} letters at most, in letters the game's font has"),
+                    ));
+                }
+            };
+            Some(data::worlds::Route { flight, at, name })
+        }
+        Some(_) => {
+            return Err(problem(
+                "map.route",
+                "is not a block",
+                "{ \"flight\": 3, \"at\": [7600, -900] }",
+            ));
+        }
+    };
     let model_turn = whole("model_turn", 359, "degrees about up, from 0 to 359")?;
     let model_spin = whole("model_spin", 600, "the seconds one turn takes, from 0 (still) to 600")?;
     Ok(Map {
@@ -473,6 +539,7 @@ fn read_map(v: &Value, world: &str) -> Result<Map, Problem> {
                 "a flag's name such as \"gate_open\" (this world's own), another made world's as \"sky_port:gate_open\", or one of the game's as \"game:5123\"",
             )
         })?,
+        route,
     })
 }
 
@@ -765,6 +832,7 @@ pub fn settle(world: &World, rooms: &[Facts], file: &dyn Fn(&str) -> Option<Vec<
             model_spin: m.model_spin,
             landings,
             about: m.about.clone(),
+            route: m.route.clone(),
         }
     });
     // The world's own pictures: a sheet is read whole (the menu's and the
@@ -963,6 +1031,18 @@ pub fn check_map(world: &World, rooms: &[Facts], has_file: &dyn Fn(&str) -> bool
         }
         if let Some(p) = l.picture.as_ref().filter(|p| !has_file(p)) {
             out.push(format!("Landing spot {n}'s picture, {p}, is not in the mod: the symbol's is shown."));
+        }
+    }
+    // A route whose object stands in the world's own symbol cannot be
+    // reached once the world is open (the landing command is nearer).
+    if let Some(route) = &map.route {
+        let apart = (f64::from(route.at[0] - map.at[0])).hypot(f64::from(route.at[1] - map.at[1]));
+        if apart < f64::from(map.size) {
+            out.push(format!(
+                "The Gummi route stands {} units from the world's symbol, which is {} wide: move it farther off, or the symbol covers it once the world is open.",
+                apart.round(),
+                map.size
+            ));
         }
     }
     if map.landings.is_empty() && !world.first.as_ref().is_some_and(|name| rooms.iter().any(|f| &f.map == name && own(f))) {

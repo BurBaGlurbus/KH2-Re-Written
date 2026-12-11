@@ -304,6 +304,9 @@ struct WorldMap {
     info: Option<Info>,
     /// dk::WM_GLANDING_INFO on the reacting (or chosen) Gummi route.
     route_info: Option<RouteInfo>,
+    /// The made world whose route the Gummi menu, the flight or its result
+    /// is for (`made::place_routes`); none for the game's own routes.
+    made_route: Option<u8>,
     /// The Gummi menu's top screen after a route's Proceed (route 1..=9).
     gummi: Option<(visual::gummi_menu::GummiMenu, u8)>,
     /// [Test aid] The result panel after mission select, with the numbers of

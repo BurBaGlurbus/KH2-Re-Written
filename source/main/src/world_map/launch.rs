@@ -304,6 +304,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
     );
     // Beside a made world: the map's entrance 0, and the cursor at that
     // world's symbol.
+    let made_route_from = made::route_entrance(&mut target);
     let made_from = made::entrance(&mut target);
     let mut src = AreaSource::open(Arc::clone(&source), &story)?;
     if let Some(image) = &load_image {
@@ -502,6 +503,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         made_from.as_ref(),
         at.is_some(),
     );
+    made::place_routes(&mut actors, cursor, made_route_from.as_ref(), at.is_some());
     let body = map_body(&actors[cursor].shapes).unwrap_or(area::SORA_BODY);
     timer.mark("wm: system tables and area");
     let collision = Some(loaded.take_collision());
@@ -564,6 +566,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         landing: None,
         info: None,
         route_info: None,
+        made_route: made_route_from.as_ref().map(|m| m.index),
         gummi: None,
         gummi_result: None,
         gummi_list: None,

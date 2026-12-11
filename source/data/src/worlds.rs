@@ -125,6 +125,66 @@ pub struct MapSpot {
     pub landings: Vec<Landing>,
     /// What the landing menu says about the world.
     pub about: String,
+    /// The Gummi route that leads to the world (None: its symbol stands on
+    /// the map without a flight).
+    pub route: Option<Route>,
+}
+
+/// A made world's Gummi route on the world map [rewrite design: the game's
+/// nine routes are objects of the map's script, each bound to a flight by
+/// its number]. A made world's route is a copy of one of those objects at a
+/// place of the world's own; it flies that route's flight, with its
+/// missions, its records and its treasures. The world's symbol stands on
+/// the map once the route has been flown to its end (`ROUTE_FLAG`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Route {
+    /// Which of the game's flights it is: 1 to 9.
+    pub flight: u8,
+    /// Where the route's object stands: x and z in the map's units.
+    pub at: [i32; 2],
+    /// What the route is called (None: the flight's own name).
+    pub name: Option<String>,
+}
+
+/// The story flag of a made world (`made_story`) that a flight of its
+/// route to the end sets: the world's symbol waits on it.
+pub const ROUTE_FLAG: &str = "route_flown";
+
+/// The most letters of a route's own name (the game's own are up to 16).
+pub const ROUTE_NAME_MOST: usize = 20;
+
+/// A made route's number among the map's routes: `ROUTE + k` is the route
+/// of made world number `19 + k` (the game's own are 1 to 9).
+pub const ROUTE: u8 = 100;
+
+/// The number of made world `index`'s route on the map.
+pub fn route_number(index: u8) -> Option<u8> {
+    made(index)?.map.as_ref()?.route.as_ref()?;
+    ROUTE.checked_add(index.checked_sub(GAME_COUNT)?)
+}
+
+/// The made world whose route is number `route` on the map, and the route.
+pub fn of_route(route: u8) -> Option<(Made, Route)> {
+    let made = made(GAME_COUNT.checked_add(route.checked_sub(ROUTE)?)?)?;
+    let route = made.map.as_ref()?.route.clone()?;
+    Some((made, route))
+}
+
+/// The world map's entrances beside the made worlds' routes:
+/// `ROUTE_ENTRANCE + k` is beside the route of made world number `19 + k`
+/// (the game's own routes' are 13 to 21).
+pub const ROUTE_ENTRANCE: u8 = 180;
+
+/// The world map's entrance beside made world `index`'s route.
+pub fn route_entrance(index: u8) -> Option<u8> {
+    made(index)?.map.as_ref()?.route.as_ref()?;
+    ROUTE_ENTRANCE.checked_add(index.checked_sub(GAME_COUNT)?)
+}
+
+/// The made world whose route the world map's `entrance` is beside.
+pub fn of_route_entrance(entrance: u8) -> Option<Made> {
+    made(GAME_COUNT.checked_add(entrance.checked_sub(ROUTE_ENTRANCE)?)?)
+        .filter(|m| m.map.as_ref().is_some_and(|s| s.route.is_some()))
 }
 
 /// The widest a made world's symbol is drawn, and the narrowest, in the
@@ -346,6 +406,9 @@ pub fn map_entrance(index: u8) -> Option<u8> {
 
 /// The made world the world map's `entrance` is beside.
 pub fn of_map_entrance(entrance: u8) -> Option<Made> {
+    if entrance >= ROUTE_ENTRANCE {
+        return None;
+    }
     made(GAME_COUNT.checked_add(entrance.checked_sub(MAP_ENTRANCE)?)?).filter(|m| m.map.is_some())
 }
 

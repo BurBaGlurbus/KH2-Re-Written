@@ -303,6 +303,16 @@ fn handout_tick(
     h.window.tick(seqs, 1.);
 }
 
+/// What the route of the Gummi menu, the flight or its result is called:
+/// a made world's route by its own name (`WorldMap::made_route`), else the
+/// flight's.
+fn route_name(wm: &WorldMap, ui: &UiRes, route: u8) -> Vec<u8> {
+    wm.made_route
+        .and_then(data::worlds::route_number)
+        .and_then(|n| ui.ui.routes.get(&n))
+        .map_or_else(|| ui.ui.message(gummi::route_name(route)), |p| p.name.clone())
+}
+
 /// Opens the result panel for a flight's numbers (score, medals,
 /// destroyed, rank, rank up) on route `route`'s `level`.
 pub(super) fn open_gummi_result(
@@ -335,7 +345,7 @@ pub(super) fn open_gummi_result(
     );
     wm.gummi_result = Some((
         visual::gummi_result::ResultPanel::new(visual::gummi_result::ResultInput {
-            route_name: ui.ui.message(gummi::route_name(route)),
+            route_name: route_name(wm, ui, route),
             level,
             ex,
             kind: level - 1,
@@ -576,8 +586,18 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
             if let Some((_, data)) = ui.ui.gummi.as_ref() {
                 gummi_save_write(wm, data, route, input);
             }
+            // A made world's route flown to its end for the first time: the
+            // world's flag is set, and the map opens again beside the route
+            // with the world's symbol on it (`made::place`).
+            if let Some(world) = wm.made_route
+                && made::route_flown(world)
+            {
+                wm.log.push(serde_json::json!({"event":"made_route_flown",
+                    "tick":wm.tick,"world":world,"route":route}));
+                wm.reenter = Some(route);
+            }
             // A first clear goes straight back to the map (battle phase 0x12).
-            if !first {
+            else if !first {
                 let (level, ex, _) = input;
                 open_gummi_list(
                     wm,
@@ -674,7 +694,7 @@ fn open_gummi_menu(wm: &mut WorldMap, ui: &UiRes, route: u8) {
         &m.layout,
         data,
         route.saturating_sub(1),
-        ui.ui.message(gummi::route_name(route)),
+        route_name(wm, ui, route),
         missions,
         false,
     );
