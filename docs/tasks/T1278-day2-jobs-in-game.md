@@ -126,3 +126,34 @@ with what is missing listed above.
 2. Then Poster Duty, Cargo Climb and Junk Sweep: a stand-in that goes to
    a model's pieces in turn.
 3. Grandstander's count.
+
+## Stopped here (owner's order, 2026-12-11 20:40Z)
+
+The story-flags work (#189, T1263–T1278) stops here. Everything is
+committed and nothing of it is left uncommitted. Resume at:
+1. **Mail Delivery:** trace command 450 (0x1c2):
+   - what offers it while Sora rides;
+   - F_TT010's trigger-11 case at 1942, which raises 82;
+   - `trap_obj_reaction_callback` (1:325, FUN_14042c0d0 →
+     FUN_1403b5fa0).
+   Then a stand-in that rides the board.
+2. **The other four jobs:**
+   - Cargo Climb: push the cart to zone 118;
+   - Poster Duty: go to the posters;
+   - Junk Sweep: what raises 130 and lowers count 1;
+   - Grandstander: which count falls to 0.
+   Then the replays.
+3. **The 10 story flags off the walk (T1277):**
+   - START2A and 201202_END;
+   - the two jump-only programs (hb01 92, mu01 14);
+   - FREE_OFF and 109_END_B;
+   - FM_NAZO_ON and 0x080f/0x1057, whose setters are not found.
+4. **Stage C:** not started. It is one unbroken run per world, the whole
+   story with a save and load, the list of forced ends, and a real-save
+   comparison.
+
+BB12 lamp 3 stays BLOCKED until the owner watches the real game.
+Private research stays in kh2-story-flags-out. Run aids:
+- step.sh, stepc.sh;
+- runs/bin/KH2RW77.exe, built from 3f225c8f plus the reverted test
+  change.
