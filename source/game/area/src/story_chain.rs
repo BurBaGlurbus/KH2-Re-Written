@@ -29,7 +29,8 @@
 use crate::progress::{self, Progress};
 use crate::script::{self, AreaSetup, EventEntry, Location, ScriptRandom};
 use crate::world_state::{self, WorldTables};
-use std::collections::HashSet;
+use data::journal_table::Treasure;
+use std::collections::{HashMap, HashSet};
 
 /// New Game's first place: tt01, entrance 0, programs 52 (DAT_14074d238).
 pub const START: (u8, u8, u8, i16) = (2, 1, 0, 52);
@@ -70,6 +71,108 @@ pub trait Source {
     fn scripts(&mut self, world: u8, area: u8) -> Option<&AreaScripts>;
     /// 07localset's `{program, area}` table per world.
     fn program_areas(&self) -> &[Vec<(u16, u16)>];
+    /// 03system's `trsr` rows: the chests and the event gifts. Without them
+    /// the walk gains no item, and the Torn Pages and Atlantica stay shut.
+    fn treasures(&self) -> &[Treasure] {
+        &[]
+    }
+    /// A file of the install (`msn/us/<name>.bar`, `00battle.bin`): the
+    /// walk reads the missions' bonus levels through it. None: no bonus.
+    fn file(&mut self, _name: &str) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// A mission's bonus level: its record (BAR type 2) +0x0d, which
+/// `trap_mission_dead_boss` (FUN_1404334d0) grants through FUN_1403edca0.
+pub fn mission_bonus(bar_bytes: &[u8]) -> Option<u8> {
+    let table = data::bar::read_bar(bar_bytes).ok()?;
+    let e = table.entries.iter().find(|e| e.entry_type == 2)?;
+    bar_bytes.get(e.offset as usize + 0xd).copied()
+}
+
+/// The Drive bars bonus `id` gives Sora: his rows (character 1) of 00battle
+/// `bons`, +4 (FUN_1403edf90).
+pub fn bonus_drive(battle: &[u8], id: u8) -> u8 {
+    let Some(bons) = data::bar::read_bar(battle).ok().and_then(|t| {
+        let e = t.entries.iter().find(|e| e.name_bytes == *b"bons")?;
+        battle.get(e.offset as usize..e.offset as usize + e.size as usize)
+    }) else {
+        return 0;
+    };
+    data::battle_tables::bonus_rows(bons, id)
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| r.character == 1)
+        .map(|r| r.drive)
+        .sum()
+}
+
+/// The Drive gauge stops at nine bars (FUN_1403edf90).
+const DRIVE_BARS_MAX: u8 = 9;
+
+/// A won mission's bonus level, once: Sora's Drive maximum grows by its
+/// rows (save+0x352a), and FUN_1403edca0 runs FUN_14039a9c0 (Atlantica).
+/// [walk: a mission counts as won when the walk raises its MISSION_COMPLETE
+/// or MISSION_DEADBOSS.]
+fn take_bonus(
+    source: &mut impl Source,
+    progress: &mut Progress,
+    bonuses: &mut HashSet<u8>,
+    battle: &mut Option<Option<Vec<u8>>>,
+    missions: &[(u32, String)],
+) {
+    for (_, name) in missions {
+        let Some(id) = source
+            .file(&format!("msn/us/{name}.bar"))
+            .and_then(|b| mission_bonus(&b))
+            .filter(|&id| id != 0)
+        else {
+            continue;
+        };
+        if !bonuses.insert(id) {
+            continue;
+        }
+        let battle = battle.get_or_insert_with(|| source.file("00battle.bin"));
+        let bars = battle.as_deref().map_or(0, |b| bonus_drive(b, id));
+        let h = &mut progress.holdings;
+        h.drive_max = h.drive_max.saturating_add(bars).min(DRIVE_BARS_MAX);
+        progress.check_atlantica();
+    }
+}
+
+/// The items the flag checks read (`Progress::set`'s tail): Atlantica's
+/// 0x17 and 0x57 (FUN_14039a9c0) and the Torn Page 0x20 (FUN_14039aa80).
+const CHECKED_ITEMS: [u16; 3] = [0x17, 0x20, 0x57];
+
+/// The checked items a hop gives: an event gift row (`trsr` kind 1) the
+/// fired entry names (FUN_1403a1a60), and every chest row (kind 0) of a
+/// world the walk has been to once its flag is set (0: always) [walk: the
+/// player opens it then]. Each row once.
+fn take_treasures(
+    progress: &mut Progress,
+    treasures: &[Treasure],
+    taken: &mut HashSet<u16>,
+    gifts: &[u32],
+    worlds_seen: &[u8],
+) {
+    for t in treasures {
+        if !CHECKED_ITEMS.contains(&t.item) || taken.contains(&t.id) {
+            continue;
+        }
+        let now = match t.kind {
+            1 => gifts.contains(&u32::from(t.id)),
+            0 => {
+                worlds_seen.contains(&t.game_world)
+                    && (t.flag == 0 || progress.test(u32::from(t.flag)))
+            }
+            _ => false,
+        };
+        if now {
+            taken.insert(t.id);
+            progress.gain_item(t.item);
+        }
+    }
 }
 
 /// How the walk reached an entry.
@@ -145,8 +248,35 @@ struct Place {
     request: [i16; 3],
 }
 
-/// An entry is spent once fired at a place and program set.
-type Spent = HashSet<(u8, u8, [i16; 3], usize)>;
+/// An entry is spent once fired at a place and program set. When nothing
+/// else fires, one spent before the story last moved on (an entry flag set
+/// for the first time) can fire again, as the player can take it again
+/// (Merlin's book: the fourth chapter opens after the third, from the same
+/// hb13 programs).
+#[derive(Default)]
+struct Spent {
+    at: HashMap<(u8, u8, [i16; 3], usize), usize>,
+    /// The story's step: the count of entry flags set for the first time
+    /// (a flag two entries clear in turn, MISTERY_B_END and _LOSE, counts
+    /// once).
+    now: usize,
+    ever: HashSet<u32>,
+    /// Set when nothing unspent fires: an entry spent before `now` may fire.
+    again: bool,
+}
+
+impl Spent {
+    fn contains(&self, key: &(u8, u8, [i16; 3], usize)) -> bool {
+        match self.at.get(key) {
+            Some(&at) => !self.again || at == self.now,
+            None => false,
+        }
+    }
+
+    fn insert(&mut self, key: (u8, u8, [i16; 3], usize)) {
+        self.at.insert(key, self.now);
+    }
+}
 
 struct Flags<'a>(&'a Progress);
 impl script::Game for Flags<'_> {
@@ -347,6 +477,8 @@ fn waiting(
 
 /// MISSION_COMPLETE: a won mission's signal.
 const MISSION_COMPLETE: i32 = 7;
+/// MISSION_DEADBOSS: a mission won by its boss's defeat.
+const MISSION_DEADBOSS: i32 = 0x10;
 
 /// No other area of the world still waits on `signal` with an unset flag.
 fn last_of_signal(
@@ -387,7 +519,10 @@ pub fn walk(
     };
     new_game_flags(&mut progress);
     progress.programs[usize::from(w0) * progress::AREAS_PER_WORLD + usize::from(a0)] = [p0; 3];
-    let mut spent: Spent = HashSet::new();
+    let mut spent = Spent::default();
+    let mut taken: HashSet<u16> = HashSet::new();
+    let mut bonuses: HashSet<u8> = HashSet::new();
+    let mut battle: Option<Option<Vec<u8>>> = None;
     let mut worlds_seen: Vec<u8> = vec![w0];
     let mut walk = Walk {
         hops: Vec::new(),
@@ -620,12 +755,20 @@ pub fn walk(
             }
         }
         let Some(pick) = pick else {
+            if !spent.again {
+                // Nothing new: once more, taking again what the story has
+                // moved past since (Merlin's book for the next chapter).
+                spent.again = true;
+                pending = signal;
+                continue;
+            }
             walk.stop = format!(
                 "nothing fires from world {} area {} (programs {:?})",
                 place.world, place.area, programs0
             );
             break;
         };
+        spent.again = false;
         let e = pick.setup.events[pick.index].clone();
         let hop = Hop {
             world: pick.place.world,
@@ -654,9 +797,28 @@ pub fn walk(
             && !progress.test(f as u32)
         {
             progress.set(f as u32);
+            if spent.ever.insert(f as u32) {
+                spent.now += 1;
+            }
         }
         if let Some(f) = e.e0c.filter(|&f| f >= 0) {
             progress.set_menu_flag(f as u32);
+        }
+        take_treasures(
+            &mut progress,
+            source.treasures(),
+            &mut taken,
+            &e.gifts,
+            &worlds_seen,
+        );
+        if matches!(e.signal, MISSION_COMPLETE | MISSION_DEADBOSS) {
+            take_bonus(
+                source,
+                &mut progress,
+                &mut bonuses,
+                &mut battle,
+                &pick.setup.missions,
+            );
         }
         walk.hops.push(hop);
         let wonders = progress.wonders_redirect();

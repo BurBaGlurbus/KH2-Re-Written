@@ -13,6 +13,7 @@ struct Areas<'a> {
     library: Library,
     language: &'static str,
     program_areas: &'a [Vec<(u16, u16)>],
+    treasures: &'a [data::journal_table::Treasure],
     scripts: ScriptCache,
 }
 
@@ -44,6 +45,15 @@ impl story_chain::Source for Areas<'_> {
     fn program_areas(&self) -> &[Vec<(u16, u16)>] {
         self.program_areas
     }
+
+    fn treasures(&self) -> &[data::journal_table::Treasure] {
+        self.treasures
+    }
+
+    fn file(&mut self, name: &str) -> Option<Vec<u8>> {
+        let name = name.replace("/us/", &format!("/{}/", self.language));
+        self.library.read(&name).ok()
+    }
 }
 
 /// The walk's bound: the story ends in under 800 hops.
@@ -68,6 +78,7 @@ impl AreaSource {
             library,
             language: self.language,
             program_areas: &self.program_areas,
+            treasures: &self.treasures,
             scripts: cached,
         };
         let out = story_chain::walk(&mut areas, start, tables, MAX_HOPS, until);

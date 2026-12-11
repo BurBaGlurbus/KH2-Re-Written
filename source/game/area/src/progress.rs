@@ -78,8 +78,9 @@ const WORLD_10_BLOCKS: [(u32, [u8; 3], u16); 4] = [
 pub struct Holdings {
     /// The counts of the items the checks read (0x17, 0x20, 0x57).
     pub items: HashMap<u16, u8>,
-    /// save+0x352a; [U] what it counts.
-    pub byte_352a: u8,
+    /// save+0x352a: Sora's Drive gauge maximum (the save's gauge bytes at
+    /// 0x3528: partial, bars, maximum).
+    pub drive_max: u8,
     /// FormRecord.level of forms 1..=5.
     pub form_levels: [u8; 5],
     /// save+0x3526.
@@ -523,6 +524,20 @@ impl Progress {
         self.taken.push(item);
     }
 
+    /// One `item` gained, for the story walk: as the room does on a stock
+    /// change (`test_room::chest`), a Torn Page runs FUN_14039aa80 and an
+    /// item Atlantica counts runs FUN_14039a9c0.
+    pub fn gain_item(&mut self, item: u16) {
+        let n = self.holdings.items.entry(item).or_insert(0);
+        *n = n.saturating_add(1);
+        if item == TORN_PAGE {
+            self.check_torn_pages();
+        }
+        if [0x17, 0x57].contains(&item) {
+            self.check_atlantica();
+        }
+    }
+
     /// FUN_14039aa80: a page held opens its chapter once the chapter before
     /// it is done. Also when item 0x20 is gained.
     pub fn check_torn_pages(&mut self) {
@@ -539,7 +554,7 @@ impl Progress {
         let next = if !self.test(0x2c26) {
             (self.test(0x2c31) && self.holdings.count(0x57) >= 1).then_some(0x2c26)
         } else if !self.test(0x2c27) {
-            (self.test(0x2c34) && self.holdings.byte_352a >= 5).then_some(0x2c27)
+            (self.test(0x2c34) && self.holdings.drive_max >= 5).then_some(0x2c27)
         } else if !self.test(0x2c28) {
             (self.test(0x2c37) && self.holdings.count(0x57) >= 2).then_some(0x2c28)
         } else if !self.test(0x2c2d) {

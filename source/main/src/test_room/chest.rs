@@ -93,7 +93,11 @@ pub fn sync_holdings(
     party_room::keep_actors(&mut game, &objects, here.0);
     let mut camp = camp;
     let Game {
-        items, drive, save, ..
+        items,
+        drive,
+        save,
+        sora,
+        ..
     } = &mut *game;
     let stock = match (items.as_mut(), camp.as_mut()) {
         (Some(i), _) => Some(&mut i.stock),
@@ -111,7 +115,8 @@ pub fn sync_holdings(
     for item in [0x17, 0x20, 0x57] {
         p.holdings.items.insert(item, count(item).unwrap_or(0));
     }
-    p.holdings.byte_352a = save.base.u8_at(0x352a);
+    // save+0x352a, live: Sora's Drive maximum, which the bonus levels raise.
+    p.holdings.drive_max = sora.player.drive.max;
     p.holdings.summon_level = save.base.u8_at(0x3526);
     if let Some(d) = drive.as_ref() {
         for (to, from) in p.holdings.form_levels.iter_mut().zip(&d.forms.records) {
@@ -121,9 +126,11 @@ pub fn sync_holdings(
     if p.holdings.count(0x20) > before.count(0x20) {
         p.check_torn_pages();
     }
+    // FUN_1403edca0 runs FUN_14039a9c0 after a bonus level too.
     if [0x17, 0x57]
         .iter()
         .any(|&i| p.holdings.count(i) > before.count(i))
+        || p.holdings.drive_max > before.drive_max
     {
         p.check_atlantica();
     }

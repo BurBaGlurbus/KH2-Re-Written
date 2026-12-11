@@ -57,6 +57,7 @@ struct World {
     library: Library,
     ards: HashMap<(u8, u8), Option<AreaScripts>>,
     program_areas: Vec<Vec<(u16, u16)>>,
+    treasures: Vec<data::journal_table::Treasure>,
     names: DebugNames,
 }
 
@@ -89,6 +90,14 @@ impl story_chain::Source for World {
 
     fn program_areas(&self) -> &[Vec<(u16, u16)>] {
         &self.program_areas
+    }
+
+    fn treasures(&self) -> &[data::journal_table::Treasure] {
+        &self.treasures
+    }
+
+    fn file(&mut self, name: &str) -> Option<Vec<u8>> {
+        self.library.read(name).ok()
     }
 }
 
@@ -564,10 +573,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .and_then(|b| data::world_map::read_program_areas(&b).ok())
         .unwrap_or_default();
+    let treasures = library
+        .read("03system.bin")
+        .ok()
+        .and_then(|sys| {
+            let table = bar::read_bar(&sys).ok()?;
+            let e = table.entries.iter().find(|e| e.name_bytes == *b"trsr")?;
+            let bytes = sys.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+            data::journal_table::read_treasures(bytes).ok()
+        })
+        .unwrap_or_default();
     let mut w = World {
         library,
         ards: HashMap::new(),
         program_areas,
+        treasures,
         names,
     };
     if let Some(i) = args.iter().position(|a| a == "--entries") {
