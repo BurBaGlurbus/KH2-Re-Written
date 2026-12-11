@@ -283,8 +283,19 @@ impl FileBackend {
         if let Some(dir) = test_save_dir() {
             let own = Store::new(dir.join(store::FILE_NAME), 1, sbox);
             let made_file = dir.join(MADE_PLACES_FILE);
+            // (A copy of a person's own file put in the test folder was
+            // written for their account: it is read by its header mask and
+            // written back under the test key, so the copy alone changes.)
+            let container = match own.load() {
+                Err(store::Error::WrongKey) => {
+                    let png = std::fs::read(own.path())?;
+                    let mask = Container::recover_mask(&png).ok_or("no header mask found in the file")?;
+                    Container::open_masked(&png, &mask)?
+                }
+                other => other?,
+            };
             return Ok(Self {
-                container: own.load()?,
+                container,
                 store: Some(own),
                 snapshot: None,
                 made: MadePlaces::read(&made_file),

@@ -2053,11 +2053,11 @@ pub fn save_menu_tick(
         if c.files.is_none()
             && let Some(source) = c.picture_source.clone()
         {
-            // Unattended runs save into generated files kept in memory.
+            // Unattended runs save into generated files kept in memory,
+            // or into the test folder's container when one is named
+            // (`save_files::SAVE_DIR`), as the title's Load reads it.
             let backend = if game.unattended.autoplay.is_some() {
-                Ok(crate::save_files::FileBackend::in_memory(
-                    crate::save_files::synthetic_container(),
-                ))
+                crate::save_files::unattended_backend(&c.steam_root)
             } else {
                 crate::save_files::FileBackend::open(&crate::launcher::data_dir(), &c.steam_root)
             };

@@ -548,8 +548,22 @@ pub fn area_glow(area: Option<Res<AreaRes>>, mut cameras: Query<&mut visual::glo
 
 /// Advances the area-change presentation one tick (FUN_14015f690 /
 /// FUN_14015f5f0 with the fade task FUN_140156f10).
-pub fn area_tick(area: Option<ResMut<AreaRes>>, hud: Option<ResMut<Hud>>) {
+pub fn area_tick(
+    area: Option<ResMut<AreaRes>>,
+    hud: Option<ResMut<Hud>>,
+    game: Option<Res<Game>>,
+    mut body_wait: Local<u32>,
+) {
     let Some(mut area) = area else { return };
+    // The place's own body for the player (a door into a world whose
+    // player is another: Roxas's Twilight Town to a made world and back)
+    // is built on a worker after the area is in. The exe's load is over
+    // before the screen opens, so the opening waits for the body (three
+    // seconds at most: a body that fails keeps the one on screen).
+    let body_pending = game
+        .as_ref()
+        .and_then(|g| g.drive.as_ref())
+        .is_some_and(|d| d.outfit_pending);
     // The place name: the picture until its group ends, the text 120
     // frames (BILLBOARD_PLACE_M).
     if area.transition.is_none() {
@@ -602,7 +616,8 @@ pub fn area_tick(area: Option<ResMut<AreaRes>>, hud: Option<ResMut<Hud>>) {
                 *pending = Some(t.target);
             }
         }
-        Stage::Loading => {}
+        Stage::Loading => *body_wait = 0,
+        Stage::Opening if body_pending && *body_wait < 180 => *body_wait += 1,
         Stage::Opening => {
             t.fade.update(1.0);
             let iris_done = match (seq, t.iris.as_mut()) {
