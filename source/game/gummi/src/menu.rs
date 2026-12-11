@@ -310,7 +310,19 @@ pub mod ship {
         pub filled: bool,
         /// Not marked "no entry" (cell bit 2 clear, FUN_140278810).
         pub usable: bool,
+        /// The first plan's ability icons ([`Plan::ability_icons`]), -1
+        /// past the last.
+        pub icons: [i16; ABILITY_ICONS],
     }
+
+    /// FUN_14052de60's limit: a plan lists at most 12 ability blocks.
+    pub const ABILITY_ICONS: usize = 12;
+    /// ABILITY_DISPWIN (FUN_140292ca0: prio 0x17, at its own place) and
+    /// its icons (prio 0x18, two to a row at the icon group's +0x10 and
+    /// +0x14 apart).
+    pub const ABILITY_BOX: usize = 0x11b;
+    pub const ABILITY_BOX_PRIORITY: u32 = 0x17;
+    pub const ABILITY_ICON_PRIORITY: u32 = 0x18;
 
     /// Saved ship `k`'s bytes, if the save holds saved ships.
     pub fn custom(save: &[u8], k: usize) -> Option<Plan<'_>> {
@@ -341,11 +353,19 @@ pub mod ship {
             let p = plans(save, info, ship);
             let filled = p[0].is_some_and(|p| !p.is_empty());
             let usable = p[0].is_some() && (page == 1 || buildable(save, blocks, p));
+            let mut icons = [-1; ABILITY_ICONS];
+            for (slot, icon) in icons
+                .iter_mut()
+                .zip(p[0].map(|p| p.ability_icons(blocks)).unwrap_or_default())
+            {
+                *slot = icon;
+            }
             Cell {
                 ship: Some(ship),
                 text,
                 filled,
                 usable,
+                icons,
             }
         };
         let rows = info.rows();

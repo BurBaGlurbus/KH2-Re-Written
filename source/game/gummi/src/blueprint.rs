@@ -55,6 +55,9 @@ pub struct Block {
     pub id: u16,
     pub cost: i16,
     pub item: i16,
+    /// +0x34: the `menuentry.bar` record of its ability icon (the kind-12
+    /// ability blocks' ABILITY_ICON*; -1 on the others).
+    pub icon: i16,
 }
 
 /// `gumimenu/gumiblockdata.bin`'s blocks.
@@ -67,6 +70,7 @@ pub fn read_blocks(bytes: &[u8]) -> Option<Vec<Block>> {
                 id: u16_at(r, 0)?,
                 cost: i16_at(r, 0xc)?,
                 item: i16_at(r, 0x32)?,
+                icon: i16_at(r, 0x34)?,
             })
         })
         .collect()
@@ -105,6 +109,19 @@ impl Plan<'_> {
     /// refuses it (FUN_14024f2c0, FUN_140278cb0's tab text).
     pub fn is_empty(&self) -> bool {
         self.plain() == 0 && self.other() == 0
+    }
+
+    /// FUN_1402929b0: the ability icons the ship select's box shows, one
+    /// per ability block (its +0x34, found by id as FUN_140528fb0 does);
+    /// none for an empty plan.
+    pub fn ability_icons(&self, blocks: &[Block]) -> Vec<i16> {
+        if self.is_empty() {
+            return Vec::new();
+        }
+        self.abilities()
+            .into_iter()
+            .filter_map(|id| by_id(blocks, id).map(|b| b.icon))
+            .collect()
     }
 
     fn plain(&self) -> usize {

@@ -110,6 +110,9 @@ struct Item {
     after: Option<usize>,
     groups: [[i32; 3]; 2],
     selected: bool,
+    /// Attached to an item of another sequence (FUN_140270e30 attaches
+    /// across them): that item and the offset; [`Items::update`] places it.
+    anchor: Option<(usize, [f32; 2])>,
 }
 
 fn group(g: i32) -> Option<usize> {
@@ -189,6 +192,7 @@ impl Items {
             after,
             groups: g,
             selected,
+            anchor: None,
         });
         self.list.len() - 1
     }
@@ -221,6 +225,7 @@ impl Items {
             after: None,
             groups: [[-1; 3]; 2],
             selected: false,
+            anchor: None,
         });
     }
 
@@ -261,6 +266,7 @@ impl Items {
     fn attach(&mut self, k: usize, parent: usize, x: f32) {
         let (c, p) = (&self.list[k], &self.list[parent]);
         if c.seq != p.seq {
+            self.list[k].anchor = Some((parent, [x, 0.]));
             return;
         }
         let (seq, cid, pid) = (c.seq, c.id, p.id);
@@ -272,12 +278,14 @@ impl Items {
     }
 
     /// FUN_140270e30 then FUN_1402718e0: item `k` follows `parent` at
-    /// `at` (same sequence only).
+    /// `at`.
     fn attach_at(&mut self, k: usize, parent: usize, at: [f32; 2]) {
         self.attach(k, parent, at[0]);
         let item = &self.list[k];
         if item.seq == self.list[parent].seq {
             self.sprites[item.seq].get_mut(item.id).offset = at;
+        } else {
+            self.list[k].anchor = Some((parent, at));
         }
     }
 
@@ -361,6 +369,21 @@ impl Items {
             if let Some(seq) = layout.sequences.get(k) {
                 s.update(seq);
             }
+        }
+        // Items on another sequence than their parent sit at its context.
+        for k in 0..self.list.len() {
+            let Some((parent, at)) = self.list[k].anchor else {
+                continue;
+            };
+            let (p, c) = (&self.list[parent], &self.list[k]);
+            if !self.sprites[p.seq].alive(p.id) || !self.sprites[c.seq].alive(c.id) {
+                continue;
+            }
+            let base = self.sprites[p.seq].context(p.id);
+            let (seq, id) = (c.seq, c.id);
+            let d = self.sprites[seq].get_mut(id);
+            d.base = base;
+            d.offset = at;
         }
     }
 
@@ -591,6 +614,9 @@ pub struct GummiMenu {
     pub ship_page: usize,
     pub ship_cursor: usize,
     route_name: Vec<u8>,
+    /// Ship select's ability box (FUN_140292ca0) and its icons.
+    ability: Option<usize>,
+    ability_icons: Vec<usize>,
 }
 
 impl GummiMenu {
@@ -626,6 +652,8 @@ impl GummiMenu {
             ship_page: 0,
             ship_cursor: 0,
             route_name,
+            ability: None,
+            ability_icons: Vec::new(),
         };
         menu.open_top(layout, data);
         menu
@@ -721,6 +749,10 @@ impl GummiMenu {
             .filter(|c| c.filled)
             .map_or_else(Vec::new, |c| data.text(c.text as i32));
         self.items.set_text(s.tab, text);
+        let icons = cells
+            .get(s.grid.cursor)
+            .map_or([-1; ship::ABILITY_ICONS], |c| c.icons);
+        self.show_abilities(layout, data, icons);
         if !scrolled {
             return;
         }
@@ -802,6 +834,62 @@ impl GummiMenu {
         };
         self.lay_ship(layout, data, &mut s, true);
         self.screen = Screen::Ship(s);
+    }
+
+    /// FUN_140292ca0 → FUN_1402929b0: the box opens once, at its own
+    /// place; its icons go and the cell's ship's come, two to a row, each
+    /// the icon group's +0x10 across and +0x14 down from the last.
+    /// [Not built] the capacity and cost FUN_14028d970 keeps beside them
+    /// (item 0xae's count x 4 + 8, at most 99, against the blocks' +0xc).
+    fn show_abilities(&mut self, layout: &Layout, data: &GummiData, icons: [i16; 12]) {
+        let panel = match self.ability {
+            Some(k) => k,
+            None => {
+                let k = self.items.open_at(
+                    layout,
+                    data,
+                    (ship::ABILITY_BOX, None),
+                    Vec::new(),
+                    false,
+                    ship::ABILITY_BOX_PRIORITY,
+                );
+                self.ability = Some(k);
+                k
+            }
+        };
+        for k in self.ability_icons.drain(..) {
+            self.items.kill(k);
+        }
+        let usable = icons.iter().filter_map(|&i| usize::try_from(i).ok());
+        for (n, entry) in usable.enumerate() {
+            if entry >= data.entries.len() {
+                continue;
+            }
+            let k = self.items.open_at(
+                layout,
+                data,
+                (entry, None),
+                Vec::new(),
+                false,
+                ship::ABILITY_ICON_PRIORITY,
+            );
+            let (w, h) = self.items.current(layout, k).map_or((0., 0.), |g| {
+                (g.light_position_x as f32, g.text_position_y as f32)
+            });
+            let at = [(n % 2) as f32 * w, (n / 2) as f32 * h];
+            self.items.attach_at(k, panel, at);
+            self.ability_icons.push(k);
+        }
+    }
+
+    /// The ability box and its icons close with ship select.
+    fn close_abilities(&mut self, layout: &Layout) {
+        for k in self.ability_icons.drain(..) {
+            self.items.close(layout, k);
+        }
+        if let Some(k) = self.ability.take() {
+            self.items.close(layout, k);
+        }
     }
 
     /// FUN_140278a80 with 0: the page's items close; the marks go at once.
@@ -967,6 +1055,7 @@ impl GummiMenu {
                 self.ship_page = s.page;
                 self.ship_cursor = s.grid.cursor;
                 self.close_ship_page(layout, &mut s);
+                self.close_abilities(layout);
                 for k in [s.title, s.prompt] {
                     self.items.close(layout, k);
                 }
@@ -986,6 +1075,7 @@ impl GummiMenu {
                 // the layout's scenes 18 then 17).
                 out.push(MenuEvent::Sound(rules::sound::CANCEL));
                 self.close_ship_page(layout, &mut s);
+                self.close_abilities(layout);
                 for k in [s.title, s.prompt] {
                     self.items.close(layout, k);
                 }
