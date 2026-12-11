@@ -194,17 +194,23 @@ impl Sysobj {
         } else if let Some((arc, velocity)) = self.jump {
             self.update_jump(arc, velocity, clips, env);
         } else if !reacting {
+            // FUN_1403b89a0: the ground mode's step (YS::ACTION_IDLE,
+            // FUN_140422350: the move request's direction times its speed)
+            // and the motion root's change (FUN_1403b7ca0) add up. Minnie's
+            // walk sets a request of speed 1 along her facing on top of her
+            // walk clip's root motion.
             let root = self.motion.root_step;
             let (sin, cos) = self.yaw.sin_cos();
-            let wished = if self.move_speed != 0. {
+            let request = if self.move_speed > 0. {
                 self.move_direction.map(|v| v * self.move_speed)
             } else {
-                [
-                    root[0] * cos + root[2] * sin,
-                    root[1],
-                    -root[0] * sin + root[2] * cos,
-                ]
+                [0.; 3]
             };
+            let wished = [
+                request[0] + root[0] * cos + root[2] * sin,
+                request[1] + root[1],
+                request[2] - root[0] * sin + root[2] * cos,
+            ];
             self.apply_movement(wished, env);
             self.leave_ground(clips, env);
             self.range_land(clips);

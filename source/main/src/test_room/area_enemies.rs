@@ -881,11 +881,14 @@ pub fn tick(
     }
     // [Tour setup] And he goes to the nearest enemy still fighting, so its
     // close-range acts and its reaction commands come up.
-    // A ride tour (`KH2RW_TOUR_RIDE`) keeps Sora where it dropped him.
+    // A ride tour (`KH2RW_TOUR_RIDE`) keeps Sora where it dropped him, and
+    // a lead (`KH2RW_TOUR_LEAD`) where it put him: back beside the escort,
+    // Minnie's walk ends within 0.8 x 220 of him.
     if game.tours.enemy_battle
         && tick >= 60
         && tick.is_multiple_of(TOUR_CLOSE_TICKS)
         && super::room_camera::tour_ride().is_none()
+        && visual::env::var("KH2RW_TOUR_LEAD").is_none()
     {
         let sora = Vec3::from_array(game.sora.player.position);
         let fighting = || {
