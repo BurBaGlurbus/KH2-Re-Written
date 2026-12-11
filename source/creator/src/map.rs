@@ -1138,11 +1138,13 @@ pub fn build(
             (
                 14,
                 *b"eh_1",
+                // (Plain light and no fog: near, far, then the fog's
+                // least and most, `visual::room::Environment`.)
                 map_write::environment(
                     [0, 0, 0, 0x80],
                     [[0x80; 4]; 16],
-                    [0, 0, 0, 0x80],
-                    [0., 255., 1000., 10000.],
+                    [0x80, 0x80, 0x80, 0x80],
+                    [1000., 1_000_000., 0., 255.],
                 ),
             )
         });

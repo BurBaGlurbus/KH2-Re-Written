@@ -30,7 +30,11 @@
 //!   point, each door a point of type 1 (an exit to `to` of the same world at
 //!   `entrance`, its zone the door's box) and each box a point of type 3
 //!   (raising `signal` once Sora stands in it), written whole from OpenKH's
-//!   spawn script YAML (`spawnpoint`, `data::game_lists`);
+//!   spawn script YAML (`spawnpoint`, `data::game_lists`). A door whose `to`
+//!   names a room of another world (`"to": "hb04"`) is a point of type 3
+//!   with a signal of its own (`JUMP_SIGNAL` and up), and the room's `evt`
+//!   script gets that signal's entry with the jump (`AreaSettings`,
+//!   `SetJump Type 1`: the place by world, room and entrance);
 //! - `Spawn "<set>"` and the area's settings put at the end of every program
 //!   of the room's `map` script, and the settings at the end of every program
 //!   of its `btl` and `evt` scripts (`Change::AreaAppend`), so they hold
@@ -189,9 +193,17 @@ pub struct Thing {
     /// A door's destination area (same world) and entrance, and its box.
     /// An entrance's own number is `entrance` too.
     pub to: i64,
+    /// The destination's world when it is not the room's own: the door is
+    /// then a jump (`Area::jumps`).
+    pub to_world: Option<String>,
     pub entrance: i64,
     pub size: [f32; 3],
 }
+
+/// The signal of a room's first door into another world; the next has the
+/// next. (The game's own rooms use small numbers, and a signal is 16 bits
+/// in a script's entry.)
+pub const JUMP_SIGNAL: i64 = 20000;
 
 /// A box that raises a signal, or shows and hides layers of the room.
 #[derive(Clone, Debug, PartialEq)]
@@ -491,6 +503,21 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
         } else {
             whole(t.get("object"), &at("object"), -1, [0, 0xffff])?
         };
+        // A door's target: a room number of this world, or a room's name
+        // (`"hb04"`), which may be another world's.
+        let (to, to_world) = match t.get("to") {
+            Some(Value::String(name)) => {
+                let (code, n) = room_of(name).ok_or_else(|| {
+                    problem(
+                        &at("to"),
+                        "is not a room: a world's code and a room number from 00 to 63",
+                        "\"hb04\", or a room number of this world",
+                    )
+                })?;
+                (i64::from(n), (code != world).then_some(code))
+            }
+            v => (whole(v, &at("to"), 0, [0, i64::from(ROOMS) - 1])?, None),
+        };
         things.push(Thing {
             kind,
             object,
@@ -502,7 +529,8 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
                 None | Some(Value::Null) => None,
                 v => Some(whole(v, &at("treasure"), 0, [1, 0xffff])?),
             },
-            to: whole(t.get("to"), &at("to"), 0, [0, i64::from(ROOMS) - 1])?,
+            to,
+            to_world,
             entrance: whole(t.get("entrance"), &at("entrance"), 0, [0, 255])?,
             size: three(t.get("size"), &at("size"), [300., 250., 120.])?,
         });
@@ -914,9 +942,17 @@ impl Area {
             out.push_str("  EventActivators: []\n  WalkPath: []\n  ReturnParameters: []\n  Signals: []\n");
             point += 1;
         }
-        // Each door: an exit point with its box.
+        // Each door: an exit point with its box, or (into another world)
+        // a point that raises the jump's signal.
+        let mut jump = JUMP_SIGNAL;
         for t in self.things.iter().filter(|t| t.kind == ThingKind::Door) {
-            head(&mut out, 1, point, [t.to as u8, t.entrance as u8, 0, 0]);
+            if t.to_world.is_some() {
+                let s = jump.to_le_bytes();
+                head(&mut out, 3, point, [s[0], s[1], s[2], s[3]]);
+                jump += 1;
+            } else {
+                head(&mut out, 1, point, [t.to as u8, t.entrance as u8, 0, 0]);
+            }
             out.push_str("  Entities: []\n  EventActivators:\n");
             activator(&mut out, 0, t.at, t.size, t.turn, [0, 0]);
             out.push_str("  WalkPath: []\n  ReturnParameters: []\n  Signals: []\n");
@@ -963,6 +999,32 @@ impl Area {
         }
         if let Some((id, name)) = &self.mission {
             out.push_str(&format!("Mission {id} \"{name}\"\n"));
+        }
+        out
+    }
+
+    /// The doors into other worlds: each its signal, and the world, room
+    /// and entrance it leads to.
+    pub fn jumps(&self) -> Vec<(i64, String, i64, i64)> {
+        self.things
+            .iter()
+            .filter(|t| t.kind == ThingKind::Door)
+            .filter_map(|t| Some((t.to_world.clone()?, t.to, t.entrance)))
+            .enumerate()
+            .map(|(k, (world, to, entrance))| (JUMP_SIGNAL + k as i64, world, to, entrance))
+            .collect()
+    }
+
+    /// What goes at the end of every program of the room's `evt` script:
+    /// the settings, and an entry for each door into another world (its
+    /// signal's jump, as the game's own rooms write theirs).
+    pub fn event_text(&self) -> String {
+        let mut out = self.settings_text();
+        for (signal, world, to, entrance) in self.jumps() {
+            out.push_str(&format!(
+                "AreaSettings {signal} -1\n\tSetJump Type 1 World {} Area {to} Entrance {entrance} LocalSet 0 FadeType 1\n\tSetPartyMenu 0\n",
+                world.to_ascii_uppercase()
+            ));
         }
         out
     }
@@ -1046,10 +1108,11 @@ impl Area {
         }
         let map = self.map_text();
         let settings = self.settings_text();
+        let events = self.event_text();
         if self.new {
             // A new room has no programs to add to: it gets program 0 of
             // each script, the one a room nobody has set a program for runs.
-            for (group, text) in [("map", &map), ("btl", &settings), ("evt", &settings)] {
+            for (group, text) in [("map", &map), ("btl", &settings), ("evt", &events)] {
                 ard.push(BarEdit {
                     name: group.into(),
                     index: 0,
@@ -1066,13 +1129,13 @@ impl Area {
                     content: Change::AreaAppend(vec![made("map script", map)]),
                 });
             }
-            if !settings.is_empty() {
-                for group in ["btl", "evt"] {
+            for (group, text) in [("btl", &settings), ("evt", &events)] {
+                if !text.is_empty() {
                     ard.push(BarEdit {
                         name: group.into(),
                         index: 0,
                         entry_type: 13,
-                        content: Change::AreaAppend(vec![made(group, settings.clone())]),
+                        content: Change::AreaAppend(vec![made(group, text.clone())]),
                     });
                 }
             }

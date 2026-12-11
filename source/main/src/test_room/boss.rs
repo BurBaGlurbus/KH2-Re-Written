@@ -2231,6 +2231,13 @@ pub fn mission_tick(
             if story_events::OTHER_HANDLERS.contains(&code) {
                 continue;
             }
+            // A mod's door into another world (`creator::area`): its
+            // entry is its jump alone, taken without the story too (and
+            // not used up: the door stays a door).
+            if i64::from(code) >= creator::area::JUMP_SIGNAL {
+                game.world_signals.answer_signal = Some(code);
+                continue;
+            }
             if let Some(index) = a.current.state.raise_points(code, arg) {
                 game.event(serde_json::json!({"event":"area_entry_points","tick":tick,
                     "code":code,"arg":arg,"entry":index}));
