@@ -47,7 +47,9 @@ What ends each job, from the decoded scripts:
 - **Mail Delivery (TT06_WORK_LETTER):**
   - Signal 0x7b, which count 0's widget raises when it reaches its
     maximum (FUN_1403fa230). Each 82 adds one to the count.
-  - The board (F_TT010) raises 82 in its Hop On case.
+  - The board (F_TT010) raises 82 in its trigger-11 case for command 450
+    (0x1c2), not in Hop On (327). Which command 450 is and who offers it
+    is not traced.
   - The mission hangs a callback on the board's command 327 through
     `trap_obj_reaction_callback` (1:325, FUN_14042c0d0 →
     FUN_1403b5fa0).
@@ -76,8 +78,9 @@ Results:
 
 What is missing, job by job:
 - **Mail Delivery:**
-  - The room's board runs its Hop On case natively (`skateboard_room`),
-    not on its script, so its 82 is never raised.
+  - The room's board runs its trigger-11 cases natively
+    (`skateboard_room`), not on its script. It has no case for command
+    450, so its 82 is never raised.
   - `trap_obj_reaction_callback` (1:325) is not ported.
   - No stand-in rides the board.
 - **Cargo Climb:** no stand-in pushes the cart up to zone 118.
@@ -118,7 +121,7 @@ with what is missing listed above.
 
 ## Next
 
-1. Mail Delivery: raise the board's 82 from the native Hop On, port
+1. Mail Delivery: trace command 450 and the board's case for it, port
    1:325, and add a board-riding stand-in.
 2. Then Poster Duty, Cargo Climb and Junk Sweep: a stand-in that goes to
    a model's pieces in turn.
