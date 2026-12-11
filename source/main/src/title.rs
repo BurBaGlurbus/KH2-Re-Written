@@ -394,11 +394,19 @@ fn setup(
         }
     }
     if let Some(f) = s.files.as_mut() {
+        let own = f.made_icon_pictures();
         for k in 0..f.menu.image_sizes.len() {
             if let Some(t) = f.menu.replacements[k].take() {
                 f.sheets
                     .push(frame.add_sheet(&mut images, t.rgba, t.size, t.texel_scale));
             }
+        }
+        // (Made worlds' own card icons, after the menu's pictures.)
+        for (world, origin, picture, scale) in own {
+            let sheet = f.sheets.len();
+            f.sheets
+                .push(frame.add_sheet(&mut images, picture.rgba, picture.size, scale));
+            f.made_icons.push(visual::file_menu::MadeIcon { world, sheet, origin });
         }
     }
     s.white = frame.add_sheet(&mut images, vec![255; 4], [1, 1], 1.);
@@ -537,7 +545,7 @@ fn layouts_and_draw(s: &mut Session) {
             widths: &s.font.widths,
             pad: 1,
         };
-        let d = ui.draw(&f.menu, &font);
+        let d = ui.draw_made(&f.menu, &font, &f.made_icons);
         for (image, quads) in d.art {
             s.snapshot.push((f.sheets[image], quads));
         }

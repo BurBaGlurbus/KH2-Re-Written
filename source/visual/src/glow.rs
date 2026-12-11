@@ -104,6 +104,28 @@ pub fn keep_alpha(descriptor: &mut RenderPipelineDescriptor) {
     }
 }
 
+/// A blended draw that stands in front of the glow as far as it covers the
+/// frame: the stencil in the alpha channel is taken down by the draw's own
+/// alpha (`dst * (1 - As)`), so its solid middle has no glow and its soft
+/// edge keeps the share of the glow behind that shows through it. [rewrite
+/// design: the exe's stencil is one bit, written by opaque draws only]
+pub fn cover_alpha(descriptor: &mut RenderPipelineDescriptor) {
+    if let Some(fragment) = descriptor.fragment.as_mut() {
+        for target in fragment.targets.iter_mut().flatten() {
+            let color = target.blend.map_or(BlendComponent::OVER, |b| b.color);
+            target.blend = Some(BlendState {
+                color,
+                alpha: BlendComponent {
+                    src_factor: BlendFactor::Zero,
+                    dst_factor: BlendFactor::OneMinusSrcAlpha,
+                    operation: BlendOperation::Add,
+                },
+            });
+            target.write_mask = ColorWrites::ALL;
+        }
+    }
+}
+
 /// A map or sky opaque triangle's class: 1 when a vertex alpha (`c / 128`) is
 /// over 0x80 (FUN_1401b9b30), one per corner of the triangle list.
 pub fn triangle_classes(alphas: &[f32]) -> Vec<[f32; 2]> {

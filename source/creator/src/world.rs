@@ -47,13 +47,24 @@
 //!   (a world's code each), `friend` (the world whose friend joins the party
 //!   here; none without it), `party` (the party setting of rooms that give
 //!   none, an area script's `Party` word) and `music` (`[field, battle]`,
-//!   what rooms that give none play).
+//!   what rooms that give none play). Four pictures of the mod stand where
+//!   the world would borrow: `menu_picture` and `window_picture` (the
+//!   borrowed command menu's and talk window's sheet painted anew: the
+//!   shapes stay that menu's and that window's, so the picture is the
+//!   game's sheet with other paint, a whole number of times its size or
+//!   sized to it), `journal_icon` (its icon on the journal's page of
+//!   worlds) and `save_icon` (its icon on a save's card). Without one, or
+//!   when its file is not a picture, the world shows what it borrows.
 //! - `battle_level` is the level of its enemies (1 without one).
 //! - `map` puts the world on the world map (without it the world is reached
 //!   through rooms only). `at` is where its symbol stands, x and z in the
 //!   map's own units (Twilight Town's is at 4137, 3551; Hollow Bastion's at
 //!   2993, -3147). `symbol` is a PNG of the mod, drawn `size` units wide and
-//!   turned to the camera; without one the world shows the test symbol.
+//!   turned to the camera, its soft edges kept; without one the world shows
+//!   the test symbol. `model` is a `.glb` of the mod that stands there in
+//!   place of the picture, `size` units wide, turned `model_turn` degrees
+//!   about up and, with `model_spin`, turning once in that many seconds
+//!   (the picture stays the world's on the landing menu).
 //!   `landings` are the places the landing menu offers, the first first:
 //!   a room of the world and an entrance of it (and a `picture` of the mod
 //!   for its box on the menu, else the symbol's); without any, a landing
@@ -100,6 +111,12 @@ pub struct Map {
     pub symbol: Option<String>,
     /// How wide the symbol is drawn, in the map's units.
     pub size: u16,
+    /// A model in place of the picture: a `.glb` of the mod.
+    pub model: Option<String>,
+    /// The model's turn about up, in degrees, and the seconds one turn of
+    /// its own takes (0: it stands still).
+    pub model_turn: u16,
+    pub model_spin: u16,
     pub about: String,
     pub landings: Vec<LandingSpot>,
 }
@@ -186,6 +203,13 @@ pub struct Assets {
     pub party: Option<String>,
     /// The field and battle music of rooms that give none.
     pub music: Option<[u16; 2]>,
+    /// The world's own pictures (PNGs of the mod), each in place of what
+    /// it would borrow: the command menu's sheet, the talk window's sheet,
+    /// its icon in the journal and its icon on a save's card.
+    pub menu_picture: Option<String>,
+    pub window_picture: Option<String>,
+    pub journal_icon: Option<String>,
+    pub save_icon: Option<String>,
 }
 
 /// The worlds of the game with a friend of their own (03system `memt`).
@@ -258,6 +282,10 @@ fn read_assets(v: &Value) -> Result<Assets, Problem> {
         friend: world("friend")?,
         party,
         music,
+        menu_picture: picture_path(v.get("menu_picture"), "assets.menu_picture")?,
+        window_picture: picture_path(v.get("window_picture"), "assets.window_picture")?,
+        journal_icon: picture_path(v.get("journal_icon"), "assets.journal_icon")?,
+        save_icon: picture_path(v.get("save_icon"), "assets.save_icon")?,
     })
 }
 
@@ -391,7 +419,47 @@ fn read_map(v: &Value) -> Result<Map, Problem> {
         }
         Some(_) => return Err(problem("map.landings", "is not a list", "[ { \"room\": \"yard\" } ]")),
     }
-    Ok(Map { at, symbol: picture_path(v.get("symbol"), "map.symbol")?, size, about, landings })
+    let model = match v.get("model") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(p))
+            if !p.is_empty()
+                && !p.starts_with('/')
+                && !p.contains(['\\', ':'])
+                && !p.split('/').any(|part| part == ".." || part.is_empty())
+                && p.to_ascii_lowercase().ends_with(".glb") =>
+        {
+            Some(p.clone())
+        }
+        Some(_) => {
+            return Err(problem(
+                "map.model",
+                "is not a model of the mod",
+                "a .glb's path from the mod's folder, such as \"create/worlds/sky-port.glb\"",
+            ));
+        }
+    };
+    let whole = |key: &str, most: u64, expected: &str| -> Result<u16, Problem> {
+        match v.get(key) {
+            None | Some(Value::Null) => Ok(0),
+            Some(n) => n
+                .as_u64()
+                .filter(|n| *n <= most)
+                .map(|n| n as u16)
+                .ok_or_else(|| problem(&format!("map.{key}"), "is not a whole number", expected)),
+        }
+    };
+    let model_turn = whole("model_turn", 359, "degrees about up, from 0 to 359")?;
+    let model_spin = whole("model_spin", 600, "the seconds one turn takes, from 0 (still) to 600")?;
+    Ok(Map {
+        at,
+        symbol: picture_path(v.get("symbol"), "map.symbol")?,
+        size,
+        model,
+        model_turn,
+        model_spin,
+        about,
+        landings,
+    })
 }
 
 fn problem(field: &str, what: &str, expected: &str) -> Problem {
@@ -628,6 +696,14 @@ pub fn settle(world: &World, rooms: &[Facts], file: &dyn Fn(&str) -> Option<Vec<
             .map(std::sync::Arc::new)
     };
     let map = world.map.as_ref().map(|m| {
+        // A model that reads, and how tall it stands when it is drawn
+        // `size` wide (one that does not read leaves the picture).
+        let model = m.model.as_ref().and_then(|p| file(p)).and_then(|bytes| {
+            let (low, high) = model_bounds(&crate::import::read_gltf(&bytes).ok()?)?;
+            let wide = (high[0] - low[0]).max(high[2] - low[2]);
+            let tall = (high[1] - low[1]) / wide * f32::from(m.size);
+            (wide > 0.).then(|| (std::sync::Arc::new(bytes), tall.round().clamp(1., 60000.) as u16))
+        });
         let mut landings: Vec<data::worlds::Landing> = m
             .landings
             .iter()
@@ -667,16 +743,36 @@ pub fn settle(world: &World, rooms: &[Facts], file: &dyn Fn(&str) -> Option<Vec<
             at: m.at,
             picture: picture(&m.symbol),
             width: m.size,
+            model_tall: model.as_ref().map_or(0, |(_, tall)| *tall),
+            model: model.map(|(bytes, _)| bytes),
+            model_turn: m.model_turn,
+            model_spin: m.model_spin,
             landings,
             about: m.about.clone(),
         }
     });
+    // The world's own pictures: a sheet is read whole (the menu's and the
+    // window's are as large as the game's), an icon as any picture.
+    let sheet = |path: &Option<String>| {
+        path.as_ref()
+            .and_then(|p| file(p))
+            .and_then(|b| data::worlds::sheet_picture(&b))
+            .map(std::sync::Arc::new)
+    };
+    let a = &world.assets;
+    let own = data::worlds::Own {
+        menu: sheet(&a.menu_picture),
+        window: sheet(&a.window_picture),
+        journal: picture(&a.journal_icon),
+        save: picture(&a.save_icon),
+    };
     data::worlds::set(index, |m| {
         if let Some(n) = first {
             m.first = (n, 0);
         }
         m.back = back;
         m.map = map;
+        m.own = own;
     });
 }
 
@@ -765,6 +861,37 @@ pub fn facts(map: &str, recipe: Option<&Value>) -> Facts {
     out
 }
 
+/// The box a model's points lie in, as its file has them: its low and its
+/// high corner (None: it has no points).
+pub fn model_bounds(model: &crate::import::Imported) -> Option<([f32; 3], [f32; 3])> {
+    model.parts.iter().flat_map(|p| &p.positions).fold(None, |b, p| {
+        let (low, high) = b.unwrap_or((*p, *p));
+        Some((
+            [low[0].min(p[0]), low[1].min(p[1]), low[2].min(p[2])],
+            [high[0].max(p[0]), high[1].max(p[1]), high[2].max(p[2])],
+        ))
+    })
+}
+
+/// Which of the world's own pictures (`assets.menu_picture` and the like)
+/// are not in the mod, in plain words: the world shows what it borrows in
+/// their place. `has_file` says whether the mod has a file.
+pub fn check_own(world: &World, has_file: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let a = &world.assets;
+    [
+        (&a.menu_picture, "command menu's picture", "the borrowed menu"),
+        (&a.window_picture, "talk window's picture", "the borrowed window"),
+        (&a.journal_icon, "journal icon", "the borrowed world's icon"),
+        (&a.save_icon, "save card icon", "the borrowed world's icon"),
+    ]
+    .into_iter()
+    .filter_map(|(path, what, instead)| {
+        let p = path.as_ref().filter(|p| !has_file(p))?;
+        Some(format!("The world's {what}, {p}, is not in the mod: {instead} is shown."))
+    })
+    .collect()
+}
+
 /// What is wrong with the world's place on the world map, in plain words
 /// (none without a `map` block: the world is then reached through rooms
 /// only). `has_file` says whether the mod has a file.
@@ -777,6 +904,9 @@ pub fn check_map(world: &World, rooms: &[Facts], has_file: &dyn Fn(&str) -> bool
     let own = |f: &Facts| f.new && f.room.as_ref().map(|(w, _)| w.as_str()) == code;
     if let Some(p) = map.symbol.as_ref().filter(|p| !has_file(p)) {
         out.push(format!("The world map symbol's picture, {p}, is not in the mod: the test symbol is shown."));
+    }
+    if let Some(p) = map.model.as_ref().filter(|p| !has_file(p)) {
+        out.push(format!("The world map symbol's model, {p}, is not in the mod: the picture is shown."));
     }
     if map.landings.len() > LANDINGS_MOST {
         out.push(format!(

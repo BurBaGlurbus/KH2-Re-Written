@@ -225,6 +225,31 @@ struct Card {
     picture: Id,
     icon: Id,
     texts: Vec<Id>,
+    /// The made world of the save on the card, when it is one.
+    made: Option<u8>,
+}
+
+/// A made world's own icon on a save's card (`data::worlds::Own`): the
+/// host's sheet that holds it, in place of the icon of the world it borrows
+/// from, and where that icon lies on the menu's icon sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MadeIcon {
+    pub world: u8,
+    pub sheet: usize,
+    pub origin: [i32; 2],
+}
+
+/// Where on the menu's icon sheet the card icon of `world` lies (a made
+/// world's is the one of the world it borrows from): left, top, right and
+/// bottom in the sheet's own pixels.
+pub fn icon_rect(layout: &data::menu_layout::Layout, world: u8) -> Option<[i32; 4]> {
+    let seq = layout.sequences.get(2)?;
+    let group = WORLD_ICON[(data::worlds::base(world) as usize).min(18)];
+    if group >= seq.groups.len() {
+        return None;
+    }
+    let quads = seq.quads(&Player::new(seq, group), [0.; 2], &Modifiers::default());
+    quads.iter().map(|q| q.uv).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
 }
 
 /// What a host needs to draw the sprites.
@@ -730,6 +755,7 @@ impl FileMenu {
                 picture,
                 icon,
                 texts: Vec::new(),
+                made: None,
             });
         }
         self.list_start = usize::MAX;
@@ -776,6 +802,14 @@ impl FileMenu {
                 self.s2.kill(t);
             }
             let (bg, icon, texts) = self.card_content(slot, purpose);
+            self.cards[i].made = match self.menu.slots().get(slot) {
+                Some(Slot::Valid { summary: s, .. })
+                    if !s.background_flag && !s.final_flag && data::worlds::is_made(s.world) =>
+                {
+                    Some(s.world)
+                }
+                _ => None,
+            };
             let card = &self.cards[i];
             self.s1.set(seq1, card.picture, bg, None);
             self.s2.set(seq2, card.icon, icon, None);
@@ -953,6 +987,16 @@ impl FileMenu {
 
     /// This frame's art and text for the host to draw.
     pub fn draw(&self, menu: &Menu2ld, font: &crate::field_command_menu::Font) -> Draw {
+        self.draw_made(menu, font, &[])
+    }
+
+    /// `draw`, with the made worlds' own card icons the host holds.
+    pub fn draw_made(
+        &self,
+        menu: &Menu2ld,
+        font: &crate::field_command_menu::Font,
+        made: &[MadeIcon],
+    ) -> Draw {
         let layout = &menu.layout;
         let mut art = Vec::new();
         for b in menu_screen::draw(menu, &self.frame, [0, 0]) {
@@ -965,7 +1009,15 @@ impl FileMenu {
         sheets.push((Sheet::Art(0), self.digit_quads(seq0)));
         sheets.extend(self.place_quads(layout, font));
         sheets.extend(self.s0.draw_where(seq0, font, |p| p >= PRIO_ROWS));
-        sheets.extend(self.s2.draw(&layout.sequences[2], font));
+        sheets.extend(self.s2.draw_own(
+            &layout.sequences[2],
+            font,
+            |_| true,
+            |id| {
+                let world = self.cards.iter().find(|c| c.icon == id)?.made?;
+                made.iter().find(|m| m.world == world).map(|m| (m.sheet, m.origin))
+            },
+        ));
         sheets.extend(self.s3.draw(&self.dialog_seq, font));
         sheets.extend(self.s4.draw(&layout.sequences[2], font));
         Draw { art, sheets }

@@ -16,6 +16,25 @@ pub struct Sheet {
     pub texel_scale: u32,
 }
 
+impl Sheet {
+    /// The sheet painted anew with a made world's own picture
+    /// (`data::worlds::Own`): its shapes stay, its texture is the picture,
+    /// as it is when it is a whole number of times the sheet's size, else
+    /// made the size of the picture it stands for. False: the picture does
+    /// not read as one, and the sheet is as it was.
+    pub fn repaint(&mut self, picture: &data::worlds::Picture) -> bool {
+        let scale = self.texel_scale.max(1);
+        let base = [self.texture_size[0] / scale, self.texture_size[1] / scale];
+        let Some((painted, times)) = picture.fitted(base, scale) else {
+            return false;
+        };
+        self.texture_size = painted.size;
+        self.texture_rgba = painted.rgba;
+        self.texel_scale = times;
+        true
+    }
+}
+
 const IMGD: u16 = 24;
 const SEQD: u16 = 25;
 

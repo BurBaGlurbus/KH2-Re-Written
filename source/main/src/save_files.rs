@@ -437,9 +437,36 @@ pub struct Files {
     pub backend: FileBackend,
     pub ui: Option<file_menu::FileMenu>,
     pub last_slot: Option<usize>,
+    /// The made worlds' own card icons among `sheets` (after the menu's).
+    pub made_icons: Vec<file_menu::MadeIcon>,
 }
 
 impl Files {
+    /// The made worlds' own card icons (`data::worlds::Own`), each ready to
+    /// be a sheet after the menu's own: the world, where the icon it stands
+    /// for lies on the menu's icon sheet, the picture at that icon's size
+    /// and how many of its pixels one of the sheet's is. Asked before the
+    /// menu's pictures are taken for their sheets.
+    pub fn made_icon_pictures(&self) -> Vec<(u8, [i32; 2], data::worlds::Picture, f32)> {
+        // (The icons are the menu's image 2.)
+        let scale = self
+            .menu
+            .texture_for(2, 2)
+            .map_or(1, |(_, scale)| (scale.round() as u32).clamp(1, 8));
+        data::worlds::all_made()
+            .into_iter()
+            .filter_map(|made| {
+                let own = made.own.save.as_ref()?;
+                let [left, top, right, bottom] = file_menu::icon_rect(&self.menu.layout, made.index)?;
+                let size = [
+                    u32::try_from(right - left).ok()? * scale,
+                    u32::try_from(bottom - top).ok()? * scale,
+                ];
+                Some((made.index, [left, top], own.framed(size)?, scale as f32))
+            })
+            .collect()
+    }
+
     /// Loads `menu/us/save.2ld`, the menu texts and the place names.
     pub fn load(
         source: &ProbeSource,
@@ -494,6 +521,7 @@ impl Files {
             backend,
             ui: None,
             last_slot: None,
+            made_icons: Vec::new(),
         })
     }
 }

@@ -308,6 +308,21 @@ impl Sprites {
         font: &Font,
         keep: impl Fn(u32) -> bool,
     ) -> Vec<(Sheet, Vec<Quad>)> {
+        self.draw_own(seq, font, keep, |_| None)
+    }
+
+    /// `draw_where`, with a sheet of their own for some sprites: `own`
+    /// answers the sheet a sprite's art is drawn from in place of its own,
+    /// and where on the sprite's sheet that one's left top lies (the art's
+    /// texture rectangles are moved by it). [rewrite design: a made world's
+    /// own icon on a save's card]
+    pub fn draw_own(
+        &self,
+        seq: &Sequence,
+        font: &Font,
+        keep: impl Fn(u32) -> bool,
+        own: impl Fn(Id) -> Option<(usize, [i32; 2])>,
+    ) -> Vec<(Sheet, Vec<Quad>)> {
         let mut out = Vec::new();
         for i in self.order() {
             let s = &self.list[i];
@@ -319,7 +334,17 @@ impl Sprites {
             let m = self.modifiers(i);
             let b = self.resolved_base(id);
             let origin = [b[0] + s.offset[0], b[1] + s.offset[1]];
-            out.push((Sheet::Art(s.sheet), seq.quads(&s.player, origin, &m)));
+            let mut quads = seq.quads(&s.player, origin, &m);
+            let sheet = match own(id) {
+                Some((sheet, [left, top])) => {
+                    for q in &mut quads {
+                        q.uv = [q.uv[0] - left, q.uv[1] - top, q.uv[2] - left, q.uv[3] - top];
+                    }
+                    sheet
+                }
+                None => s.sheet,
+            };
+            out.push((Sheet::Art(sheet), quads));
             for t in s.text.iter().chain(s.after.iter()) {
                 let q = Self::text_draw(seq, s, &m, b, t, font);
                 out.push((Sheet::Font, q.glyphs));

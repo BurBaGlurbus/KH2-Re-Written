@@ -109,6 +109,17 @@ pub struct MapSpot {
     /// drawn, in the map's units.
     pub picture: Option<std::sync::Arc<Picture>>,
     pub width: u16,
+    /// A model of the mod's that stands as the symbol in place of the
+    /// picture (a `.glb`'s bytes), drawn `width` wide. The picture stays
+    /// the world's on the landing menu.
+    pub model: Option<std::sync::Arc<Vec<u8>>>,
+    /// How tall the model stands when it is drawn `width` wide, in the
+    /// map's units.
+    pub model_tall: u16,
+    /// How the model is turned about up, in degrees, and the seconds one
+    /// turn of its own takes (0: it stands still).
+    pub model_turn: u16,
+    pub model_spin: u16,
     /// Where a landing puts Sora, the first first on the menu. Empty: the
     /// world's first room.
     pub landings: Vec<Landing>,
@@ -131,11 +142,133 @@ pub const MAP_REACH: i32 = 16000;
 /// smaller as it is read).
 const PICTURE_SIDE: u32 = 512;
 
+/// The most pixels a side of a mod's sheet keeps (a command menu's or a
+/// talk window's picture: the game's own are up to 2048 a side).
+const SHEET_SIDE: u32 = 4096;
+
 /// A mod's picture file (a PNG), read: None when it is not a picture.
 pub fn picture(bytes: &[u8]) -> Option<Picture> {
+    picture_within(bytes, PICTURE_SIDE)
+}
+
+/// A mod's picture of a sheet of the game's (a command menu's, a talk
+/// window's), read whole: [`Picture::fitted`] sizes it to the sheet.
+pub fn sheet_picture(bytes: &[u8]) -> Option<Picture> {
+    picture_within(bytes, SHEET_SIDE)
+}
+
+impl Picture {
+    /// The picture as a sheet of the game's `base` pixels (its size before
+    /// the HD picture's `scale`): as it is when it is a whole number of
+    /// times the sheet's size, else made the HD picture's size. Answers the
+    /// picture and how many of its pixels one of the sheet's is.
+    pub fn fitted(&self, base: [u32; 2], scale: u32) -> Option<(Picture, u32)> {
+        if base[0] == 0 || base[1] == 0 || scale == 0 {
+            return None;
+        }
+        let times = self.size[0] / base[0];
+        if times > 0 && self.size == [base[0] * times, base[1] * times] {
+            return Some((self.clone(), times));
+        }
+        let image = image::RgbaImage::from_raw(self.size[0], self.size[1], self.rgba.clone())?;
+        let size = [base[0] * scale, base[1] * scale];
+        let image = image::imageops::resize(&image, size[0], size[1], image::imageops::FilterType::Triangle);
+        Some((Picture { size, rgba: image.into_raw() }, scale))
+    }
+
+    /// The picture made `size` pixels, whatever its own shape (an icon in
+    /// the place of one of the game's).
+    pub fn sized(&self, size: [u32; 2]) -> Option<Picture> {
+        if size[0] == 0 || size[1] == 0 {
+            return None;
+        }
+        if self.size == size {
+            return Some(self.clone());
+        }
+        let image = image::RgbaImage::from_raw(self.size[0], self.size[1], self.rgba.clone())?;
+        let image = image::imageops::resize(&image, size[0], size[1], image::imageops::FilterType::Triangle);
+        Some(Picture { size, rgba: image.into_raw() })
+    }
+
+    /// The picture in a frame of `size` pixels with its own shape kept: as
+    /// large as fits, in the middle, see-through beside it (an icon of any
+    /// shape in the place of one of the game's).
+    pub fn framed(&self, size: [u32; 2]) -> Option<Picture> {
+        if size[0] == 0 || size[1] == 0 || self.size[0] == 0 || self.size[1] == 0 {
+            return None;
+        }
+        let times = (size[0] as f32 / self.size[0] as f32).min(size[1] as f32 / self.size[1] as f32);
+        let inner = [
+            ((self.size[0] as f32 * times).round() as u32).clamp(1, size[0]),
+            ((self.size[1] as f32 * times).round() as u32).clamp(1, size[1]),
+        ];
+        if inner == size {
+            return self.sized(size);
+        }
+        let small = self.sized(inner)?;
+        let mut rgba = vec![0u8; size[0] as usize * size[1] as usize * 4];
+        let (left, top) = (((size[0] - inner[0]) / 2) as usize, ((size[1] - inner[1]) / 2) as usize);
+        let row = inner[0] as usize * 4;
+        for y in 0..inner[1] as usize {
+            let to = ((top + y) * size[0] as usize + left) * 4;
+            rgba[to..to + row].copy_from_slice(&small.rgba[y * row..(y + 1) * row]);
+        }
+        Some(Picture { size, rgba }.bled())
+    }
+
+    /// The picture with the colour of its see-through pixels taken from
+    /// the pixels beside them, so that a soft edge drawn blended takes no
+    /// dark rim from them.
+    pub fn bled(&self) -> Picture {
+        let (w, h) = (self.size[0] as usize, self.size[1] as usize);
+        let mut rgba = self.rgba.clone();
+        let mut known: Vec<bool> = rgba.chunks_exact(4).map(|p| p[3] > 0).collect();
+        for _ in 0..8 {
+            let mut next = known.clone();
+            let mut changed = false;
+            for y in 0..h {
+                for x in 0..w {
+                    let at = y * w + x;
+                    if known[at] {
+                        continue;
+                    }
+                    let mut sum = [0u32; 3];
+                    let mut count = 0u32;
+                    for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                        let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                        if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                            continue;
+                        }
+                        let n = ny as usize * w + nx as usize;
+                        if known[n] {
+                            for k in 0..3 {
+                                sum[k] += u32::from(rgba[n * 4 + k]);
+                            }
+                            count += 1;
+                        }
+                    }
+                    if count > 0 {
+                        for k in 0..3 {
+                            rgba[at * 4 + k] = (sum[k] / count) as u8;
+                        }
+                        next[at] = true;
+                        changed = true;
+                    }
+                }
+            }
+            known = next;
+            if !changed {
+                break;
+            }
+        }
+        Picture { size: self.size, rgba }
+    }
+}
+
+fn picture_within(bytes: &[u8], side: u32) -> Option<Picture> {
     let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).ok()?;
-    let image = if image.width().max(image.height()) > PICTURE_SIDE {
-        image.resize(PICTURE_SIDE, PICTURE_SIDE, image::imageops::FilterType::Triangle)
+    let image = if image.width().max(image.height()) > side {
+        image.resize(side, side, image::imageops::FilterType::Triangle)
     } else {
         image
     };
@@ -255,6 +388,24 @@ pub struct Made {
     /// Its page in Jiminy's Journal (None: it has none; its chests are
     /// listed all the same).
     pub journal: Option<Journal>,
+    /// The pictures of its own that stand where it would borrow.
+    pub own: Own,
+}
+
+/// A made world's own pictures, each in place of what it would take from a
+/// world of the game (None: it borrows, as [`Assets`] says).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Own {
+    /// The command menu's picture: the sheet of the menu it borrows,
+    /// painted anew (the menu's shapes stay that menu's).
+    pub menu: Option<std::sync::Arc<Picture>>,
+    /// The talk window's picture: the sheet of the window it borrows,
+    /// painted anew.
+    pub window: Option<std::sync::Arc<Picture>>,
+    /// Its icon on the journal's page of worlds.
+    pub journal: Option<std::sync::Arc<Picture>>,
+    /// Its icon on a save's card.
+    pub save: Option<std::sync::Arc<Picture>>,
 }
 
 /// What of a world of the game a made world can take, each on its own.
@@ -336,6 +487,7 @@ pub fn register(id: &str, name: &str) -> Option<u8> {
         map: None,
         assets: Assets::default(),
         journal: None,
+        own: Own::default(),
     });
     Some(index)
 }

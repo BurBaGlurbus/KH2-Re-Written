@@ -88,6 +88,11 @@ pub struct FogExt {
     /// never runs but whose registers slowed every fragment (T713: the
     /// opaque pass about 30% faster, the same colours).
     pub unlit: bool,
+    /// A blended draw that covers the glow behind it as far as it covers
+    /// the frame (`glow::cover_alpha`): a picture with soft edges that is
+    /// to stand in front of a glowing sky as an opaque thing does. [rewrite
+    /// design: a made world's symbol on the world map]
+    pub covers_glow: bool,
 }
 
 /// [`FogExt`]'s part of the pipeline key.
@@ -95,6 +100,7 @@ pub struct FogExt {
 pub struct FogKey {
     unlit: bool,
     stealth: bool,
+    covers_glow: bool,
 }
 
 impl From<&FogExt> for FogKey {
@@ -102,6 +108,7 @@ impl From<&FogExt> for FogKey {
         FogKey {
             unlit: ext.unlit,
             stealth: ext.stealth.w > 0.5,
+            covers_glow: ext.covers_glow,
         }
     }
 }
@@ -187,6 +194,8 @@ impl MaterialExtension for FogExt {
                 if let Some(fragment) = descriptor.fragment.as_mut() {
                     fragment.shader_defs.push("GLOW_STENCIL".into());
                 }
+            } else if key.bind_group_data.covers_glow {
+                crate::glow::cover_alpha(descriptor);
             } else {
                 crate::glow::keep_alpha(descriptor);
             }
@@ -213,6 +222,7 @@ impl FogExt {
                     tint: Vec4::ZERO,
                     stealth: Vec4::ZERO,
                     unlit: false,
+                    covers_glow: false,
                 }
             }
             None => FogExt::default(),

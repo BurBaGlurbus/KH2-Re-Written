@@ -141,6 +141,9 @@ pub struct JournalSheets {
     pub book: usize,
     pub curtain: usize,
     pub worlds: Vec<usize>,
+    /// Made worlds with a journal icon of their own (`data::worlds::Own`):
+    /// which of `worlds` each one's is (they follow the game's).
+    pub made_worlds: Vec<(u8, usize)>,
     pub tops: HashMap<String, Vec<usize>>,
     /// jmface_<code>.2ld faces by journal world, photos by `albu` row
     /// (loaded when the journal asks).
@@ -397,7 +400,18 @@ pub fn upload_camp_sheets(c: &mut CampRes, frame: &mut Ui2dFrame, images: &mut A
             t.texel_scale = k;
             s.curtain = add(t);
         }
+        // (The size of the game's icons, for the made worlds' own.)
+        let icon = j.world_icons.first().map(|t| (t.size, t.texel_scale));
         s.worlds = j.world_icons.iter_mut().map(&mut add).collect();
+        s.made_worlds.clear();
+        if let Some((size, texel_scale)) = icon {
+            for made in ::data::worlds::all_made() {
+                if let Some(p) = made.own.journal.as_ref().and_then(|p| p.framed(size)) {
+                    s.made_worlds.push((made.index, s.worlds.len()));
+                    s.worlds.push(add(&mut menu_screen::Texture { rgba: p.rgba, size, texel_scale }));
+                }
+            }
+        }
         for (code, t) in &mut j.tops {
             s.tops
                 .insert(code.clone(), t.iter_mut().map(&mut add).collect());
@@ -1877,6 +1891,7 @@ pub fn journal_data(
         texts: j.texts.clone(),
         tops: j.tops.iter().map(|(code, _)| code.clone()).collect(),
         world_icons: !j.world_icons.is_empty(),
+        made_icons: c.journal_sheets.made_worlds.clone(),
         chars: j.chars.clone(),
         kills: j
             .char_keys
@@ -2071,11 +2086,19 @@ pub fn save_menu_tick(
                 )
             }) {
                 Ok(mut f) => {
+                    let own = f.made_icon_pictures();
                     for k in 0..f.menu.image_sizes.len() {
                         if let Some(t) = f.menu.replacements[k].take() {
                             f.sheets
                                 .push(frame.add_sheet(images, t.rgba, t.size, t.texel_scale));
                         }
+                    }
+                    // (Made worlds' own card icons, after the menu's pictures.)
+                    for (world, origin, picture, scale) in own {
+                        let sheet = f.sheets.len();
+                        f.sheets
+                            .push(frame.add_sheet(images, picture.rgba, picture.size, scale));
+                        f.made_icons.push(visual::file_menu::MadeIcon { world, sheet, origin });
                     }
                     c.files = Some(f);
                 }
@@ -2212,7 +2235,7 @@ pub fn camp_present(
     if let Some(f) = &c.files
         && let Some(ui) = &f.ui
     {
-        let d = ui.draw(&f.menu, &font);
+        let d = ui.draw_made(&f.menu, &font, &f.made_icons);
         for (image, quads) in d.art {
             if let Some(&sheet) = f.sheets.get(image) {
                 frame.draws.push((sheet, quads));

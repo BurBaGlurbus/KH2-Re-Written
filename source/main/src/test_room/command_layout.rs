@@ -48,6 +48,7 @@ pub fn follow(
     hud: Option<ResMut<Hud>>,
     settings: Option<Res<settings_room::SettingsRes>>,
     mut library: Local<Option<Library>>,
+    mut painted: Local<Option<u8>>,
 ) {
     let Some(mut hud) = hud else { return };
     let Some(m) = hud.menu.as_mut() else { return };
@@ -75,13 +76,24 @@ pub fn follow(
     let name = area
         .source
         .command_layout(world, number, &m.language, false);
-    if m.layout.as_deref() == Some(name.as_str()) {
+    // (A made world's own picture of the menu: the menu it borrows, painted
+    // anew. Two worlds can borrow one menu, so the picture is followed too.)
+    let own = data::worlds::made(world).and_then(|made| made.own.menu.map(|p| (made.index, p)));
+    let wanted = own.as_ref().map(|(index, _)| *index);
+    if m.layout.as_deref() == Some(name.as_str()) && *painted == wanted {
         return;
     }
-    let sheet = match area.source.find(&name) {
+    let mut sheet = match area.source.find(&name) {
         Some((found, source)) => load(source, &found),
         None => Err("not installed".into()),
     };
+    if let (Ok(sheet), Some((index, picture))) = (sheet.as_mut(), own.as_ref()) {
+        let on = sheet.repaint(picture);
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"command_menu_picture","tick":tick,
+            "world":index,"on":on,"size":sheet.texture_size,"scale":sheet.texel_scale}));
+    }
+    *painted = wanted;
     install(&mut game, m, name, sheet);
     hud.updated = true;
 }

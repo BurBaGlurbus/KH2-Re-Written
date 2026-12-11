@@ -24,6 +24,10 @@ const REACH: f32 = 1100.;
 pub(super) struct MadeSymbol {
     actor: usize,
     lift: f32,
+    /// A model's turn about up, in radians, and the seconds one turn of
+    /// its own takes (0: it stands still). None: a picture, which is
+    /// turned to the camera.
+    turn: Option<(f32, f32)>,
 }
 
 /// The game's own worlds on the map, from the map's script
@@ -125,6 +129,9 @@ pub(super) fn wrapped(words: &str, width: usize, lines: usize) -> String {
 /// How wide and tall a made symbol's picture is drawn, in the map's units.
 fn drawn_size(spot: &data::worlds::MapSpot) -> [f32; 2] {
     let width = f32::from(spot.width);
+    if spot.model.is_some() {
+        return [width, f32::from(spot.model_tall)];
+    }
     let [w, h] = spot.picture.as_ref().map_or([1, 1], |p| p.size);
     [width, width * h as f32 / w.max(1) as f32]
 }
@@ -253,14 +260,52 @@ pub(super) fn spawn(
     images: &mut Assets<Image>,
 ) {
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-    use visual::area_fog::AddFogged;
     let mut test: Option<Handle<Image>> = None;
     for (i, a) in wm.actors.iter().enumerate() {
         let Kind::Symbol(entry) = a.kind else { continue };
         let Some(spot) = data::worlds::made(entry.world).and_then(|m| m.map) else {
             continue;
         };
+        // A model of the mod's stands in the picture's place: as wide as the
+        // symbol, its middle where the picture's would be, turned as its
+        // recipe says.
+        if let Some(model) = spot.model.as_ref().and_then(|b| creator::import::read_gltf(b).ok())
+            && let Some((low, high)) = creator::world::model_bounds(&model)
+        {
+            let wide = (high[0] - low[0]).max(high[2] - low[2]).max(1e-3);
+            let scale = f32::from(spot.width) / wide;
+            let holder = commands
+                .spawn((
+                    ChildOf(root),
+                    Transform::default(),
+                    Visibility::Hidden,
+                    MadeSymbol {
+                        actor: i,
+                        lift: lift(&spot),
+                        turn: Some((f32::from(spot.model_turn).to_radians(), f32::from(spot.model_spin))),
+                    },
+                ))
+                .id();
+            crate::imported_model::spawn(
+                commands,
+                &model,
+                &crate::imported_model::Placement {
+                    scale,
+                    rotate: [0.; 3],
+                    offset: std::array::from_fn(|k| -(low[k] + high[k]) * 0.5 * scale),
+                },
+                holder,
+                None,
+                meshes,
+                materials,
+                images,
+            );
+            continue;
+        }
         let mut upload = |p: &data::worlds::Picture| {
+            // (The colour of its see-through pixels comes from the ones
+            // beside them: a soft edge takes no dark rim.)
+            let p = &p.bled();
             let mut image = Image::new(
                 Extent3d {
                     width: p.size[0],
@@ -282,24 +327,31 @@ pub(super) fn spawn(
                 .clone(),
         };
         let [width, height] = drawn_size(&spot);
+        // Blended, so that its edges stay as soft as the picture has them,
+        // and covering the glow of the sky behind it as far as it covers
+        // the sky (`visual::glow::cover_alpha`): a plain blended draw would
+        // take that glow over all of it.
+        let mut soft = visual::area_fog::material(
+            StandardMaterial {
+                base_color_texture: Some(picture),
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                cull_mode: None,
+                ..default()
+            },
+            false,
+        );
+        soft.extension.covers_glow = true;
         commands.spawn((
             ChildOf(root),
             Mesh3d(meshes.add(Rectangle::new(width, height))),
-            MeshMaterial3d(materials.add_plain(StandardMaterial {
-                base_color_texture: Some(picture),
-                unlit: true,
-                // Cut out, not blended: an opaque draw has no glow of its
-                // own (`visual::glow`), where a blended one would take the
-                // glow of the sky behind it.
-                alpha_mode: AlphaMode::Mask(0.5),
-                cull_mode: None,
-                ..default()
-            })),
+            MeshMaterial3d(materials.add(soft)),
             Transform::default(),
             Visibility::Hidden,
             MadeSymbol {
                 actor: i,
                 lift: lift(&spot),
+                turn: None,
             },
         ));
     }
@@ -308,6 +360,7 @@ pub(super) fn spawn(
 /// Each made symbol's picture at its actor's place, turned to the camera.
 pub(super) fn present_made(
     wm: Res<WorldMap>,
+    time: Res<Time>,
     cameras: Query<&Transform, (With<MapCamera>, Without<MadeSymbol>)>,
     mut symbols: Query<(&MadeSymbol, &mut Transform, &mut Visibility)>,
 ) {
@@ -317,8 +370,16 @@ pub(super) fn present_made(
     for (symbol, mut transform, mut visibility) in &mut symbols {
         let a = &wm.actors[symbol.actor];
         let p = a.position;
+        let rotation = match symbol.turn {
+            // (A model stands as it is turned, and turns on if it spins.)
+            Some((turn, spin)) => {
+                let spun = if spin > 0. { time.elapsed_secs() / spin * std::f32::consts::TAU } else { 0. };
+                Quat::from_rotation_y(turn + spun)
+            }
+            None => camera.rotation,
+        };
         *transform = Transform::from_translation(present::to_scene([p[0], p[1] - symbol.lift, p[2]]))
-            .with_rotation(camera.rotation);
+            .with_rotation(rotation);
         let want = if a.drawn {
             Visibility::Inherited
         } else {

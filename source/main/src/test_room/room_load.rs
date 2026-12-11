@@ -1018,6 +1018,12 @@ fn area_talk(
                     sheet_of(data::worlds::code_or_zz(of))?
                 }
             };
+            // (A made world's own picture of the window: the window it
+            // borrows, painted anew.)
+            let mut sheet = sheet;
+            if let Some(picture) = data::worlds::made(area.world).and_then(|m| m.own.window) {
+                sheet.repaint(&picture);
+            }
             let mut font = hud::load_font(
                 source,
                 (fm.0.as_str(), fm.1, fm.2),

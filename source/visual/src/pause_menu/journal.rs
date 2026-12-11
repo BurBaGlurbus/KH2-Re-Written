@@ -289,6 +289,9 @@ pub struct JournalData {
     pub tops: Vec<String>,
     /// Whether jm_world.2ld is there (else no world icons).
     pub world_icons: bool,
+    /// Made worlds with an icon of their own: the world and which of the
+    /// world images it is (the caller's, after the game's).
+    pub made_icons: Vec<(u8, usize)>,
     /// jiminy.bar `char`, `diag` and `albu`.
     pub chars: Vec<Char>,
     /// By `char` row: its kill counter (FUN_1403444a0), and the reaction
@@ -1450,12 +1453,20 @@ impl Journal {
         if self.data.world_icons {
             for (k, &row) in self.cells.clone().iter().enumerate() {
                 let w = &self.data.worlds[row];
-                // (A made world shows the icon of the world it borrows
-                // from; the locked image where that world has none.)
+                // (A made world shows its own icon, else the icon of the
+                // world it borrows from; the locked image where that world
+                // has none.)
                 let image = match data::journal_table::game_world_of_made(w.world as i32) {
-                    Some(made) => {
-                        usize::try_from(data::journal_table::journal_world(data::worlds::base(made))).unwrap_or(16)
-                    }
+                    Some(made) => self
+                        .data
+                        .made_icons
+                        .iter()
+                        .find(|(world, _)| *world == made)
+                        .map(|(_, image)| *image)
+                        .unwrap_or_else(|| {
+                            usize::try_from(data::journal_table::journal_world(data::worlds::base(made)))
+                                .unwrap_or(16)
+                        }),
                     None if self.flag(w.unlock) => w.world as usize,
                     None => 16,
                 };
