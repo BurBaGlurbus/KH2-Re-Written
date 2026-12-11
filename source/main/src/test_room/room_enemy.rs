@@ -1480,9 +1480,11 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
     } = game;
     let Some(rt) = enemy.as_mut() else { return };
     // The unattended run's test blows (not with another player: that
-    // Sora's hits are the test there).
+    // Sora's hits are the test there; not on the Light Cycle, where a blow
+    // turns the rider off the lane into a wall).
     let debug_blow = std::mem::take(debug_blow)
         || (autoplay.is_some()
+            && player.cycle_tuning.is_none()
             && !*enemy_battle_tour
             && !*sephiroth_tour
             && !*magic_tour

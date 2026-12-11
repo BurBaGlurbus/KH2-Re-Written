@@ -51,8 +51,9 @@ static TURNS_TAKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUs
 /// FUN_14040c640 for one frame, after the zones asked (FUN_14040c550). A
 /// taken side is the rider's obj+0xe18, which TRPLAYER slot 4 turns by.
 ///
-/// `KH2RW_CYCLE_TURN=left|right[,left|right...]` [Test] takes each offered
+/// `KH2RW_CYCLE_TURN=left|right|arrow[,...]` [Test] takes each offered
 /// turn that way: the nth turn the nth entry, the last entry after that.
+/// `arrow` takes the side the prompt offers (left when it offers both).
 pub fn prompt_tick(game: &mut Game) {
     if game.sora.player.cycle_tuning.is_none() {
         game.world_signals.cycle_prompt = Default::default();
@@ -74,6 +75,8 @@ pub fn prompt_tick(game: &mut Game) {
         match pick {
             Some("left") => left = true,
             Some("right") => right = true,
+            Some("arrow") if mask == 2 => right = true,
+            Some("arrow") => left = true,
             _ => {}
         }
     }

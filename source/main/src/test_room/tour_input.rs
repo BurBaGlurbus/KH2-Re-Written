@@ -172,6 +172,12 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
             let (mut stick, jump, attack) = autoplay_input(tick);
             stick.x = x;
             (stick, jump, attack)
+        } else if visual::env::is_set("KH2RW_CYCLE_TURN") {
+            // `KH2RW_CYCLE_TURN` [Test] runs keep the stick centred and do
+            // not jump: the autoplay's walk before the rider mounts (a kit
+            // still on its way) turns him off the lane.
+            let (_, _, attack) = autoplay_input(tick);
+            (cycle_goal_stick(game), false, attack)
         } else {
             autoplay_input(tick)
         }
@@ -356,6 +362,31 @@ pub fn casts(
         menu_item = party_items_tour::use_slot(tick).or(menu_item);
     }
     (cast, menu_item)
+}
+
+/// `KH2RW_CYCLE_GOAL=<x>:<z>` [Test]: on the Light Cycle, while the room
+/// point (x, z) lies ahead within 8000 units and within 1500 to a side, the
+/// stick leans toward it (a goal zone narrower than the lane). Not a rule of
+/// the original.
+fn cycle_goal_stick(game: &Game) -> Vec2 {
+    let goal = visual::env::var("KH2RW_CYCLE_GOAL").and_then(|v| {
+        let (x, z) = v.split_once(':')?;
+        Some(Vec3::new(
+            x.trim().parse().ok()?,
+            0.,
+            z.trim().parse().ok()?,
+        ))
+    });
+    let Some(goal) = goal.filter(|_| game.sora.player.cycle_tuning.is_some()) else {
+        return Vec2::ZERO;
+    };
+    let p = Vec3::from_array(game.sora.player.position) * Vec3::new(1., 0., 1.);
+    // Local +x is Sora's left; the stick's -x leans left.
+    let l = Quat::from_rotation_y(game.sora.player.yaw).inverse() * (goal - p);
+    if l.z <= 0. || l.z > 8000. || l.x.abs() > 1500. || l.x.abs() < 40. {
+        return Vec2::ZERO;
+    }
+    Vec2::new(-(l.x / 300.).clamp(-1., 1.), 0.)
 }
 
 /// [Test] A rider is in the Light Cycle swing's reach this tick

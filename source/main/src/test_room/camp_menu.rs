@@ -580,11 +580,13 @@ pub fn camp_tick(params: CampTickParams) {
             || game.outfit_tour.is_some()
             || minigames.holds_sora(&pooh)
             || mickey::tour()
+            || game.sora.player.cycle_tuning.is_some()
         {
             // The magic, Sephiroth, enemy combat and outfit tours never open the
             // camp (the enemy roster runs past the camp check's ticks), nor does
             // a run a course minigame drives, nor King Mickey's tour (its
-            // light runs past them).
+            // light runs past them), nor a Light Cycle ride (the menu's pause
+            // would hold a long race past the run's end).
             0
         } else if game.versus {
             // A screen's script's keys.
