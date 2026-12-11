@@ -916,6 +916,9 @@ pub struct Journal {
     /// First list entry shown by the 10-row file lists (the hand follows
     /// the row `cursor − scroll`).
     scroll: usize,
+    /// The first world the world grid shows (rewrite: more worlds than its
+    /// 18 cells, the worlds mods made among them, scroll by rows).
+    worlds_from: usize,
     chars: characters::Page,
     album: album::Page,
     puzzle: puzzles::Page,
@@ -1027,6 +1030,7 @@ impl Journal {
             synthesis: synthesis::Page::default(),
             treasure: treasure::Page::default(),
             scroll: 0,
+            worlds_from: 0,
             chars: characters::Page::default(),
             album: album::Page::default(),
             cache: JournalCache::default(),
@@ -1334,6 +1338,7 @@ impl Journal {
         self.list = MenuList::default();
         self.list.mask = 0x73;
         self.scroll = 0;
+        self.worlds_from = 0;
         self.grid = None;
         self.cells.clear();
         self.options.clear();
@@ -1438,20 +1443,77 @@ impl Journal {
                 self.cells.push(k);
             }
         }
-        // (The worlds mods added that have a page, after the game's, as far
-        // as the grid has cells.)
+        // (The worlds mods added that have a page, after the game's. More
+        // worlds than the grid's 18 cells scroll by rows, as the game's
+        // item grids do: `show_worlds`.)
         for (k, w) in self.data.worlds.iter().enumerate() {
-            if w.world >= data::journal_table::MADE_WORLD && self.flag(w.unlock) && self.cells.len() < 0x12 {
+            if w.world >= data::journal_table::MADE_WORLD && self.flag(w.unlock) {
                 self.cells.push(k);
             }
         }
         let n = self.cells.len();
-        for &r in rows.iter().take(n) {
-            self.sprites.set(seq, r, CELL, None);
+        // The cursor on the journal world (Collection when none).
+        let target = if self.world < 0 { 0x0f } else { self.world };
+        let mut cursor = None;
+        let mut count = 0;
+        if data::journal_table::game_world_of_made(target).is_some() {
+            cursor = self.cells.iter().position(|&k| self.data.worlds[k].world as i32 == target);
+        }
+        for w in self.data.worlds.iter().filter(|_| cursor.is_none()) {
+            if w.world < 0x14 && (self.flag(w.unlock) || show_all) {
+                if w.world as i32 == target {
+                    cursor = Some(count);
+                    break;
+                }
+                count += 1;
+            }
+        }
+        let at = cursor.unwrap_or(0).min(n.saturating_sub(1));
+        // (Scrolled so far that the cursor's row is the grid's last.)
+        let from = if n > rows.len() { (at / 6).saturating_sub(2) * 6 } else { 0 };
+        self.list = MenuList::new(rows, at - from);
+        self.list.cursor = at - from;
+        self.list.mask = 0x7f | 0x3000;
+        self.grid = Some(Grid {
+            cursor: (at - from) as i32,
+            scroll: from as i32,
+            created: 0x12,
+            cols: 6,
+            rows_visible: 3,
+            wrap_rows: true,
+            wrap_cols: true,
+        });
+        self.show_worlds(layout);
+    }
+
+    /// The world grid's cells from the grid's scroll on: which are shown,
+    /// their icons and where they stand. (FUN_140326b60's second half and
+    /// FUN_140326380(0), once for the 18 worlds a page holds; rewrite: again
+    /// whenever the rows scroll.)
+    fn show_worlds(&mut self, layout: &Layout) {
+        let seq = &layout.sequences[SEQUENCE];
+        let rows = self.list.rows.clone();
+        let from = self.grid.as_ref().map_or(0, |g| g.scroll.max(0) as usize);
+        self.worlds_from = from;
+        let n = self.cells.len().saturating_sub(from).min(rows.len());
+        self.list.total = n;
+        self.list.cursor = self.list.cursor.min(n.saturating_sub(1));
+        for (k, &r) in rows.iter().enumerate() {
+            let group = self.sprites.get(r).player.group;
+            if k < n && group == GRID_ROW {
+                self.sprites.set(seq, r, CELL, None);
+            } else if k >= n && group != GRID_ROW {
+                self.sprites.set(seq, r, GRID_ROW, None);
+            }
         }
         // FUN_140326380(0): the icons (locked worlds show image 16).
+        for p in &mut self.pictures {
+            if p.sequence == SEQ_ICON && rows.contains(&p.parent) {
+                p.dead = true;
+            }
+        }
         if self.data.world_icons {
-            for (k, &row) in self.cells.clone().iter().enumerate() {
+            for (k, &row) in self.cells.clone().iter().skip(from).take(n).enumerate() {
                 let w = &self.data.worlds[row];
                 // (A made world shows its own icon, else the icon of the
                 // world it borrows from; the locked image where that world
@@ -1482,44 +1544,17 @@ impl Journal {
                 });
             }
         }
-        // The cursor on the journal world (Collection when none).
-        let target = if self.world < 0 { 0x0f } else { self.world };
-        let mut cursor = None;
-        let mut count = 0;
-        if data::journal_table::game_world_of_made(target).is_some() {
-            cursor = self.cells.iter().position(|&k| self.data.worlds[k].world as i32 == target);
-        }
-        for w in self.data.worlds.iter().filter(|_| cursor.is_none()) {
-            if w.world < 0x14 && (self.flag(w.unlock) || show_all) {
-                if w.world as i32 == target {
-                    cursor = Some(count);
-                    break;
-                }
-                count += 1;
-            }
-        }
-        self.list = MenuList::new(rows.clone(), cursor.unwrap_or(0));
-        self.list.total = n;
-        self.list.cursor = cursor.unwrap_or(0).min(n.saturating_sub(1));
-        self.list.mask = 0x7f | 0x3000;
-        self.grid = Some(Grid {
-            cursor: self.list.cursor as i32,
-            scroll: 0,
-            created: 0x12,
-            cols: 6,
-            rows_visible: 3,
-            wrap_rows: true,
-            wrap_cols: true,
-        });
         // Cell offsets: rows of 6 centred, the last row on its own count.
+        // (Scrolled, the grid's three rows stay where a full page has them.)
         if n > 0 {
             let row_pitch = seq.groups[CELL].ui_padding;
             let col_pitch = seq.groups[CELL].text_position_x;
             let n = n as i32;
             let per_row = n.min(6);
             let lines = n / 6 + i32::from(n % 6 != 0);
+            let stand = if self.cells.len() > rows.len() { 3 } else { lines };
             let mut x0 = -((per_row - 1) * col_pitch) / 2;
-            let mut y = -((lines - 1) * row_pitch) / 2;
+            let mut y = -((stand - 1) * row_pitch) / 2;
             for line in 0..lines {
                 let first = line * 6;
                 if n < first + 6 {
@@ -1558,7 +1593,7 @@ impl Journal {
     /// it is only listed by the show-all flag). With no cell nothing is set
     /// [unresolved: the exe reads row −1].
     fn world_title(&mut self) {
-        let Some(&row) = self.cells.get(self.list.cursor) else {
+        let Some(&row) = self.cells.get(self.worlds_from + self.list.cursor) else {
             return;
         };
         let w = &self.data.worlds[row];
@@ -1728,17 +1763,24 @@ impl Journal {
         use bits::{CANCEL, DECIDE, L1, R1, START};
         let before = self.list.cursor;
         let n = self.list.total;
+        let mut scrolled = false;
         if let Some(g) = self.grid.as_mut() {
+            // (The world grid steps over every world, the ones scrolled out
+            // of its cells too; `select_world` shows the rows it scrolls to.)
+            let all = if self.state == SELECT_WORLD { self.cells.len().max(n) } else { n };
+            let from = g.scroll;
             g.cursor = before as i32;
-            g.step(n as i32, pad, self.list.mask);
-            self.list.cursor = (g.cursor.max(0) as usize).min(n.saturating_sub(1));
+            g.step(all as i32, pad, self.list.mask);
+            scrolled = g.scroll != from;
+            let shown = if scrolled { all.saturating_sub(g.scroll.max(0) as usize).min(self.list.rows.len()) } else { n };
+            self.list.cursor = (g.cursor.max(0) as usize).min(shown.saturating_sub(1));
         } else {
             let mask = self.list.mask;
             self.list.mask &= 0x3;
             self.list.input(pad);
             self.list.mask = mask;
         }
-        if self.list.cursor != before {
+        if self.list.cursor != before || scrolled {
             return (In::None, true);
         }
         let m = self.list.mask;
@@ -1893,6 +1935,9 @@ impl Journal {
     fn select_world(&mut self, layout: &Layout, pad: &Pad, sounds: &mut Vec<u32>) -> bool {
         let seq = &layout.sequences[SEQUENCE];
         let (input, moved) = self.input(pad);
+        if self.grid.as_ref().is_some_and(|g| g.scroll.max(0) as usize != self.worlds_from) {
+            self.show_worlds(layout);
+        }
         if self.substate == 2 {
             self.leave(layout, input, moved, false);
             return false;
@@ -1904,7 +1949,7 @@ impl Journal {
         let valid = match input {
             In::R1 | In::L1 => self.tab_valid(input),
             In::Row(k) => {
-                let w = &self.data.worlds[self.cells[k]];
+                let w = &self.data.worlds[self.cells[self.worlds_from + k]];
                 self.flag(w.unlock)
             }
             _ => true,
@@ -1919,7 +1964,7 @@ impl Journal {
             In::Cancel | In::Start => self.exit = true,
             In::R1 | In::L1 => self.switch_top(seq, input),
             In::Row(k) => {
-                let w = self.data.worlds[self.cells[k]].world as i32;
+                let w = self.data.worlds[self.cells[self.worlds_from + k]].world as i32;
                 self.world = w;
                 self.slide(seq, 0, 1);
                 self.hide_help(seq);

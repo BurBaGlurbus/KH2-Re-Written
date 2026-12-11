@@ -227,6 +227,34 @@ pub struct Prop {
     pub object: usize,
     pub at: [f32; 3],
     pub turn: f32,
+    /// Whether it is bumped into and stood on (`"collide"`).
+    pub collide: Collide,
+}
+
+/// What of a prop the room's collision holds. [rewrite design: the game's
+/// own rooms have their map objects' collision among the room's own, made
+/// by hand]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Collide {
+    /// Nothing: it is walked through.
+    #[default]
+    None,
+    /// The box around it: four walls, and its top walked on.
+    Box,
+    /// Its own shape: what is steep is a wall, what lies flat is walked on.
+    Shape,
+}
+
+impl Collide {
+    pub const ALL: [Collide; 3] = [Collide::None, Collide::Box, Collide::Shape];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Collide::None => "none",
+            Collide::Box => "box",
+            Collide::Shape => "shape",
+        }
+    }
 }
 
 /// The room's fog (`light.fog`).
@@ -502,6 +530,14 @@ pub fn read(recipe: &Value) -> Result<Option<Settings>, Problem> {
                 as usize,
             at: three(t.get("at"), &at("at"), [0.; 3])?,
             turn: t.get("turn").and_then(Value::as_f64).unwrap_or(0.) as f32,
+            collide: match t.get("collide") {
+                None | Some(Value::Null) | Some(Value::Bool(false)) => Collide::None,
+                Some(Value::Bool(true)) => Collide::Box,
+                Some(v) => v
+                    .as_str()
+                    .and_then(|word| Collide::ALL.into_iter().find(|c| c.word() == word))
+                    .ok_or_else(|| problem(&at("collide"), "is not a way to collide", "none, box or shape"))?,
+            },
         });
     }
     Ok(Some(Settings {
@@ -678,6 +714,122 @@ impl Items {
         self.list.push(entry);
         self.from.push(Some((room.to_owned(), at)));
     }
+}
+
+/// A level container's first level (`visual::scenery::level_payload`: the
+/// model data's first word -1, then u32 offsets from the data's +0x10 to
+/// each level's whole model); any other payload is itself.
+fn first_level(payload: &[u8]) -> &[u8] {
+    const MODEL_DATA: usize = 0x90;
+    let word = |at: usize| -> Option<u32> {
+        Some(u32::from_le_bytes(payload.get(MODEL_DATA + at..MODEL_DATA + at + 4)?.try_into().ok()?))
+    };
+    if word(0) != Some(u32::MAX) {
+        return payload;
+    }
+    let Some(first) = word(0x10).filter(|&o| o != 0) else {
+        return payload;
+    };
+    let end = word(0x14).filter(|&o| o != 0).map_or(payload.len(), |o| MODEL_DATA + o as usize);
+    payload.get(MODEL_DATA + first as usize..end).unwrap_or(payload)
+}
+
+/// How steep a prop's face may be and still be walked on: its normal's
+/// part along up (the game's own walls start where a floor's falls under
+/// about 0.7).
+const PROP_FLOOR: f32 = 0.7;
+
+/// A prop's collision in the room (stage axes): each triangle, and whether
+/// it is walked on; and whether the prop moves. The box around the prop as
+/// it stands, or its own triangles: a flat one walked on from above, a steep
+/// one a wall from both its sides (the model does not say which side is
+/// out). None when its model does not read.
+#[allow(clippy::type_complexity)]
+fn prop_shape(archive: &[u8], p: &Prop) -> Option<(Vec<([[f32; 3]; 3], bool)>, bool)> {
+    let (entries, record) = bob_of(archive, p.object)?;
+    let payload = &entries.first()?.1.2;
+    let model = data::model_inspection::model_from_payload(first_level(payload), None, &[]).ok()?;
+    let (scale, moves) = match &record {
+        Some(r) => {
+            let f = |o: usize| f32::from_le_bytes(r[o..o + 4].try_into().unwrap());
+            ([f(0x18), f(0x1c), f(0x20)], i32::from_le_bytes(r[0x2c..0x30].try_into().unwrap()) >= 0)
+        }
+        None => ([1.; 3], false),
+    };
+    let points: Vec<[f32; 3]> = model
+        .poses
+        .first()?
+        .position_bits
+        .iter()
+        .map(|v| [0, 1, 2].map(|k| f32::from_bits(v[k]) * scale[k]))
+        .collect();
+    if points.is_empty() || points.iter().flatten().any(|x| !x.is_finite()) {
+        return None;
+    }
+    // Where the placement puts a point of the model: turned about up, then
+    // moved (`visual::scenery::Placement::transform`).
+    let (sin, cos) = p.turn.to_radians().sin_cos();
+    let placed = |v: [f32; 3]| [p.at[0] + v[0] * cos + v[2] * sin, p.at[1] + v[1], p.at[2] - v[0] * sin + v[2] * cos];
+    let normal = |[a, b, c]: [[f32; 3]; 3]| -> Option<[f32; 3]> {
+        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        (len.is_finite() && len > 1e-6).then(|| n.map(|x| x / len))
+    };
+    let mut out = Vec::new();
+    match p.collide {
+        Collide::None => {}
+        Collide::Box => {
+            let mut lo = [f32::MAX; 3];
+            let mut hi = [f32::MIN; 3];
+            for v in &points {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(v[k]);
+                    hi[k] = hi[k].max(v[k]);
+                }
+            }
+            let corner = |x: bool, y: bool, z: bool| {
+                placed([if x { hi[0] } else { lo[0] }, if y { hi[1] } else { lo[1] }, if z { hi[2] } else { lo[2] }])
+            };
+            // Each side seen from outside, its corners going round to the left.
+            let mut side = |four: [[f32; 3]; 4], walked: bool| {
+                out.push(([four[0], four[1], four[2]], walked));
+                out.push(([four[0], four[2], four[3]], walked));
+            };
+            side([corner(false, true, false), corner(false, true, true), corner(true, true, true), corner(true, true, false)], true);
+            side([corner(true, false, false), corner(true, true, false), corner(true, true, true), corner(true, false, true)], false);
+            side([corner(false, false, true), corner(false, true, true), corner(false, true, false), corner(false, false, false)], false);
+            side([corner(true, false, true), corner(true, true, true), corner(false, true, true), corner(false, false, true)], false);
+            side([corner(false, false, false), corner(false, true, false), corner(true, true, false), corner(true, false, false)], false);
+        }
+        Collide::Shape => {
+            for part in &model.parts {
+                for t in part.indices.chunks_exact(3) {
+                    let Some(corners) = (|| {
+                        Some([
+                            placed(*points.get(t[0] as usize)?),
+                            placed(*points.get(t[1] as usize)?),
+                            placed(*points.get(t[2] as usize)?),
+                        ])
+                    })() else {
+                        continue;
+                    };
+                    let Some(n) = normal(corners) else {
+                        continue;
+                    };
+                    let turned = [corners[0], corners[2], corners[1]];
+                    if n[1].abs() >= PROP_FLOOR {
+                        out.push((if n[1] > 0. { corners } else { turned }, true));
+                    } else {
+                        out.push((corners, false));
+                        out.push((turned, false));
+                    }
+                }
+            }
+        }
+    }
+    (!out.is_empty()).then_some((out, moves))
 }
 
 /// The polygons of a game room's collision (a COCT), as `map_write::coct`
@@ -972,6 +1124,46 @@ pub fn build(
             }
         }
     }
+    // Props that collide: their box or their own shape among the room's
+    // collision (and the camera's, which they keep out as walls do).
+    let mut prop_archives: Vec<(String, Option<Vec<u8>>)> = Vec::new();
+    for p in s.props.iter().filter(|p| p.collide != Collide::None) {
+        if !prop_archives.iter().any(|(f, _)| *f == p.from) {
+            prop_archives.push((p.from.clone(), read_map(&p.from)));
+        }
+        let shape = prop_archives
+            .iter()
+            .find(|(f, _)| *f == p.from)
+            .and_then(|(_, a)| a.as_deref())
+            .and_then(|archive| prop_shape(archive, p));
+        let Some((faces, moves)) = shape else {
+            built.notes.push(format!(
+                "The shape of map object {} of {} could not be read: it is walked through.",
+                p.object, p.from
+            ));
+            continue;
+        };
+        if moves {
+            built.notes.push(format!(
+                "Map object {} of {} moves: its collision stays where it first stands.",
+                p.object, p.from
+            ));
+        }
+        for (corners, walked) in faces {
+            let engine = map_write::engine(corners);
+            if walked {
+                built.walked += 1;
+                floors.push(corners);
+                body.push(Polygon { corners: engine, flags: WALK_FLAGS, ground: 0, floor_level: 0, group: 0 });
+                light.push(Polygon { corners: engine, flags: LIGHT_FLAGS, ground: 0, floor_level: 0, group: 0 });
+            } else {
+                built.walls += 1;
+                body.push(Polygon { corners: engine, flags: WALL_FLAGS, ground: 0, floor_level: 0, group: 0 });
+            }
+            built.camera += 1;
+            camera.push(Polygon { corners: engine, flags: CAMERA_FLAGS, ground: 0, floor_level: 0, group: 0 });
+        }
+    }
     let nothing = lo[0] > hi[0];
     if nothing && far > 0 {
         return Err("the whole model is past 32000 units from the room's middle, as far as the game's map can reach: make it smaller (Size) or move it".into());
@@ -1031,9 +1223,28 @@ pub fn build(
     // The model in cells, each a rendering group under the draw table.
     let tree = map_write::draw_tree(&triangles);
     built.cells = tree.cells.len();
-    // Collision: more than one holds is refused, never cut short.
-    let too_much = |what: &str, why: String| {
-        format!("{what} {why}: mark some materials as passed through (or not blocking the camera), or use fewer triangles for what is walked on and bumped into")
+    // Collision: more than one holds has its flat faces joined, and said;
+    // more than it holds even so is refused, never cut short.
+    let joins: std::cell::RefCell<Vec<String>> = Default::default();
+    let coct_of = |what: &str, polygons: &[Polygon]| -> Result<Option<Vec<u8>>, String> {
+        match map_write::coct_noted(polygons) {
+            Ok(None) => Ok(None),
+            Ok(Some((bytes, joined))) => {
+                if let Some([before, after]) = joined {
+                    let mut what = what.to_owned();
+                    if let Some(first) = what.get_mut(..1) {
+                        first.make_ascii_uppercase();
+                    }
+                    joins.borrow_mut().push(format!(
+                        "{what} has {before} triangles, more than a collision holds: its flat faces are joined into {after}. It is walked and bumped into as before."
+                    ));
+                }
+                Ok(Some(bytes))
+            }
+            Err(why) => Err(format!(
+                "{what} {why}. What lies flat is joined already; what is left is curved or bumpy. Mark some materials as passed through (or not blocking the camera), or use fewer triangles for what is walked on and bumped into: a plain shape under the detailed one, the detailed one passed through"
+            )),
+        }
     };
     let mut items = Items::default();
     // The model's own entries: the room's map model, or beside a base
@@ -1075,7 +1286,7 @@ pub fn build(
                     let mut all =
                         polygons_of(&bytes).map_err(|why| format!("{what} of {path}: {why}"))?;
                     all.extend(mine.iter().copied());
-                    match map_write::coct(&all).map_err(|why| too_much(what, why))? {
+                    match coct_of(what, &all)? {
                         Some(made) => items.made((kind, name, made)),
                         None => items.copied(path, at, (kind, name, bytes)),
                     }
@@ -1099,7 +1310,7 @@ pub fn build(
         .enumerate()
         {
             if !done[k]
-                && let Some(made) = map_write::coct(mine).map_err(|why| too_much(what, why))?
+                && let Some(made) = coct_of(what, mine)?
             {
                 items.made((kind, name, made));
             }
@@ -1108,14 +1319,12 @@ pub fn build(
         own_model(&mut items)?;
     } else {
         own_model(&mut items)?;
-        let made = map_write::coct(&body).map_err(|why| too_much("the room's collision", why))?;
+        let made = coct_of("the room's collision", &body)?;
         items.made((6, *b"ID_e", made.ok_or("the collision could not be made")?));
-        if let Some(c) =
-            map_write::coct(&camera).map_err(|why| too_much("the camera's collision", why))?
-        {
+        if let Some(c) = coct_of("the camera's collision", &camera)? {
             items.made((11, *b"CH_e", c));
         }
-        if let Some(c) = map_write::coct(&light).map_err(|why| too_much("the light floor", why))? {
+        if let Some(c) = coct_of("the light floor", &light)? {
             items.made((15, *b"COL_", c));
         }
         // The sky and the environment: the sky's room's, else this room's.
@@ -1237,6 +1446,7 @@ pub fn build(
         });
     }
     built.props = placements.len();
+    built.notes.extend(joins.take());
     if !placements.is_empty() {
         let made = map_write::placements(&placements);
         // A base room's own placements first, in the list it has.

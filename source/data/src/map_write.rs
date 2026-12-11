@@ -860,6 +860,8 @@ pub fn doct(tree: &DrawTree) -> Vec<u8> {
     out
 }
 
+mod join;
+
 /// A collision polygon: three engine-space corners (x, −y, −z of the scene)
 /// with its surface flags, footstep sound (`ground`) and floor level.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -886,10 +888,20 @@ pub fn engine(corners: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
 /// polygons each, cut along the longest side; every mesh in group 0 (shown
 /// when the area's background mask has bit 0). None without polygons; an
 /// error (the counts, and the most a collision holds) when there are more
-/// points or faces than its 16-bit tables can number.
+/// points or faces than its 16-bit tables can number, even with the flat
+/// faces joined (`coct_noted`).
 pub fn coct(polygons: &[Polygon]) -> Result<Option<Vec<u8>>, String> {
+    coct_noted(polygons).map(|made| made.map(|(bytes, _)| bytes))
+}
+
+/// `coct`, and whether the flat faces had to be joined for it to hold them
+/// (`join`): the faces before and after. Triangles are written each as its
+/// own face while a collision holds them; only a room with more has its
+/// flat faces joined into fewer three- and four-cornered ones.
+#[allow(clippy::type_complexity)]
+pub fn coct_noted(polygons: &[Polygon]) -> Result<Option<(Vec<u8>, Option<[usize; 2]>)>, String> {
     // Degenerate triangles have no plane.
-    let mut items: Vec<(Polygon, [f32; 4])> = polygons
+    let items: Vec<(Polygon, [f32; 4])> = polygons
         .iter()
         .filter_map(|p| {
             let [a, b, c] = p.corners;
@@ -912,6 +924,23 @@ pub fn coct(polygons: &[Polygon]) -> Result<Option<Vec<u8>>, String> {
     if items.is_empty() {
         return Ok(None);
     }
+    let [points, faces] = match coct_faces(join::plain(&items)) {
+        Ok(bytes) => return Ok(Some((bytes, None))),
+        Err(counts) => counts,
+    };
+    let joined = join::joined(&items);
+    let after = joined.len();
+    match coct_faces(joined) {
+        Ok(bytes) => Ok(Some((bytes, Some([faces, after])))),
+        Err([joined_points, joined_faces]) => Err(format!(
+            "has {points} points and {faces} faces ({joined_points} and {joined_faces} with its flat faces joined); a room's collision holds {COCT_POINTS} points and {COCT_FACES} faces"
+        )),
+    }
+}
+
+/// The collision of these faces; its points and faces when it cannot hold
+/// them.
+fn coct_faces(mut items: Vec<join::Face>) -> Result<Vec<u8>, [usize; 2]> {
     let to16 = |v: f32| v.clamp(-32767., 32767.) as i16;
     let box_of = |pts: &mut dyn Iterator<Item = [f32; 3]>| {
         let mut b = [f32::MAX, f32::MAX, f32::MAX, f32::MIN, f32::MIN, f32::MIN];
@@ -924,24 +953,26 @@ pub fn coct(polygons: &[Polygon]) -> Result<Option<Vec<u8>>, String> {
         b
     };
     // Cut into meshes: sort along the longest side of the whole, recursively.
-    fn cut(items: &mut [(Polygon, [f32; 4])], out: &mut Vec<std::ops::Range<usize>>, start: usize) {
+    fn cut(items: &mut [join::Face], out: &mut Vec<std::ops::Range<usize>>, start: usize) {
         if items.len() <= 64 {
             out.push(start..start + items.len());
             return;
         }
-        let centre = |p: &Polygon, k: usize| p.corners.iter().map(|c| c[k]).sum::<f32>();
+        let centre = |f: &join::Face, k: usize| {
+            f.corners[..f.count].iter().map(|c| c[k]).sum::<f32>() / f.count as f32
+        };
         let mut lo = [f32::MAX; 3];
         let mut hi = [f32::MIN; 3];
-        for (p, _) in items.iter() {
+        for f in items.iter() {
             for k in 0..3 {
-                lo[k] = lo[k].min(centre(p, k));
-                hi[k] = hi[k].max(centre(p, k));
+                lo[k] = lo[k].min(centre(f, k));
+                hi[k] = hi[k].max(centre(f, k));
             }
         }
         let k = (0..3)
             .max_by(|&a, &b| (hi[a] - lo[a]).total_cmp(&(hi[b] - lo[b])))
             .unwrap_or(0);
-        items.sort_by(|a, b| centre(&a.0, k).total_cmp(&centre(&b.0, k)));
+        items.sort_by(|a, b| centre(a, k).total_cmp(&centre(b, k)));
         let mid = items.len() / 2;
         let (left, right) = items.split_at_mut(mid);
         cut(left, out, start);
@@ -949,12 +980,12 @@ pub fn coct(polygons: &[Polygon]) -> Result<Option<Vec<u8>>, String> {
     }
     // Each background group's polygons in meshes of their own: a group is
     // switched mesh by mesh.
-    items.sort_by_key(|(p, _)| p.group);
+    items.sort_by_key(|f| f.like.group);
     let mut ranges = Vec::new();
     let mut from = 0;
     while from < items.len() {
-        let group = items[from].0.group;
-        let to = from + items[from..].iter().take_while(|(p, _)| p.group == group).count();
+        let group = items[from].like.group;
+        let to = from + items[from..].iter().take_while(|f| f.like.group == group).count();
         cut(&mut items[from..to], &mut ranges, from);
         from = to;
     }
@@ -962,7 +993,9 @@ pub fn coct(polygons: &[Polygon]) -> Result<Option<Vec<u8>>, String> {
     let mut vertices: Vec<[f32; 3]> = Vec::new();
     let mut vertex_at = std::collections::HashMap::new();
     let mut planes: Vec<[f32; 4]> = Vec::new();
+    let mut plane_at = std::collections::HashMap::new();
     let mut boxes: Vec<[i16; 6]> = Vec::new();
+    let mut box_at = std::collections::HashMap::new();
     let mut flags: Vec<u32> = Vec::new();
     let mut records = Vec::new();
     let mut meshes = Vec::new();
@@ -970,7 +1003,9 @@ pub fn coct(polygons: &[Polygon]) -> Result<Option<Vec<u8>>, String> {
     for r in &ranges {
         let mut mesh_box = [i16::MAX, i16::MAX, i16::MAX, i16::MIN, i16::MIN, i16::MIN];
         let first = records.len();
-        for (p, plane) in &items[r.clone()] {
+        for f in &items[r.clone()] {
+            let p = &f.like;
+            let plane = &f.plane;
             let mut index = |vertices: &mut Vec<[f32; 3]>, c: [f32; 3]| -> i16 {
                 *vertex_at
                     .entry(c.map(f32::to_bits))
@@ -979,13 +1014,17 @@ pub fn coct(polygons: &[Polygon]) -> Result<Option<Vec<u8>>, String> {
                         vertices.len() - 1
                     }) as i16
             };
-            let v = p.corners.map(|c| index(&mut vertices, c));
-            let plane_index = planes.iter().position(|q| q == plane).unwrap_or_else(|| {
+            let mut v = [-1i16; 4];
+            for (k, c) in f.corners[..f.count].iter().enumerate() {
+                v[k] = index(&mut vertices, *c);
+            }
+            // (Kept once by their numbers: a zero is a zero with either sign.)
+            let plane_index = *plane_at.entry(plane.map(|x| (x + 0.).to_bits())).or_insert_with(|| {
                 planes.push(*plane);
                 planes.len() - 1
             });
             // The polygon's box, one unit larger (MapGen's inflate).
-            let b = box_of(&mut p.corners.iter().copied());
+            let b = box_of(&mut f.corners[..f.count].iter().copied());
             let b = [
                 to16(b[0].floor()) - 1,
                 to16(b[1].floor()) - 1,
@@ -998,18 +1037,18 @@ pub fn coct(polygons: &[Polygon]) -> Result<Option<Vec<u8>>, String> {
                 mesh_box[k] = mesh_box[k].min(b[k]);
                 mesh_box[k + 3] = mesh_box[k + 3].max(b[k + 3]);
             }
-            let box_index = boxes.iter().position(|q| *q == b).unwrap_or_else(|| {
+            let box_index = *box_at.entry(b).or_insert_with(|| {
                 boxes.push(b);
                 boxes.len() - 1
             });
-            let flag_index = flags.iter().position(|&f| f == p.flags).unwrap_or_else(|| {
+            let flag_index = flags.iter().position(|&x| x == p.flags).unwrap_or_else(|| {
                 flags.push(p.flags);
                 flags.len() - 1
             });
             records.push((
                 p.ground,
                 p.floor_level,
-                [v[0], v[1], v[2], -1i16],
+                v,
                 plane_index as i16,
                 box_index as i16,
                 flag_index as i16,
@@ -1019,14 +1058,10 @@ pub fn coct(polygons: &[Polygon]) -> Result<Option<Vec<u8>>, String> {
             whole[k] = whole[k].min(mesh_box[k]);
             whole[k + 3] = whole[k + 3].max(mesh_box[k + 3]);
         }
-        meshes.push((mesh_box, first as u16, records.len() as u16, items[r.start].0.group));
+        meshes.push((mesh_box, first as u16, records.len() as u16, items[r.start].like.group));
     }
     if vertices.len() > COCT_POINTS || records.len() > COCT_FACES || meshes.len() > COCT_FACES {
-        return Err(format!(
-            "has {} points and {} faces; a room's collision holds {COCT_POINTS} points and {COCT_FACES} faces",
-            vertices.len(),
-            records.len()
-        ));
+        return Err([vertices.len(), records.len()]);
     }
     // Header then the eight tables (Coct.Write's alignments).
     let sizes = [
@@ -1110,7 +1145,7 @@ pub fn coct(polygons: &[Polygon]) -> Result<Option<Vec<u8>>, String> {
     for (i, f) in flags.iter().enumerate() {
         put(&mut out, spans[7].0 + i * 4, &f.to_le_bytes());
     }
-    Ok(Some(out))
+    Ok(out)
 }
 
 /// The type-14 environment record (MapColor): clear colour, the 16-entry
