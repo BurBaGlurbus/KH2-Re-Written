@@ -1296,8 +1296,9 @@ static PLACE: std::sync::Mutex<Place> = std::sync::Mutex::new(Place {
     programs: [0; 3],
 });
 
-/// `DAT_140717028`: the place a jump of kind 3 goes to (FUN_1403a46e0),
-/// which `trap_area_set_next_entrance` (FUN_14042e500) writes.
+/// `DAT_140717028`: the place a jump of kind 3 goes to (FUN_1403a46e0).
+/// A door taken writes its target there (FUN_1403ffb40, [`set_next_place`]),
+/// and so does `trap_area_set_next_entrance` (FUN_14042e500).
 static NEXT_PLACE: std::sync::Mutex<Option<Place>> = std::sync::Mutex::new(None);
 
 pub fn set_place(place: Place) {
@@ -1322,6 +1323,14 @@ pub fn set_next_entrance() {
     next.entrance = next.entrance.wrapping_add(1);
     if let Ok(mut p) = NEXT_PLACE.lock() {
         *p = Some(next);
+    }
+}
+
+/// FUN_1403ffb40: a door taken stores its target, programs -1, before it
+/// raises signal 1; a later jump of kind 3 goes back there.
+pub fn set_next_place(place: Place) {
+    if let Ok(mut p) = NEXT_PLACE.lock() {
+        *p = Some(place);
     }
 }
 

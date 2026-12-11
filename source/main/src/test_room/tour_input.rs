@@ -175,9 +175,15 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
         } else if visual::env::is_set("KH2RW_CYCLE_TURN") {
             // `KH2RW_CYCLE_TURN` [Test] runs keep the stick centred and do
             // not jump: the autoplay's walk before the rider mounts (a kit
-            // still on its way) turns him off the lane.
+            // still on its way) turns him off the lane. Nothing is pressed
+            // while an event is current: a press during the race's start
+            // event ends the rider's start motion early.
             let (_, _, attack) = autoplay_input(tick);
-            (cycle_goal_stick(game), false, attack)
+            if super::current_event::is_current(game) {
+                (Vec2::ZERO, false, false)
+            } else {
+                (cycle_goal_stick(game), false, attack)
+            }
         } else {
             autoplay_input(tick)
         }

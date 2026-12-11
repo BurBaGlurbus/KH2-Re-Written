@@ -949,6 +949,14 @@ fn field_after_step(
             {
                 game.event(serde_json::json!({"event":"exit","tick":tick,"world":world,
                 "area":area,"entrance":entrance,"point":point}));
+                // FUN_1403ffb40: the target is kept (DAT_140717028) for a
+                // later jump of kind 3, whoever takes the jump now.
+                enemy::world::set_next_place(enemy::world::Place {
+                    world,
+                    area,
+                    entrance,
+                    programs: [-1; 3],
+                });
                 // Another player's room stays where it is. The door's
                 // signal 1 may take the jump over (story_events.rs).
                 if a.transition.is_none()
