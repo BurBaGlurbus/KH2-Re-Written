@@ -50,10 +50,34 @@
 //! (0 to 255, 128 as drawn); `fog` its colour, where it starts and where it
 //! is thickest, and how much it covers there (`"fog": false` for none).
 //! Each key left out stays as the environment record had it.
+//!
+//! Layers, at the recipe's top: what is shown and hidden together in play,
+//! each one of the map's background groups (63 and down; what names no
+//! layer is group 0, always there). A material's `"layer": "Bridge"` puts it on
+//! one: its triangles are drawn, and collide, only while the layer is
+//! shown. The room's script shows the layers as `shown` says when the room
+//! is entered (`VisibilityOn` and `VisibilityOff`, `creator::area`), and a
+//! box of the area block shows or hides one as Sora walks in.
+//!
+//! ```json
+//! "layers": [ { "name": "Bridge", "shown": false } ]
+//! ```
+//!
+//! A material's `"scroll": [0.5, 0]` slides its picture (pictures a
+//! second, across and down; `UVSC`), and its frames (set by the room
+//! maker's parts, `Material::frames`) show other pictures after its own,
+//! over and over (`TEXA`).
+//!
+//! `"base": "map/tt05.map"` starts from a game room: the built archive is
+//! that room's own, whole, with the recipe's model beside it (a second map
+//! model, `PRT`, with its own textures and draw table), the collisions
+//! made again from the room's own polygons and the model's, and the
+//! recipe's props after the room's. The sky, the navigation map and the
+//! light are the room's own (the recipe's `light` still goes over them).
 use crate::import::Imported;
 use crate::recipe::Problem;
 use data::bar::{self, Bar, BarData, BarItem};
-use data::map_write::{self, Look, Picture, Placement, Polygon, RadarMark, Triangle};
+use data::map_write::{self, Frames, Look, Moving, Picture, Placement, Polygon, RadarMark, Triangle};
 use serde_json::Value;
 
 /// How a material collides.
@@ -83,6 +107,16 @@ pub struct Material {
     pub camera: bool,
     pub shown: bool,
     pub surface: u8,
+    /// The map's background group it is on: 0 is always there, the others
+    /// a layer of the recipe (`layer_group`), shown and hidden in play.
+    pub group: u8,
+    /// How its picture slides: pictures a second, across and down.
+    pub scroll: [f32; 2],
+    /// The pictures shown after its own, over and over (each a place in
+    /// the model's images), and how long each is shown, in sixtieths of a
+    /// second.
+    pub frames: Vec<usize>,
+    pub frame_ticks: u16,
 }
 
 impl Default for Material {
@@ -92,7 +126,82 @@ impl Default for Material {
             camera: true,
             shown: true,
             surface: 1,
+            group: 0,
+            scroll: [0.; 2],
+            frames: Vec::new(),
+            frame_ticks: 8,
         }
+    }
+}
+
+/// A layer of the room: what is shown and hidden together in play.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layer {
+    pub name: String,
+    /// Shown when the room is entered.
+    pub shown: bool,
+}
+
+/// The most layers a room has (the map's background groups 1 to 63).
+pub const LAYERS: usize = 63;
+
+/// The recipe's `layers` (none without the key).
+pub fn layers(recipe: &Value) -> Result<Vec<Layer>, Problem> {
+    let Some(list) = recipe.get("layers").filter(|l| !l.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let list = list
+        .as_array()
+        .ok_or_else(|| problem("layers", "is not a list", "[{ \"name\": \"Bridge\", \"shown\": false }]"))?;
+    if list.len() > LAYERS {
+        return Err(problem("layers", &format!("has {} layers", list.len()), "at most 63"));
+    }
+    let mut out: Vec<Layer> = Vec::new();
+    for (i, l) in list.iter().enumerate() {
+        let name = l
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty())
+            .ok_or_else(|| problem(&format!("layers[{i}].name"), "is missing", "\"Bridge\""))?;
+        if out.iter().any(|o| o.name == name) {
+            return Err(problem(&format!("layers[{i}].name"), "is a name another layer has", "a name of its own"));
+        }
+        out.push(Layer {
+            name: name.to_owned(),
+            shown: l.get("shown").and_then(Value::as_bool).unwrap_or(true),
+        });
+    }
+    Ok(out)
+}
+
+/// The background group of the layer named `name`: the first layer is
+/// group 63 and they go down from there (a game room's own groups go up
+/// from 0, so a room that starts from one keeps clear of them).
+pub fn layer_group(layers: &[Layer], name: &str) -> Option<u8> {
+    layers
+        .iter()
+        .take(LAYERS)
+        .position(|l| l.name == name)
+        .map(|i| 63 - i as u8)
+}
+
+/// The game room the recipe starts from (`base`).
+pub fn base(recipe: &Value) -> Option<String> {
+    recipe
+        .get("base")
+        .and_then(Value::as_str)
+        .filter(|b| b.starts_with("map/") && b.ends_with(".map"))
+        .map(str::to_owned)
+}
+
+/// Two numbers of a recipe (a scroll), [0, 0] when left out.
+pub fn two(v: Option<&Value>, field: &str) -> Result<[f32; 2], Problem> {
+    match v {
+        None | Some(Value::Null) => Ok([0.; 2]),
+        Some(Value::Array(a)) if a.len() == 2 && a.iter().all(Value::is_number) => {
+            Ok(std::array::from_fn(|i| a[i].as_f64().unwrap_or(0.) as f32))
+        }
+        _ => Err(problem(field, "is not two numbers", "[0.5, 0]")),
     }
 }
 
@@ -289,6 +398,8 @@ pub struct Settings {
     pub light: Option<Light>,
     pub exits: Vec<RadarMark>,
     pub minimap: bool,
+    /// The game room it starts from (`base`).
+    pub base: Option<String>,
 }
 
 impl Settings {
@@ -334,6 +445,7 @@ pub fn read(recipe: &Value) -> Result<Option<Settings>, Problem> {
             .ok_or_else(|| problem("model.scale", "is not a size above 0", "100"))?
             as f32,
     };
+    let layers = layers(recipe)?;
     let mut materials = Vec::new();
     if let Some(list) = m.get("materials").and_then(Value::as_object) {
         for (name, v) in list {
@@ -358,6 +470,11 @@ pub fn read(recipe: &Value) -> Result<Option<Settings>, Problem> {
                     .ok_or_else(|| problem(&at("surface"), "is not a surface from 1 to 30", "1"))?
                     as u8;
             }
+            if let Some(l) = v.get("layer").and_then(Value::as_str).filter(|l| !l.is_empty()) {
+                mat.group = layer_group(&layers, l)
+                    .ok_or_else(|| problem(&at("layer"), "is not a layer of the recipe", "a name of layers"))?;
+            }
+            mat.scroll = two(v.get("scroll"), &at("scroll"))?;
             materials.push((name.clone(), mat));
         }
     }
@@ -402,6 +519,7 @@ pub fn read(recipe: &Value) -> Result<Option<Settings>, Problem> {
         light: light(recipe)?,
         exits: exits(recipe),
         minimap: minimap(recipe),
+        base: base(recipe),
     }))
 }
 
@@ -491,13 +609,37 @@ pub struct Built {
     pub bounds: ([f32; 3], [f32; 3]),
     /// What was left out and why.
     pub notes: Vec<String>,
+    /// The entries copied whole from the game's rooms (the base, the sky,
+    /// the props): their HD pictures are the game's own, found by where
+    /// each entry was in its room and is here.
+    pub copied: Vec<Copied>,
+    /// The triangles drawn on a layer (not group 0).
+    pub layered: usize,
+    /// The scroll records and animated pictures written.
+    pub scrolls: usize,
+    pub animated: usize,
+    /// It starts from a game room (`base`): the model is the archive's
+    /// `PRT`, when it has triangles at all.
+    pub based: bool,
+}
+
+/// An entry of the built archive copied whole from a game room.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copied {
+    /// The room it is from, like `map/tt05.map`.
+    pub from: String,
+    /// Where it was in that room's archive, where it is in the built one
+    /// and its size.
+    pub source: usize,
+    pub at: usize,
+    pub size: usize,
 }
 
 /// An entry of a BAR: type, name and bytes.
 type Entry = (u16, [u8; 4], Vec<u8>);
 
-/// The entries of a BAR.
-fn entries(archive: &[u8]) -> Vec<Entry> {
+/// The entries of a BAR, each with where it is in the archive.
+fn entries_at(archive: &[u8]) -> Vec<(usize, Entry)> {
     let Ok(table) = bar::read_bar(archive) else {
         return Vec::new();
     };
@@ -508,33 +650,105 @@ fn entries(archive: &[u8]) -> Vec<Entry> {
         .filter_map(|e| {
             archive
                 .get(e.offset as usize..e.offset as usize + e.size as usize)
-                .map(|b| (e.entry_type, e.name_bytes, b.to_vec()))
+                .map(|b| (e.offset as usize, (e.entry_type, e.name_bytes, b.to_vec())))
         })
         .collect()
+}
+
+/// The entries of a BAR.
+fn entries(archive: &[u8]) -> Vec<Entry> {
+    entries_at(archive).into_iter().map(|(_, e)| e).collect()
+}
+
+/// The entries of the archive being built, each with the game room it was
+/// copied from (and where it was there) when it was.
+#[derive(Default)]
+struct Items {
+    list: Vec<Entry>,
+    from: Vec<Option<(String, usize)>>,
+}
+
+impl Items {
+    fn made(&mut self, entry: Entry) {
+        self.list.push(entry);
+        self.from.push(None);
+    }
+
+    fn copied(&mut self, room: &str, at: usize, entry: Entry) {
+        self.list.push(entry);
+        self.from.push(Some((room.to_owned(), at)));
+    }
+}
+
+/// The polygons of a game room's collision (a COCT), as `map_write::coct`
+/// takes them: each triangle (a four-cornered polygon is two) with its
+/// flags, sound, floor level and background group, wound as its own plane
+/// looks.
+fn polygons_of(coct: &[u8]) -> Result<Vec<Polygon>, String> {
+    let c = data::room_collision::read(coct).map_err(|e| e.to_string())?;
+    let point = |i: u32| -> Option<[f32; 3]> {
+        let v = c.vertex_bits.get(i as usize)?;
+        Some([0, 1, 2].map(|k| f32::from_bits(v[k])))
+    };
+    let mut group_of = vec![0u8; c.polygons.len()];
+    for m in &c.meshes {
+        for i in m.polygon_range[0]..m.polygon_range[1] {
+            if let Some(g) = group_of.get_mut(i as usize) {
+                *g = m.group;
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (i, corners) in c.triangle_indices().map_err(|e| e.to_string())? {
+        let p = &c.polygons[i];
+        let (Some(a), Some(b), Some(d)) = (point(corners[0]), point(corners[1]), point(corners[2])) else {
+            continue;
+        };
+        // The way the polygon's own plane looks.
+        let own: Option<[f32; 3]> = usize::try_from(p.plane)
+            .ok()
+            .and_then(|k| c.plane_bits.get(k))
+            .map(|v| [0, 1, 2].map(|k| f32::from_bits(v[k])));
+        let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [d[0] - a[0], d[1] - a[1], d[2] - a[2]]);
+        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        let against = own.is_some_and(|o| n[0] * o[0] + n[1] * o[1] + n[2] * o[2] < 0.);
+        out.push(Polygon {
+            corners: if against { [a, d, b] } else { [a, b, d] },
+            flags: usize::try_from(p.attribute)
+                .ok()
+                .and_then(|k| c.attributes.get(k))
+                .copied()
+                .unwrap_or(0),
+            ground: p.ground,
+            floor_level: p.floor_level,
+            group: group_of[i],
+        });
+    }
+    Ok(out)
 }
 
 /// The `n`th map object's model of a map archive: its type-4 'BOB' entry
 /// and the 'BOB' entries after it up to the next type 4 (its textures and
 /// motions), and the first placement of it, when there is one.
-fn bob_of(archive: &[u8], n: usize) -> Option<(Vec<Entry>, Option<Vec<u8>>)> {
-    let list = entries(archive);
+fn bob_of(archive: &[u8], n: usize) -> Option<(Vec<(usize, Entry)>, Option<Vec<u8>>)> {
+    let list = entries_at(archive);
     let starts: Vec<usize> = list
         .iter()
         .enumerate()
-        .filter(|(_, (t, name, b))| *t == 4 && name[..3] == *b"BOB" && !b.is_empty())
+        .filter(|(_, (_, (t, name, b)))| *t == 4 && name[..3] == *b"BOB" && !b.is_empty())
         .map(|(i, _)| i)
         .collect();
     let first = *starts.get(n)?;
     let mut out = vec![list[first].clone()];
     for e in &list[first + 1..] {
-        if e.0 == 4 {
+        if e.1.0 == 4 {
             break;
         }
-        if e.1[..3] == *b"BOB" {
+        if e.1.1[..3] == *b"BOB" {
             out.push(e.clone());
         }
     }
-    let record = list.iter().find(|e| e.0 == 21).and_then(|(_, _, d)| {
+    let record = list.iter().find(|e| e.1.0 == 21).and_then(|(_, (_, _, d))| {
         let word = |at: usize| Some(i32::from_le_bytes(d.get(at..at + 4)?.try_into().ok()?));
         let (off, size) = (word(0)?.max(0) as usize, word(4)?.max(0) as usize);
         d.get(off..off + size)?
@@ -562,7 +776,7 @@ fn picture(bytes: &[u8]) -> Option<Picture> {
 
 /// The map archive of `model` placed by `s`. `room` is the replaced room's
 /// own archive (for its environment); `read_map` reads another room's map
-/// archive (the sky's, the props').
+/// archive (the sky's, the props', the base's).
 pub fn build(
     model: &Imported,
     s: &Settings,
@@ -570,6 +784,14 @@ pub fn build(
     read_map: &dyn Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<Built, String> {
     let mut built = Built::default();
+    // The game room this one starts from.
+    let base = match &s.base {
+        Some(path) => Some(
+            read_map(path)
+                .ok_or_else(|| format!("{path}, the room this one starts from, could not be read"))?,
+        ),
+        None => None,
+    };
     let whole = placement(s);
     // Each mesh where its nodes put it (or where the file has it).
     let mut placed: Vec<(usize, Matrix)> = Vec::new();
@@ -602,6 +824,11 @@ pub fn build(
     // Triangles past the game's reach (a far coast or sea around a whole
     // world's map, as Birth by Sleep's have) are left out, and said.
     let mut far = 0usize;
+    // What moves the pictures: the scroll records (a texture and its
+    // pictures a second) and the animated textures.
+    let mut scrolls: Vec<(usize, [f32; 2])> = Vec::new();
+    let mut frames: Vec<Frames> = Vec::new();
+    let mut scrolls_left = false;
     for (i, m) in &placed {
         let part = &model.parts[*i];
         let mat = s.material(&part.material);
@@ -636,6 +863,37 @@ pub fn build(
             None
         };
         let with_picture = texture.is_some() && part.image.is_some() && texture != white;
+        let scroll = match texture {
+            Some(t) if mat.scroll != [0.; 2] => {
+                let at = scrolls.iter().position(|x| *x == (t, mat.scroll)).or_else(|| {
+                    (scrolls.len() < 31).then(|| {
+                        scrolls.push((t, mat.scroll));
+                        scrolls.len() - 1
+                    })
+                });
+                scrolls_left |= at.is_none();
+                at.map_or(0, |i| i as u8 + 1)
+            }
+            _ => 0,
+        };
+        if let Some(t) = texture
+            .filter(|t| with_picture && !mat.frames.is_empty() && !frames.iter().any(|f| f.picture == *t))
+        {
+            let images: Vec<Picture> = mat
+                .frames
+                .iter()
+                .filter_map(|&i| picture(model.images.get(i)?))
+                .collect();
+            if images.len() < mat.frames.len() {
+                built.notes.push(format!(
+                    "A picture {} is animated with is not a PNG: it is left out.",
+                    part.material
+                ));
+            }
+            if !images.is_empty() {
+                frames.push(Frames { picture: t, images, ticks: mat.frame_ticks });
+            }
+        }
         for tri in part.indices.as_chunks::<3>().0 {
             let idx = tri.map(|v| v as usize);
             if idx.iter().any(|&v| v >= part.positions.len()) {
@@ -663,7 +921,10 @@ pub fn build(
                     uvs: idx.map(|v| part.uvs.get(v).copied().unwrap_or([0., 0.])),
                     colours: idx.map(colour),
                     texture,
+                    group: mat.group,
+                    scroll,
                 });
+                built.layered += usize::from(mat.group != 0);
             }
             let engine = map_write::engine(corners);
             match mat.collision {
@@ -675,12 +936,14 @@ pub fn build(
                         flags: WALK_FLAGS,
                         ground: mat.surface,
                         floor_level: 0,
+                        group: mat.group,
                     });
                     light.push(Polygon {
                         corners: engine,
                         flags: LIGHT_FLAGS,
                         ground: 0,
                         floor_level: 0,
+                        group: 0,
                     });
                 }
                 Collision::Wall => {
@@ -690,25 +953,30 @@ pub fn build(
                         flags: WALL_FLAGS,
                         ground: mat.surface,
                         floor_level: 0,
+                        group: mat.group,
                     });
                 }
                 Collision::None => {}
             }
-            if mat.camera && mat.collision != Collision::None {
+            // (What is on a layer does not keep the camera out: the
+            // camera's collision is not switched with the layers.)
+            if mat.camera && mat.collision != Collision::None && mat.group == 0 {
                 built.camera += 1;
                 camera.push(Polygon {
                     corners: engine,
                     flags: CAMERA_FLAGS,
                     ground: 0,
                     floor_level: 0,
+                    group: 0,
                 });
             }
         }
     }
-    if lo[0] > hi[0] && far > 0 {
+    let nothing = lo[0] > hi[0];
+    if nothing && far > 0 {
         return Err("the whole model is past 32000 units from the room's middle, as far as the game's map can reach: make it smaller (Size) or move it".into());
     }
-    if lo[0] > hi[0] {
+    if nothing && base.is_none() {
         return Err("the model has no triangles".into());
     }
     if far > 0 {
@@ -716,21 +984,29 @@ pub fn build(
             "{far} triangles past 32000 units from the room's middle (as far as the game's map reaches) are left out: make the model smaller (Size) or move it to keep them."
         ));
     }
-    if lo.iter().chain(&hi).any(|v| v.abs() > 32000.) {
+    if !nothing && lo.iter().chain(&hi).any(|v| v.abs() > 32000.) {
         return Err(format!(
             "the model reaches {:.0} units from the room's middle; the game's map can reach 32000: make it smaller (Size) or move it",
             lo.iter().chain(&hi).map(|v| v.abs()).fold(0., f32::max)
         ));
     }
-    if triangles.is_empty() {
+    if base.is_none() && triangles.is_empty() {
         return Err("no material of the model is shown".into());
     }
-    if body.is_empty() {
+    if base.is_none() && body.is_empty() {
         return Err("no material of the model can be walked on or bumped into".into());
     }
-    built.bounds = (lo, hi);
+    if scrolls_left {
+        built
+            .notes
+            .push("More than 31 pictures slide: a map holds 31 scrolls, and the rest stand still.".into());
+    }
+    built.bounds = if nothing { ([0.; 3], [0.; 3]) } else { (lo, hi) };
+    built.based = base.is_some();
     built.triangles = triangles.len();
     built.textures = pictures.len();
+    built.scrolls = scrolls.len();
+    built.animated = frames.len();
     let looks: Vec<Look> = pictures
         .iter()
         .enumerate()
@@ -739,75 +1015,169 @@ pub fn build(
             alpha: map_write::has_alpha(p),
         })
         .collect();
+    let animated: Vec<bool> = (0..pictures.len())
+        .map(|i| frames.iter().any(|f| f.picture == i))
+        .collect();
+    let moving = Moving {
+        scrolls: scrolls
+            .iter()
+            .map(|(t, speed)| {
+                let [w, h] = map_write::texture_size(&pictures[*t]);
+                [speed[0] * w as f32, speed[1] * h as f32]
+            })
+            .collect(),
+        frames,
+    };
     // The model in cells, each a rendering group under the draw table.
     let tree = map_write::draw_tree(&triangles);
     built.cells = tree.cells.len();
-    let mut items: Vec<Entry> = vec![
-        (4, *b"MAP\0", map_write::model(&triangles, &looks, pictures.len() as u16, &tree.cells)?),
-        (7, *b"MAP\0", map_write::textures(&pictures)),
-        (5, *b"eh_1", map_write::doct(&tree)),
-    ];
-    // (The map's own pictures are the archive's first: HD picture i is
-    // picture i's, `hd_asset_scan`.)
-    for (i, p) in pictures.iter().enumerate() {
-        if let Some(hd) = map_write::hd(p) {
-            built.hd.push((format!("-{i}.dds"), map_write::dds(&hd)));
-        }
-    }
     // Collision: more than one holds is refused, never cut short.
     let too_much = |what: &str, why: String| {
         format!("{what} {why}: mark some materials as passed through (or not blocking the camera), or use fewer triangles for what is walked on and bumped into")
     };
-    let made = map_write::coct(&body).map_err(|why| too_much("the room's collision", why))?;
-    items.push((6, *b"ID_e", made.ok_or("the collision could not be made")?));
-    if let Some(c) = map_write::coct(&camera).map_err(|why| too_much("the camera's collision", why))? {
-        items.push((11, *b"CH_e", c));
-    }
-    if let Some(c) = map_write::coct(&light).map_err(|why| too_much("the light floor", why))? {
-        items.push((15, *b"COL_", c));
-    }
-    // The sky and the environment: the sky's room's, else this room's.
-    let sky_archive = s.sky.as_deref().and_then(read_map);
-    if s.sky.is_some() && sky_archive.is_none() {
-        built.notes.push(format!("{} could not be read: no sky.", s.sky.as_deref().unwrap_or("")));
-    }
-    let environment_of = |a: &[u8]| {
-        entries(a)
-            .into_iter()
-            .find(|(t, _, b)| *t == 14 && b.len() >= 0x58)
+    let mut items = Items::default();
+    // The model's own entries: the room's map model, or beside a base
+    // room's a second one of its own name.
+    let own = if base.is_some() { *b"PRT\0" } else { *b"MAP\0" };
+    let mut bank: Option<usize> = None;
+    let mut own_model = |items: &mut Items| -> Result<(), String> {
+        if triangles.is_empty() {
+            return Ok(());
+        }
+        items.made((
+            4,
+            own,
+            map_write::model(&triangles, &looks, pictures.len() as u16, &tree.cells)?,
+        ));
+        bank = Some(items.list.len());
+        items.made((7, own, map_write::textures(&pictures, &moving)));
+        items.made((5, if base.is_some() { own } else { *b"eh_1" }, map_write::doct(&tree)));
+        Ok(())
     };
-    let environment = sky_archive
-        .as_deref()
-        .and_then(environment_of)
-        .or_else(|| room.and_then(environment_of));
-    let mut environment = environment.unwrap_or_else(|| {
-        (
-            14,
-            *b"eh_1",
-            map_write::environment([0, 0, 0, 0x80], [[0x80; 4]; 16], [0, 0, 0, 0x80], [0., 255., 1000., 10000.]),
-        )
-    });
-    // The room's own light over it.
-    if let Some(light) = &s.light {
-        light.apply(&mut environment.2);
-    }
-    items.push(environment);
-    if let Some(a) = &sky_archive {
-        for name in [*b"SK0\0", *b"SK1\0"] {
-            let list = entries(a);
-            let model = list.iter().find(|(t, n, b)| *t == 4 && n[..3] == name[..3] && !b.is_empty());
-            let tex = list.iter().find(|(t, n, b)| *t == 7 && n[..3] == name[..3] && !b.is_empty());
-            if let (Some(m), Some(t)) = (model, tex) {
-                items.push(m.clone());
-                items.push(t.clone());
-                built.sky = true;
+    if let (Some(archive), Some(path)) = (&base, &s.base) {
+        // The room's own entries, whole; its collisions made again with
+        // the model's polygons among its own.
+        let mut done = [false; 3];
+        for (at, (kind, name, bytes)) in entries_at(archive) {
+            let slot = match kind {
+                6 => Some((0, &body, "the room's collision")),
+                11 => Some((1, &camera, "the camera's collision")),
+                15 => Some((2, &light, "the light floor")),
+                _ => None,
+            };
+            match slot {
+                Some((k, mine, what)) if !done[k] => {
+                    done[k] = true;
+                    if mine.is_empty() {
+                        items.copied(path, at, (kind, name, bytes));
+                        continue;
+                    }
+                    let mut all =
+                        polygons_of(&bytes).map_err(|why| format!("{what} of {path}: {why}"))?;
+                    all.extend(mine.iter().copied());
+                    match map_write::coct(&all).map_err(|why| too_much(what, why))? {
+                        Some(made) => items.made((kind, name, made)),
+                        None => items.copied(path, at, (kind, name, bytes)),
+                    }
+                }
+                _ if kind == 14 => {
+                    let mut record = bytes;
+                    if let Some(light) = &s.light {
+                        light.apply(&mut record);
+                    }
+                    items.made((kind, name, record));
+                }
+                _ => items.copied(path, at, (kind, name, bytes)),
             }
         }
-        if !built.sky {
-            built.notes.push(format!("{} has no sky.", s.sky.as_deref().unwrap_or("")));
+        for (k, (kind, name, mine, what)) in [
+            (6u16, *b"ID_e", &body, "the room's collision"),
+            (11, *b"CH_e", &camera, "the camera's collision"),
+            (15, *b"COL_", &light, "the light floor"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if !done[k]
+                && let Some(made) = map_write::coct(mine).map_err(|why| too_much(what, why))?
+            {
+                items.made((kind, name, made));
+            }
+        }
+        built.sky = items.list.iter().any(|(t, n, _)| *t == 4 && n[..2] == *b"SK");
+        own_model(&mut items)?;
+    } else {
+        own_model(&mut items)?;
+        let made = map_write::coct(&body).map_err(|why| too_much("the room's collision", why))?;
+        items.made((6, *b"ID_e", made.ok_or("the collision could not be made")?));
+        if let Some(c) =
+            map_write::coct(&camera).map_err(|why| too_much("the camera's collision", why))?
+        {
+            items.made((11, *b"CH_e", c));
+        }
+        if let Some(c) = map_write::coct(&light).map_err(|why| too_much("the light floor", why))? {
+            items.made((15, *b"COL_", c));
+        }
+        // The sky and the environment: the sky's room's, else this room's.
+        let sky_archive = s.sky.as_deref().and_then(read_map);
+        if s.sky.is_some() && sky_archive.is_none() {
+            built
+                .notes
+                .push(format!("{} could not be read: no sky.", s.sky.as_deref().unwrap_or("")));
+        }
+        let environment_of = |a: &[u8]| {
+            entries(a)
+                .into_iter()
+                .find(|(t, _, b)| *t == 14 && b.len() >= 0x58)
+        };
+        let environment = sky_archive
+            .as_deref()
+            .and_then(environment_of)
+            .or_else(|| room.and_then(environment_of));
+        let mut environment = environment.unwrap_or_else(|| {
+            (
+                14,
+                *b"eh_1",
+                map_write::environment(
+                    [0, 0, 0, 0x80],
+                    [[0x80; 4]; 16],
+                    [0, 0, 0, 0x80],
+                    [0., 255., 1000., 10000.],
+                ),
+            )
+        });
+        // The room's own light over it.
+        if let Some(light) = &s.light {
+            light.apply(&mut environment.2);
+        }
+        items.made(environment);
+        if let (Some(a), Some(path)) = (&sky_archive, &s.sky) {
+            let list = entries_at(a);
+            for name in [*b"SK0\0", *b"SK1\0"] {
+                let model = list
+                    .iter()
+                    .find(|(_, (t, n, b))| *t == 4 && n[..3] == name[..3] && !b.is_empty());
+                let tex = list
+                    .iter()
+                    .find(|(_, (t, n, b))| *t == 7 && n[..3] == name[..3] && !b.is_empty());
+                if let (Some(m), Some(t)) = (model, tex) {
+                    items.copied(path, m.0, m.1.clone());
+                    items.copied(path, t.0, t.1.clone());
+                    built.sky = true;
+                }
+            }
+            if !built.sky {
+                built.notes.push(format!("{path} has no sky."));
+            }
         }
     }
-    // Props: each map object's model copied once, then the placements.
+    // Props: each map object's model copied once (after a base room's
+    // own), then the placements.
+    let first_bob = items
+        .list
+        .iter()
+        .filter(|(t, name, b)| *t == 4 && name[..3] == *b"BOB" && !b.is_empty())
+        .count();
     let mut copied: Vec<(String, usize)> = Vec::new();
     let mut placements = Vec::new();
     let mut archives: Vec<(String, Option<Vec<u8>>)> = Vec::new();
@@ -820,17 +1190,23 @@ pub fn build(
             .find(|(f, _)| *f == p.from)
             .and_then(|(_, a)| a.as_deref())
         else {
-            built.notes.push(format!("{} could not be read: its prop is left out.", p.from));
+            built
+                .notes
+                .push(format!("{} could not be read: its prop is left out.", p.from));
             continue;
         };
         let Some((model_entries, record)) = bob_of(archive, p.object) else {
-            built.notes.push(format!("{} has no map object {}: it is left out.", p.from, p.object));
+            built
+                .notes
+                .push(format!("{} has no map object {}: it is left out.", p.from, p.object));
             continue;
         };
         let index = match copied.iter().position(|c| *c == (p.from.clone(), p.object)) {
             Some(i) => i,
             None => {
-                items.extend(model_entries);
+                for (at, e) in model_entries {
+                    items.copied(&p.from, at, e);
+                }
                 copied.push((p.from.clone(), p.object));
                 copied.len() - 1
             }
@@ -848,7 +1224,7 @@ pub fn build(
             None => ([1.; 3], -1, 0, [0.; 4], [0; 0x20]),
         };
         placements.push(Placement {
-            model: index as i32,
+            model: (first_bob + index) as i32,
             at: p.at,
             rotation: [0., -p.turn.to_radians(), 0.],
             scale,
@@ -860,17 +1236,43 @@ pub fn build(
     }
     built.props = placements.len();
     if !placements.is_empty() {
-        items.push((21, *b"out\0", map_write::placements(&placements)));
+        let made = map_write::placements(&placements);
+        // A base room's own placements first, in the list it has.
+        let word = |d: &[u8], at: usize| {
+            d.get(at..at + 4)
+                .map(|b| i32::from_le_bytes(b.try_into().unwrap()))
+        };
+        let own_list = items.list.iter().position(|(t, _, d)| {
+            *t == 21
+                && matches!((word(d, 0), word(d, 4)), (Some(o), Some(n)) if o >= 8 && n >= 0 && (o + n) as usize <= d.len())
+        });
+        match own_list {
+            Some(k) => {
+                let d = &mut items.list[k].2;
+                let (offset, size) = (
+                    word(d, 0).unwrap_or(8) as usize,
+                    word(d, 4).unwrap_or(0) as usize,
+                );
+                let end = offset + size;
+                d.splice(end..end, made[8..].iter().copied());
+                d[4..8].copy_from_slice(&((size + made.len() - 8) as i32).to_le_bytes());
+                items.from[k] = None;
+            }
+            None => items.made((21, *b"out\0", made)),
+        }
     }
     // The navigation map: one picture, as many times as the replaced room
-    // has pictures (its scripts name one by its place among them).
-    if s.minimap {
+    // has pictures (its scripts name one by its place among them). A base
+    // room keeps its own.
+    if s.minimap && base.is_none() {
         match map_write::radar(&floors, &s.exits) {
             Some(picture) => {
-                let pictures = room.map_or(0, |r| entries(r).iter().filter(|e| e.0 == 10).count()).max(1);
+                let pictures = room
+                    .map_or(0, |r| entries(r).iter().filter(|e| e.0 == 10).count())
+                    .max(1);
                 built.minimap = usize::from(u16::from_le_bytes([picture[0x24], picture[0x25]]));
                 for _ in 0..pictures {
-                    items.push((10, *b"rada", picture.clone()));
+                    items.made((10, *b"rada", picture.clone()));
                 }
             }
             None => built.notes.push(
@@ -879,10 +1281,12 @@ pub fn build(
             ),
         }
     }
+    let origins = std::mem::take(&mut items.from);
     built.bytes = bar::write_bar(&Bar {
         header_field_8: 0,
         header_field_12: 0,
         items: items
+            .list
             .into_iter()
             .map(|(entry_type, name_bytes, data)| BarItem {
                 entry_type,
@@ -893,5 +1297,46 @@ pub fn build(
             .collect(),
         layout: None,
     });
+    // Where everything is in the archive: each copied entry, for the
+    // game's own HD pictures of it, and the model's own pictures' places
+    // among the archive's HD pictures (`hd_asset_scan`: a picture's HD
+    // picture is found by where the picture is in the file).
+    let table = bar::read_bar(&built.bytes).map_err(|e| e.to_string())?;
+    for (entry, origin) in table.entries.iter().zip(&origins) {
+        if let Some((from, source)) = origin {
+            built.copied.push(Copied {
+                from: from.clone(),
+                source: *source,
+                at: entry.offset as usize,
+                size: entry.size as usize,
+            });
+        }
+    }
+    if let Some(entry) = bank.and_then(|k| table.entries.get(k)) {
+        let inside = entry.offset as usize..entry.offset as usize + entry.size as usize;
+        let slots: Vec<usize> = data::hd_asset_scan::scan("room.map", &built.bytes)
+            .map(|scan| {
+                scan.offsets
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, o)| inside.contains(&((**o & 0x1fff_ffff) as usize)))
+                    .map(|(i, _)| i)
+                    .collect()
+            })
+            .unwrap_or_default();
+        // (An animated picture takes a second place, for its frames: it
+        // is drawn from the map's own texture, with no HD picture.)
+        let mut next = 0;
+        for (i, p) in pictures.iter().enumerate() {
+            let slot = slots.get(next).copied();
+            next += 1 + usize::from(animated[i]);
+            if animated[i] {
+                continue;
+            }
+            if let (Some(slot), Some(hd)) = (slot, map_write::hd(p)) {
+                built.hd.push((format!("-{slot}.dds"), map_write::dds(&hd)));
+            }
+        }
+    }
     Ok(built)
 }

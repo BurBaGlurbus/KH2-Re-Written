@@ -533,12 +533,16 @@ pub fn load_room_archive(
         let model = room_geometry::read(payload)?;
         // The DOCT (the BAR's last type-5 entry) binds to the model named
         // MAP only; its entry i is rendering group i [draw-01 §2].
+        // [rewrite design] A room made from a game room (Mythril Studio's
+        // room maker, `creator::map`) holds a second map model, `PRT`,
+        // with a draw table of its own name: each model binds to its own.
+        let made = entry.name_bytes == *b"PRT\0";
         let mut chunk_bits = vec![NO_GROUP; model.chunks.len()];
-        if entry.name_bytes[..3] == *b"MAP"
+        if (entry.name_bytes[..3] == *b"MAP" || made)
             && let Some(doct) = table
                 .entries
                 .iter()
-                .rfind(|e| e.entry_type == 5 && e.size > 0)
+                .rfind(|e| e.entry_type == 5 && e.size > 0 && (e.name_bytes == *b"PRT\0") == made)
                 .and_then(|e| bytes.get(e.offset as usize..e.offset as usize + e.size as usize))
                 .and_then(doct_bits)
             && doct.len() == model.rendering_groups.len()

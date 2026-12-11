@@ -43,6 +43,21 @@
 //! - `07localset` rows: each program id of `localset` lands in this room;
 //! - the room's `12soundinfo` row (`sound`, the whole row by OpenKH's names:
 //!   reverb, ambience and footstep banks).
+//!
+//! The room maker's extras:
+//! - the recipe's `layers` (`crate::map`) are shown or hidden as the room is
+//!   entered (`VisibilityOn` / `VisibilityOff` of each layer's background
+//!   group at the end of the `map` script's programs), and a box with
+//!   `"show": ["Bridge"]` or `"hide": ["Bridge"]` shows or hides layers as
+//!   Sora walks into it (a point of type 8, its zones' `OnBgGroup` /
+//!   `OffBgGroup`);
+//! - `"music_file": "music/yard.ogg"` (and `"battle_music_file"`) is the
+//!   room's music from a sound file of the mod: its number is made from the
+//!   recipe's name and the file's (`music_number`), where the Studio builds
+//!   the file as the game's music (`music_scd`);
+//! - a chest's numbers are handed out as the mods are read (`Numbers`): its
+//!   `trsr` id, its place among the room's chests and the bit of the save
+//!   that remembers it opened, none of them another mod's.
 use crate::recipe::Problem;
 use data::mod_files::{BarEdit, Change, Source};
 use serde_json::Value;
@@ -178,7 +193,7 @@ pub struct Thing {
     pub size: [f32; 3],
 }
 
-/// A box that raises a signal.
+/// A box that raises a signal, or shows and hides layers of the room.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Zone {
     pub at: [f32; 3],
@@ -187,6 +202,157 @@ pub struct Zone {
     /// 0 box, 1 cylinder.
     pub shape: i64,
     pub signal: i64,
+    /// The background groups (the recipe's layers) shown and hidden as
+    /// Sora walks in.
+    pub show: Vec<u8>,
+    pub hide: Vec<u8>,
+}
+
+/// The first number of a room's own music (`music_file`): the game's own
+/// music files end far below it.
+pub const FIRST_MUSIC: i64 = 1000;
+/// How many numbers a room's own music is spread over.
+pub const MUSIC_NUMBERS: i64 = 31000;
+
+/// The music number of a sound file of the mod: made from the recipe's
+/// name and the file's, so the Studio (which builds
+/// `bgm/music<number>.win32.scd` from the file) and the game (which reads
+/// the recipe as the mod is read) find the same one, and two mods' rooms
+/// do not share one.
+pub fn music_number(recipe: &str, file: &str) -> i64 {
+    // (FNV-1a: the same on every machine.)
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for b in recipe.bytes().chain([0]).chain(file.bytes()) {
+        h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    FIRST_MUSIC + (h % MUSIC_NUMBERS as u64) as i64
+}
+
+/// A sound as the game's music file (an SCD of one sound, PCM, looped
+/// whole): `samples` are 16-bit, the channels side by side.
+pub fn music_scd(samples: &[i16], channels: u16, rate: u32, number: i64) -> Vec<u8> {
+    let data: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    let mut out = Vec::new();
+    // The file's header (as the game's own music files have it).
+    out.extend(b"SEDBSSCF");
+    out.extend(3u32.to_le_bytes());
+    out.extend([0, 4]);
+    out.extend(0x30u16.to_le_bytes());
+    out.extend(0u32.to_le_bytes()); // the file's size, set below
+    out.resize(0x30, 0);
+    // The tables: one sound, one audio.
+    let (sounds_at, audios_at, sound_at, audio_at) = (0x50u32, 0x54u32, 0x60u32, 0x80u32);
+    out.extend(1u16.to_le_bytes());
+    out.extend(0u16.to_le_bytes());
+    out.extend(1u16.to_le_bytes());
+    out.extend((number as u16).to_le_bytes());
+    out.extend(sounds_at.to_le_bytes());
+    out.extend(audios_at.to_le_bytes());
+    out.extend(0u32.to_le_bytes());
+    out.extend(0u32.to_le_bytes());
+    out.extend(0u32.to_le_bytes());
+    out.resize(sounds_at as usize, 0);
+    out.extend(sound_at.to_le_bytes());
+    out.extend(audio_at.to_le_bytes());
+    out.resize(sound_at as usize, 0);
+    // The sound: one layer, the music bus, looped.
+    out.extend([1, 1, 128, 1]);
+    out.extend(0x21u32.to_le_bytes());
+    out.extend(0.7f32.to_le_bytes());
+    out.extend(0u32.to_le_bytes());
+    out.extend(0u16.to_le_bytes()); // the layer's track
+    out.extend(0u16.to_le_bytes()); // and its audio
+    out.resize(audio_at as usize, 0);
+    // The audio: PCM, its loop the whole of it.
+    out.extend((data.len() as u32).to_le_bytes());
+    out.extend(u32::from(channels).to_le_bytes());
+    out.extend(rate.to_le_bytes());
+    out.extend(1u32.to_le_bytes());
+    out.extend(0u32.to_le_bytes());
+    // (The loop's ends are counted in samples of one channel.)
+    out.extend((samples.len() as u32 / u32::from(channels.max(1))).to_le_bytes());
+    out.extend(0u32.to_le_bytes());
+    out.extend(0u32.to_le_bytes());
+    out.extend(&data);
+    out.resize(out.len().next_multiple_of(16), 0);
+    let size = out.len() as u32;
+    out[0x10..0x14].copy_from_slice(&size.to_le_bytes());
+    out
+}
+
+/// The bits of the save that remember a made chest opened: the ones past
+/// the game's own chests (its last is 411) to the end of the chests' bits.
+pub const CHEST_BITS: [u16; 2] = [412, 511];
+/// The last place among a room's chests (`RoomChestIndex` is a byte).
+pub const LAST_CHEST: i64 = 255;
+
+/// A chest's numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChestNumbers {
+    /// Its `trsr` id.
+    pub id: i64,
+    /// Its place among the room's chests (the entity's argument 1).
+    pub place: i64,
+    /// The bit of the save that remembers it opened (0: not remembered).
+    pub bit: u16,
+}
+
+/// The numbers handed out to the mods' chests as the mods are read, so no
+/// two mods share one. A chest asked about again (the mods read again)
+/// keeps its numbers.
+#[derive(Debug, Default)]
+pub struct Numbers {
+    /// Each chest by its name (the mod, the recipe, the room and its place
+    /// among the recipe's chests).
+    chests: std::collections::HashMap<String, ChestNumbers>,
+    ids: std::collections::HashSet<i64>,
+    places: std::collections::HashSet<(u8, u8, i64)>,
+    bits: std::collections::HashSet<u16>,
+}
+
+impl Numbers {
+    /// The numbers of the chest named `name` in room `area` of `world`.
+    /// `id` is the `trsr` id its recipe asks for.
+    pub fn chest(&mut self, name: &str, world: u8, area: u8, id: Option<i64>) -> ChestNumbers {
+        if let Some(found) = self.chests.get(name) {
+            return *found;
+        }
+        let id = id.unwrap_or_else(|| {
+            (FIRST_TREASURE..=0xffff)
+                .find(|i| !self.ids.contains(i))
+                .unwrap_or(0xffff)
+        });
+        self.ids.insert(id);
+        let place = (FIRST_CHEST..=LAST_CHEST)
+            .find(|p| !self.places.contains(&(world, area, *p)))
+            .unwrap_or(LAST_CHEST);
+        self.places.insert((world, area, place));
+        // The bit: from a place its name makes (so it is the same on every
+        // start, whatever other mods are on), then the next free one.
+        let [first, last] = CHEST_BITS;
+        let count = u64::from(last - first + 1);
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for b in name.bytes() {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let bit = (0..count)
+            .map(|k| first + ((h % count + k) % count) as u16)
+            .find(|b| !self.bits.contains(b))
+            .unwrap_or(0);
+        self.bits.insert(bit);
+        let numbers = ChestNumbers { id, place, bit };
+        self.chests.insert(name.to_owned(), numbers);
+        numbers
+    }
+}
+
+/// The numbers handed out in this run of the game (or of the Studio).
+pub fn numbers() -> std::sync::MutexGuard<'static, Numbers> {
+    static NUMBERS: std::sync::OnceLock<std::sync::Mutex<Numbers>> = std::sync::OnceLock::new();
+    NUMBERS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// A walk path: its points and the thing (index into `things`) that walks it.
@@ -218,6 +384,11 @@ pub struct Area {
     /// The room's own spawn sets (`m_00`) whose exits are shut: a room
     /// built in place of one of the game's keeps none of its ways out.
     pub close_exits: Vec<String>,
+    /// The recipe's layers: each one's background group and whether it is
+    /// shown as the room is entered.
+    pub layers: Vec<(u8, bool)>,
+    /// The room's own music: each sound file of the mod and its number.
+    pub music_files: Vec<(String, i64)>,
 }
 
 fn problem(field: &str, what: &str, expected: &str) -> Problem {
@@ -336,15 +507,37 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
             size: three(t.get("size"), &at("size"), [300., 250., 120.])?,
         });
     }
+    let layers = crate::map::layers(recipe)?;
     let mut boxes = Vec::new();
     for (i, z) in list("boxes").iter().enumerate() {
         let at = |key: &str| format!("area.boxes[{i}].{key}");
+        // The layers a box shows or hides: one name, or a list of them.
+        let groups = |key: &str| -> Result<Vec<u8>, Problem> {
+            let names: Vec<&str> = match z.get(key) {
+                None | Some(Value::Null) => Vec::new(),
+                Some(Value::String(one)) => vec![one.as_str()],
+                Some(Value::Array(many)) if many.iter().all(Value::is_string) => {
+                    many.iter().filter_map(Value::as_str).collect()
+                }
+                Some(_) => return Err(problem(&at(key), "is not a list of layers", "[\"Bridge\"]")),
+            };
+            names
+                .into_iter()
+                .filter(|n| !n.is_empty())
+                .map(|n| {
+                    crate::map::layer_group(&layers, n)
+                        .ok_or_else(|| problem(&at(key), "names a layer the recipe does not have", "a name of layers"))
+                })
+                .collect()
+        };
         boxes.push(Zone {
             at: three(z.get("at"), &at("at"), [0.; 3])?,
             size: three(z.get("size"), &at("size"), [400., 250., 400.])?,
             turn: number(z.get("turn"), &at("turn"), 0.)? as f32,
             shape: whole(z.get("shape"), &at("shape"), 0, [0, 1])?,
             signal: whole(z.get("signal"), &at("signal"), 0, [0, 0xffff])?,
+            show: groups("show")?,
+            hide: groups("hide")?,
         });
     }
     let mut paths = Vec::new();
@@ -380,6 +573,38 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
             whole(m.get(1), "area.music[1]", 0, [0, 0xffff])?,
         ]),
         Some(_) => return Err(problem("area.music", "is not two numbers", "[field, battle]")),
+    };
+    // The room's own music: a sound file of the mod for the field, one
+    // for battles (the field's when there is none).
+    let recipe_name = recipe.get("name").and_then(Value::as_str).unwrap_or("");
+    let mut music_files: Vec<(String, i64)> = Vec::new();
+    let mut own_music = |key: &str| -> Result<Option<i64>, Problem> {
+        match a.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(f)) if f.is_empty() => Ok(None),
+            Some(Value::String(f))
+                if [".wav", ".ogg"].iter().any(|e| f.to_ascii_lowercase().ends_with(e)) =>
+            {
+                let number = music_number(recipe_name, f);
+                if !music_files.iter().any(|(have, _)| have == f) {
+                    music_files.push((f.clone(), number));
+                }
+                Ok(Some(number))
+            }
+            Some(_) => Err(problem(
+                &format!("area.{key}"),
+                "is not a sound file of the mod",
+                "a .wav or .ogg file, such as \"music/yard.ogg\"",
+            )),
+        }
+    };
+    let (own_field, own_battle) = (own_music("music_file")?, own_music("battle_music_file")?);
+    let music = match (own_field, own_battle) {
+        (None, None) => music,
+        (field, battle) => {
+            let field = field.or(music.map(|m| m[0])).or(battle).unwrap_or(0);
+            Some([field, battle.or(music.map(|m| m[1])).unwrap_or(field)])
+        }
     };
     let battle_level = match a.get("battle_level") {
         None | Some(Value::Null) => None,
@@ -474,6 +699,12 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
         localset,
         sound,
         close_exits,
+        layers: layers
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| Some((crate::map::layer_group(&layers, &l.name)?, l.shown)).filter(|_| i < crate::map::LAYERS))
+            .collect(),
+        music_files,
     }))
 }
 
@@ -503,6 +734,40 @@ impl Area {
             && self.localset.is_empty()
             && self.sound.is_none()
             && self.close_exits.is_empty()
+            && self.layers.is_empty()
+    }
+
+    /// The numbers of its chests, in the order they are among its things,
+    /// as nobody hands them out: ids from 60000 and places from 200.
+    pub fn own_chests(&self) -> Vec<ChestNumbers> {
+        self.things
+            .iter()
+            .filter(|t| t.kind == ThingKind::Chest)
+            .enumerate()
+            .map(|(n, t)| ChestNumbers {
+                id: t.treasure.unwrap_or(FIRST_TREASURE + n as i64),
+                place: (FIRST_CHEST + n as i64).min(LAST_CHEST),
+                bit: 0,
+            })
+            .collect()
+    }
+
+    /// The numbers of its chests handed out from `numbers`. `what` names
+    /// the recipe (its mod and its name).
+    pub fn chests(&self, what: &str, numbers: &mut Numbers) -> Vec<ChestNumbers> {
+        self.things
+            .iter()
+            .filter(|t| t.kind == ThingKind::Chest)
+            .enumerate()
+            .map(|(n, t)| {
+                numbers.chest(
+                    &format!("{what}|{}|{n}", self.room()),
+                    self.world_index(),
+                    self.area,
+                    t.treasure,
+                )
+            })
+            .collect()
     }
 
     /// The serial of thing `i`.
@@ -542,12 +807,19 @@ impl Area {
         out
     }
 
-    /// The spawn set as OpenKH's spawn script YAML.
+    /// The spawn set as OpenKH's spawn script YAML (its chests numbered as
+    /// `own_chests`).
     pub fn spawn_yaml(&self) -> String {
+        self.spawn_yaml_of(&self.own_chests())
+    }
+
+    /// The spawn set as OpenKH's spawn script YAML, its chests numbered as
+    /// `chests` says.
+    pub fn spawn_yaml_of(&self, chests: &[ChestNumbers]) -> String {
         let mut out = String::new();
         let mut point = FIRST_POINT;
         // Everything but the doors, on one point that is always made.
-        let mut chest = FIRST_CHEST;
+        let mut chest = 0;
         let mut entities = Vec::new();
         for (i, t) in self.things.iter().enumerate() {
             if matches!(t.kind, ThingKind::Door | ThingKind::Entrance) {
@@ -566,7 +838,8 @@ impl Area {
                 ("Serial", Self::serial(i).to_string()),
             ];
             if t.kind == ThingKind::Chest {
-                fields.push(("Argument1", chest.to_string()));
+                let place = chests.get(chest).map_or(FIRST_CHEST, |c| c.place);
+                fields.push(("Argument1", place.to_string()));
                 chest += 1;
             }
             if t.kind == ThingKind::Person && t.talk != 0 {
@@ -644,19 +917,34 @@ impl Area {
         // Each door: an exit point with its box.
         for t in self.things.iter().filter(|t| t.kind == ThingKind::Door) {
             head(&mut out, 1, point, [t.to as u8, t.entrance as u8, 0, 0]);
-            out.push_str("  Entities: []\n");
-            activator(&mut out, 0, t.at, t.size, t.turn);
+            out.push_str("  Entities: []\n  EventActivators:\n");
+            activator(&mut out, 0, t.at, t.size, t.turn, [0, 0]);
             out.push_str("  WalkPath: []\n  ReturnParameters: []\n  Signals: []\n");
             point += 1;
         }
-        // Each box: a point that raises its signal.
+        // Each box: a point that raises its signal, and one that shows
+        // and hides layers (a zone for each pair of them).
         for z in &self.boxes {
-            let s = z.signal.to_le_bytes();
-            head(&mut out, 3, point, [s[0], s[1], s[2], s[3]]);
-            out.push_str("  Entities: []\n");
-            activator(&mut out, z.shape, z.at, z.size, z.turn);
-            out.push_str("  WalkPath: []\n  ReturnParameters: []\n  Signals: []\n");
-            point += 1;
+            let switches = !z.show.is_empty() || !z.hide.is_empty();
+            if !switches || z.signal != 0 {
+                let s = z.signal.to_le_bytes();
+                head(&mut out, 3, point, [s[0], s[1], s[2], s[3]]);
+                out.push_str("  Entities: []\n  EventActivators:\n");
+                activator(&mut out, z.shape, z.at, z.size, z.turn, [0, 0]);
+                out.push_str("  WalkPath: []\n  ReturnParameters: []\n  Signals: []\n");
+                point += 1;
+            }
+            if switches {
+                head(&mut out, 8, point, [0, 0, 0, 0]);
+                out.push_str("  Entities: []\n  EventActivators:\n");
+                for k in 0..z.show.len().max(z.hide.len()) {
+                    // (A zone's group is its number and one: 0 is none.)
+                    let group = |list: &[u8]| list.get(k).map_or(0, |g| g + 1);
+                    activator(&mut out, z.shape, z.at, z.size, z.turn, [group(&z.show), group(&z.hide)]);
+                }
+                out.push_str("  WalkPath: []\n  ReturnParameters: []\n  Signals: []\n");
+                point += 1;
+            }
         }
         out
     }
@@ -685,24 +973,40 @@ impl Area {
         if !self.spawn_yaml().is_empty() {
             out.push_str(&format!("Spawn \"{}\"\n", self.set));
         }
+        // The layers as the room is entered.
+        for (group, shown) in &self.layers {
+            out.push_str(&format!(
+                "{} {group}\n",
+                if *shown { "VisibilityOn" } else { "VisibilityOff" }
+            ));
+        }
         out + &self.settings_text()
     }
 
-    /// The `trsr` rows of its chests as OpenKH's list YAML (a map by id).
+    /// The `trsr` rows of its chests as OpenKH's list YAML (a map by id),
+    /// numbered as `own_chests`.
     pub fn treasure_yaml(&self) -> String {
+        self.treasure_yaml_of(&self.own_chests())
+    }
+
+    /// The `trsr` rows of its chests, numbered as `chests` says.
+    pub fn treasure_yaml_of(&self, chests: &[ChestNumbers]) -> String {
         let mut out = String::new();
-        let mut chest = FIRST_CHEST;
-        let mut id = FIRST_TREASURE;
-        for t in self.things.iter().filter(|t| t.kind == ThingKind::Chest) {
-            let own = t.treasure.unwrap_or(id);
-            id += 1;
+        for (t, c) in self
+            .things
+            .iter()
+            .filter(|t| t.kind == ThingKind::Chest)
+            .zip(chests)
+        {
             out.push_str(&format!(
-                "{own}:\n  Id: {own}\n  ItemId: {}\n  Type: 0\n  World: {}\n  Room: {}\n  RoomChestIndex: {chest}\n  EventId: 0\n  OverallChestIndex: 0\n",
+                "{id}:\n  Id: {id}\n  ItemId: {}\n  Type: 0\n  World: {}\n  Room: {}\n  RoomChestIndex: {}\n  EventId: 0\n  OverallChestIndex: {}\n",
                 t.item,
                 self.world_index(),
-                self.area
+                self.area,
+                c.place,
+                c.bit,
+                id = c.id,
             ));
-            chest += 1;
         }
         out
     }
@@ -716,7 +1020,9 @@ impl Area {
         };
         let mut out = Vec::new();
         let mut ard = Vec::new();
-        let spawn = self.spawn_yaml();
+        // The chests' numbers, handed out among every mod read.
+        let chests = self.chests(what, &mut numbers());
+        let spawn = self.spawn_yaml_of(&chests);
         if !spawn.is_empty() {
             ard.push(BarEdit {
                 name: self.set.clone(),
@@ -774,7 +1080,7 @@ impl Area {
         if !ard.is_empty() {
             out.push((self.ard(), Change::Bar(ard)));
         }
-        let treasures = self.treasure_yaml();
+        let treasures = self.treasure_yaml_of(&chests);
         let mut system = Vec::new();
         if self.new {
             system.push(BarEdit {
@@ -902,11 +1208,13 @@ fn list(out: &mut String, key: &str, records: &[Vec<(&str, String)>]) {
     }
 }
 
-/// One zone (event activator) standing on `at`, `size` across.
-fn activator(out: &mut String, shape: i64, at: [f32; 3], size: [f32; 3], turn: f32) {
+/// One zone (event activator) standing on `at`, `size` across, under an
+/// `EventActivators:` line. `groups` are the background groups it shows
+/// and hides (each its number and one; 0 none).
+fn activator(out: &mut String, shape: i64, at: [f32; 3], size: [f32; 3], turn: f32, groups: [u8; 2]) {
     let half = size.map(|s| s.abs() / 2.);
     out.push_str(&format!(
-        "  EventActivators:\n  - Shape: {shape}\n    Option: 0\n    PositionX: {}\n    PositionY: {}\n    PositionZ: {}\n    ScaleX: {}\n    ScaleY: {}\n    ScaleZ: {}\n    RotationX: 0\n    RotationY: {}\n    RotationZ: 0\n    Flags: 0\n    Type: 0\n    OnBgGroup: 0\n    OffBgGroup: 0\n",
+        "  - Shape: {shape}\n    Option: 0\n    PositionX: {}\n    PositionY: {}\n    PositionZ: {}\n    ScaleX: {}\n    ScaleY: {}\n    ScaleZ: {}\n    RotationX: 0\n    RotationY: {}\n    RotationZ: 0\n    Flags: 0\n    Type: 0\n    OnBgGroup: {}\n    OffBgGroup: {}\n",
         float(at[0]),
         float(-(at[1] + half[1])),
         float(-at[2]),
@@ -914,6 +1222,8 @@ fn activator(out: &mut String, shape: i64, at: [f32; 3], size: [f32; 3], turn: f
         float(half[1]),
         float(half[2]),
         float(-turn.to_radians()),
+        groups[0],
+        groups[1],
     ));
 }
 

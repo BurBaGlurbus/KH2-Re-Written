@@ -28,6 +28,12 @@ pub struct Triangle {
     pub colours: [[u8; 4]; 3],
     /// Index into the texture list.
     pub texture: usize,
+    /// The background group it is drawn with (0 to 63): the room's script
+    /// and its zones show and hide a group (`chunk_visible`).
+    pub group: u8,
+    /// The scroll record that moves its picture, from 1 (0: none; at most
+    /// 31, `Moving::scrolls`).
+    pub scroll: u8,
 }
 
 /// A picture for the map: straight RGBA, any size (it is fitted to a power
@@ -177,6 +183,8 @@ pub struct DrawNode {
 pub struct DrawTree {
     pub nodes: Vec<DrawNode>,
     pub cells: Vec<Vec<usize>>,
+    /// Each cell's background group (a cell holds triangles of one group).
+    pub groups: Vec<u8>,
 }
 
 /// A cell holds at most this many triangles (a few packets), unless it is
@@ -184,10 +192,11 @@ pub struct DrawTree {
 const CELL_TRIANGLES: usize = 96;
 const CELL_SIDE: f32 = 200.;
 
-/// The draw tree of the triangles: cut in two along the longest side, at
-/// the middle triangle, until a cell is small. The game draws a cell when
-/// its box (and its parents') is in view, so a room is no longer drawn
-/// whole from everywhere.
+/// The draw tree of the triangles: cut apart by background group, then in
+/// two along the longest side, at the middle triangle, until a cell is
+/// small. The game draws a cell when its box (and its parents') is in view
+/// and its group is shown, so a room is no longer drawn whole from
+/// everywhere.
 pub fn draw_tree(triangles: &[Triangle]) -> DrawTree {
     fn bounds(triangles: &[Triangle], of: &[usize]) -> [f32; 6] {
         let mut b = [f32::MAX, f32::MAX, f32::MAX, f32::MIN, f32::MIN, f32::MIN];
@@ -209,16 +218,29 @@ pub fn draw_tree(triangles: &[Triangle]) -> DrawTree {
             children: Vec::new(),
             cells: 0..0,
         });
+        // Groups apart first: a cell is shown and hidden whole.
+        let mut groups: Vec<u8> = of.iter().map(|&i| triangles[i].group).collect();
+        groups.sort_unstable();
+        groups.dedup();
         let side = |k: usize| b[k + 3] - b[k];
         let k = (0..3).max_by(|&x, &y| side(x).total_cmp(&side(y))).unwrap_or(0);
-        if of.len() <= CELL_TRIANGLES || side(k) <= CELL_SIDE {
+        if groups.len() == 1 && (of.len() <= CELL_TRIANGLES || side(k) <= CELL_SIDE) {
             tree.cells.push(of);
+            tree.groups.push(groups[0]);
             tree.nodes[at].cells = tree.cells.len() - 1..tree.cells.len();
             return at;
         }
-        let middle = |i: usize| triangles[i].corners.iter().map(|c| c[k]).sum::<f32>();
-        of.sort_by(|&x, &y| middle(x).total_cmp(&middle(y)));
-        let right = of.split_off(of.len() / 2);
+        let right = if groups.len() > 1 {
+            let from = groups[groups.len() / 2];
+            let (left, right): (Vec<usize>, Vec<usize>) =
+                of.iter().copied().partition(|&i| triangles[i].group < from);
+            of = left;
+            right
+        } else {
+            let middle = |i: usize| triangles[i].corners.iter().map(|c| c[k]).sum::<f32>();
+            of.sort_by(|&x, &y| middle(x).total_cmp(&middle(y)));
+            of.split_off(of.len() / 2)
+        };
         let children = vec![cut(triangles, of, tree), cut(triangles, right, tree)];
         tree.nodes[at].children = children;
         at
@@ -244,6 +266,7 @@ pub fn model(
         vif: Vec<u8>,
         qwc: u16,
         look: Look,
+        scroll: u8,
         polygons: i16,
     }
     let mut chunks = Vec::new();
@@ -251,20 +274,29 @@ pub fn model(
     for cell in cells {
         let mut group = Vec::new();
         for look in looks {
-            let mine: Vec<&Triangle> = cell
+            let of_look: Vec<&Triangle> = cell
                 .iter()
                 .filter_map(|&i| triangles.get(i))
                 .filter(|t| t.texture == look.texture)
                 .collect();
-            for p in packets(&mine) {
-                let (vif, qwc) = vif_packet(&p);
-                group.push(chunks.len() as u16);
-                chunks.push(Chunk {
-                    vif,
-                    qwc,
-                    look: *look,
-                    polygons: p.len() as i16,
-                });
+            // (A chunk moves whole: one scroll record a chunk.)
+            let mut scrolls: Vec<u8> = of_look.iter().map(|t| t.scroll & 0x1f).collect();
+            scrolls.sort_unstable();
+            scrolls.dedup();
+            for scroll in scrolls {
+                let mine: Vec<&Triangle> =
+                    of_look.iter().copied().filter(|t| t.scroll & 0x1f == scroll).collect();
+                for p in packets(&mine) {
+                    let (vif, qwc) = vif_packet(&p);
+                    group.push(chunks.len() as u16);
+                    chunks.push(Chunk {
+                        vif,
+                        qwc,
+                        look: *look,
+                        scroll,
+                        polygons: p.len() as i16,
+                    });
+                }
             }
         }
         groups.push(group);
@@ -332,7 +364,9 @@ pub fn model(
         w16(&mut d, 0); // flags 1
         d.extend(16i16.to_le_bytes()); // priority
         d.extend(i16::from(c.look.alpha).to_le_bytes()); // transparency
-        d.push(0); // flags 2: no scroll, shadows on, no add or subtract
+        // Flags 2: the scroll record + 1 in bits 1 to 5, shadows on, no
+        // add or subtract.
+        d.push(c.scroll << 1);
         // Flags 3: draw priority 16, multi, alpha.
         d.push((16 << 2) | 0x02 | u8::from(c.look.alpha));
         d.extend(c.polygons.to_le_bytes());
@@ -460,23 +494,137 @@ fn clut_index(index: usize, cbp: usize, csa: usize) -> usize {
         + (csa & 14) * 64
 }
 
+/// `p` at `width` by `height` texels (the nearest texel of each).
+fn sized(p: &Picture, width: usize, height: usize) -> Picture {
+    let mut rgba = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let sx = (x * p.width.max(1) / width).min(p.width.saturating_sub(1));
+            let sy = (y * p.height.max(1) / height).min(p.height.saturating_sub(1));
+            let at = (sy * p.width + sx) * 4;
+            rgba.extend(p.rgba.get(at..at + 4).unwrap_or(&[255, 255, 255, 255]));
+        }
+    }
+    Picture { width, height, rgba }
+}
+
+/// Pictures shown one after another in place of picture `picture` (its
+/// own first), each for `ticks` sixtieths of a second, over and over.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frames {
+    pub picture: usize,
+    pub images: Vec<Picture>,
+    pub ticks: u16,
+}
+
+/// A scroll's speed (`UVSC`) for one texel a second (OpenKH: 6,400,000
+/// scrolls 32 texels a second).
+const SCROLL_PER_TEXEL: f32 = 200_000.;
+
+/// The most pictures one picture is animated with (its own and 63 more:
+/// the game reads at most 64 sprites a `TEXA`).
+pub const FRAMES_MOST: usize = 63;
+
+/// What moves a map's pictures (the texture bank's footer).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Moving {
+    /// The scroll records: a triangle's `scroll` i + 1 slides its picture
+    /// by record i's texels a second, across and down (`UVSC`; at most 31).
+    pub scrolls: Vec<[f32; 2]>,
+    /// The animated pictures (`TEXA`).
+    pub frames: Vec<Frames>,
+}
+
+/// The size picture `p` has as a map texture.
+pub fn texture_size(p: &Picture) -> [usize; 2] {
+    let f = |v: usize| v.clamp(128, 512).next_power_of_two().min(512);
+    [f(p.width.max(1)), f(p.height.max(1))]
+}
+
+/// A `TEXA` chunk's body: the picture `env`'s whole face (`width` by
+/// `height`) swapped for each of `sprites` (8-bit indices into its
+/// palette) in turn, `ticks` each, then from the first again. The layout
+/// is the game's own (`visual::room::Texa`): twelve words (0x1C, the
+/// picture, 0, bits a texel, the asked numbers' range, animations,
+/// sprites, the corner, the size), the offsets of the number table, the
+/// animations' table and the sprites, and the default animation; then the
+/// number table, the animations' first records, the 8-byte records
+/// (control, shortest and longest time, sprite; control 2 jumps back) and
+/// the sprites.
+fn texa(env: usize, width: usize, height: usize, sprites: &[Vec<u8>], ticks: u16) -> Vec<u8> {
+    let mut out = Vec::new();
+    let w16 = |out: &mut Vec<u8>, v: u16| out.extend(v.to_le_bytes());
+    let w32 = |out: &mut Vec<u8>, v: u32| out.extend(v.to_le_bytes());
+    let (slots, animations, records) = (40u32, 44u32, 48u32);
+    let images = (records as usize + (sprites.len() + 1) * 8).next_multiple_of(16);
+    for v in [0x1c, env as u16, 0, 8, 0, 0, 1, sprites.len() as u16, 0, 0, width as u16, height as u16] {
+        w16(&mut out, v);
+    }
+    for v in [slots, animations, images as u32, 0] {
+        w32(&mut out, v);
+    }
+    w16(&mut out, 1); // number 0 asks for animation 0
+    w16(&mut out, 0);
+    w32(&mut out, records);
+    for i in 0..sprites.len() {
+        for v in [0, ticks.max(1), ticks.max(1), i as u16] {
+            w16(&mut out, v);
+        }
+    }
+    // Back to the first record.
+    w16(&mut out, ((-(sprites.len() as i16)) << 4 | 2) as u16);
+    for _ in 0..3 {
+        w16(&mut out, 0);
+    }
+    out.resize(images, 0);
+    for s in sprites {
+        out.extend(s);
+    }
+    while !out.len().is_multiple_of(16) {
+        out.push(0);
+    }
+    out
+}
+
 /// Whether a picture has see-through texels (it then draws blended).
 pub fn has_alpha(p: &Picture) -> bool {
     p.rgba.as_chunks::<4>().0.iter().any(|c| c[3] < 250)
 }
 
 /// ModelTexture(Build).Write: every picture 8-bit indexed with its own
-/// palette, repeating both ways, uploaded at 0x3000 with palettes at 0x2C00.
-pub fn textures(pictures: &[Picture]) -> Vec<u8> {
+/// palette, repeating both ways, uploaded at 0x3000 with palettes at 0x2C00;
+/// then the footer that moves them (`moving`: an animated picture's frames
+/// share its palette).
+pub fn textures(pictures: &[Picture], moving: &Moving) -> Vec<u8> {
     const CLUT_BASE: u64 = 0x2C00;
     const TEX_BASE: u64 = 0x3000;
     let mut picture_data = Vec::new();
     let mut palette = Vec::<u8>::new();
     let mut transfers = Vec::new(); // (dbw, rrw, rrh, qwc, relative offset)
     let mut environments = Vec::new(); // (tex0, clamp)
+    let mut footer: Vec<(usize, Vec<u8>)> = Vec::new();
     for (i, p) in pictures.iter().enumerate() {
         let p = fitted(p);
-        let (colours, indices) = indexed(&p);
+        // An animated picture and its frames as one tall picture, so they
+        // share a palette.
+        let frames = moving.frames.iter().find(|f| f.picture == i && !f.images.is_empty());
+        let (colours, mut indices) = match frames {
+            Some(f) => {
+                let mut all = p.clone();
+                for image in f.images.iter().take(FRAMES_MOST) {
+                    all.rgba.extend(sized(image, p.width, p.height).rgba);
+                    all.height += p.height;
+                }
+                indexed(&all)
+            }
+            None => indexed(&p),
+        };
+        if let Some(f) = frames {
+            let sprites: Vec<Vec<u8>> =
+                indices.chunks(p.width * p.height).map(<[u8]>::to_vec).collect();
+            footer.push((i, texa(i, p.width, p.height, &sprites, f.ticks)));
+            indices.truncate(p.width * p.height);
+        }
         let mut clut = Vec::with_capacity(1024);
         for k in 0..256 {
             clut.extend(colours.get(k).copied().unwrap_or([0, 0, 0, 255]));
@@ -611,6 +759,25 @@ pub fn textures(pictures: &[Picture]) -> Vec<u8> {
     out.extend(&picture_data);
     let palette_base = out.len();
     out.extend(&palette);
+    // The footer: each animation (its body on 16 bytes), each scroll, the
+    // end.
+    for (_, body) in &footer {
+        if !(out.len() + 8).is_multiple_of(16) {
+            out.extend(b"_DMY");
+            out.extend(0u32.to_le_bytes());
+        }
+        out.extend(b"TEXA");
+        out.extend((body.len() as u32).to_le_bytes());
+        out.extend(body);
+    }
+    for (i, speed) in moving.scrolls.iter().take(31).enumerate() {
+        out.extend(b"UVSC");
+        out.extend(12u32.to_le_bytes());
+        out.extend((i as u32).to_le_bytes());
+        for v in speed {
+            out.extend((v * SCROLL_PER_TEXEL).to_le_bytes());
+        }
+    }
     out.extend(b"_KN5");
     let header = [
         0,
@@ -639,8 +806,9 @@ pub fn textures(pictures: &[Picture]) -> Vec<u8> {
 }
 
 /// Doct: the draw tree's nodes (eight child slots, the box, the range of
-/// entries held) and one entry a cell (rendering group i is entry i,
-/// background group bit 0), their boxes in the engine's space (x, −y, −z).
+/// entries held) and one entry a cell (rendering group i is entry i, its
+/// background group in the second byte), their boxes in the engine's space
+/// (x, −y, −z).
 /// A map with one cell is one node and one entry, as MapGen's
 /// DoctDummyBuilder writes it, with the model's own box.
 pub fn doct(tree: &DrawTree) -> Vec<u8> {
@@ -685,7 +853,8 @@ pub fn doct(tree: &DrawTree) -> Vec<u8> {
         w32(&mut out, 0);
     }
     for i in 0..tree.cells.len() {
-        w32(&mut out, 0); // flags
+        // Flags: the background group's bit in the second byte.
+        w32(&mut out, u32::from(tree.groups.get(i).copied().unwrap_or(0)) << 8);
         bbox(&mut out, cell_box(i));
     }
     out
@@ -699,6 +868,8 @@ pub struct Polygon {
     pub flags: u32,
     pub ground: u8,
     pub floor_level: u8,
+    /// The background group it is there with (0 to 63).
+    pub group: u8,
 }
 
 /// The most points and faces one collision holds (its tables number them
@@ -776,8 +947,17 @@ pub fn coct(polygons: &[Polygon]) -> Result<Option<Vec<u8>>, String> {
         cut(left, out, start);
         cut(right, out, start + mid);
     }
+    // Each background group's polygons in meshes of their own: a group is
+    // switched mesh by mesh.
+    items.sort_by_key(|(p, _)| p.group);
     let mut ranges = Vec::new();
-    cut(&mut items, &mut ranges, 0);
+    let mut from = 0;
+    while from < items.len() {
+        let group = items[from].0.group;
+        let to = from + items[from..].iter().take_while(|(p, _)| p.group == group).count();
+        cut(&mut items[from..to], &mut ranges, from);
+        from = to;
+    }
     // Tables: vertices (shared), planes, boxes and flags (each kept once).
     let mut vertices: Vec<[f32; 3]> = Vec::new();
     let mut vertex_at = std::collections::HashMap::new();
@@ -839,7 +1019,7 @@ pub fn coct(polygons: &[Polygon]) -> Result<Option<Vec<u8>>, String> {
             whole[k] = whole[k].min(mesh_box[k]);
             whole[k + 3] = whole[k + 3].max(mesh_box[k + 3]);
         }
-        meshes.push((mesh_box, first as u16, records.len() as u16));
+        meshes.push((mesh_box, first as u16, records.len() as u16, items[r.start].0.group));
     }
     if vertices.len() > COCT_POINTS || records.len() > COCT_FACES || meshes.len() > COCT_FACES {
         return Err(format!(
@@ -889,7 +1069,7 @@ pub fn coct(polygons: &[Polygon]) -> Result<Option<Vec<u8>>, String> {
     node.extend(0u16.to_le_bytes());
     node.extend((meshes.len() as u16).to_le_bytes());
     put(&mut out, spans[1].0, &node);
-    for (i, (b, first, end)) in meshes.iter().enumerate() {
+    for (i, (b, first, end, group)) in meshes.iter().enumerate() {
         let mut m = Vec::new();
         for v in b {
             m.extend(v.to_le_bytes());
@@ -897,7 +1077,7 @@ pub fn coct(polygons: &[Polygon]) -> Result<Option<Vec<u8>>, String> {
         m.extend(first.to_le_bytes());
         m.extend(end.to_le_bytes());
         m.push(0); // visibility
-        m.push(0); // group
+        m.push(*group);
         m.extend(0i16.to_le_bytes());
         put(&mut out, spans[2].0 + i * 20, &m);
     }
