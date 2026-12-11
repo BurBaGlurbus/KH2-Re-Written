@@ -868,12 +868,20 @@ pub fn tick(
     // animal that runs from the player. Every `every` ticks, before tick
     // `until`, Sora stands `distance` units from the first actor of that
     // model, on his side of it, as a player who chases it (F_TT110 offers its command within 300,
-    // TT12_WORK_BOX).
+    // TT12_WORK_BOX). Not while he is in the air, rides it (a captured
+    // motion) or is hurt: he jumps on, and when it throws him off he runs
+    // after it again, so no `until` need fit the ride's ticks; a hit sends
+    // him off on his own (the aid kept him beside the bag, inside F_TT100's
+    // reach, and he was hit each time he stood up).
     if let Some(v) = visual::env::var("KH2RW_TOUR_CHASE") {
         let n: Vec<&str> = v.split(':').collect();
         let num = |i: usize| n.get(i).and_then(|t| t.trim().parse::<f32>().ok());
+        let busy = game.sora.player.action.airborne()
+            || matches!(game.sora.player.action, player::Action::Hurt(_))
+            || super::boss::is_capture_clip(game.sora.player.motion_id(&game.clips));
         if let (Some(model), Some(distance), Some(every)) = (n.first(), num(1), num(2))
             && every >= 1.
+            && !busy
             && num(3).is_none_or(|until| (tick as f32) < until)
             && tick.is_multiple_of(every as u64)
             && let Some(at) = gallery.actors.iter().find_map(|a| {

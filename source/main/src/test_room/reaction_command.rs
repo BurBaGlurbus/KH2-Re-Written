@@ -1523,12 +1523,15 @@ fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
         // `KH2RW_RC_PRESS=<tick>,...` [Test]: an unattended run takes an
         // object's command at those ticks (a story run's job objects), the
         // held one too (mode 8: a push pressed again, BB08's servant); with
-        // `KH2RW_TOUR_RC_SHAPE=<command>`, that command only.
+        // `KH2RW_TOUR_RC_SHAPE=<command>`, that command only. `*` takes it
+        // whenever it is offered (TT12_WORK_BOX's Jump, offered again each
+        // time the bag throws Sora off).
         rc::Source::Shape | rc::Source::Hold
             if game.unattended.autoplay.is_some()
                 && rc_shape_commands().is_none_or(|l| l.contains(&c.command))
-                && visual::env::var("KH2RW_RC_PRESS")
-                    .is_some_and(|v| v.split(',').any(|t| t.trim().parse() == Ok(tick))) =>
+                && visual::env::var("KH2RW_RC_PRESS").is_some_and(|v| {
+                    v.trim() == "*" || v.split(',').any(|t| t.trim().parse() == Ok(tick))
+                }) =>
         {
             true
         }
