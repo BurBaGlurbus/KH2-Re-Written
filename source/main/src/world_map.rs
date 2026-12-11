@@ -312,6 +312,9 @@ struct WorldMap {
     /// A flight chosen in mission select (route, level, EX): the world map
     /// ends and the flight part starts (`gummi_flight`).
     flight: Option<(u8, u8, bool)>,
+    /// The plans ship select left in the flight's slots (FUN_1402437f0),
+    /// handed to the flight as `--plan`; none flies its default ship.
+    ship_plans: Option<[i16; 3]>,
     /// The Gummi menu's World Map, answered Yes (route 1..=9): the world map
     /// ends and opens again at the route's entrance (`reenter_map`).
     reenter: Option<u8>,
@@ -737,7 +740,9 @@ fn tick(mut wm: ResMut<WorldMap>, ui: Res<UiRes>) {
         wm.stick = [0.; 3];
         wm.right = [0.; 3];
     }
-    if wm.landing.is_some() {
+    if wm.gummi.is_some() {
+        wm.pad.update_raw(raw, controller::MODE_GUMMI_MENU, 1.);
+    } else if wm.landing.is_some() {
         wm.pad.update_raw(raw, landing::pad::MODE, 1.);
     } else {
         wm.pad.update_raw(raw, controller::MODE_FIELD, 1.);

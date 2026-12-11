@@ -160,6 +160,20 @@ pub const MODE_GUMMI: &[(u64, u64)] = &[
     (0x20_0000, 0x2000_0000),
 ];
 
+/// Mode 4, the Gummi menu (0x1405c38c0; its screens call FUN_14039b580(4)):
+/// L1 and R1 turn ship select's pages, Triangle is mission select's EX.
+pub const MODE_GUMMI_MENU: &[(u64, u64)] = &[
+    (0x10, 0x100),
+    (0x40, 0x200),
+    (0x80, 0x400),
+    (0x20, 0x800),
+    (0x800, 0x2000),
+    (0x400, 0x1000),
+    (0x8000, 0x4000),
+    (0x1, 0x8000),
+    (0x1000, 0x1_0000),
+];
+
 /// Mode 1, field and battle (0x1405c34f0).
 pub const MODE_FIELD: &[(u64, u64)] = &[
     (0x200_0000, 0x100),

@@ -1148,6 +1148,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     // [I] The chosen ship (DAT_140aef488.., a saved blueprint) is not read:
     // `--ship <n>` takes `gumimenu/planset.bin` entry n, 0 when not given.
     let mut ship_plan = 0usize;
+    let mut flown_plan = None;
     let mut captures = vec![60, 600, 1800, 3600, 6000];
     let mut options = args[2..].iter();
     while let Some(option) = options.next() {
@@ -1163,6 +1164,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             Some("--level") => level = value()?.parse()?,
             Some("--ex") => ex = true,
             Some("--ship") => ship_plan = value()?.parse()?,
+            Some("--plan") => flown_plan = Some(value()?.parse::<i16>()?),
             Some("--wm") => back.push(value()?),
             Some("--autoplay") => autoplay = Some(PathBuf::from(value()?)),
             Some("--captures") => {
@@ -1415,7 +1417,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             ids
         }
     );
-    let ship_body = body::load(&mut library);
+    let ship_body = body::load(&mut library, flown_plan);
     let missile_bytes = library.read("gumibattle/missileparam.bin").ok();
     let missile = missile_bytes
         .as_deref()

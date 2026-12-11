@@ -16,6 +16,7 @@ use data::gummi_table::{DigitStyle, MenuEntry, Transition};
 use data::menu_layout::{Layout, LayoutTask};
 use data::sprite_sequence::{AnimationGroup, Modifiers, Quad};
 use gummi::Mission;
+use gummi::menu::ship::{self, Cell, Grid, GridStep, Ship};
 use gummi::menu::{
     self as rules, ALERT_ANSWERS, Alert, LEAVE_START, LEAVE_TEXT, LEVEL_PANELS, Step,
     TOP_CANCEL_ROW, TOP_ROWS, TopChoice, mission_pad, mission_sound,
@@ -75,6 +76,10 @@ const HELP_SKIN: usize = 0x15a;
 /// the top menu and mission select (FUN_140276640).
 const BANNER_TOP: usize = 0x1c4;
 const BANNER_TO_MISSION: usize = 0x1c6;
+/// Mission select opens the banner fresh when none is up (back from ship
+/// select, whose open closed it: FUN_14024ee90 → FUN_140276640 with 0x1c5,
+/// FUN_14024e9e0 → FUN_140276610).
+const BANNER_MISSION: usize = 0x1c5;
 const BANNER_TO_TOP: usize = 0x1c7;
 /// Mission select's help text.
 const MISSION_HELP: i32 = 0x1904;
@@ -381,10 +386,13 @@ impl Items {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
     Top(TopChoice),
-    /// Mission select decided: level 1..=3, EX or not (ship select next).
+    /// Ship select decided after mission select: level 1..=3, EX or not,
+    /// and the ship (`None` when no page had one to fly, see
+    /// [`GummiMenu::set_ships`]).
     Fly {
         level: u8,
         ex: bool,
+        ship: Option<Ship>,
     },
 }
 
@@ -412,9 +420,27 @@ struct MissionScreen {
     swap: Option<(u32, Vec<u8>)>,
 }
 
+/// Screen 2's state (FUN_14027a4f0 opens it, FUN_14024f2c0 runs it): the
+/// page's items (FUN_140279800 mode 0), the title and the L/R prompt.
+struct ShipScreen {
+    level: u8,
+    ex: bool,
+    page: usize,
+    grid: Grid,
+    tab: usize,
+    frame: usize,
+    scroll: [usize; 3],
+    cursor: usize,
+    title: usize,
+    prompt: usize,
+    /// The "no entry" marks of the cells in view.
+    marks: Vec<usize>,
+}
+
 enum Screen {
     Top { rows: [usize; 3] },
     Mission(MissionScreen),
+    Ship(ShipScreen),
 }
 
 /// The two-answer window over the top menu (FUN_140275a40 with 0x4ab0,
@@ -537,6 +563,12 @@ pub struct GummiMenu {
     route: u8,
     blueprints: bool,
     leave: Option<LeaveWindow>,
+    /// Ship select's pages, and the page and cell its last decide left
+    /// (the state record's +4 and +6, which FUN_14027a4f0 opens on).
+    ships: [Vec<Cell>; 3],
+    pub ship_page: usize,
+    pub ship_cursor: usize,
+    route_name: Vec<u8>,
 }
 
 impl GummiMenu {
@@ -554,7 +586,7 @@ impl GummiMenu {
         let mut task = LayoutTask::new(layout, first);
         task.set_scene(first, Some(next));
         let mut items = Items::default();
-        let banner = items.open(layout, data, BANNER_TOP, None, route_name, false);
+        let banner = items.open(layout, data, BANNER_TOP, None, route_name.clone(), false);
         let help = items.open(layout, data, HELP, Some(HELP_SKIN), Vec::new(), false);
         let mut menu = Self {
             layout: task,
@@ -568,9 +600,291 @@ impl GummiMenu {
             route,
             blueprints,
             leave: None,
+            ships: Default::default(),
+            ship_page: 0,
+            ship_cursor: 0,
+            route_name,
         };
         menu.open_top(layout, data);
         menu
+    }
+
+    /// Ship select's three pages ([`ship::pages`] on the save the host
+    /// holds).
+    pub fn set_ships(&mut self, pages: [Vec<Cell>; 3]) {
+        self.ships = pages;
+    }
+
+    /// [Rewrite] Whether any page holds a ship that can fly. The installed
+    /// game always has one by the first mission; a save without any (the
+    /// rewrite's own test saves) would only be refused, so the menu then
+    /// skips ship select and the host flies its default ship.
+    fn any_ship(&self) -> bool {
+        self.ships.iter().flatten().any(|c| c.usable && c.filled)
+    }
+
+    /// FUN_140279800 in mode 0: the page's tab (text left-aligned), its
+    /// frame and scroll bar on it, the cursor and the cells' marks.
+    fn open_ship_page(
+        &mut self,
+        layout: &Layout,
+        data: &GummiData,
+        page: usize,
+        cursor: usize,
+    ) -> (usize, usize, [usize; 3], usize, Grid) {
+        let at = |entry| (entry, None);
+        let tab = self.items.open_at(
+            layout,
+            data,
+            at(ship::TABS[page]),
+            Vec::new(),
+            false,
+            ship::PAGE_PRIORITY,
+        );
+        self.items.set_align(tab, 0);
+        let frame = self.items.open_at(
+            layout,
+            data,
+            at(ship::FRAMES[page]),
+            Vec::new(),
+            false,
+            ship::PAGE_PRIORITY,
+        );
+        self.items.attach_at(frame, tab, [0.; 2]);
+        let scroll = ship::scroll_items(page).map(|entry| {
+            let k = self.items.open_at(
+                layout,
+                data,
+                at(entry),
+                Vec::new(),
+                false,
+                ship::PAGE_PRIORITY,
+            );
+            self.items.attach_at(k, frame, [0.; 2]);
+            k
+        });
+        let cursor_item = self.items.open_at(
+            layout,
+            data,
+            (ship::CURSOR, None),
+            Vec::new(),
+            false,
+            ship::CURSOR_PRIORITY,
+        );
+        let grid = Grid::new(self.ships[page].len(), cursor);
+        (tab, frame, scroll, cursor_item, grid)
+    }
+
+    /// The tab's pitch: its group's field 1 (+0x20) for both axes
+    /// (FUN_140271470).
+    fn ship_pitch(&self, layout: &Layout, s: &ShipScreen) -> f32 {
+        self.items
+            .current(layout, s.tab)
+            .map_or(0., |g| g.text_position_x as f32)
+    }
+
+    /// FUN_140278cb0 after a move and FUN_140279800's end: the cursor on its
+    /// cell, the tab's text (the cell's name, or none for an empty ship),
+    /// and on a scroll the marks of the cells now in view (FUN_140279410,
+    /// FUN_1402925d0) and the scroll bar (FUN_140279d60).
+    fn lay_ship(&mut self, layout: &Layout, data: &GummiData, s: &mut ShipScreen, scrolled: bool) {
+        let pitch = self.ship_pitch(layout, s);
+        let (row, col) = (s.grid.cursor / 3, s.grid.cursor % 3);
+        let y = row as f32 - s.grid.top as f32;
+        self.items
+            .attach_at(s.cursor, s.tab, [col as f32 * pitch, y * pitch]);
+        let cells = &self.ships[s.page];
+        let text = cells
+            .get(s.grid.cursor)
+            .filter(|c| c.filled)
+            .map_or_else(Vec::new, |c| data.text(c.text as i32));
+        self.items.set_text(s.tab, text);
+        if !scrolled {
+            return;
+        }
+        for k in s.marks.drain(..) {
+            self.items.kill(k);
+        }
+        let first = s.grid.top * 3;
+        for i in 0..9 {
+            if self.ships[s.page].get(first + i).is_some_and(|c| c.usable) {
+                continue;
+            }
+            let k = self.items.open_at(
+                layout,
+                data,
+                (ship::NO_ENTRY, None),
+                Vec::new(),
+                false,
+                ship::NO_ENTRY_PRIORITY,
+            );
+            let at = [(i % 3) as f32 * pitch, (i / 3) as f32 * pitch];
+            self.items.attach_at(k, s.tab, at);
+            s.marks.push(k);
+        }
+        // The bar: its middle item's field 1 is its length; rows past 3
+        // move the ends by the top row's share. [Not built] the middle's
+        // scale to 3 / rows (FUN_1401933d0).
+        let length = self
+            .items
+            .current(layout, s.scroll[1])
+            .map_or(0., |g| g.text_position_x as f32);
+        let rows = self.ships[s.page].len().div_ceil(3);
+        let (y, end) = if rows > 3 {
+            let y = (s.grid.top as f32 * length / rows as f32).trunc();
+            (y, (length * (3. / rows as f32) - 0.5).trunc() + y)
+        } else {
+            (0., length - 1.)
+        };
+        for (k, at) in [(0, y), (1, y), (2, end)] {
+            self.items.attach_at(s.scroll[k], s.frame, [0., at]);
+        }
+    }
+
+    /// FUN_14027a4f0: the page and cell remembered, the L/R prompt, the
+    /// page's items and its title (the layout moves from mission select,
+    /// scenes 20 then 21).
+    fn open_ship(&mut self, layout: &Layout, data: &GummiData, level: u8, ex: bool) {
+        self.play_transition(data, "mission", "body");
+        let page = self.ship_page.min(2);
+        let cursor = self.ship_cursor;
+        let prompt = self.items.open_at(
+            layout,
+            data,
+            (ship::PAGE_PROMPT, None),
+            Vec::new(),
+            false,
+            ship::PROMPT_PRIORITY,
+        );
+        let (tab, frame, scroll, cursor_item, grid) =
+            self.open_ship_page(layout, data, page, cursor);
+        let title = self.items.open_at(
+            layout,
+            data,
+            (ship::TITLES[page], None),
+            Vec::new(),
+            false,
+            ship::TITLE_PRIORITY,
+        );
+        let mut s = ShipScreen {
+            level,
+            ex,
+            page,
+            grid,
+            tab,
+            frame,
+            scroll,
+            cursor: cursor_item,
+            title,
+            prompt,
+            marks: Vec::new(),
+        };
+        self.lay_ship(layout, data, &mut s, true);
+        self.screen = Screen::Ship(s);
+    }
+
+    /// FUN_140278a80 with 0: the page's items close; the marks go at once.
+    fn close_ship_page(&mut self, layout: &Layout, s: &mut ShipScreen) {
+        for k in s.marks.drain(..) {
+            self.items.kill(k);
+        }
+        for k in [s.cursor, s.tab, s.frame].into_iter().chain(s.scroll) {
+            self.items.close(layout, k);
+        }
+    }
+
+    /// FUN_14027a090: L1 or R1 turns the page; the prompt plays its side,
+    /// the title slides (FUN_140278610) and the new page opens on its
+    /// first cell.
+    fn turn_ship_page(
+        &mut self,
+        layout: &Layout,
+        data: &GummiData,
+        s: &mut ShipScreen,
+        right: bool,
+        out: &mut Vec<MenuEvent>,
+    ) {
+        let side = usize::from(right);
+        let prompt = ship::PAGE_PROMPT_TURN[side];
+        self.items.reskin(layout, data, s.prompt, prompt, prompt);
+        out.push(MenuEvent::Sound(ship::PAGE_SOUND));
+        self.close_ship_page(layout, s);
+        let to = ship::PAGE_TURN[s.page][side];
+        let slide = ship::TITLE_TURNS[s.page][to];
+        self.items.reskin(layout, data, s.title, slide, slide);
+        let (tab, frame, scroll, cursor, grid) = self.open_ship_page(layout, data, to, 0);
+        (s.page, s.tab, s.frame, s.scroll, s.cursor, s.grid) =
+            (to, tab, frame, scroll, cursor, grid);
+        self.lay_ship(layout, data, s, true);
+    }
+
+    /// FUN_14024f2c0's frame.
+    fn ship_tick(
+        &mut self,
+        layout: &Layout,
+        data: &GummiData,
+        mut s: ShipScreen,
+        pressed: u64,
+        repeat: u64,
+        out: &mut Vec<MenuEvent>,
+    ) -> Option<ShipScreen> {
+        if pressed & ship::pad::PAGE_LEFT != 0 || pressed & ship::pad::PAGE_RIGHT != 0 {
+            let right = pressed & ship::pad::PAGE_LEFT == 0;
+            self.turn_ship_page(layout, data, &mut s, right, out);
+            return Some(s);
+        }
+        match s.grid.step(&self.ships[s.page], pressed, repeat) {
+            GridStep::None => {}
+            GridStep::Moved { scrolled } => {
+                out.push(MenuEvent::Sound(rules::sound::MOVE));
+                self.lay_ship(layout, data, &mut s, scrolled);
+            }
+            GridStep::Refused => out.push(MenuEvent::Sound(rules::sound::REFUSED)),
+            GridStep::Decide => {
+                out.push(MenuEvent::Sound(rules::sound::DECIDE));
+                let cell = self.ships[s.page].get(s.grid.cursor).copied();
+                let Some(cell) = cell.filter(|c| c.filled) else {
+                    out.push(MenuEvent::Sound(rules::sound::REFUSED));
+                    return Some(s);
+                };
+                // The state record keeps the cell and page; plans 0..2 go to
+                // the flight's slots (FUN_1402437f0). [Not built] the Teeny
+                // ship screen (page 0 with item 0xac and Teeny ships,
+                // FUN_14052e080) and the last check before the flight.
+                self.ship_page = s.page;
+                self.ship_cursor = s.grid.cursor;
+                self.close_ship_page(layout, &mut s);
+                for k in [s.title, s.prompt, self.help] {
+                    self.items.close(layout, k);
+                }
+                self.play_transition(data, "body", "lastcheck");
+                let choice = Choice::Fly {
+                    level: s.level,
+                    ex: s.ex,
+                    ship: cell.ship,
+                };
+                self.chosen = Some(choice);
+                out.push(MenuEvent::Chosen(choice));
+            }
+            GridStep::Cancel => {
+                // Back to mission select on the chosen level (FUN_1402434d0;
+                // the layout's scenes 18 then 17).
+                out.push(MenuEvent::Sound(rules::sound::CANCEL));
+                self.close_ship_page(layout, &mut s);
+                for k in [s.title, s.prompt] {
+                    self.items.close(layout, k);
+                }
+                self.play_transition(data, "body", "mission");
+                out.push(MenuEvent::Screen("mission"));
+                let name = self.route_name.clone();
+                self.banner = self
+                    .items
+                    .open(layout, data, BANNER_MISSION, None, name, false);
+                self.open_mission_at(layout, data, usize::from(s.level.max(1) - 1), s.ex);
+                return None;
+            }
+        }
+        Some(s)
     }
 
     fn open_top(&mut self, layout: &Layout, data: &GummiData) {
@@ -587,16 +901,23 @@ impl GummiMenu {
     }
 
     fn open_mission(&mut self, layout: &Layout, data: &GummiData) {
+        self.open_mission_at(layout, data, 0, false);
+    }
+
+    /// Mission select on level `index` (EX or not).
+    fn open_mission_at(&mut self, layout: &Layout, data: &GummiData, index: usize, ex: bool) {
         let levels = rules::level_count(&self.records[0]);
-        let text = data.text(rules::level_text(self.route, 0, false) as i32);
+        let index = index.min(levels.saturating_sub(1));
+        let ex = ex && rules::ex_available(&self.records[1], index);
+        let text = data.text(rules::level_text(self.route, index, ex) as i32);
         let panel = self
             .items
-            .open(layout, data, LEVEL_PANELS[0], None, text, false);
+            .open(layout, data, LEVEL_PANELS[index.min(2)], None, text, false);
         self.items.set_text(self.help, data.text(MISSION_HELP));
         let mut m = MissionScreen {
-            index: 0,
+            index,
             levels,
-            ex: false,
+            ex,
             panel,
             info: Vec::new(),
             wait: 0,
@@ -833,11 +1154,19 @@ impl GummiMenu {
         if pressed & rules::pad::DECIDE != 0 {
             out.push(MenuEvent::Sound(rules::sound::DECIDE));
             close_info(self, &m);
+            let (level, ex) = (m.index as u8 + 1, m.ex);
+            if self.any_ship() {
+                self.items.close(layout, self.banner);
+                out.push(MenuEvent::Screen("body"));
+                self.open_ship(layout, data, level, ex);
+                return None;
+            }
             self.items.close(layout, self.banner);
             self.items.close(layout, self.help);
             let choice = Choice::Fly {
-                level: m.index as u8 + 1,
-                ex: m.ex,
+                level,
+                ex,
+                ship: None,
             };
             self.chosen = Some(choice);
             out.push(MenuEvent::Chosen(choice));
@@ -915,6 +1244,11 @@ impl GummiMenu {
                 Screen::Mission(m) => {
                     if let Some(m) = self.mission_tick(layout, data, m, pressed, repeat, &mut out) {
                         self.screen = Screen::Mission(m);
+                    }
+                }
+                Screen::Ship(s) => {
+                    if let Some(s) = self.ship_tick(layout, data, s, pressed, repeat, &mut out) {
+                        self.screen = Screen::Ship(s);
                     }
                 }
             }

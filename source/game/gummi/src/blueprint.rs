@@ -101,6 +101,12 @@ fn held(save: &[u8], block: &Block) -> i32 {
 pub struct Plan<'a>(pub &'a [u8]);
 
 impl Plan<'_> {
+    /// No plain and no other blocks (+8 and +0xa below 1): ship select
+    /// refuses it (FUN_14024f2c0, FUN_140278cb0's tab text).
+    pub fn is_empty(&self) -> bool {
+        self.plain() == 0 && self.other() == 0
+    }
+
     fn plain(&self) -> usize {
         i16_at(self.0, 8).map_or(0, |n| n.max(0) as usize)
     }
@@ -271,6 +277,18 @@ fn bar_entries(b: &[u8]) -> Option<Vec<(usize, usize)>> {
         .collect()
 }
 
+/// One row of planinfo's second "plan" entry: its kind (0: a blueprint's
+/// ship and Teeny ships, 1: the 12 ships listed on ship select's second
+/// page), plan ids (-1 none; FUN_1405301d0), name text (+8, FUN_140530130
+/// with -1) and the item that unlocks it (+0xc).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanRow {
+    pub kind: i16,
+    pub plans: [i16; 3],
+    pub text: u32,
+    pub item: u32,
+}
+
 /// planinfo.bar read for the check.
 pub struct PlanInfo {
     inner: Vec<u8>,
@@ -294,7 +312,7 @@ impl PlanInfo {
     /// Plan `id` (FUN_1405301d0): the first "plan" entry's pair for it
     /// names its entry [I: the pair's second short taken as the entry's
     /// index; FUN_1403a6420's arguments are lost in the decompile].
-    fn plan(&self, id: i16) -> Option<Plan<'_>> {
+    pub fn plan(&self, id: i16) -> Option<Plan<'_>> {
         if id < 0 {
             return None;
         }
@@ -303,6 +321,32 @@ impl PlanInfo {
         let entry = (0..n)
             .find_map(|k| (i16_at(index, 4 + k * 8)? == id).then(|| i16_at(index, 6 + k * 8))?)?;
         self.entry(usize::try_from(entry).ok()?).map(Plan)
+    }
+
+    /// The second "plan" entry's rows (0x20 bytes each after a count;
+    /// FUN_1405300e0 walks them by kind).
+    pub fn rows(&self) -> Vec<PlanRow> {
+        let Some(rows) = self.entry(1) else {
+            return Vec::new();
+        };
+        let n = i32_at(rows, 0)
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(0);
+        (0..n)
+            .map_while(|k| {
+                let at = 4 + k * 0x20;
+                Some(PlanRow {
+                    kind: i16_at(rows, at)?,
+                    plans: [
+                        i16_at(rows, at + 2)?,
+                        i16_at(rows, at + 4)?,
+                        i16_at(rows, at + 6)?,
+                    ],
+                    text: u32_at(rows, at + 8)?,
+                    item: u32_at(rows, at + 0xc)?,
+                })
+            })
+            .collect()
     }
 
     /// Blueprint `item`'s ship and Teeny ships (FUN_14052ce80: the second

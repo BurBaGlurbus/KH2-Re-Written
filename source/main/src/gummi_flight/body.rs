@@ -3,9 +3,10 @@
 //! FUN_140529ac0, `gummi::ship_model`, and its textures with
 //! FUN_14052b4e0).
 //!
-//! [I] The flown ship is the Highwind blueprint's (item 0xd2): the game
-//! builds the one the ship select left in its slot (FUN_140151c80, filled
-//! by FUN_1402437f0), and the select is not built.
+//! The flown ship is the plan ship select left in its first slot
+//! (FUN_140151c80, filled by FUN_1402437f0), handed over as `--plan`; with
+//! none (a flight started on its own, or a custom ship) it is the Highwind
+//! blueprint's (item 0xd2) [I].
 //! The plan's second-list blocks are parts with models of their own (guns,
 //! engines, wings: `50gumientry.bin` objects, FUN_1401e23d0), each placed
 //! on the ship by FUN_140205c20 (`gummi::ship_model::parts`) and drawn in
@@ -182,14 +183,20 @@ fn picture(clt: &[u8], pxl: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-pub(super) fn load(library: &mut Library) -> Option<ShipBody> {
+pub(super) fn load(library: &mut Library, flown: Option<i16>) -> Option<ShipBody> {
     let blocks = library.read("gumimenu/gumiblockdata.bin").ok()?;
     let shapes = library.read("gumimenu/attachdata.bar").ok()?;
     let plans = library.read("gumimenu/us/planinfo.bar").ok()?;
     let textures = library.read("gumiblock/tex.bar").ok()?;
     let plans = gummi::blueprint::PlanInfo::read(&plans)?;
-    let [Some(plan), ..] = plans.blueprint(FLOWN_BLUEPRINT)? else {
-        return None;
+    let plan = match flown.and_then(|id| plans.plan(id)) {
+        Some(plan) => plan,
+        None => {
+            let [Some(plan), ..] = plans.blueprint(FLOWN_BLUEPRINT)? else {
+                return None;
+            };
+            plan
+        }
     };
     let body = gummi::ship_model::build(plan.0, &blocks, &shapes)?;
     let entries = gummi::ship_model::bar_entries(&textures)?;

@@ -226,3 +226,249 @@ pub fn level_text(route: u8, level: usize, ex: bool) -> u32 {
         0x483a + level as u32
     }
 }
+
+/// Screen 2, ship select (gm::BODYSELECT: FUN_14024f2c0 runs it,
+/// FUN_14024f5d0 fills its three pages, FUN_140278cb0 moves the grid).
+pub mod ship {
+    use crate::blueprint::{Block, Plan, PlanInfo, buildable, stock};
+
+    /// The Gummi menu's pad mode 4 (table 0x1405c38c0): L1 and R1 turn the
+    /// page (FUN_14024f2c0 reads bits 12 and 13).
+    pub mod pad {
+        pub const PAGE_LEFT: u64 = 0x1000;
+        pub const PAGE_RIGHT: u64 = 0x2000;
+    }
+
+    /// A page turn's sound (FUN_14027a090).
+    pub const PAGE_SOUND: u32 = 0xf36ed;
+    /// Table 0x1405b6c40: the page L1 and R1 go to from each page.
+    pub const PAGE_TURN: [[usize; 2]; 3] = [[1, 2], [2, 0], [0, 1]];
+    /// Each page's tab (BODYBACK_U/C/D, DAT_14073c328), frame
+    /// (BODY_SCROLL_BACK_*, DAT_14073c368) and title (BODYSELECTTITLE_UCD_*,
+    /// FUN_140279ce0 in mode 0).
+    pub const TABS: [usize; 3] = [0x1c, 0x1d, 0x1e];
+    pub const FRAMES: [usize; 3] = [0x23c, 0x23d, 0x23e];
+    pub const TITLES: [usize; 3] = [0x21, 0x22, 0x23];
+    /// FUN_140278610's tables 0x14073c338/48/58: the title's slide from one
+    /// page (row) to another (column).
+    pub const TITLE_TURNS: [[usize; 3]; 3] = [[0, 0x29, 0x27], [0x2a, 0, 0x2b], [0x28, 0x2c, 0]];
+    /// The grid cursor (BODYSELECTCURSOR) and the L/R prompt
+    /// (BODYSELECT_LR, re-skinned by a turn to BODYSELECT_LR_L / _R).
+    pub const CURSOR: usize = 0x20;
+    pub const PAGE_PROMPT: usize = 0x1c1;
+    pub const PAGE_PROMPT_TURN: [usize; 2] = [0x1c2, 0x1c3];
+    /// A cell's "no entry" mark (BODYSELECT_NOENTRY, FUN_1402922f0), shown
+    /// while the cell cannot fly (FUN_140292590 clears its hide bit 5).
+    pub const NO_ENTRY: usize = 0x24a;
+    /// Priorities FUN_140279800, FUN_140279ce0 and FUN_1402922f0 open them
+    /// at.
+    pub const PAGE_PRIORITY: u32 = 0x10;
+    pub const TITLE_PRIORITY: u32 = 0x11;
+    pub const PROMPT_PRIORITY: u32 = 0x12;
+    pub const NO_ENTRY_PRIORITY: u32 = 0x14;
+    /// FUN_140279800 opens the cursor at 0x15 (`lea edx, [r8 + 0x15]`),
+    /// over the marks.
+    pub const CURSOR_PRIORITY: u32 = 0x15;
+
+    /// The scroll bar's three items of `page` (DAT_14073c378, three apart):
+    /// up end, middle, down end.
+    pub fn scroll_items(page: usize) -> [usize; 3] {
+        [0x23f + 3 * page, 0x240 + 3 * page, 0x241 + 3 * page]
+    }
+
+    /// The first page's 18 saved ships: the flag byte at save +0x55a0 (1
+    /// when they exist; FUN_1402e0b60), each 0x710 bytes from +0x160.
+    pub const CUSTOM_SHIPS: usize = 18;
+    const GARAGE: usize = 0x55a0;
+    const CUSTOM: usize = 0x160;
+    const CUSTOM_BYTES: usize = 0x710;
+    /// Their cell text in mode 0 (FUN_14027a740 case 0).
+    pub const CUSTOM_TEXT: u32 = 0x4bc5;
+
+    /// What a cell flies.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Ship {
+        /// A saved ship, 0..18.
+        Custom(usize),
+        /// planinfo plan ids: the ship and its two Teeny ships.
+        Plans([i16; 3]),
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Cell {
+        pub ship: Option<Ship>,
+        pub text: u32,
+        /// Its ship has blocks (FUN_14024f2c0's test).
+        pub filled: bool,
+        /// Not marked "no entry" (cell bit 2 clear, FUN_140278810).
+        pub usable: bool,
+    }
+
+    /// Saved ship `k`'s bytes, if the save holds saved ships.
+    pub fn custom(save: &[u8], k: usize) -> Option<Plan<'_>> {
+        if save.get(GARAGE) != Some(&1) || k >= CUSTOM_SHIPS {
+            return None;
+        }
+        let at = GARAGE + CUSTOM + k * CUSTOM_BYTES;
+        save.get(at..at + CUSTOM_BYTES).map(Plan)
+    }
+
+    /// A cell's three plans.
+    pub fn plans<'a>(save: &'a [u8], info: &'a PlanInfo, ship: Ship) -> [Option<Plan<'a>>; 3] {
+        match ship {
+            Ship::Custom(k) => [custom(save, k), None, None],
+            Ship::Plans(ids) => ids.map(|id| info.plan(id)),
+        }
+    }
+
+    /// FUN_14027a740 cases 0, 2 and 4 (FUN_14024f5d0): the saved ships, the
+    /// kind-1 rows and the kind-0 rows whose item the stock holds.
+    /// FUN_140278810 marks a cell "no entry" when it has no ship, or when
+    /// (off the second page) the stock cannot build it (FUN_14052d140).
+    /// [U] FUN_14026b100 also tests the ship against the mission's
+    /// requirement list; with none it passes, and the lists are not read
+    /// here. [Not built] the rows' "new" marks (save +0x55a0+0xbe+plan).
+    pub fn pages(save: &[u8], info: &PlanInfo, blocks: &[Block]) -> [Vec<Cell>; 3] {
+        let cell = |page: usize, ship: Ship, text: u32| {
+            let p = plans(save, info, ship);
+            let filled = p[0].is_some_and(|p| !p.is_empty());
+            let usable = p[0].is_some() && (page == 1 || buildable(save, blocks, p));
+            Cell {
+                ship: Some(ship),
+                text,
+                filled,
+                usable,
+            }
+        };
+        let rows = info.rows();
+        let listed = |page: usize, kind: i16| -> Vec<Cell> {
+            rows.iter()
+                .filter(|r| r.kind == kind && stock(save, r.item) > 0)
+                .map(|r| cell(page, Ship::Plans(r.plans), r.text))
+                .collect()
+        };
+        [
+            (0..CUSTOM_SHIPS)
+                .map(|k| cell(0, Ship::Custom(k), CUSTOM_TEXT))
+                .collect(),
+            listed(1, 1),
+            listed(2, 0),
+        ]
+    }
+
+    /// The grid: 3 columns, 3 rows in view from `top`.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Grid {
+        pub cursor: usize,
+        pub top: usize,
+        pub count: usize,
+    }
+
+    /// What one frame of the grid did (FUN_140278cb0's returns).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum GridStep {
+        None,
+        /// The cursor moved (sound 0xf3689); `scrolled` when the rows in
+        /// view changed.
+        Moved {
+            scrolled: bool,
+        },
+        /// Decide on a cell not marked "no entry" (0xf368a).
+        Decide,
+        /// Decide on a marked cell (0xf368c).
+        Refused,
+        Cancel,
+    }
+
+    impl Grid {
+        /// FUN_140279800: the rows in view start at the cursor's row,
+        /// kept 3 from the end; with under 4 rows, at the first.
+        pub fn new(count: usize, cursor: usize) -> Self {
+            let rows = count.div_ceil(3);
+            let top = if rows < 4 {
+                0
+            } else {
+                (cursor / 3).min(rows - 3)
+            };
+            Self { cursor, top, count }
+        }
+
+        /// The rows the cursor walks (at least 3).
+        pub fn rows(&self) -> usize {
+            self.count.div_ceil(3).max(3)
+        }
+
+        /// FUN_140278cb0 translated: decide and cancel on a press; the
+        /// stick on a press or repeat, wrapping only on a fresh press.
+        pub fn step(&mut self, cells: &[Cell], pressed: u64, repeat: u64) -> GridStep {
+            use super::pad;
+            if pressed & pad::DECIDE != 0 {
+                // A place past the last cell has no ship: FUN_140279410 marks it
+                // too.
+                let usable = cells.get(self.cursor).is_some_and(|c| c.usable);
+                return if usable {
+                    GridStep::Decide
+                } else {
+                    GridStep::Refused
+                };
+            }
+            if pressed & pad::CANCEL != 0 {
+                return GridStep::Cancel;
+            }
+            let rows = self.rows() as i32;
+            let old = (self.cursor, self.top);
+            let top = self.top as i32;
+            let mut row = self.cursor as i32 / 3;
+            let mut col = self.cursor as i32 % 3;
+            let mut t = top;
+            if repeat & pad::UP != 0 {
+                if row == top {
+                    t = top - 1 + rows;
+                }
+                if row > 0 {
+                    row -= 1;
+                } else if pressed & pad::UP != 0 {
+                    row = rows - 1;
+                } else {
+                    t = t - rows + 1;
+                }
+            } else if repeat & pad::DOWN != 0 {
+                if row - top == 2 {
+                    t = top + 1;
+                }
+                if row < rows - 1 {
+                    row += 1;
+                } else if pressed & pad::DOWN != 0 {
+                    row = 0;
+                } else {
+                    t += 1;
+                }
+            }
+            if repeat & pad::LEFT != 0 {
+                if col > 0 {
+                    col -= 1;
+                } else if pressed & pad::LEFT != 0 {
+                    col = 2;
+                }
+            } else if repeat & pad::RIGHT != 0 {
+                if col < 2 {
+                    col += 1;
+                } else if pressed & pad::RIGHT != 0 {
+                    col = 0;
+                }
+            }
+            let mut new_top = t.rem_euclid(rows);
+            if new_top > rows - 3 {
+                new_top = if row % rows == 0 { 0 } else { rows - 3 };
+            }
+            self.top = new_top as usize;
+            self.cursor = (col + (row % rows) * 3) as usize;
+            if self.cursor == old.0 {
+                return GridStep::None;
+            }
+            GridStep::Moved {
+                scrolled: self.top != old.1,
+            }
+        }
+    }
+}

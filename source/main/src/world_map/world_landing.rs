@@ -75,7 +75,7 @@ pub(super) fn landing_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
                     let missions = ui.ui.routes.get(&route).map(|p| p.missions);
                     if let Some((menu, data)) = ui.ui.gummi.as_ref() {
                         let name = ui.ui.message(gummi::route_name(route));
-                        let top = visual::gummi_menu::GummiMenu::new(
+                        let mut top = visual::gummi_menu::GummiMenu::new(
                             &menu.layout,
                             data,
                             route.saturating_sub(1),
@@ -83,6 +83,7 @@ pub(super) fn landing_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
                             missions.unwrap_or_default(),
                             false,
                         );
+                        top.set_ships(super::gummi_run::ship_pages(wm, data));
                         wm.log.push(serde_json::json!({"event":"gummi_menu_open",
                             "tick":wm.tick,"route":route,"items":top.items()}));
                         wm.gummi = Some((top, route));
@@ -383,6 +384,10 @@ pub(super) fn start_flight(
     if ex {
         args.push("--ex".into());
     }
+    if let Some(plan) = wm.ship_plans.and_then(|p| (p[0] >= 0).then_some(p[0])) {
+        args.push("--plan".into());
+        args.push(plan.to_string());
+    }
     for a in launch {
         args.push("--wm".into());
         args.push(a.clone());
@@ -401,7 +406,7 @@ pub(super) fn start_flight(
     }
     let started = crate::save_files::start_next(args);
     serde_json::json!({"event":"flight_start","route":route,"level":level,"ex":ex,
-        "save":handed,"started":started})
+        "plans":wm.ship_plans,"save":handed,"started":started})
 }
 
 /// Frames the landing menu's cursor rests on a point before its field

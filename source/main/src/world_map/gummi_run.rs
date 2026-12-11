@@ -615,7 +615,7 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
             "route":route,"choice":format!("{choice:?}")}),
         );
         wm.gummi = None;
-        if let (Some(visual::gummi_menu::Choice::Fly { level, ex }), Ok(v)) =
+        if let (Some(visual::gummi_menu::Choice::Fly { level, ex, .. }), Ok(v)) =
             (choice, std::env::var("KH2RW_GUMMI_RESULT"))
         {
             let n: Vec<u32> = v.split(':').filter_map(|p| p.trim().parse().ok()).collect();
@@ -631,10 +631,16 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
             return true;
         }
         // The flight (battle mode, FUN_14024ffb0 -> FUN_140151a50).
-        if let Some(visual::gummi_menu::Choice::Fly { level, ex }) = choice {
+        if let Some(visual::gummi_menu::Choice::Fly { level, ex, ship }) = choice {
+            // [Not built] a custom ship's plans live in the save (+0x160,
+            // FUN_14024f620); it flies the default ship.
+            wm.ship_plans = match ship {
+                Some(::gummi::menu::ship::Ship::Plans(p)) => Some(p),
+                _ => None,
+            };
             wm.log.push(
                 serde_json::json!({"event":"gummi_flight_start","tick":wm.tick,
-                "route":route,"level":level,"ex":ex}),
+                "route":route,"level":level,"ex":ex,"ship":format!("{ship:?}")}),
             );
             wm.flight = Some((route, level, ex));
             return true;
@@ -664,7 +670,7 @@ fn open_gummi_menu(wm: &mut WorldMap, ui: &UiRes, route: u8) {
         .get(&route)
         .map(|p| p.missions)
         .unwrap_or_default();
-    let top = visual::gummi_menu::GummiMenu::new(
+    let mut top = visual::gummi_menu::GummiMenu::new(
         &m.layout,
         data,
         route.saturating_sub(1),
@@ -672,7 +678,25 @@ fn open_gummi_menu(wm: &mut WorldMap, ui: &UiRes, route: u8) {
         missions,
         false,
     );
+    top.set_ships(ship_pages(wm, data));
     wm.gummi = Some((top, route));
+}
+
+/// Ship select's pages from the save the map holds (the Gummi save, else
+/// the field's), FUN_14024f5d0.
+pub(super) fn ship_pages(
+    wm: &WorldMap,
+    data: &visual::gummi_menu::GummiData,
+) -> [Vec<::gummi::menu::ship::Cell>; 3] {
+    let save = wm
+        .gummi_save
+        .as_ref()
+        .map(|s| s.bytes())
+        .or(wm.field.as_ref().map(|f| f.image.bytes()));
+    match (save, data.plans.as_ref()) {
+        (Some(save), Some(plans)) => ::gummi::menu::ship::pages(save, plans, &data.blocks),
+        _ => Default::default(),
+    }
 }
 
 /// Opens a three-row list (`gm_ps.2ld`) for the flight `(route, level, ex)`.

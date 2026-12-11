@@ -557,6 +557,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         gummi_result: None,
         gummi_list: None,
         flight: None,
+        ship_plans: None,
         reenter: None,
         gummi_return,
         gummi_found,
