@@ -61,7 +61,7 @@ pub(super) fn status_rows(menu: &DebugMenu, game: &Game, area: Option<&AreaRes>)
     ];
     if let Some(a) = area {
         let (w, n) = (a.current.world, a.current.area);
-        let code = ::area::progress::WORLDS[w as usize];
+        let code = data::worlds::code_or_zz(w);
         let [map, btl, evt] = a.current.programs;
         list.extend([
             section("Place"),

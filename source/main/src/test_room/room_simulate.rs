@@ -1070,6 +1070,18 @@ fn field_after_step(
         } else {
             a.source.signal_jump(&a.current.state.setup.events, signal)
         };
+        // A door into a made world that is not there (its mod is off, or
+        // the room was never made) stays shut.
+        let jump = match jump {
+            Some(crate::area::SignalJump::Field { world, area: place, .. })
+                if !data::worlds::of_game(world) && !a.source.rooms(world).contains(&place) =>
+            {
+                game.event(serde_json::json!({"event":"door_shut","tick":tick,
+                    "world":world,"area":place,"why":"no such room of a made world"}));
+                None
+            }
+            jump => jump,
+        };
         game.event(serde_json::json!({"event":"gate_taken","tick":tick,
             "command":command,"signal":signal,"answer":answer,"menu":menu,
             "jump":format!("{jump:?}")}));

@@ -91,7 +91,9 @@ impl AreaSource {
         {
             let mut keys = Vec::new();
             let mut ids = Vec::new();
-            for (world, code) in progress::WORLDS.iter().enumerate() {
+            // (A made world's rooms are named as the game's are: its mod
+            // adds the world's entry.)
+            for (world, code) in data::worlds::codes().iter().enumerate() {
                 let Some(rows) = table
                     .entries
                     .iter()
@@ -119,7 +121,7 @@ impl AreaSource {
                 unknown_place = texts.last().cloned().flatten().unwrap_or_default();
             }
         }
-        let rooms = progress::WORLDS
+        let rooms = data::worlds::codes()
             .iter()
             .map(|code| {
                 (0..progress::AREAS_PER_WORLD as u8)
@@ -245,9 +247,7 @@ impl AreaSource {
         if let Some(save) = save {
             crate::test_room::game_save::apply_progress(&mut self.progress, save);
         }
-        let code = progress::WORLDS
-            .get(world as usize)
-            .ok_or("world index outside the world table")?;
+        let code = progress::world_code(world).ok_or("world index outside the world table")?;
         let name = format!("{code}{area:02}");
         let ard_bytes = self
             .library
@@ -326,9 +326,7 @@ impl AreaSource {
         entrance: u8,
         request: [i16; 3],
     ) -> Result<(LoadedRoom, LoadedArea)> {
-        let code = progress::WORLDS
-            .get(world as usize)
-            .ok_or("world index outside the world table")?;
+        let code = progress::world_code(world).ok_or("world index outside the world table")?;
         let name = format!("{code}{area:02}");
         let mut timer = crate::load_timer::LoadTimer::new();
         // The map decoded ahead while Sora stood next door (`read_ahead`).

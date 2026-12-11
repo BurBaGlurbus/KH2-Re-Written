@@ -444,16 +444,54 @@ fn three(v: Option<&Value>, field: &str, default: [f32; 3]) -> Result<[f32; 3], 
 }
 
 /// `tt05` (or `map/tt05.map`) as world `tt` and area 5. A room number is 0
-/// to 63 (`ROOMS`): the game keeps that many places for a world's rooms.
+/// to 63 (`ROOMS`): the game keeps that many places for a world's rooms. A
+/// room of a made world is named by the world's own name (`sky_port05`) and
+/// answers the file code the world has in this run (`data::worlds`).
 pub fn room_of(text: &str) -> Option<(String, u8)> {
-    let room = text.trim().trim_start_matches("map/").trim_end_matches(".map");
-    let (code, n) = room.split_at_checked(2)?;
-    let code = code.to_ascii_lowercase();
-    if !WORLDS.contains(&code.as_str()) {
+    let (world, n) = data::worlds::room_of(text)?;
+    (n < ROOMS).then_some((data::worlds::code(world)?.to_owned(), n))
+}
+
+/// The room a door names. As [`room_of`], and a made world this run has not
+/// met yet is put on the list by its name here (`other_world03`: the door
+/// may be read before the mod that brings the world), so the order mods are
+/// read in does not matter. A world no mod brings has no rooms: the check
+/// says the exit leads nowhere, and the game leaves such a jump out.
+pub fn door_room(text: &str) -> Option<(String, u8)> {
+    if let Some(room) = room_of(text) {
+        return Some(room);
+    }
+    let name = text.trim().trim_start_matches("map/").trim_end_matches(".map").to_ascii_lowercase();
+    let (id, n) = name.split_at_checked(name.len().checked_sub(2)?)?;
+    if !n.bytes().all(|b| b.is_ascii_digit()) || id.len() > 16 {
         return None;
     }
-    let n: u8 = n.parse().ok()?;
-    (n < ROOMS).then_some((code, n))
+    data::worlds::register(id, id)?;
+    room_of(&name)
+}
+
+/// The room as recipes name it: `tt05`, a made world's `sky_port05`.
+pub fn room_name(code: &str, area: u8) -> String {
+    match data::worlds::index(code) {
+        Some(w) => data::worlds::room_name(w, area),
+        None => format!("{code}{area:02}"),
+    }
+}
+
+/// A world as the game is told of it from outside (a start room's config):
+/// the game's code, a made world's own name, which holds from run to run
+/// while its file code does not.
+pub fn world_name(code: &str) -> String {
+    data::worlds::index(code).map_or_else(|| code.to_owned(), data::worlds::name)
+}
+
+/// What a world is called in the game's lists (`WORLD_NAMES`); a made
+/// world by its file code.
+pub fn list_name(world: u8) -> String {
+    match WORLD_NAMES.get(usize::from(world)) {
+        Some(name) => (*name).to_owned(),
+        None => data::worlds::code_or_zz(world).to_owned(),
+    }
 }
 
 /// The recipe's `area` block, read (none: the recipe has none).
@@ -472,8 +510,8 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
     let (world, area) = room_of(room).ok_or_else(|| {
         problem(
             "area.room",
-            "is not a room: a world's code and a room number from 00 to 63",
-            "\"tt05\"",
+            "is not a room: a world's code and a room number from 00 to 63 (a room of a made world is named by the world's own name, and the mod holds its recipe in create/worlds)",
+            "\"tt05\", \"sky_port05\"",
         )
     })?;
     let new = a.get("new").and_then(Value::as_bool).unwrap_or(false);
@@ -507,11 +545,11 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
         // (`"hb04"`), which may be another world's.
         let (to, to_world) = match t.get("to") {
             Some(Value::String(name)) => {
-                let (code, n) = room_of(name).ok_or_else(|| {
+                let (code, n) = door_room(name).ok_or_else(|| {
                     problem(
                         &at("to"),
-                        "is not a room: a world's code and a room number from 00 to 63",
-                        "\"hb04\", or a room number of this world",
+                        "is not a room: a world's code or a made world's own name, and a room number from 00 to 63",
+                        "\"hb04\", \"sky_port01\", or a room number of this world",
                     )
                 })?;
                 (i64::from(n), (code != world).then_some(code))
@@ -658,7 +696,7 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
             let text = n.get("text").and_then(Value::as_str).unwrap_or("").to_owned();
             // A new room's name has a message kept for it.
             let id = if new && n.get("id").is_none_or(Value::is_null) {
-                let index = WORLDS.iter().position(|w| *w == world).unwrap_or(0) as i64;
+                let index = i64::from(data::worlds::index(&world).unwrap_or(0));
                 // (Room names are named with the high bit, as the game's
                 // `place.bin` names its own.)
                 0x8000 + i64::from(NEW_NAME) + index * i64::from(ROOMS) + i64::from(area)
@@ -748,7 +786,7 @@ impl Area {
     }
 
     pub fn world_index(&self) -> u8 {
-        WORLDS.iter().position(|w| *w == self.world).unwrap_or(0) as u8
+        data::worlds::index(&self.world).unwrap_or(0)
     }
 
     /// Whether it changes anything at all.
@@ -825,7 +863,7 @@ impl Area {
         let [field, battle] = self.music.unwrap_or([0, 0]);
         let mut out = format!(
             "{}:\n  {}:\n    Flags: 16\n    Reverb: -1\n    SoundEffectBank1: -1\n    SoundEffectBank2: -1\n    Bgms:\n",
-            WORLD_NAMES[usize::from(self.world_index())],
+            list_name(self.world_index()),
             self.area
         );
         for _ in 0..8 {
@@ -1205,7 +1243,10 @@ impl Area {
                 }]),
             ));
         }
-        if !self.localset.is_empty() {
+        // (The table has an entry for each world of the game, found by its
+        // place: a made world has none, and its rooms' programs are the
+        // rooms' own.)
+        if !self.localset.is_empty() && data::worlds::of_game(self.world_index()) {
             let mut yaml = String::new();
             for p in &self.localset {
                 yaml.push_str(&format!("- ProgramId: {p}\n  MapNumber: {}\n", self.area));

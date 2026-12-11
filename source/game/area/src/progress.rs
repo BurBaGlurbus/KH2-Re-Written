@@ -11,8 +11,16 @@ pub const WORLDS: [&str; 19] = [
     "ca", "tr", "eh",
 ];
 
+/// The number of the world with this code: one of the game's, or a world a
+/// mod added, by its file code or its own name (`data::worlds`).
 pub fn world_index(code: &str) -> Option<u8> {
-    WORLDS.iter().position(|w| *w == code).map(|i| i as u8)
+    data::worlds::index(code)
+}
+
+/// The file code of world `world`: the game's, or a made world's code of
+/// this run (`data::worlds`).
+pub fn world_code(world: u8) -> Option<&'static str> {
+    data::worlds::code(world)
 }
 
 /// Areas per world in the save's program table (`world * 0x40 + area`).
@@ -272,6 +280,9 @@ impl Progress {
     pub fn battle_level(&self, op: u32, world: u8) -> u32 {
         let level = if op != 0 {
             op
+        } else if let Some(made) = data::worlds::made(world) {
+            // A made world's level is its own (its recipe's).
+            u32::from(made.battle_level)
         } else {
             self.battle_sums()
                 .get(world as usize)
@@ -462,8 +473,13 @@ impl Progress {
         out
     }
 
+    /// (A made world's rooms have no place in the table: their programs
+    /// are 0, the room as its files have it.)
     pub fn programs(&self, world: u8, area: u8) -> [i16; 3] {
-        self.programs[world as usize * AREAS_PER_WORLD + area as usize]
+        self.programs
+            .get(world as usize * AREAS_PER_WORLD + area as usize)
+            .copied()
+            .unwrap_or([0; 3])
     }
 
     /// FUN_14039afc0: sets `flag`, runs its script, then its tail in the

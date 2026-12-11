@@ -135,12 +135,123 @@ pub fn write_handoff(image: &SaveData) -> std::io::Result<()> {
     std::fs::write(path, image.bytes())
 }
 
+/// Where Sora stands in a made world, as a save keeps it: the world by its
+/// own name (`data::worlds`), which holds from run to run while the world's
+/// number does not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MadePlace {
+    pub world: String,
+    pub area: u8,
+    pub entrance: u8,
+}
+
+/// The saves made in made worlds, by slot, kept beside the container
+/// (`made-worlds.json`). The save itself stays in the game's own format and
+/// holds a room of the game (the made world's way back): without the mod,
+/// or without this file, the save opens there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MadePlaces {
+    slots: std::collections::BTreeMap<usize, MadePlace>,
+}
+
+/// The made places' file name beside the container.
+pub const MADE_PLACES_FILE: &str = "made-worlds.json";
+
+impl MadePlaces {
+    pub fn read(path: &Path) -> Self {
+        let mut out = Self::default();
+        let Some(v) = std::fs::read(path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        else {
+            return out;
+        };
+        for (slot, place) in v.get("slots").and_then(|s| s.as_object()).into_iter().flatten() {
+            let n = |key: &str| place.get(key)?.as_u64().and_then(|n| u8::try_from(n).ok());
+            if let (Ok(slot), Some(world), Some(area), Some(entrance)) = (
+                slot.parse::<usize>(),
+                place.get("world").and_then(|w| w.as_str()),
+                n("area"),
+                n("entrance"),
+            ) {
+                out.slots.insert(slot, MadePlace { world: world.to_owned(), area, entrance });
+            }
+        }
+        out
+    }
+
+    pub fn write(&self, path: &Path) -> std::io::Result<()> {
+        let slots: serde_json::Map<String, serde_json::Value> = self
+            .slots
+            .iter()
+            .map(|(slot, p)| {
+                (
+                    slot.to_string(),
+                    serde_json::json!({ "world": p.world, "area": p.area, "entrance": p.entrance }),
+                )
+            })
+            .collect();
+        let text = serde_json::to_vec_pretty(&serde_json::json!({ "slots": slots }))?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, text)
+    }
+}
+
+/// A room of the game to stand in when nothing else is known: Twilight
+/// Town's start.
+pub fn safe_place() -> (u8, u8, u8) {
+    let (area, entrance) = crate::launcher::field_start("tt").unwrap_or((2, 0));
+    (data::worlds::LIKE, area, entrance)
+}
+
+/// The image as a slot keeps it, and its made place when Sora stands in a
+/// made world: the image then holds the world's way back (a room of the
+/// game one of its exits leads to, else Twilight Town's start).
+pub fn image_for_slot(data: &SaveData) -> (SaveData, Option<MadePlace>) {
+    let world = data.u8_at(slots::field::WORLD);
+    let Some(made) = data::worlds::made(world) else {
+        return (data.clone(), None);
+    };
+    let place = MadePlace {
+        world: made.id,
+        area: data.u8_at(slots::field::AREA),
+        entrance: data.u8_at(slots::field::ENTRANCE),
+    };
+    let (w, a, e) = made.back.unwrap_or_else(safe_place);
+    let mut image = data.clone();
+    image.set_u8(slots::field::WORLD, w);
+    image.set_u8(slots::field::AREA, a);
+    image.set_u8(slots::field::ENTRANCE, e);
+    image.seal();
+    (image, Some(place))
+}
+
+/// A slot's image as the running game reads it: in its made world, by the
+/// number the world has in this run, when the world is on the list.
+pub fn image_from_slot(mut image: SaveData, place: Option<&MadePlace>) -> SaveData {
+    if let Some(place) = place
+        && let Some(world) = data::worlds::index(&place.world).filter(|w| !data::worlds::of_game(*w))
+    {
+        image.set_u8(slots::field::WORLD, world);
+        image.set_u8(slots::field::AREA, place.area);
+        image.set_u8(slots::field::ENTRANCE, place.entrance);
+        image.seal();
+    }
+    image
+}
+
 /// The save container the menu works on, written back after each change.
 pub struct FileBackend {
     container: Container,
     store: Option<Store>,
     /// What Save writes: the host's picture of the running game.
     snapshot: Option<SaveData>,
+    /// The saves made in made worlds, and their file (none: kept in
+    /// memory with the container).
+    made: MadePlaces,
+    made_file: Option<PathBuf>,
 }
 
 impl FileBackend {
@@ -150,6 +261,8 @@ impl FileBackend {
             container,
             store: None,
             snapshot: None,
+            made: MadePlaces::default(),
+            made_file: None,
         }
     }
 
@@ -169,10 +282,13 @@ impl FileBackend {
         let sbox = save::cipher::Sbox::from_executable(&exe)?;
         if let Some(dir) = test_save_dir() {
             let own = Store::new(dir.join(store::FILE_NAME), 1, sbox);
+            let made_file = dir.join(MADE_PLACES_FILE);
             return Ok(Self {
                 container: own.load()?,
                 store: Some(own),
                 snapshot: None,
+                made: MadePlaces::read(&made_file),
+                made_file: Some(made_file),
             });
         }
         let original = store::original_folder(&crate::launcher::install::game_documents());
@@ -192,10 +308,13 @@ impl FileBackend {
         } else {
             own.load()?
         };
+        let made_file = data_dir.join("saves").join(MADE_PLACES_FILE);
         Ok(Self {
             container,
             store: Some(own),
             snapshot: None,
+            made: MadePlaces::read(&made_file),
+            made_file: Some(made_file),
         })
     }
 
@@ -209,6 +328,10 @@ impl FileBackend {
         self.store
             .as_ref()
             .is_none_or(|s| s.save(&self.container).is_ok())
+    }
+
+    fn persist_made(&self) -> bool {
+        self.made_file.as_ref().is_none_or(|f| self.made.write(f).is_ok())
     }
 }
 
@@ -224,16 +347,26 @@ impl Backend for FileBackend {
     }
 
     fn load(&mut self, slot: usize) -> Option<SaveData> {
-        slots::load(&self.container, slot)
+        let image = slots::load(&self.container, slot)?;
+        Some(image_from_slot(image, self.made.slots.get(&slot)))
     }
 
     fn save(&mut self, slot: usize, data: &SaveData) -> bool {
-        slots::store(&mut self.container, slot, data, now()).is_ok() && self.persist()
+        let (image, place) = image_for_slot(data);
+        if slots::store(&mut self.container, slot, &image, now()).is_err() {
+            return false;
+        }
+        let changed = match place {
+            Some(place) => self.made.slots.insert(slot, place.clone()) != Some(place),
+            None => self.made.slots.remove(&slot).is_some(),
+        };
+        self.persist() && (!changed || self.persist_made())
     }
 
     fn delete(&mut self, slot: usize) -> bool {
         slots::delete(&mut self.container, slot);
-        self.persist()
+        let changed = self.made.slots.remove(&slot).is_some();
+        self.persist() && (!changed || self.persist_made())
     }
 
     fn capture(&mut self) -> SaveData {
@@ -310,7 +443,7 @@ impl Files {
         let table = data::bar::read_bar(&place)?;
         let mut keys = Vec::new();
         let mut place_ids = Vec::new();
-        for (world, code) in area::progress::WORLDS.iter().enumerate() {
+        for (world, code) in data::worlds::codes().iter().enumerate() {
             let Some(e) = table
                 .entries
                 .iter()
@@ -367,4 +500,66 @@ pub fn inputs(pressed: u64, repeat: u64) -> Vec<Input> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slots::field::{AREA, ENTRANCE, WORLD};
+
+    fn place(d: &SaveData) -> (u8, u8, u8) {
+        (d.u8_at(WORLD), d.u8_at(AREA), d.u8_at(ENTRANCE))
+    }
+
+    /// A save made in a made world keeps a room of the game in the save
+    /// itself and finds the world again by its own name; a save in a room
+    /// of the game is written and read as it always was.
+    #[test]
+    fn a_save_in_a_made_world_keeps_a_game_room() {
+        let world = data::worlds::register("save_test_world", "Save Test").unwrap();
+        data::worlds::set(world, |m| m.back = Some((4, 10, 2)));
+        let key = save::cipher::key_from_steam_id(1);
+        let mut backend = FileBackend::in_memory(Container::empty(&key));
+
+        // A room of the game: the same bytes in and out, no made place.
+        let mut image = SaveData::blank();
+        image.set_u8(WORLD, 2);
+        image.set_u8(AREA, 5);
+        image.set_u8(ENTRANCE, 1);
+        image.seal();
+        assert!(backend.save(0, &image));
+        assert_eq!(backend.load(0).unwrap().bytes(), image.bytes());
+        assert!(backend.made.slots.is_empty());
+
+        // A room of the made world.
+        image.set_u8(WORLD, world);
+        image.set_u8(AREA, 3);
+        image.set_u8(ENTRANCE, 7);
+        image.seal();
+        assert!(backend.save(1, &image));
+        // In the container: the way back, a valid image of the game's.
+        let kept = slots::load(&backend.container, 1).unwrap();
+        assert_eq!(place(&kept), (4, 10, 2));
+        assert_eq!(
+            backend.made.slots.get(&1),
+            Some(&MadePlace { world: "save_test_world".into(), area: 3, entrance: 7 })
+        );
+        // Loaded with the world there: in the world.
+        assert_eq!(backend.load(1).unwrap().bytes(), image.bytes());
+        // Loaded without it (its name is not on the list): the room of the game.
+        let gone = MadePlace { world: "not_there".into(), area: 3, entrance: 7 };
+        assert_eq!(place(&image_from_slot(kept.clone(), Some(&gone))), (4, 10, 2));
+
+        // The made places' file reads back as written.
+        let file = std::env::temp_dir().join(format!("kh2rw-made-places-{}.json", std::process::id()));
+        backend.made.write(&file).unwrap();
+        assert_eq!(MadePlaces::read(&file), backend.made);
+        let _ = std::fs::remove_file(&file);
+
+        // Saving over the slot from a room of the game forgets the made place.
+        image.set_u8(WORLD, 2);
+        image.seal();
+        assert!(backend.save(1, &image));
+        assert!(backend.made.slots.is_empty());
+    }
 }

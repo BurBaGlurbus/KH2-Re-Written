@@ -1996,7 +1996,7 @@ fn map_jump_rows(menu: &DebugMenu, area: Option<&AreaRes>) -> Vec<Row> {
     };
     let busy = area.transition.is_some() || area.pending.is_some();
     let (world, here) = (area.current.world, area.current.area);
-    let code = ::area::progress::WORLDS[world as usize];
+    let code = data::worlds::code_or_zz(world);
     let saved = crate::launcher::field_start(code).map(|_| {
         menu.saved
             .map_or_else(|| text("Default"), |(n, _)| text(&format!("{code}{n:02}")))
@@ -2016,7 +2016,7 @@ fn map_jump_rows(menu: &DebugMenu, area: Option<&AreaRes>) -> Vec<Row> {
     list.extend(warp_event_rows());
     list.push(section("Worlds"));
     list.extend(
-        (0..::area::progress::WORLDS.len() as u8)
+        (0..data::worlds::count() as u8)
             .filter(|&w| !area.source.rooms(w).is_empty())
             .map(|w| Row {
                 value: if w == world {
@@ -2528,7 +2528,7 @@ fn rows(
             let Some(area) = area else {
                 return Vec::new();
             };
-            let code = ::area::progress::WORLDS[world as usize];
+            let code = data::worlds::code_or_zz(world);
             let current = (area.current.world, area.current.area);
             area.source
                 .rooms(world)
@@ -2541,8 +2541,12 @@ fn rows(
                         .unwrap_or_else(|| text(&format!("Room {room:02}"))),
                     value: if (world, room) == current {
                         text("Here")
-                    } else {
+                    } else if data::worlds::of_game(world) {
                         text(&format!("{code}{room:02}"))
+                    } else {
+                        // A made world's room by the world's own name
+                        // (its file code holds for this run only).
+                        text(&data::worlds::room_name(world, room))
                     },
                     action: Action::Warp(world, room),
                     enabled: (world, room) != current,
@@ -2615,7 +2619,7 @@ fn arrive(menu: &mut DebugMenu, area: Option<&AreaRes>) {
     let Some(area) = area else { return };
     match menu.page {
         Page::Home(HomeTab::Warp) => {
-            let code = ::area::progress::WORLDS[area.current.world as usize];
+            let code = data::worlds::code_or_zz(area.current.world);
             menu.saved = crate::launcher::saved_start(&crate::launcher::data_dir(), code);
         }
         Page::Rooms(world) if world == area.current.world && menu.cursor == 0 => {
@@ -2673,7 +2677,7 @@ fn act(
         }
         Action::SaveStart => {
             let area = area?;
-            let code = ::area::progress::WORLDS[area.current.world as usize];
+            let code = data::worlds::code_or_zz(area.current.world);
             let (room, entrance) = (area.current.area, area.current.state.entrance);
             match crate::launcher::save_start(code, room, entrance) {
                 Ok(_) => {
@@ -3083,6 +3087,36 @@ fn act(
 }
 
 /// Starts the fade to `target`, a room with its entrance.
+/// [Test aid] `KH2RW_DEBUG_WARP_PAGE=<tick>[:<world>]`: from that tick an
+/// unattended run shows the menu's Warp tab, or with a world (its number,
+/// its code or a made world's own name) that world's rooms, for a capture
+/// of what the menu lists. True while it shows.
+fn warp_page_aid(tick: u64, menu: &mut DebugMenu) -> bool {
+    static AID: std::sync::OnceLock<Option<(u64, Option<u8>)>> = std::sync::OnceLock::new();
+    let Some((at, world)) = *AID.get_or_init(|| {
+        let v = visual::env::var("KH2RW_DEBUG_WARP_PAGE").map(str::to_owned)?;
+        let mut parts = v.splitn(2, ':').map(str::trim);
+        let at = parts.next()?.parse().ok()?;
+        let world = parts
+            .next()
+            .and_then(|w| w.parse().ok().or_else(|| data::worlds::index(w)));
+        Some((at, world))
+    }) else {
+        return false;
+    };
+    if tick < at {
+        return false;
+    }
+    menu.open = true;
+    if tick == at {
+        match world {
+            Some(w) => menu.go_to(Page::Rooms(w), 0),
+            None => menu.go_to(Page::Home(HomeTab::Warp), 0),
+        }
+    }
+    true
+}
+
 pub fn warp_to(area: &mut AreaRes, target: (u8, u8, u8)) {
     warp_with(area, target, [-1; 3]);
 }
@@ -3219,7 +3253,8 @@ pub fn tick(params: TickParams) {
         if game.tours.enemy {
             enemy_tour::show_page(game.unattended.captures_taken, &mut menu, &mut gallery);
         }
-        if (game.tours.enemy || game.outfit_tour.is_some())
+        let warp_page = warp_page_aid(game.tick, &mut menu);
+        if (game.tours.enemy || game.outfit_tour.is_some() || warp_page)
             && (menu.open || menu.view != View::default())
         {
             menu.settle_motion();
@@ -3227,6 +3262,11 @@ pub fn tick(params: TickParams) {
             if let Some(h) = hud.as_deref_mut() {
                 h.updated = true;
             }
+        }
+        // (The Warp page aid shows the page without the menu's pause:
+        // the run's ticks, and its captures, go on.)
+        if warp_page {
+            menu.open = false;
         }
         return;
     }

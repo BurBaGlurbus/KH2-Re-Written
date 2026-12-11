@@ -557,11 +557,9 @@ impl AreaSource {
     /// world-independent `zz0command.2dd` when the Config's command menu
     /// is the default one (FUN_1402e5380: save config bit 6).
     pub fn command_layout(&self, world: u8, area: u8, language: &str, default: bool) -> String {
+        // (A made world has the look of the world it borrows from.)
         command_layout(
-            progress::WORLDS
-                .get(world as usize)
-                .copied()
-                .unwrap_or("zz"),
+            progress::world_code(data::worlds::base(world)).unwrap_or("zz"),
             self.command_variant(world, area),
             language,
             default,
@@ -595,6 +593,15 @@ impl AreaSource {
                 .get(o..o + 2)
                 .map(|b| u16::from_le_bytes([b[0], b[1]]))
         };
+        // (The table says how many worlds it holds: a made world has rows
+        // only once a mod's room added them.)
+        let worlds = self
+            .arif
+            .get(4..8)
+            .map_or(0, |w| u32::from_le_bytes([w[0], w[1], w[2], w[3]]));
+        if u32::from(world) >= worlds {
+            return [0, 0];
+        }
         let (count, off) = (word(8 + world as usize * 4), word(10 + world as usize * 4));
         let (Some(count), Some(off)) = (count, off) else {
             return [0, 0];
@@ -602,7 +609,7 @@ impl AreaSource {
         if area as u16 >= count {
             return [0, 0];
         }
-        let set = self.progress.arif_set[world as usize].max(0) as usize;
+        let set = self.progress.arif_set.get(world as usize).copied().unwrap_or(0).max(0) as usize;
         let at = off as usize + area as usize * 0x40 + 0x10 + set.min(7) * 4;
         match (word(at), word(at + 2)) {
             (Some(f), Some(b)) => [f, b],

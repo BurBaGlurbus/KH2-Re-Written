@@ -47,9 +47,15 @@ pub const SORA_BODY: Body = Body {
 /// How many worlds the world table has.
 pub const WORLD_COUNT: usize = progress::WORLDS.len();
 
-/// A world's two-letter code.
+/// A world's two-letter code: the game's, or the file code a made world
+/// has in this run (`data::worlds`).
 pub fn world_code(world: u8) -> Option<&'static str> {
-    progress::WORLDS.get(world as usize).copied()
+    progress::world_code(world)
+}
+
+/// How many worlds there are now: the game's and the ones mods added.
+pub fn world_count() -> usize {
+    data::worlds::count()
 }
 
 /// Debug-menu names of the worlds in `progress::WORLDS` order (rewrite
@@ -76,7 +82,11 @@ pub fn world_name(world: u8) -> &'static str {
         "Space Paranoids",
         "The World That Never Was",
     ];
-    NAMES.get(world as usize).copied().unwrap_or("?")
+    NAMES
+        .get(world as usize)
+        .copied()
+        .or_else(|| data::worlds::shown(world))
+        .unwrap_or("?")
 }
 
 /// The installed files an area needs, opened once per session.

@@ -1453,7 +1453,11 @@ const WORLDS: Names = &[
 
 fn world(name: &str) -> io::Result<i64> {
     let name: String = name.chars().filter(|c| *c != ' ').collect();
-    named(WORLDS, &name, "a world")
+    // (A made world is named by its own name or its code, `crate::worlds`.)
+    match crate::worlds::index(&name).filter(|w| !crate::worlds::of_game(*w)) {
+        Some(w) => Ok(i64::from(w)),
+        None => named(WORLDS, &name, "a world"),
+    }
 }
 
 /// The weapon lists' sets by OpenKH's names (wentNameMap).
@@ -1944,11 +1948,15 @@ fn arif(old: &[u8], yaml: &Value) -> io::Result<Vec<u8>> {
         worlds.push(list);
     }
     for (name, rooms) in entries(yaml)? {
-        let Some(list) = world(name)
-            .ok()
-            .and_then(|w| usize::try_from(w).ok())
-            .and_then(|w| worlds.get_mut(w))
-        else {
+        let Some(w) = world(name).ok().and_then(|w| usize::try_from(w).ok()) else {
+            continue;
+        };
+        // A made world's rows come after the game's worlds (the table
+        // carries its own world count).
+        if w >= worlds.len() && w < crate::worlds::count() && !worlds.is_empty() {
+            worlds.resize(w + 1, Vec::new());
+        }
+        let Some(list) = worlds.get_mut(w) else {
             continue;
         };
         for (room, patch) in entries(rooms)? {
@@ -2001,8 +2009,11 @@ fn arif(old: &[u8], yaml: &Value) -> io::Result<Vec<u8>> {
     out.extend((worlds.len() as u32).to_le_bytes());
     let mut at = 8 + worlds.len() * 4;
     for list in &worlds {
+        // (The table keeps a world's place in 16 bits.)
+        let place = u16::try_from(at)
+            .map_err(|_| invalid("the room table has no place left for more rooms"))?;
         out.extend((list.len() as u16).to_le_bytes());
-        out.extend((at as u16).to_le_bytes());
+        out.extend(place.to_le_bytes());
         at += list.len() * size;
     }
     for rec in worlds.iter().flatten() {

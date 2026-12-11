@@ -19,10 +19,7 @@ fn names() -> Option<&'static DebugNames> {
 }
 
 fn code(world: u8) -> &'static str {
-    ::area::progress::WORLDS
-        .get(usize::from(world))
-        .copied()
-        .unwrap_or("??")
+    ::area::progress::world_code(world).unwrap_or("??")
 }
 
 fn row(label: &str, value: String, action: Action, enabled: bool) -> Row {

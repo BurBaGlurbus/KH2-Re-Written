@@ -786,8 +786,7 @@ pub fn jump_to_field(
     }
     game.limits.limit = Some(tick);
     let args = game.save.args.clone();
-    let config = ::area::progress::WORLDS
-        .get(world as usize)
+    let config = ::area::progress::world_code(world)
         .zip(args.get(2))
         .and_then(|(code, arena)| {
             crate::launcher::landing_room_config(arena, code, number, entrance, None, &[])

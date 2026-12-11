@@ -99,11 +99,11 @@ const PARTY: [&str; 7] = [
     "DONALD_ONLY",
 ];
 
-/// The world ids `SetJump World` names (Constants.WorldIds).
-const WORLDS: [&str; 19] = [
-    "zz", "es", "tt", "di", "hb", "bb", "he", "al", "mu", "po", "lk", "lm", "dc", "wi", "nm", "wm",
-    "ca", "tr", "eh",
-];
+/// The world `SetJump World` names: a code of the game (Constants.WorldIds)
+/// or a made world's own name or code (`crate::worlds`).
+fn world_named(value: &str) -> Option<u8> {
+    crate::worlds::index(&value.to_ascii_lowercase())
+}
 
 type Parsed<T> = Result<T, String>;
 
@@ -279,8 +279,8 @@ fn put_setting(row: usize, tokens: &[String], out: &mut Vec<u8>) -> Parsed<()> {
                 let value = token(row, tokens, i)?;
                 i += 1;
                 if slot == 2 {
-                    if let Some(w) = WORLDS.iter().position(|w| value.eq_ignore_ascii_case(w)) {
-                        fields[2] = w as i16;
+                    if let Some(w) = world_named(value) {
+                        fields[2] = i16::from(w);
                     }
                 } else {
                     fields[slot] = short(row, value)?;
@@ -557,9 +557,9 @@ fn decompile_commands(bytes: &[u8], indent: &str, out: &mut String) -> Parsed<()
                             let v: Vec<i16> = (1..7)
                                 .map(|i| i16_at(args, p + i * 2))
                                 .collect::<Parsed<_>>()?;
-                            let world = usize::try_from(v[1])
+                            let world = u8::try_from(v[1])
                                 .ok()
-                                .and_then(|w| WORLDS.get(w))
+                                .and_then(crate::worlds::code)
                                 .map_or("zz".to_owned(), |w| w.to_uppercase());
                             out.push_str(&format!(
                                 " Type {} World {world} Area {} Entrance {} LocalSet {} FadeType {}",

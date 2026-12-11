@@ -438,6 +438,12 @@ pub fn load_window_sheet(
     })
 }
 
+/// The world whose column of a 19-wide table answers for `world`: a world a
+/// mod added has the colours of the world it borrows from (`data::worlds`).
+fn table_world(world: usize) -> usize {
+    usize::from(data::worlds::base(u8::try_from(world).unwrap_or(u8::MAX)))
+}
+
 /// 03system 'ftst' text colour: after {u32 1, u32 count}, 0x50-byte records
 /// {u32 id, u32 colour[19 worlds]} (FUN_1403ea860); PS2 0xAABBGGRR.
 pub fn ftst_colour(
@@ -445,6 +451,7 @@ pub fn ftst_colour(
     id: u32,
     world: usize,
 ) -> Result<u32, Box<dyn std::error::Error>> {
+    let world = table_world(world);
     let table = bar::read_bar(system)?;
     let e = table
         .entries
@@ -472,6 +479,7 @@ pub fn ftst_palette(
     system: &[u8],
     world: usize,
 ) -> Result<crate::dialogue::Palette, Box<dyn std::error::Error>> {
+    let world = table_world(world);
     let table = bar::read_bar(system)?;
     let e = table
         .entries

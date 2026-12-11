@@ -297,14 +297,15 @@ pub type Footsteps = (
 /// A world's footstep table (its 12soundinfo row) and every Sora step and
 /// ambient bank it names (se<bank>.win32.scd), read but not registered.
 pub fn read_footsteps(source: &ProbeSource, world: u8) -> Option<Footsteps> {
-    let code = ::area::progress::WORLDS.get(world as usize)?;
+    let code = ::area::progress::world_code(world)?;
     let mut library = data::path_lookup::Library::open(source).ok()?;
     let bytes = library.read("12soundinfo.bar").ok()?;
     let table = data::bar::read_bar(&bytes).ok()?;
-    let entry = table
-        .entries
-        .iter()
-        .find(|e| e.name_bytes[..2] == *code.as_bytes())?;
+    // (A made world without a table of its own steps as the world it
+    // borrows from does.)
+    let like = data::worlds::code_or_zz(data::worlds::base(world));
+    let named = |code: &str| table.entries.iter().find(|e| e.name_bytes[..2] == *code.as_bytes());
+    let entry = named(code).or_else(|| named(like))?;
     let start = entry.offset as usize;
     let info = visual::footsteps::WorldInfo::read(
         bytes.get(start..start.checked_add(entry.size as usize)?)?,

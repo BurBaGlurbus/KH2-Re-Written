@@ -1,12 +1,12 @@
-//! A world recipe (`create/worlds/<name>.json`): rooms of a mod kept
-//! together as one world, how they lead to each other and which of them is
+//! A world recipe (`create/worlds/<name>.json`): a world a mod adds to the
+//! game's 19, its rooms, how they lead to each other and which of them is
 //! the first.
 //!
 //! ```json
 //! {
 //!   "name": "Sky Port",
-//!   "id": "skyport",
-//!   "host": "tt",
+//!   "id": "sky_port",
+//!   "like": "tt",
 //!   "first": "yard",
 //!   "rooms": [
 //!     { "map": "yard", "card": [80, 60] },
@@ -25,8 +25,15 @@
 //!   `door`): the world recipe holds none of that, it is read from the map
 //!   recipes ([`facts`]).
 //! - `first` is the room a visit to the world starts in.
-//! - `id` is the world's own name, by which mods and saves know it. `host`
-//!   is the world of the game whose spare room numbers the made rooms take.
+//! - `id` is the world's own name, by which recipes and saves know it: its
+//!   rooms are `sky_port00` to `sky_port63` (a map recipe's
+//!   `"replaces": "map/sky_port00.map"`, a door's `"to": "sky_port01"`). The
+//!   game hands the world a number and a file code when the mod is read
+//!   ([`register`], `data::worlds`); neither is written anywhere.
+//! - `like` is the world of the game the made world borrows from where it
+//!   has nothing of its own: the command menu's look, the colours of its
+//!   text, its messages, who is in the party.
+//! - `battle_level` is the level of its enemies (1 without one).
 //!
 //! [`check`] says what would go wrong in play: an exit that leads nowhere,
 //! a room nothing leads to, more rooms than a world holds.
@@ -56,8 +63,10 @@ pub struct World {
     pub name: String,
     /// The world's own name: lower-case letters, digits and `_`.
     pub id: String,
-    /// The game world whose spare room numbers its made rooms take.
-    pub host: String,
+    /// The game world it borrows from (its two letters).
+    pub like: String,
+    /// The level of its enemies.
+    pub battle_level: u8,
     pub first: Option<String>,
     pub rooms: Vec<Room>,
 }
@@ -67,18 +76,27 @@ fn problem(field: &str, what: &str, expected: &str) -> Problem {
 }
 
 /// A name as a world's own name: lower-case letters and digits, `_` for
-/// what else there is, at most 16 long; `world` when nothing is left.
+/// what else there is, a letter first, 3 to 16 long (`data::worlds::id_ok`);
+/// `world` when nothing is left.
 pub fn id_of(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() {
+            if out.is_empty() && c.is_ascii_digit() {
+                out.push_str("w_");
+            }
             out.push(c.to_ascii_lowercase());
         } else if !out.is_empty() && !out.ends_with('_') {
             out.push('_');
         }
     }
     let out: String = out.trim_end_matches('_').chars().take(16).collect();
-    if out.is_empty() { "world".to_owned() } else { out }
+    let out = out.trim_end_matches('_').to_owned();
+    match out.len() {
+        0 => "world".to_owned(),
+        1 | 2 => format!("{out}_world"),
+        _ => out,
+    }
 }
 
 /// A world recipe, read.
@@ -95,28 +113,33 @@ pub fn read(recipe: &Value) -> Result<World, Problem> {
     let id = match recipe.get("id") {
         None | Some(Value::Null) => id_of(&name),
         Some(Value::String(id))
-            if !id.is_empty()
-                && id.len() <= 16
-                && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') =>
-        {
+            if id.len() <= 16 && data::worlds::id_ok(id) => {
             id.clone()
         }
         Some(_) => {
             return Err(problem(
                 "id",
                 "is not a world's own name",
-                "up to 16 lower-case letters, digits and _, such as \"skyport\"",
+                "3 to 16 lower-case letters, digits and _, a letter first, such as \"sky_port\"",
             ));
         }
     };
-    let host = match recipe.get("host") {
+    // (`host` is what step 6's recipes called it.)
+    let like = match recipe.get("like").filter(|v| !v.is_null()).or_else(|| recipe.get("host")) {
         None | Some(Value::Null) => "tt".to_owned(),
         Some(Value::String(code)) if area::WORLDS.contains(&code.to_ascii_lowercase().as_str()) => {
             code.to_ascii_lowercase()
         }
         Some(_) => {
-            return Err(problem("host", "is not a world of the game", "its two letters, such as \"tt\""));
+            return Err(problem("like", "is not a world of the game", "its two letters, such as \"tt\""));
         }
+    };
+    let battle_level = match recipe.get("battle_level") {
+        None | Some(Value::Null) => 1,
+        Some(v) => match v.as_u64().filter(|n| (1..=99).contains(n)) {
+            Some(n) => n as u8,
+            None => return Err(problem("battle_level", "is not a level", "a number from 1 to 99")),
+        },
     };
     let mut rooms = Vec::new();
     match recipe.get("rooms") {
@@ -153,7 +176,93 @@ pub fn read(recipe: &Value) -> Result<World, Problem> {
         Some(Value::String(f)) => Some(f.clone()),
         Some(_) => return Err(problem("first", "is not a room's name", "one of rooms' map names")),
     };
-    Ok(World { name, id, host, first, rooms })
+    Ok(World { name, id, like, battle_level, first, rooms })
+}
+
+/// Puts the world on the game's list (`data::worlds`) and answers its
+/// number in this run: by its own name, with what its recipe says of it.
+/// A map recipe of the world reads only once the world is on the list, so
+/// worlds are registered before any map is read ([`register_folder`]).
+/// None: there is no number left.
+pub fn register(world: &World) -> Option<u8> {
+    let index = data::worlds::register(&world.id, &world.name)?;
+    let like = data::worlds::index(&world.like).filter(|w| data::worlds::of_game(*w));
+    data::worlds::set(index, |m| {
+        m.name = world.name.clone();
+        m.like = like.unwrap_or(data::worlds::LIKE);
+        m.battle_level = world.battle_level;
+    });
+    Some(index)
+}
+
+/// What a made world is called, by its own name or its file code (None: a
+/// world of the game, or no world).
+pub fn shown(world: &str) -> Option<String> {
+    data::worlds::made(data::worlds::index(world)?).map(|m| m.name)
+}
+
+/// Whether this file code is a made world's (not one of the game's 19).
+pub fn is_made(code: &str) -> bool {
+    data::worlds::index(code).is_some_and(|w| !data::worlds::of_game(w))
+}
+
+/// The world's file code in this run (`xa`), the world registered if it was
+/// not yet.
+pub fn code(world: &World) -> Option<&'static str> {
+    data::worlds::code(register(world)?)
+}
+
+/// Registers every world recipe of a mod's or a project's folder (the one
+/// that holds `create/`), in file-name order; recipes that do not read are
+/// left for the check to name. Answers how many it registered.
+pub fn register_folder(folder: &std::path::Path) -> usize {
+    let Ok(dir) = std::fs::read_dir(folder.join(WORLDS)) else {
+        return 0;
+    };
+    let mut files: Vec<_> = dir
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")))
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .filter_map(|p| std::fs::read(p).ok())
+        .filter_map(|b| serde_json::from_slice::<Value>(b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&b)).ok())
+        .filter_map(|v| read(&v).ok())
+        .filter(|w| register(w).is_some())
+        .count()
+}
+
+/// What the game needs of a world once its rooms are read: the room and
+/// entrance a visit starts at, and a room of the game one of its exits
+/// leads to (where a save made in the world opens without the mod).
+pub fn settle(world: &World, rooms: &[Facts]) {
+    let Some(index) = data::worlds::index(&world.id) else {
+        return;
+    };
+    let code = data::worlds::code_or_zz(index);
+    let first = world
+        .first
+        .as_ref()
+        .and_then(|name| rooms.iter().find(|f| &f.map == name))
+        .and_then(|f| f.room.as_ref())
+        .filter(|(w, _)| w == code)
+        .map(|(_, n)| *n);
+    let back = rooms
+        .iter()
+        .filter(|f| f.room.as_ref().is_some_and(|(w, _)| w == code))
+        .flat_map(|f| &f.exits)
+        .find_map(|e| {
+            let w = data::worlds::index(&e.to.0).filter(|w| data::worlds::of_game(*w))?;
+            Some((w, e.to.1, u8::try_from(e.entrance).ok()?))
+        });
+    data::worlds::set(index, |m| {
+        if let Some(n) = first {
+            m.first = (n, 0);
+        }
+        m.back = back;
+    });
 }
 
 /// One way out of a room: its name in the Studio, the room it leads to and
@@ -240,7 +349,7 @@ pub fn facts(map: &str, recipe: Option<&Value>) -> Facts {
 /// A room's name for a message.
 fn words(f: &Facts) -> String {
     match &f.room {
-        Some((code, n)) => format!("{} ({code}{n:02})", f.name),
+        Some((code, n)) => format!("{} ({})", f.name, area::room_name(code, *n)),
         None => f.name.clone(),
     }
 }
@@ -309,10 +418,9 @@ pub fn check(world: &World, rooms: &[Facts], game_room: &dyn Fn(&str, u8) -> boo
                 }
                 None if game_room(&e.to.0, e.to.1) => {}
                 None => out.push(format!(
-                    "In {}, {exit} leads to room {}{:02}, which is not a room of the world or of the game.",
+                    "In {}, {exit} leads to room {}, which is not a room of the world or of the game.",
                     words(f),
-                    e.to.0,
-                    e.to.1
+                    area::room_name(&e.to.0, e.to.1)
                 )),
             }
         }
