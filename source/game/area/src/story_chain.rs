@@ -16,13 +16,16 @@
 //! area waiting on a signal, then the world map with no guess: a flagged
 //! entry still waiting in the world being left, a world whose default
 //! landing (FUN_1403e4190) or another of its areas fires on arrival, or a
-//! world with an entry waiting on a signal. Only when none of that fires
+//! world with an entry waiting on a signal, and then a Coliseum cup its
+//! screen offers (won at once). Only when none of that fires
 //! does it guess: the world's first unset flag after which an arrival fires
 //! (a script's own write), then a world whose first unset flag opens one.
 //! Leaving for the map raises WORLD_EXIT first. Worlds go unvisited first,
 //! and once The World That Never Was is open, Twilight Town and eh last.
 //! After the ending the walk goes on from the clear save (FUN_14039ac40's
-//! flags and place) and guesses nothing. Those choices are the walk's,
+//! flags and place) and guesses nothing; when it is stuck there the
+//! player levels the Drive forms and summons to the top (the last Paradox
+//! cups). Those choices are the walk's,
 //! lowest flag first; the game's order comes from the player. The walk is a
 //! development aid (the census example, the F3 Story chain page), not a
 //! game rule.
@@ -354,6 +357,50 @@ fn rank(e: &EventEntry) -> i32 {
 /// MISSION_FAILED, the signal a lost mission raises.
 const MISSION_FAILED: i32 = 8;
 
+/// The Drive forms' and the summons' top level.
+const TOP_LEVEL: u8 = 7;
+
+/// Olympus Coliseum.
+const COLISEUM: u8 = 6;
+
+/// The Coliseum's cups, as the cup screens list them (`he_co`, then the
+/// Paradox cups of `he_co2`; 0x1405bb040..0x1405bb230, the same tables as
+/// `visual::world_menu::HE_CO`): the menu flag a cup's row needs and the
+/// battle program its Yes jumps to (FUN_14030a3b0; entrance 1 for the
+/// first round). The menu flags come from the world events (the first
+/// three), the cups won and the Drive and summon levels (FUN_1403e66c0).
+const CUPS: [(u32, u16); 8] = [
+    (0x61, 0xbd),
+    (0x69, 0xbe),
+    (0x63, 0xbf),
+    (0x64, 0xc0),
+    (0x65, 0xc1),
+    (0x6a, 0xc2),
+    (0x67, 0xc3),
+    (0x68, 0xc4),
+];
+
+/// The first cup the screen offers whose battle program has a flagged
+/// entry left (its MISSION_COMPLETE: the cup's clear), as the walk raises it
+/// in the arena. [walk: every round won in one go; the cup's record (the
+/// rounds reached) is not kept.]
+fn cup(source: &mut impl Source, progress: &Progress, spent: &Spent) -> Option<Pick> {
+    CUPS.iter().find_map(|&(need, program)| {
+        if !progress.world.menu_flag(need) {
+            return None;
+        }
+        let t = world_state::resolve_program(source.program_areas(), COLISEUM, program)?;
+        let to = Place {
+            world: COLISEUM,
+            area: t.area,
+            entrance: 1,
+            request: [program as i16; 3],
+        };
+        waiting(source, progress, spent, to, std::iter::once(to.area))
+            .filter(|p| p.setup.events[p.index].flag.is_some_and(|f| f >= 0))
+    })
+}
+
 /// The candidate entry the walk would fire next.
 struct Pick {
     place: Place,
@@ -540,6 +587,7 @@ pub fn walk(
     // flag: what is left is what the player can still do (cups, Final Mix
     // fights, replays).
     let mut after_ending = false;
+    let mut levelled = false;
     // The signal the place raises next: 0 on arrival, 0x4c after an event
     // with no jump, −1 for the world map.
     let mut pending = 0i32;
@@ -691,6 +739,19 @@ pub fn walk(
                 pick = found;
             }
         }
+        // Then a Coliseum cup its menu offers and the player has not won.
+        if pick.is_none() {
+            let mut trial = progress.clone();
+            if place.world != COLISEUM {
+                world_exit(&setup0.events, &mut trial);
+                trial.play_queued_world_events();
+            }
+            let found = cup(source, &trial, &spent);
+            if found.is_some() {
+                progress = trial;
+                pick = found;
+            }
+        }
         if pick.is_none() && !map && !after_ending {
             let world = u32::from(place.world);
             let range = progress
@@ -762,6 +823,18 @@ pub fn walk(
             }
         }
         let Some(pick) = pick else {
+            // After the ending, once nothing else is left: the player raises
+            // the Drive forms and the summons to their top level, 7, and
+            // FUN_1403e66c0 opens the last Paradox cups. [walk: the levels
+            // are the player's; the walk takes them all at once, here.]
+            if after_ending && !levelled {
+                levelled = true;
+                progress.holdings.form_levels = [TOP_LEVEL; 5];
+                progress.holdings.summon_level = TOP_LEVEL;
+                progress.check_levels();
+                pending = signal;
+                continue;
+            }
             if !spent.again {
                 // Nothing new: once more, taking again what the story has
                 // moved past since (Merlin's book for the next chapter).
