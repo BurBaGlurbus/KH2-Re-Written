@@ -25,15 +25,35 @@
 //! `camera` collision keeps the camera out (0x3F0, `CH_e`), `shown` draws it,
 //! and `surface` is the footstep sound (`ground`, 1 stone to 30, as in
 //! MapGen's list). What is made (`data::map_write`): the `MAP` model and
-//! textures, a DOCT that keeps the whole model drawn, the body collision
-//! (`ID_e`), the camera collision, the light floor (`COL_`, every walked
-//! polygon on light 0), the environment record (the sky's room's, else the
-//! replaced room's), the sky models (`SK0`, `SK1`) of the `sky` room, and
-//! the props with their models copied from their rooms.
+//! textures, cut into cells under a DOCT so the room is drawn cell by cell,
+//! the body collision (`ID_e`), the camera collision, the light floor
+//! (`COL_`, every walked polygon on light 0), the environment record (the
+//! sky's room's, else the replaced room's, then the recipe's own `light`),
+//! the sky models (`SK0`, `SK1`) of the `sky` room, the props with their
+//! models copied from their rooms, the navigation map drawn from the floors
+//! (`"minimap": false` leaves it out) and, for a picture the indexed
+//! texture cannot hold whole, its HD picture (`Built::hd`).
+//!
+//! The room's own light, at the recipe's top:
+//!
+//! ```json
+//! "light": {
+//!   "background": "#101622",
+//!   "characters": "#808080", "shadow": 128,
+//!   "fog": { "colour": "#8090a0", "near": 1000, "far": 9000, "strength": 80 }
+//! }
+//! ```
+//!
+//! `background` is the colour behind everything; `characters` the colour
+//! everyone in the room is lit with (the light table's entry 0, where
+//! #808080 leaves them as drawn) and `shadow` how dark their shadows are
+//! (0 to 255, 128 as drawn); `fog` its colour, where it starts and where it
+//! is thickest, and how much it covers there (`"fog": false` for none).
+//! Each key left out stays as the environment record had it.
 use crate::import::Imported;
 use crate::recipe::Problem;
 use data::bar::{self, Bar, BarData, BarItem};
-use data::map_write::{self, Look, Picture, Placement, Polygon, Triangle};
+use data::map_write::{self, Look, Picture, Placement, Polygon, RadarMark, Triangle};
 use serde_json::Value;
 
 /// How a material collides.
@@ -100,7 +120,163 @@ pub struct Prop {
     pub turn: f32,
 }
 
-/// A recipe's `model` block.
+/// The room's fog (`light.fog`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fog {
+    pub colour: [u8; 3],
+    pub near: f32,
+    pub far: f32,
+    /// How much of what is far the fog covers, 0 to 100.
+    pub strength: f32,
+}
+
+/// A recipe's `light` block: what it changes of the environment record.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Light {
+    pub background: Option<[u8; 3]>,
+    pub characters: Option<[u8; 3]>,
+    pub shadow: Option<u8>,
+    /// `Some(None)`: no fog.
+    pub fog: Option<Option<Fog>>,
+}
+
+impl Light {
+    /// The environment record `record` (type 14, 0x58 bytes or more) with
+    /// this light's values.
+    pub fn apply(&self, record: &mut [u8]) {
+        if record.len() < 0x58 {
+            return;
+        }
+        if let Some(c) = self.background {
+            record[..3].copy_from_slice(&c);
+        }
+        // The light table's entry 0: the one a floor built here is on.
+        if let Some(c) = self.characters {
+            record[4..7].copy_from_slice(&c);
+        }
+        if let Some(a) = self.shadow {
+            record[7] = a;
+        }
+        if let Some(fog) = self.fog {
+            // (No fog: the neutral grey from 0 to 255, `area_fog`.)
+            let (colour, range) = match fog {
+                Some(f) => (
+                    f.colour,
+                    [f.near, f.far, (255. * (1. - f.strength / 100.)).round().clamp(0., 255.), 255.],
+                ),
+                None => ([0x80; 3], [1000., 1_000_000., 0., 255.]),
+            };
+            record[0x44..0x47].copy_from_slice(&colour);
+            for (k, v) in range.iter().enumerate() {
+                record[0x48 + k * 4..0x4c + k * 4].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+}
+
+/// `#rrggbb` as its three bytes.
+pub fn colour_of(text: &str) -> Option<[u8; 3]> {
+    let hex = text.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.is_ascii() {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    Some([byte(0)?, byte(2)?, byte(4)?])
+}
+
+/// The recipe's `light` block (None without one).
+pub fn light(recipe: &Value) -> Result<Option<Light>, Problem> {
+    let Some(l) = recipe.get("light").filter(|l| !l.is_null()) else {
+        return Ok(None);
+    };
+    if !l.is_object() {
+        return Err(problem("light", "is not a block", "{ \"background\": \"#101622\" }"));
+    }
+    let colour = |v: &Value, field: &str| -> Result<[u8; 3], Problem> {
+        v.as_str()
+            .and_then(colour_of)
+            .ok_or_else(|| problem(field, "is not a colour", "\"#rrggbb\""))
+    };
+    let mut out = Light::default();
+    if let Some(v) = l.get("background") {
+        out.background = Some(colour(v, "light.background")?);
+    }
+    if let Some(v) = l.get("characters") {
+        out.characters = Some(colour(v, "light.characters")?);
+    }
+    if let Some(v) = l.get("shadow") {
+        out.shadow = Some(
+            v.as_u64()
+                .filter(|a| *a <= 255)
+                .ok_or_else(|| problem("light.shadow", "is not a number from 0 to 255", "128"))? as u8,
+        );
+    }
+    match l.get("fog") {
+        None | Some(Value::Null) => {}
+        Some(Value::Bool(false)) => out.fog = Some(None),
+        Some(f) if f.is_object() => {
+            let number = |key: &str, default: f64, most: f64| -> Result<f32, Problem> {
+                match f.get(key) {
+                    None | Some(Value::Null) => Ok(default as f32),
+                    Some(v) => v
+                        .as_f64()
+                        .filter(|n| (0. ..=most).contains(n))
+                        .map(|n| n as f32)
+                        .ok_or_else(|| {
+                            problem(&format!("light.fog.{key}"), "is not a number it can be", &format!("{default}"))
+                        }),
+                }
+            };
+            let near = number("near", 1000., 1_000_000.)?;
+            let far = number("far", 10_000., 1_000_000.)?;
+            if far <= near {
+                return Err(problem("light.fog.far", "is not past near", "a distance greater than near"));
+            }
+            out.fog = Some(Some(Fog {
+                colour: match f.get("colour") {
+                    Some(v) => colour(v, "light.fog.colour")?,
+                    None => [0x80, 0x90, 0xa0],
+                },
+                near,
+                far,
+                strength: number("strength", 100., 100.)?,
+            }));
+        }
+        Some(_) => return Err(problem("light.fog", "is not a block or false", "{ \"colour\": \"#8090a0\" }")),
+    }
+    Ok(Some(out))
+}
+
+/// The ways out the recipe's `area.things` place (its doors), for the
+/// navigation map.
+pub fn exits(recipe: &Value) -> Vec<RadarMark> {
+    let things = recipe
+        .get("area")
+        .and_then(|a| a.get("things"))
+        .and_then(Value::as_array);
+    let mut out = Vec::new();
+    for t in things.into_iter().flatten() {
+        if t.get("kind").and_then(Value::as_str) != Some("door") {
+            continue;
+        }
+        let at = three(t.get("at"), "", [0.; 3]).unwrap_or([0.; 3]);
+        let size = three(t.get("size"), "", [300., 200., 100.]).unwrap_or([300., 200., 100.]);
+        out.push(RadarMark {
+            at: [at[0], at[2]],
+            half: [size[0] / 2., size[2] / 2.],
+            turn: t.get("turn").and_then(Value::as_f64).unwrap_or(0.) as f32,
+        });
+    }
+    out
+}
+
+/// Whether the room gets a navigation map (`"minimap": false` for none).
+pub fn minimap(recipe: &Value) -> bool {
+    recipe.get("minimap").and_then(Value::as_bool).unwrap_or(true)
+}
+
+/// A recipe's `model` block, with the recipe's own light, ways out and
+/// navigation map choice.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub file: String,
@@ -110,6 +286,9 @@ pub struct Settings {
     pub sky: Option<String>,
     pub materials: Vec<(String, Material)>,
     pub props: Vec<Prop>,
+    pub light: Option<Light>,
+    pub exits: Vec<RadarMark>,
+    pub minimap: bool,
 }
 
 impl Settings {
@@ -220,6 +399,9 @@ pub fn read(recipe: &Value) -> Result<Option<Settings>, Problem> {
             .map(str::to_owned),
         materials,
         props,
+        light: light(recipe)?,
+        exits: exits(recipe),
+        minimap: minimap(recipe),
     }))
 }
 
@@ -298,6 +480,13 @@ pub struct Built {
     pub textures: usize,
     pub props: usize,
     pub sky: bool,
+    /// The cells the model is drawn in (the DOCT's entries).
+    pub cells: usize,
+    /// The navigation map's side in pixels (0 without one).
+    pub minimap: usize,
+    /// The HD pictures to store beside the map: each one's name under
+    /// `remastered/<the map's path>/` and its DDS bytes.
+    pub hd: Vec<(String, Vec<u8>)>,
     /// Lowest and highest corner of the model in the room (stage axes).
     pub bounds: ([f32; 3], [f32; 3]),
     /// What was left out and why.
@@ -404,6 +593,7 @@ pub fn build(
     let mut picture_of: Vec<Option<usize>> = vec![None; model.images.len()];
     let mut white: Option<usize> = None;
     let mut triangles: Vec<Triangle> = Vec::new();
+    let mut floors: Vec<[[f32; 3]; 3]> = Vec::new();
     let mut body = Vec::new();
     let mut camera = Vec::new();
     let mut light = Vec::new();
@@ -479,6 +669,7 @@ pub fn build(
             match mat.collision {
                 Collision::Walk => {
                     built.walked += 1;
+                    floors.push(corners);
                     body.push(Polygon {
                         corners: engine,
                         flags: WALK_FLAGS,
@@ -548,16 +739,31 @@ pub fn build(
             alpha: map_write::has_alpha(p),
         })
         .collect();
+    // The model in cells, each a rendering group under the draw table.
+    let tree = map_write::draw_tree(&triangles);
+    built.cells = tree.cells.len();
     let mut items: Vec<Entry> = vec![
-        (4, *b"MAP\0", map_write::model(&triangles, &looks, pictures.len() as u16)),
+        (4, *b"MAP\0", map_write::model(&triangles, &looks, pictures.len() as u16, &tree.cells)?),
         (7, *b"MAP\0", map_write::textures(&pictures)),
-        (5, *b"eh_1", map_write::doct()),
+        (5, *b"eh_1", map_write::doct(&tree)),
     ];
-    items.push((6, *b"ID_e", map_write::coct(&body).ok_or("the collision could not be made")?));
-    if let Some(c) = map_write::coct(&camera) {
+    // (The map's own pictures are the archive's first: HD picture i is
+    // picture i's, `hd_asset_scan`.)
+    for (i, p) in pictures.iter().enumerate() {
+        if let Some(hd) = map_write::hd(p) {
+            built.hd.push((format!("-{i}.dds"), map_write::dds(&hd)));
+        }
+    }
+    // Collision: more than one holds is refused, never cut short.
+    let too_much = |what: &str, why: String| {
+        format!("{what} {why}: mark some materials as passed through (or not blocking the camera), or use fewer triangles for what is walked on and bumped into")
+    };
+    let made = map_write::coct(&body).map_err(|why| too_much("the room's collision", why))?;
+    items.push((6, *b"ID_e", made.ok_or("the collision could not be made")?));
+    if let Some(c) = map_write::coct(&camera).map_err(|why| too_much("the camera's collision", why))? {
         items.push((11, *b"CH_e", c));
     }
-    if let Some(c) = map_write::coct(&light) {
+    if let Some(c) = map_write::coct(&light).map_err(|why| too_much("the light floor", why))? {
         items.push((15, *b"COL_", c));
     }
     // The sky and the environment: the sky's room's, else this room's.
@@ -574,14 +780,18 @@ pub fn build(
         .as_deref()
         .and_then(environment_of)
         .or_else(|| room.and_then(environment_of));
-    match environment {
-        Some(e) => items.push(e),
-        None => items.push((
+    let mut environment = environment.unwrap_or_else(|| {
+        (
             14,
             *b"eh_1",
             map_write::environment([0, 0, 0, 0x80], [[0x80; 4]; 16], [0, 0, 0, 0x80], [0., 255., 1000., 10000.]),
-        )),
+        )
+    });
+    // The room's own light over it.
+    if let Some(light) = &s.light {
+        light.apply(&mut environment.2);
     }
+    items.push(environment);
     if let Some(a) = &sky_archive {
         for name in [*b"SK0\0", *b"SK1\0"] {
             let list = entries(a);
@@ -651,6 +861,23 @@ pub fn build(
     built.props = placements.len();
     if !placements.is_empty() {
         items.push((21, *b"out\0", map_write::placements(&placements)));
+    }
+    // The navigation map: one picture, as many times as the replaced room
+    // has pictures (its scripts name one by its place among them).
+    if s.minimap {
+        match map_write::radar(&floors, &s.exits) {
+            Some(picture) => {
+                let pictures = room.map_or(0, |r| entries(r).iter().filter(|e| e.0 == 10).count()).max(1);
+                built.minimap = usize::from(u16::from_le_bytes([picture[0x24], picture[0x25]]));
+                for _ in 0..pictures {
+                    items.push((10, *b"rada", picture.clone()));
+                }
+            }
+            None => built.notes.push(
+                "No navigation map: nothing level is walked on, or the room lies too far from the middle of its space."
+                    .into(),
+            ),
+        }
     }
     built.bytes = bar::write_bar(&Bar {
         header_field_8: 0,

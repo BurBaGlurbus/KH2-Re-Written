@@ -11,8 +11,12 @@
 //! OpenKh.Kh2 ModelBackground.cs, ModelTexture.cs (the Build path), Coct.cs,
 //! Doct.cs and Models/BobDescriptor.cs. As in MapGen, the model's vertices are
 //! the scene's (y up) and the octrees' are the engine's (x, −y, −z); every
-//! triangle is its own strip; the DOCT is one entry over the whole model, so
-//! nothing is ever culled; textures are 8-bit indexed, uploaded as 32-bit.
+//! triangle is its own strip; textures are 8-bit indexed, uploaded as 32-bit.
+//! Past MapGen: the model is cut into cells, one rendering group and one
+//! DOCT entry each under a tree of boxes (`draw_tree`), so a room is drawn
+//! cell by cell; a picture larger or richer than the indexed one can carry
+//! goes beside the map as an HD picture (`hd`, `dds`); the room's
+//! navigation map is drawn from its floors (`radar`).
 
 /// A triangle of the map, in scene coordinates (y up, as a glTF has them).
 #[derive(Clone, Debug, PartialEq)]
@@ -158,10 +162,84 @@ fn packets<'a>(triangles: &[&'a Triangle]) -> Vec<Vec<&'a Triangle>> {
     out
 }
 
+/// A node of the draw tree: its box (scene space: lowest corner, highest
+/// corner), its children, and the cells it holds itself (a leaf's one).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawNode {
+    pub bounds: [f32; 6],
+    pub children: Vec<usize>,
+    pub cells: std::ops::Range<usize>,
+}
+
+/// The triangles cut into cells for drawing: each cell's triangles (by
+/// index) and the tree of boxes over them, the root first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DrawTree {
+    pub nodes: Vec<DrawNode>,
+    pub cells: Vec<Vec<usize>>,
+}
+
+/// A cell holds at most this many triangles (a few packets), unless it is
+/// already this small a side.
+const CELL_TRIANGLES: usize = 96;
+const CELL_SIDE: f32 = 200.;
+
+/// The draw tree of the triangles: cut in two along the longest side, at
+/// the middle triangle, until a cell is small. The game draws a cell when
+/// its box (and its parents') is in view, so a room is no longer drawn
+/// whole from everywhere.
+pub fn draw_tree(triangles: &[Triangle]) -> DrawTree {
+    fn bounds(triangles: &[Triangle], of: &[usize]) -> [f32; 6] {
+        let mut b = [f32::MAX, f32::MAX, f32::MAX, f32::MIN, f32::MIN, f32::MIN];
+        for &i in of {
+            for c in triangles[i].corners {
+                for k in 0..3 {
+                    b[k] = b[k].min(c[k]);
+                    b[k + 3] = b[k + 3].max(c[k]);
+                }
+            }
+        }
+        b
+    }
+    fn cut(triangles: &[Triangle], mut of: Vec<usize>, tree: &mut DrawTree) -> usize {
+        let b = bounds(triangles, &of);
+        let at = tree.nodes.len();
+        tree.nodes.push(DrawNode {
+            bounds: b,
+            children: Vec::new(),
+            cells: 0..0,
+        });
+        let side = |k: usize| b[k + 3] - b[k];
+        let k = (0..3).max_by(|&x, &y| side(x).total_cmp(&side(y))).unwrap_or(0);
+        if of.len() <= CELL_TRIANGLES || side(k) <= CELL_SIDE {
+            tree.cells.push(of);
+            tree.nodes[at].cells = tree.cells.len() - 1..tree.cells.len();
+            return at;
+        }
+        let middle = |i: usize| triangles[i].corners.iter().map(|c| c[k]).sum::<f32>();
+        of.sort_by(|&x, &y| middle(x).total_cmp(&middle(y)));
+        let right = of.split_off(of.len() / 2);
+        let children = vec![cut(triangles, of, tree), cut(triangles, right, tree)];
+        tree.nodes[at].children = children;
+        at
+    }
+    let mut tree = DrawTree::default();
+    if !triangles.is_empty() {
+        cut(triangles, (0..triangles.len()).collect(), &mut tree);
+    }
+    tree
+}
+
 /// Model.Write + ModelBackground.InternalWrite: the type-2 map model of the
-/// triangles, one chunk per packet, grouped by texture; every chunk in
-/// rendering group 0 (the DOCT's one entry). `looks[i]` is texture i's.
-pub fn model(triangles: &[Triangle], looks: &[Look], texture_count: u16) -> Vec<u8> {
+/// triangles, one chunk per packet; each cell (`draw_tree`) is a rendering
+/// group, its chunks grouped by texture. `looks[i]` is texture i's. An
+/// error when the model has more chunks or groups than the file can count.
+pub fn model(
+    triangles: &[Triangle],
+    looks: &[Look],
+    texture_count: u16,
+    cells: &[Vec<usize>],
+) -> Result<Vec<u8>, String> {
     struct Chunk {
         vif: Vec<u8>,
         qwc: u16,
@@ -169,20 +247,34 @@ pub fn model(triangles: &[Triangle], looks: &[Look], texture_count: u16) -> Vec<
         polygons: i16,
     }
     let mut chunks = Vec::new();
-    for look in looks {
-        let mine: Vec<&Triangle> = triangles
-            .iter()
-            .filter(|t| t.texture == look.texture)
-            .collect();
-        for p in packets(&mine) {
-            let (vif, qwc) = vif_packet(&p);
-            chunks.push(Chunk {
-                vif,
-                qwc,
-                look: *look,
-                polygons: p.len() as i16,
-            });
+    let mut groups: Vec<Vec<u16>> = Vec::new();
+    for cell in cells {
+        let mut group = Vec::new();
+        for look in looks {
+            let mine: Vec<&Triangle> = cell
+                .iter()
+                .filter_map(|&i| triangles.get(i))
+                .filter(|t| t.texture == look.texture)
+                .collect();
+            for p in packets(&mine) {
+                let (vif, qwc) = vif_packet(&p);
+                group.push(chunks.len() as u16);
+                chunks.push(Chunk {
+                    vif,
+                    qwc,
+                    look: *look,
+                    polygons: p.len() as i16,
+                });
+            }
         }
+        groups.push(group);
+    }
+    if chunks.len() > 0xfffe || groups.len() > 0xffff {
+        return Err(format!(
+            "the room is drawn in {} pieces and a map holds 65534: it has too many triangles ({})",
+            chunks.len(),
+            triangles.len()
+        ));
     }
     let mut body: Vec<u8> = Vec::new();
     let w32 = |out: &mut Vec<u8>, v: u32| out.extend(v.to_le_bytes());
@@ -191,15 +283,18 @@ pub fn model(triangles: &[Triangle], looks: &[Look], texture_count: u16) -> Vec<
     body.resize(32, 0);
     let descriptors = body.len();
     body.resize(descriptors + chunks.len() * 16, 0);
-    // One rendering group holding every chunk.
+    // The rendering groups: where each one's list is, then the lists (a
+    // group's chunks, ended by 0xffff).
     let group_table = body.len();
-    w32(&mut body, 0);
-    let group_at = body.len();
-    for i in 0..chunks.len() {
-        w16(&mut body, i as u16);
+    body.resize(group_table + groups.len() * 4, 0);
+    for (g, list) in groups.iter().enumerate() {
+        let at = (body.len() as u32).to_le_bytes();
+        body[group_table + g * 4..group_table + g * 4 + 4].copy_from_slice(&at);
+        for &c in list {
+            w16(&mut body, c);
+        }
+        w16(&mut body, 0xffff);
     }
-    w16(&mut body, 0xffff);
-    body[group_table..group_table + 4].copy_from_slice(&(group_at as u32).to_le_bytes());
     // The DMA chain remap table: identity.
     while !body.len().is_multiple_of(4) {
         body.push(0);
@@ -251,13 +346,13 @@ pub fn model(triangles: &[Triangle], looks: &[Look], texture_count: u16) -> Vec<
     w16(&mut header, chunks.len() as u16);
     w16(&mut header, 0); // shadows
     w16(&mut header, texture_count);
-    w16(&mut header, 1); // rendering groups
+    w16(&mut header, groups.len() as u16); // rendering groups
     w32(&mut header, group_table as u32);
     w32(&mut header, remap as u32);
     body[..32].copy_from_slice(&header);
     let mut out = vec![0u8; 0x90];
     out.extend(body);
-    out
+    Ok(out)
 }
 
 /// The picture fitted to a power of two from 128 to 512 a side.
@@ -543,17 +638,26 @@ pub fn textures(pictures: &[Picture]) -> Vec<u8> {
     out
 }
 
-/// Doct + DoctDummyBuilder: one node and one entry over every coordinate
-/// (rendering group 0, background group bit 0), so the map always draws.
-pub fn doct() -> Vec<u8> {
+/// Doct: the draw tree's nodes (eight child slots, the box, the range of
+/// entries held) and one entry a cell (rendering group i is entry i,
+/// background group bit 0), their boxes in the engine's space (x, −y, −z).
+/// A map with one cell is one node and one entry, as MapGen's
+/// DoctDummyBuilder writes it, with the model's own box.
+pub fn doct(tree: &DrawTree) -> Vec<u8> {
     let mut out = Vec::new();
     let w32 = |out: &mut Vec<u8>, v: u32| out.extend(v.to_le_bytes());
-    let bbox = |out: &mut Vec<u8>| {
-        for v in [-32767f32, -32767., -32767., 32767., 32767., 32767.] {
+    let bbox = |out: &mut Vec<u8>, b: [f32; 6]| {
+        for v in [b[0], -b[4], -b[5], b[3], -b[1], -b[2]] {
             out.extend(v.to_le_bytes());
         }
     };
-    let (e1, e2) = (48u32, 28u32);
+    let cell_box = |i: usize| {
+        tree.nodes
+            .iter()
+            .find(|n| n.children.is_empty() && n.cells.start == i)
+            .map_or([0.; 6], |n| n.bounds)
+    };
+    let (e1, e2) = ((tree.nodes.len() * 48) as u32, (tree.cells.len() * 28) as u32);
     for v in [
         0x5443_4F44,
         2,
@@ -569,15 +673,21 @@ pub fn doct() -> Vec<u8> {
     ] {
         w32(&mut out, v);
     }
-    for _ in 0..8 {
-        out.extend((-1i16).to_le_bytes());
+    for n in &tree.nodes {
+        for k in 0..8 {
+            let child = n.children.get(k).map_or(-1, |&c| c as i16);
+            out.extend(child.to_le_bytes());
+        }
+        bbox(&mut out, n.bounds);
+        // (A node with children holds no entry of its own: 0, 0.)
+        out.extend((n.cells.start as u16).to_le_bytes());
+        out.extend((n.cells.end as u16).to_le_bytes());
+        w32(&mut out, 0);
     }
-    bbox(&mut out);
-    out.extend(0u16.to_le_bytes());
-    out.extend(1u16.to_le_bytes());
-    w32(&mut out, 0);
-    w32(&mut out, 0); // flags
-    bbox(&mut out);
+    for i in 0..tree.cells.len() {
+        w32(&mut out, 0); // flags
+        bbox(&mut out, cell_box(i));
+    }
     out
 }
 
@@ -591,6 +701,11 @@ pub struct Polygon {
     pub floor_level: u8,
 }
 
+/// The most points and faces one collision holds (its tables number them
+/// with 16 bits, the points signed).
+pub const COCT_POINTS: usize = 32767;
+pub const COCT_FACES: usize = 65535;
+
 /// The engine's corners of a scene triangle.
 pub fn engine(corners: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
     corners.map(|[x, y, z]| [x, -y, -z])
@@ -598,8 +713,10 @@ pub fn engine(corners: [[f32; 3]; 3]) -> [[f32; 3]; 3] {
 
 /// Coct.Write with FlattenCollisionBuilder: one node; meshes of up to 64
 /// polygons each, cut along the longest side; every mesh in group 0 (shown
-/// when the area's background mask has bit 0). None without polygons.
-pub fn coct(polygons: &[Polygon]) -> Option<Vec<u8>> {
+/// when the area's background mask has bit 0). None without polygons; an
+/// error (the counts, and the most a collision holds) when there are more
+/// points or faces than its 16-bit tables can number.
+pub fn coct(polygons: &[Polygon]) -> Result<Option<Vec<u8>>, String> {
     // Degenerate triangles have no plane.
     let mut items: Vec<(Polygon, [f32; 4])> = polygons
         .iter()
@@ -622,7 +739,7 @@ pub fn coct(polygons: &[Polygon]) -> Option<Vec<u8>> {
         })
         .collect();
     if items.is_empty() {
-        return None;
+        return Ok(None);
     }
     let to16 = |v: f32| v.clamp(-32767., 32767.) as i16;
     let box_of = |pts: &mut dyn Iterator<Item = [f32; 3]>| {
@@ -724,8 +841,12 @@ pub fn coct(polygons: &[Polygon]) -> Option<Vec<u8>> {
         }
         meshes.push((mesh_box, first as u16, records.len() as u16));
     }
-    if vertices.len() > 32767 || records.len() > 65535 {
-        return None;
+    if vertices.len() > COCT_POINTS || records.len() > COCT_FACES || meshes.len() > COCT_FACES {
+        return Err(format!(
+            "has {} points and {} faces; a room's collision holds {COCT_POINTS} points and {COCT_FACES} faces",
+            vertices.len(),
+            records.len()
+        ));
     }
     // Header then the eight tables (Coct.Write's alignments).
     let sizes = [
@@ -809,7 +930,7 @@ pub fn coct(polygons: &[Polygon]) -> Option<Vec<u8>> {
     for (i, f) in flags.iter().enumerate() {
         put(&mut out, spans[7].0 + i * 4, &f.to_le_bytes());
     }
-    Some(out)
+    Ok(Some(out))
 }
 
 /// The type-14 environment record (MapColor): clear colour, the 16-entry
@@ -867,6 +988,274 @@ pub fn placements(list: &[Placement]) -> Vec<u8> {
         out.extend(p.rest);
     }
     out
+}
+
+/// The longest side of an HD picture written beside a map.
+pub const HD_SIDE: usize = 4096;
+
+/// The HD picture of `p`: the same picture in full colour at a whole
+/// multiple of the size its indexed texture has (`fitted`), as the game's
+/// own HD pictures are and as its map reader asks. None when the indexed
+/// texture already holds all of it (no larger, and 256 colours or fewer).
+pub fn hd(p: &Picture) -> Option<Picture> {
+    let base = fitted(p);
+    let mut k = 1;
+    while k < 8
+        && (base.width * k < p.width || base.height * k < p.height)
+        && base.width.max(base.height) * k * 2 <= HD_SIDE
+    {
+        k *= 2;
+    }
+    if k == 1 {
+        let mut colours: Vec<&[u8; 4]> = base.rgba.as_chunks::<4>().0.iter().collect();
+        colours.sort_unstable();
+        colours.dedup();
+        if colours.len() <= 256 {
+            return None;
+        }
+        return Some(base);
+    }
+    // Each HD texel is the mean of the source texels it covers (or the
+    // nearest one, where the source is smaller that way).
+    let (w, h) = (base.width * k, base.height * k);
+    let (sw, sh) = (p.width.max(1), p.height.max(1));
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let (y0, y1) = (y * sh / h, ((y + 1) * sh).div_ceil(h).max(y * sh / h + 1).min(sh));
+        for x in 0..w {
+            let (x0, x1) = (x * sw / w, ((x + 1) * sw).div_ceil(w).max(x * sw / w + 1).min(sw));
+            let mut sum = [0u32; 4];
+            let mut n = 0u32;
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    if let Some(c) = p.rgba.get((sy * p.width + sx) * 4..(sy * p.width + sx) * 4 + 4) {
+                        for ch in 0..4 {
+                            sum[ch] += u32::from(c[ch]);
+                        }
+                        n += 1;
+                    }
+                }
+            }
+            if n == 0 {
+                rgba.extend([255; 4]);
+            } else {
+                rgba.extend(sum.map(|v| (v / n) as u8));
+            }
+        }
+    }
+    Some(Picture {
+        width: w,
+        height: h,
+        rgba,
+    })
+}
+
+/// A picture as a plain DDS file (32-bit BGRA, one level, rows packed):
+/// the layout `hd_image` reads without a codec. A map's HD pictures are
+/// stored under `remastered/<the map's path>/-<n>.dds` (`mod_files`).
+pub fn dds(p: &Picture) -> Vec<u8> {
+    let mut out = Vec::with_capacity(128 + p.rgba.len());
+    out.extend(b"DDS ");
+    let mut header = [0u32; 31];
+    header[0] = 124;
+    header[1] = 0x100f; // caps, height, width, pitch, pixel format
+    header[2] = p.height as u32;
+    header[3] = p.width as u32;
+    header[4] = p.width as u32 * 4;
+    header[6] = 1;
+    header[18] = 32; // the pixel format's size
+    header[19] = 0x41; // RGB with alpha
+    header[21] = 32;
+    header[22] = 0x00ff_0000;
+    header[23] = 0x0000_ff00;
+    header[24] = 0x0000_00ff;
+    header[25] = 0xff00_0000;
+    header[26] = 0x1000;
+    for v in header {
+        out.extend(v.to_le_bytes());
+    }
+    for c in p.rgba.as_chunks::<4>().0 {
+        out.extend([c[2], c[1], c[0], c[3]]);
+    }
+    out
+}
+
+/// A way out marked on the navigation map: the middle of its floor (scene
+/// x, z), half its width and depth, and its turn in degrees about up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RadarMark {
+    pub at: [f32; 2],
+    pub half: [f32; 2],
+    pub turn: f32,
+}
+
+/// The side of the navigation map's square, and how much of it the room
+/// fills (the rest fades under the frame).
+const RADAR_VIEW: u32 = 96;
+const RADAR_FILL: f32 = 76.;
+/// The navigation map's colours (red, green, blue, alpha of 0x80): the
+/// backdrop, the floor, its edge and a way out, as the game's own maps
+/// have them.
+const RADAR_BACK: [u8; 4] = [0x14, 0x00, 0x00, 0x80];
+const RADAR_FLOOR: [u8; 4] = [0x66, 0x43, 0x46, 0x80];
+const RADAR_EDGE: [u8; 4] = [0xb0, 0x97, 0xaa, 0x80];
+const RADAR_EXIT: [u8; 4] = [0xba, 0x24, 0x30, 0x80];
+
+/// The room's navigation map (a map BAR type-0x0a entry, `visual::radar`)
+/// drawn from its floors: the triangles walked on seen from above, their
+/// outline, and each way out in red. A 16-colour TIM2 whose picture header
+/// holds the radar's numbers; the whole room shows in the square at once
+/// and the cursor moves over it. `floors` and the marks are in scene space.
+/// None without a floor, or for a room so far from its middle that the
+/// picture could not hold it.
+pub fn radar(floors: &[[[f32; 3]; 3]], exits: &[RadarMark]) -> Option<Vec<u8>> {
+    // Only what is stood on: a wall of a walked-on material is a line from
+    // above. Each with its plane, for the height under a pixel.
+    let level: Vec<([[f32; 3]; 3], [f32; 3])> = floors
+        .iter()
+        .filter_map(|t| {
+            let [a, b, c] = *t;
+            let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            (len > 1e-6 && (n[1] / len).abs() > 0.5).then_some((*t, n))
+        })
+        .collect();
+    let mut lo = [f32::MAX; 2];
+    let mut hi = [f32::MIN; 2];
+    for p in level.iter().flat_map(|(t, _)| t) {
+        for (k, v) in [p[0], p[2]].into_iter().enumerate() {
+            lo[k] = lo[k].min(v);
+            hi[k] = hi[k].max(v);
+        }
+    }
+    if level.is_empty() {
+        return None;
+    }
+    // World units a pixel: the header's scale × 100 / 512, a whole scale.
+    let extent = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1.);
+    let scale = ((extent / RADAR_FILL) * 512. / 100.).ceil().max(1.) as u32;
+    let upp = scale as f32 * 100. / 512.;
+    // The pixel of the room's middle from the picture's (the world's 0, 0
+    // is the picture's middle; scene z runs down the picture).
+    let origin = [
+        ((lo[0] + hi[0]) / 2. / upp).round() as i32,
+        ((lo[1] + hi[1]) / 2. / upp).round() as i32,
+    ];
+    let reach = origin[0].unsigned_abs().max(origin[1].unsigned_abs()) + RADAR_VIEW / 2;
+    let side = (reach * 2).next_power_of_two().max(128) as usize;
+    if side > 2048 {
+        return None;
+    }
+    let half = side as f32 / 2.;
+    let pixel = |p: [f32; 2]| [half + p[0] / upp, half + p[1] / upp];
+    // Every pixel inside the outline (convex, scene x and z): `put` gets
+    // its place and the scene point at its middle.
+    let fill = |corners: &[[f32; 2]], put: &mut dyn FnMut(usize, [f32; 2])| {
+        let px: Vec<[f32; 2]> = corners.iter().map(|c| pixel(*c)).collect();
+        let most = (side - 1) as f32;
+        let span = |k: usize| {
+            let lo = px.iter().map(|p| p[k]).fold(f32::MAX, f32::min).floor().clamp(0., most);
+            let hi = px.iter().map(|p| p[k]).fold(f32::MIN, f32::max).ceil().clamp(0., most);
+            lo as usize..=hi as usize
+        };
+        for y in span(1) {
+            for x in span(0) {
+                let p = [x as f32 + 0.5, y as f32 + 0.5];
+                // On one side of every edge.
+                let mut sign = 0.;
+                let mut inside = true;
+                for i in 0..px.len() {
+                    let (a, b) = (px[i], px[(i + 1) % px.len()]);
+                    let cross = (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+                    if cross != 0. {
+                        if sign == 0. {
+                            sign = cross.signum();
+                        } else if cross.signum() != sign {
+                            inside = false;
+                            break;
+                        }
+                    }
+                }
+                if inside {
+                    put(y * side + x, [(p[0] - half) * upp, (p[1] - half) * upp]);
+                }
+            }
+        }
+    };
+    // The highest floor under each pixel (none: no floor).
+    let mut tops: Vec<Option<f32>> = vec![None; side * side];
+    for (t, n) in &level {
+        let a = t[0];
+        fill(&t.map(|c| [c[0], c[2]]), &mut |at, p| {
+            let y = a[1] - (n[0] * (p[0] - a[0]) + n[2] * (p[1] - a[2])) / n[1];
+            if tops[at].is_none_or(|top| y > top) {
+                tops[at] = Some(y);
+            }
+        });
+    }
+    // The floor, and its edges: where it ends, and where it steps up by
+    // more than a stride (a wall's top, a crate, a ledge: outlined on its
+    // own side, as the game's maps draw what stands in a room).
+    const STEP: f32 = 120.;
+    let top = |x: i64, y: i64| -> Option<f32> {
+        (x >= 0 && y >= 0 && (x as usize) < side && (y as usize) < side)
+            .then(|| tops[y as usize * side + x as usize])
+            .flatten()
+    };
+    let mut cells = vec![0u8; side * side];
+    for y in 0..side as i64 {
+        for x in 0..side as i64 {
+            let Some(here) = top(x, y) else { continue };
+            let edge = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+                .into_iter()
+                .any(|(nx, ny)| top(nx, ny).is_none_or(|there| here > there + STEP));
+            cells[y as usize * side + x as usize] = if edge { 2 } else { 1 };
+        }
+    }
+    // The ways out: a bar across each, at least three pixels thick.
+    for e in exits {
+        let (s, c) = e.turn.to_radians().sin_cos();
+        let hx = e.half[0].max(upp * 1.5);
+        let hz = e.half[1].max(upp * 1.5);
+        let corner = |dx: f32, dz: f32| [e.at[0] + dx * c + dz * s, e.at[1] - dx * s + dz * c];
+        fill(&[corner(-hx, -hz), corner(hx, -hz), corner(hx, hz), corner(-hx, hz)], &mut |at, _| {
+            cells[at] = 3;
+        });
+    }
+    // TIM2: the file header, the picture header with the radar's numbers
+    // where a plain TIM2 has its sizes and GS registers, 4-bit pixels (the
+    // even pixel in the low half), then 16 colours.
+    let image = side * side / 2;
+    let mut out = Vec::with_capacity(0x40 + image + 64);
+    out.extend(b"TIM2");
+    out.extend([4, 0, 1, 0]);
+    out.extend([0; 8]);
+    out.extend(origin[0].to_le_bytes());
+    out.extend(origin[1].to_le_bytes());
+    out.extend((image as u32).to_le_bytes());
+    out.extend(0x30u16.to_le_bytes());
+    out.extend(16u16.to_le_bytes());
+    out.extend([0, 1, 3, 4]);
+    out.extend((side as u16).to_le_bytes());
+    out.extend((side as u16).to_le_bytes());
+    out.extend(RADAR_VIEW.to_le_bytes());
+    out.extend(2u32.to_le_bytes());
+    out.extend(RADAR_VIEW.to_le_bytes());
+    out.extend(0u32.to_le_bytes());
+    out.extend(scale.to_le_bytes());
+    out.extend(0u32.to_le_bytes());
+    for pair in cells.as_chunks::<2>().0 {
+        out.push(pair[0] | pair[1] << 4);
+    }
+    for colour in [RADAR_BACK, RADAR_FLOOR, RADAR_EDGE, RADAR_EXIT] {
+        out.extend(colour);
+    }
+    for _ in 4..16 {
+        out.extend(RADAR_BACK);
+    }
+    Some(out)
 }
 
 /// A PNG picture as straight RGBA (any PNG kind); None for anything else.
