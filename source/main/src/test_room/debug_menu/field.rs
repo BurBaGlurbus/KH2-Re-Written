@@ -262,6 +262,7 @@ fn reach_text(reach: &Reach) -> String {
         Reach::ScriptFlag(f) => format!("after {}", flag(*f)),
         Reach::WorldMap => "world map".into(),
         Reach::LandingFlag(f) => format!("world map, {}", flag(*f)),
+        Reach::Object(f) => format!("an object sets {}", flag(*f)),
     }
 }
 

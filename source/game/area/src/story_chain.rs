@@ -17,7 +17,10 @@
 //! entry still waiting in the world being left, a world whose default
 //! landing (FUN_1403e4190) or another of its areas fires on arrival, or a
 //! world with an entry waiting on a signal, and then a Coliseum cup its
-//! screen offers (won at once). Only when none of that fires
+//! screen offers (won at once). Before the player walks on, leaves the
+//! world or ends a mission an object started, he uses the world's objects
+//! whose own scripts set a story flag (the Final Mix mushrooms). Only when
+//! none of that fires
 //! does it guess: the world's first unset flag after which an arrival fires
 //! (a script's own write), then a world whose first unset flag opens one.
 //! Leaving for the map raises WORLD_EXIT first. Worlds go unvisited first,
@@ -84,6 +87,12 @@ pub trait Source {
     fn file(&mut self, _name: &str) -> Option<Vec<u8>> {
         None
     }
+    /// The objects read by an earlier walk, taken for this one; and given
+    /// back at its end. By default every walk reads them anew.
+    fn take_objects(&mut self) -> Objects {
+        Objects::default()
+    }
+    fn keep_objects(&mut self, _objects: Objects) {}
 }
 
 /// A mission's bonus level: its record (BAR type 2) +0x0d, which
@@ -201,6 +210,9 @@ pub enum Reach {
     WorldMap,
     /// The world map after the walk set this flag, which opened the landing.
     LandingFlag(u32),
+    /// The player used an object the area spawns, whose own script sets
+    /// this flag (trap 0:14).
+    Object(u32),
 }
 
 /// One fired entry.
@@ -401,6 +413,227 @@ fn cup(source: &mut impl Source, progress: &Progress, spent: &Spent) -> Option<P
     })
 }
 
+/// A script's flag traps: 0:14 (`trap_progress_set_flag`, FUN_14041db40)
+/// and 0:19 (`trap_worldflag_set`, FUN_14041dcc0), each with the value the
+/// instruction before it pushes (None: computed). A linear read, as the
+/// script's act callbacks are not reached from its triggers.
+pub fn script_flag_traps(bytes: &[u8]) -> Vec<(u16, Option<u32>)> {
+    let Ok(p) = data::bdscript::Program::read(bytes) else {
+        return Vec::new();
+    };
+    let end = (bytes.len().saturating_sub(16) / 2) as u32;
+    let mut at = p.code_start;
+    let mut pushed = None;
+    let mut out = Vec::new();
+    while at < end {
+        match p.instruction(at) {
+            Ok(i) => {
+                if let Some((0, n @ (14 | 19))) = i.trap() {
+                    out.push((n, pushed));
+                }
+                // Class 0 mode 0: push of a 32-bit immediate.
+                pushed = (i.opcode & 0x3f == 0).then(|| i.operands[0] | i.operands[1] << 16);
+                at += i.words;
+            }
+            Err(_) => {
+                pushed = None;
+                at += 1;
+            }
+        }
+    }
+    out
+}
+
+/// What the walk has read of the objects: 00objentry's models by id, each
+/// model's script flags (trap 0:14, a story flag), and each place's by the
+/// spawn sets its script registers. A source that walks again and again
+/// (the census's flag table) keeps it between walks.
+#[derive(Default)]
+pub struct Objects {
+    models: Option<HashMap<u32, String>>,
+    flags: HashMap<String, Vec<u32>>,
+    places: HashMap<(u8, u8, Vec<u32>), Vec<u32>>,
+}
+
+/// The story flags the objects of a place's active spawns (not the ones
+/// registered for later, op 9) set with their own scripts: the place's
+/// ARD spawn sets (type 12) by the area script's registrations, each
+/// entity's objentry model, and the type-3 scripts of `obj/<model>.mdlx`.
+fn place_object_flags(
+    source: &mut impl Source,
+    objects: &mut Objects,
+    world: u8,
+    area: u8,
+    setup: &AreaSetup,
+) -> Vec<u32> {
+    let Some(code) = progress::world_code(world) else {
+        return Vec::new();
+    };
+    if objects.models.is_none() {
+        let models = source
+            .file("00objentry.bin")
+            .and_then(|b| data::objentry::read(&b).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|o| {
+                let end = o.model_name.iter().position(|&b| b == 0);
+                let name = &o.model_name[..end.unwrap_or(o.model_name.len())];
+                (o.object_id, String::from_utf8_lossy(name).into_owned())
+            })
+            .collect();
+        objects.models = Some(models);
+    }
+    let Some(ard) = source.file(&format!("ard/us/{code}{area:02}.ard")) else {
+        return Vec::new();
+    };
+    let Ok(table) = data::bar::read_bar(&ard) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<u32> = Vec::new();
+    for r in setup.spawns.iter().filter(|r| !r.deferred) {
+        let Some(e) = table
+            .entries
+            .iter()
+            .find(|e| e.entry_type == 12 && u32::from_le_bytes(e.name_bytes) == r.name)
+        else {
+            continue;
+        };
+        let Some(set) = ard
+            .get(e.offset as usize..e.offset as usize + e.size as usize)
+            .and_then(|d| data::ard::spawn_set(d).ok())
+        else {
+            continue;
+        };
+        ids.extend(
+            set.points
+                .iter()
+                .flat_map(|p| p.entities.iter().map(|e| e.object)),
+        );
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let mut out = Vec::new();
+    for id in ids {
+        let Some(model) = objects.models.as_ref().and_then(|m| m.get(&id)).cloned() else {
+            continue;
+        };
+        if model.is_empty() {
+            continue;
+        }
+        if !objects.flags.contains_key(&model) {
+            let flags = source
+                .file(&format!("obj/{model}.mdlx"))
+                .and_then(|b| {
+                    let t = data::bar::read_bar(&b).ok()?;
+                    Some(
+                        t.entries
+                            .iter()
+                            .filter(|e| e.entry_type == 3)
+                            .filter_map(|e| {
+                                b.get(e.offset as usize..e.offset as usize + e.size as usize)
+                            })
+                            .flat_map(script_flag_traps)
+                            .filter(|&(trap, _)| trap == 14)
+                            .filter_map(|(_, v)| v.map(|v| v & 0xffff))
+                            .collect::<Vec<u32>>(),
+                    )
+                })
+                .unwrap_or_default();
+            objects.flags.insert(model.clone(), flags);
+        }
+        out.extend(objects.flags[&model].iter().copied());
+    }
+    out
+}
+
+/// `place_object_flags`, kept by the place's spawn registrations.
+fn place_flags(
+    source: &mut impl Source,
+    objects: &mut Objects,
+    world: u8,
+    area: u8,
+    setup: &AreaSetup,
+) -> Vec<u32> {
+    let spawns: Vec<u32> = setup
+        .spawns
+        .iter()
+        .filter(|r| !r.deferred)
+        .map(|r| r.name)
+        .collect();
+    let key = (world, area, spawns);
+    if let Some(flags) = objects.places.get(&key) {
+        return flags.clone();
+    }
+    let flags = place_object_flags(source, objects, world, area, setup);
+    objects.places.insert(key, flags.clone());
+    flags
+}
+
+/// The first of `flags` that is a story flag still clear.
+fn clear_story_flag(progress: &Progress, flags: &[u32]) -> Option<u32> {
+    let story = progress.story_ranges();
+    flags
+        .iter()
+        .copied()
+        .find(|&f| story.iter().any(|&(a, b)| (a..=b).contains(&f)) && !progress.test(f))
+}
+
+/// Whether an entry of any program of the area sets `flag`: then the
+/// area's own story sets it (Hollow Bastion's rock F_HB070, whose flag its
+/// hb21 mission's end sets), and the walk leaves it to that.
+fn entry_sets(
+    source: &mut impl Source,
+    progress: &Progress,
+    world: u8,
+    area: u8,
+    flag: u32,
+) -> bool {
+    let Some(scripts) = source.scripts(world, area).cloned() else {
+        return false;
+    };
+    for (group, script) in scripts.iter().enumerate() {
+        let Some(script) = script else { continue };
+        for p in data::ard::program_ids(script).unwrap_or_default() {
+            let mut request = [-1; 3];
+            request[group] = p;
+            if let Some((s, _)) = setup(source, progress, world, area, 0, request)
+                && s.events.iter().any(|e| e.flag == Some(flag as i16))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The first place, of this world and then of the others the walk has
+/// been to, whose spawned objects set a story flag still clear: (world,
+/// area, programs, flag). [walk: the player uses the object once it is
+/// there; a flag the script sets only on one of its branches counts too.]
+fn object_flag(
+    source: &mut impl Source,
+    progress: &Progress,
+    objects: &mut Objects,
+    here: u8,
+    worlds_seen: &[u8],
+) -> Option<(u8, u8, [i16; 3], u32)> {
+    let worlds = std::iter::once(here).chain(worlds_seen.iter().copied().filter(|&w| w != here));
+    for world in worlds {
+        for area in 0..AREAS {
+            let Some((s, programs)) = setup(source, progress, world, area, 0, [-1; 3]) else {
+                continue;
+            };
+            let flags = place_flags(source, objects, world, area, &s);
+            if let Some(f) = clear_story_flag(progress, &flags)
+                && !entry_sets(source, progress, world, area, f)
+            {
+                return Some((world, area, programs, f));
+            }
+        }
+    }
+    None
+}
+
 /// The candidate entry the walk would fire next.
 struct Pick {
     place: Place,
@@ -559,6 +792,20 @@ fn last_of_signal(
 /// there; None walks to the end. `max_hops` bounds the walk.
 pub fn walk(
     source: &mut impl Source,
+    progress: Progress,
+    tables: &WorldTables,
+    max_hops: usize,
+    until: Option<usize>,
+) -> (Walk, Progress) {
+    let mut objects = source.take_objects();
+    let out = walk_with(source, &mut objects, progress, tables, max_hops, until);
+    source.keep_objects(objects);
+    out
+}
+
+fn walk_with(
+    source: &mut impl Source,
+    objects: &mut Objects,
     mut progress: Progress,
     tables: &WorldTables,
     max_hops: usize,
@@ -592,6 +839,8 @@ pub fn walk(
     // with no jump, −1 for the world map.
     let mut pending = 0i32;
     while walk.hops.len() < max_hops {
+        // An object the player uses: (world, area, programs, its flag).
+        let mut object = None;
         let Some((setup0, programs0)) = setup(
             source,
             &progress,
@@ -734,13 +983,22 @@ pub fn walk(
                     waiting(source, &trial, &spent, to, 0..AREAS)
                 })
             });
-            if found.is_some() {
+            // Before the player leaves the world: an object of it whose own
+            // script sets a story flag still clear (a Final Mix mushroom,
+            // there only for a while: Hollow Bastion's 9 between 507 and
+            // 516).
+            if place.world != world_state::WORLD_MAP
+                && found.as_ref().is_none_or(|p| p.place.world != place.world)
+            {
+                object = object_flag(source, &progress, objects, place.world, &[]);
+            }
+            if object.is_none() && found.is_some() {
                 progress = trial;
                 pick = found;
             }
         }
         // Then a Coliseum cup its menu offers and the player has not won.
-        if pick.is_none() {
+        if pick.is_none() && object.is_none() {
             let mut trial = progress.clone();
             if place.world != COLISEUM {
                 world_exit(&setup0.events, &mut trial);
@@ -751,6 +1009,79 @@ pub fn walk(
                 progress = trial;
                 pick = found;
             }
+        }
+        // The player walks on to another area of the world, or fires an
+        // entry that leaves it (a jump to another world or to the map):
+        // first he uses an object of the world (Hollow Bastion's mushroom
+        // 9, in hb04 only between 507 and 516).
+        if object.is_none()
+            && place.world != world_state::WORLD_MAP
+            && pick.as_ref().is_some_and(|p| {
+                let leaves = p.setup.events[p.index]
+                    .jump
+                    .is_some_and(|j| j[0] == 4 || (j[0] == 1 && j[1] != i16::from(place.world)));
+                p.place.world == place.world && (p.reach == Reach::Walk || leaves)
+            })
+        {
+            object = object_flag(source, &progress, objects, place.world, &[]);
+        }
+        // A mission's result is raised where an object of the place, whose
+        // script sets a story flag still clear, started it (Hollow
+        // Bastion's mushroom 13 and its HB02_KINOKO_ROX): the object first.
+        if object.is_none()
+            && let Some(p) = &pick
+            && matches!(p.reach, Reach::Raised(s, _)
+                if [MISSION_COMPLETE, MISSION_DEADBOSS, MISSION_FAILED].contains(&s))
+        {
+            let flags = place_flags(source, objects, p.place.world, p.place.area, &p.setup);
+            object = clear_story_flag(&progress, &flags)
+                .filter(|&f| !entry_sets(source, &progress, p.place.world, p.place.area, f))
+                .map(|f| (p.place.world, p.place.area, p.programs, f));
+        }
+        // After the ending, an object any world spawns as the story stands
+        // whose own script sets a story flag still clear (the Final Mix
+        // mushrooms). [walk: the player uses an object once it is there, at
+        // the latest when he leaves its world; the search reads every
+        // place.]
+        if pick.is_none() && object.is_none() && after_ending {
+            object = object_flag(source, &progress, objects, place.world, &worlds_seen);
+        }
+        if let Some((world, area, programs, flag)) = object {
+            let hop = Hop {
+                world,
+                area,
+                entrance: 0,
+                request: [-1; 3],
+                programs,
+                reach: Reach::Object(flag),
+                flag: Some(flag as i16),
+                event: None,
+                jump: None,
+                missions: Vec::new(),
+            };
+            if until == Some(walk.hops.len()) {
+                walk.hops.push(hop);
+                walk.stop = "until".into();
+                return (walk, progress);
+            }
+            if world != place.world {
+                world_exit(&setup0.events, &mut progress);
+                progress.play_queued_world_events();
+            }
+            progress.set(flag);
+            if spent.ever.insert(flag) {
+                spent.now += 1;
+            }
+            walk.hops.push(hop);
+            place = Place {
+                world,
+                area,
+                entrance: 0,
+                request: [-1; 3],
+            };
+            // A kind-4 jump's map still waits.
+            pending = if map { -1 } else { EVENT_END };
+            continue;
         }
         if pick.is_none() && !map && !after_ending {
             let world = u32::from(place.world);

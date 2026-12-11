@@ -59,6 +59,8 @@ struct World {
     program_areas: Vec<Vec<(u16, u16)>>,
     treasures: Vec<data::journal_table::Treasure>,
     names: DebugNames,
+    /// The walk's objects, kept between the flag table's walks.
+    objects: story_chain::Objects,
 }
 
 impl story_chain::Source for World {
@@ -98,6 +100,14 @@ impl story_chain::Source for World {
 
     fn file(&mut self, name: &str) -> Option<Vec<u8>> {
         self.library.read(name).ok()
+    }
+
+    fn take_objects(&mut self) -> story_chain::Objects {
+        std::mem::take(&mut self.objects)
+    }
+
+    fn keep_objects(&mut self, objects: story_chain::Objects) {
+        self.objects = objects;
     }
 }
 
@@ -272,37 +282,6 @@ fn setters(
     }
 }
 
-/// A script's flag traps: 0:14 (`trap_progress_set_flag`, FUN_14041db40)
-/// and 0:19 (`trap_worldflag_set`, FUN_14041dcc0), each with the value the
-/// instruction before it pushes (None: computed). A linear read, as the
-/// script's act callbacks are not reached from its triggers.
-fn script_flag_traps(bytes: &[u8]) -> Vec<(u16, Option<u32>)> {
-    let Ok(p) = data::bdscript::Program::read(bytes) else {
-        return Vec::new();
-    };
-    let end = (bytes.len().saturating_sub(16) / 2) as u32;
-    let mut at = p.code_start;
-    let mut pushed = None;
-    let mut out = Vec::new();
-    while at < end {
-        match p.instruction(at) {
-            Ok(i) => {
-                if let Some((0, n @ (14 | 19))) = i.trap() {
-                    out.push((n, pushed));
-                }
-                // Class 0 mode 0: push of a 32-bit immediate.
-                pushed = (i.opcode & 0x3f == 0).then(|| i.operands[0] | i.operands[1] << 16);
-                at += i.words;
-            }
-            Err(_) => {
-                pushed = None;
-                at += 1;
-            }
-        }
-    }
-    out
-}
-
 /// The flags the exe sets by its own rules, not from data.
 const EXE_RULES: [(u32, &str); 16] = [
     (0x2408, "exe:torn page (FUN_14039aa80)"),
@@ -437,7 +416,7 @@ fn flag_table(
     }
     let mut computed: BTreeMap<String, usize> = BTreeMap::new();
     for (who, bytes) in &scripts {
-        for (trap, value) in script_flag_traps(bytes) {
+        for (trap, value) in story_chain::script_flag_traps(bytes) {
             let table = if trap == 14 { &mut by } else { &mut world_by };
             match value {
                 Some(v) => {
@@ -589,6 +568,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         program_areas,
         treasures,
         names,
+        objects: Default::default(),
     };
     if let Some(i) = args.iter().position(|a| a == "--entries") {
         // Every program's entries of one area ("tt10"), its own op 0x19 flags
@@ -812,6 +792,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 set_itself.push(format!("{} (landing)", named(*f)));
                 format!("WORLD MAP, LANDING FLAG {}", named(*f))
             }
+            Reach::Object(f) => format!("OBJECT sets {}", named(*f)),
         };
         let prog = w
             .names
