@@ -608,7 +608,13 @@ fn rank(e: &EventEntry) -> i32 {
     } else {
         0
     };
+    // A tutorial quit (0x26) after the same flag's mission exit (0xf): a
+    // finished tutorial ends its mission (4:22 raises 15, T1040), and Day
+    // 1's tutorials then go back to tt07 and its next scene (105, 107),
+    // where a quit jumps straight to the next tutorial.
+    let quit = if e.signal == TUTORIAL_QUIT { 1 } else { 0 };
     failed
+        + quit
         + match e.flag {
             Some(f) if f >= 0 => i32::from(f),
             _ => 0x10000 + e.signal,
@@ -1032,6 +1038,8 @@ fn waiting(
 const MISSION_COMPLETE: i32 = 7;
 /// MISSION_DEADBOSS: a mission won by its boss's defeat.
 const MISSION_DEADBOSS: i32 = 0x10;
+/// A tutorial quit by the player.
+const TUTORIAL_QUIT: i32 = 0x26;
 /// The signals a minigame's end menu raises: Retry and Quit.
 const MINIGAME_RETRY: i32 = 0x8b;
 const MINIGAME_QUIT: i32 = 0x8d;

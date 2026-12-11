@@ -740,6 +740,32 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let out = args.get(i + 1).ok_or("--flag-table <out.tsv>")?.clone();
         return flag_table(&mut w, &raw_scripts, &progress, &tables, &out);
     }
+    // `--program-writers <place> <slot> <program>`: the story flags whose
+    // flag script writes that program into a place's slot (0 map, 1
+    // battle, 2 event), each set alone on the New Game state.
+    if let Some(i) = args.iter().position(|a| a == "--program-writers") {
+        let (place, slot, program) = (
+            args.get(i + 1).ok_or("<place>")?.clone(),
+            args.get(i + 2).ok_or("<slot>")?.parse::<usize>()?,
+            args.get(i + 3).ok_or("<program>")?.parse::<i16>()?,
+        );
+        for &(a, b) in &progress.story_ranges() {
+            for flag in a..=b {
+                let mut trial = progress.clone();
+                trial.set(flag);
+                for (n, (was, now)) in progress.programs.iter().zip(&trial.programs).enumerate() {
+                    let name = place_name((n / 64) as u8, (n % 64) as u8);
+                    if name == place && was[slot] != now[slot] && now[slot] == program {
+                        println!(
+                            "{flag:#06x} {}: {name} {was:?} -> {now:?}",
+                            w.names.progress_name(flag).unwrap_or("")
+                        );
+                    }
+                }
+            }
+        }
+        return Ok(());
+    }
     if args.iter().any(|a| a == "--zz") {
         // World 0's flags: what each writes into the program table.
         for flag in 0..0x400u32 {
