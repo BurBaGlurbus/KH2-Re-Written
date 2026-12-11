@@ -561,6 +561,22 @@ pub fn camp_tick(params: CampTickParams) {
             n.defense = v.target.defense - i32::from(gear.defense);
         }
         for id in rt.learned.drain(..) {
+            // FUN_1403c3f00 by the item's kind: an ability (0x13) is learned,
+            // anything else a bonus row names (the magic elements 0x15..0x17,
+            // 0x57, 0x58 of FUN_1403edf90's rows) counts in the stock.
+            let kind = c.source.items.table.iter().find(|r| r.id == id);
+            if kind.is_some_and(|r| r.kind != data::creations::ABILITY_KIND) {
+                match g.items.as_mut() {
+                    Some(items) => {
+                        items.give(id);
+                    }
+                    None => {
+                        let n = c.stock.entry(id).or_insert(0);
+                        *n = n.saturating_add(1).min(99);
+                    }
+                }
+                continue;
+            }
             if !c.ability_slots.iter().any(|&s| s & 0x7fff == id)
                 && let Some(slot) = c.ability_slots.iter_mut().find(|s| **s == 0)
             {

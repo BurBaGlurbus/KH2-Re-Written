@@ -91,21 +91,23 @@ pub fn mission_bonus(bar_bytes: &[u8]) -> Option<u8> {
     bar_bytes.get(e.offset as usize + 0xd).copied()
 }
 
-/// The Drive bars bonus `id` gives Sora: his rows (character 1) of 00battle
-/// `bons`, +4 (FUN_1403edf90).
-pub fn bonus_drive(battle: &[u8], id: u8) -> u8 {
+/// What bonus `id` gives Sora: his rows (character 1) of 00battle `bons`
+/// (FUN_1403edf90): the Drive bars (+4) and the items of its two ability
+/// slots (+8, +0xa), which FUN_1403edf90 hands to FUN_1403c3f00 like any
+/// item: the magic elements Atlantica counts come this way.
+pub fn bonus_gains(battle: &[u8], id: u8) -> (u8, Vec<u16>) {
     let Some(bons) = data::bar::read_bar(battle).ok().and_then(|t| {
         let e = t.entries.iter().find(|e| e.name_bytes == *b"bons")?;
         battle.get(e.offset as usize..e.offset as usize + e.size as usize)
     }) else {
-        return 0;
+        return (0, Vec::new());
     };
-    data::battle_tables::bonus_rows(bons, id)
-        .unwrap_or_default()
-        .iter()
-        .filter(|r| r.character == 1)
-        .map(|r| r.drive)
-        .sum()
+    let rows = data::battle_tables::bonus_rows(bons, id).unwrap_or_default();
+    let sora = rows.iter().filter(|r| r.character == 1);
+    (
+        sora.clone().map(|r| r.drive).sum(),
+        sora.flat_map(|r| r.abilities).filter(|&a| a != 0).collect(),
+    )
 }
 
 /// The Drive gauge stops at nine bars (FUN_1403edf90).
@@ -134,9 +136,14 @@ fn take_bonus(
             continue;
         }
         let battle = battle.get_or_insert_with(|| source.file("00battle.bin"));
-        let bars = battle.as_deref().map_or(0, |b| bonus_drive(b, id));
+        let (bars, items) = battle
+            .as_deref()
+            .map_or((0, Vec::new()), |b| bonus_gains(b, id));
         let h = &mut progress.holdings;
         h.drive_max = h.drive_max.saturating_add(bars).min(DRIVE_BARS_MAX);
+        for item in items.into_iter().filter(|i| CHECKED_ITEMS.contains(i)) {
+            progress.gain_item(item);
+        }
         progress.check_atlantica();
     }
 }

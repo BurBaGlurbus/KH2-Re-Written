@@ -152,6 +152,9 @@ pub fn apply_bonus(
     }
     let rows = battle_tables::bonus_rows(bons, id)?;
     rt.bonus_taken.push(id);
+    // The camp hands `learned` over (abilities to their slots, the magic
+    // elements to the stock) at once, not at the next level-up.
+    rt.numbers_dirty = true;
     let count = rt.bonus_taken.len() as u8;
     let critical = rt.difficulty == combat::Difficulty::Critical;
     let Fighter { player, vitals, .. } = sora;
