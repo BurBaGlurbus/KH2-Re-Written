@@ -630,7 +630,12 @@ pub fn tick(
         f::Area {
             world: w,
             area: n,
-            name: format!("{}{:02}", WORLDS.get(w as usize).unwrap_or(&"xx"), n),
+            // (A made world's room by the world's own name: `sky_port05`.)
+            name: if data::worlds::of_game(w) {
+                format!("{}{:02}", WORLDS.get(w as usize).unwrap_or(&"xx"), n)
+            } else {
+                data::worlds::room_name(w, n)
+            },
         }
     });
     let key = area_view.as_ref().map(|a| (a.world, a.area));

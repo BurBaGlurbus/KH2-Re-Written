@@ -23,6 +23,12 @@ pub struct Part {
     pub image: Option<usize>,
     /// The material's base colour.
     pub colour: [f32; 4],
+    /// The material's name (the file's own, or "material N").
+    pub material: String,
+    /// Vertex colours (COLOR_0), when the file has them.
+    pub colours: Vec<[f32; 4]>,
+    /// The file's mesh this part is a primitive of.
+    pub mesh: usize,
 }
 
 /// A node of the file: its name, parent and rest transform.
@@ -65,6 +71,9 @@ pub struct Imported {
     /// Pictures as stored (PNG or JPEG).
     pub images: Vec<Vec<u8>>,
     pub clips: Vec<Clip>,
+    /// The nodes that place a mesh: (node, mesh). A mesh no node names is
+    /// where the file has it.
+    pub mesh_nodes: Vec<(usize, usize)>,
 }
 
 impl Imported {
@@ -291,8 +300,13 @@ pub fn read_gltf(bytes: &[u8]) -> Result<Imported, String> {
                 .collect();
         }
     }
+    for (i, n) in nodes.iter().enumerate() {
+        if let Some(m) = n["mesh"].as_u64() {
+            out.mesh_nodes.push((i, m as usize));
+        }
+    }
     // Meshes: every primitive of triangles.
-    for mesh in json["meshes"].as_array().into_iter().flatten() {
+    for (mesh_index, mesh) in json["meshes"].as_array().into_iter().flatten().enumerate() {
         for prim in mesh["primitives"].as_array().into_iter().flatten() {
             if prim["mode"].as_u64().unwrap_or(4) != 4 {
                 continue;
@@ -302,6 +316,7 @@ pub fn read_gltf(bytes: &[u8]) -> Result<Imported, String> {
             let Some(pos) = get("POSITION") else { continue };
             let mut part = Part {
                 colour: [1.; 4],
+                mesh: mesh_index,
                 ..Part::default()
             };
             part.positions = floats(pos)?
@@ -313,6 +328,12 @@ pub fn read_gltf(bytes: &[u8]) -> Result<Imported, String> {
             }
             if let Some(a) = get("TEXCOORD_0") {
                 part.uvs = floats(a)?.into_iter().map(|v| [v[0], v[1]]).collect();
+            }
+            if let Some(a) = get("COLOR_0") {
+                part.colours = floats(a)?
+                    .into_iter()
+                    .map(|v| [v[0], v[1], v[2], v.get(3).copied().unwrap_or(1.)])
+                    .collect();
             }
             if let Some(a) = get("JOINTS_0") {
                 part.joints = floats(a)?
@@ -332,6 +353,13 @@ pub fn read_gltf(bytes: &[u8]) -> Result<Imported, String> {
                     .map(|v| v[0] as u32)
                     .collect(),
                 None => (0..part.positions.len() as u32).collect(),
+            };
+            part.material = match prim["material"].as_u64() {
+                Some(m) => materials
+                    .get(m as usize)
+                    .and_then(|v| v["name"].as_str())
+                    .map_or_else(|| format!("material {}", m + 1), str::to_owned),
+                None => "no material".to_owned(),
             };
             if let Some(m) = prim["material"]
                 .as_u64()

@@ -996,13 +996,28 @@ fn area_talk(
         (Some((src, area)), Some(menu)) => {
             let loc = |name: &str| src.locate(name).ok_or(format!("{name} is not installed"));
             let (fi, fm) = (loc("msg/us/fontinfo.bar")?, loc("msg/us/fontimage.bar")?);
-            let code = ::area::progress::WORLDS[area.world as usize];
-            let wm = loc(&format!("msg/us/{code}.bar"))?;
-            let sheet = hud::load_window_sheet(
-                source,
-                (fi.0.as_str(), fi.1, fi.2),
-                (wm.0.as_str(), wm.1, wm.2),
-            )?;
+            // (A made world's message file holds its people's words and no
+            // window art, unless a mod brings a whole file: the window is
+            // then the one of the world its recipe names for it.)
+            let code = data::worlds::code_or_zz(area.world);
+            let sheet_of = |code: &str| {
+                let wm = loc(&format!("msg/us/{code}.bar"))?;
+                hud::load_window_sheet(
+                    source,
+                    (fi.0.as_str(), fi.1, fi.2),
+                    (wm.0.as_str(), wm.1, wm.2),
+                )
+            };
+            let sheet = match sheet_of(code) {
+                Ok(sheet) => sheet,
+                Err(e) => {
+                    let of = data::worlds::asset(area.world, data::worlds::Asset::Window);
+                    if of == area.world {
+                        return Err(e);
+                    }
+                    sheet_of(data::worlds::code_or_zz(of))?
+                }
+            };
             let mut font = hud::load_font(
                 source,
                 (fm.0.as_str(), fm.1, fm.2),
@@ -1115,8 +1130,33 @@ pub fn load(
             image.u8_at(save::slots::field::AREA),
             image.u8_at(save::slots::field::ENTRANCE),
         );
-        let code = ::area::progress::WORLDS
-            .get(world as usize)
+        // A made world that is not there (its mod is off): the room of
+        // the game its way back leads to.
+        let (world, area, entrance) = match data::worlds::made(world) {
+            Some(made)
+                // (The room's map file itself, which only a mod brings: a
+                // recipe's changes to it alone make no room. Asked of the
+                // mods' files: the packages are not open yet.)
+                if data::mod_files::original(
+                    &data::path_lookup::md5(format!("map/{}{area:02}.map", made.code).as_bytes()),
+                    data::original_payload::MAX_ORIGINAL_BYTES,
+                )
+                .is_none() =>
+            {
+                eprintln!(
+                    "The save stands in {}, which is not there now: opening it at the world's way back.",
+                    made.name
+                );
+                made.back.unwrap_or_else(crate::save_files::safe_place)
+            }
+            // A number past the game's worlds that no mod of this run has.
+            None if !data::worlds::of_game(world) => {
+                eprintln!("The save stands in a world that is not there now: opening it in Twilight Town.");
+                crate::save_files::safe_place()
+            }
+            _ => (world, area, entrance),
+        };
+        let code = ::area::progress::world_code(world)
             .filter(|_| world != 0 && world != ::area::world_state::WORLD_MAP)
             .ok_or("this save's place is not a field area")?;
         config.arena = None;
@@ -1139,6 +1179,11 @@ pub fn load(
             // tt01, DAT_14074d238). An empty entry keeps the area's own.
             programs: jump.as_ref().map_or_else(
                 || {
+                    // (The table holds the game's worlds: a made world's
+                    // room keeps its own.)
+                    if !data::worlds::of_game(world) {
+                        return [-1; 3];
+                    }
                     let at =
                         save::state::PROGRAMS + (usize::from(world) * 0x40 + usize::from(area)) * 6;
                     [0, 1, 2].map(|k| match image.u16_at(at + 2 * k) as i16 {
@@ -1670,10 +1715,13 @@ pub fn load(
     let mut banks = room_banks(source, &config, &mut limit_source)?;
     // Sora's battle voices: `voice/us/battle/<world>0_sora.win32.scd` (the
     // arena counts as Twilight Town [I]) and 00battle `vtbl`.
-    let voice_world = config
-        .area
-        .as_ref()
-        .map_or("tt".to_owned(), |a| a.world.clone());
+    // (A made world has the voices of the world its recipe names for them.)
+    let voice_world = config.area.as_ref().map_or("tt".to_owned(), |a| {
+        match ::area::progress::world_index(&a.world) {
+            Some(w) => data::worlds::code_or_zz(data::worlds::asset(w, data::worlds::Asset::Voices)).to_owned(),
+            None => a.world.clone(),
+        }
+    });
     timer.mark("sound banks");
     let voices = data::path_lookup::Library::open(source)
         .ok()

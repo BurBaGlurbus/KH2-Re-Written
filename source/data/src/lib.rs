@@ -35,6 +35,7 @@ pub mod journal_table;
 pub mod l2d;
 pub mod l2d_play;
 pub mod limit_file;
+pub mod map_write;
 pub mod member_table;
 pub mod menu_font;
 pub mod menu_layout;
@@ -88,6 +89,7 @@ pub mod vif;
 pub mod vpu;
 pub mod weapon_entry;
 pub mod world_map;
+pub mod worlds;
 pub mod yaml_subset;
 pub mod zip_archive;
 

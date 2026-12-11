@@ -76,6 +76,61 @@ pub(super) fn read_spells(
     )
 }
 
+/// The most bytes of a picture file a world's map spot reads.
+const PICTURE_LIMIT: u64 = 16 << 20;
+
+/// A mod's worlds (`create/worlds/*.json`, `creator::world`) put on the
+/// game's list of worlds, each by its own name: the world gets its number
+/// and file code of this run. Then what the game needs of each once its
+/// rooms are read: the room a visit starts in, and a room of the game to
+/// stand in without the mod.
+pub(super) fn register_worlds(contents: &Contents, warnings: &mut Vec<String>) {
+    let json = |text: &[u8]| {
+        serde_json::from_slice::<serde_json::Value>(text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text))
+            .map_err(|e| ::creator::recipe::Problem::new("", &format!("it is not JSON ({e})"), "JSON"))
+    };
+    let worlds = read_kind(
+        "",
+        contents,
+        &format!("{}/", ::creator::world::WORLDS),
+        &|_: &str, _: &str, text: &[u8]| ::creator::world::read(&json(text)?),
+        warnings,
+    );
+    for world in &worlds {
+        if ::creator::world::register(world).is_none() {
+            warnings.push(format!(
+                "The world {} was left out: the game has no world number left ({} worlds are made).",
+                world.name,
+                data::worlds::MADE_MOST
+            ));
+        }
+    }
+    for world in &worlds {
+        let facts: Vec<::creator::world::Facts> = world
+            .rooms
+            .iter()
+            .map(|room| {
+                let path = format!("create/maps/{}.json", room.map);
+                let recipe = contents
+                    .iter()
+                    .find(|(p, _)| p.eq_ignore_ascii_case(&path))
+                    .and_then(|(_, source)| source.read(RECIPE_LIMIT).ok())
+                    .and_then(|text| json(&text).ok());
+                ::creator::world::facts(&room.map, recipe.as_ref())
+            })
+            .collect();
+        // (A picture of the world's map spot: a PNG of the mod, by its
+        // path.)
+        let file = |path: &str| {
+            contents
+                .iter()
+                .find(|(p, _)| p.eq_ignore_ascii_case(path))
+                .and_then(|(_, source)| source.read(PICTURE_LIMIT).ok())
+        };
+        ::creator::world::settle(world, &facts, &file);
+    }
+}
+
 /// The changes a mod's item and text recipes make (`create/items`,
 /// `create/text`), as the edits an OpenKH mod's `listpatch` and `kh2msg`
 /// would make; a recipe that cannot be read becomes a warning.
@@ -162,6 +217,32 @@ pub(super) fn read_edits(
                     out.push(message_edit(what, "sys", &change.texts));
                 }
             }
+        }
+    }
+    // Maps: what a map recipe's `area` block adds to its room (Mythril
+    // Studio's Area step), as the spawn set, area script, `trsr`, message
+    // and table edits an OpenKH mod would make (`creator::area`).
+    for (name, area) in read_kind(
+        mod_name,
+        contents,
+        "create/maps/",
+        &|_: &str, file: &str, text: &[u8]| {
+            let v: serde_json::Value = serde_json::from_slice(text).map_err(|e| {
+                ::creator::recipe::Problem::new("", &format!("it is not JSON ({e})"), "JSON")
+            })?;
+            let name = v
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(file)
+                .to_owned();
+            Ok((name, ::creator::area::read(&v)?))
+        },
+        warnings,
+    ) {
+        let Some(area) = area else { continue };
+        let what = format!("{mod_name}: map recipe {name}");
+        for (path, change) in area.edits(&what) {
+            out.push(super::ModEdits { path, change });
         }
     }
     out

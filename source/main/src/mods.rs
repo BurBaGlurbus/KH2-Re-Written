@@ -821,6 +821,9 @@ fn read_mod(
             }
         }
     };
+    // Its worlds first: they get their numbers here, and its files and
+    // recipes name their rooms by the worlds' own names (`data::worlds`).
+    creator::register_worlds(contents, &mut warnings);
     // The replacements: what is under `files`, but for a note at its top.
     let files = contents
         .iter()
@@ -831,7 +834,7 @@ fn read_mod(
         })
         .filter_map(|(rest, source)| {
             Some(ModFile {
-                target: Target::of(rest)?,
+                target: Target::of(&data::worlds::path_in_run(rest))?,
                 source: source.clone(),
             })
         })
