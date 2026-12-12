@@ -169,6 +169,9 @@ impl PartApp<'_> {
     }
 }
 
+/// The window's title for the whole run.
+const GAME_TITLE: &str = "Kingdom Hearts II Re:Written";
+
 /// Set while the host runs (a hand-over then stays in this process).
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// The part asked for next, and whether it starts at once (otherwise when
@@ -309,6 +312,9 @@ struct Host {
     kept_resources: HashSet<bevy::ecs::component::ComponentId>,
     /// The part asked for next, taken from the part this frame.
     handing_over: Option<Request>,
+    /// The part asked for next while the screen fades out over the one
+    /// leaving (`LEAVE_FADE`), and the frames faded so far.
+    leaving: Option<(Request, f32)>,
     /// The part most likely next, decoding while this one runs.
     prefetch: Option<(Request, JoinHandle<Prepared>)>,
 }
@@ -330,9 +336,9 @@ pub fn run(mut first: Request, boot: Boot) -> AppExit {
             first.args.remove(i);
             first.args.remove(i)
         });
-    let api = crate::early_renderer::saved_api(&first.program, &first.args, boot.unattended);
+    let saved = crate::early_renderer::saved_settings(&first.program, &first.args, boot.unattended);
     let job = start_job(boot.prepare, first.clone());
-    let mut app = app(&boot, api);
+    let mut app = app(&boot, saved);
     #[cfg(feature = "perf-diag")]
     app.add_plugins(crate::perf::PerfPlugin { dir: perf_dir });
     app.insert_resource(Host {
@@ -345,6 +351,7 @@ pub fn run(mut first: Request, boot: Boot) -> AppExit {
         kept_entities: HashSet::new(),
         kept_resources: HashSet::new(),
         handing_over: None,
+        leaving: None,
         prefetch: None,
     });
     app.run()
@@ -358,8 +365,8 @@ pub fn run_prepared(
     boot: Boot,
     extra: impl FnOnce(&mut App),
 ) -> AppExit {
-    let api = crate::early_renderer::saved_api(program, &[], boot.unattended);
-    let mut app = app(&boot, api);
+    let saved = crate::early_renderer::saved_settings(program, &[], boot.unattended);
+    let mut app = app(&boot, saved);
     extra(&mut app);
     app.insert_resource(Host {
         stage: Stage::Loading {
@@ -371,6 +378,7 @@ pub fn run_prepared(
         kept_entities: HashSet::new(),
         kept_resources: HashSet::new(),
         handing_over: None,
+        leaving: None,
         prefetch: None,
     });
     app.insert_resource(Ready(Some(part)));
@@ -401,9 +409,47 @@ fn start_job(prepare: Prepare, request: Request) -> JoinHandle<Prepared> {
         .expect("part load thread")
 }
 
-/// The app every part runs in: the window, the renderer (on Graphics API
-/// `api`) and the plugins any part uses (each built once).
-fn app(boot: &Boot, api: u8) -> App {
+/// The player's saved settings for the window, put on it once it is up
+/// (`boot_window`).
+#[derive(Resource)]
+struct BootWindow {
+    settings: Option<visual::settings::Settings>,
+    unattended: bool,
+}
+
+/// The window opens at the player's size and Screen Mode, once (a size in
+/// pixels needs the monitor's scale, known when the window is up): the
+/// parts then find it as the player set it and leave it be, so a hand-over
+/// never resizes or re-modes the window.
+fn boot_window(
+    mut boot: ResMut<BootWindow>,
+    mut windows: Query<&mut Window, (With<PrimaryWindow>, With<bevy::window::RawHandleWrapper>)>,
+    monitors: Query<&Monitor, With<bevy::window::PrimaryMonitor>>,
+) {
+    let Some(s) = boot.settings.as_ref() else {
+        return;
+    };
+    let Ok(mut window) = windows.single_mut() else {
+        return;
+    };
+    use crate::test_room::settings_room;
+    if s.display == 0 {
+        let [width, height] = settings_room::windowed_size(s);
+        window.resolution.set_physical_resolution(width, height);
+    }
+    // An unattended run keeps its window (as the title's overlay does).
+    let mode = settings_room::window_mode(s, monitors.single().ok());
+    if !boot.unattended && window.mode != mode {
+        window.mode = mode;
+    }
+    settings_room::note_window(s);
+    boot.settings = None;
+}
+
+/// The app every part runs in: the window, the renderer (on the saved
+/// Graphics API) and the plugins any part uses (each built once).
+fn app(boot: &Boot, saved: Option<visual::settings::Settings>) -> App {
+    let api = saved.as_ref().map_or(0, |s| s.graphics_api);
     ACTIVE.store(true, Ordering::Relaxed);
     let early_renderer = crate::early_renderer::EarlyRenderer::start(api);
     let mut app = App::new();
@@ -422,7 +468,7 @@ fn app(boot: &Boot, api: u8) -> App {
             DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
-                        title: "Kingdom Hearts II Re:Written".into(),
+                        title: GAME_TITLE.into(),
                         resolution: (1280, 720).into(),
                         visible: boot.visible,
                         focused: !boot.unattended,
@@ -475,6 +521,11 @@ fn app(boot: &Boot, api: u8) -> App {
         .resource_mut::<bevy::app::MainScheduleOrder>()
         .insert_after(Last, HostSwap);
     app.init_resource::<HostView>();
+    app.insert_resource(BootWindow {
+        settings: saved,
+        unattended: boot.unattended,
+    })
+    .add_systems(Update, boot_window);
     app.add_systems(HostSwap, swap)
         .add_systems(Update, close_while_loading)
         .add_systems(Last, first_frame)
@@ -553,6 +604,7 @@ fn swap_parts(world: &mut World) {
         .is_some_and(|(_, job)| !job.is_finished());
     let asked = AHEAD.lock().is_ok_and(|a| a.is_some());
     AHEAD_BUSY.store(decoding || asked, std::sync::atomic::Ordering::Relaxed);
+    fade_out(world);
     if let Some(next) = world.resource_mut::<Host>().handing_over.take() {
         leave(world);
         // The part decoded ahead, when it is the one asked for.
@@ -572,6 +624,31 @@ fn swap_parts(world: &mut World) {
     }
 }
 
+/// Frames the screen fades to black over before a part is left: a
+/// world-level jump's fade (FUN_140152990 mode 1, 30 frames before the load
+/// [loading-20261106 spec]). Every hand-over in the game takes it, so no part
+/// is cut away mid-picture; one whose screen is already black
+/// (`loading_screen::held`) is left at once.
+const LEAVE_FADE: f32 = 30.;
+
+/// The fade-out before a hand-over, one frame: the leaving part stands
+/// still (its clock paused) under the black, then goes.
+fn fade_out(world: &mut World) {
+    let Some((next, frames)) = world.resource_mut::<Host>().leaving.take() else {
+        return;
+    };
+    // (Two frames at most per frame drawn: a slow frame does not skip it.)
+    let step = world.resource::<Time<Real>>().delta_secs() * 60.;
+    let frames = frames + step.min(2.);
+    if frames >= LEAVE_FADE || crate::loading_screen::held() {
+        crate::loading_screen::set_leaving(1.);
+        world.resource_mut::<Host>().handing_over = Some(next);
+    } else {
+        crate::loading_screen::set_leaving(frames / LEAVE_FADE);
+        world.resource_mut::<Host>().leaving = Some((next, frames));
+    }
+}
+
 /// A part that asked for the next one has handed over: at once, or with its
 /// exit. Its exit message is taken here, before the window backend sees it
 /// (`bevy_winit`'s `despawn_windows` closes every window on an `AppExit`),
@@ -582,6 +659,11 @@ fn catch_exit(world: &mut World) {
         return;
     }
     let exiting: Vec<AppExit> = world.resource_mut::<Messages<AppExit>>().drain().collect();
+    // Fading out to a part already chosen: the leaving part's exits are
+    // that hand-over's.
+    if world.resource::<Host>().leaving.is_some() {
+        return;
+    }
     let next = NEXT.lock().ok().and_then(|mut n| {
         let ready = n.as_ref().is_some_and(|(_, now)| {
             *now || (!exiting.is_empty() && exiting.iter().all(AppExit::is_success))
@@ -589,13 +671,35 @@ fn catch_exit(world: &mut World) {
         if ready { n.take() } else { None }
     });
     match next {
-        Some((next, _)) => world.resource_mut::<Host>().handing_over = Some(next),
+        Some((next, _)) if crate::loading_screen::held() => {
+            world.resource_mut::<Host>().handing_over = Some(next);
+        }
+        // The screen fades out first (`fade_out`), the part standing still;
+        // the next part already decodes.
+        Some((next, _)) => {
+            world.resource_mut::<Time<Virtual>>().pause();
+            start_ahead(world, &next);
+            world.resource_mut::<Host>().leaving = Some((next, 0.));
+        }
         None => {
             let mut messages = world.resource_mut::<Messages<AppExit>>();
             for e in exiting {
                 messages.write(e);
             }
         }
+    }
+}
+
+/// Starts decoding `next` (unless it already is) for the hand-over to take.
+fn start_ahead(world: &mut World, next: &Request) {
+    let decoding = world
+        .resource::<Host>()
+        .prefetch
+        .as_ref()
+        .is_some_and(|(r, _)| r == next);
+    if !decoding {
+        let job = start_job(world.resource::<Host>().prepare, next.clone());
+        world.resource_mut::<Host>().prefetch = Some((next.clone(), job));
     }
 }
 
@@ -679,11 +783,21 @@ fn enter(world: &mut World, part: Part, program: String, started: Instant) {
         host.kept_entities = kept_entities;
         host.kept_resources = kept_resources;
     }
+    // One game, one window title: the game's own parts keep the window's
+    // (a title per part read as a new program starting); a part from an
+    // extension (its own name) still names the window.
     if let Ok(mut window) = world
         .query_filtered::<&mut Window, With<PrimaryWindow>>()
         .single_mut(world)
     {
-        window.title = part.title.clone();
+        let title = if part.title.starts_with(GAME_TITLE) {
+            GAME_TITLE
+        } else {
+            part.title.as_str()
+        };
+        if window.title != title {
+            window.title = title.to_owned();
+        }
     }
     let install = part
         .install
@@ -736,6 +850,10 @@ fn engine_owned(type_name: &str) -> bool {
 /// Takes the current part out: its systems, the entities it made and the
 /// resources it brought; what it changed in the shared ones is put back.
 fn leave(world: &mut World) {
+    // A part asked for while this one faded out came too late.
+    if let Ok(mut n) = NEXT.lock() {
+        *n = None;
+    }
     world.resource_scope(|world, mut schedules: Mut<Schedules>| {
         for (_, schedule) in schedules.iter_mut() {
             let _ = schedule.remove_systems_in_set(
@@ -754,6 +872,8 @@ fn leave(world: &mut World) {
             Without<Gamepad>,
             Without<Observer>,
             Without<SystemIdMarker>,
+            // A screenshot asked for this frame is taken after it.
+            Without<bevy::render::view::screenshot::Screenshot>,
         )>()
         .iter(world)
         .filter(|e| !kept.contains(e))
@@ -802,6 +922,7 @@ fn leave(world: &mut World) {
     }
     visual::overlay::configure_camera(world, 0, false);
     crate::loading_screen::hold(false);
+    crate::loading_screen::set_leaving(0.);
 }
 
 /// The parts by program name (as `kh2fm <program>` names them).

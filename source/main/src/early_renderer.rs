@@ -135,11 +135,12 @@ fn backends_of(api: u8) -> Option<Backends> {
     }
 }
 
-/// The Graphics API saved in the settings file the first part reads (as
-/// the title and the rooms find it: beside the part's configuration, else
-/// in the data folder; `KH2RW_SETTINGS_FILE` first). Unattended runs keep
-/// the defaults unless that variable names a file.
-pub fn saved_api(program: &str, args: &[PathBuf], unattended: bool) -> u8 {
+/// The settings saved in the file the first part reads (as the title and
+/// the rooms find it: beside the part's configuration, else in the data
+/// folder; `KH2RW_SETTINGS_FILE` first): its Graphics API, window size and
+/// Screen Mode. Unattended runs keep the defaults (None) unless that
+/// variable names a file.
+pub fn saved_settings(program: &str, args: &[PathBuf], unattended: bool) -> Option<Settings> {
     let file = std::env::var_os("KH2RW_SETTINGS_FILE")
         .map(PathBuf::from)
         .or_else(|| {
@@ -154,7 +155,7 @@ pub fn saved_api(program: &str, args: &[PathBuf], unattended: bool) -> u8 {
                     .join("kh2fm-settings.json")
             })
         });
-    file.map_or(0, |f| Settings::load(&f).graphics_api)
+    file.map(|f| Settings::load(&f))
 }
 
 /// The GPU allocator takes memory from the driver in blocks and keeps a block

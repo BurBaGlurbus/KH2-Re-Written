@@ -168,6 +168,7 @@ pub fn tick(
     camp: Option<Res<CampRes>>,
     mut arrived: Local<Option<u32>>,
     mut step_taken: Local<bool>,
+    mut screen: Option<ResMut<ArrivalScreen>>,
 ) {
     let (Some(mut area), Some(camp)) = (area, camp) else {
         return;
@@ -222,6 +223,10 @@ pub fn tick(
     if !enabled() {
         return;
     }
+    // (The arrival's screen, if `screen` has not seen this load yet.)
+    if let Some(screen) = screen.as_deref_mut() {
+        decide_screen(&mut game, a, screen);
+    }
     if a.transition.is_some() || a.pending.is_some() {
         return;
     }
@@ -244,6 +249,9 @@ pub fn tick(
     }
     game.world_signals.story_signals.clear();
     *arrived = Some(a.loads);
+    if let Some(screen) = screen.as_deref_mut() {
+        screen.processed = Some(a.loads);
+    }
     ARRIVED.store(a.loads, std::sync::atomic::Ordering::Relaxed);
     take_gifts_over();
     // An event with no jump ended: the field is back in place (here a reload
@@ -336,6 +344,77 @@ pub fn tick(
             .is_some_and(|(_, mode)| matches!(mode & 0x3f, 2 | 3) && mode & 0xc0 == 0);
     game.world_signals.event_skipped = skip;
     run_entry(&mut game, &camp, a, index, 0, None, skip);
+    // The field stays black only while it is being left: an event handed
+    // over (the room ends) or a jump under way (its load lets go of the
+    // hold). An unattended run that stops short of the event shows it.
+    let ending = game.limits.limit.is_some_and(|n| n <= game.tick);
+    if !ending && a.transition.is_none() && a.pending.is_none() {
+        crate::loading_screen::hold(false);
+    }
+}
+
+/// Which area loads have had their screen decided and their arrival
+/// carried out (`screen`, `tick`).
+#[derive(Resource, Default)]
+pub struct ArrivalScreen {
+    decided: Option<u32>,
+    processed: Option<u32>,
+}
+
+/// FUN_140152cd0 raises signal 0 as the area loads, before the screen
+/// opens: an entry that hands the screen to its event (or leaves at once)
+/// means the field is never seen first. Every frame, ticking or not (an
+/// unattended run's clock waits for its warm-up, a slow first frame has no
+/// tick yet): as soon as an area is in, its screen is held black under its
+/// fade-in until the hand-over (`loading_screen::hold`). The entry itself
+/// still fires in `tick`.
+pub fn screen(
+    mut game: ResMut<Game>,
+    area: Option<Res<AreaRes>>,
+    mut screen: ResMut<ArrivalScreen>,
+) {
+    if let Some(a) = area
+        && enabled()
+    {
+        decide_screen(&mut game, &a, &mut screen);
+    }
+}
+
+fn decide_screen(game: &mut Game, a: &AreaRes, screen: &mut ArrivalScreen) {
+    if a.pending.is_some() || screen.decided == Some(a.loads) || screen.processed == Some(a.loads) {
+        return;
+    }
+    screen.decided = Some(a.loads);
+    if arrival_leaves(game, a) {
+        crate::loading_screen::hold(true);
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"story_arrival_held","tick":tick,
+            "world":a.current.world,"area":a.current.area,"loads":a.loads}));
+    }
+}
+
+/// Whether the arrival's signal-0 entry (`tick` below) will leave the field
+/// before the player has it: an event that hands the screen over (or one
+/// skipped into its jump), as `run_entry` carries them out.
+fn arrival_leaves(game: &Game, a: &AreaRes) -> bool {
+    // An event's end in place: the field comes back (0x4c, not signal 0).
+    if game.world_signals.story_resume.is_some() {
+        return false;
+    }
+    let events = &a.current.state.setup.events;
+    let Some(index) = ::area::script::find_entry(events, 0, 0) else {
+        return false;
+    };
+    let entry = &events[index];
+    let jump = a.source.entry_jump(entry);
+    match entry.event {
+        Some(_) => playable(&jump),
+        // No event: a jump straight away (a gate's, FUN_140152990).
+        None => matches!(
+            jump,
+            Some(SignalJump::Field { .. } | SignalJump::WorldMap(_))
+        ),
+    }
 }
 
 /// FUN_1403ffb40 → FUN_1403aabe0(1, id): before a door's jump. True when an

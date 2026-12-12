@@ -2762,6 +2762,9 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                 ),
             )
             .add_systems(Update, settings_room::apply_settings)
+            // A field whose arrival hands over to an event stays black.
+            .init_resource::<story_events::ArrivalScreen>()
+            .add_systems(Update, story_events::screen)
             .init_resource::<crate::game_settings::GameSettings>()
             .add_systems(
                 Update,

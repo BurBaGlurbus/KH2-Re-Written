@@ -384,6 +384,32 @@ fn frame_limit(s: &Settings, focused: bool, unattended: bool) -> Option<u16> {
     }
 }
 
+/// The window's size settings (Window Size row, Screen Mode, Display
+/// Resolution) last put on the window in this run. The window outlives
+/// every part (`crate::host`), so a room that starts with the same ones
+/// leaves it as it is: resizing it again at each field read as a new
+/// program opening.
+type WindowSize = (u8, u8, Option<[u32; 2]>);
+static WINDOW_APPLIED: std::sync::Mutex<Option<WindowSize>> = std::sync::Mutex::new(None);
+
+fn window_size_of(s: &Settings) -> WindowSize {
+    (s.window_size, s.display, s.resolution)
+}
+
+/// The window's size in Window mode for `s`: the Game Settings' Display
+/// Resolution, else the camp's Window Size.
+pub fn windowed_size(s: &Settings) -> [u32; 2] {
+    s.resolution
+        .unwrap_or(visual::settings::WINDOW_SIZES[s.window_size as usize])
+}
+
+/// The host put `s`'s size and mode on the window as it opened.
+pub fn note_window(s: &Settings) {
+    if let Ok(mut w) = WINDOW_APPLIED.lock() {
+        *w = Some(window_size_of(s));
+    }
+}
+
 /// The window's mode and presentation for `s`.
 pub fn window_look(s: &Settings) -> (WindowMode, PresentMode) {
     let mode = match s.display {
@@ -399,6 +425,22 @@ pub fn window_look(s: &Settings) -> (WindowMode, PresentMode) {
         PresentMode::AutoNoVsync
     };
     (mode, present)
+}
+
+/// The window's mode for `s` on `monitor`: Fullscreen at the Display
+/// Resolution is the monitor's mode of that size with the highest refresh.
+pub fn window_mode(s: &Settings, monitor: Option<&bevy::window::Monitor>) -> WindowMode {
+    let mode = window_look(s).0;
+    if let (WindowMode::Fullscreen(m, _), Some(size), Some(monitor)) = (mode, s.resolution, monitor)
+        && let Some(v) = monitor
+            .video_modes
+            .iter()
+            .filter(|v| [v.physical_size.x, v.physical_size.y] == size)
+            .max_by_key(|v| v.refresh_rate_millihertz)
+    {
+        return WindowMode::Fullscreen(m, VideoModeSelection::Specific(*v));
+    }
+    mode
 }
 
 /// The window, the frame rate, the scene camera's multisampling and the
@@ -438,19 +480,8 @@ pub fn apply_settings(
     let key = (s.clone(), focused);
     visual::overlay::set_wide_fill(s.wide_fill);
     if let Ok(mut w) = windows.single_mut() {
-        let (mut mode, present) = window_look(&s);
-        // Fullscreen at the Display Resolution: the monitor's mode of that
-        // size with the highest refresh.
-        if let (WindowMode::Fullscreen(m, _), Some(size), Some(monitor)) =
-            (mode, s.resolution, monitor)
-            && let Some(v) = monitor
-                .video_modes
-                .iter()
-                .filter(|v| [v.physical_size.x, v.physical_size.y] == size)
-                .max_by_key(|v| v.refresh_rate_millihertz)
-        {
-            mode = WindowMode::Fullscreen(m, VideoModeSelection::Specific(*v));
-        }
+        let present = window_look(&s).1;
+        let mode = window_mode(&s, monitor);
         if w.mode != mode {
             w.mode = mode;
         }
@@ -459,15 +490,13 @@ pub fn apply_settings(
         let was = settings
             .applied
             .as_ref()
-            .map(|(a, _)| (a.window_size, a.display, a.resolution));
-        if s.display == 0 && was.is_none_or(|w| w != (s.window_size, s.display, s.resolution)) {
-            // The Game Settings' Display Resolution, else the camp's
-            // Window Size.
-            let [width, height] = s
-                .resolution
-                .unwrap_or(visual::settings::WINDOW_SIZES[s.window_size as usize]);
+            .map(|(a, _)| window_size_of(a))
+            .or_else(|| WINDOW_APPLIED.lock().ok().and_then(|w| *w));
+        if s.display == 0 && was.is_none_or(|w| w != window_size_of(&s)) {
+            let [width, height] = windowed_size(&s);
             w.resolution.set_physical_resolution(width, height);
         }
+        note_window(&s);
         if w.present_mode != present {
             w.present_mode = present;
         }

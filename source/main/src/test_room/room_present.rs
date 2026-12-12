@@ -490,6 +490,17 @@ pub struct FinishParams<'w, 's> {
     compose: Option<Res<'w, Compose>>,
     gallery: Res<'w, enemy_gallery::EnemyGallery>,
     game_settings: Option<Res<'w, crate::game_settings::GameSettings>>,
+    area: Option<Res<'w, AreaRes>>,
+}
+
+/// Whether the field's screen is black now: a jump's fade has closed (a
+/// door to another world, a load) or the field's own fade holds black.
+fn screen_black(game: &Game, area: Option<&AreaRes>) -> bool {
+    use visual::fade::State;
+    game.screen_state.screen_fade.state == State::Held
+        || area
+            .and_then(|a| a.transition.as_ref())
+            .is_some_and(|t| t.fade.state == State::Held)
 }
 
 // Bevy systems take each resource as a parameter.
@@ -506,6 +517,7 @@ pub fn finish(params: FinishParams) {
         compose,
         gallery,
         game_settings,
+        area,
     } = params;
     // Unattended runs warm up once the music decodes have finished (they
     // compete with the first pipeline compiles).
@@ -658,6 +670,11 @@ pub fn finish(params: FinishParams) {
             0
         };
         if game.unattended.exit_code.is_none() {
+            // Leaving from a black screen: the hand-over needs no fade-out
+            // of its own (`crate::host`).
+            if code == 0 && screen_black(&game, area.as_deref()) {
+                crate::loading_screen::hold(true);
+            }
             game.unattended.exit_code = Some(code);
             let tick = game.tick;
             game.event(serde_json::json!({"event":"exit","tick":tick,"code":code,"window_closed":window_closed}));

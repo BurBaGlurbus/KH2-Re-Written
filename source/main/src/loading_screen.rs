@@ -26,7 +26,7 @@ use bevy::{
 };
 use std::sync::{
     Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU32, Ordering},
 };
 use visual::overlay::{HEIGHT, LAYER, WIDE_WIDTH};
 
@@ -60,9 +60,29 @@ static HEART_TRIED: AtomicBool = AtomicBool::new(false);
 /// change waiting on its worker).
 static HELD: AtomicBool = AtomicBool::new(false);
 
-/// A part's screen is held black for a load (or no longer).
+/// A part's screen is held black for a load (or no longer). Held, the
+/// black covers everything the part draws, its HUD too: a field whose
+/// arrival hands the screen to an event is never seen
+/// (`story_events::tick`).
 pub fn hold(black: bool) {
     HELD.store(black, Ordering::Relaxed);
+}
+
+/// Whether a part holds its screen black.
+pub fn held() -> bool {
+    HELD.load(Ordering::Relaxed)
+}
+
+/// The black of the hand-over's fade-out (`crate::host`), as f32 bits.
+static LEAVING: AtomicU32 = AtomicU32::new(0);
+
+/// The hand-over's fade-out: 0 clear, 1 black.
+pub fn set_leaving(black: f32) {
+    LEAVING.store(black.clamp(0., 1.).to_bits(), Ordering::Relaxed);
+}
+
+fn leaving() -> f32 {
+    f32::from_bits(LEAVING.load(Ordering::Relaxed))
 }
 
 /// Reads the heart from the install the first time a load has a source
@@ -163,7 +183,7 @@ impl Plugin for LoadingScreenPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<LoadingScreen>()
             .add_systems(Startup, spawn)
-            .add_systems(PostUpdate, present);
+            .add_systems(PostUpdate, (present, frame_shots).chain());
     }
 }
 
@@ -271,11 +291,15 @@ fn present(
     if let Ok((mut sprite, mut visibility)) = fades.single_mut() {
         let black = if loading {
             0.
+        } else if HELD.load(Ordering::Relaxed) {
+            1.
         } else {
-            screen.arrival.map_or(0., arrival_alpha)
+            screen.arrival.map_or(0., arrival_alpha).max(leaving())
         };
+        // A part's first frames are slow (its pipelines build): the fade
+        // advances two frames at most per frame drawn, so it is seen whole.
         if let Some(a) = screen.arrival.as_mut() {
-            *a += frames;
+            *a += frames.min(2.);
             if *a > ARRIVAL_HOLD + ARRIVAL_RAMP {
                 screen.arrival = None;
             }
@@ -286,5 +310,51 @@ fn present(
             Visibility::Hidden
         });
         sprite.color = Color::srgba(0., 0., 0., black);
+    }
+}
+
+/// Developer check: `KH2RW_FRAME_SHOTS=<new dir>[:<every>]` saves the window
+/// every `every` frames (default 4) across every part, named by frame and
+/// part, and logs each frame's part, load and black (`frames.txt`): what
+/// the player sees around a hand-over (a field before an event, a fade-out).
+fn frame_shots(
+    mut commands: Commands,
+    mut frame: Local<u64>,
+    host: Option<Res<crate::host::HostView>>,
+    fades: Query<&Sprite, With<ArrivalFade>>,
+) {
+    let Some(v) = std::env::var_os("KH2RW_FRAME_SHOTS") else {
+        return;
+    };
+    let v = v.to_string_lossy().into_owned();
+    // (A drive letter's colon is not the separator.)
+    let (dir, every) = match v.rsplit_once(':') {
+        Some((d, n)) if n.chars().all(|c| c.is_ascii_digit()) && !n.is_empty() => {
+            (d.to_owned(), n.parse().unwrap_or(4u64).max(1))
+        }
+        _ => (v, 4),
+    };
+    let n = *frame;
+    *frame += 1;
+    let (program, loading) =
+        host.map_or((String::new(), false), |h| (h.program.clone(), h.loading));
+    let black = fades.single().map_or(0., |s| s.color.alpha());
+    let dir = std::path::PathBuf::from(dir);
+    let line = format!(
+        "{n} {program} loading={loading} held={} black={black:.3}\n",
+        held()
+    );
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("frames.txt"))
+    {
+        let _ = std::io::Write::write_all(&mut f, line.as_bytes());
+    }
+    if n.is_multiple_of(every) && !loading {
+        let name = format!("{n:06}-{program}.png");
+        commands
+            .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
+            .observe(bevy::render::view::screenshot::save_to_disk(dir.join(name)));
     }
 }
