@@ -429,11 +429,15 @@ pub fn field_running(
     game_settings: Option<Res<crate::game_settings::GameSettings>>,
     game: Res<Game>,
     hud: Option<Res<Hud>>,
+    area: Option<Res<AreaRes>>,
 ) -> bool {
     // Another player in the room keeps playing: it never pauses.
     game.battle_rules.field_step
         && (game.versus
-            || camp.is_none_or(|c| !c.menu_up())
+            // An area change shows the frame it started on until the next
+            // area is in (`Transition::holds_field`); `area_tick` goes on.
+            || !super::room_area::field_held(area.as_deref())
+                && camp.is_none_or(|c| !c.menu_up())
                 && tutorial_pause.is_none_or(|p| !p.up())
                 && mission_choice.is_none_or(|p| !p.up())
                 && game_settings.is_none_or(|g| !g.up())
@@ -1099,6 +1103,8 @@ pub fn camp_tick(params: CampTickParams) {
             || std::mem::take(&mut game.menu_asks.camp_open_request)
             || (game.party_state.party_notice.is_some() && game.tick > NOTICE_AFTER))
         && !game.talking
+        // (Nor while an area change holds the field: the pad is off.)
+        && !super::room_area::field_held(area.as_deref())
         && (!game.versus || game.menu_asks.camp_request.is_some())
     {
         let notice = if game.tick > NOTICE_AFTER {

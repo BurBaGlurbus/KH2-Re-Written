@@ -999,12 +999,25 @@ fn field_after_step(
                         (world, area, entrance),
                     )
                 {
+                    // FUN_1403ffb40 -> FUN_140152990(jump, world changed):
+                    // a door in this world closes the world's 'mapj' iris
+                    // (mode 0); one to another world (areas 100 and 101)
+                    // fades to black over 30 and in from black (mode 1).
+                    let other_world = world != a.current.world;
+                    let mut fade = Fade::default();
+                    if other_world {
+                        fade.fade_out(15, false);
+                    }
                     a.transition = Some(Transition {
-                        stage: Stage::Closing,
+                        stage: if other_world {
+                            Stage::Black
+                        } else {
+                            Stage::Closing
+                        },
                         iris: None,
-                        fade: Fade::default(),
+                        fade,
                         target: (world, area, entrance),
-                        arrival: None,
+                        arrival: other_world.then_some(1),
                         job: start_area_job(&a.source, (world, area, entrance)),
                     });
                 }
@@ -1440,11 +1453,13 @@ fn field_presses(
 ) -> FieldPresses {
     let (boards, minigames, pooh) = held;
     // Field talk locks control (player+0xdc8 → +0x40 bit 0); an area
-    // change zeroes the pad while DAT_142a10500 is set (FUN_1403b2340).
+    // change turns the pad off from the jump (FUN_140152990 ->
+    // FUN_14039b640) to the arrival, which turns it on before the opening
+    // starts (FUN_140152cd0 -> FUN_14039b6d0): Sora moves as the iris opens.
     // FUN_1403de460 holds Sora (player +0x120 |= 0x104) until the summon is
     // out (FUN_1403de610 clears it).
     let talking = game.talking
-        || area.is_some_and(|a| a.transition.is_some())
+        || super::room_area::field_held(area)
         || boards.riding()
         || carpet_room::riding()
         || super::nm_gun::riding()
@@ -1523,7 +1538,8 @@ fn field_presses(
     // previous area, so each run walks a chain of areas.
     let (direction, stick) = match area.filter(|a| a.explore && game.unattended.autoplay.is_some())
     {
-        Some(a) if a.pending.is_none() && a.transition.is_none() => {
+        // (Also while the next area opens: the pad is on again.)
+        Some(a) if a.pending.is_none() && !super::room_area::field_held(Some(a)) => {
             let p = game.sora.player.position;
             match area::exit_target(&a.current.state, a.previous, [p[0], p[2]]) {
                 Some(d) => (Vec2::from_array(d), Vec2::Y),
@@ -2125,7 +2141,7 @@ pub fn simulate(
     // `obj_set_flag(Sora, 53)`. Sora's +0x9b8 bit 7 is taken as set.
     let follow_closed = area
         .as_deref()
-        .is_some_and(|a| a.pending.is_some() || a.transition.is_some())
+        .is_some_and(|a| a.pending.is_some() || super::room_area::field_held(Some(a)))
         || tutorial.as_deref().is_some_and(|t| t.open())
         || game.mission_state.pete_curtain
         || enemy::world::control_off_test(0)

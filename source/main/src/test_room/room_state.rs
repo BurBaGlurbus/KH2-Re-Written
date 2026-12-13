@@ -602,6 +602,16 @@ impl InputQueues {
         queued
     }
 
+    /// Drops every queued press (the pad state stays): an area's arrival
+    /// turns the pad on with no edges pending (FUN_14039b6d0).
+    pub fn drop_presses(&mut self) {
+        *self = Self {
+            pad: std::mem::take(&mut self.pad),
+            pad_data: std::mem::take(&mut self.pad_data),
+            ..Self::default()
+        };
+    }
+
     /// `talk_tick`'s Up, Down and Decide, taken every tick of a talk so a
     /// press made while a page reads does not decide the next page's choice.
     pub fn take_choice_presses(&mut self) -> [bool; 3] {

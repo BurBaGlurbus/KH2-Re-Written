@@ -2800,6 +2800,11 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                     game_over::tick,
                     command_layout::follow,
                     boss::mission_tick.in_set(RoomSet::MissionTick),
+                    // An area change's leave over the still field (the field
+                    // set does not run meanwhile, `field_running`).
+                    area_tick
+                        .run_if(super::room_area::area_held)
+                        .before(RoomSet::Field),
                     (
                         // The command manager's reaction search and Triangle
                         // (FUN_1403b2340) run before Sora's update.

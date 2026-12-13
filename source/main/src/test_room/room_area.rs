@@ -266,6 +266,32 @@ pub struct Transition {
     pub arrival: Option<u8>,
 }
 
+impl Transition {
+    /// Whether the old room stands still under the leave: every jump mode
+    /// captures the frame it starts on (FUN_140156520 -> FUN_140156720 ->
+    /// FUN_140153430) and FUN_1401567a0 draws that still picture while
+    /// DAT_140abade0 is 1, with the pad off (FUN_140152990 ->
+    /// FUN_14039b640). The arrival (FUN_140152cd0) turns the pad back on
+    /// first (FUN_1401504d0 -> FUN_14039b6d0) and only then starts the
+    /// opening (FUN_1401561b0), so Sora moves while the iris opens.
+    pub fn holds_field(&self) -> bool {
+        self.stage != Stage::Opening
+    }
+}
+
+/// Whether an area change holds the field still now (`Transition::holds_field`).
+pub fn field_held(area: Option<&AreaRes>) -> bool {
+    area.and_then(|a| a.transition.as_ref())
+        .is_some_and(Transition::holds_field)
+}
+
+/// Run condition: the field is held by an area change (`field_held`), so
+/// `camp_menu::field_running` skips the field and `area_tick` runs alone.
+/// (Another player's room never holds: it is not stepped apart.)
+pub fn area_held(area: Option<Res<AreaRes>>, game: Res<Game>) -> bool {
+    !game.versus && field_held(area.as_deref())
+}
+
 /// The decoded area, the fork that decoded it and the decode time (ms).
 pub type AreaJob = Result<(LoadedRoom, LoadedArea, AreaSource, f64), String>;
 
@@ -611,7 +637,9 @@ pub fn area_tick(
         },
         Stage::Black => {
             t.fade.update(1.0);
-            if t.fade.state == fade::State::Held {
+            // (No fade at all: a jump of mode 3 loads under the still
+            // picture, FUN_140156520 -> LAB_140156450.)
+            if matches!(t.fade.state, fade::State::Held | fade::State::Idle) {
                 t.stage = Stage::Loading;
                 *pending = Some(t.target);
             }
@@ -946,13 +974,23 @@ pub fn area_transition(params: AreaTransitionParams) {
     trim.after_load();
     if let Some(t) = area.transition.as_mut() {
         t.stage = Stage::Opening;
+        // FUN_1401504d0 -> FUN_14039b6d0: the pad comes back on with no
+        // press pending (a button held through the change is no new press;
+        // the stick moves Sora at once).
+        game.input_queues.drop_presses();
         match t.arrival {
             // FUN_1401561b0: a jump's mode 1 or 2 fades in over 15 with no
             // iris, mode 0 opens at once.
-            Some(mode) => {
+            Some(mode @ (1 | 2)) => {
                 t.iris = None;
-                // [I] Mode 3 (a task's fade) is played as mode 1.
                 t.fade.fade_in(15, mode == 2);
+            }
+            // Mode 3 (FUN_1401563b0): no fade; the still picture is drawn
+            // twice more and the new area shows. [I] Its two frames are
+            // the next tick's end of the opening here.
+            Some(_) => {
+                t.iris = None;
+                t.fade = Fade::default();
             }
             None => {
                 t.iris = hud

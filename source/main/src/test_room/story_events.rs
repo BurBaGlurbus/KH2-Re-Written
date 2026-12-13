@@ -674,6 +674,8 @@ fn run_entry(
                     fade.fade_out(1, false);
                     Stage::Black
                 }
+                // Mode 3: no fade, the area loads under the still frame.
+                Leave::Still => Stage::Black,
             };
             // FUN_140152990 keeps the jump's reset kind for FUN_140152a90.
             if let Some(kind) = entry.party_reset.filter(|&k| k != 0) {
@@ -780,6 +782,9 @@ enum Leave {
     Iris,
     /// Modes 1 and 2: a fade to black or white over 15.
     Fade { white: bool },
+    /// Mode 3 (FUN_140156520 -> LAB_140156450): the frame is captured and
+    /// stays, with no fade.
+    Still,
     /// Bit 31: no fade-out, the arrival mode only.
     Cut,
 }
@@ -787,7 +792,6 @@ enum Leave {
 /// FUN_1403a46e0's fade word (s5) into how the field is left and the arrival
 /// FUN_1401561b0 plays (None, mode 0, is the iris opening, FUN_14015f560). A
 /// word with bit 14 has no fade-out (bit 31); a negative one counts as 0.
-/// Mode 3, a task's own fade, is played as black [I].
 fn jump_mode(word: i16) -> (Leave, Option<u8>) {
     let mut f = i32::from(word);
     if f < 0 {
@@ -803,6 +807,7 @@ fn jump_mode(word: i16) -> (Leave, Option<u8>) {
         match mode {
             0 => Leave::Iris,
             2 => Leave::Fade { white: true },
+            3 => Leave::Still,
             _ => Leave::Fade { white: false },
         }
     };
