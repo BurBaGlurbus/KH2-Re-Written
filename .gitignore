@@ -109,6 +109,8 @@
 # SDK, template and examples (a WebAssembly workspace of their own).
 !/source/code_mods/Cargo.toml
 !/source/code_mods/src/**/*.rs
+!/source/crash_report/Cargo.toml
+!/source/crash_report/src/**/*.rs
 !/docs/modding/*.json
 !/modding/.gitignore
 !/modding/Cargo.toml

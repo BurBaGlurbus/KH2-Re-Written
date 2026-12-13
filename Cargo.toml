@@ -17,6 +17,7 @@ members = [
     "source/data",
     "source/creator",
     "source/code_mods",
+    "source/crash_report",
     "validation",
     "source/android",
 ]
@@ -41,6 +42,7 @@ default-members = [
     "source/data",
     "source/creator",
     "source/code_mods",
+    "source/crash_report",
     "validation",
 ]
 resolver = "3"

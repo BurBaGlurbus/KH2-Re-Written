@@ -12,6 +12,24 @@ $env:PATH = (Join-Path $env:USERPROFILE '.cargo/bin') + [IO.Path]::PathSeparator
 $launcherProfile = if ($Debug) { 'dev' } else { 'release' }
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
+    # The commit the crash log names (crash_report); "+changes" when the
+    # checkout has edits not committed. Without Git the log says so.
+    $commit = $null
+    try {
+        $ErrorActionPreference = 'Continue'
+        $commit = git rev-parse --short=12 HEAD 2>$null
+        if ($LASTEXITCODE -eq 0 -and $commit) {
+            git diff --quiet HEAD 2>$null
+            if ($LASTEXITCODE -ne 0) { $commit = "$commit+changes" }
+        } else {
+            $commit = $null
+        }
+    } catch {
+        $commit = $null
+    } finally {
+        $ErrorActionPreference = 'Stop'
+    }
+    if ($commit) { $env:KH2RW_COMMIT = $commit } else { Remove-Item Env:KH2RW_COMMIT -ErrorAction SilentlyContinue }
     $launcherTargets = @('--bin', 'KH2RW')
     if ($Timings) {
         $launcherTargets += '--timings'

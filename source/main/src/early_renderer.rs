@@ -33,6 +33,11 @@ pub struct EarlyRenderer(JoinHandle<Option<RenderResources>>);
 impl EarlyRenderer {
     /// Starts the device on `api` (an index into `GRAPHICS_APIS`, 0 Auto).
     pub fn start(api: u8) -> Self {
+        let setting = GRAPHICS_APIS.get(api as usize).copied().unwrap_or("Auto");
+        crash_report::set_detail("Graphics API setting", setting);
+        if let Ok(backend) = std::env::var("WGPU_BACKEND") {
+            crash_report::set_detail("WGPU_BACKEND", backend);
+        }
         Self(std::thread::spawn(move || {
             let chosen = backends_of(api);
             let first = create(&gpu_settings(chosen));
@@ -63,15 +68,28 @@ impl EarlyRenderer {
                     "GPU: {} ({:?}, created during the load)",
                     info.name, info.backend
                 );
+                crash_report::set_detail(
+                    "GPU",
+                    format!(
+                        "{} ({:?}, {:?}; driver {} {})",
+                        info.name, info.backend, info.device_type, info.driver, info.driver_info
+                    ),
+                );
                 RenderPlugin {
                     render_creation: RenderCreation::Manual(resources),
                     ..Default::default()
                 }
             }
-            _ => RenderPlugin {
-                render_creation: RenderCreation::Automatic(Box::new(auto_settings())),
-                ..Default::default()
-            },
+            _ => {
+                crash_report::set_detail(
+                    "GPU",
+                    "made by Bevy on Auto (the early device did not start)",
+                );
+                RenderPlugin {
+                    render_creation: RenderCreation::Automatic(Box::new(auto_settings())),
+                    ..Default::default()
+                }
+            }
         }
     }
 }

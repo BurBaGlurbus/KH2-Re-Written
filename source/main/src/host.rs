@@ -928,6 +928,7 @@ fn leave(world: &mut World) {
 /// The parts by program name (as `kh2fm <program>` names them).
 pub fn prepare(request: Request) -> Prepared {
     let Request { program, args } = request;
+    crash_report::set_detail("Part last loaded", format!("{program} {args:?}"));
     let text = |e: Box<dyn std::error::Error>| e.to_string();
     match program.as_str() {
         "title" => crate::title::prepare(args).map_err(text),

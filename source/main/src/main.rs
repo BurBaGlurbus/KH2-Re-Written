@@ -11,7 +11,10 @@
 //!
 //! A Windows-subsystem program, so no console window opens behind the
 //! launcher; output still reaches a pipe or redirect (the launcher reads
-//! its tests' output that way).
+//! its tests' output that way). A crash writes `crash log.txt` beside the
+//! executable and shows a dialog with its error code (`crash_report`);
+//! `KH2RW_CRASH_DIALOG=0` keeps the dialog away, `KH2RW_TEST_CRASH=panic`
+//! or `native` crashes on purpose.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use kh2rw::{
     cutscene, gummi_flight, image_inspector, launcher, model_inspector, sandbox, sephiroth,
@@ -66,15 +69,39 @@ fn run(program: &str, args: Vec<PathBuf>) -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    // Every run writes `crash log.txt` and shows the crash dialog when it
+    // crashes (`crash_report`). The commit comes from the build script's
+    // KH2RW_COMMIT; a plain `cargo build` records none.
+    crash_report::install(
+        crash_report::Build {
+            name: "KH2 Re:Written",
+            version: env!("CARGO_PKG_VERSION"),
+            commit: option_env!("KH2RW_COMMIT"),
+        },
+        Some(kh2rw::launcher::install::data_dir()),
+    );
     let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
-    if args.is_empty() {
-        kh2rw::load_timer::trace("process_start launcher");
-        return launcher::main();
+    // Captures, tours and the chain test run with nobody to click the dialog.
+    if kh2rw::host::unattended(&args)
+        || kh2rw::save_files::chain_test()
+        || std::env::var("KH2RW_CRASH_DIALOG").as_deref() == Ok("0")
+    {
+        crash_report::set_dialog(false);
     }
-    let program = args.remove(0);
-    kh2rw::load_timer::trace(&format!("process_start {}", program.to_string_lossy()));
-    if sandbox::take_flag(&mut args) {
-        sandbox::enable();
-    }
-    run(&program.to_string_lossy(), args)
+    let program = args.first().map(|p| p.to_string_lossy().into_owned());
+    crash_report::set_detail("Program", program.as_deref().unwrap_or("launcher"));
+    // A double-clicked launcher that fails has nowhere else to say so.
+    crash_report::run(program.is_none(), move || {
+        crash_report::test_crash_from_env();
+        if args.is_empty() {
+            kh2rw::load_timer::trace("process_start launcher");
+            return launcher::main();
+        }
+        let program = args.remove(0);
+        kh2rw::load_timer::trace(&format!("process_start {}", program.to_string_lossy()));
+        if sandbox::take_flag(&mut args) {
+            sandbox::enable();
+        }
+        run(&program.to_string_lossy(), args)
+    })
 }
