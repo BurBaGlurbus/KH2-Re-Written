@@ -68,10 +68,12 @@
 !/source/data/README.md
 !/source/audio/README.md
 !/source/visual/effect/README.md
-# Authored development image, title banner and project logo only.
+# Authored development image, title banner, project logo and the owner's
+# title art (T1284) only.
 !/source/main/assets/development-checker.bmp
 !/source/visual/assets/final-rewrite-text.png
 !/source/visual/assets/kingdom-hearts-final-rewrite-logo.png
+!/source/visual/assets/title-art-sunset-crab.png
 !/docs/**/*.md
 # The mod template (docs/mods.md): an authored mod.json and a generated logo;
 # and the mods folder's own note. Mods put in /mods/ stay out of Git.

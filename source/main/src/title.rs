@@ -1462,15 +1462,21 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
     source.verify_session()?;
     let l = &config.title;
     let mut menu = menu_screen::load(&source, &l.index, l.ordinal, l.name_hash)?;
-    // The owner's edits [rebuild addition]: a shorter copyright hold and the
-    // "Final Re:WRITE" banner.
+    // The owner's edits [rebuild addition]: a shorter copyright hold, the
+    // "Final Re:WRITE" banner and the owner's Sora and Roxas art.
     let copyright_cut = title_banner::shorten_copyright(&mut menu.layout);
     let banner = match menu.replacements.get_mut(title_banner::LOGO_IMAGE) {
         Some(Some(t)) => title_banner::final_rewrite_banner(t)?,
         _ => false,
     };
-    if !copyright_cut || !banner {
-        eprintln!("Title edits not applied: copyright cut {copyright_cut}, banner {banner}.");
+    let art = match menu.replacements.get_mut(title_banner::ART_IMAGE) {
+        Some(Some(t)) => title_banner::sunset_crab_art(t)?,
+        _ => false,
+    };
+    if !copyright_cut || !banner || !art {
+        eprintln!(
+            "Title edits not applied: copyright cut {copyright_cut}, banner {banner}, art {art}."
+        );
     }
     let mut banks = Banks::default();
     if let Some(l) = &config.system_sounds {

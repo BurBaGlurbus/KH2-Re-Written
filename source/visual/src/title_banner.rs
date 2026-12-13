@@ -9,6 +9,10 @@
 //!   `tools/Make-BannerText.ps1`) replaces the old text in title image 7.
 //!   The banner's ornaments move outward to fit it, and its end lines are
 //!   squeezed to keep their tapers.
+//! - The coloured picture of Sora and Roxas (title image 4) is the owner's
+//!   own art with a small crab on Sora's head
+//!   (`assets/title-art-sunset-crab.png`, lined up with the original
+//!   picture at 1024x1024 so it sits in the same place on the screen).
 use crate::menu_screen::Texture;
 use data::menu_layout::Layout;
 
@@ -64,6 +68,27 @@ pub fn shorten_copyright(layout: &mut Layout) -> bool {
 
 /// The new banner text, embedded in the binary.
 pub const BANNER_TEXT_PNG: &[u8] = include_bytes!("../assets/final-rewrite-text.png");
+
+/// The owner's art, embedded in the binary.
+pub const ART_PNG: &[u8] = include_bytes!("../assets/title-art-sunset-crab.png");
+
+/// Title image 4 (the coloured Sora and Roxas), as its 1024x1024 HD
+/// replacement.
+pub const ART_IMAGE: usize = 4;
+
+/// Puts the owner's art in place of the picture. False (and no change) for
+/// any other image size.
+pub fn sunset_crab_art(t: &mut Texture) -> Result<bool, image::ImageError> {
+    if t.size != LOGO_SIZE || t.rgba.len() != 1024 * 1024 * 4 {
+        return Ok(false);
+    }
+    let art = image::load_from_memory_with_format(ART_PNG, image::ImageFormat::Png)?.to_rgba8();
+    if [art.width(), art.height()] != LOGO_SIZE {
+        return Ok(false);
+    }
+    t.rgba = art.into_raw();
+    Ok(true)
+}
 
 /// Title image 7 (the logo parts), as its 1024x1024 HD replacement.
 pub const LOGO_IMAGE: usize = 7;
