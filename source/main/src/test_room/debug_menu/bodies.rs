@@ -38,15 +38,6 @@ pub fn form_of(game: &Game, record: &ObjectEntry) -> Option<u8> {
     (0..7u8).find(|&f| u32::from(d.src.form_objects[usize::from(f)]) == record.object_id)
 }
 
-/// What CAPTURE does with `record`, for the value column.
-pub fn capture_kind(game: &Game, record: &ObjectEntry) -> &'static str {
-    match form_of(game, record) {
-        Some(0) => "Sora",
-        Some(_) => "Form",
-        None => "Wear",
-    }
-}
-
 /// CAPTURE: Sora becomes `record`. A form's object changes into that form
 /// with a full gauge; base Sora's leaves any form and outfit; any other is
 /// worn in Sora's place.
@@ -93,51 +84,95 @@ pub fn befriend(game: &mut Game, character: u8, record: &ObjectEntry) -> String 
     format!("Loading {}", objects::label(record))
 }
 
-/// The CAPTURE page: every PLAYER object, what choosing it does.
-pub(super) fn capture_rows(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> Vec<Row> {
-    players(&gallery.source)
-        .into_iter()
-        .map(|(index, record)| Row {
-            label: text(&objects::label(record)),
-            value: text(&format!(
-                "{} {}",
-                objects::model(record),
-                capture_kind(game, record)
-            )),
-            action: Action::Capture(index),
-            enabled: game.drive.is_some(),
-        })
-        .collect()
+/// A party member's name for page titles: Donald and Goofy by name (their
+/// objentry character numbers), any other member plainly.
+pub(super) fn member_name(character: u8) -> &'static str {
+    match character {
+        2 => "Donald",
+        3 => "Goofy",
+        _ => "Party member",
+    }
 }
 
-/// The FRIEND page: the party members, each with the body worn.
-pub(super) fn friend_rows(game: &Game) -> Vec<Row> {
-    let list: Vec<Row> = members(game)
+/// A body's plain name: OpenKH's object list's, else its model code.
+pub(super) fn body_name(model: &str) -> String {
+    // OpenKH marks player objects "(P) "; every body here is one.
+    data::openkh_names::object_by_model(model).map_or_else(
+        || model.replace('_', " "),
+        |name| data::openkh_names::ascii(name.strip_prefix("(P) ").unwrap_or(name)),
+    )
+}
+
+/// One outfit's row (a member's needs that member in the room).
+fn outfit_row(game: &Game, outfit: &outfit::Outfit) -> Row {
+    let Some(d) = game.drive.as_ref() else {
+        return Row::new(&outfit.label, Action::Info, false);
+    };
+    let free = d.change.is_none();
+    let owner = outfit.group.member().map(|character| {
+        game.party
+            .iter()
+            .find(|m| m.kind.member.character == character)
+    });
+    let (worn, usable) = match owner {
+        None => (d.outfit == Some(outfit.object_id), free),
+        Some(None) => (false, false),
+        Some(Some(m)) => (m.kind.name == outfit.model, m.reload.is_none()),
+    };
+    Row::new(
+        &outfit.label,
+        Action::Outfit(Some(outfit.object_id)),
+        usable,
+    )
+    .value(if worn { "Worn" } else { "" })
+    .detail(outfit.model.clone())
+}
+
+/// Change Body: base Sora, every outfit by its world, then the other
+/// PLAYER objects (the original menu's CAPTURE) that are not outfits or
+/// Drive forms (forms have their own page).
+pub(super) fn sora_body_rows(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> Vec<Row> {
+    let Some(d) = game.drive.as_ref() else {
+        return vec![Row::new("Needs Sora's forms loaded", Action::Info, false)];
+    };
+    let free = d.change.is_none();
+    let mut list = vec![
+        Row::new("Default Sora", Action::Outfit(None), free).value(if d.outfit.is_none() {
+            "Worn"
+        } else {
+            ""
+        }),
+    ];
+    let mut heading = None;
+    for outfit in d.src.outfits.iter().filter(|o| o.group.member().is_none()) {
+        if heading != Some(outfit.group) {
+            heading = Some(outfit.group);
+            list.push(section(outfit.group.label()));
+        }
+        list.push(outfit_row(game, outfit));
+    }
+    let others: Vec<Row> = players(&gallery.source)
         .into_iter()
-        .map(|(character, body)| {
-            let label = data::openkh_names::object_by_model(body)
-                .map_or_else(|| body.to_owned(), data::openkh_names::ascii);
-            Row {
-                label: text(&label),
-                value: text(body),
-                action: Action::Page(Page::FriendBodies(character)),
-                enabled: true,
-            }
+        .filter(|(_, r)| form_of(game, r).is_none())
+        .filter(|(_, r)| !d.src.outfits.iter().any(|o| o.object_id == r.object_id))
+        .map(|(index, record)| {
+            let model = objects::model(record);
+            let worn = d.outfit == Some(record.object_id);
+            Row::new(&objects::label(record), Action::Capture(index), free)
+                .value(if worn { "Worn" } else { "" })
+                .detail(model)
         })
         .collect();
-    if list.is_empty() {
-        return vec![Row {
-            label: text("No party member in this room"),
-            value: Vec::new(),
-            action: Action::Info,
-            enabled: false,
-        }];
+    if !others.is_empty() {
+        list.push(section("Other player objects"));
+        list.extend(others);
     }
     list
 }
 
-/// The FRIEND objects member `character` can take the body of.
-pub(super) fn friend_body_rows(
+/// A party member's bodies: the member's outfits, then every party body
+/// the game has (the original menu's FRIEND) that is not one of them.
+pub(super) fn member_body_rows(
     character: u8,
     game: &Game,
     gallery: &enemy_gallery::EnemyGallery,
@@ -146,20 +181,41 @@ pub(super) fn friend_body_rows(
         .into_iter()
         .find(|&(c, _)| c == character)
         .map(|(_, body)| body);
-    friends(&gallery.source)
-        .into_iter()
-        .map(|(index, record)| {
-            let model = objects::model(record);
-            Row {
-                label: text(&objects::label(record)),
-                value: text(&if worn == Some(model.as_str()) {
-                    format!("{model} worn")
-                } else {
-                    model
-                }),
-                action: Action::Friend(character, index),
-                enabled: worn.is_some(),
-            }
+    let mut list = Vec::new();
+    let outfits: Vec<&outfit::Outfit> = game
+        .drive
+        .as_ref()
+        .map(|d| {
+            d.src
+                .outfits
+                .iter()
+                .filter(|o| o.group.member() == Some(character))
+                .collect()
         })
-        .collect()
+        .unwrap_or_default();
+    if !outfits.is_empty() {
+        list.push(section("Outfits"));
+        list.extend(outfits.iter().map(|o| outfit_row(game, o)));
+    }
+    list.push(section("Every party body"));
+    list.extend(
+        friends(&gallery.source)
+            .into_iter()
+            .filter(|(_, r)| {
+                let model = objects::model(r);
+                !outfits.iter().any(|o| o.model == model)
+            })
+            .map(|(index, record)| {
+                let model = objects::model(record);
+                let on = worn == Some(model.as_str());
+                Row::new(
+                    &objects::label(record),
+                    Action::Friend(character, index),
+                    worn.is_some(),
+                )
+                .value(if on { "Worn" } else { "" })
+                .detail(model)
+            }),
+    );
+    list
 }

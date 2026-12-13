@@ -17,7 +17,7 @@
 | Talk | F | Y |
 | Shortcuts | Hold Left Shift | LB |
 | Collision overlay | F1 | |
-| Debug options, summons and Scan | F3 | |
+| Debug menu (F2: its Help page) | F3 | Both sticks |
 | Leave the test | Esc | |
 
 The keyboard and mouse follow the PC version 1:1: its default bindings, or your own from the PC version's key
@@ -27,10 +27,15 @@ mouse-look (5 is the PC version's speed).
 
 In the launcher, F1 reopens the quick start guide.
 
-In the generated arena, F3 → Summon enemies → Summoned actors lets you enable
-AI and combat for ordinary Shadow, Dusk and Soldier. Other enemies currently
-support animation inspection. F3's Scan option toggles the learned ability;
-equipping it shows the selected enemy's live HP in the original Scan gauge at the
-top right. While locked on, the camera follows the original lock-on camera
+The debug menu (F3) is a window over the game: drag its title to move it, an
+edge or corner to resize it, and use its title bar buttons to minimize, fill the
+screen or close it. The game keeps running while it is open (Settings can make
+it pause). It opens on Quick, the rows pinned with a row's star or its
+right-click menu; Enemies spawns any enemy by name with one click, fighting where
+its AI is built (ordinary Shadow, Dusk and Soldier among them; others stand for
+animation inspection). Tools holds the cheats, game speed, freeze time, the free
+camera and the views; Tools → Enemy HP bars (Scan) shows the selected enemy's
+live HP in the original Scan gauge at the top right. Clicking outside the window
+gives the keys back to the game; clicking the window takes them again. While locked on, the camera follows the original lock-on camera
 (right stick still turns and zooms it). The lock-on reticle sprite is not drawn
 yet.

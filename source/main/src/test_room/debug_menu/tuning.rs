@@ -8,7 +8,7 @@ use super::super::room_state::Game;
 use player::{Params, growth, magic, targeting};
 
 /// One block of values.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Block {
     /// Sora's PRTY record.
     Prty,
@@ -96,13 +96,24 @@ const MAGI_INTEGERS: [u8; 2] = [25, 28];
 const MAGI_WORDS: u8 = 31;
 
 impl Block {
+    /// The file's own name for the block (03system `pref`), shown small.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Prty => "PRTY",
+            Self::Sstm => "SSTM",
+            Self::Plyr => "PLYR",
+            Self::Fmab(_) => "FMAB",
+            Self::Magi(_) => "MAGI",
+        }
+    }
+
     pub fn title(self) -> String {
         match self {
-            Self::Prty => "PRTY".into(),
-            Self::Sstm => "SSTM".into(),
-            Self::Plyr => "PLYR".into(),
-            Self::Fmab(level) => format!("FMAB Level {level}"),
-            Self::Magi(row) => format!("MAGI Row {row}"),
+            Self::Prty => "Sora's Movement".into(),
+            Self::Sstm => "Falling and Ledges".into(),
+            Self::Plyr => "Lock-on Targeting".into(),
+            Self::Fmab(level) => format!("Growth Level {level}"),
+            Self::Magi(row) => format!("Spell Record {row}"),
         }
     }
 
@@ -125,7 +136,7 @@ impl Block {
             Self::Sstm => SSTM.get(i).map(|f| f.0.into()),
             Self::Plyr => PLYR.get(i).map(|f| f.0.into()),
             Self::Fmab(_) => FMAB.get(i).map(|f| f.0.into()),
-            Self::Magi(_) => Some(format!("Word {index}")),
+            Self::Magi(_) => Some(format!("Value {index}")),
         }
         .unwrap_or_default()
     }

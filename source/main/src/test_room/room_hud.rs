@@ -1103,6 +1103,28 @@ pub fn hud_present(
     if hidden(mod_hud::OTHER) {
         draws.truncate(other_from);
     }
+    // [Rewrite debug] The debug menu's Hide the HUD leaves the menu and
+    // the position readout only.
+    if debug.hide_hud {
+        draws.clear();
+    }
+    if !debug.readout.is_empty()
+        && let Some((sheet, widths)) = menu_font.as_ref()
+    {
+        let font = field_command_menu::Font { widths, pad: 1 };
+        draws.push(Draw::Quads {
+            quads: field_command_menu::text_quads_sized(
+                &debug.readout,
+                // The top left corner of the screen.
+                [8. - visual::gauge::CANVAS_PAD, 4.],
+                [1.4, 1.4, 1.4, 1.],
+                &font,
+                10.,
+            ),
+            z: 0,
+            sheet: *sheet,
+        });
+    }
     // The debug menu (F3) draws over everything, also while it closes.
     if debug.visible()
         && let Some((sheet, widths)) = menu_font.as_ref()

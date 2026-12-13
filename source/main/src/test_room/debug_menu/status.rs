@@ -1,10 +1,7 @@
-//! STATUS, CONFIG and SYSTEM, after the original debug menu's pages of
-//! those names: Sora's numbers and place, the EDIT settings, and the game
-//! speed and play time.
-use super::super::camp_menu::CampRes;
+//! STATUS and SYSTEM, after the original debug menu's pages of those
+//! names: Sora's numbers and place, and the game speed and play time.
 use super::super::room_area::AreaRes;
 use super::super::room_state::Game;
-use super::config::Setting;
 use super::*;
 
 /// Game speeds SYSTEM offers, as `Time<Virtual>` relative speeds.
@@ -14,22 +11,8 @@ pub const NORMAL_SPEED: usize = 4;
 /// Play times SYSTEM offers, in hours and minutes.
 const PLAY_TIMES: [(u32, u32); 5] = [(0, 0), (1, 0), (10, 0), (50, 0), (99, 59)];
 
-fn info(label: &str, value: String) -> Row {
-    Row {
-        label: text(label),
-        value: text(&value),
-        action: Action::Info,
-        enabled: true,
-    }
-}
-
 fn row(label: &str, action: Action, enabled: bool) -> Row {
-    Row {
-        label: text(label),
-        value: Vec::new(),
-        action,
-        enabled,
-    }
+    Row::new(label, action, enabled)
 }
 
 pub(super) fn status_rows(menu: &DebugMenu, game: &Game, area: Option<&AreaRes>) -> Vec<Row> {
@@ -41,80 +24,56 @@ pub(super) fn status_rows(menu: &DebugMenu, game: &Game, area: Option<&AreaRes>)
         .and_then(|d| FORMS.iter().find(|&&(f, _)| f == d.form))
         .map_or("None", |&(_, name)| name);
     let motion = p.motion_id(&game.clips);
-    let motion = match crate::dev_names::motion(motion) {
-        Some(name) => format!("{motion} {name}"),
-        None => motion.to_string(),
-    };
+    let motion_name = crate::dev_names::motion(motion).map(str::to_owned);
     let [x, y, z] = p.position;
     let mut list = vec![
         section("Sora"),
-        info("HP", format!("{} / {}", v.hp, v.target.max_hp)),
-        info("MP", format!("{} / {}", p.mp.cur, p.mp.max)),
+        info("HP", &format!("{} / {}", v.hp, v.target.max_hp)),
+        info("MP", &format!("{} / {}", p.mp.cur, p.mp.max)),
         info(
             "Drive",
-            format!("{}.{:02} / {}", p.drive.level, p.drive.partial, p.drive.max),
+            &format!("{}.{:02} / {}", p.drive.level, p.drive.partial, p.drive.max),
         ),
-        info("Level", v.level.to_string()),
-        info("Form", form.into()),
-        info("Motion", motion),
-        info("Position", format!("{x:.0}, {y:.0}, {z:.0}")),
+        info("Level", &v.level.to_string()),
+        info("Form", form),
+        info(
+            "Animation",
+            &motion_name.clone().unwrap_or_else(|| motion.to_string()),
+        )
+        .detail(format!("motion {motion}")),
+        info("Position", &format!("{x:.0}, {y:.0}, {z:.0}")),
     ];
     if let Some(a) = area {
         let (w, n) = (a.current.world, a.current.area);
         let code = data::worlds::code_or_zz(w);
         let [map, btl, evt] = a.current.programs;
+        let place = a
+            .source
+            .place_name(w, n)
+            .map_or_else(|| format!("Room {n:02}"), |b| plain_name(b));
         list.extend([
             section("Place"),
-            info("Area", format!("{code}{n:02}")),
-            info("Programs", format!("map {map}  btl {btl}  evt {evt}")),
+            info("World", area::world_name(w)),
+            info("Room", &place).detail(format!("{code}{n:02}")),
+            info("Scripts", &format!("map {map}, battle {btl}, event {evt}")),
             info(
                 "Event jump",
                 crate::dev_names::jump(w, n, evt)
                     .or_else(|| crate::dev_names::jump(w, n, btl))
-                    .unwrap_or("-")
-                    .into(),
+                    .unwrap_or("-"),
             ),
         ]);
     }
-    list.push(info(
-        "Memory",
-        menu.memory
-            .map_or_else(|| "-".into(), |m| format!("{m:.2} GiB")),
-    ));
-    list
-}
-
-pub(super) fn config_rows(game: &Game) -> Vec<Row> {
-    let mut list = vec![section("EDIT")];
-    list.extend(Setting::ALL.iter().map(|&s| Row {
-        value: text(&s.value()),
-        ..row(s.label(), Action::Setting(s), true)
-    }));
     list.extend([
-        Row {
-            value: on_off(game.unattended.cheats.enemy_frozen),
-            ..row("Enemy AI off", Action::ToggleFreezeBattleTarget, true)
-        },
-        row("Growth at top level", Action::FreeAbility, true),
-        row("Reset EDIT", Action::ResetConfig, true),
+        section("Program"),
+        info(
+            "Memory",
+            &menu
+                .memory
+                .map_or_else(|| "-".into(), |m| format!("{m:.2} GiB")),
+        ),
     ]);
     list
-}
-
-pub(super) fn system_rows(menu: &DebugMenu, game: &Game) -> Vec<Row> {
-    let frames = game.save.play_frames(game.tick);
-    let minutes = frames / 3600;
-    vec![
-        section("SYSTEM"),
-        Row {
-            value: text(&format!("{}x", SPEEDS[menu.game_speed])),
-            ..row("Game speed", Action::GameSpeed, true)
-        },
-        Row {
-            value: text(&format!("{}:{:02}", minutes / 60, minutes % 60)),
-            ..row("Play time", Action::PlayTime, true)
-        },
-    ]
 }
 
 /// SYSTEM's Left/Right.
@@ -166,7 +125,7 @@ pub(super) fn bonus_title(id: u8) -> String {
 /// Donald or Goofy, named by its GET BONUS event; taken ones say so.
 pub(super) fn bonus_rows(game: &Game) -> Vec<Row> {
     let (Some(battle), Some(drive)) = (game.enemy.as_ref(), game.drive.as_ref()) else {
-        return vec![row("Needs a battle room", Action::Info, false)];
+        return vec![row("This room has no battle", Action::Info, false)];
     };
     let table = &drive.src.growth.bons;
     let count = table
@@ -182,37 +141,13 @@ pub(super) fn bonus_rows(game: &Game) -> Vec<Row> {
         .map(|id| {
             let name = data::openkh_names::bonus_event(id)
                 .map_or_else(|| format!("Bonus {id}"), data::openkh_names::ascii);
-            Row {
-                value: text(&if battle.bonus_taken.contains(&id) {
-                    format!("{id} taken")
+            row(&name, Action::Bonus(id), true)
+                .value(if battle.bonus_taken.contains(&id) {
+                    "Taken"
                 } else {
-                    id.to_string()
-                }),
-                ..row(&name, Action::Bonus(id), true)
-            }
+                    ""
+                })
+                .detail(format!("bonus {id}"))
         })
         .collect()
-}
-
-/// Free ability: the growth abilities at their top level, equipped.
-pub(super) fn free_ability(game: &mut Game, camp: Option<&mut CampRes>) -> String {
-    let record = &mut game.sora_record;
-    let mut given = 0;
-    for tiers in &record.ability_source.inventory.growth {
-        let Some(&top) = tiers.last() else { continue };
-        if let Some(slot) = record
-            .ability_slots
-            .iter_mut()
-            .find(|s| tiers.contains(&(**s & 0x7fff)))
-        {
-            *slot = 0x8000 | top;
-            given += 1;
-        }
-    }
-    if let Some(camp) = camp {
-        camp.ability_slots
-            .clone_from(&game.sora_record.ability_slots);
-    }
-    drive_room::rebuild_abilities(game, None);
-    format!("{given} growth abilities at their top level, equipped")
 }

@@ -17,6 +17,7 @@ pub enum Setting {
     InfiniteItems,
     Turbo,
     FreeAbility,
+    OneHit,
 }
 
 enum Store {
@@ -25,7 +26,7 @@ enum Store {
 }
 
 impl Setting {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::MoveSpeed,
         Self::PlayerDamage,
         Self::AllyDamage,
@@ -35,6 +36,7 @@ impl Setting {
         Self::InfiniteItems,
         Self::Turbo,
         Self::FreeAbility,
+        Self::OneHit,
     ];
 
     fn store(self) -> Store {
@@ -48,6 +50,7 @@ impl Setting {
             Self::InfiniteItems => Store::Switch(&dc::INFINITE_ITEMS),
             Self::Turbo => Store::Switch(&dc::TURBO),
             Self::FreeAbility => Store::Switch(&dc::FREE_ABILITY),
+            Self::OneHit => Store::Switch(&dc::ONE_HIT_KILLS),
         }
     }
 
@@ -58,10 +61,11 @@ impl Setting {
             Self::AllyDamage => "Party damage",
             Self::EnemyDamage => "Enemy damage",
             Self::ExpRate => "EXP rate",
-            Self::DriveAnyTime => "Drive any time",
+            Self::DriveAnyTime => "Infinite Drive",
             Self::InfiniteItems => "Infinite items",
             Self::Turbo => "Button turbo",
-            Self::FreeAbility => "Free ability",
+            Self::FreeAbility => "Free growth abilities",
+            Self::OneHit => "One-hit kills",
         }
     }
 
@@ -76,11 +80,16 @@ impl Setting {
             Self::AllyDamage => "Left/Right scale the damage Donald, Goofy and guests deal.",
             Self::EnemyDamage => "Left/Right scale the damage enemies deal to the party.",
             Self::ExpRate => "Left/Right scale the EXP a defeat gives.",
-            Self::DriveAnyTime => "Drive with no gauge and no party member needed.",
+            Self::DriveAnyTime => {
+                "The Drive gauge stays full, forms never run out, no party member needed."
+            }
             Self::InfiniteItems => "A used item stays in its slot.",
             Self::Turbo => "Holding the attack button keeps attacking.",
             Self::FreeAbility => {
                 "High Jump, Quick Run, Aerial Dodge and Glide at top level in every form, 0 AP."
+            }
+            Self::OneHit => {
+                "Sora's hits defeat any enemy at once (a scripted fight may still hold)."
             }
         }
     }

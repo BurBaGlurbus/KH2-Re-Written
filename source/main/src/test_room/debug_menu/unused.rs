@@ -126,3 +126,63 @@ pub fn bare_entry(model: &str, label: &str, available: bool) -> Entry {
         motions_available: false,
     }
 }
+
+/// The Unused page's Enter on model `index`: a Keyblade goes in Sora's
+/// hand (again: back to the equipped one), a body Outfits can wear is
+/// worn, anything else is spawned in front of Sora.
+pub(super) fn use_model(
+    index: u8,
+    game: &mut super::super::room_state::Game,
+    gallery: &mut super::super::enemy_gallery::EnemyGallery,
+) -> Option<String> {
+    use bevy::prelude::Vec3;
+    let &(model, label) = MODELS.get(usize::from(index))?;
+    if keyblade(model) {
+        let d = game.drive.as_mut()?;
+        let back = crate::keyblade_model::held().as_deref() == Some(model);
+        d.hold_keyblade((!back).then_some(model));
+        return Some(if back {
+            "Back to the equipped Keyblade".into()
+        } else {
+            format!("Sora holds {label}")
+        });
+    }
+    let worn = game
+        .drive
+        .as_ref()
+        .and_then(|d| d.src.outfits.iter().find(|o| o.model == model).cloned());
+    if let Some(o) = worn {
+        super::super::outfit::wear(game, &o);
+        return Some(format!("Wearing {label}"));
+    }
+    retry(model);
+    let record = super::objects::records(&gallery.source)
+        .iter()
+        .find(|r| super::objects::model(r) == model)
+        .cloned();
+    let entry = match record.map(|r| super::objects::entry_index(gallery, &r)) {
+        Some(Ok(entry)) => entry,
+        _ => match gallery
+            .catalog
+            .entries
+            .iter()
+            .position(|e| e.model_name == model && e.object_id == 0)
+        {
+            Some(entry) => entry,
+            None => {
+                let found = installed(&gallery.source)[usize::from(index)];
+                gallery
+                    .catalog
+                    .entries
+                    .push(bare_entry(model, label, found));
+                gallery.catalog.entries.len() - 1
+            }
+        },
+    };
+    let (from, yaw) = (
+        Vec3::from_array(game.sora.player.position),
+        game.sora.player.yaw,
+    );
+    super::objects::spawn(gallery, entry, 1, from, yaw);
+    Some(format!("Spawning {label}"))
+}

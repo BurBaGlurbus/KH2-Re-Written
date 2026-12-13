@@ -28,7 +28,18 @@ pub fn read_pad(
     if game.unattended.autoplay.is_some() {
         return;
     }
-    let (data, _, _) = input::read_devices(&keys, &mouse, 0., &pads, &controls);
+    // The debug menu's window takes the mouse's presses while the mouse is
+    // over it; while it (or its free camera) has the keys Sora stands.
+    let no_buttons = ButtonInput::<MouseButton>::default();
+    let mouse = if debug.takes_mouse() {
+        &no_buttons
+    } else {
+        &*mouse
+    };
+    let (mut data, _, _) = input::read_devices(&keys, mouse, 0., &pads, &controls);
+    if debug.holds_sora() {
+        data = controller::PadData::default();
+    }
     let menu = camp.is_some_and(|c| c.menu_up())
         || game_over.is_some_and(|g| g.menu_up())
         || game.menu_asks.menu_held
@@ -43,7 +54,7 @@ pub fn read_pad(
     game.input_queues
         .pad
         .update_raw(controller::raw(&data), mode, 1.);
-    if menu || debug.open {
+    if menu || debug.holds_sora() {
         return;
     }
     // [Rewrite debug] The debug menu's button turbo: a held attack button

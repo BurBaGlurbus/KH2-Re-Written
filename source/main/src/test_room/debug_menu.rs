@@ -1,29 +1,36 @@
 //! The test room's debug menu (F3, or both stick buttons on a controller;
-//! F2 opens it on Help), laid out after the original team's developer menu
-//! (the E3 2014 KH2FM+ demo's STATUS, CONFIG, MAPJUMP, LOCALSET, PROGRESS,
-//! SIGNAL, ITEM, MISSION, OBJENTRY and SYSTEM pages), with the rewrite's own
-//! pages folded in: Outfits and Crown under MAPJUMP, the cheats under
-//! CONFIG, the enemy gallery under OBJENTRY, and Unused, Tuning and Help.
-//! The editors take the developers' names from the install's `dbg/` files
-//! (`crate::dev_names`). A development aid, not part of the original game.
-//! It is drawn on the HUD canvas with the system font, in a blue panel
-//! styled after the game's menus, and plays the se000 menu sounds the pause
-//! menu uses. The field is paused while it is open.
+//! F2 opens it on Help): a window on the HUD canvas that can be moved,
+//! resized, minimized, filled to the screen and closed with the mouse,
+//! and driven with the keyboard or a controller. It opens on Quick, a page
+//! of pinned rows (any row with a star can be pinned there), and its tabs
+//! sort everything else by what it is for: Player, Party, Enemies, Items,
+//! Tools, World, Models, Settings and Help. The game keeps running while it
+//! is open (Settings can make it pause). A development aid, not part of
+//! the original game; the original team's developer menu (STATUS, CONFIG,
+//! MAPJUMP, LOCALSET, PROGRESS, SIGNAL, ITEM, MISSION, OBJENTRY) lives on
+//! in its pages, named from the install's `dbg/` files
+//! (`crate::dev_names`), with plain names where the game has them.
 //!
-//! Rows are grouped under section headings, every row has a one-line
-//! description at the bottom, and the footer lists the keys and buttons the
-//! page takes. Lists with many rows take typed letters as a search: only
-//! rows containing them stay. The enemy animation preview has its own tabs
-//! and keeps playing behind the menu.
+//! While the menu has the keyboard (it opens with it; a click outside the
+//! window gives it back to the game, a click on the window takes it again)
+//! the game takes no key or pad press; the mouse over the window never
+//! turns the camera or attacks.
 mod bodies;
 mod config;
+mod draw;
 mod field;
 mod objects;
+mod pages;
+mod prefs;
 mod status;
+mod tools;
 mod tuning;
 mod unused;
+mod window;
 
+pub use draw::{View, WHITE, draws};
 pub(crate) use field::story_jump;
+pub use tools::FreeCam;
 pub use unused::note_failed;
 
 use super::camp_load::ELEMENT_ITEMS;
@@ -33,23 +40,25 @@ use super::room_area::{AreaRes, Transition, start_area_job_with};
 use super::room_sound::Audio;
 use super::room_state::{Game, Hud};
 use super::{
-    Stage, drive_room, enemy_catalog, enemy_gallery, enemy_target, enemy_tour, extension, outfit,
-    prize_room, unlock_all, world_player_tour,
+    Stage, drive_room, enemy_catalog, enemy_gallery, enemy_target, enemy_tour, outfit, prize_room,
+    unlock_all, world_player_tour,
 };
 use crate::area;
 use bevy::ecs::system::SystemParam;
 use bevy::input::{
     ButtonState,
     keyboard::{Key, KeyboardInput},
+    mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
 };
 use bevy::prelude::*;
-use data::sprite_sequence;
+use bevy::window::{CursorIcon, PrimaryWindow, SystemCursorIcon};
 use player::forms;
+use prefs::Prefs;
 use std::sync::OnceLock;
 use visual::fade::Fade;
-use visual::gauge::Draw;
 use visual::pause_menu::{SOUND_CLOSE, SOUND_CURSOR, SOUND_DECIDE, SOUND_INVALID, SOUND_OPEN};
-use visual::{field_command_menu, pause_menu};
+use visual::{pause_menu, smoothing::TickClock};
+use window::{Button, Hit, Layout, RowPart};
 
 /// Effects the menu leaves switched on.
 #[derive(Clone, Copy, Debug, Default)]
@@ -60,89 +69,23 @@ pub struct Cheats {
     pub enemy_frozen: bool,
     /// The crown the Crown page picked, 0..=3; none follows the Proofs held.
     pub crown: Option<u8>,
+    /// Sora's MP stays full.
+    pub infinite_mp: bool,
 }
 
-/// One white texel, for the panel, the bars and the arrows.
-pub const WHITE: [u8; 4] = [255; 4];
-
-/// The HUD canvas in HUD units.
-const CANVAS: [f32; 2] = [512., 416.];
-/// The panel, and its title row, tab strip, list, description and key hint
-/// lines (HUD units).
-const BOX: [f32; 4] = [64., 20., 448., 394.];
-const MARGIN: f32 = 14.;
-const TITLE_Y: f32 = BOX[1] + 4.;
-const TITLE_HEIGHT: f32 = 22.;
-const STRIP_Y: f32 = BOX[1] + 30.;
-const BODY_Y: f32 = BOX[1] + 54.;
-const DESCRIPTION_Y: f32 = BOX[3] - 48.;
-const HINTS_Y: f32 = BOX[3] - 24.;
-/// Lines in the list area (header lines and rows together).
-const LINES: usize = 15;
-const ROW_HEIGHT: f32 = 17.;
-const TEXT_SIZE: f32 = 13.;
-const TITLE_SIZE: f32 = 16.;
-const SMALL_SIZE: f32 = 11.;
-/// Rows sit this far right of their section heading.
-const INDENT: f32 = 6.;
-/// Room right of the value column for the arrows.
-const ARROW_ROOM: f32 = 12.;
-const TAB_GAP: f32 = 16.;
-// The list fits between the tab strip and the description, and the panel
-// on the canvas.
-const _: () = assert!(
-    BODY_Y >= STRIP_Y + ROW_HEIGHT + 4.
-        && BODY_Y + LINES as f32 * ROW_HEIGHT <= DESCRIPTION_Y - 5.
-        && DESCRIPTION_Y + ROW_HEIGHT <= HINTS_Y
-        && HINTS_Y + ROW_HEIGHT <= BOX[3]
-        && BOX[2] <= CANVAS[0]
-        && BOX[3] <= CANVAS[1]
-);
-
-/// Panel colours. The game's menus are blue panels with a lighter edge and
-/// a bright cursor bar; these values were picked by eye to match that look
-/// (they are not read from the game's files).
-const PANEL_TOP: [f32; 4] = [0.10, 0.17, 0.38, 0.94];
-const PANEL_BOTTOM: [f32; 4] = [0.02, 0.04, 0.13, 0.94];
-const BAND_TOP: [f32; 4] = [0.30, 0.45, 0.85, 0.35];
-const BAND_BOTTOM: [f32; 4] = [0.10, 0.18, 0.45, 0.0];
-const BORDER: [f32; 4] = [0.55, 0.72, 1.0, 0.85];
-const RULE: [f32; 4] = [0.45, 0.62, 1.0, 0.55];
-const CURSOR_LEFT: [f32; 4] = [0.25, 0.50, 1.0, 0.60];
-const CURSOR_RIGHT: [f32; 4] = [0.15, 0.32, 0.90, 0.0];
-const CURSOR_EDGE: [f32; 4] = [0.88, 0.95, 1.0, 0.95];
-const TAB_TOP: [f32; 4] = [0.40, 0.62, 1.0, 0.75];
-const TAB_BOTTOM: [f32; 4] = [0.12, 0.26, 0.72, 0.75];
-/// Text colours multiply the system font's grey glyphs with 0x80 = 1.0, as
-/// the game's colour tables do. Rows, the cursor's row and unusable rows
-/// take the command menu's row and cursor text colours (0x140717d78,
-/// 0x140717da0: 0xb4, 0xe6, 0x64 and 0x96 per channel); the tinted lines
-/// are picked by eye.
-const TEXT: [f32; 4] = [1.406, 1.406, 1.406, 1.];
-const TEXT_CHOSEN: [f32; 4] = [1.797, 1.797, 1.797, 1.];
-const TEXT_DIM: [f32; 4] = [0.781, 0.781, 0.781, 1.];
-const TEXT_DIM_CHOSEN: [f32; 4] = [1.172, 1.172, 1.172, 1.];
-const VALUE: [f32; 4] = [1.15, 1.30, 1.60, 1.];
-const SECTION: [f32; 4] = [0.80, 1.10, 1.70, 1.];
-const TAB_DIM: [f32; 4] = [0.95, 1.05, 1.30, 1.];
-const INFO: [f32; 4] = [1.05, 1.30, 1.75, 1.];
-const SEARCH: [f32; 4] = [1.80, 1.60, 0.85, 1.];
-const DESCRIPTION: [f32; 4] = [1.50, 1.56, 1.70, 1.];
-const HINT: [f32; 4] = [0.95, 1.05, 1.25, 1.];
-/// The arrows and the scroll bar's thumb (plain, untextured quads).
-const MARK: [f32; 4] = [0.85, 0.92, 1.0, 1.];
-
-/// Motion, in seconds: opening and closing, a new page or tab sliding in,
-/// and the time constant with which the cursor and the tab bar follow.
-/// Chosen for a quick feel; the game's own menu timings were not measured.
-const OPEN_SECONDS: f32 = 0.12;
-const CLOSE_SECONDS: f32 = 0.08;
-const SLIDE_SECONDS: f32 = 0.12;
+/// Motion, in seconds: opening and closing, a page sliding in, and the
+/// time constants with which the cursor, the tab bar and the window's
+/// place follow. Chosen for a quick feel; the game's own menu timings were
+/// not measured.
+const OPEN_SECONDS: f32 = 0.14;
+const CLOSE_SECONDS: f32 = 0.10;
+const SLIDE_SECONDS: f32 = 0.13;
 const FOLLOW_SECONDS: f32 = 0.035;
-/// How far (HUD units) the panel slides in from the left, and a page from
-/// the side it comes from.
-const OPEN_DISTANCE: f32 = 16.;
-const SLIDE_DISTANCE: f32 = 18.;
+const RECT_SECONDS: f32 = 0.045;
+/// Two clicks this close (seconds) on the title bar fill or restore.
+const DOUBLE_CLICK: f64 = 0.35;
+/// A press on a Quick row that moves this far (layout units) drags it.
+const DRAG_START: f32 = 4.;
 
 /// Held arrows repeat after 18 ticks, then every 4 (ticks, so the repeat
 /// is as fast at any frame rate).
@@ -152,11 +95,13 @@ const REPEAT_EVERY: u32 = 4;
 const MAX_SPELL: u8 = 3;
 const MAX_STOCK: u8 = 99;
 /// Frames a result line replaces the description.
-const NOTICE_FRAMES: u32 = 120;
+const NOTICE_FRAMES: u32 = 150;
 /// Longest search the menu keeps.
 const MAX_SEARCH: usize = 24;
 /// A second of preview playback is this many field ticks.
 const TICKS_PER_SECOND: f32 = 60.;
+/// Wheel lines one notch scrolls.
+const WHEEL_ROWS: f32 = 3.;
 
 /// The first tier of each magic type, for a spell with no name in the text.
 const SPELLS: [&str; 6] = ["Fire", "Blizzard", "Thunder", "Cure", "Magnet", "Reflect"];
@@ -181,47 +126,63 @@ fn shifted<T: Copy + PartialEq>(all: &[T], at: T, by: i32) -> T {
     all[(index + by).rem_euclid(all.len() as i32) as usize]
 }
 
-/// The menu's own tabs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum HomeTab {
-    /// Restore, level, cheats, items, Drive forms, growth, outfits, and the
-    /// status and EDIT settings pages.
+/// The window's tabs, down its left side.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+enum Tab {
+    /// The pinned rows.
     #[default]
-    Sora,
-    /// The room's battle enemy, summoning, the object spawner, the unused
-    /// models and the summoned enemies.
+    Quick,
+    /// Sora: health, level, abilities, forms, body.
+    Player,
+    /// The party members' bodies and health.
+    Party,
+    /// Spawn any enemy by name; defeat, revive or remove them.
     Enemies,
-    /// The worlds with installed rooms, boss fights, event jumps, missions,
-    /// story flags and signals.
-    Warp,
-    /// Game speed, play time and the Tuning values.
-    System,
-    /// Controls, pages and hotkeys.
+    /// Every item by its name.
+    Items,
+    /// Cheats, time, camera, movement and views.
+    Tools,
+    /// Rooms, boss fights and the story.
+    World,
+    /// Objects of every kind and the unused models.
+    Models,
+    /// How the menu behaves.
+    Settings,
     Help,
 }
 
-impl HomeTab {
-    const ALL: [Self; 5] = [
-        Self::Sora,
+impl Tab {
+    const ALL: [Self; 10] = [
+        Self::Quick,
+        Self::Player,
+        Self::Party,
         Self::Enemies,
-        Self::Warp,
-        Self::System,
+        Self::Items,
+        Self::Tools,
+        Self::World,
+        Self::Models,
+        Self::Settings,
         Self::Help,
     ];
 
     fn label(self) -> &'static str {
         match self {
-            Self::Sora => "Sora",
+            Self::Quick => "Quick",
+            Self::Player => "Player",
+            Self::Party => "Party",
             Self::Enemies => "Enemies",
-            Self::Warp => "Warp",
-            Self::System => "System",
+            Self::Items => "Items",
+            Self::Tools => "Tools",
+            Self::World => "World",
+            Self::Models => "Models",
+            Self::Settings => "Settings",
             Self::Help => "Help",
         }
     }
 }
 
 /// The tabs of the enemy animation preview.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 enum PreviewTab {
     /// Play, pause, step, jump to a frame, loop and speed.
     #[default]
@@ -256,116 +217,61 @@ impl PreviewTab {
     }
 }
 
-/// The item groups of the ITEM page, after the original menu's categories:
-/// a label and the item table kinds (item +2) it holds.
-const ITEM_GROUPS: [(&str, &[u8]); 13] = [
-    ("BATTLE", &[0]),
-    ("CAMP", &[1]),
-    ("W_CHARACTER", &[2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]),
-    ("ARMOR", &[14]),
-    ("ACCESSORY", &[15]),
-    ("MIX", &[16]),
-    ("KEY", &[17]),
-    ("MAGIC", &[18]),
-    ("ABILITY", &[19]),
-    ("SUMMON", &[20]),
-    ("FORM", &[21]),
-    ("NAVIMAP", &[22]),
-    ("REPORT", &[23]),
-];
-
-/// The section heading of an item kind on a group's page (the weapon
-/// kinds are each one character's).
-fn kind_heading(kind: u8) -> &'static str {
-    match kind {
-        2 => "Sora",
-        3 => "Donald",
-        4 => "Goofy",
-        5 => "Mulan",
-        6 => "Auron",
-        7 => "Beast",
-        8 => "Jack Skellington",
-        9 => "Dummy weapons",
-        10 => "Riku",
-        11 => "Simba",
-        12 => "Jack Sparrow",
-        13 => "Tron",
-        _ => "",
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Page {
-    /// One of the menu's own tabs.
-    Home(HomeTab),
+    Tab(Tab),
     /// HP, MP, Drive, level, the motion playing, the place and memory
     /// (the original menu's STATUS).
     Status,
-    /// The original menu's EDIT settings: rates, speed, Drive, items, turbo.
-    Config,
+    /// Every bonus level of 00battle `bons`, named by OpenKH's GET BONUS
+    /// event list.
+    Bonuses,
+    /// Each spell's tier (its element item's level).
+    Magic,
+    Forms,
+    Growth,
+    /// Sora's bodies: every outfit and every other PLAYER object (the
+    /// original menu's CAPTURE).
+    Body,
+    /// The crown on Sora's model.
+    Crown,
+    /// The bodies party member `character` can take (the original menu's
+    /// FRIEND) and the member's outfits.
+    MemberBody(u8),
     /// One world's rooms.
     Rooms(u8),
     /// The sandbox's boss fights (`crate::sandbox::BOSSES`).
     Bosses,
     /// The worlds with event jumps (`dbg/localset-<world>.bin`).
     LocalWorlds,
-    /// One world's event jumps.
     LocalSet(u8),
     /// The worlds with named story flags (`dbg/progress-<world>.dbg`).
     ProgressWorlds,
-    /// One world's story flags.
     Progress(u8),
     /// The mission signals (`dbg/signal.bin`).
     Signals,
-    /// The item categories of the original menu.
-    ItemMenu,
-    /// One category's items (an index into `ITEM_GROUPS`), or every item.
-    Items(Option<u8>),
-    /// Each spell's tier (its element item's level).
-    Magic,
-    Forms,
-    Growth,
     /// The worlds with missions (`dbg/mission-<world>.dbg`).
     MissionWorlds,
     Missions(u8),
+    /// The story walk's parts (`area::story_chain`).
+    StoryParts,
+    StoryPart(u16),
     /// Objentry records of one type (`objects::ALL`: every type).
     Objects(u8),
-    Roster(enemy_catalog::Category),
-    /// The summoned enemies.
-    Actors,
-    /// The animation preview of the selected summoned enemy.
-    Preview(PreviewTab),
-    /// Every body of Sora and Roxas.
-    Outfits,
-    /// The crown on Sora's model.
-    Crown,
     /// The install's unused models (`unused.rs`).
     Unused,
+    /// The spawned enemies and objects.
+    Actors,
+    /// The animation preview of the selected spawned enemy.
+    Preview(PreviewTab),
     /// The live 03system pref values (`tuning.rs`).
     Tuning,
-    /// One block's values.
     Tune(tuning::Block),
-    /// Every bonus level of 00battle `bons`, named by OpenKH's GET BONUS
-    /// event list.
-    Bonuses,
-    /// The items that show icon `n` (03system ITEM +0x17, OpenKH's names).
-    IconItems(u8),
-    /// The PLAYER objects (the original menu's CAPTURE).
-    Capture,
-    /// The party members (the original menu's FRIEND).
-    Friends,
-    /// The FRIEND objects party member `character` can take the body of.
-    FriendBodies(u8),
-    /// The story walk's parts (`area::story_chain`): runs of steps in one
-    /// world.
-    StoryParts,
-    /// One part's steps (its index in `field::story_parts`).
-    StoryPart(u16),
 }
 
 impl Default for Page {
     fn default() -> Self {
-        Self::Home(HomeTab::default())
+        Self::Tab(Tab::default())
     }
 }
 
@@ -374,12 +280,11 @@ impl Page {
     fn searchable(self) -> bool {
         matches!(
             self,
-            Self::Items(_)
-                | Self::Outfits
-                | Self::Roster(_)
+            Self::Tab(Tab::Enemies | Tab::Items | Tab::World | Tab::Tools)
+                | Self::Body
+                | Self::MemberBody(_)
                 | Self::Actors
                 | Self::Preview(PreviewTab::Motions | PreviewTab::Actions)
-                | Self::Home(HomeTab::Warp)
                 | Self::Rooms(_)
                 | Self::Bosses
                 | Self::LocalSet(_)
@@ -390,81 +295,44 @@ impl Page {
                 | Self::Unused
                 | Self::Tuning
                 | Self::Bonuses
-                | Self::IconItems(_)
-                | Self::Capture
-                | Self::FriendBodies(_)
                 | Self::StoryPart(_)
         )
     }
 
-    /// Lines above the rows: two about the playing motion on the preview,
-    /// and the search line on searchable pages.
-    fn header_lines(self) -> usize {
-        let preview = if matches!(self, Self::Preview(_)) {
+    /// Lines about the playing motion above the preview's rows.
+    fn info_lines(self) -> usize {
+        if matches!(self, Self::Preview(_)) {
             2
         } else {
             0
-        };
-        preview + usize::from(self.searchable())
-    }
-
-    fn visible_rows(self) -> usize {
-        LINES - self.header_lines()
-    }
-
-    /// The tab labels of the strip, and the open one's place.
-    fn tabs(self) -> Option<(Vec<&'static str>, usize)> {
-        match self {
-            Self::Home(tab) => Some((
-                HomeTab::ALL.iter().map(|t| t.label()).collect(),
-                place(&HomeTab::ALL, tab),
-            )),
-            Self::Preview(tab) => Some((
-                PreviewTab::ALL.iter().map(|t| t.label()).collect(),
-                place(&PreviewTab::ALL, tab),
-            )),
-            _ => None,
         }
     }
 
-    /// The page `by` tabs along, on a page with tabs.
-    fn next_tab(self, by: i32) -> Option<Self> {
-        match self {
-            Self::Home(tab) => Some(Self::Home(shifted(&HomeTab::ALL, tab, by))),
-            Self::Preview(tab) => Some(Self::Preview(shifted(&PreviewTab::ALL, tab, by))),
-            _ => None,
+    /// The tab the page belongs to.
+    fn tab(self) -> Tab {
+        let mut at = self;
+        while let Some(up) = at.parent() {
+            at = up;
+        }
+        match at {
+            Self::Tab(t) => t,
+            _ => Tab::Quick,
         }
     }
 
-    /// Whether `self` and `other` share a tab strip.
-    fn same_strip(self, other: Self) -> bool {
-        matches!(
-            (self, other),
-            (Self::Home(_), Self::Home(_)) | (Self::Preview(_), Self::Preview(_))
-        )
-    }
-
-    /// The page Back returns to; none on the menu's own tabs (Back closes).
+    /// The page Back returns to; none on the tabs (Back closes).
     fn parent(self) -> Option<Self> {
         Some(match self {
-            Self::Home(_) => return None,
+            Self::Tab(_) => return None,
             Self::Status
-            | Self::Config
-            | Self::ItemMenu
-            | Self::Items(None)
+            | Self::Bonuses
             | Self::Magic
             | Self::Forms
             | Self::Growth
-            | Self::Outfits
-            | Self::Crown
-            | Self::Bonuses
-            | Self::Capture
-            | Self::Friends => Self::Home(HomeTab::Sora),
-            Self::Items(Some(_)) | Self::IconItems(_) => Self::ItemMenu,
-            Self::FriendBodies(_) => Self::Friends,
-            Self::Objects(_) | Self::Roster(_) | Self::Actors | Self::Unused => {
-                Self::Home(HomeTab::Enemies)
-            }
+            | Self::Body
+            | Self::Crown => Self::Tab(Tab::Player),
+            Self::MemberBody(_) => Self::Tab(Tab::Party),
+            Self::Actors => Self::Tab(Tab::Enemies),
             Self::Preview(_) => Self::Actors,
             Self::Rooms(_)
             | Self::Bosses
@@ -472,12 +340,13 @@ impl Page {
             | Self::ProgressWorlds
             | Self::Signals
             | Self::MissionWorlds
-            | Self::StoryParts => Self::Home(HomeTab::Warp),
+            | Self::StoryParts => Self::Tab(Tab::World),
             Self::StoryPart(_) => Self::StoryParts,
             Self::LocalSet(_) => Self::LocalWorlds,
             Self::Progress(_) => Self::ProgressWorlds,
             Self::Missions(_) => Self::MissionWorlds,
-            Self::Tuning => Self::Home(HomeTab::System),
+            Self::Objects(_) | Self::Unused => Self::Tab(Tab::Models),
+            Self::Tuning => Self::Tab(Tab::Tools),
             Self::Tune(_) => Self::Tuning,
         })
     }
@@ -485,9 +354,9 @@ impl Page {
     fn title(self) -> String {
         let world = |w: u8| area::world_name(w).to_string();
         match self {
-            Self::Home(_) => "Debug Menu".into(),
+            Self::Tab(Tab::Quick) => "Quick".into(),
+            Self::Tab(t) => t.label().into(),
             Self::Status => "Status".into(),
-            Self::Config => "Edit Settings".into(),
             Self::Rooms(w) => world(w),
             Self::Bosses => "Boss Fights".into(),
             Self::LocalWorlds => "Event Jumps".into(),
@@ -495,106 +364,101 @@ impl Page {
             Self::ProgressWorlds => "Story Flags".into(),
             Self::Progress(w) => world(w),
             Self::Signals => "Mission Signals".into(),
-            Self::ItemMenu => "Item Categories".into(),
-            Self::Items(None) => "Items".into(),
-            Self::Items(Some(g)) => ITEM_GROUPS[usize::from(g) % ITEM_GROUPS.len()].0.into(),
             Self::Magic => "Magic".into(),
-            Self::Forms => "Drive Form".into(),
+            Self::Forms => "Drive Forms".into(),
             Self::Growth => "Growth Abilities".into(),
             Self::MissionWorlds => "Missions".into(),
             Self::Missions(w) => world(w),
-            Self::Objects(t) => format!("Spawn {}", objects::type_name(t)),
-            Self::Roster(category) => format!("Summon {}", category.label()),
-            Self::Actors => "Summoned Enemies".into(),
-            Self::Preview(_) => "Enemy Preview".into(),
-            Self::Outfits => "Outfits".into(),
+            Self::Objects(t) => objects::type_name(t).into(),
+            Self::Actors => "Spawned".into(),
+            Self::Preview(_) => "Inspector".into(),
+            Self::Body => "Change Body".into(),
             Self::Crown => "Crown".into(),
             Self::Unused => "Unused Models".into(),
-            Self::Tuning => "Tuning".into(),
+            Self::Tuning => "Game Values".into(),
             Self::Tune(block) => block.title(),
             Self::Bonuses => "Bonus Levels".into(),
             Self::StoryParts => "Story Chain".into(),
             Self::StoryPart(p) => field::story_part_title(p),
-            Self::IconItems(icon) => data::openkh_names::icon(icon)
-                .map_or_else(|| format!("Icon {icon}"), data::openkh_names::ascii),
-            Self::Capture => "Capture".into(),
-            Self::Friends => "Friend".into(),
-            Self::FriendBodies(_) => "Friend Body".into(),
+            Self::MemberBody(c) => format!("{}'s Body", bodies::member_name(c)),
         }
     }
 
-    /// Where the page sits, for pages with no tab strip: its tab, then the
-    /// pages between.
+    /// Where the page sits: its tab, then the pages between.
     fn path(self) -> String {
-        if matches!(self, Self::Home(_) | Self::Preview(_)) {
-            return String::new();
-        }
         let mut parts = vec![self.title()];
         let mut at = self;
         while let Some(up) = at.parent() {
-            match up {
-                Self::Home(tab) => {
-                    parts.push(tab.label().into());
-                    break;
-                }
-                _ => parts.push(up.title()),
-            }
+            parts.push(up.title());
             at = up;
         }
         parts.reverse();
-        parts.join(" / ")
+        parts.join(" > ")
     }
 
-    /// The keys and buttons the page takes.
+    /// The keys the page takes (the mouse works everywhere).
     fn hints(self) -> &'static str {
         match self {
-            Self::Home(HomeTab::Help) => "Up/Down scroll   Tab, LB/RB tabs   Esc/B close",
-            Self::Home(HomeTab::Warp) => {
-                "Enter/A open   type to search   Tab, LB/RB tabs   Esc/B close"
-            }
-            Self::Home(HomeTab::System) => {
-                "Left/Right change   Enter/A open   Tab, LB/RB tabs   Esc/B close"
-            }
-            Self::Home(_) => "Enter/A select   Tab, LB/RB tabs   Esc/B close   F2 help",
-            Self::Status => "Esc/B back",
-            Self::Config => "Left/Right change   Enter/A select   Esc/B back",
-            Self::ItemMenu => "Enter/A open   Esc/B back",
-            Self::LocalWorlds | Self::ProgressWorlds | Self::MissionWorlds => {
-                "Enter/A open   Esc/B back"
-            }
-            Self::Items(_) => "Left/Right change   type to search   Esc/B back",
-            Self::Magic => "Left/Right change tier   Esc/B back",
-            Self::Forms => "Enter/A change form   Esc/B back",
-            Self::Growth => "Left/Right change level   Esc/B back",
-            Self::Outfits => "Enter/A wear   type to search   Esc/B back",
-            Self::Crown => "Enter/A choose   Left/Right change count   Esc/B back",
-            Self::Roster(_) => "Enter/A summon   type to search   Esc/B back",
-            Self::Objects(_) => "Enter/A spawn   type to search   Esc/B back",
-            Self::Unused => "Enter/A wear or spawn   type to search   Esc/B back",
-            Self::Actors => "Enter/A preview   type to search   Esc/B back",
-            Self::Preview(PreviewTab::Motions | PreviewTab::Actions) => {
-                "Enter/A play   type to search   Tab, LB/RB tabs   Esc/B back"
-            }
-            Self::Preview(PreviewTab::Playback) => {
-                "Enter/A use   Left/Right change   Tab, LB/RB tabs   F3 hide"
-            }
-            Self::Preview(_) => "Enter/A use   Tab, LB/RB tabs   Esc/B back   F3 hide",
-            Self::Rooms(_) | Self::Bosses | Self::LocalSet(_) | Self::Missions(_) => {
-                "Enter/A warp   type to search   Esc/B back"
-            }
-            Self::Progress(_) => "Enter/A set or clear   type to search   Esc/B back",
-            Self::Signals => "Enter/A send   type to search   Esc/B back",
-            Self::Tuning => "Enter/A open   type to search   Esc/B back",
-            Self::Tune(_) => "Left/Right nudge   Esc/B back",
-            Self::Bonuses => "Enter/A take   type to search   Esc/B back",
-            Self::StoryParts => "Enter/A open   Esc/B back",
-            Self::StoryPart(_) => "Enter/A play from here   type to search   Esc/B back",
-            Self::IconItems(_) => "Left/Right change   type to search   Esc/B back",
-            Self::Capture => "Enter/A become   type to search   Esc/B back",
-            Self::Friends => "Enter/A open   Esc/B back",
-            Self::FriendBodies(_) => "Enter/A wear   type to search   Esc/B back",
+            Self::Tab(Tab::Quick) => "Enter use   Ctrl+Up/Down reorder   Del unpin   F3 close",
+            Self::Tab(Tab::Help) => "Up/Down scroll   Tab next tab   F3 close",
+            Self::Tab(_) => "Enter use   Left/Right change   Ctrl+P pin   Tab next tab",
+            Self::Preview(_) => "Enter use   Left/Right change   Tab next tab   Esc back",
+            _ => "Enter use   Left/Right change   Ctrl+P pin   Esc back",
         }
     }
+
+    /// The simple pages a pin can open, by their debug text.
+    fn from_key(key: &str) -> Option<Self> {
+        const SIMPLE: [Page; 13] = [
+            Page::Status,
+            Page::Bonuses,
+            Page::Magic,
+            Page::Forms,
+            Page::Growth,
+            Page::Body,
+            Page::Crown,
+            Page::Bosses,
+            Page::Unused,
+            Page::Actors,
+            Page::StoryParts,
+            Page::Tuning,
+            Page::Signals,
+        ];
+        if let Some(p) = SIMPLE.into_iter().find(|p| format!("{p:?}") == key) {
+            return Some(p);
+        }
+        let n = numbers(key);
+        match key.split('(').next()? {
+            "Rooms" => Some(Self::Rooms(u8::try_from(*n.first()?).ok()?)),
+            "Tab" => Tab::ALL
+                .into_iter()
+                .find(|t| format!("Tab({t:?})") == key)
+                .map(Self::Tab),
+            _ => None,
+        }
+    }
+}
+
+/// The settings rows of the Settings tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PrefRow {
+    PauseGame,
+    Opacity,
+    Scale,
+    Remember,
+    OpenLast,
+    Sounds,
+}
+
+impl PrefRow {
+    const ALL: [Self; 6] = [
+        Self::PauseGame,
+        Self::Opacity,
+        Self::Scale,
+        Self::Remember,
+        Self::OpenLast,
+        Self::Sounds,
+    ];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -605,16 +469,29 @@ enum Action {
     /// A row that only shows a value.
     Info,
     Restore,
+    RestoreParty,
     KnockOut,
     LevelUp,
     PuzzlePieces,
     UnlockAll,
     BonusLevel,
+    /// Takes bonus level `id` (00battle `bons`).
+    Bonus(u8),
     ToggleInvincible,
+    ToggleInfiniteMp,
     ToggleScan,
-    DefeatBattleTarget,
-    RespawnBattleTarget,
-    ToggleFreezeBattleTarget,
+    ToggleFreeze,
+    /// Every enemy that fights, and the room's own, is defeated.
+    DefeatAll,
+    /// Every defeated enemy stands again.
+    ReviveAll,
+    ClearActors,
+    /// The last enemy spawned, again.
+    SpawnAgain,
+    /// Spawns catalog entry `index` in front of Sora, fighting.
+    Spawn(usize),
+    /// How many a spawn places.
+    SpawnCount,
     FillItems,
     Item(u16),
     /// A spell's tier, by magic type (its element item's level).
@@ -625,7 +502,10 @@ enum Action {
     Outfit(Option<u32>),
     /// Shows this crown, 0..=3; none follows the Proofs held.
     Crown(Option<u8>),
-    Summon(usize),
+    /// Becomes objentry record `index` (a PLAYER object).
+    Capture(u16),
+    /// Party member `character` takes objentry record `index`'s body.
+    Friend(u8, u16),
     SelectActor(u64),
     /// Plays the motion at this index in the enemy's motion list.
     PlayMotion(usize),
@@ -645,21 +525,24 @@ enum Action {
     ToggleRootMotion,
     ToggleSkeleton,
     ToggleHideModel,
+    RemoveActor,
     ToggleCollisionOverlay,
     TogglePerfOverlay,
+    ToggleHideHud,
+    ToggleReadout,
     /// An extension's row (`extension.rs`).
     Extra {
         id: u8,
         steps: bool,
         help: &'static str,
     },
-    RemoveActor,
-    ClearActors,
     Warp(u8, u8),
     /// A fight of `crate::sandbox::bosses()`, by index.
     BossWarp(usize),
     /// The current room becomes its world's launcher start.
     SaveStart,
+    /// The current room from its entrance again.
+    ReloadRoom,
     /// Event jump `index` of a world's localset file.
     LocalJump(u8, u16),
     /// Sets or clears a story flag.
@@ -670,36 +553,193 @@ enum Action {
     MissionJump(u8, u16),
     /// Step `index` of the story walk (`area::story_chain`).
     StoryHop(u16),
-    /// How many objects a spawn places.
-    SpawnCount,
-    /// Spawns objentry record `index` (of `DebugMenu::objects`).
+    /// Spawns objentry record `index` (of `objects::records`).
     SpawnObject(u16),
     /// Unused model `index` (`unused::MODELS`).
     Unused(u8),
-    /// A CONFIG setting.
+    /// A cheat setting kept in `player::debug_config`.
     Setting(config::Setting),
-    /// The hidden growth abilities at their highest level, equipped.
-    FreeAbility,
-    ResetConfig,
+    /// Every tool back to the game's behaviour.
+    ResetTools,
     GameSpeed,
+    FreezeTime,
+    /// One field tick while time is frozen.
+    StepTime,
     PlayTime,
-    /// A Tuning value.
+    ToggleFreeCamera,
+    TeleportToCamera,
+    CameraFov,
+    JumpHeight,
+    /// A game value (`tuning.rs`).
     Tune(tuning::Field),
-    /// Every Tuning value back to the game's.
+    /// Every game value back to what the files hold.
     ResetTuning,
-    /// Takes bonus level `id` (00battle `bons`).
-    Bonus(u8),
-    /// Becomes objentry record `index` (a PLAYER object).
-    Capture(u16),
-    /// Party member `character` takes objentry record `index`'s body.
-    Friend(u8, u16),
+    Pref(PrefRow),
+    ResetWindow,
+    DefaultPins,
+    ClearPins,
+}
+
+/// The actions with no data a pin can name.
+const PLAIN_ACTIONS: [Action; 40] = [
+    Action::Restore,
+    Action::RestoreParty,
+    Action::KnockOut,
+    Action::LevelUp,
+    Action::PuzzlePieces,
+    Action::UnlockAll,
+    Action::BonusLevel,
+    Action::ToggleInvincible,
+    Action::ToggleInfiniteMp,
+    Action::ToggleScan,
+    Action::ToggleFreeze,
+    Action::DefeatAll,
+    Action::ReviveAll,
+    Action::ClearActors,
+    Action::SpawnAgain,
+    Action::SpawnCount,
+    Action::FillItems,
+    Action::ToggleCollisionOverlay,
+    Action::TogglePerfOverlay,
+    Action::ToggleHideHud,
+    Action::ToggleReadout,
+    Action::SaveStart,
+    Action::ReloadRoom,
+    Action::ResetTools,
+    Action::GameSpeed,
+    Action::FreezeTime,
+    Action::StepTime,
+    Action::PlayTime,
+    Action::ToggleFreeCamera,
+    Action::TeleportToCamera,
+    Action::CameraFov,
+    Action::JumpHeight,
+    Action::ResetTuning,
+    Action::ResetWindow,
+    Action::Crown(None),
+    Action::Outfit(None),
+    Action::Form(0),
+    Action::DefaultPins,
+    Action::ClearPins,
+    Action::Section,
+];
+
+/// The integers in `s`, in order.
+fn numbers(s: &str) -> Vec<i64> {
+    s.split(|c: char| !(c.is_ascii_digit() || c == '-'))
+        .filter_map(|t| t.parse().ok())
+        .collect()
 }
 
 impl Action {
+    /// The text a pin keeps (the action's debug text).
+    fn key(self) -> String {
+        format!("{self:?}")
+    }
+
+    /// The action a pin's text names, if a pin can name it.
+    fn from_key(key: &str) -> Option<Self> {
+        if let Some(a) = PLAIN_ACTIONS
+            .into_iter()
+            .find(|a| *a != Self::Section && a.key() == key)
+        {
+            return Some(a);
+        }
+        let (name, rest) = key.split_once('(')?;
+        let inner = rest.strip_suffix(')')?;
+        let n = numbers(inner);
+        let first = || n.first().copied();
+        Some(match name {
+            "Setting" => Self::Setting(
+                config::Setting::ALL
+                    .into_iter()
+                    .find(|s| format!("{s:?}") == inner)?,
+            ),
+            "Pref" => Self::Pref(
+                PrefRow::ALL
+                    .into_iter()
+                    .find(|p| format!("{p:?}") == inner)?,
+            ),
+            "Page" => Self::Page(Page::from_key(inner)?),
+            "Item" => Self::Item(u16::try_from(first()?).ok()?),
+            "Spawn" => Self::Spawn(usize::try_from(first()?).ok()?),
+            "Spell" => Self::Spell(u8::try_from(first()?).ok()?),
+            "Form" => Self::Form(u8::try_from(first()?).ok()?),
+            "Bonus" => Self::Bonus(u8::try_from(first()?).ok()?),
+            "BossWarp" => Self::BossWarp(usize::try_from(first()?).ok()?),
+            "Unused" => Self::Unused(u8::try_from(first()?).ok()?),
+            "Warp" if n.len() == 2 => {
+                Self::Warp(u8::try_from(n[0]).ok()?, u8::try_from(n[1]).ok()?)
+            }
+            "Crown" if inner.starts_with("Some") => Self::Crown(Some(u8::try_from(first()?).ok()?)),
+            _ => return None,
+        })
+    }
+
+    /// Whether the row can go on the Quick page.
+    fn pinnable(self) -> bool {
+        Self::from_key(&self.key()) == Some(self) && self.home().is_some()
+    }
+
+    /// The page whose rows hold this action (a pin's row is that row).
+    fn home(self) -> Option<Page> {
+        use Tab::*;
+        Some(match self {
+            Self::Restore
+            | Self::KnockOut
+            | Self::LevelUp
+            | Self::BonusLevel
+            | Self::PuzzlePieces
+            | Self::UnlockAll => Page::Tab(Player),
+            Self::RestoreParty => Page::Tab(Party),
+            Self::ToggleInvincible
+            | Self::ToggleInfiniteMp
+            | Self::ToggleScan
+            | Self::ToggleFreeze
+            | Self::Setting(_)
+            | Self::ResetTools
+            | Self::GameSpeed
+            | Self::FreezeTime
+            | Self::StepTime
+            | Self::PlayTime
+            | Self::ToggleFreeCamera
+            | Self::TeleportToCamera
+            | Self::CameraFov
+            | Self::JumpHeight
+            | Self::ToggleCollisionOverlay
+            | Self::TogglePerfOverlay
+            | Self::ToggleHideHud
+            | Self::ToggleReadout => Page::Tab(Tools),
+            Self::DefeatAll
+            | Self::ReviveAll
+            | Self::ClearActors
+            | Self::SpawnAgain
+            | Self::Spawn(_)
+            | Self::SpawnCount => Page::Tab(Enemies),
+            Self::FillItems | Self::Item(_) => Page::Tab(Items),
+            Self::Spell(_) => Page::Magic,
+            Self::Form(_) => Page::Forms,
+            Self::Bonus(_) => Page::Bonuses,
+            Self::Outfit(_) | Self::Capture(_) => Page::Body,
+            Self::Crown(_) => Page::Crown,
+            Self::Warp(w, _) => Page::Rooms(w),
+            Self::BossWarp(_) => Page::Bosses,
+            Self::SaveStart | Self::ReloadRoom => Page::Tab(World),
+            Self::Unused(_) => Page::Unused,
+            Self::ResetTuning => Page::Tuning,
+            Self::Pref(_) | Self::ResetWindow | Self::DefaultPins | Self::ClearPins => {
+                Page::Tab(Settings)
+            }
+            Self::Page(p) => p.parent()?,
+            _ => return None,
+        })
+    }
+
     /// Whether Left and Right change this row's value.
     fn adjustable(self) -> bool {
         match self {
             Self::Setting(s) => s.adjustable(),
+            Self::Pref(p) => matches!(p, PrefRow::Opacity | PrefRow::Scale),
             Self::Item(_)
             | Self::Spell(_)
             | Self::Growth(_)
@@ -708,10 +748,31 @@ impl Action {
             | Self::SpawnCount
             | Self::GameSpeed
             | Self::PlayTime
+            | Self::CameraFov
+            | Self::JumpHeight
             | Self::Tune(_)
             | Self::Extra { steps: true, .. } => true,
             _ => false,
         }
+    }
+
+    /// Whether the action plays out on the field (a warp, a form change, a
+    /// body to load), which a paused field would hold.
+    fn needs_field(self) -> bool {
+        matches!(
+            self,
+            Self::Warp(..)
+                | Self::BossWarp(_)
+                | Self::ReloadRoom
+                | Self::LocalJump(..)
+                | Self::MissionJump(..)
+                | Self::StoryHop(_)
+                | Self::Form(_)
+                | Self::Outfit(_)
+                | Self::Capture(_)
+                | Self::Friend(..)
+                | Self::KnockOut
+        )
     }
 
     /// Whether the row opens another page.
@@ -721,80 +782,70 @@ impl Action {
 
     /// The row's line in the description bar.
     fn describe(self) -> &'static str {
-        use enemy_catalog::Category;
         match self {
             Self::Section | Self::Info => "",
             Self::Page(page) => match page {
+                Page::Tab(_) => "",
                 Page::Status => "Sora's gauges, the motion playing, the place and memory.",
-                Page::Config => {
-                    "Damage and EXP rates, speed, Drive any time, items, turbo, Free ability."
-                }
+                Page::Bonuses => "Every bonus level, named by its GET BONUS event (OpenKH).",
+                Page::Magic => "Pick each spell's tier, such as Thunder, Thundara or Thundaga.",
+                Page::Forms => "Change into a Drive form, or revert.",
+                Page::Growth => "Change the levels of Sora's growth abilities.",
+                Page::Body => "Wear any Sora or Roxas model, or become any player object.",
+                Page::Crown => "The Final Mix crown: it follows the Proofs Sora holds.",
+                Page::MemberBody(_) => "Put this member in any party body the game has.",
+                Page::Rooms(_) => "This world's rooms, by their place names.",
+                Page::Bosses => "Fight a boss in its own room, placed by its battle program.",
                 Page::LocalWorlds => "Event jumps by world, named by the developers' files.",
                 Page::LocalSet(_) => "This world's event jumps: missions, story events, scenes.",
                 Page::ProgressWorlds => "Set or clear story flags by their developer names.",
                 Page::Progress(_) => "This world's story flags.",
                 Page::Signals => "Send a mission signal, such as MISSION_COMPLETE.",
-                Page::ItemMenu => "Items by the original debug menu's categories.",
-                Page::Items(None) => "Every item the item table names.",
-                Page::Items(Some(_)) => "This category's items.",
-                Page::Magic => "Pick each spell's tier, such as Thunder, Thundara or Thundaga.",
-                Page::Forms => "Change into a Drive form, or revert.",
-                Page::Growth => "Change the levels of Sora's growth abilities.",
                 Page::MissionWorlds => "Start a mission by its developer name.",
                 Page::Missions(_) => "This world's missions.",
-                Page::Objects(_) => "Spawn objects of this type in front of Sora.",
-                Page::Outfits => "Wear any Sora, Roxas, Donald or Goofy model the install has.",
-                Page::Crown => "The Final Mix crown: it follows the Proofs Sora holds.",
-                Page::Roster(Category::Heartless) => "Pick a Heartless to summon in front of Sora.",
-                Page::Roster(Category::Nobody) => "Pick a Nobody to summon in front of Sora.",
-                Page::Roster(Category::Unresolved) => {
-                    "Models that look like enemies but have no known name."
-                }
-                Page::Roster(Category::Object) => "Objects spawned from OBJENTRY.",
-                Page::Actors => "The enemies summoned so far. Pick one to preview it.",
-                Page::Preview(_) => "Play, step and inspect the selected enemy's motions.",
-                Page::Rooms(_) => "Show this world's installed rooms.",
-                Page::Bosses => "Fight a boss in its own area, placed by its battle program.",
-                Page::Unused => "Models the install has that the game never uses.",
-                Page::Tuning => "Live 03system values: nudge them while playing, then Reset.",
-                Page::Tune(_) => "Nudge this block's values.",
-                Page::Bonuses => "Every bonus level, named by its GET BONUS event (OpenKH).",
-                Page::StoryParts => {
-                    "Every story step from New Game, walked from the game's own data."
-                }
+                Page::StoryParts => "Every story step from New Game, walked from the game's data.",
                 Page::StoryPart(_) => "This part's story steps, in the walk's order.",
-                Page::IconItems(_) => "The items that show this icon.",
-                Page::Capture => "Become any PLAYER object: a form, Sora, or a body worn.",
-                Page::Friends => "Put a party member in another FRIEND object's body.",
-                Page::FriendBodies(_) => "The FRIEND objects this member can take the body of.",
-                Page::Home(_) => "",
+                Page::Objects(_) => "Spawn objects of this kind in front of Sora.",
+                Page::Unused => "Models the install has that the game never uses.",
+                Page::Actors => "Everything spawned. Pick one to inspect its animations.",
+                Page::Preview(_) => "Play, step and inspect the selected enemy's motions.",
+                Page::Tuning => "The game's own values: nudge them while playing, then reset.",
+                Page::Tune(_) => "Nudge this group's values.",
             },
             Self::Restore => "Fill HP, MP and the Drive gauge. A form's timer keeps running.",
+            Self::RestoreParty => "Fill every party member's HP and MP; a fallen one gets up.",
             Self::KnockOut => "Drop Sora's HP to 0: the KO motion and the game over.",
             Self::LevelUp => "Give Sora the EXP for the next level.",
             Self::PuzzlePieces => "Own every puzzle piece; the Journal places them when it opens.",
             Self::UnlockAll => {
                 "Every ability, form level, item and weapon for Sora, the forms and the party."
             }
-            Self::BonusLevel => "Apply the next bonus level Sora has not taken.",
+            Self::BonusLevel => "Take the next bonus level Sora has not taken.",
+            Self::Bonus(_) => "Take this bonus level now, if Sora has not taken it.",
             Self::ToggleInvincible => "Sora takes no damage.",
-            Self::ToggleScan => "Show enemy HP gauges. Needs Scan in an ability slot.",
-            Self::DefeatBattleTarget => "Defeat the room's own battle enemy.",
-            Self::RespawnBattleTarget => "Bring the room's battle enemy back.",
-            Self::ToggleFreezeBattleTarget => "Every enemy stands still: their AI stops.",
-            Self::FillItems => "Every item to 99 and every spell to level 3.",
-            Self::Item(_) => "Left/Right change the count. Spells hold a level, 0 to 3.",
+            Self::ToggleInfiniteMp => "Sora's MP stays full: cast without waiting.",
+            Self::ToggleScan => "Enemy HP bars. Needs Scan in an ability slot.",
+            Self::ToggleFreeze => "Every enemy stands still: their AI stops.",
+            Self::DefeatAll => "Defeat every enemy in the room. They drop what they would.",
+            Self::ReviveAll => "Every defeated enemy stands up again.",
+            Self::ClearActors => "Remove every enemy and object spawned from this menu.",
+            Self::SpawnAgain => "Spawn the last enemy again, as many as last time.",
+            Self::Spawn(_) => "Spawn it in front of Sora, ready to fight.",
+            Self::SpawnCount => "Left/Right: how many each spawn places.",
+            Self::FillItems => "Every item to 99 and every spell to its top tier.",
+            Self::Item(_) => "Enter or Right adds one, Left takes one away.",
             Self::Spell(_) => "Left/Right change the tier Sora casts. Tier 0 takes the spell away.",
             Self::Form(0) => "Leave the current form.",
             Self::Form(_) => "Change into this form with a full gauge.",
             Self::Growth(_) => "Left/Right change the level. Equip it in the pause menu.",
             Self::Outfit(None) => "Back to base Sora and the room's own forms.",
-            Self::Outfit(Some(_)) => "Wear this model; its HUD icon follows. The menu closes.",
+            Self::Outfit(Some(_)) => "Wear this model; its HUD icon follows.",
+            Self::Capture(_) => "Become this object: a form changes, anything else is worn.",
             Self::Crown(None) => "The game's rule: one Proof copper, two silver, all three gold.",
             Self::Crown(Some(_)) => "Show this crown. World costumes and Roxas have none.",
-            Self::Summon(_) => "Summon this enemy in front of Sora.",
-            Self::SelectActor(_) => "Open this enemy's animation preview.",
-            Self::PlayMotion(_) => "Play this motion. The menu stays open.",
+            Self::Friend(..) => "The member wears this body and keeps its own stats.",
+            Self::SelectActor(_) => "Open this one's animation inspector.",
+            Self::PlayMotion(_) => "Play this motion.",
             Self::EnableBattle => "Load the enemy's own AI and let it fight.",
             Self::DefeatSummoned => "Defeat this enemy.",
             Self::RespawnSummoned => "Bring this enemy back.",
@@ -808,147 +859,208 @@ impl Action {
             Self::ToggleRootMotion => "Move the enemy along the motion's root.",
             Self::ToggleSkeleton => "Draw a line from each bone to its parent.",
             Self::ToggleHideModel => "Hide the model and keep the skeleton.",
-            Self::ToggleCollisionOverlay => "Show the room's collision. F1 does the same.",
+            Self::RemoveActor => "Remove this one from the room.",
+            Self::ToggleCollisionOverlay => {
+                "The room's floors and walls, and every body's push shape. F1 too."
+            }
             Self::TogglePerfOverlay => "FPS, frame times, GPU and entities at the top left.",
+            Self::ToggleHideHud => "Hide the HUD for screenshots. The menu stays.",
+            Self::ToggleReadout => "Sora's position, the room and its code at the top left.",
             Self::Extra { help, .. } => help,
-            Self::RemoveActor => "Remove this enemy from the room.",
-            Self::ClearActors => "Remove every summoned enemy and spawned object.",
             Self::Warp(..) => "Warp to this room.",
-            Self::BossWarp(_) => "Warp to this fight. Its mission starts with the area.",
+            Self::BossWarp(_) => "Warp to this fight. Its mission starts with the room.",
             Self::SaveStart => "The launcher starts this world in this room next time.",
+            Self::ReloadRoom => "Load this room again from the entrance you came in by.",
             Self::LocalJump(..) => {
-                "Warp to its area with its program as the map, battle and event programs."
+                "Warp to its room with its program as the map, battle and event programs."
             }
             Self::Flag(_) => {
                 "Setting runs the flag's linked rules as the game does; clearing only clears it."
             }
-            Self::Signal(_) => "Send this signal to the running mission and the area's scripts.",
-            Self::MissionJump(..) => "Warp to the area that starts this mission.",
-            Self::StoryHop(_) => {
-                "The story replayed from New Game up to this step; warp there and play it."
-            }
-            Self::SpawnCount => "Left/Right: 1, 3, 5, 10, 20, 30 or 50, as the room allows.",
+            Self::Signal(_) => "Send this signal to the running mission and the room's scripts.",
+            Self::MissionJump(..) => "Warp to the room that starts this mission.",
+            Self::StoryHop(_) => "The story replayed from New Game up to this step; warp there.",
             Self::SpawnObject(_) => "Spawn this object in front of Sora, in its bind pose.",
             Self::Unused(_) => {
                 "Keyblades go in Sora's hand (again: back); bodies are worn, the rest spawned."
             }
             Self::Setting(s) => s.describe(),
-            Self::FreeAbility => {
-                "Equip High Jump, Quick Run, Aerial Dodge and Glide at their top level."
-            }
-            Self::ResetConfig => "Every CONFIG setting back to the game's behaviour.",
+            Self::ResetTools => "Every cheat, time, camera and movement tool back to normal.",
             Self::GameSpeed => "Left/Right change how fast the game runs. Music keeps its pace.",
+            Self::FreezeTime => "Stop the game where it stands; Step one frame moves it on.",
+            Self::StepTime => "Run one game frame while time is frozen.",
             Self::PlayTime => "Left/Right set the play time the save and the camp show.",
+            Self::ToggleFreeCamera => {
+                "Fly the camera: WASD, E up, Q down, mouse to look, Shift fast, Ctrl slow."
+            }
+            Self::TeleportToCamera => "Put Sora where the free camera is.",
+            Self::CameraFov => "Left/Right widen or narrow the camera's view.",
+            Self::JumpHeight => "Left/Right scale how high Sora jumps.",
             Self::Tune(_) => "Left/Right nudge the value by 5%. The game's files are untouched.",
             Self::ResetTuning => "Every value back to what the game's files hold.",
-            Self::Bonus(_) => "Take this bonus level now, if Sora has not taken it.",
-            Self::Capture(_) => "Become this object. The menu closes.",
-            Self::Friend(..) => {
-                "The member wears this body and keeps its own stats. The menu closes."
-            }
+            Self::Pref(p) => match p {
+                PrefRow::PauseGame => "Stop the game while this menu is open.",
+                PrefRow::Opacity => "Left/Right: how see-through the window is.",
+                PrefRow::Scale => "Left/Right: the size of the menu's text and rows.",
+                PrefRow::Remember => "Open the window where you left it, at its size.",
+                PrefRow::OpenLast => "Open on the page you closed it on, not Quick.",
+                PrefRow::Sounds => "The menu's cursor and select sounds.",
+            },
+            Self::ResetWindow => "Put the window back to its first place and size.",
+            Self::DefaultPins => "The Quick page's first rows again.",
+            Self::ClearPins => "Take every row off the Quick page.",
         }
     }
 }
 
+#[derive(Clone, Debug)]
 struct Row {
     label: Vec<u8>,
     value: Vec<u8>,
     action: Action,
     enabled: bool,
+    /// A code or id shown small in the footer (model names, room codes).
+    detail: String,
 }
 
 impl Row {
+    fn new(label: &str, action: Action, enabled: bool) -> Self {
+        Self {
+            label: text(label),
+            value: Vec::new(),
+            action,
+            enabled,
+            detail: String::new(),
+        }
+    }
+
+    fn value(mut self, value: &str) -> Self {
+        self.value = text(value);
+        self
+    }
+
+    fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = detail.into();
+        self
+    }
+
     /// Whether the cursor can rest on the row.
     fn selectable(&self) -> bool {
         self.action != Action::Section
     }
 }
 
-/// How a row is drawn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Look {
-    Normal,
-    Disabled,
-    Section,
+fn section(label: &str) -> Row {
+    Row::new(label, Action::Section, false)
 }
 
+fn info(label: &str, value: &str) -> Row {
+    Row::new(label, Action::Info, true).value(value)
+}
+
+/// What a press is holding.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Press {
+    Move {
+        from: Vec2,
+        rect: [f32; 4],
+    },
+    Resize {
+        edges: u8,
+        from: Vec2,
+        rect: [f32; 4],
+    },
+    Button(Button),
+    /// A row pressed: its index among the listed rows and where.
+    Row {
+        index: usize,
+        from: Vec2,
+        part: RowPart,
+    },
+    /// A Quick row being dragged to another place.
+    Drag {
+        index: usize,
+        to: usize,
+    },
+    Scroll,
+}
+
+/// The right-click menu of a row.
 #[derive(Clone, Debug, PartialEq)]
-struct Line {
-    label: Vec<u8>,
-    value: Vec<u8>,
-    look: Look,
-    /// An arrow on the right: the row opens a page.
-    opens: bool,
-    /// Arrows either side of the value when selected: Left / Right change it.
-    adjustable: bool,
+struct Context {
+    at: Vec2,
+    action: Action,
+    items: Vec<(&'static str, Command)>,
+    hover: Option<usize>,
 }
 
-/// What the HUD draws while the menu is open or closing.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct View {
-    title: Vec<u8>,
-    /// Where the page sits, on pages with no tabs.
-    path: Vec<u8>,
-    /// "4 / 31" on lists longer than the page.
-    position: Vec<u8>,
-    tabs: Vec<Vec<u8>>,
-    tab_open: usize,
-    /// The tab bar's place (it slides between tabs).
-    tab_at: f32,
-    /// Lines about the playing motion, above the rows.
-    info: Vec<Vec<u8>>,
-    /// The search line, on pages that take typed letters.
-    search: Option<Vec<u8>>,
-    lines: Vec<Line>,
-    selected: Option<usize>,
-    /// The cursor bar's place among the shown rows (it slides).
-    cursor_at: f32,
-    /// The scroll bar's thumb, as fractions of the list.
-    scrollbar: Option<[f32; 2]>,
-    description: Vec<u8>,
-    /// The description line is a result notice.
-    notice: bool,
-    hints: Vec<u8>,
-    /// 0 hidden .. 1 open (eased).
-    appear: f32,
-    /// A page sliding in: its offset as a fraction of the slide distance.
-    slide: f32,
-}
-
-impl View {
-    fn visible(&self) -> bool {
-        self.appear > 0.
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Command {
+    Use,
+    Pin,
+    Unpin,
+    Up,
+    Down,
+    Less,
+    More,
 }
 
 #[derive(Resource)]
 pub struct DebugMenu {
     pub open: bool,
+    /// The menu has the keyboard and the pad (otherwise the game does).
+    pub focused: bool,
     page: Page,
     cursor: usize,
     top: usize,
-    /// The last of the menu's own tabs and its cursor, for reopening.
-    home: (HomeTab, usize),
     /// The arrow being held and for how many ticks.
     held: Option<(Dir, u32)>,
-    /// The current world's saved launcher start (read on opening Warp).
+    /// The current world's saved launcher start (read on opening World).
     saved: Option<(u8, u8)>,
     notice: Option<(String, u32)>,
     /// Letters typed on a searchable page; only rows containing them stay.
     search: String,
-    /// Motion: the panel's opening (0..1), the page slide (1..0) and the
+    /// Motion: the window's opening (0..1), the page slide (1..0) and the
     /// side it comes from, the cursor bar's row and the tab bar's tab.
     appear: f32,
     slide: f32,
     slide_from: f32,
     cursor_at: f32,
     tab_at: f32,
-    /// SYSTEM's game speed, a place in `status::SPEEDS` (none: untouched).
+    /// The window's place as drawn (it eases toward its target).
+    shown: [f32; 4],
+    minimized: bool,
+    prefs: Prefs,
+    prefs_loaded: bool,
+    /// The mouse in layout units (none outside the window's picture), what
+    /// it is over, and the press it holds.
+    pointer: Option<Vec2>,
+    hover: Hit,
+    press: Option<Press>,
+    last_click: Option<(f64, Hit)>,
+    context: Option<Context>,
+    cursor_icon: Option<SystemCursorIcon>,
+    /// The last frame's layout, and the actions of its shown lines (rows
+    /// under the mouse are found in these).
+    layout: Layout,
+    shown_rows: Vec<Action>,
+    /// Tools: the game speed (a place in `status::SPEEDS`), the spawn
+    /// count (a place in `objects::COUNTS`), the last spawn, time frozen
+    /// and frames to step, Sora's jump height and the camera's view.
     game_speed: usize,
-    /// OBJENTRY's spawn count, a place in `objects::COUNTS`.
     spawn_count: usize,
-    /// The Tuning values as the game's files held them (taken when Tuning
-    /// first opens).
+    last_spawn: Option<(usize, u8)>,
+    frozen: bool,
+    step_frames: u32,
+    jump_percent: u32,
+    jump: tools::JumpScale,
+    /// The free camera and the view's width (read by `camera_control`).
+    pub free_camera: FreeCam,
+    /// The HUD hides (the menu still draws) and the position readout.
+    pub hide_hud: bool,
+    readout_on: bool,
+    pub readout: Vec<u8>,
+    /// The Tuning values as the game's files held them.
     tuning: Option<tuning::Snapshot>,
     /// The process memory in GiB, when the diagnostics measure it.
     memory: Option<f64>,
@@ -957,12 +1069,14 @@ pub struct DebugMenu {
 
 impl Default for DebugMenu {
     fn default() -> Self {
+        let prefs = Prefs::default();
+        let rect = prefs.rect;
         Self {
             open: false,
+            focused: false,
             page: Page::default(),
             cursor: 0,
             top: 0,
-            home: (HomeTab::default(), 0),
             held: None,
             saved: None,
             notice: None,
@@ -972,8 +1086,29 @@ impl Default for DebugMenu {
             slide_from: 0.,
             cursor_at: 0.,
             tab_at: 0.,
+            shown: rect,
+            minimized: false,
+            prefs,
+            prefs_loaded: false,
+            pointer: None,
+            hover: Hit::Outside,
+            press: None,
+            last_click: None,
+            context: None,
+            cursor_icon: None,
+            layout: Layout::new(rect, 1., false, false, 0),
+            shown_rows: Vec::new(),
             game_speed: status::NORMAL_SPEED,
             spawn_count: 0,
+            last_spawn: None,
+            frozen: false,
+            step_frames: 0,
+            jump_percent: 100,
+            jump: tools::JumpScale::default(),
+            free_camera: FreeCam::default(),
+            hide_hud: false,
+            readout_on: false,
+            readout: Vec::new(),
             tuning: None,
             memory: None,
             view: View::default(),
@@ -998,37 +1133,41 @@ impl DebugMenu {
         self.search = search.into();
     }
 
-    /// Opens the menu's own page number `n` for the unattended tour: the
-    /// Sora, Enemies, Warp and Help tabs, the end of Help, Items, the
-    /// preview's Enemy tab, an Items search, Drive Form, Growth Abilities
-    /// and the Heartless list.
+    /// Opens page number `n` for the unattended tour: Quick, Player,
+    /// Enemies, World, Help and its end, Items, the preview's Enemy tab, an
+    /// Items search, Drive Forms, Growth Abilities, Tools, Settings, Party
+    /// and Models.
     pub fn show_tour_page(&mut self, n: usize) {
         self.open = true;
         let (page, cursor, search) = match n {
-            0 => (Page::Home(HomeTab::Sora), 0, ""),
-            1 => (Page::Home(HomeTab::Enemies), 0, ""),
-            2 => (Page::Home(HomeTab::Warp), 0, ""),
-            3 => (Page::Home(HomeTab::Help), 0, ""),
-            4 => (Page::Home(HomeTab::Help), usize::MAX, ""),
-            5 => (Page::Items(None), 3, ""),
+            0 => (Page::Tab(Tab::Quick), 0, ""),
+            1 => (Page::Tab(Tab::Enemies), 0, ""),
+            2 => (Page::Tab(Tab::World), 0, ""),
+            3 => (Page::Tab(Tab::Help), 0, ""),
+            4 => (Page::Tab(Tab::Help), usize::MAX, ""),
+            5 => (Page::Tab(Tab::Items), 3, ""),
             6 => (Page::Preview(PreviewTab::Enemy), 0, ""),
-            7 => (Page::Items(None), 0, "potion"),
+            7 => (Page::Tab(Tab::Items), 0, "potion"),
             8 => (Page::Forms, 0, ""),
             9 => (Page::Growth, 0, ""),
-            _ => (Page::Roster(enemy_catalog::Category::Heartless), 0, ""),
+            10 => (Page::Tab(Tab::Player), 0, ""),
+            12 => (Page::Tab(Tab::Settings), 0, ""),
+            13 => (Page::Tab(Tab::Party), 0, ""),
+            14 => (Page::Tab(Tab::Models), 0, ""),
+            _ => (Page::Tab(Tab::Tools), 0, ""),
         };
         self.go_to(page, cursor);
         self.search = search.into();
     }
 
-    /// Opens page number `n` of the outfit tour: Outfits, its list further
-    /// down, an Outfits search and Crown.
+    /// Opens page number `n` of the outfit tour: Change Body, its list
+    /// further down, a search and Crown.
     pub fn show_outfit_page(&mut self, n: usize) {
         self.open = true;
         let (page, cursor, search) = match n {
-            0 => (Page::Outfits, 0, ""),
-            1 => (Page::Outfits, 40, ""),
-            2 => (Page::Outfits, 0, "roxas"),
+            0 => (Page::Body, 0, ""),
+            1 => (Page::Body, 40, ""),
+            2 => (Page::Body, 0, "roxas"),
             _ => (Page::Crown, 2, ""),
         };
         self.go_to(page, cursor);
@@ -1040,40 +1179,71 @@ impl DebugMenu {
         self.view.visible()
     }
 
+    /// The menu takes the keyboard and the pad: the game takes no press.
+    pub fn takes_input(&self) -> bool {
+        self.open && self.focused || self.free_camera.on && self.open && !self.focused
+    }
+
+    /// The free camera flies: Sora takes no press (the keys move it).
+    pub fn holds_sora(&self) -> bool {
+        self.takes_input() || self.free_camera.on
+    }
+
+    /// The mouse is over the window (or dragging it): no camera turn, no
+    /// click for the game.
+    pub fn takes_mouse(&self) -> bool {
+        self.visible() && (self.hover != Hit::Outside || self.press.is_some())
+            || self.free_camera.on
+    }
+
+    /// The field stands still for the menu: open, with Settings' Pause
+    /// game while open on (always in an unattended run, whose captured
+    /// pages wait for it), but not during the outfit tour.
+    pub fn holds_field(&self, game: &Game) -> bool {
+        self.open
+            && (self.prefs.pause_game || game.unattended.autoplay.is_some())
+            && game.outfit_tour.is_none()
+    }
+
     /// Opens `page` with the cursor on row `cursor` and no search.
     fn go_to(&mut self, page: Page, cursor: usize) {
-        if let Some((_, open)) = page.tabs()
-            && !page.same_strip(self.page)
-        {
-            self.tab_at = open as f32;
+        if page.tab() != self.page.tab() {
+            self.tab_at = place(&Tab::ALL, page.tab()) as f32;
         }
         self.page = page;
         self.cursor = cursor;
         self.cursor_at = cursor as f32;
         self.top = 0;
         self.search.clear();
+        self.context = None;
     }
 
-    /// `go_to`, with the page sliding in from the right (`from` 1, deeper or
-    /// the next tab) or the left (-1, back or the previous tab).
+    /// `go_to`, with the page sliding in from below (`from` 1, deeper or
+    /// the next tab) or above (-1, back or the previous tab).
     fn slide_to(&mut self, page: Page, cursor: usize, from: f32) {
         self.go_to(page, cursor);
         self.slide = 1.;
         self.slide_from = from;
     }
 
-    /// Where the menu reopens: the preview where it was left, otherwise the
-    /// last of the menu's own tabs.
-    fn reopen(&mut self, keep_preview: bool) {
-        if keep_preview && matches!(self.page, Page::Preview(_))
-            || matches!(self.page, Page::Outfits | Page::Crown)
-        {
-            self.top = 0;
+    /// The window's place: filled, or where it was left; a minimized
+    /// window is its title chip.
+    fn target_rect(&self) -> [f32; 4] {
+        let r = if self.prefs.maximized {
+            window::filled()
         } else {
-            let (tab, cursor) = self.home;
-            self.go_to(Page::Home(tab), cursor);
+            self.prefs.rect
+        };
+        if self.minimized {
+            let l = Layout::new(r, self.scale(), true, false, 0);
+            l.title
+        } else {
+            r
         }
-        self.slide = 0.;
+    }
+
+    fn scale(&self) -> f32 {
+        f32::from(self.prefs.scale) / 100.
     }
 
     /// Advances the motion by `dt` seconds.
@@ -1088,14 +1258,19 @@ impl DebugMenu {
         let k = 1. - (-dt / FOLLOW_SECONDS).exp();
         // A jump of more than a page (wrapping round) is not travelled.
         let cursor = self.cursor as f32;
-        self.cursor_at = if (cursor - self.cursor_at).abs() > self.page.visible_rows() as f32 {
+        self.cursor_at = if (cursor - self.cursor_at).abs() > self.layout.rows as f32 {
             cursor
         } else {
             follow(self.cursor_at, cursor, k)
         };
-        if let Some((_, open)) = self.page.tabs() {
-            self.tab_at = follow(self.tab_at, open as f32, k);
-        }
+        self.tab_at = follow(self.tab_at, place(&Tab::ALL, self.page.tab()) as f32, k);
+        // The window follows its target, except under a drag (at once).
+        let target = self.target_rect();
+        self.shown = if matches!(self.press, Some(Press::Move { .. } | Press::Resize { .. })) {
+            target
+        } else {
+            window::follow_rect(self.shown, target, 1. - (-dt / RECT_SECONDS).exp())
+        };
     }
 
     /// The motion at rest (unattended runs capture still pages).
@@ -1103,8 +1278,46 @@ impl DebugMenu {
         self.appear = if self.open { 1. } else { 0. };
         self.slide = 0.;
         self.cursor_at = self.cursor as f32;
-        if let Some((_, open)) = self.page.tabs() {
-            self.tab_at = open as f32;
+        self.tab_at = place(&Tab::ALL, self.page.tab()) as f32;
+        self.shown = self.target_rect();
+    }
+
+    /// Whether `action` is on the Quick page.
+    fn pinned(&self, action: Action) -> bool {
+        let key = action.key();
+        self.prefs.pins.contains(&key)
+    }
+
+    /// Pins or unpins `action`; returns the notice.
+    fn toggle_pin(&mut self, action: Action) -> Option<String> {
+        if !action.pinnable() {
+            return Some("This row can't go on the Quick page".into());
+        }
+        let key = action.key();
+        let notice = if let Some(i) = self.prefs.pins.iter().position(|k| *k == key) {
+            self.prefs.pins.remove(i);
+            "Taken off the Quick page"
+        } else {
+            self.prefs.pins.push(key);
+            "Pinned to the Quick page"
+        };
+        self.save_prefs();
+        Some(notice.into())
+    }
+
+    /// Moves pin `from` to place `to` on the Quick page.
+    fn move_pin(&mut self, from: usize, to: usize) {
+        if from < self.prefs.pins.len() && from != to {
+            let pin = self.prefs.pins.remove(from);
+            let to = to.min(self.prefs.pins.len());
+            self.prefs.pins.insert(to, pin);
+            self.save_prefs();
+        }
+    }
+
+    fn save_prefs(&self) {
+        if self.prefs_loaded {
+            self.prefs.save();
         }
     }
 }
@@ -1144,7 +1357,7 @@ enum Dir {
 #[derive(Default)]
 struct Input {
     toggle: bool,
-    /// F2, or the pad's Select / View button while the menu is open.
+    /// F2.
     help: bool,
     confirm: bool,
     back: bool,
@@ -1154,10 +1367,33 @@ struct Input {
     tab: i32,
     /// This frame's arrow step (a press or a repeat).
     step: Option<Dir>,
+    ctrl: bool,
+    /// The pad's Select / View: the keyboard and pad go to the game or back.
+    swap_focus: bool,
 }
 
 fn text(s: &str) -> Vec<u8> {
-    pause_menu::encode_text(s)
+    // `encode_text` leaves these out; the system font has them
+    // (message_text's international table).
+    s.split_inclusive(|c| "()[]<>;".contains(c))
+        .flat_map(|part| {
+            let (head, last) = match part.char_indices().last() {
+                Some((i, c)) if "()[]<>;".contains(c) => (&part[..i], Some(c)),
+                _ => (part, None),
+            };
+            let mut bytes = pause_menu::encode_text(head);
+            bytes.extend(last.map(|c| match c {
+                '(' => 0x5a,
+                ')' => 0x5b,
+                '[' => 0x62,
+                ']' => 0x63,
+                '<' => 0x64,
+                '>' => 0x65,
+                _ => 0x51,
+            }));
+            bytes
+        })
+        .collect()
 }
 
 /// The system font's codes back into lower case ASCII, for searching.
@@ -1166,7 +1402,7 @@ fn plain(bytes: &[u8]) -> String {
     let table = TABLE.get_or_init(|| {
         let mut table = ['\u{fffd}'; 256];
         for c in (0x20u8..0x7f).map(char::from) {
-            let code = pause_menu::encode_text(&c.to_string())[0] as usize;
+            let code = text(&c.to_string())[0] as usize;
             // Characters the font lacks encode as a space.
             if (code != 0x01 || c == ' ') && table[code] == '\u{fffd}' {
                 table[code] = c.to_ascii_lowercase();
@@ -1179,7 +1415,7 @@ fn plain(bytes: &[u8]) -> String {
 
 /// Whether typing `c` adds to the search (letters the menu font can show).
 fn searchable_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || "-.:/'!?%,".contains(c)
+    c.is_ascii_alphanumeric() || "-.:/'!?%, ".contains(c)
 }
 
 fn read_input(
@@ -1194,6 +1430,7 @@ fn read_input(
         && pad_pressed(GamepadButton::RightThumb)
         && (pad_just(GamepadButton::LeftThumb) || pad_just(GamepadButton::RightThumb));
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+    let ctrl = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight);
     let tab = if pad_just(GamepadButton::RightTrigger) {
         1
     } else if pad_just(GamepadButton::LeftTrigger) {
@@ -1208,7 +1445,6 @@ fn read_input(
         help: keys.just_pressed(KeyCode::F2),
         confirm: keys.just_pressed(KeyCode::Enter)
             || keys.just_pressed(KeyCode::NumpadEnter)
-            || keys.just_pressed(KeyCode::Space)
             || pad_just(GamepadButton::South),
         back: keys.just_pressed(KeyCode::Escape)
             || keys.just_pressed(KeyCode::Backspace)
@@ -1216,6 +1452,8 @@ fn read_input(
         erase: keys.just_pressed(KeyCode::Backspace),
         tab,
         step: None,
+        ctrl,
+        swap_focus: pad_just(GamepadButton::Select),
     };
     let down = |d: Dir| {
         let (key, button) = match d {
@@ -1233,12 +1471,12 @@ fn read_input(
         (Some(d), Some((h, held_for))) if d == h => {
             // One repeat when any of this frame's ticks reaches a repeat
             // point (several ticks in one slow frame still step once).
-            let repeats = (held_for + 1..=held_for + ticks as u32)
+            let repeats = (held_for + 1..=held_for + ticks.max(1) as u32)
                 .any(|t| t >= REPEAT_DELAY && (t - REPEAT_DELAY).is_multiple_of(REPEAT_EVERY));
             if repeats {
                 input.step = Some(d);
             }
-            Some((d, held_for + ticks as u32))
+            Some((d, held_for + ticks.max(1) as u32))
         }
         (Some(d), _) => {
             input.step = Some(d);
@@ -1249,8 +1487,8 @@ fn read_input(
     input
 }
 
-/// The items the Items page lists: what the camp's All tab shows, plus the
-/// spell items, with their names (empty names are skipped).
+/// The items the Items page lists: the item table's named rows (or, with
+/// no camp, the stock's ids).
 fn item_list(camp: Option<&CampRes>, game: &Game) -> Vec<(u16, Vec<u8>)> {
     if let Some(c) = camp {
         return c
@@ -1358,1217 +1596,22 @@ fn next_bonus(game: &Game) -> Option<u8> {
         .min()
 }
 
-fn on_off(on: bool) -> Vec<u8> {
-    text(if on { "On" } else { "Off" })
-}
-
-/// A catalog enemy's name as the game prints it. An enemy the journal does
-/// not name takes OpenKH's object list's name for its record (so `_RTN` and
-/// `_BTL` variants have their own), else is "Unidentified enemy"; its model
-/// code stays in the value column.
-fn entry_name(entry: &enemy_catalog::Entry) -> Vec<u8> {
-    match &entry.name_bytes {
-        Some(bytes) => bytes.clone(),
-        None if entry.name != entry.model_name => text(&entry.name),
-        None => match crate::dev_names::object_entry_label(entry.object_id, &entry.model_name) {
-            Some(label) => text(&label),
-            None if entry.category == enemy_catalog::Category::Unresolved => {
-                text("Unidentified enemy")
-            }
-            None => text(&entry.name),
-        },
-    }
-}
-
-fn enemy_name(
-    gallery: &enemy_gallery::EnemyGallery,
-    actor: &enemy_gallery::GalleryActor,
-) -> Vec<u8> {
-    entry_name(&gallery.catalog.entries[actor.entry])
-}
-
-/// A motion's name for the menu. The motion set names its entries with bare
-/// codes ("02A"), so a motion is named by the script actions that request
-/// it ("appear, idle").
-fn motion_title(kind: &enemy_catalog::Kind, index: usize) -> String {
-    let names = kind.action_names_for_slot(kind.motions[index].slot);
-    match names.as_slice() {
-        [] => "Unnamed motion".into(),
-        [one] => one.clone(),
-        [first, second] => format!("{first}, {second}"),
-        [first, second, rest @ ..] => format!("{first}, {second} and {} more", rest.len()),
-    }
-}
-
-/// The motion set's own code for a motion, with its slot number.
-fn motion_code(kind: &enemy_catalog::Kind, index: usize) -> String {
-    let motion = &kind.motions[index];
-    match motion.name.trim() {
-        "" => format!("Slot {}", motion.slot),
-        code => format!("{code}, slot {}", motion.slot),
-    }
-}
-
-/// "12.5 / 48": the frame now showing and the motion's last frame.
-fn frame_text(actor: &enemy_gallery::GalleryActor) -> String {
-    match actor.timeline() {
-        Some(timeline) => format!("{:.1} / {:.0}", actor.frame, timeline.end),
-        None => "No motion".into(),
-    }
-}
-
-/// The two lines above a preview's rows: the enemy and motion, then the
-/// frame, speed and play state.
-fn preview_info(
-    gallery: &enemy_gallery::EnemyGallery,
-    actor: Option<&enemy_gallery::GalleryActor>,
-) -> Vec<Vec<u8>> {
-    let Some(actor) = actor else {
-        return vec![text("No enemy selected"), Vec::new()];
-    };
-    let motion = if actor.battle.is_some() {
-        "AI is in control".to_string()
-    } else if let Some(choice) = actor.motion_choice {
-        format!(
-            "{}, {}",
-            motion_title(&actor.kind, choice),
-            motion_code(&actor.kind, choice)
-        )
-    } else {
-        "Bind pose".into()
-    };
-    let mut first = enemy_name(gallery, actor);
-    first.extend(text(&format!(" - {motion}")));
-    let state = if actor.battle.is_some() {
-        "AI"
-    } else if actor.paused {
-        "Paused"
-    } else if actor.looping {
-        "Playing, looping"
-    } else {
-        "Playing"
-    };
-    let second = match actor.timeline() {
-        Some(timeline) => format!(
-            "Frame {}   {:.0} fps   {:.2}x   {state}",
-            frame_text(actor),
-            timeline.fps,
-            actor.rate
-        ),
-        None => "Pick a motion on the Motions tab".into(),
-    };
-    vec![first, text(&second)]
-}
-
-/// The Help tab: what each key does and what each page is for. The field
-/// hotkeys are the field's (`hud_tick`, `finish`), the
-/// game controls its keyboard map (`visual::input`).
-const HELP: &[(&str, &[(&str, &str)])] = &[
-    (
-        "Menu controls",
-        &[
-            ("Move the cursor", "Arrows / D-pad"),
-            ("Select", "Enter, Space / A"),
-            ("Back", "Esc, Backspace / B"),
-            ("Change tab", "Tab, Left, Right / LB, RB"),
-            ("Change a value", "Left, Right / D-pad"),
-            ("Jump through a list", "PgUp, PgDn, Home, End"),
-            ("Search a long list", "Type letters"),
-            ("Help", "F2 / Select"),
-            ("Open or close", "F3 / both sticks"),
-        ],
-    ),
-    (
-        "Pages",
-        &[
-            ("Sora", "Restore, level, cheats, items"),
-            ("Status details", "Gauges, motion, place, memory"),
-            ("Edit settings", "Damage, EXP, speed, turbo"),
-            ("Outfits", "Sora, Roxas, Donald, Goofy"),
-            ("Crown", "Copper, silver, gold crown"),
-            ("Enemies", "Battle enemy, summon, spawn"),
-            ("Unused models", "Models the game never uses"),
-            ("Enemy Preview", "Play and inspect motions"),
-            ("Warp", "Rooms, event jumps, flags"),
-            ("System", "Game speed, play time, Tuning"),
-            ("Help", "This page"),
-        ],
-    ),
-    (
-        "Field hotkeys",
-        &[
-            ("Collision overlay on or off", "F1"),
-            ("Debug menu help", "F2"),
-            ("Debug menu", "F3"),
-            ("Test blow hit on Sora, no damage", "F4"),
-            ("HP -2 / +2, in battle F6 refills", "F5, F6"),
-            ("MP -10 / +10, outside battle", "F7, F8"),
-            ("Drive +10, outside battle", "F9"),
-            ("Refill the Drive gauge", "F11"),
-            ("Stand-in party for Drive forms", "F12"),
-            ("Leave the test room", "Esc"),
-        ],
-    ),
-    (
-        "Game controls",
-        &[
-            ("Move", "WASD"),
-            ("Walk", "hold Left Alt"),
-            ("Jump", "Space, Backspace"),
-            ("Attack, decide", "Enter, left click"),
-            ("Choose a command", "Up, Down, wheel"),
-            ("Guard", "Right click, Right Shift"),
-            ("Reaction, talk", "F, Right Ctrl"),
-            ("Lock on", "R"),
-            ("Shortcuts", "hold Left Shift"),
-            ("First-person view", "N"),
-            ("Turn the camera", "Mouse"),
-            ("Recentre the camera", "Middle click, Right Alt"),
-            ("Pause menu", "M"),
-        ],
-    ),
-];
-
-fn section(label: &str) -> Row {
-    Row {
-        label: text(label),
-        value: Vec::new(),
-        action: Action::Section,
-        enabled: false,
-    }
-}
-
-/// An extension's rows, as the page's own.
-fn extension_rows(game: &Game) -> Vec<Row> {
-    (hooks().debug_rows)(game)
-        .into_iter()
-        .map(|r| match r {
-            extension::DebugRow::Section(label) => section(label),
-            extension::DebugRow::Row {
-                label,
-                value,
-                id,
-                enabled,
-                steps,
-                help,
-            } => Row {
-                label: text(label),
-                value: value.as_deref().map(text).unwrap_or_default(),
-                action: Action::Extra { id, steps, help },
-                enabled,
-            },
-        })
-        .collect()
-}
-
-/// The Sora tab: status, the cheats and the EDIT settings, items, forms,
-/// growth and the party models.
-fn sora_rows(game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
-    let row = |label: &str, action: Action, enabled: bool| Row {
-        label: text(label),
-        value: Vec::new(),
-        action,
-        enabled,
-    };
-    let battle = game.enemy.as_ref();
-    let level = battle.map(|b| {
-        let level = game.sora.vitals.level;
-        (level, (level as usize) < b.sora_levels.len())
-    });
-    let drive = game.drive.as_ref();
-    let form = drive
-        .filter(|d| d.active)
-        .and_then(|d| FORMS.iter().find(|&&(f, _)| f == d.form))
-        .map_or("None", |&(_, name)| name);
-    let mut rows = vec![
-        section("Status"),
-        row("Status details", Action::Page(Page::Status), true),
-        row("Restore HP, MP and Drive", Action::Restore, true),
-        Row {
-            value: level.map_or_else(Vec::new, |(l, _)| text(&format!("Lv {l}"))),
-            ..row("Level up", Action::LevelUp, level.is_some_and(|l| l.1))
-        },
-        Row {
-            value: next_bonus(game).map_or_else(Vec::new, |id| text(&format!("No. {id}"))),
-            ..row(
-                "Bonus level",
-                Action::BonusLevel,
-                next_bonus(game).is_some(),
-            )
-        },
-        row(
-            "Bonus levels",
-            Action::Page(Page::Bonuses),
-            battle.is_some() && drive.is_some(),
-        ),
-        row("Knock Sora out", Action::KnockOut, battle.is_some()),
-        section("Cheats"),
-        Row {
-            value: on_off(game.unattended.cheats.invincible),
-            ..row("Invincible", Action::ToggleInvincible, battle.is_some())
-        },
-        Row {
-            value: on_off(game.sora.player.abilities.has(enemy_target::SCAN_BIT)),
-            ..row(
-                "Scan",
-                Action::ToggleScan,
-                game.sora_record
-                    .ability_slots
-                    .iter()
-                    .any(|s| s & 0x7fff == enemy_target::SCAN_ITEM),
-            )
-        },
-        row("Edit settings", Action::Page(Page::Config), true),
-        section("Display"),
-        Row {
-            value: on_off(game.unattended.perf_overlay),
-            ..row("Performance overlay", Action::TogglePerfOverlay, true)
-        },
-    ];
-    rows.extend(extension_rows(game));
-    rows.extend([
-        section("Items and forms"),
-        row(
-            "Items",
-            Action::Page(Page::Items(None)),
-            game.items.is_some() || camp.is_some(),
-        ),
-        row(
-            "Items by category",
-            Action::Page(Page::ItemMenu),
-            game.items.is_some() || camp.is_some(),
-        ),
-        row("Magic", Action::Page(Page::Magic), game.magic.is_some()),
-        Row {
-            value: if drive.is_some() {
-                text(form)
-            } else {
-                Vec::new()
-            },
-            ..row("Drive form", Action::Page(Page::Forms), drive.is_some())
-        },
-        row("Growth abilities", Action::Page(Page::Growth), true),
-        Row {
-            value: text(
-                drive
-                    .and_then(|d| {
-                        let id = d.outfit?;
-                        d.src.outfits.iter().find(|o| o.object_id == id)
-                    })
-                    .map_or("Default", |o| o.label.as_str()),
-            ),
-            ..row(
-                "Outfits",
-                Action::Page(Page::Outfits),
-                drive.is_some_and(|d| !d.src.outfits.is_empty()),
-            )
-        },
-        row("Capture", Action::Page(Page::Capture), drive.is_some()),
-        row(
-            "Friend",
-            Action::Page(Page::Friends),
-            !game.party.is_empty(),
-        ),
-        Row {
-            value: text(match game.unattended.cheats.crown {
-                Some(level) => outfit::CROWN_NAMES[usize::from(level).min(3)],
-                None => "Proofs",
-            }),
-            ..row("Crown", Action::Page(Page::Crown), drive.is_some())
-        },
-        row(
-            "Give all puzzle pieces",
-            Action::PuzzlePieces,
-            camp.is_some(),
-        ),
-        row(
-            "Unlock everything",
-            Action::UnlockAll,
-            game.party_state.party_reload.is_some(),
-        ),
-    ]);
-    rows
-}
-
-/// The System tab: game speed, play time and Tuning.
-fn system_tab_rows(menu: &DebugMenu, game: &Game) -> Vec<Row> {
-    let mut list = status::system_rows(menu, game);
-    list.extend([
-        section("Values"),
-        Row {
-            label: text("Tuning"),
-            value: Vec::new(),
-            action: Action::Page(Page::Tuning),
-            enabled: true,
-        },
-    ]);
-    list
-}
-
-/// The Warp tab's event lists, from the install's `dbg/` files.
-fn warp_event_rows() -> Vec<Row> {
-    let named = crate::dev_names::names().is_some_and(|n| !n.is_empty());
-    let open = |label: &str, page: Page| Row {
-        label: text(label),
-        value: Vec::new(),
-        action: Action::Page(page),
-        enabled: named,
-    };
-    vec![
-        section("Events"),
-        open("Event jumps", Page::LocalWorlds),
-        open("Missions", Page::MissionWorlds),
-        open("Story flags", Page::ProgressWorlds),
-        open("Mission signals", Page::Signals),
-        Row {
-            label: text("Story chain"),
-            value: Vec::new(),
-            action: Action::Page(Page::StoryParts),
-            enabled: true,
-        },
-    ]
-}
-
-/// The items of an ITEM category (none: every named item).
-fn item_rows(group: Option<u8>, game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
-    let Some(c) = camp else {
-        return match group {
-            None => item_list(None, game)
-                .into_iter()
-                .map(|(id, name)| Row {
-                    label: name,
-                    value: text(&stock_of(game, camp, id).to_string()),
-                    action: Action::Item(id),
-                    enabled: true,
-                })
-                .collect(),
-            Some(_) => Vec::new(),
-        };
-    };
-    let kinds = group.map(|g| ITEM_GROUPS[usize::from(g) % ITEM_GROUPS.len()].1);
-    let mut list = Vec::new();
-    let mut heading = None;
-    for r in &c.source.items.table {
-        if kinds.is_some_and(|k| !k.contains(&r.kind)) || !r.name.iter().any(|&b| b >= 0x20) {
-            continue;
-        }
-        if kinds.is_some_and(|k| k.len() > 1) && heading != Some(r.kind) {
-            heading = Some(r.kind);
-            list.push(section(kind_heading(r.kind)));
-        }
-        list.push(Row {
-            label: r.name.clone(),
-            value: text(&stock_of(game, camp, r.id).to_string()),
-            action: Action::Item(r.id),
-            enabled: true,
-        });
-    }
-    list
-}
-
-/// The items whose icon (03system ITEM +0x17) is `icon`.
-fn icon_item_rows(icon: u8, game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
-    let Some(c) = camp else { return Vec::new() };
-    c.source
-        .items
-        .table
-        .iter()
-        .filter(|r| r.icon == icon && r.name.iter().any(|&b| b >= 0x20))
-        .map(|r| Row {
-            label: r.name.clone(),
-            value: text(&stock_of(game, camp, r.id).to_string()),
-            action: Action::Item(r.id),
-            enabled: true,
-        })
-        .collect()
-}
-
-/// The ITEM page: the categories, then the spell and growth pages.
-fn item_menu_rows(game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
-    let usable = game.items.is_some() || camp.is_some();
-    let open = |label: &str, page: Page, value: String, enabled: bool| Row {
-        label: text(label),
-        value: text(&value),
-        action: Action::Page(page),
-        enabled,
-    };
-    let mut list = vec![
-        Row {
-            label: text("Fill every item"),
-            value: Vec::new(),
-            action: Action::FillItems,
-            enabled: usable,
-        },
-        section("Categories"),
-    ];
-    for (g, (label, kinds)) in ITEM_GROUPS.iter().enumerate() {
-        let count = camp.map_or(0, |c| {
-            c.source
-                .items
-                .table
-                .iter()
-                .filter(|r| kinds.contains(&r.kind) && r.name.iter().any(|&b| b >= 0x20))
-                .count()
-        });
-        list.push(open(
-            label,
-            Page::Items(Some(g as u8)),
-            count.to_string(),
-            count > 0,
-        ));
-    }
-    if let Some(c) = camp {
-        list.push(section("By icon"));
-        for (icon, name) in data::openkh_names::icons() {
-            let count = c
-                .source
-                .items
-                .table
-                .iter()
-                .filter(|r| r.icon == icon && r.name.iter().any(|&b| b >= 0x20))
-                .count();
-            if count > 0 {
-                list.push(open(
-                    &data::openkh_names::ascii(name),
-                    Page::IconItems(icon),
-                    count.to_string(),
-                    true,
-                ));
-            }
-        }
-    }
-    list.extend([
-        open("All items", Page::Items(None), String::new(), usable),
-        section("Magic and growth"),
-        open("Magic", Page::Magic, String::new(), game.magic.is_some()),
-        open("Growth abilities", Page::Growth, String::new(), true),
-    ]);
-    list
-}
-
-/// The Enemies tab: the battle enemy, the object spawner by type (the
-/// original menu's OBJENTRY), the unused models, the enemy gallery and the
-/// summoned enemies.
-fn objentry_rows(menu: &DebugMenu, game: &Game, gallery: &enemy_gallery::EnemyGallery) -> Vec<Row> {
-    use enemy_catalog::Category;
-    let battle = game.enemy.as_ref();
-    let row = |label: &str, action: Action, enabled: bool| Row {
-        label: text(label),
-        value: Vec::new(),
-        action,
-        enabled,
-    };
-    let mut list = vec![
-        section("Battle enemy"),
-        row(
-            "Defeat battle target",
-            Action::DefeatBattleTarget,
-            battle.is_some_and(|b| b.enemy.alive()),
-        ),
-        row(
-            "Respawn battle target",
-            Action::RespawnBattleTarget,
-            battle.is_some(),
-        ),
-        Row {
-            value: on_off(game.unattended.cheats.enemy_frozen),
-            ..row("Freeze enemies", Action::ToggleFreezeBattleTarget, true)
-        },
-        section("Spawn objects"),
-        Row {
-            value: text(&objects::COUNTS[menu.spawn_count].to_string()),
-            ..row("Spawn count", Action::SpawnCount, true)
-        },
-    ];
-    let records = objects::records(&gallery.source);
-    list.push(Row {
-        value: text(&records.len().to_string()),
-        ..row(
-            "ALL",
-            Action::Page(Page::Objects(objects::ALL)),
-            !records.is_empty(),
-        )
-    });
-    for t in 0..objects::TYPES.len() as u8 {
-        let count = records.iter().filter(|r| r.object_type == t).count();
-        if count > 0 {
-            list.push(Row {
-                value: text(&count.to_string()),
-                ..row(objects::type_name(t), Action::Page(Page::Objects(t)), true)
-            });
-        }
-    }
-    list.push(Row {
-        value: text(&unused::MODELS.len().to_string()),
-        ..row("Unused models", Action::Page(Page::Unused), true)
-    });
-    list.push(section("Summon"));
-    list.extend(
-        [Category::Heartless, Category::Nobody, Category::Unresolved]
-            .into_iter()
-            .map(|category| {
-                let count = gallery
-                    .catalog
-                    .entries
-                    .iter()
-                    .filter(|e| e.category == category)
-                    .count();
-                Row {
-                    value: text(&count.to_string()),
-                    ..row(
-                        category.label(),
-                        Action::Page(Page::Roster(category)),
-                        count > 0,
-                    )
-                }
-            }),
-    );
-    let selected = gallery.selected_actor();
-    list.extend([
-        section("Summoned"),
-        Row {
-            value: text(&format!(
-                "{} / {}",
-                gallery.actors.len(),
-                enemy_gallery::MAX_ACTORS
-            )),
-            ..row(
-                "Summoned enemies",
-                Action::Page(Page::Actors),
-                !gallery.actors.is_empty(),
-            )
-        },
-        Row {
-            value: selected.map_or_else(|| text("None"), |a| enemy_name(gallery, a)),
-            ..row(
-                "Animation preview",
-                Action::Page(Page::Preview(PreviewTab::Playback)),
-                selected.is_some(),
-            )
-        },
-        row(
-            "Remove everything spawned",
-            Action::ClearActors,
-            !gallery.actors.is_empty(),
-        ),
-    ]);
-    list
-}
-
-/// One objentry type's records (or every record).
-fn object_rows(t: u8, gallery: &enemy_gallery::EnemyGallery) -> Vec<Row> {
-    objects::records(&gallery.source)
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| t == objects::ALL || r.object_type == t)
-        .map(|(i, r)| {
-            let model = objects::model(r);
-            Row {
-                label: text(&objects::label(r)),
-                value: text(&match unused::failure(&model) {
-                    Some(_) => "Failed to load".into(),
-                    None if model.is_empty() => "No model".into(),
-                    None => format!("{} {}", r.object_id, model.replace('_', " ")),
-                }),
-                action: Action::SpawnObject(i as u16),
-                enabled: !model.is_empty(),
-            }
-        })
-        .collect()
-}
-
-/// The Warp tab: this world's start, the boss fights, the event lists and
-/// the worlds.
-fn map_jump_rows(menu: &DebugMenu, area: Option<&AreaRes>) -> Vec<Row> {
-    let row = |label: &str, action: Action, enabled: bool| Row {
-        label: text(label),
-        value: Vec::new(),
-        action,
-        enabled,
-    };
-    let Some(area) = area else {
-        let mut list = vec![
-            section("Warp"),
-            row("Warping needs a game room loaded", Action::Info, false),
-        ];
-        list.extend(warp_event_rows());
-        return list;
-    };
-    let busy = area.transition.is_some() || area.pending.is_some();
-    let (world, here) = (area.current.world, area.current.area);
-    let code = data::worlds::code_or_zz(world);
-    let saved = crate::launcher::field_start(code).map(|_| {
-        menu.saved
-            .map_or_else(|| text("Default"), |(n, _)| text(&format!("{code}{n:02}")))
-    });
-    let mut list = vec![
-        section("This world"),
-        Row {
-            value: saved.clone().unwrap_or_default(),
-            ..row(
-                &format!("Start here next launch: {code}{here:02}"),
-                Action::SaveStart,
-                saved.is_some(),
-            )
-        },
-        row("Boss fights", Action::Page(Page::Bosses), !busy),
-    ];
-    list.extend(warp_event_rows());
-    list.push(section("Worlds"));
-    list.extend(
-        (0..data::worlds::count() as u8)
-            .filter(|&w| !area.source.rooms(w).is_empty())
-            .map(|w| Row {
-                value: if w == world {
-                    text("Here")
-                } else {
-                    text(&format!("{} rooms", area.source.rooms(w).len()))
-                },
-                ..row(area::world_name(w), Action::Page(Page::Rooms(w)), !busy)
-            }),
-    );
-    list
-}
-
-/// The Unused page: wear where Outfits can, otherwise spawn.
-fn unused_rows(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> Vec<Row> {
-    let installed = unused::installed(&gallery.source);
-    let outfits = game.drive.as_ref().map(|d| &d.src.outfits);
-    unused::MODELS
-        .iter()
-        .zip(installed)
-        .enumerate()
-        .map(|(i, (&(model, label), &found))| {
-            let wear = outfits.is_some_and(|o| o.iter().any(|o| o.model == model));
-            let held = crate::keyblade_model::held().as_deref() == Some(model);
-            Row {
-                label: text(label),
-                value: text(&if unused::failure(model).is_some() {
-                    format!("{model} failed to load")
-                } else if !found {
-                    format!("{model} not in install")
-                } else if held {
-                    format!("{model} held")
-                } else if unused::keyblade(model) {
-                    format!("{model} hold")
-                } else if wear {
-                    format!("{model} wear")
-                } else {
-                    model.to_string()
-                }),
-                action: Action::Unused(i as u8),
-                enabled: found,
-            }
-        })
-        .collect()
-}
-
-/// The Tuning page: its blocks, then Reset.
-fn tuning_rows(game: &Game, gallery: &enemy_gallery::EnemyGallery) -> Vec<Row> {
-    use tuning::Block;
-    let open = |block: Block, enabled: bool| Row {
-        label: text(&block.title()),
-        value: Vec::new(),
-        action: Action::Page(Page::Tune(block)),
-        enabled,
-    };
-    let (levels, magi) = tuning::counts(game);
-    let mut list = vec![
-        section("Player"),
-        open(Block::Prty, true),
-        open(Block::Sstm, true),
-        open(Block::Plyr, gallery.target_params.is_some()),
-        section("Growth abilities"),
-    ];
-    list.extend(
-        (1..=levels)
-            .filter(|&l| game.sora.player.fmab.rows()[l - 1].is_some())
-            .map(|l| open(Block::Fmab(l as u8), true)),
-    );
-    list.push(section("Magic"));
-    list.extend((0..magi).map(|r| open(Block::Magi(r as u16), true)));
-    list.extend([
-        section("Reset"),
-        Row {
-            label: text("Back to the game's values"),
-            value: Vec::new(),
-            action: Action::ResetTuning,
-            enabled: true,
-        },
-    ]);
-    list
-}
-
-/// One Tuning block's values.
-fn tune_rows(block: tuning::Block, game: &Game, gallery: &enemy_gallery::EnemyGallery) -> Vec<Row> {
-    (0..block.len())
-        .map(|index| {
-            let field = tuning::Field { block, index };
-            let value = tuning::get(field, game, gallery);
-            Row {
-                label: text(&block.label(index)),
-                value: text(&value.map_or_else(|| "-".into(), |v| v.text())),
-                action: Action::Tune(field),
-                enabled: value.is_some(),
-            }
-        })
-        .collect()
-}
-
-fn rows(
-    page: Page,
-    menu: &DebugMenu,
-    game: &Game,
-    area: Option<&AreaRes>,
-    camp: Option<&CampRes>,
-    gallery: &enemy_gallery::EnemyGallery,
-) -> Vec<Row> {
-    let row = |label: &str, action: Action, enabled: bool| Row {
-        label: text(label),
-        value: Vec::new(),
-        action,
-        enabled,
-    };
-    match page {
-        Page::Home(HomeTab::Sora) => sora_rows(game, camp),
-        Page::Home(HomeTab::Enemies) => objentry_rows(menu, game, gallery),
-        Page::Home(HomeTab::Warp) => map_jump_rows(menu, area),
-        Page::Home(HomeTab::System) => system_tab_rows(menu, game),
-        Page::Status => status::status_rows(menu, game, area),
-        Page::Config => status::config_rows(game),
-        Page::LocalWorlds => field::local_worlds(),
-        Page::LocalSet(w) => field::local_set(w, area),
-        Page::ProgressWorlds => field::progress_worlds(),
-        Page::Progress(w) => field::progress(w, area),
-        Page::Signals => field::signals(),
-        Page::MissionWorlds => field::mission_worlds(),
-        Page::Missions(w) => field::missions(w, area),
-        Page::ItemMenu => item_menu_rows(game, camp),
-        Page::Items(group) => item_rows(group, game, camp),
-        Page::Objects(t) => object_rows(t, gallery),
-        Page::Unused => unused_rows(game, gallery),
-        Page::Tuning => tuning_rows(game, gallery),
-        Page::Tune(block) => tune_rows(block, game, gallery),
-        Page::Bonuses => status::bonus_rows(game),
-        Page::StoryParts => field::story_parts(area),
-        Page::StoryPart(p) => field::story_part(p, area),
-        Page::IconItems(icon) => icon_item_rows(icon, game, camp),
-        Page::Capture => bodies::capture_rows(game, gallery),
-        Page::Friends => bodies::friend_rows(game),
-        Page::FriendBodies(character) => bodies::friend_body_rows(character, game, gallery),
-        Page::Home(HomeTab::Help) => HELP
-            .iter()
-            .flat_map(|&(heading, entries)| {
-                std::iter::once(section(heading)).chain(entries.iter().map(|&(what, keys)| Row {
-                    value: text(keys),
-                    ..row(what, Action::Info, true)
-                }))
-            })
-            .collect(),
-        Page::Magic => {
-            let mut list = vec![section("Spells")];
-            let Some(mg) = game.magic.as_ref() else {
-                return list;
-            };
-            for (t, name) in SPELLS.iter().enumerate() {
-                let level = mg.levels[t];
-                // The tier's own name, as the command menu shows it; a spell
-                // Sora lacks is named by its first tier.
-                let label = mg
-                    .command_at(t as u8, level.max(1))
-                    .and_then(|c| mg.src.names.get(&c))
-                    .filter(|n| n.iter().any(|&b| b >= 0x20))
-                    .cloned()
-                    .unwrap_or_else(|| text(name));
-                list.push(Row {
-                    label,
-                    value: text(&if level == 0 {
-                        "Not owned".to_owned()
-                    } else {
-                        format!("Tier {level} / {MAX_SPELL}")
-                    }),
-                    action: Action::Spell(t as u8),
-                    enabled: true,
-                });
-            }
-            list
-        }
-        Page::Forms => {
-            let drive = game.drive.as_ref();
-            let idle = drive.is_some_and(|d| !d.active && d.change.is_none());
-            let current = drive.filter(|d| d.active).map(|d| d.form);
-            let mut list = vec![section("Forms")];
-            list.extend(FORMS.iter().map(|&(form, name)| Row {
-                value: if current == Some(form) {
-                    text("Active")
-                } else {
-                    Vec::new()
-                },
-                ..row(name, Action::Form(form), idle)
-            }));
-            list.push(row(
-                "Revert",
-                Action::Form(0),
-                drive.is_some_and(|d| d.active && d.change.is_none()),
-            ));
-            list
-        }
-        Page::Growth => {
-            let mut list = vec![section("Growth abilities")];
-            list.extend(
-                game.sora_record
-                    .ability_source
-                    .inventory
-                    .growth
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(family, tiers)| {
-                        let slot = game
-                            .sora_record
-                            .ability_slots
-                            .iter()
-                            .find(|s| tiers.contains(&(**s & 0x7fff)))?;
-                        let id = *slot & 0x7fff;
-                        let label = camp
-                            .and_then(|c| c.source.items.table.iter().find(|r| r.id == id))
-                            .map(|r| r.name.clone())
-                            .unwrap_or_else(|| text(&format!("Growth {}", family + 1)));
-                        Some(Row {
-                            label,
-                            value: on_off(*slot & 0x8000 != 0),
-                            action: Action::Growth(family),
-                            enabled: true,
-                        })
-                    }),
-            );
-            list
-        }
-        Page::Outfits => {
-            let Some(d) = game.drive.as_ref() else {
-                return vec![row("Outfits need Drive forms loaded", Action::Info, false)];
-            };
-            let free = d.change.is_none();
-            let mut list = vec![Row {
-                value: if d.outfit.is_none() {
-                    text("Worn")
-                } else {
-                    Vec::new()
-                },
-                ..row("Default Sora", Action::Outfit(None), free)
-            }];
-            let mut heading = None;
-            for outfit in &d.src.outfits {
-                if heading != Some(outfit.group) {
-                    heading = Some(outfit.group);
-                    list.push(section(outfit.group.label()));
-                }
-                // A member's rows need that member in the room.
-                let owner = outfit.group.member().map(|character| {
-                    game.party
-                        .iter()
-                        .find(|m| m.kind.member.character == character)
-                });
-                let (worn, usable) = match owner {
-                    None => (d.outfit == Some(outfit.object_id), free),
-                    Some(None) => (false, false),
-                    Some(Some(m)) => (m.kind.name == outfit.model, m.reload.is_none()),
-                };
-                list.push(Row {
-                    value: text(&if worn {
-                        "Worn".to_owned()
-                    } else {
-                        outfit.model.replace('_', " ")
-                    }),
-                    ..row(
-                        &outfit.label,
-                        Action::Outfit(Some(outfit.object_id)),
-                        usable,
-                    )
-                });
-            }
-            list
-        }
-        Page::Crown => {
-            let on_model = outfit::wears_crown(game);
-            let picked = |choice: Option<u8>| {
-                if game.unattended.cheats.crown == choice {
-                    text("Chosen")
-                } else {
-                    Vec::new()
-                }
-            };
-            let mut list = vec![
-                section("Crown"),
-                Row {
-                    value: picked(None),
-                    ..row("Follow the Proofs held", Action::Crown(None), on_model)
-                },
-            ];
-            list.extend(
-                outfit::CROWN_NAMES
-                    .iter()
-                    .zip(0u8..)
-                    .map(|(&name, level)| Row {
-                        value: picked(Some(level)),
-                        ..row(name, Action::Crown(Some(level)), on_model)
-                    }),
-            );
-            list.push(section("Proofs"));
-            for id in outfit::PROOFS {
-                let label = camp
-                    .and_then(|c| c.source.items.table.iter().find(|r| r.id == id))
-                    .map_or_else(|| text(&format!("Item {id}")), |r| r.name.clone());
-                list.push(Row {
-                    label,
-                    value: text(&stock_of(game, camp, id).to_string()),
-                    action: Action::Item(id),
-                    enabled: game.items.is_some() || camp.is_some(),
-                });
-            }
-            if !on_model {
-                list.push(section("This model has no crown"));
-            }
-            list
-        }
-        Page::Roster(category) => gallery
-            .catalog
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| e.category == category)
-            .map(|(index, e)| Row {
-                label: entry_name(e),
-                value: text(&if !e.model_available {
-                    "No model".to_string()
-                } else if !e.motions_available {
-                    "No motions".to_string()
-                } else if e.name_bytes.is_none() {
-                    e.model_name.replace('_', " ")
-                } else {
-                    String::new()
-                }),
-                action: Action::Summon(index),
-                enabled: e.model_available,
-            })
-            .collect(),
-        Page::Actors => gallery
-            .actors
-            .iter()
-            .map(|actor| {
-                let mut label = enemy_name(gallery, actor);
-                label.extend(text(&format!(" No. {}", actor.id)));
-                Row {
-                    label,
-                    value: text(&match actor.motion_choice {
-                        Some(choice) => motion_title(&actor.kind, choice),
-                        None => "Bind pose".into(),
-                    }),
-                    action: Action::SelectActor(actor.id),
-                    enabled: true,
-                }
-            })
-            .collect(),
-        Page::Preview(tab) => {
-            let Some(actor) = gallery.selected_actor() else {
-                return vec![row("Summon an enemy first", Action::Info, false)];
-            };
-            let controllable = actor.battle.is_none();
-            let playable = controllable && actor.timeline().is_some();
-            match tab {
-                PreviewTab::Playback => {
-                    let length = actor.timeline().map_or_else(String::new, |t| {
-                        format!("{:.0} frames, {:.2} s", t.length(), t.seconds())
-                    });
-                    vec![
-                        section("Play"),
-                        Row {
-                            value: text(if actor.paused { "Paused" } else { "Playing" }),
-                            ..row("Play / pause", Action::PlayPause, playable)
-                        },
-                        row("Step forward one frame", Action::StepFrame(true), playable),
-                        row("Step back one frame", Action::StepFrame(false), playable),
-                        Row {
-                            value: text(&frame_text(actor)),
-                            ..row("Go to frame", Action::GoToFrame, playable)
-                        },
-                        section("Jump"),
-                        row("Jump to start", Action::JumpToPercent(0), playable),
-                        row("Jump to middle", Action::JumpToPercent(50), playable),
-                        row("Jump to end", Action::JumpToPercent(100), playable),
-                        row("Replay from start", Action::Replay, playable),
-                        section("Settings"),
-                        Row {
-                            value: on_off(actor.looping),
-                            ..row("Loop", Action::ToggleLoop, playable)
-                        },
-                        Row {
-                            value: text(&format!("{:.2}x", actor.rate)),
-                            ..row("Playback speed", Action::PlaybackSpeed, playable)
-                        },
-                        Row {
-                            value: text(&length),
-                            ..row("Length", Action::Info, false)
-                        },
-                    ]
-                }
-                PreviewTab::Motions => actor
-                    .kind
-                    .motions
-                    .iter()
-                    .enumerate()
-                    .map(|(index, motion)| Row {
-                        label: text(&motion_title(&actor.kind, index)),
-                        value: text(&if motion.status.is_some() {
-                            "Unavailable".to_string()
-                        } else if actor.motion_choice == Some(index) {
-                            "Playing".to_string()
-                        } else {
-                            motion_code(&actor.kind, index)
-                        }),
-                        action: Action::PlayMotion(index),
-                        enabled: controllable && motion.status.is_none(),
-                    })
-                    .collect(),
-                PreviewTab::Actions => actor
-                    .kind
-                    .action_choices()
-                    .into_iter()
-                    .map(|(label, index)| Row {
-                        label: text(&label),
-                        value: text(if actor.motion_choice == Some(index) {
-                            "Playing"
-                        } else {
-                            ""
-                        }),
-                        action: Action::PlayMotion(index),
-                        enabled: controllable && actor.kind.motions[index].status.is_none(),
-                    })
-                    .collect(),
-                PreviewTab::View => vec![
-                    section("Overlays"),
-                    Row {
-                        value: on_off(gallery.overlays.skeleton),
-                        ..row("Skeleton", Action::ToggleSkeleton, true)
-                    },
-                    Row {
-                        value: on_off(gallery.overlays.hide_model),
-                        ..row("Hide model", Action::ToggleHideModel, true)
-                    },
-                    Row {
-                        value: on_off(game.unattended.show_collision),
-                        ..row("Collision overlay", Action::ToggleCollisionOverlay, true)
-                    },
-                    section("Motion"),
-                    Row {
-                        value: on_off(actor.apply_root),
-                        ..row("Root motion", Action::ToggleRootMotion, controllable)
-                    },
-                ],
-                PreviewTab::Enemy => vec![
-                    section("Battle"),
-                    Row {
-                        value: text(&actor.battle.as_ref().map_or_else(
-                            || "Preview only".into(),
-                            |b| format!("HP {} {}", b.brain.hp(), b.brain.description()),
-                        )),
-                        ..row(
-                            "Enable AI and combat",
-                            Action::EnableBattle,
-                            actor.battle.is_none()
-                                && super::enemy_battle::supported(
-                                    &gallery.catalog.entries[actor.entry],
-                                ),
-                        )
-                    },
-                    Row {
-                        value: text(&actor.battle.as_ref().map_or_else(String::new, |b| {
-                            let id = b.assets.enmp_id;
-                            match data::openkh_names::enemy(id) {
-                                Some(name) => {
-                                    format!("ENMP {id} {}", data::openkh_names::ascii(name))
-                                }
-                                None => format!("ENMP {id}"),
-                            }
-                        })),
-                        ..row("Stats sheet", Action::Info, actor.battle.is_some())
-                    },
-                    row(
-                        "Defeat this enemy",
-                        Action::DefeatSummoned,
-                        actor.battle.is_some(),
-                    ),
-                    row(
-                        "Respawn this enemy",
-                        Action::RespawnSummoned,
-                        actor.battle.is_some(),
-                    ),
-                    section("Enemy"),
-                    row("Remove this enemy", Action::RemoveActor, true),
-                    row("Choose another enemy", Action::Page(Page::Actors), true),
-                ],
-            }
-        }
-        Page::Bosses => {
-            let busy = area.is_none_or(|a| a.transition.is_some() || a.pending.is_some());
-            let mut list = Vec::new();
-            let mut index = 0;
-            for (group, fights) in crate::sandbox::BOSSES {
-                list.push(section(group));
-                for b in fights {
-                    list.push(Row {
-                        value: text(&format!("{}{:02}", b.world, b.area)),
-                        ..row(b.name, Action::BossWarp(index), !busy)
-                    });
-                    index += 1;
-                }
-            }
-            list
-        }
-        Page::Rooms(world) => {
-            let Some(area) = area else {
-                return Vec::new();
-            };
-            let code = data::worlds::code_or_zz(world);
-            let current = (area.current.world, area.current.area);
-            area.source
-                .rooms(world)
-                .iter()
-                .map(|&room| Row {
-                    label: area
-                        .source
-                        .place_name(world, room)
-                        .cloned()
-                        .unwrap_or_else(|| text(&format!("Room {room:02}"))),
-                    value: if (world, room) == current {
-                        text("Here")
-                    } else if data::worlds::of_game(world) {
-                        text(&format!("{code}{room:02}"))
-                    } else {
-                        // A made world's room by the world's own name
-                        // (its file code holds for this run only).
-                        text(&data::worlds::room_name(world, room))
-                    },
-                    action: Action::Warp(world, room),
-                    enabled: (world, room) != current,
-                })
-                .collect()
-        }
-    }
+fn on_off(on: bool) -> &'static str {
+    if on { "On" } else { "Off" }
 }
 
 /// `rows`, narrowed to the ones containing the typed search (section
 /// headings go while a search is typed).
-fn listed(
-    menu: &DebugMenu,
-    game: &Game,
-    area: Option<&AreaRes>,
-    camp: Option<&CampRes>,
-    gallery: &enemy_gallery::EnemyGallery,
-) -> Vec<Row> {
-    let mut list = rows(menu.page, menu, game, area, camp, gallery);
-    if menu.page.searchable() && !menu.search.is_empty() {
+fn listed(menu: &DebugMenu, ctx: &pages::Ctx) -> Vec<Row> {
+    let mut list = pages::rows(menu.page, menu, ctx);
+    if menu.page.searchable() && !menu.search.trim().is_empty() {
         list.retain(|row| {
-            let words = format!("{} {}", plain(&row.label), plain(&row.value));
+            let words = format!(
+                "{} {} {}",
+                plain(&row.label),
+                plain(&row.value),
+                row.detail.to_ascii_lowercase()
+            );
             row.selectable()
                 && menu
                     .search
@@ -2613,12 +1656,12 @@ fn leads_to(action: Action, page: Page, selected: Option<u64>) -> bool {
     }
 }
 
-/// What a newly shown page needs: Warp reads the world's saved start, and
+/// What a newly shown page needs: World reads the world's saved start, and
 /// the current world's rooms open on the current room.
 fn arrive(menu: &mut DebugMenu, area: Option<&AreaRes>) {
     let Some(area) = area else { return };
     match menu.page {
-        Page::Home(HomeTab::Warp) => {
+        Page::Tab(Tab::World) => {
             let code = data::worlds::code_or_zz(area.current.world);
             menu.saved = crate::launcher::saved_start(&crate::launcher::data_dir(), code);
         }
@@ -2632,6 +1675,32 @@ fn arrive(menu: &mut DebugMenu, area: Option<&AreaRes>) {
         }
         _ => {}
     }
+}
+
+/// Spawns `count` of catalog entry `entry` in a ring in front of Sora,
+/// fighting where they can.
+fn spawn_fighters(
+    gallery: &mut enemy_gallery::EnemyGallery,
+    game: &Game,
+    entry: usize,
+    count: u8,
+) -> usize {
+    let room = enemy_gallery::MAX_ACTORS.saturating_sub(gallery.actors.len());
+    let n = usize::from(count).min(room);
+    let from = Vec3::from_array(game.sora.player.position);
+    let yaw = game.sora.player.yaw;
+    let centre = from + Quat::from_rotation_y(yaw) * Vec3::new(0., 0., 350.);
+    let radius = if n <= 1 {
+        0.
+    } else {
+        60. * n as f32 / std::f32::consts::PI
+    };
+    for k in 0..n {
+        let angle = k as f32 / n.max(1) as f32 * std::f32::consts::TAU;
+        let at = centre + Vec3::new(angle.sin() * radius, 0., angle.cos() * radius);
+        gallery.queue_fighter(entry, at, yaw + std::f32::consts::PI);
+    }
+    n
 }
 
 /// Runs a row's action; returns a line for the description bar.
@@ -2651,13 +1720,13 @@ fn act(
         Action::ToggleScan => {
             let enabled = !game.sora.player.abilities.has(enemy_target::SCAN_BIT);
             Some(match enemy_target::set_scan(game, camp, enabled) {
-                Ok(()) => format!("Scan {}", if enabled { "on" } else { "off" }),
+                Ok(()) => format!("Enemy HP bars {}", if enabled { "on" } else { "off" }),
                 Err(e) => e,
             })
         }
         Action::EnableBattle => {
             gallery.queue_battle();
-            Some("Loading source AI and combat".into())
+            Some("Loading its AI and combat".into())
         }
         Action::DefeatSummoned => {
             gallery.defeat_selected();
@@ -2687,6 +1756,17 @@ fn act(
                 Err(e) => Some(format!("Start not saved: {e}")),
             }
         }
+        Action::ReloadRoom => {
+            let area = area?;
+            if area.transition.is_some() || area.pending.is_some() {
+                return None;
+            }
+            let c = &area.current;
+            let target = (c.world, c.area, c.state.entrance);
+            warp_to(area, target);
+            menu.frozen = false;
+            Some("Loading the room again".into())
+        }
         Action::Restore => {
             if game.enemy.is_some() {
                 let vitals = &mut game.sora.vitals;
@@ -2704,6 +1784,19 @@ fn act(
             }
             Some("HP, MP and Drive restored".into())
         }
+        Action::RestoreParty => {
+            let mut n = 0;
+            for m in &mut game.party {
+                if m.stored || m.away {
+                    continue;
+                }
+                super::party_room::heal_member(m, m.max_hp);
+                m.hp = m.max_hp;
+                m.mp.cur = m.mp.max;
+                n += 1;
+            }
+            Some(format!("{n} party members restored"))
+        }
         Action::KnockOut => {
             // Sora's HP reaches 0: the DEAD motion and the game over.
             let Game {
@@ -2712,7 +1805,6 @@ fn act(
             enemy.as_ref()?;
             sora.vitals.hp = 0;
             sora.player.die(clips);
-            menu.open = false;
             None
         }
         Action::PuzzlePieces => {
@@ -2765,31 +1857,54 @@ fn act(
             let record = objects::records(&gallery.source)
                 .get(usize::from(index))?
                 .clone();
-            menu.open = false;
             bodies::capture(game, &record)
         }
         Action::Friend(character, index) => {
             let record = objects::records(&gallery.source)
                 .get(usize::from(index))?
                 .clone();
-            menu.open = false;
             Some(bodies::befriend(game, character, &record))
         }
         Action::ToggleInvincible => {
-            game.unattended.cheats.invincible = !game.unattended.cheats.invincible;
-            None
+            let c = &mut game.unattended.cheats;
+            c.invincible = !c.invincible;
+            Some(format!(
+                "Invincible {}",
+                on_off(c.invincible).to_lowercase()
+            ))
         }
-        Action::ToggleFreezeBattleTarget => {
-            game.unattended.cheats.enemy_frozen = !game.unattended.cheats.enemy_frozen;
-            None
+        Action::ToggleInfiniteMp => {
+            let c = &mut game.unattended.cheats;
+            c.infinite_mp = !c.infinite_mp;
+            Some(format!(
+                "Infinite MP {}",
+                on_off(c.infinite_mp).to_lowercase()
+            ))
         }
-        Action::DefeatBattleTarget => {
-            game.enemy.as_mut()?.enemy.defeat();
-            Some("Enemy defeated".into())
+        Action::ToggleFreeze => {
+            let c = &mut game.unattended.cheats;
+            c.enemy_frozen = !c.enemy_frozen;
+            Some(format!(
+                "Enemies frozen {}",
+                on_off(c.enemy_frozen).to_lowercase()
+            ))
         }
-        Action::RespawnBattleTarget => {
-            game.enemy.as_mut()?.enemy.respawn();
-            Some("Enemy respawned".into())
+        Action::DefeatAll => {
+            let mut n = gallery.defeat_all();
+            if let Some(b) = game.enemy.as_mut()
+                && b.enemy.alive()
+            {
+                b.enemy.defeat();
+                n += 1;
+            }
+            Some(format!("{n} enemies defeated"))
+        }
+        Action::ReviveAll => {
+            gallery.respawn_all();
+            if let Some(b) = game.enemy.as_mut() {
+                b.enemy.respawn();
+            }
+            Some("Defeated enemies stand again".into())
         }
         Action::FillItems => {
             for (id, _) in item_list(camp.as_deref(), game) {
@@ -2827,17 +1942,15 @@ fn act(
             if form == 0 {
                 if active {
                     drive_room::start_change(game, 0);
-                    menu.open = false;
                 }
                 return None;
             }
             if active {
-                return None;
+                return Some("Revert first".into());
             }
             // A full gauge gives the form its full time.
             game.sora.player.drive.refill();
             drive_room::start_change(game, form);
-            menu.open = false;
             None
         }
         Action::Growth(family) => {
@@ -2862,27 +1975,38 @@ fn act(
                 Some(outfit) => outfit::wear(game, &outfit),
                 None => drive_room::set_outfit(game, None),
             }
-            menu.open = false;
-            Some("Loading the outfit".into())
+            Some("Loading the body".into())
         }
         Action::Crown(level) => {
             game.unattended.cheats.crown = level;
             None
         }
-        Action::Summon(entry) => {
-            let from = Vec3::from_array(game.sora.player.position);
-            let yaw = game.sora.player.yaw;
-            let at = from + Quat::from_rotation_y(yaw) * Vec3::new(0., 0., 350.);
-            gallery.queue_summon(entry, at, yaw + std::f32::consts::PI);
-            menu.open = false;
-            Some("Loading selected enemy".into())
+        Action::Spawn(entry) => {
+            let count = objects::COUNTS[menu.spawn_count];
+            let n = spawn_fighters(gallery, game, entry, count);
+            menu.last_spawn = Some((entry, count));
+            let name = gallery
+                .catalog
+                .entries
+                .get(entry)
+                .map(|e| plain_name(&pages::entry_name(e)))
+                .unwrap_or_default();
+            Some(if n == 0 {
+                "No room for more: remove some first".into()
+            } else {
+                format!("Spawning {n} x {name}")
+            })
+        }
+        Action::SpawnAgain => {
+            let (entry, count) = menu.last_spawn?;
+            let n = spawn_fighters(gallery, game, entry, count);
+            Some(format!("Spawning {n} again"))
         }
         Action::SelectActor(id) => {
             gallery.select(id);
             menu.slide_to(Page::Preview(PreviewTab::Playback), 0, 1.);
             None
         }
-        // The menu stays open: the motion plays behind it.
         Action::PlayMotion(index) => {
             gallery.queue_motion(index);
             None
@@ -2940,6 +2064,17 @@ fn act(
             game.unattended.perf_overlay = !game.unattended.perf_overlay;
             None
         }
+        Action::ToggleHideHud => {
+            menu.hide_hud = !menu.hide_hud;
+            None
+        }
+        Action::ToggleReadout => {
+            menu.readout_on = !menu.readout_on;
+            if !menu.readout_on {
+                menu.readout.clear();
+            }
+            None
+        }
         Action::Extra { id, .. } => {
             let outcome = (hooks().debug_action)(game, id, step);
             if outcome.close {
@@ -2954,13 +2089,16 @@ fn act(
         }
         Action::ClearActors => {
             gallery.clear();
-            Some("Summons cleared".into())
+            Some("Everything spawned is gone".into())
         }
         Action::LocalJump(..)
         | Action::MissionJump(..)
         | Action::Flag(_)
         | Action::Signal(_)
-        | Action::StoryHop(_) => field::act(action, menu, game, area),
+        | Action::StoryHop(_) => {
+            menu.frozen = false;
+            field::act(action, game, area)
+        }
         Action::SpawnCount => {
             let at = menu.spawn_count as i32 + step;
             menu.spawn_count = at.clamp(0, objects::COUNTS.len() as i32 - 1) as usize;
@@ -2981,63 +2119,9 @@ fn act(
                 game.sora.player.yaw,
             );
             let n = objects::spawn(gallery, entry, objects::COUNTS[menu.spawn_count], from, yaw);
-            menu.open = false;
             Some(format!("Spawning {n} x {}", objects::label(&record)))
         }
-        Action::Unused(index) => {
-            let &(model, label) = unused::MODELS.get(usize::from(index))?;
-            if unused::keyblade(model) {
-                let d = game.drive.as_mut()?;
-                let back = crate::keyblade_model::held().as_deref() == Some(model);
-                d.hold_keyblade((!back).then_some(model));
-                menu.open = false;
-                return Some(if back {
-                    "Back to the equipped Keyblade".into()
-                } else {
-                    format!("Sora holds {label}")
-                });
-            }
-            let worn = game
-                .drive
-                .as_ref()
-                .and_then(|d| d.src.outfits.iter().find(|o| o.model == model).cloned());
-            if let Some(o) = worn {
-                outfit::wear(game, &o);
-                menu.open = false;
-                return Some(format!("Wearing {label}"));
-            }
-            unused::retry(model);
-            let record = objects::records(&gallery.source)
-                .iter()
-                .find(|r| objects::model(r) == model)
-                .cloned();
-            let entry = match record.map(|r| objects::entry_index(gallery, &r)) {
-                Some(Ok(entry)) => entry,
-                _ => match gallery
-                    .catalog
-                    .entries
-                    .iter()
-                    .position(|e| e.model_name == model && e.object_id == 0)
-                {
-                    Some(entry) => entry,
-                    None => {
-                        let found = unused::installed(&gallery.source)[usize::from(index)];
-                        gallery
-                            .catalog
-                            .entries
-                            .push(unused::bare_entry(model, label, found));
-                        gallery.catalog.entries.len() - 1
-                    }
-                },
-            };
-            let (from, yaw) = (
-                Vec3::from_array(game.sora.player.position),
-                game.sora.player.yaw,
-            );
-            objects::spawn(gallery, entry, 1, from, yaw);
-            menu.open = false;
-            Some(format!("Spawning {label}"))
-        }
+        Action::Unused(index) => unused::use_model(index, game, gallery),
         Action::Setting(setting) => {
             setting.change(step);
             if setting == config::Setting::FreeAbility {
@@ -3045,14 +2129,38 @@ fn act(
             }
             None
         }
-        Action::FreeAbility => Some(status::free_ability(game, camp)),
-        Action::ResetConfig => {
-            player::debug_config::reset();
-            game.unattended.cheats.enemy_frozen = false;
-            Some("EDIT settings back to the game's".into())
+        Action::ResetTools => {
+            tools::reset(menu, game);
+            Some("Every tool back to normal".into())
         }
         Action::GameSpeed | Action::PlayTime => {
             status::system_act(action, step, menu, game);
+            None
+        }
+        Action::FreezeTime => {
+            menu.frozen = !menu.frozen;
+            None
+        }
+        Action::StepTime => {
+            menu.step_frames += 1;
+            None
+        }
+        Action::ToggleFreeCamera => {
+            menu.free_camera.on = !menu.free_camera.on;
+            menu.free_camera.pose = None;
+            Some(if menu.free_camera.on {
+                "Free camera: click the game, then WASD, E/Q and the mouse".into()
+            } else {
+                "Free camera off".into()
+            })
+        }
+        Action::TeleportToCamera => tools::teleport(menu, game),
+        Action::CameraFov => {
+            menu.free_camera.fov = tools::step_of(&tools::FOVS, menu.free_camera.fov, step);
+            None
+        }
+        Action::JumpHeight => {
+            menu.jump_percent = tools::step_of(&tools::JUMPS, menu.jump_percent, step);
             None
         }
         Action::Tune(field) => {
@@ -3061,7 +2169,7 @@ fn act(
         }
         Action::ResetTuning => {
             menu.tuning.clone()?.restore(game, gallery);
-            Some("Tuning values back to the game's".into())
+            Some("Game values back to the files'".into())
         }
         Action::Warp(world, room) => {
             let area = area?;
@@ -3069,7 +2177,7 @@ fn act(
                 return None;
             }
             warp_to(area, (world, room, 0));
-            menu.open = false;
+            menu.frozen = false;
             None
         }
         Action::BossWarp(index) => {
@@ -3080,15 +2188,57 @@ fn act(
             let b = crate::sandbox::bosses().nth(index)?;
             let world = ::area::progress::world_index(b.world)?;
             warp_with(area, (world, b.area, 0), b.programs);
-            menu.open = false;
+            menu.frozen = false;
             None
+        }
+        Action::Pref(p) => {
+            let prefs = &mut menu.prefs;
+            match p {
+                PrefRow::PauseGame => prefs.pause_game = !prefs.pause_game,
+                PrefRow::Opacity => {
+                    prefs.opacity = Prefs::stepped(&prefs::OPACITIES, prefs.opacity, step)
+                }
+                PrefRow::Scale => prefs.scale = Prefs::stepped(&prefs::SCALES, prefs.scale, step),
+                PrefRow::Remember => prefs.remember = !prefs.remember,
+                PrefRow::OpenLast => prefs.open_last = !prefs.open_last,
+                PrefRow::Sounds => prefs.sounds = !prefs.sounds,
+            }
+            menu.save_prefs();
+            None
+        }
+        Action::ResetWindow => {
+            menu.prefs.rect = window::DEFAULT_RECT;
+            menu.prefs.maximized = false;
+            menu.prefs.scale = 100;
+            menu.prefs.opacity = Prefs::default().opacity;
+            menu.minimized = false;
+            menu.save_prefs();
+            Some("Window back to its first place".into())
+        }
+        Action::DefaultPins => {
+            menu.prefs.pins = prefs::DEFAULT_PINS.iter().map(|s| (*s).into()).collect();
+            menu.save_prefs();
+            Some("Quick page back to its first rows".into())
+        }
+        Action::ClearPins => {
+            menu.prefs.pins.clear();
+            menu.save_prefs();
+            Some("Quick page emptied".into())
         }
     }
 }
 
-/// Starts the fade to `target`, a room with its entrance.
+/// A row label's bytes as plain text (for notices).
+fn plain_name(bytes: &[u8]) -> String {
+    let mut s = plain(bytes);
+    if let Some(first) = s.get(..1) {
+        s = first.to_uppercase() + &s[1..];
+    }
+    s.replace('\u{fffd}', "")
+}
+
 /// [Test aid] `KH2RW_DEBUG_WARP_PAGE=<tick>[:<world>]`: from that tick an
-/// unattended run shows the menu's Warp tab, or with a world (its number,
+/// unattended run shows the menu's World tab, or with a world (its number,
 /// its code or a made world's own name) that world's rooms, for a capture
 /// of what the menu lists. True while it shows.
 fn warp_page_aid(tick: u64, menu: &mut DebugMenu) -> bool {
@@ -3111,12 +2261,48 @@ fn warp_page_aid(tick: u64, menu: &mut DebugMenu) -> bool {
     if tick == at {
         match world {
             Some(w) => menu.go_to(Page::Rooms(w), 0),
-            None => menu.go_to(Page::Home(HomeTab::Warp), 0),
+            None => menu.go_to(Page::Tab(Tab::World), 0),
         }
     }
     true
 }
 
+/// [Test aid] `KH2RW_DEBUG_MENU_PAGE=<tick>:<page>[,<tick>:<page>..]`: from
+/// the first tick an unattended run shows the menu, at each tick tour page
+/// `<page>` (`show_tour_page`), with the field running, for captures of
+/// the window.
+fn menu_page_aid(tick: u64, menu: &mut DebugMenu) -> bool {
+    static AID: std::sync::OnceLock<Vec<(u64, usize)>> = std::sync::OnceLock::new();
+    let aid = AID.get_or_init(|| {
+        let Some(v) = visual::env::var("KH2RW_DEBUG_MENU_PAGE") else {
+            return Vec::new();
+        };
+        v.split(',')
+            .filter_map(|entry| {
+                let (at, page) = entry.split_once(':')?;
+                Some((at.trim().parse().ok()?, page.trim().parse().ok()?))
+            })
+            .collect()
+    });
+    let Some(first) = aid.iter().map(|&(at, _)| at).min() else {
+        return false;
+    };
+    if tick < first {
+        return false;
+    }
+    if let Some(&(_, page)) = aid
+        .iter()
+        .filter(|&&(at, _)| at <= tick)
+        .max_by_key(|&&(at, _)| at)
+        && (aid.iter().any(|&(at, _)| at == tick) || !menu.open)
+    {
+        menu.show_tour_page(page);
+        menu.focused = true;
+    }
+    true
+}
+
+/// Starts the fade to `target`, a room with its entrance.
 pub fn warp_to(area: &mut AreaRes, target: (u8, u8, u8)) {
     warp_with(area, target, [-1; 3]);
 }
@@ -3133,18 +2319,11 @@ pub fn warp_with(area: &mut AreaRes, target: (u8, u8, u8), programs: [i16; 3]) {
     });
 }
 
-/// The row to start on when a tab opens: on the preview, the motion now
+/// The row to start on when a page opens: on the preview, the motion now
 /// playing.
-fn tab_row(
-    page: Page,
-    menu: &DebugMenu,
-    game: &Game,
-    area: Option<&AreaRes>,
-    camp: Option<&CampRes>,
-    gallery: &enemy_gallery::EnemyGallery,
-) -> usize {
-    let list = rows(page, menu, game, area, camp, gallery);
-    let playing = gallery.selected_actor().and_then(|a| a.motion_choice);
+fn tab_row(page: Page, menu: &DebugMenu, ctx: &pages::Ctx) -> usize {
+    let list = pages::rows(page, menu, ctx);
+    let playing = ctx.gallery.selected_actor().and_then(|a| a.motion_choice);
     let at = match (page, playing) {
         (Page::Preview(_), Some(choice)) => list
             .iter()
@@ -3177,10 +2356,15 @@ fn play_sounds(sounds: &[u32], audio: Option<&mut Audio>, game: &mut Game) {
 #[derive(SystemParam)]
 pub struct TickParams<'w, 's> {
     keys: ResMut<'w, ButtonInput<KeyCode>>,
+    mouse: Res<'w, ButtonInput<MouseButton>>,
+    motion: Res<'w, AccumulatedMouseMotion>,
+    wheel: Res<'w, AccumulatedMouseScroll>,
+    windows: Query<'w, 's, (Entity, &'static Window), With<PrimaryWindow>>,
+    commands: Commands<'w, 's>,
     key_events: MessageReader<'w, 's, KeyboardInput>,
     time: Res<'w, Time>,
     real: Res<'w, Time<Real>>,
-    clock: Res<'w, visual::smoothing::TickClock>,
+    clock: Res<'w, TickClock>,
     pads: Query<'w, 's, (&'static Gamepad, Option<&'static Name>)>,
     menu: ResMut<'w, DebugMenu>,
     game: ResMut<'w, Game>,
@@ -3191,9 +2375,25 @@ pub struct TickParams<'w, 's> {
     gallery: ResMut<'w, enemy_gallery::EnemyGallery>,
     gallery_notice: Local<'s, String>,
     virt: ResMut<'w, Time<Virtual>>,
+    fixed: ResMut<'w, Time<Fixed>>,
     diagnostics: Option<Res<'w, bevy::diagnostic::DiagnosticsStore>>,
-    /// The game speed last given to `Time<Virtual>`.
+    /// The game speed last given to `Time<Virtual>`, and whether the menu
+    /// paused it.
     speed_set: Local<'s, Option<usize>>,
+    paused_by_menu: Local<'s, bool>,
+}
+
+/// What a frame of input asks the menu to do.
+#[derive(Default)]
+struct Asks {
+    run: Option<(Action, i32)>,
+    sounds: Vec<u32>,
+    /// Back one page (or close on a tab).
+    back: bool,
+    /// Open this tab.
+    tab: Option<Tab>,
+    tab_step: i32,
+    pin: Option<Action>,
 }
 
 /// Opens, drives and closes the menu (Update, so presses are not missed
@@ -3201,6 +2401,11 @@ pub struct TickParams<'w, 's> {
 pub fn tick(params: TickParams) {
     let TickParams {
         mut keys,
+        mouse,
+        motion,
+        wheel,
+        windows,
+        mut commands,
         mut key_events,
         time,
         real,
@@ -3215,14 +2420,17 @@ pub fn tick(params: TickParams) {
         mut gallery,
         mut gallery_notice,
         mut virt,
+        mut fixed,
         diagnostics,
         mut speed_set,
+        mut paused_by_menu,
     } = params;
     let typed: Vec<char> = key_events
         .read()
         .filter(|event| event.state == ButtonState::Pressed)
         .filter_map(|event| match &event.logical_key {
             Key::Character(characters) => Some(characters.chars().collect::<Vec<_>>()),
+            Key::Space => Some(vec![' ']),
             _ => None,
         })
         .flatten()
@@ -3254,39 +2462,58 @@ pub fn tick(params: TickParams) {
             enemy_tour::show_page(game.unattended.captures_taken, &mut menu, &mut gallery);
         }
         let warp_page = warp_page_aid(game.tick, &mut menu);
-        if (game.tours.enemy || game.outfit_tour.is_some() || warp_page)
+        let menu_page = menu_page_aid(game.tick, &mut menu);
+        if (game.tours.enemy || game.outfit_tour.is_some() || warp_page || menu_page)
             && (menu.open || menu.view != View::default())
         {
             menu.settle_motion();
-            menu.view = build_view(&mut menu, &game, area.as_deref(), camp.as_deref(), &gallery);
+            let ctx = pages::Ctx {
+                game: &game,
+                area: area.as_deref(),
+                camp: camp.as_deref(),
+                gallery: &gallery,
+            };
+            menu.view = build_view(&mut menu, &ctx);
             if let Some(h) = hud.as_deref_mut() {
                 h.updated = true;
             }
         }
-        // (The Warp page aid shows the page without the menu's pause:
-        // the run's ticks, and its captures, go on.)
-        if warp_page {
+        // (The page aids show the page without the menu's pause: the run's
+        // ticks, and its captures, go on.)
+        if warp_page || menu_page {
             menu.open = false;
         }
         return;
     }
     let menu = &mut *menu;
-    // CONFIG's Drive any time: the gauge stays full outside a form.
-    if player::debug_config::on(&player::debug_config::DRIVE_ANY_TIME)
-        && game
-            .drive
-            .as_ref()
-            .is_some_and(|d| !d.active && d.change.is_none())
-    {
-        game.sora.player.drive.refill();
+    if !menu.prefs_loaded {
+        menu.prefs = Prefs::load();
+        menu.prefs_loaded = true;
+        menu.shown = menu.target_rect();
     }
-    // SYSTEM's game speed, given once each time it changes (the host sets
-    // 1 between parts).
+    // The tools' every-frame effects: Infinite Drive, Infinite MP, jump
+    // height, game speed, frozen time, the readout and the free camera.
+    tools::each_frame(menu, &mut game, area.as_deref(), hud.as_deref_mut());
     if *speed_set != Some(menu.game_speed) {
         if menu.game_speed != status::NORMAL_SPEED || speed_set.is_some() {
             virt.set_relative_speed(status::SPEEDS[menu.game_speed]);
         }
         *speed_set = Some(menu.game_speed);
+    }
+    // Frozen time pauses the virtual clock the field's fixed ticks follow;
+    // a step puts one tick's time into the fixed clock.
+    if menu.frozen != *paused_by_menu {
+        if menu.frozen {
+            virt.pause();
+        } else {
+            virt.unpause();
+        }
+        *paused_by_menu = menu.frozen;
+    }
+    if menu.frozen && menu.step_frames > 0 {
+        let step = fixed.timestep();
+        fixed.accumulate_overstep(step);
+        menu.step_frames -= 1;
     }
     if menu.open {
         menu.memory = diagnostics.as_deref().and_then(|d| {
@@ -3298,167 +2525,116 @@ pub fn tick(params: TickParams) {
     }
     let input = read_input(&keys, &pads, &mut menu.held, clock.ticks_this_frame());
     let was_open = menu.open;
-    let mut sounds = Vec::new();
+    let mut asks = Asks::default();
+    // The free camera flies on the keys while the game has them.
+    if menu.free_camera.on && !(menu.open && menu.focused) {
+        let over = menu.visible() && menu.hover != Hit::Outside;
+        tools::fly(
+            &mut menu.free_camera,
+            &keys,
+            if over { Vec2::ZERO } else { motion.delta },
+            real.delta_secs().min(0.1),
+        );
+    }
     // Esc backs out of the menu; the room must not also take it as exit.
-    if was_open {
+    if was_open && menu.focused {
         keys.clear_just_pressed(KeyCode::Escape);
     }
+    let blocked = camp.as_ref().is_some_and(|c| c.menu_up()) || game.talking;
     if !menu.open {
-        let blocked = camp.as_ref().is_some_and(|c| c.menu_up()) || game.talking;
         if (input.toggle || input.help) && !blocked {
             menu.open = true;
-            sounds.push(SOUND_OPEN);
+            menu.focused = true;
+            menu.minimized = false;
+            asks.sounds.push(SOUND_OPEN);
             if input.help {
-                menu.go_to(Page::Home(HomeTab::Help), 0);
-            } else {
-                menu.reopen(gallery.selected_actor().is_some());
+                menu.go_to(Page::Tab(Tab::Help), 0);
+            } else if !menu.prefs.open_last {
+                menu.go_to(Page::Tab(Tab::Quick), 0);
             }
             arrive(menu, area.as_deref());
         }
     } else if input.toggle {
         menu.open = false;
-        sounds.push(SOUND_CLOSE);
+        asks.sounds.push(SOUND_CLOSE);
     } else {
-        // The pad's Select / View button opens Help while the menu is up.
-        let help = input.help
-            || pads
-                .iter()
-                .any(|(p, _)| p.just_pressed(GamepadButton::Select));
-        // Typed letters narrow the list; Backspace and Esc take them back
-        // before they leave the page.
-        let mut back = input.back;
-        if menu.page.searchable() {
-            let before = menu.search.clone();
-            for c in typed.iter().copied().filter(|&c| searchable_char(c)) {
-                if menu.search.len() < MAX_SEARCH {
-                    menu.search.push(c.to_ascii_lowercase());
-                }
-            }
-            if back && !menu.search.is_empty() {
-                if input.erase {
-                    menu.search.pop();
-                } else {
-                    menu.search.clear();
-                }
-                back = false;
-            }
-            if menu.search != before {
-                menu.cursor = 0;
-                menu.top = 0;
-            }
+        if input.swap_focus {
+            menu.focused = !menu.focused;
         }
-        let list = listed(menu, &game, area.as_deref(), camp.as_deref(), &gallery);
-        let count = list.len();
-        let visible = menu.page.visible_rows();
-        menu.cursor = settle(&list, menu.cursor);
-        let before = menu.cursor;
-        if count > 0 {
-            if keys.just_pressed(KeyCode::PageDown) {
-                menu.cursor = settle(&list, (menu.cursor + visible).min(count - 1));
-            } else if keys.just_pressed(KeyCode::PageUp) {
-                menu.cursor = settle(&list, menu.cursor.saturating_sub(visible));
-            } else if keys.just_pressed(KeyCode::Home) {
-                menu.cursor = settle(&list, 0);
-            } else if keys.just_pressed(KeyCode::End) {
-                menu.cursor = settle(&list, count - 1);
-            }
-        }
-        let mut run = None;
-        let mut tab = input.tab;
-        match input.step {
-            Some(Dir::Up) if count > 0 => menu.cursor = step_cursor(&list, menu.cursor, -1),
-            Some(Dir::Down) if count > 0 => menu.cursor = step_cursor(&list, menu.cursor, 1),
-            Some(d @ (Dir::Left | Dir::Right)) => {
-                let direction = if d == Dir::Left { -1 } else { 1 };
-                match list.get(menu.cursor).filter(|r| r.action.adjustable()) {
-                    Some(row) if row.enabled => run = Some((row.action, direction)),
-                    Some(_) => sounds.push(SOUND_INVALID),
-                    // Rows with no value to change leave Left and Right free
-                    // for the tabs.
-                    None => tab = direction,
-                }
-            }
-            _ => {}
-        }
-        if menu.cursor != before {
-            sounds.push(SOUND_CURSOR);
-        }
-        let selected = list.get(menu.cursor);
-        if help && menu.page != Page::Home(HomeTab::Help) {
-            menu.slide_to(Page::Home(HomeTab::Help), 0, 1.);
-            sounds.push(SOUND_CURSOR);
-        } else if tab != 0
-            && let Some(next) = menu.page.next_tab(tab)
-        {
-            let cursor = tab_row(
-                next,
-                menu,
-                &game,
-                area.as_deref(),
-                camp.as_deref(),
-                &gallery,
-            );
-            menu.slide_to(next, cursor, tab.signum() as f32);
-            arrive(menu, area.as_deref());
-            sounds.push(SOUND_CURSOR);
-        } else if input.confirm
-            && let Some(row) = selected
-        {
-            if row.enabled && !matches!(row.action, Action::Info | Action::Section) {
-                run = Some((row.action, 1));
-                sounds.push(SOUND_DECIDE);
-            } else if !row.enabled {
-                sounds.push(SOUND_INVALID);
-            }
-        } else if back {
-            sounds.push(SOUND_CLOSE);
-            match menu.page.parent() {
-                None => menu.open = false,
-                Some(up) => {
-                    let from = menu.page;
-                    let chosen = gallery.selected_actor().map(|a| a.id);
-                    let list = rows(up, menu, &game, area.as_deref(), camp.as_deref(), &gallery);
-                    let cursor = list
-                        .iter()
-                        .position(|r| leads_to(r.action, from, chosen))
-                        .unwrap_or_else(|| settle(&list, 0));
-                    menu.slide_to(up, cursor, -1.);
-                    arrive(menu, area.as_deref());
-                }
-            }
-        }
-        if let Some((action, step)) = run {
-            if input.step.is_some() {
-                sounds.push(SOUND_CURSOR);
-            }
-            let notice = act(
-                action,
-                step,
-                menu,
-                &mut game,
-                area.as_deref_mut(),
-                camp.as_deref_mut(),
-                hud.as_deref_mut(),
-                &mut gallery,
-            );
-            if let Some(n) = notice {
-                eprintln!("Debug menu: {n}");
-                menu.notice = Some((n, NOTICE_FRAMES));
-            }
+        let ctx = pages::Ctx {
+            game: &game,
+            area: area.as_deref(),
+            camp: camp.as_deref(),
+            gallery: &gallery,
+        };
+        // The mouse first: it can move focus, and a press on the window is
+        // the window's.
+        let cursor = windows
+            .single()
+            .ok()
+            .and_then(|(_, w)| Some(window::pointer(w.cursor_position()?, w.size())));
+        let scroll = match wheel.unit {
+            MouseScrollUnit::Line => wheel.delta.y,
+            MouseScrollUnit::Pixel => wheel.delta.y / 40.,
+        };
+        mouse_input(
+            menu,
+            &ctx,
+            cursor,
+            &mouse,
+            scroll,
+            real.elapsed_secs_f64(),
+            &mut asks,
+        );
+        if menu.focused && menu.open {
+            keyboard_input(menu, &ctx, &input, &keys, &typed, &mut asks);
         }
     }
-    if let Page::Home(tab) = menu.page {
-        menu.home = (tab, menu.cursor);
+    // What the input asked for.
+    if menu.open {
+        apply_asks(
+            menu,
+            asks,
+            &mut game,
+            area.as_deref_mut(),
+            camp.as_deref_mut(),
+            hud.as_deref_mut(),
+            &mut gallery,
+            audio.as_deref_mut(),
+        );
+    } else if !asks.sounds.is_empty() && menu.prefs.sounds {
+        play_sounds(&asks.sounds, audio.as_deref_mut(), &mut game);
     }
-    play_sounds(&sounds, audio.as_deref_mut(), &mut game);
-    // The preview keeps playing behind its own tabs (the field is paused
-    // while the menu is open, so its clock does not).
-    if menu.open && matches!(menu.page, Page::Preview(_)) {
+    if !menu.open {
+        menu.press = None;
+        menu.context = None;
+        menu.hover = Hit::Outside;
+    }
+    // The mouse's look over the window's edges and title.
+    let icon = match (menu.visible(), menu.press, menu.hover) {
+        (false, ..) => None,
+        (_, Some(Press::Move { .. }), _) => Some(SystemCursorIcon::Move),
+        (_, Some(Press::Resize { edges, .. }), _) | (_, None, Hit::Edge(edges)) => {
+            Some(edge_icon(edges))
+        }
+        _ => None,
+    };
+    if icon != menu.cursor_icon
+        && let Ok((entity, _)) = windows.single()
+    {
+        commands
+            .entity(entity)
+            .insert(CursorIcon::from(icon.unwrap_or_default()));
+        menu.cursor_icon = icon;
+    }
+    // The preview keeps playing behind its own tabs while the field is
+    // held (otherwise the field's own clock moves it).
+    if menu.open && matches!(menu.page, Page::Preview(_)) && menu.holds_field(&game) {
         enemy_gallery::advance(&mut gallery, time.delta_secs() * TICKS_PER_SECOND);
     }
     if let Some((_, frames)) = menu.notice.as_mut() {
-        // Counted in ticks, so the notice lasts as long at any frame rate.
-        *frames = frames.saturating_sub(clock.ticks_this_frame() as u32);
+        // Counted in frames of real time, so the notice lasts while frozen.
+        *frames = frames.saturating_sub(clock.ticks_this_frame().max(1) as u32);
         if *frames == 0 {
             menu.notice = None;
         }
@@ -3467,7 +2643,13 @@ pub fn tick(params: TickParams) {
         return;
     }
     menu.animate(real.delta_secs().min(0.1));
-    let view = build_view(menu, &game, area.as_deref(), camp.as_deref(), &gallery);
+    let ctx = pages::Ctx {
+        game: &game,
+        area: area.as_deref(),
+        camp: camp.as_deref(),
+        gallery: &gallery,
+    };
+    let view = build_view(menu, &ctx);
     if view != menu.view {
         menu.view = view;
         if let Some(h) = hud.as_deref_mut() {
@@ -3476,52 +2658,580 @@ pub fn tick(params: TickParams) {
     }
 }
 
-fn build_view(
+fn edge_icon(edges: u8) -> SystemCursorIcon {
+    use window::{EDGE_BOTTOM, EDGE_LEFT, EDGE_RIGHT, EDGE_TOP};
+    let h = edges & (EDGE_LEFT | EDGE_RIGHT) != 0;
+    let v = edges & (EDGE_TOP | EDGE_BOTTOM) != 0;
+    match (h, v) {
+        (true, true) => {
+            let main = edges == EDGE_LEFT | EDGE_TOP || edges == EDGE_RIGHT | EDGE_BOTTOM;
+            if main {
+                SystemCursorIcon::NwseResize
+            } else {
+                SystemCursorIcon::NeswResize
+            }
+        }
+        (true, false) => SystemCursorIcon::EwResize,
+        _ => SystemCursorIcon::NsResize,
+    }
+}
+
+/// The context menu's box and its item height.
+fn context_rect(c: &Context, layout: &Layout) -> ([f32; 4], f32) {
+    let h = layout.row_h;
+    let w = 112. * layout.s;
+    let x = c.at.x.min(window::RIGHT - w);
+    let y = c.at.y.min(window::BOTTOM - h * c.items.len() as f32 - 4.);
+    ([x, y, x + w, y + h * c.items.len() as f32 + 4.], h)
+}
+
+/// The mouse: hover, presses on the window's parts, drags, the wheel.
+fn mouse_input(
     menu: &mut DebugMenu,
-    game: &Game,
-    area: Option<&AreaRes>,
-    camp: Option<&CampRes>,
-    gallery: &enemy_gallery::EnemyGallery,
-) -> View {
+    ctx: &pages::Ctx,
+    cursor: Option<Vec2>,
+    mouse: &ButtonInput<MouseButton>,
+    scroll: f32,
+    now: f64,
+    asks: &mut Asks,
+) {
+    menu.pointer = cursor;
+    let Some(p) = cursor else {
+        menu.hover = Hit::Outside;
+        return;
+    };
+    let layout = menu.layout;
+    // The right-click menu takes every press while it is up.
+    if let Some(c) = menu.context.as_mut() {
+        let (r, h) = context_rect(c, &layout);
+        c.hover = window::inside(r, p)
+            .then(|| ((p.y - r[1] - 2.) / h).floor() as usize)
+            .filter(|&i| i < c.items.len());
+        let pressed =
+            mouse.just_pressed(MouseButton::Left) || mouse.just_pressed(MouseButton::Right);
+        if pressed {
+            let chosen = c.hover.map(|i| (c.action, c.items[i].1));
+            menu.context = None;
+            if let Some((action, command)) = chosen {
+                run_command(menu, ctx, action, command, asks);
+            }
+        }
+        menu.hover = Hit::Inside;
+        return;
+    }
+    let tabs = Tab::ALL.len();
+    let lines: Vec<(bool, bool)> = menu
+        .shown_rows
+        .iter()
+        .map(|a| (a.adjustable(), a.pinnable()))
+        .collect();
+    menu.hover = layout.hit(p, tabs, &lines, menu.prefs.maximized);
+    let left = mouse.just_pressed(MouseButton::Left);
+    let right = mouse.just_pressed(MouseButton::Right);
+    // A press outside the window gives the keyboard back to the game; one
+    // on it takes the keyboard.
+    if (left || right) && menu.press.is_none() {
+        menu.focused = menu.hover != Hit::Outside;
+    }
+    // The wheel scrolls the list under the mouse.
+    if scroll != 0. && menu.hover != Hit::Outside && !layout.minimized {
+        let list = listed(menu, ctx);
+        let rows = layout.rows;
+        let most = list.len().saturating_sub(rows);
+        let by = (-scroll * WHEEL_ROWS).round() as i32;
+        menu.top = (menu.top as i32 + by).clamp(0, most as i32) as usize;
+        // The cursor stays among the shown rows.
+        if menu.cursor < menu.top {
+            menu.cursor = settle(&list, menu.top);
+        } else if menu.cursor >= menu.top + rows {
+            menu.cursor = settle(&list, menu.top + rows - 1);
+        }
+        menu.press = menu.press.or(Some(Press::Scroll));
+    }
+    if left {
+        let double = menu
+            .last_click
+            .is_some_and(|(t, h)| h == menu.hover && now - t < DOUBLE_CLICK);
+        menu.last_click = Some((now, menu.hover));
+        match menu.hover {
+            Hit::Button(b) => menu.press = Some(Press::Button(b)),
+            Hit::Title if double => {
+                if menu.minimized {
+                    menu.minimized = false;
+                } else {
+                    menu.prefs.maximized = !menu.prefs.maximized;
+                    menu.save_prefs();
+                }
+                menu.last_click = None;
+            }
+            Hit::Title if menu.minimized => {
+                menu.press = Some(Press::Move {
+                    from: p,
+                    rect: menu.prefs.rect,
+                })
+            }
+            Hit::Title => {
+                // A filled window taken by its title comes back to its own
+                // size under the mouse.
+                if menu.prefs.maximized {
+                    let r = menu.prefs.rect;
+                    let w = r[2] - r[0];
+                    let x = p.x - w / 2.;
+                    menu.prefs.rect =
+                        window::clamp_rect([x, p.y - 8., x + w, p.y - 8. + r[3] - r[1]]);
+                    menu.prefs.maximized = false;
+                }
+                menu.press = Some(Press::Move {
+                    from: p,
+                    rect: menu.prefs.rect,
+                });
+            }
+            Hit::Edge(edges) => {
+                menu.press = Some(Press::Resize {
+                    edges,
+                    from: p,
+                    rect: menu.prefs.rect,
+                })
+            }
+            Hit::Tab(k) => asks.tab = Tab::ALL.get(k).copied(),
+            Hit::Row(i, part) => {
+                let index = menu.top + i;
+                if part == RowPart::Star {
+                    if let Some(&a) = menu.shown_rows.get(i) {
+                        asks.pin = Some(a);
+                    }
+                } else {
+                    menu.press = Some(Press::Row {
+                        index,
+                        from: p,
+                        part,
+                    });
+                    let list = listed(menu, ctx);
+                    if list.get(index).is_some_and(Row::selectable) && menu.cursor != index {
+                        menu.cursor = index;
+                    }
+                }
+            }
+            Hit::Search => {
+                menu.search.clear();
+                menu.cursor = 0;
+                menu.top = 0;
+            }
+            Hit::Inside | Hit::Outside => {}
+        }
+    }
+    if right && let Hit::Row(i, _) = menu.hover {
+        let index = menu.top + i;
+        let list = listed(menu, ctx);
+        if let Some(row) = list.get(index).filter(|r| r.selectable()) {
+            menu.cursor = index;
+            let mut items = vec![("Use", Command::Use)];
+            if row.action.adjustable() {
+                items.push(("Less", Command::Less));
+                items.push(("More", Command::More));
+            }
+            if row.action.pinnable() {
+                if menu.pinned(row.action) {
+                    items.push(("Unpin from Quick", Command::Unpin));
+                } else {
+                    items.push(("Pin to Quick", Command::Pin));
+                }
+            }
+            if menu.page == Page::Tab(Tab::Quick) {
+                items.push(("Move up", Command::Up));
+                items.push(("Move down", Command::Down));
+            }
+            menu.context = Some(Context {
+                at: p,
+                action: row.action,
+                items,
+                hover: None,
+            });
+        }
+    }
+    // A held press: moving and resizing follow the mouse, a Quick row
+    // drags to a new place.
+    if mouse.pressed(MouseButton::Left) {
+        match menu.press {
+            Some(Press::Move { from, rect }) => {
+                menu.prefs.rect = window::moved(rect, p - from);
+            }
+            Some(Press::Resize { edges, from, rect }) => {
+                menu.prefs.rect = window::resized(rect, edges, p - from);
+            }
+            Some(Press::Row { index, from, .. })
+                if menu.page == Page::Tab(Tab::Quick) && (p.y - from.y).abs() > DRAG_START =>
+            {
+                menu.press = Some(Press::Drag { index, to: index });
+            }
+            Some(Press::Drag { index, .. }) => {
+                let at = ((p.y - layout.list[1]) / layout.row_h).floor().max(0.) as usize;
+                let to = (menu.top + at).min(menu.prefs.pins.len().saturating_sub(1));
+                menu.press = Some(Press::Drag { index, to });
+            }
+            _ => {}
+        }
+    }
+    if mouse.just_released(MouseButton::Left) {
+        match menu.press.take() {
+            Some(Press::Move { .. } | Press::Resize { .. }) => menu.save_prefs(),
+            Some(Press::Button(b)) if menu.hover == Hit::Button(b) => match b {
+                Button::Close => {
+                    menu.open = false;
+                    asks.sounds.push(SOUND_CLOSE);
+                }
+                Button::Minimize => menu.minimized = !menu.minimized,
+                Button::Maximize => {
+                    if menu.minimized {
+                        menu.minimized = false;
+                    } else {
+                        menu.prefs.maximized = !menu.prefs.maximized;
+                        menu.save_prefs();
+                    }
+                }
+            },
+            Some(Press::Row { index, part, .. }) if menu.hover != Hit::Outside => {
+                let list = listed(menu, ctx);
+                if let Some(row) = list.get(index) {
+                    let step = match part {
+                        RowPart::Less => -1,
+                        _ => 1,
+                    };
+                    if row.enabled && row.selectable() && row.action != Action::Info {
+                        asks.run = Some((row.action, step));
+                        asks.sounds.push(SOUND_DECIDE);
+                    } else if !row.enabled {
+                        asks.sounds.push(SOUND_INVALID);
+                    }
+                }
+            }
+            Some(Press::Drag { index, to }) => {
+                let list = listed(menu, ctx);
+                // The dragged row's pin and the row it lands on.
+                let pin = |i: usize| {
+                    list.get(i)
+                        .and_then(|r| menu.prefs.pins.iter().position(|k| *k == r.action.key()))
+                };
+                if let (Some(from), Some(dest)) = (pin(index), pin(to)) {
+                    menu.move_pin(from, dest);
+                    menu.cursor = to;
+                }
+            }
+            _ => {}
+        }
+    }
+    if !mouse.pressed(MouseButton::Left) && matches!(menu.press, Some(Press::Scroll)) {
+        menu.press = None;
+    }
+}
+
+/// A right-click menu's choice.
+fn run_command(
+    menu: &mut DebugMenu,
+    ctx: &pages::Ctx,
+    action: Action,
+    command: Command,
+    asks: &mut Asks,
+) {
+    let row = listed(menu, ctx)
+        .into_iter()
+        .find(|r| r.action == action && r.selectable());
+    let enabled = row.as_ref().is_some_and(|r| r.enabled);
+    match command {
+        Command::Use | Command::Less | Command::More if enabled => {
+            let step = if command == Command::Less { -1 } else { 1 };
+            asks.run = Some((action, step));
+            asks.sounds.push(SOUND_DECIDE);
+        }
+        Command::Use | Command::Less | Command::More => asks.sounds.push(SOUND_INVALID),
+        Command::Pin | Command::Unpin => asks.pin = Some(action),
+        Command::Up | Command::Down => {
+            let key = action.key();
+            if let Some(i) = menu.prefs.pins.iter().position(|k| *k == key) {
+                let to = if command == Command::Up {
+                    i.saturating_sub(1)
+                } else {
+                    i + 1
+                };
+                menu.move_pin(i, to);
+                menu.cursor = if command == Command::Up {
+                    menu.cursor.saturating_sub(1)
+                } else {
+                    menu.cursor + 1
+                };
+            }
+        }
+    }
+}
+
+/// The keyboard and the pad while the menu has them.
+fn keyboard_input(
+    menu: &mut DebugMenu,
+    ctx: &pages::Ctx,
+    input: &Input,
+    keys: &ButtonInput<KeyCode>,
+    typed: &[char],
+    asks: &mut Asks,
+) {
+    if menu.context.is_some() && input.back {
+        menu.context = None;
+        return;
+    }
+    // Typed letters narrow the list; Backspace and Esc take them back
+    // before they leave the page.
+    let mut back = input.back;
+    if menu.page.searchable() && !input.ctrl {
+        let before = menu.search.clone();
+        for c in typed.iter().copied().filter(|&c| searchable_char(c)) {
+            // A space only goes between words.
+            if menu.search.len() < MAX_SEARCH && (c != ' ' || !menu.search.is_empty()) {
+                menu.search.push(c.to_ascii_lowercase());
+            }
+        }
+        if back && !menu.search.is_empty() {
+            if input.erase {
+                menu.search.pop();
+            } else {
+                menu.search.clear();
+            }
+            back = false;
+        }
+        if menu.search != before {
+            menu.cursor = 0;
+            menu.top = 0;
+        }
+    }
+    let list = listed(menu, ctx);
+    let count = list.len();
+    let visible = menu.layout.rows;
+    menu.cursor = settle(&list, menu.cursor);
+    let before = menu.cursor;
+    if count > 0 {
+        if keys.just_pressed(KeyCode::PageDown) {
+            menu.cursor = settle(&list, (menu.cursor + visible).min(count - 1));
+        } else if keys.just_pressed(KeyCode::PageUp) {
+            menu.cursor = settle(&list, menu.cursor.saturating_sub(visible));
+        } else if keys.just_pressed(KeyCode::Home) {
+            menu.cursor = settle(&list, 0);
+        } else if keys.just_pressed(KeyCode::End) {
+            menu.cursor = settle(&list, count - 1);
+        }
+    }
+    let selected = list.get(menu.cursor);
+    let quick = menu.page == Page::Tab(Tab::Quick);
+    // Ctrl+P pins; on Quick, Ctrl+Up/Down reorder and Delete unpins.
+    if input.ctrl && keys.just_pressed(KeyCode::KeyP) || quick && keys.just_pressed(KeyCode::Delete)
+    {
+        if let Some(row) = selected {
+            asks.pin = Some(row.action);
+        }
+        return;
+    }
+    if input.ctrl && quick && matches!(input.step, Some(Dir::Up | Dir::Down)) {
+        if let Some(row) = selected {
+            let command = if input.step == Some(Dir::Up) {
+                Command::Up
+            } else {
+                Command::Down
+            };
+            run_command(menu, ctx, row.action, command, asks);
+        }
+        return;
+    }
+    let mut tab = input.tab;
+    match input.step {
+        Some(Dir::Up) if count > 0 => menu.cursor = step_cursor(&list, menu.cursor, -1),
+        Some(Dir::Down) if count > 0 => menu.cursor = step_cursor(&list, menu.cursor, 1),
+        Some(d @ (Dir::Left | Dir::Right)) => {
+            let direction = if d == Dir::Left { -1 } else { 1 };
+            match list.get(menu.cursor).filter(|r| r.action.adjustable()) {
+                Some(row) if row.enabled => {
+                    asks.run = Some((row.action, direction));
+                    asks.sounds.push(SOUND_CURSOR);
+                }
+                Some(_) => asks.sounds.push(SOUND_INVALID),
+                // Rows with no value to change leave Left and Right to the
+                // preview's tabs, Left to Back elsewhere.
+                None if matches!(menu.page, Page::Preview(_)) => tab = direction,
+                None if d == Dir::Left && menu.page.parent().is_some() => back = true,
+                None => {}
+            }
+        }
+        _ => {}
+    }
+    if menu.cursor != before {
+        asks.sounds.push(SOUND_CURSOR);
+    }
+    let selected = list.get(menu.cursor);
+    if input.help && menu.page != Page::Tab(Tab::Help) {
+        asks.tab = Some(Tab::Help);
+    } else if tab != 0 {
+        asks.tab_step = tab;
+    } else if input.confirm
+        && let Some(row) = selected
+    {
+        if row.enabled && !matches!(row.action, Action::Info | Action::Section) {
+            asks.run = Some((row.action, 1));
+            asks.sounds.push(SOUND_DECIDE);
+        } else if !row.enabled {
+            asks.sounds.push(SOUND_INVALID);
+        }
+    } else if back {
+        asks.back = true;
+    }
+}
+
+/// Carries out what the frame's input asked for.
+#[allow(clippy::too_many_arguments)]
+fn apply_asks(
+    menu: &mut DebugMenu,
+    mut asks: Asks,
+    game: &mut Game,
+    area: Option<&mut AreaRes>,
+    camp: Option<&mut CampRes>,
+    hud: Option<&mut Hud>,
+    gallery: &mut enemy_gallery::EnemyGallery,
+    audio: Option<&mut Audio>,
+) {
+    if let Some(action) = asks.pin
+        && let Some(n) = menu.toggle_pin(action)
+    {
+        menu.notice = Some((n, NOTICE_FRAMES));
+        asks.sounds.push(SOUND_DECIDE);
+    }
+    let ctx_page = |menu: &DebugMenu, page: Page, game: &Game, area: Option<&AreaRes>| {
+        let ctx = pages::Ctx {
+            game,
+            area,
+            camp: None,
+            gallery,
+        };
+        tab_row(page, menu, &ctx)
+    };
+    let next_tab = asks.tab.or_else(|| {
+        (asks.tab_step != 0).then(|| shifted(&Tab::ALL, menu.page.tab(), asks.tab_step))
+    });
+    if asks.tab_step != 0
+        && let Page::Preview(t) = menu.page
+    {
+        let next = Page::Preview(shifted(&PreviewTab::ALL, t, asks.tab_step));
+        let cursor = ctx_page(menu, next, game, area.as_deref());
+        menu.slide_to(next, cursor, asks.tab_step.signum() as f32);
+        asks.sounds.push(SOUND_CURSOR);
+    } else if let Some(t) = next_tab
+        && menu.page != Page::Tab(t)
+    {
+        let from = place(&Tab::ALL, menu.page.tab()) as i32;
+        let to = place(&Tab::ALL, t) as i32;
+        menu.slide_to(Page::Tab(t), 0, (to - from).signum() as f32);
+        arrive(menu, area.as_deref());
+        asks.sounds.push(SOUND_CURSOR);
+    } else if asks.back {
+        asks.sounds.push(SOUND_CLOSE);
+        match menu.page.parent() {
+            None => menu.open = false,
+            Some(up) => {
+                let from = menu.page;
+                let chosen = gallery.selected_actor().map(|a| a.id);
+                let ctx = pages::Ctx {
+                    game,
+                    area: area.as_deref(),
+                    camp: None,
+                    gallery,
+                };
+                let list = pages::rows(up, menu, &ctx);
+                let cursor = list
+                    .iter()
+                    .position(|r| leads_to(r.action, from, chosen))
+                    .unwrap_or_else(|| settle(&list, 0));
+                menu.slide_to(up, cursor, -1.);
+                arrive(menu, area.as_deref());
+            }
+        }
+    }
+    if let Some((action, step)) = asks.run {
+        // A warp or a change of body needs the field running: with Pause
+        // the game while open on, the menu closes for it.
+        if menu.prefs.pause_game && action.needs_field() {
+            menu.open = false;
+        }
+        let notice = act(action, step, menu, game, area, camp, hud, gallery);
+        if let Some(n) = notice {
+            eprintln!("Debug menu: {n}");
+            menu.notice = Some((n, NOTICE_FRAMES));
+        }
+    }
+    if menu.prefs.sounds {
+        play_sounds(&asks.sounds, audio, game);
+    }
+}
+
+fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
     if !menu.open && menu.appear <= 0. {
         return View::default();
     }
-    let list = listed(menu, game, area, camp, gallery);
-    let visible = menu.page.visible_rows();
+    let page = menu.page;
+    let layout = Layout::new(
+        menu.shown,
+        menu.scale(),
+        menu.minimized,
+        page.searchable(),
+        page.info_lines(),
+    );
+    menu.layout = layout;
+    let list = listed(menu, ctx);
+    let visible = layout.rows;
     let settled = settle(&list, menu.cursor);
     // A page opening on a heading starts on the row below it, not sliding.
     if menu.cursor_at == menu.cursor as f32 {
         menu.cursor_at = settled as f32;
     }
     menu.cursor = settled;
-    menu.top = scroll(menu.cursor, menu.top, visible);
+    if !matches!(menu.press, Some(Press::Scroll)) {
+        menu.top = scroll(menu.cursor, menu.top, visible);
+    }
+    menu.top = menu.top.min(list.len().saturating_sub(visible));
     // A heading just above the cursor's row comes into view with it.
     if menu.top == menu.cursor && menu.top > 0 && !list[menu.top - 1].selectable() {
         menu.top -= 1;
     }
+    let shown: Vec<&Row> = list.iter().skip(menu.top).take(visible).collect();
+    menu.shown_rows = shown.iter().map(|r| r.action).collect();
     let selected = list.get(menu.cursor);
+    let hovered = match menu.hover {
+        Hit::Row(i, part) => Some((i, part)),
+        _ => None,
+    };
+    // The footer: a result, else the row under the mouse, else the cursor's.
+    let described = hovered
+        .and_then(|(i, _)| shown.get(i).copied())
+        .filter(|r| r.selectable())
+        .or(selected);
     let (description, notice) = match &menu.notice {
         Some((notice, _)) => (notice.clone(), true),
-        None if menu.page == Page::Home(HomeTab::Help) => (
-            "Menu controls: the keyboard key, then the controller button after /.".into(),
+        None if page == Page::Tab(Tab::Help) => (
+            "What the mouse, the keys and a controller do.".into(),
             false,
         ),
         None => (
-            selected.map_or("", |r| r.action.describe()).to_string(),
+            described.map_or("", |r| r.action.describe()).to_string(),
             false,
         ),
     };
-    let (tabs, tab_open) = menu.page.tabs().unwrap_or_default();
-    let info = match menu.page {
-        Page::Preview(_) => preview_info(gallery, gallery.selected_actor()),
+    let detail = described.map_or_else(String::new, |r| r.detail.clone());
+    let info = match page {
+        Page::Preview(_) => pages::preview_info(ctx.gallery, ctx.gallery.selected_actor()),
         _ => Vec::new(),
     };
-    let search = menu.page.searchable().then(|| {
-        text(&if menu.search.is_empty() {
-            "Search: type to filter".to_string()
+    let search = page.searchable().then(|| {
+        if menu.search.is_empty() {
+            (text("Type to search"), true)
         } else {
-            format!("Search: {}   - {} found", menu.search, list.len())
-        })
+            (
+                text(&format!("{}   {} found", menu.search, list.len())),
+                false,
+            )
+        }
     });
     let long = list.len() > visible;
     let scrollbar = long.then(|| {
@@ -3531,47 +3241,105 @@ fn build_view(
             ((menu.top + visible) as f32 / total).min(1.),
         ]
     });
-    let position = if long {
-        text(&format!("{} / {}", menu.cursor + 1, list.len()))
-    } else {
-        Vec::new()
+    let quick = page == Page::Tab(Tab::Quick);
+    let lines: Vec<draw::Line> = shown
+        .iter()
+        .map(|r| draw::Line {
+            label: r.label.clone(),
+            value: r.value.clone(),
+            look: if !r.selectable() {
+                draw::Look::Section
+            } else if r.action == Action::Info {
+                draw::Look::Info
+            } else if r.enabled {
+                draw::Look::Normal
+            } else {
+                draw::Look::Disabled
+            },
+            opens: r.action.opens_page() && r.enabled,
+            adjustable: r.action.adjustable() && r.enabled,
+            pinnable: r.action.pinnable(),
+            pinned: menu.pinned(r.action),
+        })
+        .collect();
+    let shown_n = lines.len();
+    let preview_tabs = match page {
+        Page::Preview(t) => Some((
+            PreviewTab::ALL.iter().map(|t| text(t.label())).collect(),
+            place(&PreviewTab::ALL, t),
+        )),
+        _ => None,
     };
-    let shown = list.len().saturating_sub(menu.top).min(visible);
+    let target = menu.target_rect();
+    // The content shows once the window has nearly reached its size.
+    let grown = ((menu.shown[2] - menu.shown[0]) / (target[2] - target[0]).max(1.))
+        .min((menu.shown[3] - menu.shown[1]) / (target[3] - target[1]).max(1.));
+    let content = ((grown - 0.8) / 0.2).clamp(0., 1.);
+    let path = page.path();
+    let title = match page.parent() {
+        None => "Debug Menu".to_string(),
+        Some(_) => format!("Debug Menu  -  {}", page.tab().label()),
+    };
     View {
-        title: text(&menu.page.title()),
-        path: text(&menu.page.path()),
-        position,
-        tabs: tabs.into_iter().map(text).collect(),
-        tab_open,
+        layout,
+        appear: ease(menu.appear),
+        content: if menu.minimized { 0. } else { content },
+        opacity: f32::from(menu.prefs.opacity) / 100.,
+        focused: menu.focused,
+        maximized: menu.prefs.maximized,
+        frozen: menu.frozen,
+        title: text(&title),
+        page_title: text(&if page.parent().is_some() {
+            path
+        } else {
+            page.title()
+        }),
+        position: if long {
+            text(&format!("{} / {}", menu.cursor + 1, list.len()))
+        } else {
+            Vec::new()
+        },
+        tabs: Tab::ALL.iter().map(|t| text(t.label())).collect(),
+        tab_open: place(&Tab::ALL, page.tab()),
         tab_at: menu.tab_at,
+        tab_hover: match menu.hover {
+            Hit::Tab(k) => Some(k),
+            _ => None,
+        },
+        preview_tabs,
         info,
         search,
-        lines: list
-            .iter()
-            .skip(menu.top)
-            .take(visible)
-            .map(|r| Line {
-                label: r.label.clone(),
-                value: r.value.clone(),
-                look: if !r.selectable() {
-                    Look::Section
-                } else if r.enabled {
-                    Look::Normal
-                } else {
-                    Look::Disabled
-                },
-                opens: r.action.opens_page() && r.enabled,
-                adjustable: r.action.adjustable() && r.enabled,
-            })
-            .collect(),
-        selected: (shown > 0).then(|| menu.cursor - menu.top),
-        cursor_at: (menu.cursor_at - menu.top as f32).clamp(0., shown.saturating_sub(1) as f32),
+        lines,
+        selected: (shown_n > 0)
+            .then(|| menu.cursor.checked_sub(menu.top))
+            .flatten()
+            .filter(|&s| s < shown_n),
+        cursor_at: (menu.cursor_at - menu.top as f32).clamp(0., shown_n.saturating_sub(1) as f32),
+        hover_row: hovered.map(|(i, _)| i).filter(|&i| i < shown_n),
+        hover_part: hovered.map(|(_, p)| p),
         scrollbar,
         description: text(&description),
+        detail: text(&detail),
         notice,
-        hints: text(menu.page.hints()),
-        appear: ease(menu.appear),
+        hints: text(page.hints()),
         slide: menu.slide_from * (1. - ease(1. - menu.slide)),
+        button_hover: match menu.hover {
+            Hit::Button(b) => Some(b),
+            _ => None,
+        },
+        context: menu.context.as_ref().map(|c| {
+            let (rect, h) = context_rect(c, &layout);
+            draw::ContextView {
+                rect,
+                item_h: h,
+                items: c.items.iter().map(|(s, _)| text(s)).collect(),
+                hover: c.hover,
+            }
+        }),
+        drop_line: match menu.press {
+            Some(Press::Drag { to, .. }) if quick => to.checked_sub(menu.top),
+            _ => None,
+        },
     }
 }
 
@@ -3586,333 +3354,34 @@ fn scroll(cursor: usize, top: usize, visible: usize) -> usize {
     }
 }
 
-fn quad(corners: [[f32; 2]; 4], colors: [[f32; 4]; 4]) -> sprite_sequence::Quad {
-    sprite_sequence::Quad {
-        corners,
-        uv: [0, 0, 1, 1],
-        colors,
-        blend: 0,
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn rect(x0: f32, y0: f32, x1: f32, y1: f32, rgba: [f32; 4]) -> sprite_sequence::Quad {
-    quad([[x0, y0], [x1, y0], [x0, y1], [x1, y1]], [rgba; 4])
-}
-
-/// A rectangle shaded from `top` to `bottom`.
-fn shade_down(
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-    top: [f32; 4],
-    bottom: [f32; 4],
-) -> sprite_sequence::Quad {
-    quad(
-        [[x0, y0], [x1, y0], [x0, y1], [x1, y1]],
-        [top, top, bottom, bottom],
-    )
-}
-
-/// A rectangle shaded from `left` to `right`.
-fn shade_across(
-    x0: f32,
-    y0: f32,
-    x1: f32,
-    y1: f32,
-    left: [f32; 4],
-    right: [f32; 4],
-) -> sprite_sequence::Quad {
-    quad(
-        [[x0, y0], [x1, y0], [x0, y1], [x1, y1]],
-        [left, right, left, right],
-    )
-}
-
-/// A small arrow with its flat side at `x`, centred on `y`, pointing right
-/// or left (two corners meet at the tip).
-fn arrow(x: f32, y: f32, right: bool, rgba: [f32; 4]) -> sprite_sequence::Quad {
-    let tip = if right { x + 4. } else { x - 4. };
-    quad([[x, y - 4.], [tip, y], [x, y + 4.], [tip, y]], [rgba; 4])
-}
-
-/// `rgba` with its alpha scaled by `alpha`.
-fn fade(rgba: [f32; 4], alpha: f32) -> [f32; 4] {
-    [rgba[0], rgba[1], rgba[2], rgba[3] * alpha]
-}
-
-/// The menu's draws: the panel, bars and arrows on `white`, the text on the
-/// system font sheet `font_sheet`.
-pub fn draws(view: &View, white: usize, font_sheet: usize, widths: &[u8]) -> Vec<Draw> {
-    let font = field_command_menu::Font { widths, pad: 1 };
-    let width = |text: &[u8], size: f32| field_command_menu::text_width(text, &font, size);
-    // The size that fits `text` in `room`, at most `size`.
-    let fit = |text: &[u8], size: f32, room: f32| {
-        size.min(size * room.max(1.) / width(text, size).max(1.))
-    };
-    // The top of a glyph cell centred in a line `height` tall.
-    let line = |y: f32, height: f32, size: f32| y + (height - 24. * size / 18.) / 2.;
-    let appear = view.appear;
-    let dx = -OPEN_DISTANCE * (1. - appear);
-    let [x0, y0, x1, y1] = BOX;
-    let (x0, x1) = (x0 + dx, x1 + dx);
-    let inner = x1 - x0 - MARGIN * 2.;
-    let panel = |c: [f32; 4]| fade(c, appear);
-    // The list part slides and fades as a page comes in.
-    let cx = dx + view.slide * SLIDE_DISTANCE;
-    let ink = |c: [f32; 4]| fade(c, appear * (1. - view.slide.abs() * 0.75));
-    let mut shapes = Vec::new();
-    let mut glyphs = Vec::new();
-    let say = |glyphs: &mut Vec<_>, s: &[u8], at: [f32; 2], rgba: [f32; 4], size: f32| {
-        glyphs.extend(field_command_menu::text_quads_sized(
-            s, at, rgba, &font, size,
-        ));
-    };
-    // The panel: a light edge round a blue body, a lighter wash behind the
-    // title and rules under the tab strip and over the description.
-    shapes.push(rect(x0, y0, x1, y1, panel(BORDER)));
-    shapes.push(shade_down(
-        x0 + 1.,
-        y0 + 1.,
-        x1 - 1.,
-        y1 - 1.,
-        panel(PANEL_TOP),
-        panel(PANEL_BOTTOM),
-    ));
-    shapes.push(shade_down(
-        x0 + 1.,
-        y0 + 1.,
-        x1 - 1.,
-        STRIP_Y,
-        panel(BAND_TOP),
-        panel(BAND_BOTTOM),
-    ));
-    for y in [STRIP_Y + ROW_HEIGHT + 3., DESCRIPTION_Y - 4.] {
-        shapes.push(shade_across(
-            x0 + MARGIN,
-            y,
-            x1 - MARGIN,
-            y + 1.,
-            panel(RULE),
-            panel(fade(RULE, 0.)),
-        ));
-    }
-    say(
-        &mut glyphs,
-        &view.title,
-        [x0 + MARGIN, line(TITLE_Y, TITLE_HEIGHT, TITLE_SIZE)],
-        panel(TEXT_CHOSEN),
-        fit(&view.title, TITLE_SIZE, inner * 0.7),
-    );
-    if !view.position.is_empty() {
-        say(
-            &mut glyphs,
-            &view.position,
-            [
-                x1 - MARGIN - width(&view.position, SMALL_SIZE),
-                line(TITLE_Y, TITLE_HEIGHT, SMALL_SIZE),
-            ],
-            panel(HINT),
-            SMALL_SIZE,
-        );
-    }
-    // The tab strip: the open tab on a bar that slides between tabs; pages
-    // with no tabs show where they sit instead.
-    if !view.tabs.is_empty() {
-        let mut spans = Vec::new();
-        let mut x = x0 + MARGIN + 6.;
-        for label in &view.tabs {
-            let w = width(label, TEXT_SIZE);
-            spans.push((x, w));
-            x += w + TAB_GAP;
+    /// Every pinnable action's pin text reads back as the same action, the
+    /// first Quick rows all read, and none of them is a page link.
+    #[test]
+    fn pins_read_back() {
+        for a in PLAIN_ACTIONS.into_iter().filter(|a| *a != Action::Section) {
+            assert_eq!(Action::from_key(&a.key()), Some(a), "{a:?}");
         }
-        let at = view.tab_at.clamp(0., (spans.len() - 1) as f32);
-        let (from, to) = (
-            at.floor() as usize,
-            (at.ceil() as usize).min(spans.len() - 1),
-        );
-        let f = at - from as f32;
-        let bar_x = spans[from].0 + (spans[to].0 - spans[from].0) * f;
-        let bar_w = spans[from].1 + (spans[to].1 - spans[from].1) * f;
-        shapes.push(shade_down(
-            bar_x - 6.,
-            STRIP_Y,
-            bar_x + bar_w + 6.,
-            STRIP_Y + ROW_HEIGHT,
-            panel(TAB_TOP),
-            panel(TAB_BOTTOM),
-        ));
-        shapes.push(rect(
-            bar_x - 6.,
-            STRIP_Y + ROW_HEIGHT - 1.,
-            bar_x + bar_w + 6.,
-            STRIP_Y + ROW_HEIGHT,
-            panel(CURSOR_EDGE),
-        ));
-        for (k, (label, &(x, _))) in view.tabs.iter().zip(&spans).enumerate() {
-            let colour = if k == view.tab_open {
-                TEXT_CHOSEN
-            } else {
-                TAB_DIM
-            };
-            say(
-                &mut glyphs,
-                label,
-                [x, line(STRIP_Y, ROW_HEIGHT, TEXT_SIZE)],
-                panel(colour),
-                TEXT_SIZE,
-            );
+        for key in prefs::DEFAULT_PINS {
+            let a = Action::from_key(key).unwrap_or_else(|| panic!("{key}"));
+            assert!(a.pinnable() && a.home().is_some(), "{key}");
         }
-    } else if !view.path.is_empty() {
-        say(
-            &mut glyphs,
-            &view.path,
-            [x0 + MARGIN, line(STRIP_Y, ROW_HEIGHT, SMALL_SIZE)],
-            panel(HINT),
-            fit(&view.path, SMALL_SIZE, inner),
-        );
-    }
-    // Lines above the rows: the playing motion and the search.
-    let mut top = BODY_Y;
-    for info in &view.info {
-        say(
-            &mut glyphs,
-            info,
-            [x0 + MARGIN + cx - dx, line(top, ROW_HEIGHT, TEXT_SIZE - 1.)],
-            ink(INFO),
-            fit(info, TEXT_SIZE - 1., inner),
-        );
-        top += ROW_HEIGHT;
-    }
-    if let Some(search) = &view.search {
-        say(
-            &mut glyphs,
-            search,
-            [x0 + MARGIN + cx - dx, line(top, ROW_HEIGHT, TEXT_SIZE - 1.)],
-            ink(SEARCH),
-            fit(search, TEXT_SIZE - 1., inner),
-        );
-        top += ROW_HEIGHT;
-    }
-    // The cursor bar: bright at its left edge, fading to the right.
-    let (left, right) = (x0 + 5. + cx - dx, x1 - 12. + cx - dx);
-    if view.selected.is_some() {
-        let y = top + view.cursor_at * ROW_HEIGHT;
-        shapes.push(shade_across(
-            left,
-            y,
-            right,
-            y + ROW_HEIGHT,
-            ink(CURSOR_LEFT),
-            ink(CURSOR_RIGHT),
-        ));
-        shapes.push(shade_across(
-            left,
-            y,
-            right,
-            y + 1.,
-            ink(fade(CURSOR_EDGE, 0.6)),
-            ink(fade(CURSOR_EDGE, 0.)),
-        ));
-        shapes.push(rect(left, y, left + 2., y + ROW_HEIGHT, ink(CURSOR_EDGE)));
-    }
-    let label_x = x0 + MARGIN + INDENT + cx - dx;
-    let value_right = x1 - MARGIN - ARROW_ROOM + cx - dx;
-    for (i, row) in view.lines.iter().enumerate() {
-        let y = top + i as f32 * ROW_HEIGHT;
-        let mid = y + ROW_HEIGHT / 2.;
-        if row.look == Look::Section {
-            let size = TEXT_SIZE - 1.;
-            let x = x0 + MARGIN + cx - dx;
-            say(
-                &mut glyphs,
-                &row.label,
-                [x, line(y, ROW_HEIGHT, size)],
-                ink(SECTION),
-                size,
-            );
-            let end = x + width(&row.label, size) + 6.;
-            shapes.push(shade_across(
-                end,
-                mid,
-                value_right,
-                mid + 1.,
-                ink(fade(SECTION, 0.5)),
-                ink(fade(SECTION, 0.)),
-            ));
-            continue;
+        for a in [
+            Action::Item(7),
+            Action::Spawn(12),
+            Action::Warp(2, 7),
+            Action::Setting(config::Setting::OneHit),
+            Action::Page(Page::Magic),
+            Action::Page(Page::Rooms(4)),
+            Action::Crown(Some(2)),
+            Action::Pref(PrefRow::PauseGame),
+        ] {
+            assert_eq!(Action::from_key(&a.key()), Some(a), "{a:?}");
         }
-        let chosen = view.selected == Some(i);
-        let (label_colour, value_colour) = match (row.look, chosen) {
-            (Look::Disabled, false) => (TEXT_DIM, TEXT_DIM),
-            (Look::Disabled, true) => (TEXT_DIM_CHOSEN, TEXT_DIM_CHOSEN),
-            (_, false) => (TEXT, VALUE),
-            (_, true) => (TEXT_CHOSEN, TEXT_CHOSEN),
-        };
-        let value_w = width(&row.value, TEXT_SIZE);
-        let arrows = chosen && row.adjustable;
-        if !row.value.is_empty() {
-            say(
-                &mut glyphs,
-                &row.value,
-                [value_right - value_w, line(y, ROW_HEIGHT, TEXT_SIZE)],
-                ink(value_colour),
-                TEXT_SIZE,
-            );
-        }
-        if arrows {
-            shapes.push(arrow(value_right - value_w - 4., mid, false, ink(MARK)));
-            shapes.push(arrow(value_right + 5., mid, true, ink(MARK)));
-        } else if row.opens {
-            shapes.push(arrow(value_right + 5., mid, true, ink(fade(MARK, 0.75))));
-        }
-        let room = value_right - value_w - if arrows { 10. } else { 0. } - 8. - label_x;
-        say(
-            &mut glyphs,
-            &row.label,
-            [label_x, line(y, ROW_HEIGHT, TEXT_SIZE)],
-            ink(label_colour),
-            fit(&row.label, TEXT_SIZE, room),
-        );
+        assert_eq!(Action::from_key("Nonsense(1)"), None);
+        assert!(!Action::Section.pinnable() && !Action::Info.pinnable());
     }
-    // The scroll bar beside a list longer than the page.
-    if let Some([from, to]) = view.scrollbar {
-        let track =
-            (LINES - view.info.len() - usize::from(view.search.is_some())) as f32 * ROW_HEIGHT;
-        let x = x1 - 8.;
-        shapes.push(rect(x, top, x + 3., top + track, panel(fade(BORDER, 0.2))));
-        shapes.push(rect(
-            x,
-            top + track * from,
-            x + 3.,
-            top + track * to,
-            panel(BORDER),
-        ));
-    }
-    say(
-        &mut glyphs,
-        &view.description,
-        [x0 + MARGIN, line(DESCRIPTION_Y, ROW_HEIGHT, TEXT_SIZE - 1.)],
-        panel(if view.notice { SEARCH } else { DESCRIPTION }),
-        fit(&view.description, TEXT_SIZE - 1., inner),
-    );
-    say(
-        &mut glyphs,
-        &view.hints,
-        [x0 + MARGIN, line(HINTS_Y, ROW_HEIGHT, SMALL_SIZE)],
-        panel(HINT),
-        fit(&view.hints, SMALL_SIZE, inner),
-    );
-    vec![
-        Draw::Quads {
-            quads: shapes,
-            z: 0,
-            sheet: white,
-        },
-        Draw::Quads {
-            quads: glyphs,
-            z: 0,
-            sheet: font_sheet,
-        },
-    ]
 }

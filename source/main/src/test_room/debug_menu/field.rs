@@ -23,12 +23,7 @@ fn code(world: u8) -> &'static str {
 }
 
 fn row(label: &str, value: String, action: Action, enabled: bool) -> Row {
-    Row {
-        label: text(label),
-        value: text(&value),
-        action,
-        enabled,
-    }
+    Row::new(label, action, enabled).value(&value)
 }
 
 /// Whether a warp can start now.
@@ -298,14 +293,7 @@ pub(super) fn story_part(part: u16, area: Option<&AreaRes>) -> Vec<Row> {
 /// Puts story step `index` in the room: the story state the walk had on
 /// arriving there (replayed from New Game) replaces the room's, the story's
 /// entries are turned on, and the room warps to the step's place with its
-/// programs. A step that waits on a signal says which.
-fn story_hop(index: u16, menu: &mut DebugMenu, area: &mut AreaRes) -> Option<String> {
-    let message = story_jump(index, area)?;
-    menu.open = false;
-    Some(message)
-}
-
-/// `story_hop` without the menu: also `KH2RW_STORY_STEP=<n>` [Test], which an
+/// programs. A step that waits on a signal says which. Also `KH2RW_STORY_STEP=<n>` [Test], which an
 /// unattended run takes on its first field tick (`story_events::tick`).
 pub(crate) fn story_jump(index: u16, area: &mut AreaRes) -> Option<String> {
     let (walk, progress) = area.source.story_walk(Some(usize::from(index)))?;
@@ -335,14 +323,9 @@ pub(crate) fn story_jump(index: u16, area: &mut AreaRes) -> Option<String> {
 }
 
 /// Runs a FIELD editor row.
-pub(super) fn act(
-    action: Action,
-    menu: &mut DebugMenu,
-    game: &mut Game,
-    area: Option<&mut AreaRes>,
-) -> Option<String> {
+pub(super) fn act(action: Action, game: &mut Game, area: Option<&mut AreaRes>) -> Option<String> {
     if let Action::StoryHop(index) = action {
-        return story_hop(index, menu, area?);
+        return story_jump(index, area?);
     }
     let n = names()?;
     match action {
@@ -351,7 +334,6 @@ pub(super) fn act(
             let j = n.jumps.get(usize::from(world))?.get(usize::from(i))?;
             let p = j.program as i16;
             warp_with(area, (world, j.area, 0), [p; 3]);
-            menu.open = false;
             Some(format!("Jump {}", j.name))
         }
         Action::MissionJump(world, i) => {
@@ -360,7 +342,6 @@ pub(super) fn act(
             let (w, a, p) = mission_place(world, m)?;
             let p = if p == u16::MAX { -1 } else { p as i16 };
             warp_with(area, (w, a, 0), [p; 3]);
-            menu.open = false;
             Some(format!("Mission {}", m.name))
         }
         Action::Flag(id) => {

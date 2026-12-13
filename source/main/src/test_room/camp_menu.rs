@@ -408,7 +408,11 @@ pub fn upload_camp_sheets(c: &mut CampRes, frame: &mut Ui2dFrame, images: &mut A
             for made in ::data::worlds::all_made() {
                 if let Some(p) = made.own.journal.as_ref().and_then(|p| p.framed(size)) {
                     s.made_worlds.push((made.index, s.worlds.len()));
-                    s.worlds.push(add(&mut menu_screen::Texture { rgba: p.rgba, size, texel_scale }));
+                    s.worlds.push(add(&mut menu_screen::Texture {
+                        rgba: p.rgba,
+                        size,
+                        texel_scale,
+                    }));
                 }
             }
         }
@@ -444,7 +448,7 @@ pub fn field_running(
                 // A big chest's window is a mode of its own, as the camp is
                 // (FUN_1401595b0 -> FUN_1402e4950(7)).
                 && hud.is_none_or(|h| !h.treasure.event_up())
-                && (!debug.open || game.outfit_tour.is_some())
+                && !debug.holds_field(&game)
                 && game_over.is_none_or(|g| g.field_runs()))
 }
 
@@ -655,8 +659,8 @@ pub fn camp_tick(params: CampTickParams) {
         c.pad.repeat = 0;
         c.pad.released = 0;
     }
-    // The debug menu holds the pad while it is open.
-    if debug.open {
+    // The debug menu holds the pad while it has the keys.
+    if debug.takes_input() {
         return;
     }
     // A big chest's window (FUN_1401595b0 -> FUN_1402e4950(7), state 7's
@@ -1033,7 +1037,11 @@ pub fn camp_tick(params: CampTickParams) {
                 // (In a world a mod added the journal opens on that
                 // world's page, if it has one.)
                 let here = area.as_deref().map_or(0, |a| a.current.world);
-                let world = if ::data::worlds::is_made(here) { i32::from(here) } else { 2 };
+                let world = if ::data::worlds::is_made(here) {
+                    i32::from(here)
+                } else {
+                    2
+                };
                 let data = journal_data(c, j, kind, world, game.tours.journal);
                 let (opened, s) = Journal::open(&j.book.layout, data);
                 game.event(serde_json::json!({"event":"journal_open","tick":tick,
@@ -2019,7 +2027,11 @@ fn made_journal_worlds(data: &mut journal::JournalData) {
             code: String::new(),
             names: [name; 2],
             alt_names: [name; 2],
-            unlock: if m.journal.is_some() { MADE_WORLD_FLAG } else { 0xffff },
+            unlock: if m.journal.is_some() {
+                MADE_WORLD_FLAG
+            } else {
+                0xffff
+            },
             alt_flag: 0xffff,
         });
         if let Some(page) = &m.journal {
@@ -2029,7 +2041,13 @@ fn made_journal_worlds(data: &mut journal::JournalData) {
                 Some(o) => text(data, o, Some(MADE_JOURNAL_LINE)),
                 None => journal::NO_STORY,
             };
-            data.stories.push(Story { world, summary, objective, entry: summary, flag: MADE_WORLD_FLAG });
+            data.stories.push(Story {
+                world,
+                summary,
+                objective,
+                entry: summary,
+                flag: MADE_WORLD_FLAG,
+            });
         }
     }
     if any {
@@ -2104,7 +2122,11 @@ pub fn save_menu_tick(
                         let sheet = f.sheets.len();
                         f.sheets
                             .push(frame.add_sheet(images, picture.rgba, picture.size, scale));
-                        f.made_icons.push(visual::file_menu::MadeIcon { world, sheet, origin });
+                        f.made_icons.push(visual::file_menu::MadeIcon {
+                            world,
+                            sheet,
+                            origin,
+                        });
                     }
                     c.files = Some(f);
                 }

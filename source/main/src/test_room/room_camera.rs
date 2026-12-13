@@ -289,6 +289,7 @@ pub fn camera_control(
     game: Res<Game>,
     touch: Option<ResMut<crate::touch_controls::TouchControls>>,
     gallery: Option<Res<super::enemy_gallery::EnemyGallery>>,
+    mut debug: Option<ResMut<super::debug_menu::DebugMenu>>,
 ) {
     // Mouse-look (input::mouse_look): the PC version reads the mouse while
     // its window is active with the cursor inside (FUN_140105810), and not
@@ -297,7 +298,10 @@ pub fn camera_control(
     let inside = windows
         .single()
         .is_ok_and(|w| w.focused && w.cursor_position().is_some());
-    if inside && controls.devices.keyboard() {
+    // [Rewrite debug] Not while the mouse is on the debug menu's window or
+    // flies its free camera.
+    let menu_mouse = debug.as_ref().is_some_and(|d| d.takes_mouse());
+    if inside && controls.devices.keyboard() && !menu_mouse {
         rig.mouse_counts += motion.delta;
     }
     // A touch drag on the camera side is mouse-look too, at the phone's
@@ -416,6 +420,15 @@ pub fn camera_control(
         .limit_event
         .as_ref()
         .and_then(|o| o.focus_depth());
+    // [Rewrite debug] The debug menu's free camera takes the view from the
+    // game's, and its field of view setting widens any view.
+    let (pose, fov) = match debug.as_deref_mut() {
+        Some(d) if d.free_camera.on => {
+            (d.free_camera.take_pose(pose), d.free_camera.scaled_fov(fov))
+        }
+        Some(d) => (pose, d.free_camera.scaled_fov(fov)),
+        None => (pose, fov),
+    };
     if let Ok((mut transform, mut projection, focus)) = camera.single_mut() {
         *transform = pose;
         if let Projection::Perspective(p) = projection.as_mut()

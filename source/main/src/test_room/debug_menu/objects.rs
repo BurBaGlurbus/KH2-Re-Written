@@ -45,11 +45,49 @@ pub const ALL: u8 = 255;
 /// How many objects one spawn places.
 pub const COUNTS: [u8; 7] = [1, 3, 5, 10, 20, 30, 50];
 
+/// Each type's plain name, in `TYPES`' order (OpenKH's names stay in
+/// `TYPES` and show as the row's detail).
+pub const TYPE_NAMES: [&str; 25] = [
+    "Player bodies",
+    "Party bodies",
+    "Townspeople",
+    "Bosses",
+    "Enemies",
+    "Weapons",
+    "Enemy weapons",
+    "Special objects",
+    "Field objects",
+    "Battle townspeople",
+    "Treasure chests",
+    "Menu models",
+    "Large bosses",
+    "Gimmicks",
+    "Notes",
+    "Reaction objects",
+    "Minigame objects",
+    "World map",
+    "Prize boxes",
+    "Summons",
+    "Shops",
+    "Large enemies",
+    "Crowd effects",
+    "Effect objects",
+    "Puzzle pieces",
+];
+
 pub fn type_name(t: u8) -> &'static str {
     match t {
-        ALL => "ALL",
-        t => TYPES.get(usize::from(t)).copied().unwrap_or("TYPE ?"),
+        ALL => "All Objects",
+        t => TYPE_NAMES
+            .get(usize::from(t))
+            .copied()
+            .unwrap_or("Other objects"),
     }
+}
+
+/// OpenKH's name for a type (`ZAKO`, `F_OBJ`), shown small.
+pub fn type_code(t: u8) -> &'static str {
+    TYPES.get(usize::from(t)).copied().unwrap_or("")
 }
 
 /// The install's objentry records, read the first time OBJENTRY opens.

@@ -25,6 +25,12 @@ pub static TURBO: AtomicBool = AtomicBool::new(false);
 /// The original menu's FREE ABILITY: the growth abilities at their top
 /// level in Sora's base form and every Drive form, taking no slot or AP.
 pub static FREE_ABILITY: AtomicBool = AtomicBool::new(false);
+/// The leader's hits bring any target to its floor at once (the debug
+/// menu's One-hit kills; a script's kill veto still holds).
+pub static ONE_HIT_KILLS: AtomicBool = AtomicBool::new(false);
+
+/// A hit's damage with One-hit kills on: more than any HP pool holds.
+const ONE_HIT_DAMAGE: i32 = 9_999_999;
 
 pub fn percent(setting: &AtomicU32) -> u32 {
     setting.load(Relaxed)
@@ -61,7 +67,9 @@ pub fn scale_u32(value: u32, setting: &AtomicU32) -> u32 {
 /// Damage dealt by a hit: the leader's, a party member's, or an enemy's
 /// to a player-side target.
 pub fn damage(value: i32, by_leader: bool, by_party: bool) -> i32 {
-    if by_leader {
+    if by_leader && on(&ONE_HIT_KILLS) {
+        ONE_HIT_DAMAGE
+    } else if by_leader {
         scale(value, &PLAYER_DAMAGE)
     } else if by_party {
         scale(value, &ALLY_DAMAGE)
@@ -81,7 +89,13 @@ pub fn reset() {
     ] {
         p.store(100, Relaxed);
     }
-    for b in [&DRIVE_ANY_TIME, &INFINITE_ITEMS, &TURBO, &FREE_ABILITY] {
+    for b in [
+        &DRIVE_ANY_TIME,
+        &INFINITE_ITEMS,
+        &TURBO,
+        &FREE_ABILITY,
+        &ONE_HIT_KILLS,
+    ] {
         b.store(false, Relaxed);
     }
 }

@@ -398,7 +398,7 @@ impl FieldMenus<'_> {
                     && self.tutorial.as_ref().is_none_or(|p| !p.up())
                     && self.mission.as_ref().is_none_or(|p| !p.up())
                     && self.settings.as_ref().is_none_or(|g| !g.up())
-                    && (!self.debug.open || game.outfit_tour.is_some())
+                    && !self.debug.holds_field(game)
                     && self.game_over.as_ref().is_none_or(|g| g.field_runs())))
     }
 }

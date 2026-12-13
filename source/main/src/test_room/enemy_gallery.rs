@@ -332,6 +332,9 @@ enum Request {
         carried: super::enemy_script::Carried,
         /// It is drawn for an object its maker's script runs.
         made: Option<(u64, u32)>,
+        /// [Rewrite debug] The debug menu's spawn: its AI and combat are
+        /// switched on as soon as it stands.
+        fight: bool,
     },
     Motion {
         actor: u64,
@@ -449,10 +452,51 @@ impl EnemyGallery {
                 args,
                 carried,
                 made: None,
+                fight: false,
             });
         } else {
             self.status = "Inspection placement must be finite".into();
         }
+    }
+
+    /// [Rewrite debug] The debug menu's spawn: a summon whose AI and combat
+    /// start as soon as it stands (where the room has a battle session and
+    /// the enemy can fight; otherwise it stays a still preview).
+    pub fn queue_fighter(&mut self, entry: usize, position: Vec3, yaw: f32) {
+        let fight = self
+            .catalog
+            .entries
+            .get(entry)
+            .is_some_and(super::enemy_battle::supported);
+        if self.pending.len() >= MAX_PENDING {
+            self.status = "Inspection request queue is full".into();
+        } else if position.is_finite() && yaw.is_finite() {
+            self.pending.push(Request::Summon {
+                entry,
+                position,
+                yaw,
+                serial: 0,
+                args: [0; 2],
+                carried: Default::default(),
+                made: None,
+                fight,
+            });
+        }
+    }
+
+    /// [Rewrite debug] Every actor that fights is defeated (the debug
+    /// menu's Defeat all enemies).
+    pub fn defeat_all(&mut self) -> usize {
+        let mut n = 0;
+        for a in &mut self.actors {
+            if let Some(b) = a.battle.as_mut()
+                && b.brain.alive()
+            {
+                b.brain.defeat();
+                n += 1;
+            }
+        }
+        n
     }
 
     pub fn queue_motion(&mut self, choice: usize) {
@@ -878,6 +922,7 @@ pub fn service(params: ServiceParams) {
                 args,
                 carried,
                 made,
+                fight,
             } => summon(
                 &mut commands,
                 &mut gallery,
@@ -896,7 +941,7 @@ pub fn service(params: ServiceParams) {
                     a.spawn_carried = carried;
                     a.made = made;
                     a.script_made = made.is_some();
-                    if made.is_some() {
+                    if made.is_some() || fight {
                         let actor = a.id;
                         gallery.pending.push(Request::Battle { actor });
                     }
@@ -1498,6 +1543,7 @@ fn draw_made(gallery: &mut EnemyGallery) {
                 args: [0; 2],
                 carried: Default::default(),
                 made: Some(link),
+                fight: false,
             });
         }
     }
