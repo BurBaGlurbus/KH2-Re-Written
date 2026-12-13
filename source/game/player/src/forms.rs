@@ -254,6 +254,64 @@ fn swap_slot(slots: &mut [u16], old: u16, new: u16) {
     }
 }
 
+/// Sora's growth step at a form level: `old` becomes `new` (an empty slot
+/// takes LV1), as the original does. [test-room carry-over] A Sora who
+/// already holds the family at `new`'s tier or above (the sandbox's grant,
+/// the debug menu) keeps it and gets no second copy; one holding a lower
+/// tier than `old` has that slot raised. Returns whether a slot changed.
+fn grow_sora(slots: &mut [u16], family: &[u16; 5], old: u16, new: u16) -> bool {
+    let tier = |id: u16| family[1..].iter().position(|&t| t == id & 0x7fff);
+    let Some(want) = tier(new) else { return false };
+    let held = slots
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &s)| Some((tier(s)?, i)))
+        .max();
+    match held {
+        Some((have, _)) if have >= want => false,
+        Some((_, i)) if old == 0 || slots[i] & 0x7fff != old => {
+            slots[i] = (slots[i] & 0x8000) | new;
+            true
+        }
+        _ => {
+            let before = slots.to_vec();
+            swap_slot(slots, old, new);
+            before != slots
+        }
+    }
+}
+
+/// Folds each growth family down to one slot at its highest tier, equipped
+/// when any copy was (saves from before `grow_sora` can hold a family
+/// twice). Returns how many slots were emptied.
+pub fn merge_growth(slots: &mut [u16]) -> usize {
+    let mut emptied = 0;
+    for family in &GROWTH_ITEMS {
+        let tier = |id: u16| family[1..].iter().position(|&t| t == id & 0x7fff);
+        let copies: Vec<usize> = (0..slots.len())
+            .filter(|&i| tier(slots[i]).is_some())
+            .collect();
+        if copies.len() < 2 {
+            continue;
+        }
+        let equipped = copies.iter().any(|&i| slots[i] & 0x8000 != 0);
+        let keep = *copies
+            .iter()
+            .max_by_key(|&&i| tier(slots[i]))
+            .unwrap_or(&copies[0]);
+        for &i in &copies {
+            if i != keep {
+                slots[i] = 0;
+                emptied += 1;
+            }
+        }
+        if equipped {
+            slots[keep] |= 0x8000;
+        }
+    }
+    emptied
+}
+
 impl Forms {
     pub fn record(&self, form: u8) -> Option<&FormRecord> {
         (1..=6)
@@ -404,8 +462,9 @@ impl Forms {
                     swap_slot(&mut r.abilities, t[g - 1], t[g]);
                     up.form_growth = Some(t[g]);
                     let (old, new) = (if g >= 2 { t[g - 2] } else { 0 }, t[g - 1]);
-                    swap_slot(sora_slots, old, new);
-                    up.sora_growth = Some(new);
+                    if grow_sora(sora_slots, t, old, new) {
+                        up.sora_growth = Some(new);
+                    }
                 }
                 if next.ability != 0 {
                     up.ability = Some(next.ability);

@@ -42,9 +42,6 @@ pub const TYPES: [&str; 25] = [
 /// The page for every type at once.
 pub const ALL: u8 = 255;
 
-/// How many objects one spawn places.
-pub const COUNTS: [u8; 7] = [1, 3, 5, 10, 20, 30, 50];
-
 /// Each type's plain name, in `TYPES`' order (OpenKH's names stay in
 /// `TYPES` and show as the row's detail).
 pub const TYPE_NAMES: [&str; 25] = [
@@ -138,7 +135,7 @@ pub fn entry_index(gallery: &mut EnemyGallery, record: &ObjectEntry) -> Result<u
 
 /// Queues `count` of gallery entry `entry` in a ring in front of Sora,
 /// facing him; as many as the gallery still has room for.
-pub fn spawn(gallery: &mut EnemyGallery, entry: usize, count: u8, from: Vec3, yaw: f32) -> usize {
+pub fn spawn(gallery: &mut EnemyGallery, entry: usize, count: u16, from: Vec3, yaw: f32) -> usize {
     let room = MAX_ACTORS.saturating_sub(gallery.actors.len());
     let n = usize::from(count).min(room);
     let centre = from + Quat::from_rotation_y(yaw) * Vec3::new(0., 0., 350.);

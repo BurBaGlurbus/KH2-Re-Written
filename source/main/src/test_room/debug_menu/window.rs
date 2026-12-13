@@ -3,16 +3,43 @@
 //! it is kept inside. Everything is in HUD layout units (x 0..512 is the
 //! 4:3 middle of the 16:9 picture, y 0..416 its height).
 use bevy::prelude::*;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use visual::gauge::{CANVAS_HEIGHT, CANVAS_PAD, CANVAS_WIDTH};
 
-/// The canvas's edges in layout units.
+/// The 16:9 picture's edges in layout units.
 pub const LEFT: f32 = -CANVAS_PAD;
 pub const RIGHT: f32 = CANVAS_WIDTH - CANVAS_PAD;
 pub const TOP: f32 = 0.;
 pub const BOTTOM: f32 = CANVAS_HEIGHT;
 
+/// The view's width over the 16:9 picture's (above 1 on a window wider
+/// than 16:9, whose HUD canvas then reaches the window's sides), as f32
+/// bits.
+static WIDEN: AtomicU32 = AtomicU32::new(0x3f80_0000);
+
+/// Sets the view's widening (`visual::overlay::Ui2dFrame::widen`).
+pub fn set_widen(widen: f32) {
+    WIDEN.store(widen.clamp(1., 8.).to_bits(), Relaxed);
+}
+
+/// How far the view reaches past the picture on each side.
+fn extra() -> f32 {
+    (f32::from_bits(WIDEN.load(Relaxed)) - 1.) * CANVAS_WIDTH / 2.
+}
+
+/// The window's edges in layout units: the picture's, widened to the view.
+pub fn left() -> f32 {
+    LEFT - extra()
+}
+
+pub fn right() -> f32 {
+    RIGHT + extra()
+}
+
 /// The window's first place: down the left side, leaving Sora in view.
 pub const DEFAULT_RECT: [f32; 4] = [LEFT + 10., 34., LEFT + 290., 376.];
+/// How much of a moved window stays on the screen, to grab it back.
+const KEEP_SHOWN: f32 = 60.;
 /// The smallest size a resize leaves.
 pub const MIN_SIZE: [f32; 2] = [200., 140.];
 /// How far outside and inside the border an edge can be taken.
@@ -47,18 +74,18 @@ pub const TITLE_TEXT: f32 = 10.5;
 /// The screen's area a window may take (a filled window's place).
 pub fn filled() -> [f32; 4] {
     [
-        LEFT + FILL_MARGIN,
+        left() + FILL_MARGIN,
         TOP + FILL_MARGIN,
-        RIGHT - FILL_MARGIN,
+        right() - FILL_MARGIN,
         BOTTOM - FILL_MARGIN,
     ]
 }
 
 /// `rect` at least the smallest size and inside the screen.
 pub fn clamp_rect(rect: [f32; 4]) -> [f32; 4] {
-    let w = (rect[2] - rect[0]).clamp(MIN_SIZE[0], RIGHT - LEFT);
+    let w = (rect[2] - rect[0]).clamp(MIN_SIZE[0], right() - left());
     let h = (rect[3] - rect[1]).clamp(MIN_SIZE[1], BOTTOM - TOP);
-    let x = rect[0].clamp(LEFT, RIGHT - w);
+    let x = rect[0].clamp(left(), right() - w);
     let y = rect[1].clamp(TOP, BOTTOM - h);
     [x, y, x + w, y + h]
 }
@@ -231,6 +258,16 @@ impl Layout {
         }
     }
 
+    /// The layout with no tabs down the side (a window of the menu's own:
+    /// its rows take the whole width).
+    pub fn without_side(mut self) -> Self {
+        let x = self.rect[0] + 1.;
+        self.side[2] = self.side[0];
+        self.body[0] = x;
+        self.list[0] = x;
+        self
+    }
+
     /// The whole window as drawn (the chip while minimized).
     pub fn frame(&self) -> [f32; 4] {
         if self.minimized {
@@ -363,10 +400,10 @@ impl Layout {
 pub fn resized(rect: [f32; 4], edges: Edges, d: Vec2) -> [f32; 4] {
     let mut r = rect;
     if edges & EDGE_LEFT != 0 {
-        r[0] = (r[0] + d.x).clamp(LEFT, r[2] - MIN_SIZE[0]);
+        r[0] = (r[0] + d.x).clamp(left(), r[2] - MIN_SIZE[0]);
     }
     if edges & EDGE_RIGHT != 0 {
-        r[2] = (r[2] + d.x).clamp(r[0] + MIN_SIZE[0], RIGHT);
+        r[2] = (r[2] + d.x).clamp(r[0] + MIN_SIZE[0], right());
     }
     if edges & EDGE_TOP != 0 {
         r[1] = (r[1] + d.y).clamp(TOP, r[3] - MIN_SIZE[1]);
@@ -379,8 +416,9 @@ pub fn resized(rect: [f32; 4], edges: Edges, d: Vec2) -> [f32; 4] {
 
 /// `rect` moved by `d`, its title bar kept on the screen.
 pub fn moved(rect: [f32; 4], d: Vec2) -> [f32; 4] {
-    let (w, h) = (rect[2] - rect[0], rect[3] - rect[1]);
-    let x = (rect[0] + d.x).clamp(LEFT - w + 40., RIGHT - 40.);
+    let w = (rect[2] - rect[0]).clamp(MIN_SIZE[0], (right() - left()).max(MIN_SIZE[0]));
+    let h = (rect[3] - rect[1]).clamp(MIN_SIZE[1], BOTTOM - TOP);
+    let x = (rect[0] + d.x).clamp(left() - w + KEEP_SHOWN, right() - KEEP_SHOWN);
     let y = (rect[1] + d.y).clamp(TOP, BOTTOM - TITLE_BAR);
     [x, y, x + w, y + h]
 }
@@ -421,9 +459,9 @@ mod tests {
         );
         assert_eq!([r[2] - r[0], r[3] - r[1]], MIN_SIZE);
         let m = moved(DEFAULT_RECT, Vec2::new(5000., 5000.));
-        assert!(m[0] <= RIGHT - 40. && m[1] <= BOTTOM - TITLE_BAR);
+        assert!(m[0] <= right() - KEEP_SHOWN && m[1] <= BOTTOM - TITLE_BAR);
         let c = clamp_rect([1000., 1000., 1001., 1001.]);
-        assert!(c[2] <= RIGHT && c[3] <= BOTTOM);
+        assert!(c[2] <= right() && c[3] <= BOTTOM);
         // The title bar's middle is the title, its corner the close button.
         let l = Layout::new(DEFAULT_RECT, 1., false, false, 0);
         let mid = Vec2::new((l.title[0] + l.title[2]) / 2. - 30., l.title[1] + 8.);

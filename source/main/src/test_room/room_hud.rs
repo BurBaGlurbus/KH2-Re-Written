@@ -808,11 +808,19 @@ pub fn hud_present(
     // What code mods have hidden (mod_hooks.rs): only the drawing; each
     // part is still made, so its animations keep time.
     let hidden = crate::mods::code::hides_hud;
+    // [Rewrite debug] Tools > Hide HUD parts.
+    use debug_menu::hud_part;
+    let off = |part: u16| debug.hud_hidden & part != 0;
     // The command menu (priorities 0x14b5..0x14b7) draws before the gauge
     // (7000).
     let mut draws: Vec<Draw> = Vec::new();
     let mut menu_font = None;
     if let Some(m) = menu {
+        // (The reaction slot is the command menu's own drawing: it is put
+        // aside for the draw.)
+        let reaction = off(hud_part::REACTION)
+            .then(|| m.menu.reaction.take())
+            .flatten();
         let first = textures.len();
         menu_font = Some((first + 1, &m.font.widths));
         let sheet = menu_sheet(&m.sheet, menu_skin, object_skin);
@@ -841,18 +849,28 @@ pub fn hud_present(
             first + 1,
             first + 2,
         );
-        if hidden(mod_hud::COMMAND_MENU) {
+        if reaction.is_some() {
+            m.menu.reaction = reaction;
+        }
+        if hidden(mod_hud::COMMAND_MENU) || off(hud_part::COMMANDS) {
             draws.clear();
         }
     }
     // The EXP popups (3800), the reticle (4000), NEXT_EXP (4500) and
     // GET_MUNNY (4600) draw before the command menu.
     let mut early = exp_popups.draw(&field.sequence, field_sheet);
-    early.extend(lock_on);
+    if !off(hud_part::TARGET) {
+        early.extend(lock_on);
+    }
     early.extend(next_exp.draw(&field.sequence, field_sheet));
     early.extend(munny_window.draw(&field.sequence, field_sheet));
+    if off(hud_part::PICKUPS) {
+        early.clear();
+    }
     // The radar (5000).
-    if let (Some((r, _, _)), Some(at)) = (radar.as_ref(), radar_sheets) {
+    if let (Some((r, _, _)), Some(at)) = (radar.as_ref(), radar_sheets)
+        && !off(hud_part::MINIMAP)
+    {
         early.extend(r.draw(at, at + 1));
     }
     if hidden(mod_hud::OTHER) {
@@ -862,17 +880,26 @@ pub fn hud_present(
     let seqs: Vec<_> = sheets.iter().map(|s| &s.sequence).collect();
     let gauges_from = draws.len();
     for friend in friends.iter_mut().flatten() {
-        draws.extend(friend.draw(&seqs));
+        let faces = friend.draw(&seqs);
+        if !off(hud_part::FACES) {
+            draws.extend(faces);
+        }
     }
-    draws.extend(gauge.draw(&seqs));
-    draws.extend(enemy_gauge.draw(&sheets[0].sequence, 0));
+    let own = gauge.draw(&seqs);
+    if !off(hud_part::GAUGES) {
+        draws.extend(own);
+    }
+    let enemy_hp = enemy_gauge.draw(&sheets[0].sequence, 0);
+    if !off(hud_part::ENEMY_HP) {
+        draws.extend(enemy_hp);
+    }
     if hidden(mod_hud::GAUGES) {
         draws.truncate(gauges_from);
     }
     let other_from = draws.len();
     // A party limit's gauge and combo counter (MISSION_GAUGE, COUNTER).
     // Layers 7..10 are not drawn during a summon's `appear` event.
-    let widgets = !*widgets_hidden;
+    let widgets = !*widgets_hidden && !off(hud_part::MISSION);
     if let (Some(h), Some((src, limit))) = (
         limit_hud.as_mut().filter(|_| widgets),
         limit_sheets.as_ref(),
@@ -919,11 +946,13 @@ pub fn hud_present(
             size: sheet.texture_size.map(|v| v as usize),
             texel_scale: sheet.texel_scale as f32,
         });
-        draws.push(visual::gauge::Draw::Quads {
-            quads: quads.clone(),
-            z: 0,
-            sheet: at,
-        });
+        if widgets {
+            draws.push(visual::gauge::Draw::Quads {
+                quads: quads.clone(),
+                z: 0,
+                sheet: at,
+            });
+        }
     }
     // The mission's timer and stopwatch (dk::TIMER, FUN_14018d830).
     let frames = enemy_script::fighters_teamwork()
@@ -947,7 +976,7 @@ pub fn hud_present(
         });
     }
     // The Light Cycle's turn arrows (tr_cy.2ld).
-    if let Some((sheet, prompt)) = cycle_prompt.as_ref() {
+    if let Some((sheet, prompt)) = cycle_prompt.as_ref().filter(|_| !off(hud_part::REACTION)) {
         let at = textures.len();
         textures.push(Texture {
             rgba: &sheet.texture_rgba,
@@ -959,7 +988,10 @@ pub fn hud_present(
     if let Some((font_sheet, widths)) = menu_font.as_ref() {
         let font = field_command_menu::Font { widths, pad: 1 };
         // The information bar (8000) before the level-up panels (9000).
-        draws.extend(info_bar.draw(&sheets[0].sequence, &font, 0, *font_sheet));
+        let bar = info_bar.draw(&sheets[0].sequence, &font, 0, *font_sheet);
+        if !off(hud_part::PICKUPS) {
+            draws.extend(bar);
+        }
         draws.extend(panels.draw(&sheets[0].sequence, &font, 0, *font_sheet));
         let picture = treasure.picture().map(|t| {
             textures.push(Texture {
@@ -971,6 +1003,7 @@ pub fn hud_present(
         });
         draws.extend(treasure.draw(&sheets[0].sequence, &font, 0, *font_sheet, picture));
     }
+    let messages_from = draws.len();
     // A field tutorial's window (WINDOW_OBJ2D, priority 25000).
     if let Some((w, art)) = tutorial.as_ref().and_then(|t| t.window()) {
         let first = textures.len();
@@ -1017,6 +1050,9 @@ pub fn hud_present(
         });
         draws.extend(w.draw_with_icons(first, first + 1, icons));
     }
+    if off(hud_part::MESSAGES) {
+        draws.truncate(messages_from);
+    }
     // Message windows (task priority 25000) draw above the HUD.
     if let Some(t) = &talk {
         let first = textures.len();
@@ -1035,7 +1071,7 @@ pub fn hud_present(
         }
     }
     // The place name: the area's own picture (dk::BILLBOARD_PLACE).
-    if let Some(a) = area.as_ref()
+    if let Some(a) = area.as_ref().filter(|_| !off(hud_part::MESSAGES))
         && a.transition.is_none()
         && let Some(PlaceBanner::Image { sheet, player }) = &a.banner
     {
@@ -1053,8 +1089,10 @@ pub fn hud_present(
     }
     // A text place name and the exit guide: font 2 (FUN_1403aeed0), white
     // 0x80ffffff in a black outline.
-    if let (Some(a), Some((sheet, widths))) = (area.as_ref(), menu_font.as_ref())
-        && a.transition.is_none()
+    if let (Some(a), Some((sheet, widths))) = (
+        area.as_ref().filter(|_| !off(hud_part::MESSAGES)),
+        menu_font.as_ref(),
+    ) && a.transition.is_none()
     {
         let sheet = *sheet;
         let font = field_command_menu::Font { widths, pad: 1 };
@@ -1127,6 +1165,30 @@ pub fn hud_present(
             sheet: *sheet,
         });
     }
+    // [Rewrite debug] Tools left on that change how Sora plays, while the
+    // menu is closed.
+    let markers = debug.markers();
+    if !debug.visible()
+        && !markers.is_empty()
+        && let Some((sheet, widths)) = menu_font.as_ref()
+    {
+        let font = field_command_menu::Font { widths, pad: 1 };
+        let label = pause_menu::encode_text(&markers);
+        let size = 10.;
+        let width = field_command_menu::text_width(&label, &font, size);
+        let glyphs = field_command_menu::text_quads_sized(
+            &label,
+            [256. - width / 2., 4.],
+            visual::sprite_player::TEXT_WHITE,
+            &font,
+            size,
+        );
+        draws.push(Draw::Quads {
+            quads: visual::sprite_player::outline_glyphs(&glyphs),
+            z: 0,
+            sheet: *sheet,
+        });
+    }
     // [Rewrite debug] The debug menu's views over the field: hitboxes,
     // trigger zones, damage numbers, enemy HP and the frame-time graph,
     // placed through the room's own camera.
@@ -1169,7 +1231,10 @@ pub fn hud_present(
             });
             textures.len() - 1
         });
-        draws.extend(debug_menu::draws(&debug.view, w, *sheet, widths));
+        // The menu, then its windows of their own, the front one last.
+        for view in debug.views().filter(|v| v.visible()) {
+            draws.extend(debug_menu::draws(view, w, *sheet, widths));
+        }
     }
     canvas.draw(image.id(), *scale, &draws, &textures);
     if let Some(c) = compare {

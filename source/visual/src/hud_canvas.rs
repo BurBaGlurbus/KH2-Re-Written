@@ -67,8 +67,15 @@ pub fn prepare_target(image: &mut Image) {
 /// The canvas's pixel size at `scale` pixels per layout unit across and
 /// down (the software canvas's when the two are equal).
 pub fn canvas_size(scale: [f32; 2]) -> [u32; 2] {
+    wide_canvas_size(scale, 1.)
+}
+
+/// The canvas's pixel size widened `widen` times across (a window wider
+/// than 16:9: the canvas reaches the view's sides, the 16:9 layout in its
+/// middle).
+pub fn wide_canvas_size(scale: [f32; 2], widen: f32) -> [u32; 2] {
     [
-        (CANVAS_WIDTH * scale[0]).ceil() as u32,
+        (CANVAS_WIDTH * widen.max(1.) * scale[0]).ceil() as u32,
         (CANVAS_HEIGHT * scale[1]).ceil() as u32,
     ]
 }
@@ -114,15 +121,19 @@ impl Frame {
     /// The frame's draws: layout units to the canvas's pixels (the software
     /// canvas's `(x + CANVAS_PAD) * scale`, `y * scale`) and on to clip
     /// space; uvs in sequence texels to the texture's 0..1.
+    #[allow(clippy::too_many_arguments)]
     fn build(
         target: AssetId<Image>,
         scale: [f32; 2],
+        widen: f32,
         draws: &[Draw],
         textures: &[Texture],
         keys: &[u64],
         capacity: [usize; 3],
     ) -> Self {
-        let size = canvas_size(scale);
+        let size = wide_canvas_size(scale, widen);
+        // A widened canvas has as much more on each side of the picture.
+        let pad = CANVAS_PAD + (widen - 1.) * CANVAS_WIDTH / 2.;
         let mut f = Frame {
             target,
             size,
@@ -132,7 +143,7 @@ impl Frame {
         };
         let [w, h] = size.map(|v| v as f32);
         let clip = |[x, y]: [f32; 2]| {
-            let (px, py) = ((x + CANVAS_PAD) * scale[0], y * scale[1]);
+            let (px, py) = ((x + pad) * scale[0], y * scale[1]);
             [px / w * 2. - 1., 1. - py / h * 2.]
         };
         for draw in draws {
@@ -226,6 +237,8 @@ pub struct HudCanvas {
     capacity: [usize; 3],
     /// The textures' fingerprints, kept for its capacity.
     keys: Vec<u64>,
+    /// The canvas's widening across (`wide_canvas_size`; 0 is 1).
+    pub widen: f32,
 }
 
 impl HudCanvas {
@@ -263,7 +276,15 @@ impl HudCanvas {
                 self.dropped.push(k);
             }
         }
-        let frame = Frame::build(target, scale, draws, textures, &keys, self.capacity);
+        let frame = Frame::build(
+            target,
+            scale,
+            self.widen.max(1.),
+            draws,
+            textures,
+            &keys,
+            self.capacity,
+        );
         self.capacity = [
             frame.vertices.len(),
             frame.indices.len(),

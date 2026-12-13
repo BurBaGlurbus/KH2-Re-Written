@@ -58,6 +58,16 @@ pub(super) fn rows(page: Page, menu: &DebugMenu, ctx: &Ctx) -> Vec<Row> {
         Page::WorldEvents => field::world_events(area),
         Page::MenuFlags => field::menu_flags(area),
         Page::Theme => theme_rows(menu),
+        Page::HudParts => super::HUD_PARTS
+            .iter()
+            .map(|&(bit, name)| {
+                row(name, Action::HideHudPart(bit), true).value(if menu.hud_hidden & bit != 0 {
+                    "Hidden"
+                } else {
+                    "Shown"
+                })
+            })
+            .collect(),
         Page::Colour(slot) => colour_rows(slot, menu),
     }
 }
@@ -273,14 +283,23 @@ fn enemy_rows(menu: &DebugMenu, gallery: &enemy_gallery::EnemyGallery) -> Vec<Ro
     let last = menu
         .last_spawn
         .and_then(|(e, n)| Some((entries.get(e)?, n)))
-        .map(|(e, n)| format!("{n} x {}", plain_name(&entry_name(e))));
+        // The game's own name bytes as the list shows them (taken through
+        // plain text they lost their capitals and gained stray marks).
+        .map(|(e, n)| {
+            let mut v = text(&format!("{n} x "));
+            v.extend(entry_name(e));
+            v
+        });
     let mut list = vec![
         section("Spawn"),
         row("How many", Action::SpawnCount, true)
-            .value(&objects::COUNTS[menu.spawn_count].to_string())
+            .value(&menu.spawn_count.to_string())
             .e3("OBJENTRY, 1 / 3 / 5 / 10 / 20 / 30 / 50 OBJ"),
-        row("Spawn again", Action::SpawnAgain, last.is_some())
-            .value(last.as_deref().unwrap_or_default()),
+        {
+            let mut r = row("Spawn again", Action::SpawnAgain, last.is_some());
+            r.value = last.unwrap_or_default();
+            r
+        },
         row("Defeat all", Action::DefeatAll, true),
         row("Bring them back", Action::ReviveAll, spawned > 0),
         row("Remove all spawned", Action::ClearActors, spawned > 0).e3("OBJENTRY > LEAVE ALL"),
@@ -519,7 +538,7 @@ fn model_rows(menu: &DebugMenu, gallery: &enemy_gallery::EnemyGallery) -> Vec<Ro
     let records = objects::records(&gallery.source);
     let mut list = vec![
         row("How many", Action::SpawnCount, true)
-            .value(&objects::COUNTS[menu.spawn_count].to_string())
+            .value(&menu.spawn_count.to_string())
             .e3("OBJENTRY, 1 / 3 / 5 / 10 / 20 / 30 / 50 OBJ"),
         section("Objects"),
         row(
@@ -616,11 +635,21 @@ fn setting_rows(menu: &DebugMenu) -> Vec<Row> {
             on_off(p.pause_game),
         ),
         pref(
-            "Open on the last page",
+            "Open where I left it",
             PrefRow::OpenLast,
             on_off(p.open_last),
         ),
         pref("Menu sounds", PrefRow::Sounds, on_off(p.sounds)),
+        pref(
+            "Move while the menu is open",
+            PrefRow::MoveWhileOpen,
+            on_off(p.move_while_open),
+        ),
+        pref(
+            "Warn before big spawns",
+            PrefRow::WarnSpawns,
+            on_off(p.warn_spawns),
+        ),
         section("Look"),
         row("Theme", Action::Page(Page::Theme), true)
             .value(p.theme.preset_name())
@@ -885,13 +914,10 @@ fn form_rows(game: &Game) -> Vec<Row> {
 }
 
 fn growth_rows(game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
-    let list: Vec<Row> = game
-        .sora_record
-        .ability_source
-        .inventory
-        .growth
-        .iter()
-        .enumerate()
+    let inventory = &game.sora_record.ability_source.inventory;
+    let slots = &game.sora_record.ability_slots;
+    let list: Vec<Row> = (0..inventory.growth.len())
+        .filter_map(|family| Some((family, inventory.tiers(family, slots)?)))
         .filter_map(|(family, tiers)| {
             let slot = game
                 .sora_record

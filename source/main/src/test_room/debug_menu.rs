@@ -22,6 +22,7 @@ mod field;
 mod objects;
 pub mod overlay;
 mod pages;
+mod panes;
 mod prefs;
 mod status;
 mod theme;
@@ -38,6 +39,7 @@ pub use draw::{View, WHITE, draws};
 pub(crate) use field::story_jump;
 pub use tools::FreeCam;
 pub use unused::note_failed;
+pub use window::set_widen;
 
 use super::camp_load::ELEMENT_ITEMS;
 use super::camp_menu::CampRes;
@@ -61,6 +63,52 @@ use bevy::window::{CursorIcon, PrimaryWindow, SystemCursorIcon};
 use player::forms;
 use prefs::Prefs;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, AtomicU16, Ordering::Relaxed};
+
+/// Stop enemy spawns: 0 off, 1 in room `STOP_ROOM` only, 2 everywhere.
+static STOP_SPAWNS: AtomicU8 = AtomicU8::new(0);
+/// The room (world << 8 | area) spawns stopped in, and the current room.
+static STOP_ROOM: AtomicU16 = AtomicU16::new(0);
+static HERE: AtomicU16 = AtomicU16::new(0);
+
+/// [Rewrite debug] The debug menu has stopped enemy spawns here: the
+/// room's spawn points, scripts' summons and crowds place none.
+pub fn spawns_stopped() -> bool {
+    match STOP_SPAWNS.load(Relaxed) {
+        2 => true,
+        1 => STOP_ROOM.load(Relaxed) == HERE.load(Relaxed),
+        _ => false,
+    }
+}
+
+/// The parts of the field HUD Tools > Hide HUD parts can hide: a bit, and
+/// the row's name.
+pub const HUD_PARTS: [(u16, &str); 10] = [
+    (hud_part::COMMANDS, "Command menu"),
+    (hud_part::GAUGES, "HP, MP and Drive gauge"),
+    (hud_part::FACES, "Party faces"),
+    (hud_part::MINIMAP, "Minimap"),
+    (hud_part::TARGET, "Lock-on and target marker"),
+    (hud_part::REACTION, "Reaction command and prompts"),
+    (hud_part::MISSION, "Mission gauges and timers"),
+    (hud_part::MESSAGES, "Room name and tutorial messages"),
+    (hud_part::ENEMY_HP, "Enemy and boss HP bars"),
+    (hud_part::PICKUPS, "Munny, EXP and item messages"),
+];
+
+/// `HUD_PARTS`' bits.
+pub mod hud_part {
+    pub const COMMANDS: u16 = 1;
+    pub const GAUGES: u16 = 1 << 1;
+    pub const FACES: u16 = 1 << 2;
+    pub const MINIMAP: u16 = 1 << 3;
+    pub const TARGET: u16 = 1 << 4;
+    pub const REACTION: u16 = 1 << 5;
+    pub const MISSION: u16 = 1 << 6;
+    pub const MESSAGES: u16 = 1 << 7;
+    pub const ENEMY_HP: u16 = 1 << 8;
+    pub const PICKUPS: u16 = 1 << 9;
+}
 use visual::fade::Fade;
 use visual::pause_menu::{SOUND_CLOSE, SOUND_CURSOR, SOUND_DECIDE, SOUND_INVALID, SOUND_OPEN};
 use visual::{pause_menu, smoothing::TickClock};
@@ -282,6 +330,8 @@ enum Page {
     Theme,
     /// One of the theme's five colours (`theme::SLOTS`).
     Colour(u8),
+    /// Tools > Hide HUD parts: a switch per part of the field HUD.
+    HudParts,
 }
 
 impl Default for Page {
@@ -368,6 +418,7 @@ impl Page {
             | Self::MenuFlags => Self::Tab(Tab::World),
             Self::Theme => Self::Tab(Tab::Settings),
             Self::Colour(_) => Self::Theme,
+            Self::HudParts => Self::Tab(Tab::Tools),
             Self::StoryPart(_) => Self::StoryParts,
             Self::LocalSet(_) => Self::LocalWorlds,
             Self::Progress(_) => Self::ProgressWorlds,
@@ -411,6 +462,7 @@ impl Page {
             Self::WorldEvents => "World Events".into(),
             Self::MenuFlags => "Menu Flags".into(),
             Self::Theme => "Theme".into(),
+            Self::HudParts => "Hide HUD Parts".into(),
             Self::Colour(slot) => theme::SLOTS[usize::from(slot).min(4)].0.into(),
         }
     }
@@ -441,7 +493,8 @@ impl Page {
 
     /// The simple pages a pin can open, by their debug text.
     fn from_key(key: &str) -> Option<Self> {
-        const SIMPLE: [Page; 16] = [
+        const SIMPLE: [Page; 17] = [
+            Page::HudParts,
             Page::Status,
             Page::Bonuses,
             Page::Magic,
@@ -484,10 +537,14 @@ enum PrefRow {
     OpenLast,
     Sounds,
     ColourMotion,
+    WarnSpawns,
+    MoveWhileOpen,
 }
 
 impl PrefRow {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 9] = [
+        Self::WarnSpawns,
+        Self::MoveWhileOpen,
         Self::PauseGame,
         Self::Opacity,
         Self::Scale,
@@ -640,10 +697,18 @@ enum Action {
     ThemeSave(u8),
     ThemeUse(u8),
     ThemeReset,
+    /// Hides or shows a part of the field HUD (`HUD_PARTS`' bit).
+    HideHudPart(u16),
+    /// Every growth ability at MAX, equipped (AP not counted).
+    MaxGrowth,
+    /// Enemy spawns: on, stopped in this room, stopped everywhere.
+    StopSpawns,
 }
 
 /// The actions with no data a pin can name.
-const PLAIN_ACTIONS: [Action; 50] = [
+const PLAIN_ACTIONS: [Action; 52] = [
+    Action::MaxGrowth,
+    Action::StopSpawns,
     Action::Restore,
     Action::RestoreParty,
     Action::KnockOut,
@@ -744,6 +809,7 @@ impl Action {
                 Self::Warp(u8::try_from(n[0]).ok()?, u8::try_from(n[1]).ok()?)
             }
             "Crown" if inner.starts_with("Some") => Self::Crown(Some(u8::try_from(first()?).ok()?)),
+            "HideHudPart" => Self::HideHudPart(u16::try_from(first()?).ok()?),
             _ => return None,
         })
     }
@@ -765,6 +831,8 @@ impl Action {
             | Self::UnlockAll
             | Self::Munny
             | Self::MaxMunny => Page::Tab(Player),
+            Self::MaxGrowth => Page::Growth,
+            Self::HideHudPart(_) => Page::HudParts,
             Self::RestoreParty => Page::Tab(Party),
             Self::ToggleInvincible
             | Self::ToggleInfiniteMp
@@ -795,6 +863,7 @@ impl Action {
             | Self::ClearActors
             | Self::SpawnAgain
             | Self::Spawn(_)
+            | Self::StopSpawns
             | Self::SpawnCount => Page::Tab(Enemies),
             Self::FillItems | Self::Item(_) => Page::Tab(Items),
             Self::Spell(_) => Page::Magic,
@@ -816,11 +885,19 @@ impl Action {
     }
 
     /// Whether Left and Right change this row's value.
+    /// A row whose value can be typed: digits, then Enter.
+    fn takes_number(self) -> bool {
+        matches!(
+            self,
+            Self::SpawnCount | Self::Munny | Self::Pref(PrefRow::Opacity)
+        )
+    }
+
     fn adjustable(self) -> bool {
         match self {
             Self::Setting(s) => s.adjustable(),
             Self::Pref(p) => matches!(p, PrefRow::Opacity | PrefRow::Scale),
-            Self::ThemePreset | Self::ColourPart(..) | Self::Munny => true,
+            Self::ThemePreset | Self::ColourPart(..) | Self::Munny | Self::StopSpawns => true,
             Self::Item(_)
             | Self::Spell(_)
             | Self::Growth(_)
@@ -895,6 +972,7 @@ impl Action {
                 Page::WorldEvents => "Mark world events by the developers' names (worldflag.dbg).",
                 Page::MenuFlags => "Set or clear the world map's and camp's menu flags.",
                 Page::Theme => "The window's colours: presets, light or dark, your own.",
+                Page::HudParts => "Hide single parts of the HUD; Hide the HUD hides it all.",
                 Page::Colour(_) => "Change this colour by hue, saturation and brightness.",
             },
             Self::Restore => "Fill HP, MP and the Drive gauge. A form's timer keeps running.",
@@ -916,7 +994,7 @@ impl Action {
             Self::ClearActors => "Remove every enemy and object spawned from this menu.",
             Self::SpawnAgain => "Spawn the last enemy again, as many as last time.",
             Self::Spawn(_) => "Spawn it in front of Sora, ready to fight.",
-            Self::SpawnCount => "Left/Right: how many each spawn places.",
+            Self::SpawnCount => "Left/Right one more or less, or type a number and press Enter.",
             Self::FillItems => "Every item to 99 and every spell to its top tier.",
             Self::Item(_) => "Enter or Right adds one, Left takes one away.",
             Self::Spell(_) => "Left/Right change the tier Sora casts. Tier 0 takes the spell away.",
@@ -985,11 +1063,17 @@ impl Action {
             Self::ResetTuning => "Every value back to what the game's files hold.",
             Self::Pref(p) => match p {
                 PrefRow::PauseGame => "Stop the game while this menu is open.",
-                PrefRow::Opacity => "Left/Right: how see-through the window is.",
+                PrefRow::Opacity => "Left/Right 5% more or less, or type 0 to 100 and press Enter.",
                 PrefRow::Scale => "Left/Right: the size of the menu's text and rows.",
                 PrefRow::Remember => "Open the window where you left it, at its size.",
-                PrefRow::OpenLast => "Open on the page you closed it on, not Quick.",
+                PrefRow::OpenLast => "Open on the page and row you left, also after a restart.",
                 PrefRow::Sounds => "The menu's cursor and select sounds.",
+                PrefRow::WarnSpawns => {
+                    "Ask first before a spawn of more than 50, or more than fit."
+                }
+                PrefRow::MoveWhileOpen => {
+                    "Sora moves on WASD / the left stick while the menu is open."
+                }
                 PrefRow::ColourMotion => {
                     "Glows under the mouse, flashes on use, the cursor's pulse, theme fades."
                 }
@@ -1008,7 +1092,14 @@ impl Action {
             Self::ToggleFrameGraph => {
                 "A graph of each frame's time, with the FPS, at the top left."
             }
-            Self::Munny => "Left/Right: 1000 munny more or less.",
+            Self::Munny => "Left/Right: 1000 more or less, or type an amount and press Enter.",
+            Self::MaxGrowth => {
+                "High Jump, Quick Run, Aerial Dodge, Glide and Dodge Roll at MAX, equipped."
+            }
+            Self::StopSpawns => {
+                "This room only, or everywhere until turned off. Removes the enemies here."
+            }
+            Self::HideHudPart(_) => "Hide or show this part of the HUD.",
             Self::MaxMunny => "Munny to 999,999, the most the game holds.",
             Self::WorldEvent(_) => "Mark this world event, as the game's scripts do.",
             Self::MenuFlag(_) => "Set or clear this flag. Its linked rules run on setting.",
@@ -1125,8 +1216,25 @@ enum Press {
 struct Context {
     at: Vec2,
     action: Action,
-    items: Vec<(&'static str, Command)>,
+    items: Vec<(String, Command)>,
     hover: Option<usize>,
+}
+
+impl Context {
+    /// A right-click menu of `items` for `action` at the pointer.
+    fn new(at: Vec2, action: Action, items: &[(&str, Command)]) -> Self {
+        Self {
+            at,
+            action,
+            items: items.iter().map(|&(s, c)| (s.to_owned(), c)).collect(),
+            hover: None,
+        }
+    }
+
+    /// Whether item `i` can be chosen (a note line cannot).
+    fn choosable(&self, i: usize) -> bool {
+        self.items.get(i).is_some_and(|(_, c)| *c != Command::Note)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1138,6 +1246,17 @@ enum Command {
     Down,
     Less,
     More,
+    /// Runs the action past its warning (a big spawn).
+    Confirm,
+    /// A row's page opens in a window of its own from now on, or here.
+    OpenWindow,
+    OpenHere,
+    /// The page shown moves into a window of its own, or (in one) back.
+    Undock,
+    Dock,
+    Cancel,
+    /// A line of text in the popup.
+    Note,
 }
 
 #[derive(Resource)]
@@ -1155,6 +1274,9 @@ pub struct DebugMenu {
     notice: Option<(String, u32)>,
     /// Letters typed on a searchable page; only rows containing them stay.
     search: String,
+    /// The search line has the letters (with Move while the menu is open
+    /// on, WASD move Sora until / or a click on the line).
+    searching: bool,
     /// Motion: the window's opening (0..1), the page slide (1..0) and the
     /// side it comes from, the cursor bar's row and the tab bar's tab.
     appear: f32,
@@ -1183,8 +1305,13 @@ pub struct DebugMenu {
     /// count (a place in `objects::COUNTS`), the last spawn, time frozen
     /// and frames to step, Sora's jump height and the camera's view.
     game_speed: usize,
-    spawn_count: usize,
-    last_spawn: Option<(usize, u8)>,
+    /// How many each spawn places (1 to `enemy_gallery::MAX_ACTORS`).
+    spawn_count: u16,
+    /// The next run is past its warning (`ask_big_spawn`'s Yes).
+    confirmed: bool,
+    /// A number being typed on a row that takes one (`Action::takes_number`).
+    number: Option<(Action, String)>,
+    last_spawn: Option<(usize, u16)>,
     frozen: bool,
     step_frames: u32,
     jump_percent: u32,
@@ -1193,6 +1320,27 @@ pub struct DebugMenu {
     pub free_camera: FreeCam,
     /// The HUD hides (the menu still draws) and the position readout.
     pub hide_hud: bool,
+    /// The menu's windows of their own (`panes.rs`), in drawing order, and
+    /// those opened this frame.
+    children: Vec<panes::Child>,
+    opened: Vec<panes::Child>,
+    next_child: u32,
+    /// The window being handled (None: the menu) and the page it opened on.
+    child_at: Option<u32>,
+    child_root: Option<Page>,
+    /// The window with the keys (None: the menu), and one to bring to the
+    /// front.
+    keys_to: Option<u32>,
+    raise: Option<u32>,
+    /// The menu's place while a window's fields are swapped in.
+    main_place: [f32; 4],
+    /// The window being handled is closing (a window of its own).
+    closing: bool,
+    /// A page to show in the menu (a window docked back).
+    dock: Option<Page>,
+    save_later: std::sync::atomic::AtomicBool,
+    /// Parts of the HUD hidden (`HUD_PARTS`' bits).
+    pub hud_hidden: u16,
     readout_on: bool,
     pub readout: Vec<u8>,
     /// The Tuning values as the game's files held them.
@@ -1237,6 +1385,7 @@ impl Default for DebugMenu {
             saved: None,
             notice: None,
             search: String::new(),
+            searching: false,
             appear: 0.,
             slide: 0.,
             slide_from: 0.,
@@ -1255,7 +1404,9 @@ impl Default for DebugMenu {
             layout: Layout::new(rect, 1., false, false, 0),
             shown_rows: Vec::new(),
             game_speed: status::NORMAL_SPEED,
-            spawn_count: 0,
+            spawn_count: 1,
+            confirmed: false,
+            number: None,
             last_spawn: None,
             frozen: false,
             step_frames: 0,
@@ -1263,6 +1414,18 @@ impl Default for DebugMenu {
             jump: tools::JumpScale::default(),
             free_camera: FreeCam::default(),
             hide_hud: false,
+            hud_hidden: 0,
+            children: Vec::new(),
+            opened: Vec::new(),
+            next_child: 0,
+            child_at: None,
+            child_root: None,
+            keys_to: None,
+            raise: None,
+            main_place: rect,
+            closing: false,
+            dock: None,
+            save_later: std::sync::atomic::AtomicBool::new(false),
             readout_on: false,
             readout: Vec::new(),
             tuning: None,
@@ -1328,10 +1491,53 @@ impl DebugMenu {
             16 => (Page::Colour(0), 1, ""),
             17 => (Page::Tab(Tab::Tools), 30, ""),
             18 => (Page::WorldEvents, 0, ""),
+            19 | 22 => (Page::Tab(Tab::Quick), 0, ""),
+            20 => (Page::Tab(Tab::Settings), 0, ""),
+            21 => (Page::HudParts, 0, ""),
             _ => (Page::Tab(Tab::Tools), 0, ""),
         };
         self.go_to(page, cursor);
         self.search = search.into();
+        // Round 3's looks: a window of its own (19), a see-through window
+        // with its right-click menu (20), HUD parts hidden (21), the window
+        // past the picture's left edge (22).
+        let fresh = Prefs::default();
+        self.prefs.opacity = fresh.opacity;
+        self.prefs.rect = fresh.rect;
+        self.hud_hidden = 0;
+        match n {
+            19 => {
+                if self.children.is_empty() {
+                    self.open_child(Page::WorldEvents);
+                    let mut opened = std::mem::take(&mut self.opened);
+                    self.children.append(&mut opened);
+                }
+            }
+            20 => {
+                self.prefs.opacity = 35;
+                let r = self.prefs.rect;
+                self.context = Some(Context::new(
+                    Vec2::new(r[0] + 120., r[1] + 90.),
+                    Action::Pref(PrefRow::Opacity),
+                    &[
+                        ("Use", Command::Use),
+                        ("Less", Command::Less),
+                        ("More", Command::More),
+                        ("This page in its own window", Command::Undock),
+                    ],
+                ));
+            }
+            21 => self.hud_hidden = hud_part::COMMANDS | hud_part::MINIMAP | hud_part::GAUGES,
+            22 => {
+                let w = self.prefs.rect[2] - self.prefs.rect[0];
+                let x = window::left() - 100.;
+                self.prefs.rect = [x, 40., x + w, 380.];
+            }
+            _ => {}
+        }
+        if n != 19 {
+            self.children.clear();
+        }
     }
 
     /// Opens page number `n` of the outfit tour: Change Body, its list
@@ -1348,6 +1554,26 @@ impl DebugMenu {
         self.search = search.into();
     }
 
+    /// The tools left on that change how Sora plays, shown at the top of
+    /// the screen while the menu is closed (Noclip takes his attacks, the
+    /// free camera all his input).
+    pub fn markers(&self) -> String {
+        let mut on = Vec::new();
+        if player::debug_config::on(&player::debug_config::NOCLIP) {
+            on.push("Noclip on: no attacks");
+        }
+        if self.free_camera.on {
+            on.push("Free camera on: Sora stands");
+        }
+        if self.frozen {
+            on.push("Time frozen");
+        }
+        if spawns_stopped() {
+            on.push("Enemy spawns stopped");
+        }
+        on.join("    ")
+    }
+
     /// Whether the menu is on screen (open, or still closing).
     pub fn visible(&self) -> bool {
         self.view.visible()
@@ -1356,6 +1582,82 @@ impl DebugMenu {
     /// The menu takes the keyboard and the pad: the game takes no press.
     pub fn takes_input(&self) -> bool {
         self.open && self.focused || self.free_camera.on && self.open && !self.focused
+    }
+
+    /// Settings' Move while the menu is open: with the menu holding the
+    /// keys and the pad, Sora still takes the sticks (WASD among the keys)
+    /// and the camera the right stick; no button reaches the game.
+    pub fn sora_moves(&self) -> bool {
+        self.open && self.focused && self.prefs.move_while_open && !self.free_camera.on
+    }
+
+    /// Whether typed letters go to the search line (`searching`).
+    fn search_open(&self) -> bool {
+        // (The window with the keys: the menu or one of its own.)
+        let keyed = self.children.iter().find(|c| Some(c.id) == self.keys_to);
+        let (searching, page, number) = match keyed {
+            Some(c) => c.pane.typing(),
+            None => (self.searching, self.page, self.number.is_some()),
+        };
+        !self.prefs.move_while_open || searching || number || matches!(page, Page::Colour(_))
+    }
+
+    /// Whether the menu uses `key` while it has the keys: the game never
+    /// sees it then.
+    pub fn takes_key(&self, key: KeyCode) -> bool {
+        use KeyCode::*;
+        let letters = self.search_open();
+        matches!(
+            key,
+            ArrowUp
+                | ArrowDown
+                | ArrowLeft
+                | ArrowRight
+                | Enter
+                | NumpadEnter
+                | Escape
+                | Backspace
+                | Tab
+                | Delete
+                | PageUp
+                | PageDown
+                | Home
+                | End
+                | F2
+                | F3
+                | ControlLeft
+                | ControlRight
+                | Slash
+        ) || letters
+            && matches!(
+                key,
+                KeyA | KeyB
+                    | KeyC
+                    | KeyD
+                    | KeyE
+                    | KeyF
+                    | KeyG
+                    | KeyH
+                    | KeyI
+                    | KeyJ
+                    | KeyK
+                    | KeyL
+                    | KeyM
+                    | KeyN
+                    | KeyO
+                    | KeyP
+                    | KeyQ
+                    | KeyR
+                    | KeyS
+                    | KeyT
+                    | KeyU
+                    | KeyV
+                    | KeyW
+                    | KeyX
+                    | KeyY
+                    | KeyZ
+                    | Space
+            )
     }
 
     /// The free camera flies: Sora takes no press (the keys move it).
@@ -1367,6 +1669,7 @@ impl DebugMenu {
     /// click for the game.
     pub fn takes_mouse(&self) -> bool {
         self.visible() && (self.hover != Hit::Outside || self.press.is_some())
+            || self.children_take_mouse()
             || self.free_camera.on
     }
 
@@ -1389,6 +1692,7 @@ impl DebugMenu {
         self.cursor_at = cursor as f32;
         self.top = 0;
         self.search.clear();
+        self.searching = false;
         self.context = None;
     }
 
@@ -1422,7 +1726,7 @@ impl DebugMenu {
 
     /// Advances the motion by `dt` seconds.
     fn animate(&mut self, dt: f32) {
-        let (target, seconds) = if self.open {
+        let (target, seconds) = if self.open && !self.closing {
             (1., OPEN_SECONDS)
         } else {
             (0., CLOSE_SECONDS)
@@ -1477,6 +1781,11 @@ impl DebugMenu {
         if self.flash.is_some_and(|(_, f)| f <= 0.) || !motion {
             self.flash = None;
         }
+    }
+
+    /// The motion all the windows share: the cursor's pulse, the theme.
+    fn animate_shared(&mut self, dt: f32) {
+        let motion = self.prefs.colour_motion;
         self.pulse = (self.pulse + dt / PULSE_SECONDS).fract();
         self.palette = if motion {
             self.palette
@@ -1532,8 +1841,43 @@ impl DebugMenu {
         }
     }
 
+    /// Keeps the page, its cursor and its first shown row in the settings
+    /// (the nearest page a setting can name, for pages it cannot).
+    fn remember_place(&mut self) {
+        if !self.prefs.open_last {
+            return;
+        }
+        let mut page = self.page;
+        let (mut cursor, mut top) = (self.cursor, self.top);
+        while Page::from_key(&format!("{page:?}")).is_none() {
+            let Some(up) = page.parent() else { break };
+            page = up;
+            (cursor, top) = (0, 0);
+        }
+        self.prefs.page = format!("{page:?}");
+        self.prefs.cursor = cursor;
+        self.prefs.top = top;
+        self.save_prefs();
+    }
+
+    /// Opens on the page the settings kept (`remember_place`).
+    fn restore_place(&mut self) {
+        if !self.prefs.open_last {
+            return;
+        }
+        if let Some(page) = Page::from_key(&self.prefs.page) {
+            self.go_to(page, self.prefs.cursor);
+            self.top = self.prefs.top;
+            self.tab_at = place(&Tab::ALL, page.tab()) as f32;
+        }
+    }
+
     fn save_prefs(&self) {
-        if self.prefs_loaded {
+        // (While a window of its own is handled the place fields are its;
+        // the save waits until the menu's are back.)
+        if self.child_at.is_some() {
+            self.save_later.store(true, Relaxed);
+        } else if self.prefs_loaded {
             self.prefs.save();
         }
     }
@@ -1909,7 +2253,7 @@ fn spawn_fighters(
     gallery: &mut enemy_gallery::EnemyGallery,
     game: &Game,
     entry: usize,
-    count: u8,
+    count: u16,
 ) -> usize {
     let room = enemy_gallery::MAX_ACTORS.saturating_sub(gallery.actors.len());
     let n = usize::from(count).min(room);
@@ -1927,6 +2271,63 @@ fn spawn_fighters(
         gallery.queue_fighter(entry, at, yaw + std::f32::consts::PI);
     }
     n
+}
+
+/// The most one spawn asks for (the game holds `MAX_ACTORS` at once).
+const MAX_SPAWN: u16 = 999;
+
+/// The line after a spawn of `count` that placed `n` (`what` names it).
+fn spawn_notice(n: usize, count: u16, what: &str) -> String {
+    if n == 0 {
+        format!(
+            "No room for more: all {} places are taken, remove some first",
+            enemy_gallery::MAX_ACTORS
+        )
+    } else if n < usize::from(count) {
+        format!("Only {n} fit: spawning {n} {what}")
+    } else if what == "again" {
+        format!("Spawning {n} again")
+    } else {
+        format!("Spawning {n} x {what}")
+    }
+}
+
+/// A typed number given to its row (`Action::takes_number`); returns the
+/// notice.
+fn set_number(
+    menu: &mut DebugMenu,
+    game: &mut Game,
+    gallery: &enemy_gallery::EnemyGallery,
+    action: Action,
+    n: u64,
+) -> Option<String> {
+    match action {
+        Action::SpawnCount => {
+            let free = enemy_gallery::MAX_ACTORS.saturating_sub(gallery.actors.len());
+            let set = n.clamp(1, u64::from(MAX_SPAWN)) as u16;
+            menu.spawn_count = set;
+            Some(if usize::from(set) > free {
+                format!(
+                    "Each spawn asks for {set}; only {free} fit now ({} of {} places taken)",
+                    gallery.actors.len(),
+                    enemy_gallery::MAX_ACTORS
+                )
+            } else {
+                format!("Each spawn places {set}")
+            })
+        }
+        Action::Pref(PrefRow::Opacity) => {
+            menu.prefs.opacity = n.min(100) as u8;
+            menu.save_prefs();
+            Some(format!("Opacity {}%", menu.prefs.opacity))
+        }
+        Action::Munny => {
+            let rt = game.enemy.as_mut()?;
+            rt.munny = n.min(u64::from(enemy::world::MUNNY_CAP)) as u32;
+            Some(format!("Munny {}", rt.munny))
+        }
+        _ => None,
+    }
 }
 
 /// Runs a row's action; returns a line for the description bar.
@@ -1968,6 +2369,10 @@ fn act(
         Action::Page(page) => {
             if page == Page::Tuning && menu.tuning.is_none() {
                 menu.tuning = Some(tuning::Snapshot::take(game, gallery));
+            }
+            if menu.opens_as_window(page) && menu.child_root != Some(page) {
+                menu.open_child(page);
+                return None;
             }
             menu.slide_to(page, 0, 1.);
             arrive(menu, area.as_deref());
@@ -2129,6 +2534,7 @@ fn act(
             Some(format!("{n} enemies defeated"))
         }
         Action::ReviveAll => {
+            game.battle_rules.battle_won = false;
             gallery.respawn_all();
             if let Some(b) = game.enemy.as_mut() {
                 b.enemy.respawn();
@@ -2211,25 +2617,30 @@ fn act(
             None
         }
         Action::Spawn(entry) => {
-            let count = objects::COUNTS[menu.spawn_count];
+            let count = menu.spawn_count;
+            if ask_big_spawn(menu, gallery, action, count) {
+                return None;
+            }
+            // A new fight: a won mission's command lock ends.
+            game.battle_rules.battle_won = false;
             let n = spawn_fighters(gallery, game, entry, count);
             menu.last_spawn = Some((entry, count));
             let name = gallery
                 .catalog
                 .entries
                 .get(entry)
-                .map(|e| plain_name(&pages::entry_name(e)))
+                .map(|e| readable(&pages::entry_name(e)))
                 .unwrap_or_default();
-            Some(if n == 0 {
-                "No room for more: remove some first".into()
-            } else {
-                format!("Spawning {n} x {name}")
-            })
+            Some(spawn_notice(n, count, &name))
         }
         Action::SpawnAgain => {
             let (entry, count) = menu.last_spawn?;
+            if ask_big_spawn(menu, gallery, action, count) {
+                return None;
+            }
+            game.battle_rules.battle_won = false;
             let n = spawn_fighters(gallery, game, entry, count);
-            Some(format!("Spawning {n} again"))
+            Some(spawn_notice(n, count, "again"))
         }
         Action::SelectActor(id) => {
             gallery.select(id);
@@ -2297,6 +2708,36 @@ fn act(
             menu.hide_hud = !menu.hide_hud;
             None
         }
+        Action::HideHudPart(bit) => {
+            menu.hud_hidden ^= bit;
+            None
+        }
+        Action::MaxGrowth => {
+            let n = super::ability_inventory::equip_max_growth(&mut game.sora_record.ability_slots);
+            if let Some(camp) = camp {
+                camp.ability_slots
+                    .clone_from(&game.sora_record.ability_slots);
+            }
+            drive_room::rebuild_abilities(game, None);
+            Some(format!("{n} growth abilities at MAX and equipped"))
+        }
+        Action::StopSpawns => {
+            let mode = (STOP_SPAWNS.load(Relaxed) as i32 + step.signum()).rem_euclid(3) as u8;
+            STOP_SPAWNS.store(mode, Relaxed);
+            STOP_ROOM.store(HERE.load(Relaxed), Relaxed);
+            if mode == 0 {
+                return Some("Enemies spawn again".into());
+            }
+            let n = gallery.remove_fighters();
+            Some(format!(
+                "Enemy spawns stopped {}; {n} removed",
+                if mode == 1 {
+                    "in this room"
+                } else {
+                    "everywhere"
+                }
+            ))
+        }
         Action::ToggleReadout => {
             menu.readout_on = !menu.readout_on;
             if !menu.readout_on {
@@ -2329,11 +2770,15 @@ fn act(
             field::act(action, game, area)
         }
         Action::SpawnCount => {
-            let at = menu.spawn_count as i32 + step;
-            menu.spawn_count = at.clamp(0, objects::COUNTS.len() as i32 - 1) as usize;
+            let at = i32::from(menu.spawn_count) + step.signum();
+            menu.spawn_count = at.clamp(1, i32::from(MAX_SPAWN)) as u16;
             None
         }
         Action::SpawnObject(index) => {
+            if ask_big_spawn(menu, gallery, action, menu.spawn_count) {
+                return None;
+            }
+            game.battle_rules.battle_won = false;
             let record = objects::records(&gallery.source)
                 .get(usize::from(index))?
                 .clone();
@@ -2347,8 +2792,8 @@ fn act(
                 Vec3::from_array(game.sora.player.position),
                 game.sora.player.yaw,
             );
-            let n = objects::spawn(gallery, entry, objects::COUNTS[menu.spawn_count], from, yaw);
-            Some(format!("Spawning {n} x {}", objects::label(&record)))
+            let n = objects::spawn(gallery, entry, menu.spawn_count, from, yaw);
+            Some(spawn_notice(n, menu.spawn_count, &objects::label(&record)))
         }
         Action::Unused(index) => unused::use_model(index, game, gallery),
         Action::Setting(setting) => {
@@ -2425,13 +2870,16 @@ fn act(
             match p {
                 PrefRow::PauseGame => prefs.pause_game = !prefs.pause_game,
                 PrefRow::Opacity => {
-                    prefs.opacity = Prefs::stepped(&prefs::OPACITIES, prefs.opacity, step)
+                    prefs.opacity =
+                        (i32::from(prefs.opacity) + step.signum() * 5).clamp(0, 100) as u8
                 }
                 PrefRow::Scale => prefs.scale = Prefs::stepped(&prefs::SCALES, prefs.scale, step),
                 PrefRow::Remember => prefs.remember = !prefs.remember,
                 PrefRow::OpenLast => prefs.open_last = !prefs.open_last,
                 PrefRow::Sounds => prefs.sounds = !prefs.sounds,
                 PrefRow::ColourMotion => prefs.colour_motion = !prefs.colour_motion,
+                PrefRow::WarnSpawns => prefs.warn_spawns = !prefs.warn_spawns,
+                PrefRow::MoveWhileOpen => prefs.move_while_open = !prefs.move_while_open,
             }
             menu.save_prefs();
             None
@@ -2571,6 +3019,29 @@ fn theme_act(menu: &mut DebugMenu, action: Action, step: i32) -> Option<String> 
 }
 
 /// A row label's bytes as plain text (for notices).
+/// The system font's codes back into text with its capitals, for a notice
+/// (codes with no letter, digit or common mark, such as icons, are left
+/// out).
+fn readable(bytes: &[u8]) -> String {
+    static TABLE: OnceLock<[Option<char>; 256]> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let mut table = [None; 256];
+        let order = ('A'..='Z')
+            .chain('a'..='z')
+            .chain('0'..='9')
+            .chain(" -.,:'!?/&+%()".chars());
+        for c in order {
+            let code = text(&c.to_string())[0] as usize;
+            if (code != 0x01 || c == ' ') && table[code].is_none() {
+                table[code] = Some(c);
+            }
+        }
+        table
+    });
+    let s: String = bytes.iter().filter_map(|&b| table[b as usize]).collect();
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn plain_name(bytes: &[u8]) -> String {
     let mut s = plain(bytes);
     if let Some(first) = s.get(..1) {
@@ -2770,6 +3241,8 @@ struct Asks {
     tab: Option<Tab>,
     tab_step: i32,
     pin: Option<Action>,
+    /// A typed number for a row (`set_number`).
+    number: Option<(Action, u64)>,
 }
 
 /// Opens, drives and closes the menu (Update, so presses are not missed
@@ -2868,6 +3341,16 @@ pub fn tick(params: TickParams) {
                 gallery: &gallery,
             };
             menu.view = build_view(&mut menu, &ctx);
+            let menu = &mut *menu;
+            menu.main_place = menu.prefs.rect;
+            let mut children = std::mem::take(&mut menu.children);
+            for i in 0..children.len() {
+                menu.with_child(&mut children, i, |menu, _| {
+                    menu.settle_motion();
+                    menu.view = build_view(menu, &ctx);
+                });
+            }
+            menu.children = children;
             if let Some(h) = hud.as_deref_mut() {
                 h.updated = true;
             }
@@ -2884,10 +3367,17 @@ pub fn tick(params: TickParams) {
         menu.prefs = Prefs::load();
         menu.prefs_loaded = true;
         menu.shown = menu.target_rect();
+        menu.restore_place();
     }
     // The tools' every-frame effects: Infinite Drive, Infinite MP, jump
     // height, game speed, frozen time, the readout and the free camera.
     tools::each_frame(menu, &mut game, area.as_deref(), hud.as_deref_mut());
+    if let Some(a) = area.as_deref() {
+        HERE.store(
+            u16::from(a.current.world) << 8 | u16::from(a.current.area),
+            Relaxed,
+        );
+    }
     if *speed_set != Some(menu.game_speed) {
         if menu.game_speed != status::NORMAL_SPEED || speed_set.is_some() {
             virt.set_relative_speed(status::SPEEDS[menu.game_speed]);
@@ -2920,6 +3410,8 @@ pub fn tick(params: TickParams) {
     let input = read_input(&keys, &pads, &mut menu.held, clock.ticks_this_frame());
     let was_open = menu.open;
     let mut asks = Asks::default();
+    // What the menu's own windows get of the mouse (`panes.rs`).
+    let mut children_input = None;
     // The free camera flies on the keys while the game has them.
     if menu.free_camera.on && !(menu.open && menu.focused) {
         let over = menu.visible() && menu.hover != Hit::Outside;
@@ -2940,6 +3432,9 @@ pub fn tick(params: TickParams) {
             menu.open = true;
             menu.focused = true;
             menu.minimized = false;
+            // Where it was left, with its title bar on the screen (a
+            // smaller game window than last time pulls it back in).
+            menu.prefs.rect = window::moved(menu.prefs.rect, Vec2::ZERO);
             asks.sounds.push(SOUND_OPEN);
             if input.help {
                 menu.go_to(Page::Tab(Tab::Help), 0);
@@ -2971,18 +3466,26 @@ pub fn tick(params: TickParams) {
             MouseScrollUnit::Line => wheel.delta.y,
             MouseScrollUnit::Pixel => wheel.delta.y / 40.,
         };
+        // A window of the menu's own under the mouse takes it.
+        let owner = menu.mouse_owner(cursor);
         mouse_input(
             menu,
             &ctx,
-            cursor,
+            cursor.filter(|_| owner.is_none()),
             &mouse,
             scroll,
             real.elapsed_secs_f64(),
             &mut asks,
         );
-        if menu.focused && menu.open {
+        let pressed =
+            mouse.just_pressed(MouseButton::Left) || mouse.just_pressed(MouseButton::Right);
+        if owner.is_none() && pressed && menu.hover != Hit::Outside {
+            menu.keys_to = None;
+        }
+        if menu.focused && menu.open && menu.keys_to.is_none() {
             keyboard_input(menu, &ctx, &input, &keys, &typed, &mut asks);
         }
+        children_input = Some((owner, cursor, scroll, pressed));
     }
     // What the input asked for.
     if menu.open {
@@ -2999,10 +3502,110 @@ pub fn tick(params: TickParams) {
     } else if !asks.sounds.is_empty() && menu.prefs.sounds {
         play_sounds(&asks.sounds, audio.as_deref_mut(), &mut game);
     }
+    // The menu's windows of their own, each with its pane in the menu's
+    // fields: the mouse if it is theirs, the keys if they have them, then
+    // what that asked for.
+    if let Some((owner, cursor, scroll, pressed)) = children_input
+        && menu.open
+    {
+        menu.main_place = menu.prefs.rect;
+        let mut children = std::mem::take(&mut menu.children);
+        for i in 0..children.len() {
+            let id = children[i].id;
+            menu.with_child(&mut children, i, |menu, arrived| {
+                if !*arrived {
+                    *arrived = true;
+                    arrive(menu, area.as_deref());
+                }
+                let mut asks = Asks::default();
+                {
+                    let ctx = pages::Ctx {
+                        game: &game,
+                        area: area.as_deref(),
+                        camp: camp.as_deref(),
+                        gallery: &gallery,
+                    };
+                    let mine = owner == Some(id);
+                    mouse_input(
+                        menu,
+                        &ctx,
+                        cursor.filter(|_| mine),
+                        &mouse,
+                        scroll,
+                        real.elapsed_secs_f64(),
+                        &mut asks,
+                    );
+                    if mine && pressed && menu.hover != Hit::Outside {
+                        menu.focused = true;
+                        menu.keys_to = Some(id);
+                        menu.raise = Some(id);
+                    }
+                    if menu.focused && menu.keys_to == Some(id) && !menu.closing {
+                        keyboard_input(menu, &ctx, &input, &keys, &typed, &mut asks);
+                    }
+                }
+                // No tabs in a window of its own (the inspector keeps its
+                // own).
+                asks.tab = None;
+                if !matches!(menu.page, Page::Preview(_)) {
+                    asks.tab_step = 0;
+                }
+                apply_asks(
+                    menu,
+                    asks,
+                    &mut game,
+                    area.as_deref_mut(),
+                    camp.as_deref_mut(),
+                    hud.as_deref_mut(),
+                    &mut gallery,
+                    audio.as_deref_mut(),
+                );
+            });
+        }
+        // A window that closed gives the keys back to the menu.
+        if menu
+            .keys_to
+            .is_some_and(|k| children.iter().any(|c| c.id == k && c.pane.closing))
+        {
+            menu.keys_to = None;
+        }
+        children.append(&mut menu.opened);
+        if let Some(id) = menu.raise.take()
+            && let Some(at) = children.iter().position(|c| c.id == id)
+        {
+            let c = children.remove(at);
+            children.push(c);
+        }
+        menu.children = children;
+        if let Some(page) = menu.dock.take() {
+            menu.focused = true;
+            menu.keys_to = None;
+            menu.slide_to(page, 0, 1.);
+            arrive(menu, area.as_deref());
+        }
+        if menu.save_later.swap(false, Relaxed) {
+            menu.keep_child_places();
+            menu.save_prefs();
+        }
+    }
+    // (A window opened from the menu itself.)
+    if !menu.opened.is_empty() {
+        let mut opened = std::mem::take(&mut menu.opened);
+        menu.children.append(&mut opened);
+    }
     if !menu.open {
         menu.press = None;
         menu.context = None;
         menu.hover = Hit::Outside;
+        menu.number = None;
+        for c in &mut menu.children {
+            c.pane.press_off();
+        }
+    }
+    // Closing keeps the page and the place in its list for the next
+    // opening, also after a restart.
+    if was_open && !menu.open {
+        menu.remember_place();
     }
     // The mouse's look over the window's edges and title.
     let icon = match (menu.visible(), menu.press, menu.hover) {
@@ -3036,7 +3639,9 @@ pub fn tick(params: TickParams) {
     if !was_open && !menu.open && !menu.view.visible() {
         return;
     }
-    menu.animate(real.delta_secs().min(0.1));
+    let dt = real.delta_secs().min(0.1);
+    menu.animate(dt);
+    menu.animate_shared(dt);
     let ctx = pages::Ctx {
         game: &game,
         area: area.as_deref(),
@@ -3044,11 +3649,38 @@ pub fn tick(params: TickParams) {
         gallery: &gallery,
     };
     let view = build_view(menu, &ctx);
-    if view != menu.view {
+    let mut changed = view != menu.view;
+    if changed {
         menu.view = view;
-        if let Some(h) = hud.as_deref_mut() {
-            h.updated = true;
+    }
+    // The windows of its own: their motion and pictures; a closed one
+    // leaves once it has faded, its place kept.
+    if !menu.children.is_empty() {
+        menu.main_place = menu.prefs.rect;
+        let mut children = std::mem::take(&mut menu.children);
+        for i in 0..children.len() {
+            menu.with_child(&mut children, i, |menu, _| {
+                menu.animate(dt);
+                let view = build_view(menu, &ctx);
+                if view != menu.view {
+                    menu.view = view;
+                    changed = true;
+                }
+            });
         }
+        let before = children.len();
+        menu.children = children;
+        if menu.children.iter().any(|c| c.pane.gone()) {
+            menu.keep_child_places();
+            menu.children.retain(|c| !c.pane.gone());
+        }
+        if menu.children.len() != before {
+            changed = true;
+            menu.save_prefs();
+        }
+    }
+    if changed && let Some(h) = hud.as_deref_mut() {
+        h.updated = true;
     }
 }
 
@@ -3073,11 +3705,57 @@ fn edge_icon(edges: u8) -> SystemCursorIcon {
 /// The context menu's box and its item height.
 fn context_rect(c: &Context, layout: &Layout) -> ([f32; 4], f32) {
     let h = layout.row_h;
-    let w = 112. * layout.s;
-    let x = c.at.x.min(window::RIGHT - w);
-    let y = c.at.y.min(window::BOTTOM - h * c.items.len() as f32 - 4.);
-    ([x, y, x + w, y + h * c.items.len() as f32 + 4.], h)
+    // Wide enough for its longest line (the font's letters average about
+    // 0.62 of the text size), with room either side.
+    let longest = c.items.iter().map(|(s, _)| s.len()).max().unwrap_or(0);
+    let w = (longest as f32 * layout.text * 0.62 + 20. * layout.s).max(112. * layout.s);
+    let tall = h * c.items.len() as f32 + 4.;
+    let x = c.at.x.min(window::right() - w).max(window::left());
+    let y = c.at.y.min(window::BOTTOM - tall).max(window::TOP);
+    ([x, y, x + w, y + tall], h)
 }
+
+/// Asks before a spawn of `count`, when Settings' Warn before big spawns
+/// is on and it is more than `BIG_SPAWN` or more than the free places.
+/// True when the popup went up (the spawn waits for Yes).
+fn ask_big_spawn(
+    menu: &mut DebugMenu,
+    gallery: &enemy_gallery::EnemyGallery,
+    action: Action,
+    count: u16,
+) -> bool {
+    let free = enemy_gallery::MAX_ACTORS.saturating_sub(gallery.actors.len());
+    if std::mem::take(&mut menu.confirmed)
+        || !menu.prefs.warn_spawns
+        || (usize::from(count) <= BIG_SPAWN && usize::from(count) <= free)
+    {
+        return false;
+    }
+    let l = menu.layout;
+    let at = Vec2::new(
+        (l.rect[0] + l.rect[2]) / 2. - 110. * l.s,
+        (l.rect[1] + l.rect[3]) / 2. - 30. * l.s,
+    );
+    let mut c = Context::new(
+        at,
+        action,
+        &[
+            ("This many enemies may slow the game", Command::Note),
+            ("or not all fit. Continue?", Command::Note),
+        ],
+    );
+    c.items.push((
+        format!("Yes, spawn {count} ({free} fit now)"),
+        Command::Confirm,
+    ));
+    c.items.push(("No".into(), Command::Cancel));
+    c.hover = Some(2);
+    menu.context = Some(c);
+    true
+}
+
+/// More than this many in one spawn asks first (`ask_big_spawn`).
+const BIG_SPAWN: usize = 50;
 
 /// The mouse: hover, presses on the window's parts, drags, the wheel.
 fn mouse_input(
@@ -3098,9 +3776,13 @@ fn mouse_input(
     // The right-click menu takes every press while it is up.
     if let Some(c) = menu.context.as_mut() {
         let (r, h) = context_rect(c, &layout);
-        c.hover = window::inside(r, p)
+        let over = window::inside(r, p)
             .then(|| ((p.y - r[1] - 2.) / h).floor() as usize)
-            .filter(|&i| i < c.items.len());
+            .filter(|&i| c.choosable(i));
+        // (The keys' choice stays while the mouse is off the popup.)
+        if over.is_some() || window::inside(r, p) {
+            c.hover = over;
+        }
         let pressed =
             mouse.just_pressed(MouseButton::Left) || mouse.just_pressed(MouseButton::Right);
         if pressed {
@@ -3113,7 +3795,11 @@ fn mouse_input(
         menu.hover = Hit::Inside;
         return;
     }
-    let tabs = Tab::ALL.len();
+    let tabs = if menu.child_at.is_some() {
+        0
+    } else {
+        Tab::ALL.len()
+    };
     let lines: Vec<(bool, bool)> = menu
         .shown_rows
         .iter()
@@ -3208,6 +3894,7 @@ fn mouse_input(
             }
             Hit::Search => {
                 menu.search.clear();
+                menu.searching = true;
                 menu.cursor = 0;
                 menu.top = 0;
             }
@@ -3235,12 +3922,20 @@ fn mouse_input(
                 items.push(("Move up", Command::Up));
                 items.push(("Move down", Command::Down));
             }
-            menu.context = Some(Context {
-                at: p,
-                action: row.action,
-                items,
-                hover: None,
-            });
+            // Where a page opens: here, or in a window of its own.
+            if let Action::Page(to) = row.action {
+                if menu.opens_as_window(to) {
+                    items.push(("Open here instead", Command::OpenHere));
+                } else {
+                    items.push(("Open in its own window", Command::OpenWindow));
+                }
+            }
+            if menu.child_at.is_some() {
+                items.push(("Dock back into the menu", Command::Dock));
+            } else if menu.page != Page::Tab(Tab::Quick) {
+                items.push(("This page in its own window", Command::Undock));
+            }
+            menu.context = Some(Context::new(p, row.action, &items));
         }
     }
     // A held press: moving and resizing follow the mouse, a Quick row
@@ -3271,7 +3966,11 @@ fn mouse_input(
             Some(Press::Move { .. } | Press::Resize { .. }) => menu.save_prefs(),
             Some(Press::Button(b)) if menu.hover == Hit::Button(b) => match b {
                 Button::Close => {
-                    menu.open = false;
+                    if menu.child_at.is_some() {
+                        menu.closing = true;
+                    } else {
+                        menu.open = false;
+                    }
                     asks.sounds.push(SOUND_CLOSE);
                 }
                 Button::Minimize => menu.minimized = !menu.minimized,
@@ -3338,6 +4037,55 @@ fn run_command(
             asks.sounds.push(SOUND_DECIDE);
         }
         Command::Use | Command::Less | Command::More => asks.sounds.push(SOUND_INVALID),
+        Command::Confirm => {
+            menu.confirmed = true;
+            asks.run = Some((action, 1));
+            asks.sounds.push(SOUND_DECIDE);
+        }
+        Command::Cancel | Command::Note => {}
+        Command::OpenWindow | Command::OpenHere => {
+            let Action::Page(page) = action else { return };
+            let key = format!("{page:?}");
+            let window = command == Command::OpenWindow;
+            menu.prefs.windowed.retain(|k| *k != key);
+            menu.prefs.docked.retain(|k| *k != key);
+            if window {
+                menu.prefs.windowed.push(key);
+            } else {
+                menu.prefs.docked.push(key);
+            }
+            menu.save_prefs();
+            asks.run = Some((action, 1));
+            asks.sounds.push(SOUND_DECIDE);
+        }
+        Command::Undock => {
+            let page = menu.page;
+            let key = format!("{page:?}");
+            menu.prefs.docked.retain(|k| *k != key);
+            if !menu.prefs.windowed.contains(&key) {
+                menu.prefs.windowed.push(key);
+            }
+            menu.save_prefs();
+            menu.open_child(page);
+            if let Some(up) = page.parent() {
+                menu.slide_to(up, 0, -1.);
+            }
+            asks.sounds.push(SOUND_DECIDE);
+        }
+        Command::Dock => {
+            let page = menu.page;
+            if let Some(root) = menu.child_root {
+                let key = format!("{root:?}");
+                menu.prefs.windowed.retain(|k| *k != key);
+                if !menu.prefs.docked.contains(&key) {
+                    menu.prefs.docked.push(key);
+                }
+                menu.save_prefs();
+            }
+            menu.closing = true;
+            menu.dock = Some(page);
+            asks.sounds.push(SOUND_DECIDE);
+        }
         Command::Pin | Command::Unpin => asks.pin = Some(action),
         Command::Up | Command::Down => {
             let key = action.key();
@@ -3367,14 +4115,103 @@ fn keyboard_input(
     typed: &[char],
     asks: &mut Asks,
 ) {
-    if menu.context.is_some() && input.back {
-        menu.context = None;
+    // The popup takes the keys while it is up: Up / Down choose, Enter
+    // runs, Esc closes.
+    if let Some(c) = menu.context.as_mut() {
+        if input.back {
+            menu.context = None;
+            return;
+        }
+        let dir = match input.step {
+            Some(Dir::Up) => -1,
+            Some(Dir::Down) => 1,
+            _ => 0,
+        };
+        if dir != 0 {
+            let n = c.items.len() as i32;
+            let mut i = c.hover.map_or(if dir > 0 { -1 } else { n }, |i| i as i32);
+            for _ in 0..n {
+                i = (i + dir).rem_euclid(n);
+                if c.choosable(i as usize) {
+                    break;
+                }
+            }
+            c.hover = Some(i as usize);
+            asks.sounds.push(SOUND_CURSOR);
+        } else if input.confirm
+            && let Some(i) = c.hover.filter(|&i| c.choosable(i))
+        {
+            let (action, command) = (c.action, c.items[i].1);
+            menu.context = None;
+            run_command(menu, ctx, action, command, asks);
+        }
+        return;
+    }
+    let mut back = input.back;
+    // Digits on a row that takes a number type it; Enter gives it, Esc
+    // or Backspace take it back.
+    let on_row = listed(menu, ctx)
+        .get(menu.cursor)
+        .filter(|r| r.enabled)
+        .map(|r| r.action)
+        .filter(|a| a.takes_number());
+    if menu
+        .number
+        .as_ref()
+        .is_some_and(|(a, _)| Some(*a) != on_row)
+    {
+        menu.number = None;
+    }
+    let mut numbering = false;
+    if let Some(action) = on_row
+        && !input.ctrl
+    {
+        let digits: Vec<char> = typed.iter().copied().filter(char::is_ascii_digit).collect();
+        if !digits.is_empty() {
+            let entry = &mut menu.number.get_or_insert((action, String::new())).1;
+            for d in digits {
+                if entry.len() < MAX_NUMBER {
+                    entry.push(d);
+                }
+            }
+        }
+        if let Some((_, entry)) = menu.number.as_mut() {
+            numbering = true;
+            if back {
+                if input.erase {
+                    entry.pop();
+                } else {
+                    entry.clear();
+                }
+                back = false;
+                if entry.is_empty() {
+                    menu.number = None;
+                }
+            } else if input.confirm {
+                let n = entry.parse().unwrap_or(0);
+                menu.number = None;
+                asks.number = Some((action, n));
+                asks.sounds.push(SOUND_DECIDE);
+                return;
+            }
+        }
+    }
+    // With Move while the menu is open on, / (or Ctrl+F) opens the search
+    // line; Esc on an empty one gives the letters back to Sora.
+    if menu.page.types()
+        && !menu.search_open()
+        && (typed.contains(&'/') || input.ctrl && keys.just_pressed(KeyCode::KeyF))
+    {
+        menu.searching = true;
+        return;
+    }
+    if menu.searching && back && menu.search.is_empty() && menu.prefs.move_while_open {
+        menu.searching = false;
         return;
     }
     // Typed letters narrow the list; Backspace and Esc take them back
     // before they leave the page.
-    let mut back = input.back;
-    if menu.page.types() && !input.ctrl {
+    if menu.page.types() && !input.ctrl && !numbering && menu.search_open() {
         let before = menu.search.clone();
         for c in typed.iter().copied().filter(|&c| searchable_char(c)) {
             // A space only goes between words.
@@ -3475,6 +4312,9 @@ fn keyboard_input(
     }
 }
 
+/// The most digits a typed number takes.
+const MAX_NUMBER: usize = 7;
+
 /// Carries out what the frame's input asked for.
 #[allow(clippy::too_many_arguments)]
 fn apply_asks(
@@ -3487,6 +4327,11 @@ fn apply_asks(
     gallery: &mut enemy_gallery::EnemyGallery,
     audio: Option<&mut Audio>,
 ) {
+    if let Some((action, n)) = asks.number
+        && let Some(notice) = set_number(menu, game, gallery, action, n)
+    {
+        menu.notice = Some((notice, NOTICE_FRAMES));
+    }
     if let Some(action) = asks.pin
         && let Some(n) = menu.toggle_pin(action)
     {
@@ -3523,6 +4368,9 @@ fn apply_asks(
     } else if asks.back {
         asks.sounds.push(SOUND_CLOSE);
         match menu.page.parent() {
+            // A window of its own closes on its first page.
+            _ if menu.child_root == Some(menu.page) => menu.closing = true,
+            None if menu.child_at.is_some() => menu.closing = true,
             None => menu.open = false,
             Some(up) => {
                 let from = menu.page;
@@ -3565,15 +4413,26 @@ fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
         return View::default();
     }
     let page = menu.page;
-    let layout = Layout::new(
+    let mut layout = Layout::new(
         menu.shown,
         menu.scale(),
         menu.minimized,
         page.types(),
         page.info_lines(),
     );
+    // A window of its own has no tabs.
+    let child = menu.child_at.is_some();
+    if child {
+        layout = layout.without_side();
+    }
     menu.layout = layout;
-    let list = listed(menu, ctx);
+    let mut list = listed(menu, ctx);
+    // A number being typed shows in its row's value.
+    if let Some((action, typed)) = &menu.number
+        && let Some(row) = list.get_mut(menu.cursor).filter(|r| r.action == *action)
+    {
+        row.value = text(&format!("{typed}_"));
+    }
     let visible = layout.rows;
     let settled = settle(&list, menu.cursor);
     // A page opening on a heading starts on the row below it, not sliding.
@@ -3642,7 +4501,14 @@ fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
                 )
             }
         } else if menu.search.is_empty() {
-            (text("Type to search"), true)
+            (
+                text(if menu.search_open() {
+                    "Type to search"
+                } else {
+                    "Press / or click here to search"
+                }),
+                true,
+            )
         } else {
             (
                 text(&format!("{}   {} found", menu.search, list.len())),
@@ -3731,16 +4597,17 @@ fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
         .min((menu.shown[3] - menu.shown[1]) / (target[3] - target[1]).max(1.));
     let content = ((grown - 0.8) / 0.2).clamp(0., 1.);
     let path = page.path();
-    let title = match page.parent() {
-        None => "Debug Menu".to_string(),
-        Some(_) => format!("Debug Menu  -  {}", page.tab().label()),
+    let title = match (menu.child_root, page.parent()) {
+        (Some(root), _) => root.title(),
+        (None, None) => "Debug Menu".to_string(),
+        (None, Some(_)) => format!("Debug Menu  -  {}", page.tab().label()),
     };
     View {
         layout,
         appear: ease(menu.appear),
         content: if menu.minimized { 0. } else { content },
         opacity: f32::from(menu.prefs.opacity) / 100.,
-        focused: menu.focused,
+        focused: menu.focused && menu.keys_to == menu.child_at,
         maximized: menu.prefs.maximized,
         frozen: menu.frozen,
         title: text(&title),
@@ -3754,7 +4621,11 @@ fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
         } else {
             Vec::new()
         },
-        tabs: Tab::ALL.iter().map(|t| text(t.label())).collect(),
+        tabs: if child {
+            Vec::new()
+        } else {
+            Tab::ALL.iter().map(|t| text(t.label())).collect()
+        },
         tab_open: place(&Tab::ALL, page.tab()),
         tab_at: menu.tab_at,
         tab_hover: match menu.hover {
@@ -3788,6 +4659,7 @@ fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
                 rect,
                 item_h: h,
                 items: c.items.iter().map(|(s, _)| text(s)).collect(),
+                notes: c.items.iter().map(|(_, k)| *k == Command::Note).collect(),
                 hover: c.hover,
             }
         }),

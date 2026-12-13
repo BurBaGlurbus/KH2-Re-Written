@@ -1247,6 +1247,9 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
     let r = p.records[0];
     let equipment = equipment_of(&r);
     game.sora_record.ability_slots = r.abilities.to_vec();
+    // A save from before growth steps kept one copy per family can hold one
+    // twice (`forms::merge_growth`).
+    player::forms::merge_growth(&mut game.sora_record.ability_slots);
     game.sora.vitals.level = r.level.max(1);
     game.sora.vitals.growth_column = r.growth_column;
     let row = level_row(game, r.level);
@@ -1417,6 +1420,7 @@ pub fn apply_camp(c: &mut CampRes, ctx: &CampContext, data: &SaveData) {
     c.seen = read_bits(data, state::SEEN_ITEMS, state::SEEN_ITEM_BYTES);
     c.equipment = equipment_of(&r);
     c.ability_slots = r.abilities.to_vec();
+    player::forms::merge_growth(&mut c.ability_slots);
     c.memory.notices_seen = data.u16_at(state::NOTICES_SEEN);
     c.status_seen = data.u16_at(state::STATUS_SEEN);
     c.ability_marks = (1..=13u8)

@@ -121,6 +121,7 @@ pub fn resize_hud(
     windows: Query<&Window>,
     mut images: ResMut<Assets<Image>>,
     mut frame: ResMut<Ui2dFrame>,
+    mut canvas: ResMut<visual::hud_canvas::HudCanvas>,
 ) {
     let (Some(c), Some(mut hud), Ok(w)) = (compose, hud, windows.single()) else {
         return;
@@ -135,10 +136,15 @@ pub fn resize_hud(
         return;
     };
     let scale = hud_scale(picture);
-    if scale == hud.scale {
+    // On a window wider than 16:9 the canvas reaches the view's sides (the
+    // debug menu's window can go there); the HUD stays in the middle.
+    let widen = frame.widen.max(1.);
+    if scale == hud.scale && canvas.widen == widen {
         return;
     }
-    let size = visual::hud_canvas::canvas_size(scale);
+    let size = visual::hud_canvas::wide_canvas_size(scale, widen);
+    canvas.widen = widen;
+    super::debug_menu::set_widen(widen);
     if let Some(mut image) = images.get_mut(&hud.image) {
         image.resize(Extent3d {
             width: size[0],
@@ -270,7 +276,12 @@ pub fn compose_2d(params: Compose2dParams) {
         && settings.current.show_hud
         && !game.reaction.layers_off
     {
-        frame.full_screen(h, [1.; 4]);
+        // A widened canvas covers the whole view (`resize_hud`).
+        if hud.as_ref().is_some_and(|h| h.compare.is_none()) {
+            frame.full_view(h, [1.; 4]);
+        } else {
+            frame.full_screen(h, [1.; 4]);
+        }
     }
     // The area-change iris (task priority 120000) and the fade (330000)
     // draw over the HUD.

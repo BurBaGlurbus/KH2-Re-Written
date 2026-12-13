@@ -273,6 +273,13 @@ pub(super) fn rows(menu: &DebugMenu, game: &Game) -> Vec<Row> {
         ),
         Row::new("Field of view", Action::CameraFov, true).value(&format!("{}%", cam.fov)),
         toggle("Hide the HUD", Action::ToggleHideHud, menu.hide_hud),
+        Row::new("Hide HUD parts", Action::Page(Page::HudParts), true).value(&match menu
+            .hud_hidden
+            .count_ones()
+        {
+            0 => "None".to_owned(),
+            n => format!("{n} hidden"),
+        }),
         section("Movement"),
         setting(config::Setting::Noclip),
         setting(config::Setting::FlySpeed),

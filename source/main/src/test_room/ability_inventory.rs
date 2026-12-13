@@ -319,10 +319,48 @@ pub fn ap_cost(slots: &[u16], items: &[Item]) -> i32 {
         .sum()
 }
 
+/// Puts every growth family into `slots` at its MAX tier, equipped, in
+/// place of any tier it held (the debug menu's Quick row; AP is not
+/// counted). Returns how many families went in.
+pub fn equip_max_growth(slots: &mut [u16]) -> usize {
+    let mut placed = 0;
+    for family in &player::forms::GROWTH_ITEMS {
+        let held = |s: u16| family[1..].contains(&(s & 0x7fff));
+        let at = slots
+            .iter()
+            .position(|&s| held(s))
+            .or_else(|| slots.iter().position(|&s| s & 0x7fff == 0));
+        for s in slots.iter_mut().filter(|s| held(**s)) {
+            *s = 0;
+        }
+        if let Some(at) = at {
+            slots[at] = family[4] | 0x8000;
+            placed += 1;
+        }
+    }
+    placed
+}
+
 impl Inventory {
+    /// Growth family `family`'s tiers the Growth page steps through: the
+    /// learned ones, and MAX while a slot holds it (`equip_max_growth`).
+    pub fn tiers(&self, family: usize, slots: &[u16]) -> Option<Vec<u16>> {
+        let mut tiers = self.growth.get(family)?.clone();
+        let max = player::forms::GROWTH_ITEMS
+            .iter()
+            .find(|t| tiers.first().is_some_and(|first| t.contains(first)))
+            .map(|t| t[4]);
+        if let Some(max) = max
+            && slots.iter().any(|&s| s & 0x7fff == max)
+        {
+            tiers.push(max);
+        }
+        Some(tiers)
+    }
+
     /// Select another learned growth tier while preserving its equipped bit.
     pub fn change_growth(&self, slots: &mut [u16], family: usize, step: i32) -> Option<u16> {
-        let tiers = self.growth.get(family)?;
+        let tiers = self.tiers(family, slots)?;
         let slot = slots.iter_mut().find(|s| tiers.contains(&(**s & 0x7fff)))?;
         let at = tiers.iter().position(|&id| id == *slot & 0x7fff)?;
         let next = (at as i32 + step).rem_euclid(tiers.len() as i32) as usize;

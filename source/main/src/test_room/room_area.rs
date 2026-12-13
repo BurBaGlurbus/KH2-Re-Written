@@ -947,6 +947,13 @@ pub fn area_transition(params: AreaTransitionParams) {
     struggle_orbs::note_hercules_prize(&next.state);
     game.battle_rules.struggle_orbs.clear();
     game.mission_state.no_gameover_raised = false;
+    // [test-room carry-over] A won mission's command lock and a script's
+    // menu locks end with the room: they were cleared only at launch, so
+    // after a won fight Attack, Magic and Items stayed dead in every room.
+    game.battle_rules.battle_won = false;
+    game.reaction.input_off = false;
+    game.reaction.layers_off = false;
+    game.reaction.group_lock = 0;
     // FUN_14039ca10 -> FUN_1403bf810: the control-off bits start clear.
     enemy::world::clear_control_off();
     area.current = next;

@@ -486,6 +486,36 @@ impl EnemyGallery {
 
     /// [Rewrite debug] Every actor that fights is defeated (the debug
     /// menu's Defeat all enemies).
+    /// [Rewrite debug] Every fighter leaves at once, and none waiting to
+    /// stand comes (the debug menu's Stop enemy spawns). Returns how many
+    /// left.
+    pub fn remove_fighters(&mut self) -> usize {
+        let fights = |entry: usize, catalog: &Catalog| {
+            catalog
+                .entries
+                .get(entry)
+                .is_some_and(super::enemy_battle::supported)
+        };
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.actors)
+            .into_iter()
+            .partition(|a| fights(a.entry, &self.catalog));
+        self.actors = kept;
+        let catalog = &self.catalog;
+        self.pending
+            .retain(|r| !matches!(r, Request::Summon { entry, .. } if fights(*entry, catalog)));
+        let ids: Vec<u64> = gone.iter().map(|a| a.id).collect();
+        self.pending.retain(|r| match r {
+            Request::Battle { actor } | Request::Motion { actor, .. } => !ids.contains(actor),
+            Request::Summon { .. } => true,
+        });
+        if self.selected.is_some_and(|s| ids.contains(&s)) {
+            self.selected = self.actors.last().map(|a| a.id);
+        }
+        self.garbage
+            .extend(gone.into_iter().map(|a| (a.id, a.root)));
+        ids.len()
+    }
+
     pub fn defeat_all(&mut self) -> usize {
         let mut n = 0;
         for a in &mut self.actors {

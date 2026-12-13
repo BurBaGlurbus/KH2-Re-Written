@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 
 /// What the Quick page holds on a first run: the rows people reach for.
-pub const DEFAULT_PINS: [&str; 20] = [
+pub const DEFAULT_PINS: [&str; 22] = [
     "Restore",
     "ToggleInvincible",
     "Setting(OneHit)",
@@ -30,10 +30,18 @@ pub const DEFAULT_PINS: [&str; 20] = [
     "ReloadRoom",
     "Page(Bosses)",
     "UnlockAll",
+    "MaxGrowth",
+    "StopSpawns",
 ];
 
-/// Window opacity and text size steps, in percent.
-pub const OPACITIES: [u8; 6] = [50, 60, 70, 80, 90, 100];
+/// Pins added to the defaults after a person may have saved their own
+/// list, by the version that added them: a saved list older than the
+/// version gets them at its end once.
+const ADDED_PINS: [(u64, &str); 2] = [(2, "MaxGrowth"), (2, "StopSpawns")];
+/// The pins' version (`ADDED_PINS`).
+const PINS_VERSION: u64 = 2;
+
+/// Text size steps, in percent.
 pub const SCALES: [u8; 7] = [70, 80, 90, 100, 115, 130, 150];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,8 +57,14 @@ pub struct Prefs {
     /// screen.
     pub rect: [f32; 4],
     pub maximized: bool,
-    /// The menu opens on the page it was closed on (otherwise Quick).
+    /// The menu opens on the page it was closed on, at its place in the
+    /// list (otherwise Quick).
     pub open_last: bool,
+    /// The page the menu was closed on (`Page::from_key`), its cursor and
+    /// its first row shown.
+    pub page: String,
+    pub cursor: usize,
+    pub top: usize,
     pub sounds: bool,
     /// The Quick page's rows, in order: each row's action, as `Action`'s
     /// debug text (`Action::from_key` reads it back).
@@ -61,6 +75,17 @@ pub struct Prefs {
     /// Colour animations: glows, flashes, the cursor's pulse, the theme's
     /// cross-fade.
     pub colour_motion: bool,
+    /// A spawn of more than 50, or more than fit, asks first.
+    pub warn_spawns: bool,
+    /// Sora moves (and the camera turns) while the menu is open.
+    pub move_while_open: bool,
+    /// Pages the person opens in a window of their own, and pages they
+    /// keep in the menu (against `DebugMenu::opens_as_window`'s defaults),
+    /// by `Page`'s debug text.
+    pub windowed: Vec<String>,
+    pub docked: Vec<String>,
+    /// Those windows' places, by their page.
+    pub windows: Vec<(String, [f32; 4])>,
 }
 
 impl Default for Prefs {
@@ -72,12 +97,20 @@ impl Default for Prefs {
             remember: true,
             rect: DEFAULT_RECT,
             maximized: false,
-            open_last: false,
+            open_last: true,
+            page: String::new(),
+            cursor: 0,
+            top: 0,
             sounds: true,
             pins: DEFAULT_PINS.iter().map(|s| (*s).to_owned()).collect(),
             theme: Palette::default(),
             my_themes: [None; 3],
             colour_motion: true,
+            warn_spawns: true,
+            move_while_open: true,
+            windowed: Vec::new(),
+            docked: Vec::new(),
+            windows: Vec::new(),
         }
     }
 }
@@ -106,13 +139,30 @@ impl Prefs {
                 .unwrap_or(d)
         };
         p.pause_game = flag("pause_game", p.pause_game);
-        p.opacity = step("opacity", &OPACITIES, p.opacity);
+        p.opacity = v
+            .get("opacity")
+            .and_then(Value::as_u64)
+            .filter(|&n| n <= 100)
+            .map_or(p.opacity, |n| n as u8);
         p.scale = step("scale", &SCALES, p.scale);
         p.remember = flag("remember", p.remember);
         p.maximized = flag("maximized", false) && p.remember;
-        p.open_last = flag("open_last", p.open_last);
+        // (Was "open_last", off by default; on now, under a new name.)
+        p.open_last = flag("open_where_left", p.open_last);
+        if let Some(page) = v.get("page").and_then(Value::as_str) {
+            p.page = page.to_owned();
+        }
+        let count = |k: &str| {
+            v.get(k)
+                .and_then(Value::as_u64)
+                .map_or(0, |n| n.min(100_000) as usize)
+        };
+        p.cursor = count("cursor");
+        p.top = count("top");
         p.sounds = flag("sounds", p.sounds);
         p.colour_motion = flag("colour_motion", p.colour_motion);
+        p.warn_spawns = flag("warn_big_spawns", p.warn_spawns);
+        p.move_while_open = flag("move_while_open", p.move_while_open);
         if let Some(t) = v.get("theme").and_then(Palette::from_json) {
             p.theme = t;
         }
@@ -130,8 +180,39 @@ impl Prefs {
                 .filter_map(Value::as_f64)
                 .map(|f| f as f32)
                 .collect();
-            if r.len() == 4 && r.iter().all(|f| f.is_finite()) {
-                p.rect = super::window::clamp_rect([r[0], r[1], r[2], r[3]]);
+            // Kept as saved: a place beside the 16:9 picture (a wide window)
+            // is only known once the window is open (`window::settle`).
+            if r.len() == 4 && r.iter().all(|f| f.is_finite() && f.abs() < 10_000.) {
+                p.rect = [r[0], r[1], r[2], r[3]];
+            }
+        }
+        let names = |k: &str| -> Vec<String> {
+            v.get(k)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        p.windowed = names("windowed");
+        p.docked = names("docked");
+        if let Some(places) = v.get("windows").and_then(Value::as_object) {
+            for (k, r) in places {
+                let r: Vec<f32> = r
+                    .as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_f64)
+                            .map(|f| f as f32)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if r.len() == 4 && r.iter().all(|f| f.is_finite() && f.abs() < 10_000.) {
+                    p.windows.push((k.clone(), [r[0], r[1], r[2], r[3]]));
+                }
             }
         }
         if let Some(pins) = v.get("pins").and_then(Value::as_array) {
@@ -140,6 +221,12 @@ impl Prefs {
                 .filter_map(Value::as_str)
                 .map(str::to_owned)
                 .collect();
+            let saved = v.get("pins_version").and_then(Value::as_u64).unwrap_or(1);
+            for (version, pin) in ADDED_PINS {
+                if saved < version && !p.pins.iter().any(|p| p == pin) {
+                    p.pins.push(pin.to_owned());
+                }
+            }
         }
         p
     }
@@ -153,9 +240,13 @@ impl Prefs {
             "remember": self.remember,
             "rect": self.rect,
             "maximized": self.maximized,
-            "open_last": self.open_last,
+            "open_where_left": self.open_last,
+            "page": self.page,
+            "cursor": self.cursor,
+            "top": self.top,
             "sounds": self.sounds,
             "pins": self.pins,
+            "pins_version": PINS_VERSION,
             "theme": self.theme.to_json(),
             "my_themes": self
                 .my_themes
@@ -163,6 +254,15 @@ impl Prefs {
                 .map(|t| t.map_or(Value::Null, |t| t.to_json()))
                 .collect::<Vec<_>>(),
             "colour_motion": self.colour_motion,
+            "warn_big_spawns": self.warn_spawns,
+            "move_while_open": self.move_while_open,
+            "windowed": self.windowed,
+            "docked": self.docked,
+            "windows": self
+                .windows
+                .iter()
+                .map(|(k, r)| (k.clone(), json!(r)))
+                .collect::<serde_json::Map<String, Value>>(),
         });
         let path = path();
         let written = path

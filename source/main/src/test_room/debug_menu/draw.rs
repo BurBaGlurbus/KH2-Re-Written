@@ -50,6 +50,8 @@ pub struct ContextView {
     pub rect: [f32; 4],
     pub item_h: f32,
     pub items: Vec<Vec<u8>>,
+    /// Lines that are text, not choices.
+    pub notes: Vec<bool>,
     pub hover: Option<usize>,
 }
 
@@ -119,6 +121,9 @@ impl View {
         self.appear > 0.
     }
 }
+
+/// The title bar's least opacity.
+const TITLE_OPACITY_FLOOR: f32 = 0.35;
 
 /// How far (layout units) a page slides in.
 const SLIDE_DISTANCE: f32 = 14.;
@@ -246,17 +251,20 @@ pub fn draws(view: &View, white: usize, font_sheet: usize, widths: &[u8]) -> Vec
     let panel = |rgba: [f32; 4]| fade(rgba, view.opacity);
     let frame = l.frame();
 
-    // The frame: a light edge round the blue body.
-    shapes.push(rect(
+    // The body at the window's opacity, then a light edge round it (an
+    // outline, so a see-through body stays see-through).
+    let inner = [frame[0] + 1., frame[1] + 1., frame[2] - 1., frame[3] - 1.];
+    shapes.push(shade_down(inner, panel(c.panel_top), panel(c.panel_bottom)));
+    outline(
+        &mut shapes,
         frame,
+        1.,
         if view.focused {
             c.border
         } else {
             c.border_idle
         },
-    ));
-    let inner = [frame[0] + 1., frame[1] + 1., frame[2] - 1., frame[3] - 1.];
-    shapes.push(shade_down(inner, panel(c.panel_top), panel(c.panel_bottom)));
+    );
     // The title bar, lit while the menu has the keyboard.
     let title = [
         l.title[0] + 1.,
@@ -269,7 +277,10 @@ pub fn draws(view: &View, white: usize, font_sheet: usize, widths: &[u8]) -> Vec
     } else {
         (c.title_idle_top, c.title_idle_bottom)
     };
-    shapes.push(shade_down(title, top, bottom));
+    // The title bar fades with the body, but never below a third: the
+    // window can always be found and grabbed.
+    let bar = view.opacity.max(TITLE_OPACITY_FLOOR);
+    shapes.push(shade_down(title, fade(top, bar), fade(bottom, bar)));
     let th = l.title[3] - l.title[1];
     let title_room = l.buttons[0][0] - l.title[0] - 8. * s;
     let title_size = fit(&view.title, l.title_text, title_room);
@@ -357,38 +368,6 @@ pub fn draws(view: &View, white: usize, font_sheet: usize, widths: &[u8]) -> Vec
     }
     shapes.extend(body_shapes);
     glyphs.extend(body_glyphs);
-    // The right-click menu, over everything.
-    if let Some(m) = &view.context {
-        let c = &view.colours;
-        shapes.push(rect(m.rect, c.border));
-        let r = m.rect;
-        shapes.push(shade_down(
-            [r[0] + 1., r[1] + 1., r[2] - 1., r[3] - 1.],
-            c.panel_top,
-            c.panel_bottom,
-        ));
-        for (i, item) in m.items.iter().enumerate() {
-            let y = r[1] + 2. + i as f32 * m.item_h;
-            if m.hover == Some(i) {
-                shapes.push(shade_across(
-                    [r[0] + 2., y, r[2] - 2., y + m.item_h],
-                    c.cursor_left,
-                    c.cursor_right,
-                ));
-            }
-            say(
-                &mut glyphs,
-                item,
-                [r[0] + 8. * s, line(y, m.item_h, l.text)],
-                if m.hover == Some(i) {
-                    c.text_chosen
-                } else {
-                    c.text
-                },
-                l.text,
-            );
-        }
-    }
     // Opening and closing: the window grows from its middle and fades.
     let k = OPEN_SCALE + (1. - OPEN_SCALE) * view.appear;
     let (mx, my) = ((frame[0] + frame[2]) / 2., (frame[1] + frame[3]) / 2.);
@@ -400,7 +379,7 @@ pub fn draws(view: &View, white: usize, font_sheet: usize, widths: &[u8]) -> Vec
             c[3] *= view.appear;
         }
     }
-    vec![
+    let mut out = vec![
         Draw::Quads {
             quads: shapes,
             z: 0,
@@ -411,7 +390,74 @@ pub fn draws(view: &View, white: usize, font_sheet: usize, widths: &[u8]) -> Vec
             z: 0,
             sheet: font_sheet,
         },
-    ]
+    ];
+    // The right-click menu, over everything: its own shapes and text after
+    // the window's, so no row's text shows through it.
+    if let Some(m) = &view.context {
+        let mut shapes = Vec::new();
+        let mut glyphs = Vec::new();
+        let r = m.rect;
+        let a = view.appear;
+        // A soft shadow down and right, a solid body, an edge.
+        for (grow, alpha) in [(4., 0.10), (2., 0.18)] {
+            shapes.push(rect(
+                [
+                    r[0] - grow + 3.,
+                    r[1] - grow + 4.,
+                    r[2] + grow + 3.,
+                    r[3] + grow + 4.,
+                ],
+                [0., 0., 0., alpha * a],
+            ));
+        }
+        let solid = |rgba: [f32; 4]| [rgba[0], rgba[1], rgba[2], a];
+        shapes.push(shade_down(r, solid(c.panel_top), solid(c.panel_bottom)));
+        outline(&mut shapes, r, 1., fade(c.border, a));
+        let pad = 8. * s;
+        for (i, item) in m.items.iter().enumerate() {
+            let y = r[1] + 2. + i as f32 * m.item_h;
+            let row = [r[0] + 2., y, r[2] - 2., y + m.item_h];
+            if m.hover == Some(i) {
+                shapes.push(shade_across(
+                    row,
+                    solid(c.cursor_left),
+                    fade(c.cursor_right, a),
+                ));
+                shapes.push(rect(
+                    [row[0], row[1], row[0] + 2. * s, row[3]],
+                    fade(c.cursor_edge, a),
+                ));
+            }
+            let size = fit(item, l.text, r[2] - r[0] - pad * 2.);
+            say(
+                &mut glyphs,
+                item,
+                [r[0] + pad, line(y, m.item_h, size)],
+                fade(
+                    if m.hover == Some(i) {
+                        c.text_chosen
+                    } else if m.notes.get(i).copied().unwrap_or(false) {
+                        c.text_dim
+                    } else {
+                        c.text
+                    },
+                    a,
+                ),
+                size,
+            );
+        }
+        out.push(Draw::Quads {
+            quads: shapes,
+            z: 0,
+            sheet: white,
+        });
+        out.push(Draw::Quads {
+            quads: glyphs,
+            z: 0,
+            sheet: font_sheet,
+        });
+    }
+    out
 }
 
 /// The inside: tabs, the page's head, its rows and the footer.

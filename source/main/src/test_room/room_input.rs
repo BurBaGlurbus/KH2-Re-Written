@@ -36,8 +36,24 @@ pub fn read_pad(
     } else {
         &*mouse
     };
-    let (mut data, _, _) = input::read_devices(&keys, mouse, 0., &pads, &controls);
-    if debug.holds_sora() {
+    // [Rewrite debug] With Settings' Move while the menu is open, the game
+    // reads the keys the menu does not use, and only the sticks.
+    let moving = debug.sora_moves();
+    let menu_free;
+    let keys_read: &ButtonInput<KeyCode> = if moving {
+        let mut free = ButtonInput::<KeyCode>::default();
+        for &k in keys.get_pressed().filter(|&&k| !debug.takes_key(k)) {
+            free.press(k);
+        }
+        menu_free = free;
+        &menu_free
+    } else {
+        &keys
+    };
+    let (mut data, _, _) = input::read_devices(keys_read, mouse, 0., &pads, &controls);
+    if moving {
+        data.buttons = 0;
+    } else if debug.holds_sora() {
         data = controller::PadData::default();
     }
     let menu = camp.is_some_and(|c| c.menu_up())

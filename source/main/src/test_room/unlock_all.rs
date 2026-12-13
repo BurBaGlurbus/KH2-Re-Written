@@ -130,6 +130,7 @@ pub fn grant(game: &mut Game, mut camp: Option<&mut CampRes>) -> Granted {
         .map(|i| i.slots)
         .unwrap_or_else(|_| game.sora_record.ability_source.inventory.slots.clone());
     out.sora = ability_inventory::add_missing(&mut game.sora_record.ability_slots, &full, 80);
+    player::forms::merge_growth(&mut game.sora_record.ability_slots);
     if let Some(c) = camp.as_deref_mut() {
         c.ability_slots.clone_from(&game.sora_record.ability_slots);
         let cost = ability_inventory::ap_cost(&game.sora_record.ability_slots, &src.items);

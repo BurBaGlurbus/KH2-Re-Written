@@ -447,7 +447,7 @@ fn place(
     world: u8,
 ) -> Option<serde_json::Value> {
     let entry = fighter(gallery, s.entity.object, own_sephiroth)?;
-    if gallery.actors.len() >= enemy_gallery::MAX_ACTORS {
+    if gallery.actors.len() >= enemy_gallery::MAX_ACTORS || super::debug_menu::spawns_stopped() {
         return None;
     }
     let [x, y, z] = s.entity.position;
@@ -1263,7 +1263,8 @@ pub fn tick(
         .flatten()
         .collect();
     for (object, at, yaw) in summoned {
-        if gallery.actors.len() >= enemy_gallery::MAX_ACTORS {
+        if gallery.actors.len() >= enemy_gallery::MAX_ACTORS || super::debug_menu::spawns_stopped()
+        {
             break;
         }
         if let Some(entry) = fighter(&gallery, object, game.sephiroth) {

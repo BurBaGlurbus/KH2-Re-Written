@@ -206,7 +206,7 @@ impl Host for Field<'_> {
     }
 
     fn spawn(&mut self, enemy: u32, at: [f32; 3], yaw: f32, args: [i32; 2]) -> bool {
-        if !area_enemies::enabled() {
+        if !area_enemies::enabled() || super::debug_menu::spawns_stopped() {
             return false;
         }
         let pending = self.asked.len();
