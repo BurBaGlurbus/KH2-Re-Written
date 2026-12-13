@@ -112,11 +112,25 @@ const CENTRE: usize = 313;
 pub fn final_rewrite_banner(t: &mut Texture) -> Result<bool, image::ImageError> {
     let text =
         image::load_from_memory_with_format(BANNER_TEXT_PNG, image::ImageFormat::Png)?.to_rgba8();
+    // The ornaments hug the letters, not the picture's empty margins.
+    let text = trim_columns(&text);
     Ok(compose_banner(
         t,
         text.as_raw(),
         [text.width(), text.height()],
     ))
+}
+
+/// The text picture cut to its columns that hold any letter.
+fn trim_columns(text: &image::RgbaImage) -> image::RgbaImage {
+    let used = |x: u32| (0..text.height()).any(|y| text.get_pixel(x, y)[3] != 0);
+    let (Some(first), Some(last)) = (
+        (0..text.width()).find(|&x| used(x)),
+        (0..text.width()).rev().find(|&x| used(x)),
+    ) else {
+        return text.clone();
+    };
+    image::imageops::crop_imm(text, first, 0, last - first + 1, text.height()).to_image()
 }
 
 fn compose_banner(t: &mut Texture, text: &[u8], text_size: [u32; 2]) -> bool {

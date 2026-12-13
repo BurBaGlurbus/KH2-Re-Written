@@ -23,6 +23,12 @@
 - `title_banner::sunset_crab_art` swaps the picture in memory when the
   replacement is 1024x1024; `title.rs` calls it beside the banner edit and
   reports it among "Title edits not applied" otherwise.
+- Follow-up (owner, same day: "the brackets ... should be closer to the
+  word"): the banner's ornaments were spaced for the whole 314-pixel text
+  picture, empty margins included, so they sat 51 pixels out on each side
+  and the letters were off centre. `final_rewrite_banner` now cuts the
+  picture to its lettered columns (210 pixels) first; the ornaments stay
+  where the original's sit around "Final Mix" and the word is centred.
 - Not changed: the line-drawing intro (replacements 3, 5, 6) still draws
   Sora and Roxas without the crab, so the crab appears when the colour
   picture fades in.
