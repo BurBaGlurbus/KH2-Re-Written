@@ -976,7 +976,15 @@ pub fn tick(
     let triangle =
         std::mem::take(&mut game.input_queues.rc_queued) || tour_press(&game, shown, tick);
     let row = shown.and_then(|c| commands.rows.get(&c.command).copied());
-    let sora = sora_actor(&game, state.captor);
+    let mut sora = sora_actor(&game, state.captor);
+    // [I] The gun (NMPLAYER) runs its own reload (FUN_140404410); the
+    // player is the gun there, so the hidden Sora's state does not gate it.
+    if shown.is_some_and(|c| c.target.owner == super::nm_gun::OWNER) {
+        sora = rc::Actor {
+            window: true,
+            ..Default::default()
+        };
+    }
     let battle = inputs.sora.battle;
     // The partner's mode 7 command (capture 253's Sparkle Ray) is only
     // shown; the press takes it from record 1 once Sora lands
@@ -1354,6 +1362,18 @@ fn inputs(
                 )
             })
         })
+        // The wrapping gun's reload while its shots warn (nm_gun.rs).
+        .or_else(|| {
+            super::nm_gun::offer().map(|c| {
+                (
+                    c,
+                    rc::Target {
+                        owner: super::nm_gun::OWNER,
+                        ..Default::default()
+                    },
+                )
+            })
+        })
         // Range 20 of the motion a captor plays on Sora (sora_capture.rs).
         // [I] Which of several writers of record 1 in one tick wins is not
         // traced; this one is taken when no other offers.
@@ -1588,6 +1608,10 @@ fn carry_out(
         }
         rc::Source::Offered if c.target.owner == super::minigame_room::RIDE_OWNER => {
             minigames.ride_taken();
+        }
+        // The wrapping gun's reload (FUN_140404410, nm_gun.rs).
+        rc::Source::Offered if c.target.owner == super::nm_gun::OWNER => {
+            super::nm_gun::reload_taken();
         }
         // Grind (523): the board's script runs `skateboard_ride_edge`.
         rc::Source::Offered

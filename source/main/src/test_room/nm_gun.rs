@@ -13,14 +13,20 @@
 //!   the stick's share is its own x, not the camera-turned request the exe
 //!   reads (+0x10). The turn about X (+0xe30 / +0xe34) is 0 for F_NM180 and
 //!   is not modelled.
-//! - FUN_140403f10 puts command 0x19b (fire) on the deck's top row, greyed
-//!   while the mission's count 1, the shots left, is below 1
-//!   (FUN_1403fb640), and 0x19c (reload) on the next row while that count
-//!   warns (+0x18 bit 3, FUN_1403fb870). FUN_140404410 runs 0x19b as motion
-//!   0xc9 with count 1 down by one (FUN_1403fb2b0(-1, 1)), and 0x19c as
-//!   motion 0xa1 with count 1 back at its first value (FUN_1403fb950(1)).
-//!   [I] The deck's rows are not drawn: Decide fires once the last motion
-//!   has ended, and with no shots left it reloads.
+//! - FUN_140403f10 clears the deck and puts command 0x19b (fire) on its one
+//!   row (+6 = 4), greyed (+5 = 5) while a mission runs and its count 1, the
+//!   shots left, is below 1 (FUN_1403fb640). While that count warns (+0x18
+//!   bit 3, FUN_1403fb870) it offers 0x19c (reload) on the command
+//!   manager's record 1 (FUN_1403b2850, priority 100): the Triangle slot,
+//!   not a deck row. FUN_140404410 runs 0x19b as motion 0xc9 with count 1
+//!   down by one (FUN_1403fb2b0(-1, 1)), and 0x19c as motion 0xa1 with
+//!   count 1 back at its first value (FUN_1403fb950(1)). Decide fires once
+//!   the last motion has ended and does nothing on the greyed row; the
+//!   reload goes through the room's reaction slot ([`offer`],
+//!   [`reload_taken`]). [Not built] The deck's row is not drawn, and the
+//!   gun's two effects (0xc loaded, 0xd empty, bound to it,
+//!   FUN_1403b6670) and the show/hide calls that go with them
+//!   (FUN_1403cd810, FUN_1403cc9b0).
 //! - NM10_MS203's count 0 (to 100) is what the presents fill; its count 1
 //!   (30, warning at 5) is the gun's shots.
 //! - The camera looks from +0xe18 at +0xe08 in the gun's own frame. [I]
@@ -42,8 +48,27 @@ const RELOAD_MOTION: usize = 0xa1;
 const SHOTS: i32 = 1;
 /// The motion the gun stands in between shots.
 const IDLE_MOTION: usize = 0;
+/// FUN_140403f10's offer on the command manager's record 1.
+pub const RELOAD: u16 = 0x19c;
+/// The owner the room's record-1 offers name for the gun's reload.
+pub const OWNER: u32 = 0xffff_0800;
 
 static RIDING: AtomicBool = AtomicBool::new(false);
+/// The reload is offered (the shots count warns) / was taken.
+static OFFERED: AtomicBool = AtomicBool::new(false);
+static TAKEN: AtomicBool = AtomicBool::new(false);
+
+/// The gun's reload while it is offered, for the reaction slot's search.
+pub fn offer() -> Option<u16> {
+    (riding() && OFFERED.load(Ordering::Relaxed)).then_some(RELOAD)
+}
+
+/// The reaction slot took the reload; the gun runs it on its next tick.
+pub fn reload_taken() {
+    TAKEN.store(true, Ordering::Relaxed);
+    // Offered once per warning: the full count clears it next tick.
+    OFFERED.store(false, Ordering::Relaxed);
+}
 
 pub fn is_gun(object: u32) -> bool {
     object == GUN
@@ -112,6 +137,8 @@ pub fn tick(
         if RIDING.swap(false, Ordering::Relaxed) {
             game.event(serde_json::json!({"event":"nm_gun_off","tick":tick}));
         }
+        OFFERED.store(false, Ordering::Relaxed);
+        TAKEN.store(false, Ordering::Relaxed);
         if std::mem::take(&mut gun.camera) {
             rig.extra_view = None;
         }
@@ -161,41 +188,52 @@ pub fn tick(
         brain.set_yaw(yaw);
     }
     let acting = matches!(brain.motion(), FIRE_MOTION | RELOAD_MOTION);
-    if fire && !(acting && !brain.motion_ended()) {
-        // FUN_1403fb640 / FUN_1403fb2b0 / FUN_1403fb950 act only while a
-        // mission runs (FUN_1403a3b50) on a defined count.
-        let teamwork = super::enemy_script::fighters_teamwork();
-        let mut t = teamwork.lock().ok();
-        let left = t
-            .as_ref()
-            .filter(|_| game.mission.is_some())
-            .and_then(|t| t.count(SHOTS))
-            .filter(|c| c.defined);
-        match left {
-            Some(c) if c.value < 1 => {
-                if brain.play_motion(RELOAD_MOTION)
-                    && let Some(t) = t.as_mut()
-                {
-                    t.set_count(SHOTS, c.first);
-                    game.event(serde_json::json!({"event":"nm_gun_reload","tick":tick,
-                        "shots_left":c.first}));
-                }
+    let idle = !(acting && !brain.motion_ended());
+    // FUN_1403fb640 / FUN_1403fb870 / FUN_1403fb2b0 / FUN_1403fb950 act
+    // only while a mission runs (FUN_1403a3b50) on a defined count.
+    let teamwork = super::enemy_script::fighters_teamwork();
+    let mut t = teamwork.lock().ok();
+    let left = t
+        .as_ref()
+        .filter(|_| game.mission.is_some())
+        .and_then(|t| t.count(SHOTS))
+        .filter(|c| c.defined);
+    let warned = left.is_some_and(|c| c.warned);
+    // A taken reload refills the count this tick; the warning it read is
+    // already stale, so the offer stays cleared (reload_taken).
+    let taken = TAKEN.swap(false, Ordering::Relaxed);
+    if !taken && OFFERED.swap(warned, Ordering::Relaxed) != warned {
+        game.event(
+            serde_json::json!({"event":"nm_gun_reload_offer","tick":tick,
+            "on":warned,"shots_left":left.map(|c| c.value)}),
+        );
+    }
+    let empty = left.is_some_and(|c| c.value < 1);
+    // [Tour aid] The tour's Decide reloads an empty gun itself, as before.
+    let tour_reload = tour.is_some() && fire && empty && idle;
+    if taken || tour_reload {
+        if let Some(c) = left
+            && brain.play_motion(RELOAD_MOTION)
+            && let Some(t) = t.as_mut()
+        {
+            t.set_count(SHOTS, c.first);
+            game.event(serde_json::json!({"event":"nm_gun_reload","tick":tick,
+                "shots_left":c.first}));
+        }
+    } else if fire && idle && !empty {
+        if brain.play_motion(FIRE_MOTION) {
+            if let (Some(c), Some(t)) = (left, t.as_mut()) {
+                t.set_count(SHOTS, c.value - 1);
             }
-            _ => {
-                if brain.play_motion(FIRE_MOTION) {
-                    if let (Some(c), Some(t)) = (left, t.as_mut()) {
-                        t.set_count(SHOTS, c.value - 1);
-                    }
-                    gun.shots += 1;
-                    game.event(serde_json::json!({"event":"nm_gun_fire","tick":tick,
-                        "yaw":brain.yaw(),"shots":gun.shots,
-                        "shots_left":left.map(|c| c.value - 1)}));
-                }
-            }
+            gun.shots += 1;
+            game.event(serde_json::json!({"event":"nm_gun_fire","tick":tick,
+                "yaw":brain.yaw(),"shots":gun.shots,
+                "shots_left":left.map(|c| c.value - 1)}));
         }
     } else if acting && brain.motion_ended() {
         brain.play_motion(IDLE_MOTION);
     }
+    drop(t);
     let yaw = brain.yaw();
     // Sora stands in the gun.
     game.sora.player.position = position.to_array();
