@@ -458,6 +458,8 @@ struct ShipScreen {
     prompt: usize,
     /// The "no entry" marks of the cells in view.
     marks: Vec<usize>,
+    /// The "new" marks of the cells in view: the cell and its item.
+    new_marks: Vec<(usize, usize)>,
 }
 
 /// The last check's phase (DAT_140afc0c4: bit 1 the answers are up, bit 0
@@ -617,6 +619,15 @@ pub struct GummiMenu {
     /// Ship select's ability box (FUN_140292ca0) and its icons.
     ability: Option<usize>,
     ability_icons: Vec<usize>,
+    /// The blueprints' "new" states, and whether ship select changed them
+    /// since the host last took them.
+    plan_states: ship::PlanStates,
+    plan_states_changed: bool,
+    /// Ship select's Teeny window (FUN_140292680): its marks' count (`None`
+    /// forces a rebuild, FUN_140292940's -1), the window and the marks.
+    teeny_count: Option<u8>,
+    teeny_window: Option<usize>,
+    teeny_marks: Vec<usize>,
 }
 
 impl GummiMenu {
@@ -654,15 +665,27 @@ impl GummiMenu {
             route_name,
             ability: None,
             ability_icons: Vec::new(),
+            plan_states: ship::PlanStates::default(),
+            plan_states_changed: false,
+            teeny_count: None,
+            teeny_window: None,
+            teeny_marks: Vec::new(),
         };
         menu.open_top(layout, data);
         menu
     }
 
     /// Ship select's three pages ([`ship::pages`] on the save the host
-    /// holds).
-    pub fn set_ships(&mut self, pages: [Vec<Cell>; 3]) {
+    /// holds) and the blueprints' "new" states from the same save.
+    pub fn set_ships(&mut self, pages: [Vec<Cell>; 3], states: ship::PlanStates) {
         self.ships = pages;
+        self.plan_states = states;
+    }
+
+    /// The "new" states once ship select has changed them, for the host to
+    /// write into its save (the game changes the save's own bytes).
+    pub fn take_plan_states(&mut self) -> Option<&ship::PlanStates> {
+        std::mem::take(&mut self.plan_states_changed).then_some(&self.plan_states)
     }
 
     /// [Rewrite] Whether any page holds a ship that can fly. The installed
@@ -752,16 +775,66 @@ impl GummiMenu {
         let icons = cells
             .get(s.grid.cursor)
             .map_or([-1; ship::ABILITY_ICONS], |c| c.icons);
+        let teeny = cells.get(s.grid.cursor).map_or(0, |c| c.teeny);
         self.show_abilities(layout, data, icons);
-        if !scrolled {
-            return;
+        self.show_teeny(layout, data, teeny);
+        if scrolled {
+            self.lay_ship_cells(layout, data, s, pitch);
         }
+        // The cursor's cell, once seen, keeps the faded mark (FUN_140279800's
+        // end, FUN_140278cb0's tail).
+        let cursor = s.grid.cursor;
+        let plan = self.ships[s.page]
+            .get(cursor)
+            .filter(|c| c.filled)
+            .map_or(-1, |c| c.plan);
+        if self.plan_states.cursor(plan) {
+            self.plan_states_changed = true;
+            if let Some(&(_, k)) = s.new_marks.iter().find(|m| m.0 == cursor) {
+                let seen = ship::NEW_MARK_SEEN;
+                self.items.reskin(layout, data, k, seen, seen);
+            }
+        }
+    }
+
+    /// FUN_140279410 for the cells now in view: a "no entry" mark on each
+    /// cell that cannot fly, a "new" mark by its blueprint's state
+    /// (FUN_140279720), both at the cell's place (FUN_1402925d0); then the
+    /// scroll bar (FUN_140279d60).
+    fn lay_ship_cells(
+        &mut self,
+        layout: &Layout,
+        data: &GummiData,
+        s: &mut ShipScreen,
+        pitch: f32,
+    ) {
         for k in s.marks.drain(..) {
             self.items.kill(k);
         }
+        for (_, k) in s.new_marks.drain(..) {
+            self.items.kill(k);
+        }
+        let before = self.plan_states.bytes.clone();
         let first = s.grid.top * 3;
         for i in 0..9 {
-            if self.ships[s.page].get(first + i).is_some_and(|c| c.usable) {
+            let at = [(i % 3) as f32 * pitch, (i / 3) as f32 * pitch];
+            let cell = self.ships[s.page].get(first + i).copied();
+            let new = cell
+                .filter(|c| c.filled)
+                .and_then(|c| self.plan_states.shown(c.plan));
+            if let Some(entry) = new {
+                let k = self.items.open_at(
+                    layout,
+                    data,
+                    (entry, None),
+                    Vec::new(),
+                    false,
+                    ship::NEW_MARK_PRIORITY,
+                );
+                self.items.attach_at(k, s.tab, at);
+                s.new_marks.push((first + i, k));
+            }
+            if cell.is_some_and(|c| c.usable) {
                 continue;
             }
             let k = self.items.open_at(
@@ -772,10 +845,10 @@ impl GummiMenu {
                 false,
                 ship::NO_ENTRY_PRIORITY,
             );
-            let at = [(i % 3) as f32 * pitch, (i / 3) as f32 * pitch];
             self.items.attach_at(k, s.tab, at);
             s.marks.push(k);
         }
+        self.plan_states_changed |= self.plan_states.bytes != before;
         // The bar: its middle item's field 1 is its length; rows past 3
         // move the ends by the top row's share. [Not built] the middle's
         // scale to 3 / rows (FUN_1401933d0).
@@ -799,6 +872,10 @@ impl GummiMenu {
     /// page's items and its title (the layout moves from mission select,
     /// scenes 20 then 21).
     fn open_ship(&mut self, layout: &Layout, data: &GummiData, level: u8, ex: bool) {
+        // FUN_14024f5d0's fill moves the blueprints' "new" states on.
+        let before = self.plan_states.bytes.clone();
+        self.plan_states.fill();
+        self.plan_states_changed |= self.plan_states.bytes != before;
         let page = self.ship_page.min(2);
         let cursor = self.ship_cursor;
         let prompt = self.items.open_at(
@@ -831,6 +908,7 @@ impl GummiMenu {
             title,
             prompt,
             marks: Vec::new(),
+            new_marks: Vec::new(),
         };
         self.lay_ship(layout, data, &mut s, true);
         self.screen = Screen::Ship(s);
@@ -839,8 +917,10 @@ impl GummiMenu {
     /// FUN_140292ca0 → FUN_1402929b0: the box opens once, at its own
     /// place; its icons go and the cell's ship's come, two to a row, each
     /// the icon group's +0x10 across and +0x14 down from the last.
-    /// [Not built] the capacity and cost FUN_14028d970 keeps beside them
-    /// (item 0xae's count x 4 + 8, at most 99, against the blocks' +0xc).
+    /// The capacity and cost FUN_14028d970 keeps beside them (item 0xae's
+    /// count x 4 + 8, at most 99; the blocks' +0xc) are not read on this
+    /// screen: only the Garage's ability editor (FUN_14028dfb0) prints them
+    /// ("%d/%d").
     fn show_abilities(&mut self, layout: &Layout, data: &GummiData, icons: [i16; 12]) {
         let panel = match self.ability {
             Some(k) => k,
@@ -882,8 +962,55 @@ impl GummiMenu {
         }
     }
 
+    /// FUN_140292680: on a change of count the window and its marks go at
+    /// once; TINY_WIN_1 or TINY_WIN_2 opens with that many TINY_ON marks
+    /// (the window's flags are all set), each attached to the window and
+    /// one mark's width (group field 1) left of the last.
+    fn show_teeny(&mut self, layout: &Layout, data: &GummiData, count: u8) {
+        if self.teeny_count == Some(count) {
+            return;
+        }
+        self.teeny_count = Some(count);
+        for k in self.teeny_marks.drain(..).chain(self.teeny_window.take()) {
+            self.items.kill(k);
+        }
+        let Some(&entry) = ship::TEENY_WINDOWS.get(usize::from(count).wrapping_sub(1)) else {
+            return;
+        };
+        let window = self.items.open_at(
+            layout,
+            data,
+            (entry, None),
+            Vec::new(),
+            false,
+            ship::TEENY_PRIORITY,
+        );
+        self.teeny_window = Some(window);
+        let mut x = 0.;
+        for _ in 0..count {
+            let k = self.items.open_at(
+                layout,
+                data,
+                (ship::TEENY_ON, None),
+                Vec::new(),
+                false,
+                ship::TEENY_PRIORITY,
+            );
+            self.items.attach_at(k, window, [x, 0.]);
+            x -= self
+                .items
+                .current(layout, k)
+                .map_or(0., |g| g.text_position_x as f32);
+            self.teeny_marks.push(k);
+        }
+    }
+
     /// The ability box and its icons close with ship select.
     fn close_abilities(&mut self, layout: &Layout) {
+        for k in self.teeny_marks.drain(..).chain(self.teeny_window.take()) {
+            self.items.close(layout, k);
+        }
+        self.teeny_count = None;
         for k in self.ability_icons.drain(..) {
             self.items.close(layout, k);
         }
@@ -895,6 +1022,9 @@ impl GummiMenu {
     /// FUN_140278a80 with 0: the page's items close; the marks go at once.
     fn close_ship_page(&mut self, layout: &Layout, s: &mut ShipScreen) {
         for k in s.marks.drain(..) {
+            self.items.kill(k);
+        }
+        for (_, k) in s.new_marks.drain(..) {
             self.items.kill(k);
         }
         for k in [s.cursor, s.tab, s.frame].into_iter().chain(s.scroll) {

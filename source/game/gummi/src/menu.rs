@@ -230,7 +230,9 @@ pub fn level_text(route: u8, level: usize, ex: bool) -> u32 {
 /// Screen 2, ship select (gm::BODYSELECT: FUN_14024f2c0 runs it,
 /// FUN_14024f5d0 fills its three pages, FUN_140278cb0 moves the grid).
 pub mod ship {
-    use crate::blueprint::{Block, Plan, PlanInfo, buildable, stock};
+    use crate::blueprint::{
+        Block, Plan, PlanInfo, PlanRow, buildable, stock, teeny_slots, teeny_used,
+    };
 
     /// The Gummi menu's pad mode 4 (table 0x1405c38c0): L1 and R1 turn the
     /// page (FUN_14024f2c0 reads bits 12 and 13).
@@ -313,6 +315,128 @@ pub mod ship {
         /// The first plan's ability icons ([`Plan::ability_icons`]), -1
         /// past the last.
         pub icons: [i16; ABILITY_ICONS],
+        /// The cell's +0x18: its row's first plan id, which keys the
+        /// row's "new" state ([`PlanStates`]); -1 for a saved ship.
+        pub plan: i16,
+        /// The Teeny window's marks for this cell ([`teeny_marks`]).
+        pub teeny: u8,
+    }
+
+    /// TINY_WIN_1 / TINY_WIN_2 and their marks TINY_OFF / TINY_ON
+    /// (FUN_140292680, all at prio 0x1a; the window at its own place).
+    pub const TEENY_WINDOWS: [usize; 2] = [0x20c, 0x20d];
+    pub const TEENY_OFF: usize = 0x20e;
+    pub const TEENY_ON: usize = 0x20f;
+    pub const TEENY_PRIORITY: u32 = 0x1a;
+
+    /// FUN_140292680: the Teeny window's marks for a cell's plans. None
+    /// for an empty ship; else its Teeny ships (one with a second plan, two
+    /// with a third), at most the slots left (FUN_1405293b0 less the ship's
+    /// slot abilities). The exe clamps the result to 2 unsigned
+    /// (`cmova`), so slots left below zero show two marks.
+    pub fn teeny_marks(save: &[u8], blocks: &[Block], p: [Option<Plan>; 3]) -> u8 {
+        let Some(ship) = p[0].filter(|p| !p.is_empty()) else {
+            return 0;
+        };
+        let free = teeny_slots(save) - teeny_used(&ship, blocks);
+        let ships = match (p[1], p[2]) {
+            (None, _) => 0,
+            (Some(_), None) => 1,
+            (Some(_), Some(_)) => 2,
+        };
+        (free.min(ships) as u32).min(2) as u8
+    }
+
+    /// BODYSELECT_NEW and BODYSELECT_NEW_HIST: the second item a cell
+    /// opens (FUN_1402922f0, prio 0x16, hidden), shown and skinned by
+    /// FUN_1402924f0 / FUN_140292540 at the cell's place.
+    pub const NEW_MARK: usize = 0x24c;
+    pub const NEW_MARK_SEEN: usize = 0x24d;
+    pub const NEW_MARK_PRIORITY: u32 = 0x16;
+
+    /// The blueprints' "new" states: one byte per plan id at save
+    /// +0x55a0+0xbe (FUN_1402e0a20 + 0xbe), up to the saved ships at
+    /// +0x160. 0: not owned; 1: owned, not yet seen; 2: seen
+    /// (BODYSELECT_NEW); 3: the cursor has been on it (BODYSELECT_NEW_HIST);
+    /// 4: past (no mark).
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub struct PlanStates {
+        pub bytes: Vec<u8>,
+        /// The rows FUN_14027a740's cases 2 and 4 walk (kind 1, then kind
+        /// 0): the first plan id and whether the stock holds the row's item.
+        rows: Vec<(i16, bool)>,
+    }
+
+    pub const PLAN_STATES: usize = GARAGE + 0xbe;
+    const PLAN_STATE_COUNT: usize = CUSTOM - 0xbe;
+
+    impl PlanStates {
+        pub fn read(save: &[u8], info: &PlanInfo) -> Self {
+            let bytes = save
+                .get(PLAN_STATES..PLAN_STATES + PLAN_STATE_COUNT)
+                .map_or_else(Vec::new, <[u8]>::to_vec);
+            let rows = info.rows();
+            let walk = |kind: i16| {
+                rows.iter()
+                    .filter(move |r: &&PlanRow| r.kind == kind)
+                    .map(|r| (r.plans[0], stock(save, r.item) != 0))
+            };
+            let rows = walk(1).chain(walk(0)).collect();
+            Self { bytes, rows }
+        }
+
+        fn at(&mut self, plan: i16) -> Option<&mut u8> {
+            usize::try_from(plan)
+                .ok()
+                .and_then(|k| self.bytes.get_mut(k))
+        }
+
+        /// FUN_14027a740 cases 2 and 4, as ship select fills its pages: an
+        /// owned row not yet marked becomes 1; a row at 3 becomes 4.
+        pub fn fill(&mut self) {
+            for (plan, owned) in self.rows.clone() {
+                let Some(s) = self.at(plan) else { continue };
+                match *s {
+                    0 if owned => *s = 1,
+                    3 => *s = 4,
+                    _ => {}
+                }
+            }
+        }
+
+        /// FUN_140279720, as a cell comes into view: 1 becomes 2; 1 and 2
+        /// show BODYSELECT_NEW, 3 shows BODYSELECT_NEW_HIST.
+        pub fn shown(&mut self, plan: i16) -> Option<usize> {
+            let s = self.at(plan)?;
+            match *s {
+                1 => {
+                    *s = 2;
+                    Some(NEW_MARK)
+                }
+                2 => Some(NEW_MARK),
+                3 => Some(NEW_MARK_SEEN),
+                _ => None,
+            }
+        }
+
+        /// FUN_140279800's end and FUN_140278cb0's tail: the cursor's cell
+        /// at 2 becomes 3 and its mark turns to BODYSELECT_NEW_HIST.
+        pub fn cursor(&mut self, plan: i16) -> bool {
+            match self.at(plan) {
+                Some(s) if *s == 2 => {
+                    *s = 3;
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        /// The states back into a save image.
+        pub fn write(&self, save: &mut [u8]) {
+            if let Some(d) = save.get_mut(PLAN_STATES..PLAN_STATES + self.bytes.len()) {
+                d.copy_from_slice(&self.bytes);
+            }
+        }
     }
 
     /// FUN_14052de60's limit: a plan lists at most 12 ability blocks.
@@ -347,7 +471,7 @@ pub mod ship {
     /// (off the second page) the stock cannot build it (FUN_14052d140).
     /// [U] FUN_14026b100 also tests the ship against the mission's
     /// requirement list; with none it passes, and the lists are not read
-    /// here. [Not built] the rows' "new" marks (save +0x55a0+0xbe+plan).
+    /// here. The rows' "new" marks are [`PlanStates`].
     pub fn pages(save: &[u8], info: &PlanInfo, blocks: &[Block]) -> [Vec<Cell>; 3] {
         let cell = |page: usize, ship: Ship, text: u32| {
             let p = plans(save, info, ship);
@@ -360,12 +484,19 @@ pub mod ship {
             {
                 *slot = icon;
             }
+            let plan = match ship {
+                Ship::Plans(p) => p[0],
+                Ship::Custom(_) => -1,
+            };
+            let teeny = teeny_marks(save, blocks, p);
             Cell {
                 ship: Some(ship),
                 text,
                 filled,
                 usable,
                 icons,
+                plan,
+                teeny,
             }
         };
         let rows = info.rows();

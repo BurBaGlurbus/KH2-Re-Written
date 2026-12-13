@@ -174,6 +174,21 @@ fn colour_held(save: &[u8], colour: i16) -> bool {
         .is_some_and(|&item| stock(save, item) != 0)
 }
 
+/// FUN_1405293b0: the Teeny ship slots, two once item 0xac is held (its
+/// flag DAT_1409ba7bc is that item's count in the stock).
+pub fn teeny_slots(save: &[u8]) -> i32 {
+    if stock(save, 0xac) != 0 { 2 } else { 0 }
+}
+
+/// How many of a ship's abilities take a Teeny ship slot (block item 0x8f,
+/// FUN_14052de00).
+pub fn teeny_used(ship: &Plan, blocks: &[Block]) -> i32 {
+    ship.abilities()
+        .iter()
+        .filter(|&&id| by_id(blocks, id).is_some_and(|b| b.item == TEENY_SLOT_ITEM))
+        .count() as i32
+}
+
 /// FUN_14052d140 with its last argument 0: whether the stock builds the
 /// ship and its Teeny ships.
 pub fn buildable(save: &[u8], blocks: &[Block], parts: [Option<Plan>; 3]) -> bool {
@@ -186,13 +201,7 @@ pub fn buildable(save: &[u8], blocks: &[Block], parts: [Option<Plan>; 3]) -> boo
     // there is a second.
     let mut extra = 0;
     if teeny1.is_some() {
-        let used = ship
-            .abilities()
-            .iter()
-            .filter(|&&id| by_id(blocks, id).is_some_and(|b| b.item == TEENY_SLOT_ITEM))
-            .count() as i32;
-        let slots = if stock(save, 0xac) != 0 { 2 } else { 0 };
-        extra = slots - used;
+        extra = teeny_slots(save) - teeny_used(&ship, blocks);
         if extra == 2 {
             if teeny2.is_none() {
                 extra = 1;

@@ -91,7 +91,8 @@ pub(super) fn landing_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
                             missions.unwrap_or_default(),
                             false,
                         );
-                        top.set_ships(super::gummi_run::ship_pages(wm, data));
+                        let (pages, states) = super::gummi_run::ship_pages(wm, data);
+                        top.set_ships(pages, states);
                         wm.log.push(serde_json::json!({"event":"gummi_menu_open",
                             "tick":wm.tick,"route":route,"made_world":made_route,
                             "items":top.items()}));

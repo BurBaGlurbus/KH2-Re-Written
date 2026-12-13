@@ -310,7 +310,10 @@ fn route_name(wm: &WorldMap, ui: &UiRes, route: u8) -> Vec<u8> {
     wm.made_route
         .and_then(data::worlds::route_number)
         .and_then(|n| ui.ui.routes.get(&n))
-        .map_or_else(|| ui.ui.message(gummi::route_name(route)), |p| p.name.clone())
+        .map_or_else(
+            || ui.ui.message(gummi::route_name(route)),
+            |p| p.name.clone(),
+        )
 }
 
 /// Opens the result panel for a flight's numbers (score, medals,
@@ -628,6 +631,24 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
             .push(serde_json::json!({"event":"gummi_menu","tick":wm.tick,
             "what":format!("{e:?}"),"cursor":top.cursor,"items":top.items()}));
     }
+    // Ship select moves the blueprints' "new" states in the save itself
+    // (FUN_14027a740, FUN_140279720, FUN_140279800); both images take them.
+    if let Some(states) = top.take_plan_states() {
+        let at = ::gummi::menu::ship::PLAN_STATES;
+        wm.log.push(
+            serde_json::json!({"event":"gummi_plan_states","tick":wm.tick,
+            "states":states.bytes.iter().enumerate().filter(|(_, b)| **b != 0)
+                .map(|(k, b)| [k, usize::from(*b)]).collect::<Vec<_>>()}),
+        );
+        for image in wm
+            .gummi_save
+            .iter_mut()
+            .chain(wm.field.as_mut().map(|f| &mut f.image))
+        {
+            image.set_slice(at, &states.bytes);
+            image.seal();
+        }
+    }
     if top.closed() {
         let choice = top.chosen;
         wm.log.push(
@@ -698,23 +719,30 @@ fn open_gummi_menu(wm: &mut WorldMap, ui: &UiRes, route: u8) {
         missions,
         false,
     );
-    top.set_ships(ship_pages(wm, data));
+    let (pages, states) = ship_pages(wm, data);
+    top.set_ships(pages, states);
     wm.gummi = Some((top, route));
 }
 
-/// Ship select's pages from the save the map holds (the Gummi save, else
-/// the field's), FUN_14024f5d0.
+/// Ship select's pages and the blueprints' "new" states from the save the
+/// map holds (the Gummi save, else the field's), FUN_14024f5d0.
 pub(super) fn ship_pages(
     wm: &WorldMap,
     data: &visual::gummi_menu::GummiData,
-) -> [Vec<::gummi::menu::ship::Cell>; 3] {
+) -> (
+    [Vec<::gummi::menu::ship::Cell>; 3],
+    ::gummi::menu::ship::PlanStates,
+) {
     let save = wm
         .gummi_save
         .as_ref()
         .map(|s| s.bytes())
         .or(wm.field.as_ref().map(|f| f.image.bytes()));
     match (save, data.plans.as_ref()) {
-        (Some(save), Some(plans)) => ::gummi::menu::ship::pages(save, plans, &data.blocks),
+        (Some(save), Some(plans)) => (
+            ::gummi::menu::ship::pages(save, plans, &data.blocks),
+            ::gummi::menu::ship::PlanStates::read(save, plans),
+        ),
         _ => Default::default(),
     }
 }
