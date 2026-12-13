@@ -9,6 +9,10 @@ impl Player {
         if self.battle_flag {
             self.armed = true;
         }
+        // [Rewrite debug] The debug menu's noclip flies past the room.
+        if crate::debug_config::on(&crate::debug_config::NOCLIP) {
+            return self.tick_noclip(input, p);
+        }
         if let Some(t) = self.merman_tuning {
             return self.tick_swim(input, p, clips, world, &t);
         }
@@ -32,6 +36,38 @@ impl Player {
         let was = self.action;
         let mut step = self.tick_action(input, p, clips, world);
         self.stance_after_tick(was, clips, &mut step);
+        step
+    }
+
+    /// [Rewrite debug] A noclip tick: Sora stands in his idle motion and
+    /// moves along the stick at the fly speed, up while Jump is held and
+    /// down while Guard is held, through anything. Not a game rule.
+    fn tick_noclip(&mut self, input: &Input, p: &Params) -> Step {
+        let mut step = Step::default();
+        if self.action != Action::Idle {
+            self.start(Action::Idle, &mut step);
+        }
+        self.advance_frame();
+        let speed = p.run_speed.max(1.)
+            * crate::debug_config::percent(&crate::debug_config::FLY_SPEED) as f32
+            / 100.;
+        let [x, z] = input.direction;
+        let magnitude = x.hypot(z).min(1.);
+        if magnitude > 0. {
+            self.yaw = x.atan2(z);
+        }
+        let rise = match (!input.jump_up, input.guard_held) {
+            (true, false) => 1.,
+            (false, true) => -1.,
+            _ => 0.,
+        };
+        self.position[0] += x * speed;
+        self.position[1] += rise * speed;
+        self.position[2] += z * speed;
+        self.vertical_speed = 0.;
+        self.air_velocity = [0.; 2];
+        self.pending_jump = None;
+        self.knock = None;
         step
     }
 

@@ -1,5 +1,6 @@
 //! Contact bridge for admitted gallery brains and the existing player battle
 //! context. The legacy battle step advances the shared player hit record first.
+use super::debug_menu::overlay;
 use super::{
     EffectRequest, Fighter, Game, HitContainer, enemy_combat::WorldShape,
     enemy_gallery::GalleryActor, ensure_attack_rows, magic_room, params_of, party_room,
@@ -1264,6 +1265,9 @@ fn actor_takes_hit(
                     }
                 }
             }
+            if counted {
+                overlay::note_damage(target.centre, damage, false);
+            }
             event(
                 log,
                 serde_json::json!({"event":"gallery_hit","tick":tick,"actor":actor.id,"member":v.member,"atkp":v.atkp,"sub":v.sub,"damage":damage,"hp":battle.brain.hp(),"step":row,"parts":target.parts}),
@@ -1783,6 +1787,10 @@ fn sora_takes_hit(
     at: Vec3,
     incoming: Option<IncomingHit>,
 ) {
+    // [Rewrite debug] Enemies ignore Sora: their hits on him do not count.
+    if player::debug_config::on(&player::debug_config::ENEMIES_IGNORE) {
+        return;
+    }
     let hero_hit_tick = &mut *cx.hero_hit_tick;
     let sora_at = cx.sora_at;
     let sora_facing = cx.sora_facing;
@@ -1968,6 +1976,13 @@ fn sora_takes_hit(
         );
         if vitals.hp == 0 && player.die(clips).is_some() {
             *action_started = tick;
+        }
+        if counted {
+            overlay::note_damage(
+                Vec3::from_array(player.position) + Vec3::Y * overlay::SORA_LABEL_HEIGHT,
+                damage,
+                true,
+            );
         }
         event(
             log,
@@ -2197,6 +2212,17 @@ pub fn tick(
         carried_hits: Vec::new(),
         gun_hits: Vec::new(),
     };
+    // [Rewrite debug] The debug menu's hitbox view: this tick's attack
+    // volumes and Sora's body.
+    let shown = overlay::hits_wanted();
+    if shown {
+        overlay::begin_hits(
+            volumes
+                .iter()
+                .flat_map(|v| v.centres.iter().map(|c| (c.0, c.1))),
+            sora_body.iter().map(|b| (b.0, b.1)),
+        );
+    }
     for actor in actors.iter_mut() {
         let Some(battle) = actor.battle.as_mut() else {
             continue;
@@ -2221,6 +2247,13 @@ pub fn tick(
         let toward = ((sora_at - at) * Vec3::new(1., 0., 1.)).normalize_or_zero();
         let mut incoming = None;
         let candidates = sora_attack_candidates(battle, &sora_body);
+        if shown {
+            overlay::note_enemy_attacks(
+                candidates
+                    .iter()
+                    .flat_map(|c| c.shapes.iter().map(|s| (s.2, s.3, s.4))),
+            );
+        }
         let member_samples = attack_contacts(
             &mut cx,
             &mut actor,

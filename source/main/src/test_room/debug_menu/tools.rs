@@ -219,13 +219,17 @@ pub(super) fn reset(menu: &mut DebugMenu, game: &mut Game) {
     menu.readout_on = false;
     game.unattended.show_collision = false;
     game.unattended.perf_overlay = false;
+    menu.views = super::overlay::Views::default();
 }
 
 /// The Tools tab.
 pub(super) fn rows(menu: &DebugMenu, game: &Game) -> Vec<Row> {
     let cheats = &game.unattended.cheats;
-    let setting =
-        |s: config::Setting| Row::new(s.label(), Action::Setting(s), true).value(&s.value());
+    let setting = |s: config::Setting| {
+        Row::new(s.label(), Action::Setting(s), true)
+            .value(&s.value())
+            .e3(s.e3())
+    };
     let toggle =
         |label: &str, action: Action, on: bool| Row::new(label, action, true).value(on_off(on));
     let minutes = game.save.play_frames(game.tick) / 3600;
@@ -243,7 +247,9 @@ pub(super) fn rows(menu: &DebugMenu, game: &Game) -> Vec<Row> {
         setting(config::Setting::DriveAnyTime),
         setting(config::Setting::InfiniteItems),
         setting(config::Setting::FreeAbility),
-        toggle("Enemies frozen", Action::ToggleFreeze, cheats.enemy_frozen),
+        toggle("Enemies frozen", Action::ToggleFreeze, cheats.enemy_frozen)
+            .e3("CONFIG > EDIT, lobotomize AI"),
+        setting(config::Setting::EnemiesIgnore),
         setting(config::Setting::PlayerDamage),
         setting(config::Setting::AllyDamage),
         setting(config::Setting::EnemyDamage),
@@ -251,16 +257,15 @@ pub(super) fn rows(menu: &DebugMenu, game: &Game) -> Vec<Row> {
         setting(config::Setting::Turbo),
         section("Time"),
         Row::new("Game speed", Action::GameSpeed, true)
-            .value(&format!("{}x", status::SPEEDS[menu.game_speed])),
+            .value(&format!("{}x", status::SPEEDS[menu.game_speed]))
+            .e3("SYSTEM > GAME SPEED"),
         toggle("Freeze time", Action::FreezeTime, menu.frozen),
         Row::new("Step one frame", Action::StepTime, menu.frozen),
-        Row::new("Play time", Action::PlayTime, true).value(&format!(
-            "{}:{:02}",
-            minutes / 60,
-            minutes % 60
-        )),
+        Row::new("Play time", Action::PlayTime, true)
+            .value(&format!("{}:{:02}", minutes / 60, minutes % 60))
+            .e3("SYSTEM > PLAY TIME"),
         section("Camera"),
-        toggle("Free camera", Action::ToggleFreeCamera, cam.on),
+        toggle("Free camera", Action::ToggleFreeCamera, cam.on).e3("MAP, free camera"),
         Row::new(
             "Move Sora to the camera",
             Action::TeleportToCamera,
@@ -269,18 +274,42 @@ pub(super) fn rows(menu: &DebugMenu, game: &Game) -> Vec<Row> {
         Row::new("Field of view", Action::CameraFov, true).value(&format!("{}%", cam.fov)),
         toggle("Hide the HUD", Action::ToggleHideHud, menu.hide_hud),
         section("Movement"),
+        setting(config::Setting::Noclip),
+        setting(config::Setting::FlySpeed),
         setting(config::Setting::MoveSpeed),
         Row::new("Jump height", Action::JumpHeight, true).value(&format!("{}%", menu.jump_percent)),
         section("Views"),
         toggle(
+            "Hitboxes and hurtboxes",
+            Action::ToggleHitboxes,
+            menu.views.hitboxes,
+        ),
+        toggle("Trigger zones", Action::ToggleZones, menu.views.zones),
+        toggle(
+            "Damage numbers",
+            Action::ToggleDamageNumbers,
+            menu.views.damage,
+        ),
+        toggle(
+            "Enemy HP numbers",
+            Action::ToggleEnemyHp,
+            menu.views.enemy_hp,
+        ),
+        toggle(
             "Collision and push shapes",
             Action::ToggleCollisionOverlay,
             game.unattended.show_collision,
-        ),
+        )
+        .e3("DEBUG DRAW"),
         Row::new("Enemy HP bars (Scan)", Action::ToggleScan, scan_slot).value(on_off(
             game.sora.player.abilities.has(enemy_target::SCAN_BIT),
         )),
         toggle("Position readout", Action::ToggleReadout, menu.readout_on),
+        toggle(
+            "Frame time graph",
+            Action::ToggleFrameGraph,
+            menu.views.graph,
+        ),
         toggle(
             "Performance overlay",
             Action::TogglePerfOverlay,

@@ -132,6 +132,52 @@ pub(super) fn progress(world: u8, area: Option<&AreaRes>) -> Vec<Row> {
         .collect()
 }
 
+/// The world events of `dbg/worldflag.dbg` (the E3 menu's world flags):
+/// marked or not in the save's event bits.
+pub(super) fn world_events(area: Option<&AreaRes>) -> Vec<Row> {
+    let Some(n) = names().filter(|_| area.is_some()) else {
+        return vec![info("Needs a game room loaded", "")];
+    };
+    n.world_flags
+        .iter()
+        .filter(|f| f.id < 256)
+        .map(|f| {
+            let bits = area.map(|a| a.source.progress().world.event_bits);
+            let set = bits.is_some_and(|b| {
+                b.get(f.id as usize / 32)
+                    .is_some_and(|w| w >> (f.id % 32) & 1 != 0)
+            });
+            row(
+                &f.name,
+                if set { "Marked" } else { "" }.into(),
+                Action::WorldEvent(f.id as u8),
+                area.is_some() && !set,
+            )
+            .detail(format!("World event {}", f.id))
+        })
+        .collect()
+}
+
+/// The menu flags, by the developers' names.
+pub(super) fn menu_flags(area: Option<&AreaRes>) -> Vec<Row> {
+    let Some(n) = names().filter(|_| area.is_some()) else {
+        return vec![info("Needs a game room loaded", "")];
+    };
+    n.menu_flags
+        .iter()
+        .map(|f| {
+            let on = area.is_some_and(|a| a.source.progress().world.menu_flag(f.id));
+            row(
+                &f.name,
+                if on { "On" } else { "Off" }.into(),
+                Action::MenuFlag(f.id),
+                area.is_some(),
+            )
+            .detail(format!("Menu flag {}", f.id))
+        })
+        .collect()
+}
+
 pub(super) fn signals() -> Vec<Row> {
     let Some(n) = names() else {
         return Vec::new();
@@ -353,6 +399,32 @@ pub(super) fn act(action: Action, game: &mut Game, area: Option<&mut AreaRes>) -
                 progress.clear(id);
             }
             let name = n.progress_name(id).unwrap_or("Flag");
+            Some(format!("{name} {}", if on { "set" } else { "cleared" }))
+        }
+        Action::WorldEvent(id) => {
+            let progress = area?.source.progress_mut();
+            progress.set_world_event(id);
+            let marked = progress.world.event_bits[usize::from(id) / 32] >> (id % 32) & 1 != 0;
+            let name = n.world_flag_name(u32::from(id)).unwrap_or("World event");
+            Some(if marked {
+                format!("{name} marked")
+            } else {
+                format!("{name}: the game holds it back until an earlier event")
+            })
+        }
+        Action::MenuFlag(id) => {
+            let progress = area?.source.progress_mut();
+            let on = !progress.world.menu_flag(id);
+            if on {
+                progress.set_menu_flag(id);
+            } else {
+                progress.clear_menu_flag(id);
+            }
+            let name = n
+                .menu_flags
+                .iter()
+                .find(|f| f.id == id)
+                .map_or("Menu flag", |f| f.name.as_str());
             Some(format!("{name} {}", if on { "set" } else { "cleared" }))
         }
         Action::Signal(id) => {

@@ -29,6 +29,16 @@ pub static FREE_ABILITY: AtomicBool = AtomicBool::new(false);
 /// menu's One-hit kills; a script's kill veto still holds).
 pub static ONE_HIT_KILLS: AtomicBool = AtomicBool::new(false);
 
+/// Noclip: the leader flies through walls and floors on the stick, Jump
+/// held rising and Guard held sinking, with no gravity or collision
+/// (`Player::tick_noclip`).
+pub static NOCLIP: AtomicBool = AtomicBool::new(false);
+/// Noclip's speed, in percent of the run speed.
+pub static FLY_SPEED: AtomicU32 = AtomicU32::new(200);
+/// The enemies take no notice of the leader: their AI is given a place far
+/// above itself for him, and their hits on him are not counted.
+pub static ENEMIES_IGNORE: AtomicBool = AtomicBool::new(false);
+
 /// A hit's damage with One-hit kills on: more than any HP pool holds.
 const ONE_HIT_DAMAGE: i32 = 9_999_999;
 
@@ -89,12 +99,15 @@ pub fn reset() {
     ] {
         p.store(100, Relaxed);
     }
+    FLY_SPEED.store(200, Relaxed);
     for b in [
         &DRIVE_ANY_TIME,
         &INFINITE_ITEMS,
         &TURBO,
         &FREE_ABILITY,
         &ONE_HIT_KILLS,
+        &NOCLIP,
+        &ENEMIES_IGNORE,
     ] {
         b.store(false, Relaxed);
     }

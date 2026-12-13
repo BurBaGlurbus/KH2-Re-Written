@@ -20,13 +20,19 @@ mod config;
 mod draw;
 mod field;
 mod objects;
+pub mod overlay;
 mod pages;
 mod prefs;
 mod status;
+mod theme;
 mod tools;
 mod tuning;
 mod unused;
 mod window;
+
+/// With Enemies ignore Sora on, the enemies' AI is told he stands this far
+/// above each of them (scene units): out of every reach and search.
+pub const IGNORED_HEIGHT: f32 = 50_000.;
 
 pub use draw::{View, WHITE, draws};
 pub(crate) use field::story_jump;
@@ -267,6 +273,15 @@ enum Page {
     /// The live 03system pref values (`tuning.rs`).
     Tuning,
     Tune(tuning::Block),
+    /// The world events of `dbg/worldflag.dbg` (the E3 menu's world flags).
+    WorldEvents,
+    /// The menu flags (the world map and camp's own switches), named by
+    /// the developers' list.
+    MenuFlags,
+    /// The window's colours: presets, light or dark, the five colours.
+    Theme,
+    /// One of the theme's five colours (`theme::SLOTS`).
+    Colour(u8),
 }
 
 impl Default for Page {
@@ -296,7 +311,15 @@ impl Page {
                 | Self::Tuning
                 | Self::Bonuses
                 | Self::StoryPart(_)
+                | Self::WorldEvents
+                | Self::MenuFlags
         )
+    }
+
+    /// Pages that take typed letters: the searchable ones, and a colour's
+    /// page (a hex colour).
+    fn types(self) -> bool {
+        self.searchable() || matches!(self, Self::Colour(_))
     }
 
     /// Lines about the playing motion above the preview's rows.
@@ -340,7 +363,11 @@ impl Page {
             | Self::ProgressWorlds
             | Self::Signals
             | Self::MissionWorlds
-            | Self::StoryParts => Self::Tab(Tab::World),
+            | Self::StoryParts
+            | Self::WorldEvents
+            | Self::MenuFlags => Self::Tab(Tab::World),
+            Self::Theme => Self::Tab(Tab::Settings),
+            Self::Colour(_) => Self::Theme,
             Self::StoryPart(_) => Self::StoryParts,
             Self::LocalSet(_) => Self::LocalWorlds,
             Self::Progress(_) => Self::ProgressWorlds,
@@ -381,6 +408,10 @@ impl Page {
             Self::StoryParts => "Story Chain".into(),
             Self::StoryPart(p) => field::story_part_title(p),
             Self::MemberBody(c) => format!("{}'s Body", bodies::member_name(c)),
+            Self::WorldEvents => "World Events".into(),
+            Self::MenuFlags => "Menu Flags".into(),
+            Self::Theme => "Theme".into(),
+            Self::Colour(slot) => theme::SLOTS[usize::from(slot).min(4)].0.into(),
         }
     }
 
@@ -403,13 +434,14 @@ impl Page {
             Self::Tab(Tab::Help) => "Up/Down scroll   Tab next tab   F3 close",
             Self::Tab(_) => "Enter use   Left/Right change   Ctrl+P pin   Tab next tab",
             Self::Preview(_) => "Enter use   Left/Right change   Tab next tab   Esc back",
+            Self::Colour(_) => "Left/Right change   type a hex colour, Enter on its row   Esc back",
             _ => "Enter use   Left/Right change   Ctrl+P pin   Esc back",
         }
     }
 
     /// The simple pages a pin can open, by their debug text.
     fn from_key(key: &str) -> Option<Self> {
-        const SIMPLE: [Page; 13] = [
+        const SIMPLE: [Page; 16] = [
             Page::Status,
             Page::Bonuses,
             Page::Magic,
@@ -423,6 +455,9 @@ impl Page {
             Page::StoryParts,
             Page::Tuning,
             Page::Signals,
+            Page::WorldEvents,
+            Page::MenuFlags,
+            Page::Theme,
         ];
         if let Some(p) = SIMPLE.into_iter().find(|p| format!("{p:?}") == key) {
             return Some(p);
@@ -448,16 +483,18 @@ enum PrefRow {
     Remember,
     OpenLast,
     Sounds,
+    ColourMotion,
 }
 
 impl PrefRow {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::PauseGame,
         Self::Opacity,
         Self::Scale,
         Self::Remember,
         Self::OpenLast,
         Self::Sounds,
+        Self::ColourMotion,
     ];
 }
 
@@ -578,10 +615,35 @@ enum Action {
     ResetWindow,
     DefaultPins,
     ClearPins,
+    /// The debug views drawn over the field (`overlay.rs`).
+    ToggleHitboxes,
+    ToggleZones,
+    ToggleDamageNumbers,
+    ToggleEnemyHp,
+    ToggleFrameGraph,
+    /// Munny, in steps of 1000, and to the cap.
+    Munny,
+    MaxMunny,
+    /// Marks world event `id` (`trap_worldflag_set`).
+    WorldEvent(u8),
+    /// Sets or clears menu flag `id`.
+    MenuFlag(u32),
+    /// The theme presets, in turn.
+    ThemePreset,
+    /// Dark to light and back.
+    ThemeMode,
+    /// A colour's hue, saturation, brightness, red, green or blue
+    /// (`slot`, `part` 0..6).
+    ColourPart(u8, u8),
+    /// The typed hex colour for `slot`.
+    ColourHex(u8),
+    ThemeSave(u8),
+    ThemeUse(u8),
+    ThemeReset,
 }
 
 /// The actions with no data a pin can name.
-const PLAIN_ACTIONS: [Action; 40] = [
+const PLAIN_ACTIONS: [Action; 50] = [
     Action::Restore,
     Action::RestoreParty,
     Action::KnockOut,
@@ -621,6 +683,16 @@ const PLAIN_ACTIONS: [Action; 40] = [
     Action::Form(0),
     Action::DefaultPins,
     Action::ClearPins,
+    Action::ToggleHitboxes,
+    Action::ToggleZones,
+    Action::ToggleDamageNumbers,
+    Action::ToggleEnemyHp,
+    Action::ToggleFrameGraph,
+    Action::Munny,
+    Action::MaxMunny,
+    Action::ThemePreset,
+    Action::ThemeMode,
+    Action::ThemeReset,
     Action::Section,
 ];
 
@@ -690,7 +762,9 @@ impl Action {
             | Self::LevelUp
             | Self::BonusLevel
             | Self::PuzzlePieces
-            | Self::UnlockAll => Page::Tab(Player),
+            | Self::UnlockAll
+            | Self::Munny
+            | Self::MaxMunny => Page::Tab(Player),
             Self::RestoreParty => Page::Tab(Party),
             Self::ToggleInvincible
             | Self::ToggleInfiniteMp
@@ -709,7 +783,13 @@ impl Action {
             | Self::ToggleCollisionOverlay
             | Self::TogglePerfOverlay
             | Self::ToggleHideHud
-            | Self::ToggleReadout => Page::Tab(Tools),
+            | Self::ToggleReadout
+            | Self::ToggleHitboxes
+            | Self::ToggleZones
+            | Self::ToggleDamageNumbers
+            | Self::ToggleEnemyHp
+            | Self::ToggleFrameGraph => Page::Tab(Tools),
+            Self::ThemePreset | Self::ThemeMode | Self::ThemeReset => Page::Theme,
             Self::DefeatAll
             | Self::ReviveAll
             | Self::ClearActors
@@ -740,6 +820,7 @@ impl Action {
         match self {
             Self::Setting(s) => s.adjustable(),
             Self::Pref(p) => matches!(p, PrefRow::Opacity | PrefRow::Scale),
+            Self::ThemePreset | Self::ColourPart(..) | Self::Munny => true,
             Self::Item(_)
             | Self::Spell(_)
             | Self::Growth(_)
@@ -811,6 +892,10 @@ impl Action {
                 Page::Preview(_) => "Play, step and inspect the selected enemy's motions.",
                 Page::Tuning => "The game's own values: nudge them while playing, then reset.",
                 Page::Tune(_) => "Nudge this group's values.",
+                Page::WorldEvents => "Mark world events by the developers' names (worldflag.dbg).",
+                Page::MenuFlags => "Set or clear the world map's and camp's menu flags.",
+                Page::Theme => "The window's colours: presets, light or dark, your own.",
+                Page::Colour(_) => "Change this colour by hue, saturation and brightness.",
             },
             Self::Restore => "Fill HP, MP and the Drive gauge. A form's timer keeps running.",
             Self::RestoreParty => "Fill every party member's HP and MP; a fallen one gets up.",
@@ -905,10 +990,40 @@ impl Action {
                 PrefRow::Remember => "Open the window where you left it, at its size.",
                 PrefRow::OpenLast => "Open on the page you closed it on, not Quick.",
                 PrefRow::Sounds => "The menu's cursor and select sounds.",
+                PrefRow::ColourMotion => {
+                    "Glows under the mouse, flashes on use, the cursor's pulse, theme fades."
+                }
             },
             Self::ResetWindow => "Put the window back to its first place and size.",
             Self::DefaultPins => "The Quick page's first rows again.",
             Self::ClearPins => "Take every row off the Quick page.",
+            Self::ToggleHitboxes => {
+                "Attacks orange (enemies' red), Sora's body blue, enemy bodies yellow."
+            }
+            Self::ToggleZones => "The room's trigger and event zones, drawn in green.",
+            Self::ToggleDamageNumbers => {
+                "Each hit's damage rises over its target; Sora's own in red."
+            }
+            Self::ToggleEnemyHp => "Every fighting enemy's HP, as numbers, over its head.",
+            Self::ToggleFrameGraph => {
+                "A graph of each frame's time, with the FPS, at the top left."
+            }
+            Self::Munny => "Left/Right: 1000 munny more or less.",
+            Self::MaxMunny => "Munny to 999,999, the most the game holds.",
+            Self::WorldEvent(_) => "Mark this world event, as the game's scripts do.",
+            Self::MenuFlag(_) => "Set or clear this flag. Its linked rules run on setting.",
+            Self::ThemePreset => "Left/Right: KH2 Blue, Dark, Light and more.",
+            Self::ThemeMode => "Switch between the dark and the light theme.",
+            Self::ColourPart(_, part) => match part {
+                0 => "Left/Right turn the colour round the colour wheel.",
+                1 => "Left/Right: from grey to full colour.",
+                2 => "Left/Right: from black to full brightness.",
+                _ => "Left/Right step this channel by 8 of 255.",
+            },
+            Self::ColourHex(_) => "Type a colour such as 4A7BFF, then Enter here to use it.",
+            Self::ThemeSave(_) => "Keep the colours you have now in this slot.",
+            Self::ThemeUse(_) => "Use the colours kept in this slot.",
+            Self::ThemeReset => "Back to KH2 Blue, the menu's first colours.",
         }
     }
 }
@@ -921,6 +1036,8 @@ struct Row {
     enabled: bool,
     /// A code or id shown small in the footer (model names, room codes).
     detail: String,
+    /// A colour shown beside the value.
+    swatch: Option<[f32; 3]>,
 }
 
 impl Row {
@@ -931,7 +1048,25 @@ impl Row {
             action,
             enabled,
             detail: String::new(),
+            swatch: None,
         }
+    }
+
+    fn swatch(mut self, rgb: [f32; 3]) -> Self {
+        self.swatch = Some(rgb);
+        self
+    }
+
+    /// The original E3 menu's name for the row, after any detail.
+    fn e3(mut self, dev: &str) -> Self {
+        if !dev.is_empty() {
+            self.detail = if self.detail.is_empty() {
+                format!("E3 menu: {dev}")
+            } else {
+                format!("{}   E3 menu: {dev}", self.detail)
+            };
+        }
+        self
     }
 
     fn value(mut self, value: &str) -> Self {
@@ -1065,6 +1200,27 @@ pub struct DebugMenu {
     /// The process memory in GiB, when the diagnostics measure it.
     memory: Option<f64>,
     pub view: View,
+    /// The views over the field, their running state and this frame's
+    /// marks (drawn by `hud_present`).
+    pub views: overlay::Views,
+    overlay: overlay::State,
+    pub marks: overlay::Marks,
+    /// Colour motion: the theme as shown (it fades to `prefs.theme`), the
+    /// glow of each shown row, tab and title button under the mouse, each
+    /// shown switch's knob, the last used row's flash, the cursor's pulse
+    /// clock and the list's offset while it eases to a scroll.
+    palette: theme::Palette,
+    row_glow: Vec<f32>,
+    tab_glow: Vec<f32>,
+    button_glow: [f32; 3],
+    knobs: Vec<f32>,
+    knobs_of: Option<(Page, usize)>,
+    flash: Option<(Action, f32)>,
+    pulse: f32,
+    scroll_shift: f32,
+    scrolled: (Page, usize),
+    /// The last frame's real time, in seconds.
+    dt: f32,
 }
 
 impl Default for DebugMenu {
@@ -1112,6 +1268,20 @@ impl Default for DebugMenu {
             tuning: None,
             memory: None,
             view: View::default(),
+            views: overlay::Views::default(),
+            overlay: overlay::State::default(),
+            marks: overlay::Marks::default(),
+            palette: theme::Palette::default(),
+            row_glow: Vec::new(),
+            tab_glow: vec![0.; Tab::ALL.len()],
+            button_glow: [0.; 3],
+            knobs: Vec::new(),
+            knobs_of: None,
+            flash: None,
+            pulse: 0.,
+            scroll_shift: 0.,
+            scrolled: (Page::default(), 0),
+            dt: 0.,
         }
     }
 }
@@ -1154,6 +1324,10 @@ impl DebugMenu {
             12 => (Page::Tab(Tab::Settings), 0, ""),
             13 => (Page::Tab(Tab::Party), 0, ""),
             14 => (Page::Tab(Tab::Models), 0, ""),
+            15 => (Page::Theme, 0, ""),
+            16 => (Page::Colour(0), 1, ""),
+            17 => (Page::Tab(Tab::Tools), 30, ""),
+            18 => (Page::WorldEvents, 0, ""),
             _ => (Page::Tab(Tab::Tools), 0, ""),
         };
         self.go_to(page, cursor);
@@ -1271,6 +1445,45 @@ impl DebugMenu {
         } else {
             window::follow_rect(self.shown, target, 1. - (-dt / RECT_SECONDS).exp())
         };
+        self.dt = dt;
+        self.scroll_shift = follow(self.scroll_shift, 0., 1. - (-dt / SCROLL_SECONDS).exp());
+        let motion = self.prefs.colour_motion;
+        let glow = |at: f32, on: bool| {
+            if motion {
+                toward(at, f32::from(u8::from(on)), dt / GLOW_SECONDS)
+            } else {
+                f32::from(u8::from(on))
+            }
+        };
+        for (k, g) in self.tab_glow.iter_mut().enumerate() {
+            *g = glow(*g, self.hover == Hit::Tab(k));
+        }
+        for (b, g) in [Button::Minimize, Button::Maximize, Button::Close]
+            .into_iter()
+            .zip(&mut self.button_glow)
+        {
+            *g = glow(*g, self.hover == Hit::Button(b));
+        }
+        let row = match self.hover {
+            Hit::Row(i, _) => Some(i),
+            _ => None,
+        };
+        for (i, g) in self.row_glow.iter_mut().enumerate() {
+            *g = glow(*g, row == Some(i));
+        }
+        if let Some((_, f)) = self.flash.as_mut() {
+            *f -= dt / FLASH_SECONDS;
+        }
+        if self.flash.is_some_and(|(_, f)| f <= 0.) || !motion {
+            self.flash = None;
+        }
+        self.pulse = (self.pulse + dt / PULSE_SECONDS).fract();
+        self.palette = if motion {
+            self.palette
+                .toward(&self.prefs.theme, 1. - (-dt / THEME_SECONDS).exp())
+        } else {
+            self.prefs.theme
+        };
     }
 
     /// The motion at rest (unattended runs capture still pages).
@@ -1280,6 +1493,10 @@ impl DebugMenu {
         self.cursor_at = self.cursor as f32;
         self.tab_at = place(&Tab::ALL, self.page.tab()) as f32;
         self.shown = self.target_rect();
+        self.palette = self.prefs.theme;
+        self.scroll_shift = 0.;
+        self.flash = None;
+        self.knobs_of = None;
     }
 
     /// Whether `action` is on the Quick page.
@@ -1340,6 +1557,15 @@ fn follow(at: f32, target: f32, k: f32) -> f32 {
         next
     }
 }
+
+/// Colour motion: a glow's fade, a used row's flash, the cursor's pulse,
+/// the theme's cross-fade and the list's eased scroll.
+const GLOW_SECONDS: f32 = 0.12;
+const FLASH_SECONDS: f32 = 0.35;
+const PULSE_SECONDS: f32 = 1.6;
+const THEME_SECONDS: f32 = 0.06;
+const SCROLL_SECONDS: f32 = 0.04;
+const KNOB_SECONDS: f32 = 0.1;
 
 /// Fast at first, gentle at the end.
 fn ease(t: f32) -> f32 {
@@ -1715,6 +1941,9 @@ fn act(
     hud: Option<&mut Hud>,
     gallery: &mut enemy_gallery::EnemyGallery,
 ) -> Option<String> {
+    if !matches!(action, Action::Info | Action::Section | Action::Page(_)) {
+        menu.flash = Some((action, 1.));
+    }
     match action {
         Action::Info | Action::Section => None,
         Action::ToggleScan => {
@@ -2202,9 +2431,52 @@ fn act(
                 PrefRow::Remember => prefs.remember = !prefs.remember,
                 PrefRow::OpenLast => prefs.open_last = !prefs.open_last,
                 PrefRow::Sounds => prefs.sounds = !prefs.sounds,
+                PrefRow::ColourMotion => prefs.colour_motion = !prefs.colour_motion,
             }
             menu.save_prefs();
             None
+        }
+        Action::ToggleHitboxes => {
+            menu.views.hitboxes = !menu.views.hitboxes;
+            None
+        }
+        Action::ToggleZones => {
+            menu.views.zones = !menu.views.zones;
+            None
+        }
+        Action::ToggleDamageNumbers => {
+            menu.views.damage = !menu.views.damage;
+            None
+        }
+        Action::ToggleEnemyHp => {
+            menu.views.enemy_hp = !menu.views.enemy_hp;
+            None
+        }
+        Action::ToggleFrameGraph => {
+            menu.views.graph = !menu.views.graph;
+            None
+        }
+        Action::Munny | Action::MaxMunny => {
+            let rt = game.enemy.as_mut()?;
+            rt.munny = if action == Action::MaxMunny {
+                enemy::world::MUNNY_CAP
+            } else {
+                (i64::from(rt.munny) + i64::from(step.signum()) * 1000)
+                    .clamp(0, i64::from(enemy::world::MUNNY_CAP)) as u32
+            };
+            None
+        }
+        Action::WorldEvent(_) | Action::MenuFlag(_) => field::act(action, game, area),
+        Action::ThemePreset
+        | Action::ThemeMode
+        | Action::ColourPart(..)
+        | Action::ColourHex(_)
+        | Action::ThemeSave(_)
+        | Action::ThemeUse(_)
+        | Action::ThemeReset => {
+            let said = theme_act(menu, action, step);
+            menu.save_prefs();
+            said
         }
         Action::ResetWindow => {
             menu.prefs.rect = window::DEFAULT_RECT;
@@ -2225,6 +2497,76 @@ fn act(
             menu.save_prefs();
             Some("Quick page emptied".into())
         }
+    }
+}
+
+/// The Theme and colour pages' actions.
+fn theme_act(menu: &mut DebugMenu, action: Action, step: i32) -> Option<String> {
+    let prefs = &mut menu.prefs;
+    match action {
+        Action::ThemePreset => {
+            let n = theme::PRESETS.len() as i32;
+            let at = theme::PRESETS
+                .iter()
+                .position(|(_, p)| p.preset_name() == prefs.theme.preset_name())
+                .map_or(if step < 0 { 0 } else { -1 }, |i| i as i32);
+            let (name, palette) = theme::PRESETS[(at + step.signum()).rem_euclid(n) as usize];
+            prefs.theme = palette;
+            Some(format!("Theme: {name}"))
+        }
+        Action::ThemeMode => {
+            let light = prefs.theme.dark();
+            prefs.theme = if light { theme::LIGHT } else { theme::DARK };
+            Some(if light { "Light theme" } else { "Dark theme" }.into())
+        }
+        Action::ColourPart(slot, part) => {
+            let slot = usize::from(slot);
+            let rgb = prefs.theme.get(slot);
+            let mut hsv = theme::to_hsv(rgb);
+            let step = step.signum() as f32;
+            let next = match part {
+                0 => {
+                    hsv[0] = (hsv[0] + 10. * step).rem_euclid(360.);
+                    theme::from_hsv(hsv)
+                }
+                1 | 2 => {
+                    let i = usize::from(part);
+                    hsv[i] = ((hsv[i] * 20.).round() / 20. + 0.05 * step).clamp(0., 1.);
+                    theme::from_hsv(hsv)
+                }
+                _ => {
+                    let mut c = rgb;
+                    let i = usize::from(part - 3).min(2);
+                    c[i] = ((c[i] * 255. + 8. * step).clamp(0., 255.)).round() / 255.;
+                    c
+                }
+            };
+            prefs.theme.set(slot, next);
+            None
+        }
+        Action::ColourHex(slot) => {
+            let rgb = theme::parse_hex(&menu.search)?;
+            prefs.theme.set(usize::from(slot), rgb);
+            menu.search.clear();
+            Some(format!(
+                "{} is now {}",
+                theme::SLOTS[usize::from(slot).min(4)].0,
+                theme::hex(rgb)
+            ))
+        }
+        Action::ThemeSave(i) => {
+            *prefs.my_themes.get_mut(usize::from(i))? = Some(prefs.theme);
+            Some(format!("Kept as My theme {}", i + 1))
+        }
+        Action::ThemeUse(i) => {
+            prefs.theme = (*prefs.my_themes.get(usize::from(i))?)?;
+            Some(format!("My theme {}", i + 1))
+        }
+        Action::ThemeReset => {
+            prefs.theme = theme::Palette::default();
+            Some("Theme back to KH2 Blue".into())
+        }
+        _ => None,
     }
 }
 
@@ -2300,6 +2642,40 @@ fn menu_page_aid(tick: u64, menu: &mut DebugMenu) -> bool {
         menu.focused = true;
     }
     true
+}
+
+/// Test aids for unattended runs: `KH2RW_DEBUG_VIEWS` turns views on
+/// (`hitboxes,zones,damage,hp,graph` or `all`), `KH2RW_DEBUG_MENU_THEME`
+/// picks a theme preset by name (the settings file is never read there).
+fn unattended_look(menu: &mut DebugMenu) {
+    static LOOK: OnceLock<(overlay::Views, Option<theme::Palette>)> = OnceLock::new();
+    let (views, palette) = *LOOK.get_or_init(|| {
+        let mut v = overlay::Views::default();
+        if let Some(list) = visual::env::var("KH2RW_DEBUG_VIEWS") {
+            for word in list.split(',').map(str::trim) {
+                let all = word == "all";
+                v.hitboxes |= all || word == "hitboxes";
+                v.zones |= all || word == "zones";
+                v.damage |= all || word == "damage";
+                v.enemy_hp |= all || word == "hp";
+                v.graph |= all || word == "graph";
+            }
+        }
+        let palette = visual::env::var("KH2RW_DEBUG_MENU_THEME").and_then(|name| {
+            theme::PRESETS
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+                .map(|(_, p)| *p)
+        });
+        (v, palette)
+    });
+    if views.any() {
+        menu.views = views;
+    }
+    if let Some(p) = palette {
+        menu.prefs.theme = p;
+        menu.palette = p;
+    }
 }
 
 /// Starts the fade to `target`, a room with its entrance.
@@ -2455,6 +2831,24 @@ pub fn tick(params: TickParams) {
         && let Some(page) = outfit::tour(&mut game, area.as_deref_mut())
     {
         menu.show_outfit_page(page);
+    }
+    // The views over the field, every frame whether or not the menu is
+    // open.
+    if game.unattended.autoplay.is_some() {
+        unattended_look(&mut menu);
+    }
+    let marks = overlay::build(
+        menu.views,
+        &mut menu.overlay,
+        area.as_deref(),
+        &gallery,
+        real.delta_secs().min(0.25),
+    );
+    if marks != menu.marks || !marks.is_empty() {
+        menu.marks = marks;
+        if let Some(h) = hud.as_deref_mut() {
+            h.updated = true;
+        }
     }
     if game.unattended.autoplay.is_some() {
         world_player_tour::tick(&mut game, area.as_deref_mut());
@@ -2980,7 +3374,7 @@ fn keyboard_input(
     // Typed letters narrow the list; Backspace and Esc take them back
     // before they leave the page.
     let mut back = input.back;
-    if menu.page.searchable() && !input.ctrl {
+    if menu.page.types() && !input.ctrl {
         let before = menu.search.clone();
         for c in typed.iter().copied().filter(|&c| searchable_char(c)) {
             // A space only goes between words.
@@ -2996,7 +3390,7 @@ fn keyboard_input(
             }
             back = false;
         }
-        if menu.search != before {
+        if menu.search != before && menu.page.searchable() {
             menu.cursor = 0;
             menu.top = 0;
         }
@@ -3175,7 +3569,7 @@ fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
         menu.shown,
         menu.scale(),
         menu.minimized,
-        page.searchable(),
+        page.types(),
         page.info_lines(),
     );
     menu.layout = layout;
@@ -3195,6 +3589,20 @@ fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
     if menu.top == menu.cursor && menu.top > 0 && !list[menu.top - 1].selectable() {
         menu.top -= 1;
     }
+    // A scroll of a few rows eases: the rows start where they were.
+    let (was_page, was_top) = menu.scrolled;
+    if was_page == page && was_top != menu.top {
+        let by = menu.top as f32 - was_top as f32;
+        menu.scroll_shift =
+            if by.abs() <= visible as f32 && !matches!(menu.press, Some(Press::Scroll)) {
+                (menu.scroll_shift + by).clamp(-(visible as f32), visible as f32)
+            } else {
+                0.
+            };
+    } else if was_page != page {
+        menu.scroll_shift = 0.;
+    }
+    menu.scrolled = (page, menu.top);
     let shown: Vec<&Row> = list.iter().skip(menu.top).take(visible).collect();
     menu.shown_rows = shown.iter().map(|r| r.action).collect();
     let selected = list.get(menu.cursor);
@@ -3223,8 +3631,17 @@ fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
         Page::Preview(_) => pages::preview_info(ctx.gallery, ctx.gallery.selected_actor()),
         _ => Vec::new(),
     };
-    let search = page.searchable().then(|| {
-        if menu.search.is_empty() {
+    let search = page.types().then(|| {
+        if matches!(page, Page::Colour(_)) {
+            if menu.search.is_empty() {
+                (text("Type a hex colour, such as 4A7BFF"), true)
+            } else {
+                (
+                    text(&format!("#{}", menu.search.to_ascii_uppercase())),
+                    false,
+                )
+            }
+        } else if menu.search.is_empty() {
             (text("Type to search"), true)
         } else {
             (
@@ -3242,9 +3659,40 @@ fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
         ]
     });
     let quick = page == Page::Tab(Tab::Quick);
+    // Each shown row's glow, flash and switch.
+    let n = shown.len();
+    menu.row_glow.resize(n, 0.);
+    let on = text("On");
+    let off = text("Off");
+    let switch = |r: &Row| {
+        (r.action != Action::Info && r.selectable())
+            .then(|| {
+                if r.value == on {
+                    Some(1.)
+                } else if r.value == off {
+                    Some(0.)
+                } else {
+                    None
+                }
+            })
+            .flatten()
+    };
+    let knobs_of = Some((page, menu.top));
+    if menu.knobs_of != knobs_of || menu.knobs.len() != n || !menu.prefs.colour_motion {
+        menu.knobs = shown.iter().map(|r| switch(r).unwrap_or(0.)).collect();
+        menu.knobs_of = knobs_of;
+    } else {
+        let step = menu.dt / KNOB_SECONDS;
+        for (k, r) in menu.knobs.iter_mut().zip(&shown) {
+            if let Some(t) = switch(r) {
+                *k = toward(*k, t, step);
+            }
+        }
+    }
     let lines: Vec<draw::Line> = shown
         .iter()
-        .map(|r| draw::Line {
+        .enumerate()
+        .map(|(i, r)| draw::Line {
             label: r.label.clone(),
             value: r.value.clone(),
             look: if !r.selectable() {
@@ -3260,6 +3708,13 @@ fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
             adjustable: r.action.adjustable() && r.enabled,
             pinnable: r.action.pinnable(),
             pinned: menu.pinned(r.action),
+            hover: menu.row_glow.get(i).copied().unwrap_or(0.),
+            flash: match menu.flash {
+                Some((a, f)) if a == r.action => ease(f),
+                _ => 0.,
+            },
+            toggle: switch(r).map(|_| ease(menu.knobs[i])),
+            swatch: r.swatch,
         })
         .collect();
     let shown_n = lines.len();
@@ -3340,6 +3795,16 @@ fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
             Some(Press::Drag { to, .. }) if quick => to.checked_sub(menu.top),
             _ => None,
         },
+        colours: theme::Colours::of(&menu.palette),
+        motion: menu.prefs.colour_motion,
+        pulse: if menu.prefs.colour_motion && menu.focused && menu.open {
+            0.5 + 0.5 * (menu.pulse * std::f32::consts::TAU).sin()
+        } else {
+            1.
+        },
+        scroll_shift: menu.scroll_shift,
+        tab_glow: menu.tab_glow.clone(),
+        button_glow: menu.button_glow,
     }
 }
 

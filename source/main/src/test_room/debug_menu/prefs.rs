@@ -1,27 +1,34 @@
 //! The debug menu's own settings, kept between runs in the data folder
 //! (`debug_menu.json` beside the launcher's settings): whether the menu
 //! pauses the game, the window's look and place, and the Quick page's
-//! pinned rows. An unattended run never reads or writes them (its pages
+//! pinned rows, and its theme. An unattended run never reads or writes them (its pages
 //! must look the same on every machine).
+use super::theme::Palette;
 use super::window::DEFAULT_RECT;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
 /// What the Quick page holds on a first run: the rows people reach for.
-pub const DEFAULT_PINS: [&str; 14] = [
+pub const DEFAULT_PINS: [&str; 20] = [
     "Restore",
     "ToggleInvincible",
     "Setting(OneHit)",
     "ToggleInfiniteMp",
     "Setting(DriveAnyTime)",
+    "FillItems",
     "DefeatAll",
     "SpawnAgain",
     "ClearActors",
     "LevelUp",
+    "Setting(Noclip)",
+    "Setting(EnemiesIgnore)",
     "GameSpeed",
     "FreezeTime",
     "ToggleFreeCamera",
+    "ToggleHideHud",
+    "ToggleHitboxes",
     "ReloadRoom",
+    "Page(Bosses)",
     "UnlockAll",
 ];
 
@@ -48,6 +55,12 @@ pub struct Prefs {
     /// The Quick page's rows, in order: each row's action, as `Action`'s
     /// debug text (`Action::from_key` reads it back).
     pub pins: Vec<String>,
+    /// The window's colours, and the person's three saved themes.
+    pub theme: Palette,
+    pub my_themes: [Option<Palette>; 3],
+    /// Colour animations: glows, flashes, the cursor's pulse, the theme's
+    /// cross-fade.
+    pub colour_motion: bool,
 }
 
 impl Default for Prefs {
@@ -62,6 +75,9 @@ impl Default for Prefs {
             open_last: false,
             sounds: true,
             pins: DEFAULT_PINS.iter().map(|s| (*s).to_owned()).collect(),
+            theme: Palette::default(),
+            my_themes: [None; 3],
+            colour_motion: true,
         }
     }
 }
@@ -96,6 +112,15 @@ impl Prefs {
         p.maximized = flag("maximized", false) && p.remember;
         p.open_last = flag("open_last", p.open_last);
         p.sounds = flag("sounds", p.sounds);
+        p.colour_motion = flag("colour_motion", p.colour_motion);
+        if let Some(t) = v.get("theme").and_then(Palette::from_json) {
+            p.theme = t;
+        }
+        if let Some(mine) = v.get("my_themes").and_then(Value::as_array) {
+            for (slot, t) in p.my_themes.iter_mut().zip(mine) {
+                *slot = Palette::from_json(t);
+            }
+        }
         if p.remember
             && let Some(r) = v.get("rect").and_then(Value::as_array)
             && r.len() == 4
@@ -131,6 +156,13 @@ impl Prefs {
             "open_last": self.open_last,
             "sounds": self.sounds,
             "pins": self.pins,
+            "theme": self.theme.to_json(),
+            "my_themes": self
+                .my_themes
+                .iter()
+                .map(|t| t.map_or(Value::Null, |t| t.to_json()))
+                .collect::<Vec<_>>(),
+            "colour_motion": self.colour_motion,
         });
         let path = path();
         let written = path

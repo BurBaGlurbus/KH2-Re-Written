@@ -1962,12 +1962,15 @@ pub fn tick(
         if let Brain::Script(me) = &mut battle.brain {
             me.set_combo_counter(groups);
         }
-        let ticked = battle.tick(
-            &game.world,
-            game.sora.player.position,
-            &actor.kind,
-            &mut rng,
-        );
+        // [Rewrite debug] Enemies ignore Sora: their AI is given a place
+        // far above itself for him, out of every reach and search.
+        let sora_for_ai = if player::debug_config::on(&player::debug_config::ENEMIES_IGNORE) {
+            let [x, y, z] = battle.brain.position();
+            [x, y + super::debug_menu::IGNORED_HEIGHT, z]
+        } else {
+            game.sora.player.position
+        };
+        let ticked = battle.tick(&game.world, sora_for_ai, &actor.kind, &mut rng);
         if let Brain::Script(me) = &mut battle.brain {
             groups = me.combo_counter();
             for other in before.iter_mut().chain(after.iter_mut()) {

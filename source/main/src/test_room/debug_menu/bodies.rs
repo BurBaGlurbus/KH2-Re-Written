@@ -84,12 +84,22 @@ pub fn befriend(game: &mut Game, character: u8, record: &ObjectEntry) -> String 
     format!("Loading {}", objects::label(record))
 }
 
-/// A party member's name for page titles: Donald and Goofy by name (their
-/// objentry character numbers), any other member plainly.
+/// A party member's name by objentry character number: Donald, Goofy and
+/// every world's guest (`party_roster::MEMBERS`).
 pub(super) fn member_name(character: u8) -> &'static str {
     match character {
         2 => "Donald",
         3 => "Goofy",
+        5 => "Auron",
+        6 => "Mulan",
+        7 => "Aladdin",
+        8 => "Jack Sparrow",
+        9 => "Beast",
+        10 => "Jack Skellington",
+        11 => "Simba",
+        12 => "Tron",
+        13 => "Riku",
+        15 => "Ping",
         _ => "Party member",
     }
 }

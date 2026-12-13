@@ -18,6 +18,9 @@ pub enum Setting {
     Turbo,
     FreeAbility,
     OneHit,
+    Noclip,
+    FlySpeed,
+    EnemiesIgnore,
 }
 
 enum Store {
@@ -26,7 +29,7 @@ enum Store {
 }
 
 impl Setting {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 13] = [
         Self::MoveSpeed,
         Self::PlayerDamage,
         Self::AllyDamage,
@@ -37,6 +40,9 @@ impl Setting {
         Self::Turbo,
         Self::FreeAbility,
         Self::OneHit,
+        Self::Noclip,
+        Self::FlySpeed,
+        Self::EnemiesIgnore,
     ];
 
     fn store(self) -> Store {
@@ -51,6 +57,9 @@ impl Setting {
             Self::Turbo => Store::Switch(&dc::TURBO),
             Self::FreeAbility => Store::Switch(&dc::FREE_ABILITY),
             Self::OneHit => Store::Switch(&dc::ONE_HIT_KILLS),
+            Self::Noclip => Store::Switch(&dc::NOCLIP),
+            Self::FlySpeed => Store::Percent(&dc::FLY_SPEED),
+            Self::EnemiesIgnore => Store::Switch(&dc::ENEMIES_IGNORE),
         }
     }
 
@@ -66,11 +75,31 @@ impl Setting {
             Self::Turbo => "Button turbo",
             Self::FreeAbility => "Free growth abilities",
             Self::OneHit => "One-hit kills",
+            Self::Noclip => "Noclip (fly)",
+            Self::FlySpeed => "Fly speed",
+            Self::EnemiesIgnore => "Enemies ignore Sora",
         }
     }
 
     pub fn adjustable(self) -> bool {
         matches!(self.store(), Store::Percent(_))
+    }
+
+    /// The original E3 menu's place for the setting, where it had one
+    /// (OpenKH's KH2FM+ debug menu notes; shown small in the footer).
+    pub fn e3(self) -> &'static str {
+        match self {
+            Self::MoveSpeed => "E3 menu: CONFIG > EDIT, movement speed",
+            Self::PlayerDamage | Self::AllyDamage | Self::EnemyDamage => {
+                "E3 menu: CONFIG > EDIT, attack damage"
+            }
+            Self::ExpRate => "E3 menu: CONFIG > EDIT, EXP rate",
+            Self::DriveAnyTime => "E3 menu: CONFIG > EDIT, Drive any time",
+            Self::InfiniteItems => "E3 menu: CONFIG > EDIT, infinite items",
+            Self::Turbo => "E3 menu: CONFIG > EDIT > ONIOSHI",
+            Self::FreeAbility => "E3 menu: CONFIG > EDIT > FREE ABILITY",
+            Self::OneHit | Self::Noclip | Self::FlySpeed | Self::EnemiesIgnore => "",
+        }
     }
 
     pub fn describe(self) -> &'static str {
@@ -91,6 +120,11 @@ impl Setting {
             Self::OneHit => {
                 "Sora's hits defeat any enemy at once (a scripted fight may still hold)."
             }
+            Self::Noclip => {
+                "Fly through walls and floors: move to steer, hold Jump to rise, Guard to sink."
+            }
+            Self::FlySpeed => "Left/Right: how fast noclip flies, against Sora's run speed.",
+            Self::EnemiesIgnore => "Enemies stop chasing and attacking Sora; their hits miss him.",
         }
     }
 

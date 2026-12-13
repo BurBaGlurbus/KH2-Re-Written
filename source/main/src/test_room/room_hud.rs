@@ -731,6 +731,8 @@ pub fn hud_present(
     tutorial: Option<Res<field_tutorial::FieldTutorial>>,
     mut canvas: ResMut<visual::hud_canvas::HudCanvas>,
     mut commands: Commands,
+    eyes: Query<(&GlobalTransform, &Projection), super::room_state::CameraOnly>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let Some(mut hud) = hud else { return };
     if !hud.updated {
@@ -1125,17 +1127,49 @@ pub fn hud_present(
             sheet: *sheet,
         });
     }
+    // [Rewrite debug] The debug menu's views over the field: hitboxes,
+    // trigger zones, damage numbers, enemy HP and the frame-time graph,
+    // placed through the room's own camera.
+    let mut white = None;
+    if !debug.marks.is_empty()
+        && let Some((sheet, widths)) = menu_font.as_ref()
+    {
+        let aspect = windows
+            .single()
+            .map_or(4. / 3., |w| w.width() / w.height().max(1.));
+        let eye = eyes
+            .iter()
+            .next()
+            .and_then(|(t, p)| debug_menu::overlay::Eye::new(t, p, aspect));
+        let w = *white.get_or_insert_with(|| {
+            textures.push(Texture {
+                rgba: &debug_menu::WHITE,
+                size: [1, 1],
+                texel_scale: 1.,
+            });
+            textures.len() - 1
+        });
+        draws.extend(debug_menu::overlay::draws(
+            &debug.marks,
+            eye.as_ref(),
+            w,
+            *sheet,
+            widths,
+        ));
+    }
     // The debug menu (F3) draws over everything, also while it closes.
     if debug.visible()
         && let Some((sheet, widths)) = menu_font.as_ref()
     {
-        let white = textures.len();
-        textures.push(Texture {
-            rgba: &debug_menu::WHITE,
-            size: [1, 1],
-            texel_scale: 1.,
+        let w = *white.get_or_insert_with(|| {
+            textures.push(Texture {
+                rgba: &debug_menu::WHITE,
+                size: [1, 1],
+                texel_scale: 1.,
+            });
+            textures.len() - 1
         });
-        draws.extend(debug_menu::draws(&debug.view, white, *sheet, widths));
+        draws.extend(debug_menu::draws(&debug.view, w, *sheet, widths));
     }
     canvas.draw(image.id(), *scale, &draws, &textures);
     if let Some(c) = compare {

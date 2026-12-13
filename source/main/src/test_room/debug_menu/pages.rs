@@ -55,6 +55,10 @@ pub(super) fn rows(page: Page, menu: &DebugMenu, ctx: &Ctx) -> Vec<Row> {
         Page::Preview(tab) => preview_rows(tab, game, gallery),
         Page::Tuning => tuning_rows(game, gallery),
         Page::Tune(block) => tune_rows(block, game, gallery),
+        Page::WorldEvents => field::world_events(area),
+        Page::MenuFlags => field::menu_flags(area),
+        Page::Theme => theme_rows(menu),
+        Page::Colour(slot) => colour_rows(slot, menu),
     }
 }
 
@@ -84,6 +88,8 @@ fn quick_rows(menu: &DebugMenu, ctx: &Ctx) -> Vec<Row> {
         list.push(found.unwrap_or_else(|| {
             let label = match action {
                 Action::Page(p) => p.title(),
+                Action::ReloadRoom => "Reload this room".into(),
+                Action::SaveStart => "Start here next launch".into(),
                 _ => home.title(),
             };
             row(&label, action, false).value("Not here")
@@ -139,7 +145,11 @@ fn player_rows(game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
             section("Health"),
             row("Restore HP, MP and Drive", Action::Restore, true),
             row("Knock Sora out", Action::KnockOut, battle.is_some()),
-            row("Status", Action::Page(Page::Status), true),
+            row("Status", Action::Page(Page::Status), true).e3("STATUS"),
+            section("Munny"),
+            row("Munny", Action::Munny, battle.is_some())
+                .value(&battle.map_or_else(String::new, |b| b.munny.to_string())),
+            row("Max out munny", Action::MaxMunny, battle.is_some()).e3("TOZAWA, max munny"),
             section("Level"),
             row("Level up", Action::LevelUp, level.is_some_and(|l| l.1))
                 .value(&level.map_or_else(String::new, |(l, _)| format!("Lv {l}"))),
@@ -170,7 +180,9 @@ fn player_rows(game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
                 camp.is_some(),
             ),
             section("Look"),
-            row("Change body", Action::Page(Page::Body), drive.is_some()).value(body),
+            row("Change body", Action::Page(Page::Body), drive.is_some())
+                .value(body)
+                .e3("CAPTURE"),
             row("Crown", Action::Page(Page::Crown), drive.is_some()).value(crown),
         ];
     let extra = extension_rows(game);
@@ -195,7 +207,13 @@ fn party_rows(game: &Game) -> Vec<Row> {
     }
     for m in here {
         let character = m.kind.member.character;
-        list.push(section(&bodies::body_name(m.kind.name)));
+        // The member's own name (guests too); a body of another name says
+        // which in the footer of its rows.
+        let name = match bodies::member_name(character) {
+            "Party member" => bodies::body_name(m.kind.name),
+            name => name.to_string(),
+        };
+        list.push(section(&name));
         list.push(info(
             "HP",
             &if m.away {
@@ -211,7 +229,12 @@ fn party_rows(game: &Game) -> Vec<Row> {
                 Action::Page(Page::MemberBody(character)),
                 true,
             )
-            .detail(m.kind.name),
+            .detail(format!(
+                "{}  ({})",
+                bodies::body_name(m.kind.name),
+                m.kind.name
+            ))
+            .e3("FRIEND"),
         );
     }
     list
@@ -254,12 +277,13 @@ fn enemy_rows(menu: &DebugMenu, gallery: &enemy_gallery::EnemyGallery) -> Vec<Ro
     let mut list = vec![
         section("Spawn"),
         row("How many", Action::SpawnCount, true)
-            .value(&objects::COUNTS[menu.spawn_count].to_string()),
+            .value(&objects::COUNTS[menu.spawn_count].to_string())
+            .e3("OBJENTRY, 1 / 3 / 5 / 10 / 20 / 30 / 50 OBJ"),
         row("Spawn again", Action::SpawnAgain, last.is_some())
             .value(last.as_deref().unwrap_or_default()),
         row("Defeat all", Action::DefeatAll, true),
         row("Bring them back", Action::ReviveAll, spawned > 0),
-        row("Remove all spawned", Action::ClearActors, spawned > 0),
+        row("Remove all spawned", Action::ClearActors, spawned > 0).e3("OBJENTRY > LEAVE ALL"),
         row("Spawned", Action::Page(Page::Actors), spawned > 0)
             .value(&format!("{spawned} / {}", enemy_gallery::MAX_ACTORS)),
     ];
@@ -340,7 +364,7 @@ fn kind_heading(kind: u8) -> &'static str {
 /// Items: Fill, then every named item under its kind.
 fn item_rows(game: &Game, camp: Option<&CampRes>) -> Vec<Row> {
     let usable = game.items.is_some() || camp.is_some();
-    let mut list = vec![row("Fill every item", Action::FillItems, usable)];
+    let mut list = vec![row("Fill every item", Action::FillItems, usable).e3("ITEM")];
     let item = |id: u16, name: &[u8]| {
         let mut r = row("", Action::Item(id), true)
             .value(&stock_of(game, camp, id).to_string())
@@ -385,10 +409,21 @@ fn world_rows(menu: &DebugMenu, area: Option<&AreaRes>) -> Vec<Row> {
         list.extend([
             section("Story"),
             row("Story chain", Action::Page(Page::StoryParts), true),
-            row("Event jumps", Action::Page(Page::LocalWorlds), named),
-            row("Missions", Action::Page(Page::MissionWorlds), named),
-            row("Story flags", Action::Page(Page::ProgressWorlds), named),
-            row("Mission signals", Action::Page(Page::Signals), named),
+            row("Event jumps", Action::Page(Page::LocalWorlds), named).e3("LOCALSET"),
+            row("Missions", Action::Page(Page::MissionWorlds), named).e3("MISSION"),
+            row("Story flags", Action::Page(Page::ProgressWorlds), named).e3("PROGRESS"),
+            row("Mission signals", Action::Page(Page::Signals), named).e3("SIGNAL"),
+            row(
+                "World events",
+                Action::Page(Page::WorldEvents),
+                named && area.is_some(),
+            )
+            .e3("world flags (worldflag.dbg)"),
+            row(
+                "Menu flags",
+                Action::Page(Page::MenuFlags),
+                named && area.is_some(),
+            ),
         ]);
     };
     let Some(area) = area else {
@@ -425,6 +460,7 @@ fn world_rows(menu: &DebugMenu, area: Option<&AreaRes>) -> Vec<Row> {
                         format!("{} rooms", area.source.rooms(w).len())
                     })
                     .detail(data::worlds::code_or_zz(w))
+                    .e3("MAPJUMP")
             }),
     );
     list
@@ -483,7 +519,8 @@ fn model_rows(menu: &DebugMenu, gallery: &enemy_gallery::EnemyGallery) -> Vec<Ro
     let records = objects::records(&gallery.source);
     let mut list = vec![
         row("How many", Action::SpawnCount, true)
-            .value(&objects::COUNTS[menu.spawn_count].to_string()),
+            .value(&objects::COUNTS[menu.spawn_count].to_string())
+            .e3("OBJENTRY, 1 / 3 / 5 / 10 / 20 / 30 / 50 OBJ"),
         section("Objects"),
         row(
             objects::type_name(objects::ALL),
@@ -584,6 +621,20 @@ fn setting_rows(menu: &DebugMenu) -> Vec<Row> {
             on_off(p.open_last),
         ),
         pref("Menu sounds", PrefRow::Sounds, on_off(p.sounds)),
+        section("Look"),
+        row("Theme", Action::Page(Page::Theme), true)
+            .value(p.theme.preset_name())
+            .swatch(p.theme.accent),
+        row("Light or dark", Action::ThemeMode, true).value(if p.theme.dark() {
+            "Dark"
+        } else {
+            "Light"
+        }),
+        pref(
+            "Colour animations",
+            PrefRow::ColourMotion,
+            on_off(p.colour_motion),
+        ),
         section("Window"),
         pref("Opacity", PrefRow::Opacity, &format!("{}%", p.opacity)),
         pref(
@@ -601,6 +652,96 @@ fn setting_rows(menu: &DebugMenu) -> Vec<Row> {
         row("Put back the first pins", Action::DefaultPins, true),
         row("Unpin everything", Action::ClearPins, !p.pins.is_empty())
             .value(&format!("{} pinned", p.pins.len())),
+    ]
+}
+
+/// Theme: the presets, light or dark, the five colours, three saved
+/// themes and the reset.
+fn theme_rows(menu: &DebugMenu) -> Vec<Row> {
+    let p = &menu.prefs;
+    let mut list = vec![
+        row("Theme", Action::ThemePreset, true).value(p.theme.preset_name()),
+        row("Light or dark", Action::ThemeMode, true).value(if p.theme.dark() {
+            "Dark"
+        } else {
+            "Light"
+        }),
+        section("Colours"),
+    ];
+    for (slot, (name, _)) in theme::SLOTS.iter().enumerate() {
+        let rgb = p.theme.get(slot);
+        list.push(
+            row(name, Action::Page(Page::Colour(slot as u8)), true)
+                .value(&theme::hex(rgb))
+                .swatch(rgb),
+        );
+    }
+    list.push(section("My themes"));
+    for (i, mine) in p.my_themes.iter().enumerate() {
+        let i = i as u8;
+        let mut r = row(
+            &format!("Use My theme {}", i + 1),
+            Action::ThemeUse(i),
+            mine.is_some(),
+        )
+        .value(if mine.is_some() { "" } else { "Empty" });
+        if let Some(t) = mine {
+            r = r.swatch(t.accent);
+        }
+        list.push(r);
+    }
+    for i in 0..3u8 {
+        list.push(row(
+            &format!("Keep these colours as My theme {}", i + 1),
+            Action::ThemeSave(i),
+            true,
+        ));
+    }
+    list.extend([
+        section("More"),
+        row(
+            "Colour animations",
+            Action::Pref(PrefRow::ColourMotion),
+            true,
+        )
+        .value(on_off(p.colour_motion)),
+        row("Back to KH2 Blue", Action::ThemeReset, true),
+    ]);
+    list
+}
+
+/// One colour: typed hex, hue, saturation and brightness, red, green and
+/// blue.
+fn colour_rows(slot: u8, menu: &DebugMenu) -> Vec<Row> {
+    let rgb = menu.prefs.theme.get(usize::from(slot));
+    let typed = theme::parse_hex(&menu.search);
+    let hsv = theme::to_hsv(rgb);
+    let part = |label: &str, k: u8, value: String| {
+        row(label, Action::ColourPart(slot, k), true).value(&value)
+    };
+    let byte = |c: f32| (c * 255.).round() as u32;
+    let mut hex = row(
+        "Use the typed colour",
+        Action::ColourHex(slot),
+        typed.is_some(),
+    )
+    .value(&typed.map_or_else(|| "Type it first".to_string(), theme::hex));
+    if let Some(t) = typed {
+        hex = hex.swatch(t);
+    }
+    vec![
+        hex,
+        info("Now", &theme::hex(rgb)).swatch(rgb),
+        section("Hue, saturation, brightness"),
+        part("Hue", 0, format!("{:.0}", hsv[0])),
+        part("Saturation", 1, format!("{:.0}%", hsv[1] * 100.)),
+        part("Brightness", 2, format!("{:.0}%", hsv[2] * 100.)),
+        section("Red, green, blue"),
+        part("Red", 3, byte(rgb[0]).to_string()),
+        part("Green", 4, byte(rgb[1]).to_string()),
+        part("Blue", 5, byte(rgb[2]).to_string()),
+        section("What it colours"),
+        info(theme::SLOTS[usize::from(slot).min(4)].1, ""),
     ]
 }
 

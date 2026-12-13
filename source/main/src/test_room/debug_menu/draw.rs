@@ -2,6 +2,7 @@
 //! bar with its buttons, the tabs down the side, the page's rows, the
 //! footer and the right-click menu. The game's blue menu colours and its
 //! system font; plain shapes, no glow.
+use super::theme::Colours;
 use super::window::{Button, Layout, RowPart};
 use data::sprite_sequence;
 use visual::field_command_menu;
@@ -9,39 +10,6 @@ use visual::gauge::Draw;
 
 /// One white texel, for the panel, the bars and the arrows.
 pub const WHITE: [u8; 4] = [255; 4];
-
-/// Colours (the font's are above 1: its sheet is dim and is brightened).
-const PANEL_TOP: [f32; 4] = [0.10, 0.17, 0.38, 1.];
-const PANEL_BOTTOM: [f32; 4] = [0.02, 0.04, 0.13, 1.];
-const SIDE: [f32; 4] = [0.01, 0.03, 0.10, 0.55];
-const TITLE_TOP: [f32; 4] = [0.22, 0.36, 0.75, 1.];
-const TITLE_BOTTOM: [f32; 4] = [0.10, 0.18, 0.45, 1.];
-const TITLE_IDLE_TOP: [f32; 4] = [0.15, 0.22, 0.42, 1.];
-const TITLE_IDLE_BOTTOM: [f32; 4] = [0.07, 0.11, 0.26, 1.];
-const BORDER: [f32; 4] = [0.55, 0.72, 1.0, 0.9];
-const BORDER_IDLE: [f32; 4] = [0.35, 0.45, 0.65, 0.8];
-const RULE: [f32; 4] = [0.45, 0.62, 1.0, 0.45];
-const CURSOR_LEFT: [f32; 4] = [0.25, 0.50, 1.0, 0.60];
-const CURSOR_RIGHT: [f32; 4] = [0.15, 0.32, 0.90, 0.05];
-const CURSOR_EDGE: [f32; 4] = [0.88, 0.95, 1.0, 0.95];
-const HOVER: [f32; 4] = [0.45, 0.62, 1.0, 0.16];
-const BUTTON_HOVER: [f32; 4] = [0.55, 0.72, 1.0, 0.30];
-const CLOSE_HOVER: [f32; 4] = [0.85, 0.20, 0.22, 0.95];
-const ICON: [f32; 4] = [0.88, 0.94, 1.0, 1.];
-const PIN: [f32; 4] = [1.0, 0.82, 0.30, 1.];
-const PIN_HINT: [f32; 4] = [0.75, 0.82, 1.0, 0.45];
-const TEXT: [f32; 4] = [1.406, 1.406, 1.406, 1.];
-const TEXT_CHOSEN: [f32; 4] = [1.797, 1.797, 1.797, 1.];
-const TEXT_DIM: [f32; 4] = [0.781, 0.781, 0.781, 1.];
-const VALUE: [f32; 4] = [1.15, 1.30, 1.60, 1.];
-const SECTION: [f32; 4] = [0.80, 1.10, 1.70, 1.];
-const TAB_DIM: [f32; 4] = [0.95, 1.05, 1.30, 1.];
-const INFO: [f32; 4] = [1.05, 1.30, 1.75, 1.];
-const SEARCH: [f32; 4] = [1.80, 1.60, 0.85, 1.];
-const DESCRIPTION: [f32; 4] = [1.50, 1.56, 1.70, 1.];
-const HINT: [f32; 4] = [0.95, 1.05, 1.25, 1.];
-const MARK: [f32; 4] = [0.85, 0.92, 1.0, 1.];
-const MARK_HOT: [f32; 4] = [1.0, 0.95, 0.60, 1.];
 
 /// How a row is drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -66,6 +34,14 @@ pub struct Line {
     /// The row can go on Quick, and is there.
     pub pinnable: bool,
     pub pinned: bool,
+    /// The mouse's glow on the row (eases in and out), and the flash of
+    /// its last use (fades from 1).
+    pub hover: f32,
+    pub flash: f32,
+    /// An On/Off row drawn as a switch: the knob's place, 0 off .. 1 on.
+    pub toggle: Option<f32>,
+    /// A colour shown beside the value (the theme's colour rows).
+    pub swatch: Option<[f32; 3]>,
 }
 
 /// The right-click menu.
@@ -125,6 +101,17 @@ pub struct View {
     pub context: Option<ContextView>,
     /// A dragged Quick row would land above this shown row.
     pub drop_line: Option<usize>,
+    /// The theme's colours as shown (they cross-fade on a change).
+    pub colours: Colours,
+    /// Colour animations: the cursor's pulse, glows and flashes.
+    pub motion: bool,
+    /// 0..1 over the cursor bar's slow pulse.
+    pub pulse: f32,
+    /// Rows the list sits off its place while it eases to a scroll.
+    pub scroll_shift: f32,
+    /// Each tab's and title button's hover glow, 0..1.
+    pub tab_glow: Vec<f32>,
+    pub button_glow: [f32; 3],
 }
 
 impl View {
@@ -221,6 +208,17 @@ fn fade(rgba: [f32; 4], alpha: f32) -> [f32; 4] {
     [rgba[0], rgba[1], rgba[2], rgba[3] * alpha]
 }
 
+/// `a` moved `t` of the way to `b`.
+fn blend(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    let t = t.clamp(0., 1.);
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+        a[3] + (b[3] - a[3]) * t,
+    ]
+}
+
 /// The menu's draws: shapes on `white`, text on the system font sheet
 /// `font_sheet`.
 pub fn draws(view: &View, white: usize, font_sheet: usize, widths: &[u8]) -> Vec<Draw> {
@@ -244,13 +242,21 @@ pub fn draws(view: &View, white: usize, font_sheet: usize, widths: &[u8]) -> Vec
             t, at, rgba, &font, size,
         ));
     };
-    let panel = |c: [f32; 4]| fade(c, view.opacity);
+    let c = &view.colours;
+    let panel = |rgba: [f32; 4]| fade(rgba, view.opacity);
     let frame = l.frame();
 
     // The frame: a light edge round the blue body.
-    shapes.push(rect(frame, if view.focused { BORDER } else { BORDER_IDLE }));
+    shapes.push(rect(
+        frame,
+        if view.focused {
+            c.border
+        } else {
+            c.border_idle
+        },
+    ));
     let inner = [frame[0] + 1., frame[1] + 1., frame[2] - 1., frame[3] - 1.];
-    shapes.push(shade_down(inner, panel(PANEL_TOP), panel(PANEL_BOTTOM)));
+    shapes.push(shade_down(inner, panel(c.panel_top), panel(c.panel_bottom)));
     // The title bar, lit while the menu has the keyboard.
     let title = [
         l.title[0] + 1.,
@@ -259,9 +265,9 @@ pub fn draws(view: &View, white: usize, font_sheet: usize, widths: &[u8]) -> Vec
         l.title[3],
     ];
     let (top, bottom) = if view.focused {
-        (TITLE_TOP, TITLE_BOTTOM)
+        (c.title_top, c.title_bottom)
     } else {
-        (TITLE_IDLE_TOP, TITLE_IDLE_BOTTOM)
+        (c.title_idle_top, c.title_idle_bottom)
     };
     shapes.push(shade_down(title, top, bottom));
     let th = l.title[3] - l.title[1];
@@ -271,7 +277,11 @@ pub fn draws(view: &View, white: usize, font_sheet: usize, widths: &[u8]) -> Vec
         &mut glyphs,
         &view.title,
         [l.title[0] + 5. * s, line(l.title[1], th, title_size)],
-        if view.focused { TEXT_CHOSEN } else { TEXT },
+        if view.focused {
+            c.title_text
+        } else {
+            fade(c.title_text, 0.75)
+        },
         title_size,
     );
     if view.frozen && !l.minimized {
@@ -281,25 +291,28 @@ pub fn draws(view: &View, white: usize, font_sheet: usize, widths: &[u8]) -> Vec
             &mut glyphs,
             &frozen,
             [l.buttons[0][0] - 6. * s - w, line(l.title[1], th, l.small)],
-            SEARCH,
+            c.notice,
             l.small,
         );
     }
     // Minimize, fill / restore, close.
-    for (b, kind) in l
+    for ((b, kind), glow) in l
         .buttons
         .iter()
         .zip([Button::Minimize, Button::Maximize, Button::Close])
+        .zip(view.button_glow)
     {
-        let hot = view.button_hover == Some(kind);
-        if hot {
+        if glow > 0.01 {
             shapes.push(rect(
                 *b,
-                if kind == Button::Close {
-                    CLOSE_HOVER
-                } else {
-                    BUTTON_HOVER
-                },
+                fade(
+                    if kind == Button::Close {
+                        c.close_hover
+                    } else {
+                        c.button_hover
+                    },
+                    glow,
+                ),
             ));
         }
         let (cx, cy) = ((b[0] + b[2]) / 2., (b[1] + b[3]) / 2.);
@@ -307,7 +320,7 @@ pub fn draws(view: &View, white: usize, font_sheet: usize, widths: &[u8]) -> Vec
         let w = s.max(1.);
         match kind {
             Button::Minimize => {
-                shapes.push(rect([cx - h, cy + h - w, cx + h, cy + h], ICON));
+                shapes.push(rect([cx - h, cy + h - w, cx + h, cy + h], c.icon));
             }
             Button::Maximize if view.maximized && !l.minimized => {
                 let o = h * 0.45;
@@ -315,19 +328,19 @@ pub fn draws(view: &View, white: usize, font_sheet: usize, widths: &[u8]) -> Vec
                     &mut shapes,
                     [cx - h + o, cy - h, cx + h, cy + h - o],
                     w,
-                    ICON,
+                    c.icon,
                 );
                 outline(
                     &mut shapes,
                     [cx - h, cy - h + o, cx + h - o, cy + h],
                     w,
-                    ICON,
+                    c.icon,
                 );
             }
-            Button::Maximize => outline(&mut shapes, [cx - h, cy - h, cx + h, cy + h], w, ICON),
+            Button::Maximize => outline(&mut shapes, [cx - h, cy - h, cx + h, cy + h], w, c.icon),
             Button::Close => {
-                shapes.push(stroke([cx - h, cy - h], [cx + h, cy + h], w * 1.3, ICON));
-                shapes.push(stroke([cx - h, cy + h], [cx + h, cy - h], w * 1.3, ICON));
+                shapes.push(stroke([cx - h, cy - h], [cx + h, cy + h], w * 1.3, c.icon));
+                shapes.push(stroke([cx - h, cy + h], [cx + h, cy - h], w * 1.3, c.icon));
             }
         }
     }
@@ -345,31 +358,32 @@ pub fn draws(view: &View, white: usize, font_sheet: usize, widths: &[u8]) -> Vec
     shapes.extend(body_shapes);
     glyphs.extend(body_glyphs);
     // The right-click menu, over everything.
-    if let Some(c) = &view.context {
-        shapes.push(rect(c.rect, BORDER));
-        let r = c.rect;
+    if let Some(m) = &view.context {
+        let c = &view.colours;
+        shapes.push(rect(m.rect, c.border));
+        let r = m.rect;
         shapes.push(shade_down(
             [r[0] + 1., r[1] + 1., r[2] - 1., r[3] - 1.],
-            PANEL_TOP,
-            PANEL_BOTTOM,
+            c.panel_top,
+            c.panel_bottom,
         ));
-        for (i, item) in c.items.iter().enumerate() {
-            let y = r[1] + 2. + i as f32 * c.item_h;
-            if c.hover == Some(i) {
+        for (i, item) in m.items.iter().enumerate() {
+            let y = r[1] + 2. + i as f32 * m.item_h;
+            if m.hover == Some(i) {
                 shapes.push(shade_across(
-                    [r[0] + 2., y, r[2] - 2., y + c.item_h],
-                    CURSOR_LEFT,
-                    CURSOR_RIGHT,
+                    [r[0] + 2., y, r[2] - 2., y + m.item_h],
+                    c.cursor_left,
+                    c.cursor_right,
                 ));
             }
             say(
                 &mut glyphs,
                 item,
-                [r[0] + 8. * s, line(y, c.item_h, l.text)],
-                if c.hover == Some(i) {
-                    TEXT_CHOSEN
+                [r[0] + 8. * s, line(y, m.item_h, l.text)],
+                if m.hover == Some(i) {
+                    c.text_chosen
                 } else {
-                    TEXT
+                    c.text
                 },
                 l.text,
             );
@@ -420,25 +434,30 @@ fn draw_body(
     let l = &view.layout;
     let s = l.s;
     let (text, small) = (l.text, l.small);
+    let c = &view.colours;
 
     // The tabs down the side: a bar slides to the open one.
-    shapes.push(rect(l.side, fade(SIDE, view.opacity)));
+    shapes.push(rect(l.side, fade(c.side, view.opacity)));
     if !view.tabs.is_empty() {
         let at = view.tab_at.clamp(0., (view.tabs.len() - 1) as f32);
         let t0 = l.tab(0);
         let y = t0[1] + at * l.tab_h;
         let bar = [l.side[0], y, l.side[2], y + l.tab_h];
-        shapes.push(shade_across(bar, CURSOR_LEFT, CURSOR_RIGHT));
-        shapes.push(rect([bar[0], bar[1], bar[0] + 2. * s, bar[3]], CURSOR_EDGE));
+        shapes.push(shade_across(bar, c.cursor_left, c.cursor_right));
+        shapes.push(rect(
+            [bar[0], bar[1], bar[0] + 2. * s, bar[3]],
+            c.cursor_edge,
+        ));
         for (k, label) in view.tabs.iter().enumerate() {
             let r = l.tab(k);
-            if view.tab_hover == Some(k) && k != view.tab_open {
-                shapes.push(rect(r, HOVER));
+            let glow = view.tab_glow.get(k).copied().unwrap_or(0.);
+            if glow > 0.01 && k != view.tab_open {
+                shapes.push(rect(r, fade(c.hover, glow)));
             }
             let colour = if k == view.tab_open {
-                TEXT_CHOSEN
+                c.text_chosen
             } else {
-                TAB_DIM
+                blend(c.tab_dim, c.text, glow)
             };
             let size = fit(label, text, r[2] - r[0] - 10. * s);
             say(
@@ -466,7 +485,7 @@ fn draw_body(
                 bx1 - margin - width(&view.position, small),
                 line(l.head_y, head_h, small),
             ],
-            HINT,
+            c.hint,
             small,
         );
     }
@@ -483,14 +502,14 @@ fn draw_body(
                             x + w + 3. * s,
                             l.head_y + head_h - 1.,
                         ],
-                        fade(CURSOR_LEFT, 0.8),
+                        fade(c.cursor_left, 0.8),
                     ));
                 }
                 say(
                     glyphs,
                     label,
                     [x, line(l.head_y, head_h, small)],
-                    if k == *open { TEXT_CHOSEN } else { TAB_DIM },
+                    if k == *open { c.text_chosen } else { c.tab_dim },
                     small,
                 );
                 x += w + 9. * s;
@@ -500,7 +519,7 @@ fn draw_body(
             glyphs,
             &view.page_title,
             [bx0 + margin, line(l.head_y, head_h, text)],
-            SECTION,
+            c.section,
             fit(&view.page_title, text, room - position_w),
         ),
     }
@@ -510,13 +529,13 @@ fn draw_body(
     if let (Some(y), Some((search, prompt))) = (l.search_y, &view.search) {
         let h = l.info_y - y;
         let r = [bx0 + margin - 2. * s, y + 1., bx1 - margin, y + h - 1.];
-        shapes.push(rect(r, fade(SIDE, view.opacity)));
-        shapes.push(rect([r[0], r[3] - 1., r[2], r[3]], RULE));
+        shapes.push(rect(r, fade(c.side, view.opacity)));
+        shapes.push(rect([r[0], r[3] - 1., r[2], r[3]], c.rule));
         say(
             glyphs,
             search,
             [bx0 + margin + 2. * s, line(y, h, small)],
-            if *prompt { TEXT_DIM } else { SEARCH },
+            if *prompt { c.text_dim } else { c.notice },
             fit(search, small, room - 4. * s),
         );
     }
@@ -526,7 +545,7 @@ fn draw_body(
             glyphs,
             info,
             [bx0 + margin + sx, line(y, l.info_h, small)],
-            ink(INFO),
+            ink(c.info),
             fit(info, small, room),
         );
     }
@@ -536,38 +555,63 @@ fn draw_body(
     } else {
         l.list[2]
     };
+    // While the list eases to a scroll its rows sit off their places; a
+    // row past the list's ends fades out.
+    let shift = view.scroll_shift * l.row_h;
     let row_rect = |i: usize| {
         let r = l.row(i);
-        [r[0] + sx, r[1], list_right + sx, r[3]]
+        [r[0] + sx, r[1] + shift, list_right + sx, r[3] + shift]
     };
-    if let Some(i) = view.hover_row
-        && view.lines.get(i).is_some_and(|r| r.look != Look::Section)
-        && view.selected != Some(i)
-    {
+    let shown = |r: [f32; 4]| {
+        let over = (l.list[1] - r[1]).max(0.) + (r[3] - l.list[3]).max(0.);
+        (1. - over / l.row_h.max(1.)).clamp(0., 1.)
+    };
+    for (i, row) in view.lines.iter().enumerate() {
+        if row.look == Look::Section {
+            continue;
+        }
         let r = row_rect(i);
-        shapes.push(rect([r[0] + 2. * s, r[1], r[2] - 2. * s, r[3]], ink(HOVER)));
+        let r = [r[0] + 2. * s, r[1], r[2] - 2. * s, r[3]];
+        let seen = shown(r);
+        if row.hover > 0.01 && view.selected != Some(i) {
+            shapes.push(rect(r, ink(fade(c.hover, row.hover * seen))));
+        }
+        if row.flash > 0.01 {
+            shapes.push(rect(r, ink(fade(c.flash, row.flash * seen))));
+        }
     }
     if view.selected.is_some() {
-        let y = l.list[1] + view.cursor_at * l.row_h;
+        let y = l.list[1] + view.cursor_at * l.row_h + shift;
         let r = [
             l.list[0] + 2. * s + sx,
             y,
             list_right - 2. * s + sx,
             y + l.row_h,
         ];
-        let strength = if view.focused { 1. } else { 0.5 };
+        let strength = (if view.focused { 1. } else { 0.5 }) * shown(r);
+        // A slow pulse on the edge while the menu has the keys.
+        let pulse = if view.motion && view.focused {
+            0.65 + 0.35 * view.pulse
+        } else {
+            1.
+        };
         shapes.push(shade_across(
             r,
-            ink(fade(CURSOR_LEFT, strength)),
-            ink(fade(CURSOR_RIGHT, strength)),
+            ink(fade(c.cursor_left, strength)),
+            ink(fade(c.cursor_right, strength)),
         ));
         shapes.push(rect(
             [r[0], r[1], r[0] + 2. * s, r[3]],
-            ink(fade(CURSOR_EDGE, strength)),
+            ink(fade(c.cursor_edge, strength * pulse)),
         ));
     }
     for (i, row) in view.lines.iter().enumerate() {
         let r = row_rect(i);
+        let seen = shown(r);
+        if seen <= 0. {
+            continue;
+        }
+        let ink = |rgba: [f32; 4]| fade(ink(rgba), seen);
         let mid = (r[1] + r[3]) / 2.;
         if row.look == Look::Section {
             let size = small;
@@ -576,14 +620,14 @@ fn draw_body(
                 glyphs,
                 &row.label,
                 [x, line(r[1], l.row_h, size)],
-                ink(SECTION),
+                ink(c.section),
                 size,
             );
             let end = x + width(&row.label, size) + 5. * s;
             shapes.push(shade_across(
                 [end, mid, r[2] - 4. * s, mid + 1.],
-                ink(fade(SECTION, 0.45)),
-                ink(fade(SECTION, 0.)),
+                ink(fade(c.section, 0.45)),
+                ink(fade(c.section, 0.)),
             ));
             continue;
         }
@@ -594,11 +638,11 @@ fn draw_body(
             let b = l.star(r);
             let hot = hovered && view.hover_part == Some(RowPart::Star);
             let colour = if row.pinned {
-                PIN
+                c.pin
             } else if hot {
-                fade(PIN, 0.8)
+                fade(c.pin, 0.8)
             } else {
-                PIN_HINT
+                c.pin_hint
             };
             star(
                 shapes,
@@ -608,10 +652,10 @@ fn draw_body(
             );
         }
         let (label_colour, value_colour) = match (row.look, chosen) {
-            (Look::Disabled, _) => (TEXT_DIM, TEXT_DIM),
-            (Look::Info, _) => (TEXT, VALUE),
-            (_, false) => (TEXT, VALUE),
-            (_, true) => (TEXT_CHOSEN, TEXT_CHOSEN),
+            (Look::Disabled, _) => (c.text_dim, c.text_dim),
+            (Look::Info, _) => (c.text, c.value),
+            (_, false) => (c.text, c.value),
+            (_, true) => (c.text_chosen, c.text_chosen),
         };
         let label_x = l.label_x(r);
         let right = l.value_right(r);
@@ -634,11 +678,11 @@ fn draw_body(
             let hot = |part| hovered && view.hover_part == Some(part);
             let shade = |part| {
                 if hot(part) {
-                    MARK_HOT
+                    c.mark_hot
                 } else if chosen || hovered {
-                    MARK
+                    c.mark
                 } else {
-                    fade(MARK, 0.45)
+                    fade(c.mark, 0.45)
                 }
             };
             shapes.push(arrow(
@@ -656,23 +700,64 @@ fn draw_body(
                 ink(shade(RowPart::More)),
             ));
             a
+        } else if let Some(t) = row.toggle {
+            // A switch: the track fills with the accent and the knob slides.
+            let h = (l.row_h * 0.52).max(4.);
+            let w = h * 1.9;
+            let track = [right - w, mid - h / 2., right, mid + h / 2.];
+            let off = if row.look == Look::Disabled {
+                fade(c.track_off, 0.5)
+            } else {
+                c.track_off
+            };
+            shapes.push(rect(track, ink(blend(off, c.track_on, t))));
+            let inset = (h * 0.16).max(1.);
+            let k = h - inset * 2.;
+            let x = track[0] + inset + t * (w - inset * 2. - k);
+            shapes.push(rect(
+                [x, track[1] + inset, x + k, track[3] - inset],
+                ink(c.knob),
+            ));
+            right - w
         } else {
+            let mut value_x = right - value_w;
             if !row.value.is_empty() {
                 say(
                     glyphs,
                     &row.value,
-                    [right - value_w, line(r[1], l.row_h, text)],
+                    [value_x, line(r[1], l.row_h, text)],
                     ink(value_colour),
                     text,
                 );
             }
+            if let Some(rgb) = row.swatch {
+                let h = (l.row_h * 0.6).max(4.);
+                let x1 = value_x - 5. * s;
+                let b = [x1 - h, mid - h / 2., x1, mid + h / 2.];
+                outline(shapes, b, 1., ink(fade(c.mark, 0.9)));
+                shapes.push(rect(
+                    [b[0] + 1., b[1] + 1., b[2] - 1., b[3] - 1.],
+                    ink([rgb[0], rgb[1], rgb[2], 1.]),
+                ));
+                value_x = b[0];
+            }
             if row.opens {
                 let h = 3. * s;
                 let x = right + 2. * s;
-                shapes.push(stroke([x, mid - h], [x + h, mid], s, ink(fade(MARK, 0.8))));
-                shapes.push(stroke([x + h, mid], [x, mid + h], s, ink(fade(MARK, 0.8))));
+                shapes.push(stroke(
+                    [x, mid - h],
+                    [x + h, mid],
+                    s,
+                    ink(fade(c.mark, 0.8)),
+                ));
+                shapes.push(stroke(
+                    [x + h, mid],
+                    [x, mid + h],
+                    s,
+                    ink(fade(c.mark, 0.8)),
+                ));
             }
-            right - value_w
+            value_x
         };
         let room = value_left - 6. * s - label_x;
         say(
@@ -687,7 +772,7 @@ fn draw_body(
         let y = l.list[1] + i as f32 * l.row_h;
         shapes.push(rect(
             [l.list[0] + 2. * s, y - 1., list_right - 2. * s, y + 1.],
-            PIN,
+            c.pin,
         ));
     }
     // The scroll bar beside a list longer than the page.
@@ -695,10 +780,10 @@ fn draw_body(
         let (top, track) = (l.list[1], l.list[3] - l.list[1]);
         let x = l.list[2] - 5. * s;
         let w = 3. * s;
-        shapes.push(rect([x, top, x + w, top + track], fade(BORDER, 0.2)));
+        shapes.push(rect([x, top, x + w, top + track], fade(c.border, 0.2)));
         shapes.push(rect(
             [x, top + track * from, x + w, top + track * to],
-            BORDER,
+            c.border,
         ));
     }
     // The footer: the row's description (or a result), then the keys and
@@ -710,14 +795,14 @@ fn draw_body(
             bx1 - margin,
             l.foot_y - 2. * s + 1.,
         ],
-        RULE,
-        fade(RULE, 0.),
+        c.rule,
+        fade(c.rule, 0.),
     ));
     say(
         glyphs,
         &view.description,
         [bx0 + margin, line(l.foot_y, l.foot_h, small)],
-        if view.notice { SEARCH } else { DESCRIPTION },
+        if view.notice { c.notice } else { c.description },
         fit(&view.description, small, room),
     );
     let detail_w = if view.detail.is_empty() {
@@ -729,7 +814,7 @@ fn draw_body(
             glyphs,
             &view.detail,
             [bx1 - margin - w, line(l.hint_y, l.hint_h, size)],
-            VALUE,
+            c.value,
             size,
         );
         w + 8. * s
@@ -738,7 +823,7 @@ fn draw_body(
         glyphs,
         &view.hints,
         [bx0 + margin, line(l.hint_y, l.hint_h, small)],
-        HINT,
+        c.hint,
         fit(&view.hints, small, room - detail_w),
     );
 }
