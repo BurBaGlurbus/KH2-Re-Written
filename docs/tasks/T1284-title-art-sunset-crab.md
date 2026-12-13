@@ -29,6 +29,12 @@
   and the letters were off centre. `final_rewrite_banner` now cuts the
   picture to its lettered columns (210 pixels) first; the ornaments stay
   where the original's sit around "Final Mix" and the word is centred.
+- Second follow-up ("the left one still isnt close enough"): the text
+  picture holds a few near-invisible pixels (alpha 1 to 13) left of the
+  "R", so the cut still began 49 columns early. Columns below alpha 32 are
+  now left out (159 lettered columns), and each ornament moves, inward or
+  outward, so its point stops 3 empty columns from the letters, its line
+  stretched to keep its outer end.
 - Not changed: the line-drawing intro (replacements 3, 5, 6) still draws
   Sora and Roxas without the crab, so the crab appears when the colour
   picture fades in.

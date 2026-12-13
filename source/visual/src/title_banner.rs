@@ -106,6 +106,15 @@ const RIGHT_LINE: [usize; 2] = [467, 555];
 /// Where the text image's top row goes, and the banner's centre column.
 const TEXT_TOP: usize = 12;
 const CENTRE: usize = 313;
+/// The last column of the left ornament's point and the first of the right
+/// one's (alpha drawn), and the empty columns kept between them and the
+/// letters.
+const LEFT_TIP: usize = 204;
+const RIGHT_TIP: usize = 420;
+const PAD: usize = 3;
+/// Text columns whose strongest alpha is below this are stray pixels of the
+/// font rendering, not letters.
+const LETTER_ALPHA: u8 = 32;
 
 /// Rewrites the banner in place. False (and no change) for any other image
 /// size.
@@ -123,7 +132,7 @@ pub fn final_rewrite_banner(t: &mut Texture) -> Result<bool, image::ImageError> 
 
 /// The text picture cut to its columns that hold any letter.
 fn trim_columns(text: &image::RgbaImage) -> image::RgbaImage {
-    let used = |x: u32| (0..text.height()).any(|y| text.get_pixel(x, y)[3] != 0);
+    let used = |x: u32| (0..text.height()).any(|y| text.get_pixel(x, y)[3] >= LETTER_ALPHA);
     let (Some(first), Some(last)) = (
         (0..text.width()).find(|&x| used(x)),
         (0..text.width()).rev().find(|&x| used(x)),
@@ -135,12 +144,27 @@ fn trim_columns(text: &image::RgbaImage) -> image::RgbaImage {
 
 fn compose_banner(t: &mut Texture, text: &[u8], text_size: [u32; 2]) -> bool {
     let [tw, th] = text_size.map(|v| v as usize);
-    let gap = RIGHT_ORNAMENT[0] - LEFT_ORNAMENT[1];
-    let shift = tw.saturating_sub(gap).div_ceil(2);
-    let fits = shift < LEFT_LINE[1] - LEFT_LINE[0] - 8
-        && shift < RIGHT_LINE[1] - RIGHT_LINE[0] - 8
-        && TEXT_TOP + th <= BAND_ROWS.end;
-    if t.size != LOGO_SIZE || t.rgba.len() != 1024 * 1024 * 4 || !fits {
+    // Each ornament moves (inward or outward) so its point stops `PAD`
+    // empty columns from the letters; its line stretches or squeezes to
+    // keep its outer end.
+    let left = CENTRE - tw / 2;
+    let right = left + tw;
+    let Some(left_move) = (left as isize - PAD as isize - 1).checked_sub(LEFT_TIP as isize) else {
+        return false;
+    };
+    let right_move = RIGHT_TIP as isize - (right + PAD) as isize;
+    let fits = |line: [usize; 2], moved: isize| {
+        let len = line[1] as isize - line[0] as isize + moved;
+        len > 8
+    };
+    if t.size != LOGO_SIZE
+        || t.rgba.len() != 1024 * 1024 * 4
+        || !fits(LEFT_LINE, left_move)
+        || !fits(RIGHT_LINE, right_move)
+        || TEXT_TOP + th > BAND_ROWS.end
+        || LEFT_ORNAMENT[1] as isize + left_move > left as isize
+        || RIGHT_ORNAMENT[0] as isize - right_move < right as isize
+    {
         return false;
     }
     let width = LOGO_SIZE[0] as usize;
@@ -154,32 +178,29 @@ fn compose_banner(t: &mut Texture, text: &[u8], text_size: [u32; 2]) -> bool {
     for y in BAND_ROWS {
         t.rgba[at(BAND_COLS.start, y)..at(BAND_COLS.end, y)].fill(0);
     }
-    // Lines: squeezed by `shift` columns (nearest column), keeping their
-    // outer ends.
+    // Lines: stretched or squeezed to their new inner ends (nearest column),
+    // keeping their outer ends.
     let [l0, l1] = LEFT_LINE;
-    for x in l0..l1 - shift {
-        copy_column(
-            l0 + (x - l0) * (l1 - l0) / (l1 - shift - l0),
-            x,
-            &mut t.rgba,
-        );
+    let l_end = (l1 as isize + left_move) as usize;
+    for x in l0..l_end {
+        copy_column(l0 + (x - l0) * (l1 - l0) / (l_end - l0), x, &mut t.rgba);
     }
     let [r0, r1] = RIGHT_LINE;
-    for x in r0 + shift..r1 {
+    let r_start = (r0 as isize - right_move) as usize;
+    for x in r_start..r1 {
         copy_column(
-            r0 + (x - r0 - shift) * (r1 - r0) / (r1 - r0 - shift),
+            r0 + (x - r_start) * (r1 - r0) / (r1 - r_start),
             x,
             &mut t.rgba,
         );
     }
     for x in LEFT_ORNAMENT[0]..LEFT_ORNAMENT[1] {
-        copy_column(x, x - shift, &mut t.rgba);
+        copy_column(x, (x as isize + left_move) as usize, &mut t.rgba);
     }
     for x in RIGHT_ORNAMENT[0]..RIGHT_ORNAMENT[1] {
-        copy_column(x, x + shift, &mut t.rgba);
+        copy_column(x, (x as isize - right_move) as usize, &mut t.rgba);
     }
     // The text over the cleared middle.
-    let left = CENTRE - tw / 2;
     for y in 0..th {
         for x in 0..tw {
             let s = (y * tw + x) * 4;
