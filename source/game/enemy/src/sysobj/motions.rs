@@ -96,6 +96,27 @@ impl Sysobj {
         }
     }
 
+    /// FUN_1403cd810 / FUN_1403cc9b0: show or hide every mesh group whose
+    /// part number is `part` (-1: every group). A part past 31 matches no
+    /// group (the number is 5 bits).
+    pub fn show_part(&mut self, part: u32, shown: bool) {
+        let mask = match part {
+            u32::MAX => u32::MAX,
+            0..32 => 1 << part,
+            _ => 0,
+        };
+        if shown {
+            self.hidden_parts &= !mask;
+        } else {
+            self.hidden_parts |= mask;
+        }
+    }
+
+    /// Mesh group part `part` is hidden (`obj_hide_part`).
+    pub fn part_hidden(&self, part: u8) -> bool {
+        self.hidden_parts >> (part & 31) & 1 != 0
+    }
+
     /// The stealth colour of a part drawn as stealth, as multipliers
     /// (0x80 = 1.0), or `None`. FUN_1401d1730 draws such a group without its
     /// texture: the frame under it at its own screen place, coloured by the

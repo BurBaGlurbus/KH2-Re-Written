@@ -278,6 +278,13 @@ impl Brain {
             _ => (1., false),
         }
     }
+    /// Mesh group `group`'s part is hidden (`obj_hide_part`).
+    pub fn part_hidden(&self, group: u8) -> bool {
+        match self {
+            Self::Script(a) => a.part_hidden(group),
+            _ => false,
+        }
+    }
     /// The part colour of mesh group `group` (`obj_set_parts_color`, frame
     /// events 0x1a and 0x1b).
     pub fn part_tint(&self, group: u8) -> [f32; 4] {

@@ -7,12 +7,17 @@
 //!
 //! The rewrite keeps the gun a room actor that runs that script, and Sora
 //! stands hidden in it:
-//! - ACTION_NMGUN (FUN_140424440) turns it by the stick: +0xe28 times the
-//!   stick's sideways share a frame, held within +0xe2c. [I] The limit is
-//!   taken about the heading the set gave it (the scene's yaw 0 here), and
-//!   the stick's share is its own x, not the camera-turned request the exe
-//!   reads (+0x10). The turn about X (+0xe30 / +0xe34) is 0 for F_NM180 and
-//!   is not modelled.
+//! - ACTION_NMGUN (FUN_140424440, action 0x1c that the class's init
+//!   FUN_140403e80 sets, with the turn zeroed) turns it by the move request
+//!   while that has a speed (+0x1c): +0xe28 times the request's world X
+//!   (+0x10) a frame, held within +0xe2c. The request is the stick turned
+//!   by the camera and made unit length (FUN_1403a8fa0's default branch,
+//!   FUN_1403a7fb0), so any tilt turns at the full rate, and with the
+//!   camera behind the gun a push ahead turns it too once it faces off
+//!   centre. [I] The limit is taken about the heading the set gave it (the
+//!   scene's yaw 0 here). The turn about X (+0xe30 = 1 degree a frame,
+//!   +0xe34 = 15 degrees) reads the request's +0x14, which FUN_1403a7fb0
+//!   always zeroes: the gun never tilts.
 //! - FUN_140403f10 clears the deck and puts command 0x19b (fire) on its one
 //!   row (+6 = 4), greyed (+5 = 5) while a mission runs and its count 1, the
 //!   shots left, is below 1 (FUN_1403fb640). While that count warns (+0x18
@@ -23,10 +28,17 @@
 //!   count 1 back at its first value (FUN_1403fb950(1)). Decide fires once
 //!   the last motion has ended and does nothing on the greyed row; the
 //!   reload goes through the room's reaction slot ([`offer`],
-//!   [`reload_taken`]). [Not built] The deck's row is not drawn, and the
-//!   gun's two effects (0xc loaded, 0xd empty, bound to it,
-//!   FUN_1403b6670) and the show/hide calls that go with them
-//!   (FUN_1403cd810, FUN_1403cc9b0).
+//!   [`reload_taken`]).
+//! - The same routine keeps one of the gun's own effects going, bound to it
+//!   (FUN_1403b6670(gun, id, 1, 0)): 0xd while a mission runs with no shots
+//!   left, otherwise 0xc. Starting one ends the other (FUN_1402be8f0, its
+//!   loop ends). With it, part 1 of the model shows and part 2 hides when
+//!   empty, and the other way round when loaded (FUN_1403cd810 /
+//!   FUN_1403cc9b0 take the part, `Sysobj::show_part`).
+//! - [Not built] The deck's row is not drawn. The init (FUN_140403e80)
+//!   gives the command menu mode 10 on the gun's own `comd` image and
+//!   sequence (FUN_1403db140(gun, 10), BAR types 0x18 / 0x19 of its
+//!   archive); that mode's drawing was not traced.
 //! - NM10_MS203's count 0 (to 100) is what the presents fill; its count 1
 //!   (30, warning at 5) is the gun's shots.
 //! - The camera looks from +0xe18 at +0xe08 in the gun's own frame. [I]
@@ -48,6 +60,12 @@ const RELOAD_MOTION: usize = 0xa1;
 const SHOTS: i32 = 1;
 /// The motion the gun stands in between shots.
 const IDLE_MOTION: usize = 0;
+/// FUN_140403f10: the gun's own effects, loaded (+0xe38) and empty (+0xe40).
+const LOADED_EFFECT: u16 = 0xc;
+const EMPTY_EFFECT: u16 = 0xd;
+/// The model part shown while loaded / while empty.
+const LOADED_PART: u32 = 2;
+const EMPTY_PART: u32 = 1;
 /// FUN_140403f10's offer on the command manager's record 1.
 pub const RELOAD: u16 = 0x19c;
 /// The owner the room's record-1 offers name for the gun's reload.
@@ -101,6 +119,9 @@ pub struct NmGun {
     /// The camera this module put in the rig, to take back out.
     camera: bool,
     shots: u32,
+    /// The effect handles of +0xe38 (loaded) and +0xe40 (empty).
+    loaded: Option<u32>,
+    empty: Option<u32>,
 }
 
 /// Runs after Sora's move (`RoomSet::SoraMove`): the gun turns and fires,
@@ -139,6 +160,9 @@ pub fn tick(
         }
         OFFERED.store(false, Ordering::Relaxed);
         TAKEN.store(false, Ordering::Relaxed);
+        // Its effects went with it.
+        gun.loaded = None;
+        gun.empty = None;
         if std::mem::take(&mut gun.camera) {
             rig.extra_view = None;
         }
@@ -175,13 +199,23 @@ pub fn tick(
             (x, (tick - from).is_multiple_of(every))
         }
         _ => {
+            // FUN_1403a7fb0: the stick (up ahead) on the camera's ground
+            // plane, unit length. The camera looks along the gun's heading,
+            // so the scene direction is right * x + ahead * y with ahead =
+            // (sin, 0, cos) and right = (-cos, 0, sin) of the scene yaw; the
+            // engine's X is the scene's negated.
             let [x, y, magnitude] = controller::analog(game.input_queues.pad_data.left);
-            let x = Vec2::new(x, -y).normalize_or_zero().x * magnitude;
-            (x, game.input_queues.decide_now)
+            let s = if magnitude > 0. {
+                Vec2::new(x, -y).normalize_or_zero()
+            } else {
+                Vec2::ZERO
+            };
+            let (sin, cos) = brain.yaw().sin_cos();
+            (s.x * cos - s.y * sin, game.input_queues.decide_now)
         }
     };
-    // FUN_140424440: the scene's heading is pi less the engine's, so the
-    // engine's turn to the right lowers it.
+    // FUN_140424440: the scene's heading is the engine's negated (the
+    // camera's frame below), so the engine's turn by +X lowers it.
     if stick != 0. {
         let [turn, limit, ..] = cannon.turn;
         let yaw = (brain.yaw() - turn * stick).clamp(-limit, limit);
@@ -209,6 +243,28 @@ pub fn tick(
         );
     }
     let empty = left.is_some_and(|c| c.value < 1);
+    // FUN_140403f10: one effect at a time, and the model part to match.
+    let (start, end, show, hide) = if empty {
+        (EMPTY_EFFECT, gun.loaded.take(), EMPTY_PART, LOADED_PART)
+    } else {
+        (LOADED_EFFECT, gun.empty.take(), LOADED_PART, EMPTY_PART)
+    };
+    let slot = if empty {
+        &mut gun.empty
+    } else {
+        &mut gun.loaded
+    };
+    if slot.is_none() {
+        let handle = brain.start_effect(start);
+        *slot = Some(handle);
+        game.event(serde_json::json!({"event":"nm_gun_effect","tick":tick,
+            "effect":start,"handle":handle,"ended":end,"empty":empty}));
+    }
+    if let Some(h) = end {
+        brain.end_effect(h);
+    }
+    brain.show_part(show, true);
+    brain.show_part(hide, false);
     // [Tour aid] The tour's Decide reloads an empty gun itself, as before.
     let tour_reload = tour.is_some() && fire && empty && idle;
     if taken || tour_reload {

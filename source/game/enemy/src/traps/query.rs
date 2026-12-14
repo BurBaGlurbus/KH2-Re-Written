@@ -474,18 +474,22 @@ fn is_attach(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(
     Ok(())
 }
 
-/// 1:109 FUN_14042fd40 -> FUN_1403cc9b0 -> FUN_1401a7cf0: hide the model (the
-/// part argument is ignored by the routines).
+/// 1:109 FUN_14042fd40 -> FUN_1403cc9b0 -> FUN_1401a7cf0: hide the mesh
+/// groups of part `args[1]` (-1: all). The part goes through in EDX to the
+/// model's slot +0x78 (FUN_1401c26a0 for a skinned model).
 fn hide_part(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
-    ctx.object(id)?.sys.model_hidden = true;
+    let part = args[1].as_int() as u32;
+    ctx.object(id)?.sys.show_part(part, false);
     Ok(())
 }
 
-/// 1:108 FUN_14042fd10 -> FUN_1403cd810 -> FUN_1401a8a90: show the model.
+/// 1:108 FUN_14042fd10 -> FUN_1403cd810 -> FUN_1401a8a90: show them again
+/// (slot +0x70, FUN_1401c2a30).
 fn show_part(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
-    ctx.object(id)?.sys.model_hidden = false;
+    let part = args[1].as_int() as u32;
+    ctx.object(id)?.sys.show_part(part, true);
     Ok(())
 }
 

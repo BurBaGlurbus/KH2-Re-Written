@@ -949,7 +949,7 @@ pub fn made_fighter(o: &Object) -> Option<MadeFighter> {
         tick: o.sys.motion.tick,
         blending: o.sys.motion.blend_weight().is_some(),
         alpha: o.sys.fade.value,
-        hidden: o.sys.hidden || o.sys.model_hidden,
+        hidden: o.sys.hidden || o.sys.hidden_parts == u32::MAX,
     })
 }
 
@@ -3213,7 +3213,43 @@ impl ScriptBrain {
     /// See [`super::enemy_battle::Brain::shown`].
     pub fn shown(&self) -> (f32, bool) {
         let s = &self.object.sys;
-        (s.fade.value, s.hidden || s.model_hidden)
+        (s.fade.value, s.hidden || s.hidden_parts == u32::MAX)
+    }
+    /// See [`super::enemy_battle::Brain::part_hidden`].
+    pub fn part_hidden(&self, group: u8) -> bool {
+        self.object.sys.part_hidden(group)
+    }
+    /// FUN_1403cd810 / FUN_1403cc9b0 from the object's player class
+    /// (`nm_gun`): show or hide part `part` (-1: all).
+    pub fn show_part(&mut self, part: u32, shown: bool) {
+        self.object.sys.show_part(part, shown);
+    }
+    /// FUN_1403b6670(obj, id, 1, 0) from the object's player class
+    /// (`nm_gun`): element `id` of the object's own effect list, bound to
+    /// it. The handle names it to [`Self::end_effect`]; the start is played
+    /// with the brain's next events.
+    pub fn start_effect(&mut self, id: u16) -> u32 {
+        let handle = self.world.next_effect_handle();
+        self.world.events.push(enemy::world::Event::EffectStart {
+            object: self.object.id,
+            effect: i32::from(id),
+            arguments: [1, 0],
+            handle,
+            position: None,
+            bound: true,
+            other: None,
+        });
+        handle
+    }
+    /// FUN_1402be8f0 on an effect [`Self::start_effect`] made: its loop
+    /// ends and it is marked done (+0xc bit 0), as script trap 0:85.
+    pub fn end_effect(&mut self, handle: u32) {
+        self.world.events.push(enemy::world::Event::EffectCommand {
+            trap: 85,
+            handle,
+            words: [0; 2],
+            vector: None,
+        });
     }
     /// The object's fade (+0xa08): its alpha and whether it is falling.
     pub fn fade(&self) -> (f32, bool) {

@@ -1735,24 +1735,25 @@ pub fn present(
         // again once the fades have run out. A group `obj_set_stealth` marked
         // is drawn only as stealth, and not while its part is fully faded
         // (FUN_1401d1730's part-alpha test).
-        let (shown, stealth) =
-            gallery
-                .actors
-                .iter()
-                .find(|a| a.id == part.actor)
-                .map_or(([1.; 4], None), |a| {
-                    let Some(b) = a.battle.as_ref() else {
-                        return ([1., 1., 1., a.made_shown.0], None);
-                    };
-                    let group = a.kind.model.parts[part.ordinal].mesh_group;
-                    let [r, g, b2, t] = b.brain.part_tint(group);
-                    (
-                        [r, g, b2, t * b.brain.shown().0],
-                        b.brain.stealth_tint(group),
-                    )
-                });
+        // A part `obj_hide_part` hid is not drawn.
+        let (shown, stealth, part_hidden) = gallery
+            .actors
+            .iter()
+            .find(|a| a.id == part.actor)
+            .map_or(([1.; 4], None, false), |a| {
+                let Some(b) = a.battle.as_ref() else {
+                    return ([1., 1., 1., a.made_shown.0], None, false);
+                };
+                let group = a.kind.model.parts[part.ordinal].mesh_group;
+                let [r, g, b2, t] = b.brain.part_tint(group);
+                (
+                    [r, g, b2, t * b.brain.shown().0],
+                    b.brain.stealth_tint(group),
+                    b.brain.part_hidden(group),
+                )
+            });
         let stealth = stealth.map_or(Vec4::ZERO, |[r, g, b]| Vec4::new(r, g, b, 1.));
-        visibility.set_if_neq(if stealth.w > 0. && shown[3] <= 0. {
+        visibility.set_if_neq(if part_hidden || (stealth.w > 0. && shown[3] <= 0.) {
             Visibility::Hidden
         } else {
             model_visibility

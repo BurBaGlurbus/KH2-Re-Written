@@ -667,9 +667,12 @@ pub struct Sysobj {
     /// FUN_1403cbfc0: +0x124 bit 6, +0x8c8 bit 12): the object does not
     /// move by itself; its host places it from the camera (Stitch).
     pub camera_space: bool,
-    /// FUN_1401a7cf0 / FUN_1401a8a90: the model is hidden (`obj_hide_part`
-    /// and `obj_show_part` take a part but the routines ignore it).
-    pub model_hidden: bool,
+    /// FUN_1401a7cf0 / FUN_1401a8a90 (`obj_hide_part` / `obj_show_part`):
+    /// the mesh parts hidden, a bit per part number. The model's slots
+    /// +0x78 / +0x70 (kn::ModelSKL FUN_1401c26a0 / FUN_1401c2a30) clear or
+    /// set the draw flags of every group whose part (`word >> 6 & 0x1f`) is
+    /// the argument, or of every group for -1.
+    pub hidden_parts: u32,
     /// FUN_1401a87a0 / FUN_1401a8570: the model's texture animation plays.
     pub texture_animation: bool,
     /// +0xaa4: the texture fade (`obj_tex_fade_start`).
@@ -1040,7 +1043,7 @@ impl Sysobj {
             limit_stand: None,
             limit_idle: None,
             attack_hit: false,
-            model_hidden: false,
+            hidden_parts: 0,
             texture_animation: false,
             tex_fade: Fade::default(),
             route: None,
