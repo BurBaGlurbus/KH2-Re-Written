@@ -1950,6 +1950,7 @@ pub fn tick(
                 .map(|_| (game.sora.vitals.hp, game.sora.vitals.target.max_hp));
             a.facts.player_mp = Some((game.sora.player.mp.cur, game.sora.player.mp.max));
             a.facts.player_level = game.sora.vitals.level;
+            a.facts.player_part = game.drive.as_ref().map(|d| d.shown_character());
             a.facts.can_capture_form = super::capture_form::can_capture(&game);
             a.facts.player_form = super::capture_form::player_form(&game);
             a.facts.lock_range = gallery.lock_range;

@@ -184,10 +184,16 @@ fn search_by_serial(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> R
 }
 
 /// 1:210 FUN_14042de30 -> FUN_1403b4180: the object whose entry part id
-/// (+0x4c) equals the argument.
+/// (+0x4c) equals the argument. The player object heads the engine's list,
+/// so his id finds him first (Zexion's capture orb, B_EX410, finds its
+/// target by the id his maker read off Sora).
 fn search_by_part(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let part = args[1].value;
-    let mut found = ctx.search(|o| u32::from(o.sys.entry_part) == part);
+    let mut found = if u32::from(ctx.env.player_part()) == part {
+        Some(crate::world::PLAYER_OBJECT)
+    } else {
+        ctx.search(|o| u32::from(o.sys.entry_part) == part)
+    };
     // The host's party member is in the engine's list too.
     if found.is_none()
         && let Some((at, yaw, character)) = ctx.env.partner()

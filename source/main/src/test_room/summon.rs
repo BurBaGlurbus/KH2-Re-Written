@@ -955,6 +955,7 @@ pub fn tick(
                 .map(|_| (game.sora.vitals.hp, game.sora.vitals.target.max_hp)),
             player_mp: Some((game.sora.player.mp.cur, game.sora.player.mp.max)),
             player_level: game.sora.vitals.level,
+            player_part: game.drive.as_ref().map(|d| d.shown_character()),
             can_capture_form: super::capture_form::can_capture(game),
             player_form: super::capture_form::player_form(game),
             player_velocity: velocity,

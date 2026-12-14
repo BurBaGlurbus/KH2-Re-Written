@@ -251,6 +251,9 @@ pub struct HostFacts {
     pub player_mp: Option<(i32, i32)>,
     /// Sora's level (his sheet's status record, `sheet_level`).
     pub player_level: u8,
+    /// The player object's character id (its entry's +0x4c); Sora's (1)
+    /// when the host has none.
+    pub player_part: Option<u16>,
     /// `player_can_capture_form` (1:355, FUN_14040ccd0); see
     /// `super::capture_form::can_capture`.
     pub can_capture_form: bool,
@@ -387,6 +390,9 @@ impl Env for BrainEnv<'_> {
     }
     fn player_hp(&self) -> Option<(i32, i32)> {
         self.facts.player_hp
+    }
+    fn player_part(&self) -> u16 {
+        self.facts.player_part.unwrap_or(1)
     }
     fn player_zone_tag(&self) -> Option<u32> {
         self.facts.player_zone
@@ -1078,6 +1084,10 @@ pub struct ScriptBrain {
     /// What the script did to Sora: the motions of its set it captured him
     /// into (slot, blend), and the motions it queued behind them.
     pub sora_captures: Vec<(i32, f32)>,
+    /// Captures of Sora by an object the script made (its entry, slot,
+    /// blend): the slot is of that object's own set, not this one's
+    /// (Zexion's orb, B_EX410, holds him in its slot 255).
+    made_captures: Vec<(u32, i32, f32)>,
     /// The slot this script last captured Sora into and the ticks it has
     /// played (`capture_script_events`).
     sora_capture_clock: Option<(i32, u32)>,
@@ -1551,6 +1561,12 @@ impl ScriptBrain {
         std::mem::take(&mut self.sora_captures)
     }
 
+    /// This tick's captures of Sora by the objects the script made, with
+    /// each captor's entry (see [`Self::take_sora_captures`]).
+    pub fn take_made_captures(&mut self) -> Vec<(u32, i32, f32)> {
+        std::mem::take(&mut self.made_captures)
+    }
+
     /// `command_cage_on` holds (DAT_142a11404 = 2).
     pub fn command_cage(&self) -> bool {
         self.world.command_cage
@@ -1641,6 +1657,7 @@ impl ScriptBrain {
             fx: BrainFx::default(),
             signals: Vec::new(),
             sora_captures: Vec::new(),
+            made_captures: Vec::new(),
             sora_capture_clock: None,
             sora_pushed: Vec::new(),
             sora_falls: Vec::new(),
@@ -2968,6 +2985,23 @@ impl ScriptBrain {
                 Event::MotionCapture { victim, .. }
                     if victim == PLAYER_OBJECT && self.limit.is_some() => {}
                 // A boss captures Sora into a motion of its own set.
+                Event::MotionCapture {
+                    captor,
+                    victim,
+                    motion,
+                    blend,
+                } if victim == PLAYER_OBJECT
+                    && captor != self.object.id
+                    && let Some(entry) = self
+                        .world
+                        .objects
+                        .get(captor as usize)
+                        .and_then(|o| o.as_deref())
+                        .map(|o| o.sys.entry_id)
+                        .filter(|&e| e != self.object.sys.entry_id) =>
+                {
+                    self.made_captures.push((entry, motion, blend));
+                }
                 Event::MotionCapture {
                     victim,
                     motion,

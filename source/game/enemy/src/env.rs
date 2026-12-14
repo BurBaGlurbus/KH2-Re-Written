@@ -456,6 +456,12 @@ pub trait Env {
     fn player_velocity(&self) -> Vec3 {
         [0.; 3]
     }
+    /// The player object's character id (`obj_part` on him: his entry's
+    /// +0x4c, FUN_1403b5b20): 1 for Sora in every form and outfit, 14 for
+    /// Roxas.
+    fn player_part(&self) -> u16 {
+        1
+    }
     /// Sora's sheet HP and maximum HP.
     fn player_hp(&self) -> Option<(i32, i32)> {
         None

@@ -612,6 +612,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
             }
         }
         let captures = a.take_sora_captures();
+        let made_captures = a.take_made_captures();
         let pushed = std::mem::take(&mut a.sora_pushed);
         let presentations = std::mem::take(&mut a.presentations);
         match a.command_image.take() {
@@ -659,12 +660,17 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         }
         // FUN_1403aabe0's signals go to the mission's trigger 10.
         game.world_signals.mission_signals.append(&mut a.signals);
-        if !captures.is_empty() {
+        if !captures.is_empty() || !made_captures.is_empty() {
             // The partner (+0x2b0) the search offers range 25's command for
             // is the object holding Sora's capture: FUN_1403c6cc0 →
             // FUN_1403c65e0 writes it from the captor. Its trigger 11 takes
             // the command (M_EX770's handles 27 and 28).
             game.reaction.captor = Some(actor.id as u32);
+        }
+        // A made object's capture plays a slot of its own set (FUN_1403c65e0
+        // reads the captor's).
+        for (entry, slot, blend) in made_captures {
+            play_on_sora(game, entry, &[(slot, blend)], &[]);
         }
         play_on_sora(game, object, &captures, &pushed);
         // `sysobj_motion_start` on Sora (1:11): his own set's slot

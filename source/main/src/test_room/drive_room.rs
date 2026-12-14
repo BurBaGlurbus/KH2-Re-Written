@@ -1600,6 +1600,14 @@ impl DriveRt {
             .map_or(1, |o| o.weapon_joint)
     }
 
+    /// The character id of the player object on screen (its entry's +0x4c,
+    /// FUN_1403b5b20): 1 for Sora and his forms, 14 Roxas.
+    pub fn shown_character(&self) -> u16 {
+        self.src
+            .kit_object(self.shown, self.outfit)
+            .map_or(1, |o| o.character)
+    }
+
     /// FUN_1403a7cb0's class of the player object on screen, and its kind
     /// (obj+0xde0: the class's own, or for `YS::SORA` the entry's +0x57).
     pub fn player_class(&self) -> (player::player_class::Class, u32) {

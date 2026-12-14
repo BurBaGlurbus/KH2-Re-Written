@@ -2547,6 +2547,9 @@ impl Ctx<'_> {
                     proxy.sys.yaw = self.env.player_yaw();
                 }
             }
+            // His entry's character id: Zexion's capture takes only 1..3
+            // (B_EX370's target check before it makes the capture object).
+            proxy.sys.entry_part = self.env.player_part();
             // Sora's sheet as scripts read it (`sheet_hp`, `sheet_hp_rate`).
             if let Some((hp, max)) = self.env.player_hp() {
                 proxy.sys.hp = hp;
