@@ -124,6 +124,9 @@ pub struct Commands {
     /// +0x26: each command's use counter (0: none).
     pub counters: HashMap<u16, u16>,
     pub names: HashMap<u16, Vec<u8>>,
+    /// The message of each command whose name is not in the system text
+    /// (a world's own, as the wrapping gun's 0x19b in nm's).
+    pub unnamed: HashMap<u16, u32>,
     pub autos: HashMap<u16, AutoRecord>,
 }
 
@@ -171,10 +174,16 @@ pub fn load(
     let named: Vec<&data::command_table::Command> = table.iter().filter(|c| c.name != 0).collect();
     let ids: Vec<u32> = named.iter().map(|c| c.name).collect();
     let texts = names(&ids)?;
+    let mut unnamed = HashMap::new();
     let names = named
         .iter()
         .zip(texts)
-        .filter_map(|(c, t)| Some((c.id, t?)))
+        .filter_map(|(c, t)| {
+            if t.is_none() {
+                unnamed.insert(c.id, c.name);
+            }
+            Some((c.id, t?))
+        })
         .collect();
     let mut autos = HashMap::new();
     if let Ok(items) = bar_entry(system, b"item") {
@@ -212,6 +221,7 @@ pub fn load(
         rows,
         counters,
         names,
+        unnamed,
         autos,
     })
 }

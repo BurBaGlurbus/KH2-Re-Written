@@ -293,7 +293,8 @@ fn command_menu(
             .flatten();
         // The top deck's rows as they were when the limit took the menu; they
         // come back when it ends.
-        if limit_running || enemy_deck.is_some() || mickey_deck::on(game) {
+        if limit_running || enemy_deck.is_some() || mickey_deck::on(game) || super::nm_gun::riding()
+        {
             if game.limits.deck_saved.is_none() {
                 game.limits.deck_saved = Some((m.menu.items.clone(), m.menu.opens.clone()));
             }
@@ -427,7 +428,9 @@ fn command_menu(
             .as_ref()
             .and_then(|r| r.special_deck())
             .or_else(|| summon::special_deck(game))
-            .or_else(|| mickey_deck::rows(game));
+            .or_else(|| mickey_deck::rows(game))
+            // The wrapping gun's one row (FUN_140403f10, nm_gun.rs).
+            .or_else(super::nm_gun::rows);
         if let Some(rows) = special {
             let deck = game.limits.second_deck.as_ref();
             let items: Vec<Item> = rows
@@ -436,11 +439,12 @@ fn command_menu(
                     label: deck
                         .and_then(|d| d.names.get(&cmd).cloned())
                         .or_else(|| mickey_deck::name(game, cmd))
+                        .or_else(|| super::nm_gun::name(game, cmd))
                         .unwrap_or_default(),
                     icon: deck
                         .and_then(|d| d.commands.get(&cmd))
                         .map_or(1, |c| c.icon),
-                    colour: 0,
+                    colour: super::nm_gun::row_colour(cmd),
                 })
                 .collect();
             let n = rows.len();
@@ -454,8 +458,11 @@ fn command_menu(
             m.menu.overridden = [false; 8];
             records = [None; 8];
             let base = mickey_deck::record_base(game);
-            for (k, r) in records.iter_mut().take(n).enumerate() {
-                *r = Some(base + k);
+            // The gun runs its own row on Decide (nm_gun::tick); no record.
+            if !super::nm_gun::riding() {
+                for (k, r) in records.iter_mut().take(n).enumerate() {
+                    *r = Some(base + k);
+                }
             }
             // FUN_1403b19b0's overrides on his rows (mickey_deck.rs): an
             // Attack-kind row takes record 0's command, Limit record 2's.
@@ -563,6 +570,7 @@ fn command_menu(
             && !limit_running
             && enemy_deck.is_none()
             && enemy_rows.is_none()
+            && !super::nm_gun::riding()
             && m.menu.rows().first().is_some_and(|i| i.icon == 1);
         // A row a limit's command took runs that command, not the row's own.
         let mut took_offer = false;

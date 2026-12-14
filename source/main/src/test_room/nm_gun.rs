@@ -35,10 +35,14 @@
 //!   loop ends). With it, part 1 of the model shows and part 2 hides when
 //!   empty, and the other way round when loaded (FUN_1403cd810 /
 //!   FUN_1403cc9b0 take the part, `Sysobj::show_part`).
-//! - [Not built] The deck's row is not drawn. The init (FUN_140403e80)
-//!   gives the command menu mode 10 on the gun's own `comd` image and
-//!   sequence (FUN_1403db140(gun, 10), BAR types 0x18 / 0x19 of its
-//!   archive); that mode's drawing was not traced.
+//! - The deck: FUN_140403f10's one fire row replaces the deck's
+//!   ([`rows`]), grey while empty. [Not built] The init (FUN_140403e80)
+//!   also hangs the gun archive's own `comd` image and sequence on the
+//!   command menu (FUN_1403db140(gun, 10), BAR types 0x18 / 0x19; sheet
+//!   mode 10 is PLAYER_COMMAND +0xab0, for which FUN_1404060e0 builds no
+//!   rows). That sequence has 23 groups, too few for the room's normal deck
+//!   path (it indexes past them), so the art stays the menu's own until the
+//!   path mode 10 draws with is traced.
 //! - NM10_MS203's count 0 (to 100) is what the presents fill; its count 1
 //!   (30, warning at 5) is the gun's shots.
 //! - The camera looks from +0xe18 at +0xe08 in the gun's own frame. [I]
@@ -46,6 +50,7 @@
 //!   lower and behind, the first above and ahead); the camera class that
 //!   reads them was not traced.
 use super::enemy_gallery::EnemyGallery;
+use super::room_area::AreaRes;
 use super::room_state::{CameraRig, Game, SoraRoot};
 use bevy::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -72,6 +77,44 @@ pub const RELOAD: u16 = 0x19c;
 pub const OWNER: u32 = 0xffff_0800;
 
 static RIDING: AtomicBool = AtomicBool::new(false);
+/// The fire row is greyed (+5 = 5): a mission runs with no shots left.
+static EMPTY: AtomicBool = AtomicBool::new(false);
+/// FUN_140403f10's row: command 0x19b, selector +6 = 4.
+const FIRE: u16 = 0x19b;
+const FIRE_SELECTOR: u16 = 4;
+/// The greyed row's colour index (deck row +5).
+const GREYED: usize = 5;
+
+/// FUN_140403f10 clears the main deck (FUN_1403b11d0) and puts one row on
+/// it, the fire command (FUN_1403b0f20(deck, 0x19b, 0, 1)), every frame the
+/// gun is the player: row +5 the colour (5 greyed), +6 the selector (4).
+/// [I] Drawn on the room's normal deck path: the row sits on the main deck
+/// (+0x728).
+pub fn rows() -> Option<Vec<(u16, u16)>> {
+    riding().then(|| vec![(FIRE, FIRE_SELECTOR)])
+}
+
+/// The fire row's colour index: 5 (grey, not taken) while empty.
+pub fn row_colour(command: u16) -> usize {
+    if riding() && command == FIRE && EMPTY.load(Ordering::Relaxed) {
+        GREYED
+    } else {
+        0
+    }
+}
+
+/// The fire command's name from the command table, while the gun's deck
+/// is up.
+pub fn name(game: &Game, command: u16) -> Option<Vec<u8>> {
+    if !riding() || command != FIRE {
+        return None;
+    }
+    game.reaction_commands
+        .as_ref()?
+        .names
+        .get(&command)
+        .cloned()
+}
 /// The reload is offered (the shots count warns) / was taken.
 static OFFERED: AtomicBool = AtomicBool::new(false);
 static TAKEN: AtomicBool = AtomicBool::new(false);
@@ -131,7 +174,10 @@ pub fn tick(
     mut game: ResMut<Game>,
     mut gallery: ResMut<EnemyGallery>,
     mut rig: ResMut<CameraRig>,
+    area: Option<Res<AreaRes>>,
 ) {
+    // Its fields borrowed apart: the gun's actor and the source.
+    let gallery = &mut *gallery;
     let tick = game.tick;
     let tour = tour();
     let presents: Vec<Vec3> = if tour.is_some() {
@@ -163,6 +209,7 @@ pub fn tick(
         // Its effects went with it.
         gun.loaded = None;
         gun.empty = None;
+        EMPTY.store(false, Ordering::Relaxed);
         if std::mem::take(&mut gun.camera) {
             rig.extra_view = None;
         }
@@ -173,6 +220,9 @@ pub fn tick(
         return;
     };
     if !RIDING.swap(true, Ordering::Relaxed) {
+        if let Some(area) = area.as_deref() {
+            fire_name(&mut game, area, &gallery.source);
+        }
         game.event(serde_json::json!({"event":"nm_gun_on","tick":tick,
             "position":position.to_array(),"cannon":format!("{:?}", brain.cannon())}));
     }
@@ -243,6 +293,7 @@ pub fn tick(
         );
     }
     let empty = left.is_some_and(|c| c.value < 1);
+    EMPTY.store(empty, Ordering::Relaxed);
     // FUN_140403f10: one effect at a time, and the model part to match.
     let (start, end, show, hide) = if empty {
         (EMPTY_EFFECT, gun.loaded.take(), EMPTY_PART, LOADED_PART)
@@ -308,6 +359,40 @@ pub fn tick(
         spheres: false,
     });
     gun.camera = true;
+}
+
+/// The fire command's name: its message is not in the system text the
+/// command table's other names come from, but in the world's own
+/// (`msg/<language>/nm.bar`), as the dragon ride's Laser and Drain are.
+fn fire_name(game: &mut Game, area: &AreaRes, source: &data::probe_source::ProbeSource) {
+    let Some(commands) = game.reaction_commands.as_ref() else {
+        return;
+    };
+    if commands.names.contains_key(&FIRE) {
+        return;
+    }
+    let Some(&message) = commands.unnamed.get(&FIRE) else {
+        return;
+    };
+    let Some(code) = crate::area::world_code(area.current.world) else {
+        return;
+    };
+    let Some((index, ordinal, hash)) = area
+        .source
+        .locate(&format!("msg/{}/{code}.bar", area.source.language()))
+    else {
+        return;
+    };
+    let text = visual::hud::load_messages_optional(source, &index, ordinal, hash, &[message])
+        .ok()
+        .and_then(|mut t| t.pop().flatten());
+    let found = text.is_some();
+    if let (Some(t), Some(commands)) = (text, game.reaction_commands.as_mut()) {
+        commands.names.insert(FIRE, t);
+    }
+    let tick = game.tick;
+    game.event(serde_json::json!({"event":"nm_gun_fire_name","tick":tick,
+        "message":message,"found":found}));
 }
 
 /// Sora is not drawn while he is the gun.
