@@ -181,7 +181,8 @@ impl DebugMenu {
         self.prefs.windowed.contains(&key)
             || matches!(
                 page,
-                Page::Colour(_)
+                Page::Tab(Tab::Enemies)
+                    | Page::Colour(_)
                     | Page::WorldEvents
                     | Page::MenuFlags
                     | Page::Rooms(_)
@@ -211,10 +212,16 @@ impl DebugMenu {
             .unwrap_or_else(|| {
                 // Beside the menu, each further one a step down.
                 let main = self.main_rect();
-                let (w, h) = (300., 300.);
-                // (Its left side when the right has no room.)
+                // The Enemies window holds its list and a model preview
+                // side by side (`Layout::with_preview`).
+                let enemies = page == Page::Tab(Tab::Enemies);
+                let (w, h) = if enemies { (470., 340.) } else { (300., 300.) };
+                // (Its left side when the right has no room; the Enemies
+                // window keeps to the screen's right edge instead.)
                 let x = if main[2] + 8. + w <= window::right() {
                     main[2] + 8.
+                } else if enemies {
+                    (window::right() - 8. - w).max(window::left())
                 } else {
                     (main[0] - 8. - w).max(window::left())
                 };

@@ -230,6 +230,7 @@ pub struct Compose2dParams<'w, 's> {
     after: Option<Res<'w, Afterimage>>,
     game_over: Option<Res<'w, game_over::GameOverRes>>,
     pictures: Option<Res<'w, summon_picture::Pictures>>,
+    debug: Option<Res<'w, super::debug_menu::DebugMenu>>,
     _local: Local<'s, ()>,
 }
 
@@ -248,6 +249,7 @@ pub fn compose_2d(params: Compose2dParams) {
         after,
         game_over,
         pictures,
+        debug,
         ..
     } = params;
     let Some(c) = compose else { return };
@@ -281,6 +283,10 @@ pub fn compose_2d(params: Compose2dParams) {
             frame.full_view(h, [1.; 4]);
         } else {
             frame.full_screen(h, [1.; 4]);
+        }
+        // The debug menu's Enemies window: its model picture over its pane.
+        if let Some(d) = debug.as_ref() {
+            d.preview.compose(&mut frame);
         }
     }
     // The area-change iris (task priority 120000) and the fade (330000)

@@ -490,7 +490,9 @@ fn enemy_window_volumes(
         let Some(battle) = actor.battle.as_ref() else {
             continue;
         };
-        if battle.error.is_some() || battle.paused || !battle.brain.alive() {
+        // [Rewrite debug] Doesn't attack back: its attacks reach no one.
+        if battle.error.is_some() || battle.paused || !battle.brain.alive() || battle.rules.harmless
+        {
             continue;
         }
         for w in &battle.windows {
@@ -577,6 +579,7 @@ fn gun_shot_volumes(
         };
         if battle.error.is_some()
             || !battle.brain.alive()
+            || battle.rules.harmless
             || !super::nm_gun::is_gun(battle.assets.object_id)
         {
             continue;
@@ -1787,8 +1790,9 @@ fn sora_takes_hit(
     at: Vec3,
     incoming: Option<IncomingHit>,
 ) {
-    // [Rewrite debug] Enemies ignore Sora: their hits on him do not count.
-    if player::debug_config::on(&player::debug_config::ENEMIES_IGNORE) {
+    // [Rewrite debug] Enemies ignore Sora (or this one does not attack
+    // back): their hits on him do not count.
+    if player::debug_config::on(&player::debug_config::ENEMIES_IGNORE) || battle.rules.harmless {
         return;
     }
     let hero_hit_tick = &mut *cx.hero_hit_tick;
@@ -2236,6 +2240,10 @@ pub fn tick(
         if battle.error.is_some() {
             continue;
         }
+        // [Rewrite debug] Infinite health: full before any hit lands.
+        if battle.rules.endless_hp {
+            battle.brain.hold_hp();
+        }
         actor_aim_and_prizes(&mut cx, &mut actor, battle);
         let (at, outgoing) = outgoing_contact(&mut cx, actor.id, battle);
         actor_takes_hit(&mut cx, &mut actor, battle, at, outgoing);
@@ -2246,7 +2254,12 @@ pub fn tick(
         let facing = Vec3::new(battle.brain.yaw().sin(), 0., battle.brain.yaw().cos());
         let toward = ((sora_at - at) * Vec3::new(1., 0., 1.)).normalize_or_zero();
         let mut incoming = None;
-        let candidates = sora_attack_candidates(battle, &sora_body);
+        let mut candidates = sora_attack_candidates(battle, &sora_body);
+        // [Rewrite debug] Doesn't attack back: its attacks reach no one (the
+        // script's strikes are still taken off its queue).
+        if battle.rules.harmless {
+            candidates.clear();
+        }
         if shown {
             overlay::note_enemy_attacks(
                 candidates

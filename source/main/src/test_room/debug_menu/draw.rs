@@ -55,6 +55,17 @@ pub struct ContextView {
     pub hover: Option<usize>,
 }
 
+/// The Enemies page's model preview pane (its place is the layout's
+/// `preview`): the enemy's name and a line on how the picture stands. The
+/// model itself is drawn over the HUD (`preview::compose`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PreviewView {
+    /// The catalog entry shown (or to show).
+    pub entry: Option<usize>,
+    pub name: Vec<u8>,
+    pub note: Vec<u8>,
+}
+
 /// What the HUD draws while the menu is open or closing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
@@ -114,6 +125,7 @@ pub struct View {
     /// Each tab's and title button's hover glow, 0..1.
     pub tab_glow: Vec<f32>,
     pub button_glow: [f32; 3],
+    pub preview: Option<PreviewView>,
 }
 
 impl View {
@@ -831,6 +843,34 @@ fn draw_body(
             [x, top + track * from, x + w, top + track * to],
             c.border,
         ));
+    }
+    // The model preview's pane: a plain dark panel (the model is drawn over
+    // it), the enemy's name and a note at its foot.
+    if let (Some(r), Some(p)) = (l.preview, &view.preview) {
+        shapes.push(rect(r, fade(c.side, view.opacity.max(0.8))));
+        outline(shapes, r, 1., fade(c.border, 0.35));
+        let pad = 5. * s;
+        let foot = r[3] - l.preview_caption();
+        shapes.push(rect([r[0] + pad, foot, r[2] - pad, foot + 1.], c.rule));
+        let w = r[2] - r[0] - pad * 2.;
+        let size = fit(&p.name, text, w);
+        let name_x = (r[0] + r[2]) / 2. - width(&p.name, size) / 2.;
+        say(
+            glyphs,
+            &p.name,
+            [name_x, line(foot, l.row_h, size)],
+            c.text,
+            size,
+        );
+        let size = fit(&p.note, small, w);
+        let note_x = (r[0] + r[2]) / 2. - width(&p.note, size) / 2.;
+        say(
+            glyphs,
+            &p.note,
+            [note_x, line(foot + l.row_h, l.info_h, size)],
+            c.hint,
+            size,
+        );
     }
     // The footer: the row's description (or a result), then the keys and
     // the row's code.

@@ -86,6 +86,10 @@ pub struct Prefs {
     pub docked: Vec<String>,
     /// Those windows' places, by their page.
     pub windows: Vec<(String, [f32; 4])>,
+    /// The Enemies page's spawn options: the enemies it spawns keep their
+    /// HP, or never attack.
+    pub spawn_endless_hp: bool,
+    pub spawn_harmless: bool,
 }
 
 impl Default for Prefs {
@@ -111,6 +115,8 @@ impl Default for Prefs {
             windowed: Vec::new(),
             docked: Vec::new(),
             windows: Vec::new(),
+            spawn_endless_hp: false,
+            spawn_harmless: false,
         }
     }
 }
@@ -163,6 +169,8 @@ impl Prefs {
         p.colour_motion = flag("colour_motion", p.colour_motion);
         p.warn_spawns = flag("warn_big_spawns", p.warn_spawns);
         p.move_while_open = flag("move_while_open", p.move_while_open);
+        p.spawn_endless_hp = flag("spawn_infinite_health", p.spawn_endless_hp);
+        p.spawn_harmless = flag("spawn_no_attacks", p.spawn_harmless);
         if let Some(t) = v.get("theme").and_then(Palette::from_json) {
             p.theme = t;
         }
@@ -256,6 +264,8 @@ impl Prefs {
             "colour_motion": self.colour_motion,
             "warn_big_spawns": self.warn_spawns,
             "move_while_open": self.move_while_open,
+            "spawn_infinite_health": self.spawn_endless_hp,
+            "spawn_no_attacks": self.spawn_harmless,
             "windowed": self.windowed,
             "docked": self.docked,
             "windows": self

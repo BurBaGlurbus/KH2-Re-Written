@@ -4039,6 +4039,18 @@ impl ScriptBrain {
             .collect()
     }
 
+    /// [Rewrite debug] Infinite health (`Brain::hold_hp`): pool 0's floor at
+    /// least 1 (a hit's HP change stops there, FUN_140431140, so it never
+    /// dies of one) and its HP back at the maximum. A dead object is left.
+    pub fn hold_hp(&mut self) {
+        if !self.object.targetable() {
+            return;
+        }
+        let sys = &mut self.object.sys;
+        sys.min_hp = sys.min_hp.max(1);
+        sys.set_pool_hp(0, sys.stats.max_hp);
+    }
+
     /// Development aid: set pool 0's HP (the tours use it to reach the end
     /// of a long fight).
     pub fn set_hp(&mut self, hp: i32) {

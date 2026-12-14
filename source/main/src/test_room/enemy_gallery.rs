@@ -4,6 +4,7 @@
 //! evaluated on demand rather than expanding entire motion sets into frames.
 use super::{
     AreaRes, SceneRoot,
+    enemy_battle::SpawnRules,
     enemy_catalog::{Catalog, Kind},
     spawn_model, spawn_skinned_model,
 };
@@ -109,6 +110,8 @@ pub struct GalleryActor {
     pub spawn_args: [i32; 2],
     /// The spawn record's byte +0x31 by world (FUN_1403b3080).
     pub spawn_carried: super::enemy_script::Carried,
+    /// [Rewrite debug] The debug menu's spawn options (its fight takes them).
+    pub rules: SpawnRules,
 }
 
 /// A motion's playable range, in source key frames.
@@ -248,7 +251,7 @@ impl GalleryActor {
 }
 
 impl Timeline {
-    fn read(motion: &motion::SelectedMotion) -> Result<Self, String> {
+    pub fn read(motion: &motion::SelectedMotion) -> Result<Self, String> {
         let (start, end, fps, loop_start) =
             motion.motion.frame_window().map_err(|e| e.to_string())?;
         if [start, end, fps, loop_start].iter().any(|n| !n.is_finite())
@@ -272,7 +275,7 @@ impl Timeline {
         })
     }
 
-    fn advance(self, frame: f32, ticks: f32, rate: f32, looping: bool) -> f32 {
+    pub fn advance(self, frame: f32, ticks: f32, rate: f32, looping: bool) -> f32 {
         let next = frame + ticks * self.fps / 60. * rate;
         if next <= self.end {
             next
@@ -333,8 +336,9 @@ enum Request {
         /// It is drawn for an object its maker's script runs.
         made: Option<(u64, u32)>,
         /// [Rewrite debug] The debug menu's spawn: its AI and combat are
-        /// switched on as soon as it stands.
+        /// switched on as soon as it stands, with these options.
         fight: bool,
+        rules: SpawnRules,
     },
     Motion {
         actor: u64,
@@ -453,6 +457,7 @@ impl EnemyGallery {
                 carried,
                 made: None,
                 fight: false,
+                rules: SpawnRules::default(),
             });
         } else {
             self.status = "Inspection placement must be finite".into();
@@ -462,7 +467,7 @@ impl EnemyGallery {
     /// [Rewrite debug] The debug menu's spawn: a summon whose AI and combat
     /// start as soon as it stands (where the room has a battle session and
     /// the enemy can fight; otherwise it stays a still preview).
-    pub fn queue_fighter(&mut self, entry: usize, position: Vec3, yaw: f32) {
+    pub fn queue_fighter(&mut self, entry: usize, position: Vec3, yaw: f32, rules: SpawnRules) {
         let fight = self
             .catalog
             .entries
@@ -480,6 +485,7 @@ impl EnemyGallery {
                 carried: Default::default(),
                 made: None,
                 fight,
+                rules,
             });
         }
     }
@@ -935,6 +941,7 @@ pub fn service(params: ServiceParams) {
                     .iter_mut()
                     .find(|a| a.id == id)
                     .ok_or("actor absent")?;
+                battle.rules = actor.rules;
                 actor.battle = Some(battle);
                 actor.made = None;
                 actor.made_shown = (1., false);
@@ -953,6 +960,7 @@ pub fn service(params: ServiceParams) {
                 carried,
                 made,
                 fight,
+                rules,
             } => summon(
                 &mut commands,
                 &mut gallery,
@@ -971,6 +979,7 @@ pub fn service(params: ServiceParams) {
                     a.spawn_carried = carried;
                     a.made = made;
                     a.script_made = made.is_some();
+                    a.rules = rules;
                     if made.is_some() || fight {
                         let actor = a.id;
                         gallery.pending.push(Request::Battle { actor });
@@ -1157,6 +1166,7 @@ fn summon(
         made: None,
         made_shown: (1., false),
         script_made: false,
+        rules: SpawnRules::default(),
     });
     gallery.selected = Some(id);
     gallery.status = format!("Summoned inspection actor {id}; select a source motion slot");
@@ -1574,6 +1584,7 @@ fn draw_made(gallery: &mut EnemyGallery) {
                 carried: Default::default(),
                 made: Some(link),
                 fight: false,
+                rules: SpawnRules::default(),
             });
         }
     }

@@ -213,6 +213,20 @@ impl Brain {
             a.command(command, group, attack);
         }
     }
+    /// [Rewrite debug] The debug menu's Infinite health: the HP back at its
+    /// maximum, and a script object's pool 0 floor at least 1, so no hit
+    /// brings it to 0 (the hit, its reaction and its damage number still
+    /// happen). A hand port only refills: one hit of its whole HP or more
+    /// (One-hit kills) still defeats it.
+    pub fn hold_hp(&mut self) {
+        match self {
+            Self::Script(a) => a.hold_hp(),
+            Self::Shadow(a) if a.alive() => a.hp = a.stats.max_hp,
+            Self::Dusk(a) if a.alive() => a.hp = a.stats.max_hp,
+            Self::Soldier(a) if a.alive() => a.hp = a.stats.max_hp,
+            _ => {}
+        }
+    }
     /// Development aid: set a script actor's HP.
     pub fn set_hp(&mut self, hp: i32) {
         if let Self::Script(a) = self {
@@ -822,6 +836,33 @@ pub struct BattleActor {
     started: bool,
     /// The ENMP row its assets were read with, until its OBJ_INIT has said.
     sheet_row: u16,
+    /// [Rewrite debug] The debug menu's spawn options it was made with.
+    pub rules: SpawnRules,
+}
+
+/// [Rewrite debug] The debug menu's spawn options, kept by each enemy it
+/// spawns (none of the game's own enemies has any): Infinite health and
+/// Doesn't attack back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SpawnRules {
+    /// Hits land and react, but its HP is held at its maximum and never
+    /// reaches 0 (`Brain::hold_hp`).
+    pub endless_hp: bool,
+    /// Its AI is given Sora far above it (as Enemies ignore Sora, for this
+    /// enemy only), and its attacks reach no one.
+    pub harmless: bool,
+}
+
+impl SpawnRules {
+    /// Where its AI is told Sora stands: `sora`, or far above itself when it
+    /// does not attack (or every enemy ignores Sora).
+    pub fn sora_for_ai(self, sora: [f32; 3], own: [f32; 3], all_ignore: bool) -> [f32; 3] {
+        if self.harmless || all_ignore {
+            [own[0], own[1] + super::debug_menu::IGNORED_HEIGHT, own[2]]
+        } else {
+            sora
+        }
+    }
 }
 
 /// A script brain's effects on the tracked effect path (`spell_fx`), as the
@@ -1499,6 +1540,7 @@ impl BattleActor {
             bones,
             started: false,
             sheet_row,
+            rules: SpawnRules::default(),
         })
     }
     pub fn tick(
@@ -1974,14 +2016,14 @@ pub fn tick(
         if let Brain::Script(me) = &mut battle.brain {
             me.set_combo_counter(groups);
         }
-        // [Rewrite debug] Enemies ignore Sora: their AI is given a place
-        // far above itself for him, out of every reach and search.
-        let sora_for_ai = if player::debug_config::on(&player::debug_config::ENEMIES_IGNORE) {
-            let [x, y, z] = battle.brain.position();
-            [x, y + super::debug_menu::IGNORED_HEIGHT, z]
-        } else {
-            game.sora.player.position
-        };
+        // [Rewrite debug] Enemies ignore Sora (and an enemy the debug menu
+        // spawned with Doesn't attack back): their AI is given a place far
+        // above itself for him, out of every reach and search.
+        let sora_for_ai = battle.rules.sora_for_ai(
+            game.sora.player.position,
+            battle.brain.position(),
+            player::debug_config::on(&player::debug_config::ENEMIES_IGNORE),
+        );
         let ticked = battle.tick(&game.world, sora_for_ai, &actor.kind, &mut rng);
         if let Brain::Script(me) = &mut battle.brain {
             groups = me.combo_counter();

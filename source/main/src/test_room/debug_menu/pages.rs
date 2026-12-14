@@ -295,6 +295,10 @@ fn enemy_rows(menu: &DebugMenu, gallery: &enemy_gallery::EnemyGallery) -> Vec<Ro
         row("How many", Action::SpawnCount, true)
             .value(&menu.spawn_count.to_string())
             .e3("OBJENTRY, 1 / 3 / 5 / 10 / 20 / 30 / 50 OBJ"),
+        row("Infinite health", Action::SpawnEndlessHp, true)
+            .value(on_off(menu.prefs.spawn_endless_hp)),
+        row("Doesn't attack back", Action::SpawnHarmless, true)
+            .value(on_off(menu.prefs.spawn_harmless)),
         {
             let mut r = row("Spawn again", Action::SpawnAgain, last.is_some());
             r.value = last.unwrap_or_default();
@@ -347,6 +351,20 @@ fn enemy_rows(menu: &DebugMenu, gallery: &enemy_gallery::EnemyGallery) -> Vec<Ro
         list.extend(found.into_iter().map(|(_, r)| r));
     }
     list
+}
+
+/// The menu's own Enemies tab while the page opens in a window of its own.
+pub(super) fn enemies_elsewhere_rows() -> Vec<Row> {
+    vec![
+        row(
+            "Open the Enemies window",
+            Action::Page(Page::Tab(Tab::Enemies)),
+            true,
+        ),
+        row("Show the enemies in this menu", Action::EnemiesHere, true),
+        info("The list, the model preview and the", ""),
+        info("spawn options open in a window of their own.", ""),
+    ]
 }
 
 /// An item kind's heading (the item table's kind byte).

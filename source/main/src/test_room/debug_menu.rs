@@ -24,6 +24,7 @@ pub mod overlay;
 mod pages;
 mod panes;
 mod prefs;
+pub mod preview;
 mod status;
 mod theme;
 mod tools;
@@ -703,10 +704,17 @@ enum Action {
     MaxGrowth,
     /// Enemy spawns: on, stopped in this room, stopped everywhere.
     StopSpawns,
+    /// The next spawns' options: Infinite health, Doesn't attack back.
+    SpawnEndlessHp,
+    SpawnHarmless,
+    /// The Enemies page shows in the menu again, not in its own window.
+    EnemiesHere,
 }
 
 /// The actions with no data a pin can name.
-const PLAIN_ACTIONS: [Action; 52] = [
+const PLAIN_ACTIONS: [Action; 54] = [
+    Action::SpawnEndlessHp,
+    Action::SpawnHarmless,
     Action::MaxGrowth,
     Action::StopSpawns,
     Action::Restore,
@@ -864,6 +872,8 @@ impl Action {
             | Self::SpawnAgain
             | Self::Spawn(_)
             | Self::StopSpawns
+            | Self::SpawnEndlessHp
+            | Self::SpawnHarmless
             | Self::SpawnCount => Page::Tab(Enemies),
             Self::FillItems | Self::Item(_) => Page::Tab(Items),
             Self::Spell(_) => Page::Magic,
@@ -994,6 +1004,11 @@ impl Action {
             Self::ClearActors => "Remove every enemy and object spawned from this menu.",
             Self::SpawnAgain => "Spawn the last enemy again, as many as last time.",
             Self::Spawn(_) => "Spawn it in front of Sora, ready to fight.",
+            Self::SpawnEndlessHp => {
+                "New spawns take hits but their HP never drops. Defeat all still ends them."
+            }
+            Self::SpawnHarmless => "New spawns never attack: they still move and take hits.",
+            Self::EnemiesHere => "Show the enemy list here; right-click it to pop it out again.",
             Self::SpawnCount => "Left/Right one more or less, or type a number and press Enter.",
             Self::FillItems => "Every item to 99 and every spell to its top tier.",
             Self::Item(_) => "Enter or Right adds one, Left takes one away.",
@@ -1369,6 +1384,9 @@ pub struct DebugMenu {
     scrolled: (Page, usize),
     /// The last frame's real time, in seconds.
     dt: f32,
+    /// The Enemies page's model preview, and the enemy it last showed.
+    pub preview: preview::Preview,
+    preview_last: Option<usize>,
 }
 
 impl Default for DebugMenu {
@@ -1445,6 +1463,8 @@ impl Default for DebugMenu {
             scroll_shift: 0.,
             scrolled: (Page::default(), 0),
             dt: 0.,
+            preview: preview::Preview::default(),
+            preview_last: None,
         }
     }
 }
@@ -1491,7 +1511,7 @@ impl DebugMenu {
             16 => (Page::Colour(0), 1, ""),
             17 => (Page::Tab(Tab::Tools), 30, ""),
             18 => (Page::WorldEvents, 0, ""),
-            19 | 22 => (Page::Tab(Tab::Quick), 0, ""),
+            19 | 22 | 23 => (Page::Tab(Tab::Quick), 0, ""),
             20 => (Page::Tab(Tab::Settings), 0, ""),
             21 => (Page::HudParts, 0, ""),
             _ => (Page::Tab(Tab::Tools), 0, ""),
@@ -1528,6 +1548,19 @@ impl DebugMenu {
                 ));
             }
             21 => self.hud_hidden = hud_part::COMMANDS | hud_part::MINIMAP | hud_part::GAUGES,
+            // The Enemies window of its own, its cursor on a Heartless: the
+            // model preview (T1301).
+            23 => {
+                if self.children.is_empty() {
+                    self.open_child(Page::Tab(Tab::Enemies));
+                    let mut children = std::mem::take(&mut self.opened);
+                    self.with_child(&mut children, 0, |m, _| {
+                        m.cursor = 12;
+                        m.cursor_at = 12.;
+                    });
+                    self.children = children;
+                }
+            }
             22 => {
                 let w = self.prefs.rect[2] - self.prefs.rect[0];
                 let x = window::left() - 100.;
@@ -1535,7 +1568,7 @@ impl DebugMenu {
             }
             _ => {}
         }
-        if n != 19 {
+        if n != 19 && n != 23 {
             self.children.clear();
         }
     }
@@ -1872,6 +1905,48 @@ impl DebugMenu {
         }
     }
 
+    /// The Enemies page opens in a window of its own: the menu's own
+    /// Enemies tab only points there. (Not in an unattended run, whose
+    /// pages keep their old look.)
+    fn enemies_elsewhere(&self) -> bool {
+        self.prefs_loaded
+            && self.child_at.is_none()
+            && self.opens_as_window(Page::Tab(Tab::Enemies))
+    }
+
+    /// The options the next spawn takes.
+    fn spawn_rules(&self) -> super::enemy_battle::SpawnRules {
+        super::enemy_battle::SpawnRules {
+            endless_hp: self.prefs.spawn_endless_hp,
+            harmless: self.prefs.spawn_harmless,
+        }
+    }
+
+    /// Where the Enemies window's model picture shows this frame, and the
+    /// enemy in it: its window is open, grown and not minimized, and no
+    /// window or right-click menu drawn after it covers the picture.
+    pub fn preview_place(&self) -> Option<(usize, [f32; 4])> {
+        let views: Vec<&View> = self.views().filter(|v| v.visible()).collect();
+        let at = views.iter().position(|v| v.preview.is_some())?;
+        let v = views[at];
+        let entry = v.preview.as_ref()?.entry?;
+        let pic = v.layout.preview_picture()?;
+        if v.layout.minimized || v.appear < 0.99 || v.content < 0.99 || v.slide.abs() > 0.01 {
+            return None;
+        }
+        let meets = |r: [f32; 4]| r[0] < pic[2] && r[2] > pic[0] && r[1] < pic[3] && r[3] > pic[1];
+        if v.context.as_ref().is_some_and(|c| meets(c.rect)) {
+            return None;
+        }
+        if views[at + 1..]
+            .iter()
+            .any(|w| meets(w.layout.frame()) || w.context.as_ref().is_some_and(|c| meets(c.rect)))
+        {
+            return None;
+        }
+        Some((entry, pic))
+    }
+
     fn save_prefs(&self) {
         // (While a window of its own is handled the place fields are its;
         // the save waits until the menu's are back.)
@@ -2173,6 +2248,9 @@ fn on_off(on: bool) -> &'static str {
 /// `rows`, narrowed to the ones containing the typed search (section
 /// headings go while a search is typed).
 fn listed(menu: &DebugMenu, ctx: &pages::Ctx) -> Vec<Row> {
+    if menu.page == Page::Tab(Tab::Enemies) && menu.enemies_elsewhere() {
+        return pages::enemies_elsewhere_rows();
+    }
     let mut list = pages::rows(menu.page, menu, ctx);
     if menu.page.searchable() && !menu.search.trim().is_empty() {
         list.retain(|row| {
@@ -2254,6 +2332,7 @@ fn spawn_fighters(
     game: &Game,
     entry: usize,
     count: u16,
+    rules: super::enemy_battle::SpawnRules,
 ) -> usize {
     let room = enemy_gallery::MAX_ACTORS.saturating_sub(gallery.actors.len());
     let n = usize::from(count).min(room);
@@ -2268,7 +2347,7 @@ fn spawn_fighters(
     for k in 0..n {
         let angle = k as f32 / n.max(1) as f32 * std::f32::consts::TAU;
         let at = centre + Vec3::new(angle.sin() * radius, 0., angle.cos() * radius);
-        gallery.queue_fighter(entry, at, yaw + std::f32::consts::PI);
+        gallery.queue_fighter(entry, at, yaw + std::f32::consts::PI, rules);
     }
     n
 }
@@ -2623,7 +2702,7 @@ fn act(
             }
             // A new fight: a won mission's command lock ends.
             game.battle_rules.battle_won = false;
-            let n = spawn_fighters(gallery, game, entry, count);
+            let n = spawn_fighters(gallery, game, entry, count, menu.spawn_rules());
             menu.last_spawn = Some((entry, count));
             let name = gallery
                 .catalog
@@ -2639,8 +2718,36 @@ fn act(
                 return None;
             }
             game.battle_rules.battle_won = false;
-            let n = spawn_fighters(gallery, game, entry, count);
+            let n = spawn_fighters(gallery, game, entry, count, menu.spawn_rules());
             Some(spawn_notice(n, count, "again"))
+        }
+        Action::SpawnEndlessHp | Action::SpawnHarmless => {
+            let (name, on) = if action == Action::SpawnEndlessHp {
+                menu.prefs.spawn_endless_hp = !menu.prefs.spawn_endless_hp;
+                ("Infinite health", menu.prefs.spawn_endless_hp)
+            } else {
+                menu.prefs.spawn_harmless = !menu.prefs.spawn_harmless;
+                ("Doesn't attack back", menu.prefs.spawn_harmless)
+            };
+            menu.save_prefs();
+            Some(format!(
+                "{name} {} for the next spawns",
+                on_off(on).to_lowercase()
+            ))
+        }
+        Action::EnemiesHere => {
+            let key = format!("{:?}", Page::Tab(Tab::Enemies));
+            menu.prefs.windowed.retain(|k| *k != key);
+            if !menu.prefs.docked.contains(&key) {
+                menu.prefs.docked.push(key);
+            }
+            for c in &mut menu.children {
+                if c.root == Page::Tab(Tab::Enemies) {
+                    c.pane.closing = true;
+                }
+            }
+            menu.save_prefs();
+            None
         }
         Action::SelectActor(id) => {
             gallery.select(id);
@@ -3228,6 +3335,7 @@ pub struct TickParams<'w, 's> {
     /// paused it.
     speed_set: Local<'s, Option<usize>>,
     paused_by_menu: Local<'s, bool>,
+    preview: preview::Params<'w, 's>,
 }
 
 /// What a frame of input asks the menu to do.
@@ -3273,6 +3381,7 @@ pub fn tick(params: TickParams) {
         diagnostics,
         mut speed_set,
         mut paused_by_menu,
+        preview: mut preview_params,
     } = params;
     let typed: Vec<char> = key_events
         .read()
@@ -3304,6 +3413,23 @@ pub fn tick(params: TickParams) {
         && let Some(page) = outfit::tour(&mut game, area.as_deref_mut())
     {
         menu.show_outfit_page(page);
+    }
+    // The Enemies window's model preview, from the last frame's views.
+    {
+        let pointer = windows
+            .single()
+            .ok()
+            .and_then(|(_, w)| Some(window::pointer(w.cursor_position()?, w.size())));
+        let place = menu.preview_place();
+        preview::update(
+            &mut menu.preview,
+            place,
+            &gallery,
+            &mut preview_params,
+            &mouse,
+            pointer,
+            real.delta_secs().min(0.1),
+        );
     }
     // The views over the field, every frame whether or not the menu is
     // open.
@@ -4350,6 +4476,11 @@ fn apply_asks(
     let next_tab = asks.tab.or_else(|| {
         (asks.tab_step != 0).then(|| shifted(&Tab::ALL, menu.page.tab(), asks.tab_step))
     });
+    // The Enemies tab opens (or brings forward) its window of its own; the
+    // menu's tab then only points there.
+    if next_tab == Some(Tab::Enemies) && menu.enemies_elsewhere() {
+        menu.open_child(Page::Tab(Tab::Enemies));
+    }
     if asks.tab_step != 0
         && let Page::Preview(t) = menu.page
     {
@@ -4425,6 +4556,11 @@ fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
     if child {
         layout = layout.without_side();
     }
+    // The Enemies page shows the enemy it would spawn (`preview`).
+    let enemies = page == Page::Tab(Tab::Enemies) && !menu.enemies_elsewhere();
+    if enemies {
+        layout = layout.with_preview();
+    }
     menu.layout = layout;
     let mut list = listed(menu, ctx);
     // A number being typed shows in its row's value.
@@ -4486,6 +4622,26 @@ fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
         ),
     };
     let detail = described.map_or_else(String::new, |r| r.detail.clone());
+    // The enemy under the mouse, else the cursor's, else the last shown.
+    let preview = enemies.then(|| {
+        let spawn = |r: &Row| match r.action {
+            Action::Spawn(i) => Some(i),
+            _ => None,
+        };
+        let entry = hovered
+            .and_then(|(i, _)| shown.get(i).copied())
+            .and_then(spawn)
+            .or_else(|| selected.and_then(spawn))
+            .or(menu.preview_last)
+            .filter(|&i| i < ctx.gallery.catalog.entries.len());
+        menu.preview_last = entry;
+        let e = entry.map(|i| &ctx.gallery.catalog.entries[i]);
+        draw::PreviewView {
+            entry,
+            name: e.map_or_else(|| text("Pick an enemy"), pages::entry_name),
+            note: text(&menu.preview.note(entry, e)),
+        }
+    });
     let info = match page {
         Page::Preview(_) => pages::preview_info(ctx.gallery, ctx.gallery.selected_actor()),
         _ => Vec::new(),
@@ -4677,6 +4833,7 @@ fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
         scroll_shift: menu.scroll_shift,
         tab_glow: menu.tab_glow.clone(),
         button_glow: menu.button_glow,
+        preview,
     }
 }
 
@@ -4720,5 +4877,23 @@ mod tests {
         }
         assert_eq!(Action::from_key("Nonsense(1)"), None);
         assert!(!Action::Section.pinnable() && !Action::Info.pinnable());
+    }
+
+    /// The Enemies window's two spawn options reach the spawn, and a
+    /// spawn that doesn't attack back is shown no Sora to chase (T1301).
+    #[test]
+    fn spawn_options_reach_the_spawn() {
+        let mut menu = DebugMenu::default();
+        let rules = menu.spawn_rules();
+        assert_eq!(rules, super::super::enemy_battle::SpawnRules::default());
+        let (sora, own) = ([1., 2., 3.], [4., 5., 6.]);
+        let away = [4., 5. + IGNORED_HEIGHT, 6.];
+        assert_eq!(rules.sora_for_ai(sora, own, false), sora);
+        assert_eq!(rules.sora_for_ai(sora, own, true), away);
+        menu.prefs.spawn_endless_hp = true;
+        menu.prefs.spawn_harmless = true;
+        let rules = menu.spawn_rules();
+        assert!(rules.endless_hp && rules.harmless);
+        assert_eq!(rules.sora_for_ai(sora, own, false), away);
     }
 }
