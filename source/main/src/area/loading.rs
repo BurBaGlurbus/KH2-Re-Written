@@ -316,6 +316,61 @@ impl AreaSource {
         })
     }
 
+    /// [Rewrite] The objects an area's scripts place under the save table's
+    /// programs for the story state now: its spawns and its points'
+    /// entities, read from the scripts alone (no map, no models). Used to
+    /// read ahead the areas next door (`boss::area_captures`); the door
+    /// may choose other programs, which the area's own load then adds.
+    pub fn area_objects(&mut self, world: u8, area: u8) -> Result<Vec<u32>> {
+        let code = progress::world_code(world).ok_or("world index outside the world table")?;
+        let name = format!("{code}{area:02}");
+        let ard_bytes = self
+            .library
+            .read(&format!("ard/{}/{name}.ard", self.language))?;
+        let ard_bar = bar::read_bar(&ard_bytes)?;
+        let entry = |kind: u16, name: u32| -> Option<&[u8]> {
+            ard_bar
+                .entries
+                .iter()
+                .find(|e| e.entry_type == kind && u32::from_le_bytes(e.name_bytes) == name)
+                .and_then(|e| ard_bytes.get(e.offset as usize..e.offset as usize + e.size as usize))
+        };
+        let location = Location {
+            world,
+            area,
+            entrance: 0,
+            programs: self.progress.programs(world, area),
+        };
+        let scripts = ["map", "btl", "evt"].map(|n| entry(13, tag(n)));
+        let types: HashMap<u32, u8> = self
+            .objects
+            .iter()
+            .map(|o| (o.object_id, o.object_type))
+            .collect();
+        // The script random is kept as it was: this read is not a load.
+        let mut rng = self.rng;
+        let mut game = Flags(&self.progress);
+        let setup = script::run(&location, scripts, &mut rng, &mut game)
+            .map_err(|e| format!("{name}: area scripts did not run: {e:?}"))?;
+        let mut state = Area::new(world, area, 0, setup, |n| {
+            entry(12, n).and_then(|d| spawn_set_now(d, world, area, &self.progress))
+        });
+        let spawns = state.activate(|id| types.get(&id).copied()).to_vec();
+        let mut objects: Vec<u32> = spawns
+            .iter()
+            .map(|s| s.entity.object)
+            .chain(
+                state
+                    .objects
+                    .iter()
+                    .flat_map(|o| o.point.entities.iter().map(|e| e.object)),
+            )
+            .collect();
+        objects.sort_unstable();
+        objects.dedup();
+        Ok(objects)
+    }
+
     /// FUN_140152be0 (programs from the save table) then the area loader.
     /// `request` overrides the save table's programs where it is not −1
     /// (FUN_140152be0).

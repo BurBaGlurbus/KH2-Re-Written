@@ -50,6 +50,13 @@ static CAPTURES: std::sync::Mutex<Vec<(u32, Vec<usize>)>> = std::sync::Mutex::ne
 static CAPTURE_MOTIONS: std::sync::Mutex<Vec<([u8; 4], KitMotion)>> =
     std::sync::Mutex::new(Vec::new());
 static CAPTURES_READ: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+/// The objects of the area Sora is in (and those summoned into it): only
+/// their captures hold the search while the kit is rebuilt
+/// ([`captures_loading`]).
+static CAPTURES_HERE: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+/// The objects of the areas next door, read on a thread of their own for
+/// the area given ([`area_captures`]).
+static NEXT_DOOR: std::sync::Mutex<Option<((u8, u8), Vec<u32>)>> = std::sync::Mutex::new(None);
 /// Frame trigger 7 of a motion: frame, p0, p1.
 pub type ScriptEvents = Vec<(u16, u16, u16)>;
 /// The script events (frame trigger 7: frame, p0, p1) of each captured
@@ -125,11 +132,16 @@ pub fn captures_loading(game: &Game) -> bool {
     if game.drive.as_ref().is_none_or(|d| !d.kit_rebuilding()) {
         return false;
     }
-    captures().iter().enumerate().any(|(i, (_, slots))| {
-        slots
-            .iter()
-            .any(|&s| game.clips.scripted_clip(clip_id(i, s)).is_none())
-    })
+    let here = CAPTURES_HERE.lock().unwrap_or_else(|e| e.into_inner());
+    captures()
+        .iter()
+        .enumerate()
+        .filter(|(_, (o, _))| here.contains(o))
+        .any(|(i, (_, slots))| {
+            slots
+                .iter()
+                .any(|&s| game.clips.scripted_clip(clip_id(i, s)).is_none())
+        })
 }
 
 /// The captor's slot a capture clip id stands for: FUN_1403c6cc0 writes
@@ -342,11 +354,52 @@ pub fn area_captures(
     let here = area
         .as_ref()
         .map_or((0, 0), |a| (a.current.world, a.current.area));
+    // [Rewrite] The areas next door, read ahead: their captors join the kit
+    // while Sora is still here, so a capture there is in the kit on arrival
+    // and its prompt is not held back (#208). The door still adds what the
+    // programs it chooses place. A rebuild for this area's own captures
+    // finishes first.
+    let rebuilding = game.drive.as_ref().is_some_and(|d| d.kit_rebuilding());
+    let next_door = NEXT_DOOR
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take_if(|(at, _)| *at == here && !rebuilding)
+        .map(|(_, objects)| objects);
+    if let Some(objects) = next_door {
+        register(&mut game, &gallery.source, objects, here, "next_door");
+    }
     let key = (here, gallery.actors.len());
     if *done == Some(key) {
         return;
     }
+    let moved = done.is_none_or(|(at, _)| at != here);
     *done = Some(key);
+    if moved
+        && let Some(area) = area.as_ref()
+        && std::env::var_os("KH2RW_NO_CAPTURE_AHEAD").is_none()
+    {
+        let mut exits: Vec<u8> = area
+            .current
+            .state
+            .objects
+            .iter()
+            .filter(|o| o.point.kind == 1)
+            .map(|o| o.point.exit_area())
+            .filter(|&a| a != here.1)
+            .collect();
+        exits.sort_unstable();
+        exits.dedup();
+        if let (false, Ok(mut fork)) = (exits.is_empty(), area.source.fork()) {
+            std::thread::spawn(move || {
+                let objects: Vec<u32> = exits
+                    .iter()
+                    .filter_map(|&a| fork.area_objects(here.0, a).ok())
+                    .flatten()
+                    .collect();
+                *NEXT_DOOR.lock().unwrap_or_else(|e| e.into_inner()) = Some((here, objects));
+            });
+        }
+    }
     let summoned = gallery
         .actors
         .iter()
@@ -371,6 +424,22 @@ pub fn area_captures(
         }
         None => summoned.collect(),
     };
+    CAPTURES_HERE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone_from(&objects);
+    register(&mut game, &gallery.source, objects, here, "here");
+}
+
+/// Registers the captures of `objects` not read yet and rebuilds base
+/// Sora's kit with them (`area_captures`).
+fn register(
+    game: &mut Game,
+    source: &data::probe_source::ProbeSource,
+    objects: Vec<u32>,
+    here: (u8, u8),
+    why: &str,
+) {
     {
         let read = CAPTURES_READ.lock().unwrap_or_else(|e| e.into_inner());
         if read.is_empty() || objects.iter().all(|o| read.contains(o)) {
@@ -378,7 +447,7 @@ pub fn area_captures(
         }
     }
     let before = captures().len();
-    let motions = capture_motions(&gallery.source, objects.into_iter());
+    let motions = capture_motions(source, objects.into_iter());
     let added: Vec<u32> = captures()[before..].iter().map(|(o, _)| *o).collect();
     if added.is_empty() {
         return;
@@ -392,8 +461,10 @@ pub fn area_captures(
     }
     let tick = game.tick;
     let motions = captures().len();
-    game.event(serde_json::json!({"event":"capture_kit","tick":tick,
-        "world":here.0,"area":here.1,"objects":added,"registered":motions}));
+    game.event(
+        serde_json::json!({"event":"capture_kit","tick":tick,"why":why,
+        "world":here.0,"area":here.1,"objects":added,"registered":motions}),
+    );
 }
 
 /// The registered captures for a body of another rig (a worn Roxas or lion
