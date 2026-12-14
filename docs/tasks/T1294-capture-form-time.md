@@ -20,13 +20,14 @@ T1291 put Sora in Luxord's die but nothing ended it. Luxord's opening die (his `
 
 - `player::drive::Gauge::enter_capture`: FUN_1403c2740(2, −1).
 - `test_room::capture_form`: the capture enters it. A new `tick` drains it each frame (`drain_frame`) and ends the capture at 0 once `can_command` holds, so a hop holds the end off. Every end (`end`) puts the gauge back in Drive mode (`leave_form`).
-- `enemy_battle::tick` calls `capture_form::tick` with the battle test that the Drive Form drain uses (`room_music::battle_target`, or battle style 2).
+- `room_simulate` calls `capture_form::tick` right after `drive_room::tick`, with the same battle test (`room_music::battle_target`, or battle style 2). A first version called it from `enemy_battle::tick`, which does not run every field frame, so the card's time barely moved (`lux14`); it was moved there.
 
 ## Evidence
 
 - Private research: the decodes `kh2-issues-out/pass-20261214/tmpex/B_EX150.vm.txt` and `M_EX950.vm.txt` (made by `tools/bdvm.py`, which steps opcodes as `game/enemy/src/script.rs` does) and the decompiles in research `issues-pass-20261214/out/g63`..`g72`.
 - Run `lux11` (eh14, `--boss-fight --autoplay`, 2400 frames, Sora HP 999): the die is worn at 297. `capture_form_end` comes at 1577 with `"why":"time"`, and the body is back at 1611. The capture at 1700 shows Sora in his own body before Luxord's cards.
 - Runs `lux8`..`lux10` used a temporary trace build, not committed. They showed 1:225 was never reached and Luxord's gauge 1 never fell below 99.99 in the unattended fight, so his own end thread never ran.
+- Runs `lux12`..`lux17` (the same fight with `KH2RW_RC_PRESS=*`): Luxord makes Sora a card at 1720 (object 1537 worn at 1745). A trace build (`lux16`) showed the card's time running at 1 per field frame in battle (1179 at 1740, 1026 at 2580). The tour's own camp visits (1810-2496, 2600-3446, from 3490) hold the field, so the card's time had not run out by 4400; the card's end was NOT RUN.
 - `cargo build -p main --release --locked`: PASS. rustfmt on the touched files: PASS.
 
 ## Uncertainty
@@ -37,7 +38,7 @@ T1291 put Sora in Luxord's die but nothing ended it. Luxord's opening die (his `
 
 ## Verdict
 
-PASS at build and unattended-run level for the die's time running out. A hand check against the game is NOT RUN.
+PASS at build and unattended-run level for the die's time running out. The card's end and a hand check against the game are NOT RUN.
 
 ## Next
 

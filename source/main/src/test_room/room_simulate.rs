@@ -1251,6 +1251,8 @@ fn field_after_step(
         let battle = game.battle_rules.battle_style == 2 || battle_target(game, gallery);
         drive_room::tick(&mut *game, slots.as_deref().map(|s| s.as_slice()), battle);
         drive_room::limit_tick(&mut *game);
+        // The capture's form time (the die, the card) drains the same way.
+        super::capture_form::tick(&mut *game, battle);
         drive_room::motion_effects(&mut *game);
     }
 }
