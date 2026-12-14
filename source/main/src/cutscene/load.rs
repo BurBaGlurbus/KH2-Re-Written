@@ -747,9 +747,13 @@ pub fn load(
     } else {
         None
     };
-    // The event plane, and the icons with a message window, from one read
-    // of the font archives.
-    let planes: &[&[u8; 4]] = if window.is_some() {
+    // The event plane, and the icons with a message window or a musical's
+    // button prompts (events 900..905), from one read of the font archives.
+    let musical = id
+        .name
+        .parse::<u16>()
+        .is_ok_and(|n| (900..=905).contains(&n));
+    let planes: &[&[u8; 4]] = if window.is_some() || musical {
         &[b"evt\0", b"icon"]
     } else {
         &[b"evt\0"]

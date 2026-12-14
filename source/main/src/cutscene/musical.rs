@@ -22,7 +22,7 @@
 use super::*;
 use event::musical::{self as rules, Button, Live, Note, Outcome, Song};
 use visual::controller::button;
-use visual::sprite_player::{Id, Sprites};
+use visual::sprite_player::{Id, Sprites, Text};
 
 /// The layout's sequence and image.
 const SEQ: usize = 0;
@@ -37,6 +37,50 @@ fn base_group(kind: u16) -> usize {
         _ => 0x6f,
     }
 }
+/// The pieces FUN_1402ddd10 adds to a prompt, by its type (op 0x33's kind
+/// through FUN_1402da0b0: kind 2 → 0, 5 → 1, 0 → 2, 1 → 3, 3 → 4).
+struct Parts {
+    /// +0x1560's group.
+    mark: usize,
+    /// +0x1758, the SpriteMessage: its group, glyph (FUN_1402ebe70 of the
+    /// note's pad bit, or 0xda), text size (+0x20c) and offset (+0x200).
+    button: usize,
+    glyph: u8,
+    size: f32,
+    offset: [f32; 2],
+    /// +0x1978 (types 0 and 1 only).
+    extra: Option<usize>,
+}
+
+fn prompt_parts(kind: u16) -> Option<Parts> {
+    // FUN_1402ebe70(0x8000) and (0x1000): the Square and Triangle glyphs.
+    const SQUARE: u8 = 0xde;
+    const TRIANGLE: u8 = visual::field_command_menu::TRIANGLE_GLYPH;
+    let small = |mark, button| Parts {
+        mark,
+        button,
+        glyph: SQUARE,
+        size: 23.,
+        offset: [-6., -12.],
+        extra: None,
+    };
+    let big = |mark, button, glyph| Parts {
+        mark,
+        button,
+        glyph,
+        size: 40.,
+        offset: [-20., -20.],
+        extra: Some(0xbe),
+    };
+    Some(match kind {
+        2 => big(0x7f, 0xb1, 0xda),
+        5 => big(0x82, 0xb4, TRIANGLE),
+        0 | 3 => small(0x61, 0xad),
+        1 => small(0x62, 0xae),
+        _ => return None,
+    })
+}
+
 /// Where the prompts and popups sit when the singer's bone is not posed
 /// (PS2 512 × 416 screen) [I].
 const PROMPT: [f32; 2] = [256., 250.];
@@ -206,6 +250,30 @@ impl Musical {
         (sounds, jump)
     }
 
+    /// FUN_1402ddd10's pieces on a prompt: its mark, the button (a
+    /// SpriteMessage holding `09 glyph`) and, on the Decide and Triangle
+    /// prompts, group 0xbe; each hung on the prompt (FUN_140159650).
+    fn add_parts(&mut self, seq: &data::sprite_sequence::Sequence, prompt: Id, parts: &Parts) {
+        let child = |sprites: &mut Sprites, group: usize, text: Option<Text>| {
+            let c = sprites.create(seq, PRIO_POPUP, IMAGE, group, None, text);
+            sprites.attach(c, prompt);
+            sprites.get_mut(c).die_with_parent = true;
+            // [I] Hung on the prompt for its place only: with the prompt's
+            // own alpha (~0.3) the button would be nearly unseen.
+            sprites.get_mut(c).inherit_alpha = false;
+        };
+        child(&mut self.sprites, parts.mark, None);
+        let mut text = Text::new(vec![0x09, parts.glyph], parts.size);
+        // FUN_140166ba0 clears flag 0x10: no group position.
+        text.group_position = false;
+        text.align = 2;
+        text.offset = parts.offset;
+        child(&mut self.sprites, parts.button, Some(text));
+        if let Some(g) = parts.extra {
+            child(&mut self.sprites, g, None);
+        }
+    }
+
     fn step(&mut self, f: i32, pressed: [bool; 3], sounds: &mut Vec<u32>, at: &At<'_>) {
         let layout = self.layout.take();
         self.step_with(
@@ -242,6 +310,9 @@ impl Musical {
                         None,
                     );
                     self.sprites.get_mut(id).base = at(anchor).unwrap_or(PROMPT);
+                    if let Some(parts) = prompt_parts(n.kind) {
+                        self.add_parts(seq, id, &parts);
+                    }
                     id
                 }
                 None => Id(usize::MAX),
@@ -308,21 +379,17 @@ impl Musical {
     }
 
     /// The prompts, popups and result as quads on the art sheet.
-    pub(super) fn draw(&self) -> Vec<Vec<data::sprite_sequence::Quad>> {
-        let (Some(seq), Some(layout)) = (self.seq(), self.layout.as_ref()) else {
+    /// The prompts' quads by sheet: the layout's art, the system font and
+    /// its icon plane (the buttons).
+    pub(super) fn draw(
+        &self,
+        widths: &[u8],
+    ) -> Vec<(SpriteSheet, Vec<data::sprite_sequence::Quad>)> {
+        let Some(seq) = self.seq() else {
             return Vec::new();
         };
-        let _ = layout;
-        let font = field_command_menu::Font {
-            widths: &[],
-            pad: 1,
-        };
-        self.sprites
-            .draw(seq, &font)
-            .into_iter()
-            .filter(|(s, _)| matches!(s, SpriteSheet::Art(_)))
-            .map(|(_, q)| q)
-            .collect()
+        let font = field_command_menu::Font { widths, pad: 1 };
+        self.sprites.draw(seq, &font)
     }
 
     /// For the log: score, combo, max combo, counter, result.
@@ -498,10 +565,22 @@ fn autoplay_buttons(m: &Musical, frame: f32) -> u16 {
 }
 
 /// Draws the musical over the event, under the curtain.
-pub(super) fn compose(musical: Option<Res<Musical>>, mut frame: ResMut<Ui2dFrame>) {
+pub(super) fn compose(
+    musical: Option<Res<Musical>>,
+    overlay: Res<Overlay>,
+    balloons: Res<stage::Balloons>,
+    mut frame: ResMut<Ui2dFrame>,
+) {
     let Some(m) = musical else { return };
-    let Some(sheet) = m.art_sheet else { return };
-    for quads in m.draw() {
-        frame.draws.push((sheet, quads));
+    let Some(art) = m.art_sheet else { return };
+    for (sheet, quads) in m.draw(&overlay.font.widths) {
+        let slot = match sheet {
+            SpriteSheet::Art(_) => Some(art),
+            SpriteSheet::Font => overlay.font_sheet,
+            SpriteSheet::Icon => balloons.icons,
+        };
+        if let Some(slot) = slot {
+            frame.draws.push((slot, quads));
+        }
     }
 }
