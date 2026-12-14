@@ -131,7 +131,12 @@ pub fn hud_tick(
     // An object's `comd` art, read once when its script hooks the menu, or
     // King Mickey's with his list deck (mickey_deck.rs).
     let mickey_skin = mickey_deck::skin(&game, listed).filter(|_| game.menu_object_skin.is_none());
-    let wanted_object = game.menu_object_skin.or(mickey_skin.as_ref().map(|s| s.0));
+    // The wrapping gun's `comd` with its list deck (nm_gun.rs).
+    let gun_skin = (listed && super::nm_gun::riding()).then_some(super::nm_gun::GUN);
+    let wanted_object = game
+        .menu_object_skin
+        .or(mickey_skin.as_ref().map(|s| s.0))
+        .or(gun_skin);
     if object_skin.as_ref().map(|s| s.0) != wanted_object {
         *object_skin = wanted_object.and_then(|object| {
             if let Some(s) = mickey_skin.filter(|s| s.0 == object) {

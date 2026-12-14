@@ -102,6 +102,11 @@ const WORLD_LIST_ROW: [usize; 5] = [0x41, 0x43, 0x45, 0x44, 0x42];
 /// of its own). FUN_14015df90 draws its header and rows from the table's first
 /// five groups, and FUN_14015aab0 takes the world pen.
 pub const SHORTCUT_DECK: u8 = 0x15;
+/// [`CommandMenu::list_mode`] for sheet mode 10 (the wrapping gun's `comd`,
+/// FUN_1403db140(gun, 10)) on the special deck (kind 0xE): the list path's
+/// rows, and the pen sheet mode 10 takes. (The world map's deck is kind
+/// 10 itself, [`WORLD_MAP_DECK`].)
+pub const SHEET_MODE_10: u8 = 0x1a;
 /// A shortcut row's selector: slot k is button k's (FUN_1403f29e0 sets record
 /// +6 to k + 1; 0x1405c4ed8 maps it to logical bit 24 + k).
 pub const SHORTCUT_SELECTORS: [u8; 4] = [1, 2, 3, 4];
@@ -117,7 +122,7 @@ const LIST_GLYPH: [Option<u8>; 5] = [None, Some(0xdb), Some(0xdf), Some(0xde), S
 pub fn list_pen(mode: u8) -> u8 {
     match mode {
         2 => 0xdd,
-        3 | 4 | 10 => 0xe2,
+        3 | 4 | 10 | SHEET_MODE_10 => 0xe2,
         0xb => 0xe4,
         1 | 9 => 0xde,
         5 => 0xe3,

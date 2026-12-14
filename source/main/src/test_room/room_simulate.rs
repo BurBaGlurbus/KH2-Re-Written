@@ -513,6 +513,10 @@ fn command_menu(
                 // King Mickey's deck (mode 1) on his own `comd`.
                 m.menu.list = Some(rows.iter().map(|r| r.1 as u8).collect());
                 m.menu.list_mode = mickey_deck::MODE;
+            } else if super::nm_gun::riding() {
+                // The wrapping gun's row on its own `comd` (sheet mode 10).
+                m.menu.list = Some(rows.iter().map(|r| r.1 as u8).collect());
+                m.menu.list_mode = field_command_menu::SHEET_MODE_10;
             }
         }
         // L1 over any deck but a limit's or summon's (FUN_1403f2470).

@@ -36,13 +36,14 @@
 //!   empty, and the other way round when loaded (FUN_1403cd810 /
 //!   FUN_1403cc9b0 take the part, `Sysobj::show_part`).
 //! - The deck: FUN_140403f10's one fire row replaces the deck's
-//!   ([`rows`]), grey while empty. [Not built] The init (FUN_140403e80)
-//!   also hangs the gun archive's own `comd` image and sequence on the
-//!   command menu (FUN_1403db140(gun, 10), BAR types 0x18 / 0x19; sheet
-//!   mode 10 is PLAYER_COMMAND +0xab0, for which FUN_1404060e0 builds no
-//!   rows). That sequence has 23 groups, too few for the room's normal deck
-//!   path (it indexes past them), so the art stays the menu's own until the
-//!   path mode 10 draws with is traced.
+//!   ([`rows`]), grey while empty. The init (FUN_140403e80) also hangs the
+//!   gun archive's own `comd` image and sequence on the command menu
+//!   (FUN_1403db140(gun, 10) -> FUN_1403b2a90 -> FUN_14015de90; BAR types
+//!   0x18 / 0x19). Sheet mode 10 is PLAYER_COMMAND +0xab0, for which
+//!   FUN_1404060e0 builds no rows. The row sits on the special deck
+//!   (+0x728, kind 0xE), which FUN_14015e800 draws on the list path
+//!   (FUN_14015df90): header group 8, the selector-4 row on group 9
+//!   (table 0x140718330 + 0x14), both inside the sequence's 23 groups.
 //! - NM10_MS203's count 0 (to 100) is what the presents fill; its count 1
 //!   (30, warning at 5) is the gun's shots.
 //! - The camera looks from +0xe18 at +0xe08 in the gun's own frame. [I]
@@ -88,8 +89,7 @@ const GREYED: usize = 5;
 /// FUN_140403f10 clears the main deck (FUN_1403b11d0) and puts one row on
 /// it, the fire command (FUN_1403b0f20(deck, 0x19b, 0, 1)), every frame the
 /// gun is the player: row +5 the colour (5 greyed), +6 the selector (4).
-/// [I] Drawn on the room's normal deck path: the row sits on the main deck
-/// (+0x728).
+/// It sits on the special deck (+0x728), drawn on the list path.
 pub fn rows() -> Option<Vec<(u16, u16)>> {
     riding().then(|| vec![(FIRE, FIRE_SELECTOR)])
 }
