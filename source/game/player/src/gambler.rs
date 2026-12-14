@@ -25,9 +25,16 @@
 //!
 //! [I] The rewrite solves the hovering card as an airborne body that never
 //! lands, since the exe's ground solve would hold it on the floor; which
-//! solver flags CARD's mode sets was not traced. DICEBLOW (0x2d), the
-//! blow's landing motions (FUN_140422520, 8..11) and motion 7 are not
-//! played.
+//! solver flags CARD's mode sets was not traced.
+//!
+//! DICEBLOW (0x2d, vtable 0x1405cd288) is mode 4 with the die's exits: its
+//! flight (FUN_140422780), land (FUN_140422700) and Jump press (Aerial
+//! Dodge, FUN_1403cb9f0) are mode 4's; its jump slots go on in DICEJUMP
+//! and its +0x30 slot back to DICE. DICE's +0x38 slot (FUN_140422520) is
+//! the ground mode's idle picker (motions 8..11). [I] The rewrite keeps the
+//! Gambler's mode beside the action, so a blown die flies and lands as
+//! mode 4 and keeps the die's moves after it, which is taken to be the
+//! same.
 
 /// The mode a Gambler's script put Sora in.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -15,6 +15,8 @@ Private evidence (outside the checkout): the issues pass's research folder `out\
 - When that height is more than `dt × rate + 10` (DAT_140623b58) off the card spec's sixth number (+0xaf0), the vertical move is `dt × rate` (+0xaf4) toward it. Otherwise it is 0.
 - Luxord's script (B_EX150, 6:30) gives the spec 4, 8, 0.069813, 0.95, 0.03, 50, 3 (walk, run, turn, inertia, 1 − drag, height, rate): the height is 50 and the rate 3. Sampled every second frame, the card climbs 6 a step and stops inside the band at 36 above the floor.
 
+- DICEBLOW (0x2d, vtable 0x1405cd288) is mode 4 with the die's exits. Its flight (FUN_140422780), land (FUN_140422700) and Jump press (FUN_1403cb9f0) are mode 4's. Its jump slots (FUN_14053b5d0, FUN_14053b660) go on in DICEJUMP, and its +0x30 slot goes back to DICE. FUN_140422520, DICE's +0x38 slot, is the ground mode's idle picker, so motions 8..11 are the idle's. The rewrite keeps the Gambler's mode beside the action. A blown die therefore flies and lands as mode 4 and keeps the die's moves afterwards [I]. DICE's enter (FUN_14053b770) and leave (FUN_14053b580) are the jump and turn numbers that `capture_form::keep` already writes and restores.
+
 ## Changes
 
 - `player::gambler::Mode::Card` keeps the height and the rate. `Mode::hover_step` is FUN_140540470's vertical move, with the ray constants as named consts.
@@ -42,4 +44,4 @@ PASS at build and unattended-run level. A comparison with the game is NOT RUN.
 
 ## Next
 
-#61: DICEBLOW and the dice's landing motions; a hand-played Luxord fight.
+#61: a hand-played Luxord fight. The card's end comes by the same `capture_form::end` as the die's (run in T1294). The autoplay without camp visits (`lux21`, `KH2RW_TOUR_RC_SHAPE=1`) did not reach the card.
