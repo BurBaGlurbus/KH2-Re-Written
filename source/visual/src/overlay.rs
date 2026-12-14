@@ -148,13 +148,18 @@ impl Plugin for Ui2dPlugin {
                 // event a frame late finds the mesh already taken, and the
                 // renderer then frees it without a new copy.
                 (
-                    present.before(AssetEventSystems),
+                    present.before(AssetEventSystems).in_set(Ui2dPresent),
                     rebind_resized.after(AssetEventSystems),
                     letterbox.before(bevy::camera::CameraUpdateSystems),
                 ),
             );
     }
 }
+
+/// The system that draws the frame's 2D list: a layer drawn over every
+/// other pushes its quads before it (`main::mods::hot_reload::present`).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Ui2dPresent;
 
 /// A program laying its 2D out across the whole window at any shape
 /// (Mythril Studio) rather than in the 16:9 picture: the layout rectangle

@@ -10,7 +10,7 @@ Mods are an addition of the rewrite; the original game has none. There are three
 2. Put it in the `mods` folder. The quickest way to find the folder: start the game, choose **MODS** on the title screen, then **Open mods folder**.
 3. Go back to the Mods screen. The mod is in the list already; there is no need to restart to see it.
 4. A new mod is **On** unless its author made it start off. Press Enter (or the confirm button) on a mod to switch it On or Off.
-5. Leave the screen with Esc. If you changed anything, the game asks to restart; say **Yes** and the change is in.
+5. Leave the screen with Esc. If you changed anything, the game asks to restart; say **Yes** and the change is in. Or say **No** and press **Shift+R**: most changes go in at once (see [Reloading mods](#reloading-mods-shiftr)).
 
 To remove a mod, turn it Off, or delete its file.
 
@@ -36,6 +36,23 @@ The Mods screen's **Open mods folder** row shows the folder's full path.
 - Orange lines under a mod's description are warnings: its logo could not be shown, a file of it matches nothing in the game, or another mod replaces the same file. The mod still loads.
 - When a mod's file cannot be used, the game goes on with its own file where it can, and its log says which mod file was skipped ("Mod file skipped (the game's own is used): ...").
 - If the game stops with "The game could not go on" and names your mods, one of them has a file the game cannot read and could not stand in for. Turn mods off on the Mods screen, or move them out of the mods folder, until you find which.
+
+### Reloading mods (Shift+R)
+
+Press **Shift+R** anywhere in the game (the title, the world map, the field) to read the mods folder again. A notice at the bottom of the screen says what happened, and the game's log lists each mod.
+
+Applied at once:
+
+- A mod's replacement files and changes to the game's files (its `files` folder, an OpenKH mod's assets, a `.kh2pcpatch`, the Creator Kit's maps, text and table recipes), changed, added or removed. In the field the room is entered again (at its first entrance) so it reads them. What the game read once and keeps, such as Sora's and the party's models, the HUD and the menus, shows the change after you leave for the world map or the title, or after a restart.
+- Mods turned On or Off on the Mods screen, mods dropped into the folder and mods taken out, for those same parts.
+- Code mods: when a `mod.wasm` or a code mod's `mod.json` changed, or one was turned on or off, the running code mods stop and every enabled one starts again with its new code and settings.
+
+Waits for a restart (the notice says "Restart the game to load: ..." and why):
+
+- What a mod creates with the Creator Kit that the game builds as it starts: new attacks, spells, items and abilities, enemies, item models and made cutscenes. Until then the game keeps what it built.
+- A code mod whose files (`needs`) the game has not asked for yet: the game asks as it starts.
+
+A mod whose `mod.json` cannot be read any more (a typo while you edit it) is kept as it was and named on the notice. Shift+R does nothing while the debug menu's search line takes letters or Game Settings is open, and asks you to wait while the game loads.
 
 ### Is it safe?
 
@@ -245,6 +262,7 @@ The game's own settings file, `kh2fm-settings.json`, is written a moment later, 
 - An OpenKH `raw/` file is a whole stored package record (`data::mod_files::Change::Record`, decoded by `mod_files::decode_record` as the installed records are). `required: true` paths are kept out of the files the mods add (`ModFiles::require_installed`).
 - KH1's PC remaster keeps an index into a table of PS2 texture sizes in the top byte of each HD picture's original offset (OpenKH commit a6b382d). Kingdom Hearts II's does not: across the installed packages that byte is only 0x00, 0x20, 0x40 or 0x60 and does not follow the HD picture's scale (`hd_scale_bits` example), and the game keys a picture by the offset's low 24 bits (`model_texture_routing`). Nothing of that fix applies here.
 - The enabled mods are applied once, as the process starts, before any part reads a file. Parts keep what they decoded, which is why a change asks for a restart.
+- Shift+R (`source/main/src/mods/hot_reload.rs`) compares digests of each mod (its file-table part, what is built at start, its code) as the game started, as applied now and as read again (`hot_reload::plan`, tested with synthetic digests), builds the file table again without `active_files`'s start-only work (`replacement_files`, the start's creations and made-room edits kept), restarts the code mods (`code::restart`, `code_mods::Runtime::end`) and warps the field to its room's entrance 0 (`hot_reload::field_room`).
 - Every session still binds and verifies the installed source as before; a mod never changes what is checked.
 - Unattended runs (`--autoplay...`, tours, the chain test) load no mods, so captures and comparisons stay on the installed files. `KH2RW_MODS_DIR=<folder>` names another mods folder, lets an unattended run load it, and keeps that run's `mods.json` in that folder.
 - Scripted checks of the screen: `title ... --autoplay-settings <dir>` with `KH2RW_TITLE_PRESSES=700:down,760:decide` (the title's rows), `KH2RW_MODS_SCREEN=<tick>:<up|down|decide|back|insert|left|right>,...` and `KH2RW_TITLE_CAPTURES=<ticks>`.

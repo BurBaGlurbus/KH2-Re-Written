@@ -270,8 +270,11 @@ Start the game, open **MODS** on the title screen and check your mod:
 Turn it on if it is off, leave the screen (the game offers to restart), start the game
 and hold F7 in the field.
 
-Code mods are loaded once, when the game starts. After each new build, restart the
-game.
+After each new build, press **Shift+R** in the game: it reads the mods folder again,
+ends the running code mods and starts every enabled one again from its new `mod.wasm`
+(and `mod.json`, settings included). A notice at the bottom says what was applied. A mod
+whose files (`needs`) the game has not asked for yet still needs a restart; the notice
+says so.
 
 ### 6. Change it
 
@@ -1699,7 +1702,9 @@ for WebAssembly (clang) to build at all.
 1. `.\pack.ps1 mods\my-mod -Install "<game mods folder>"` builds the mod and copies it
    into the game's mods folder as a folder mod (`<mods>\my-mod\mod.json` +
    `mod.wasm`).
-2. Restart the game: code mods load once, at start.
+2. Press **Shift+R** in the game (the title, the world map or the field): the mods
+   folder is read again and the code mods start again from the new build. A restart
+   is needed only when the notice says so.
 3. Open **MODS** on the title screen, select your mod and read its lines.
 4. Play, watch the log.
 

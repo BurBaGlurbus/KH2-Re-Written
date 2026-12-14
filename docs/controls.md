@@ -18,6 +18,7 @@
 | Shortcuts | Hold Left Shift | LB |
 | Collision overlay | F1 | |
 | Debug menu (F2: its Help page) | F3 | Both sticks |
+| Reload mods | Shift+R | |
 | Leave the test | Esc | |
 
 The keyboard and mouse follow the PC version 1:1: its default bindings, or your own from the PC version's key
@@ -26,6 +27,13 @@ mouse-look, which works while the window is active with the cursor inside it. Th
 mouse-look (5 is the PC version's speed).
 
 In the launcher, F1 reopens the quick start guide.
+
+On the title screen any confirm press (Enter, Space, left click, A / Cross, Start) skips the
+splash and the intro straight to the menu rows; the next confirm picks a row.
+
+Shift+R reads the mods folder again anywhere in the game (the title, the world map, the
+field) and applies what can change while it runs; see [Reloading mods](mods.md#reloading-mods-shiftr).
+It does nothing while the debug menu's search line takes letters or Game Settings is open.
 
 The debug menu (F3) is a window over the game: drag its title to move it, an
 edge or corner to resize it, and use its title bar buttons to minimize, fill the

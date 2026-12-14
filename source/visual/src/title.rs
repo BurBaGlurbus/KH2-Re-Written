@@ -19,6 +19,11 @@ pub const SCENE_START: usize = 17;
 pub const SCENE_INTRO: [usize; 2] = [12, 13];
 pub const SCENE_IDLE: usize = 14;
 pub const SCENE_EXIT: [usize; 2] = [15, 16];
+/// The presses that skip to the rows: Decide (Enter, left click, the pad's
+/// Cross / A, or Circle with the Japanese confirm), Start (M) and Back
+/// (Space, Backspace). [rewrite design: the exe skips only the intro, and
+/// only on Decide or Start]
+pub const SKIP: u64 = bits::DECIDE | bits::START | bits::CANCEL;
 /// Cursor scenes per row: 3-row (0x1405b8620) and 4-row (0x1405b8624).
 pub const CURSOR_SCENES: [&[usize]; 2] = [&[0, 1, 18], &[2, 3, 4, 19]];
 /// Frames without decide/up/down before the attract demo.
@@ -87,6 +92,17 @@ pub struct Title {
     /// The sandbox's title: New Game, Sandbox, Cutscenes and Mods on the
     /// four-row layout (`theater` set) [rewrite design].
     pub continue_only: bool,
+}
+
+/// Whether this frame's presses (`trig`) skip the title's opening on
+/// `scene` straight to its rows: the boot splash (Disney, Square Enix,
+/// copyright), the start fade and the intro all skip on any confirm press.
+/// The exe skips the intro alone, on Decide or Start (FUN_1402b35a0); the
+/// splash and the fade are skipped too here, and Back counts, so Space
+/// works as well as Enter. [rewrite design]
+pub fn skips_to_rows(scene: usize, trig: u64) -> bool {
+    let opening = scene == SCENE_BOOT || scene == SCENE_START || SCENE_INTRO.contains(&scene);
+    opening && trig & SKIP != 0
 }
 
 /// What a row does when it is decided.
@@ -173,7 +189,12 @@ impl Title {
         if self.cursor_layout.is_none() {
             let intro = SCENE_INTRO.contains(&self.main.scene);
             if !self.main.just_switched {
-                if intro && trig & (bits::DECIDE | bits::START) != 0 {
+                if skips_to_rows(self.main.scene, trig) {
+                    // The boot splash and the start fade come before the
+                    // intro, which starts the music.
+                    if !intro {
+                        ev.push(Event::StartBgm);
+                    }
                     self.main.set_scene(SCENE_IDLE, None);
                     self.create_cursor_layout(layout);
                 }
@@ -443,5 +464,29 @@ pub mod continue_row {
             }
         }
         *quads = out;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Any confirm press (Decide, Start or Back) skips the boot splash, the
+    /// start fade and the intro to the rows; nothing else does, and once
+    /// the rows are up (the idle scene) a press is the rows' own.
+    #[test]
+    fn confirm_skips_the_opening() {
+        for scene in [SCENE_BOOT, SCENE_START, SCENE_INTRO[0], SCENE_INTRO[1]] {
+            for press in [bits::DECIDE, bits::START, bits::CANCEL] {
+                assert!(
+                    skips_to_rows(scene, press),
+                    "scene {scene}, press {press:#x}"
+                );
+            }
+            assert!(!skips_to_rows(scene, 0));
+            assert!(!skips_to_rows(scene, bits::UP | bits::DOWN));
+        }
+        assert!(!skips_to_rows(SCENE_IDLE, bits::DECIDE));
+        assert!(!skips_to_rows(SCENE_EXIT[0], bits::DECIDE));
     }
 }

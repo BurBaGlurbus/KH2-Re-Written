@@ -462,6 +462,17 @@ fn app(boot: &Boot, saved: Option<visual::settings::Settings>) -> App {
             .add_systems(Update, mods::outside_mouse.run_if(mods::off_field))
             .add_systems(Update, mods::present_outside);
     }
+    // [Rewrite] Shift+R reads the mods folder again and applies what can
+    // change live, with a notice over everything (`mods::hot_reload`).
+    {
+        use crate::mods::hot_reload as reload;
+        app.init_resource::<reload::Notice>()
+            .add_systems(Update, (reload::hotkey, reload::field_room).chain())
+            .add_systems(
+                PostUpdate,
+                reload::present.before(visual::overlay::Ui2dPresent),
+            );
+    }
     app.insert_resource(Time::<Fixed>::from_hz(60.))
         .insert_resource(ClearColor(Color::BLACK))
         .add_plugins(

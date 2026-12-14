@@ -225,6 +225,26 @@ pub fn start(entries: &[Entry], state: &State) {
     if STARTED.set(()).is_err() {
         return;
     }
+    launch(entries, state);
+}
+
+/// The mods folder read again (Shift+R, `super::hot_reload`): the running
+/// code mods end (`kh2_stop`) and every enabled one starts afresh from its
+/// `mod.wasm` and settings, each in a new sandbox. Returns how many start.
+/// [rewrite design]
+pub fn restart(entries: &[Entry], state: &State) -> usize {
+    let _ = STARTED.set(());
+    if let Ok(mut rt) = RUNTIME.lock()
+        && let Some(mut old) = rt.take()
+    {
+        old.end();
+    }
+    RUNNING.store(false, Ordering::Relaxed);
+    launch(entries, state)
+}
+
+/// Starts the enabled code mods of `entries`; how many.
+fn launch(entries: &[Entry], state: &State) -> usize {
     let mut starts = Vec::new();
     for e in entries {
         let Entry::Mod(m) = e else { continue };
@@ -260,8 +280,9 @@ pub fn start(entries: &[Entry], state: &State) {
         });
     }
     if starts.is_empty() {
-        return;
+        return 0;
     }
+    let count = starts.len();
     eprintln!(
         "Code mods starting: {}.",
         starts
@@ -274,6 +295,7 @@ pub fn start(entries: &[Entry], state: &State) {
         *rt = Some(Runtime::start(starts));
         RUNNING.store(true, Ordering::Relaxed);
     }
+    count
 }
 
 /// Runs `f` on the code mods, when any were started.

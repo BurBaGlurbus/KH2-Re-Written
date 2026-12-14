@@ -93,8 +93,11 @@ Start the game, open **MODS** on the title screen and check your mod:
 Turn it on if it is off, leave the screen (the game offers to restart), start the game
 and hold F7 in the field.
 
-Code mods are loaded once, when the game starts. After each new build, restart the
-game.
+After each new build, press **Shift+R** in the game: it reads the mods folder again,
+ends the running code mods and starts every enabled one again from its new `mod.wasm`
+(and `mod.json`, settings included). A notice at the bottom says what was applied. A mod
+whose files (`needs`) the game has not asked for yet still needs a restart; the notice
+says so.
 
 ## 6. Change it
 

@@ -34,6 +34,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub mod code;
 pub mod creator;
+pub mod hot_reload;
 pub mod openkh;
 pub mod pcpatch;
 pub mod preload_panel;
@@ -1190,55 +1191,7 @@ pub fn active_files(
     entries: &[Entry],
     state: &State,
 ) -> (ModFiles, HashMap<String, (String, usize)>) {
-    let mut files = ModFiles::default();
-    let mut owner: HashMap<(bool, [u8; 16], String), &str> = HashMap::new();
-    let mut lost: HashMap<String, (String, usize)> = HashMap::new();
-    for m in entries.iter().filter_map(|e| match e {
-        Entry::Mod(m) if state.on(m) => Some(m),
-        _ => None,
-    }) {
-        for path in m
-            .required
-            .iter()
-            .chain(state.parts_on(m).flat_map(|p| &p.required))
-        {
-            files.require_installed(path);
-        }
-        for f in m
-            .files
-            .iter()
-            .chain(state.parts_on(m).flat_map(|p| &p.files))
-        {
-            let key = match &f.target {
-                Target::Original { .. } => (false, f.target.name_hash(), String::new()),
-                Target::Remastered { name, .. } => {
-                    (true, f.target.name_hash(), name.to_ascii_lowercase())
-                }
-            };
-            if files.add(&f.target, f.source.clone()) {
-                owner.insert(key, &m.name);
-            } else if let Some(winner) = owner.get(&key) {
-                let entry = lost
-                    .entry(m.id.clone())
-                    .or_insert_with(|| ((*winner).to_owned(), 0));
-                entry.1 += 1;
-            }
-        }
-    }
-    // Edits inside a file build on one another: the lowest mod's first, so
-    // the highest mod's are made last and stand.
-    for m in entries.iter().rev().filter_map(|e| match e {
-        Entry::Mod(m) if state.on(m) => Some(m),
-        _ => None,
-    }) {
-        for e in m
-            .edits
-            .iter()
-            .chain(state.parts_on(m).flat_map(|p| &p.edits))
-        {
-            files.add_change(&e.path, e.change.clone());
-        }
-    }
+    let (mut files, lost) = replacement_files(entries, state);
     // What the mods create, numbered together in list order and added to
     // each game file after every other change to it.
     let creations: Vec<data::creations::AttackCreation> = entries
@@ -1325,6 +1278,67 @@ pub fn active_files(
         let _ = CREATED.set(set.0.clone());
         for path in set.0.files() {
             files.add_change(&path, Change::Creations(set.clone(), path.clone()));
+        }
+    }
+    (files, lost)
+}
+
+/// The enabled mods' replacement files and their edits of the game's files
+/// in list order (the first mod in the list keeps a file two replace), and
+/// for each mod that lost files the mod that kept them and how many: the
+/// part of `active_files` with no other effect, which a reload of the mods
+/// folder while the game runs builds again (`hot_reload`).
+pub(crate) fn replacement_files(
+    entries: &[Entry],
+    state: &State,
+) -> (ModFiles, HashMap<String, (String, usize)>) {
+    let mut files = ModFiles::default();
+    let mut owner: HashMap<(bool, [u8; 16], String), &str> = HashMap::new();
+    let mut lost: HashMap<String, (String, usize)> = HashMap::new();
+    for m in entries.iter().filter_map(|e| match e {
+        Entry::Mod(m) if state.on(m) => Some(m),
+        _ => None,
+    }) {
+        for path in m
+            .required
+            .iter()
+            .chain(state.parts_on(m).flat_map(|p| &p.required))
+        {
+            files.require_installed(path);
+        }
+        for f in m
+            .files
+            .iter()
+            .chain(state.parts_on(m).flat_map(|p| &p.files))
+        {
+            let key = match &f.target {
+                Target::Original { .. } => (false, f.target.name_hash(), String::new()),
+                Target::Remastered { name, .. } => {
+                    (true, f.target.name_hash(), name.to_ascii_lowercase())
+                }
+            };
+            if files.add(&f.target, f.source.clone()) {
+                owner.insert(key, &m.name);
+            } else if let Some(winner) = owner.get(&key) {
+                let entry = lost
+                    .entry(m.id.clone())
+                    .or_insert_with(|| ((*winner).to_owned(), 0));
+                entry.1 += 1;
+            }
+        }
+    }
+    // Edits inside a file build on one another: the lowest mod's first, so
+    // the highest mod's are made last and stand.
+    for m in entries.iter().rev().filter_map(|e| match e {
+        Entry::Mod(m) if state.on(m) => Some(m),
+        _ => None,
+    }) {
+        for e in m
+            .edits
+            .iter()
+            .chain(state.parts_on(m).flat_map(|p| &p.edits))
+        {
+            files.add_change(&e.path, e.change.clone());
         }
     }
     (files, lost)
@@ -1485,6 +1499,7 @@ pub fn apply_at_start(unattended: bool, launcher: bool) {
         );
     }
     data::mod_files::set(Some(files));
+    hot_reload::remember(&entries, &state);
     if launcher && !unattended {
         CODE_WAITS.store(true, Ordering::Relaxed);
     } else {

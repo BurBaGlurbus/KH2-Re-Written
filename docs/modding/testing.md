@@ -5,7 +5,9 @@
 1. `.\pack.ps1 mods\my-mod -Install "<game mods folder>"` builds the mod and copies it
    into the game's mods folder as a folder mod (`<mods>\my-mod\mod.json` +
    `mod.wasm`).
-2. Restart the game: code mods load once, at start.
+2. Press **Shift+R** in the game (the title, the world map or the field): the mods
+   folder is read again and the code mods start again from the new build. A restart
+   is needed only when the notice says so.
 3. Open **MODS** on the title screen, select your mod and read its lines.
 4. Play, watch the log.
 

@@ -1648,7 +1648,7 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         gains: None,
     };
     eprintln!(
-        "Title ready. Arrows/W/S or the D-pad move, Enter/left-click/A decides, Space/Backspace/B backs out, M/Start skips the intro, Esc quits."
+        "Title ready. Arrows/W/S or the D-pad move, Enter/left-click/A decides, Space/Backspace/B backs out, Enter/Space/A/Start (any confirm) skips the splash and intro to the rows, Esc quits."
     );
     Ok(crate::host::Part::new(
         "Kingdom Hearts II Re:Written (title; quarantined source)",

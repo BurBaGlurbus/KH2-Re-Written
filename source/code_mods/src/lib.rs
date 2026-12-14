@@ -699,6 +699,13 @@ impl Runtime {
         if STOPPED.swap(true, Ordering::SeqCst) {
             return;
         }
+        self.end();
+    }
+
+    /// Ends every running mod now (its `kh2_stop`, then off), whether or
+    /// not the game is closing: a reload of the mods (Shift+R) ends the old
+    /// runtime before it starts the new one. [rewrite design]
+    pub fn end(&mut self) {
         for slot in &mut self.slots {
             if let State::Running(run) = &slot.state {
                 let (n, sum, worst) = run.total;
