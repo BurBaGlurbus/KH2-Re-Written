@@ -538,12 +538,19 @@ impl FormSources {
         // wmst row names a second motion set) takes the form's own
         // Keyblade (FUN_1402fc630), the main one while its record is empty
         // [the original's handling of a Limit Form record was not traced].
-        let keyblades = crate::keyblade_model::Keyblades::read(
+        // A worn body whose WENT set is outside the table (Luxord's die and
+        // card, `capture_form`) holds none of its own: base Sora's set names
+        // the model, which its empty wmst row leaves unattached.
+        let keyblades = match crate::keyblade_model::Keyblades::read(
             &self.went,
             &self.items,
             &self.objects,
             &rules_name,
-        )?;
+        ) {
+            Ok(k) => Some(k),
+            Err(_) if worn => None,
+            Err(e) => return Err(e),
+        };
         // A worn body's WENT set may not name the equipped Keyblade.
         let base_keyblades = if worn {
             crate::keyblade_model::Keyblades::read(
@@ -565,7 +572,8 @@ impl FormSources {
                 return Some(held);
             }
             keyblades
-                .model(item)
+                .as_ref()
+                .and_then(|k| k.model(item))
                 .or_else(|| base_keyblades.as_ref().and_then(|k| k.model(item)))
         };
         let load_weapon = |item: u16| -> Result<

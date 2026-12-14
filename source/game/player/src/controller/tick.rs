@@ -676,6 +676,10 @@ impl Player {
             // the velocity eases toward the request through FUN_1403b7ad0
             // with PRTY words 10/11 as inertia and drag; otherwise it is the
             // request itself.
+            // DICE scales the request (`gambler`).
+            if let Some(mode) = self.gambler {
+                ground_request = ground_request.map(|v| v * mode.move_scale());
+            }
             let speed = ground_request[0].hypot(ground_request[1]);
             let mut ran_out = false;
             if let (Some(l), Some(t)) = (self.lion.as_mut(), self.lion_tuning)
@@ -699,19 +703,20 @@ impl Player {
             } else if self.sampler.due(speed) {
                 let dt = actor_physics::PHYSICS_STEP;
                 let clip = self.clip(clips);
-                if Clip::within(&clip.inertia, self.frame) {
+                // CARD always eases, with its own numbers (`gambler`).
+                let ease = match self.gambler.and_then(|m| m.ease()) {
+                    Some(e) => Some(e),
+                    None => Clip::within(&clip.inertia, self.frame)
+                        .then_some((p.land_inertia, p.land_drag)),
+                };
+                if let Some((inertia, drag)) = ease {
                     let dir = if speed > 0. {
                         [ground_request[0] / speed, ground_request[1] / speed]
                     } else {
                         [0.; 2]
                     };
-                    self.air_velocity = actor_physics::steer(
-                        self.air_velocity,
-                        dir,
-                        speed,
-                        p.land_inertia,
-                        p.land_drag,
-                    );
+                    self.air_velocity =
+                        actor_physics::steer(self.air_velocity, dir, speed, inertia, drag);
                 } else {
                     self.air_velocity = ground_request;
                 }

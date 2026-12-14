@@ -16,6 +16,7 @@ pub use visual::area_fog::{AddFogged, FogMaterial};
 pub mod ability_inventory;
 pub mod actor_push;
 pub mod boss;
+pub mod capture_form;
 pub mod character_kit;
 pub mod chest;
 pub mod cleanup;

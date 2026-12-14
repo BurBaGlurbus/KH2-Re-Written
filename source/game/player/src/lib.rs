@@ -19,6 +19,7 @@ pub mod enemy_prizes;
 pub mod equipment_stats;
 pub mod follow_camera;
 pub mod forms;
+pub mod gambler;
 pub mod growth;
 mod hang_command;
 pub mod ledge_hang;
@@ -637,6 +638,8 @@ pub struct Player {
     pub air_velocity: [f32; 2],
     /// Physics-mode velocity sampling (FUN_1403b89a0, obj+0xba8/+0xb98).
     pub sampler: actor_physics::Sampler,
+    /// The dice or card mode a Gambler's script put him in.
+    pub gambler: Option<gambler::Mode>,
     /// A jump waiting for its take-off trigger (obj+0x648 = 1): height and
     /// take-off velocity (+0xe0).
     pub pending_jump: Option<(f32, [f32; 2])>,
@@ -903,6 +906,7 @@ impl Player {
             head_bump: false,
             ceiling_stop: 0.,
             action: Action::Idle,
+            gambler: None,
             frame: 0,
             prior_frame: 0,
             blend_clock: 0.,

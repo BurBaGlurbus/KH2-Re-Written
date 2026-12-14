@@ -251,6 +251,12 @@ pub struct HostFacts {
     pub player_mp: Option<(i32, i32)>,
     /// Sora's level (his sheet's status record, `sheet_level`).
     pub player_level: u8,
+    /// `player_can_capture_form` (1:355, FUN_14040ccd0); see
+    /// `super::capture_form::can_capture`.
+    pub can_capture_form: bool,
+    /// `player_get_form` (6:2 FUN_14053dc10): the player object's kind
+    /// (+0xde0), 0xc while a capture form holds him (`capture_form`).
+    pub player_form: i32,
     pub player_velocity: Vec3,
     /// The stick's movement request (`player_get_movement`).
     pub stick: Vec3,
@@ -338,6 +344,7 @@ impl Env for BrainEnv<'_> {
             "area_cost_rest" => self.facts.area_cost_rest as i32,
             // 1:361 on Sora's sheet: his level.
             "player_level" => i32::from(self.facts.player_level),
+            "player_can_capture_form" => i32::from(self.facts.can_capture_form),
             _ => 0,
         }
     }
@@ -553,6 +560,9 @@ impl Env for BrainEnv<'_> {
     }
     fn player_air(&self) -> bool {
         self.facts.player_air
+    }
+    fn player_form(&self) -> i32 {
+        self.facts.player_form
     }
     /// Vertical segments only: the floor where it crosses the segment.
     fn line_hit(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
@@ -774,6 +784,8 @@ pub struct ScriptReports {
     /// Frame event 31 (FUN_14040dd70 case 0x1f -> FUN_1403eefc0): the
     /// vibration ids the object's motions reached.
     pub vibrations: Vec<u8>,
+    /// See [`ScriptBrain::player_body`].
+    pub player_body: Vec<(&'static str, [u32; 8])>,
 }
 
 /// What the crowd's effects wrote back into its lists when they drew (the
@@ -1046,6 +1058,9 @@ pub struct ScriptBrain {
     pub reraises: u32,
     /// Genie's new form number (FUN_1403ddfb0) for the host to keep.
     pub genie_form: Option<u8>,
+    /// The capture form and the Gambler's dice and card requests on Sora
+    /// (`super::capture_form`), with their words, in call order.
+    pub player_body: Vec<(&'static str, [u32; 8])>,
     /// The summon's limit while it runs (its own script as the program).
     limit: Option<enemy::limit_scene::Scene>,
     /// The command records for the motion-window test.
@@ -1618,6 +1633,7 @@ impl ScriptBrain {
             mp_refills: 0,
             reraises: 0,
             genie_form: None,
+            player_body: Vec::new(),
             limit: None,
             commands: CommandWindows::new(),
             offers: [None; 8],
@@ -2936,6 +2952,12 @@ impl ScriptBrain {
                     name: "camera_shake",
                     ..
                 } => {}
+                Event::Service { name, words, .. }
+                    if super::capture_form::NAMES.contains(&name) =>
+                {
+                    self.services.insert(name);
+                    self.player_body.push((name, words));
+                }
                 Event::Service { name, .. } => {
                     self.services.insert(name);
                 }
@@ -3015,6 +3037,7 @@ impl ScriptBrain {
             laser: std::mem::take(&mut self.laser_log),
             crowd: self.world.laser.clone(),
             vibrations: std::mem::take(&mut self.vibrations),
+            player_body: std::mem::take(&mut self.player_body),
         }
     }
 

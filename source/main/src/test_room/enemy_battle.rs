@@ -1651,6 +1651,8 @@ pub fn tick(
     // What created hits start where they landed, as they land (a hit stop
     // or not).
     super::move_runner::land(&mut game);
+    // The dice and card modes' speeds on the worn body (Luxord, the Gambler).
+    super::capture_form::keep(&mut game);
     // A created hit's hit stop holds the enemies with Sora (`simulate`).
     if game.move_runner.holding() {
         return;
@@ -1948,6 +1950,8 @@ pub fn tick(
                 .map(|_| (game.sora.vitals.hp, game.sora.vitals.target.max_hp));
             a.facts.player_mp = Some((game.sora.player.mp.cur, game.sora.player.mp.max));
             a.facts.player_level = game.sora.vitals.level;
+            a.facts.can_capture_form = super::capture_form::can_capture(&game);
+            a.facts.player_form = super::capture_form::player_form(&game);
             a.facts.lock_range = gallery.lock_range;
             a.facts.player_star = game.unattended.cheats.invincible
                 || game.sora.player.range_invulnerable(&game.clips)
@@ -2211,6 +2215,9 @@ pub fn tick(
                 }
                 if let Some(battle) = actor.battle.as_mut() {
                     let reports = battle.brain.take_script_reports();
+                    for &(name, words) in &reports.player_body {
+                        super::capture_form::request(&mut game, area.as_deref(), name, words);
+                    }
                     for &occ in &reports.occ {
                         let (bone, on) = match occ {
                             super::enemy_script::Occ::Switch(bone, on) => (bone, Some(on)),

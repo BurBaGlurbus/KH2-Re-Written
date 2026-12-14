@@ -84,6 +84,14 @@ impl Player {
     /// (obj+0xe0); the jump mode starts at JUMP's take-off trigger. The
     /// Jump button's jump is variable (obj+0x120 bit 16).
     pub(crate) fn jump(&mut self, p: &Params, velocity: [f32; 2], step: &mut Step) {
+        // The Gambler's modes: DICE's hop, CARD's empty slot (`gambler`).
+        let velocity = match self.gambler {
+            Some(mode) => match mode.jump_velocity(velocity) {
+                Some(v) => v,
+                None => return,
+            },
+            None => velocity,
+        };
         let (height, action) = self.jump_height(p);
         self.pending_jump = Some((height, velocity));
         self.jump_cut = JumpCut {
@@ -486,6 +494,7 @@ impl Player {
         // The dispatcher hands a Jump press to the airborne mode's jump
         // slot while actionable (FUN_1403d6fc0 → FUN_1403cb9f0).
         if input.jump
+            && self.gambler.is_none()
             && self.command_window(clips)
             && !matches!(self.action, Action::Hurt(_))
             && self.aerial_dodge(moving, direction, step)
