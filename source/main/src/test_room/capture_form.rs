@@ -27,6 +27,11 @@
 //!     exit (FUN_14053b8a0) clears the bit and puts the record back. The
 //!     eased move is `player::gambler`'s.
 //!
+//! - **Its time**: the body's constructor gives the Drive gauge two bars of
+//!   form time (FUN_1403c2740(2, −1)), which drain each frame as a Drive
+//!   Form's; at 0 Sora turns back on his own (`tick`). Luxord's opening die ends
+//!   this way (his own end thread waits for his gauge to lose a quarter).
+//!
 //! [U] What +0xd10 bit 12 and +0x120 bit 27 gate is not traced; the card's
 //! hover is not carried out (`player::gambler`). [I] The form task is
 //! taken to run while the capture lasts or a Drive change is in flight.
@@ -144,19 +149,13 @@ pub fn request(game: &mut Game, area: Option<&AreaRes>, name: &str, words: [u32;
             });
             drop(s);
             super::drive_room::set_outfit(game, Some(object));
+            game.sora.player.drive.enter_capture();
             game.event(serde_json::json!({"event":"capture_form","tick":tick,
                 "object":object,"worn":true}));
         }
         "player_capture_form_end" => {
-            let Some(c) = s.capture.take() else { return };
             drop(s);
-            if let Some(r) = c.record {
-                restore(game, r);
-            }
-            game.sora.player.gambler = None;
-            super::drive_room::set_outfit(game, c.before);
-            game.event(serde_json::json!({"event":"capture_form_end","tick":tick,
-                "object":c.object}));
+            end(game, "script");
         }
         "player_dice" | "player_card" => {
             let mode = if name == "player_dice" {
@@ -194,6 +193,46 @@ pub fn request(game: &mut Game, area: Option<&AreaRes>, name: &str, words: [u32;
                 "mode":name,"captured":true,"dice":dice,"card":card}));
         }
         _ => {}
+    }
+}
+
+/// The capture's end (1:243, or its time run out): the record and the body
+/// worn before come back, and the gauge is in Drive mode again (YS::SORA's
+/// constructor for a body other than 0xc, FUN_140405030).
+fn end(game: &mut Game, why: &str) {
+    let Some(c) = STATE.lock().ok().and_then(|mut s| s.capture.take()) else {
+        return;
+    };
+    if let Some(r) = c.record {
+        restore(game, r);
+    }
+    game.sora.player.gambler = None;
+    game.sora.player.drive.leave_form();
+    super::drive_room::set_outfit(game, c.before);
+    let tick = game.tick;
+    game.event(serde_json::json!({"event":"capture_form_end","tick":tick,
+        "object":c.object,"why":why}));
+}
+
+/// Each tick while a capture lasts: its form time drains as a Drive
+/// Form's (FUN_1403a92c0: halved out of battle, × Form Boost), and at 0
+/// Sora turns back once the Revert command could run (FUN_140404a40's
+/// +0xde0 = 0xc branch → FUN_14040cd40), so a hop in the air holds it off.
+/// [U] FUN_140401d60's check of the command's state is left out.
+pub fn tick(game: &mut Game, battle: bool) {
+    if !captured() {
+        return;
+    }
+    let (boost, summon) = (
+        game.sora.player.abilities.form_boost,
+        game.sora.player.abilities.summon_boost,
+    );
+    game.sora.player.drive.drain_frame(battle, boost, summon);
+    if game.sora.player.drive.time <= 0.
+        && !game.sora.player.dead()
+        && game.sora.player.can_command(&game.clips)
+    {
+        end(game, "time");
     }
 }
 

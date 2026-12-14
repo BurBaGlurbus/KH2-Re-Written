@@ -236,6 +236,17 @@ impl Gauge {
         self.max_time = self.time;
     }
 
+    /// FUN_1403c2740 with mode 2 and level −1, which YS::SORA's constructor
+    /// (FUN_140405030) runs for a capture form's body (+0xde0 = 0xc, the
+    /// Gambler's die and card): two bars of form time that drain as a Drive
+    /// Form's do. The gauge's level is untouched.
+    pub fn enter_capture(&mut self) {
+        self.mode = mode::FORM;
+        self.bars = 2;
+        self.time = 2. * FORM_BAR_TIME;
+        self.max_time = self.time;
+    }
+
     /// FUN_1403c2740 with mode 3: a summon at `level` gives level + 3 bars of
     /// SSTM +0x68 time each.
     pub fn enter_summon(&mut self, level: u8) {

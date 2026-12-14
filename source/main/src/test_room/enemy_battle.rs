@@ -1657,6 +1657,10 @@ pub fn tick(
     if game.move_runner.holding() {
         return;
     }
+    // The capture's form time (FUN_1403a92c0 / FUN_140404a40).
+    let battle =
+        game.battle_rules.battle_style == 2 || super::room_music::battle_target(&game, &gallery);
+    super::capture_form::tick(&mut game, battle);
     let tick = game.tick.saturating_sub(1);
     // A limit camera's push (FUN_1403dba40 -> FUN_14040b0c0): each enemy's
     // first body shape touching the cylinder on Sora is taken out of it.
