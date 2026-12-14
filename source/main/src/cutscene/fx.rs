@@ -68,6 +68,33 @@ fn actor_pose(actors: &[ActorRuntime], timeline: &Timeline, id: i16, frame: f32)
     Some(Pose { root, bones })
 }
 
+/// FUN_1403b54f0 for an event actor at `frame`: the point `ratio` of the
+/// bone's length along bone `bone`'s x axis (FUN_1403b50f0 gives the bone's
+/// matrix and its record's +0x1c length; the y/z flip leaves x alone), in
+/// scene space. Bone 0x4000 is the actor's root.
+pub(super) fn bone_point(
+    actors: &[ActorRuntime],
+    timeline: &Timeline,
+    id: i16,
+    bone: i16,
+    frame: f32,
+    ratio: f32,
+) -> Option<Vec3> {
+    let pose = actor_pose(actors, timeline, id, frame)?;
+    if bone == 0x4000 {
+        return Some(pose.root.transform_point3(Vec3::ZERO));
+    }
+    let actor = actors.iter().find(|a| a.id == id)?;
+    let length = actor
+        .model
+        .skinning
+        .bones
+        .get(bone as usize)
+        .map_or(0., |b| f32::from_bits(b.transform_bits[3]));
+    let m = pose.root * *pose.bones.get(bone as usize)?;
+    Some(m.transform_point3(Vec3::X * length * ratio))
+}
+
 /// The scene matrix into the effect's y-down game space (scene = (x, -y, -z)).
 fn to_game(m: Mat4) -> Mat {
     super::frame::to_world(m).to_cols_array_2d()

@@ -5,8 +5,13 @@
 //! FUN_1402e0340 / FUN_1402e0400).
 //!
 //! A musical is an event 900..905 (FUN_1402d9ae0 takes the song from the
-//! event's name). The notes run on the event's frames. [I] The prompts sit
-//! at a fixed place on the screen: the exe follows the note's actor bone.
+//! event's name). The notes run on the event's frames. Each note's prompt
+//! and its judgement popup sit on its singer: the note task (FUN_1402deb20)
+//! takes op 0x33's actor (+0x12, FUN_1402cb300) and bone (+0x14) through
+//! FUN_1403b54f0 (the bone's length along it) every frame, and the popup
+//! takes that point (FUN_14016b320). The point is projected through the
+//! event camera onto the layout's 512 × 416 screen. [I] SeqFollowPlayer's
+//! ride of the camera is left out of the projection.
 //!
 //! What leaves the musical is a field signal (FUN_1403aabe0): op 0x51
 //! signal 101 raises 0x87, and once the event has run to its end
@@ -32,7 +37,8 @@ fn base_group(kind: u16) -> usize {
         _ => 0x6f,
     }
 }
-/// Where the prompts and popups sit (PS2 512 × 416 screen) [I].
+/// Where the prompts and popups sit when the singer's bone is not posed
+/// (PS2 512 × 416 screen) [I].
 const PROMPT: [f32; 2] = [256., 250.];
 /// The popups' priority (0x9c4) and the result's (3000).
 const PRIO_POPUP: u32 = 0x9c4;
@@ -44,9 +50,10 @@ pub(super) struct Musical {
     layout: Option<visual::menu_screen::Menu2ld>,
     pub art_sheet: Option<usize>,
     song: Song,
-    /// Notes not yet spawned, by spawn frame.
-    pending: Vec<Note>,
-    live: Vec<(Live, Id)>,
+    /// Notes not yet spawned, by spawn frame, with their singer (actor,
+    /// bone).
+    pending: Vec<(Note, Anchor)>,
+    live: Vec<(Live, Id, Anchor)>,
     /// Op 0x34 records: (frame, default) not yet passed.
     seeks: Vec<(u16, u16)>,
     /// Op 0x51 signal 100's frame.
@@ -93,16 +100,20 @@ impl Musical {
                     window,
                     value,
                     jump,
-                    ..
-                } => pending.push(Note {
-                    spawn: frame as u16,
-                    kind: kind as u16,
-                    beats: beats as u16,
-                    lead: offset as u16,
-                    half: window as u16,
-                    value,
-                    jump: jump as u16,
-                }),
+                    actor,
+                    bone,
+                } => pending.push((
+                    Note {
+                        spawn: frame as u16,
+                        kind: kind as u16,
+                        beats: beats as u16,
+                        lead: offset as u16,
+                        half: window as u16,
+                        value,
+                        jump: jump as u16,
+                    },
+                    (actor, bone),
+                )),
                 Command::Seek { frame, target } => seeks.push((frame as u16, target as u16)),
                 Command::Tag {
                     frame, tag: 100, ..
@@ -113,7 +124,7 @@ impl Musical {
                 _ => {}
             }
         }
-        pending.sort_by_key(|n| n.spawn);
+        pending.sort_by_key(|n| n.0.spawn);
         seeks.sort();
         Some(Self {
             layout,
@@ -138,8 +149,14 @@ impl Musical {
     }
 
     /// One tick: the pad's new presses, then a note step on each new whole
-    /// event frame. Returns the sound ids to play and a frame to jump to.
-    pub(super) fn tick(&mut self, frame: f32, buttons: u16) -> (Vec<u32>, Option<f32>) {
+    /// event frame. `at` places a singer's bone on the screen. Returns the
+    /// sound ids to play and a frame to jump to.
+    pub(super) fn tick(
+        &mut self,
+        frame: f32,
+        buttons: u16,
+        at: &At<'_>,
+    ) -> (Vec<u32>, Option<f32>) {
         let new = buttons & !self.held;
         self.held = buttons;
         for (k, b) in [button::SQUARE, button::TRIANGLE, button::CROSS]
@@ -155,7 +172,7 @@ impl Musical {
             self.last_frame += 1;
             let f = self.last_frame;
             let pressed = std::mem::take(&mut self.pressed);
-            self.step(f, pressed, &mut sounds);
+            self.step(f, pressed, &mut sounds, at);
             // Op 0x34: on its frame, the last hit's jump frame or the
             // default.
             if let Some(&(at, default)) = self.seeks.first()
@@ -168,9 +185,15 @@ impl Musical {
                     self.last_frame = i32::from(to) - 1;
                     self.seeks.retain(|s| s.0 >= to);
                     // The skipped stretch's notes never spawn.
-                    self.pending.retain(|n| n.spawn >= to);
+                    self.pending.retain(|n| n.0.spawn >= to);
                 }
                 break;
+            }
+        }
+        // The prompts follow their singers.
+        for &(_, id, anchor) in &self.live {
+            if id.0 != usize::MAX {
+                self.sprites.get_mut(id).base = at(anchor).unwrap_or(PROMPT);
             }
         }
         if let Some(seq) = self
@@ -183,13 +206,14 @@ impl Musical {
         (sounds, jump)
     }
 
-    fn step(&mut self, f: i32, pressed: [bool; 3], sounds: &mut Vec<u32>) {
+    fn step(&mut self, f: i32, pressed: [bool; 3], sounds: &mut Vec<u32>, at: &At<'_>) {
         let layout = self.layout.take();
         self.step_with(
             f,
             pressed,
             sounds,
             layout.as_ref().and_then(|l| l.layout.sequences.get(SEQ)),
+            at,
         );
         self.layout = layout;
     }
@@ -200,9 +224,10 @@ impl Musical {
         pressed: [bool; 3],
         sounds: &mut Vec<u32>,
         seq: Option<&data::sprite_sequence::Sequence>,
+        at: &At<'_>,
     ) {
         // Spawns.
-        while let Some(n) = self.pending.first().copied()
+        while let Some((n, anchor)) = self.pending.first().copied()
             && i32::from(n.spawn) <= f
         {
             self.pending.remove(0);
@@ -216,16 +241,16 @@ impl Musical {
                         None,
                         None,
                     );
-                    self.sprites.get_mut(id).base = PROMPT;
+                    self.sprites.get_mut(id).base = at(anchor).unwrap_or(PROMPT);
                     id
                 }
                 None => Id(usize::MAX),
             };
-            self.live.push((Live::new(n), id));
+            self.live.push((Live::new(n), id, anchor));
         }
         // Each note.
         let mut keep = Vec::new();
-        for (mut live, id) in std::mem::take(&mut self.live) {
+        for (mut live, id, anchor) in std::mem::take(&mut self.live) {
             let press = match live.note.button() {
                 Button::Square => pressed[0],
                 Button::Triangle => pressed[1],
@@ -247,7 +272,7 @@ impl Musical {
                     let p = self
                         .sprites
                         .create(seq, PRIO_POPUP, IMAGE, usize::from(g), None, None);
-                    self.sprites.get_mut(p).base = PROMPT;
+                    self.sprites.get_mut(p).base = at(anchor).unwrap_or(PROMPT);
                     self.sprites.get_mut(p).die_when_done = true;
                 }
             }
@@ -256,7 +281,7 @@ impl Musical {
                     self.sprites.kill(id);
                 }
             } else {
-                keep.push((live, id));
+                keep.push((live, id, anchor));
             }
         }
         self.live = keep;
@@ -377,7 +402,14 @@ pub(super) fn tick(
             .buttons
     };
     let before = m.result;
-    let (sounds, jump) = m.tick(event.frame, buttons);
+    let ev = &*event;
+    let camera = super::fx::camera_pose(&ev.timeline, ev.frame);
+    let at = |(actor, bone): Anchor| {
+        let (view, fov) = camera?;
+        let p = super::fx::bone_point(&ev.actors, &ev.timeline, actor, bone, ev.frame, 1.)?;
+        screen_point(&view, fov, p)
+    };
+    let (sounds, jump) = m.tick(event.frame, buttons, &at);
     for id in sounds {
         let audio = &mut *audio;
         if let Ok(Some(request)) = audio.banks.request(id)
@@ -409,6 +441,24 @@ pub(super) fn tick(
     }
 }
 
+/// A note's singer: op 0x33's actor and bone.
+type Anchor = (i16, i16);
+/// A singer's bone on the layout's screen, or none when it is not posed or
+/// is behind the camera.
+type At<'a> = dyn Fn(Anchor) -> Option<[f32; 2]> + 'a;
+
+/// A scene point through the event camera (`fov` vertical, as the event's
+/// own projection takes it) onto the 512 × 416 layout screen, whose
+/// height spans the view.
+fn screen_point(view: &Transform, fov: f32, p: Vec3) -> Option<[f32; 2]> {
+    let v = view.to_matrix().inverse().transform_point3(p);
+    if v.z > -1. {
+        return None;
+    }
+    let k = 208. / (fov * 0.5).tan();
+    Some([256. + v.x / -v.z * k, 208. - v.y / -v.z * k])
+}
+
 /// The field signals the musical raises (FUN_1402d9a40, op 0x51 signal 101).
 const CLEARED: i32 = 0x12;
 const FAILED: i32 = 99;
@@ -428,7 +478,7 @@ fn raise(event: &mut Event, code: i32) {
 fn autoplay_buttons(m: &Musical, frame: f32) -> u16 {
     let f = frame as i32;
     let mut b = 0;
-    for (live, _) in &m.live {
+    for (live, _, _) in &m.live {
         let n = live.note;
         let target = i32::from(n.spawn) + n.target(m.song.beat);
         let hit = if n.kind == 6 {
