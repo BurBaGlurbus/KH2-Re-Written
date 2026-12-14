@@ -720,12 +720,21 @@ impl Player {
                 } else {
                     self.air_velocity = ground_request;
                 }
+                // CARD's hover (FUN_140540470) is the step's vertical move.
+                let rise = self.gambler.map_or(0., |m| {
+                    let [x, y, z] = self.position;
+                    let top = y + gambler::HOVER_RAY_UP;
+                    m.hover_step(y, world.floor(x, z, top), dt)
+                });
                 self.sampler
-                    .store([self.air_velocity[0] * dt, 0., self.air_velocity[1] * dt]);
+                    .store([self.air_velocity[0] * dt, rise, self.air_velocity[1] * dt]);
             }
-            let [vx, _, vz] = self.sampler.displacement();
+            let [vx, vy, vz] = self.sampler.displacement();
             disp[0] += vx;
             disp[2] += vz;
+            if self.gambler.is_some_and(|m| m.hover().is_some()) {
+                disp[1] += vy;
+            }
             // FUN_140423d20: the trot's timer ran out: a dash motion turns to
             // 202, then the land motion (5) and the idle are queued.
             if ran_out && matches!(self.action, Action::Growth(_)) {
@@ -749,7 +758,12 @@ impl Player {
         disp[1] += push[1];
         disp[2] += push[2];
         let carry = std::mem::take(&mut self.ride_carry);
-        let airborne = self.in_air();
+        // The hovering card is solved as a body in the air that never lands
+        // (`gambler`); the tick after it ends, the body is solved once more,
+        // so a card left above the floor drops from there.
+        let hovering = !self.in_air() && self.gambler.is_some_and(|m| m.hover().is_some());
+        let hover_ended = std::mem::replace(&mut self.card_hovered, hovering) && !hovering;
+        let airborne = self.in_air() || hovering;
         // FUN_1403b89a0 clears the head bump before each move.
         self.head_bump = false;
         // A ride's carry (FUN_14040a0a0) moves a body that stands still,
@@ -757,6 +771,7 @@ impl Player {
         // all the same (FUN_1403b9090 runs every tick), which starts the
         // ride the tick after a landing.
         if airborne
+            || hover_ended
             || disp[0] != 0.
             || disp[2] != 0.
             || push[1] != 0.
@@ -798,7 +813,9 @@ impl Player {
             // before its leap.
             // A created attack's held height (`move_hover`) skips it too, so
             // a push back down to the floor does not cut the move short.
-            let frozen = Clip::within(&self.clip(clips).no_gravity, self.frame) || self.move_hover;
+            let frozen = Clip::within(&self.clip(clips).no_gravity, self.frame)
+                || self.move_hover
+                || hovering;
             if airborne && moved.on_floor && !took_off && !frozen {
                 // Landing switches to the ground mode and plays the land
                 // motion (FUN_1403cb940: obj+0x11c = 5, which FUN_1403d78d0

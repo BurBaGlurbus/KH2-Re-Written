@@ -187,6 +187,8 @@ pub fn request(game: &mut Game, area: Option<&AreaRes>, name: &str, words: [u32;
                 Mode::Card => player::gambler::Mode::Card {
                     inertia: card[3],
                     drag: 1. - card[4],
+                    height: card[5],
+                    rate: card[6],
                 },
             });
             game.event(serde_json::json!({"event":"capture_mode","tick":tick,

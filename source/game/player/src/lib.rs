@@ -640,6 +640,8 @@ pub struct Player {
     pub sampler: actor_physics::Sampler,
     /// The dice or card mode a Gambler's script put him in.
     pub gambler: Option<gambler::Mode>,
+    /// The card hovered last tick (`gambler::Mode::hover_step`).
+    pub card_hovered: bool,
     /// A jump waiting for its take-off trigger (obj+0x648 = 1): height and
     /// take-off velocity (+0xe0).
     pub pending_jump: Option<(f32, [f32; 2])>,
@@ -907,6 +909,7 @@ impl Player {
             ceiling_stop: 0.,
             action: Action::Idle,
             gambler: None,
+            card_hovered: false,
             frame: 0,
             prior_frame: 0,
             blend_clock: 0.,
