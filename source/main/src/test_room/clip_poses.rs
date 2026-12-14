@@ -342,8 +342,9 @@ pub fn clip_for(
             // what is attached to him with flag 1 stays, FUN_1403b4980) and
             // 21 (+0x18c bit 18: a thread hooked to him waits, FUN_1403d7280),
             // and 34 (+0x18c bit 27: no reaction command search,
-            // FUN_1403ba4c0).
-            13 | 16..=21 | 25 | 26 | 34 => {
+            // FUN_1403ba4c0); 14 (+0x18c bit 19) and 40 (bit 30), the
+            // reaction press's (FUN_1403ba070).
+            13 | 14 | 16..=21 | 25 | 26 | 34 | 40 => {
                 let p = record.parameters.first().copied().unwrap_or(0);
                 clip.windows.push((start, stop, record.trigger, p));
             }

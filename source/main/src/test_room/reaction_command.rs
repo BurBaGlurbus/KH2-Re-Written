@@ -517,6 +517,11 @@ fn sora_actor(game: &Game, captor: Option<u32>) -> rc::Actor {
     let clip = p.clip(clips);
     let frame = p.motion_frame(clips);
     let within = |r: &[(u32, u32)]| r.iter().any(|&(a, b)| (a..=b).contains(&frame));
+    let range = |id: u8| {
+        clip.windows
+            .iter()
+            .any(|w| w.2 == id && (w.0..=w.1).contains(&frame))
+    };
     // +0xb94 (frame trigger 16) counts down only inside a range 0..2 and is
     // cleared outside one, so it holds exactly when the player's own
     // window test refuses inside a range. [I] Hurt, guard, item and Drive
@@ -537,6 +542,10 @@ fn sora_actor(game: &Game, captor: Option<u32>) -> rc::Actor {
         window: live && in_range,
         bit10: live && within(&clip.combo_windows),
         finisher: live && within(&clip.finisher_windows),
+        // FUN_14040d810 case 0xe (+0x18c bit 19: a row with flag bit 8 is
+        // taken in it) and case 0x28 (bit 30: none is).
+        bit19: range(14),
+        bit30: range(40),
         lockout: in_range && !special && !p.can_command(clips),
         // +0x18c bit 17 with +0x638: range 20 of a captured motion
         // (FUN_14040d810 case 0x14, sora_capture.rs).

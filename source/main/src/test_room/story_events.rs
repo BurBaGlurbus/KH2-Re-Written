@@ -152,6 +152,18 @@ fn show_gifts(game: &mut Game) {
     game.treasure.treasure_events.extend(items);
 }
 
+/// The field signals an event raised for the field it returns to (a
+/// musical's 0x12 / 99 and 0x87, `cutscene::musical`), raised there once it
+/// is up. [I] A part started as a process of its own does not see them.
+static AFTER_EVENT: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
+
+/// FUN_1403aabe0 from an event: the signal waits for the field.
+pub fn raise_after_event(code: i32) {
+    if let Ok(mut list) = AFTER_EVENT.lock() {
+        list.push(code);
+    }
+}
+
 /// The area load the story last arrived at (`u32::MAX`: none yet).
 static ARRIVED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 
@@ -254,6 +266,19 @@ pub fn tick(
     }
     ARRIVED.store(a.loads, std::sync::atomic::Ordering::Relaxed);
     take_gifts_over();
+    // The event's signals reach the mission, the world scripts and the
+    // area's entries as any raised here (`boss::mission_tick`).
+    let raised: Vec<i32> = AFTER_EVENT
+        .lock()
+        .map(|mut l| std::mem::take(&mut *l))
+        .unwrap_or_default();
+    if !raised.is_empty() {
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"story_event_signals","tick":tick,"codes":raised}));
+        game.world_signals
+            .mission_signals
+            .extend(raised.into_iter().map(|c| (c, 0)));
+    }
     // An event with no jump ended: the field is back in place (here a reload
     // at the place it left), Sora where he stood, and FUN_1403ac000's 0x4c
     // stands for the arrival's signal 0.

@@ -7,6 +7,13 @@
 //! A musical is an event 900..905 (FUN_1402d9ae0 takes the song from the
 //! event's name). The notes run on the event's frames. [I] The prompts sit
 //! at a fixed place on the screen: the exe follows the note's actor bone.
+//!
+//! What leaves the musical is a field signal (FUN_1403aabe0): op 0x51
+//! signal 101 raises 0x87, and once the event has run to its end
+//! (FUN_1402cc0b0 sets +0xd8d) its teardown's task FUN_1402d9a40 raises
+//! 0x12 when cleared, else 99. They go to the field the event returns to
+//! (`story_events::raise_after_event`). [I] The exe raises 0x87 while the
+//! area is still under the event; here the field has them on its return.
 use super::*;
 use event::musical::{self as rules, Button, Live, Note, Outcome, Song};
 use visual::controller::button;
@@ -44,6 +51,10 @@ pub(super) struct Musical {
     seeks: Vec<(u16, u16)>,
     /// Op 0x51 signal 100's frame.
     judge_at: Option<u16>,
+    /// Op 0x51 signal 101's frame, until it has raised 0x87.
+    raise_at: Option<u16>,
+    /// The end's signal has been raised.
+    ended: bool,
     pub result: Option<bool>,
     sprites: Sprites,
     /// The last whole event frame the notes stepped on.
@@ -70,6 +81,7 @@ impl Musical {
         let mut pending = Vec::new();
         let mut seeks = Vec::new();
         let mut judge_at = None;
+        let mut raise_at = None;
         for c in &timeline.other {
             match *c {
                 Command::MusicalHeader { beat: b, .. } => beat = Some(b as u16),
@@ -95,6 +107,9 @@ impl Musical {
                 Command::Tag {
                     frame, tag: 100, ..
                 } => judge_at = Some(frame as u16),
+                Command::Tag {
+                    frame, tag: 101, ..
+                } => raise_at = Some(frame as u16),
                 _ => {}
             }
         }
@@ -108,6 +123,8 @@ impl Musical {
             live: Vec::new(),
             seeks,
             judge_at,
+            raise_at,
+            ended: false,
             result: None,
             sprites: Sprites::default(),
             last_frame: -1,
@@ -332,7 +349,20 @@ pub(super) fn tick(
     controls: Option<Res<visual::input::Controls>>,
 ) {
     let Some(mut m) = musical else { return };
-    if pause.menu.is_some() || event.finished {
+    if event.finished {
+        // FUN_1402d9a40: 0x12 for a clear (+0xd8e), else 99.
+        if !m.ended {
+            m.ended = true;
+            let code = if m.result == Some(true) {
+                CLEARED
+            } else {
+                FAILED
+            };
+            raise(&mut event, code);
+        }
+        return;
+    }
+    if pause.menu.is_some() {
         return;
     }
     let default = visual::input::Controls::default();
@@ -359,6 +389,10 @@ pub(super) fn tick(
             }
         }
     }
+    if m.raise_at.is_some_and(|f| event.frame >= f32::from(f)) {
+        m.raise_at = None;
+        raise(&mut event, SIGNAL_101);
+    }
     let tick = event.tick;
     if let Some(to) = jump {
         let from = event.frame;
@@ -373,6 +407,20 @@ pub(super) fn tick(
             .log
             .push(serde_json::json!({"event":"musical","tick":tick,"state":s}));
     }
+}
+
+/// The field signals the musical raises (FUN_1402d9a40, op 0x51 signal 101).
+const CLEARED: i32 = 0x12;
+const FAILED: i32 = 99;
+const SIGNAL_101: i32 = 0x87;
+
+/// FUN_1403aabe0 for the field the event returns to.
+fn raise(event: &mut Event, code: i32) {
+    crate::test_room::story_events::raise_after_event(code);
+    let tick = event.tick;
+    event
+        .log
+        .push(serde_json::json!({"event":"musical_signal","tick":tick,"code":code}));
 }
 
 /// [Test] Presses for an unattended run: each live note's button on the
