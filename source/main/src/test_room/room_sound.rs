@@ -561,7 +561,7 @@ pub fn play_sounds(
             eprintln!("Sound bank {number} not registered: {error}");
         }
     }
-    // With the Preload setting, banks registered since last tick and the
+    // With the nearby-rooms setting, banks registered since last tick and the
     // next areas' ambient beds decode on a thread of their own before they
     // first play.
     let warm = std::mem::take(&mut game.sound_state.warm_sounds);

@@ -489,7 +489,7 @@ fn field_args(
     args
 }
 
-/// With the Preload setting, the field of the landing menu's point under
+/// With the nearby-rooms setting, the field of the landing menu's point under
 /// the cursor decodes while the menu is up (`crate::host::decode_ahead`),
 /// once the cursor has rested there, one field at a time. The jump takes it
 /// when the save and config it would start from are still the same.

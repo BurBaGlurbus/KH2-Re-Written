@@ -12,8 +12,9 @@
 //! the effect sweep never see it: it lives outside the game's objects and is
 //! replaced as Sora moves on.
 //!
-//! It runs with the launcher's "Preload all assets" setting
-//! (`crate::preload::wanted`, `KH2RW_PRELOAD=1` for a part started alone);
+//! It runs with the launcher's "Preload nearby rooms" setting, apart from
+//! the startup sweep (`crate::preload::wanted`, `KH2RW_PRELOAD=1` for a part
+//! started alone);
 //! `KH2RW_NO_READ_AHEAD=1` turns it off (for before/after measurements);
 //! `KH2RW_READ_AHEAD_LOG=1` prints each read-ahead and hand-over.
 //!
@@ -181,7 +182,7 @@ fn log_on() -> bool {
     visual::env::is_set("KH2RW_READ_AHEAD_LOG")
 }
 
-/// Whether read-ahead runs here: with the Preload setting, not when turned
+/// Whether read-ahead runs here: with the nearby-rooms setting, not when turned
 /// off, not on a phone (its memory limit is not measured, as
 /// `crate::preload`), and only with 8 GiB or more.
 pub fn enabled() -> bool {

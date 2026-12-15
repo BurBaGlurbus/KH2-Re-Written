@@ -74,6 +74,12 @@ pub struct Settings {
     /// quick start has asked.
     #[serde(default)]
     pub preload: Option<bool>,
+    /// "Preload nearby rooms": the rooms next door, their sounds and the
+    /// world map's landing field read ahead during play
+    /// (`crate::preload::wanted`). None follows `preload`, as before the two
+    /// were apart; turning the sweep off in Settings sets it (`nearby_on`).
+    #[serde(default)]
+    pub nearby: Option<bool>,
     /// The quick start's version last finished (`QUICK_START`): an older
     /// one, or none, goes through it again from the game folder.
     #[serde(default)]
@@ -84,6 +90,13 @@ pub struct Settings {
     /// The phone's layout, button size and camera settings.
     #[serde(default)]
     pub touch: visual::touch_settings::TouchSettings,
+}
+
+impl Settings {
+    /// Whether the rooms next door are read ahead during play.
+    pub fn nearby_on(&self) -> bool {
+        self.nearby.unwrap_or(self.preload == Some(true))
+    }
 }
 
 /// The quick start as it is now: the game folder, then preloading. Raised

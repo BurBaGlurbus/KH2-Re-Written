@@ -9,11 +9,13 @@
 //! A PC with less memory than the packages reads only as much as fits
 //! beside the game (`budget`).
 //!
-//! During play the setting also keeps the next things decoded ahead, off the
-//! game's thread: the maps of the areas next door (`crate::area::read_ahead`)
-//! and the short sounds of each bank and the next areas' ambient beds
-//! (`visual::sound::Banks::warm_fresh`). The Drive forms' kits and a called
-//! summon's model are built ahead with the setting or without it.
+//! During play a second setting, "Preload nearby rooms" (`wanted`), keeps
+//! the next things decoded ahead, off the game's thread: the maps of the
+//! areas next door (`crate::area::read_ahead`), the short sounds of each
+//! bank and the next areas' ambient beds (`visual::sound::Banks::warm_fresh`)
+//! and the world map's landing field. Unset, it follows "Preload all
+//! assets"; turning the sweep off leaves it on. The Drive forms' kits and a
+//! called summon's model are built ahead with either setting or without.
 //!
 //! [launcher design, not the original's: the original reads on demand.]
 use std::fs::File;
@@ -32,8 +34,10 @@ const HEADROOM: u64 = 6 << 30;
 /// Ranges closer than this are read as one.
 const JOIN_GAP: u64 = 1 << 20;
 
-/// Set by the launcher when the setting is on; a part run as a child
-/// process of the developer list has `KH2RW_PRELOAD` instead.
+/// Set by the launcher when "Preload nearby rooms" is on
+/// (`Settings::nearby_on`); a part run as a child process of the developer
+/// list has `KH2RW_PRELOAD` instead. The startup sweep is the launcher's
+/// own (`start`).
 static WANTED: AtomicBool = AtomicBool::new(false);
 pub const ENV: &str = "KH2RW_PRELOAD";
 
@@ -41,8 +45,9 @@ pub fn set_wanted(on: bool) {
     WANTED.store(on, Ordering::Relaxed);
 }
 
-/// Whether the setting is on (a part run as a child process gets it as
-/// `ENV`). The room builds every Drive form's kit ahead with or without it.
+/// Whether the rooms next door, their sounds and the landing field are read
+/// ahead during play (a part run as a child process gets it as `ENV`). The
+/// room builds every Drive form's kit ahead with or without it.
 pub fn wanted() -> bool {
     WANTED.load(Ordering::Relaxed) || visual::env::is_set(ENV)
 }

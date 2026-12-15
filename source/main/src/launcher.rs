@@ -94,6 +94,8 @@ enum Action {
     SetPreload(bool),
     /// The settings' Preload row.
     TogglePreload,
+    /// The settings' "Preload nearby rooms" row.
+    ToggleNearby,
     /// A settings row of the phone's own (`visual::touch_settings::rows`):
     /// Touch controls, layout, size, camera speeds. Confirm steps forward.
     TouchRow(usize),
@@ -393,7 +395,7 @@ impl Launcher {
                 Item::new("Game folder", Action::Pick).detail(plain(&b.folder)),
                 Item::new("Preload all assets", Action::TogglePreload)
                     .detail(if self.settings.preload == Some(true) {
-                        "The game files are read once before the game starts; rooms next door and sounds are made ready ahead"
+                        "The game files are read once before the game starts. Starting takes longer"
                     } else {
                         "Files are read when they are first needed"
                     })
@@ -402,6 +404,13 @@ impl Launcher {
                     } else {
                         "OFF"
                     }),
+                Item::new("Preload nearby rooms", Action::ToggleNearby)
+                    .detail(if self.settings.nearby_on() {
+                        "The rooms next door and their sounds are made ready ahead during play"
+                    } else {
+                        "A room is read when Sora walks through its door"
+                    })
+                    .tag(if self.settings.nearby_on() { "ON" } else { "OFF" }),
             ]
             .into_iter()
             .chain(self.needs.iter().enumerate().map(|(i, n)| {
@@ -1094,7 +1103,19 @@ fn act(l: &mut Launcher, action: Action, exit: &mut MessageWriter<AppExit>) {
             begin(l, b);
         }
         Action::TogglePreload => {
+            // Turning the sweep off keeps the rooms next door read ahead:
+            // an unset nearby setting followed this one until now.
+            if l.settings.nearby.is_none() {
+                l.settings.nearby = Some(l.settings.nearby_on());
+            }
             l.settings.preload = Some(l.settings.preload != Some(true));
+            save(l);
+            let cursor = l.cursor;
+            l.items = l.build_items();
+            l.cursor = cursor;
+        }
+        Action::ToggleNearby => {
+            l.settings.nearby = Some(!l.settings.nearby_on());
             save(l);
             let cursor = l.cursor;
             l.items = l.build_items();
@@ -1388,7 +1409,7 @@ fn begin(l: &mut Launcher, b: Bound) {
     }
     crate::mods::start_code_mods();
     let preload = l.settings.preload == Some(true);
-    crate::preload::set_wanted(preload);
+    crate::preload::set_wanted(l.settings.nearby_on());
     if l.debug {
         return l.go(Screen::Tests(b));
     }
@@ -1885,10 +1906,11 @@ fn list_input(
         // A setting's value changes with left and right, as in the
         // settings menu's rows.
         if p.side != 0
-            && l.items.get(l.cursor).and_then(|i| i.action.as_ref()) == Some(&Action::TogglePreload)
+            && let Some(toggle @ (Action::TogglePreload | Action::ToggleNearby)) =
+                l.items.get(l.cursor).and_then(|i| i.action.clone())
         {
             l.menu.play(collection_menu::Cue::Cursor);
-            act(l, Action::TogglePreload, exit);
+            act(l, toggle, exit);
         }
         if p.side != 0
             && p.side_fresh
