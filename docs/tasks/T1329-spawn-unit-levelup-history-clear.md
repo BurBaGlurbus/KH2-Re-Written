@@ -37,20 +37,19 @@ after a defeat in the same unit left the count lower than the exe's.
 
 | Run | Result |
 |---|---|
-| `wi1` (wi02 program 52, 2400 ticks, `KH2RW_AREA_ENEMIES=1`) | F_WI390 placed and running; the M_EX550_WI group made and beaten, its unit raising 3 (point 36) and the area 2 at tick 1411 as before, so counting a make from +0x28 keeps the ordinary flow. F_WI390 did not call 1:44 in the run. |
+| `wi1` (wi02 program 52, 2400 ticks, `KH2RW_AREA_ENEMIES=1`) | F_WI390 placed and running; the M_EX550_WI group made and beaten, its unit raising 3 (point 36) and the area 2 at tick 1411 (no run before the change to compare), so counting a make from +0x28 keeps the ordinary flow. F_WI390 did not call 1:44 in the run. |
 
 ## Checks
 
 - cargo check -p main --locked: PASS. cargo clippy -p enemy -p area --no-deps -- -D warnings: PASS (the run also
   lists three findings in `main` files this change does not touch). rustfmt --check on the changed files: PASS.
+- The clear (1:44) and the level-up (1:291) running in a room: NOT RUN (neither was reached).
 - Compared with the installed game: NOT RUN.
 
 ## Uncertainty
 
 - FUN_1403fe320's other cases for a level-up (3's signal, 6's pop-in, 10's rail) are not built.
 - F_CA060's points in ca02 are exit points (kind 1) with no type-2 entities, so its level-up only steps the wave.
-
-- The clear (1:44) and the level-up (1:291) running in a room: NOT RUN (neither was reached).
 
 ## Verdict
 
