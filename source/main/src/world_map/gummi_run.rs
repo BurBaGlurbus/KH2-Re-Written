@@ -361,6 +361,22 @@ pub(super) fn open_gummi_result(
     ));
 }
 
+/// The Gummi menus' pad: they all set pad mode 4 (FUN_14039b580(4); table
+/// 0x1405c38c0), which adds L1 as 0x1000 and R1 as 0x2000 (ship select's
+/// page turns) and Triangle as 0x10000 (mission select's EX toggle) to the
+/// base bits the World Map's pad shares.
+fn menu_pad(bits: u64) -> u64 {
+    use world_map::landing::pad;
+    [
+        (pad::L1, ::gummi::menu::ship::pad::PAGE_LEFT),
+        (pad::R1, ::gummi::menu::ship::pad::PAGE_RIGHT),
+        (pad::TRIANGLE, ::gummi::menu::mission_pad::EX),
+    ]
+    .into_iter()
+    .filter(|&(from, _)| bits & from != 0)
+    .fold(bits & 0xff, |a, (_, to)| a | to)
+}
+
 /// The Gummi menu for one tick; true while it is up. World Map asks in the
 /// leave window (0x4ab0) first. [Not built] Ship select and the editor end
 /// the run as the route did before.
@@ -619,7 +635,12 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
         return false;
     };
     let route = *route;
-    let events = top.tick(&menu.layout, data, pressed, repeat);
+    let events = top.tick(
+        &menu.layout,
+        data,
+        menu_pad(wm.pad.pressed) | extra,
+        menu_pad(wm.pad.repeat) | extra,
+    );
     // Its ids are bank × 1000 + entry, all se997's.
     for e in &events {
         if let visual::gummi_menu::MenuEvent::Sound(id) = e {

@@ -150,8 +150,8 @@ pub fn return_entrance(route: u8) -> u8 {
 }
 
 /// Mission select's extra pad bits (pad +0x18): the carousel's next and
-/// previous level, and the EX toggle (pad +8; which button it is isn't
-/// traced).
+/// previous level, and the EX toggle (pad +8): Triangle in pad mode 4
+/// (table 0x1405c38c0, raw 0x1000).
 pub mod mission_pad {
     pub const NEXT: u64 = 0x80;
     pub const PREVIOUS: u64 = 0x40;

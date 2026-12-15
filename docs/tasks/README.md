@@ -903,3 +903,4 @@ Records through T128 retain historical commands and paths. See [the folder guide
 | [T1338](T1338-gummi-lock-reticle.md) | #142: Gummi lock-on reticle (SEQD 5 group 9) and the lock-on's screen range in layout units (200, not 12.5) | PASS at run level; NOT RUN against the game |
 | [T1338](T1338-made-objects-reach-maker-on-shout.md) | Enemies 1:1: the maker stays in the object list while its shouts reach its made objects, so F_TR050's F_TR150s find it at their `battle_start` (tr09 `object_elsewhere` gone) | PASS at run level |
 | [T1339](T1339-gummi-last-check-real-time.md) | #164: Gummi last check's 2-second cancel wait counted in real time, as clock() does | PASS at build level; NOT RUN in a run |
+| [T1340](T1340-gummi-menu-pad-mode.md) | #164: Gummi menus use pad mode 4: Triangle toggles EX, L1/R1 turn ship select's pages | PASS at build level; NOT RUN in a run |
