@@ -191,10 +191,6 @@ struct Flight {
     camera: Camera,
     /// The field the ship moves in, and its turn (FUN_1401e8ed0).
     field: Field,
-    /// The guns' turn about the ship's Y axis: they turn toward the field
-    /// mode's quarter turn, three tenths of the way a frame (FUN_140202bd0's
-    /// FUN_140217d40 with DAT_140623a28), and the shots leave along it.
-    gun_turn: f32,
     /// The stage's progress along its rail (stage +0x14).
     progress: f32,
     /// The latest camera, in the engine's space.
@@ -203,9 +199,8 @@ struct Flight {
     frame: Option<gummi::rail::Frame>,
     ship: Ship,
     param: PlayerParam,
-    /// G_BL500's SEARCH_GUN: missile record 5 (FUN_1401f0290), damage the
-    /// block's attack.
-    missile: Option<MissileParam>,
+    /// The ship's gun blocks ([`GunBlock`]).
+    guns: Vec<GunBlock>,
     /// Missile records 0..4, the enemies' guns'.
     enemy_missiles: Vec<Option<MissileParam>>,
     /// Shots the enemies' guns fired, and those in flight (stage space).
@@ -247,7 +242,6 @@ struct Flight {
     /// Each scripted enemy's motion and the tick it began (for the joints
     /// its weapons sit on).
     motion_clock: std::collections::HashMap<usize, (i32, u64)>,
-    gun: Gun,
     shots: Vec<Shot>,
     shots_fired: u32,
     /// The stage script: zones, generators, enemies.
@@ -428,8 +422,60 @@ fn update_rank(f: &mut Flight) {
     }
 }
 
-/// G_BL500's attack (decogumiparam, entry 0x1ed, s16 +6).
+/// G_BL500's attack (decogumiparam, entry 0x1ed, s16 +6), for the stand-in
+/// gun of a ship without a single or spread gun.
 const BASIC_GUN_DAMAGE: i32 = 35;
+
+/// One gun block of the ship (gb::GUN made by FUN_140203330): its part's
+/// place on the ship, its direction in the part's space, its missile
+/// record, its damage (the part's decogumiparam attack, +6) and its burst.
+struct GunBlock {
+    place: [f32; 3],
+    direction: [f32; 3],
+    missile: Option<MissileParam>,
+    damage: i32,
+    gun: Gun,
+}
+
+/// The ship's gun blocks: each single or spread gun part's
+/// (`gummi::ship::gun_blocks`). [I] A ship with none of those (only lasers
+/// or other guns, whose block kinds are not built) keeps one record-5 gun
+/// at its middle, as the flight had before.
+fn gun_blocks(
+    guns: &[(u16, [f32; 3])],
+    missiles: Option<&[u8]>,
+    deco: &[gummi::blueprint::Deco],
+) -> Vec<GunBlock> {
+    let block = |place, direction, missile, damage| GunBlock {
+        place,
+        direction,
+        missile: missiles.and_then(|b| MissileParam::read(b, missile)),
+        damage,
+        gun: Gun::burst(gummi::ship::BASIC_BURST.0, gummi::ship::BASIC_BURST.1),
+    };
+    let mut out = Vec::new();
+    for &(object, place) in guns {
+        let Some((missile, directions)) = gummi::ship::gun_blocks(object) else {
+            continue;
+        };
+        let damage = deco
+            .iter()
+            .find(|d| d.kind == i32::from(object))
+            .map_or(BASIC_GUN_DAMAGE, |d| i32::from(d.stats[1]));
+        for direction in directions {
+            out.push(block(place, direction, missile, damage));
+        }
+    }
+    if out.is_empty() {
+        out.push(block(
+            [0.; 3],
+            [0., 0., -1.],
+            BASIC_GUN_MISSILE,
+            BASIC_GUN_DAMAGE,
+        ));
+    }
+    out
+}
 
 /// FUN_140151ae0's difficulty while the flight has no save behind it.
 /// [I] Standard.
@@ -714,9 +760,6 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         }
     }
     f.ship.tick(&f.param, &pad, 1.);
-    // FUN_140202bd0: the guns turn toward the field mode's quarter turn.
-    let gun_target = Field::angle(f.field.mode);
-    f.gun_turn = gummi::rail::wrap(f.gun_turn + gummi::rail::wrap(gun_target - f.gun_turn) * 0.3);
     // FUN_1401fd040: the fire button asks every gun block to fire; with
     // Rapid Fire's Full Auto (DAT_1409ba860 bit 0) the guns read the held
     // buttons (pad word 0) instead of the new presses (word 2).
@@ -726,20 +769,28 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         pad.pressed
     };
     if f.ship.state == gummi::ship::State::Playing && fire & gummi::ship::button::FIRE != 0 {
-        f.gun.trigger();
+        for g in &mut f.guns {
+            g.gun.trigger();
+        }
     }
-    let fired = f.gun.tick(1.);
-    if let Some(m) = f.missile {
+    let ship = ship_local(f);
+    let field = f.field;
+    for g in &mut f.guns {
+        let fired = g.gun.tick(1.);
+        let Some(m) = g.missile else {
+            continue;
+        };
         for _ in 0..fired {
-            // FUN_1401f1b20: the muzzle is the block's origin, the direction
-            // the block's forward. [I] The spec reads it as rail -Z in the
-            // exe's matrix order; in this rail frame the stage travels along
-            // +Z (logged as `travel_along_z`), and the shots go that way,
-            // turned with the guns.
-            let (s, c) = f.gun_turn.sin_cos();
-            let muzzle = ship_local(f);
+            // FUN_1401f1b20 with block flag 0x100 (FUN_140202bd0 sets it on
+            // a main ship's blocks): the muzzle is the part's place, the
+            // direction the block's own turned by the field and reversed
+            // (FUN_1401e9200, FUN_14013fcc0 by -1). [I] The ship's bank and
+            // roll are left out, as for the body's place.
+            let muzzle = std::array::from_fn(|k| ship[k] + g.place[k]);
+            let d = field.to_rail(g.direction);
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
             f.shots
-                .push(Shot::new(muzzle, [s, 0., c], &m, BASIC_GUN_DAMAGE));
+                .push(Shot::new(muzzle, d.map(|v| -v / len), &m, g.damage));
             f.shots_fired += 1;
             // FUN_1401f0c50 kind 0x26 -> FUN_1401f65e0 -> FUN_1401f6210.
             f.sounds.push(SHOT_SOUND);
@@ -1504,6 +1555,22 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let missile = missile_bytes
         .as_deref()
         .and_then(|b| MissileParam::read(b, BASIC_GUN_MISSILE));
+    let deco = library
+        .read("gumibattle/decogumiparam.bin")
+        .ok()
+        .and_then(|b| gummi::blueprint::read_deco(&b))
+        .unwrap_or_default();
+    let guns = gun_blocks(
+        ship_body.as_ref().map_or(&[][..], |b| &b.guns[..]),
+        missile_bytes.as_deref(),
+        &deco,
+    );
+    eprintln!(
+        "Gummi ship guns: {:?}",
+        guns.iter()
+            .map(|g| (g.place, g.direction, g.missile.map(|m| m.id), g.damage))
+            .collect::<Vec<_>>()
+    );
     // The enemies' guns' records (FUN_1401f0340: kinds 0x21..0x25).
     let enemy_missiles: Vec<Option<MissileParam>> = (0..5)
         .map(|id| {
@@ -1569,7 +1636,6 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 rail,
                 camera: Camera::default(),
                 field: Field::default(),
-                gun_turn: 0.,
                 // FUN_1401e7fd0 (phase 3) runs the stage's update once in
                 // state 2, so the stage waits through the opening one unit
                 // along (its camera trails from there).
@@ -1582,7 +1648,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                     ..Ship::default()
                 },
                 param,
-                missile,
+                guns,
                 enemy_missiles,
                 enemy_shots: 0,
                 enemy_flying: Vec::new(),
@@ -1607,7 +1673,6 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 reach: ship_reach.unwrap_or(0) as f32,
                 last_matrix: None,
                 motion_clock: std::collections::HashMap::new(),
-                gun: Gun::burst(gummi::ship::BASIC_BURST.0, gummi::ship::BASIC_BURST.1),
                 shots: Vec::new(),
                 shots_fired: 0,
                 script,

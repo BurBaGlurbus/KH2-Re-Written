@@ -36,6 +36,9 @@ pub(super) struct ShipBody {
     /// The parts with a model, and where each sits on the ship.
     /// With its colour group, and whether it is mirrored.
     parts: Vec<(Transform, u8, bool, std::sync::Arc<PartModel>, GunTurns)>,
+    /// The single and spread gun parts (`gummi::ship::gun_blocks`) and
+    /// their places on the ship.
+    pub(super) guns: Vec<(u16, [f32; 3])>,
     holder: Option<Entity>,
     /// The engines that carry a flame ([`flame`]).
     pub(super) mounts: Vec<Mount>,
@@ -111,7 +114,8 @@ struct Spin {
     bone: Option<usize>,
     axis: Axis,
     rate: f32,
-    /// A gun's turn ([`super::Flight::gun_turn`]) instead of `rate`.
+    /// A gun's turn toward the field's mode ([`gun_turns`]) instead of
+    /// `rate`.
     gun: bool,
 }
 
@@ -177,7 +181,7 @@ pub(super) struct PartSpin {
     /// A gun's quarter turn for each field mode ([`gun_turns`]), its turn
     /// now, and the flight frame it was last moved at.
     guns: GunTurns,
-    angle: f32,
+    turn: Quat,
     ticked: u64,
 }
 
@@ -185,15 +189,18 @@ pub(super) struct PartSpin {
 type GunTurns = [Option<u8>; 4];
 
 /// FUN_140202bd0 / FUN_140202920: in each field mode a main-ship gun takes
-/// the first quarter turn `i` about its own Y (`rot(i * π/2) * base`)
-/// whose forward lies within 10° (DAT_1405b2300, by FUN_1402182e0's acos)
-/// of the mode's direction: +Z, -X, -Z, +X in the ship's space (the
-/// `local_e8` table). A whole gun's forward is its -Z (DAT_1405abfd0)
-/// through the part's matrix; a bone gun's is the bone's +X
-/// (DAT_140623cb0) through the bone, then the part. Without a match the
-/// gun keeps its turn.
+/// the first quarter turn `i` (`rot * base`) whose forward lies within 10°
+/// (DAT_1405b2300, by FUN_1402182e0's acos) of the mode's direction: +Z,
+/// -X, -Z, +X in the ship's space (the `local_e8` table).
+/// - A whole gun turns about its own Y by `i * π/2`; its forward is its -Z
+///   (DAT_1405abfd0) through the part's matrix. Without a match it keeps
+///   its turn.
+/// - A bone gun's turn is Y by `i * π/2`, then Z by π/2 (FUN_140202920's
+///   second turn, by DAT_140623ab0), on the bone as FUN_1401a7950 reads it
+///   (its y and z columns negated). Its forward is the bone's +X
+///   (DAT_140623cb0) through that, then the part. Without a match it goes
+///   back to its bone's own place.
 fn gun_turns(spin: &Spin, part: Mat4, pivot: Mat4) -> GunTurns {
-    use std::f32::consts::FRAC_PI_2;
     const NEAR: f32 = 0.174_532_92; // DAT_1405b2300
     if !spin.gun {
         return [None; 4];
@@ -201,10 +208,11 @@ fn gun_turns(spin: &Spin, part: Mat4, pivot: Mat4) -> GunTurns {
     let dirs = [Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z, Vec3::X];
     dirs.map(|dir| {
         (0..4u8).find(|&i| {
-            let turn = Mat4::from_rotation_y(f32::from(i) * FRAC_PI_2);
+            let turn = Mat4::from_quat(gun_turn(spin, i));
+            let flip = Mat4::from_scale(Vec3::new(1., -1., -1.));
             let forward = match spin.bone {
                 None => part * turn * Vec4::new(0., 0., -1., 0.),
-                Some(_) => part * pivot * turn * Vec4::X,
+                Some(_) => part * flip * pivot * turn * Vec4::X,
             };
             forward
                 .truncate()
@@ -212,6 +220,16 @@ fn gun_turns(spin: &Spin, part: Mat4, pivot: Mat4) -> GunTurns {
                 .is_some_and(|f| f.dot(dir).clamp(-1., 1.).acos() <= NEAR)
         })
     })
+}
+
+/// A gun's quarter turn `i` in its own space ([`gun_turns`]).
+fn gun_turn(spin: &Spin, i: u8) -> Quat {
+    use std::f32::consts::FRAC_PI_2;
+    let y = Quat::from_rotation_y(f32::from(i) * FRAC_PI_2);
+    match spin.bone {
+        None => y,
+        Some(_) => Quat::from_rotation_z(FRAC_PI_2) * y,
+    }
 }
 
 /// One mesh of a part: positions, UVs and vertex colours by corner.
@@ -530,9 +548,15 @@ pub(super) fn load(library: &mut Library, flown: Option<&[u8]>) -> Option<ShipBo
             .map(|p| (format!("{:#x}", p.object), p.group))
             .collect::<Vec<_>>()
     );
+    let guns = parts
+        .iter()
+        .filter(|p| gummi::ship::gun_blocks(p.object).is_some())
+        .map(|p| (p.object, [p.matrix[3][0], p.matrix[3][1], p.matrix[3][2]]))
+        .collect();
     Some(ShipBody {
         body,
         pictures,
+        guns,
         parts: drawn,
         holder: None,
         mounts,
@@ -683,7 +707,7 @@ pub(super) fn draw(
                         pivot: *pivot,
                         spin: *spin,
                         guns: *guns,
-                        angle: 0.,
+                        turn: Quat::IDENTITY,
                         ticked: 0,
                     },
                     Transform::default(),
@@ -714,31 +738,35 @@ pub(super) fn draw(
 /// Turns the parts that turn (`spin`): the angle is the rate times the
 /// flight's frames, about the bone's own axis (`pivot * turn * pivot^-1`
 /// in the part's model space, the exe's `rot * bone`).
-/// A gun moves three tenths of the way to its mode's quarter turn each
-/// flight frame (FUN_140217d40 with DAT_140623a28 on its matrix, [I] taken
-/// as its angle).
+/// A gun moves three tenths of the way to its mode's turn each flight
+/// frame (FUN_140217d40 with DAT_140623a28 on its matrix, [I] taken as a
+/// turn's slerp).
 pub(super) fn turn_parts(flight: Res<Flight>, mut parts: Query<(&mut PartSpin, &mut Transform)>) {
-    use std::f32::consts::FRAC_PI_2;
     for (mut part, mut t) in &mut parts {
-        let angle = if part.spin.gun {
-            let target = part.guns[usize::from(flight.field.mode & 3)]
-                .map(|i| gummi::rail::wrap(f32::from(i) * FRAC_PI_2));
+        let turn = if part.spin.gun {
+            let target = match (
+                part.guns[usize::from(flight.field.mode & 3)],
+                part.spin.bone,
+            ) {
+                (Some(i), _) => Some(gun_turn(&part.spin, i)),
+                (None, Some(_)) => Some(Quat::IDENTITY),
+                (None, None) => None,
+            };
             let steps = flight.tick.saturating_sub(part.ticked).min(120);
             part.ticked = flight.tick;
             if let Some(target) = target {
                 for _ in 0..steps {
-                    let a = part.angle;
-                    part.angle = gummi::rail::wrap(a + gummi::rail::wrap(target - a) * 0.3);
+                    part.turn = part.turn.slerp(target, 0.3);
                 }
             }
-            part.angle
+            Mat4::from_quat(part.turn)
         } else {
-            part.spin.rate * flight.tick as f32
-        };
-        let turn = match part.spin.axis {
-            Axis::X => Mat4::from_rotation_x(angle),
-            Axis::Y => Mat4::from_rotation_y(angle),
-            Axis::Z => Mat4::from_rotation_z(angle),
+            let angle = part.spin.rate * flight.tick as f32;
+            match part.spin.axis {
+                Axis::X => Mat4::from_rotation_x(angle),
+                Axis::Y => Mat4::from_rotation_y(angle),
+                Axis::Z => Mat4::from_rotation_z(angle),
+            }
         };
         *t = Transform::from_matrix(part.pivot * turn * part.pivot.inverse());
     }

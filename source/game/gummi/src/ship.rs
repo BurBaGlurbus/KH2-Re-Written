@@ -488,6 +488,61 @@ pub struct Gun {
 /// G_BL500's burst: 2 shots 6 ticks apart (DAT_140623b9c).
 pub const BASIC_BURST: (f32, u8) = (6., 2);
 
+/// The gun blocks a main-ship gun part carries (FUN_140201140, each by
+/// FUN_140203330 with the burst above): its missile record and each
+/// block's direction in the part's space (the exe's row vectors, before
+/// the field turns them). Single guns 0x1ed/0x1ee/0x1ef fire records 5, 6
+/// and 7 along -Z. The spreads fire record 8: 0x1f0 two blocks turned
+/// +-10 degrees about Y; 0x1f1 three, the first tipped -15 degrees about
+/// X, each next one turned 120 degrees about Z; 0x1f2 four, the first
+/// turned 20 degrees about Y then 45 about Z, each next one 90 more about
+/// Z. The other guns (0x1f3..0x1f5 and 0x1f9/0x1fa) have other block
+/// kinds, not built here.
+pub fn gun_blocks(object: u16) -> Option<(i32, Vec<[f32; 3]>)> {
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+    const AHEAD: [f32; 3] = [0., 0., -1.];
+    let ten = 0.174_532_92_f32; // DAT_1405b2300
+    let around = |first: [f32; 3], step: f32, count: usize| {
+        let mut out = vec![first];
+        while out.len() < count {
+            let last = out[out.len() - 1];
+            out.push(turn_z(last, step));
+        }
+        out
+    };
+    Some(match object {
+        0x1ed => (5, vec![AHEAD]),
+        0x1ee => (6, vec![AHEAD]),
+        0x1ef => (7, vec![AHEAD]),
+        0x1f0 => (8, vec![turn_y(AHEAD, ten), turn_y(AHEAD, -ten)]),
+        // DAT_1405b53ac, DAT_1405b50a8.
+        0x1f1 => (8, around(turn_x(AHEAD, -0.261_799_4), 2.094_395_2, 3)),
+        // DAT_1405b22ec, DAT_1405b402c, DAT_140623ab0.
+        0x1f2 => (
+            8,
+            around(turn_z(turn_y(AHEAD, 0.349_065_85), FRAC_PI_4), FRAC_PI_2, 4),
+        ),
+        _ => return None,
+    })
+}
+
+/// `v * R` for the exe's turns about X, Y and Z (FUN_1401411b0,
+/// FUN_140141270, FUN_140141320).
+fn turn_x(v: [f32; 3], a: f32) -> [f32; 3] {
+    let (s, c) = a.sin_cos();
+    [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c]
+}
+
+fn turn_y(v: [f32; 3], a: f32) -> [f32; 3] {
+    let (s, c) = a.sin_cos();
+    [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c]
+}
+
+fn turn_z(v: [f32; 3], a: f32) -> [f32; 3] {
+    let (s, c) = a.sin_cos();
+    [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]]
+}
+
 impl Gun {
     pub fn burst(delay: f32, count: u8) -> Self {
         Gun {
