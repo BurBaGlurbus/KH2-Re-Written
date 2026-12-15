@@ -21,6 +21,8 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 37) => bg_show,
         (1, 42) => control_off,
         (1, 43) => control_on,
+        (1, 293) => event_control_off,
+        (4, 56) => event_continue_control_off,
         (1, 73) => obj_hover,
         (1, 141) => bg_ground_pos,
         (1, 153) => reset_pos,
@@ -1217,6 +1219,26 @@ fn control_off(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result
 
 fn control_on(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     ctx.world.set_control_bit(args[0].value, false);
+    Ok(())
+}
+
+/// 1:293 FUN_140430670: FUN_1403bf2c0(0) and (1), control bits 0 and 1 off
+/// (as an event's start does; that event's end turns them back on).
+fn event_control_off(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Result<(), Fault> {
+    ctx.world.set_control_bit(0, true);
+    ctx.world.set_control_bit(1, true);
+    Ok(())
+}
+
+/// 4:56 FUN_1404334a0: bit 0x20 on the current event's record
+/// (DAT_142a11478, none outside an event), so its end (FUN_1403acde0)
+/// leaves control bits 0 and 1 off.
+fn event_continue_control_off(
+    _: &mut Ctx<'_>,
+    _: &mut Memory<'_>,
+    _: &mut Args,
+) -> Result<(), Fault> {
+    crate::world::continue_control_off();
     Ok(())
 }
 

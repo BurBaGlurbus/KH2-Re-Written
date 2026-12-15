@@ -64,12 +64,16 @@ pub fn tick(game: &mut Game) {
     // FUN_1403bf2e0): an event's start (FUN_1403ad2d0) turns bits 0 and 1
     // off and its end (FUN_1403acde0) back on; a talk's start
     // (FUN_140401410) turns bit 0 off and its end (FUN_140400da0) back on
-    // unless an event is current (FUN_1403ac220). [U] The event record's
-    // +2 bit 3 and the end's flag bit 5, which skip these, are taken as
-    // clear.
+    // unless an event is current (FUN_1403ac220). The end skips it when a
+    // script set the record's bit 5 (`event_continue_control_off`, 4:56;
+    // Luxord turns bit 0 back on himself). [U] The record's +2 bit 3 is
+    // taken as clear.
     if now != game.current_event.was {
-        enemy::world::set_control_off(0, now);
-        enemy::world::set_control_off(1, now);
+        let keep = enemy::world::take_continue_control_off() && !now;
+        if !keep {
+            enemy::world::set_control_off(0, now);
+            enemy::world::set_control_off(1, now);
+        }
     }
     let talking = game.talking;
     if talking != game.current_event.was_talking {

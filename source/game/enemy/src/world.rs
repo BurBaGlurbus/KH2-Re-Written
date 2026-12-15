@@ -1232,6 +1232,23 @@ pub fn set_control_off(index: u32, off: bool) {
     }
 }
 
+/// Bit 0x20 of the current event's record (`event_continue_control_off`,
+/// 4:56): the event's end (FUN_1403acde0) skips turning control bits 0 and 1
+/// back on. A new event's record starts without it.
+static CONTINUE_CONTROL_OFF: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// 4:56 from a script.
+pub fn continue_control_off() {
+    CONTINUE_CONTROL_OFF.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The current event's bit 0x20, taken: the host asks at an event's start
+/// (a new record) and end.
+pub fn take_continue_control_off() -> bool {
+    CONTINUE_CONTROL_OFF.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// FUN_1403bf810: every control bit back on (an area starts).
 pub fn clear_control_off() {
     if let Ok(mut c) = CONTROL_OFF.lock() {

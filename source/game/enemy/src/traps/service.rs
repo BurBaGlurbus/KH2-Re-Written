@@ -30,7 +30,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 200) => bg_collision_type,
         (1, 275) => recov_holylight,
         (1, 291) => levelup_unit,
-        (1, 293) => event_control_off,
         (1, 322) => command_enable_item,
         (1, 334) => command_enable,
         (1, 349) => effect_kill_all,
@@ -136,7 +135,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (6, 70) => play_se_loop,
         (6, 71) => fadeout_se,
         (1, 277) => reraise,
-        (4, 56) => event_continue_control_off,
         (4, 38) => score_get,
         (8, 2) => set_xyzrot,
         (8, 3) => crowd_laser_start,
@@ -346,7 +344,6 @@ forward_traps! {
     bg_uvscroll_speed = "bg_set_uvscroll_speed", None, None, None;
     recov_holylight = "obj_recov_holylight", Some(0), None, None;
     levelup_unit = "obj_levelup_unit", Some(0), None, None;
-    event_control_off = "event_control_off", None, None, None;
     command_enable_item = "command_enable_item", None, None, None;
     command_enable = "command_enable", None, None, None;
     effect_kill_all = "obj_effect_kill_all", Some(0), None, None;
@@ -428,7 +425,6 @@ forward_traps! {
     reraise = "obj_reraise", Some(0), None, None;
     // 4:15 FUN_1403fb4d0: the running mission's 2D widgets are taken down
     // (FUN_1403fc0f0) when up, else +4 bit 1 asks for it; the host's.
-    event_continue_control_off = "event_continue_control_off", None, None, None;
     set_xyzrot = "obj_set_xyzrot", Some(0), None, Some(1);
     laser_start = "special_last_xemnus_laser_start", Some(0), None, None;
     laser_attack = "special_last_xemnus_laser_attack", None, None, None;
