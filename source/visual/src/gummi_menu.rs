@@ -48,6 +48,9 @@ pub struct GummiData {
     pub plans: Option<gummi::blueprint::PlanInfo>,
     /// `msg/<lang>/gumi.bar` by id.
     pub texts: HashMap<u32, Vec<u8>>,
+    /// The exe's table of ship names (PTR_DAT_1407844a0, each its count
+    /// then its characters), which FUN_14052f180 turns into texts.
+    pub ship_names: Vec<Vec<u16>>,
 }
 
 impl GummiData {
@@ -1072,9 +1075,9 @@ impl GummiMenu {
     /// their figures are made again each time, each row attached to the
     /// frame and its figures to the row at their x
     /// ([`ship::stat_figures`]); the frame draws the chart
-    /// ([`chart_fan`]). [Not built] The name's text (FUN_14052f180 matches
-    /// the plan's +0x90 name against an exe table for texts 0x5486..; it
-    /// stays empty).
+    /// ([`chart_fan`]). The name 0x33 takes the first plan's name
+    /// (FUN_14052f180, [`gummi::blueprint::ShipName::text`]), empty for a
+    /// ship with no blocks.
     fn show_stats(&mut self, layout: &Layout, data: &GummiData, cell: Option<Cell>) {
         let open = |items: &mut Items, entry: usize, prio: u32| {
             items.open_at(layout, data, (entry, None), Vec::new(), false, prio)
@@ -1087,10 +1090,21 @@ impl GummiMenu {
                 k
             }
         };
-        if self.stats_name.is_none() {
-            self.stats_name = Some(open(&mut self.items, ship::STATS_NAME, 1));
-        }
+        let name = match self.stats_name {
+            Some(k) => k,
+            None => {
+                let k = open(&mut self.items, ship::STATS_NAME, 1);
+                self.stats_name = Some(k);
+                k
+            }
+        };
         let filled = cell.filter(|c| c.filled);
+        let title = match filled.map(|c| c.name.text(&data.ship_names)) {
+            Some(gummi::blueprint::NameText::Message(id)) => data.text(id as i32),
+            Some(gummi::blueprint::NameText::Bytes(b)) => b,
+            _ => Vec::new(),
+        };
+        self.items.set_text(name, title);
         for k in self.stats_parts.drain(..) {
             self.items.kill(k);
         }

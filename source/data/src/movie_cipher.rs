@@ -29,7 +29,7 @@ fn invalid(message: &str) -> io::Error {
 }
 
 /// The file bytes of virtual address `va` (`len` long) in a PE32+ image.
-fn image_bytes(exe: &[u8], va: u64, len: usize) -> io::Result<&[u8]> {
+pub fn image_bytes(exe: &[u8], va: u64, len: usize) -> io::Result<&[u8]> {
     let u16_at = |o: usize| {
         exe.get(o..o + 2)
             .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)

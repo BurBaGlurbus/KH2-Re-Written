@@ -233,8 +233,38 @@ fn load_gummi(source: &ProbeSource, library: &mut Library) -> Result<(Menu2ld, G
             deco,
             plans,
             texts,
+            ship_names: ship_names(source),
         },
     ))
+}
+
+/// The exe's ship-name table that FUN_14052f180 walks: pointers from
+/// PTR_DAT_1407844a0 up to a null, each to a name's count and characters
+/// ended by 0. Empty when the bound executable cannot be read (names then
+/// show as their own characters).
+fn ship_names(source: &ProbeSource) -> Vec<Vec<u16>> {
+    const TABLE: u64 = 0x1_4078_44a0;
+    let Ok(exe) = source.read_executable() else {
+        return Vec::new();
+    };
+    let at = |va: u64, len: usize| data::movie_cipher::image_bytes(&exe, va, len).ok();
+    let mut names = Vec::new();
+    for k in 0..0x40 {
+        let Some(name_at) = at(TABLE + 8 * k, 8)
+            .map(|b| u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
+        else {
+            break;
+        };
+        if name_at == 0 {
+            break;
+        }
+        let name: Vec<u16> = (0..::gummi::blueprint::NAME_CHARS as u64 + 2)
+            .map_while(|i| at(name_at + 2 * i, 2).map(|b| u16::from_le_bytes([b[0], b[1]])))
+            .take_while(|&c| c != 0)
+            .collect();
+        names.push(name);
+    }
+    names
 }
 
 fn locate(library: &Library, name: &str) -> Result<(&'static str, usize, [u8; 16])> {
@@ -423,13 +453,15 @@ impl Ui {
         let mut add = |p: &data::worlds::Picture| -> Option<usize> {
             let (size, texel_scale) = card?;
             let from = image::RgbaImage::from_raw(p.size[0], p.size[1], p.rgba.clone())?;
-            let fit = (size[0] as f32 / p.size[0] as f32).min(size[1] as f32 / p.size[1] as f32) * 0.9;
+            let fit =
+                (size[0] as f32 / p.size[0] as f32).min(size[1] as f32 / p.size[1] as f32) * 0.9;
             let (w, h) = (
                 ((p.size[0] as f32 * fit) as u32).max(1),
                 ((p.size[1] as f32 * fit) as u32).max(1),
             );
             let small = image::imageops::resize(&from, w, h, image::imageops::FilterType::Triangle);
-            let mut canvas = image::RgbaImage::from_pixel(size[0], size[1], image::Rgba([8, 20, 14, 255]));
+            let mut canvas =
+                image::RgbaImage::from_pixel(size[0], size[1], image::Rgba([8, 20, 14, 255]));
             image::imageops::overlay(
                 &mut canvas,
                 &small,
@@ -471,7 +503,11 @@ impl Ui {
                     .unwrap_or_else(|| text(&data::worlds::room_name(made.index, l.area)))
             })
             .collect();
-        let default_target = cells.first().copied().flatten().map_or(Target::NONE, |c| c.target);
+        let default_target = cells
+            .first()
+            .copied()
+            .flatten()
+            .map_or(Target::NONE, |c| c.target);
         // What the menu says of the world, where the game's worlds tell
         // their story so far; it has no next objective.
         let about = spot

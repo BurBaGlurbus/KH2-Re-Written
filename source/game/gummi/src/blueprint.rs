@@ -135,11 +135,103 @@ fn held(save: &[u8], block: &Block) -> i32 {
     u32::try_from(block.item).map_or(0, |i| stock(save, i))
 }
 
+/// The most characters a plan's name holds: they run from +0x92 to the
+/// block offsets at +0xd8.
+pub const NAME_CHARS: usize = (0xd8 - 0x92) / 2;
+/// The text FUN_14052f180 gives the `k`th name of its table, and the one
+/// past the table's 0x39.
+pub const NAME_TEXTS: u32 = 0x5486;
+const NAME_TEXTS_LISTED: usize = 0x39;
+const NAME_TEXT_PAST: u32 = 0x8adc;
+
+/// A plan's name: its count at +0x90 and its characters from +0x92, in the
+/// game's character codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShipName {
+    pub len: u16,
+    pub chars: [u16; NAME_CHARS],
+}
+
+impl Default for ShipName {
+    fn default() -> Self {
+        Self {
+            len: 0,
+            chars: [0; NAME_CHARS],
+        }
+    }
+}
+
+/// What a ship's name shows (FUN_14052f180).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NameText {
+    None,
+    /// A message id.
+    Message(u32),
+    /// The name itself as message bytes.
+    Bytes(Vec<u8>),
+}
+
+impl ShipName {
+    /// FUN_14052f180: no name gives no text. In any language but regions 0
+    /// and 7 (Japanese; the Steam US build is neither), a name equal to an
+    /// entry of the exe's table (`names`: each its count then its
+    /// characters, compared up to the entry's end) gives text
+    /// [`NAME_TEXTS`] + its index, or 0x8adc past the listed ones. Any
+    /// other name is its characters made message bytes (FUN_1403ad8c0):
+    /// 0 as 1, codes below 0xe0 plus 0x20, others two bytes,
+    /// `((c - 0xe0) >> 8) + 0x19` then `(c - 0xe0) & 0xff`.
+    pub fn text(&self, names: &[Vec<u16>]) -> NameText {
+        if self.len == 0 {
+            return NameText::None;
+        }
+        let own = std::iter::once(self.len).chain(self.chars.iter().copied());
+        let listed = names.iter().position(|entry| {
+            !entry.is_empty()
+                && entry.len() <= NAME_CHARS + 1
+                && entry.iter().copied().eq(own.clone().take(entry.len()))
+        });
+        if let Some(k) = listed {
+            return NameText::Message(if k < NAME_TEXTS_LISTED {
+                NAME_TEXTS + k as u32
+            } else {
+                NAME_TEXT_PAST
+            });
+        }
+        let mut bytes = Vec::new();
+        for &c in self.chars.iter().take(usize::from(self.len)) {
+            match c {
+                0 => bytes.push(1),
+                c if c < 0xe0 => bytes.push((c as u8).wrapping_add(0x20)),
+                c => {
+                    let c = c - 0xe0;
+                    bytes.push(((c >> 8) as u8).wrapping_add(0x19));
+                    bytes.push(c as u8);
+                }
+            }
+        }
+        NameText::Bytes(bytes)
+    }
+}
+
 /// A ship plan's bytes, as planinfo.bar or a saved ship keeps them.
 #[derive(Clone, Copy)]
 pub struct Plan<'a>(pub &'a [u8]);
 
 impl Plan<'_> {
+    /// The plan's name (+0x90, [`ShipName`]); a count past
+    /// [`NAME_CHARS`] keeps the characters that fit.
+    pub fn name(&self) -> ShipName {
+        let mut name = ShipName {
+            len: u16_at(self.0, 0x90).unwrap_or(0),
+            ..ShipName::default()
+        };
+        for (k, c) in name.chars.iter_mut().enumerate() {
+            *c = u16_at(self.0, 0x92 + 2 * k).unwrap_or(0);
+        }
+        name.len = name.len.min(NAME_CHARS as u16);
+        name
+    }
+
     /// No plain and no other blocks (+8 and +0xa below 1): ship select
     /// refuses it (FUN_14024f2c0, FUN_140278cb0's tab text).
     pub fn is_empty(&self) -> bool {

@@ -231,7 +231,7 @@ pub fn level_text(route: u8, level: usize, ex: bool) -> u32 {
 /// FUN_14024f5d0 fills its three pages, FUN_140278cb0 moves the grid).
 pub mod ship {
     use crate::blueprint::{
-        Block, Deco, Plan, PlanInfo, PlanRow, buildable, stock, teeny_slots, teeny_used,
+        Block, Deco, Plan, PlanInfo, PlanRow, ShipName, buildable, stock, teeny_slots, teeny_used,
     };
 
     /// The Gummi menu's pad mode 4 (table 0x1405c38c0): L1 and R1 turn the
@@ -325,6 +325,9 @@ pub mod ship {
         pub stats: [i32; 5],
         /// The chart's tier for the save ([`chart_tier`]).
         pub tier: u8,
+        /// The first plan's name, the stats box's title
+        /// ([`ShipName::text`]); none without blocks (FUN_14028ac40).
+        pub name: ShipName,
     }
 
     /// Ship select's stats box (FUN_14028ac40, on each cursor move and
@@ -605,6 +608,9 @@ pub mod ship {
                 .filter(|p| !p.is_empty())
                 .map_or([0; 5], |p| p.stats(blocks, deco));
             let tier = chart_tier(save) as u8;
+            let name = p[0]
+                .filter(|p| !p.is_empty())
+                .map_or_else(ShipName::default, |p| p.name());
             Cell {
                 ship: Some(ship),
                 text,
@@ -615,6 +621,7 @@ pub mod ship {
                 teeny,
                 stats,
                 tier,
+                name,
             }
         };
         let rows = info.rows();
