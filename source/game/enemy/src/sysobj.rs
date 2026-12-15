@@ -804,8 +804,10 @@ pub struct Attach {
     pub bone: i32,
     pub flags: u16,
     /// The script entry and AI object the attach was given (`obj_attach`
-    /// arguments 4 and 5).
-    pub callback: Option<(i32, u32)>,
+    /// arguments 4 and 5), and the object whose script made the attach: the
+    /// routine is that script's (FUN_14042c550 keeps the running thread,
+    /// DAT_142a25048, at +0x6b0).
+    pub callback: Option<(i32, u32, crate::world::ObjId)>,
 }
 
 /// Bits of [`Sysobj::state_flags`] (+0x124).

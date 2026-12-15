@@ -435,7 +435,8 @@ fn obj_attach(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<
     let held = ctx.sys_of_ai(m, args[0].value)?;
     let holder = ctx.sys_of_ai(m, args[1].value)?;
     let (bone, flags) = (args[2].as_int(), args[3].value as u16);
-    let callback = (args[4].as_int() != 0).then(|| (args[4].as_int(), args[5].value));
+    let by = ctx.me.id;
+    let callback = (args[4].as_int() != 0).then(|| (args[4].as_int(), args[5].value, by));
     let sys = &mut ctx.object(held)?.sys;
     sys.to_ground_mode();
     sys.attached = Some(crate::sysobj::Attach {
@@ -451,17 +452,14 @@ fn obj_attach(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<
 
 /// 1:102 FUN_14042c5f0 -> FUN_1403da250: let go; the object is back on the
 /// ground mode, and the routine its attach was given runs at once with
-/// that call's object (FUN_1403e2000).
+/// that call's object (FUN_1403e2000), in the script that made the attach.
 fn obj_detach(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
     let sys = &mut ctx.object(id)?.sys;
     let was = sys.attached.take();
     sys.to_ground_mode();
-    if let Some((entry, ai)) = was.and_then(|a| a.callback) {
-        ctx.me.pending.push(crate::script::Callback {
-            entry: entry as u16,
-            args: vec![Slot::address(ai)],
-        });
+    if let Some(callback) = was.and_then(|a| a.callback) {
+        ctx.attach_callback(callback);
     }
     Ok(())
 }

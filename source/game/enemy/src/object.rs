@@ -245,7 +245,13 @@ impl Object {
 
     /// Run a script entry on a throw-away thread of this object (the
     /// executable's FUN_1403e2000 with three AI object arguments).
-    fn run_callback(&mut self, world: &mut World, env: &dyn Env, entry: i32, args: &[Slot]) {
+    pub(crate) fn run_callback(
+        &mut self,
+        world: &mut World,
+        env: &dyn Env,
+        entry: i32,
+        args: &[Slot],
+    ) {
         let mut t = Thread::with_sizes(
             self.script.stack_bytes,
             self.script.temp_bytes,
@@ -355,10 +361,7 @@ impl Object {
     ) {
         match by {
             Some(id) if id != self.id => {
-                if let Some(mut other) = world.objects.get_mut(id as usize).and_then(Option::take) {
-                    other.run_callback(world, env, entry, args);
-                    world.objects[id as usize] = Some(other);
-                }
+                world.run_callback_on(env, id, entry, args);
             }
             _ => self.run_callback(world, env, entry, args),
         }
@@ -468,14 +471,15 @@ impl Object {
     /// FUN_1403da250: the object is let go. It goes back to the physics
     /// mode it was caught in (+0x6a8) [I: the ground mode], and the routine
     /// its attach was given (`obj_attach`'s fifth argument) runs at once
-    /// with that call's object (FUN_1403e2000).
+    /// with that call's object (FUN_1403e2000), in the script that made the
+    /// attach (B_CA030 lets its bomb B_CA060 go with a routine of its own).
     pub fn detach(&mut self, world: &mut World, env: &dyn Env) {
         let Some(a) = self.sys.attached.take() else {
             return;
         };
         self.sys.to_ground_mode();
-        if let Some((entry, ai)) = a.callback {
-            self.run_callback(world, env, entry, &[Slot::address(ai)]);
+        if let Some((entry, ai, by)) = a.callback {
+            self.run_callback_of(world, env, Some(by), entry, &[Slot::address(ai)]);
         }
     }
 

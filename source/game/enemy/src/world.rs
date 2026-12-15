@@ -2040,6 +2040,23 @@ impl World {
         }
     }
 
+    /// Run a callback in the script of object `id`, taken out of the list
+    /// (or from the objects held meanwhile, as the maker is while its made
+    /// objects tick) for the run. Nothing runs for an object that is gone.
+    pub fn run_callback_on(&mut self, env: &dyn Env, id: ObjId, entry: i32, args: &[Slot]) {
+        if let Some(mut other) = self.objects.get_mut(id as usize).and_then(Option::take) {
+            other.run_callback(self, env, entry, args);
+            if self.objects.len() <= id as usize {
+                self.objects.resize_with(id as usize + 1, || None);
+            }
+            self.objects[id as usize] = Some(other);
+        } else if let Some(k) = self.held.iter().rposition(|o| o.id == id) {
+            let mut other = self.held.remove(k);
+            other.run_callback(self, env, entry, args);
+            self.held.insert(k.min(self.held.len()), other);
+        }
+    }
+
     /// One frame for every object in the list except `skip` (the one the host
     /// is running itself).
     pub fn tick_objects(&mut self, env: &dyn Env, skip: Option<ObjId>) {
@@ -2778,6 +2795,21 @@ impl Ctx<'_> {
     }
 
     /// An AI-object argument: the engine object handle is the word at +4.
+    /// An attach's routine on letting go (FUN_1403e2000): in the calling
+    /// script once its trap returns when it made the attach, else at once
+    /// in the script of the object that did.
+    pub fn attach_callback(&mut self, (entry, ai, by): (i32, u32, ObjId)) {
+        let args = [crate::script::Slot::address(ai)];
+        if by == self.me.id {
+            self.me.pending.push(crate::script::Callback {
+                entry: entry as u16,
+                args: args.to_vec(),
+            });
+        } else {
+            self.world.run_callback_on(self.env, by, entry, &args);
+        }
+    }
+
     pub fn sys_of_ai(&self, memory: &Memory<'_>, ai: u32) -> Result<ObjId, Fault> {
         let handle = self.read_u32(memory, ai + 4).ok_or(Fault::Memory(ai))?;
         self.sys_of(handle)

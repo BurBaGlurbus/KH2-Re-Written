@@ -328,11 +328,8 @@ fn start_limit(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result
         let sys = &mut ctx.object(id)?.sys;
         if let Some(a) = sys.attached.take() {
             sys.to_ground_mode();
-            if let Some((entry, ai)) = a.callback {
-                ctx.me.pending.push(crate::script::Callback {
-                    entry: entry as u16,
-                    args: vec![Slot::address(ai)],
-                });
+            if let Some(callback) = a.callback {
+                ctx.attach_callback(callback);
             }
         }
     }

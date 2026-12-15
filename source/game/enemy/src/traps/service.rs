@@ -320,11 +320,8 @@ fn exec_damage(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result
     let env = ctx.env;
     // A carried object let go runs its attach's routine (FUN_1403e2000), as
     // `obj_detach` does.
-    if let Some((entry, ai)) = ctx.object(id)?.exec_damage(env) {
-        ctx.me.pending.push(crate::script::Callback {
-            entry: entry as u16,
-            args: vec![Slot::address(ai)],
-        });
+    if let Some(callback) = ctx.object(id)?.exec_damage(env) {
+        ctx.attach_callback(callback);
     }
     Ok(())
 }

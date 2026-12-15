@@ -335,7 +335,7 @@ impl Object {
     /// `trap_enemy_exec_damage` (2:0, FUN_140431b10): the object's reaction
     /// (vt+0xc8, FUN_1403d2fe0) to its damage record now, unless the record
     /// already had its reaction (flags bit 0).
-    pub(crate) fn exec_damage(&mut self, env: &dyn Env) -> Option<(i32, u32)> {
+    pub(crate) fn exec_damage(&mut self, env: &dyn Env) -> Option<(i32, u32, crate::world::ObjId)> {
         if self.sys.damage_exec {
             return None;
         }
