@@ -152,6 +152,36 @@ fn show_gifts(game: &mut Game) {
     game.treasure.treasure_events.extend(items);
 }
 
+/// The event-gift rows enemy scripts gave this tick (`treasure_get`, 1:362),
+/// for the field to hand over.
+static SCRIPT_TREASURES: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+/// 1:362 FUN_1404317f0 from an enemy script: event-gift row `row`.
+pub fn request_treasure(row: u32) {
+    if let Ok(mut list) = SCRIPT_TREASURES.lock() {
+        list.push(row);
+    }
+}
+
+/// FUN_1403a1b60 for one gift: the item into the stock (FUN_1403c3f00),
+/// the row's opened bit (save+0x23ac) and the notice ring
+/// ([`GIFT_NOTICES`]).
+fn give_gift(game: &mut Game, g: &data::journal_table::Treasure, cause: &str) {
+    let tick = game.tick;
+    note_gift(g.item);
+    if let Some(items) = game.items.as_mut() {
+        items.give(g.item);
+    }
+    let Game { save, .. } = &mut *game;
+    game_save::note_obtained(&mut save.base, &save.items, g.item);
+    if g.opened != 0 {
+        let at = save::state::CHESTS + g.opened as usize / 8;
+        let b = game.save.base.u8_at(at);
+        game.save.base.set_u8(at, b | 1 << (g.opened % 8));
+    }
+    game.event(serde_json::json!({"event":cause,"tick":tick,"row":g.id,"item":g.item}));
+}
+
 /// The field signals an event raised for the field it returns to (a
 /// musical's 0x12 / 99 and 0x87, `cutscene::musical`), raised there once it
 /// is up. [I] A part started as a process of its own does not see them.
@@ -186,6 +216,28 @@ pub fn tick(
         return;
     };
     let a = &mut *area;
+    // 1:362 `treasure_get` (FUN_1404317f0), Mushroom XIII No. 13's prize:
+    // FUN_1403a1a60 finds the row, FUN_1403a1e80 gives it (FUN_1403a1b60),
+    // then FUN_1401595b0 shows the ring's notices in the big chest's window
+    // at once (FUN_1402e4950 state 7). [U] The task FUN_1403b0cc0 makes
+    // with the item record's +0x14 is not traced.
+    let rows: Vec<u32> = SCRIPT_TREASURES
+        .lock()
+        .map(|mut l| std::mem::take(&mut *l))
+        .unwrap_or_default();
+    if !rows.is_empty() {
+        for row in rows {
+            match a.source.event_gift(row) {
+                Some(g) => give_gift(&mut game, &g, "script_treasure"),
+                None => {
+                    let tick = game.tick;
+                    game.event(serde_json::json!({"event":"script_treasure_missing",
+                        "tick":tick,"row":row}));
+                }
+            }
+        }
+        show_gifts(&mut game);
+    }
     // `KH2RW_STORY_STEP=<n>` [Test]: the F3 Story chain page's step `n`,
     // taken once the first room has settled: the room's objects are placed
     // from tick 30 on, and a warp before the start room's scene is up let
@@ -521,25 +573,8 @@ fn run_entry(
         .fire_entry(&mut a.current.state.setup.events, index);
     // FUN_1403f61a0: the entry's spawn points switch on or off.
     a.current.state.apply_points(&entry.points);
-    // FUN_1403a1b60 for each gift: the item into the stock (FUN_1403c3f00),
-    // the row's opened bit (save+0x23ac) and the notice ring
-    // ([`GIFT_NOTICES`]).
     for g in &gifts {
-        note_gift(g.item);
-        if let Some(items) = game.items.as_mut() {
-            items.give(g.item);
-        }
-        let Game { save, .. } = &mut *game;
-        game_save::note_obtained(&mut save.base, &save.items, g.item);
-        if g.opened != 0 {
-            let at = save::state::CHESTS + g.opened as usize / 8;
-            let b = game.save.base.u8_at(at);
-            game.save.base.set_u8(at, b | 1 << (g.opened % 8));
-        }
-        game.event(
-            serde_json::json!({"event":"story_gift","tick":tick,"row":g.id,
-            "item":g.item}),
-        );
+        give_gift(game, g, "story_gift");
     }
     let name = event.filter(|_| !skip).map(|(name, _)| event_name(name));
     let kept = entry.event.is_some_and(|(_, mode)| !takes_field(mode));

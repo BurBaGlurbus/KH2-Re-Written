@@ -798,6 +798,8 @@ pub struct ScriptReports {
     pub sound_fades: Vec<(u32, i32)>,
     /// See [`ScriptBrain::ambient_heard`].
     pub ambient_heard: Option<bool>,
+    /// See [`ScriptBrain::treasures`].
+    pub treasures: Vec<u32>,
 }
 
 /// What the crowd's effects wrote back into its lists when they drew (the
@@ -1028,6 +1030,8 @@ pub struct ScriptBrain {
     /// `sound_set_bgse_volume` (0:104): the room's ambient bed is heard
     /// (`true`) or muted, the last call this tick.
     pub ambient_heard: Option<bool>,
+    /// `treasure_get` (1:362): the event-gift rows the script gave.
+    pub treasures: Vec<u32>,
     /// Prize rows the script scattered (`obj_scatter_prize`) and where the
     /// scattering object stood.
     pub prizes: Vec<(i32, Vec3)>,
@@ -1648,6 +1652,7 @@ impl ScriptBrain {
             sound_loops: Vec::new(),
             sound_fades: Vec::new(),
             ambient_heard: None,
+            treasures: Vec::new(),
             prizes: Vec::new(),
             prize_orbs: Vec::new(),
             pool_prizes: Vec::new(),
@@ -3001,6 +3006,11 @@ impl ScriptBrain {
                     words,
                     ..
                 } => self.ambient_heard = Some(words[0] as i32 > 0),
+                Event::Service {
+                    name: "treasure_get",
+                    words,
+                    ..
+                } => self.treasures.push(words[0]),
                 Event::Service { name, words, .. }
                     if super::capture_form::NAMES.contains(&name) =>
                 {
@@ -3113,6 +3123,7 @@ impl ScriptBrain {
             sound_loops: std::mem::take(&mut self.sound_loops),
             sound_fades: std::mem::take(&mut self.sound_fades),
             ambient_heard: self.ambient_heard.take(),
+            treasures: std::mem::take(&mut self.treasures),
         }
     }
 

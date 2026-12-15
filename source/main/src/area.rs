@@ -383,6 +383,14 @@ pub struct Deferred {
 }
 
 impl AreaSource {
+    /// FUN_1403a1a60: 03system `trsr`'s event-gift row (kind 1) with id `id`.
+    pub fn event_gift(&self, id: u32) -> Option<data::journal_table::Treasure> {
+        self.treasures
+            .iter()
+            .find(|t| t.kind == 1 && u32::from(t.id) == id)
+            .copied()
+    }
+
     /// The story state the area programs come from.
     pub fn progress(&self) -> &Progress {
         &self.progress

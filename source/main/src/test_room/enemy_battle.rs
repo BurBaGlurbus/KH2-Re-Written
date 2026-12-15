@@ -2344,6 +2344,9 @@ pub fn tick(
                     if reports.ambient_heard.is_some() {
                         game.sound_state.ambient_heard = reports.ambient_heard;
                     }
+                    for &row in &reports.treasures {
+                        super::story_events::request_treasure(row);
+                    }
                     // `obj_voice` (FUN_1403dad90 -> FUN_1403ce580): line `id`
                     // of the object's voice bank at priority `arg`, played by
                     // its YS::VOICE_EE on its update (play_sounds). [I] The
