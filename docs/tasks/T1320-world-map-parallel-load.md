@@ -50,8 +50,24 @@ Two runs each, same PC and settings; "before" is `e3889a76` with the measuring t
 - Rooms gain little from change 1: their map objects took 6 to 126 ms and run beside the townspeople, so the room's load is decided by Sora's kit.
 - The peak private working set during the world map's load rose in one run (956 MiB, against 444 MiB in the other and 0.4 to 0.7 GiB before) while several objects are decoded at once; peak commit is the same (2.5 GiB).
 
+## Room load: the limit files (second round)
+
+The owner asked again for the game to be faster (2026-12-15), so the room load was measured inside: in the tt13 battle room the limits' thread read and decoded its 13 limit files one after another (262 to 302 ms) before decoding its 34 sheets (already on several threads), and the room's main load then waited 312 to 363 ms for it.
+
+3. `party_limit::load` picks its rows as before, then reads and decodes each wanted file (and its motions' events for the row's characters, its remaster banks and its effects) on several threads (`prepare_limit`, a `Library` each), and takes them in table order with the same checks as before: a file already taken or a command already taken is skipped, a file that does not read prints its error and the next row is tried.
+
+| tt13 battle room (two runs each) | Before | After |
+| --- | --- | --- |
+| Limit files read and decoded | 302, 262 ms | 98, 125 ms |
+| Room load waiting for the limits | 363, 312 ms | 0, 30 ms |
+| Sora's kit done (from the start) | 2001, 1881 ms | 1775, 1877 ms |
+| Whole decode ("Decoded in") | 2484, 2363 ms | 2262, 2397 ms |
+
+Captures at frames 300, 900 and 1790 identical to the pixel in both runs. Most of the saving is taken back by Sora's kit, whose clip build is bound by the CPU (430 to 450 ms on eight threads during the load, 270 to 310 ms for the same build after it), so the whole decode moved by about 0.1 s, inside the run-to-run spread. `main`'s lint stops only on the three findings already there.
+
 ## Tried and dropped (no measured gain)
 
+- Sora's kit's clip threads taking the next free clip instead of every eighth one: its reads and build together took 553 and 577 ms before, 553 and 562 ms after.
 - Emptying the working set on a thread of its own: door frames unchanged (100 to 150 ms), as the cost there is the render thread's image uploads.
 - Opting the process out of Windows power throttling: the frame limiter overslept as rarely as before in quiet runs.
 

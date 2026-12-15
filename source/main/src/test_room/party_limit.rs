@@ -171,6 +171,83 @@ struct SheetJob {
     report: Option<String>,
 }
 
+/// A limit file read for the characters that play it: the file, its
+/// motions' events by (character, weapon slot, motion id: not yet the clip
+/// id), its remaster sound and voice banks, and its effects with the
+/// remaster pages.
+struct PreparedLimit {
+    file: limit_file::LimitFile,
+    motion_events: Vec<(ClipKey, MotionEvents)>,
+    bank: Option<Vec<u8>>,
+    voice: Option<Vec<u8>>,
+    pax: Option<std::sync::Arc<data::object_effect::Pax>>,
+}
+
+fn prepare_limit(
+    library: &mut Library,
+    language: &str,
+    name: &str,
+    summon: bool,
+    characters: &[u8],
+    keys: &HashMap<u8, Vec<u8>>,
+) -> Result<PreparedLimit, String> {
+    let path = format!("limit/{language}/{name}");
+    let read = if summon {
+        limit_file::read_summon
+    } else {
+        limit_file::read
+    };
+    let file = library
+        .read(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|b| read(&b).map_err(|e| e.to_string()))?;
+    let mut motion_events = Vec::new();
+    for id in file.motion_ids() {
+        for &character in characters {
+            let Some(list) = keys.get(&character) else {
+                continue;
+            };
+            for weapon in [false, true] {
+                let Some(anb) = member_anb(&file, id, list, weapon.then_some(0)) else {
+                    continue;
+                };
+                if let Ok(m) = motion::read_anb(&anb, 0) {
+                    motion_events.push(((character, weapon.then_some(0), id), events_of(&m)));
+                }
+            }
+        }
+    }
+    // The file's remaster assets: its textures' pages and its sounds.
+    let mut assets = library.read_replacements(&path).unwrap_or_default();
+    let mut asset = |prefix: &[u8]| {
+        let k = assets
+            .iter()
+            .position(|r| r.metadata.name_bytes.starts_with(prefix))?;
+        Some(assets.swap_remove(k).bytes).filter(|b| data::scd::read(b).is_ok())
+    };
+    let (bank, voice) = (asset(b"se/"), asset(b"voice/"));
+    // With the remaster pages of its textures, as the PC draws them.
+    let pax = file
+        .pax
+        .as_ref()
+        .and_then(|b| {
+            let mut pax = data::object_effect::read_pax(b).ok()?;
+            pax.attach_hd(
+                file.pax_offset,
+                &data::object_effect::hd_pages_within(&assets, file.pax_offset, b.len()),
+            );
+            Some(pax)
+        })
+        .map(std::sync::Arc::new);
+    Ok(PreparedLimit {
+        file,
+        motion_events,
+        bank,
+        voice,
+        pax,
+    })
+}
+
 pub fn load(
     source: &data::probe_source::ProbeSource,
     library: &mut Library,
@@ -251,87 +328,79 @@ pub fn load(
             .collect(),
         _ => HashMap::new(),
     };
+    // The rows this room can play, in table order; their files are read and
+    // decoded on several threads (T1320), then taken in that order below.
+    let mut wanted: Vec<(LimitRow, String, bool, Vec<u8>)> = Vec::new();
     for row in second_deck::read_limits(limt) {
         // A summon's row (second participant 200-204) has a file of sheets
         // only: its program is the summon's own script (FUN_1403d7fa0).
         let summon = row.members[1].wrapping_add(0x38) < 5;
         let party = row.members.iter().all(|&m| m <= 1 || present.contains(&m));
+        if !(summon || party) || row.ability == 0 || !(row.world == 0 || Some(row.world) == world) {
+            continue;
+        }
         let name = row.file_name();
-        if !(summon || party)
-            || row.ability == 0
-            || !(row.world == 0 || Some(row.world) == world)
-            || names.contains(&name)
-            || commands.contains(&row.command)
-        {
+        let mut characters = vec![SORA];
+        characters.extend(row.members.iter().filter(|&&m| m > 1));
+        wanted.push((row, name, summon, characters));
+    }
+    // One read for each file and set of characters.
+    let mut reads: Vec<(String, Vec<u8>, bool)> = Vec::new();
+    for (_, name, summon, characters) in &wanted {
+        if !reads.iter().any(|(n, c, _)| n == name && c == characters) {
+            reads.push((name.clone(), characters.clone(), *summon));
+        }
+    }
+    let prepared = visual::par::map_indexed(reads.len(), |r| {
+        let (name, characters, summon) = &reads[r];
+        Ok::<_, std::convert::Infallible>(
+            Library::open(source)
+                .map_err(|e| e.to_string())
+                .and_then(|mut library| {
+                    prepare_limit(&mut library, language, name, *summon, characters, &keys)
+                }),
+        )
+    })
+    .unwrap_or_else(|never| match never {});
+    let mut prepared: Vec<Option<Result<PreparedLimit, String>>> =
+        prepared.into_iter().map(Some).collect();
+    for (row, name, _, characters) in wanted {
+        if names.contains(&name) || commands.contains(&row.command) {
             continue;
         }
         let path = format!("limit/{language}/{name}");
-        let read = if summon {
-            limit_file::read_summon
-        } else {
-            limit_file::read
-        };
-        let file = match library
-            .read(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|b| read(&b).map_err(|e| e.to_string()))
-        {
-            Ok(f) => f,
+        let r = reads
+            .iter()
+            .position(|(n, c, _)| *n == name && *c == characters)
+            .expect("every wanted row read");
+        let PreparedLimit {
+            file,
+            motion_events,
+            bank,
+            voice,
+            pax,
+        } = match prepared[r].take().expect("a read is taken once") {
+            Ok(p) => p,
             Err(e) => {
                 eprintln!("{path}: {e}");
+                // A row of the same file tries again, as each row read its
+                // own file.
+                prepared[r] = Some(Err(e));
                 continue;
             }
         };
+        let summon = row.members[1].wrapping_add(0x38) < 5;
         // A file with Sora's motions is kept for whichever of his bodies
         // it holds: Simba's holds the lion's alone (key 20), whose kit the
         // room swaps in at the place (`drive_room::wear_place`) and takes
         // them then (`worn_motions`).
         let index = out.limits.len() as u8;
-        let mut events = Vec::new();
-        let mut characters = vec![SORA];
-        characters.extend(row.members.iter().filter(|&&m| m > 1));
-        for id in file.motion_ids() {
-            for &character in &characters {
-                let Some(list) = keys.get(&character) else {
-                    continue;
-                };
-                for weapon in [false, true] {
-                    let Some(anb) = member_anb(&file, id, list, weapon.then_some(0)) else {
-                        continue;
-                    };
-                    if let Ok(m) = motion::read_anb(&anb, 0) {
-                        events.push((
-                            (character, weapon.then_some(0), clip_id(index, id)),
-                            events_of(&m),
-                        ));
-                    }
-                }
-            }
-        }
+        let events = motion_events
+            .into_iter()
+            .map(|((character, weapon, id), e)| ((character, weapon, clip_id(index, id)), e))
+            .collect();
         names.push(name);
         commands.push(row.command);
-        // The file's remaster assets: its textures' pages and its sounds.
-        let mut assets = library.read_replacements(&path).unwrap_or_default();
-        let mut asset = |prefix: &[u8]| {
-            let k = assets
-                .iter()
-                .position(|r| r.metadata.name_bytes.starts_with(prefix))?;
-            Some(assets.swap_remove(k).bytes).filter(|b| data::scd::read(b).is_ok())
-        };
-        let (bank, voice) = (asset(b"se/"), asset(b"voice/"));
-        // With the remaster pages of its textures, as the PC draws them.
-        let pax = file
-            .pax
-            .as_ref()
-            .and_then(|b| {
-                let mut pax = data::object_effect::read_pax(b).ok()?;
-                pax.attach_hd(
-                    file.pax_offset,
-                    &data::object_effect::hd_pages_within(&assets, file.pax_offset, b.len()),
-                );
-                Some(pax)
-            })
-            .map(std::sync::Arc::new);
         // The sheets are decoded below, all at once on several threads.
         let at = out.limits.len();
         let own = library.find(&path);
