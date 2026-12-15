@@ -792,6 +792,12 @@ pub struct ScriptReports {
     pub vibrations: Vec<u8>,
     /// See [`ScriptBrain::player_body`].
     pub player_body: Vec<(&'static str, [u32; 8])>,
+    /// See [`ScriptBrain::sound_loops`].
+    pub sound_loops: Vec<(i32, Vec3, u32)>,
+    /// See [`ScriptBrain::sound_fades`].
+    pub sound_fades: Vec<(u32, i32)>,
+    /// See [`ScriptBrain::ambient_heard`].
+    pub ambient_heard: Option<bool>,
 }
 
 /// What the crowd's effects wrote back into its lists when they drew (the
@@ -1014,6 +1020,14 @@ pub struct ScriptBrain {
     pub vibrations: Vec<u8>,
     /// Sound effects the script asked for (`obj_play_se`): id and place.
     pub sounds: Vec<(i32, Vec3)>,
+    /// `obj_play_se_loop` (6:70): id, place and the handle the script keeps.
+    pub sound_loops: Vec<(i32, Vec3, u32)>,
+    /// `obj_fadeout_se` (6:71): a kept handle and the fade's length in the
+    /// sound system's units (0 stops it).
+    pub sound_fades: Vec<(u32, i32)>,
+    /// `sound_set_bgse_volume` (0:104): the room's ambient bed is heard
+    /// (`true`) or muted, the last call this tick.
+    pub ambient_heard: Option<bool>,
     /// Prize rows the script scattered (`obj_scatter_prize`) and where the
     /// scattering object stood.
     pub prizes: Vec<(i32, Vec3)>,
@@ -1161,6 +1175,9 @@ pub struct ScriptBrain {
     own_pose: Option<OwnPose>,
     /// What the host last logged the object riding (obj+0x9d8).
     pub ride_seen: Option<enemy::env::Riding>,
+    /// The mixer key of each `obj_play_se_loop` handle the script holds,
+    /// until `obj_fadeout_se` ends it.
+    pub sound_loop_keys: std::collections::HashMap<u32, u32>,
 }
 
 /// An object camera a script started (FUN_1403db2f0): the object entry
@@ -1628,6 +1645,9 @@ impl ScriptBrain {
             voices: Vec::new(),
             vibrations: Vec::new(),
             sounds: Vec::new(),
+            sound_loops: Vec::new(),
+            sound_fades: Vec::new(),
+            ambient_heard: None,
             prizes: Vec::new(),
             prize_orbs: Vec::new(),
             pool_prizes: Vec::new(),
@@ -1688,6 +1708,7 @@ impl ScriptBrain {
             collider: None,
             own_pose: None,
             ride_seen: None,
+            sound_loop_keys: std::collections::HashMap::new(),
         }
     }
 
@@ -2110,6 +2131,7 @@ impl ScriptBrain {
                 object: crowd.owner,
                 id: sound,
                 position: engine(at),
+                handle: None,
             });
         }
         if crowd.state != 7 {
@@ -2969,6 +2991,16 @@ impl ScriptBrain {
                     name: "camera_shake",
                     ..
                 } => {}
+                Event::Service {
+                    name: "obj_fadeout_se",
+                    words,
+                    ..
+                } => self.sound_fades.push((words[0], words[1] as i32)),
+                Event::Service {
+                    name: "sound_set_bgse_volume",
+                    words,
+                    ..
+                } => self.ambient_heard = Some(words[0] as i32 > 0),
                 Event::Service { name, words, .. }
                     if super::capture_form::NAMES.contains(&name) =>
                 {
@@ -2978,6 +3010,12 @@ impl ScriptBrain {
                 Event::Service { name, .. } => {
                     self.services.insert(name);
                 }
+                Event::Sound {
+                    id,
+                    position,
+                    handle: Some(handle),
+                    ..
+                } => self.sound_loops.push((id, position, handle)),
                 Event::Sound { id, position, .. } => self.sounds.push((id, position)),
                 // Sora plays what a running limit captures for him (the
                 // summon host reads his stand-in's capture); another
@@ -3072,6 +3110,9 @@ impl ScriptBrain {
             crowd: self.world.laser.clone(),
             vibrations: std::mem::take(&mut self.vibrations),
             player_body: std::mem::take(&mut self.player_body),
+            sound_loops: std::mem::take(&mut self.sound_loops),
+            sound_fades: std::mem::take(&mut self.sound_fades),
+            ambient_heard: self.ambient_heard.take(),
         }
     }
 

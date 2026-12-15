@@ -880,11 +880,22 @@ fn swap_bank(sound: i32, bank: Option<i32>) -> i32 {
 /// takes that weapon's bank and plays at the weapon (`sound_weapon`). The
 /// host plays it.
 fn play_se(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-    let id = ctx.sys_of_ai(m, args[0].value)?;
-    let mut sound = args[1].as_int();
-    if sound == 0x60708 {
+    if args[1].as_int() == 0x60708 {
         return Ok(());
     }
+    sound_at_object(ctx, m, args, None)
+}
+
+/// FUN_1403dadf0: sound `args[1]` at the object `args[0]` (or its weapon,
+/// `sound_weapon`), raised as one [`Event::Sound`] with `handle`.
+pub(super) fn sound_at_object(
+    ctx: &mut Ctx<'_>,
+    m: &mut Memory<'_>,
+    args: &Args,
+    handle: Option<u32>,
+) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let mut sound = args[1].as_int();
     let sys = &ctx.object(id)?.sys;
     let mut position = sys.position;
     if let Some(w) = sound_weapon(sound, sys.class_flags, id, &sys.weapons)
@@ -897,6 +908,7 @@ fn play_se(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(),
         object: id,
         id: sound,
         position,
+        handle,
     });
     Ok(())
 }

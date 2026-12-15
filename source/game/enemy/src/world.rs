@@ -219,6 +219,10 @@ pub enum Event {
         object: ObjId,
         id: i32,
         position: [f32; 3],
+        /// `obj_play_se_loop` (6:70): the request's handle (FUN_1401de150's
+        /// +0x14), which the script keeps to fade the sound with 6:71.
+        /// `None` for `obj_play_se`, whose handle is dropped.
+        handle: Option<u32>,
     },
     /// `obj_motion_capture`: `victim` plays motion `motion` of `captor`'s
     /// model, blending in over `blend` ticks.

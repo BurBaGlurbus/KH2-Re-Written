@@ -2302,6 +2302,48 @@ pub fn tick(
                                 .push((id, "enemy_script_se", [x, -y, -z]));
                         }
                     }
+                    // `obj_play_se_loop` (6:70) plays as `obj_play_se` does,
+                    // under a key of its own: `obj_fadeout_se` (6:71,
+                    // FUN_1401de500) fades that one request over its units
+                    // ([I] 1/240 s, as `motion_sound::SLOT_FADE`), 0 stopping
+                    // it at once (FUN_1401df740 with 0).
+                    if let Brain::Script(a) = &mut battle.brain {
+                        for &(id, [x, y, z], handle) in &reports.sound_loops {
+                            let Ok(id) = u32::try_from(id) else {
+                                continue;
+                            };
+                            let key =
+                                super::motion_sound::next_key(&mut game.sound_requests.sound_keys);
+                            a.sound_loop_keys.insert(handle, key);
+                            game.sound_requests
+                                .sound_owned
+                                .push(super::motion_sound::Request {
+                                    key,
+                                    id,
+                                    cause: "enemy_script_se_loop",
+                                    owner: Some(super::motion_sound::Owner::Actor(actor.id)),
+                                    link: super::motion_sound::Link::Placed,
+                                    at: [x, -y, -z],
+                                });
+                        }
+                        for &(handle, units) in &reports.sound_fades {
+                            let Some(key) = a.sound_loop_keys.remove(&handle) else {
+                                continue;
+                            };
+                            if units <= 0 {
+                                game.sound_state.sound_key_stops.push(key);
+                            } else {
+                                game.sound_state.move_sound_ends.push((
+                                    key,
+                                    tick,
+                                    units as f32 / 240.,
+                                ));
+                            }
+                        }
+                    }
+                    if reports.ambient_heard.is_some() {
+                        game.sound_state.ambient_heard = reports.ambient_heard;
+                    }
                     // `obj_voice` (FUN_1403dad90 -> FUN_1403ce580): line `id`
                     // of the object's voice bank at priority `arg`, played by
                     // its YS::VOICE_EE on its update (play_sounds). [I] The

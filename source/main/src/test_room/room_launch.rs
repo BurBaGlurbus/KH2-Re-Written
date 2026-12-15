@@ -1051,6 +1051,7 @@ fn start_sound_state(
         step_info: step_info.take(),
         step_bank,
         ambient,
+        ambient_heard: None,
         step_scan: None,
         dust_scan: None,
         move_se_scan: None,

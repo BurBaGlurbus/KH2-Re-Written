@@ -665,6 +665,20 @@ pub fn play_sounds(
             requests.push((id | AMBIENT_KEY, "ambient"));
         }
     }
+    // `sound_set_bgse_volume` (0:104, FUN_14041e840): the playing bed's
+    // request (kind 2) is muted or heard again (+0x28 bit 3); a bed started
+    // later is heard.
+    if let Some(heard) = game.sound_state.ambient_heard.take()
+        && let Some(id) = audio.ambient
+        && let Some(output) = &audio.output
+        && let Ok(mut mixer) = output.mixer.lock()
+    {
+        mixer.mute(AMBIENT_KEY | id, !heard);
+        game.event(
+            serde_json::json!({"event":"ambient_heard","tick":tick,"id":id,
+            "heard":heard}),
+        );
+    }
     // The battle actors' voice slots (FUN_1403ce260): a gallery actor's
     // line plays at it and moves with it; the others' play centred.
     let mut slots = std::mem::take(&mut game.sound_requests.enemy_voice_slots);
@@ -1003,7 +1017,14 @@ pub fn play_sounds(
         owned.retain(|key, _| mixer.playing(*key));
         let mut log = Vec::new();
         owned.retain(|&key, o| {
-            let seen = sound_owner_seen(&game, o.owner);
+            // A placed request stays where it started.
+            let seen = match o.link {
+                motion_sound::Link::Placed => motion_sound::Seen::Here {
+                    at: o.start,
+                    stopped: false,
+                },
+                _ => sound_owner_seen(&game, o.owner),
+            };
             match motion_sound::step(o.link, seen) {
                 motion_sound::Step::Move(at) => {
                     let (gain, pan) = if o.positional {

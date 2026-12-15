@@ -71,6 +71,10 @@ pub enum Link {
     Slot,
     /// A voice line.
     Voice,
+    /// A request at a place (FUN_1401de150 copies the place, FUN_1401a8e60):
+    /// heard from where it started, never moved, muted or stopped by its
+    /// owner. An enemy script's `obj_play_se_loop` (6:70).
+    Placed,
 }
 
 /// The owner as this tick finds it.
@@ -133,6 +137,7 @@ pub fn step(link: Link, seen: Seen) -> Step {
         (Link::Slot, Seen::Hidden | Seen::Gone) => Step::Fade,
         (Link::Voice, Seen::Hidden) => Step::Unlink,
         (Link::Voice, Seen::Gone) => Step::Stop,
+        (Link::Placed, Seen::Hidden | Seen::Gone) => Step::Unlink,
     }
 }
 

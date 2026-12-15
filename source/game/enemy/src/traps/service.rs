@@ -359,6 +359,9 @@ forward_traps! {
     screen_whiteout = "func_screen_whiteout", None, None, None;
     screen_fadein = "screen_fadein", None, None, None;
     screen_fadeout = "screen_fadeout", None, None, None;
+    // 0:104 FUN_14041e840: every request of kind 2 (FUN_1401ddde0, the
+    // room's ambient bed, FUN_140155340 / FUN_140155380) is muted (+0x28
+    // bit 3) for `args[0]` 0 or less, and heard again above 0.
     sound_set_bgse_volume = "sound_set_bgse_volume", None, None, None;
     camera_start_global = "obj_camera_start_global", Some(0), None, None;
     camera_warp = "camera_warp", None, None, None;
@@ -417,6 +420,8 @@ forward_traps! {
     dice_set_spec = "dice_set_spec", None, None, None;
     player_card = "player_card", None, None, None;
     card_set_spec = "card_set_spec", None, None, None;
+    // 6:71 FUN_14053f290 (FUN_1401de500 inlined): the request with handle
+    // `args[0]` fades out over `args[1]` units (FUN_1401de320); 0 stops it.
     fadeout_se = "obj_fadeout_se", None, None, None;
     // 1:277 FUN_14042e1e0 -> FUN_1403aa8d0: the object (Sora, by Tinker
     // Bell) stands up again with its sheet's HP; the host revives it.
@@ -535,11 +540,19 @@ fn friend_get_action_param(
     Ok(())
 }
 
-/// 6:70 FUN_14053f210: start a looping sound effect on the object; the
-/// script gets a sound handle (a counter here).
+/// 6:70 FUN_14053f210 -> FUN_1403dadf0: sound `args[1]` at the object, as
+/// `obj_play_se` plays it (no 0x60708 test here), and the script gets the
+/// request's handle (FUN_1401de150 answers its +0x14; 0 for an id of 0 or
+/// less, which starts nothing). Whether it loops is the sound's own. The
+/// host plays it and keeps the handle for 6:71.
 fn play_se_loop(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
-    forward(ctx, m, args, "obj_play_se_loop", Some(0), None, None)?;
-    let handle = ctx.world.next_effect_handle() as i32;
+    let handle = if args[1].as_int() > 0 {
+        let handle = ctx.world.next_effect_handle();
+        super::query::sound_at_object(ctx, m, args, Some(handle))?;
+        handle as i32
+    } else {
+        0
+    };
     args[0] = Slot::int(handle);
     Ok(())
 }

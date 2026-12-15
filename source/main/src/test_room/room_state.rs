@@ -660,6 +660,9 @@ pub struct SoundState {
     pub step_bank: Option<i16>,
     /// The room's ambient bed request id (12soundinfo bank and number).
     pub ambient: Option<u32>,
+    /// An enemy script's `sound_set_bgse_volume` this tick: the bed heard
+    /// (`true`) or muted.
+    pub ambient_heard: Option<bool>,
     pub step_scan: Option<(u64, Action, u32)>,
     pub dust_scan: Option<(u64, Action, u32)>,
     /// The scan of the actor's own frame-8 sounds.
