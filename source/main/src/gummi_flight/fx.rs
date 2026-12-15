@@ -435,7 +435,7 @@ fn ship_hit(
     let Some(pax) = ffx.pax.clone() else {
         return;
     };
-    let at = in_frame(matrix, f.ship.offset);
+    let at = in_frame(matrix, super::ship_local(f));
     let mut base = ::effect::math::IDENTITY;
     for (row, axis) in base.iter_mut().zip(matrix).take(3) {
         *row = [axis[0], axis[1], axis[2], 0.];

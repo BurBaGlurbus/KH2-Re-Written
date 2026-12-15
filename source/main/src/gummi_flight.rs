@@ -34,7 +34,7 @@ use bevy::{
     },
 };
 use data::{path_lookup::Library, probe_source::ProbeSource};
-use gummi::rail::{Camera, Point, Rail};
+use gummi::rail::{Camera, Field, Point, Rail};
 use gummi::ship::{Gun, MissileParam, Pad, PlayerParam, Ship, Shot};
 use std::{fs::OpenOptions, path::PathBuf};
 use visual::area_fog::FogMaterial;
@@ -189,6 +189,12 @@ struct Flight {
     ex: bool,
     rail: Rail,
     camera: Camera,
+    /// The field the ship moves in, and its turn (FUN_1401e8ed0).
+    field: Field,
+    /// The guns' turn about the ship's Y axis: they turn toward the field
+    /// mode's quarter turn, three tenths of the way a frame (FUN_140202bd0's
+    /// FUN_140217d40 with DAT_140623a28), and the shots leave along it.
+    gun_turn: f32,
     /// The stage's progress along its rail (stage +0x14).
     progress: f32,
     /// The latest camera, in the engine's space.
@@ -614,7 +620,10 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         f.finished = true;
         return;
     };
-    let mut view = f.camera.update(&f.rail, &frame, 1.);
+    // FUN_1401e94a0: the field takes a change asked for last frame and
+    // turns toward its mode, before the camera reads it.
+    f.field.update();
+    let mut view = f.camera.update(&f.rail, &frame, &f.field, 1.);
     if let Some(orbit) = f.orbit.as_mut() {
         orbit.apply(&frame, &mut view, 1.);
     }
@@ -682,10 +691,32 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             .push(serde_json::json!({"event":"gummi_pause_open","tick":tick}));
         return;
     }
-    // [Note] FUN_1401fe860's sound site (0x1401fe96f, se997 #77) is its
-    // camera view switch (FUN_1401ea0d0 / FUN_1401ea150), not the dodge;
-    // the flight keeps field mode 0, so it plays nothing.
+    if f.ship.state == gummi::ship::State::Playing {
+        let mut pressed = pad.pressed;
+        // [Tour aid] KH2RW_GUMMI_VIEW=<tick>:<bits>,...: the field's
+        // buttons (0x8000, 0x10000, 0x20000) pressed then.
+        if let Some(keys) = visual::env::var("KH2RW_GUMMI_VIEW") {
+            for (t, bits) in keys.split(',').filter_map(|k| k.split_once(':')) {
+                let bits = bits.trim().trim_start_matches("0x");
+                if t.trim().parse::<u64>().ok() == Some(f.tick)
+                    && let Ok(b) = u64::from_str_radix(bits, 16)
+                {
+                    pressed |= b;
+                }
+            }
+        }
+        if view_change(f, pad.held, pressed) {
+            let (tick, mode, request) = (f.tick, f.field.mode, f.field.request);
+            f.sounds.push(VIEW_SOUND);
+            f.log
+                .push(serde_json::json!({"event":"gummi_view_change","tick":tick,
+                "mode":mode,"request":request}));
+        }
+    }
     f.ship.tick(&f.param, &pad, 1.);
+    // FUN_140202bd0: the guns turn toward the field mode's quarter turn.
+    let gun_target = Field::angle(f.field.mode);
+    f.gun_turn = gummi::rail::wrap(f.gun_turn + gummi::rail::wrap(gun_target - f.gun_turn) * 0.3);
     // FUN_1401fd040: the fire button asks every gun block to fire; with
     // Rapid Fire's Full Auto (DAT_1409ba860 bit 0) the guns read the held
     // buttons (pad word 0) instead of the new presses (word 2).
@@ -703,9 +734,12 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             // FUN_1401f1b20: the muzzle is the block's origin, the direction
             // the block's forward. [I] The spec reads it as rail -Z in the
             // exe's matrix order; in this rail frame the stage travels along
-            // +Z (logged as `travel_along_z`), and the shots go that way.
+            // +Z (logged as `travel_along_z`), and the shots go that way,
+            // turned with the guns.
+            let (s, c) = f.gun_turn.sin_cos();
+            let muzzle = ship_local(f);
             f.shots
-                .push(Shot::new(f.ship.offset, [0., 0., 1.], &m, BASIC_GUN_DAMAGE));
+                .push(Shot::new(muzzle, [s, 0., c], &m, BASIC_GUN_DAMAGE));
             f.shots_fired += 1;
             // FUN_1401f0c50 kind 0x26 -> FUN_1401f65e0 -> FUN_1401f6210.
             f.sounds.push(SHOT_SOUND);
@@ -1534,6 +1568,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 ex,
                 rail,
                 camera: Camera::default(),
+                field: Field::default(),
+                gun_turn: 0.,
                 // FUN_1401e7fd0 (phase 3) runs the stage's update once in
                 // state 2, so the stage waits through the opening one unit
                 // along (its camera trails from there).
@@ -1844,9 +1880,64 @@ fn enemy_programs(
     out
 }
 
+/// The ship's place in the rail's own space: its field offset turned by
+/// the field.
+fn ship_local(f: &Flight) -> [f32; 3] {
+    f.field.to_rail(f.ship.offset)
+}
+
 /// The ship's place in stage space.
 fn ship_place(f: &Flight, frame: &gummi::rail::Frame) -> [f32; 3] {
-    in_frame(&frame.matrix, f.ship.offset)
+    in_frame(&frame.matrix, ship_local(f))
+}
+
+/// The field view change sound (FUN_140212650(0xf36d5)).
+const VIEW_SOUND: u32 = 0xf36d5;
+
+/// FUN_1401fe860's field buttons (FUN_1401fefc0 the same), on a playing
+/// ship that is not under the goal's guard (flag 0x200000) while no
+/// scripted turn runs. Logical 0x8000 asks for the next mode and 0x10000
+/// for the one before (swapped by the pause menu's Camera setting,
+/// DAT_1409ba860 bit 2); one pressed while the other is held asks for the
+/// opposite mode, or, mid-turn, the next one the last change's way; 0x20000
+/// asks for the opposite. Each plays the change sound. True when one ran.
+fn view_change(f: &mut Flight, held: u64, pressed: u64) -> bool {
+    const NEXT: u64 = 0x8000;
+    const BEFORE: u64 = 0x1_0000;
+    const OPPOSITE: u64 = 0x2_0000;
+    if f.field.scripted() || f.ship.goal_guard {
+        return false;
+    }
+    let field = &mut f.field;
+    let both =
+        (pressed & NEXT != 0 && held & BEFORE != 0) || (pressed & BEFORE != 0 && held & NEXT != 0);
+    let swap = f.settings.camera_reverse;
+    if both {
+        if !field.turning() {
+            field.opposite();
+        } else if field.reversed() {
+            field.previous();
+        } else {
+            field.next();
+        }
+    } else if pressed & NEXT != 0 {
+        if swap {
+            field.previous();
+        } else {
+            field.next();
+        }
+    } else if pressed & BEFORE != 0 {
+        if swap {
+            field.next();
+        } else {
+            field.previous();
+        }
+    } else if pressed & OPPOSITE != 0 {
+        field.opposite();
+    } else {
+        return false;
+    }
+    true
 }
 
 fn script_events(f: &mut Flight, enemy: usize, events: Vec<gummi::script::Event>) {
@@ -2594,7 +2685,7 @@ fn update_prizes(f: &mut Flight, frame: &gummi::rail::Frame) {
     }
     let eye = f.view.map_or([0.; 3], |v| from_frame(&frame.matrix, v.eye));
     let ship = gummi::prize::Ship {
-        at: f.ship.offset,
+        at: ship_local(f),
         eye,
         reach: f.reach,
     };

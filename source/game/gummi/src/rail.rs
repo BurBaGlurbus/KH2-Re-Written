@@ -7,9 +7,10 @@
 //! and the rotation slerped (FUN_1401e8790). The goal is 180 units before
 //! the last point (FUN_1401e8c80).
 //!
-//! The camera (FUN_1401e2c40, mode 0 of the field, which is the only one
-//! the stages start in) looks at the rail point from 240 units behind along
-//! the rail's own path. Matrices are the engine's row-vector ones, Y down.
+//! The camera (FUN_1401e2c40) looks at the rail point from 240 units behind,
+//! turned about the rail's Y axis toward the field's mode ([`Field`]); in
+//! mode 0, which the stages start in, the eye also trails along the rail's
+//! own path. Matrices are the engine's row-vector ones, Y down.
 
 /// One rail point, as the stage file holds it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -267,13 +268,118 @@ pub struct View {
     pub fov: f32,
 }
 
+/// The field (DAT_140aea1a0, FUN_1401e8ed0): the plane the ship moves in,
+/// turned about the rail's Y axis by one of four modes. Mode 0 faces along
+/// the rail; the player turns it (FUN_1401fefc0, [`Field::next`] and the
+/// others), and its turn follows the mode (FUN_1401e94a0, [`Field::update`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Field {
+    /// +0x94: the mode, 0..3.
+    pub mode: u8,
+    /// +0x98: the mode asked for, taken at the next update (-1 none).
+    pub request: Option<u8>,
+    /// +0x90: the turn about the rail's Y axis.
+    pub turn: f32,
+    /// +0x9c: bit 0 turning, bit 2 the last change went backwards, bit 3
+    /// a scripted turn (slower, the pad's change locked out), bit 4 changes
+    /// locked.
+    pub flags: u32,
+}
+
+impl Field {
+    /// The turn mode `mode` faces (FUN_1401e94a0's and FUN_1401e2c40's
+    /// switch: 0, DAT_1405b2e48, DAT_140623b78, DAT_140623ab0).
+    pub fn angle(mode: u8) -> f32 {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        match mode {
+            1 => -FRAC_PI_2,
+            2 => PI,
+            3 => FRAC_PI_2,
+            _ => 0.,
+        }
+    }
+
+    /// FUN_1401e9ae0: still turning to its mode.
+    pub fn turning(&self) -> bool {
+        self.flags & 1 != 0
+    }
+
+    /// FUN_1401e9af0: the last change went backwards.
+    pub fn reversed(&self) -> bool {
+        self.flags & 4 != 0
+    }
+
+    /// FUN_1401e9a80: a scripted turn; the pad cannot change the mode.
+    pub fn scripted(&self) -> bool {
+        self.flags & 8 != 0
+    }
+
+    fn ask(&mut self, mode: u8) {
+        if self.flags & 0x10 == 0 {
+            self.request = Some(mode);
+        }
+    }
+
+    /// FUN_1401ea120: the next mode.
+    pub fn next(&mut self) {
+        self.flags &= !4;
+        self.ask((self.mode + 1) % 4);
+    }
+
+    /// FUN_1401ea150: the mode before.
+    pub fn previous(&mut self) {
+        self.flags |= 4;
+        self.ask((self.mode + 3) % 4);
+    }
+
+    /// FUN_1401ea0d0(field, true): the opposite mode, marked backwards.
+    pub fn opposite(&mut self) {
+        self.flags |= 4;
+        self.ask((self.mode + 2) % 4);
+    }
+
+    /// FUN_1401e94a0, once a frame: a request becomes the mode (bit 1
+    /// marks the change), then the turn moves a fifth (a tenth while
+    /// scripted) of the way to the mode's angle; within one degree it
+    /// lands there and bit 0 clears.
+    pub fn update(&mut self) {
+        const DEGREE: f32 = 0.017_453_292; // DAT_1405b15b4
+        match self.request.take() {
+            Some(mode) => {
+                self.mode = mode;
+                self.flags |= 2;
+            }
+            None => self.flags &= !2,
+        }
+        let rate = if self.scripted() { 0.1 } else { 0.2 };
+        let target = Self::angle(self.mode);
+        let error = wrap(target - self.turn);
+        self.turn = wrap(self.turn + error * rate);
+        if DEGREE <= error.abs() {
+            self.flags |= 1;
+        } else {
+            self.turn = target;
+            self.flags &= !1;
+        }
+    }
+
+    /// A field-plane vector in the rail's own space: `v` turned by the
+    /// field (FUN_1401e94a0 builds the field's matrix as the turn, then the
+    /// rail's matrix, in the engine's row-vector order).
+    pub fn to_rail(&self, v: [f32; 3]) -> [f32; 3] {
+        let m = axis_rotation(1, self.turn);
+        std::array::from_fn(|c| (0..3).map(|k| v[k] * m[k][c]).sum())
+    }
+}
+
 /// The flight camera's state (DAT_140729504 + 4 onwards).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Camera {
     /// +4: the distance behind the rail point.
     pub distance: f32,
-    /// +8: the field's turn about the rail's Y axis (FUN_1401aad20): the
-    /// field modes 1 to 3 view the ship from a side or the front.
+    /// +8: the camera's turn about the rail's Y axis (FUN_1401aad20),
+    /// following the field's mode: modes 1 to 3 view the ship from a side
+    /// or the front.
     pub turn: f32,
     /// +0xc: the trailing offset is taken again this frame.
     pub retake: bool,
@@ -302,31 +408,55 @@ fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 }
 
 impl Camera {
-    /// FUN_1401e2c40 for field mode 0 (no turn) with the ship alive;
-    /// `dt` is the frame time (1.0 at 60 Hz).
-    pub fn update(&mut self, rail: &Rail, frame: &Frame, dt: f32) -> View {
+    /// FUN_1401e2c40; `dt` is the frame time (1.0 at 60 Hz).
+    pub fn update(&mut self, rail: &Rail, frame: &Frame, field: &Field, dt: f32) -> View {
         use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
         const DEGREE: f32 = 0.017_453_292;
-        // The field turns toward its mode's angle (0 here).
-        let error = wrap(0. - self.turn);
+        // The camera turns toward the field mode's angle, and its distance
+        // goes to 240 (200 in mode 2, DAT_140585efc).
+        let error = wrap(Field::angle(field.mode) - self.turn);
+        let distance = if field.mode == 2 {
+            200.
+        } else {
+            CAMERA_DISTANCE
+        };
         let (threshold, rate) = if dt < 2. { (0.25, 0.05) } else { (0.5, 0.1) };
         // Both hold while the ship is destroyed or coming back.
         if !self.held {
             if threshold * DEGREE <= error.abs() {
-                let step = dt * 6. * DEGREE * (error.abs() / FRAC_PI_4).min(1.);
-                let step = if error < 0. { -step } else { step };
+                // A scripted turn steps 3 a frame (DAT_1405a9cb8) the way
+                // its change went; the pad's, 6 the short way.
+                let speed = if field.scripted() { 3. } else { 6. };
+                let step = dt * speed * DEGREE * (error.abs() / FRAC_PI_4).min(1.);
+                let backwards = if field.scripted() {
+                    !field.reversed()
+                } else {
+                    error < 0.
+                };
+                let step = if backwards { -step } else { step };
                 self.turn = wrap(self.turn + step);
                 self.retake = true;
             } else {
                 self.turn = wrap(self.turn + wrap(error) * 0.1);
             }
-            self.distance += (CAMERA_DISTANCE - self.distance) * rate;
+            self.distance += (distance - self.distance) * rate;
         }
         // FUN_14013f850(M, out, turn): turn · M.
         let r = multiply(&axis_rotation(1, self.turn), &frame.matrix);
         let up = [-r[1][0], -r[1][1], -r[1][2]];
         let look = [r[3][0], r[3][1], r[3][2]];
         let mut eye: [f32; 3] = std::array::from_fn(|k| r[3][k] - self.distance * r[2][k]);
+        if field.mode != 0 {
+            // Off mode 0 the eye does not trail; the offset is taken again
+            // on the next frame.
+            self.retake = true;
+            return View {
+                eye,
+                look,
+                up,
+                fov: FOV,
+            };
+        }
         // Mode 0: the eye trails along the rail's own path.
         let back = rail
             .position_at_distance((frame.distance - TRAIL_BACK).max(0.))

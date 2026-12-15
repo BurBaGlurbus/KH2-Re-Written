@@ -127,10 +127,11 @@ pub fn drop(f: &mut Flight, enemy: usize) -> bool {
         return false;
     };
     let at = from_frame(&matrix, e.position);
+    let ship = super::ship_local(f);
     let t = &mut f.treasures;
     t.serial += 1;
     t.flying.push(Flying {
-        item: gummi::treasure::Item::new(at, f.ship.offset),
+        item: gummi::treasure::Item::new(at, ship),
         row,
         serial: t.serial,
     });
@@ -145,7 +146,7 @@ pub fn drop(f: &mut Flight, enemy: usize) -> bool {
 /// rail frame. State 3 opens the item window (FUN_140233820), puts the row
 /// on the found list (FUN_1402081e0) and plays the pick-up sound.
 pub fn update(f: &mut Flight) {
-    let ship = f.ship.offset;
+    let ship = super::ship_local(f);
     let mut picked = Vec::new();
     f.treasures
         .flying
