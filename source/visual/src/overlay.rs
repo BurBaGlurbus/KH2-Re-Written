@@ -7,7 +7,7 @@
 //! `CompositingSpace::Srgb`). SEQD blend 0 is alpha, 1 additive, 2
 //! subtractive (destination - source x alpha), as in the repo's gauge
 //! canvas.
-use crate::circle_mask::{CircleMask, Vertex};
+use crate::circle_mask::{Mask, Vertex};
 use bevy::{
     asset::{AssetEventSystems, AssetPath, RenderAssetUsages, embedded_asset, embedded_path},
     camera::{CameraOutputMode, CompositingSpace, ScalingMode, visibility::RenderLayers},
@@ -412,7 +412,7 @@ pub struct Ui2dFrame {
     menu_art: Vec<usize>,
     /// This frame's masked draws (`push_masked`): only what lies outside
     /// the mask's cover is drawn.
-    masks: Vec<(usize, CircleMask)>,
+    masks: Vec<(usize, Mask)>,
     materials: HashMap<(usize, u8), Handle<LayoutMaterial>>,
 }
 
@@ -490,9 +490,10 @@ impl Ui2dFrame {
     }
 
     /// Draws the parts of `quads` the mask's cover leaves (gb::CIRCLE_MASK
-    /// before art with sprite flag 0x10, `circle_mask`).
-    pub fn push_masked(&mut self, sheet: usize, quads: Vec<Quad>, mask: CircleMask) {
-        self.masks.push((self.draws.len(), mask));
+    /// before art with sprite flag 0x10, or a musical prompt's ring;
+    /// `circle_mask`).
+    pub fn push_masked(&mut self, sheet: usize, quads: Vec<Quad>, mask: impl Into<Mask>) {
+        self.masks.push((self.draws.len(), mask.into()));
         self.draws.push((sheet, quads));
     }
 
@@ -715,7 +716,7 @@ fn camera(settings: CameraSettings) -> impl Bundle {
     )
 }
 
-fn quad_mesh(quads: &[(&Quad, Option<CircleMask>)], sheet: &Sheet) -> Mesh {
+fn quad_mesh(quads: &[(&Quad, Option<Mask>)], sheet: &Sheet) -> Mesh {
     let mut positions = Vec::with_capacity(quads.len() * 4);
     let mut uvs = Vec::with_capacity(quads.len() * 4);
     let mut colors = Vec::with_capacity(quads.len() * 4);
@@ -774,7 +775,7 @@ struct SlotSource {
     image: AssetId<Image>,
     size: [u32; 2],
     texel_scale: u32,
-    quads: Vec<(Quad, Option<CircleMask>)>,
+    quads: Vec<(Quad, Option<Mask>)>,
 }
 
 type SlotParts = (
@@ -798,7 +799,7 @@ fn present(
 ) {
     let frame = &mut *frame;
     frame.fit_to_picture();
-    type Run<'a> = (usize, u8, Vec<(&'a Quad, Option<CircleMask>)>);
+    type Run<'a> = (usize, u8, Vec<(&'a Quad, Option<Mask>)>);
     let mut runs: Vec<Run> = Vec::new();
     for (i, (sheet, quads)) in frame.draws.iter().enumerate() {
         let mask = frame.masks.iter().find(|(d, _)| *d == i).map(|(_, m)| *m);

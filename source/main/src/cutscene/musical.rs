@@ -21,6 +21,7 @@
 //! area is still under the event; here the field has them on its return.
 use super::*;
 use event::musical::{self as rules, Button, Live, Note, Outcome, Song};
+use visual::circle_mask::SweepMask;
 use visual::controller::button;
 use visual::sprite_player::{Id, Sprites, Text};
 
@@ -52,35 +53,71 @@ struct Parts {
     offset: [f32; 2],
     /// +0x1978 (types 0 and 1 only).
     extra: Option<usize>,
+    /// The countdown ring at +0x618 (depth 100).
+    ring: usize,
 }
 
 fn prompt_parts(kind: u16) -> Option<Parts> {
     // FUN_1402ebe70(0x8000) and (0x1000): the Square and Triangle glyphs.
     const SQUARE: u8 = 0xde;
     const TRIANGLE: u8 = visual::field_command_menu::TRIANGLE_GLYPH;
-    let small = |mark, button| Parts {
+    let small = |mark, button, ring| Parts {
         mark,
         button,
         glyph: SQUARE,
         size: 23.,
         offset: [-6., -12.],
         extra: None,
+        ring,
     };
-    let big = |mark, button, glyph| Parts {
+    let big = |mark, button, glyph, ring| Parts {
         mark,
         button,
         glyph,
         size: 40.,
         offset: [-20., -20.],
         extra: Some(0xbe),
+        ring,
     };
     Some(match kind {
-        2 => big(0x7f, 0xb1, 0xda),
-        5 => big(0x82, 0xb4, TRIANGLE),
-        0 | 3 => small(0x61, 0xad),
-        1 => small(0x62, 0xae),
+        2 => big(0x7f, 0xb1, 0xda, 0x5a),
+        5 => big(0x82, 0xb4, TRIANGLE, 0x5b),
+        0 | 3 => small(0x61, 0xad, 0x5c),
+        1 => small(0x62, 0xae, 0x5d),
         _ => return None,
     })
+}
+
+/// The rings at depths 500 and 700 (FUN_1402ddd10).
+const RING_GOOD: usize = 0x65;
+const RING_PERFECT: usize = 0x66;
+
+/// A prompt's rings, each under one `sa::CIRCLE_MASK_INPUT`: the countdown
+/// ring under mask 3 (depth 200), the 0x65 ring under mask 2 (600), the
+/// 0x66 ring under mask 1 (800). The masks are drawn each before its ring
+/// (the order FUN_1402ddd10 adds them in), and the rings test GREATER
+/// (flags 0x70000), so each ring is hidden by its own mask only. [I] The
+/// draw order at one priority is taken as the order the pieces were added.
+struct Rings {
+    prompt: Id,
+    ids: [Id; 3],
+}
+
+impl Rings {
+    /// What each mask leaves of a full turn (FUN_1402df280's p over the
+    /// window, FUN_1402deb20's feeds): the countdown left, max(0, window −
+    /// (t − A)); the Good stretch, T − (T − W − 1); the same less 3 frames.
+    fn shares(note: &Note, t: i32, beat: u16) -> [f32; 3] {
+        let target = note.target(beat);
+        let lead = i32::from(note.lead);
+        let window = target - lead;
+        if window <= 0 {
+            return [1.; 3];
+        }
+        let left = (window - (t - lead).max(0)).max(0);
+        let good = i32::from(note.half) + 1;
+        [left, good, good - 3].map(|p| p as f32 / window as f32)
+    }
 }
 
 /// Where the prompts and popups sit when the singer's bone is not posed
@@ -100,6 +137,8 @@ pub(super) struct Musical {
     /// bone).
     pending: Vec<(Note, Anchor)>,
     live: Vec<(Live, Id, Anchor)>,
+    /// Each prompt's three rings (FUN_14017ed10 at +0x618, +0x418, +0x218).
+    rings: Vec<Rings>,
     /// Op 0x34 records: (frame, default) not yet passed.
     seeks: Vec<(u16, u16)>,
     /// Op 0x51 signal 100's frame.
@@ -187,6 +226,7 @@ impl Musical {
             song,
             pending,
             live: Vec::new(),
+            rings: Vec::new(),
             seeks,
             judge_at,
             raise_at,
@@ -269,6 +309,21 @@ impl Musical {
     /// SpriteMessage holding `09 glyph`) and, on the Decide and Triangle
     /// prompts, group 0xbe; each hung on the prompt (FUN_140159650).
     fn add_parts(&mut self, seq: &data::sprite_sequence::Sequence, prompt: Id, parts: &Parts) {
+        // The rings first: the GAUGE_ONE pieces, hung on the prompt (its
+        // +0x1e0) with no alpha of its own [I].
+        let ring = |sprites: &mut Sprites, group: usize| {
+            let c = sprites.create(seq, PRIO_POPUP, IMAGE, group, None, None);
+            sprites.get_mut(c).parent = Some(prompt);
+            sprites.get_mut(c).die_with_parent = true;
+            c
+        };
+        let ids = [
+            ring(&mut self.sprites, parts.ring),
+            ring(&mut self.sprites, RING_GOOD),
+            ring(&mut self.sprites, RING_PERFECT),
+        ];
+        self.rings.retain(|r| self.sprites.alive(r.prompt));
+        self.rings.push(Rings { prompt, ids });
         let child = |sprites: &mut Sprites, group: usize, text: Option<Text>| {
             let c = sprites.create(seq, PRIO_POPUP, IMAGE, group, None, text);
             sprites.attach(c, prompt);
@@ -399,12 +454,40 @@ impl Musical {
     pub(super) fn draw(
         &self,
         widths: &[u8],
-    ) -> Vec<(SpriteSheet, Vec<data::sprite_sequence::Quad>)> {
+    ) -> Vec<(
+        SpriteSheet,
+        Vec<data::sprite_sequence::Quad>,
+        Option<SweepMask>,
+    )> {
         let Some(seq) = self.seq() else {
             return Vec::new();
         };
         let font = field_command_menu::Font { widths, pad: 1 };
-        self.sprites.draw(seq, &font)
+        let mut masks: Vec<(Id, SweepMask)> = Vec::new();
+        for r in &self.rings {
+            let Some((live, _, _)) = self.live.iter().find(|l| l.1 == r.prompt) else {
+                continue;
+            };
+            let centre = self.sprites.context(r.prompt);
+            let shares = Rings::shares(&live.note, live.t, self.song.beat);
+            for (k, &id) in r.ids.iter().enumerate() {
+                masks.push((
+                    id,
+                    SweepMask {
+                        centre,
+                        share: shares[k],
+                    },
+                ));
+            }
+        }
+        self.sprites
+            .draw_with_ids(seq, &font)
+            .into_iter()
+            .map(|(id, sheet, quads)| {
+                let mask = masks.iter().find(|m| m.0 == id).map(|m| m.1);
+                (sheet, quads, mask)
+            })
+            .collect()
     }
 
     /// For the log: score, combo, max combo, counter, result.
@@ -588,14 +671,16 @@ pub(super) fn compose(
 ) {
     let Some(m) = musical else { return };
     let Some(art) = m.art_sheet else { return };
-    for (sheet, quads) in m.draw(&overlay.font.widths) {
+    for (sheet, quads, mask) in m.draw(&overlay.font.widths) {
         let slot = match sheet {
             SpriteSheet::Art(_) => Some(art),
             SpriteSheet::Font => overlay.font_sheet,
             SpriteSheet::Icon => balloons.icons,
         };
-        if let Some(slot) = slot {
-            frame.draws.push((slot, quads));
+        match (slot, mask) {
+            (Some(slot), Some(mask)) => frame.push_masked(slot, quads, mask),
+            (Some(slot), None) => frame.draws.push((slot, quads)),
+            _ => {}
         }
     }
 }

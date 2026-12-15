@@ -323,6 +323,25 @@ impl Sprites {
         keep: impl Fn(u32) -> bool,
         own: impl Fn(Id) -> Option<(usize, [i32; 2])>,
     ) -> Vec<(Sheet, Vec<Quad>)> {
+        self.draw_tagged(seq, font, keep, own)
+            .into_iter()
+            .map(|(_, sheet, quads)| (sheet, quads))
+            .collect()
+    }
+
+    /// `draw` with each item's sprite, for a caller that treats some
+    /// sprites' draws apart (a mask over one sprite).
+    pub fn draw_with_ids(&self, seq: &Sequence, font: &Font) -> Vec<(Id, Sheet, Vec<Quad>)> {
+        self.draw_tagged(seq, font, |_| true, |_| None)
+    }
+
+    fn draw_tagged(
+        &self,
+        seq: &Sequence,
+        font: &Font,
+        keep: impl Fn(u32) -> bool,
+        own: impl Fn(Id) -> Option<(usize, [i32; 2])>,
+    ) -> Vec<(Id, Sheet, Vec<Quad>)> {
         let mut out = Vec::new();
         for i in self.order() {
             let s = &self.list[i];
@@ -344,12 +363,12 @@ impl Sprites {
                 }
                 None => s.sheet,
             };
-            out.push((Sheet::Art(sheet), quads));
+            out.push((id, Sheet::Art(sheet), quads));
             for t in s.text.iter().chain(s.after.iter()) {
                 let q = Self::text_draw(seq, s, &m, b, t, font);
-                out.push((Sheet::Font, q.glyphs));
+                out.push((id, Sheet::Font, q.glyphs));
                 if !q.icons.is_empty() {
-                    out.push((Sheet::Icon, q.icons));
+                    out.push((id, Sheet::Icon, q.icons));
                 }
             }
         }
