@@ -59,6 +59,11 @@ pub struct Carpet {
     motion: Option<u32>,
     /// The carpet models by objentry, read once.
     models: HashMap<u32, Option<Arc<skateboard_room::PosedModel>>>,
+    /// Where the field carpet object stood last (scene frame), for its
+    /// follow while Sora is airborne.
+    place: Option<Vec3>,
+    /// The placed carpet object whose motion was asked for.
+    asked: Option<u64>,
 }
 
 static RIDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -344,6 +349,14 @@ pub fn object_model(
 
 /// Draws the carpet: at the escape's carpet node while the Ruins escape
 /// runs, under Sora while he rides the field carpet.
+///
+/// The field carpet is the object `N_AL010_BTL` (part id 0x1390), which its
+/// class (FUN_140406940, FUN_140406630 / FUN_140406a40) keeps in physics
+/// mode 0x13 (CARPETOBJ, FUN_140422fd0): on Sora (FUN_1403b6760: his place
+/// and turn) while he rides, and while he is airborne (FUN_1403ba9a0: the
+/// carpet's jump and blow) on his x and z and turn, but never higher than
+/// it already is. A set that places that object (al05's Jafar fight) has it
+/// as a room actor: that actor is the one moved, not a second model.
 #[allow(clippy::too_many_arguments)]
 pub fn present(
     mut commands: Commands,
@@ -352,7 +365,7 @@ pub fn present(
     mut images: ResMut<Assets<Image>>,
     mut carpet: ResMut<Carpet>,
     game: Res<Game>,
-    gallery: Res<enemy_gallery::EnemyGallery>,
+    mut gallery: ResMut<enemy_gallery::EnemyGallery>,
     root: Option<Res<SceneRoot>>,
     mut parts: Query<(&CarpetPart, &mut Transform, &mut Visibility)>,
     minigames: Res<minigame_room::MinigameLink>,
@@ -362,14 +375,60 @@ pub fn present(
         // The exe's frame to the scene's: a half turn about x.
         let q = Quat::from_xyzw(rot[0], -rot[1], -rot[2], rot[3]);
         Some((ESCAPE_CARPET, from_world(pos), q))
-    } else if carpet.rider.is_some() {
+    } else if let Some(rider) = &carpet.rider {
+        let sora = Vec3::from_array(game.sora.player.position);
+        let airborne = matches!(rider.state, State::Jump | State::Blow);
+        let at = match carpet.place {
+            Some(p) if airborne => Vec3::new(sora.x, p.y.min(sora.y), sora.z),
+            _ => sora,
+        };
+        carpet.place = Some(at);
         Some((
             FIELD_CARPET,
-            Vec3::from_array(game.sora.player.position),
+            at,
             Quat::from_rotation_y(game.sora.player.yaw),
         ))
     } else {
+        carpet.place = None;
         None
+    };
+    // The placed carpet object, when the set made one.
+    let placed = gallery.actors.iter().position(|a| {
+        a.spawn_serial != 0 && gallery.catalog.entries[a.entry].object_id == FIELD_CARPET
+    });
+    let wanted = match (wanted, placed) {
+        (Some((FIELD_CARPET, at, _)), Some(k)) => {
+            let yaw = game.sora.player.yaw;
+            let a = &mut gallery.actors[k];
+            a.position = at;
+            a.yaw = yaw;
+            a.looping = true;
+            // Its motion 0 (Jafar's script restarts it there, `sysobj_motion_start`
+            // 0 before 6:62); [I] the first slot the set holds, as the drawn
+            // stand-in was posed.
+            let (id, unset) = (a.id, a.motion_choice.is_none());
+            let first = a
+                .kind
+                .motions
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m.status.is_none())
+                .min_by_key(|(_, m)| m.slot)
+                .map(|(c, _)| c);
+            if unset
+                && carpet.asked != Some(id)
+                && let Some(c) = first
+            {
+                carpet.asked = Some(id);
+                // Asked through the selection, which is given back.
+                let before = gallery.selected;
+                gallery.select(id);
+                gallery.queue_motion(c);
+                gallery.selected = before;
+            }
+            None
+        }
+        (w, _) => w,
     };
     let mut shown = false;
     for (part, mut transform, mut visibility) in &mut parts {
