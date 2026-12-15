@@ -775,6 +775,17 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     }
     let ship = ship_local(f);
     let field = f.field;
+    // The enemies a search shot may take, in the rail frame's space:
+    // FUN_1401e7030's test [I] read as not destroyed and not gone; their
+    // distance to the ship is FUN_140213fc0's +0x468.
+    let targets: Vec<(usize, [f32; 3])> = f
+        .script
+        .enemies
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !e.destroyed() && !e.gone)
+        .map(|(i, e)| (i, from_frame(&frame.matrix, e.position)))
+        .collect();
     for g in &mut f.guns {
         let fired = g.gun.tick(1.);
         let Some(m) = g.missile else {
@@ -789,14 +800,50 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             let muzzle = std::array::from_fn(|k| ship[k] + g.place[k]);
             let d = field.to_rail(g.direction);
             let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
-            f.shots
-                .push(Shot::new(muzzle, d.map(|v| -v / len), &m, g.damage));
+            let d = d.map(|v| -v / len);
+            let mut shot = Shot::new(muzzle, d, &m, g.damage);
+            // FUN_140231db0: the nearest enemy to the ship whose way from
+            // the muzzle lies within 5 degrees of the shot.
+            shot.target = targets
+                .iter()
+                .filter(|(_, at)| {
+                    let to: [f32; 3] = std::array::from_fn(|k| at[k] - muzzle[k]);
+                    let l = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
+                    l > 1e-6
+                        && ((to[0] * d[0] + to[1] * d[1] + to[2] * d[2]) / l)
+                            .clamp(-1., 1.)
+                            .acos()
+                            < gummi::ship::SEARCH_CONE
+                })
+                .map(|(i, at)| {
+                    let to: [f32; 3] = std::array::from_fn(|k| at[k] - ship[k]);
+                    (*i, to[0] * to[0] + to[1] * to[1] + to[2] * to[2])
+                })
+                .filter(|(_, d2)| *d2 < 100_000f32.powi(2)) // DAT_1405b6108
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(i, _)| i);
+            shot.homing = gummi::ship::SEARCH_TURN_DEGREES.to_radians();
+            f.shots.push(shot);
             f.shots_fired += 1;
             // FUN_1401f0c50 kind 0x26 -> FUN_1401f65e0 -> FUN_1401f6210.
             f.sounds.push(SHOT_SOUND);
         }
     }
-    f.shots.retain_mut(|s| s.tick(1.));
+    // FUN_1402228b0: the shot moves, then turns toward its target while
+    // the target lives.
+    {
+        let enemies = &f.script.enemies;
+        f.shots.retain_mut(|s| {
+            let alive = s.tick(1.);
+            if let Some(t) = s.target {
+                match enemies.get(t).filter(|e| !e.destroyed() && !e.gone) {
+                    Some(e) => s.steer(from_frame(&frame.matrix, e.position), 1.),
+                    None => s.target = None,
+                }
+            }
+            alive
+        });
+    }
     // FUN_1401ee780: the stage script at the stage's distance (stage
     // +0x18).
     let param = &f.enemy_param;
@@ -2225,6 +2272,8 @@ fn run_scripts(f: &mut Flight, frame: &gummi::rail::Frame, models: &EnemyModels)
                     hold: gummi::ship::enemy_holds(kind),
                     released: false,
                     fade: 0.,
+                    target: None,
+                    homing: 0.,
                 });
             }
         }

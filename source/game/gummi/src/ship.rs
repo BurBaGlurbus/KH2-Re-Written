@@ -622,7 +622,19 @@ pub struct Shot {
     /// +0x7c: the life left over the last [`FADE_LIFE`] ticks (1 to 0),
     /// the entry's alpha · 128 from then on.
     pub fade: f32,
+    /// A player search shot's target (+0xa0, the flight's enemy index) and
+    /// its turn toward it, radians a tick (record +0x20 in degrees).
+    pub target: Option<usize>,
+    pub homing: f32,
 }
+
+/// DAT_1405b5398: a search gun takes as its shot's target the nearest
+/// enemy to the ship within this angle of the shot's direction
+/// (FUN_140231db0, the gun's +0xa8).
+pub const SEARCH_CONE: f32 = 0.087_266_46;
+/// DAT_1405a9cb8: the search guns' record +0x20, the shots' turn in
+/// degrees a tick (FUN_140201140 writes it into every one).
+pub const SEARCH_TURN_DEGREES: f32 = 3.;
 
 /// DAT_140623bb4: the ticks a shot fades over at the end of its life.
 pub const FADE_LIFE: f32 = 10.;
@@ -695,7 +707,35 @@ impl Shot {
             hold: false,
             released: false,
             fade: 0.,
+            target: None,
+            homing: 0.,
         }
+    }
+
+    /// FUN_140217fa0: turns the direction toward `to - position` by at most
+    /// `homing * dt` radians (about their cross axis).
+    pub fn steer(&mut self, to: [f32; 3], dt: f32) {
+        let norm = |v: [f32; 3]| {
+            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            (l > 1e-6).then(|| v.map(|c| c / l))
+        };
+        let (Some(d), Some(t)) = (
+            norm(self.direction),
+            norm(std::array::from_fn(|k| to[k] - self.position[k])),
+        ) else {
+            return;
+        };
+        let angle = (d[0] * t[0] + d[1] * t[1] + d[2] * t[2])
+            .clamp(-1., 1.)
+            .acos();
+        let step = angle.min(self.homing * dt);
+        let Some(axis) = norm(cross(d, t)) else {
+            return;
+        };
+        // Rodrigues: d turned about `axis` by `step` (axis is normal to d).
+        let (s, c) = step.sin_cos();
+        let ad = cross(axis, d);
+        self.direction = std::array::from_fn(|k| d[k] * c + ad[k] * s);
     }
 
     /// FUN_14023d8d0, the enemy shots' update: the move, then the life; at
