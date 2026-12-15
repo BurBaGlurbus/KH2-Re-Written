@@ -149,6 +149,8 @@ pub enum Sheet {
     Picture(usize),
     Font,
     Icon,
+    /// One white texel: untextured fills (the Gummi ship stats chart).
+    White,
 }
 
 /// A shown prop of the current scene: where its children sit, its colour

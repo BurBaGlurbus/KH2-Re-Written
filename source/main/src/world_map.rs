@@ -1281,6 +1281,7 @@ fn draw_ui(
                 world_map_menu::Sheet::Font => Some(ui.font),
                 world_map_menu::Sheet::Icon => Some(ui.icon),
                 world_map_menu::Sheet::Picture(_) => None,
+                world_map_menu::Sheet::White => Some(ui.white),
             };
             if let Some(s) = slot {
                 frame.draws.push((s, quads));
@@ -1318,6 +1319,7 @@ fn draw_ui(
                 world_map_menu::Sheet::Font => Some(ui.font),
                 world_map_menu::Sheet::Icon => Some(ui.icon),
                 world_map_menu::Sheet::Picture(_) => None,
+                world_map_menu::Sheet::White => Some(ui.white),
             };
             if let Some(s) = slot {
                 frame.draws.push((s, quads));
@@ -1369,6 +1371,7 @@ fn draw_ui(
                 world_map_menu::Sheet::Font => Some(ui.font),
                 world_map_menu::Sheet::Icon => Some(ui.icon),
                 world_map_menu::Sheet::Picture(_) => None,
+                world_map_menu::Sheet::White => Some(ui.white),
             };
             if let Some(s) = slot {
                 frame.draws.push((s, quads));
@@ -1417,6 +1420,7 @@ fn draw_ui(
             world_map_menu::Sheet::Picture(k) => ui.pictures.get(k).copied(),
             world_map_menu::Sheet::Font => Some(ui.font),
             world_map_menu::Sheet::Icon => Some(ui.icon),
+            world_map_menu::Sheet::White => Some(ui.white),
         };
         if let Some(s) = slot {
             frame.draws.push((s, quads));

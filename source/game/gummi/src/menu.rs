@@ -323,6 +323,8 @@ pub mod ship {
         /// The stats box's five values for the first plan
         /// ([`Plan::stats`]); zeros with no ship (FUN_14028ac40).
         pub stats: [i32; 5],
+        /// The chart's tier for the save ([`chart_tier`]).
+        pub tier: u8,
     }
 
     /// Ship select's stats box (FUN_14028ac40, on each cursor move and
@@ -370,6 +372,66 @@ pub mod ship {
             out.push((STAT_MINUS, x));
         }
         out
+    }
+
+    /// The chart's corners, by row (DAT_1405b7cc0): HP at the top, then
+    /// the gun, the ones at the bottom and the thruster's.
+    pub const STAT_CORNERS: [usize; 5] = [0, 1, 4, 3, 2];
+    /// Each corner's direction from the chart's middle (DAT_14073f600,
+    /// stride 0x10), screen y down.
+    pub const CHART_DIRECTIONS: [[f32; 2]; 5] = [
+        [0., -0.553],
+        [0.526, -0.191],
+        [0.325, 0.447],
+        [-0.325, 0.447],
+        [-0.526, -0.191],
+    ];
+    /// gm::GUMISHIPPARAM +0x18c (FUN_140294420): the chart's scale.
+    pub const CHART_SCALE: f32 = 64.;
+    /// Its colour 0x80808080 (FUN_14028a530): 1.0 in every channel once
+    /// the vertex shader scales it (program 2).
+    pub const CHART_COLOUR: [f32; 4] = [1.; 4];
+
+    /// FUN_14027f240: the chart's tier, 0..=2 (items 0xab and 0xaa).
+    pub fn chart_tier(save: &[u8]) -> usize {
+        let aa = usize::from(stock(save, 0xaa) != 0);
+        if stock(save, 0xab) != 0 { 1 + aa } else { aa }
+    }
+
+    /// FUN_14028ab90 then FUN_1402948c0: each corner's radius (of
+    /// [`CHART_SCALE`]) for the five row values at `tier`. The value is
+    /// clamped to the corner's bounds (DAT_1405b7c10 / DAT_1405b7c50); a
+    /// negative lower bound moves both the value and the top up by it.
+    /// The radius is `min((v + 1) / top, 1) × 0.95 + 0.05` (DAT_1405b1c74,
+    /// DAT_1406239e4), and 0.05 for a negative value.
+    pub fn chart_radii(values: [i32; 5], tier: usize) -> [f32; 5] {
+        const LOW: [i32; 5] = [0, 0, -100, 0, -100];
+        const HIGH: [[i32; 5]; 3] = [
+            [600, 600, 100, 100, 300],
+            [800, 800, 150, 150, 600],
+            [1000, 1000, 200, 200, 1000],
+        ];
+        let tier = tier.min(2);
+        let mut r = [0.05; 5];
+        for (row, &value) in values.iter().enumerate() {
+            let c = STAT_CORNERS[row];
+            let (low, high) = (LOW[c], HIGH[tier][c]);
+            let v = value.clamp(low, high);
+            let (v, top) = if low < 0 {
+                (v - low, high - low)
+            } else {
+                (v, high)
+            };
+            let f = if v < 0 {
+                0.
+            } else if top == 0 {
+                1.
+            } else {
+                ((v + 1) as f32 / top as f32).min(1.)
+            };
+            r[c] = f * 0.95 + 0.05;
+        }
+        r
     }
 
     /// TINY_WIN_1 / TINY_WIN_2 and their marks TINY_OFF / TINY_ON
@@ -542,6 +604,7 @@ pub mod ship {
             let stats = p[0]
                 .filter(|p| !p.is_empty())
                 .map_or([0; 5], |p| p.stats(blocks, deco));
+            let tier = chart_tier(save) as u8;
             Cell {
                 ship: Some(ship),
                 text,
@@ -551,6 +614,7 @@ pub mod ship {
                 plan,
                 teeny,
                 stats,
+                tier,
             }
         };
         let rows = info.rows();

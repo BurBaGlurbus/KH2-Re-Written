@@ -390,9 +390,31 @@ impl Items {
     }
 
     fn draw(&self, layout: &Layout, font: &Font) -> Vec<(Sheet, Vec<Quad>)> {
+        self.draw_with_chart(layout, font, None)
+    }
+
+    /// `draw`, with ship select's chart drawn right after the art of the
+    /// item that carries it (the frame's draw callback, FUN_14028a530):
+    /// the item and each corner's radius.
+    fn draw_with_chart(
+        &self,
+        layout: &Layout,
+        font: &Font,
+        chart: Option<(usize, [f32; 5])>,
+    ) -> Vec<(Sheet, Vec<Quad>)> {
+        let chart = chart.filter(|&(k, _)| self.alive(k));
         let mut out = Vec::new();
         for (k, s) in self.sprites.iter().enumerate() {
-            for (sheet, quads) in s.draw(&layout.sequences[k], font) {
+            for (id, sheet, quads) in s.draw_with_ids(&layout.sequences[k], font) {
+                let after = match (chart, sheet) {
+                    (Some((c, radii)), sprite_player::Sheet::Art(_))
+                        if self.list[c].seq == k && self.list[c].id == id =>
+                    {
+                        let [x, y] = s.context(id);
+                        Some(chart_fan([x, y - 2.], radii))
+                    }
+                    _ => None,
+                };
                 out.push((
                     match sheet {
                         sprite_player::Sheet::Art(i) => Sheet::Image(i),
@@ -401,10 +423,36 @@ impl Items {
                     },
                     quads,
                 ));
+                if let Some(fan) = after {
+                    out.push((Sheet::White, fan));
+                }
             }
         }
         out
     }
+}
+
+/// FUN_140294680's fan: the middle, then each corner at its direction ×
+/// [`ship::CHART_SCALE`] × its radius, as five triangles (each a quad
+/// whose last two corners meet), flat [`ship::CHART_COLOUR`]. [I] The
+/// blend: the packet sets none, so it is taken as plain alpha.
+fn chart_fan(middle: [f32; 2], radii: [f32; 5]) -> Vec<Quad> {
+    let corner = |i: usize| {
+        let d = ship::CHART_DIRECTIONS[i];
+        let r = ship::CHART_SCALE * radii[i];
+        [middle[0] + d[0] * r, middle[1] + d[1] * r]
+    };
+    (0..5)
+        .map(|i| {
+            let (a, b) = (corner(i), corner((i + 1) % 5));
+            Quad {
+                corners: [middle, a, b, b],
+                uv: [0, 0, 1, 1],
+                colors: [ship::CHART_COLOUR; 4],
+                blend: 0,
+            }
+        })
+        .collect()
 }
 
 /// Where the menu ends.
@@ -635,6 +683,8 @@ pub struct GummiMenu {
     stats_frame: Option<usize>,
     stats_name: Option<usize>,
     stats_parts: Vec<usize>,
+    /// The chart's corner radii ([`ship::chart_radii`]).
+    stats_chart: [f32; 5],
 }
 
 impl GummiMenu {
@@ -680,6 +730,7 @@ impl GummiMenu {
             stats_frame: None,
             stats_name: None,
             stats_parts: Vec::new(),
+            stats_chart: [0.05; 5],
         };
         menu.open_top(layout, data);
         menu
@@ -1020,10 +1071,10 @@ impl GummiMenu {
     /// FUN_14028ac40: the frame and the name open once; the five rows and
     /// their figures are made again each time, each row attached to the
     /// frame and its figures to the row at their x
-    /// ([`ship::stat_figures`]). [Not built] The name's text (FUN_14052f180
-    /// matches the plan's +0x90 name against an exe table for texts
-    /// 0x5486..; it stays empty) and the frame's chart (FUN_14028a530 →
-    /// FUN_1402948c0).
+    /// ([`ship::stat_figures`]); the frame draws the chart
+    /// ([`chart_fan`]). [Not built] The name's text (FUN_14052f180 matches
+    /// the plan's +0x90 name against an exe table for texts 0x5486..; it
+    /// stays empty).
     fn show_stats(&mut self, layout: &Layout, data: &GummiData, cell: Option<Cell>) {
         let open = |items: &mut Items, entry: usize, prio: u32| {
             items.open_at(layout, data, (entry, None), Vec::new(), false, prio)
@@ -1044,6 +1095,8 @@ impl GummiMenu {
             self.items.kill(k);
         }
         let stats = filled.map_or([0; 5], |c| c.stats);
+        let tier = cell.map_or(0, |c| usize::from(c.tier));
+        self.stats_chart = ship::chart_radii(stats, tier);
         // The digits' pitch: the first digit record's group UiPadding
         // (FUN_140271470 case 0, FUN_140192de0, on a made and dropped item).
         let probe = open(&mut self.items, ship::STAT_DIGITS, ship::STAT_PRIORITY);
@@ -1694,7 +1747,8 @@ impl GummiMenu {
                 ));
             }
         }
-        out.extend(self.items.draw(layout, font));
+        let chart = self.stats_frame.map(|k| (k, self.stats_chart));
+        out.extend(self.items.draw_with_chart(layout, font, chart));
         if let Some(w) = &self.leave {
             out.extend(w.items.draw(layout, font));
         }
