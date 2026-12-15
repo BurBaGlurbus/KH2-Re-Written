@@ -11,9 +11,10 @@
 //! engines, wings: `50gumientry.bin` objects, FUN_1401e23d0), each placed
 //! on the ship by FUN_140205c20 (`gummi::ship_model::parts`) and drawn in
 //! its set's first pose.
+//! Engines and spinners turn (`spin`, `turn_parts`).
 //! [Not built] The Teeny ships (FUN_140151cc0), the parts' colour group
-//! (FUN_14052e420 hands each its group's texture, +0x270), their motions
-//! and their own rules, the light on the body (its packets carry normals)
+//! (FUN_14052e420 hands each its group's texture, +0x270), the guns'
+//! aim and the parts' own rules, the light on the body (its packets carry normals)
 //! and the shared 8-bit layer of the textures (the last "pxl"/"clt"
 //! entries).
 use super::{Flight, to_scene};
@@ -57,13 +58,81 @@ fn part_transform(m: &[[f32; 4]; 4]) -> Transform {
 /// group's (FUN_14052e420).
 pub(super) struct PartModel {
     meshes: Vec<PartMesh>,
+    /// What turns while the ship flies, and the meshes that turn with it
+    /// (all of them for a whole-part spin).
+    spin: Option<(Spin, Mat4, Vec<PartMesh>)>,
+}
+
+/// An axis of the part's model space (FUN_1401aac80 X, FUN_1401aad20 Y,
+/// FUN_1401aadc0 Z; their matrices, FUN_1401411b0/FUN_140141270/
+/// FUN_140141320, are the usual right-handed turns).
+#[derive(Clone, Copy, Debug)]
+enum Axis {
+    X,
+    Y,
+    Z,
+}
+
+/// A part that turns while the ship flies: its angle grows by `rate`
+/// radians each frame (times the frame time DAT_140717480, 1 at 60 fps).
+#[derive(Clone, Copy, Debug)]
+struct Spin {
+    /// The bone turned, or none for the whole part.
+    bone: Option<usize>,
+    axis: Axis,
+    rate: f32,
+}
+
+/// gb::DECOGUMI_ENGINE (FUN_14023eba0, for objects 0x247..0x24e and
+/// 0x2b6) turns one bone of its model in the bone's own space each frame
+/// (`rot * bone`, FUN_14013f850, written back by FUN_1401a8830); the
+/// rates are DAT_1405b64f0/f4/f8. gb::DECOGUMI_PHYSICAL (FUN_14023f200,
+/// 0x25b and 0x26b) turns the whole part in its own space at
+/// DAT_1405b50a0 and DAT_1405b22fc. [Not built] 0x25c, whose rate is
+/// times a value of FUN_140206250(0) not traced.
+fn spin(object: u16) -> Option<Spin> {
+    const FAST: f32 = 1.343_903_5; // DAT_1405b64f0
+    const SLOW: f32 = -0.191_986_22; // DAT_1405b64f4
+    const MID: f32 = -0.366_519_15; // DAT_1405b64f8
+    let bone = |bone, axis, rate| {
+        Some(Spin {
+            bone: Some(bone),
+            axis,
+            rate,
+        })
+    };
+    let whole = |axis, rate| {
+        Some(Spin {
+            bone: None,
+            axis,
+            rate,
+        })
+    };
+    match object {
+        0x247 | 0x248 => bone(4, Axis::X, FAST),
+        0x249 | 0x24d => bone(5, Axis::X, FAST),
+        0x24a => bone(2, Axis::Y, MID),
+        0x24b | 0x24c => bone(2, Axis::Y, SLOW),
+        0x24e | 0x2b6 => bone(2, Axis::X, SLOW),
+        0x25b => whole(Axis::Z, 0.523_598_8),  // DAT_1405b50a0
+        0x26b => whole(Axis::Z, 0.052_359_88), // DAT_1405b22fc
+        _ => None,
+    }
+}
+
+/// A turning piece of a part: its pivot (the bone's bind matrix in the
+/// part's model space, identity for a whole part) and its turn.
+#[derive(Component)]
+pub(super) struct PartSpin {
+    pivot: Mat4,
+    spin: Spin,
 }
 
 /// One mesh of a part: positions, UVs and vertex colours by corner.
 type PartMesh = (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[f32; 4]>);
 
 /// `obj/<model>.mdlx`'s model (its type-4 entry) in its bind pose.
-fn part_model(library: &mut Library, model: &str) -> Option<PartModel> {
+fn part_model(library: &mut Library, model: &str, turn: Option<Spin>) -> Option<PartModel> {
     let archive = library.read(&format!("obj/{model}.mdlx")).ok()?;
     let bar = data::bar::read_bar(&archive).ok()?;
     let entry = bar.entries.iter().find(|e| e.entry_type == 4)?;
@@ -86,7 +155,35 @@ fn part_model(library: &mut Library, model: &str) -> Option<PartModel> {
         .map(|p| p.map(f32::from_bits))
         .collect();
     let route = routes.first()?;
+    // The vertices the turned bone carries: its own and its children's
+    // (the pose's parents precede their children).
+    let rigid = model.skinning.rigid();
+    let turned: Option<(Vec<bool>, Mat4)> = turn.and_then(|t| {
+        let Some(bone) = t.bone else {
+            return Some((Vec::new(), Mat4::IDENTITY));
+        };
+        let bones = &model.skinning.bones;
+        let first = model.poses.first()?;
+        let parent = |b: &data::model_skeleton::BoneRecord| match first.profile {
+            data::model_pose::PoseProfile::Legacy => b.header_i32[1],
+            data::model_pose::PoseProfile::Modern => i32::from(b.header_i16[2]),
+        };
+        let mut carried = vec![false; bones.len()];
+        for (k, b) in bones.iter().enumerate() {
+            let p = parent(b);
+            carried[k] = k == bone || (p >= 0 && carried.get(p as usize).copied().unwrap_or(false));
+        }
+        let matrix = first.matrix_bits.get(bone)?.map(f32::from_bits);
+        let pivot = Mat4::from_cols_array(&matrix);
+        let vertices = rigid
+            .as_ref()?
+            .iter()
+            .map(|(b, _)| carried.get(usize::from(*b)).copied().unwrap_or(false))
+            .collect();
+        Some((vertices, pivot))
+    });
     let mut meshes = Vec::new();
+    let mut turning = Vec::new();
     for (k, part) in model.parts.iter().enumerate() {
         let uvs: Vec<[f32; 2]> = route
             .parts
@@ -114,9 +211,42 @@ fn part_model(library: &mut Library, model: &str) -> Option<PartModel> {
         } else {
             vec![[1.; 4]; part.indices.len()]
         };
-        meshes.push((positions, uvs, colours));
+        match &turned {
+            // A whole part turns with all its meshes.
+            Some((vertices, _)) if vertices.is_empty() => {
+                turning.push((positions, uvs, colours));
+            }
+            // Each triangle goes with its first corner's bone.
+            Some((vertices, _)) => {
+                let mut kept: PartMesh = Default::default();
+                let mut moved: PartMesh = Default::default();
+                for (t, tri) in part.indices.chunks(3).enumerate() {
+                    let to = if vertices.get(tri[0] as usize).copied().unwrap_or(false) {
+                        &mut moved
+                    } else {
+                        &mut kept
+                    };
+                    for c in t * 3..(t * 3 + tri.len()) {
+                        to.0.push(positions[c]);
+                        to.1.push(uvs[c]);
+                        to.2.push(colours[c]);
+                    }
+                }
+                if !kept.0.is_empty() {
+                    meshes.push(kept);
+                }
+                if !moved.0.is_empty() {
+                    turning.push(moved);
+                }
+            }
+            None => meshes.push((positions, uvs, colours)),
+        }
     }
-    Some(PartModel { meshes })
+    let spin = match (turn, turned) {
+        (Some(t), Some((_, pivot))) if !turning.is_empty() => Some((t, pivot, turning)),
+        _ => None,
+    };
+    Some(PartModel { meshes, spin })
 }
 
 /// The parts' models (`50gumientry.bin`'s model name, `obj/<model>.mdlx`),
@@ -145,9 +275,27 @@ fn part_models(
                 let name = String::from_utf8_lossy(&o.model_name)
                     .trim_end_matches('\0')
                     .to_string();
-                let model = part_model(library, &name);
-                if model.is_none() {
-                    eprintln!("Gummi ship part {:#x}: no model ({name})", part.object);
+                let turn = spin(part.object);
+                let model = part_model(library, &name, turn);
+                match &model {
+                    None => eprintln!("Gummi ship part {:#x}: no model ({name})", part.object),
+                    Some(m) if turn.is_some() => eprintln!(
+                        "Gummi ship part {:#x} ({name}): {:?} turns {} corners about {:?}, their middle {:?}",
+                        part.object,
+                        turn,
+                        m.spin
+                            .as_ref()
+                            .map_or(0, |s| s.2.iter().map(|m| m.0.len()).sum()),
+                        m.spin
+                            .as_ref()
+                            .map(|s| (s.1.x_axis.truncate(), s.1.w_axis.truncate())),
+                        m.spin.as_ref().map(|s| {
+                            let all: Vec<Vec3> =
+                                s.2.iter().flat_map(|m| m.0.iter().map(|p| Vec3::from(*p))).collect();
+                            all.iter().sum::<Vec3>() / all.len().max(1) as f32
+                        })
+                    ),
+                    Some(_) => {}
                 }
                 model.map(std::sync::Arc::new)
             })
@@ -222,6 +370,13 @@ pub(super) fn load(library: &mut Library, flown: Option<&[u8]>) -> Option<ShipBo
         body.triangles().len(),
         drawn.len(),
         parts.len()
+    );
+    eprintln!(
+        "Gummi ship parts (object, group): {:?}",
+        parts
+            .iter()
+            .map(|p| (format!("{:#x}", p.object), p.group))
+            .collect::<Vec<_>>()
     );
     Some(ShipBody {
         body,
@@ -349,12 +504,30 @@ pub(super) fn draw(
         let part = commands
             .spawn((ChildOf(holder), *transform, Visibility::default()))
             .id();
-        for (positions, uvs, colours) in &model.meshes {
+        let turner = model.spin.as_ref().map(|(spin, pivot, _)| {
+            commands
+                .spawn((
+                    ChildOf(part),
+                    PartSpin {
+                        pivot: *pivot,
+                        spin: *spin,
+                    },
+                    Transform::default(),
+                    Visibility::default(),
+                ))
+                .id()
+        });
+        let turning = model.spin.iter().flat_map(|s| s.2.iter());
+        for (k, (positions, uvs, colours)) in model.meshes.iter().chain(turning).enumerate() {
             let order: Vec<u32> = (0..positions.len() as u32).collect();
             let mesh =
                 visual::room::part_mesh(&order, positions.clone(), uvs.clone(), colours.clone());
+            let parent = match turner {
+                Some(t) if k >= model.meshes.len() => t,
+                _ => part,
+            };
             commands.spawn((
-                ChildOf(part),
+                ChildOf(parent),
                 Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(material.clone()),
                 Transform::default(),
@@ -362,4 +535,19 @@ pub(super) fn draw(
         }
     }
     body.holder = Some(holder);
+}
+
+/// Turns the parts that turn (`spin`): the angle is the rate times the
+/// flight's frames, about the bone's own axis (`pivot * turn * pivot^-1`
+/// in the part's model space, the exe's `rot * bone`).
+pub(super) fn turn_parts(flight: Res<Flight>, mut parts: Query<(&PartSpin, &mut Transform)>) {
+    for (part, mut t) in &mut parts {
+        let angle = part.spin.rate * flight.tick as f32;
+        let turn = match part.spin.axis {
+            Axis::X => Mat4::from_rotation_x(angle),
+            Axis::Y => Mat4::from_rotation_y(angle),
+            Axis::Z => Mat4::from_rotation_z(angle),
+        };
+        *t = Transform::from_matrix(part.pivot * turn * part.pivot.inverse());
+    }
 }

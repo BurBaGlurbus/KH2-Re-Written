@@ -1655,6 +1655,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                     present,
                     draw_enemies,
                     body::draw,
+                    body::turn_parts,
                     fx::present,
                     hud::draw,
                     hud::window_draw,
