@@ -1045,6 +1045,9 @@ pub struct ScriptBrain {
     pub tr_take_all: Vec<Option<Vec3>>,
     /// `bg_set_belt_conveyor` (1:158) and `bg_set_uvscroll_speed` (1:159):
     /// the belts' vector and the map's UV scroll speed, for the room.
+    /// `bg_set_animation_speed` (1:326, FUN_14042ec80) sets the same speed
+    /// at once: FUN_1401a8700 with kind 2 (kn::UVScrollWork) on the bg
+    /// model, and FUN_14016ef90 on every map object's model (+0x1b8).
     pub bg_belt: Option<[f32; 3]>,
     pub bg_uv_speed: Option<f32>,
     /// `command_disable_group` (1:365, true) and `command_enable_group`
@@ -2687,7 +2690,7 @@ impl ScriptBrain {
                     self.bg_belt = Some([c(v[0]), c(v[1]), c(v[2])]);
                 }
                 Event::Service {
-                    name: "bg_set_uvscroll_speed",
+                    name: "bg_set_uvscroll_speed" | "bg_set_animation_speed",
                     words,
                     ..
                 } => self.bg_uv_speed = Some(f32::from_bits(words[0])),
