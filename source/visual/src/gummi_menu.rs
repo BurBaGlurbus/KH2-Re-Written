@@ -531,8 +531,9 @@ struct LastCheck {
     level: u8,
     ex: bool,
     ship: Option<Ship>,
-    /// Frames since it opened (cancel waits for 2 seconds).
-    frames: u32,
+    /// When it opened (FUN_14024ffb0's `clock()` at +0x40): cancel waits
+    /// for 2 seconds of real time.
+    opened: std::time::Instant,
     phase: CheckPhase,
 }
 
@@ -1212,8 +1213,7 @@ impl GummiMenu {
         repeat: u64,
         out: &mut Vec<MenuEvent>,
     ) -> Option<LastCheck> {
-        c.frames += 1;
-        let cancel_ok = c.frames > ship::LAST_CHECK_CANCEL_FRAMES;
+        let cancel_ok = c.opened.elapsed().as_secs_f32() > ship::LAST_CHECK_CANCEL_SECONDS;
         let mut back = false;
         match &mut c.phase {
             CheckPhase::Wait => {
@@ -1336,7 +1336,7 @@ impl GummiMenu {
                     level: s.level,
                     ex: s.ex,
                     ship: cell.ship,
-                    frames: 0,
+                    opened: std::time::Instant::now(),
                     phase: CheckPhase::Wait,
                 });
                 return None;
