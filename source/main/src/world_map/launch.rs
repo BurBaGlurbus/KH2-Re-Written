@@ -36,6 +36,7 @@ struct MapOptions {
     save_dump: Option<PathBuf>,
     gummi_return: Option<[u32; 9]>,
     gummi_found: Vec<u32>,
+    gummi_plan: Option<i16>,
     launch: Vec<String>,
 }
 
@@ -63,6 +64,7 @@ fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
     let mut gummi_found: Vec<u32> = Vec::new();
     let mut gummi_settings: Option<u8> = None;
     let mut gummi_advice: Vec<u32> = Vec::new();
+    let mut gummi_plan: Option<i16> = None;
     // The arguments a flight hands back: all but the save and the result.
     let mut launch = Vec::new();
     {
@@ -73,6 +75,7 @@ fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
                 || a == "--gummi-found"
                 || a == "--gummi-settings"
                 || a == "--gummi-advice"
+                || a == "--gummi-plan"
             {
                 it.next();
             } else {
@@ -146,6 +149,8 @@ fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
             // The flight's pause settings (DAT_1409ba860 bits 0..2), which
             // FUN_1401e2080 wrote into the save.
             Some("--gummi-settings") => gummi_settings = Some(value()?.trim().parse()?),
+            // The ship the flight flew, so Retry flies it again.
+            Some("--gummi-plan") => gummi_plan = Some(value()?.trim().parse()?),
             // The advice a flight's opening showed (FUN_1402c7e70's bits).
             Some("--gummi-advice") => {
                 for id in value()?.split(',').filter(|b| !b.trim().is_empty()) {
@@ -225,6 +230,7 @@ fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
         save_dump,
         gummi_return,
         gummi_found,
+        gummi_plan,
         launch,
     })
 }
@@ -254,6 +260,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         save_dump,
         gummi_return,
         gummi_found,
+        gummi_plan,
         launch,
     } = parse_map_options(&args)?;
     let sandbox = crate::sandbox::on();
@@ -571,7 +578,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         gummi_result: None,
         gummi_list: None,
         flight: None,
-        ship_plans: None,
+        ship_plans: gummi_plan.map(|p| [p, -1, -1]),
         reenter: None,
         gummi_return,
         gummi_found,

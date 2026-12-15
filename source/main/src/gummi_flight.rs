@@ -330,6 +330,9 @@ struct Flight {
     /// `--wm <arg>`...: the world map's own arguments, handed back with the
     /// result when the flight ends.
     back: Vec<String>,
+    /// The blueprint plan flown (`--plan`), handed back so the world map's
+    /// Retry flies the same ship.
+    plan: Option<i16>,
     root: PathBuf,
     manifest: PathBuf,
     autoplay: Option<PathBuf>,
@@ -1108,6 +1111,12 @@ fn finish(
         // settings word; they go back with the result.
         args.push("--gummi-settings".into());
         args.push(flight.settings.bits().to_string());
+        // The chosen ship, for Retry (FUN_1401e1630 flies the plan in the
+        // save's ship slot again; the rewrite's world map is a new part).
+        if let Some(plan) = flight.plan {
+            args.push("--gummi-plan".into());
+            args.push(plan.to_string());
+        }
         if !flight.advice_seen.is_empty() {
             args.push("--gummi-advice".into());
             let ids: Vec<String> = flight.advice_seen.iter().map(u32::to_string).collect();
@@ -1571,6 +1580,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 music_level: None,
                 quit: None,
                 back,
+                plan: flown_plan,
                 root,
                 manifest,
                 autoplay,

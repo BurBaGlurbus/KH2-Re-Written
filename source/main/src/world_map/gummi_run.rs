@@ -400,7 +400,7 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
         if failed >= 2 {
             wm.log.push(
                 serde_json::json!({"event":"gummi_pause_return","tick":wm.tick,
-                "route":route,"choice":failed}),
+                "route":route,"choice":failed,"plans":wm.ship_plans}),
             );
             match failed {
                 2 => wm.flight = Some((route, level, ex)),
