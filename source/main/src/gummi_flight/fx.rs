@@ -55,6 +55,11 @@ const FLASH_HANDLES: u64 = 0x2_0000_0000;
 /// A treasure in flight's element (0x29 or 0x2a) under `TREASURE_HANDLES` +
 /// its number.
 const TREASURE_HANDLES: u64 = 0x4_0000_0000;
+/// The engines' flames, one per mount, under `FLAME_HANDLES` + its index.
+const FLAME_HANDLES: u64 = 0x5_0000_0000;
+/// The flame's start (FUN_14023eba0's record for FUN_1402c6e00): no
+/// move, the turn (0, -π/2, 0) (DAT_1405b2e48), scale 1 (DAT_1405b51d0).
+const FLAME_TURN: [f32; 3] = [0., -std::f32::consts::FRAC_PI_2, 0.];
 
 /// The pools that hand one element a list (FUN_14021ea80, FUN_14021f7c0,
 /// FUN_1402209c0): the kind, its handle and the list's length.
@@ -101,6 +106,10 @@ pub struct FlightFx {
     ship_hit_live: Vec<(u64, ::effect::math::Mat)>,
     /// The treasures whose element runs (their numbers).
     treasures: Vec<u64>,
+    /// `60gb_effect.bar`'s second PAX (container DAT_140aea3e8), and the
+    /// engines' running flames with each one's element transform.
+    engines: Option<Arc<Pax>>,
+    flames: Vec<(u64, ::effect::math::Mat, usize)>,
 }
 
 /// An element of the container by category (FUN_1402c6730).
@@ -156,6 +165,27 @@ pub fn load(library: &mut data::path_lookup::Library) -> (FlightFx, Effects) {
     if pax.is_none() {
         eprintln!("Gummi effects: 60gb_effect.bar not found");
     }
+    // FUN_1401f0180: the archive's PAX entries 0, 1 and 2 (type 0x12) fill
+    // three containers; the engines use the second.
+    let engines = ARCHIVES.iter().find_map(|name| {
+        let bytes = library.read(name).ok()?;
+        let table = data::bar::read_bar(&bytes).ok()?;
+        let e = table
+            .entries
+            .iter()
+            .filter(|e| e.entry_type == 18 && e.size > 0)
+            .nth(1)?;
+        let at = e.offset as usize;
+        let mut pax = data::object_effect::read_pax(bytes.get(at..at + e.size as usize)?).ok()?;
+        if let Ok(r) = library.read_replacements(name) {
+            pax.attach_hd(at, &data::object_effect::hd_pages(&r));
+        }
+        eprintln!(
+            "Gummi engine effects: {name} second PAX, elements {:?}",
+            pax.elements.iter().map(|e| e.id).collect::<Vec<_>>()
+        );
+        Some(Arc::new(pax))
+    });
     let prizes = pax.as_ref().and_then(|p| {
         let e = p.by_id(PRIZE_ELEMENT)?;
         let dpx = p.effect(e.effect_number)?;
@@ -172,6 +202,7 @@ pub fn load(library: &mut data::path_lookup::Library) -> (FlightFx, Effects) {
         FlightFx {
             pax,
             prizes,
+            engines,
             ..Default::default()
         },
         Effects::new(common),
@@ -180,7 +211,12 @@ pub fn load(library: &mut data::path_lookup::Library) -> (FlightFx, Effects) {
 
 /// One tick, after the flight's: the prizes' points are drawn (nearest the
 /// eye first), and every running element steps against the camera.
-pub fn tick(mut flight: ResMut<Flight>, mut fx: ResMut<Effects>, mut ffx: ResMut<FlightFx>) {
+pub fn tick(
+    mut flight: ResMut<Flight>,
+    mut fx: ResMut<Effects>,
+    mut ffx: ResMut<FlightFx>,
+    body: Option<Res<super::body::ShipBody>>,
+) {
     let f = &mut *flight;
     let (Some(matrix), Some(view)) = (f.frame.as_ref().map(|fr| fr.matrix), f.view) else {
         return;
@@ -191,6 +227,9 @@ pub fn tick(mut flight: ResMut<Flight>, mut fx: ResMut<Effects>, mut ffx: ResMut
     goal(f, &mut fx, &ffx, &mut step, &matrix);
     ship_hit(f, &mut fx, &mut ffx, &mut step, &matrix);
     treasures(f, &mut fx, &mut ffx, &mut step, &matrix);
+    if let Some(body) = body.as_deref() {
+        flames(f, &mut fx, &mut ffx, &mut step, &body.mounts);
+    }
     let FlightFx { prizes, rng, .. } = &mut *ffx;
     if let Some((dpd, sprites, mask)) = prizes.as_ref() {
         let mut order: Vec<usize> = (0..f.prizes.len()).collect();
@@ -451,6 +490,71 @@ fn ship_hit(
             }
             None => false,
         });
+}
+
+/// FUN_14023eba0's flame: while the ship is in state 1 or 3 (FUN_1401ffe40,
+/// FUN_1401ffdf0) each mount runs its element, made once and bound to the
+/// part's bone; otherwise it is ended (FUN_1402be8a0). [I] The rewrite's
+/// `Init` (the opening, before the flight starts) stands for state 1.
+/// Each frame the element sits at the ship's matrix × the part's place ×
+/// the bone (turned, for a spinning bone) × the start's turn × its own.
+fn flames(
+    f: &Flight,
+    fx: &mut Effects,
+    ffx: &mut FlightFx,
+    step: &mut Step,
+    mounts: &[super::body::Mount],
+) {
+    use gummi::ship::State;
+    let Some(pax) = ffx.engines.clone() else {
+        return;
+    };
+    let on = matches!(f.ship.state, State::Init | State::Goal);
+    if !on {
+        for (handle, ..) in ffx.flames.drain(..) {
+            fx.stop(handle, step);
+        }
+        return;
+    }
+    let Some(ship) = super::body::engine_place(f) else {
+        return;
+    };
+    if ffx.flames.is_empty() {
+        for (k, m) in mounts.iter().enumerate() {
+            let Some(e) = pax.by_id(m.element) else {
+                continue;
+            };
+            let handle = FLAME_HANDLES + k as u64;
+            fx.start(
+                handle,
+                &pax,
+                Start::Object {
+                    actor: 0,
+                    id: m.element,
+                },
+                |_: usize, _: i16| None,
+                step,
+            );
+            let own = ::effect::instance_matrix(e.translation, e.rotation, e.scale);
+            ffx.flames.push((handle, own, k));
+            step.log
+                .push(serde_json::json!({"event":"gummi_engine_flame",
+                "element":m.element,"mount":k}));
+        }
+    }
+    let start = ::effect::instance_matrix([0.; 3], FLAME_TURN, [1.; 3]);
+    let start = Mat4::from_cols_array_2d(&start);
+    for (handle, own, k) in &ffx.flames {
+        let (Some(m), Some(i)) = (mounts.get(*k), fx.instance_mut(*handle)) else {
+            continue;
+        };
+        let turn = m.turn.map_or(Mat4::IDENTITY, |rate| {
+            Mat4::from_rotation_x(rate * f.tick as f32)
+        });
+        let base = ship * m.part * m.bone * turn * start;
+        let base = base.to_cols_array_2d();
+        i.world = ::effect::math::mul(&base, own);
+    }
 }
 
 /// FUN_140208cd0's effect: state 0 starts the row's element

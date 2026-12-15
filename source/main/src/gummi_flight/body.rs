@@ -37,6 +37,33 @@ pub(super) struct ShipBody {
     /// With its colour group, and whether it is mirrored.
     parts: Vec<(Transform, u8, bool, std::sync::Arc<PartModel>)>,
     holder: Option<Entity>,
+    /// The engines that carry a flame ([`flame`]).
+    pub(super) mounts: Vec<Mount>,
+}
+
+/// An engine's flame mount (FUN_14023eba0): the second flight effect
+/// file's element, the part's place on the ship and the bone it rides
+/// (both the exe's row-vector matrices, rows = axes, as glam columns),
+/// and the bone's own turn when it is the one that spins.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Mount {
+    pub(super) element: u16,
+    pub(super) part: Mat4,
+    pub(super) bone: Mat4,
+    pub(super) turn: Option<f32>,
+}
+
+/// gb::DECOGUMI_ENGINE's flame (FUN_14023eba0): objects 0x247, 0x248 and
+/// 0x249 start element 0, 1 and 2 of container DAT_140aea3e8
+/// (`60gb_effect.bar`'s second PAX, FUN_1401f0180) on bone 0, 0 and 5
+/// of their model.
+pub(super) fn flame(object: u16) -> Option<(u16, usize)> {
+    match object {
+        0x247 => Some((0, 0)),
+        0x248 => Some((1, 0)),
+        0x249 => Some((2, 5)),
+        _ => None,
+    }
 }
 
 /// A part's place on the ship as the body's holder sees it: the exe's
@@ -58,6 +85,8 @@ fn part_transform(m: &[[f32; 4]; 4]) -> Transform {
 /// group's (FUN_14052e420).
 pub(super) struct PartModel {
     meshes: Vec<PartMesh>,
+    /// The bind matrices of its bones (the exe's row-vector rows).
+    bones: Vec<Mat4>,
     /// What turns while the ship flies, and the meshes that turn with it
     /// (all of them for a whole-part spin).
     spin: Option<(Spin, Mat4, Vec<PartMesh>)>,
@@ -114,8 +143,8 @@ fn spin(object: u16) -> Option<Spin> {
         0x24a => bone(2, Axis::Y, MID),
         0x24b | 0x24c => bone(2, Axis::Y, SLOW),
         0x24e | 0x2b6 => bone(2, Axis::X, SLOW),
-        0x25b => whole(Axis::Z, 0.523_598_8),  // DAT_1405b50a0
-        0x26b => whole(Axis::Z, 0.052_359_88), // DAT_1405b22fc
+        0x25b => whole(Axis::Z, std::f32::consts::FRAC_PI_6), // DAT_1405b50a0
+        0x26b => whole(Axis::Z, 0.052_359_88),                // DAT_1405b22fc
         _ => None,
     }
 }
@@ -155,6 +184,16 @@ fn part_model(library: &mut Library, model: &str, turn: Option<Spin>) -> Option<
         .map(|p| p.map(f32::from_bits))
         .collect();
     let route = routes.first()?;
+    let bones = model
+        .poses
+        .first()
+        .map(|p| {
+            p.matrix_bits
+                .iter()
+                .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
+                .collect()
+        })
+        .unwrap_or_default();
     // The vertices the turned bone carries: its own and its children's
     // (the pose's parents precede their children).
     let rigid = model.skinning.rigid();
@@ -246,22 +285,31 @@ fn part_model(library: &mut Library, model: &str, turn: Option<Spin>) -> Option<
         (Some(t), Some((_, pivot))) if !turning.is_empty() => Some((t, pivot, turning)),
         _ => None,
     };
-    Some(PartModel { meshes, spin })
+    Some(PartModel {
+        meshes,
+        bones,
+        spin,
+    })
 }
 
 /// The parts' models (`50gumientry.bin`'s model name, `obj/<model>.mdlx`),
 /// each with where it sits on the ship and its colour group.
+#[allow(clippy::type_complexity)]
 fn part_models(
     library: &mut Library,
     parts: &[gummi::ship_model::Part],
-) -> Vec<(Transform, u8, bool, std::sync::Arc<PartModel>)> {
+) -> (
+    Vec<(Transform, u8, bool, std::sync::Arc<PartModel>)>,
+    Vec<Mount>,
+) {
     let Some(objects) = library
         .read("50gumientry.bin")
         .ok()
         .and_then(|b| data::objentry::read(&b).ok())
     else {
-        return Vec::new();
+        return Default::default();
     };
+    let mut mounts = Vec::new();
     let mut models: std::collections::HashMap<u16, Option<std::sync::Arc<PartModel>>> =
         std::collections::HashMap::new();
     let mut out = Vec::new();
@@ -300,6 +348,21 @@ fn part_models(
                 model.map(std::sync::Arc::new)
             })
             .clone();
+        if let (Some(model), Some((element, bone))) = (&model, flame(part.object))
+            && let Some(&bind) = model.bones.get(bone)
+        {
+            // The spin's bone turns under the flame too (FUN_14023eba0
+            // writes it back before the flame's test).
+            let turn = spin(part.object)
+                .filter(|s| s.bone == Some(bone) && matches!(s.axis, Axis::X))
+                .map(|s| s.rate);
+            mounts.push(Mount {
+                element,
+                part: Mat4::from_cols_array_2d(&part.matrix),
+                bone: bind,
+                turn,
+            });
+        }
         if let Some(model) = model {
             out.push((
                 part_transform(&part.matrix),
@@ -309,7 +372,7 @@ fn part_models(
             ));
         }
     }
-    out
+    (out, mounts)
 }
 
 /// Material `(clt, pxl)`'s picture: the pixel entry's 4-bit indices
@@ -362,7 +425,7 @@ pub(super) fn load(library: &mut Library, flown: Option<&[u8]>) -> Option<ShipBo
         })
         .collect();
     let parts = gummi::ship_model::parts(plan.0, &blocks).unwrap_or_default();
-    let drawn = part_models(library, &parts);
+    let (drawn, mounts) = part_models(library, &parts);
     eprintln!(
         "Gummi ship body: {} corners, {} strip corners, {} triangles, {} of {} parts drawn",
         body.positions.len(),
@@ -383,6 +446,7 @@ pub(super) fn load(library: &mut Library, flown: Option<&[u8]>) -> Option<ShipBo
         pictures,
         parts: drawn,
         holder: None,
+        mounts,
     })
 }
 
@@ -401,6 +465,24 @@ fn place(f: &Flight) -> Option<Transform> {
     let turn = Quat::from_axis_angle(z.normalize_or_zero(), -(f.ship.bank + f.ship.roll));
     let basis = Mat3::from_cols(turn * x, turn * y, turn * z);
     Some(Transform::from_matrix(Mat4::from_mat3(basis)).with_translation(to_scene(at)))
+}
+
+/// The ship's matrix in the engine's space (the effects'), as [`place`]
+/// puts the body in the scene: the rail frame's axes at the ship, turned
+/// by bank and roll about the forward axis (the scene's turn read back
+/// through `to_scene`, a half turn about x).
+pub(super) fn engine_place(f: &Flight) -> Option<Mat4> {
+    let frame = f.frame.as_ref()?;
+    let m = &frame.matrix;
+    let at = super::ship_place(f, frame);
+    let axis = |k: usize| Vec3::new(m[k][0], m[k][1], m[k][2]);
+    let turn = Mat3::from_axis_angle(axis(2).normalize_or_zero(), f.ship.bank + f.ship.roll);
+    Some(Mat4::from_cols(
+        (turn * axis(0)).extend(0.),
+        (turn * axis(1)).extend(0.),
+        (turn * axis(2)).extend(0.),
+        Vec3::from(at).extend(1.),
+    ))
 }
 
 /// Makes the body once (a part per material) and keeps it at the ship;
