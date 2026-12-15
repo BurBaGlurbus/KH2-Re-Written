@@ -2014,11 +2014,26 @@ impl World {
             if let Some(object) = me.as_deref_mut() {
                 self.shout_to(env, object, &shout);
             }
+            // The host's own object stays reachable to the others meanwhile,
+            // as while they tick (`held`): the acts a shout starts in made
+            // objects read their maker (F_TR050's F_TR150s at its
+            // `battle_start`).
+            let held = me.as_deref_mut().map(|object| {
+                let id = object.id;
+                self.held
+                    .push(Box::new(std::mem::replace(object, Object::bare(id))));
+                id
+            });
             for id in ids {
                 if let Some(mut object) = self.objects[id as usize].take() {
                     self.shout_to(env, &mut object, &shout);
                     self.objects[id as usize] = Some(object);
                 }
+            }
+            if let (Some(id), Some(object)) = (held, me.as_deref_mut())
+                && let Some(k) = self.held.iter().rposition(|o| o.id == id)
+            {
+                *object = *self.held.remove(k);
             }
         }
     }
