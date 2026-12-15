@@ -749,6 +749,41 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
     // The queued events, and those the land reaction may play.
     let mut scene_events = events.clone();
     scene_events.extend(objects::LAND_EVENTS.iter().map(|e| e.3));
+    // The widgets' models, read ahead on several threads (each with index
+    // handles of its own): the loop below reads each object's model the
+    // first time it meets the object, one after another, which was most of
+    // this step (T1320). The loop takes them in its own order, so an error
+    // stops it where it did.
+    let mut widget_reads: HashMap<u32, std::result::Result<_, String>> = {
+        let mut wanted: Vec<(u32, String)> = Vec::new();
+        for &id in &scene_events {
+            let Some(script) = ui.events.get(&(id as u16)) else {
+                continue;
+            };
+            for (_, object) in scene::widget_objects(script) {
+                if let Some(entry) = src.object(object)
+                    && !wanted.iter().any(|(o, _)| *o == object)
+                {
+                    wanted.push((
+                        object,
+                        String::from_utf8_lossy(&entry.model_name).into_owned(),
+                    ));
+                }
+            }
+        }
+        let read = visual::par::map_indexed(wanted.len(), |i| {
+            let read = Library::open(&source)
+                .ok()
+                .map(|mut l| read_model(&source, &mut l, &wanted[i].1).map_err(|e| e.to_string()));
+            Ok::<_, std::convert::Infallible>(read)
+        })
+        .unwrap_or_else(|never| match never {});
+        wanted
+            .into_iter()
+            .zip(read)
+            .filter_map(|((object, _), read)| Some((object, read?)))
+            .collect()
+    };
     for &id in &scene_events {
         let Some(script) = ui.events.get(&(id as u16)) else {
             continue;
@@ -783,8 +818,13 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
                 let model = match src.object(object) {
                     Some(entry) => {
                         let name = String::from_utf8_lossy(&entry.model_name).into_owned();
-                        let (model, failed) = read_model(&source, &mut library, &name)
-                            .map_err(|e| format!("obj/{name}.mdlx: {e}"))?;
+                        let (model, failed) = match widget_reads.remove(&object) {
+                            Some(read) => read,
+                            None => {
+                                read_model(&source, &mut library, &name).map_err(|e| e.to_string())
+                            }
+                        }
+                        .map_err(|e| format!("obj/{name}.mdlx: {e}"))?;
                         if let Some(reason) = failed {
                             untextured.push(serde_json::json!({"model": name, "reason": reason}));
                         }

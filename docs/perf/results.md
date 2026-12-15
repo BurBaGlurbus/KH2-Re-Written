@@ -339,3 +339,16 @@ Measured 2026-12-15, release builds of `main` `419b21d4` and of T1308 on it with
 | Twilight Town (tt05) | 142, 140 → 49, 48 | 31, 31 → 18, 18 | 51.6 → 9.7 | 10.5 |
 
 The GPU holds those images at a quarter of the size (Hollow Bastion's process GPU peak 629 → 533 MiB). Whole-load time and process CPU do not show the saving through the run-to-run spread. With it on, texels differ from the CPU decode by at most 2 of 255 on the scenery; off, the picture is the same as `419b21d4`'s to the pixel. See [the task record](../tasks/T1308-bc3-map-upload.md).
+
+## World map load on several threads (T1320)
+
+Measured 2026-12-15, release builds with `perf-diag` of `main` `e3889a76` and of T1320 on it, with the measuring timers only (not committed), 2560x1440, 60 FPS cap, plain settings, two runs each with `KH2_LOAD_TIMES=1`. The map objects are decoded on several threads and the landing widgets' models read ahead on several threads.
+
+| World map stage | Before (ms) | After (ms) |
+|---|---|---|
+| Map objects (BOB decode) | 1260, 1300 | 361, 382 |
+| Landing and scenes | 796, 793 | 323, 298 |
+| Decoded | 3470, 3377 | 1877, 2058 |
+| First frame after the hand-over | 3692, 3594 | 2170, 2362 |
+
+All 14 world map captures and the room captures checked (hb01, tt05, tt06) are the same to the pixel. Frames were not changed: at the 60 FPS cap the main thread works 3 to 4 ms and the render thread 4.7 to 5.9 ms of 16.7. See [the task record](../tasks/T1320-world-map-parallel-load.md), which also lists the experiments dropped and the GPU-block finding held for the owner.
