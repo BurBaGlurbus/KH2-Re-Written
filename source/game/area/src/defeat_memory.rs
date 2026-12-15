@@ -111,6 +111,13 @@ impl DefeatMemory {
         }
     }
 
+    /// `func_history_clear_enemy` (1:44, FUN_1403fe290 on DAT_142ae6680,
+    /// the current slot): the slot is emptied and loses its area (-1) and
+    /// stamp, so the enemies it held are made again.
+    pub fn clear_current(&mut self) {
+        self.slots[self.current] = Slot::default();
+    }
+
     /// FUN_1403f5cd0: take the serial off the list.
     pub fn remove(&mut self, serial: u16) {
         for s in self.slots[self.current].serials.iter_mut() {

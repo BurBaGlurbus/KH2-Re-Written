@@ -31,7 +31,9 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 144) => obj_serial,
         (1, 154) => secure_mode_start,
         (1, 178) => path_movement,
+        (1, 44) => history_clear_enemy,
         (1, 189) => history_mark,
+        (1, 291) => levelup_unit,
         (1, 190) => is_history_mark,
         (1, 208) => is_hover,
         (1, 239) => is_unit_active,
@@ -321,6 +323,26 @@ fn history_mark(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resul
     let id = ctx.sys_of_ai(m, args[0].value)?;
     let serial = ctx.object(id)?.sys.spawn_serial;
     ctx.world.history_marks.insert(serial);
+    Ok(())
+}
+
+/// 1:44 FUN_14042eca0, a jump to FUN_1403fe290: every unit of the area
+/// gets back its count of the enemies it made (+0x24 from +0x28), and the
+/// room's made list (DAT_142ae5e60's current slot) is emptied. The host does
+/// both on its area.
+fn history_clear_enemy(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Result<(), Fault> {
+    ctx.world.history_clears += 1;
+    Ok(())
+}
+
+/// 1:291 FUN_14042dc10: the object's unit (+0x9e8 of its sysobj), when it
+/// has one, levels up (FUN_1403ffe40, then FUN_1403fe320 with no zone
+/// object); the host does it on its area.
+fn levelup_unit(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    if let Some(unit) = ctx.object(id)?.sys.unit {
+        ctx.world.unit_level_ups.push(unit);
+    }
     Ok(())
 }
 

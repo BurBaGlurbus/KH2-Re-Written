@@ -29,7 +29,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 159) => bg_uvscroll_speed,
         (1, 200) => bg_collision_type,
         (1, 275) => recov_holylight,
-        (1, 291) => levelup_unit,
         (1, 322) => command_enable_item,
         (1, 334) => command_enable,
         (1, 349) => effect_kill_all,
@@ -91,7 +90,6 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 314) => camera_scope_target,
         (6, 0) => camera_shake,
         (1, 326) => bg_animation_speed,
-        (1, 44) => history_clear_enemy,
         (1, 354) => event_layer_off,
         (1, 356) => event_layer_on,
         (1, 91) => obj_star,
@@ -343,7 +341,6 @@ forward_traps! {
     bg_belt_conveyor = "bg_set_belt_conveyor", None, None, Some(0);
     bg_uvscroll_speed = "bg_set_uvscroll_speed", None, None, None;
     recov_holylight = "obj_recov_holylight", Some(0), None, None;
-    levelup_unit = "obj_levelup_unit", Some(0), None, None;
     command_enable_item = "command_enable_item", None, None, None;
     command_enable = "command_enable", None, None, None;
     effect_kill_all = "obj_effect_kill_all", Some(0), None, None;
@@ -372,7 +369,6 @@ forward_traps! {
     camera_scope_target = "camera_set_scope_target_pos", None, None, Some(0);
     camera_shake = "camera_shake", None, None, None;
     bg_animation_speed = "bg_set_animation_speed", None, None, None;
-    history_clear_enemy = "func_history_clear_enemy", None, None, None;
     event_layer_off = "event_layer_off", None, None, None;
     event_layer_on = "event_layer_on", None, None, None;
     obj_star = "obj_star", Some(0), None, None;

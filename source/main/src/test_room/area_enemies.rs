@@ -56,6 +56,10 @@ pub struct AreaEnemies {
     /// set, FUN_1403a4e80): the ordinary enemies each still has out (+0x24),
     /// and the point each placed one came from (+0x9e8).
     units: Vec<i32>,
+    /// Each unit's count of the ordinary enemies it made (+0x28): a make
+    /// raises it and sets the count still out to it (FUN_1403ff550,
+    /// FUN_1403ff780, FUN_1403ff510).
+    made: Vec<i32>,
     unit_of: std::collections::HashMap<u16, usize>,
     /// The counted serials whose actor has been made (a queued spawn is not
     /// down before it stood).
@@ -140,11 +144,19 @@ fn join_unit(state: &mut AreaEnemies, source: &AreaSource, s: &::area::Spawn) {
     {
         return;
     }
-    if state.units.len() <= s.point {
-        state.units.resize(s.point + 1, 0);
-    }
-    state.units[s.point] += 1;
+    made_one(state, s.point);
     state.unit_of.insert(s.entity.serial, s.point);
+}
+
+/// A unit counts one more made enemy: +0x28 rises and +0x24 takes it.
+fn made_one(state: &mut AreaEnemies, unit: usize) {
+    for v in [&mut state.units, &mut state.made] {
+        if v.len() <= unit {
+            v.resize(unit + 1, 0);
+        }
+    }
+    state.made[unit] += 1;
+    state.units[unit] = state.made[unit];
 }
 
 /// FUN_1403ff550 at the room's load: a group point's ordinary enemy (spawn
@@ -164,10 +176,7 @@ fn count_waiting(state: &mut AreaEnemies, source: &AreaSource, objects: &[::area
             {
                 continue;
             }
-            if state.units.len() <= unit {
-                state.units.resize(unit + 1, 0);
-            }
-            state.units[unit] += 1;
+            made_one(state, unit);
             state.unit_of.insert(e.serial, unit);
         }
     }
@@ -675,6 +684,7 @@ pub fn tick(
         state.listed.keep_only(|s| kept.contains(&s));
         state.listed.enter(here.1, keep);
         state.units = vec![0; area.current.state.objects.len()];
+        state.made = vec![0; area.current.state.objects.len()];
         // The scripts reach the units' walk paths through their objects.
         super::area_units::set_current(Some(super::area_units::AreaUnits::of_area(
             &area.current.state.objects,
@@ -983,6 +993,47 @@ pub fn tick(
                 "to":to,"authored_debug_placement":true,"close":true}),
             );
         }
+    }
+    // The scripts' `func_history_clear_enemy` and `obj_levelup_unit`.
+    let mut clears = 0;
+    let mut level_ups = Vec::new();
+    for a in gallery.actors.iter_mut() {
+        if let Some(enemy_battle::Brain::Script(s)) = a.battle.as_mut().map(|b| &mut b.brain) {
+            clears += s.take_history_clears();
+            level_ups.extend(s.take_unit_level_ups());
+        }
+    }
+    // FUN_1403fe290: each unit's count still out goes back to what it made,
+    // and the room's made list empties.
+    for _ in 0..clears {
+        state.units = state.made.clone();
+        state.listed.clear_current();
+        game.event(serde_json::json!({"event":"area_history_clear","tick":tick,
+            "units":&state.units}));
+    }
+    // FUN_14042dc10: the unit steps its wave and acts as its zone would
+    // (`::area::Area::level_up`).
+    for unit in level_ups {
+        let ar = &mut *area;
+        let request = {
+            let mut census = Census {
+                gallery: &gallery,
+                listed: &mut state.listed,
+                source: &ar.source,
+            };
+            ar.current.state.level_up(unit as usize, &mut census)
+        };
+        if let Some(::area::Request::Group { object } | ::area::Request::Stream { object }) =
+            request
+        {
+            ar.groups.push(object);
+        }
+        let o = ar.current.state.objects.get(unit as usize);
+        game.event(
+            serde_json::json!({"event":"area_level_up","tick":tick,"unit":unit,
+            "kind":o.map(|o| o.point.kind),"wave":o.map(|o| o.wave),
+            "request":request.is_some()}),
+        );
     }
     // The scripts' `unit_enable` / `unit_disable` (the eh22 dragon opens and
     // closes its gauge enemies' points 98.. this way) switch the points.

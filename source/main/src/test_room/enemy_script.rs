@@ -3301,6 +3301,14 @@ impl ScriptBrain {
     pub fn take_unit_requests(&mut self) -> Vec<(u32, bool)> {
         std::mem::take(&mut self.world.unit_requests)
     }
+    /// `obj_levelup_unit`: the units to level up, in order.
+    pub fn take_unit_level_ups(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.world.unit_level_ups)
+    }
+    /// `func_history_clear_enemy` calls since the last look.
+    pub fn take_history_clears(&mut self) -> u32 {
+        std::mem::take(&mut self.world.history_clears)
+    }
     /// Objects the script made of an entry `enemy_summon_entry` drew: each
     /// leaves this script's world (their entry, place and heading) to fight
     /// as an actor of its own.

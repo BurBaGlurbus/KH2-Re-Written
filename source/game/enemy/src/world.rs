@@ -1537,6 +1537,12 @@ pub struct World {
     /// (FUN_140431000 / FUN_140430ff0 clear or set bit 0 of the first
     /// spawn object whose point id matches, DAT_142ae8134 + 0x58 * i).
     pub unit_requests: Vec<(u32, bool)>,
+    /// `obj_levelup_unit` calls in order: the unit (+0x9e8, the spawn
+    /// object's index) of the calling object. The host steps the unit's
+    /// wave (`::area::Area::level_up`).
+    pub unit_level_ups: Vec<u32>,
+    /// `func_history_clear_enemy` calls since the host last looked.
+    pub history_clears: u32,
     /// Captures made so far (`obj_motion_capture` hands out the count).
     pub captures: i32,
     /// The C library's `rand()` state (the route start position and direction
@@ -1675,6 +1681,8 @@ impl Default for World {
             status: 0,
             command_cage: false,
             unit_requests: Vec::new(),
+            unit_level_ups: Vec::new(),
+            history_clears: 0,
             ring_counter: 0,
             crt_seed: 1,
             captures: 0,

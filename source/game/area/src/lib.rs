@@ -413,6 +413,50 @@ impl Area {
         }
     }
 
+    /// `obj_levelup_unit` (1:291, FUN_14042dc10) on the unit at `index`,
+    /// unless it is disabled (bit 0). FUN_1403ffe40: below 200 its wave
+    /// (+0x2c) steps on by one; reaching the header's end (+0x23, when not
+    /// 0) it goes back to the restart (+0x24), and each spawn-type-2 entity
+    /// whose required count is at least the restart, listed and not alive,
+    /// leaves the made list. Then FUN_1403fe320 acts for the unit with no
+    /// zone object: a group point (case 1) makes its group, a streaming
+    /// point (case 8) streams, both as their zones would ask.
+    /// [U] The other kinds' cases (3's signal, 6's pop-in, 10's rail) are
+    /// not built: `None` for them.
+    pub fn level_up(&mut self, index: usize, census: &mut dyn Census) -> Option<Request> {
+        let o = self.objects.get_mut(index)?;
+        if o.flags & 1 != 0 {
+            return None;
+        }
+        if o.wave < 200 {
+            o.wave += 1;
+            let (end, restart) = (o.point.header[0x23], o.point.header[0x24]);
+            if end != 0 && end <= o.wave {
+                for e in &o.point.entities {
+                    if e.spawn_type == 2
+                        && restart <= e.required_count
+                        && census.listed(e.serial)
+                        && !census.alive(e.serial)
+                    {
+                        census.forget(e.serial);
+                    }
+                }
+                o.wave = restart;
+            }
+        }
+        match o.point.kind {
+            2 => {
+                o.triggered = true;
+                Some(Request::Group { object: index })
+            }
+            9 => {
+                o.triggered = true;
+                Some(Request::Stream { object: index })
+            }
+            _ => None,
+        }
+    }
+
     /// FUN_1404000a0 for streaming point `index` (type 9), the player at
     /// `player`. The point's +0x1c float is its reach: an entity is near when
     /// the larger of its x and z distances from the player is within it.
