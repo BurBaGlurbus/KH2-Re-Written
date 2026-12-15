@@ -270,6 +270,78 @@ pub fn level_bank(bank: &[u8], n: usize) -> (&[u8], usize) {
     (bank, 0)
 }
 
+/// A map object's model and its far levels, from its type-4 `payload`, its
+/// texture `bank` (with the bank's archive offset) and its `motions`; `None`
+/// when its first level is rejected (the slot stays, aligned with the
+/// placement table). The messages say what was left out.
+fn bob(
+    i: usize,
+    payload: &[u8],
+    bank: Option<(Option<&[u8]>, usize)>,
+    motions: Option<&[u8]>,
+    replacements: &[data::replacement_payload::ReplacementSample],
+) -> (Option<Bob>, Vec<String>) {
+    let level = |n: usize| {
+        let bank_arg = bank.and_then(|(b, off): (Option<&[u8]>, usize)| {
+            b.map(|b| {
+                let (b, skip) = level_bank(b, n);
+                (b, off + skip, 0usize)
+            })
+        });
+        let mut model = model_inspection::model_from_payload(
+            level_payload(payload, n),
+            bank_arg,
+            replacements,
+        )?;
+        // (Region-sized remaster images are fitted to their pages as
+        // the textures are read: `InspectionTextures::fit_hd_regions`.)
+        model.merge_parts_by_texture();
+        let mut anims = Vec::new();
+        if let Some(bytes) = motions
+            && let Ok(inner) = bar::read_bar(bytes)
+        {
+            for m in inner
+                .entries
+                .iter()
+                .filter(|m| m.entry_type == 9 && m.size > 0)
+            {
+                let Some(raw) = bytes.get(m.offset as usize..m.offset as usize + m.size as usize)
+                else {
+                    continue;
+                };
+                if let Ok(motion) = motion::read_interpolated(raw)
+                    && let Ok(a) = build_anim(&model, motion)
+                {
+                    anims.push(a);
+                }
+            }
+        }
+        Ok::<_, std::io::Error>(Bob {
+            model,
+            anims,
+            far: Vec::new(),
+        })
+    };
+    let mut messages = Vec::new();
+    let mut bob = match level(0) {
+        Ok(bob) => bob,
+        Err(error) => {
+            messages.push(format!("Map object {i} rejected: {error}"));
+            return (None, messages);
+        }
+    };
+    for n in 1..level_count(payload) {
+        match level(n) {
+            Ok(far) => bob.far.push(far),
+            Err(error) => {
+                messages.push(format!("Map object {i} level {n} rejected: {error}"));
+                break;
+            }
+        }
+    }
+    (Some(bob), messages)
+}
+
 pub fn load(
     archive: &[u8],
     replacements: &[data::replacement_payload::ReplacementSample],
@@ -278,9 +350,9 @@ pub fn load(
     let slice = |e: &bar::BarEntry| -> Option<&[u8]> {
         archive.get(e.offset as usize..e.offset as usize + e.size as usize)
     };
-    let mut models = Vec::new();
     // The triples follow each other: 4, then 7 and 30 when present.
     let entries = &table.entries;
+    let mut triples = Vec::new();
     for (i, e) in entries.iter().enumerate() {
         if e.entry_type != 4 || e.name_bytes[..3] != *b"BOB" || e.size == 0 {
             continue;
@@ -302,67 +374,23 @@ pub fn load(
                 _ => {}
             }
         }
-        let level = |n: usize| {
-            let bank_arg = bank.and_then(|(b, off): (Option<&[u8]>, usize)| {
-                b.map(|b| {
-                    let (b, skip) = level_bank(b, n);
-                    (b, off + skip, 0usize)
-                })
-            });
-            let mut model = model_inspection::model_from_payload(
-                level_payload(payload, n),
-                bank_arg,
-                replacements,
-            )?;
-            // (Region-sized remaster images are fitted to their pages as
-            // the textures are read: `InspectionTextures::fit_hd_regions`.)
-            model.merge_parts_by_texture();
-            let mut anims = Vec::new();
-            if let Some(bytes) = motions
-                && let Ok(inner) = bar::read_bar(bytes)
-            {
-                for m in inner
-                    .entries
-                    .iter()
-                    .filter(|m| m.entry_type == 9 && m.size > 0)
-                {
-                    let Some(raw) =
-                        bytes.get(m.offset as usize..m.offset as usize + m.size as usize)
-                    else {
-                        continue;
-                    };
-                    if let Ok(motion) = motion::read_interpolated(raw)
-                        && let Ok(a) = build_anim(&model, motion)
-                    {
-                        anims.push(a);
-                    }
-                }
-            }
-            Ok::<_, std::io::Error>(Bob {
-                model,
-                anims,
-                far: Vec::new(),
-            })
-        };
-        let mut bob = match level(0) {
-            Ok(bob) => bob,
-            Err(error) => {
-                eprintln!("Map object {i} rejected: {error}");
-                // Keep indices aligned with the placement table.
-                models.push(None);
-                continue;
-            }
-        };
-        for n in 1..level_count(payload) {
-            match level(n) {
-                Ok(far) => bob.far.push(far),
-                Err(error) => {
-                    eprintln!("Map object {i} level {n} rejected: {error}");
-                    break;
-                }
-            }
+        triples.push((i, payload, bank, motions));
+    }
+    // Each map object decodes on its own (its model, textures and motions
+    // read nothing of another's), on several threads; the results and their
+    // messages come back in archive order, as the plain loop gave them. The
+    // world map's 1.3 s of map objects took most of its area load (T1320).
+    let decoded = crate::par::map_indexed(triples.len(), |t| {
+        let (i, payload, bank, motions) = triples[t];
+        Ok::<_, std::convert::Infallible>(bob(i, payload, bank, motions, replacements))
+    })
+    .unwrap_or_else(|never| match never {});
+    let mut models = Vec::new();
+    for (model, messages) in decoded {
+        for message in messages {
+            eprintln!("{message}");
         }
-        models.push(Some(bob));
+        models.push(model);
     }
     // Placement table: BAR type 21 'out' = {i32 dataOff, i32 dataSize}.
     let mut placements = Vec::new();
