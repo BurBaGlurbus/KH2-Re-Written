@@ -327,3 +327,15 @@ Measured 2026-11-27, release `perf-diag` builds of `main` `0dea111b` (before) an
 - Most of the commit a field scene holds beyond the heap is the GPU driver's mirror of the GPU allocator's blocks. Before, the allocator reserved up to 64 MiB a block and a third of what it reserved held nothing after a load (Twilight Town: 418 MiB in use, 604 reserved); with 4 to 8 MiB blocks it reserves 430 to 475 MiB there. The unused Bevy shadow maps were 40 MiB more.
 - The eight rooms an earlier all-room run found over 50 ms a frame (ca01, ca14, he01, hb24, hb26, hb27, nm00, tt37) all hold 60 FPS (median 16.67 ms) on `main` already, after GPU skinning.
 - Frame busy time, allocations a frame and hitches stay within the spread. A `perf-trace` run of Twilight Town puts the largest stalls left at the start (a 2 s blocking wait for the blit pipeline behind the queued pipelines, window surfaces), the working-set trim (70 to 190 ms), and first-tick reads in an area (capture clips, the tutorial's ARD, a first sound decode); see [the task record](../tasks/T1066-gpu-memory-and-thrown-away-work.md).
+
+## Compressed map images, opt-in (T1308)
+
+Measured 2026-12-15, release builds of `main` `419b21d4` and of T1308 on it with a timing line round `room::hd_textures` (not committed), 2560x1440, 60 FPS cap, two alternating runs each with `KH2RW_BC3_MAPS` unset and `=1`, each area's map then sky. Decode CPU is the work summed over the threads; wall is the step's own time.
+
+| Area | Decode CPU off → on (ms) | Step wall off → on (ms) | RGBA kept off → on (MiB) | BC3 kept on (MiB) |
+|---|---|---|---|---|
+| Hollow Bastion (hb01) | 227, 233 → 33, 33 | 39, 44 → 7.5, 8.4 | 112.5 → 0.8 | 27.9 |
+| Pride Lands (lk05) | 253, 263 → 74, 72 | 64, 58 → 35, 33 | 119.0 → 11.7 | 26.8 |
+| Twilight Town (tt05) | 142, 140 → 49, 48 | 31, 31 → 18, 18 | 51.6 → 9.7 | 10.5 |
+
+The GPU holds those images at a quarter of the size (Hollow Bastion's process GPU peak 629 → 533 MiB). Whole-load time and process CPU do not show the saving through the run-to-run spread. With it on, texels differ from the CPU decode by at most 2 of 255 on the scenery; off, the picture is the same as `419b21d4`'s to the pixel. See [the task record](../tasks/T1308-bc3-map-upload.md).

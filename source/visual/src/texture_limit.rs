@@ -6,11 +6,32 @@
 //! an image longer than the device allows is halved until it fits.
 use bevy::prelude::*;
 use bevy::render::{RenderApp, renderer::RenderDevice};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// The device's `max_texture_dimension_2d`; 0 until the render device is
 /// known, which reads as wgpu's default.
 static MAX_SIDE: AtomicU32 = AtomicU32::new(0);
+
+/// Whether the device has `TEXTURE_COMPRESSION_BC`; false until known.
+static BC: AtomicBool = AtomicBool::new(false);
+
+/// Opt-in, off by default: `KH2RW_BC3_MAPS=1` uploads the map HD images
+/// that are whole BC3 chains as the file's blocks, decoded by the GPU,
+/// instead of decoding them to RGBA here (`room::bc3_region_image`). Less
+/// CPU work at load and a quarter of the GPU memory for those images, but
+/// the GPU's BC3 decoder may round texels differently from the CPU decode,
+/// so the picture is not guaranteed the same. A device without BC texture
+/// compression falls back to the CPU decode at upload.
+/// [rewrite design: not the exe's upload path]
+pub fn compressed_maps() -> bool {
+    crate::env::var("KH2RW_BC3_MAPS") == Some("1")
+}
+
+/// Whether the render device has `TEXTURE_COMPRESSION_BC` (false until it
+/// is known).
+pub fn device_bc() -> bool {
+    BC.load(Ordering::Relaxed)
+}
 
 /// wgpu's default 2D texture limit, used before the device is known.
 pub const DEFAULT_SIDE: u32 = 8192;
@@ -36,6 +57,13 @@ impl Plugin for TextureLimitPlugin {
         {
             let side = device.limits().max_texture_dimension_2d;
             MAX_SIDE.store(side, Ordering::Relaxed);
+            let bc = device
+                .features()
+                .contains(bevy::render::render_resource::WgpuFeatures::TEXTURE_COMPRESSION_BC);
+            BC.store(bc, Ordering::Relaxed);
+            if crate::env::var("KH2RW_BC3_MAPS") == Some("1") {
+                eprintln!("{}", serde_json::json!({"event":"bc3_maps","device_bc":bc}));
+            }
             eprintln!(
                 "{}",
                 serde_json::json!({"event":"texture_limit","max_texture_dimension_2d":side})

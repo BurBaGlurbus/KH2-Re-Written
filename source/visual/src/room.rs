@@ -31,6 +31,11 @@ pub struct Room {
     /// the DDS file's own chain, or box-filtered from the full level when
     /// the file's chain is not one this reader decodes. Empty without HD.
     pub hd_mips: Vec<Vec<Vec<u8>>>,
+    /// Per texture (same order), the HD image kept as its file's BC3
+    /// blocks for the opt-in compressed upload
+    /// (`texture_limit::compressed_maps`); `hd` is then None for it. All
+    /// None by default.
+    pub hd_bc3: Vec<Option<Bc3Image>>,
     /// Per chunk, the background group bit of its DOCT group (FUN_140186380
     /// entry byte +1), or `NO_GROUP` for models without a DOCT (sky).
     pub chunk_bits: Vec<u8>,
@@ -597,7 +602,7 @@ pub fn load_room_archive(
                 );
             }
         }
-        let (hd, hd_mips) = hd_textures(
+        let (hd, hd_mips, hd_bc3) = hd_textures(
             bank,
             entry.offset as usize,
             &textures,
@@ -618,6 +623,7 @@ pub fn load_room_archive(
             textures,
             hd,
             hd_mips,
+            hd_bc3,
             chunk_bits,
             regions,
             uv_scroll,
@@ -664,11 +670,12 @@ fn hd_textures(
     textures: &[DecodedTexture],
     regions: &std::collections::HashMap<usize, EnvRegion>,
     replacements: &[ReplacementSample],
-) -> (Vec<Option<DecodedTexture>>, Vec<Vec<Vec<u8>>>) {
+) -> HdTextures {
     let none = || {
         (
             textures.iter().map(|_| None).collect::<Vec<_>>(),
             textures.iter().map(|_| Vec::new()).collect(),
+            textures.iter().map(|_| None).collect(),
         )
     };
     // The replacements of this bank's bytes.
@@ -707,23 +714,30 @@ fn hd_textures(
                 .find(|r| r.metadata.ordinal == ordinal)
         })
         .collect();
+    let compressed = crate::texture_limit::compressed_maps();
     let decoded = crate::par::map_indexed(textures.len(), |i| {
         let t = &textures[i];
         let Some(r) = chosen[i] else {
             return Ok::<_, ()>(None);
         };
-        let Some((width, height, mut levels)) = mip_levels(r) else {
-            return Ok(None);
-        };
-        let pixels_rgba = levels.remove(0);
         // The image is the environment's region (its CLAMP crop), at the
         // original size or a whole multiple of it.
         let [.., cw, ch] = regions
             .get(&t.environment_ordinal)
             .map_or([0, 0, t.width, t.height], |r| r.crop);
-        let k = width / cw.max(1);
-        let whole = k >= 1 && width == cw * k && height == ch * k;
-        Ok(whole.then(|| {
+        let whole = |width: u32, height: u32| {
+            let k = width / cw.max(1);
+            k >= 1 && width == cw * k && height == ch * k
+        };
+        // Opt-in: the file's BC3 blocks as they are, decoded by the GPU.
+        if compressed && let Some(blocks) = bc3_blocks(r) {
+            return Ok(whole(blocks.width, blocks.height).then_some(HdImage::Blocks(blocks)));
+        }
+        let Some((width, height, mut levels)) = mip_levels(r) else {
+            return Ok(None);
+        };
+        let pixels_rgba = levels.remove(0);
+        Ok(whole(width, height).then(|| {
             let texture = DecodedTexture {
                 environment_ordinal: t.environment_ordinal,
                 width,
@@ -734,19 +748,82 @@ fn hd_textures(
                 clut_rgba: Vec::new(),
                 pixels_rgba,
             };
-            (texture, levels)
+            HdImage::Pixels(texture, levels)
         }))
     });
     match decoded {
-        Ok(images) => images
-            .into_iter()
-            .map(|d| match d {
-                Some((t, mips)) => (Some(t), mips),
-                None => (None, Vec::new()),
-            })
-            .unzip(),
+        Ok(images) => {
+            let (mut hd, mut mips, mut blocks) = (Vec::new(), Vec::new(), Vec::new());
+            for d in images {
+                let (t, m, b) = match d {
+                    Some(HdImage::Pixels(t, m)) => (Some(t), m, None),
+                    Some(HdImage::Blocks(b)) => (None, Vec::new(), Some(b)),
+                    None => (None, Vec::new(), None),
+                };
+                hd.push(t);
+                mips.push(m);
+                blocks.push(b);
+            }
+            (hd, mips, blocks)
+        }
         Err(()) => none(),
     }
+}
+
+/// Per texture: the decoded HD image, its smaller levels, and the image
+/// kept as BC3 blocks (`Room::hd`, `hd_mips`, `hd_bc3`).
+type HdTextures = (
+    Vec<Option<DecodedTexture>>,
+    Vec<Vec<Vec<u8>>>,
+    Vec<Option<Bc3Image>>,
+);
+
+/// One environment's HD image as `hd_textures` hands it on.
+enum HdImage {
+    /// Decoded here: the full-size image and its smaller levels.
+    Pixels(DecodedTexture, Vec<Vec<u8>>),
+    /// Kept as the file's BC3 blocks (`compressed_maps`).
+    Blocks(Bc3Image),
+}
+
+/// A map HD image kept as its DDS file (a whole DXT5 / BC3 chain), for the
+/// opt-in compressed upload (`bc3_region_image`).
+/// [rewrite design: the GPU's BC3 decoder can round texels differently from
+/// `data::hd_image`'s CPU decode, so this is off unless asked for]
+pub struct Bc3Image {
+    pub width: u32,
+    pub height: u32,
+    /// Mip levels, full size first, down to 1 x 1.
+    pub levels: u32,
+    /// The replacement's bytes as read and its declared length.
+    pub file: Vec<u8>,
+    pub declared_length: usize,
+    /// Where the blocks of every level lie in `file`: each level in turn,
+    /// 16 bytes a 4 x 4 block (a level under 4 a side is one block).
+    pub blocks: std::ops::Range<usize>,
+}
+
+/// `r` kept as it is when it is a whole BC3 chain a GPU takes as it is: a
+/// full size of whole 4 x 4 blocks with smaller levels. Anything else
+/// (plain-pixel files, single levels, odd sizes) is decoded as before.
+/// Whether this device takes it is decided when it is uploaded, so a load
+/// gives the same result whenever the device appears.
+fn bc3_blocks(r: &ReplacementSample) -> Option<Bc3Image> {
+    let length = r.metadata.declared_decompressed_length as usize;
+    let layout = data::hd_image::read_bc3_mip_layout(&r.bytes, length).ok()?;
+    let (first, last) = (layout.levels.first()?, layout.levels.last()?);
+    if layout.levels.len() < 2 || !first.width.is_multiple_of(4) || !first.height.is_multiple_of(4)
+    {
+        return None;
+    }
+    Some(Bc3Image {
+        width: first.width,
+        height: first.height,
+        levels: layout.levels.len() as u32,
+        file: r.bytes.clone(),
+        declared_length: length,
+        blocks: first.encoded_offset..last.encoded_offset + last.encoded_length,
+    })
 }
 
 /// Every mip level of a replacement, full size first. The installed map
@@ -856,6 +933,39 @@ pub fn mipped_region_image(
     image.data = Some(chain);
     image.sampler = map_sampler(wrap);
     images.add(image)
+}
+
+/// `mipped_region_image` for a map image kept as BC3 blocks
+/// (`compressed_maps`): the GPU decodes the blocks, on the same map
+/// sampler, and they live only on the GPU. A device without BC texture
+/// compression, or one the image is too large for, gets the CPU decode and
+/// `mipped_region_image` as with the setting off.
+pub fn bc3_region_image(
+    image: &Bc3Image,
+    wrap: [bool; 2],
+    images: &mut Assets<Image>,
+) -> Handle<Image> {
+    let side = crate::texture_limit::max_side();
+    if (!crate::texture_limit::device_bc() || image.width > side || image.height > side)
+        && let Ok(chain) = data::hd_image::decode_bc3_mip_chain(&image.file, image.declared_length)
+    {
+        let levels: Vec<&[u8]> = chain.levels_rgba.iter().map(Vec::as_slice).collect();
+        return mipped_region_image(image.width, image.height, &levels, wrap, images);
+    }
+    let mut out = Image::new_uninit(
+        Extent3d {
+            width: image.width,
+            height: image.height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        TextureFormat::Bc3RgbaUnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    out.texture_descriptor.mip_level_count = image.levels;
+    out.data = Some(image.file[image.blocks.clone()].to_vec());
+    out.sampler = map_sampler(wrap);
+    images.add(out)
 }
 
 pub fn upload(texture: &DecodedTexture, images: &mut Assets<Image>) -> Handle<Image> {

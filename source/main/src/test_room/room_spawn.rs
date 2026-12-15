@@ -594,6 +594,11 @@ pub fn spawn_room(
                     .get(i)
                     .and_then(Option::as_ref)
                     .filter(|_| !animated);
+                // Opt-in (`texture_limit::compressed_maps`): the image as
+                // its file's BC3 blocks, on the same sampler.
+                if !animated && let Some(b) = part.hd_bc3.get(i).and_then(Option::as_ref) {
+                    return visual::room::bc3_region_image(b, r.wrap, images);
+                }
                 // The HD image keeps its mip chain on the exe's
                 // anisotropic map sampler (`visual::room::map_sampler`).
                 // (Borrowed: the levels are copied once, into the upload.)
