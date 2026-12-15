@@ -522,6 +522,8 @@ pub struct GunSpec {
     /// Each block's direction in the part's space (the exe's row vectors,
     /// before the field turns them).
     pub directions: Vec<[f32; 3]>,
+    /// Each block's place from the part's (only the missile guns' differ).
+    pub offsets: Vec<[f32; 3]>,
     /// The burst: ticks between shots and shots a press.
     pub burst: (f32, u8),
     /// FUN_1401f2610: the most a shot tips at random from its way
@@ -533,6 +535,24 @@ impl GunSpec {
     pub fn bomb(&self) -> bool {
         matches!(self.kind, 0x49..=0x4b)
     }
+
+    pub fn missile(&self) -> bool {
+        matches!(self.kind, 0x47 | 0x48)
+    }
+}
+
+/// The missile guns' bursts (FUN_1401f2620): 0x1f9 one every 40 ticks
+/// (DAT_1405b53a4), 0x1fa one every 60 (DAT_140623bd4).
+pub const MISSILE_BURST: (f32, u8) = (40., 1);
+pub const BIG_MISSILE_BURST: (f32, u8) = (60., 1);
+
+/// FUN_1402031d0: each missile gun block waits this much more than the
+/// ship's last one of its kind before its first shot (FUN_1401f2680 sets
+/// the reload; DAT_140af059c steps by DAT_140623b18 for kind 0x47,
+/// DAT_140af05e8 by DAT_140623b90 for 0x48; both start at 0,
+/// FUN_140202750).
+pub fn missile_stagger(kind: u8) -> f32 {
+    if kind == 0x47 { 2. } else { 4. }
 }
 
 /// The bomb guns' bursts (FUN_1401f2620): 0x1f3 two shots 14 ticks apart
@@ -553,9 +573,15 @@ pub const BIG_BOMB_BURST: (f32, u8) = (36., 1);
 ///   9 as kind 0x49, tipped up to 5 degrees at random; 0x1f4 record 10 as
 ///   0x4a; 0x1f5 record 11 as 0x4b.
 ///
-/// The missile guns 0x1f9/0x1fa are not built here.
+/// - The missile guns (gb::GUN, FUN_1402031d0; FUN_140219c80 turns the
+///   lock-on on): 0x1f9 fires record 12 as kind 0x47 from two blocks, one
+///   at the part turned 30 degrees about Y (DAT_1405b50a0), one 10 to -X
+///   (DAT_140623c88) turned -30 (DAT_1405b50c4); 0x1fa record 13 as 0x48
+///   from four, 10 to +X (DAT_140623bb4) turned 60 and 20 degrees
+///   (DAT_1405b50a4, DAT_1405b22ec), 10 to -X turned -20 and -60
+///   (DAT_1405b22f0, DAT_1405b50c8).
 pub fn gun_blocks(object: u16) -> Option<GunSpec> {
-    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4, FRAC_PI_6};
     const AHEAD: [f32; 3] = [0., 0., -1.];
     let ten = 0.174_532_92_f32; // DAT_1405b2300
     let around = |first: [f32; 3], step: f32, count: usize| {
@@ -582,17 +608,40 @@ pub fn gun_blocks(object: u16) -> Option<GunSpec> {
         0x1f3 => (0x49, 9, vec![AHEAD]),
         0x1f4 => (0x4a, 10, vec![AHEAD]),
         0x1f5 => (0x4b, 11, vec![AHEAD]),
+        0x1f9 => (
+            0x47,
+            12,
+            vec![turn_y(AHEAD, FRAC_PI_6), turn_y(AHEAD, -FRAC_PI_6)],
+        ),
+        0x1fa => (
+            0x48,
+            13,
+            vec![
+                turn_y(AHEAD, FRAC_PI_3),
+                turn_y(AHEAD, 0.349_065_84),
+                turn_y(AHEAD, -0.349_065_84),
+                turn_y(AHEAD, -FRAC_PI_3),
+            ],
+        ),
         _ => return None,
+    };
+    let offsets = match object {
+        0x1f9 => vec![[0.; 3], [-10., 0., 0.]],
+        0x1fa => vec![[10., 0., 0.], [10., 0., 0.], [-10., 0., 0.], [-10., 0., 0.]],
+        _ => vec![[0.; 3]; directions.len()],
     };
     let (burst, spread) = match object {
         0x1f3 => (BOMB_BURST, 5.),
         0x1f4 | 0x1f5 => (BIG_BOMB_BURST, 0.),
+        0x1f9 => (MISSILE_BURST, 0.),
+        0x1fa => (BIG_MISSILE_BURST, 0.),
         _ => (BASIC_BURST, 0.),
     };
     Some(GunSpec {
         kind,
         missile,
         directions,
+        offsets,
         burst,
         spread,
     })
@@ -643,6 +692,162 @@ pub enum BombState {
     /// FUN_140218be0) and goes with no blast.
     Fading,
     Done,
+}
+
+/// The lock-on's reach (DAT_140623c18): an enemy farther from the ship
+/// (its +0x468) is neither taken nor kept (FUN_140219900, FUN_140219470).
+pub const LOCK_REACH: f32 = 2000.;
+/// FUN_140219900 takes the enemy nearest the ship on the screen, closer
+/// than this squared (DAT_1405b59f8; the screen in the exe's 1/16-pixel
+/// units of a 512 by 416 frame, DAT_1405b59f0/f4).
+pub const LOCK_SCREEN_SQ: f32 = 40000.;
+/// FUN_140219470: once the lock-on takes a new enemy it waits this many
+/// ticks before taking another (DAT_140623bb4).
+pub const LOCK_WAIT: f32 = 10.;
+
+/// A missile gun's shot (gb::PLAYER_SEARCHING, made by FUN_140219210), in
+/// the rail's space (records 12 and 13 are rail-local).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Missile {
+    pub position: [f32; 3],
+    pub direction: [f32; 3],
+    /// +0x74 and +0x50: the speed and its growth a tick.
+    pub speed: f32,
+    pub accel: f32,
+    /// +0x78: the ticks left; +0x7c the alpha (1, then the life / 16 over
+    /// the last 16 ticks, DAT_140623bc4 and DAT_1405a9c9c).
+    pub life: f32,
+    pub alpha: f32,
+    /// +0x58: the reach it hits its target within.
+    pub touch: f32,
+    pub damage: i32,
+    /// +0xa0: the most it turns a tick (radians; record +0x20 in degrees,
+    /// FUN_14021a250), growing by record +0x24 degrees a tick.
+    pub turn: f32,
+    pub turn_growth: f32,
+    /// +0xa8 / +0xac: with no target it heads for a point circling 1000
+    /// around the place 2000 ahead of the field; the circle's angle and
+    /// its step a tick.
+    pub angle: f32,
+    pub spin: f32,
+    pub kind: u8,
+    pub serial: u32,
+}
+
+impl Missile {
+    /// FUN_140219210 and FUN_14023e060 from the muzzle and a unit
+    /// direction: the circle's angle at random within a half turn either
+    /// way (DAT_140623ba4, DAT_140623b78), its step 2 to 5 degrees a tick
+    /// (DAT_1405a9cb8, DAT_140623b18), the other way round half the time
+    /// (DAT_140623a4c, DAT_140623c48), each on the shared random number.
+    pub fn new(
+        muzzle: [f32; 3],
+        direction: [f32; 3],
+        m: &MissileParam,
+        damage: i32,
+        kind: u8,
+        lcg: &mut u32,
+    ) -> Self {
+        const UNIT: f32 = 2.328_306_4e-10; // DAT_1405b4d30
+        let mut random = || lcg_next(lcg) as f32 * UNIT;
+        let angle = random() * std::f32::consts::TAU - std::f32::consts::PI;
+        let mut spin = (random() * 3. + 2.).to_radians();
+        if random() < 0.5 {
+            spin = -spin;
+        }
+        Missile {
+            position: muzzle,
+            direction,
+            speed: m.speed,
+            accel: m.accel,
+            life: m.life,
+            alpha: 1.,
+            touch: m.size,
+            damage,
+            turn: m.p0.to_radians(),
+            turn_growth: m.p1.to_radians(),
+            angle,
+            spin,
+            kind,
+            serial: 0,
+        }
+    }
+
+    /// FUN_140219c90: with a `target` the missile heads for it (kind 0x47
+    /// straight at it, flag 0x1000 being set by FUN_14023e060; 0x48
+    /// turning at most `turn`); with none, for the point `ahead`
+    /// (FUN_1401e9830 + 2000 along the field's `forward`) plus the field's
+    /// `up` times 1000 turned `angle` about `forward` (FUN_140217e00),
+    /// the angle stepping on. Then it moves, speeds up and ages. False once
+    /// its life is over.
+    pub fn tick(
+        &mut self,
+        target: Option<[f32; 3]>,
+        ahead: [f32; 3],
+        forward: [f32; 3],
+        up: [f32; 3],
+        dt: f32,
+    ) -> bool {
+        let aim = match target {
+            Some(t) => t,
+            None => {
+                let r = rotate_about(forward, self.angle, up.map(|v| v * 1000.));
+                self.angle = wrap_angle(self.angle + dt * self.spin);
+                std::array::from_fn(|k| ahead[k] + forward[k] * 2000. + r[k])
+            }
+        };
+        let way: [f32; 3] = std::array::from_fn(|k| aim[k] - self.position[k]);
+        self.direction = if target.is_some() && self.kind == 0x47 {
+            let l = (way[0] * way[0] + way[1] * way[1] + way[2] * way[2]).sqrt();
+            if l > 0. {
+                way.map(|v| v / l)
+            } else {
+                self.direction
+            }
+        } else {
+            crate::treasure::turn_toward(self.direction, way, self.turn * dt)
+        };
+        self.turn += self.turn_growth * dt;
+        for k in 0..3 {
+            self.position[k] += self.direction[k] * self.speed * dt;
+        }
+        self.speed += self.accel * dt;
+        self.life -= dt;
+        if self.life <= 16. {
+            self.alpha = self.life * 0.0625;
+        }
+        self.life >= 0.
+    }
+}
+
+/// FUN_140217e00's turn of `v` by `angle` about the unit `axis` (the exe's
+/// row vectors).
+fn rotate_about(axis: [f32; 3], angle: f32, v: [f32; 3]) -> [f32; 3] {
+    let l = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+    if l == 0. {
+        return v;
+    }
+    let [x, y, z] = axis.map(|a| a / l);
+    let (s, c) = angle.sin_cos();
+    let t = 1. - c;
+    let m = [
+        [x * x * t + c, x * y * t + s * z, x * z * t - s * y],
+        [x * y * t - s * z, y * y * t + c, y * z * t + s * x],
+        [x * z * t + s * y, y * z * t - s * x, z * z * t + c],
+    ];
+    std::array::from_fn(|k| v[0] * m[0][k] + v[1] * m[1][k] + v[2] * m[2][k])
+}
+
+/// FUN_1403b6f20: an angle kept within a half turn either way.
+fn wrap_angle(a: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    let mut a = a % TAU;
+    if a > PI {
+        a -= TAU;
+    } else if a < -PI {
+        a += TAU;
+    }
+    a
 }
 
 /// A bomb gun's shot (gb::PLAYER_BOMB, made by FUN_140218630).

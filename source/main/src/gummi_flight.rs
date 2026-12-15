@@ -119,6 +119,8 @@ const SHOT_SOUND: u32 = 0xf369d;
 /// A bomb (FUN_140218630): FUN_1401f6290's 0xf36a0, se997 #24, at its
 /// muzzle.
 const BOMB_SOUND: u32 = 0xf36a0;
+/// A missile's launch (FUN_140219210 -> FUN_1401f62c0).
+const MISSILE_SOUND: u32 = 0xf369f;
 /// The enemies' guns' shots by record (kinds 0x21..0x25, FUN_1401f0c50):
 /// FUN_14021e660 -> FUN_1401f6250 #201, FUN_14021f410 -> FUN_1401f6230
 /// #204, FUN_140220060 (gb::ENEMY_BOMB) -> FUN_1401f6200 #203,
@@ -253,6 +255,16 @@ struct Flight {
     /// started this tick (kind, world place) for the effects.
     bombs: Vec<gummi::ship::Bomb>,
     bomb_blasts: Vec<(u8, [f32; 3])>,
+    /// The missile guns' shots in flight (rail space), and their hits this
+    /// tick (kind, the enemy only hurt, world place) for the effects.
+    missiles: Vec<gummi::ship::Missile>,
+    missile_hits: Vec<(u8, bool, [f32; 3])>,
+    /// The lock-on (FUN_140219470): on with a missile gun (DAT_140af8014),
+    /// its target (DAT_140af8070, the flight's enemy index) and the ticks
+    /// before it may take another (DAT_140af8078).
+    lock_on: bool,
+    lock: Option<usize>,
+    lock_wait: f32,
     /// The game's shared random number (DAT_140783ca0).
     lcg: u32,
     shots_fired: u32,
@@ -458,6 +470,10 @@ impl GunBlock {
     fn bomb(&self) -> bool {
         matches!(self.kind, 0x49..=0x4b)
     }
+
+    fn missile_gun(&self) -> bool {
+        matches!(self.kind, 0x47 | 0x48)
+    }
 }
 
 /// The ship's gun blocks: each single, spread or bomb gun part's
@@ -479,6 +495,8 @@ fn gun_blocks(
         spread: spec.spread,
     };
     let mut out = Vec::new();
+    // FUN_1402031d0's waits before each missile block's first shot.
+    let mut stagger = [0f32; 2];
     for &(object, place) in guns {
         let Some(spec) = gummi::ship::gun_blocks(object) else {
             continue;
@@ -487,8 +505,16 @@ fn gun_blocks(
             .iter()
             .find(|d| d.kind == i32::from(object))
             .map_or(BASIC_GUN_DAMAGE, |d| i32::from(d.stats[1]));
-        for &direction in &spec.directions {
-            out.push(block(place, direction, &spec, damage));
+        for (&direction, offset) in spec.directions.iter().zip(&spec.offsets) {
+            let at = std::array::from_fn(|k| place[k] + offset[k]);
+            let mut b = block(at, direction, &spec, damage);
+            if spec.missile() {
+                let n = usize::from(spec.kind == 0x48);
+                b.gun.reload = stagger[n];
+                b.gun.reload_left = stagger[n];
+                stagger[n] += gummi::ship::missile_stagger(spec.kind);
+            }
+            out.push(b);
         }
     }
     if out.is_empty() {
@@ -838,6 +864,19 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             }
             continue;
         }
+        if g.missile_gun() {
+            // FUN_1401f0c50 -> FUN_140219210.
+            for _ in 0..fired {
+                let mut missile =
+                    gummi::ship::Missile::new(muzzle, d, &m, g.damage, g.kind, &mut f.lcg);
+                f.shot_serial += 1;
+                missile.serial = f.shot_serial;
+                f.missiles.push(missile);
+                f.shots_fired += 1;
+                f.sounds.push(MISSILE_SOUND);
+            }
+            continue;
+        }
         for _ in 0..fired {
             let mut shot = Shot::new(muzzle, d, &m, g.damage);
             shot.kind = g.kind;
@@ -1036,6 +1075,45 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     // The shots against the enemies (stage space); a shot that strikes one
     // is spent [I].
     let mut hits = Vec::new();
+    if f.lock_on {
+        lock_on(f, &frame);
+    }
+    {
+        // FUN_14023d160 for each missile: one touching the lock-on's target
+        // hurts it (FUN_14021a000; no other enemy, and none with no
+        // target) and is spent [I: the exe lets it live on for record
+        // +0x20 ticks, harmless]; then FUN_140219c90 steers, moves and
+        // ages it. [I] The field's place (FUN_1401e9830) is the rail
+        // frame's origin.
+        let target = f.lock.and_then(|i| {
+            f.script
+                .enemies
+                .get(i)
+                .map(|e| (i, from_frame(&frame.matrix, e.position)))
+        });
+        let forward = f.field.to_rail([0., 0., 1.]);
+        let up = f.field.to_rail([0., 1., 0.]);
+        let Flight {
+            missiles,
+            missile_hits,
+            script,
+            ..
+        } = &mut *f;
+        missiles.retain_mut(|m| {
+            if let Some((i, _)) = target {
+                let at = in_frame(&frame.matrix, m.position);
+                if let Some(destroyed) = script.shot_at(i, at, m.touch, m.damage) {
+                    hits.push((i, destroyed));
+                    // FUN_14021a290 plays nothing for a kill (result 1).
+                    if !destroyed {
+                        missile_hits.push((m.kind, true, at));
+                    }
+                    return false;
+                }
+            }
+            m.tick(target.map(|t| t.1), [0.; 3], forward, up, 1.)
+        });
+    }
     {
         let Flight {
             shots,
@@ -1061,9 +1139,9 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         // FUN_14023d160 for each bomb: a flying one touching an enemy
         // starts its blast (and its effect, FUN_140218d90); a blasting one
         // hurts every enemy in reach (FUN_140218900, FUN_140214190: the
-        // attack times the tick, ·1 [U: the ship's ability factor,
-        // FUN_1401ffb20]); then it moves and ages (FUN_14023d010). [I] The
-        // map collision (FUN_140171160 type 0xf) is not tested.
+        // attack times the tick and the ship's factor); then it moves and
+        // ages (FUN_14023d010). [I] The map collision (FUN_140171160 type
+        // 0xf) is not tested.
         for b in bombs.iter_mut() {
             let at = in_frame(&frame.matrix, b.position);
             match b.state {
@@ -1703,6 +1781,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             g.damage = (factor * g.damage as f32) as i32;
         }
     }
+    // FUN_140219c80: a missile gun turns the lock-on on.
+    let lock_on = guns.iter().any(|g| g.missile_gun());
     eprintln!(
         "Gummi ship guns: {:?}",
         guns.iter()
@@ -1815,6 +1895,11 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 shots: Vec::new(),
                 bombs: Vec::new(),
                 bomb_blasts: Vec::new(),
+                missiles: Vec::new(),
+                missile_hits: Vec::new(),
+                lock_on,
+                lock: None,
+                lock_wait: 0.,
                 lcg: 0,
                 shots_fired: 0,
                 script,
@@ -2091,6 +2176,89 @@ fn enemy_programs(
 /// the field.
 fn ship_local(f: &Flight) -> [f32; 3] {
     f.field.to_rail(f.ship.offset)
+}
+
+/// FUN_1401abdc0 through the flight's view: `p`'s place on the screen in
+/// the exe's units (1/16 pixel of a 512-wide frame [I: the rewrite's view
+/// scaled to that frame]); `None` behind the eye.
+fn screen(view: &gummi::rail::View, p: [f32; 3]) -> Option<[f32; 2]> {
+    let sub = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|k| a[k] - b[k]) };
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let unit = |a: [f32; 3]| {
+        let l = dot(a, a).sqrt();
+        if l > 0. { a.map(|v| v / l) } else { a }
+    };
+    let forward = unit(sub(view.look, view.eye));
+    let right = unit(cross(forward, view.up));
+    let up = cross(right, forward);
+    let v = sub(p, view.eye);
+    let z = dot(v, forward);
+    if z <= 0. {
+        return None;
+    }
+    let focal = 256. * 16. / (view.fov * 0.5).tan();
+    Some([dot(v, right) / z * focal, dot(v, up) / z * focal])
+}
+
+/// FUN_140219470's lock-on for a ship with a missile gun. Every
+/// [`gummi::ship::LOCK_WAIT`] ticks it may take the enemy nearest the ship
+/// on the screen (FUN_140219900: living, within
+/// [`gummi::ship::LOCK_REACH`] of the ship, within
+/// [`gummi::ship::LOCK_SCREEN_SQ`]); it lets its target go once that dies,
+/// leaves the reach or the screen. [I] The ship's +0x140c bit 9, which
+/// would keep a target, is taken as clear; FUN_1401e7b10's test of the
+/// enemy's lock shape is taken as passed. [Not built] The reticle sprite
+/// (FUN_1401f3460 layout 5, sequence 9).
+fn lock_on(f: &mut Flight, frame: &gummi::rail::Frame) {
+    use gummi::ship::{LOCK_REACH, LOCK_SCREEN_SQ, LOCK_WAIT};
+    let Some(view) = f.view else {
+        return;
+    };
+    let ship = ship_place(f, frame);
+    let near = |e: &gummi::enemy::Enemy| {
+        let d: f32 = (0..3).map(|k| (e.position[k] - ship[k]).powi(2)).sum();
+        !e.destroyed() && !e.gone && d.sqrt() <= LOCK_REACH
+    };
+    f.lock_wait = (f.lock_wait - 1.).max(0.);
+    if f.lock_wait <= 0. {
+        let pick = screen(&view, ship).and_then(|s| {
+            f.script
+                .enemies
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| near(e))
+                .filter_map(|(i, e)| {
+                    let p = screen(&view, e.position)?;
+                    Some((i, (p[0] - s[0]).powi(2) + (p[1] - s[1]).powi(2)))
+                })
+                .filter(|(_, d)| *d < LOCK_SCREEN_SQ)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(i, _)| i)
+        });
+        if pick != f.lock {
+            f.lock = pick;
+            f.lock_wait = LOCK_WAIT;
+            let tick = f.tick;
+            f.log
+                .push(serde_json::json!({"event":"gummi_lock","tick":tick,"enemy":pick}));
+        }
+    }
+    if let Some(i) = f.lock
+        && !f
+            .script
+            .enemies
+            .get(i)
+            .is_some_and(|e| near(e) && screen(&view, e.position).is_some())
+    {
+        f.lock = None;
+    }
 }
 
 /// The ship's place in stage space.

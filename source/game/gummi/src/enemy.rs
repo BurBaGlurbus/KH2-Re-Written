@@ -336,6 +336,25 @@ impl Script {
         out
     }
 
+    /// Enemy `i` taking a shot within `radius` (times its scale) of `at`,
+    /// as a missile hits only the lock-on's target (FUN_14021a000):
+    /// whether it was destroyed; `None` out of reach, destroyed or gone.
+    pub fn shot_at(&mut self, i: usize, at: [f32; 3], radius: f32, damage: i32) -> Option<bool> {
+        let e = self.enemies.get_mut(i)?;
+        if e.destroyed() || e.gone {
+            return None;
+        }
+        let d: f32 = (0..3).map(|k| (e.position[k] - at[k]).powi(2)).sum();
+        if d.sqrt() > radius * e.scale.max(0.1) {
+            return None;
+        }
+        let destroyed = e.hit(damage);
+        if destroyed {
+            self.destroyed += 1;
+        }
+        Some(destroyed)
+    }
+
     pub fn shot(&mut self, at: [f32; 3], radius: f32, damage: i32) -> Option<(usize, bool)> {
         let (i, e) = self.enemies.iter_mut().enumerate().find(|(_, e)| {
             !e.destroyed() && !e.gone && {

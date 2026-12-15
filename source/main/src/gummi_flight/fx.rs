@@ -112,6 +112,27 @@ fn bomb_bit(kind: u8) -> u64 {
     }
 }
 
+/// The missiles' own elements (FUN_14023e270: category 0x1_0000_0000 and
+/// the kind's bit, turned to the missile's way as it starts
+/// (FUN_140218330) and given the rail's list (FUN_1401f0160); drawn at 2
+/// for kind 0x47, 1 for 0x48, FUN_14021a440) under `MISSILE_HANDLES` + the
+/// missile's number; a hit that hurts (FUN_14021a290, result 2) starts
+/// category 0x4_0000_0000 at 2, one that does not (result 3)
+/// 0x20_0000_0000 at 1, under `MISSILE_HIT_HANDLES` + n.
+const MISSILE_HANDLES: u64 = 0x8_0000_0000;
+const MISSILE_HIT_HANDLES: u64 = 0x9_0000_0000;
+const MISSILE_HURT_CATEGORY: u64 = 0x4_0000_0000;
+const MISSILE_SPENT_CATEGORY: u64 = 0x20_0000_0000;
+
+/// FUN_1401efea0's bit for a missile kind.
+fn missile_bit(kind: u8) -> u64 {
+    match kind {
+        0x47 => 0x400,
+        0x48 => 0x800,
+        _ => 0,
+    }
+}
+
 /// FUN_1401efea0's bit for a player shot kind (0x40..0x43).
 fn player_bit(kind: u8) -> u64 {
     match kind {
@@ -173,6 +194,10 @@ pub struct FlightFx {
     bombs: Vec<u32>,
     bomb_listed: Vec<u32>,
     blasts: u64,
+    /// The missiles whose element runs (their numbers and their turn at
+    /// the start), and the hit effects started so far.
+    missiles: Vec<(u32, [f32; 3])>,
+    missile_hits: u64,
 }
 
 /// An element of the container by category (FUN_1402c6730).
@@ -426,6 +451,7 @@ fn player_shots(
         i.user.points = ffx.sparks.clone();
     }
     bombs(f, fx, ffx, step, matrix, &pax);
+    missiles(f, fx, ffx, step, matrix, &pax);
     // FUN_1401f1110 also starts each fire's flash, the kind's element of
     // category 0x2_0000_0000 (element 0, program 239); it is given no point
     // list (FUN_1402bebf0 hands the draw none), so it draws nothing.
@@ -517,6 +543,70 @@ fn bombs(
         fx.start(handle, pax, Start::Object { actor: 0, id }, none, step);
         if let Some(i) = fx.instance_mut(handle) {
             i.world = ::effect::instance_matrix(at, [0.; 3], [BLAST_SCALE; 3]);
+        }
+    }
+}
+
+/// The missiles' elements and their hit effects (`MISSILE_HANDLES`).
+/// [I] The alpha FUN_14021a150 writes over a missile's last 16 ticks is not
+/// passed on.
+fn missiles(
+    f: &mut Flight,
+    fx: &mut Effects,
+    ffx: &mut FlightFx,
+    step: &mut Step,
+    matrix: &gummi::rail::Matrix,
+    pax: &Arc<Pax>,
+) {
+    let none = |_: usize, _: i16| None;
+    let world_way = |d: [f32; 3]| -> [f32; 3] {
+        std::array::from_fn(|k| d[0] * matrix[0][k] + d[1] * matrix[1][k] + d[2] * matrix[2][k])
+    };
+    let live: Vec<(u32, u8, [f32; 3], [f32; 3])> = f
+        .missiles
+        .iter()
+        .map(|m| (m.serial, m.kind, m.position, m.direction))
+        .collect();
+    for &(n, _) in &ffx.missiles {
+        if !live.iter().any(|&(m, ..)| m == n) {
+            fx.stop(MISSILE_HANDLES + u64::from(n), step);
+        }
+    }
+    ffx.missiles
+        .retain(|(n, _)| live.iter().any(|&(m, ..)| m == *n));
+    for (n, kind, p, d) in live {
+        let handle = MISSILE_HANDLES + u64::from(n);
+        let turn = match ffx.missiles.iter().find(|t| t.0 == n) {
+            Some(&(_, turn)) => turn,
+            None => {
+                let turn = turn_to(world_way(d));
+                ffx.missiles.push((n, turn));
+                if let Some(id) = element_id(pax, SHOT_CATEGORY | missile_bit(kind)) {
+                    fx.start(handle, pax, Start::Object { actor: 0, id }, none, step);
+                }
+                turn
+            }
+        };
+        if let Some(i) = fx.instance_mut(handle) {
+            let scale = if kind == 0x47 { 2. } else { 1. };
+            i.world = ::effect::instance_matrix(in_frame(matrix, p), turn, [scale; 3]);
+            i.user.segments = rail_list(matrix);
+        }
+    }
+    for (kind, hurt, at) in std::mem::take(&mut f.missile_hits) {
+        let (category, scale) = if hurt {
+            (MISSILE_HURT_CATEGORY, 2.)
+        } else {
+            (MISSILE_SPENT_CATEGORY, 1.)
+        };
+        let Some(id) = element_id(pax, category | missile_bit(kind)) else {
+            continue;
+        };
+        ffx.missile_hits += 1;
+        let handle = MISSILE_HIT_HANDLES + ffx.missile_hits;
+        fx.start(handle, pax, Start::Object { actor: 0, id }, none, step);
+        if let Some(i) = fx.instance_mut(handle) {
+            i.world = ::effect::instance_matrix(at, [0.; 3], [scale; 3]);
         }
     }
 }
