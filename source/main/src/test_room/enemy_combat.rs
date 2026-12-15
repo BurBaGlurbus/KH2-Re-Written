@@ -399,6 +399,7 @@ impl EnemyCombat {
             // Town's wrapping gun, which Sora stands in (`nm_gun`).
             [] if bones == 0
                 || super::nm_gun::is_gun(entry.object_id)
+                || super::carpet_room::is_field_carpet(entry.object_id)
                 || (matches!(object.object_type, 8 | 13 | 23)
                     && super::enemy_battle::field_gimmick(&entry.model_name)) =>
             {

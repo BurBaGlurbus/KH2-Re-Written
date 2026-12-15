@@ -1282,6 +1282,19 @@ fn register_cameras(source: &ProbeSource, model: &str, entry: u32) {
     }
 }
 
+/// [Rewrite] The program of an object the game runs without one (the field
+/// carpet): its name, no work, the usual stack and temporaries, and an
+/// empty trigger table, so OBJ_INIT and MAIN are absent and it runs nothing.
+fn no_program(model: &str) -> Vec<u8> {
+    let mut p = vec![0u8; 36];
+    let name = model.trim_end_matches('\0').to_ascii_lowercase();
+    let n = name.len().min(15);
+    p[..n].copy_from_slice(&name.as_bytes()[..n]);
+    p[20..24].copy_from_slice(&0x200u32.to_le_bytes());
+    p[24..28].copy_from_slice(&0x100u32.to_le_bytes());
+    p
+}
+
 pub fn script_payload(source: &ProbeSource, model: &str) -> Result<Vec<u8>, String> {
     // The archive is read once for the source (`enemy_prepare`).
     let bytes = super::enemy_prepare::read(source, &format!("obj/{model}.mdlx"))?;
@@ -1370,7 +1383,10 @@ impl ScriptBrain {
         spawner: Option<Box<dyn enemy::world::Spawner>>,
         adopted: Option<Box<Object>>,
     ) -> Result<Self, String> {
-        let mut payload = script_payload(source, model)?;
+        let mut payload = match script_payload(source, model) {
+            Err(_) if super::carpet_room::is_field_carpet(setup.entry_id) => no_program(model),
+            p => p?,
+        };
         // A made enemy's own object (`data::enemy_pattern::Made`): its
         // pattern in its own copy of the script, the model's file left as
         // it is. A pattern the script cannot take is said and left out.
@@ -3239,6 +3255,10 @@ impl ScriptBrain {
     /// space).
     pub fn set_position(&mut self, p: Vec3) {
         self.object.sys.position = p;
+    }
+    /// A grab carries the object (`obj_attach`, +0x6a0).
+    pub fn attached(&self) -> bool {
+        self.object.sys.attached.is_some()
     }
     /// A summon's limit deck while it is up: Chicken Little's (mode 5) or
     /// Stitch's (mode 4), (command, selector) rows.

@@ -1016,6 +1016,7 @@ const FALLBACK_SHEET: u16 = 0x45;
 pub fn supported(e: &Entry) -> bool {
     matches!(e.object_type, 3 | 4 | 12 | 21)
         || super::nm_gun::is_gun(e.object_id)
+        || super::carpet_room::is_field_carpet(e.object_id)
         || (matches!(e.object_type, 8 | 9 | 13 | 23)
             && (fight_objects() || field_gimmick(&e.model_name)))
 }

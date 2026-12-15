@@ -324,6 +324,14 @@ pub fn tick(
 const ESCAPE_CARPET: u32 = 0x5ea;
 const FIELD_CARPET: u32 = 0x168;
 
+/// The field carpet object (`N_AL010_BTL`, objentry 0x168): it has no
+/// script of its own and no collision table, yet it is an object of the
+/// room the bosses' scripts find (`obj_search_by_entry` 360), grab
+/// (`obj_attach`) and set back in its idle mode (6:62).
+pub fn is_field_carpet(object_id: u32) -> bool {
+    object_id == FIELD_CARPET
+}
+
 /// A drawn carpet model, with the objentry it shows.
 #[derive(Component)]
 pub struct CarpetPart(u32);
@@ -400,6 +408,21 @@ pub fn present(
         (Some((FIELD_CARPET, at, _)), Some(k)) => {
             let yaw = game.sora.player.yaw;
             let a = &mut gallery.actors[k];
+            // As an object of the room: mode 0x13 holds it unless a grab
+            // carries it (`obj_attach`, physics mode 3), and the battle
+            // places the drawn actor from it.
+            if let Some(super::enemy_battle::Brain::Script(s)) =
+                a.battle.as_mut().map(|b| &mut b.brain)
+            {
+                if !s.attached() {
+                    s.set_position(at.to_array());
+                    s.set_yaw(yaw);
+                }
+                for (_, _, mut visibility) in &mut parts {
+                    *visibility = Visibility::Hidden;
+                }
+                return;
+            }
             a.position = at;
             a.yaw = yaw;
             a.looping = true;
