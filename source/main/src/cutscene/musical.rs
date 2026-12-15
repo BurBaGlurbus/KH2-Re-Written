@@ -24,6 +24,8 @@ use event::musical::{self as rules, Button, Live, Note, Outcome, Song};
 use visual::controller::button;
 use visual::sprite_player::{Id, Sprites, Text};
 
+mod score_hud;
+
 /// The layout's sequence and image.
 const SEQ: usize = 0;
 const IMAGE: usize = 0;
@@ -113,6 +115,8 @@ pub(super) struct Musical {
     /// New presses since the last note step: Square, Triangle, decide.
     pressed: [bool; 3],
     held: u16,
+    /// The song's score HUD (FUN_1402d9d50).
+    hud: Option<score_hud::ScoreHud>,
 }
 
 impl Musical {
@@ -170,10 +174,17 @@ impl Musical {
         }
         pending.sort_by_key(|n| n.0.spawn);
         seeks.sort();
+        let song = Song::new((number - 900) as u8, beat?);
+        let mut sprites = Sprites::default();
+        // Built once the event's head program has run: here, at its start.
+        let hud = layout
+            .as_ref()
+            .and_then(|l| l.layout.sequences.get(SEQ))
+            .and_then(|seq| score_hud::ScoreHud::new(&mut sprites, seq, &song));
         Some(Self {
             layout,
             art_sheet: None,
-            song: Song::new((number - 900) as u8, beat?),
+            song,
             pending,
             live: Vec::new(),
             seeks,
@@ -181,10 +192,11 @@ impl Musical {
             raise_at,
             ended: false,
             result: None,
-            sprites: Sprites::default(),
+            sprites,
             last_frame: -1,
             pressed: [false; 3],
             held: 0,
+            hud,
         })
     }
 
@@ -246,6 +258,9 @@ impl Musical {
             .and_then(|l| l.layout.sequences.get(SEQ))
         {
             self.sprites.update(seq);
+            if let Some(hud) = self.hud.as_mut() {
+                hud.update(&mut self.sprites, seq, &self.song);
+            }
         }
         (sounds, jump)
     }
