@@ -593,8 +593,15 @@ pub fn tick(
     mut boards: ResMut<super::skateboard_room::Boards>,
     mut pooh: ResMut<super::pooh_room::PoohLink>,
     mut minigames: ResMut<super::minigame_room::MinigameLink>,
+    targeting: Option<Res<super::enemy_target::Targeting>>,
 ) {
     let tick = game.tick;
+    // The actor the target holder (Sora's +0xdc8 record) holds a TARGET
+    // point of, automatic or locked.
+    let held = match targeting.as_deref().and_then(|t| t.holder.target) {
+        Some(super::enemy_target::TargetId::Gallery(actor, _)) => Some(actor),
+        _ => None,
+    };
     let mut gallery = gallery;
     let actors: &mut [GalleryActor] = match gallery.as_mut() {
         Some(g) => &mut g.actors,
@@ -1076,6 +1083,7 @@ pub fn tick(
                 &mut boards,
                 &mut pooh,
                 &mut minigames,
+                held,
             );
         }
         Some(rc::Press::Refused) => {
@@ -1141,6 +1149,7 @@ pub fn tick(
                 &mut boards,
                 &mut pooh,
                 &mut minigames,
+                held,
             );
         }
     }
@@ -1619,6 +1628,7 @@ fn carry_out(
     boards: &mut super::skateboard_room::Boards,
     pooh: &mut super::pooh_room::PoohLink,
     minigames: &mut super::minigame_room::MinigameLink,
+    held: Option<u64>,
 ) {
     // FUN_140415500: Mickey's own commands.
     if c.target.owner == super::mickey::OWNER {
@@ -1650,15 +1660,14 @@ fn carry_out(
             // tested his windows (FUN_1403b6950). FUN_1401b15f0, which takes
             // a request only in a command window, is the party members'
             // update (+0xe18 flags), not his.
-            // Camera 3's object: the target of Sora's +0xdc8 record, the
-            // one his Retaliating Slash turns to (FUN_1403d6d50), here the
-            // actor whose TARGET point is the one selected.
-            let selected = game.target_state.selected_target.and_then(|at| {
-                actors.iter().find_map(|a| {
-                    let t = a.battle.as_ref()?.pose.targets.first()?;
-                    (t.centre.distance(Vec3::from_array(at)) < 1.).then_some(a.id)
-                })
-            });
+            // Camera 3's object: the target of Sora's +0xdc8 record. His
+            // constructor (FUN_1403a7a40) points +0xdc8 at the field
+            // command's target holder (DAT_142a11208 = FIELD_COMMAND +
+            // 0xbe8, updated by FUN_1403dd280 from FUN_1403fd690), whose
+            // automatic and manual states FUN_1403dcd70 keeps: the room's
+            // target holder (`enemy_target`). Its +4 is the object whose
+            // TARGET point is held: the holder's actor.
+            let selected = held.filter(|&id| actors.iter().any(|a| a.id == id));
             if let Some(k) = actors
                 .iter()
                 .position(|a| a.id as u32 == c.target.owner && a.battle.is_some())
@@ -1683,7 +1692,8 @@ fn carry_out(
                 // the +0xdc8 record's target (Dragoon's and B_EX130's Jump)
                 // when there is one. [U] The exe makes this call for every
                 // command FUN_1403d6fc0 runs; the room only for these.
-                match row.map(|r| r.camera) {
+                let camera = row.map(|r| r.camera);
+                match camera {
                     Some(1) => {
                         game.target_state.camera_watch =
                             Some(super::boss::Watch::Actor(c.target.owner as u64));
@@ -1722,8 +1732,10 @@ fn carry_out(
                 lend(&mut battle.brain, after, true);
                 let action = format!("{:?}", game.sora.player.action);
                 let frame = game.sora.player.frame;
+                let watch = format!("{:?}", game.target_state.camera_watch);
                 game.event(serde_json::json!({"event":"reaction_executed","tick":tick,
-                    "command":c.command,"owner":c.target.owner,"sora_action":action,"sora_frame":frame}));
+                    "command":c.command,"owner":c.target.owner,"sora_action":action,"sora_frame":frame,
+                    "camera":camera,"watch":watch}));
             }
         }
         // FUN_1403a8b10 case 0x37: the save point's menu (FUN_1403a5650(7),
