@@ -89,6 +89,20 @@ pub fn world_name(world: u8) -> &'static str {
         .unwrap_or("?")
 }
 
+/// `AreaSource::fork`'s copy before its indexes are open.
+pub struct UnopenedFork {
+    source: Arc<ProbeSource>,
+    make: Box<dyn FnOnce(Library) -> AreaSource + Send>,
+}
+
+impl UnopenedFork {
+    /// Opens the six indexes (`Library::open`) and makes the fork.
+    pub fn open(self) -> Result<AreaSource> {
+        let library = Library::open(&self.source)?;
+        Ok((self.make)(library))
+    }
+}
+
 /// The installed files an area needs, opened once per session.
 pub struct AreaSource {
     source: Arc<ProbeSource>,

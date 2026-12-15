@@ -389,8 +389,11 @@ pub fn area_captures(
             .collect();
         exits.sort_unstable();
         exits.dedup();
-        if let (false, Ok(mut fork)) = (exits.is_empty(), area.source.fork()) {
+        if !exits.is_empty() {
+            // (The fork's indexes open on this thread, not the door's frame.)
+            let fork = area.source.fork();
             std::thread::spawn(move || {
+                let Ok(mut fork) = fork.open() else { return };
                 let objects: Vec<u32> = exits
                     .iter()
                     .filter_map(|&a| fork.area_objects(here.0, a).ok())

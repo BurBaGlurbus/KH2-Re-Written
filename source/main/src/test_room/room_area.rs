@@ -292,8 +292,10 @@ pub fn area_held(area: Option<Res<AreaRes>>, game: Res<Game>) -> bool {
     !game.versus && field_held(area.as_deref())
 }
 
-/// The decoded area, the fork that decoded it and the decode time (ms).
-pub type AreaJob = Result<(LoadedRoom, LoadedArea, AreaSource, f64), String>;
+/// The decoded area, the fork that decoded it and the decode time (ms);
+/// None when the worker could not open the indexes (the area then loads
+/// in place, as when no worker starts).
+pub type AreaJob = Result<Option<(LoadedRoom, LoadedArea, AreaSource, f64)>, String>;
 
 /// Starts decoding an area on a worker thread with a fork of the source.
 pub fn start_area_job(
@@ -309,23 +311,32 @@ pub fn start_area_job_with(
     (world, area, entrance): (u8, u8, u8),
     programs: [i16; 3],
 ) -> Option<std::thread::JoinHandle<AreaJob>> {
-    let mut fork = match source.fork() {
-        Ok(fork) => fork,
-        Err(e) => {
-            eprintln!("Area {world}/{area}: background load unavailable ({e}); loading in place.");
-            return None;
-        }
-    };
+    // The state is copied here; the indexes open on the worker.
+    let fork = source.fork();
     std::thread::Builder::new()
         .name("area load".into())
         .spawn(move || {
+            let mut fork = match fork.open() {
+                Ok(fork) => fork,
+                Err(e) => {
+                    eprintln!(
+                        "Area {world}/{area}: background load unavailable ({e}); loading in place."
+                    );
+                    return Ok(None);
+                }
+            };
             let started = Instant::now();
             let (room, loaded) = fork
                 .load(world, area, entrance, programs)
                 .map_err(|e| e.to_string())?;
             // Its enemies are read with it (`enemy_prepare`).
             enemy_prepare::area_loaded((loaded.world, loaded.area), &loaded.state);
-            Ok((room, loaded, fork, started.elapsed().as_secs_f64() * 1e3))
+            Ok(Some((
+                room,
+                loaded,
+                fork,
+                started.elapsed().as_secs_f64() * 1e3,
+            )))
         })
         .ok()
 }
@@ -743,14 +754,14 @@ pub fn area_transition(params: AreaTransitionParams) {
     let started = Instant::now();
     let mut worker_ms = None;
     let loaded = match job.map(|j| j.join()) {
-        Some(Ok(Ok((room, next, fork, ms)))) => {
+        Some(Ok(Ok(Some((room, next, fork, ms))))) => {
             area.source.adopt(fork);
             worker_ms = Some(ms);
             Ok((room, next))
         }
         Some(Ok(Err(e))) => Err(e.into()),
         Some(Err(_)) => Err("area load thread panicked".into()),
-        None => area.source.load(world, number, entrance, [-1; 3]),
+        Some(Ok(Ok(None))) | None => area.source.load(world, number, entrance, [-1; 3]),
     };
     let (room, mut next) = match loaded {
         Ok(loaded) => loaded,

@@ -191,31 +191,55 @@ impl AreaSource {
     /// A copy that loads the next area off the main thread: its own open
     /// indexes and the same story, random and music state. `adopt` takes
     /// the copy's state back once its load is done.
-    pub fn fork(&self) -> Result<Self> {
-        Ok(Self {
+    ///
+    /// The state is copied now; the indexes are opened by
+    /// `UnopenedFork::open` on the thread that loads with it (each open
+    /// reads and checks an index file, which a door's frame should not
+    /// wait for).
+    pub fn fork(&self) -> UnopenedFork {
+        let source = Arc::clone(&self.source);
+        let progress = self.progress.clone();
+        let objects = self.objects.clone();
+        let object_index = self.object_index.clone();
+        let kind_index = self.kind_index.clone();
+        let kind_programs = self.kind_programs.clone();
+        let treasures = self.treasures.clone();
+        let pieces = self.pieces.clone();
+        let kind_base = self.kind_base + self.kinds.len();
+        let rng = self.rng;
+        let arif = self.arif.clone();
+        let last_pair = self.last_pair;
+        let language = self.language;
+        let commands = self.commands.clone();
+        let program_areas = self.program_areas.clone();
+        let members = self.members.clone();
+        UnopenedFork {
             source: Arc::clone(&self.source),
-            library: Library::open(&self.source)?,
-            progress: self.progress.clone(),
-            objects: self.objects.clone(),
-            object_index: self.object_index.clone(),
-            kinds: Vec::new(),
-            kind_index: self.kind_index.clone(),
-            kind_programs: self.kind_programs.clone(),
-            treasures: self.treasures.clone(),
-            pieces: self.pieces.clone(),
-            kind_base: self.kind_base + self.kinds.len(),
-            rng: self.rng,
-            place_names: HashMap::new(),
-            rooms: Vec::new(),
-            arif: self.arif.clone(),
-            last_pair: self.last_pair,
-            unknown_place: Vec::new(),
-            reasons: HashMap::new(),
-            language: self.language,
-            commands: self.commands.clone(),
-            program_areas: self.program_areas.clone(),
-            members: self.members.clone(),
-        })
+            make: Box::new(move |library| Self {
+                source,
+                library,
+                progress,
+                objects,
+                object_index,
+                kinds: Vec::new(),
+                kind_index,
+                kind_programs,
+                treasures,
+                pieces,
+                kind_base,
+                rng,
+                place_names: HashMap::new(),
+                rooms: Vec::new(),
+                arif,
+                last_pair,
+                unknown_place: Vec::new(),
+                reasons: HashMap::new(),
+                language,
+                commands,
+                program_areas,
+                members,
+            }),
+        }
     }
 
     /// Takes back a fork's state after it loaded an area: the townsperson
