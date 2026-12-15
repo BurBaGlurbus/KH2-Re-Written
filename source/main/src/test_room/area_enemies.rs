@@ -914,6 +914,10 @@ pub fn tick(
         && tick.is_multiple_of(TOUR_CLOSE_TICKS)
         && super::room_camera::tour_ride().is_none()
         && visual::env::var("KH2RW_TOUR_LEAD").is_none()
+        // Not while a captor plays its motion on him: B_EX170's Facedown
+        // (561) runs him up the skyscraper from the origin, and a move
+        // mid-capture threw him off it.
+        && !super::boss::is_capture_clip(game.sora.player.motion_id(&game.clips))
     {
         let sora = Vec3::from_array(game.sora.player.position);
         let fighting = || {
