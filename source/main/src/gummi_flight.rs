@@ -210,6 +210,9 @@ struct Flight {
     /// muzzle) for the effects.
     shot_serial: u32,
     flashes: Vec<(u8, [f32; 3])>,
+    /// Where the ship's shots hit this tick (world), for their sparks
+    /// (FUN_1402233f0).
+    spark_hits: Vec<[f32; 3]>,
     /// The scripts' random generator (DAT_1407535c0).
     rng: enemy::world::Lcg,
     /// Sound requests (`bank * 1000 + id`) of this tick, played after it.
@@ -435,6 +438,9 @@ struct GunBlock {
     missile: Option<MissileParam>,
     damage: i32,
     gun: Gun,
+    /// The shots' kind (0x40..0x43, FUN_140203330's), which picks their
+    /// pool's look.
+    kind: u8,
 }
 
 /// The ship's gun blocks: each single or spread gun part's
@@ -446,16 +452,17 @@ fn gun_blocks(
     missiles: Option<&[u8]>,
     deco: &[gummi::blueprint::Deco],
 ) -> Vec<GunBlock> {
-    let block = |place, direction, missile, damage| GunBlock {
+    let block = |place, direction, kind, missile, damage| GunBlock {
         place,
         direction,
         missile: missiles.and_then(|b| MissileParam::read(b, missile)),
         damage,
         gun: Gun::burst(gummi::ship::BASIC_BURST.0, gummi::ship::BASIC_BURST.1),
+        kind,
     };
     let mut out = Vec::new();
     for &(object, place) in guns {
-        let Some((missile, directions)) = gummi::ship::gun_blocks(object) else {
+        let Some((kind, missile, directions)) = gummi::ship::gun_blocks(object) else {
             continue;
         };
         let damage = deco
@@ -463,13 +470,14 @@ fn gun_blocks(
             .find(|d| d.kind == i32::from(object))
             .map_or(BASIC_GUN_DAMAGE, |d| i32::from(d.stats[1]));
         for direction in directions {
-            out.push(block(place, direction, missile, damage));
+            out.push(block(place, direction, kind, missile, damage));
         }
     }
     if out.is_empty() {
         out.push(block(
             [0.; 3],
             [0., 0., -1.],
+            0x41,
             BASIC_GUN_MISSILE,
             BASIC_GUN_DAMAGE,
         ));
@@ -788,20 +796,21 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         .collect();
     for g in &mut f.guns {
         let fired = g.gun.tick(1.);
+        // FUN_1401f1b20 with block flag 0x100 (FUN_140202bd0 sets it on
+        // a main ship's blocks): the muzzle is the part's place, the
+        // direction the block's own turned by the field and reversed
+        // (FUN_1401e9200, FUN_14013fcc0 by -1). [I] The ship's bank and
+        // roll are left out, as for the body's place.
+        let muzzle: [f32; 3] = std::array::from_fn(|k| ship[k] + g.place[k]);
+        let d = field.to_rail(g.direction);
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
+        let d = d.map(|v| -v / len);
         let Some(m) = g.missile else {
             continue;
         };
         for _ in 0..fired {
-            // FUN_1401f1b20 with block flag 0x100 (FUN_140202bd0 sets it on
-            // a main ship's blocks): the muzzle is the part's place, the
-            // direction the block's own turned by the field and reversed
-            // (FUN_1401e9200, FUN_14013fcc0 by -1). [I] The ship's bank and
-            // roll are left out, as for the body's place.
-            let muzzle = std::array::from_fn(|k| ship[k] + g.place[k]);
-            let d = field.to_rail(g.direction);
-            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
-            let d = d.map(|v| -v / len);
             let mut shot = Shot::new(muzzle, d, &m, g.damage);
+            shot.kind = g.kind;
             // FUN_140231db0: the nearest enemy to the ship whose way from
             // the muzzle lies within 5 degrees of the shot.
             shot.target = targets
@@ -1003,6 +1012,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             shots,
             script,
             tick,
+            spark_hits,
             ..
         } = &mut *f;
         shots.retain(|s| {
@@ -1010,6 +1020,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             match script.shot(at, HIT_REACH, s.damage) {
                 Some(h) => {
                     hits.push(h);
+                    spark_hits.push(at);
                     false
                 }
                 None => true,
@@ -1701,6 +1712,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 enemy_flying: Vec::new(),
                 shot_serial: 0,
                 flashes: Vec::new(),
+                spark_hits: Vec::new(),
                 rng: enemy::world::Lcg::default(),
                 sounds: Vec::new(),
                 voice_line: None,

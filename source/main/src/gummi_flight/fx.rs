@@ -69,6 +69,34 @@ const POOLS: [(u8, u64, usize); 3] = [
     (0x24, RINGS_HANDLE, 0x80),
 ];
 
+/// The player shots' pools (FUN_140222100): the kind, its handle and the
+/// list's length; their elements are in the third container
+/// (DAT_140aea3b8, FUN_1401f0080).
+const PLAYER_POOLS: [(u8, u64, usize); 4] = [
+    (0x40, 7, 0x100),
+    (0x41, 8, 0x80),
+    (0x42, 9, 0x80),
+    (0x43, 10, 0x80),
+];
+
+/// The hit sparks' list (FUN_140222100: DAT_140af8548, 0x40 entries, given
+/// to element category 0x8_0000_0000 and kind 0x40's bit, DAT_140af8550)
+/// and its handle.
+const SPARKS: usize = 0x40;
+const SPARKS_HANDLE: u64 = 11;
+const SPARK_CATEGORY: u64 = 0x8_0000_0000;
+
+/// FUN_1401efea0's bit for a player shot kind (0x40..0x43).
+fn player_bit(kind: u8) -> u64 {
+    match kind {
+        0x40 => 0x1000,
+        0x41 => 1,
+        0x42 => 2,
+        0x43 => 4,
+        _ => 0,
+    }
+}
+
 /// FUN_1401efea0's bit for a shot kind (0x21..0x28).
 fn kind_bit(kind: u8) -> u64 {
     match kind {
@@ -110,6 +138,12 @@ pub struct FlightFx {
     /// engines' running flames with each one's element transform.
     engines: Option<Arc<Pax>>,
     flames: Vec<(u64, ::effect::math::Mat, usize)>,
+    /// Its third PAX (container DAT_140aea3b8): the player shots.
+    player: Option<Arc<Pax>>,
+    /// The hit sparks' entries, and the game's random number
+    /// (DAT_140783ca0) that turns each.
+    sparks: Vec<::effect::UserPoint>,
+    lcg: u32,
 }
 
 /// An element of the container by category (FUN_1402c6730).
@@ -166,26 +200,35 @@ pub fn load(library: &mut data::path_lookup::Library) -> (FlightFx, Effects) {
         eprintln!("Gummi effects: 60gb_effect.bar not found");
     }
     // FUN_1401f0180: the archive's PAX entries 0, 1 and 2 (type 0x12) fill
-    // three containers; the engines use the second.
-    let engines = ARCHIVES.iter().find_map(|name| {
-        let bytes = library.read(name).ok()?;
-        let table = data::bar::read_bar(&bytes).ok()?;
-        let e = table
-            .entries
-            .iter()
-            .filter(|e| e.entry_type == 18 && e.size > 0)
-            .nth(1)?;
-        let at = e.offset as usize;
-        let mut pax = data::object_effect::read_pax(bytes.get(at..at + e.size as usize)?).ok()?;
-        if let Ok(r) = library.read_replacements(name) {
-            pax.attach_hd(at, &data::object_effect::hd_pages(&r));
-        }
-        eprintln!(
-            "Gummi engine effects: {name} second PAX, elements {:?}",
-            pax.elements.iter().map(|e| e.id).collect::<Vec<_>>()
-        );
-        Some(Arc::new(pax))
-    });
+    // three containers; the engines use the second, the player shots the
+    // third.
+    let mut nth_pax = |n: usize| {
+        ARCHIVES.iter().find_map(|name| {
+            let bytes = library.read(name).ok()?;
+            let table = data::bar::read_bar(&bytes).ok()?;
+            let e = table
+                .entries
+                .iter()
+                .filter(|e| e.entry_type == 18 && e.size > 0)
+                .nth(n)?;
+            let at = e.offset as usize;
+            let mut pax =
+                data::object_effect::read_pax(bytes.get(at..at + e.size as usize)?).ok()?;
+            if let Ok(r) = library.read_replacements(name) {
+                pax.attach_hd(at, &data::object_effect::hd_pages(&r));
+            }
+            eprintln!(
+                "Gummi effects: {name} PAX {n}, elements {:?}",
+                pax.elements
+                    .iter()
+                    .map(|e| (e.id, format!("{:#x}", e.category)))
+                    .collect::<Vec<_>>()
+            );
+            Some(Arc::new(pax))
+        })
+    };
+    let engines = nth_pax(1);
+    let player = nth_pax(2);
     let prizes = pax.as_ref().and_then(|p| {
         let e = p.by_id(PRIZE_ELEMENT)?;
         let dpx = p.effect(e.effect_number)?;
@@ -203,6 +246,7 @@ pub fn load(library: &mut data::path_lookup::Library) -> (FlightFx, Effects) {
             pax,
             prizes,
             engines,
+            player,
             ..Default::default()
         },
         Effects::new(common),
@@ -253,7 +297,7 @@ pub fn tick(
         fx.add_quads(dpd.clone(), *mask, 0, quads);
     }
     fx.step(&view, &mut step);
-    read_back_looks(f, &mut fx, &ffx);
+    read_back_looks(f, &mut fx, &mut ffx);
     let tick = f.tick;
     for mut e in step.log {
         if let Some(o) = e.as_object_mut() {
@@ -262,6 +306,102 @@ pub fn tick(
         f.log.push(e);
     }
     f.sounds.extend(step.sounds);
+}
+
+/// The player shots' pools (FUN_140222100): each kind's element of the
+/// third container (category 0x1_0000_0000 and the kind's bit) is started
+/// once with its matrix list (FUN_1402bebd0); each shot's entry is its
+/// matrix in the world (FUN_140222c30: the rail-local place and direction
+/// taken out of the rail, FUN_1401e8140).
+fn player_shots(
+    f: &mut Flight,
+    fx: &mut Effects,
+    ffx: &mut FlightFx,
+    step: &mut Step,
+    matrix: &gummi::rail::Matrix,
+) {
+    let Some(pax) = ffx.player.clone() else {
+        return;
+    };
+    let none = |_: usize, _: i16| None;
+    for (kind, handle, length) in PLAYER_POOLS {
+        if !ffx.pools_started.contains(&handle)
+            && let Some(id) = element_id(&pax, SHOT_CATEGORY | player_bit(kind))
+        {
+            ffx.pools_started.push(handle);
+            fx.start(handle, &pax, Start::Object { actor: 0, id }, none, step);
+            if let Some(i) = fx.instance_mut(handle) {
+                i.world = ::effect::math::IDENTITY;
+            }
+        }
+        let Some(i) = fx.instance_mut(handle) else {
+            continue;
+        };
+        i.user.segments = f
+            .shots
+            .iter()
+            .filter(|s| s.kind == kind)
+            .take(length)
+            .map(|s| {
+                let d = s.direction;
+                let direction = std::array::from_fn(|k| {
+                    d[0] * matrix[0][k] + d[1] * matrix[1][k] + d[2] * matrix[2][k]
+                });
+                let b = gummi::ship::Shot::player_beam(in_frame(matrix, s.position), direction);
+                ::effect::UserSegment {
+                    axes: b.axes,
+                    direction: b.direction,
+                    at: b.at,
+                    look: b.look,
+                }
+            })
+            .collect();
+    }
+    // FUN_1402233f0: a hit takes the first spark entry whose alpha is 0:
+    // the place, alpha 0x80, frame 0, a turn from the random number
+    // (`* 0x10dcd`, `/ 0x1010102`) and size 10 (1.0). The draw steps each
+    // entry's frame and clears its alpha after the last.
+    if ffx.sparks.len() != SPARKS {
+        ffx.sparks = vec![
+            ::effect::UserPoint {
+                at: [0.; 3],
+                look: [0; 4],
+            };
+            SPARKS
+        ];
+    }
+    for at in std::mem::take(&mut f.spark_hits) {
+        let Some(e) = ffx.sparks.iter_mut().find(|e| e.look[0] == 0) else {
+            continue;
+        };
+        if ffx.lcg == 0 {
+            ffx.lcg = 1; // [I] the game's shared random number's state
+        }
+        ffx.lcg = ffx.lcg.wrapping_mul(0x10dcd);
+        e.at = at;
+        e.look = [0x80, 0, (ffx.lcg / 0x0101_0102) as u8, 10];
+    }
+    if !ffx.pools_started.contains(&SPARKS_HANDLE)
+        && let Some(id) = element_id(&pax, SPARK_CATEGORY | player_bit(0x40))
+    {
+        ffx.pools_started.push(SPARKS_HANDLE);
+        fx.start(
+            SPARKS_HANDLE,
+            &pax,
+            Start::Object { actor: 0, id },
+            none,
+            step,
+        );
+        if let Some(i) = fx.instance_mut(SPARKS_HANDLE) {
+            i.world = ::effect::math::IDENTITY;
+        }
+    }
+    if let Some(i) = fx.instance_mut(SPARKS_HANDLE) {
+        i.user.points = ffx.sparks.clone();
+    }
+    // FUN_1401f1110 also starts each fire's flash, the kind's element of
+    // category 0x2_0000_0000 (element 0, program 239); it is given no point
+    // list (FUN_1402bebf0 hands the draw none), so it draws nothing.
 }
 
 /// The shots' effects (FUN_1402228b0's kinds):
@@ -334,6 +474,7 @@ fn shots(
         i.user.segments = segments;
         ffx.listed.push((handle, listed));
     }
+    player_shots(f, fx, ffx, step, matrix);
     // The other kinds' own elements: made, moved, and stopped with the shot.
     let live: Vec<(u32, u8, [f32; 3], [f32; 3])> = f
         .enemy_flying
@@ -613,7 +754,12 @@ fn treasures(
 
 /// The looks the pooled lists' draws stepped (frame, cleared alpha), back
 /// into their shots, as the exe's draws write into the object's list.
-fn read_back_looks(f: &mut Flight, fx: &mut Effects, ffx: &FlightFx) {
+fn read_back_looks(f: &mut Flight, fx: &mut Effects, ffx: &mut FlightFx) {
+    if let Some(i) = fx.instance_mut(SPARKS_HANDLE) {
+        for (e, p) in ffx.sparks.iter_mut().zip(&i.user.points) {
+            e.look = p.look;
+        }
+    }
     for (handle, serials) in &ffx.listed {
         let Some(i) = fx.instance_mut(*handle) else {
             continue;

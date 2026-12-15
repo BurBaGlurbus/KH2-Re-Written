@@ -491,14 +491,15 @@ pub const BASIC_BURST: (f32, u8) = (6., 2);
 /// The gun blocks a main-ship gun part carries (FUN_140201140, each by
 /// FUN_140203330 with the burst above): its missile record and each
 /// block's direction in the part's space (the exe's row vectors, before
-/// the field turns them). Single guns 0x1ed/0x1ee/0x1ef fire records 5, 6
-/// and 7 along -Z. The spreads fire record 8: 0x1f0 two blocks turned
+/// the field turns them), with the shots' kind. Single guns 0x1ed/0x1ee/
+/// 0x1ef fire records 5, 6 and 7 along -Z as kinds 0x41, 0x42 and 0x43.
+/// The spreads fire record 8 as kind 0x40: 0x1f0 two blocks turned
 /// +-10 degrees about Y; 0x1f1 three, the first tipped -15 degrees about
 /// X, each next one turned 120 degrees about Z; 0x1f2 four, the first
 /// turned 20 degrees about Y then 45 about Z, each next one 90 more about
 /// Z. The other guns (0x1f3..0x1f5 and 0x1f9/0x1fa) have other block
 /// kinds, not built here.
-pub fn gun_blocks(object: u16) -> Option<(i32, Vec<[f32; 3]>)> {
+pub fn gun_blocks(object: u16) -> Option<(u8, i32, Vec<[f32; 3]>)> {
     use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
     const AHEAD: [f32; 3] = [0., 0., -1.];
     let ten = 0.174_532_92_f32; // DAT_1405b2300
@@ -511,14 +512,15 @@ pub fn gun_blocks(object: u16) -> Option<(i32, Vec<[f32; 3]>)> {
         out
     };
     Some(match object {
-        0x1ed => (5, vec![AHEAD]),
-        0x1ee => (6, vec![AHEAD]),
-        0x1ef => (7, vec![AHEAD]),
-        0x1f0 => (8, vec![turn_y(AHEAD, ten), turn_y(AHEAD, -ten)]),
+        0x1ed => (0x41, 5, vec![AHEAD]),
+        0x1ee => (0x42, 6, vec![AHEAD]),
+        0x1ef => (0x43, 7, vec![AHEAD]),
+        0x1f0 => (0x40, 8, vec![turn_y(AHEAD, ten), turn_y(AHEAD, -ten)]),
         // DAT_1405b53ac, DAT_1405b50a8.
-        0x1f1 => (8, around(turn_x(AHEAD, -0.261_799_4), 2.094_395_2, 3)),
+        0x1f1 => (0x40, 8, around(turn_x(AHEAD, -0.261_799_4), 2.094_395_2, 3)),
         // DAT_1405b22ec, DAT_1405b402c, DAT_140623ab0.
         0x1f2 => (
+            0x40,
             8,
             around(turn_z(turn_y(AHEAD, 0.349_065_85), FRAC_PI_4), FRAC_PI_2, 4),
         ),
@@ -824,6 +826,21 @@ impl Shot {
     fn axes(&self) -> ([f32; 3], [f32; 3]) {
         let side = cross(self.direction, [0., 1., 0.]);
         (side, cross(side, self.direction))
+    }
+
+    /// FUN_140222c30: a player shot's matrix entry, from its direction and
+    /// the world's up (+0xb8), at `at` along `direction` (both in the
+    /// world); FUN_1402234a0's look: alpha 0x80 and the kind's size byte
+    /// (DAT_1405b5d88, 5 for kinds 0x40..0x43; their step DAT_1405b5da0 is
+    /// 0).
+    pub fn player_beam(at: [f32; 3], direction: [f32; 3]) -> Beam {
+        let side = cross(direction, [0., 1., 0.]);
+        Beam {
+            axes: [side, cross(side, direction)],
+            direction,
+            at,
+            look: [0x80, 0, 0, 5],
+        }
     }
 
     /// FUN_1402228b0 with no target: false once its life is out.
