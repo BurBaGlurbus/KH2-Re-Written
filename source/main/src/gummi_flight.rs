@@ -113,9 +113,12 @@ const SOUND_KEY: u32 = 8_500_000;
 /// FUN_1401dd510: 25 sounds at most at once (DAT_140ad93c4 < 0x19); a
 /// request past them is dropped.
 const SOUND_VOICES: usize = 25;
-/// The basic gun's shot: missile record 5 is kind 0x26, which FUN_1401f0c50
-/// makes through FUN_1401f65e0 -> FUN_1401f6210 (id 0xf3752): se997 #202.
-const SHOT_SOUND: u32 = 997_202;
+/// The ship's search shots (kinds 0x40..0x43, gb::PLAYER_SHOT): their
+/// maker FUN_140221970 plays FUN_1401f62d0's 0xf369d, se997 #21, for each.
+const SHOT_SOUND: u32 = 0xf369d;
+/// A bomb (FUN_140218630): FUN_1401f6290's 0xf36a0, se997 #24, at its
+/// muzzle.
+const BOMB_SOUND: u32 = 0xf36a0;
 /// The enemies' guns' shots by record (kinds 0x21..0x25, FUN_1401f0c50):
 /// FUN_14021e660 -> FUN_1401f6250 #201, FUN_14021f410 -> FUN_1401f6230
 /// #204, FUN_140220060 (gb::ENEMY_BOMB) -> FUN_1401f6200 #203,
@@ -246,6 +249,12 @@ struct Flight {
     /// its weapons sit on).
     motion_clock: std::collections::HashMap<usize, (i32, u64)>,
     shots: Vec<Shot>,
+    /// The bomb guns' shots in flight (rail space), and their blasts
+    /// started this tick (kind, world place) for the effects.
+    bombs: Vec<gummi::ship::Bomb>,
+    bomb_blasts: Vec<(u8, [f32; 3])>,
+    /// The game's shared random number (DAT_140783ca0).
+    lcg: u32,
     shots_fired: u32,
     /// The stage script: zones, generators, enemies.
     script: gummi::enemy::Script,
@@ -438,49 +447,53 @@ struct GunBlock {
     missile: Option<MissileParam>,
     damage: i32,
     gun: Gun,
-    /// The shots' kind (0x40..0x43, FUN_140203330's), which picks their
-    /// pool's look.
+    /// The shots' kind (0x40..0x43 search shots, FUN_140203330's; 0x49..
+    /// 0x4b bombs), which picks their look.
     kind: u8,
+    /// The most a bomb tips at random (degrees, FUN_1401f2610).
+    spread: f32,
 }
 
-/// The ship's gun blocks: each single or spread gun part's
-/// (`gummi::ship::gun_blocks`). [I] A ship with none of those (only lasers
-/// or other guns, whose block kinds are not built) keeps one record-5 gun
-/// at its middle, as the flight had before.
+impl GunBlock {
+    fn bomb(&self) -> bool {
+        matches!(self.kind, 0x49..=0x4b)
+    }
+}
+
+/// The ship's gun blocks: each single, spread or bomb gun part's
+/// (`gummi::ship::gun_blocks`). [I] A ship with none of those (only the
+/// missile guns, whose blocks are not built) keeps one record-5 gun at its
+/// middle, as the flight had before.
 fn gun_blocks(
     guns: &[(u16, [f32; 3])],
     missiles: Option<&[u8]>,
     deco: &[gummi::blueprint::Deco],
 ) -> Vec<GunBlock> {
-    let block = |place, direction, kind, missile, damage| GunBlock {
+    let block = |place, direction, spec: &gummi::ship::GunSpec, damage| GunBlock {
         place,
         direction,
-        missile: missiles.and_then(|b| MissileParam::read(b, missile)),
+        missile: missiles.and_then(|b| MissileParam::read(b, spec.missile)),
         damage,
-        gun: Gun::burst(gummi::ship::BASIC_BURST.0, gummi::ship::BASIC_BURST.1),
-        kind,
+        gun: Gun::burst(spec.burst.0, spec.burst.1),
+        kind: spec.kind,
+        spread: spec.spread,
     };
     let mut out = Vec::new();
     for &(object, place) in guns {
-        let Some((kind, missile, directions)) = gummi::ship::gun_blocks(object) else {
+        let Some(spec) = gummi::ship::gun_blocks(object) else {
             continue;
         };
         let damage = deco
             .iter()
             .find(|d| d.kind == i32::from(object))
             .map_or(BASIC_GUN_DAMAGE, |d| i32::from(d.stats[1]));
-        for direction in directions {
-            out.push(block(place, direction, kind, missile, damage));
+        for &direction in &spec.directions {
+            out.push(block(place, direction, &spec, damage));
         }
     }
     if out.is_empty() {
-        out.push(block(
-            [0.; 3],
-            [0., 0., -1.],
-            0x41,
-            BASIC_GUN_MISSILE,
-            BASIC_GUN_DAMAGE,
-        ));
+        let spec = gummi::ship::gun_blocks(0x1ed).expect("the single gun");
+        out.push(block([0.; 3], [0., 0., -1.], &spec, BASIC_GUN_DAMAGE));
     }
     out
 }
@@ -808,6 +821,23 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         let Some(m) = g.missile else {
             continue;
         };
+        if g.bomb() {
+            // FUN_1401f1110 -> FUN_1401f0c50 -> FUN_140218630.
+            for _ in 0..fired {
+                let way = if g.spread > 0. {
+                    gummi::ship::spread(d, g.spread, &mut f.lcg)
+                } else {
+                    d
+                };
+                let mut b = gummi::ship::Bomb::new(muzzle, way, &m, g.damage, g.kind);
+                f.shot_serial += 1;
+                b.serial = f.shot_serial;
+                f.bombs.push(b);
+                f.shots_fired += 1;
+                f.sounds.push(BOMB_SOUND);
+            }
+            continue;
+        }
         for _ in 0..fired {
             let mut shot = Shot::new(muzzle, d, &m, g.damage);
             shot.kind = g.kind;
@@ -834,7 +864,6 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             shot.homing = gummi::ship::SEARCH_TURN_DEGREES.to_radians();
             f.shots.push(shot);
             f.shots_fired += 1;
-            // FUN_1401f0c50 kind 0x26 -> FUN_1401f65e0 -> FUN_1401f6210.
             f.sounds.push(SHOT_SOUND);
         }
     }
@@ -1013,6 +1042,9 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             script,
             tick,
             spark_hits,
+            bombs,
+            bomb_blasts,
+            log,
             ..
         } = &mut *f;
         shots.retain(|s| {
@@ -1026,6 +1058,33 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
                 None => true,
             }
         });
+        // FUN_14023d160 for each bomb: a flying one touching an enemy
+        // starts its blast (and its effect, FUN_140218d90); a blasting one
+        // hurts every enemy in reach (FUN_140218900, FUN_140214190: the
+        // attack times the tick, ·1 [U: the ship's ability factor,
+        // FUN_1401ffb20]); then it moves and ages (FUN_14023d010). [I] The
+        // map collision (FUN_140171160 type 0xf) is not tested.
+        for b in bombs.iter_mut() {
+            let at = in_frame(&frame.matrix, b.position);
+            match b.state {
+                gummi::ship::BombState::Flying => {
+                    if script.touches(at, b.touch) {
+                        b.explode();
+                        bomb_blasts.push((b.kind, at));
+                    }
+                }
+                gummi::ship::BombState::Blast => {
+                    hits.extend(script.blast(at, b.blast, b.damage));
+                }
+                _ => {}
+            }
+            b.tick(1.);
+        }
+        bombs.retain(|b| b.state != gummi::ship::BombState::Done);
+        for (kind, at) in bomb_blasts.iter() {
+            log.push(serde_json::json!({"event":"gummi_bomb_blast","tick":*tick,
+                "kind":kind,"at":at}));
+        }
         // [Tour aid] KH2RW_GUMMI_TREASURE_SHOT=<ticks>: every so many ticks
         // a shot of 1e6 damage at each enemy carrying a treasure, so an
         // unattended flight drops them.
@@ -1733,6 +1792,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 last_matrix: None,
                 motion_clock: std::collections::HashMap::new(),
                 shots: Vec::new(),
+                bombs: Vec::new(),
+                bomb_blasts: Vec::new(),
+                lcg: 0,
                 shots_fired: 0,
                 script,
                 enemy_param,

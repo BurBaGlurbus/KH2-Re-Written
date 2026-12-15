@@ -86,6 +86,32 @@ const SPARKS: usize = 0x40;
 const SPARKS_HANDLE: u64 = 11;
 const SPARK_CATEGORY: u64 = 0x8_0000_0000;
 
+/// Kind 0x49's bombs: element 5 of the third container, given a 0x100
+/// point list (FUN_140218870), and its handle.
+const BOMB_POOL_ELEMENT: u16 = 5;
+const BOMB_POOL_HANDLE: u64 = 12;
+const BOMB_POOL_LENGTH: usize = 0x100;
+/// Kinds 0x4a/0x4b's own elements (FUN_14023d6e0, category
+/// 0x1_0000_0000 and the kind's bit) under `BOMB_HANDLES` + the bomb's
+/// number, drawn at 0.2 (DAT_1405aaa3c); every blast's element
+/// (FUN_14023d5b0, category 0x10_0000_0000 and the bit) under
+/// `BLAST_HANDLES` + n, drawn at 2 (DAT_140623b18, FUN_140218d90).
+const BOMB_HANDLES: u64 = 0x6_0000_0000;
+const BLAST_HANDLES: u64 = 0x7_0000_0000;
+const BLAST_CATEGORY: u64 = 0x10_0000_0000;
+const BOMB_SCALE: f32 = 0.2;
+const BLAST_SCALE: f32 = 2.;
+
+/// FUN_1401efea0's bit for a bomb kind (0x49..0x4b).
+fn bomb_bit(kind: u8) -> u64 {
+    match kind {
+        0x49 => 0x20,
+        0x4a => 0x40,
+        0x4b => 0x80,
+        _ => 0,
+    }
+}
+
 /// FUN_1401efea0's bit for a player shot kind (0x40..0x43).
 fn player_bit(kind: u8) -> u64 {
     match kind {
@@ -140,10 +166,13 @@ pub struct FlightFx {
     flames: Vec<(u64, ::effect::math::Mat, usize)>,
     /// Its third PAX (container DAT_140aea3b8): the player shots.
     player: Option<Arc<Pax>>,
-    /// The hit sparks' entries, and the game's random number
-    /// (DAT_140783ca0) that turns each.
+    /// The hit sparks' entries.
     sparks: Vec<::effect::UserPoint>,
-    lcg: u32,
+    /// The 0x4a/0x4b bombs whose element runs (their numbers), the 0x49
+    /// bombs in the pool's list this tick, and the blasts started so far.
+    bombs: Vec<u32>,
+    bomb_listed: Vec<u32>,
+    blasts: u64,
 }
 
 /// An element of the container by category (FUN_1402c6730).
@@ -374,12 +403,9 @@ fn player_shots(
         let Some(e) = ffx.sparks.iter_mut().find(|e| e.look[0] == 0) else {
             continue;
         };
-        if ffx.lcg == 0 {
-            ffx.lcg = 1; // [I] the game's shared random number's state
-        }
-        ffx.lcg = ffx.lcg.wrapping_mul(0x10dcd);
+        let n = gummi::ship::lcg_next(&mut f.lcg);
         e.at = at;
-        e.look = [0x80, 0, (ffx.lcg / 0x0101_0102) as u8, 10];
+        e.look = [0x80, 0, (n / 0x0101_0102) as u8, 10];
     }
     if !ffx.pools_started.contains(&SPARKS_HANDLE)
         && let Some(id) = element_id(&pax, SPARK_CATEGORY | player_bit(0x40))
@@ -399,9 +425,100 @@ fn player_shots(
     if let Some(i) = fx.instance_mut(SPARKS_HANDLE) {
         i.user.points = ffx.sparks.clone();
     }
+    bombs(f, fx, ffx, step, matrix, &pax);
     // FUN_1401f1110 also starts each fire's flash, the kind's element of
     // category 0x2_0000_0000 (element 0, program 239); it is given no point
     // list (FUN_1402bebf0 hands the draw none), so it draws nothing.
+}
+
+/// The bombs' looks: kind 0x49's point list (FUN_140218be0 writes each
+/// bomb's place, its look set by FUN_140218dd0 and faded at its life's
+/// end), kinds 0x4a/0x4b's own elements following the bomb turned to its
+/// way (FUN_14023d6e0, FUN_14023d3a0) and stopped once it blasts or its
+/// life ends ([I] FUN_1402be630's fade taken as the stop), and each
+/// blast's element at its place.
+fn bombs(
+    f: &mut Flight,
+    fx: &mut Effects,
+    ffx: &mut FlightFx,
+    step: &mut Step,
+    matrix: &gummi::rail::Matrix,
+    pax: &Arc<Pax>,
+) {
+    use gummi::ship::BombState;
+    let none = |_: usize, _: i16| None;
+    let world_way = |d: [f32; 3]| -> [f32; 3] {
+        std::array::from_fn(|k| d[0] * matrix[0][k] + d[1] * matrix[1][k] + d[2] * matrix[2][k])
+    };
+    if !ffx.pools_started.contains(&BOMB_POOL_HANDLE) && pax.by_id(BOMB_POOL_ELEMENT).is_some() {
+        ffx.pools_started.push(BOMB_POOL_HANDLE);
+        let id = BOMB_POOL_ELEMENT;
+        fx.start(
+            BOMB_POOL_HANDLE,
+            pax,
+            Start::Object { actor: 0, id },
+            none,
+            step,
+        );
+        if let Some(i) = fx.instance_mut(BOMB_POOL_HANDLE) {
+            i.world = ::effect::math::IDENTITY;
+        }
+    }
+    ffx.bomb_listed.clear();
+    let mut points = Vec::new();
+    for b in f.bombs.iter().filter(|b| b.kind == 0x49) {
+        if matches!(b.state, BombState::Flying | BombState::Fading)
+            && points.len() < BOMB_POOL_LENGTH
+        {
+            ffx.bomb_listed.push(b.serial);
+            points.push(::effect::UserPoint {
+                at: in_frame(matrix, b.position),
+                look: b.look,
+            });
+        }
+    }
+    if let Some(i) = fx.instance_mut(BOMB_POOL_HANDLE) {
+        i.user.points = points;
+    }
+    let flying: Vec<(u32, u8, [f32; 3], [f32; 3])> = f
+        .bombs
+        .iter()
+        .filter(|b| b.kind != 0x49 && b.state == BombState::Flying)
+        .map(|b| (b.serial, b.kind, b.position, b.direction))
+        .collect();
+    for &n in &ffx.bombs {
+        if !flying.iter().any(|&(m, ..)| m == n) {
+            fx.stop(BOMB_HANDLES + u64::from(n), step);
+        }
+    }
+    ffx.bombs.retain(|n| flying.iter().any(|&(m, ..)| m == *n));
+    for (n, kind, p, d) in flying {
+        let handle = BOMB_HANDLES + u64::from(n);
+        if !ffx.bombs.contains(&n) {
+            ffx.bombs.push(n);
+            if let Some(id) = element_id(pax, SHOT_CATEGORY | bomb_bit(kind)) {
+                fx.start(handle, pax, Start::Object { actor: 0, id }, none, step);
+            }
+        }
+        if let Some(i) = fx.instance_mut(handle) {
+            i.world = ::effect::instance_matrix(
+                in_frame(matrix, p),
+                turn_to(world_way(d)),
+                [BOMB_SCALE; 3],
+            );
+        }
+    }
+    for (kind, at) in std::mem::take(&mut f.bomb_blasts) {
+        let Some(id) = element_id(pax, BLAST_CATEGORY | bomb_bit(kind)) else {
+            continue;
+        };
+        ffx.blasts += 1;
+        let handle = BLAST_HANDLES + ffx.blasts;
+        fx.start(handle, pax, Start::Object { actor: 0, id }, none, step);
+        if let Some(i) = fx.instance_mut(handle) {
+            i.world = ::effect::instance_matrix(at, [0.; 3], [BLAST_SCALE; 3]);
+        }
+    }
 }
 
 /// The shots' effects (FUN_1402228b0's kinds):
@@ -758,6 +875,13 @@ fn read_back_looks(f: &mut Flight, fx: &mut Effects, ffx: &mut FlightFx) {
     if let Some(i) = fx.instance_mut(SPARKS_HANDLE) {
         for (e, p) in ffx.sparks.iter_mut().zip(&i.user.points) {
             e.look = p.look;
+        }
+    }
+    if let Some(i) = fx.instance_mut(BOMB_POOL_HANDLE) {
+        for (n, p) in ffx.bomb_listed.iter().zip(&i.user.points) {
+            if let Some(b) = f.bombs.iter_mut().find(|b| b.serial == *n) {
+                b.look[1] = p.look[1];
+            }
         }
     }
     for (handle, serials) in &ffx.listed {

@@ -305,6 +305,37 @@ impl Script {
     /// A shot at `at` (stage space) against the live enemies within
     /// `radius` times their scale: the first one it reaches takes the hit.
     /// Returns (enemy, destroyed) when it struck one.
+    /// FUN_140218a60: whether a standing enemy is within `radius` of `at`.
+    pub fn touches(&self, at: [f32; 3], radius: f32) -> bool {
+        self.enemies.iter().any(|e| {
+            !e.destroyed() && !e.gone && {
+                let d: f32 = (0..3).map(|k| (e.position[k] - at[k]).powi(2)).sum();
+                d.sqrt() <= radius * e.scale.max(0.1)
+            }
+        })
+    }
+
+    /// FUN_140218900: every standing enemy within `radius` of `at` takes
+    /// `damage` (FUN_140214190). Each hit and whether it destroyed.
+    pub fn blast(&mut self, at: [f32; 3], radius: f32, damage: i32) -> Vec<(usize, bool)> {
+        let mut out = Vec::new();
+        for (i, e) in self.enemies.iter_mut().enumerate() {
+            if e.destroyed() || e.gone {
+                continue;
+            }
+            let d: f32 = (0..3).map(|k| (e.position[k] - at[k]).powi(2)).sum();
+            if d.sqrt() > radius * e.scale.max(0.1) {
+                continue;
+            }
+            let destroyed = e.hit(damage);
+            if destroyed {
+                self.destroyed += 1;
+            }
+            out.push((i, destroyed));
+        }
+        out
+    }
+
     pub fn shot(&mut self, at: [f32; 3], radius: f32, damage: i32) -> Option<(usize, bool)> {
         let (i, e) = self.enemies.iter_mut().enumerate().find(|(_, e)| {
             !e.destroyed() && !e.gone && {

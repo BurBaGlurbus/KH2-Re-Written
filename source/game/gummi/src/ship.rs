@@ -106,8 +106,11 @@ pub struct MissileParam {
     pub damage: i32,
     /// +0x1c: the shot lives in the rail's space.
     pub rail_local: bool,
-    /// +0x20: for the search gun's shots, the homing turn (degrees a tick).
+    /// +0x20: for the search gun's shots, the homing turn (degrees a tick);
+    /// for a bomb, its blast's ticks.
     pub p0: f32,
+    /// +0x24: a bomb's blast radius.
+    pub p1: f32,
 }
 
 impl MissileParam {
@@ -124,6 +127,7 @@ impl MissileParam {
             damage: i32_at(r, 0x18)?,
             rail_local: *r.get(0x1c)? != 0,
             p0: f32_at(r, 0x20)?,
+            p1: f32_at(r, 0x24)?,
         })
     }
 
@@ -488,18 +492,50 @@ pub struct Gun {
 /// G_BL500's burst: 2 shots 6 ticks apart (DAT_140623b9c).
 pub const BASIC_BURST: (f32, u8) = (6., 2);
 
-/// The gun blocks a main-ship gun part carries (FUN_140201140, each by
-/// FUN_140203330 with the burst above): its missile record and each
-/// block's direction in the part's space (the exe's row vectors, before
-/// the field turns them), with the shots' kind. Single guns 0x1ed/0x1ee/
-/// 0x1ef fire records 5, 6 and 7 along -Z as kinds 0x41, 0x42 and 0x43.
-/// The spreads fire record 8 as kind 0x40: 0x1f0 two blocks turned
-/// +-10 degrees about Y; 0x1f1 three, the first tipped -15 degrees about
-/// X, each next one turned 120 degrees about Z; 0x1f2 four, the first
-/// turned 20 degrees about Y then 45 about Z, each next one 90 more about
-/// Z. The other guns (0x1f3..0x1f5 and 0x1f9/0x1fa) have other block
-/// kinds, not built here.
-pub fn gun_blocks(object: u16) -> Option<(u8, i32, Vec<[f32; 3]>)> {
+/// A main-ship gun part's blocks (FUN_140201140).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GunSpec {
+    /// The shots' kind: 0x40..0x43 search shots (gb::PLAYER_SHOT),
+    /// 0x49..0x4b bombs (gb::PLAYER_BOMB).
+    pub kind: u8,
+    /// The missile record.
+    pub missile: i32,
+    /// Each block's direction in the part's space (the exe's row vectors,
+    /// before the field turns them).
+    pub directions: Vec<[f32; 3]>,
+    /// The burst: ticks between shots and shots a press.
+    pub burst: (f32, u8),
+    /// FUN_1401f2610: the most a shot tips at random from its way
+    /// (degrees), 0 for none.
+    pub spread: f32,
+}
+
+impl GunSpec {
+    pub fn bomb(&self) -> bool {
+        matches!(self.kind, 0x49..=0x4b)
+    }
+}
+
+/// The bomb guns' bursts (FUN_1401f2620): 0x1f3 two shots 14 ticks apart
+/// (DAT_1405b539c), 0x1f4 and 0x1f5 one every 36 (DAT_1405b53a0).
+pub const BOMB_BURST: (f32, u8) = (14., 2);
+pub const BIG_BOMB_BURST: (f32, u8) = (36., 1);
+
+/// The gun blocks a main-ship gun part carries (FUN_140201140).
+///
+/// - The search guns (FUN_140203330, the burst above): single guns 0x1ed/
+///   0x1ee/0x1ef fire records 5, 6 and 7 along -Z as kinds 0x41, 0x42 and
+///   0x43. The spreads fire record 8 as kind 0x40: 0x1f0 two blocks turned
+///   +-10 degrees about Y; 0x1f1 three, the first tipped -15 degrees about
+///   X, each next one turned 120 degrees about Z; 0x1f2 four, the first
+///   turned 20 degrees about Y then 45 about Z, each next one 90 more about
+///   Z.
+/// - The bomb guns (gb::GUN, FUN_1401f2380, along -Z): 0x1f3 fires record
+///   9 as kind 0x49, tipped up to 5 degrees at random; 0x1f4 record 10 as
+///   0x4a; 0x1f5 record 11 as 0x4b.
+///
+/// The missile guns 0x1f9/0x1fa are not built here.
+pub fn gun_blocks(object: u16) -> Option<GunSpec> {
     use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
     const AHEAD: [f32; 3] = [0., 0., -1.];
     let ten = 0.174_532_92_f32; // DAT_1405b2300
@@ -511,7 +547,7 @@ pub fn gun_blocks(object: u16) -> Option<(u8, i32, Vec<[f32; 3]>)> {
         }
         out
     };
-    Some(match object {
+    let (kind, missile, directions) = match object {
         0x1ed => (0x41, 5, vec![AHEAD]),
         0x1ee => (0x42, 6, vec![AHEAD]),
         0x1ef => (0x43, 7, vec![AHEAD]),
@@ -524,8 +560,162 @@ pub fn gun_blocks(object: u16) -> Option<(u8, i32, Vec<[f32; 3]>)> {
             8,
             around(turn_z(turn_y(AHEAD, 0.349_065_85), FRAC_PI_4), FRAC_PI_2, 4),
         ),
+        0x1f3 => (0x49, 9, vec![AHEAD]),
+        0x1f4 => (0x4a, 10, vec![AHEAD]),
+        0x1f5 => (0x4b, 11, vec![AHEAD]),
         _ => return None,
+    };
+    let (burst, spread) = match object {
+        0x1f3 => (BOMB_BURST, 5.),
+        0x1f4 | 0x1f5 => (BIG_BOMB_BURST, 0.),
+        _ => (BASIC_BURST, 0.),
+    };
+    Some(GunSpec {
+        kind,
+        missile,
+        directions,
+        burst,
+        spread,
     })
+}
+
+/// The game's shared random number (DAT_140783ca0): `* 0x10dcd`.
+pub fn lcg_next(state: &mut u32) -> u32 {
+    if *state == 0 {
+        *state = 1; // [I] its state when the flight starts
+    }
+    *state = state.wrapping_mul(0x10dcd);
+    *state
+}
+
+/// FUN_1401f1b20 with flag 0x10: `direction` tipped by a random angle up
+/// to `most` degrees (`n · 2^-32 · most`), about a random roll (`n ·
+/// 2^-32 · 360`, DAT_1405b4fe4). [I] The tip is taken about the axis
+/// normal to the direction and the world's up, then rolled about the
+/// direction; the exe tips (0, 0, 1) and turns it onto the direction.
+pub fn spread(direction: [f32; 3], most: f32, state: &mut u32) -> [f32; 3] {
+    const UNIT: f32 = 2.328_306_4e-10; // DAT_1405b4d30
+    let tip = (lcg_next(state) as f32 * UNIT * most).to_radians();
+    let roll = (lcg_next(state) as f32 * UNIT * 360.).to_radians();
+    let norm = |v: [f32; 3]| {
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        (l > 1e-6).then(|| v.map(|c| c / l))
+    };
+    let Some(d) = norm(direction) else {
+        return direction;
+    };
+    let a = norm(cross(d, [0., 1., 0.])).unwrap_or([1., 0., 0.]);
+    let b = cross(a, d);
+    let (sr, cr) = roll.sin_cos();
+    let side: [f32; 3] = std::array::from_fn(|k| a[k] * cr + b[k] * sr);
+    let (st, ct) = tip.sin_cos();
+    std::array::from_fn(|k| d[k] * ct + side[k] * st)
+}
+
+/// Where a bomb is in its life (gb::PLAYER_BOMB, FUN_14023d160 and
+/// FUN_14023d010).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BombState {
+    /// Flying until it touches an enemy or its life ends.
+    Flying,
+    /// Its blast: it stops and hurts every enemy in reach each tick.
+    Blast,
+    /// Its life ended with no touch: it fades (0x49's alpha 10 a tick,
+    /// FUN_140218be0) and goes with no blast.
+    Fading,
+    Done,
+}
+
+/// A bomb gun's shot (gb::PLAYER_BOMB, made by FUN_140218630).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bomb {
+    pub position: [f32; 3],
+    pub direction: [f32; 3],
+    pub speed: f32,
+    pub accel: f32,
+    pub life: f32,
+    /// Record +0x14: the touch reach (FUN_140218a60).
+    pub touch: f32,
+    /// Record +0x20 / +0x24: the blast's ticks and reach (FUN_140218900).
+    pub blast_life: f32,
+    pub blast: f32,
+    /// Record +0x18, which the gun's builder sets to its part's attack.
+    pub damage: i32,
+    pub kind: u8,
+    pub serial: u32,
+    pub state: BombState,
+    /// Kind 0x49's point entry look (FUN_140218dd0: 0x5000080).
+    pub look: [u8; 4],
+}
+
+/// FUN_140218be0: a fading 0x49 bomb's alpha falls this much a draw.
+pub const BOMB_FADE_STEP: u8 = 10;
+
+impl Bomb {
+    /// FUN_14023d4d0 from the muzzle (no lead) and a unit direction.
+    pub fn new(
+        muzzle: [f32; 3],
+        direction: [f32; 3],
+        m: &MissileParam,
+        damage: i32,
+        kind: u8,
+    ) -> Self {
+        Bomb {
+            position: muzzle,
+            direction,
+            speed: m.speed,
+            accel: m.accel,
+            life: m.life,
+            touch: m.size,
+            blast_life: m.p0,
+            blast: m.p1,
+            damage,
+            kind,
+            serial: 0,
+            state: BombState::Flying,
+            look: [0x80, 0, 0, 5],
+        }
+    }
+
+    /// The touch (FUN_14023d160 sets flags 0x500): the blast's life starts
+    /// and the bomb stops (FUN_14023d5b0 clears +0x74).
+    pub fn explode(&mut self) {
+        self.state = BombState::Blast;
+        self.life = self.blast_life;
+        self.speed = 0.;
+    }
+
+    /// FUN_14023d010: the move, then the life. A flying bomb's life ending
+    /// fades it (flag 0x20, set by FUN_140218630); a blast's ending stops
+    /// its harm (flag 0x400 cleared).
+    pub fn tick(&mut self, dt: f32) {
+        if self.state == BombState::Done {
+            return;
+        }
+        for k in 0..3 {
+            self.position[k] += self.direction[k] * dt * self.speed;
+        }
+        self.speed += dt * self.accel;
+        self.life -= dt;
+        if self.life < 0. {
+            self.life = 0.;
+            self.state = match self.state {
+                BombState::Flying => BombState::Fading,
+                BombState::Blast => BombState::Done,
+                s => s,
+            };
+        }
+        if self.state == BombState::Fading {
+            if self.kind == 0x49 {
+                self.look[0] = self.look[0].saturating_sub(BOMB_FADE_STEP);
+                if self.look[0] == 0 {
+                    self.state = BombState::Done;
+                }
+            } else {
+                self.state = BombState::Done;
+            }
+        }
+    }
 }
 
 /// `v * R` for the exe's turns about X, Y and Z (FUN_1401411b0,
