@@ -8,7 +8,7 @@ use save::{
     data::SaveData,
     menu::{Backend, Input},
     slots::{self, Slot},
-    store::{self, Store},
+    store,
 };
 use std::path::{Path, PathBuf};
 use visual::{
@@ -114,11 +114,42 @@ pub fn ahead_handoff_path() -> PathBuf {
     saves_dir(&crate::launcher::data_dir()).join("handoff-ahead.sav")
 }
 
-pub fn write_image(path: &std::path::Path, image: &SaveData) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
+/// Writes `bytes` to a new file beside `path` and renames it over `path`,
+/// so a reader on another thread or program sees the old file or the new
+/// one, never a half-written or empty one (a part decoding ahead reads the
+/// hand-over image while the part before it still runs).
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if let Some(dir) = path.parent()
+        && !dir.as_os_str().is_empty()
+    {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, image.bytes())
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}-{n}.tmp", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, bytes)?;
+    // (Windows refuses the rename for a moment while another program, an
+    // indexer or a virus scanner, holds the old file without sharing.)
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) if tries >= 40 => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e);
+            }
+            Err(_) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+    }
+}
+
+pub fn write_image(path: &std::path::Path, image: &SaveData) -> std::io::Result<()> {
+    write_atomic(path, image.bytes())
 }
 
 /// The world the handed-over image is in.
@@ -128,11 +159,7 @@ pub fn handoff_world() -> Option<u8> {
 }
 
 pub fn write_handoff(image: &SaveData) -> std::io::Result<()> {
-    let path = handoff_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, image.bytes())
+    write_atomic(&handoff_path(), image.bytes())
 }
 
 /// Where Sora stands in a made world, as a save keeps it: the world by its
@@ -236,7 +263,12 @@ impl MadePlaces {
         else {
             return out;
         };
-        for (slot, place) in v.get("slots").and_then(|s| s.as_object()).into_iter().flatten() {
+        for (slot, place) in v
+            .get("slots")
+            .and_then(|s| s.as_object())
+            .into_iter()
+            .flatten()
+        {
             let n = |key: &str| place.get(key)?.as_u64().and_then(|n| u8::try_from(n).ok());
             if let (Ok(slot), Some(world), Some(area), Some(entrance)) = (
                 slot.parse::<usize>(),
@@ -244,10 +276,22 @@ impl MadePlaces {
                 n("area"),
                 n("entrance"),
             ) {
-                out.slots.insert(slot, MadePlace { world: world.to_owned(), area, entrance });
+                out.slots.insert(
+                    slot,
+                    MadePlace {
+                        world: world.to_owned(),
+                        area,
+                        entrance,
+                    },
+                );
             }
         }
-        for (slot, flags) in v.get("flags").and_then(|s| s.as_object()).into_iter().flatten() {
+        for (slot, flags) in v
+            .get("flags")
+            .and_then(|s| s.as_object())
+            .into_iter()
+            .flatten()
+        {
             if let Ok(slot) = slot.parse::<usize>()
                 && flags.as_object().is_some_and(|o| !o.is_empty())
             {
@@ -270,8 +314,11 @@ impl MadePlaces {
             .collect();
         let mut file = serde_json::json!({ "slots": slots });
         if !self.flags.is_empty() {
-            let flags: serde_json::Map<String, serde_json::Value> =
-                self.flags.iter().map(|(slot, f)| (slot.to_string(), f.clone())).collect();
+            let flags: serde_json::Map<String, serde_json::Value> = self
+                .flags
+                .iter()
+                .map(|(slot, f)| (slot.to_string(), f.clone()))
+                .collect();
             file["flags"] = serde_json::Value::Object(flags);
         }
         let text = serde_json::to_vec_pretty(&file)?;
@@ -315,7 +362,8 @@ pub fn image_for_slot(data: &SaveData) -> (SaveData, Option<MadePlace>) {
 /// number the world has in this run, when the world is on the list.
 pub fn image_from_slot(mut image: SaveData, place: Option<&MadePlace>) -> SaveData {
     if let Some(place) = place
-        && let Some(world) = data::worlds::index(&place.world).filter(|w| !data::worlds::of_game(*w))
+        && let Some(world) =
+            data::worlds::index(&place.world).filter(|w| !data::worlds::of_game(*w))
     {
         image.set_u8(slots::field::WORLD, world);
         image.set_u8(slots::field::AREA, place.area);
@@ -325,10 +373,204 @@ pub fn image_from_slot(mut image: SaveData, place: Option<&MadePlace>) -> SaveDa
     image
 }
 
-/// The save container the menu works on, written back after each change.
+/// Bumped whenever saves are added to the folder from outside the menu
+/// (a file dropped on the window, `crate::save_import`): an open backend
+/// reads the folder again before its menu next opens (`refresh`).
+static FOLDER_CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Marks the save folder as changed from outside the menu.
+pub fn note_folder_changed() {
+    FOLDER_CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The rewrite's save folder: the data folder's `saves`, or `SAVE_DIR`.
+pub fn save_folder() -> PathBuf {
+    saves_dir(&crate::launcher::data_dir())
+}
+
+/// The save container the rewrite kept before its saves were one file
+/// per slot: read once, its slots written as `KH2RW_NN` files, then
+/// renamed with `.migrated` so it stays as a copy.
+const LEGACY_CONTAINER: &str = save::store::FILE_NAME;
+/// Written once the original game's saves were taken into a folder that
+/// had none, so slots deleted later do not come back.
+const STEAM_TAKEN: &str = "steam-saves-taken.txt";
+
+/// The slots in the folder's `KH2RW_NN` files, as a container in memory
+/// (the menu's model; it is never written as a file).
+fn read_slot_files(dir: &Path) -> Container {
+    use save::slot_files;
+    let mut c = Container::empty(&save::cipher::key_from_steam_id(0));
+    for slot in 0..slots::SLOT_COUNT {
+        let path = dir.join(slot_files::file_name(slot));
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let modified = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs() as i64);
+        let name = save::slot_name(slot);
+        let stored = match slot_files::read_file(&bytes) {
+            Ok((data, _)) => c.write(&name, data.bytes(), modified),
+            // Shown as damaged, as the original shows a corrupt slot.
+            Err(_) if bytes.len() == save::container::SLOT_BYTES => {
+                c.write(&name, &bytes, modified)
+            }
+            Err(e) => {
+                eprintln!("{} is no save: {e}", path.display());
+                continue;
+            }
+        };
+        if let Err(e) = stored {
+            eprintln!("{}: {e}", path.display());
+        }
+    }
+    c
+}
+
+/// Whether the folder holds any `KH2RW_NN` file.
+fn has_slot_files(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.filter_map(Result::ok).any(|e| {
+            e.file_name()
+                .to_str()
+                .and_then(save::slot_files::slot_of)
+                .is_some()
+        })
+    })
+}
+
+/// Gives `path` the modification time `secs` (`time_t`), so a slot taken
+/// from another file keeps the time it was saved: the Load list opens on
+/// the newest save.
+pub fn set_file_time(path: &Path, secs: i64) {
+    let Ok(secs) = u64::try_from(secs) else {
+        return;
+    };
+    if secs == 0 {
+        return;
+    }
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    if let Err(e) = std::fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|f| f.set_modified(time))
+    {
+        eprintln!("{}: the save's time was not kept: {e}", path.display());
+    }
+}
+
+/// Writes the named slots of a container file as `KH2RW_NN` files, leaving
+/// a slot that already has its file alone. The slots written.
+fn take_container_slots(dir: &Path, png: &[u8]) -> Result<Vec<usize>, String> {
+    use save::slot_files;
+    let (found, _) = slot_files::read_container(png).map_err(|e| e.to_string())?;
+    let mut written = Vec::new();
+    for s in found
+        .iter()
+        .filter(|s| s.origin == slot_files::Origin::Named)
+    {
+        let path = dir.join(slot_files::file_name(s.slot));
+        if path.exists() {
+            continue;
+        }
+        write_atomic(&path, s.data.bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+        set_file_time(&path, s.modified);
+        written.push(s.slot);
+    }
+    Ok(written)
+}
+
+/// Before the folder is read: the old single container's slots become
+/// `KH2RW_NN` files (once; the container is kept, renamed), and a folder
+/// with no saves at all takes the original game's saves of the Steam
+/// account that played last (read, never written; once).
+fn prepare_folder(dir: &Path, original: Option<&Path>) {
+    let legacy = dir.join(LEGACY_CONTAINER);
+    if legacy.is_file() {
+        match std::fs::read(&legacy)
+            .map_err(|e| e.to_string())
+            .and_then(|png| take_container_slots(dir, &png))
+        {
+            Ok(written) => {
+                eprintln!(
+                    "Saves moved from {} to KH2RW_NN files: {}",
+                    legacy.display(),
+                    slot_numbers(&written)
+                );
+                let mut kept = legacy.clone().into_os_string();
+                kept.push(".migrated");
+                if let Err(e) = std::fs::rename(&legacy, &kept) {
+                    eprintln!("{} could not be renamed: {e}", legacy.display());
+                }
+            }
+            Err(e) => eprintln!("{}: the old saves could not be read: {e}", legacy.display()),
+        }
+    }
+    let taken = dir.join(STEAM_TAKEN);
+    if let Some(original) = original.filter(|p| p.is_file())
+        && !has_slot_files(dir)
+        && !taken.exists()
+    {
+        match std::fs::read(original)
+            .map_err(|e| e.to_string())
+            .and_then(|png| take_container_slots(dir, &png))
+        {
+            Ok(written) => {
+                eprintln!(
+                    "The original game's saves in {} became KH2RW_NN files: {}",
+                    original.display(),
+                    slot_numbers(&written)
+                );
+                let _ = std::fs::write(&taken, original.to_string_lossy().as_bytes());
+            }
+            Err(e) => eprintln!("{}: {e}", original.display()),
+        }
+    }
+}
+
+/// Slot numbers as the menu shows them: "01, 05, 12" (or "none").
+pub fn slot_numbers(slots: &[usize]) -> String {
+    if slots.is_empty() {
+        return "none".into();
+    }
+    slots
+        .iter()
+        .map(|s| format!("{:02}", s + 1))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Readies the save folder `dir` before anything reads or adds slots: the
+/// old single container moved to `KH2RW_NN` files, and the original game's
+/// saves taken into a folder with none (`prepare_folder`). An import calls
+/// it first, so a slot the old container held is a file (and is kept as a
+/// backup) before a dropped save takes its number.
+pub fn prepare_save_folder(dir: &Path) {
+    let original = test_save_dir().is_none().then(original_container).flatten();
+    prepare_folder(dir, original.as_deref());
+}
+
+/// The original game's save container of the Steam account that has one
+/// (the first by id), if there is one.
+fn original_container() -> Option<PathBuf> {
+    let folder = store::original_folder(&crate::launcher::install::game_documents())?;
+    store::steam_ids(&folder)
+        .first()
+        .map(|id| folder.join(id.to_string()).join(store::FILE_NAME))
+}
+
+/// The save files the menu works on: one `KH2RW_NN` file per slot in the
+/// save folder (`save::slot_files`), written after each change.
 pub struct FileBackend {
+    /// The slots as the menu reads them (in memory only).
     container: Container,
-    store: Option<Store>,
+    /// The folder of `KH2RW_NN` files; none: kept in memory only.
+    dir: Option<PathBuf>,
+    /// `FOLDER_CHANGES` when the folder was last read.
+    read_at: u64,
     /// What Save writes: the host's picture of the running game.
     snapshot: Option<SaveData>,
     /// The saves made in made worlds, and their file (none: kept in
@@ -342,7 +584,8 @@ impl FileBackend {
     pub fn in_memory(container: Container) -> Self {
         Self {
             container,
-            store: None,
+            dir: None,
+            read_at: 0,
             snapshot: None,
             made: MadePlaces::default(),
             made_file: None,
@@ -353,63 +596,40 @@ impl FileBackend {
     /// kept in memory (unattended checks with a supplied file).
     pub fn from_test_file(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let png = std::fs::read(path)?;
-        let mask = Container::recover_mask(&png).ok_or("no header mask found in the file")?;
-        Ok(Self::in_memory(Container::open_masked(&png, &mask)?))
+        Ok(Self::in_memory(Container::open_any(&png)?))
     }
 
-    /// The rewrite's own container under `data_dir/saves`. When it does not
-    /// exist yet, the original game's file for the same Steam account is
-    /// read (never written) as the starting point.
-    pub fn open(data_dir: &Path, root: &Path) -> Result<Self, Box<dyn std::error::Error>> {
-        let exe = std::fs::read(root.join("KINGDOM HEARTS II FINAL MIX.exe"))?;
-        let sbox = save::cipher::Sbox::from_executable(&exe)?;
-        if let Some(dir) = test_save_dir() {
-            let own = Store::new(dir.join(store::FILE_NAME), 1, sbox);
-            let made_file = dir.join(MADE_PLACES_FILE);
-            // (A copy of a person's own file put in the test folder was
-            // written for their account: it is read by its header mask and
-            // written back under the test key, so the copy alone changes.)
-            let container = match own.load() {
-                Err(store::Error::WrongKey) => {
-                    let png = std::fs::read(own.path())?;
-                    let mask = Container::recover_mask(&png).ok_or("no header mask found in the file")?;
-                    Container::open_masked(&png, &mask)?
-                }
-                other => other?,
-            };
-            return Ok(Self {
-                container,
-                store: Some(own),
-                snapshot: None,
-                made: MadePlaces::read(&made_file),
-                made_file: Some(made_file),
-            });
-        }
-        let original = store::original_folder(&crate::launcher::install::game_documents());
-        let id = original
-            .as_deref()
-            .and_then(|f| store::steam_ids(f).first().copied())
-            .unwrap_or(0);
-        let path: PathBuf = data_dir.join("saves").join(store::FILE_NAME);
-        let own = Store::new(path.clone(), id, sbox.clone());
-        let container = if path.is_file() {
-            own.load()?
-        } else if let Some(folder) = original.filter(|_| id != 0) {
-            let theirs = Store::new(folder.join(id.to_string()).join(store::FILE_NAME), id, sbox);
-            theirs
-                .load()
-                .unwrap_or_else(|_| Container::empty(&save::cipher::key_from_steam_id(id)))
-        } else {
-            own.load()?
-        };
-        let made_file = data_dir.join("saves").join(MADE_PLACES_FILE);
+    /// The rewrite's own saves: the `KH2RW_NN` files of the data folder's
+    /// `saves` (or `SAVE_DIR`'s, where an old container a test put there is
+    /// taken in the same way). A folder with no saves yet starts from the
+    /// original game's file of the same Steam account (read, never
+    /// written).
+    pub fn open(data_dir: &Path, _root: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+        let dir = test_save_dir().unwrap_or_else(|| data_dir.join("saves"));
+        prepare_save_folder(&dir);
+        let made_file = dir.join(MADE_PLACES_FILE);
         Ok(Self {
-            container,
-            store: Some(own),
+            container: read_slot_files(&dir),
+            dir: Some(dir),
+            read_at: FOLDER_CHANGES.load(std::sync::atomic::Ordering::Relaxed),
             snapshot: None,
             made: MadePlaces::read(&made_file),
             made_file: Some(made_file),
         })
+    }
+
+    /// Reads the folder again when saves were added to it from outside
+    /// the menu since it was last read (`note_folder_changed`). Called as
+    /// a menu opens.
+    pub fn refresh(&mut self) {
+        let now = FOLDER_CHANGES.load(std::sync::atomic::Ordering::Relaxed);
+        if now == self.read_at {
+            return;
+        }
+        self.read_at = now;
+        if let Some(dir) = &self.dir {
+            self.container = read_slot_files(dir);
+        }
     }
 
     /// The state the next Save writes (the host captures it when the menu
@@ -418,14 +638,28 @@ impl FileBackend {
         self.snapshot = Some(data);
     }
 
-    fn persist(&self) -> bool {
-        self.store
-            .as_ref()
-            .is_none_or(|s| s.save(&self.container).is_ok())
+    /// Writes `slot`'s file as the container now holds it (none: removed).
+    fn persist(&self, slot: usize) -> bool {
+        let Some(dir) = &self.dir else {
+            return true;
+        };
+        let path = dir.join(save::slot_files::file_name(slot));
+        let result = match self.container.read(&save::slot_name(slot)) {
+            Some((_, bytes)) => write_atomic(&path, bytes),
+            None => match std::fs::remove_file(&path) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                other => other,
+            },
+        };
+        result
+            .inspect_err(|e| eprintln!("{}: {e}", path.display()))
+            .is_ok()
     }
 
     fn persist_made(&self) -> bool {
-        self.made_file.as_ref().is_none_or(|f| self.made.write(f).is_ok())
+        self.made_file
+            .as_ref()
+            .is_none_or(|f| self.made.write(f).is_ok())
     }
 }
 
@@ -442,7 +676,8 @@ impl Backend for FileBackend {
         let mut list = slots::list(&self.container);
         for (slot, place) in &self.made.slots {
             if let Some(Slot::Valid { summary, .. }) = list.get_mut(*slot)
-                && let Some(world) = data::worlds::index(&place.world).filter(|w| data::worlds::is_made(*w))
+                && let Some(world) =
+                    data::worlds::index(&place.world).filter(|w| data::worlds::is_made(*w))
             {
                 summary.world = world;
                 summary.area = place.area;
@@ -456,7 +691,12 @@ impl Backend for FileBackend {
         // The made worlds' story flags the save holds, in place of those
         // set now (a container kept in memory leaves the running game's).
         if self.made_file.is_some() {
-            data::made_story::restore(self.made.flags.get(&slot).unwrap_or(&serde_json::Value::Null));
+            data::made_story::restore(
+                self.made
+                    .flags
+                    .get(&slot)
+                    .unwrap_or(&serde_json::Value::Null),
+            );
             keep_made_flags();
         }
         Some(image_from_slot(image, self.made.slots.get(&slot)))
@@ -478,13 +718,14 @@ impl Backend for FileBackend {
         } else {
             self.made.flags.remove(&slot).is_some()
         };
-        self.persist() && (!changed || self.persist_made())
+        self.persist(slot) && (!changed || self.persist_made())
     }
 
     fn delete(&mut self, slot: usize) -> bool {
         slots::delete(&mut self.container, slot);
-        let changed = self.made.slots.remove(&slot).is_some() | self.made.flags.remove(&slot).is_some();
-        self.persist() && (!changed || self.persist_made())
+        let changed =
+            self.made.slots.remove(&slot).is_some() | self.made.flags.remove(&slot).is_some();
+        self.persist(slot) && (!changed || self.persist_made())
     }
 
     fn capture(&mut self) -> SaveData {
@@ -553,7 +794,8 @@ impl Files {
             .into_iter()
             .filter_map(|made| {
                 let own = made.own.save.as_ref()?;
-                let [left, top, right, bottom] = file_menu::icon_rect(&self.menu.layout, made.index)?;
+                let [left, top, right, bottom] =
+                    file_menu::icon_rect(&self.menu.layout, made.index)?;
                 let size = [
                     u32::try_from(right - left).ok()? * scale,
                     u32::try_from(bottom - top).ok()? * scale,
@@ -688,16 +930,28 @@ mod tests {
         assert_eq!(place(&kept), (4, 10, 2));
         assert_eq!(
             backend.made.slots.get(&1),
-            Some(&MadePlace { world: "save_test_world".into(), area: 3, entrance: 7 })
+            Some(&MadePlace {
+                world: "save_test_world".into(),
+                area: 3,
+                entrance: 7
+            })
         );
         // Loaded with the world there: in the world.
         assert_eq!(backend.load(1).unwrap().bytes(), image.bytes());
         // Loaded without it (its name is not on the list): the room of the game.
-        let gone = MadePlace { world: "not_there".into(), area: 3, entrance: 7 };
-        assert_eq!(place(&image_from_slot(kept.clone(), Some(&gone))), (4, 10, 2));
+        let gone = MadePlace {
+            world: "not_there".into(),
+            area: 3,
+            entrance: 7,
+        };
+        assert_eq!(
+            place(&image_from_slot(kept.clone(), Some(&gone))),
+            (4, 10, 2)
+        );
 
         // The made places' file reads back as written.
-        let file = std::env::temp_dir().join(format!("kh2rw-made-places-{}.json", std::process::id()));
+        let file =
+            std::env::temp_dir().join(format!("kh2rw-made-places-{}.json", std::process::id()));
         backend.made.write(&file).unwrap();
         assert_eq!(MadePlaces::read(&file), backend.made);
         let _ = std::fs::remove_file(&file);

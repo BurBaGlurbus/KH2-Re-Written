@@ -1,0 +1,232 @@
+//! Saves of the original game dropped on the window [rewrite design]: a
+//! Steam save container (`KHIIFM.png`, `KHIIFM_WW.png`: a picture whose
+//! `sqEX` chunk holds the Load Game slots) or one `KH2RW_NN` file becomes
+//! the rewrite's `KH2RW_NN` files, slot for slot (`save::slot_files`). A
+//! rewrite save already in a slot is kept as `KH2RW_NN.bak` before it is
+//! replaced. A notice says which slots came in.
+
+use save::slot_files::{self, Origin};
+use std::path::{Path, PathBuf};
+
+/// What one dropped file did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Outcome {
+    /// Slots written (0-based).
+    pub written: Vec<usize>,
+    /// Slots whose earlier save was kept, and the copy's file name.
+    pub backed_up: Vec<(usize, String)>,
+    /// Slots that already held the same save.
+    pub same: Vec<usize>,
+    /// Slots taken from save images the original's menu never shows
+    /// ("New save" files), numbered after its own slots.
+    pub unnamed: Vec<usize>,
+    /// Saves whose checksum was wrong and was sealed again.
+    pub resealed: Vec<usize>,
+}
+
+/// Whether `path` looks like a save this importer takes (by name and the
+/// first bytes), so other files dropped on the window are left to the
+/// part that wants them (the launcher's folder pick).
+pub fn is_save_file(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if slot_files::slot_of(name).is_some() {
+        return true;
+    }
+    let png = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    png && std::fs::read(path).is_ok_and(|b| b.windows(4).take(0x2000).any(|w| w == b"sqEX"))
+}
+
+/// The first `KH2RW_NN.bak`, `.bak2`, ... that does not exist yet.
+fn backup_path(dir: &Path, slot: usize) -> PathBuf {
+    let base = slot_files::file_name(slot);
+    (1..)
+        .map(|n| {
+            dir.join(if n == 1 {
+                format!("{base}.bak")
+            } else {
+                format!("{base}.bak{n}")
+            })
+        })
+        .find(|p| !p.exists())
+        .expect("a free backup name")
+}
+
+/// Writes `image` as `slot`'s file in `dir` with the time it was saved,
+/// keeping a different save already there as a backup.
+fn put(dir: &Path, slot: usize, image: &[u8], saved: i64, out: &mut Outcome) -> Result<(), String> {
+    let path = dir.join(slot_files::file_name(slot));
+    match std::fs::read(&path) {
+        Ok(old) if old == image => {
+            out.same.push(slot);
+            return Ok(());
+        }
+        Ok(_) => {
+            let backup = backup_path(dir, slot);
+            std::fs::copy(&path, &backup).map_err(|e| format!("{}: {e}", backup.display()))?;
+            let name = backup
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            out.backed_up.push((slot, name));
+        }
+        Err(_) => {}
+    }
+    crate::save_files::write_atomic(&path, image)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::save_files::set_file_time(&path, saved);
+    out.written.push(slot);
+    Ok(())
+}
+
+/// Imports the save file at `file` into the save folder `dir`.
+pub fn import(file: &Path, dir: &Path) -> Result<Outcome, String> {
+    let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let name = file.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let mut out = Outcome::default();
+    // The folder's own saves first become files (an old container's), so
+    // a slot they hold is kept as a backup below.
+    crate::save_files::prepare_save_folder(dir);
+    if let Some(slot) = slot_files::slot_of(name) {
+        // Dropped from the save folder itself: nothing to do.
+        if file.parent().is_some_and(|p| same_dir(p, dir)) {
+            out.same.push(slot);
+            return Ok(out);
+        }
+        let (data, resealed) = slot_files::read_file(&bytes).map_err(|e| format!("{name}: {e}"))?;
+        if resealed {
+            out.resealed.push(slot);
+        }
+        let saved = std::fs::metadata(file)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs() as i64);
+        put(dir, slot, data.bytes(), saved, &mut out)?;
+        return Ok(out);
+    }
+    let (found, skipped) =
+        slot_files::read_container(&bytes).map_err(|e| format!("{name}: {e}"))?;
+    for (what, why) in &skipped.files {
+        eprintln!("{name}: {what} is no save ({why})");
+    }
+    if found.is_empty() {
+        return Err(format!("{name} holds no saves"));
+    }
+    for s in &found {
+        if s.origin == Origin::Unnamed {
+            out.unnamed.push(s.slot);
+        }
+        if s.resealed {
+            out.resealed.push(s.slot);
+        }
+        put(dir, s.slot, s.data.bytes(), s.modified, &mut out)?;
+    }
+    Ok(out)
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// The notice's lines for one dropped file.
+pub fn notice_lines(file: &Path, result: &Result<Outcome, String>) -> Vec<String> {
+    use crate::save_files::slot_numbers;
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let out = match result {
+        Ok(out) => out,
+        Err(e) => return vec![format!("Save import failed: {e}")],
+    };
+    let mut lines = Vec::new();
+    if out.written.is_empty() {
+        lines.push(format!(
+            "Saves from {name}: already here (slots {})",
+            slot_numbers(&out.same)
+        ));
+        return lines;
+    }
+    lines.push(format!(
+        "Imported {name}: slots {} (files KH2RW_NN)",
+        slot_numbers(&out.written)
+    ));
+    if !out.same.is_empty() {
+        lines.push(format!("Already here: {}", slot_numbers(&out.same)));
+    }
+    for (slot, backup) in &out.backed_up {
+        lines.push(format!(
+            "Slot {:02} held another save: kept as {backup}",
+            slot + 1
+        ));
+    }
+    if !out.unnamed.is_empty() {
+        lines.push(format!(
+            "Extra saves the original's Load Game does not list: slots {}",
+            slot_numbers(&out.unnamed)
+        ));
+    }
+    if !out.resealed.is_empty() {
+        lines.push(format!(
+            "Checksum repaired: {}",
+            slot_numbers(&out.resealed)
+        ));
+    }
+    lines
+}
+
+/// Files dropped on the game's window, in any part: saves are imported
+/// into the save folder and the notice says which slots came in; other
+/// files are left to the part (the launcher takes a dropped game folder).
+pub fn dropped(
+    mut drops: bevy::ecs::message::MessageReader<bevy::window::FileDragAndDrop>,
+    mut notice: bevy::ecs::system::ResMut<crate::mods::hot_reload::Notice>,
+    mut frames: bevy::ecs::system::Local<u64>,
+) {
+    // `KH2RW_TEST_DROP=<file>` [test aid]: the file is taken as if dropped
+    // on the window at frame `KH2RW_TEST_DROP_FRAME` (default 120) of the
+    // process, whatever part runs then.
+    *frames += 1;
+    let at = std::env::var("KH2RW_TEST_DROP_FRAME")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(120);
+    let test = (*frames == at)
+        .then(|| std::env::var_os("KH2RW_TEST_DROP"))
+        .flatten()
+        .map(PathBuf::from);
+    let paths = drops
+        .read()
+        .filter_map(|d| match d {
+            bevy::window::FileDragAndDrop::DroppedFile { path_buf, .. } => Some(path_buf.clone()),
+            _ => None,
+        })
+        .chain(test);
+    for path_buf in paths {
+        let path_buf = &path_buf;
+        if !is_save_file(path_buf) {
+            continue;
+        }
+        let dir = crate::save_files::save_folder();
+        let result = import(path_buf, &dir);
+        match &result {
+            Ok(out) => eprintln!(
+                "Save import from {}: written {}, kept {:?}, same {}",
+                path_buf.display(),
+                crate::save_files::slot_numbers(&out.written),
+                out.backed_up,
+                crate::save_files::slot_numbers(&out.same)
+            ),
+            Err(e) => eprintln!("Save import from {} failed: {e}", path_buf.display()),
+        }
+        if result.as_ref().is_ok_and(|o| !o.written.is_empty()) {
+            crate::save_files::note_folder_changed();
+        }
+        notice.show(notice_lines(path_buf, &result));
+    }
+}

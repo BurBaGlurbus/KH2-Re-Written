@@ -112,6 +112,29 @@ impl SaveData {
         Ok(data)
     }
 
+    /// An image from another program (the original's own file, a file a
+    /// person dropped on the window): the signature, version and length
+    /// must be right; a wrong checksum is sealed again rather than refused,
+    /// and the second value says so. [rewrite design: the original refuses
+    /// it as corrupt]
+    pub fn from_bytes_lenient(bytes: &[u8]) -> Result<(Self, bool), Problem> {
+        match Self::from_bytes(bytes) {
+            Ok(data) => Ok((data, false)),
+            Err(Problem::Checksum { .. }) => {
+                let mut data = Self(bytes.to_vec());
+                if data.u32_at(0) != MAGIC {
+                    return Err(Problem::Magic(data.u32_at(0)));
+                }
+                if data.u32_at(4) != VERSION {
+                    return Err(Problem::Version(data.u32_at(4)));
+                }
+                data.seal();
+                Ok((data, true))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// FUN_1402eca00: stores the checksum.
     pub fn seal(&mut self) {
         let sum = checksum(&self.0);

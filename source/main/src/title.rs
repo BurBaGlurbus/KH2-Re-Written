@@ -529,13 +529,39 @@ fn layouts_and_draw(s: &mut Session) {
     }
     s.snapshot.clear();
     if let Some(t) = &s.title {
-        for task in std::iter::once(&t.main).chain(t.cursor_layout.as_ref()) {
-            for mut b in menu_screen::draw(&s.menu, task, [0, 0]) {
-                if t.continue_only && b.image == visual::title::continue_row::IMAGE {
-                    visual::title::continue_row::apply(&mut b.quads);
+        use visual::title::continue_row::{self, Rows};
+        let main = menu_screen::draw(&s.menu, &t.main, [0, 0]);
+        let cursor = t
+            .cursor_layout
+            .as_ref()
+            .map(|c| menu_screen::draw(&s.menu, c, [0, 0]))
+            .unwrap_or_default();
+        // The sandbox title's five rows are the cursor layout's four,
+        // respelled, a fifth made from their own pieces, all packed to fit
+        // (`continue_row::Rows`), measured each frame off its labels.
+        let rows = t
+            .continue_only
+            .then(|| {
+                let labels: Vec<_> = cursor
+                    .iter()
+                    .filter(|b| b.image == continue_row::IMAGE)
+                    .flat_map(|b| b.quads.iter().copied())
+                    .collect();
+                Rows::measure(&labels)
+            })
+            .flatten();
+        for (is_cursor, mut b) in main
+            .into_iter()
+            .map(|b| (false, b))
+            .chain(cursor.into_iter().map(|b| (true, b)))
+        {
+            if t.continue_only && b.image == continue_row::IMAGE {
+                match rows.filter(|_| is_cursor) {
+                    Some(rows) => rows.compose(&mut b.quads, t.cursor),
+                    None => continue_row::apply(&mut b.quads, false),
                 }
-                s.snapshot.push((s.image_sheets[b.image], b.quads));
             }
+            s.snapshot.push((s.image_sheets[b.image], b.quads));
         }
     }
     if let Some(f) = &s.files
@@ -864,6 +890,7 @@ fn file_menu_frame(s: &mut Session, t: &mut Title, events: &mut Vec<Event>, widt
         && let Some(f) = s.files.as_mut()
         && f.ui.is_none()
     {
+        f.backend.refresh();
         let menu = save::menu::Menu::new(
             save::menu::Kind::SavePoint { world_map: true },
             &f.backend,
@@ -924,6 +951,8 @@ fn title_events(
                 if let Some(f) = s.files.as_mut()
                     && f.ui.is_none()
                 {
+                    // Saves dropped on the window since the title opened.
+                    f.backend.refresh();
                     let menu =
                         save::menu::Menu::new(save::menu::Kind::Title, &f.backend, f.last_slot);
                     f.ui = Some(visual::file_menu::FileMenu::new(

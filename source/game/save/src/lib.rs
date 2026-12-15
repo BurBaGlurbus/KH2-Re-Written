@@ -7,6 +7,7 @@ pub mod container;
 pub mod data;
 pub mod md5;
 pub mod menu;
+pub mod slot_files;
 pub mod slots;
 pub mod state;
 pub mod store;

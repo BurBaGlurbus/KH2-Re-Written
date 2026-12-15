@@ -337,8 +337,21 @@ pub fn party_order(row: &[u8; 4], characters: &[u8]) -> Vec<usize> {
 
 /// The image of `--load-image <file>`, refusing what FUN_1402ecc00 refuses.
 pub fn read_image(path: &Path) -> Result<SaveData, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    SaveData::from_bytes(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+    // A file another program is still writing (an older build writes in
+    // place) is read again for a moment before it is refused.
+    let mut tries = 0;
+    loop {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
+        let short = bytes
+            .as_ref()
+            .is_ok_and(|b| b.len() < save::container::SLOT_BYTES);
+        if short && tries < 20 {
+            tries += 1;
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            continue;
+        }
+        return SaveData::from_bytes(&bytes?).map_err(|e| format!("{}: {e}", path.display()));
+    }
 }
 
 /// New Game's image (`story::new_game`): no record for Sora and the

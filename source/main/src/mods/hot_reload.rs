@@ -611,6 +611,15 @@ pub fn hotkey(
     show(&mut notice, outcome.lines());
 }
 
+impl Notice {
+    /// Shows `lines` (the first in white, the rest in gold) at the bottom
+    /// of the screen for a few seconds; other features use the same notice
+    /// (`crate::save_import`).
+    pub fn show(&mut self, lines: Vec<String>) {
+        show(self, lines);
+    }
+}
+
 fn show(notice: &mut Notice, lines: Vec<String>) {
     // Long enough to read what waits for a restart.
     notice.left = if lines.len() > 1 { 8. } else { 3. };

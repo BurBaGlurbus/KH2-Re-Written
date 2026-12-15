@@ -1599,6 +1599,7 @@ fn finish(
     camp: Res<CampHost>,
     mut warm_up: Local<WarmUp>,
     mut ahead: Local<LandingAhead>,
+    mut handed_over: Local<bool>,
 ) {
     wm.frames = wm.frames.saturating_add(1);
     landing_ahead(&wm, camp.0.as_ref(), &mut ahead);
@@ -1653,7 +1654,13 @@ fn finish(
         || wm.autoplay.is_some()
             && wm.tick >= AUTOPLAY_END
             && wm.captures_taken >= AUTOPLAY_CAPTURES.len();
-    if closed.read().count() > 0 || keys.just_pressed(KeyCode::Escape) || done {
+    // Once: the host fades the map out over the next frames while the
+    // next part already decodes from the hand-over image, so writing it
+    // again each frame emptied it under the reader ("a save is 69568
+    // bytes, this one 0" on a Disney Castle landing).
+    if (closed.read().count() > 0 || keys.just_pressed(KeyCode::Escape) || done)
+        && !std::mem::replace(&mut *handed_over, true)
+    {
         for line in wm.log.drain(..) {
             println!("{line}");
         }

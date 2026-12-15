@@ -89,8 +89,9 @@ pub struct Title {
     pub state: State,
     pub timer: f32,
     pub leaving: bool,
-    /// The sandbox's title: New Game, Sandbox, Cutscenes and Mods on the
-    /// four-row layout (`theater` set) [rewrite design].
+    /// The sandbox's title: New Game, Load, Sandbox, Cutscenes and Mods on
+    /// the four-row layout (`theater` set) and a fifth row under it
+    /// (`continue_row`) [rewrite design].
     pub continue_only: bool,
 }
 
@@ -143,7 +144,10 @@ impl Title {
     }
 
     fn cursor_scene(&self) -> usize {
-        CURSOR_SCENES[self.theater as usize][self.cursor]
+        // (The sandbox title's fifth row is lit by the fourth row's scene
+        // drawn a row lower, `continue_row::shifted`.)
+        let rows = CURSOR_SCENES[self.theater as usize];
+        rows[self.cursor.min(rows.len() - 1)]
     }
 
     /// FUN_1402b4480: the row layout on the cursor's scene.
@@ -165,9 +169,12 @@ impl Title {
                     self.leaving = true;
                 } else if self.main.scene == SCENE_IDLE
                     && self.prev_cursor != Some(self.cursor)
-                    && let Some(c) = self.cursor_layout.as_mut()
+                    && self.cursor_layout.is_some()
                 {
-                    c.set_scene(CURSOR_SCENES[self.theater as usize][self.cursor], None);
+                    let scene = self.cursor_scene();
+                    if let Some(c) = self.cursor_layout.as_mut() {
+                        c.set_scene(scene, None);
+                    }
                 }
             }
             // The dialog / Theater / Back hand-offs are driven by the caller.
@@ -227,6 +234,7 @@ impl Title {
             let rows: &[Row] = if self.continue_only {
                 &[
                     Go(Action::NewGame),
+                    Go(Action::Load),
                     Go(Action::Continue),
                     Row::Cutscenes,
                     Row::Mods,
@@ -338,28 +346,32 @@ impl Title {
     }
 }
 
-/// The sandbox title's Sandbox, Cutscenes and Mods rows [rewrite design]:
+/// The sandbox title's Load, Sandbox, Cutscenes and Mods rows [rewrite
+/// design]:
 /// title.2ld has no such labels, so they are set from the letters of its
 /// own row labels, in image 8's texels: the `(left, right)` columns of each
 /// letter, the label band it is cut from and its scale (the U, S and X come
 /// from the smaller SQUARE ENIX line, scaled to the rows' cap height). The
-/// sandbox title is the four-row (Theater) title: NEW GAME stays, SANDBOX
-/// takes LOAD's place, CUTSCENES takes THEATER's and MODS takes BACK's, so
-/// the layout's own four cursor scenes light them.
+/// sandbox title is the four-row (Theater) title: NEW GAME and LOAD stay,
+/// SANDBOX takes THEATER's place and CUTSCENES takes BACK's, so the
+/// layout's own cursor scenes light them; MODS is a fifth row, BACK's label
+/// drawn one row step lower and lit by BACK's cursor scene drawn as low
+/// (`shifted`).
 pub mod continue_row {
     use data::sprite_sequence::Quad;
 
-    /// The sandbox title's rows: New Game, Sandbox, Cutscenes, Mods.
-    pub const ROWS: usize = 4;
+    /// The sandbox title's rows: New Game, Load, Sandbox, Cutscenes, Mods.
+    pub const ROWS: usize = 5;
     /// The image the rows are drawn from (title.2ld image 8).
     pub const IMAGE: usize = 8;
-    /// The LOAD label's texel band: the quads that draw it become SANDBOX.
+    /// The LOAD label's texel band (the sandbox title keeps it as it is).
     pub const LOAD_UV: [i32; 4] = [0, 57, 255, 77];
     /// The THEATER label's texel band: the quads that draw it become
-    /// CUTSCENES. Its band starts a texel above its letters' (81), where
+    /// SANDBOX. Its band starts a texel above its letters' (81), where
     /// the other labels' bands start at their letters' band.
     pub const THEATER_UV: [i32; 4] = [0, 80, 255, 100];
-    /// The BACK label's texel band: the quads that draw it become MODS.
+    /// The BACK label's texel band: the quads that draw it become
+    /// CUTSCENES, and MODS a row lower.
     pub const BACK_UV: [i32; 4] = [0, 133, 255, 153];
     /// A label band of image 8: top and bottom texel rows, and the scale
     /// that brings its letters to the rows' cap height.
@@ -445,20 +457,141 @@ pub mod continue_row {
         out
     }
 
-    /// One batch of image 8 as the sandbox title draws it.
-    pub fn apply(quads: &mut Vec<Quad>) {
-        let mut out = Vec::with_capacity(quads.len() + 12);
+    /// The NEW GAME label's texel band.
+    pub const NEW_GAME_UV: [i32; 4] = [0, 33, 255, 53];
+    /// How much higher the five rows start than the layout's four, and how
+    /// much closer they stand, in layout units: five rows fit between the
+    /// SQUARE ENIX credit and the bottom of the screen.
+    const LIFT: f32 = 11.;
+    const SQUEEZE: f32 = 2.;
+
+    /// Where the cursor layout's rows lie: the first row's top and the step
+    /// from one row to the next, read off its labels.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Rows {
+        pub first: f32,
+        pub step: f32,
+    }
+
+    fn top(q: &Quad) -> f32 {
+        q.corners.iter().map(|c| c[1]).fold(f32::MAX, f32::min)
+    }
+
+    impl Rows {
+        /// From the cursor layout's image-8 quads: the NEW GAME and BACK
+        /// labels (the lower copy, where the lit row draws two).
+        pub fn measure(quads: &[Quad]) -> Option<Self> {
+            let y = |uv| {
+                quads
+                    .iter()
+                    .filter(|q| q.uv == uv)
+                    .map(top)
+                    .reduce(f32::max)
+            };
+            let (first, back) = (y(NEW_GAME_UV)?, y(BACK_UV)?);
+            let step = (back - first) / 3.;
+            (step > 0.).then_some(Self { first, step })
+        }
+
+        /// The row (0..5) a quad of the cursor layout belongs to.
+        fn row_of(&self, q: &Quad) -> Option<usize> {
+            let t = top(q);
+            if t < self.first - self.step * 0.5 {
+                return None;
+            }
+            let i = ((t - self.first) / self.step).round();
+            (0. ..5.).contains(&i).then_some(i as usize)
+        }
+
+        /// Copies of `row`'s quads `rows` rows lower, the label spelled
+        /// `word`.
+        fn copy_row(&self, quads: &[Quad], row: usize, rows: usize, word: &[Letter]) -> Vec<Quad> {
+            let mut out = Vec::new();
+            for q in quads.iter().filter(|q| self.row_of(q) == Some(row)) {
+                let mut q = *q;
+                shifted(std::slice::from_mut(&mut q), self.step * rows as f32);
+                out.extend(label_or_quad(q, word));
+            }
+            out
+        }
+
+        /// One batch of the cursor layout as the sandbox title draws it,
+        /// with the cursor on `cursor` (0..5): the labels respelled, the
+        /// fifth row made from the layout's own rows, and the five rows
+        /// packed to fit.
+        pub fn compose(&self, quads: &mut Vec<Quad>, cursor: usize) {
+            let mut extra;
+            if cursor == 4 {
+                // Lit: the fourth row's scene, its lit row moved to the
+                // fifth; the fourth row again from the third's dim pieces.
+                extra = self.copy_row(quads, 2, 1, &CUTSCENES);
+                let mut kept = Vec::with_capacity(quads.len());
+                for q in quads.drain(..) {
+                    if self.row_of(&q) == Some(3) {
+                        let mut q = q;
+                        shifted(std::slice::from_mut(&mut q), self.step);
+                        extra.extend(label_or_quad(q, &MODS));
+                    } else {
+                        kept.push(q);
+                    }
+                }
+                *quads = kept;
+            } else {
+                // Dim: a dim row's pieces a row (or two) lower.
+                let source = if cursor == 3 { 2 } else { 3 };
+                extra = self.copy_row(quads, source, 4 - source, &MODS);
+            }
+            apply(quads, false);
+            quads.extend(extra);
+            for q in quads.iter_mut() {
+                if let Some(i) = self.row_of(q) {
+                    let dy = -LIFT - SQUEEZE * i as f32;
+                    for c in &mut q.corners {
+                        c[1] += dy;
+                    }
+                }
+            }
+        }
+    }
+
+    /// A label quad (THEATER's or BACK's band) spelled `word`; any other
+    /// quad as it is.
+    fn label_or_quad(q: Quad, word: &[Letter]) -> Vec<Quad> {
+        if q.uv == BACK_UV {
+            spell(&q, word)
+        } else if q.uv == THEATER_UV {
+            let mut band = q;
+            for c in &mut band.corners {
+                c[1] += 1.;
+            }
+            spell(&band, word)
+        } else {
+            vec![q]
+        }
+    }
+
+    /// `quads` moved down by `step`.
+    pub fn shifted(quads: &mut [Quad], step: f32) {
+        for q in quads {
+            for c in &mut q.corners {
+                c[1] += step;
+            }
+        }
+    }
+
+    /// One batch of image 8 as the sandbox title draws it: THEATER reads
+    /// SANDBOX and BACK reads CUTSCENES, or MODS when `fifth`.
+    pub fn apply(quads: &mut Vec<Quad>, fifth: bool) {
+        let mut out = Vec::with_capacity(quads.len() + 24);
         for q in quads.drain(..) {
             if q.uv == BACK_UV {
-                out.extend(spell(&q, &MODS));
-            } else if q.uv == LOAD_UV {
-                out.extend(spell(&q, &SANDBOX));
+                out.extend(spell(&q, if fifth { &MODS[..] } else { &CUTSCENES[..] }));
             } else if q.uv == THEATER_UV {
                 let mut band = q;
                 for c in &mut band.corners {
                     c[1] += 1.;
                 }
-                out.extend(spell(&band, &CUTSCENES));
+                out.extend(spell(&band, &SANDBOX));
             } else {
                 out.push(q);
             }

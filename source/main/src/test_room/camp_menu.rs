@@ -2145,6 +2145,7 @@ pub fn save_menu_tick(
         }
         if let Some(f) = c.files.as_mut() {
             f.backend.set_snapshot(snapshot);
+            f.backend.refresh();
             let menu = save::menu::Menu::new(
                 save::menu::Kind::SavePoint { world_map },
                 &f.backend,

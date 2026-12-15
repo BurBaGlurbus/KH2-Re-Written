@@ -468,6 +468,9 @@ fn app(boot: &Boot, saved: Option<visual::settings::Settings>) -> App {
         use crate::mods::hot_reload as reload;
         app.init_resource::<reload::Notice>()
             .add_systems(Update, (reload::hotkey, reload::field_room).chain())
+            // A save of the original game dropped on the window
+            // (`crate::save_import`) says what came in on the same notice.
+            .add_systems(Update, crate::save_import::dropped)
             .add_systems(
                 PostUpdate,
                 reload::present.before(visual::overlay::Ui2dPresent),

@@ -251,6 +251,27 @@ impl Container {
         })
     }
 
+    /// Every file the container holds, in table order, with its bytes.
+    pub fn files(&self) -> Vec<(Entry, &[u8])> {
+        (0..ENTRY_COUNT)
+            .filter(|&i| !self.name_at(i).is_empty())
+            .map(|i| {
+                let entry = self.entry(i);
+                let start = DATA + i * SLOT_BYTES;
+                let size = (entry.size as usize).min(SLOT_BYTES);
+                (entry, &self.payload[start..start + size])
+            })
+            .collect()
+    }
+
+    /// A container file of any account, read without its Steam id (the
+    /// header mask is found from the file itself, [`Self::recover_mask`]).
+    pub fn open_any(png: &[u8]) -> Result<Self, Error> {
+        Self::chunk(png)?;
+        let mask = Self::recover_mask(png).unwrap_or([0; 16]);
+        Self::open_masked(png, &mask)
+    }
+
     /// The entries that hold a file.
     pub fn entries(&self) -> Vec<Entry> {
         (0..ENTRY_COUNT)

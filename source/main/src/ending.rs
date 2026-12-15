@@ -501,6 +501,7 @@ fn open_save_menu(e: &mut Ending) {
         return;
     };
     f.backend.set_snapshot(e.image.clone());
+    f.backend.refresh();
     let menu = save::menu::Menu::new(save::menu::Kind::Ending, &f.backend, f.last_slot);
     f.ui = Some(visual::file_menu::FileMenu::new(
         menu,

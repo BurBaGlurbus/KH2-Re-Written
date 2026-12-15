@@ -39,7 +39,7 @@ pub fn data_dir() -> PathBuf {
     }
     if let Ok(exe) = std::env::current_exe() {
         for up in exe.ancestors().skip(1).take(4) {
-            let dir = up.join(".local/test-room");
+            let dir = up.join(".local").join("test-room");
             if dir.is_dir() {
                 return dir;
             }

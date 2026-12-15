@@ -38,6 +38,7 @@ pub mod pieces;
 pub mod preload;
 pub mod sandbox;
 pub mod save_files;
+pub mod save_import;
 pub mod sephiroth;
 pub mod story;
 pub mod test_room;
