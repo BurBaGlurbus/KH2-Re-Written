@@ -43,6 +43,12 @@
 //!   twentieth of what it was each tick, to 0 (FUN_1401f33e0). RANK's
 //!   state 3 releases its parts at once (FUN_140232eb0).
 //!
+//! - The lock-on's reticle (FUN_140219470): SEQD 5 group 9, made anew for
+//!   each new target (FUN_1401f3460(sys, 5, 9)) and placed at the target's
+//!   place on the screen each frame (FUN_1401f3f10); it goes with the
+//!   target. [I] The exe fades the old one out over 8 ticks
+//!   (FUN_1401f3dd0); here it goes at once.
+//!
 //! [Not built] MENU_GAUGE's row of 0x1b parts (one per FUN_1401f8140(·, 4),
 //! lit 0x1a by a count, or all 0x19), its SEQD 2 part (FUN_1401ffad0's
 //! 1..8) and its 0x1d part with a text (FUN_140225e00); MENU_ITEM,
@@ -69,6 +75,9 @@ const PICTURES: usize = 0;
 const GAUGE: usize = 3;
 /// SEQD 6: MENU_RANK's parts.
 const RANK: usize = 6;
+/// SEQD 5 group 9: the lock-on's reticle.
+const RETICLE: usize = 5;
+const RETICLE_GROUP: usize = 9;
 /// FUN_1401f33d0(part, 0x55).
 const GAUGE_SHIFT: f32 = 85.;
 /// DAT_1405b5330 / DAT_1405b5720: the ship's corner under the gauge.
@@ -172,6 +181,8 @@ pub struct FlightHud {
     /// Once closed: each part's list, the part and its fade a tick
     /// (+0x1c4).
     closing: Option<Vec<(usize, Id, f32)>>,
+    /// The lock-on's target (the flight's enemy index) and its reticle.
+    reticle: Option<(usize, Id)>,
 }
 
 fn g(seq: &Sequence, group: usize) -> Option<&data::sprite_sequence::AnimationGroup> {
@@ -437,6 +448,34 @@ impl FlightHud {
 
     pub fn closed(&self) -> bool {
         self.closing.is_some()
+    }
+
+    /// The lock-on's target and its place in layout units (512 by 416,
+    /// from the top left), or none.
+    pub fn reticle(&mut self, seqs: &[Sequence], lock: Option<(usize, [f32; 2])>) {
+        if self.closing.is_some()
+            || seqs
+                .get(RETICLE)
+                .is_none_or(|s| s.groups.len() <= RETICLE_GROUP)
+        {
+            return;
+        }
+        let keep = matches!((self.reticle, lock), (Some((a, _)), Some((b, _))) if a == b);
+        if !keep && let Some((_, id)) = self.reticle.take() {
+            self.list(RETICLE).kill(id);
+        }
+        let Some((target, at)) = lock else {
+            return;
+        };
+        let id = match self.reticle {
+            Some((_, id)) => id,
+            None => {
+                let id = self.make(seqs, RETICLE, RETICLE_GROUP, None);
+                self.reticle = Some((target, id));
+                id
+            }
+        };
+        self.list(RETICLE).get_mut(id).base = at;
     }
 
     /// One HUD frame (FUN_1402341c0, FUN_140235030), with the ship's field

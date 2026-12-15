@@ -698,8 +698,8 @@ pub enum BombState {
 /// (its +0x468) is neither taken nor kept (FUN_140219900, FUN_140219470).
 pub const LOCK_REACH: f32 = 2000.;
 /// FUN_140219900 takes the enemy nearest the ship on the screen, closer
-/// than this squared (DAT_1405b59f8; the screen in the exe's 1/16-pixel
-/// units of a 512 by 416 frame, DAT_1405b59f0/f4).
+/// than this squared (DAT_1405b59f8): 200 units of the 512 by 416 layout
+/// the reticle is placed in.
 pub const LOCK_SCREEN_SQ: f32 = 40000.;
 /// FUN_140219470: once the lock-on takes a new enemy it waits this many
 /// ticks before taking another (DAT_140623bb4).

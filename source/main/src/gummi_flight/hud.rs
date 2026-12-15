@@ -360,6 +360,7 @@ pub fn tick(flight: Res<Flight>, mut hud: ResMut<Hud>) {
         rank_steps: f.rank.steps,
         rank_first: f.rank.first_step,
     };
+    hud.reticle(&menu.layout.sequences, f.lock.zip(f.lock_screen));
     hud.tick(
         &menu.layout.sequences,
         &n,

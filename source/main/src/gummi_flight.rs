@@ -265,6 +265,8 @@ struct Flight {
     lock_on: bool,
     lock: Option<usize>,
     lock_wait: f32,
+    /// The target's place on the screen for the reticle (layout units).
+    lock_screen: Option<[f32; 2]>,
     /// The game's shared random number (DAT_140783ca0).
     lcg: u32,
     shots_fired: u32,
@@ -1900,6 +1902,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 lock_on,
                 lock: None,
                 lock_wait: 0.,
+                lock_screen: None,
                 lcg: 0,
                 shots_fired: 0,
                 script,
@@ -2179,32 +2182,26 @@ fn ship_local(f: &Flight) -> [f32; 3] {
 }
 
 /// FUN_1401abdc0 through the flight's view: `p`'s place on the screen in
-/// the exe's units (1/16 pixel of a 512-wide frame [I: the rewrite's view
-/// scaled to that frame]); `None` behind the eye.
+/// layout units (512 by 416 from the top left, the exe's screen less
+/// DAT_1405b59f0/f4, as the reticle is placed with it); `None` behind the
+/// eye. The view's horizontal field of view spans 512 units, its vertical
+/// one 416.
 fn screen(view: &gummi::rail::View, p: [f32; 3]) -> Option<[f32; 2]> {
-    let sub = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] { std::array::from_fn(|k| a[k] - b[k]) };
-    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let cross = |a: [f32; 3], b: [f32; 3]| {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
-    let unit = |a: [f32; 3]| {
-        let l = dot(a, a).sqrt();
-        if l > 0. { a.map(|v| v / l) } else { a }
-    };
-    let forward = unit(sub(view.look, view.eye));
-    let right = unit(cross(forward, view.up));
-    let up = cross(right, forward);
-    let v = sub(p, view.eye);
-    let z = dot(v, forward);
+    let eye = to_scene(view.eye);
+    let forward = (to_scene(view.look) - eye).normalize_or_zero();
+    let right = forward.cross(to_scene(view.up)).normalize_or_zero();
+    let up = right.cross(forward);
+    let v = to_scene(p) - eye;
+    let z = v.dot(forward);
     if z <= 0. {
         return None;
     }
-    let focal = 256. * 16. / (view.fov * 0.5).tan();
-    Some([dot(v, right) / z * focal, dot(v, up) / z * focal])
+    let t = (view.fov * 0.5).tan();
+    let vertical = (horizontal_to_vertical(view.fov) * 0.5).tan();
+    Some([
+        256. + v.dot(right) / z * 256. / t,
+        208. - v.dot(up) / z * 208. / vertical,
+    ])
 }
 
 /// FUN_140219470's lock-on for a ship with a missile gun. Every
@@ -2250,13 +2247,12 @@ fn lock_on(f: &mut Flight, frame: &gummi::rail::Frame) {
                 .push(serde_json::json!({"event":"gummi_lock","tick":tick,"enemy":pick}));
         }
     }
-    if let Some(i) = f.lock
-        && !f
-            .script
-            .enemies
-            .get(i)
-            .is_some_and(|e| near(e) && screen(&view, e.position).is_some())
-    {
+    f.lock_screen = f
+        .lock
+        .and_then(|i| f.script.enemies.get(i))
+        .filter(|e| near(e))
+        .and_then(|e| screen(&view, e.position));
+    if f.lock_screen.is_none() {
         f.lock = None;
     }
 }
