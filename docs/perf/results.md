@@ -352,3 +352,16 @@ Measured 2026-12-15, release builds with `perf-diag` of `main` `e3889a76` and of
 | First frame after the hand-over | 3692, 3594 | 2170, 2362 |
 
 All 14 world map captures and the room captures checked (hb01, tt05, tt06) are the same to the pixel. Frames were not changed: at the 60 FPS cap the main thread works 3 to 4 ms and the render thread 4.7 to 5.9 ms of 16.7. See [the task record](../tasks/T1320-world-map-parallel-load.md), which also lists the experiments dropped and the GPU-block finding held for the owner.
+
+## More GPU memory for smoothness (T1360)
+
+Measured 2026-12-15, release builds with `perf-diag` of `main` `02e0d2af` and of T1360 on it, 2560x1440, 60 FPS cap, plain settings, `KH2RW_PRELOAD=1`, the six-door Twilight Town soak, two runs each. GPU blocks are 8 to 32 MiB, and the maps read ahead have their pictures put on the GPU before the door.
+
+| Door soak | Before | After |
+|---|---|---|
+| Room spawn at a door read ahead | 16-47 ms | 7-12 ms |
+| Door frames after the first (8 longest) | 86-121 ms | 62-94 ms |
+| Time lost to late frames | 1372, 1762 ms | 1106, 1201 ms |
+| Process GPU memory peak | 780, 788 MiB | 965, 989 MiB |
+
+Pictures after the doors are the same to the pixel. With every core loaded, a battle's frames over 50 ms fell from 41 and 38 to 31 and 26 with the larger blocks (T1320). See [the task record](../tasks/T1360-gpu-memory-for-smoothness.md).

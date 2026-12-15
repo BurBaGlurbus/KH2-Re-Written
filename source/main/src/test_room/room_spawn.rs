@@ -588,6 +588,11 @@ pub fn spawn_room(
             .zip(&regions)
             .enumerate()
             .map(|(i, (t, r))| {
+                // Already on the GPU: put there while Sora was next door
+                // (`area::read_ahead::upload_ahead`).
+                if let Some(Some(handle)) = part.uploaded.get(i) {
+                    return handle.clone();
+                }
                 let animated = part.texa.iter().any(|x| x.env == t.environment_ordinal);
                 let hd = part
                     .hd

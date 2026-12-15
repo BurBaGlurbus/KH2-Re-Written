@@ -18,7 +18,13 @@
 //! `KH2RW_NO_READ_AHEAD=1` turns it off (for before/after measurements);
 //! `KH2RW_READ_AHEAD_LOG=1` prints each read-ahead and hand-over.
 //!
+//! The maps read ahead also have their pictures put on the GPU, a few each
+//! frame (`upload_ahead`), so the door does not upload them either; this
+//! holds up to `UPLOAD_BUDGET` of GPU memory for rooms Sora may not enter
+//! (the owner's choice, T1360).
+//!
 //! [rewrite design, not the original's: the exe reads an area at its door.]
+use bevy::prelude::{Assets, Image, ResMut};
 use data::{
     object_effect::Pax, path_lookup::Library, probe_source::ProbeSource,
     replacement_payload::ReplacementSample,
@@ -42,6 +48,12 @@ const SETTLE: Duration = Duration::from_millis(2500);
 /// instead of taking every core's memory traffic at once.
 const REST: Duration = Duration::from_millis(300);
 
+/// GPU memory the pictures of maps read ahead may hold at once.
+const UPLOAD_BUDGET: u64 = 384 << 20;
+/// Picture bytes put on the GPU in one frame (at least one picture), so the
+/// uploads spread over frames instead of stalling one.
+const UPLOAD_PER_FRAME: u64 = 8 << 20;
+
 /// One area map, decoded.
 pub struct MapParts {
     pub map: Vec<u8>,
@@ -54,6 +66,10 @@ pub struct MapParts {
     pub bytes: u64,
     /// Decode time (ms).
     pub ms: f64,
+    /// Bytes of its pictures put on the GPU ahead of the door
+    /// (`upload_ahead`), and per room part the next picture to put there.
+    pub uploaded_bytes: u64,
+    pub upload_at: Vec<usize>,
 }
 
 /// Decodes `map/<name>.map` and what the area loader builds from it alone.
@@ -104,6 +120,8 @@ pub fn decode_bytes(
         occluders,
         bytes,
         ms: started.elapsed().as_secs_f64() * 1e3,
+        uploaded_bytes: 0,
+        upload_at: Vec::new(),
     }
 }
 
@@ -258,6 +276,63 @@ pub fn take(source: &Arc<ProbeSource>, name: &str) -> Option<MapParts> {
                 return None;
             }
             None => return None,
+        }
+    }
+}
+
+/// Puts the pictures of the maps read ahead on the GPU, up to
+/// `UPLOAD_PER_FRAME` bytes a frame and `UPLOAD_BUDGET` in all, in the
+/// order the maps were asked for. It never waits on the reader: a frame the
+/// cache is busy is skipped. A map handed over keeps its handles (the spawn
+/// uses them); a map dropped frees its pictures with it.
+pub fn upload_ahead(mut images: ResMut<Assets<Image>>) {
+    if !enabled() {
+        return;
+    }
+    let s = shared();
+    let Ok(mut cache) = s.cache.try_lock() else {
+        return;
+    };
+    let cache = &mut *cache;
+    let held: u64 = cache
+        .slots
+        .values()
+        .filter_map(|slot| match slot {
+            Slot::Ready(p) => Some(p.uploaded_bytes),
+            _ => None,
+        })
+        .sum();
+    let mut room_left = UPLOAD_BUDGET.saturating_sub(held);
+    let mut frame_left = UPLOAD_PER_FRAME;
+    for k in &cache.order {
+        let Some(Slot::Ready(parts)) = cache.slots.get_mut(k) else {
+            continue;
+        };
+        let MapParts {
+            room: Ok(room),
+            uploaded_bytes,
+            upload_at,
+            ..
+        } = &mut **parts
+        else {
+            continue;
+        };
+        upload_at.resize(room.rooms.len(), 0);
+        for (part, at) in room.rooms.iter_mut().zip(upload_at.iter_mut()) {
+            let count = part.textures.len();
+            part.uploaded.resize(count, None);
+            while *at < count {
+                if frame_left == 0 || room_left == 0 {
+                    return;
+                }
+                if let Some((handle, bytes)) = visual::room::upload_ahead(part, *at, &mut images) {
+                    part.uploaded[*at] = Some(handle);
+                    *uploaded_bytes += bytes;
+                    frame_left = frame_left.saturating_sub(bytes);
+                    room_left = room_left.saturating_sub(bytes);
+                }
+                *at += 1;
+            }
         }
     }
 }

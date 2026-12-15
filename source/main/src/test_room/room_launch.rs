@@ -1652,6 +1652,7 @@ fn install_room(app: &mut crate::host::PartApp, room: RoomPart) {
         app.add_systems(Last, soak_tour::survey);
     }
     app.add_systems(Last, cleanup::census);
+    app.add_systems(Update, crate::area::read_ahead::upload_ahead);
     app.insert_resource(controls);
     app.add_systems(Update, show_devices);
     if let Some(path) = clock_from {

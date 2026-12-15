@@ -46,6 +46,10 @@ pub struct Room {
     pub uv_scroll: Vec<(u32, f32, f32)>,
     /// TEXA texture animations of the bank (draw-02 section 1).
     pub texa: Vec<Texa>,
+    /// Per texture (same order), its picture already on the GPU, put there
+    /// ahead of the door by the area read-ahead (`upload_ahead`); None for
+    /// one the room's spawn uploads. Empty for a room decoded at its door.
+    pub uploaded: Vec<Option<Handle<Image>>>,
 }
 
 /// A TEXA chunk: sprites of a sheet swapped into an environment's texture
@@ -628,6 +632,7 @@ pub fn load_room_archive(
             regions,
             uv_scroll,
             texa,
+            uploaded: Vec::new(),
         });
     }
     if rooms.is_empty() {
@@ -966,6 +971,53 @@ pub fn bc3_region_image(
     out.data = Some(image.file[image.blocks.clone()].to_vec());
     out.sampler = map_sampler(wrap);
     images.add(out)
+}
+
+/// Bits of a chunk's descriptor (header word 1's high half) that only a
+/// rewrite map sets, for pictures drawn texel by texel or chunks drawn from
+/// one side; their pictures are left to the spawn.
+const MADE_MAP_FLAGS: u16 = 0xc000;
+
+/// [rewrite design, T1360] Puts picture `i` of `part` on the GPU as the
+/// room's spawn would (its HD image with its mip chain, else the cropped
+/// region, both on the same sampler), for a room read ahead of its door, so
+/// the door does not upload it. Returns the handle and the bytes uploaded;
+/// None for a picture the spawn makes itself: a TEXA-animated one (its
+/// texels change), an opt-in BC3 one and a rewrite map's flagged one.
+pub fn upload_ahead(
+    part: &Room,
+    i: usize,
+    images: &mut Assets<Image>,
+) -> Option<(Handle<Image>, u64)> {
+    let t = part.textures.get(i)?;
+    let env = t.environment_ordinal;
+    let made = part.model.chunks.iter().any(|c| {
+        c.texture_index == env as i16 && (c.header_words[1] >> 16) as u16 & MADE_MAP_FLAGS != 0
+    });
+    if made
+        || part.texa.iter().any(|x| x.env == env)
+        || part.hd_bc3.get(i).is_some_and(Option::is_some)
+    {
+        return None;
+    }
+    let r = part.regions.get(&env).copied().unwrap_or(EnvRegion::new(
+        0,
+        0,
+        [0; 4],
+        [t.width, t.height],
+    ));
+    if let Some(hd) = part.hd.get(i).and_then(Option::as_ref) {
+        let mut levels = vec![hd.pixels_rgba.as_slice()];
+        levels.extend(part.hd_mips.get(i).into_iter().flatten().map(Vec::as_slice));
+        let bytes = levels.iter().map(|l| l.len() as u64).sum();
+        return Some((
+            mipped_region_image(hd.width, hd.height, &levels, r.wrap, images),
+            bytes,
+        ));
+    }
+    let (w, h, px) = r.crop_rgba(t);
+    let bytes = px.len() as u64;
+    Some((region_image(w, h, px, r.wrap, false, images), bytes))
 }
 
 pub fn upload(texture: &DecodedTexture, images: &mut Assets<Image>) -> Handle<Image> {

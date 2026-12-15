@@ -183,12 +183,19 @@ pub fn saved_settings(program: &str, args: &[PathBuf], unattended: bool) -> Opti
 /// in Twilight Town). Blocks of 4 to 8 MiB (larger textures get their own)
 /// reserve 430 to 475 MiB there; frame times did not change.
 ///
+/// Blocks of 8 to 32 MiB since T1360, by the owner's choice of smoother
+/// battles over memory: with 4 to 8 MiB a battle made and freed a host
+/// block about 90 times, each free 1 to 3 ms on a quiet PC and up to 75 to
+/// 166 ms with the CPU loaded. With the larger blocks, frames over 50 ms in
+/// a loaded battle fell from 41 and 38 to 31 and 26; the GPU peak is 40 MiB
+/// higher in a battle and up to 120 MiB in a room.
+///
 /// `chosen` limits the backends unless `WGPU_BACKEND` names them.
 fn gpu_settings(chosen: Option<Backends>) -> WgpuSettings {
     const MIB: u64 = 1 << 20;
     let mut settings = WgpuSettings {
         memory_hints: MemoryHints::Manual {
-            suballocated_device_memory_block_size: 4 * MIB..8 * MIB,
+            suballocated_device_memory_block_size: 8 * MIB..32 * MIB,
         },
         ..Default::default()
     };
