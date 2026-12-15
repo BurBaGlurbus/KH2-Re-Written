@@ -92,6 +92,36 @@ pub struct Deco {
     pub stats: [i16; 5],
 }
 
+/// One `gumibattle/abilityparam.bin` record (FUN_140206500 loads the file,
+/// FUN_1402064c0 finds a record by its id): an ability block's id (its
+/// block's +0x32), flags (+4) and the eleven shorts FUN_1401fb8b0 adds into
+/// the ship's numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ability {
+    pub id: i32,
+    pub flags: u32,
+    /// +8..+0x1c. +8 raises the damage of shot kinds 1, 4 and 9, +0xa of
+    /// kinds 2 and 3, +0xc of kind 7 ([`crate::ship::damage_factor`]);
+    /// +0x12 is the pick-up reach. The rest go to ship numbers the rewrite
+    /// does not use yet.
+    pub values: [i16; 11],
+}
+
+/// `abilityparam.bin`: a count at +4, then 0x20-byte records from +8.
+pub fn read_abilities(bytes: &[u8]) -> Option<Vec<Ability>> {
+    let count = usize::try_from(i32_at(bytes, 4)?).ok()?;
+    (0..count)
+        .map(|k| {
+            let r = bytes.get(8 + k * 0x20..8 + (k + 1) * 0x20)?;
+            Some(Ability {
+                id: i32_at(r, 0)?,
+                flags: u32_at(r, 4)?,
+                values: std::array::from_fn(|i| i16_at(r, 8 + 2 * i).unwrap_or(0)),
+            })
+        })
+        .collect()
+}
+
 /// `decogumiparam.bin`: a count at +4, then records of the file's own
 /// size from +8 ((length - 8) / count).
 pub fn read_deco(bytes: &[u8]) -> Option<Vec<Deco>> {
@@ -311,6 +341,25 @@ impl Plan<'_> {
         let at = u32_at(self.0, 0xe0)? as usize;
         let c = usize::from(*self.0.get(at + k)?);
         i16_at(self.0, 0x10 + c * 4)
+    }
+
+    /// FUN_1401fb8b0's loop over the ship's ability blocks: each block's
+    /// ability id (FUN_14052de00: the block's +0x32) finds its
+    /// `abilityparam` record, whose shorts are added up. An id with no
+    /// record adds nothing (FUN_1402064c0 leaves its zeroed copy).
+    pub fn ability_sums(&self, blocks: &[Block], abilities: &[Ability]) -> [i32; 11] {
+        let mut out = [0i32; 11];
+        for id in self.abilities() {
+            let Some(block) = by_id(blocks, id) else {
+                continue;
+            };
+            if let Some(a) = abilities.iter().find(|a| a.id == i32::from(block.item)) {
+                for (o, v) in out.iter_mut().zip(a.values) {
+                    *o += i32::from(v);
+                }
+            }
+        }
+        out
     }
 
     /// The ability block ids: +0xc's count (taken as 0 outside 0..=12), up

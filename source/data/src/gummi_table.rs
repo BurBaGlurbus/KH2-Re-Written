@@ -267,12 +267,10 @@ pub fn read_enemyparam(bytes: &[u8]) -> Option<Vec<EnemyParam>> {
         .collect()
 }
 
-/// FUN_1401fb8b0's sum over a blueprint's blocks of one stat: each block's
-/// kind (as `blueprint_hp` finds it) looks up its record of
-/// `decogumiparam.bin` (FUN_1402064c0; "2i 11s 2c": the kind at +0, then
-/// the stats), whose short at `offset` it adds. +0x12 is the pick-up reach
-/// (FUN_140225ce0 into the HP's +0x48). The record size is the file's own
-/// ((length - 8) / count). `None` when a block is outside the tables.
+/// A sum over a blueprint's blocks of one `decogumiparam.bin` short (as
+/// FUN_14052f960 sums +8): each block's kind (as `blueprint_hp` finds it)
+/// looks up its record (FUN_140528c90), whose short at `offset` it adds.
+/// The record size is the file's own ((length - 8) / count). `None` when a block is outside the tables.
 pub fn blueprint_stat(
     blueprint: &[u8],
     blockdata: &[u8],

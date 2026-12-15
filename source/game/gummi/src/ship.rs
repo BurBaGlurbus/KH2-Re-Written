@@ -91,6 +91,25 @@ impl PlayerParam {
     }
 }
 
+/// FUN_1401ffb20: what a player shot's damage is multiplied by when it hits
+/// an enemy (FUN_140214190), by its record's kind. `attack` is the ship's
+/// +0x10 (the blocks' `decogumiparam` +8, FUN_14052f960) and `sums` its
+/// ability sums ([`crate::blueprint::Plan::ability_sums`]). Kinds 1, 4 and
+/// 9 add the ability +8 (FUN_140226000), 2 and 3 the +0xa
+/// (FUN_140225f80), 7 the +0xc (FUN_140226040), any other none
+/// (FUN_140225fc0); then 1 + the sum / 100, kept within 0.1 and 10. The
+/// ship's +0x14, which every kind adds too, is never raised in the exe and
+/// is taken as 0.
+pub fn damage_factor(attack: i32, sums: &[i32; 11], kind: i32) -> f32 {
+    let extra = match kind {
+        1 | 4 | 9 => sums[0],
+        2 | 3 => sums[1],
+        7 => sums[2],
+        _ => 0,
+    };
+    ((attack + extra) as f32 / 100.0 + 1.0).clamp(0.1, 10.0)
+}
+
 /// `gumibattle/missileparam.bin` (loader FUN_1401f0590, "2i 4f 1i 4c 4f",
 /// 0x30-byte records).
 #[derive(Clone, Copy, Debug, PartialEq)]

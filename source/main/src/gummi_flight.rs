@@ -1578,9 +1578,10 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     eprintln!(
         "Gummi ship: planset entry {ship_plan}, plan {flown_plan:?}, saved ship {custom_ship:?}, HP {ship_hp:?}"
     );
-    // FUN_1401fb8b0: the blocks' pick-up reach (decogumiparam +0x12, into
-    // the HP's +0x48 by FUN_140225ce0).
-    let ship_reach = (|| -> Option<i32> {
+    // FUN_1401fb8b0: the ship's attack (+0x10: the blocks' decogumiparam +8,
+    // FUN_14052f960) and its ability blocks' abilityparam sums, of which
+    // +0x12 is the pick-up reach (FUN_140225ce0, into the HP's +0x48).
+    let ship_numbers = (|| -> Option<(i32, [i32; 11])> {
         let plans = library.read("gumimenu/planset.bin").ok()?;
         let table = data::bar::read_bar(&plans).ok()?;
         let e = table.entries.get(ship_plan)?;
@@ -1588,10 +1589,21 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             Some(b) => b.as_slice(),
             None => plans.get(e.offset as usize..e.offset as usize + e.size as usize)?,
         };
-        let blocks = library.read("gumimenu/gumiblockdata.bin").ok()?;
-        let deco = library.read("gumibattle/decogumiparam.bin").ok()?;
-        data::gummi_table::blueprint_stat(plan, &blocks, &deco, 0x12)
+        let blocks =
+            gummi::blueprint::read_blocks(&library.read("gumimenu/gumiblockdata.bin").ok()?)?;
+        let deco =
+            gummi::blueprint::read_deco(&library.read("gumibattle/decogumiparam.bin").ok()?)?;
+        let abilities =
+            gummi::blueprint::read_abilities(&library.read("gumibattle/abilityparam.bin").ok()?)?;
+        let plan = gummi::blueprint::Plan(plan);
+        Some((
+            plan.stats(&blocks, &deco)[4],
+            plan.ability_sums(&blocks, &abilities),
+        ))
     })();
+    eprintln!("Gummi ship: attack and ability sums {ship_numbers:?}");
+    let (ship_attack, ship_abilities) = ship_numbers.unwrap_or((0, [0; 11]));
+    let ship_reach = ship_numbers.map(|(_, sums)| sums[5]);
     eprintln!("Gummi ship: pick-up reach {ship_reach:?}");
     // FUN_140207950: the rank.bin row of this route and level (EX flights
     // take the same row).
@@ -1677,11 +1689,20 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         .ok()
         .and_then(|b| gummi::blueprint::read_deco(&b))
         .unwrap_or_default();
-    let guns = gun_blocks(
+    let mut guns = gun_blocks(
         ship_body.as_ref().map_or(&[][..], |b| &b.guns[..]),
         missile_bytes.as_deref(),
         &deco,
     );
+    // FUN_140214190: a shot's damage times FUN_1401ffb20's factor for its
+    // record's kind, truncated; taken once here since the ship's numbers
+    // do not change in flight.
+    for g in &mut guns {
+        if let Some(m) = g.missile {
+            let factor = gummi::ship::damage_factor(ship_attack, &ship_abilities, m.kind);
+            g.damage = (factor * g.damage as f32) as i32;
+        }
+    }
     eprintln!(
         "Gummi ship guns: {:?}",
         guns.iter()
