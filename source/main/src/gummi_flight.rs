@@ -333,6 +333,8 @@ struct Flight {
     /// The blueprint plan flown (`--plan`), handed back so the world map's
     /// Retry flies the same ship.
     plan: Option<i16>,
+    /// The saved ship flown (`--custom`), handed back the same way.
+    custom: Option<usize>,
     root: PathBuf,
     manifest: PathBuf,
     autoplay: Option<PathBuf>,
@@ -1117,6 +1119,10 @@ fn finish(
             args.push("--gummi-plan".into());
             args.push(plan.to_string());
         }
+        if let Some(k) = flight.custom {
+            args.push("--gummi-custom".into());
+            args.push(k.to_string());
+        }
         if !flight.advice_seen.is_empty() {
             args.push("--gummi-advice".into());
             let ids: Vec<String> = flight.advice_seen.iter().map(u32::to_string).collect();
@@ -1154,10 +1160,12 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let (mut route, mut level, mut ex) = (1u8, 1u8, false);
     let mut back = Vec::new();
     let mut autoplay = None;
-    // [I] The chosen ship (DAT_140aef488.., a saved blueprint) is not read:
+    // The chosen ship (DAT_140aef488..): `--plan <id>` (a planinfo plan)
+    // or `--custom <k>` (a saved ship in the handed save). With neither,
     // `--ship <n>` takes `gumimenu/planset.bin` entry n, 0 when not given.
     let mut ship_plan = 0usize;
     let mut flown_plan = None;
+    let mut custom_ship: Option<usize> = None;
     let mut captures = vec![60, 600, 1800, 3600, 6000];
     let mut options = args[2..].iter();
     while let Some(option) = options.next() {
@@ -1174,6 +1182,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             Some("--ex") => ex = true,
             Some("--ship") => ship_plan = value()?.parse()?,
             Some("--plan") => flown_plan = Some(value()?.parse::<i16>()?),
+            Some("--custom") => custom_ship = Some(value()?.parse::<usize>()?),
             Some("--wm") => back.push(value()?),
             Some("--autoplay") => autoplay = Some(PathBuf::from(value()?)),
             Some("--captures") => {
@@ -1324,24 +1333,59 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         .filter(|c| c.2 != 0)
         .collect();
     eprintln!("Gummi treasures carried (group, slot, place): {carriers:?}");
+    // The save the world map handed over (`--wm --load-image`).
+    let save_image = back
+        .iter()
+        .position(|a| a == "--load-image")
+        .and_then(|k| back.get(k + 1))
+        .and_then(|p| crate::test_room::game_save::read_image(std::path::Path::new(p)).ok());
+    // The flown ship's blueprint (DAT_140aef488): a saved ship
+    // (`--custom <k>`, save +0x55a0 + 0x160 + 0x710 k) or a planinfo plan
+    // (`--plan <id>`); with neither, the planset entry below and the
+    // Highwind's body (`body::load`) as before.
+    let flown_bytes: Option<Vec<u8>> = match custom_ship {
+        Some(k) => save_image
+            .as_ref()
+            .and_then(|s| gummi::menu::ship::custom(s.bytes(), k))
+            .filter(|p| !p.is_empty())
+            .map(|p| p.0.to_vec()),
+        None => flown_plan.and_then(|id| {
+            let info = library.read("gumimenu/us/planinfo.bar").ok()?;
+            let info = gummi::blueprint::PlanInfo::read(&info)?;
+            info.plan(id).map(|p| p.0.to_vec())
+        }),
+    };
+    if custom_ship.is_some() && flown_bytes.is_none() {
+        eprintln!(
+            "Gummi ship: saved ship {custom_ship:?} not in the handed save; the default flies"
+        );
+    }
     // FUN_1401fb8b0 -> FUN_14052e5d0: the ship's HP from its blueprint.
     let ship_hp = (|| -> Option<i32> {
         let plans = library.read("gumimenu/planset.bin").ok()?;
         let table = data::bar::read_bar(&plans).ok()?;
         let e = table.entries.get(ship_plan)?;
-        let plan = plans.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+        let plan = match &flown_bytes {
+            Some(b) => b.as_slice(),
+            None => plans.get(e.offset as usize..e.offset as usize + e.size as usize)?,
+        };
         let blocks = library.read("gumimenu/gumiblockdata.bin").ok()?;
         let deco = library.read("gumibattle/decogumiparam.bin").ok()?;
         data::gummi_table::blueprint_hp(plan, &blocks, &deco)
     })();
-    eprintln!("Gummi ship: planset entry {ship_plan}, HP {ship_hp:?}");
+    eprintln!(
+        "Gummi ship: planset entry {ship_plan}, plan {flown_plan:?}, saved ship {custom_ship:?}, HP {ship_hp:?}"
+    );
     // FUN_1401fb8b0: the blocks' pick-up reach (decogumiparam +0x12, into
     // the HP's +0x48 by FUN_140225ce0).
     let ship_reach = (|| -> Option<i32> {
         let plans = library.read("gumimenu/planset.bin").ok()?;
         let table = data::bar::read_bar(&plans).ok()?;
         let e = table.entries.get(ship_plan)?;
-        let plan = plans.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+        let plan = match &flown_bytes {
+            Some(b) => b.as_slice(),
+            None => plans.get(e.offset as usize..e.offset as usize + e.size as usize)?,
+        };
         let blocks = library.read("gumimenu/gumiblockdata.bin").ok()?;
         let deco = library.read("gumibattle/decogumiparam.bin").ok()?;
         data::gummi_table::blueprint_stat(plan, &blocks, &deco, 0x12)
@@ -1369,11 +1413,6 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         });
     // FUN_140209980 on the saved record (FUN_1402c76f0): its +0x19 is 1 and
     // +0x1d (cleared) is 0. The save is the one the world map handed over.
-    let save_image = back
-        .iter()
-        .position(|a| a == "--load-image")
-        .and_then(|k| back.get(k + 1))
-        .and_then(|p| crate::test_room::game_save::read_image(std::path::Path::new(p)).ok());
     let saved = save_image.as_ref().map(|save| {
         gummi::record::route_missions(save.bytes(), route)[usize::from(ex)][usize::from(level - 1)]
     });
@@ -1426,7 +1465,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             ids
         }
     );
-    let ship_body = body::load(&mut library, flown_plan);
+    let ship_body = body::load(&mut library, flown_bytes.as_deref());
     let missile_bytes = library.read("gumibattle/missileparam.bin").ok();
     let missile = missile_bytes
         .as_deref()
@@ -1581,6 +1620,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 quit: None,
                 back,
                 plan: flown_plan,
+                custom: custom_ship,
                 root,
                 manifest,
                 autoplay,

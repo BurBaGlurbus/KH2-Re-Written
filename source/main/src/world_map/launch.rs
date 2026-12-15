@@ -37,6 +37,7 @@ struct MapOptions {
     gummi_return: Option<[u32; 9]>,
     gummi_found: Vec<u32>,
     gummi_plan: Option<i16>,
+    gummi_custom: Option<usize>,
     launch: Vec<String>,
 }
 
@@ -65,6 +66,7 @@ fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
     let mut gummi_settings: Option<u8> = None;
     let mut gummi_advice: Vec<u32> = Vec::new();
     let mut gummi_plan: Option<i16> = None;
+    let mut gummi_custom: Option<usize> = None;
     // The arguments a flight hands back: all but the save and the result.
     let mut launch = Vec::new();
     {
@@ -76,6 +78,7 @@ fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
                 || a == "--gummi-settings"
                 || a == "--gummi-advice"
                 || a == "--gummi-plan"
+                || a == "--gummi-custom"
             {
                 it.next();
             } else {
@@ -151,6 +154,7 @@ fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
             Some("--gummi-settings") => gummi_settings = Some(value()?.trim().parse()?),
             // The ship the flight flew, so Retry flies it again.
             Some("--gummi-plan") => gummi_plan = Some(value()?.trim().parse()?),
+            Some("--gummi-custom") => gummi_custom = Some(value()?.trim().parse()?),
             // The advice a flight's opening showed (FUN_1402c7e70's bits).
             Some("--gummi-advice") => {
                 for id in value()?.split(',').filter(|b| !b.trim().is_empty()) {
@@ -231,6 +235,7 @@ fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
         gummi_return,
         gummi_found,
         gummi_plan,
+        gummi_custom,
         launch,
     })
 }
@@ -261,6 +266,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         gummi_return,
         gummi_found,
         gummi_plan,
+        gummi_custom,
         launch,
     } = parse_map_options(&args)?;
     let sandbox = crate::sandbox::on();
@@ -579,6 +585,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         gummi_list: None,
         flight: None,
         ship_plans: gummi_plan.map(|p| [p, -1, -1]),
+        ship_custom: gummi_custom,
         reenter: None,
         gummi_return,
         gummi_found,

@@ -321,6 +321,9 @@ struct WorldMap {
     /// The plans ship select left in the flight's slots (FUN_1402437f0),
     /// handed to the flight as `--plan`; none flies its default ship.
     ship_plans: Option<[i16; 3]>,
+    /// A saved ship chosen on ship select's first page (0..18), handed to
+    /// the flight as `--custom`.
+    ship_custom: Option<usize>,
     /// The Gummi menu's World Map, answered Yes (route 1..=9): the world map
     /// ends and opens again at the route's entrance (`reenter_map`).
     reenter: Option<u8>,

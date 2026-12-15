@@ -403,6 +403,10 @@ pub(super) fn start_flight(
         args.push("--plan".into());
         args.push(plan.to_string());
     }
+    if let Some(k) = wm.ship_custom {
+        args.push("--custom".into());
+        args.push(k.to_string());
+    }
     for a in launch {
         args.push("--wm".into());
         args.push(a.clone());
@@ -421,7 +425,7 @@ pub(super) fn start_flight(
     }
     let started = crate::save_files::start_next(args);
     serde_json::json!({"event":"flight_start","route":route,"level":level,"ex":ex,
-        "plans":wm.ship_plans,"save":handed,"started":started})
+        "plans":wm.ship_plans,"custom":wm.ship_custom,"save":handed,"started":started})
 }
 
 /// Frames the landing menu's cursor rests on a point before its field

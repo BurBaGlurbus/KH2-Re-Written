@@ -400,7 +400,7 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
         if failed >= 2 {
             wm.log.push(
                 serde_json::json!({"event":"gummi_pause_return","tick":wm.tick,
-                "route":route,"choice":failed,"plans":wm.ship_plans}),
+                "route":route,"choice":failed,"plans":wm.ship_plans,"custom":wm.ship_custom}),
             );
             match failed {
                 2 => wm.flight = Some((route, level, ex)),
@@ -673,10 +673,14 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
         }
         // The flight (battle mode, FUN_14024ffb0 -> FUN_140151a50).
         if let Some(visual::gummi_menu::Choice::Fly { level, ex, ship }) = choice {
-            // [Not built] a custom ship's plans live in the save (+0x160,
-            // FUN_14024f620); it flies the default ship.
+            // A saved ship's plan lives in the save (+0x55a0 + 0x160,
+            // FUN_14024f620); the flight reads it from the handed save.
             wm.ship_plans = match ship {
                 Some(::gummi::menu::ship::Ship::Plans(p)) => Some(p),
+                _ => None,
+            };
+            wm.ship_custom = match ship {
+                Some(::gummi::menu::ship::Ship::Custom(k)) => Some(k),
                 _ => None,
             };
             wm.log.push(
