@@ -23,6 +23,7 @@ use data::{
     object_effect::Pax, path_lookup::Library, probe_source::ProbeSource,
     replacement_payload::ReplacementSample,
 };
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -200,19 +201,37 @@ fn budget() -> u64 {
     audio::memory::physical_memory().map_or(MAX_BYTES, |m| (m / 8).min(MAX_BYTES))
 }
 
+thread_local! {
+    /// What this thread's last `take` found (`last_take`).
+    static LAST_TAKE: Cell<&'static str> = const { Cell::new("none") };
+}
+
+/// What this thread's last `take` found, for the door's timing marks
+/// (`area_load`'s `read_ahead`): "ready" (handed over), "waited" (handed
+/// over after waiting on the reader), "queued" (not read yet: the door
+/// decodes it), "missing" (never asked for), "off" or "none" (no take).
+pub fn last_take() -> &'static str {
+    LAST_TAKE.with(Cell::get)
+}
+
 /// The map `name` if it was read ahead: waits while the reader is decoding
 /// it, and returns None (the caller decodes it) when it is only queued.
 pub fn take(source: &Arc<ProbeSource>, name: &str) -> Option<MapParts> {
+    let took = |what| LAST_TAKE.with(|t| t.set(what));
+    took("off");
     if !enabled() {
         return None;
     }
+    took("missing");
     let k = key(source, name);
     let s = shared();
     let mut cache = s.cache.lock().ok()?;
     let waited = Instant::now();
+    let mut ready = "ready";
     loop {
         match cache.slots.get(&k) {
             Some(Slot::Reading) => {
+                ready = "waited";
                 cache = s.changed.wait(cache).ok()?;
             }
             Some(Slot::Ready(_)) => {
@@ -229,11 +248,13 @@ pub fn take(source: &Arc<ProbeSource>, name: &str) -> Option<MapParts> {
                         waited.elapsed().as_secs_f64() * 1e3
                     );
                 }
+                took(ready);
                 return Some(*parts);
             }
             Some(Slot::Queued) => {
                 cache.slots.remove(&k);
                 cache.order.retain(|o| *o != k);
+                took("queued");
                 return None;
             }
             None => return None,
@@ -255,24 +276,8 @@ pub fn want(source: &Arc<ProbeSource>, names: Vec<String>, skip: &str) {
         return;
     };
     let wanted: Vec<_> = names.iter().map(|n| key(source, n)).collect();
-    // A map no longer next door goes, unless the reader is on it (it goes
-    // when the reader finishes and finds it unwanted). It is freed after
-    // the lock is let go.
-    let gone: Vec<_> = cache
-        .slots
-        .extract_if(|k, slot| !wanted.contains(k) && !matches!(slot, Slot::Reading))
-        .collect();
-    cache.order.retain(|k| wanted.contains(k));
+    let (queue, gone) = plan(&mut cache, wanted);
     cache.publish(s);
-    let mut queue = Vec::new();
-    for k in wanted {
-        if !cache.slots.contains_key(&k) {
-            cache.slots.insert(k.clone(), Slot::Queued);
-            cache.order.push(k.clone());
-            queue.push(k.1);
-        }
-    }
-    cache.generation += 1;
     let generation = cache.generation;
     drop(cache);
     drop(gone);
@@ -286,6 +291,32 @@ pub fn want(source: &Arc<ProbeSource>, names: Vec<String>, skip: &str) {
     if let Err(e) = spawned {
         eprintln!("Area read-ahead not started: {e}");
     }
+}
+
+/// A `want`'s new list: a map no longer next door goes, unless the reader
+/// is on it (it goes when the reader finishes and finds it unwanted); the
+/// slots that went are returned, to be freed after the lock is let go. The
+/// new reader's queue is every wanted map still waiting, the ones an older
+/// reader queued and never reached included: that reader stops at the new
+/// generation, so a map left out here would be read by nobody. A map being
+/// read is the older reader's to finish, and goes back in the order if it
+/// was dropped and is wanted again (so its result is kept).
+fn plan(cache: &mut Cache, wanted: Vec<(usize, String)>) -> (Vec<String>, Vec<Slot>) {
+    let gone = cache
+        .slots
+        .extract_if(|k, slot| !wanted.contains(k) && !matches!(slot, Slot::Reading))
+        .map(|(_, slot)| slot)
+        .collect();
+    let mut queue = Vec::new();
+    for k in &wanted {
+        let slot = cache.slots.entry(k.clone()).or_insert(Slot::Queued);
+        if matches!(slot, Slot::Queued) {
+            queue.push(k.1.clone());
+        }
+    }
+    cache.order = wanted;
+    cache.generation += 1;
+    (queue, gone)
 }
 
 /// The reader: decodes the queued maps one at a time, stopping when a newer
@@ -391,4 +422,37 @@ pub fn held() -> (u64, u64) {
         s.bytes.load(Ordering::Relaxed),
         s.entries.load(Ordering::Relaxed),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn k(name: &str) -> (usize, String) {
+        (1, name.to_string())
+    }
+
+    /// A second `want` before the reader has claimed anything hands the
+    /// maps still queued to the new reader (the old one stops at the new
+    /// generation), and a map being read that is wanted again keeps its
+    /// place in the order, so its result is kept.
+    #[test]
+    fn a_new_want_keeps_the_maps_still_queued() {
+        let mut cache = Cache::default();
+        let (first, _) = plan(&mut cache, vec![k("tt06"), k("tt07")]);
+        assert_eq!(first, ["tt06", "tt07"]);
+        let (again, _) = plan(&mut cache, vec![k("tt06"), k("tt07")]);
+        assert_eq!(again, ["tt06", "tt07"]);
+        // The reader takes tt06; Sora moves on (tt07 goes, tt06 is read on)
+        // and comes back.
+        cache.slots.insert(k("tt06"), Slot::Reading);
+        let (away, gone) = plan(&mut cache, vec![k("tt08")]);
+        assert_eq!(away, ["tt08"]);
+        assert_eq!(gone.len(), 1);
+        assert!(matches!(cache.slots.get(&k("tt06")), Some(Slot::Reading)));
+        let (back, _) = plan(&mut cache, vec![k("tt06"), k("tt08")]);
+        assert_eq!(back, ["tt08"]);
+        assert_eq!(cache.order, [k("tt06"), k("tt08")]);
+        assert_eq!(cache.generation, 4);
+    }
 }

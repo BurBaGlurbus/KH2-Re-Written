@@ -292,10 +292,32 @@ pub fn area_held(area: Option<Res<AreaRes>>, game: Res<Game>) -> bool {
     !game.versus && field_held(area.as_deref())
 }
 
-/// The decoded area, the fork that decoded it and the decode time (ms);
+/// The decoded area, the fork that decoded it and the job's timing marks;
 /// None when the worker could not open the indexes (the area then loads
 /// in place, as when no worker starts).
-pub type AreaJob = Result<Option<(LoadedRoom, LoadedArea, AreaSource, f64)>, String>;
+pub type AreaJob = Result<Option<(LoadedRoom, LoadedArea, AreaSource, JobTimes)>, String>;
+
+/// A door's timing marks, for `area_load`'s fields: where the time between
+/// asking for an area and playing in it goes (`area_transition`).
+pub struct JobTimes {
+    /// When the area was asked for (before the fork).
+    pub asked: Instant,
+    /// The fork's opening of the indexes, on the worker (ms).
+    pub fork_ms: f64,
+    /// From the ask to the worker's first line (ms): the fork's copy of
+    /// the state and the thread's start.
+    pub start_ms: f64,
+    /// The worker's load (ms).
+    pub worker_ms: f64,
+    /// When the worker finished.
+    pub done: Instant,
+    /// What the read-ahead had for the map (`read_ahead::last_take`).
+    pub read_ahead: &'static str,
+}
+
+fn ms(d: std::time::Duration) -> f64 {
+    d.as_secs_f64() * 1e3
+}
 
 /// Starts decoding an area on a worker thread with a fork of the source.
 pub fn start_area_job(
@@ -311,11 +333,13 @@ pub fn start_area_job_with(
     (world, area, entrance): (u8, u8, u8),
     programs: [i16; 3],
 ) -> Option<std::thread::JoinHandle<AreaJob>> {
+    let asked = Instant::now();
     // The state is copied here; the indexes open on the worker.
     let fork = source.fork();
     std::thread::Builder::new()
         .name("area load".into())
         .spawn(move || {
+            let opening = Instant::now();
             let mut fork = match fork.open() {
                 Ok(fork) => fork,
                 Err(e) => {
@@ -325,18 +349,23 @@ pub fn start_area_job_with(
                     return Ok(None);
                 }
             };
+            let fork_ms = ms(opening.elapsed());
             let started = Instant::now();
             let (room, loaded) = fork
                 .load(world, area, entrance, programs)
                 .map_err(|e| e.to_string())?;
+            let read_ahead = crate::area::read_ahead::last_take();
             // Its enemies are read with it (`enemy_prepare`).
             enemy_prepare::area_loaded((loaded.world, loaded.area), &loaded.state);
-            Ok(Some((
-                room,
-                loaded,
-                fork,
-                started.elapsed().as_secs_f64() * 1e3,
-            )))
+            let times = JobTimes {
+                asked,
+                fork_ms,
+                start_ms: ms(opening - asked),
+                worker_ms: ms(started.elapsed()),
+                done: Instant::now(),
+                read_ahead,
+            };
+            Ok(Some((room, loaded, fork, times)))
         })
         .ok()
 }
@@ -752,16 +781,22 @@ pub fn area_transition(params: AreaTransitionParams) {
     crate::loading_screen::hold(false);
     area.pending = None;
     let started = Instant::now();
-    let mut worker_ms = None;
+    let mut times = None;
+    let mut read_ahead = "none";
     let loaded = match job.map(|j| j.join()) {
-        Some(Ok(Ok(Some((room, next, fork, ms))))) => {
+        Some(Ok(Ok(Some((room, next, fork, t))))) => {
             area.source.adopt(fork);
-            worker_ms = Some(ms);
+            read_ahead = t.read_ahead;
+            times = Some(t);
             Ok((room, next))
         }
         Some(Ok(Err(e))) => Err(e.into()),
         Some(Err(_)) => Err("area load thread panicked".into()),
-        Some(Ok(Ok(None))) | None => area.source.load(world, number, entrance, [-1; 3]),
+        Some(Ok(Ok(None))) | None => {
+            let loaded = area.source.load(world, number, entrance, [-1; 3]);
+            read_ahead = crate::area::read_ahead::last_take();
+            loaded
+        }
     };
     let (room, mut next) = match loaded {
         Ok(loaded) => loaded,
@@ -791,6 +826,7 @@ pub fn area_transition(params: AreaTransitionParams) {
         show,
         next.state.setup.bg_mask,
     );
+    let room_spawned = started.elapsed();
     spawn_bobs(
         &mut commands,
         &mut meshes,
@@ -884,10 +920,22 @@ pub fn area_transition(params: AreaTransitionParams) {
     );
     rig.camera.enter_area_kind(next.state.setup.camera_mode);
     rig.previous_position = game.sora.player.position;
+    // The door's timing marks (`JobTimes`): the worker's index opening and
+    // load, how long its result waited for the screen to close (about 0
+    // when the door held black for the worker), and the install here.
+    let since = |t: Instant| ms(started.saturating_duration_since(t));
     game.event(
         serde_json::json!({"event":"area_load","world":world,"area":number,
-        "worker_ms":worker_ms,"main_decode_ms":decoded.as_secs_f64() * 1e3,
-        "main_total_ms":started.elapsed().as_secs_f64() * 1e3}),
+        "worker_ms":times.as_ref().map(|t| t.worker_ms),
+        "fork_ms":times.as_ref().map(|t| t.fork_ms),
+        "start_ms":times.as_ref().map(|t| t.start_ms),
+        "asked_to_ready_ms":times.as_ref().map(|t| ms(t.done - t.asked)),
+        "ready_to_join_ms":times.as_ref().map(|t| since(t.done)),
+        "asked_to_join_ms":times.as_ref().map(|t| since(t.asked)),
+        "read_ahead":read_ahead,
+        "main_decode_ms":ms(decoded),
+        "spawn_room_ms":ms(room_spawned - decoded),
+        "main_total_ms":ms(started.elapsed())}),
     );
     game.event(serde_json::json!({"event":"area_enter","world":world,"area":number,
         "entrance":entrance,"programs":next.programs,

@@ -821,18 +821,27 @@ pub fn map_sampler(wrap: [bool; 2]) -> ImageSampler {
 /// `mip_levels` gives them) on the exe's map sampler. The pixels live only
 /// on the GPU. An image longer than the device takes goes through
 /// `static_rgba_image` (halved to fit, one level).
+///
+/// The levels are borrowed and copied once, straight into the one packed
+/// chain the upload takes (full size first, then each smaller level, the
+/// same bytes as before), so a caller that keeps its own pixels does not
+/// clone them into owned levels first.
 pub fn mipped_region_image(
     width: u32,
     height: u32,
-    mut levels: Vec<Vec<u8>>,
+    levels: &[&[u8]],
     wrap: [bool; 2],
     images: &mut Assets<Image>,
 ) -> Handle<Image> {
     let side = crate::texture_limit::max_side();
     if width > side || height > side || levels.len() < 2 {
-        return region_image(width, height, levels.swap_remove(0), wrap, false, images);
+        return region_image(width, height, levels[0].to_vec(), wrap, false, images);
     }
     let count = levels.len() as u32;
+    let mut chain = Vec::with_capacity(levels.iter().map(|l| l.len()).sum());
+    for level in levels {
+        chain.extend_from_slice(level);
+    }
     let mut image = Image::new_uninit(
         Extent3d {
             width,
@@ -844,7 +853,7 @@ pub fn mipped_region_image(
         RenderAssetUsages::RENDER_WORLD,
     );
     image.texture_descriptor.mip_level_count = count;
-    image.data = Some(levels.concat());
+    image.data = Some(chain);
     image.sampler = map_sampler(wrap);
     images.add(image)
 }

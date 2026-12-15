@@ -2965,10 +2965,11 @@ fn model_image(
     levels: &[data::model_inspection_textures::TextureLevel],
     images: &mut Assets<Image>,
 ) -> Handle<Image> {
+    let pixels: Vec<&[u8]> = levels.iter().map(|l| l.pixels_rgba.as_slice()).collect();
     visual::room::mipped_region_image(
         levels[0].width,
         levels[0].height,
-        levels.iter().map(|l| l.pixels_rgba.clone()).collect(),
+        &pixels,
         [false; 2],
         images,
     )

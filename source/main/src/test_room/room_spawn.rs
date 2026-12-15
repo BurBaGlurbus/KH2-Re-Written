@@ -182,10 +182,11 @@ pub fn model_texture(
     // (program 11: D3D12 ANISOTROPIC, MaxAnisotropy 4) through the
     // picture's mip chain where the remaster file has one.
     let levels = &set.images[image].levels;
+    let pixels: Vec<&[u8]> = levels.iter().map(|l| l.pixels_rgba.as_slice()).collect();
     let handle = visual::room::mipped_region_image(
         levels[0].width,
         levels[0].height,
-        levels.iter().map(|l| l.pixels_rgba.clone()).collect(),
+        &pixels,
         [false; 2],
         images,
     );
@@ -595,11 +596,12 @@ pub fn spawn_room(
                     .filter(|_| !animated);
                 // The HD image keeps its mip chain on the exe's
                 // anisotropic map sampler (`visual::room::map_sampler`).
+                // (Borrowed: the levels are copied once, into the upload.)
                 if let Some(hd) = hd {
-                    let mut levels = vec![hd.pixels_rgba.clone()];
-                    levels.extend(part.hd_mips.get(i).into_iter().flatten().cloned());
+                    let mut levels = vec![hd.pixels_rgba.as_slice()];
+                    levels.extend(part.hd_mips.get(i).into_iter().flatten().map(Vec::as_slice));
                     return visual::room::mipped_region_image(
-                        hd.width, hd.height, levels, r.wrap, images,
+                        hd.width, hd.height, &levels, r.wrap, images,
                     );
                 }
                 let (w, h, px) = r.crop_rgba(t);

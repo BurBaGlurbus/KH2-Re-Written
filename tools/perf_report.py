@@ -113,10 +113,22 @@ def log_timings(path):
         if kind == "first_frame":
             out["first_frame_ms"] = round(e["ms"])
         elif kind == "area_load":
+            # A missing mark stays None (an inline load has no worker, an
+            # older log no fork or hand-over marks), not 0.
+            def mark(name, digits=1):
+                v = e.get(name)
+                return None if v is None else round(v, digits)
+
             out["area_loads"].append({
+                "world": e.get("world"),
                 "area": e.get("area"),
-                "worker_ms": round(e.get("worker_ms") or 0),
-                "main_total_ms": round(e.get("main_total_ms") or 0, 1),
+                "read_ahead": e.get("read_ahead"),
+                "fork_ms": mark("fork_ms"),
+                "worker_ms": mark("worker_ms"),
+                "ready_to_join_ms": mark("ready_to_join_ms"),
+                "asked_to_join_ms": mark("asked_to_join_ms"),
+                "spawn_room_ms": mark("spawn_room_ms"),
+                "main_total_ms": mark("main_total_ms"),
             })
         elif kind == "hitch":
             out["hitches"] += 1
