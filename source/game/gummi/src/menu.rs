@@ -231,7 +231,7 @@ pub fn level_text(route: u8, level: usize, ex: bool) -> u32 {
 /// FUN_14024f5d0 fills its three pages, FUN_140278cb0 moves the grid).
 pub mod ship {
     use crate::blueprint::{
-        Block, Plan, PlanInfo, PlanRow, buildable, stock, teeny_slots, teeny_used,
+        Block, Deco, Plan, PlanInfo, PlanRow, buildable, stock, teeny_slots, teeny_used,
     };
 
     /// The Gummi menu's pad mode 4 (table 0x1405c38c0): L1 and R1 turn the
@@ -320,6 +320,56 @@ pub mod ship {
         pub plan: i16,
         /// The Teeny window's marks for this cell ([`teeny_marks`]).
         pub teeny: u8,
+        /// The stats box's five values for the first plan
+        /// ([`Plan::stats`]); zeros with no ship (FUN_14028ac40).
+        pub stats: [i32; 5],
+    }
+
+    /// Ship select's stats box (FUN_14028ac40, on each cursor move and
+    /// page open): its frame 0x38 (whose draw callback FUN_14028a530 draws
+    /// the chart, [Not built]), the name 0x33, and one row per stat
+    /// (DAT_1405b7c90, prio 0x18) attached to the frame, each with its
+    /// value's digits (FUN_14028a870).
+    pub const STATS_FRAME: usize = 0x38;
+    pub const STATS_NAME: usize = 0x33;
+    pub const STAT_ROWS: [usize; 5] = [0x213, 0x214, 0x215, 0x216, 0x217];
+    pub const STAT_PRIORITY: u32 = 0x18;
+    /// The digit records 0..9 (DAT_1405b7bc0), the red ones a negative
+    /// value uses (DAT_1405b7be8) and its minus sign 0x20b.
+    pub const STAT_DIGITS: usize = 0x1f7;
+    pub const STAT_NEGATIVE_DIGITS: usize = 0x201;
+    pub const STAT_MINUS: usize = 0x20b;
+
+    /// FUN_14028a870's figures for `value`: its last four decimal digits
+    /// with the leading zeros dropped (at least one kept), each as a digit
+    /// record and its x (in digit widths of `width`, the first digit
+    /// record's group field), then the minus sign's for a negative value.
+    /// The figures are centred: the last digit sits at half the count's
+    /// width (the sign counted) and each further one a width left.
+    pub fn stat_figures(value: i32, width: i32) -> Vec<(usize, i32)> {
+        let negative = value < 0;
+        let v = value.unsigned_abs();
+        let digits = [(v / 1000) % 10, (v / 100) % 10, (v / 10) % 10, v % 10];
+        let mut count = 4;
+        while count > 1 && digits[4 - count] == 0 {
+            count -= 1;
+        }
+        let base = if negative {
+            STAT_NEGATIVE_DIGITS
+        } else {
+            STAT_DIGITS
+        };
+        let shown = count as i32 + i32::from(negative);
+        let mut x = shown * width / 2;
+        let mut out = Vec::new();
+        for d in digits[4 - count..].iter().rev() {
+            out.push((base + *d as usize, x));
+            x -= width;
+        }
+        if negative {
+            out.push((STAT_MINUS, x));
+        }
+        out
     }
 
     /// TINY_WIN_1 / TINY_WIN_2 and their marks TINY_OFF / TINY_ON
@@ -472,7 +522,7 @@ pub mod ship {
     /// [U] FUN_14026b100 also tests the ship against the mission's
     /// requirement list; with none it passes, and the lists are not read
     /// here. The rows' "new" marks are [`PlanStates`].
-    pub fn pages(save: &[u8], info: &PlanInfo, blocks: &[Block]) -> [Vec<Cell>; 3] {
+    pub fn pages(save: &[u8], info: &PlanInfo, blocks: &[Block], deco: &[Deco]) -> [Vec<Cell>; 3] {
         let cell = |page: usize, ship: Ship, text: u32| {
             let p = plans(save, info, ship);
             let filled = p[0].is_some_and(|p| !p.is_empty());
@@ -489,6 +539,9 @@ pub mod ship {
                 Ship::Custom(_) => -1,
             };
             let teeny = teeny_marks(save, blocks, p);
+            let stats = p[0]
+                .filter(|p| !p.is_empty())
+                .map_or([0; 5], |p| p.stats(blocks, deco));
             Cell {
                 ship: Some(ship),
                 text,
@@ -497,6 +550,7 @@ pub mod ship {
                 icons,
                 plan,
                 teeny,
+                stats,
             }
         };
         let rows = info.rows();

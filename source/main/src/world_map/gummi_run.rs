@@ -744,7 +744,7 @@ pub(super) fn ship_pages(
         .or(wm.field.as_ref().map(|f| f.image.bytes()));
     match (save, data.plans.as_ref()) {
         (Some(save), Some(plans)) => (
-            ::gummi::menu::ship::pages(save, plans, &data.blocks),
+            ::gummi::menu::ship::pages(save, plans, &data.blocks, &data.deco),
             ::gummi::menu::ship::PlanStates::read(save, plans),
         ),
         _ => Default::default(),

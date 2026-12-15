@@ -203,6 +203,12 @@ fn load_gummi(source: &ProbeSource, library: &mut Library) -> Result<(Menu2ld, G
         .read("gumimenu/us/planinfo.bar")
         .ok()
         .and_then(|b| ::gummi::blueprint::PlanInfo::read(&b));
+    // Ship select's stats box adds up the blocks' records (FUN_140528c90).
+    let deco = library
+        .read("gumibattle/decogumiparam.bin")
+        .ok()
+        .and_then(|b| ::gummi::blueprint::read_deco(&b))
+        .unwrap_or_default();
     let mut advice_pictures = HashMap::new();
     for r in advice.iter().filter(|r| r.kind >= 6) {
         if !advice_pictures.contains_key(&r.id)
@@ -224,6 +230,7 @@ fn load_gummi(source: &ProbeSource, library: &mut Library) -> Result<(Menu2ld, G
             advice_layout,
             advice_pictures,
             blocks,
+            deco,
             plans,
             texts,
         },

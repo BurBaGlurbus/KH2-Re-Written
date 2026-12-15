@@ -53,7 +53,12 @@ fn u32_at(b: &[u8], at: usize) -> Option<u32> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Block {
     pub id: u16,
+    /// +2: its kind, which keys its `decogumiparam.bin` record.
+    pub kind: u16,
     pub cost: i16,
+    /// +0x14: the attack a part (the plan's second list) adds in ship
+    /// select's stats (FUN_14052dfb0).
+    pub attack: i16,
     pub item: i16,
     /// +0x34: the `menuentry.bar` record of its ability icon (the kind-12
     /// ability blocks' ABILITY_ICON*; -1 on the others).
@@ -68,9 +73,39 @@ pub fn read_blocks(bytes: &[u8]) -> Option<Vec<Block>> {
             let r = bytes.get(4 + k * 0x80..4 + (k + 1) * 0x80)?;
             Some(Block {
                 id: u16_at(r, 0)?,
+                kind: u16_at(r, 2)?,
                 cost: i16_at(r, 0xc)?,
+                attack: i16_at(r, 0x14)?,
                 item: i16_at(r, 0x32)?,
                 icon: i16_at(r, 0x34)?,
+            })
+        })
+        .collect()
+}
+
+/// One `gumibattle/decogumiparam.bin` record (FUN_140528c90 finds it by
+/// kind; "2i 11s 2c"): the shorts ship select's stats add up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Deco {
+    pub kind: i32,
+    /// The shorts at +4 (HP), +6 (attack), +8, +0xa and +0xc.
+    pub stats: [i16; 5],
+}
+
+/// `decogumiparam.bin`: a count at +4, then records of the file's own
+/// size from +8 ((length - 8) / count).
+pub fn read_deco(bytes: &[u8]) -> Option<Vec<Deco>> {
+    let count = usize::try_from(i32_at(bytes, 4)?).ok()?;
+    let size = bytes.len().checked_sub(8)?.checked_div(count)?;
+    if size < 0xe {
+        return None;
+    }
+    (0..count)
+        .map(|k| {
+            let r = bytes.get(8 + k * size..8 + (k + 1) * size)?;
+            Some(Deco {
+                kind: i32_at(r, 0)?,
+                stats: std::array::from_fn(|i| i16_at(r, 4 + 2 * i).unwrap_or(0)),
             })
         })
         .collect()
@@ -122,6 +157,46 @@ impl Plan<'_> {
             .into_iter()
             .filter_map(|id| by_id(blocks, id).map(|b| b.icon))
             .collect()
+    }
+
+    /// Ship select's five stats, in its rows' order (FUN_14028ac40): HP
+    /// (FUN_14052e5d0), attack (FUN_14052dfb0), and the sums of +0xa
+    /// (FUN_14052fb30), +0xc (FUN_14052e1f0) and +8 (FUN_14052f960) [U:
+    /// what those three measure]. Each block's byte names a block-table
+    /// record whose id finds the block (FUN_140528fb0) and whose kind finds
+    /// its `decogumiparam` record. HP is 1 with a block of kind 0x269; the
+    /// attack takes a part's (second list) from its block's +0x14 instead.
+    pub fn stats(&self, blocks: &[Block], deco: &[Deco]) -> [i32; 5] {
+        let mut out = [0i32; 5];
+        let plain = self.plain();
+        let mut one_hp = false;
+        for k in 0..plain + self.other() {
+            let Some(block) = self
+                .block(k)
+                .and_then(|i| blocks.get(i))
+                .and_then(|b| by_id(blocks, i32::from(b.id)))
+            else {
+                continue;
+            };
+            one_hp |= block.kind == 0x269;
+            let d = deco
+                .iter()
+                .find(|d| d.kind == i32::from(block.kind))
+                .map_or([0; 5], |d| d.stats.map(i32::from));
+            out[0] += d[0];
+            out[1] += if k < plain {
+                d[1]
+            } else {
+                i32::from(block.attack)
+            };
+            out[2] += d[3];
+            out[3] += d[4];
+            out[4] += d[2];
+        }
+        if one_hp {
+            out[0] = 1;
+        }
+        out
     }
 
     fn plain(&self) -> usize {

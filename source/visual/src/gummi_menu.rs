@@ -43,6 +43,8 @@ pub struct GummiData {
     /// `gumimenu/gumiblockdata.bin` and `gumimenu/<lang>/planinfo.bar`, for
     /// the blueprints the result's start gives.
     pub blocks: Vec<gummi::blueprint::Block>,
+    /// `gumibattle/decogumiparam.bin`'s records (ship select's stats).
+    pub deco: Vec<gummi::blueprint::Deco>,
     pub plans: Option<gummi::blueprint::PlanInfo>,
     /// `msg/<lang>/gumi.bar` by id.
     pub texts: HashMap<u32, Vec<u8>>,
@@ -628,6 +630,11 @@ pub struct GummiMenu {
     teeny_count: Option<u8>,
     teeny_window: Option<usize>,
     teeny_marks: Vec<usize>,
+    /// Ship select's stats box (FUN_14028ac40): its frame and name, and the
+    /// rows and figures each refresh makes again.
+    stats_frame: Option<usize>,
+    stats_name: Option<usize>,
+    stats_parts: Vec<usize>,
 }
 
 impl GummiMenu {
@@ -670,6 +677,9 @@ impl GummiMenu {
             teeny_count: None,
             teeny_window: None,
             teeny_marks: Vec::new(),
+            stats_frame: None,
+            stats_name: None,
+            stats_parts: Vec::new(),
         };
         menu.open_top(layout, data);
         menu
@@ -776,8 +786,10 @@ impl GummiMenu {
             .get(s.grid.cursor)
             .map_or([-1; ship::ABILITY_ICONS], |c| c.icons);
         let teeny = cells.get(s.grid.cursor).map_or(0, |c| c.teeny);
+        let cell = cells.get(s.grid.cursor).copied();
         self.show_abilities(layout, data, icons);
         self.show_teeny(layout, data, teeny);
+        self.show_stats(layout, data, cell);
         if scrolled {
             self.lay_ship_cells(layout, data, s, pitch);
         }
@@ -1005,8 +1017,70 @@ impl GummiMenu {
         }
     }
 
-    /// The ability box and its icons close with ship select.
+    /// FUN_14028ac40: the frame and the name open once; the five rows and
+    /// their figures are made again each time, each row attached to the
+    /// frame and its figures to the row at their x
+    /// ([`ship::stat_figures`]). [Not built] The name's text (FUN_14052f180
+    /// matches the plan's +0x90 name against an exe table for texts
+    /// 0x5486..; it stays empty) and the frame's chart (FUN_14028a530 →
+    /// FUN_1402948c0).
+    fn show_stats(&mut self, layout: &Layout, data: &GummiData, cell: Option<Cell>) {
+        let open = |items: &mut Items, entry: usize, prio: u32| {
+            items.open_at(layout, data, (entry, None), Vec::new(), false, prio)
+        };
+        let frame = match self.stats_frame {
+            Some(k) => k,
+            None => {
+                let k = open(&mut self.items, ship::STATS_FRAME, 1);
+                self.stats_frame = Some(k);
+                k
+            }
+        };
+        if self.stats_name.is_none() {
+            self.stats_name = Some(open(&mut self.items, ship::STATS_NAME, 1));
+        }
+        let filled = cell.filter(|c| c.filled);
+        for k in self.stats_parts.drain(..) {
+            self.items.kill(k);
+        }
+        let stats = filled.map_or([0; 5], |c| c.stats);
+        // The digits' pitch: the first digit record's group UiPadding
+        // (FUN_140271470 case 0, FUN_140192de0, on a made and dropped item).
+        let probe = open(&mut self.items, ship::STAT_DIGITS, ship::STAT_PRIORITY);
+        let width = self
+            .items
+            .current(layout, probe)
+            .map_or(0, |g| g.ui_padding);
+        self.items.kill(probe);
+        for (&entry, &value) in ship::STAT_ROWS.iter().zip(&stats) {
+            if entry >= data.entries.len() {
+                continue;
+            }
+            let row = open(&mut self.items, entry, ship::STAT_PRIORITY);
+            self.items.attach_at(row, frame, [0., 0.]);
+            self.stats_parts.push(row);
+            for (figure, x) in ship::stat_figures(value, width) {
+                if figure >= data.entries.len() {
+                    continue;
+                }
+                let k = open(&mut self.items, figure, ship::STAT_PRIORITY);
+                self.items.attach_at(k, row, [x as f32, 0.]);
+                self.stats_parts.push(k);
+            }
+        }
+    }
+
+    /// The ability box and its icons close with ship select, and so does
+    /// the stats box.
     fn close_abilities(&mut self, layout: &Layout) {
+        for k in self
+            .stats_parts
+            .drain(..)
+            .chain(self.stats_frame.take())
+            .chain(self.stats_name.take())
+        {
+            self.items.close(layout, k);
+        }
         for k in self.teeny_marks.drain(..).chain(self.teeny_window.take()) {
             self.items.close(layout, k);
         }
