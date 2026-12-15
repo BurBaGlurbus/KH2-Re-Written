@@ -116,10 +116,10 @@ struct Spin {
 /// 0x2b6) turns one bone of its model in the bone's own space each frame
 /// (`rot * bone`, FUN_14013f850, written back by FUN_1401a8830); the
 /// rates are DAT_1405b64f0/f4/f8. gb::DECOGUMI_PHYSICAL (FUN_14023f200,
-/// 0x25b and 0x26b) turns the whole part in its own space at
-/// DAT_1405b50a0 and DAT_1405b22fc. [Not built] 0x25c, whose rate is
-/// times a value of FUN_140206250(0) not traced.
-fn spin(object: u16) -> Option<Spin> {
+/// 0x25b and 0x26b) turns the whole part in its own space about Z at
+/// DAT_1405b50a0 and DAT_1405b22fc; 0x25c about Y at DAT_1405b50a0 times
+/// `system` ([`system_rate`]).
+fn spin(object: u16, system: f32) -> Option<Spin> {
     const FAST: f32 = 1.343_903_5; // DAT_1405b64f0
     const SLOW: f32 = -0.191_986_22; // DAT_1405b64f4
     const MID: f32 = -0.366_519_15; // DAT_1405b64f8
@@ -144,7 +144,8 @@ fn spin(object: u16) -> Option<Spin> {
         0x24b | 0x24c => bone(2, Axis::Y, SLOW),
         0x24e | 0x2b6 => bone(2, Axis::X, SLOW),
         0x25b => whole(Axis::Z, std::f32::consts::FRAC_PI_6), // DAT_1405b50a0
-        0x26b => whole(Axis::Z, 0.052_359_88),                // DAT_1405b22fc
+        0x25c => whole(Axis::Y, std::f32::consts::FRAC_PI_6 * system),
+        0x26b => whole(Axis::Z, 0.052_359_88), // DAT_1405b22fc
         _ => None,
     }
 }
@@ -298,6 +299,7 @@ fn part_model(library: &mut Library, model: &str, turn: Option<Spin>) -> Option<
 fn part_models(
     library: &mut Library,
     parts: &[gummi::ship_model::Part],
+    system: f32,
 ) -> (
     Vec<(Transform, u8, bool, std::sync::Arc<PartModel>)>,
     Vec<Mount>,
@@ -323,7 +325,7 @@ fn part_models(
                 let name = String::from_utf8_lossy(&o.model_name)
                     .trim_end_matches('\0')
                     .to_string();
-                let turn = spin(part.object);
+                let turn = spin(part.object, system);
                 let model = part_model(library, &name, turn);
                 match &model {
                     None => eprintln!("Gummi ship part {:#x}: no model ({name})", part.object),
@@ -353,7 +355,7 @@ fn part_models(
         {
             // The spin's bone turns under the flame too (FUN_14023eba0
             // writes it back before the flame's test).
-            let turn = spin(part.object)
+            let turn = spin(part.object, system)
                 .filter(|s| s.bone == Some(bone) && matches!(s.axis, Axis::X))
                 .map(|s| s.rate);
             mounts.push(Mount {
@@ -373,6 +375,26 @@ fn part_models(
         }
     }
     (out, mounts)
+}
+
+/// FUN_140206250(0): `gumibattle/systemparam.bin` (loaded by
+/// FUN_140206280 into DAT_140af07c0) holds a count at +4 and 0x20-byte
+/// records from +8; the one keyed 0 gives the float at its +8, which 0x25c
+/// turns by. 0 when the file or the record is absent (the exe would read
+/// through a null).
+fn system_rate(library: &mut Library) -> f32 {
+    let Ok(b) = library.read("gumibattle/systemparam.bin") else {
+        return 0.;
+    };
+    let word = |at: usize| b.get(at..at + 4).map(|w| [w[0], w[1], w[2], w[3]]);
+    let count = word(4).map_or(0, i32::from_le_bytes).max(0) as usize;
+    let rate = (0..count)
+        .map(|k| 8 + k * 0x20)
+        .find(|&at| word(at).map(i32::from_le_bytes) == Some(0))
+        .and_then(|at| word(at + 8).map(f32::from_le_bytes))
+        .unwrap_or(0.);
+    eprintln!("Gummi systemparam: {count} records, record 0's rate {rate}");
+    rate
 }
 
 /// Material `(clt, pxl)`'s picture: the pixel entry's 4-bit indices
@@ -425,7 +447,8 @@ pub(super) fn load(library: &mut Library, flown: Option<&[u8]>) -> Option<ShipBo
         })
         .collect();
     let parts = gummi::ship_model::parts(plan.0, &blocks).unwrap_or_default();
-    let (drawn, mounts) = part_models(library, &parts);
+    let system = system_rate(library);
+    let (drawn, mounts) = part_models(library, &parts, system);
     eprintln!(
         "Gummi ship body: {} corners, {} strip corners, {} triangles, {} of {} parts drawn",
         body.positions.len(),
