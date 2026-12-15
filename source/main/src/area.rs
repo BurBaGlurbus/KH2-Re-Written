@@ -139,6 +139,9 @@ pub struct Gate {
     /// Scene position (Y up).
     pub position: Vec3,
     pub shape: data::object_collision::Entry,
+    /// The TARGET entry the reaction command's marker stands on
+    /// (`object_collision::target_for`); None puts it at `position`.
+    pub mark: Option<data::object_collision::Entry>,
     pub command: u16,
     pub signal: i32,
 }
@@ -155,6 +158,8 @@ pub struct TalkPoint {
     pub position: Vec3,
     pub yaw: f32,
     pub shape: data::object_collision::Entry,
+    /// The marker's TARGET entry, as `Gate::mark`.
+    pub mark: Option<data::object_collision::Entry>,
     /// The command offered (the spawn record's +0x2c for argument 0x83).
     pub command: u16,
     /// Libretto (talk) id.

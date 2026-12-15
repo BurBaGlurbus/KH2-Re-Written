@@ -253,7 +253,8 @@ pub fn first_person_fade(
     mut materials: ResMut<Assets<FogMaterial>>,
     parts: Query<(&MeshMaterial3d<FogMaterial>, Has<WeaponPart>), SoraOrWeapon>,
 ) {
-    let body = rig.fade.value.clamp(0., 1.);
+    // A field talk fades him out too (`PartyState::talk_fade`, slot 0).
+    let body = rig.fade.value.clamp(0., 1.) * talk_alpha(&game);
     let keyblade = body * game.sora.player.weapon.alpha;
     for (material, is_keyblade) in &parts {
         let alpha = if is_keyblade { keyblade } else { body };
@@ -268,6 +269,13 @@ pub fn first_person_fade(
             m.base.alpha_mode = visual::actor_alpha::at(alpha);
         }
     }
+}
+
+/// The field talk's party alpha (`PartyState::talk_fade`): 1 when none runs.
+pub fn talk_alpha(game: &Game) -> f32 {
+    game.party_state
+        .talk_fade
+        .map_or(1., |f| f.value.clamp(0., 1.))
 }
 
 #[allow(clippy::too_many_arguments)]

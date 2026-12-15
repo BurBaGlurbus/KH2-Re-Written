@@ -962,8 +962,13 @@ pub fn tick(
     state.points = inputs
         .shapes
         .iter()
-        .chain(&inputs.attacks)
-        .map(|s| (s.target(), s.centre))
+        .map(|s| {
+            let at = mark_point(world.actors, talk.as_deref(), area.as_deref(), s);
+            (s.target(), at.to_array())
+        })
+        // [I] An attack's marker stands at its sphere (FUN_1403be0f0 takes
+        // the attack's +0xe4).
+        .chain(inputs.attacks.iter().map(|s| (s.target(), s.centre)))
         .collect();
     // FUN_140408520: while "Save" shows usable, FUN_140418f30 heals.
     let healing = state.slot.shown.command == SAVE_COMMAND && state.slot.shown.mode < 4;
@@ -1779,6 +1784,75 @@ fn carry_out(
                 "item":item,"command":c.command}));
         }
         _ => {}
+    }
+}
+
+/// FUN_1403c9c00 for a collision entry on an object's root (bone code
+/// 0x4000, the object's own matrix): the entry's offset (Y down) turned by
+/// the object's heading, raised by its height offset. [I] An entry on another
+/// bone of an object whose pose the room does not keep is taken on the root.
+fn root_point(position: Vec3, yaw: f32, e: &data::object_collision::Entry) -> Vec3 {
+    let [x, y, z] = e.position.map(f32::from);
+    position
+        + Quat::from_rotation_y(yaw) * Vec3::new(x, -y, z)
+        + Vec3::Y * f32::from(e.position_height)
+}
+
+/// Where the marker of a shape the search offered stands (FUN_140408520 ->
+/// FUN_1403bdde0 -> FUN_1403be0f0): the target's TARGET shape (kind 3) of
+/// the REACTION shape's group, else its first live TARGET shape, else the
+/// object's own position. Not the REACTION shape itself, whose centre sits
+/// far over the object (a townsperson's is 200 up, a chest's 150 up). Save
+/// points' models (SAVE_POINT, WORLD_POINT) hold no TARGET entry, so theirs
+/// stands at the object. Other offerers (Sora, boards, the summon) keep
+/// the shape's centre.
+fn mark_point(
+    actors: &[GalleryActor],
+    talk: Option<&Talk>,
+    area: Option<&AreaRes>,
+    s: &rc::Shape,
+) -> Vec3 {
+    let centre = Vec3::from_array(s.centre);
+    let current = area.map(|a| &a.current);
+    let gate = |g: &crate::area::Gate| {
+        g.mark
+            .map_or(g.position, |e| root_point(g.position, 0., &e))
+    };
+    match s.owner {
+        TALK => talk.map_or(centre, Talk::mark_point),
+        o if (SAVE_POINT..GATE).contains(&o) => current
+            .and_then(|c| c.save_points.get((o - SAVE_POINT) as usize))
+            .map_or(centre, |&(at, _)| at),
+        o if (GATE..CHEST).contains(&o) => current
+            .and_then(|c| c.gates.get((o - GATE) as usize))
+            .map_or(centre, gate),
+        o if (CHEST..SHOP).contains(&o) => current
+            .and_then(|c| c.chests.get((o - CHEST) as usize))
+            .map_or(centre, |c| {
+                c.kind
+                    .mark
+                    .map_or(c.position, |e| root_point(c.position, c.yaw, &e))
+            }),
+        o if (SHOP..SHOP + 0x100).contains(&o) => current
+            .and_then(|c| c.shops.iter().find(|g| g.signal == (o - SHOP) as i32))
+            .map_or(centre, gate),
+        o if o < SORA => actors
+            .iter()
+            .find(|a| a.id as u32 == o)
+            .map_or(centre, |a| {
+                a.battle
+                    .as_ref()
+                    .and_then(|b| {
+                        let groups = b.assets.default_groups;
+                        super::enemy_target::group_shape(
+                            &b.pose.targets,
+                            |g| b.brain.group_on(g, groups),
+                            s.group,
+                        )
+                    })
+                    .map_or(a.position, |t| t.centre)
+            }),
+        _ => centre,
     }
 }
 

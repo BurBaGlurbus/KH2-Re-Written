@@ -27,6 +27,11 @@ pub struct ChestKind {
     pub effects: Vec<(u32, u16)>,
     /// The REACTION entry (command 32). Its centre is carried in `position`.
     pub reaction: object_collision::Entry,
+    /// The TARGET entry the reaction command's marker stands on
+    /// (`object_collision::target_for`, FUN_1403be0f0): F_EX030's and
+    /// F_EX040's sit on the root, 20 and 40 up, where the REACTION entry's
+    /// centre is 150 up.
+    pub mark: Option<object_collision::Entry>,
     /// The first kind-1 shape: radius, height, centre height.
     pub body: [f32; 3],
     /// The object's own effects (`obj/F_EX030.a.us`).
@@ -117,22 +122,25 @@ impl ChestKind {
         let opening = build_anim(&model, &opening, None)?;
         let archive = library.read_found(&found)?;
         let table = data::bar::read_bar(&archive)?;
-        let shapes = table
+        let collision = table
             .entries
             .iter()
             .find(|e| e.entry_type == 23 && e.size > 0)
-            .map(|e| {
-                object_collision::read(
-                    &archive[e.offset as usize..e.offset as usize + e.size as usize],
-                )
-            })
+            .map(|e| &archive[e.offset as usize..e.offset as usize + e.size as usize]);
+        let shapes = collision
+            .map(object_collision::read)
             .transpose()?
             .unwrap_or_default();
+        let groups = collision
+            .map(object_collision::default_groups)
+            .transpose()?
+            .unwrap_or(0);
         let reaction = shapes
             .iter()
             .find(|e| e.kind == object_collision::REACTION)
             .copied()
             .ok_or("chest has no REACTION shape")?;
+        let mark = object_collision::target_for(&shapes, groups, reaction.group);
         let body = shapes
             .iter()
             .find(|e| e.kind == 1)
@@ -158,6 +166,7 @@ impl ChestKind {
             sounds,
             effects,
             reaction,
+            mark,
             body,
             pax,
             big,

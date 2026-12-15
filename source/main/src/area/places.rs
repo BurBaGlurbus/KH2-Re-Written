@@ -249,7 +249,7 @@ impl AreaSource {
             let name = String::from_utf8_lossy(&o.model_name)
                 .trim_end_matches('\0')
                 .to_owned();
-            let shapes = self
+            let (shapes, groups) = self
                 .library
                 .read(&format!("obj/{name}.mdlx"))
                 .ok()
@@ -257,13 +257,18 @@ impl AreaSource {
                     let table = bar::read_bar(&b).ok()?;
                     let e = table.entries.iter().find(|e| e.entry_type == 23)?;
                     let bytes = b.get(e.offset as usize..e.offset as usize + e.size as usize)?;
-                    data::object_collision::read(bytes).ok()
+                    Some((
+                        data::object_collision::read(bytes).ok()?,
+                        data::object_collision::default_groups(bytes).ok()?,
+                    ))
                 })
                 .unwrap_or_default();
-            for shape in shapes
-                .into_iter()
+            for &shape in shapes
+                .iter()
                 .filter(|e| e.kind == data::object_collision::REACTION)
             {
+                // The marker's shape (FUN_1403be0f0).
+                let mark = data::object_collision::target_for(&shapes, groups, shape.group);
                 let command = match shape.argument as u16 {
                     0x83 => s.entity.reaction,
                     c => c,
@@ -293,6 +298,7 @@ impl AreaSource {
                         position: Vec3::new(x, -y, -z),
                         yaw: s.entity.rotation[1],
                         shape,
+                        mark,
                         command,
                         talk: s.entity.talk,
                     });
@@ -303,6 +309,7 @@ impl AreaSource {
                     out.push(Gate {
                         position: Vec3::new(x, -y, -z),
                         shape,
+                        mark,
                         command,
                         signal,
                     });
@@ -328,7 +335,7 @@ impl AreaSource {
             let name = String::from_utf8_lossy(&o.model_name)
                 .trim_end_matches('\0')
                 .to_owned();
-            let shapes = self
+            let (shapes, groups) = self
                 .library
                 .read(&format!("obj/{name}.mdlx"))
                 .ok()
@@ -336,13 +343,18 @@ impl AreaSource {
                     let table = bar::read_bar(&b).ok()?;
                     let e = table.entries.iter().find(|e| e.entry_type == 23)?;
                     let bytes = b.get(e.offset as usize..e.offset as usize + e.size as usize)?;
-                    data::object_collision::read(bytes).ok()
+                    Some((
+                        data::object_collision::read(bytes).ok()?,
+                        data::object_collision::default_groups(bytes).ok()?,
+                    ))
                 })
                 .unwrap_or_default();
-            for shape in shapes
-                .into_iter()
+            for &shape in shapes
+                .iter()
                 .filter(|e| e.kind == data::object_collision::REACTION)
             {
+                // The marker's shape (FUN_1403be0f0).
+                let mark = data::object_collision::target_for(&shapes, groups, shape.group);
                 let command = match shape.argument as u16 {
                     0x83 => entity.reaction,
                     c => c,
@@ -356,6 +368,7 @@ impl AreaSource {
                     out.push(Gate {
                         position: Vec3::new(x, -y, -z),
                         shape,
+                        mark,
                         command,
                         signal,
                     });

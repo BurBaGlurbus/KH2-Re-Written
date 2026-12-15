@@ -178,6 +178,17 @@ pub fn held_shape(
     ordinal: usize,
 ) -> Option<&enemy_combat::WorldShape> {
     let group = targets.iter().find(|s| s.ordinal == ordinal)?.group;
+    group_shape(targets, group_on, group)
+}
+
+/// FUN_1403be0f0 for a reference keyed by collision `group` (a reaction
+/// target's `ref[1]`): the first live TARGET shape of that group, else the
+/// first live TARGET shape of any group.
+pub fn group_shape(
+    targets: &[enemy_combat::WorldShape],
+    group_on: impl Fn(u8) -> bool,
+    group: u8,
+) -> Option<&enemy_combat::WorldShape> {
     first_of_group(targets, &group_on, group).or_else(|| targets.iter().find(|s| group_on(s.group)))
 }
 

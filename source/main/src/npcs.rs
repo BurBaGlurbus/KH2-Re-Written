@@ -239,6 +239,10 @@ pub struct NpcKind {
     pub model: InspectionModel,
     pub anims: Anims,
     pub target: Option<TargetShape>,
+    /// The TARGET (kind 3) entry the reaction command's marker stands on
+    /// (`object_collision::target_for` with the REACTION entry's group,
+    /// FUN_1403be0f0); None puts it at the root.
+    pub mark: Option<TargetShape>,
     pub look: Option<LookShape>,
     /// The REACTION entry (collision kind 5) the search offers Talk through:
     /// argument 0x83 takes the spawn record's command (+0x2c).
@@ -368,17 +372,19 @@ impl NpcKind {
             .find(|e| e.entry_type == 3 && e.size > 0)
             .and_then(|e| archive.get(e.offset as usize..(e.offset as usize + 0x20)))
             .map_or_else(Program::default, Program::of);
-        let collision = table
+        let collision_bytes = table
             .entries
             .iter()
             .find(|e| e.entry_type == 23 && e.size > 0)
-            .map(|e| {
-                object_collision::read(
-                    &archive[e.offset as usize..e.offset as usize + e.size as usize],
-                )
-            })
+            .map(|e| &archive[e.offset as usize..e.offset as usize + e.size as usize]);
+        let collision = collision_bytes
+            .map(object_collision::read)
             .transpose()?
             .unwrap_or_default();
+        let groups = collision_bytes
+            .map(object_collision::default_groups)
+            .transpose()?
+            .unwrap_or(0);
         // Camera shape: the type-19 entry, else the type-3 TARGET one
         // (FUN_1403be230 / FUN_1403be0f0, dialogue-01 §6).
         let target = collision
@@ -443,6 +449,15 @@ impl NpcKind {
             .iter()
             .find(|e| e.kind == object_collision::REACTION)
             .copied();
+        let mark = reaction
+            .and_then(|r| object_collision::target_for(&collision, groups, r.group))
+            .map(|t| TargetShape {
+                bone: t.bone.max(0) as usize,
+                offset: Vec3::from_array(t.position.map(f32::from)),
+                pos_h: f32::from(t.position_height),
+                radius: f32::from(t.radius),
+                height: f32::from(t.height),
+            });
         let bones = &model.skinning.bones;
         let parents = bones.iter().map(|b| b.header_i32[1]).collect();
         let helpers = bones.iter().map(|b| b.header_i32[3] & 1 != 0).collect();
@@ -463,6 +478,7 @@ impl NpcKind {
             },
             model,
             target,
+            mark,
             look,
             body,
             push_shapes,
@@ -1623,6 +1639,16 @@ impl FieldNpc {
     pub fn bone(&self, anims: &Anims) -> Option<Mat4> {
         let a = self.anim(anims);
         a.bones.get(self.shown_frame(a)).copied().flatten()
+    }
+
+    /// Bone `bone`'s matrix as shown this tick (root removed): from the
+    /// pose's bones when it is skinned on the GPU, else the talk-camera
+    /// bone's when it is that one. [I] A vertex pose keeps no other bone.
+    pub fn bone_matrix(&self, anims: &Anims, bone: usize, camera_bone: usize) -> Option<Mat4> {
+        match self.pose(anims) {
+            NpcPose::Bones(b) => b.get(bone).copied(),
+            NpcPose::Vertices(_) => (bone == camera_bone).then(|| self.bone(anims)).flatten(),
+        }
     }
 }
 

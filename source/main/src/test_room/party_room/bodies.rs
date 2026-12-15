@@ -706,13 +706,15 @@ pub fn present(
     }
 }
 
-/// Member `member`'s alpha in the party change's fade-out: 1 unless it is
-/// the leaver whose fade runs.
+/// Member `member`'s alpha in the party change's fade-out (1 unless it is
+/// the leaver whose fade runs) and in a field talk's, which fades every
+/// member out (FUN_140400f90).
 fn change_fade(game: &Game, member: usize) -> f32 {
-    match game.party_state.change_in {
+    let change = match game.party_state.change_in {
         Some(c) if c.member == member && !c.loading => c.alpha.clamp(0., 1.),
         _ => 1.,
-    }
+    };
+    change * super::super::room_camera::talk_alpha(game)
 }
 
 /// A part's colour alpha, blended below 1 and alpha-tested at 1

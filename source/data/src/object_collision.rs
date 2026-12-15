@@ -40,6 +40,23 @@ pub fn default_groups(bytes: &[u8]) -> io::Result<u32> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "object collision header"))
 }
 
+/// The TARGET shape a reaction target of `group` stands for (FUN_1403be0f0,
+/// which places the reaction command's marker, FUN_140408520): the first
+/// kind-3 entry of that group whose group is on (FUN_1403b5650), else the
+/// first kind-3 entry whose group is on (FUN_1403b4f10). None sends the
+/// marker to the object's own position. Groups are those on by default
+/// (FUN_1403ba550's mask test); `group` is the REACTION shape's (+0, the
+/// target reference's `ref[1]`, FUN_140407de0).
+pub fn target_for(entries: &[Entry], groups: u32, group: u8) -> Option<Entry> {
+    let on = |e: &&Entry| e.kind == TARGET && e.group < 32 && groups >> e.group & 1 != 0;
+    entries
+        .iter()
+        .filter(on)
+        .find(|e| e.group == group)
+        .or_else(|| entries.iter().find(on))
+        .copied()
+}
+
 /// The look bone's shape (FUN_1403e4f90, read as the object is built): its
 /// +6 is the bone an event look (and the point look) turns.
 pub const LOOK: u8 = 12;
@@ -83,4 +100,51 @@ pub fn read(bytes: &[u8]) -> io::Result<Vec<Entry>> {
             }
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(kind: u8, group: u8, height: i16) -> Entry {
+        Entry {
+            group,
+            parts: 0,
+            argument: 0,
+            kind,
+            shape: SPHERE,
+            bone: 0x4000,
+            position: [0; 3],
+            position_height: height,
+            radius: 7,
+            height: 7,
+        }
+    }
+
+    /// The marker's shape: the TARGET entry of the reaction's group, else
+    /// the first live TARGET entry, never the REACTION entry itself; groups
+    /// that are off are skipped.
+    #[test]
+    fn marker_takes_the_target_entry_of_the_reaction_group() {
+        let table = [
+            entry(REACTION, 1, 0),
+            entry(TARGET, 2, 40),
+            entry(TARGET, 0, 10),
+            entry(TARGET, 1, 20),
+        ];
+        let on = 0b111;
+        assert_eq!(
+            target_for(&table, on, 1).map(|e| e.position_height),
+            Some(20)
+        );
+        assert_eq!(
+            target_for(&table, on, 3).map(|e| e.position_height),
+            Some(40)
+        );
+        assert_eq!(
+            target_for(&table, 0b001, 1).map(|e| e.position_height),
+            Some(10)
+        );
+        assert_eq!(target_for(&table[..1], on, 1), None);
+    }
 }

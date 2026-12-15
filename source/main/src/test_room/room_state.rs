@@ -458,6 +458,11 @@ pub struct PartyState {
     /// Volumes of a member's Bash that landed on a gallery enemy this tick:
     /// the member and the volume's key.
     pub party_struck: Vec<(usize, u64)>,
+    /// The field talk's fade of the party, Sora included (FUN_140400f90:
+    /// FUN_1403b7810(+0xa08, 1, 0, 10) on the three party slots of
+    /// FUN_1403d5c50 as the talk starts, 0 -> 1 after it ends); `None` is
+    /// shown.
+    pub talk_fade: Option<enemy::sysobj::Fade>,
     /// The party slot the Magic menu's Cure target list picked (0 Sora)
     /// and the Magic row Cure was chosen from, while that list is open.
     pub cure_target: usize,

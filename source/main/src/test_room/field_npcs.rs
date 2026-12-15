@@ -225,6 +225,13 @@ pub fn field_npc_tick(
                 height: f32::from(p.shape.height),
             };
             talk.bones = vec![HashMap::new()];
+            talk.mark = p.mark.map(|e| Shape {
+                bone: e.bone.max(0) as usize,
+                offset: Vec3::from_array(e.position.map(f32::from)),
+                pos_h: f32::from(e.position_height),
+                radius: f32::from(e.radius),
+                height: f32::from(e.height),
+            });
             let here = (current.world, current.area, k);
             if *talk_point != Some(here) {
                 talk.script = current.scripts[&p.talk].clone();
@@ -267,10 +274,22 @@ pub fn field_npc_tick(
                     radius: t.radius,
                     height: t.height,
                 };
+                // The camera shape's bone and the marker's TARGET bone, as
+                // posed this tick.
+                talk.mark = kind.mark.as_ref().map(|m| Shape {
+                    bone: m.bone,
+                    offset: m.offset,
+                    pos_h: m.pos_h,
+                    radius: m.radius,
+                    height: m.height,
+                });
                 talk.bones = vec![
                     n.bone(&kind.anims)
                         .map(|m| (t.bone, m))
                         .into_iter()
+                        .chain(kind.mark.as_ref().and_then(|m| {
+                            Some((m.bone, n.bone_matrix(&kind.anims, m.bone, t.bone)?))
+                        }))
                         .collect(),
                 ];
                 if *talk_npc != Some(i) {
@@ -578,6 +597,9 @@ pub const DISSOLVE_FRAMES: u32 = 16;
 
 pub const TALK_FOV: f32 = std::f32::consts::FRAC_PI_3;
 
+/// The party's fade at a talk's start and end (DAT_140623bb4, 10 ticks).
+const PARTY_FADE_TICKS: f32 = 10.;
+
 /// The field-talk state: the NPC, the window art and font, the running
 /// script and the talk camera (FUN_140401410 / FUN_140400f90).
 #[derive(Resource)]
@@ -593,6 +615,9 @@ pub struct Talk {
     pub bones: Vec<HashMap<usize, Mat4>>,
     pub loop_start: u32,
     pub target: Shape,
+    /// The TARGET (kind 3) shape the reaction command's marker stands on
+    /// (FUN_1403be0f0); None puts the marker at `position`.
+    pub mark: Option<Shape>,
     pub indices: Vec<Vec<u32>>,
     pub sheet: Sheet,
     pub font: SystemFont,
@@ -613,6 +638,36 @@ pub struct Talk {
     /// Remaining cross-dissolve frames, and a snapshot to take this frame.
     pub dissolve: u32,
     pub snapshot: bool,
+    /// The talk ended last tick: the party fades back in now
+    /// (FUN_140400f90 yields one frame before it).
+    pub fade_in: bool,
+}
+
+impl Talk {
+    /// FUN_1403c9c00's point of one of the target's collision shapes: its
+    /// offset through the bone's matrix this tick, raised by the height
+    /// offset, placed by the target's position and heading. A shape on the
+    /// root (bone code 0x4000, the object's own matrix) or on a bone this
+    /// talk does not keep takes the offset on the root, its Y down.
+    pub fn shape_centre(&self, s: &Shape) -> Vec3 {
+        let local = self
+            .bones
+            .get((self.tick as usize).min(self.bones.len().saturating_sub(1)))
+            .and_then(|b| b.get(&s.bone))
+            .map_or(Vec3::new(s.offset.x, -s.offset.y, s.offset.z), |m| {
+                m.transform_point3(s.offset)
+            });
+        self.position + Quat::from_rotation_y(self.yaw) * (local + Vec3::Y * s.pos_h)
+    }
+
+    /// Where the reaction command's marker stands over the target
+    /// (FUN_140408520 -> FUN_1403bdde0 -> FUN_1403be0f0): its TARGET shape's
+    /// centre, else its position.
+    pub fn mark_point(&self) -> Vec3 {
+        self.mark
+            .as_ref()
+            .map_or(self.position, |m| self.shape_centre(m))
+    }
 }
 
 #[derive(Component)]
@@ -751,12 +806,7 @@ pub fn load_npc(
 /// `radius` from it toward the player, raised by `height`.
 pub fn talk_camera(talk: &Talk, player: Vec3) -> (Vec3, Vec3) {
     let s = talk.target;
-    let m = talk.bones[(talk.tick as usize).min(talk.bones.len() - 1)]
-        .get(&s.bone)
-        .copied()
-        .unwrap_or(Mat4::IDENTITY);
-    let turn = Quat::from_rotation_y(talk.yaw);
-    let centre = talk.position + turn * (m.transform_point3(s.offset) + Vec3::Y * s.pos_h);
+    let centre = talk.shape_centre(&s);
     let toward = ((player - centre) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::Z);
     (centre + toward * s.radius + Vec3::Y * s.height, centre)
 }
@@ -817,24 +867,56 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
         talk.tick = talk.loop_start;
     }
     talk.dissolve = talk.dissolve.saturating_sub(1);
+    // The party's fade (FUN_1403b77c0 each object tick); one frame after a
+    // talk ends it runs back from 0 to 1 (FUN_140400f90).
+    let fade = &mut game.party_state.talk_fade;
+    if std::mem::take(&mut talk.fade_in) {
+        let mut f = enemy::sysobj::Fade::default();
+        f.start(0., 1., PARTY_FADE_TICKS);
+        *fade = Some(f);
+    } else if let Some(f) = fade.as_mut() {
+        f.step(1.);
+        if f.rate == 0. && f.value >= 1. {
+            *fade = None;
+        }
+    }
     let sora = Vec3::from_array(game.sora.player.position);
     if talk.active.is_none() && rc && !game.versus {
-        // FUN_140401410 → FUN_140400f90: lock Sora, snap the NPC to face
-        // him, cross-dissolve to the talk camera.
         talk.active = Some(0);
         game.talking = true;
-        let to_sora = sora - talk.position;
-        talk.yaw = to_sora.x.atan2(to_sora.z);
-        talk.snapshot = true;
-        talk.dissolve = DISSOLVE_FRAMES;
-        let cam = talk_camera(&talk, sora);
-        talk.camera = Some(cam);
-        game.event(serde_json::json!({"event":"talk_start","tick":tick,
-            "camera_eye":cam.0.to_array(),"camera_target":cam.1.to_array()}));
+        // Execute 0x1e (an examine point, FUN_1404012c0 -> FUN_140400da0)
+        // only turns Sora to the target and runs the script: no camera,
+        // dissolve or fade, and the object keeps its heading.
+        let examine = game
+            .reaction_commands
+            .as_ref()
+            .and_then(|c| c.rows.get(&talk.spawn_command))
+            .is_some_and(|r| r.exec == 0x1e);
+        if examine {
+            game.event(serde_json::json!({"event":"talk_start","tick":tick,"examine":true}));
+        } else {
+            // Execute 0x1f (FUN_140401410 -> FUN_140400f90): lock Sora,
+            // snap the NPC to face him, cross-dissolve to the talk camera
+            // and fade the party out, Sora too (FUN_1403b7810(+0xa08, 1, 0,
+            // 10) on FUN_1403d5c50 slots 0..2), so the camera's close-up is
+            // of the NPC alone.
+            let to_sora = sora - talk.position;
+            talk.yaw = to_sora.x.atan2(to_sora.z);
+            talk.snapshot = true;
+            talk.dissolve = DISSOLVE_FRAMES;
+            let cam = talk_camera(&talk, sora);
+            talk.camera = Some(cam);
+            let mut f = enemy::sysobj::Fade::default();
+            f.start(1., 0., PARTY_FADE_TICKS);
+            game.party_state.talk_fade = Some(f);
+            game.event(serde_json::json!({"event":"talk_start","tick":tick,
+                "camera_eye":cam.0.to_array(),"camera_target":cam.1.to_array()}));
+        }
     }
     if let Some(mut i) = talk.active {
-        // Sora turns toward the NPC at his turn rate (FUN_1403b65c0).
-        let v = talk.position - sora;
+        // Sora turns toward the target's point (FUN_1403bdde0, the marker's)
+        // at his turn rate (FUN_1403b65c0).
+        let v = talk.mark_point() - sora;
         let want = v.x.atan2(v.z);
         let step = game.params.turn_speed;
         let delta = (want - game.sora.player.yaw + std::f32::consts::PI)
@@ -843,12 +925,15 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
         game.sora.player.yaw += delta.clamp(-step, step);
         loop {
             let Some(op) = talk.script.get(i).cloned() else {
-                // End: restore facing, camera (with a dissolve) and control.
+                // End: restore facing, camera (with a dissolve), the
+                // party's fade and control; an examine had none of them.
                 talk.active = None;
                 talk.yaw = talk.home_yaw;
-                talk.camera = None;
-                talk.snapshot = true;
-                talk.dissolve = DISSOLVE_FRAMES;
+                if talk.camera.take().is_some() {
+                    talk.snapshot = true;
+                    talk.dissolve = DISSOLVE_FRAMES;
+                    talk.fade_in = true;
+                }
                 game.talking = false;
                 game.event(serde_json::json!({"event":"talk_end","tick":tick}));
                 break;
