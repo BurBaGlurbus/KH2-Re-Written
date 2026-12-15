@@ -54,4 +54,4 @@ PASS at build, unit and unattended-run level for the window and its model pictur
 
 ## Next
 
-T1302 (none planned).
+T1302: by the owner's order the Enemies window is gone; the model preview is a panel joined to the menu on every model page, and this task's preview camera, which froze the room's camera, is fixed there.

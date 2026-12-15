@@ -38,6 +38,7 @@ pub(super) struct Pane {
     number: Option<(Action, String)>,
     appear: f32,
     pub(super) closing: bool,
+    panel: ModelPanel,
 }
 
 impl Pane {
@@ -77,6 +78,7 @@ impl Pane {
             number: None,
             appear: 0.,
             closing: false,
+            panel: ModelPanel::default(),
         }
     }
 
@@ -103,7 +105,8 @@ impl Pane {
         let f = self.layout.frame();
         !self.closing
             && self.view.visible()
-            && window::inside([f[0] - 4., f[1] - 4., f[2] + 4., f[3] + 4.], p)
+            && (window::inside([f[0] - 4., f[1] - 4., f[2] + 4., f[3] + 4.], p)
+                || self.view.over_panel(p))
     }
 }
 
@@ -151,6 +154,7 @@ impl DebugMenu {
         swap(&mut self.number, &mut p.number);
         swap(&mut self.appear, &mut p.appear);
         swap(&mut self.closing, &mut p.closing);
+        swap(&mut self.panel, &mut p.panel);
     }
 
     /// Runs `f` with child `i`'s pane in the menu's fields.
@@ -181,8 +185,7 @@ impl DebugMenu {
         self.prefs.windowed.contains(&key)
             || matches!(
                 page,
-                Page::Tab(Tab::Enemies)
-                    | Page::Colour(_)
+                Page::Colour(_)
                     | Page::WorldEvents
                     | Page::MenuFlags
                     | Page::Rooms(_)
@@ -212,16 +215,10 @@ impl DebugMenu {
             .unwrap_or_else(|| {
                 // Beside the menu, each further one a step down.
                 let main = self.main_rect();
-                // The Enemies window holds its list and a model preview
-                // side by side (`Layout::with_preview`).
-                let enemies = page == Page::Tab(Tab::Enemies);
-                let (w, h) = if enemies { (470., 340.) } else { (300., 300.) };
-                // (Its left side when the right has no room; the Enemies
-                // window keeps to the screen's right edge instead.)
+                let (w, h) = (300., 300.);
+                // (Its left side when the right has no room.)
                 let x = if main[2] + 8. + w <= window::right() {
                     main[2] + 8.
-                } else if enemies {
-                    (window::right() - 8. - w).max(window::left())
                 } else {
                     (main[0] - 8. - w).max(window::left())
                 };

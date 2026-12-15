@@ -1194,7 +1194,8 @@ pub type WeaponOnly = (With<WeaponRoot>, Without<SoraRoot>);
 /// targets' cameras (the camp members', the journal / shop / world screen
 /// model's) are left out too: one of them matching made `single_mut` fail
 /// and the room's camera stood still for good after the shop showed its
-/// Moogle (T1184).
+/// Moogle (T1184). The debug menu's model preview camera too: while it
+/// stood the room's camera stopped where it was (T1302).
 pub type CameraOnly = (
     With<Camera3d>,
     Without<SoraRoot>,
@@ -1202,6 +1203,7 @@ pub type CameraOnly = (
     Without<SnapshotCamera>,
     Without<MenuCamera>,
     Without<JournalModelCamera>,
+    Without<super::debug_menu::preview::PreviewCamera>,
 );
 
 /// Sora's body parts and the Keyblade's.

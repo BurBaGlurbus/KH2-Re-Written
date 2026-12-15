@@ -66,9 +66,9 @@ pub const STEPPER: f32 = 74.;
 /// The pin star's square at a row's left.
 pub const STAR: f32 = 11.;
 
-/// The model preview's pane sits beside the rows when the body is at
-/// least this wide (at 100 %), over them when it is narrower.
-const PREVIEW_SIDE_MIN: f32 = 330.;
+/// The model preview panel's width at 100 % (it is narrower beside a
+/// short window: its picture is square).
+const PANEL_WIDTH: f32 = 210.;
 
 /// Text sizes at 100 %.
 pub const TEXT: f32 = 10.5;
@@ -187,8 +187,19 @@ pub struct Layout {
     pub text: f32,
     pub small: f32,
     pub title_text: f32,
-    /// The model preview's pane (the Enemies page), if the page has one.
-    pub preview: Option<[f32; 4]>,
+}
+
+/// The model preview panel joined to a window's side (`Layout::panel`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Panel {
+    pub rect: [f32; 4],
+    /// The model's square picture and the top of the name and note lines
+    /// under it.
+    pub picture: [f32; 4],
+    pub caption: f32,
+    /// The x range it may show in: outside the window, which it slides
+    /// out from behind.
+    pub clip: [f32; 2],
 }
 
 impl Default for Layout {
@@ -261,54 +272,36 @@ impl Layout {
             text: TEXT * s,
             small: SMALL * s,
             title_text: TITLE_TEXT * s,
-            preview: None,
         }
     }
 
-    /// The layout with a model preview pane: beside the rows in a wide
-    /// body (the rows narrower), above them in a narrow one (fewer rows).
-    pub fn with_preview(mut self) -> Self {
+    /// The model preview panel at slide `t` (0 hidden, 1 out): joined to
+    /// the window's right side, as tall as the window allows, sliding out
+    /// from behind it; on the left side when the screen has no room on the
+    /// right.
+    pub fn panel(&self, t: f32) -> Panel {
         let s = self.s;
-        let top = self.list[1];
-        let bottom = self.foot_y - 4. * s;
-        let body_w = self.body[2] - self.body[0];
-        if body_w >= PREVIEW_SIDE_MIN * s {
-            let w = (body_w * 0.42).clamp(130. * s, 280. * s);
-            let x1 = self.body[2] - 5. * s;
-            self.preview = Some([x1 - w, top, x1, bottom]);
-            self.list[2] = x1 - w - 4. * s;
+        let f = self.frame();
+        let pad = 6. * s;
+        let caption = self.row_h + self.info_h;
+        let room = (f[3] - f[1] - pad * 3. - caption).max(20. * s);
+        let side = (PANEL_WIDTH * s - pad * 2.).min(room);
+        let w = side + pad * 2.;
+        let h = side + pad * 3. + caption;
+        let e = 1. - (1. - t.clamp(0., 1.)).powi(3);
+        let on_right = f[2] + w <= right();
+        let (x0, clip) = if on_right {
+            (f[2] - w * (1. - e), [f[2], f32::INFINITY])
         } else {
-            let h = ((bottom - top) * 0.45).clamp(60. * s, 150. * s);
-            self.preview = Some([self.body[0] + 5. * s, top, self.body[2] - 5. * s, top + h]);
-            let at = top + h + 4. * s;
-            self.rows = ((bottom - at) / self.row_h).floor().max(1.) as usize;
-            self.list[1] = at;
-            self.list[3] = at + self.rows as f32 * self.row_h;
+            (f[0] - w * e, [f32::NEG_INFINITY, f[0]])
+        };
+        let y0 = f[1];
+        Panel {
+            rect: [x0, y0, x0 + w, y0 + h],
+            picture: [x0 + pad, y0 + pad, x0 + pad + side, y0 + pad + side],
+            caption: y0 + pad * 2. + side,
+            clip,
         }
-        self
-    }
-
-    /// The preview's name and note lines at the pane's foot: their height.
-    pub fn preview_caption(&self) -> f32 {
-        self.row_h + self.info_h
-    }
-
-    /// Where the model's picture is drawn: the pane above its caption, as
-    /// the largest square in its middle.
-    pub fn preview_picture(&self) -> Option<[f32; 4]> {
-        let [x0, y0, x1, y1] = self.preview?;
-        let (y1, x0, x1, y0) = (y1 - self.preview_caption(), x0 + 1., x1 - 1., y0 + 1.);
-        let side = (x1 - x0).min(y1 - y0);
-        if side <= 4. {
-            return None;
-        }
-        let (cx, cy) = ((x0 + x1) / 2., (y0 + y1) / 2.);
-        Some([
-            cx - side / 2.,
-            cy - side / 2.,
-            cx + side / 2.,
-            cy + side / 2.,
-        ])
     }
 
     /// The layout with no tabs down the side (a window of the menu's own:
@@ -521,34 +514,33 @@ mod tests {
         assert_eq!(l.hit(mid, 0, &[], false), Hit::Title);
         let close = Vec2::new(l.buttons[2][0] + 4., l.buttons[2][1] + 4.);
         assert_eq!(l.hit(close, 0, &[], false), Hit::Button(Button::Close));
-        // The Enemies page's model preview: beside the rows in a wide
-        // window, over them in a narrow one; never over a row or the footer,
-        // and its picture square and inside the pane.
-        for (rect, side) in [([0., 20., 460., 360.], true), (DEFAULT_RECT, false)] {
-            for s in [0.7, 1., 1.5] {
-                let l = Layout::new(rect, s, false, true, 0)
-                    .without_side()
-                    .with_preview();
-                let p = l.preview.expect("pane");
-                assert!(l.rows >= 1 && l.list[3] <= l.foot_y, "{rect:?} {s}");
-                assert!(p[3] <= l.foot_y && p[2] <= l.body[2], "{rect:?} {s}");
-                let beside = l.body[2] - l.body[0] >= PREVIEW_SIDE_MIN * s;
-                if side && s <= 1. {
-                    assert!(beside, "{rect:?} {s}");
-                } else if !side && s >= 1. {
-                    assert!(!beside, "{rect:?} {s}");
-                }
-                if beside {
-                    assert!(l.list[2] <= p[0], "{rect:?} {s}");
-                } else {
-                    assert!(l.list[1] >= p[3], "{rect:?} {s}");
-                }
-                let q = l.preview_picture().expect("picture");
-                assert!((q[2] - q[0] - (q[3] - q[1])).abs() < 0.01);
-                assert!(q[0] >= p[0] && q[2] <= p[2] && q[1] >= p[1] && q[3] <= p[3]);
-                let row = l.row(l.rows - 1);
-                assert!(row[2] <= p[0] || row[1] >= p[3], "{rect:?} {s}");
-            }
+        // The model preview panel: hidden behind the window at 0, joined
+        // to its side and on screen at 1, its picture square and inside it.
+        for (rect, s) in [
+            (DEFAULT_RECT, 0.7),
+            (DEFAULT_RECT, 1.5),
+            ([300., 20., 590., 360.], 1.),
+        ] {
+            let l = Layout::new(rect, s, false, true, 0);
+            let f = l.frame();
+            let hidden = l.panel(0.);
+            let c = hidden.clip;
+            assert!(hidden.rect[2] <= c[0] + 0.01 || hidden.rect[0] >= c[1] - 0.01);
+            let p = l.panel(1.);
+            let r = p.rect;
+            assert!(
+                (r[0] - f[2]).abs() < 0.01 || (r[2] - f[0]).abs() < 0.01,
+                "{rect:?} {s}"
+            );
+            assert!(
+                r[0] >= left() - 0.01 && r[2] <= right() + 0.01,
+                "{rect:?} {s}"
+            );
+            assert!(r[1] >= f[1] && r[3] <= f[3] + 0.01, "{rect:?} {s}");
+            let q = p.picture;
+            assert!((q[2] - q[0] - (q[3] - q[1])).abs() < 0.01);
+            assert!(q[0] >= r[0] && q[2] <= r[2] && q[1] >= r[1] && p.caption < r[3]);
+            assert!(q[0] >= p.clip[0] && q[2] <= p.clip[1], "{rect:?} {s}");
         }
     }
 }

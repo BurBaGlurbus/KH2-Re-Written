@@ -55,15 +55,17 @@ pub struct ContextView {
     pub hover: Option<usize>,
 }
 
-/// The Enemies page's model preview pane (its place is the layout's
-/// `preview`): the enemy's name and a line on how the picture stands. The
-/// model itself is drawn over the HUD (`preview::compose`).
-#[derive(Clone, Debug, Default, PartialEq)]
+/// The model preview panel joined to the window's side (T1302): the
+/// model's name and a line on how the picture stands. The model itself is
+/// drawn over the HUD (`preview::compose`).
+#[derive(Clone, Debug, PartialEq)]
 pub struct PreviewView {
-    /// The catalog entry shown (or to show).
-    pub entry: Option<usize>,
+    pub subject: super::preview::Subject,
     pub name: Vec<u8>,
     pub note: Vec<u8>,
+    /// Its place as it slides, and its opacity.
+    pub panel: super::window::Panel,
+    pub alpha: f32,
 }
 
 /// What the HUD draws while the menu is open or closing.
@@ -132,6 +134,38 @@ impl View {
     pub fn visible(&self) -> bool {
         self.appear > 0.
     }
+
+    /// Whether `p` is on the model preview panel's part out of the window.
+    pub fn over_panel(&self, p: bevy::math::Vec2) -> bool {
+        self.preview.as_ref().is_some_and(|v| {
+            let r = v.panel.rect;
+            let (x0, x1) = (r[0].max(v.panel.clip[0]), r[2].min(v.panel.clip[1]));
+            p.x >= x0 && p.x < x1 && p.y >= r[1] && p.y < r[3]
+        })
+    }
+}
+
+/// `quads` cut to the x range `clip`: shapes are cut at its edges, a
+/// glyph not wholly inside is left out.
+fn clip_x(quads: Vec<Quad>, clip: [f32; 2], glyphs: bool) -> Vec<Quad> {
+    quads
+        .into_iter()
+        .filter_map(|mut q| {
+            let lo = q.corners.iter().map(|c| c[0]).fold(f32::INFINITY, f32::min);
+            let hi = q
+                .corners
+                .iter()
+                .map(|c| c[0])
+                .fold(f32::NEG_INFINITY, f32::max);
+            if glyphs {
+                return (lo >= clip[0] && hi <= clip[1]).then_some(q);
+            }
+            for c in &mut q.corners {
+                c[0] = c[0].clamp(clip[0], clip[1]);
+            }
+            (hi.min(clip[1]) - lo.max(clip[0]) > 0.).then_some(q)
+        })
+        .collect()
 }
 
 /// The title bar's least opacity.
@@ -391,18 +425,85 @@ pub fn draws(view: &View, white: usize, font_sheet: usize, widths: &[u8]) -> Vec
             c[3] *= view.appear;
         }
     }
-    let mut out = vec![
-        Draw::Quads {
-            quads: shapes,
+    // The model preview panel, joined to the window's side: it slides out
+    // from behind the window (cut at its edge), drawn before it. A plain
+    // panel, a darker square where the model is drawn (`preview::compose`),
+    // the model's name and a note under it.
+    let mut out = Vec::new();
+    if let Some(p) = view.preview.as_ref().filter(|_| !l.minimized) {
+        let a = p.alpha * view.appear;
+        let r = p.panel.rect;
+        let q = p.panel.picture;
+        let mut ps = Vec::new();
+        let mut pg = Vec::new();
+        let body = view.opacity.max(0.85) * a;
+        ps.push(shade_down(
+            r,
+            fade(c.panel_top, body),
+            fade(c.panel_bottom, body),
+        ));
+        ps.push(rect(q, fade(c.side, 0.6 * a)));
+        outline(
+            &mut ps,
+            r,
+            1.,
+            fade(
+                if view.focused {
+                    c.border
+                } else {
+                    c.border_idle
+                },
+                a,
+            ),
+        );
+        let pad = q[0] - r[0];
+        let foot = p.panel.caption;
+        ps.push(rect(
+            [r[0] + pad, foot - 1., r[2] - pad, foot],
+            fade(c.rule, a),
+        ));
+        let w = r[2] - r[0] - pad * 2.;
+        let mid = (r[0] + r[2]) / 2.;
+        let size = fit(&p.name, l.text, w);
+        say(
+            &mut pg,
+            &p.name,
+            [mid - width(&p.name, size) / 2., line(foot, l.row_h, size)],
+            fade(c.text, a),
+            size,
+        );
+        let size = fit(&p.note, l.small, w);
+        say(
+            &mut pg,
+            &p.note,
+            [
+                mid - width(&p.note, size) / 2.,
+                line(foot + l.row_h, l.info_h, size),
+            ],
+            fade(c.hint, a),
+            size,
+        );
+        out.push(Draw::Quads {
+            quads: clip_x(ps, p.panel.clip, false),
             z: 0,
             sheet: white,
-        },
-        Draw::Quads {
-            quads: glyphs,
+        });
+        out.push(Draw::Quads {
+            quads: clip_x(pg, p.panel.clip, true),
             z: 0,
             sheet: font_sheet,
-        },
-    ];
+        });
+    }
+    out.push(Draw::Quads {
+        quads: shapes,
+        z: 0,
+        sheet: white,
+    });
+    out.push(Draw::Quads {
+        quads: glyphs,
+        z: 0,
+        sheet: font_sheet,
+    });
     // The right-click menu, over everything: its own shapes and text after
     // the window's, so no row's text shows through it.
     if let Some(m) = &view.context {
@@ -843,34 +944,6 @@ fn draw_body(
             [x, top + track * from, x + w, top + track * to],
             c.border,
         ));
-    }
-    // The model preview's pane: a plain dark panel (the model is drawn over
-    // it), the enemy's name and a note at its foot.
-    if let (Some(r), Some(p)) = (l.preview, &view.preview) {
-        shapes.push(rect(r, fade(c.side, view.opacity.max(0.8))));
-        outline(shapes, r, 1., fade(c.border, 0.35));
-        let pad = 5. * s;
-        let foot = r[3] - l.preview_caption();
-        shapes.push(rect([r[0] + pad, foot, r[2] - pad, foot + 1.], c.rule));
-        let w = r[2] - r[0] - pad * 2.;
-        let size = fit(&p.name, text, w);
-        let name_x = (r[0] + r[2]) / 2. - width(&p.name, size) / 2.;
-        say(
-            glyphs,
-            &p.name,
-            [name_x, line(foot, l.row_h, size)],
-            c.text,
-            size,
-        );
-        let size = fit(&p.note, small, w);
-        let note_x = (r[0] + r[2]) / 2. - width(&p.note, size) / 2.;
-        say(
-            glyphs,
-            &p.note,
-            [note_x, line(foot + l.row_h, l.info_h, size)],
-            c.hint,
-            size,
-        );
     }
     // The footer: the row's description (or a result), then the keys and
     // the row's code.

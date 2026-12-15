@@ -353,20 +353,6 @@ fn enemy_rows(menu: &DebugMenu, gallery: &enemy_gallery::EnemyGallery) -> Vec<Ro
     list
 }
 
-/// The menu's own Enemies tab while the page opens in a window of its own.
-pub(super) fn enemies_elsewhere_rows() -> Vec<Row> {
-    vec![
-        row(
-            "Open the Enemies window",
-            Action::Page(Page::Tab(Tab::Enemies)),
-            true,
-        ),
-        row("Show the enemies in this menu", Action::EnemiesHere, true),
-        info("The list, the model preview and the", ""),
-        info("spawn options open in a window of their own.", ""),
-    ]
-}
-
 /// An item kind's heading (the item table's kind byte).
 fn kind_heading(kind: u8) -> &'static str {
     match kind {

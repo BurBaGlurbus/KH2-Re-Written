@@ -135,6 +135,8 @@ pub struct Cheats {
 const OPEN_SECONDS: f32 = 0.14;
 const CLOSE_SECONDS: f32 = 0.10;
 const SLIDE_SECONDS: f32 = 0.13;
+/// The model preview panel sliding out of its window or back (T1302).
+const PANEL_SECONDS: f32 = 0.22;
 const FOLLOW_SECONDS: f32 = 0.035;
 const RECT_SECONDS: f32 = 0.045;
 /// Two clicks this close (seconds) on the title bar fill or restore.
@@ -707,8 +709,6 @@ enum Action {
     /// The next spawns' options: Infinite health, Doesn't attack back.
     SpawnEndlessHp,
     SpawnHarmless,
-    /// The Enemies page shows in the menu again, not in its own window.
-    EnemiesHere,
 }
 
 /// The actions with no data a pin can name.
@@ -1008,7 +1008,6 @@ impl Action {
                 "New spawns take hits but their HP never drops. Defeat all still ends them."
             }
             Self::SpawnHarmless => "New spawns never attack: they still move and take hits.",
-            Self::EnemiesHere => "Show the enemy list here; right-click it to pop it out again.",
             Self::SpawnCount => "Left/Right one more or less, or type a number and press Enter.",
             Self::FillItems => "Every item to 99 and every spell to its top tier.",
             Self::Item(_) => "Enter or Right adds one, Left takes one away.",
@@ -1384,9 +1383,22 @@ pub struct DebugMenu {
     scrolled: (Page, usize),
     /// The last frame's real time, in seconds.
     dt: f32,
-    /// The Enemies page's model preview, and the enemy it last showed.
+    /// The model preview (one picture, for the panel that shows).
     pub preview: preview::Preview,
-    preview_last: Option<usize>,
+    /// The window's model panel (a window of its own has its own).
+    panel: ModelPanel,
+}
+
+/// The model preview panel beside a window: the model its rows ask for,
+/// its name, and how far the panel is out (0..1).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct ModelPanel {
+    subject: Option<preview::Subject>,
+    name: Vec<u8>,
+    /// The install has its model, as far as the list knows.
+    available: bool,
+    wanted: bool,
+    slide: f32,
 }
 
 impl Default for DebugMenu {
@@ -1464,7 +1476,7 @@ impl Default for DebugMenu {
             scrolled: (Page::default(), 0),
             dt: 0.,
             preview: preview::Preview::default(),
-            preview_last: None,
+            panel: ModelPanel::default(),
         }
     }
 }
@@ -1511,7 +1523,13 @@ impl DebugMenu {
             16 => (Page::Colour(0), 1, ""),
             17 => (Page::Tab(Tab::Tools), 30, ""),
             18 => (Page::WorldEvents, 0, ""),
-            19 | 22 | 23 => (Page::Tab(Tab::Quick), 0, ""),
+            19 | 22 => (Page::Tab(Tab::Quick), 0, ""),
+            // The model preview panel (T1302): a Heartless, an unused
+            // model, a body, a Keyblade.
+            23 => (Page::Tab(Tab::Enemies), 12, ""),
+            24 => (Page::Unused, 1, ""),
+            25 => (Page::Body, 3, ""),
+            26 => (Page::Tab(Tab::Items), 0, "oathkeeper"),
             20 => (Page::Tab(Tab::Settings), 0, ""),
             21 => (Page::HudParts, 0, ""),
             _ => (Page::Tab(Tab::Tools), 0, ""),
@@ -1548,19 +1566,6 @@ impl DebugMenu {
                 ));
             }
             21 => self.hud_hidden = hud_part::COMMANDS | hud_part::MINIMAP | hud_part::GAUGES,
-            // The Enemies window of its own, its cursor on a Heartless: the
-            // model preview (T1301).
-            23 => {
-                if self.children.is_empty() {
-                    self.open_child(Page::Tab(Tab::Enemies));
-                    let mut children = std::mem::take(&mut self.opened);
-                    self.with_child(&mut children, 0, |m, _| {
-                        m.cursor = 12;
-                        m.cursor_at = 12.;
-                    });
-                    self.children = children;
-                }
-            }
             22 => {
                 let w = self.prefs.rect[2] - self.prefs.rect[0];
                 let x = window::left() - 100.;
@@ -1568,7 +1573,7 @@ impl DebugMenu {
             }
             _ => {}
         }
-        if n != 19 && n != 23 {
+        if n != 19 {
             self.children.clear();
         }
     }
@@ -1783,6 +1788,8 @@ impl DebugMenu {
             window::follow_rect(self.shown, target, 1. - (-dt / RECT_SECONDS).exp())
         };
         self.dt = dt;
+        let out = f32::from(u8::from(self.panel.wanted));
+        self.panel.slide = toward(self.panel.slide, out, dt / PANEL_SECONDS);
         self.scroll_shift = follow(self.scroll_shift, 0., 1. - (-dt / SCROLL_SECONDS).exp());
         let motion = self.prefs.colour_motion;
         let glow = |at: f32, on: bool| {
@@ -1839,6 +1846,7 @@ impl DebugMenu {
         self.scroll_shift = 0.;
         self.flash = None;
         self.knobs_of = None;
+        self.panel.slide = f32::from(u8::from(self.panel.wanted));
     }
 
     /// Whether `action` is on the Quick page.
@@ -1905,15 +1913,6 @@ impl DebugMenu {
         }
     }
 
-    /// The Enemies page opens in a window of its own: the menu's own
-    /// Enemies tab only points there. (Not in an unattended run, whose
-    /// pages keep their old look.)
-    fn enemies_elsewhere(&self) -> bool {
-        self.prefs_loaded
-            && self.child_at.is_none()
-            && self.opens_as_window(Page::Tab(Tab::Enemies))
-    }
-
     /// The options the next spawn takes.
     fn spawn_rules(&self) -> super::enemy_battle::SpawnRules {
         super::enemy_battle::SpawnRules {
@@ -1922,16 +1921,17 @@ impl DebugMenu {
         }
     }
 
-    /// Where the Enemies window's model picture shows this frame, and the
-    /// enemy in it: its window is open, grown and not minimized, and no
-    /// window or right-click menu drawn after it covers the picture.
-    pub fn preview_place(&self) -> Option<(usize, [f32; 4])> {
+    /// Where the model picture shows this frame, and the model in it: in
+    /// the topmost window's panel that is out, its window grown and not
+    /// minimized, and no window or right-click menu drawn after it over the
+    /// picture.
+    pub fn preview_place(&self, gallery: &enemy_gallery::EnemyGallery) -> Option<preview::Place> {
         let views: Vec<&View> = self.views().filter(|v| v.visible()).collect();
-        let at = views.iter().position(|v| v.preview.is_some())?;
+        let at = views.iter().rposition(|v| v.preview.is_some())?;
         let v = views[at];
-        let entry = v.preview.as_ref()?.entry?;
-        let pic = v.layout.preview_picture()?;
-        if v.layout.minimized || v.appear < 0.99 || v.content < 0.99 || v.slide.abs() > 0.01 {
+        let p = v.preview.as_ref()?;
+        let pic = p.panel.picture;
+        if v.layout.minimized || v.appear < 0.99 || v.content < 0.99 {
             return None;
         }
         let meets = |r: [f32; 4]| r[0] < pic[2] && r[2] > pic[0] && r[1] < pic[3] && r[3] > pic[1];
@@ -1944,7 +1944,17 @@ impl DebugMenu {
         {
             return None;
         }
-        Some((entry, pic))
+        let entry = match p.subject {
+            preview::Subject::Catalog(i) => Some(gallery.catalog.entries.get(i)?.clone()),
+            _ => None,
+        };
+        Some(preview::Place {
+            subject: p.subject,
+            entry,
+            picture: pic,
+            clip: p.panel.clip,
+            alpha: p.alpha,
+        })
     }
 
     fn save_prefs(&self) {
@@ -2245,12 +2255,28 @@ fn on_off(on: bool) -> &'static str {
     if on { "On" } else { "Off" }
 }
 
+/// The model a row views, spawns, wears or holds, for the preview panel
+/// (T1302): enemies, spawned ones, objentry objects, unused models, bodies
+/// and outfits, Keyblades.
+fn model_subject(action: Action, ctx: &pages::Ctx) -> Option<preview::Subject> {
+    use preview::Subject;
+    Some(match action {
+        Action::Spawn(i) => Subject::Catalog(i),
+        Action::SelectActor(id) => {
+            Subject::Catalog(ctx.gallery.actors.iter().find(|a| a.id == id)?.entry)
+        }
+        Action::SpawnObject(i) | Action::Capture(i) | Action::Friend(_, i) => Subject::Record(i),
+        Action::Outfit(Some(id)) => Subject::Object(id),
+        Action::Outfit(None) => Subject::Model("P_EX100"),
+        Action::Unused(i) => Subject::Model(unused::MODELS.get(usize::from(i))?.0),
+        Action::Item(id) => Subject::Model(preview::keyblade_model(&ctx.gallery.source, id)?),
+        _ => return None,
+    })
+}
+
 /// `rows`, narrowed to the ones containing the typed search (section
 /// headings go while a search is typed).
 fn listed(menu: &DebugMenu, ctx: &pages::Ctx) -> Vec<Row> {
-    if menu.page == Page::Tab(Tab::Enemies) && menu.enemies_elsewhere() {
-        return pages::enemies_elsewhere_rows();
-    }
     let mut list = pages::rows(menu.page, menu, ctx);
     if menu.page.searchable() && !menu.search.trim().is_empty() {
         list.retain(|row| {
@@ -2734,20 +2760,6 @@ fn act(
                 "{name} {} for the next spawns",
                 on_off(on).to_lowercase()
             ))
-        }
-        Action::EnemiesHere => {
-            let key = format!("{:?}", Page::Tab(Tab::Enemies));
-            menu.prefs.windowed.retain(|k| *k != key);
-            if !menu.prefs.docked.contains(&key) {
-                menu.prefs.docked.push(key);
-            }
-            for c in &mut menu.children {
-                if c.root == Page::Tab(Tab::Enemies) {
-                    c.pane.closing = true;
-                }
-            }
-            menu.save_prefs();
-            None
         }
         Action::SelectActor(id) => {
             gallery.select(id);
@@ -3420,7 +3432,7 @@ pub fn tick(params: TickParams) {
             .single()
             .ok()
             .and_then(|(_, w)| Some(window::pointer(w.cursor_position()?, w.size())));
-        let place = menu.preview_place();
+        let place = menu.preview_place(&gallery);
         preview::update(
             &mut menu.preview,
             place,
@@ -3937,7 +3949,7 @@ fn mouse_input(
     // A press outside the window gives the keyboard back to the game; one
     // on it takes the keyboard.
     if (left || right) && menu.press.is_none() {
-        menu.focused = menu.hover != Hit::Outside;
+        menu.focused = menu.hover != Hit::Outside || menu.view.over_panel(p);
     }
     // The wheel scrolls the list under the mouse.
     if scroll != 0. && menu.hover != Hit::Outside && !layout.minimized {
@@ -4476,11 +4488,6 @@ fn apply_asks(
     let next_tab = asks.tab.or_else(|| {
         (asks.tab_step != 0).then(|| shifted(&Tab::ALL, menu.page.tab(), asks.tab_step))
     });
-    // The Enemies tab opens (or brings forward) its window of its own; the
-    // menu's tab then only points there.
-    if next_tab == Some(Tab::Enemies) && menu.enemies_elsewhere() {
-        menu.open_child(Page::Tab(Tab::Enemies));
-    }
     if asks.tab_step != 0
         && let Page::Preview(t) = menu.page
     {
@@ -4556,11 +4563,6 @@ fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
     if child {
         layout = layout.without_side();
     }
-    // The Enemies page shows the enemy it would spawn (`preview`).
-    let enemies = page == Page::Tab(Tab::Enemies) && !menu.enemies_elsewhere();
-    if enemies {
-        layout = layout.with_preview();
-    }
     menu.layout = layout;
     let mut list = listed(menu, ctx);
     // A number being typed shows in its row's value.
@@ -4622,26 +4624,48 @@ fn build_view(menu: &mut DebugMenu, ctx: &pages::Ctx) -> View {
         ),
     };
     let detail = described.map_or_else(String::new, |r| r.detail.clone());
-    // The enemy under the mouse, else the cursor's, else the last shown.
-    let preview = enemies.then(|| {
-        let spawn = |r: &Row| match r.action {
-            Action::Spawn(i) => Some(i),
-            _ => None,
+    // The model panel: the model of the row under the mouse, else of the
+    // cursor's, while this window has the keys or the mouse; it slides away
+    // (still showing its last model) otherwise.
+    let modelled = |r: &Row| model_subject(r.action, ctx).map(|m| (m, r.label.clone()));
+    let asked = hovered
+        .and_then(|(i, _)| shown.get(i).copied())
+        .and_then(modelled)
+        .or_else(|| selected.and_then(modelled))
+        .filter(|_| {
+            menu.open
+                && !menu.closing
+                && !menu.minimized
+                && (menu.keys_to == menu.child_at || hovered.is_some())
+        });
+    menu.panel.wanted = asked.is_some();
+    if let Some((subject, label)) = asked {
+        menu.panel.available = match subject {
+            preview::Subject::Catalog(i) => ctx
+                .gallery
+                .catalog
+                .entries
+                .get(i)
+                .is_some_and(|e| e.model_available),
+            _ => true,
         };
-        let entry = hovered
-            .and_then(|(i, _)| shown.get(i).copied())
-            .and_then(spawn)
-            .or_else(|| selected.and_then(spawn))
-            .or(menu.preview_last)
-            .filter(|&i| i < ctx.gallery.catalog.entries.len());
-        menu.preview_last = entry;
-        let e = entry.map(|i| &ctx.gallery.catalog.entries[i]);
-        draw::PreviewView {
-            entry,
-            name: e.map_or_else(|| text("Pick an enemy"), pages::entry_name),
-            note: text(&menu.preview.note(entry, e)),
-        }
-    });
+        menu.panel.subject = Some(subject);
+        menu.panel.name = label;
+    }
+    let preview = menu
+        .panel
+        .subject
+        .filter(|_| menu.panel.slide > 0.001 && !menu.layout.minimized)
+        .map(|subject| {
+            let t = menu.panel.slide;
+            draw::PreviewView {
+                subject,
+                name: menu.panel.name.clone(),
+                note: text(&menu.preview.note(subject, menu.panel.available)),
+                panel: menu.layout.panel(t),
+                alpha: 1. - (1. - t).powi(3),
+            }
+        });
     let info = match page {
         Page::Preview(_) => pages::preview_info(ctx.gallery, ctx.gallery.selected_actor()),
         _ => Vec::new(),
