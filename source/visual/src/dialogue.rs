@@ -726,6 +726,11 @@ impl TalkWindow {
         self
     }
 
+    /// Whether the text is drawn as program 5 draws the event font.
+    pub fn event_font(&self) -> bool {
+        self.event_font
+    }
+
     /// A page began: its picture and window codes.
     fn page_started(&mut self) {
         self.read_picture();

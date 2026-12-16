@@ -222,6 +222,9 @@ pub struct Loaded {
     /// 03system `ftst` colour 6 of the event's world: WINDOW_TUTORIAL's text
     /// (FUN_1403bb790 → FUN_1403bb2d0).
     pub tutorial_colour: u32,
+    /// `ftst` colour 5 of the event's world: WINDOW_BALLOON's text
+    /// (FUN_1403bb270 -> FUN_1403bb2d0); None where the world has none.
+    pub balloon_colour: Option<u32>,
     /// ReadEffect PAX files and motion triggers for the effect player.
     pub paxes: EffectFiles,
     /// The resident common effect textures (`effect/texcommon.dpd`).
@@ -767,13 +770,16 @@ pub fn load(
     .into_iter();
     let font = fonts.next().expect("the event plane asked for")?;
     let icons = fonts.next().and_then(Result::ok);
-    let tutorial_colour = (0u8..=18)
-        .find(|&w| crate::area::world_code(w) == Some(id.world.as_str()))
-        .and_then(|w| {
-            let system = library.read("03system.bin").ok()?;
-            hud::ftst_colour(&system, 6, w as usize).ok()
-        })
-        .unwrap_or(0x80f0_f0f0);
+    let mut world_colour = |colour: u32| {
+        (0u8..=18)
+            .find(|&w| crate::area::world_code(w) == Some(id.world.as_str()))
+            .and_then(|w| {
+                let system = library.read("03system.bin").ok()?;
+                hud::ftst_colour(&system, colour, w as usize).ok()
+            })
+    };
+    let tutorial_colour = world_colour(6).unwrap_or(0x80f0_f0f0);
+    let balloon_colour = world_colour(5);
 
     let mut pax_files = Vec::new();
     for (id, name) in effect_files {
@@ -898,6 +904,7 @@ fn stand_in(object: u16, party: &Party) -> u16 {
 
 /// The world's party for the stand-ins; an object of 0 was not found.
 struct Party {
+        balloon_colour,
     /// The player's object: `memt` member 3 + form in a Drive form
     /// (FUN_140405190 with the save's current form), else the member the
     /// first party byte names.

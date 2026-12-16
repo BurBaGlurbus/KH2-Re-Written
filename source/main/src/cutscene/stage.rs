@@ -12,9 +12,10 @@ use bevy::{
 use visual::dialogue::TalkWindow;
 use visual::overlay::Ui2dFrame;
 
-/// Balloon text colour: WINDOW_BALLOON asks for `ftst` colour id 5
-/// (FUN_1403bb270), [I] here its Twilight Town and Hollow Bastion value
-/// (dark red-brown), drawn with the subtitles' font and program.
+/// Balloon text colour: WINDOW_BALLOON asks for `ftst` colour id 5 of the
+/// world (FUN_1403bb270, [`Balloons::balloon_colour`]); this, Twilight
+/// Town's and Hollow Bastion's (dark red-brown), only where the world's
+/// table could not be read.
 const BALLOON_COLOUR: u32 = 0x8005_0520;
 /// Unattended runs read a balloon for this many ticks.
 const AUTOPLAY_READ_TICKS: u32 = 60;
@@ -29,6 +30,11 @@ pub struct Balloons {
     pub icons: Option<usize>,
     /// WINDOW_TUTORIAL's text colour (`ftst` 6 of the world).
     pub tutorial_colour: u32,
+    /// WINDOW_BALLOON's text colour (`ftst` 5 of the world).
+    pub balloon_colour: Option<u32>,
+    /// The event font as program 5 samples it (`event_font_rgba`), which
+    /// the balloons draw with, as the field's talk window does.
+    pub event_font: Option<usize>,
     /// ((put, message), window, ticks it has waited in state 2).
     pub windows: Vec<((i16, i16), TalkWindow, u32)>,
     /// Dialog records already carried out, by index.
@@ -247,6 +253,8 @@ pub fn balloons(
         windows,
         done,
         tutorial_colour,
+        balloon_colour,
+        event_font,
         ..
     } = balloons;
     for (i, d) in event.timeline.screen.dialogs.iter().enumerate() {
@@ -264,12 +272,19 @@ pub fn balloons(
                     (sheet.as_ref(), messages.get(&(d.message as u16)))
                 {
                     let window = match d.kind {
-                        0 => TalkWindow::balloon(
-                            &sheet.sequence,
-                            text.clone(),
-                            BALLOON_COLOUR,
-                            widths,
-                        ),
+                        0 => {
+                            let w = TalkWindow::balloon(
+                                &sheet.sequence,
+                                text.clone(),
+                                balloon_colour.unwrap_or(BALLOON_COLOUR),
+                                widths,
+                            );
+                            if event_font.is_some() {
+                                w.with_event_font()
+                            } else {
+                                w
+                            }
+                        }
                         1 => TalkWindow::tutorial(
                             &sheet.sequence,
                             text.clone(),
@@ -397,6 +412,10 @@ pub fn compose_balloons(balloons: &Balloons, font_sheet: usize, frame: &mut Ui2d
         return;
     };
     for (_, w, _) in &balloons.windows {
+        let font_sheet = match balloons.event_font {
+            Some(sheet) if w.event_font() => sheet,
+            _ => font_sheet,
+        };
         for draw in w.draw_with_icons(art, font_sheet, balloons.icons) {
             if let visual::gauge::Draw::Quads { quads, sheet, .. } = draw {
                 frame.draws.push((sheet, quads));

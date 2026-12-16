@@ -1438,6 +1438,18 @@ fn tick(
         {
             *ambient_state = AmbientState::FadedOut;
             if let Some(out) = output.as_ref()
+    // The balloons draw the event font with program 5, the field talk
+    // window's look (no black edge).
+    if balloons.sheet.is_some() {
+        let mut rgba = overlay.font.rgba.clone();
+        visual::dialogue::event_font_rgba(&mut rgba);
+        balloons.event_font = Some(frame.add_sheet(
+            &mut images,
+            rgba,
+            overlay.font.size,
+            overlay.font.texel_scale as f32,
+        ));
+    }
                 && let Ok(mut mixer) = out.mixer.lock()
             {
                 mixer.fade(AMBIENT_KEY, 0., 2., audio::FadeEnd::Stop);
@@ -2790,6 +2802,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let field_track = id.field_bgm;
     let names: Vec<_> = actors.iter().map(|a| a.name.clone()).collect();
     eprintln!(
+        balloon_colour: loaded.balloon_colour,
         "Event ready ({} actors: {names:?}). Esc pauses (Continue / Skip Scene).",
         actors.len()
     );
