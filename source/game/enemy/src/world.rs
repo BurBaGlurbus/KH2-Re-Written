@@ -2111,10 +2111,8 @@ impl World {
         for (id, words) in std::mem::take(&mut self.reaction_calls) {
             if let Some(object) = me.as_deref_mut().filter(|o| o.id == id) {
                 object.fire(self, env, crate::object::REACTION, &words);
-            } else if let Some(mut object) = self
-                .objects
-                .get_mut(id as usize)
-                .and_then(Option::take)
+            } else if let Some(mut object) =
+                self.objects.get_mut(id as usize).and_then(Option::take)
             {
                 object.fire(self, env, crate::object::REACTION, &words);
                 self.objects[id as usize] = Some(object);
