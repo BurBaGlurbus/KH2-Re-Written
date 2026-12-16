@@ -10,7 +10,7 @@
 //! FUN_14042ead0, 2 from FUN_14042eb90), through
 //! [`Env::line_hit_class`](crate::env::Env::line_hit_class).
 
-use super::math::{native, read_native, wrap_angle};
+use super::math::{native, native_own, read_native, read_sanitized, wrap_angle};
 use crate::env::Env;
 use crate::script::{Fault, Memory, Slot};
 use crate::world::{Ctx, Lcg, TrapFn};
@@ -39,6 +39,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
     Some(match (table, index) {
         (1, 247) => bg_random_pos,
         (1, 248) => bg_random_pos_air,
+        (1, 199) => obj_set_random_pos,
         _ => return None,
     })
 }
@@ -223,4 +224,47 @@ fn bg_random_pos_air(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> 
         AIR_CLASS,
     );
     finish(ctx, m, args, v)
+}
+
+/// 1:199 FUN_14042d9c0 `trap_obj_set_random_pos`: `(object, centre, far,
+/// height)`. The centre's NaN lanes become 0 (in place), then FUN_1403fe130
+/// picks a place for the object's objentry: a flying one (+0x48 bit 3) in
+/// the air within `far`, `height` either side (FUN_1403f4080, near 0,
+/// class 2), any other on the ground within `far` (FUN_1403f3fa0, near 0,
+/// class 1). FUN_1403b64d0 then places the object there, as 1:148 does.
+fn obj_set_random_pos(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let center = native(read_sanitized(ctx, m, args[1].value)?);
+    let (far, height) = (args[2].as_float(), args[3].as_float());
+    let id = ctx.sys_of_ai(m, args[0].value)?;
+    let flying = ctx.object(id)?.sys.entry_fly;
+    let world = &mut *ctx.world;
+    let v = if flying {
+        air_point(
+            ctx.env,
+            &mut world.engine_rng,
+            &mut world.ring_counter,
+            center,
+            0.,
+            far,
+            -height,
+            height,
+            AIR_CLASS,
+        )
+    } else {
+        ground_point(
+            ctx.env,
+            &mut world.engine_rng,
+            &mut world.ring_counter,
+            center,
+            0.,
+            far,
+            GROUND_CLASS,
+        )
+    };
+    let sys = &mut ctx.object(id)?.sys;
+    let v = native_own(sys.camera_space, native(v));
+    sys.position = [v[0], v[1], v[2]];
+    let p = sys.position;
+    ctx.world.place_player(id, p);
+    Ok(())
 }
