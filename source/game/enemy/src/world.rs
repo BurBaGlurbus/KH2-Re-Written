@@ -1328,6 +1328,27 @@ pub fn set_place(place: Place) {
     }
 }
 
+/// DAT_142a11400 bit 17 as the mission's script left it: the exe keeps one
+/// status word for every object, the rewrite one per script, so the host
+/// copies the mission's here for the others' damage ([`battle_scale`]).
+static NO_GAMEOVER_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_no_gameover(on: bool) {
+    NO_GAMEOVER_ON.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The special battle's damage scale (FUN_1403c12f0,
+/// `player::combat::battle_scale`): the world work's +8 (FUN_1403f7d80)
+/// plus 1 while `status_no_gameover` is on (`on`, or the mission's), else 1.
+pub fn battle_scale(teamwork: &Mutex<Teamwork>, on: bool) -> i32 {
+    if !on && !NO_GAMEOVER_ON.load(std::sync::atomic::Ordering::Relaxed) {
+        return 1;
+    }
+    teamwork
+        .lock()
+        .map_or(1, |t| (t.world_work[2] as i32).wrapping_add(1))
+}
+
 pub fn place() -> Place {
     PLACE.lock().map(|p| *p).unwrap_or_default()
 }
@@ -1707,6 +1728,13 @@ impl Default for World {
 }
 
 impl World {
+    /// The special battle's damage scale (FUN_1403c12f0): the world work's
+    /// +8 (FUN_1403f7d80) plus 1 while `status_no_gameover` is on, else 1.
+    pub fn battle_scale(&self) -> i32 {
+        let on = self.status & status::NO_GAMEOVER != 0;
+        battle_scale(&self.teamwork, on)
+    }
+
     /// A trap moved object `id`; when it is Sora outside a limit scene, the
     /// host is to put him there ([`World::player_placed`]).
     pub fn place_player(&mut self, id: ObjId, p: crate::sysobj::Vec3) {

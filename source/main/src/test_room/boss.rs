@@ -2495,6 +2495,7 @@ pub fn mission_tick(
             e.rng = rng;
         }
         game.mission_state.no_gameover = script.status() & enemy::world::status::NO_GAMEOVER != 0;
+        enemy::world::set_no_gameover(game.mission_state.no_gameover);
         game.mission_state.pete_curtain = script.status() & enemy::world::status::PETE_CURTAIN != 0;
         game.mission_state.command_cage = script.command_cage();
         if let Some(fault) = script.fault.take() {
@@ -3308,6 +3309,12 @@ pub fn colosseum_points(counts: &[u8; 9], rate: f32, double: bool, combo: i32) -
         .sum();
     let big = (combo / 2).clamp(0, 6);
     (small, big)
+}
+
+/// The special battle's damage scale (`combat::battle_scale`) from the
+/// fighters' world: its no-game-over status and world work +8.
+pub fn battle_scale() -> i32 {
+    enemy::world::battle_scale(&enemy_script::fighters_teamwork(), false)
 }
 
 /// A kill with the Coliseum's prize up (FUN_1403dc170 -> FUN_140414b50):

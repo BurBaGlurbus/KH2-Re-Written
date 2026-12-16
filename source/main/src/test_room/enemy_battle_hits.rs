@@ -1888,6 +1888,8 @@ fn sora_takes_hit(
             damage_control_ratio: 50,
             difficulty: rt.difficulty,
             antiform: player.drive.antiform(),
+            leader: true,
+            battle_scale: super::boss::battle_scale(),
         };
         let damage = if counted {
             let d = combat::damage_with(&battle.assets.attacker, &attack, &vitals.target, &state);

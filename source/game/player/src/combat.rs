@@ -193,6 +193,13 @@ pub struct TargetState {
     /// The target is the lead player (obj+0x6c8 bit 7) in Antiform
     /// (obj+0xde0 = 6): the damage is × SSTM +0x94.
     pub antiform: bool,
+    /// The target is the controlled leader: a player-class object
+    /// (FUN_1403ba720) with obj+0x6c8 bit 7.
+    pub leader: bool,
+    /// The special battle's scale ([`battle_scale`]): the world work's +8
+    /// plus 1 while the mission's no-game-over status (DAT_142a11400 bit
+    /// 17) is on, else 1.
+    pub battle_scale: i32,
 }
 
 impl TargetState {
@@ -206,7 +213,24 @@ impl TargetState {
             damage_control_ratio: 50,
             difficulty: Difficulty::Standard,
             antiform: false,
+            leader: false,
+            battle_scale: 1,
         }
+    }
+}
+
+/// FUN_1403c12f0's (and FUN_1403c10e0's) term for the special battle mode,
+/// the one a Coliseum round's `status_no_gameover` turns on: with `scale`
+/// (the world work's +8 plus 1) above 1, a hit on the controlled leader is
+/// divided by it (at least 1) and any other hit multiplied by it.
+pub fn battle_scale(damage: i32, scale: i32, leader: bool) -> i32 {
+    if damage <= 0 || scale <= 1 {
+        return damage;
+    }
+    if leader {
+        (damage / scale).max(1)
+    } else {
+        damage.wrapping_mul(scale)
     }
 }
 
@@ -250,8 +274,8 @@ pub fn damage(attacker: &AttackerStats, attack: &AttackParams, target: &TargetSt
     damage_with(attacker, attack, target, &TargetState::full(target.max_hp))
 }
 
-/// FUN_1403c12f0 with the ability, low-HP, difficulty and Antiform terms.
-/// The special battle mode (`DAT_142a11400` bit 17) is not modelled.
+/// FUN_1403c12f0 with the ability, low-HP, difficulty, special battle
+/// ([`battle_scale`]) and Antiform terms.
 pub fn damage_with(
     attacker: &AttackerStats,
     attack: &AttackParams,
@@ -290,6 +314,7 @@ pub fn damage_with(
     } else if m.player_type {
         dmg = (dmg * state.difficulty.dealt() + 99) / 100;
     }
+    dmg = battle_scale(dmg, state.battle_scale, state.leader);
     // 0x1403c15e0: the lead player in Antiform takes × AntiFormDamageRate,
     // truncated.
     if state.antiform {

@@ -360,6 +360,7 @@ impl Object {
         let state = combat::TargetState {
             hp: p.hp,
             difficulty: hit.difficulty,
+            battle_scale: world.battle_scale(),
             ..combat::TargetState::full(self.sys.stats.max_hp)
         };
         let mut d = combat::damage_with(hit.attacker, hit.attack, &self.sys.stats, &state);

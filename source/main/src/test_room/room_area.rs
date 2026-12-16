@@ -1027,6 +1027,8 @@ pub fn area_transition(params: AreaTransitionParams) {
     game.fx_state.fx_clear_map.push(None);
     game.fx_state.map_fx_pending = true;
     game.fx_state.cleanups.push(cleanup::Scope::RoomChange);
+    // Its no-game-over status no longer scales damage.
+    enemy::world::set_no_gameover(false);
     party_room::room_loaded(&mut game);
     // FUN_140405630 with spawn reason 0: an object an area load builds while
     // Sora is in a form plays the arrival motion 0x35 and its elements.

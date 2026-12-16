@@ -98,6 +98,8 @@ pub(super) fn take_hit<W: player::World>(
         damage_control_ratio: 50,
         difficulty: src.difficulty,
         antiform: false,
+        leader: false,
+        battle_scale: crate::test_room::boss::battle_scale(),
     };
     let damage = combat::damage_with(src.attacker, &attack, &m.target(), &state);
     // [Rewrite debug] The debug menu's enemy damage rate (100 % by default).

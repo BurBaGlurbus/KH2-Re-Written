@@ -1329,6 +1329,8 @@ fn sora_takes_claw(
             damage_control_ratio: 50,
             difficulty: rt.difficulty,
             antiform: player.drive.antiform(),
+            leader: true,
+            battle_scale: super::boss::battle_scale(),
         };
         if counted {
             *hero_hit_tick = Some(tick);
