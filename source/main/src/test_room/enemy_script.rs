@@ -3828,6 +3828,7 @@ impl ScriptBrain {
                 difficulty,
                 param_id: u32::from(record.param_id),
                 revenge: record.revenge,
+                tr_reaction: record.tr_reaction,
                 pool: record.pool,
                 by_leader: record.by_leader,
                 by_party: record.by_party,

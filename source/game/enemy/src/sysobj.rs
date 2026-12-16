@@ -463,6 +463,9 @@ pub struct Sysobj {
     /// the struck shape is a high one (+0x24).
     pub damage_direction: Vec3,
     pub damage_high: bool,
+    /// The hit's ATKP +0x2b, the Light Cycle rider's reaction
+    /// (FUN_1404036f0 reads it through the record's attack, +0x20).
+    pub damage_tr_reaction: u8,
     /// The record's attack knockback values (ATKP +0xc / +0xe), which the
     /// reaction reads (FUN_1403d2fe0).
     pub damage_knockback: [i16; 2],
@@ -960,6 +963,7 @@ impl Sysobj {
             damage_direction: [0.; 3],
             damage_knockback: [0; 2],
             damage_high: true,
+            damage_tr_reaction: 0,
             flinch_next: 0,
             fly_blow: None,
             magnet: None,

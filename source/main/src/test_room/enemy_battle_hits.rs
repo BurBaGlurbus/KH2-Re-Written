@@ -1130,6 +1130,7 @@ fn actor_takes_hit(
                 super::enemy_battle::HitRecordInfo {
                     param_id: v.atkp,
                     revenge: rows[row].revenge,
+                    tr_reaction: rows[row].tr_reaction,
                     pool: target.parts,
                     // Sora's own volumes (blade, body, spells) are the
                     // leader's; a member's are a party member's.
@@ -1384,6 +1385,7 @@ fn script_objects_take_hits(
                     difficulty: rt.difficulty,
                     param_id: u32::from(v.atkp),
                     revenge: rows[row].revenge,
+                    tr_reaction: rows[row].tr_reaction,
                     pool: 0,
                     by_leader: v.member.is_none(),
                     by_party: v.member.is_some(),

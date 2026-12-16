@@ -206,6 +206,8 @@ pub struct Hit<'a> {
     pub param_id: u32,
     /// ATKP RevengeDamage (+0x2a).
     pub revenge: u8,
+    /// ATKP +0x2b: a Light Cycle rider's reaction.
+    pub tr_reaction: u8,
     /// The HP pool the struck shape names (+0x25, the shape's parts byte).
     pub pool: u8,
     /// The attacker is the controlled leader (+0x6c8 bit 7) or a party
@@ -300,6 +302,7 @@ impl Object {
         sys.damage_direction = hit.direction;
         sys.damage_knockback = attack.knockback;
         sys.damage_high = hit.high;
+        sys.damage_tr_reaction = hit.tr_reaction;
         sys.last_attacker = Some(PLAYER_TARGET);
         // [U] Hits reach here from Sora's side only; a party member's hit
         // would name the member.
@@ -501,11 +504,16 @@ impl Object {
     /// (FUN_1403ceab0), as do the blow's KB1/KB2. An original reaction of 15
     /// to 18 first turns the record's direction to point from the object
     /// to the player (DAT_142a105d0), flattened, so the push goes toward
-    /// him. [U] A Light Cycle rider's action (0x17) takes FUN_1404036f0's
-    /// reactions instead, which are not ported.
+    /// him. A Light Cycle rider's action (0x17) takes FUN_1404036f0's
+    /// reactions instead ([`Self::cycle_react`]).
     fn react(&mut self, env: &dyn Env) {
         let sys = &mut self.sys;
         if sys.stop.no_reaction() {
+            return;
+        }
+        if sys.cycle.is_some() {
+            self.cycle_react(env);
+            self.sys.damage_exec = true;
             return;
         }
         let reaction = sys.damage_reaction as u8;
@@ -550,6 +558,59 @@ impl Object {
             _ => {}
         }
         sys.damage_exec = true;
+    }
+
+    /// FUN_1404036f0, a Light Cycle rider's reaction, by the attack's ATKP
+    /// +0x2b. The side is the sign of (facing × hit direction).y, the facing
+    /// (sin yaw, 0, cos yaw) as FUN_1403b56e0 gives it:
+    /// - 0: motion 0x1e;
+    /// - 1: motion 0x1f (side ≤ 0) or 0x20, and a knock along the facing
+    ///   turned by −π/2 or +π/2 (FUN_1403b7680), the record's strength
+    ///   (FUN_1403ceab0) through FUN_1403d4960;
+    /// - 2: motion 0x10, the crash;
+    /// - 3: motion 0x22 (side ≤ 0) or 0x21;
+    ///
+    /// each started with no blend and idle queued behind it (FUN_1403c86a0,
+    /// FUN_1403c8310(0)). [U] Kind 1 also plays motion 10 or 11 (1 or 2 for
+    /// object 0xbd) on the rider's partner (+0xe10, with +0x6cc bit 2); the
+    /// rewrite has no partner object.
+    fn cycle_react(&mut self, env: &dyn Env) {
+        let sys = &mut self.sys;
+        let (s, c) = sys.yaw.sin_cos();
+        let d = sys.damage_direction;
+        let side = d[0] * c - s * d[2];
+        let clips = env.clips(sys.model);
+        let motion = match sys.damage_tr_reaction {
+            0 => 0x1e,
+            1 => {
+                let (motion, turn) = if side <= 0. {
+                    (0x1f, -std::f32::consts::FRAC_PI_2)
+                } else {
+                    (0x20, std::f32::consts::FRAC_PI_2)
+                };
+                let orig = sys.damage_orig_reaction as u8;
+                let kb = sys.sstm.knock_strength(
+                    sys.damage_knockback[0],
+                    combat::reaction_class(orig),
+                    sys.damage_reaction as u8,
+                );
+                let yaw = sys.yaw + turn;
+                sys.knock = actor_physics::Knock::new([yaw.sin(), 0., yaw.cos()], kb, 0.);
+                motion
+            }
+            2 => CYCLE_CRASH,
+            3 => {
+                if side <= 0. {
+                    0x22
+                } else {
+                    0x21
+                }
+            }
+            _ => return,
+        };
+        sys.motion_queue.clear();
+        sys.motion_start(motion, 0., clips);
+        sys.motion_queue.push((0, 0.));
     }
 
     /// A guarded attack bounced off (FUN_140411060 on the ground): play the

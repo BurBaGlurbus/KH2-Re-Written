@@ -744,6 +744,8 @@ impl dusk::Env for Arena<'_> {
 pub struct HitRecordInfo {
     pub param_id: u16,
     pub revenge: u8,
+    /// ATKP +0x2b, a Light Cycle rider's reaction.
+    pub tr_reaction: u8,
     pub pool: u8,
     pub by_leader: bool,
     pub by_party: bool,

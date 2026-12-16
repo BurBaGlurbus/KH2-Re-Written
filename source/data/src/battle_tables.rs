@@ -65,6 +65,8 @@ pub struct Attack {
     pub drive_drain: u8,
     pub revenge: u8,
     pub hp_drain: u8,
+    /// +0x2b: how a Light Cycle rider reacts (FUN_1404036f0: 0, 1, 2, 3).
+    pub tr_reaction: u8,
     /// Kind (+0x2e): 1 ground finisher, 2 air finisher, 4 reaction command
     /// (the damage routine's combo-boost terms, FUN_1403c12f0).
     pub combo_kind: u8,
@@ -102,6 +104,7 @@ fn parse_row(rec: &[u8]) -> io::Result<Attack> {
         combo_group: rec[0x2c],
         drive_drain: rec[0x29],
         revenge: rec[0x2a],
+        tr_reaction: rec[0x2b],
         hp_drain: rec[0x2f],
         combo_kind: rec[0x2e],
         spin: i16_at(rec, 0x10)?,
