@@ -9,8 +9,8 @@
 //! step; a step with no material (or no row) plays nothing and leaves the
 //! counter alone.
 //!
-//! The exe also forces material 0x12 in three physics modes (10, 20, 21)
-//! that the test room does not enter; they are not modelled.
+//! The exe forces material 0x12 in three physics modes, the magic
+//! carpet's (10, 20, 21: ride, jump and blow, [`forced_material`]).
 
 /// A row is 24 bytes: reverb, 3D rate, environment wave, ambient bank and
 /// number, spot, one unread word, then the Sora, Donald, Goofy, friend and
@@ -23,6 +23,19 @@ const AMBIENT_BANK: usize = 0x06;
 const AMBIENT_NUMBER: usize = 0x08;
 /// The 3D rate (+0x02).
 const RATE: usize = 0x02;
+
+/// The carpet's physics modes (`player::player_class::action` CARPET,
+/// CARPET_JUMP, CARPET_BLOW), whose steps play material 0x12 whatever the
+/// floor.
+const CARPET_MODES: [u8; 3] = [0xa, 0x14, 0x15];
+const CARPET_MATERIAL: u8 = 0x12;
+
+/// The material a step takes in physics mode `mode` instead of the floor
+/// polygon's, if any.
+pub fn forced_material(mode: Option<u8>) -> Option<u8> {
+    mode.filter(|m| CARPET_MODES.contains(m))
+        .map(|_| CARPET_MATERIAL)
+}
 
 /// One world's 12soundinfo rows.
 pub struct WorldInfo {

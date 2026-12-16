@@ -513,7 +513,8 @@ pub fn sora_sounds(game: &mut Game) {
     };
     game.sound_state.step_scan = Some((key.0, key.1, looped));
     if let RoomWorld::Map(map) = &game.world {
-        let material = map.floor_ground();
+        let material = visual::footsteps::forced_material(super::carpet_room::action())
+            .unwrap_or_else(|| map.floor_ground());
         for &(at, p0) in &clip.steps {
             if from.is_none_or(|f| at > f)
                 && at <= looped

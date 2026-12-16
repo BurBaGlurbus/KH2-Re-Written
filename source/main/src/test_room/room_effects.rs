@@ -961,7 +961,11 @@ pub fn sora_dust(game: &mut Game) {
     let (Some(pax), RoomWorld::Map(map)) = (game.fx_state.map_pax.clone(), &game.world) else {
         return;
     };
-    let bit = dust_ground_bit(map.floor_ground());
+    // FUN_1403b84e0, as for the footsteps: the carpet's modes take
+    // material 0x12, which has no dust.
+    let ground = visual::footsteps::forced_material(super::carpet_room::action())
+        .unwrap_or_else(|| map.floor_ground());
+    let bit = dust_ground_bit(ground);
     if bit == 0 {
         return;
     }
