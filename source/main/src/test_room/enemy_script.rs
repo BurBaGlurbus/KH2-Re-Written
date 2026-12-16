@@ -2311,6 +2311,7 @@ impl ScriptBrain {
             *object = *world.held.remove(k);
         }
         world.deliver_shouts(env, Some(&mut *object));
+        world.deliver_reaction_calls(env, Some(&mut *object));
         world.follow_attachments(env, Some(&mut *object));
         world.tick_captures(Some(object));
     }

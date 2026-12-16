@@ -33,6 +33,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 178) => path_movement,
         (1, 44) => history_clear_enemy,
         (1, 45) => area_activate_unit,
+        (1, 325) => reaction_callback,
         (1, 189) => history_mark,
         (1, 291) => levelup_unit,
         (1, 190) => is_history_mark,
@@ -349,6 +350,57 @@ fn area_activate_unit(_: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> R
         .enumerate()
         .fold(0u32, |n, (k, &c)| n | u32::from(c) << (8 * k));
     crate::world::request_unit_activation(name);
+    Ok(())
+}
+
+/// 1:325 FUN_14042c0d0 -> FUN_1403b5fa0 `obj_reaction_callback`:
+/// `(object, other, value, target)`. When the object has a script (+0x5b0)
+/// its trigger 11 runs (FUN_1403e1840) with the other object, the value, a
+/// target record on `target` (FUN_1403bda50 then FUN_1403bee60, group 0)
+/// and the word 0x4126. [I] The exe runs it at once on a stack record; here
+/// it runs once the calling object's tick is over, the record a static cell
+/// of the object.
+fn reaction_callback(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    use crate::world::{PLAYER_HANDLE, PLAYER_OBJECT, object_handle};
+    let object = ctx.sys_of_ai(m, args[0].value)?;
+    let other = ctx.sys_of_ai(m, args[1].value)?;
+    let value = args[2].as_int();
+    let target = ctx.sys_of_ai(m, args[3].value)?;
+    if object == PLAYER_OBJECT {
+        return Ok(());
+    }
+    let record = ctx
+        .world
+        .static_cell(0xfffd, (object >> 16) as u16, object as u16);
+    let id = if target == PLAYER_OBJECT {
+        super::target::PLAYER_TARGET
+    } else {
+        super::target::OBJECT_TARGET | target
+    };
+    super::target::set_record(
+        ctx,
+        m,
+        record,
+        crate::sysobj::Target {
+            id,
+            kind: -1,
+            group: 0,
+        },
+    )?;
+    let other = if other == PLAYER_OBJECT {
+        PLAYER_HANDLE
+    } else {
+        object_handle(other)
+    };
+    ctx.world.reaction_calls.push((
+        object,
+        [
+            Slot::address(other),
+            Slot::int(value),
+            Slot::address(record),
+            Slot::int(0x4126),
+        ],
+    ));
     Ok(())
 }
 

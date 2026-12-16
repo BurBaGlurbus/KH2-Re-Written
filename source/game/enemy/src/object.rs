@@ -21,6 +21,8 @@ pub const DAMAGE: i32 = 6;
 pub const FALL: i32 = 13;
 pub const LAND: i32 = 14;
 pub const ATTACK: i32 = 15;
+/// A reaction command taken on the object (`obj_reaction_callback`'s too).
+pub const REACTION: i32 = 11;
 /// Triggers the motion events fire: frame event 1 (effect or sound) and 7.
 pub const EVENT_EFFECT: i32 = 16;
 pub const EVENT_SCRIPT: i32 = 17;

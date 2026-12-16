@@ -1587,6 +1587,9 @@ pub struct World {
     /// linked by +0xe8), and starts the motion its leader starts
     /// (FUN_1403c8cd0). `obj_motion_unsync` (1:236) takes it off.
     pub motion_syncs: Vec<(ObjId, ObjId)>,
+    /// `obj_reaction_callback` (1:325): trigger 11 to run on these objects
+    /// with these words ([`World::deliver_reaction_calls`]).
+    pub reaction_calls: Vec<(ObjId, [Slot; 4])>,
     /// Duck Flare's flare pool (`flare_init`, DAT_142b59670).
     pub flares: Option<crate::traps::flare::Pool>,
     /// Trinity Limit's shot pool (`trinity_shot_init`, DAT_142b596d0).
@@ -1760,6 +1763,7 @@ impl Default for World {
             messages_opened: 0,
             pictures_shown: 0,
             motion_syncs: Vec::new(),
+            reaction_calls: Vec::new(),
             flares: None,
             shots: None,
             laser: None,
@@ -2100,6 +2104,24 @@ impl World {
     /// outside the list) included. With a delay each receiver draws a random
     /// share of it from the engine's generator and waits; without one the
     /// receiver's act of that name calls its timeout routine now.
+    /// FUN_1403b5fa0's FUN_1403e1840(script, 0xb, words): the queued
+    /// `obj_reaction_callback`s run trigger 11 on their objects, `me` (the
+    /// host's own object, lent out meanwhile) among them.
+    pub fn deliver_reaction_calls(&mut self, env: &dyn Env, mut me: Option<&mut Object>) {
+        for (id, words) in std::mem::take(&mut self.reaction_calls) {
+            if let Some(object) = me.as_deref_mut().filter(|o| o.id == id) {
+                object.fire(self, env, crate::object::REACTION, &words);
+            } else if let Some(mut object) = self
+                .objects
+                .get_mut(id as usize)
+                .and_then(Option::take)
+            {
+                object.fire(self, env, crate::object::REACTION, &words);
+                self.objects[id as usize] = Some(object);
+            }
+        }
+    }
+
     pub fn deliver_shouts(&mut self, env: &dyn Env, mut me: Option<&mut Object>) {
         let own = std::mem::take(&mut self.shouts);
         if self.in_list {
