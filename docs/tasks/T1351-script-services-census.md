@@ -42,6 +42,12 @@
     place's first program is below 0x33.
   - In Space Paranoids it comes back at entrance 0x32, or at 0x37 from area 5 with program 0x15 or area 8 with 0x16.
   - `world::return_tr` uses the current place for the copy, since the two are the same until the next place begins.
+- 1:337 `command_set_side_b` (FUN_140430170), added in a third commit:
+  - Sora's command menu shows its second deck (+0xbd4 = 6, FUN_1403b2800(mgr, 6, 0)) with its submenu closed
+    (FUN_1403b20f0(mgr, 0)). Neither plays a sound.
+  - The service reaches `reaction_command::State::side_b` from enemy scripts and from mission scripts, and the room's
+    menu tick calls `CommandMenu::show_second_deck`. A room with no second deck keeps the first.
+  - [I] The deck's cursor (FUN_1403b1b80 with the deck's +0x74) is kept when it fits, else the first row.
 - `data/examples/trap_census.rs`: the census above.
 
 ## Checks
@@ -62,5 +68,4 @@ PASS at build level for the two services and the census; the rest of #210's call
 
 ## Next
 
-1:226 (Land of Dragons' prize scatter, FUN_140414220's three prize descriptors), 1:337, 1:321, 1:45, 1:199 and
-1:325.
+1:226 (Land of Dragons' prize scatter, FUN_140414220's three prize descriptors), 1:321, 1:45, 1:199 and 1:325.

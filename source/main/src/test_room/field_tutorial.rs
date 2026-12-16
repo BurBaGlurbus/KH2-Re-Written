@@ -399,7 +399,7 @@ fn write_flags(game: &mut Game, flags: &[u32]) {
 /// before; the field's script objects' are carried out (boss::requests).
 pub fn item_switches(game: &mut Game, switches: &mut Vec<&'static str>) {
     for name in switches.drain(..) {
-        if name == "command_enable_item" {
+        if matches!(name, "command_enable_item" | "command_set_side_b") {
             game.reaction.switch_menu(name);
             let tick = game.tick;
             game.event(

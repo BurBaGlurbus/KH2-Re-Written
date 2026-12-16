@@ -118,6 +118,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 362) => treasure_get,
         (1, 364) => jigsaw_get,
         (1, 296) => tutorial_open,
+        (1, 337) => command_set_side_b,
         (1, 284) => tutorial_pause,
         (1, 359) => hook_command_image,
         (1, 360) => reset_command_image,
@@ -397,6 +398,10 @@ forward_traps! {
     jigsaw_get = "jigsaw_get", None, None, None;
     // FUN_1404316e0 makes a menu::TutorialWidget; the room has none.
     tutorial_open = "trap_tutorial_open", None, None, None;
+    // 1:337 FUN_140430170: Sora's command menu shows its second deck
+    // (+0xbd4 = 6, FUN_1403b2800(mgr, 6, 0)) with its submenu closed
+    // (FUN_1403b20f0(mgr, 0)), neither with a sound.
+    command_set_side_b = "command_set_side_b", None, None, None;
     // 1:284 FUN_140431680 makes a YS::TUTORIAL_PAUSE over the message (its
     // pages shown as a pause screen); the host records it [not drawn].
     tutorial_pause = "trap_tutorial_pause", None, None, None;

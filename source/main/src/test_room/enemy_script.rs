@@ -2873,7 +2873,8 @@ impl ScriptBrain {
                         name @ ("event_layer_off"
                         | "event_layer_on"
                         | "command_enable"
-                        | "command_enable_item"),
+                        | "command_enable_item"
+                        | "command_set_side_b"),
                     ..
                 } => self.menu_switches.push(name),
                 Event::Service {

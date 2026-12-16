@@ -518,6 +518,18 @@ impl CommandMenu {
         }
     }
 
+    /// FUN_140430170 (`command_set_side_b`): the second deck with no
+    /// submenu, as a swap would leave it but without its sound. [I] The
+    /// deck's cursor (FUN_1403b1b80 with the deck's +0x74) is kept when it
+    /// fits the deck, else the first row.
+    pub fn show_second_deck(&mut self) {
+        self.sub = None;
+        self.kind = SECOND_DECK;
+        if self.cursor >= self.rows().len() {
+            self.cursor = 0;
+        }
+    }
+
     /// Opens the submenu of `kind` on top of the top level.
     pub fn open_sub(&mut self, kind: usize, items: Vec<Item>) {
         self.sub = Some(Sub {

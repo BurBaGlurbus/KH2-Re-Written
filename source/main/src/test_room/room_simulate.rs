@@ -279,6 +279,10 @@ fn command_menu(
         } else {
             m.menu.locked = false;
         }
+        // 1:337 command_set_side_b: the second deck, at once.
+        if std::mem::take(&mut game.reaction.side_b) && !m.menu.locked {
+            m.menu.show_second_deck();
+        }
         m.menu.style = usize::from(second_deck::battle(game));
         // A party limit's commands (FUN_1403b0f20 with FUN_1403b2660): record
         // 0 takes the row of the Attack kind (icon 1), record 2 the Limit

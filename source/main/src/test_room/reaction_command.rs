@@ -276,6 +276,9 @@ pub struct State {
     /// is still empty, the Items row is the blank command 0x68
     /// (FUN_1403b27c0 in FUN_1403f36c0).
     pub items_locked: bool,
+    /// `command_set_side_b` (1:337) asked for the second deck; the menu
+    /// takes it on its next tick.
+    pub side_b: bool,
     /// [Tour aid] Where `KH2RW_TOUR_RC_SHAPE` found Sora before it first
     /// stood him by a shape.
     pub aid_home: Option<[f32; 3]>,
@@ -302,6 +305,7 @@ impl Default for State {
             input_off: false,
             layers_off: false,
             items_locked: false,
+            side_b: false,
             aid_home: None,
         }
     }
@@ -393,6 +397,7 @@ impl State {
             }
             "command_enable" => self.input_off = false,
             "command_enable_item" => self.items_locked = false,
+            "command_set_side_b" => self.side_b = true,
             _ => {}
         }
     }
