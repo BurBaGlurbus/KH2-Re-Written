@@ -32,6 +32,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 196) => area_entrance,
         (1, 298) => worldwork_get,
         (1, 299) => set_next_entrance,
+        (1, 352) => set_return_tr,
         (4, 5) => set_count,
         (4, 6) => increment_count,
         (4, 20) => decrement_count,
@@ -100,6 +101,17 @@ fn worldwork_get(_: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result
 /// 1:299 FUN_14042e500: a jump of kind 3 goes on to the next door here.
 fn set_next_entrance(_: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Result<(), Fault> {
     crate::world::set_next_entrance();
+    Ok(())
+}
+
+/// 1:352 FUN_14042e560: a jump of kind 3 goes back to the place as it was
+/// entered (DAT_140717038, FUN_1403aa470's copy), when its first program
+/// is below 0x33. In Space Paranoids (world 0x11) it comes back at entrance
+/// 0x32, or 0x37 from area 5 with program 0x15 or area 8 with 0x16.
+fn set_return_tr(_: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Result<(), Fault> {
+    if let Some(next) = crate::world::return_tr(crate::world::place()) {
+        crate::world::set_next_place(next);
+    }
     Ok(())
 }
 

@@ -1407,6 +1407,20 @@ pub fn set_next_place(place: Place) {
     }
 }
 
+/// FUN_14042e560's return place for `entered`; None leaves the next place
+/// as it was.
+pub fn return_tr(entered: Place) -> Option<Place> {
+    if entered.programs[0] as u16 >= 0x33 {
+        return None;
+    }
+    let mut next = entered;
+    if entered.world == 0x11 {
+        let back = matches!((entered.area, entered.programs[2]), (5, 0x15) | (8, 0x16));
+        next.entrance = if back { 0x37 } else { 0x32 };
+    }
+    Some(next)
+}
+
 pub fn next_place() -> Option<Place> {
     NEXT_PLACE.lock().ok().and_then(|p| *p)
 }

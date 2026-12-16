@@ -37,6 +37,11 @@
   - It returns the reaction command the object's controller shows (`*(obj+0xdd0)+0xb42`, the shown candidate's
     command).
   - The room's reaction slot hands it to `enemy::world::set_shown_rc` every tick.
+- 1:352 `area_set_return_tr` (FUN_14042e560), added in a second commit:
+  - A jump of kind 3 goes back to the place as it was entered (FUN_1403aa470's copy at DAT_140717038), when that
+    place's first program is below 0x33.
+  - In Space Paranoids it comes back at entrance 0x32, or at 0x37 from area 5 with program 0x15 or area 8 with 0x16.
+  - `world::return_tr` uses the current place for the copy, since the two are the same until the next place begins.
 - `data/examples/trap_census.rs`: the census above.
 
 ## Checks
@@ -57,5 +62,5 @@ PASS at build level for the two services and the census; the rest of #210's call
 
 ## Next
 
-1:226 (Land of Dragons' prize scatter, FUN_140414220's three prize descriptors), 1:352 (`area_set_return_tr`, the
-TR02_MS102_FREE step), 1:337, 1:321, 1:45, 1:199 and 1:325.
+1:226 (Land of Dragons' prize scatter, FUN_140414220's three prize descriptors), 1:337, 1:321, 1:45, 1:199 and
+1:325.
