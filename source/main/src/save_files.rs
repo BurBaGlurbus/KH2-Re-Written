@@ -882,6 +882,8 @@ pub fn inputs(pressed: u64, repeat: u64) -> Vec<Input> {
         (0x4, Input::Decide),
         (0x8, Input::Back),
         (0x1000, Input::Delete),
+        // Square: the Load list's "Import save" [rewrite design].
+        (0x800, Input::Import),
     ] {
         if pressed & bit != 0 {
             out.push(input);

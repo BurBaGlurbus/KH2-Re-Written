@@ -8,7 +8,7 @@
 
 use crate::{
     menu_screen::{self, Menu2ld},
-    pause_menu::encode_number,
+    pause_menu::{encode_number, encode_text},
     sprite_player::{self, Id, LightCur, Sheet, Sprites, Text},
 };
 use data::{
@@ -169,6 +169,47 @@ const BACKGROUND: [usize; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
 const FINAL_ICON: usize = 20;
 /// The slot number, centred in its circle.
 const NUMBER_AT: (f32, f32, u8) = (10., -1., 2);
+/// A picked card's texts in the import list [rewrite design]: white, the
+/// others keep the orange.
+const PICKED: u32 = 0x80ffffff;
+/// The prompts' Square and Triangle (`09 de`, `09 df`: the key caps of
+/// the Square and Triangle slots, or the pad's buttons).
+const SQUARE_GLYPH: u8 = 0xde;
+const TRIANGLE_GLYPH: u8 = crate::field_command_menu::TRIANGLE_GLYPH;
+/// Narrow spaces between "Delete file" and "Import save".
+const PROMPT_GAP: usize = 6;
+
+/// `09 xx` and its label.
+fn prompt(glyph: u8, label: &str) -> Vec<u8> {
+    [vec![0x09, glyph], encode_text(label)].concat()
+}
+
+/// The Load list's "Import save" prompt, after "Delete file" on the help's
+/// last line [rewrite design].
+fn import_prompt() -> Vec<u8> {
+    [vec![0x01; PROMPT_GAP], prompt(SQUARE_GLYPH, " Import save")].concat()
+}
+
+/// `secs` (`time_t`, already moved to the PC's clock) as
+/// `YYYY-MM-DD HH:MM`.
+pub fn date_text(secs: i64) -> String {
+    let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Days since 1970-01-01 to a civil date (H. Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}",
+        rest / 3600,
+        rest / 60 % 60
+    )
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Shown {
@@ -218,6 +259,12 @@ pub struct FileMenu {
     munny_digits: Vec<Player>,
     time_digits: Vec<Player>,
     place: Option<Vec<u8>>,
+    /// The title's Load list offers "Import save" (the host can open a
+    /// file picker) [rewrite design].
+    pub import_offer: bool,
+    /// Seconds the PC's clock is ahead of UTC, for the import list's save
+    /// dates.
+    pub utc_offset: i64,
 }
 
 struct Card {
@@ -249,13 +296,23 @@ pub fn icon_rect(layout: &data::menu_layout::Layout, world: u8) -> Option<[i32; 
         return None;
     }
     let quads = seq.quads(&Player::new(seq, group), [0.; 2], &Modifiers::default());
-    quads.iter().map(|q| q.uv).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+    quads.iter().map(|q| q.uv).reduce(|a, b| {
+        [
+            a[0].min(b[0]),
+            a[1].min(b[1]),
+            a[2].max(b[2]),
+            a[3].max(b[3]),
+        ]
+    })
 }
 
 /// What a host needs to draw the sprites.
 pub struct Draw {
     pub art: Vec<(usize, Vec<Quad>)>,
     pub sheets: Vec<(Sheet, Vec<Quad>)>,
+    /// Where the Load list's "Import save" prompt is drawn (left, top,
+    /// right, bottom in layout units), so a click or tap on it chooses it.
+    pub import_prompt: Option<[f32; 4]>,
 }
 
 impl FileMenu {
@@ -267,6 +324,21 @@ impl FileMenu {
     ) -> Self {
         let mut frame = LayoutTask::new(layout, SCENE[0]);
         frame.next = Some(SCENE[1]);
+        let mut texts = texts;
+        for (id, text) in [
+            (message::IMPORT, encode_text("Import")),
+            (
+                message::IMPORT_QUESTION,
+                [
+                    encode_text("Import the picked saves?"),
+                    vec![0x02],
+                    encode_text("A save already in a slot is kept as a backup."),
+                ]
+                .concat(),
+            ),
+        ] {
+            texts.messages.entry(id & 0x7fff).or_insert(text);
+        }
         Self {
             menu,
             texts,
@@ -303,6 +375,8 @@ impl FileMenu {
             munny_digits: Vec::new(),
             time_digits: Vec::new(),
             place: None,
+            import_offer: false,
+            utc_offset: 0,
         }
     }
 
@@ -330,7 +404,43 @@ impl FileMenu {
     /// The save point and ending show the place, munny and time; the
     /// title's Load list does not.
     fn has_panels(&self) -> bool {
-        !matches!(self.menu.kind(), save::menu::Kind::Title)
+        !matches!(
+            self.menu.kind(),
+            save::menu::Kind::Title | save::menu::Kind::Import
+        )
+    }
+
+    /// The help's text for message `id`: the import list's is made here
+    /// (the cursor save's date, how many are picked, its two buttons); the
+    /// Load list's gets "Import save" when it is offered.
+    fn help_bytes(&self, id: u32) -> Vec<u8> {
+        match id {
+            message::IMPORT_HELP => {
+                let saves = self.menu.slots().iter().filter(|s| s.is_valid()).count();
+                let picked = self.menu.picks().len();
+                let mut first = format!("Picked {picked}/{saves}.");
+                if let Some(Slot::Valid { modified, .. }) =
+                    self.menu.slots().get(self.menu.cursor.slot)
+                    && *modified > 0
+                {
+                    first += &format!("  Saved {}", date_text(modified + self.utc_offset));
+                }
+                [
+                    encode_text(&first),
+                    vec![0x02],
+                    prompt(SQUARE_GLYPH, " Import picked"),
+                    vec![0x01; PROMPT_GAP],
+                    prompt(TRIANGLE_GLYPH, " Import all"),
+                ]
+                .concat()
+            }
+            message::HELP_LOAD_LIST
+                if self.import_offer && self.menu.kind() == save::menu::Kind::Title =>
+            {
+                [self.texts.message(id), import_prompt()].concat()
+            }
+            _ => self.texts.message(id),
+        }
     }
 
     fn clear(&mut self) {
@@ -555,7 +665,7 @@ impl FileMenu {
             }
             return;
         };
-        let bytes = self.texts.message(id);
+        let bytes = self.help_bytes(id);
         if let Some(h) = self.help
             && self.s0.alive(h)
         {
@@ -572,7 +682,7 @@ impl FileMenu {
         }
         let mut t = Text::new(bytes, seq0.groups[HELP[0]].text_scale as f32);
         t.colour = match self.menu.kind() {
-            save::menu::Kind::Title => HELP_LOAD_COLOUR,
+            save::menu::Kind::Title | save::menu::Kind::Import => HELP_LOAD_COLOUR,
             _ => HELP_SAVE_COLOUR,
         };
         let h = self.s0.create(seq0, PRIO_TAB, 0, HELP[0], None, Some(t));
@@ -713,6 +823,7 @@ impl FileMenu {
         let label = match purpose {
             Purpose::Save => message::SAVE,
             Purpose::Load => message::LOAD,
+            Purpose::Import => message::IMPORT,
         };
         let tab = self.s0.create(
             seq0,
@@ -813,12 +924,17 @@ impl FileMenu {
             let card = &self.cards[i];
             self.s1.set(seq1, card.picture, bg, None);
             self.s2.set(seq2, card.icon, icon, None);
+            let colour = if purpose == Purpose::Import && self.menu.picks().contains(&slot) {
+                PICKED
+            } else {
+                ORANGE
+            };
             let mut ids = Vec::new();
             for (bytes, (x, y, align)) in texts {
                 let mut t = Text::new(bytes, CARD_TEXT_SIZE);
                 t.align = align;
                 t.group_position = false;
-                t.colour = ORANGE;
+                t.colour = colour;
                 t.offset = [x, y];
                 let id = self.s2.create(seq2, PRIO_CARD_TEXT, 2, 0, None, Some(t));
                 ids.push(id);
@@ -906,7 +1022,7 @@ impl FileMenu {
                 let id = match other {
                     Slot::Empty => match purpose {
                         Purpose::Save => message::SAVE_NEW_FILE,
-                        Purpose::Load => message::NO_DATA,
+                        Purpose::Load | Purpose::Import => message::NO_DATA,
                     },
                     _ => message::CORRUPT,
                 };
@@ -1015,12 +1131,51 @@ impl FileMenu {
             |_| true,
             |id| {
                 let world = self.cards.iter().find(|c| c.icon == id)?.made?;
-                made.iter().find(|m| m.world == world).map(|m| (m.sheet, m.origin))
+                made.iter()
+                    .find(|m| m.world == world)
+                    .map(|m| (m.sheet, m.origin))
             },
         ));
         sheets.extend(self.s3.draw(&self.dialog_seq, font));
         sheets.extend(self.s4.draw(&layout.sequences[2], font));
-        Draw { art, sheets }
+        Draw {
+            art,
+            sheets,
+            import_prompt: self.import_prompt_rect(seq0, font),
+        }
+    }
+
+    /// Where "Import save" is drawn: the right end of the help's last line,
+    /// as wide as the prompt (the help's box from its drawn glyphs).
+    fn import_prompt_rect(
+        &self,
+        seq0: &Sequence,
+        font: &crate::field_command_menu::Font,
+    ) -> Option<[f32; 4]> {
+        let h = self.help.filter(|&h| self.s0.alive(h))?;
+        let text = self.s0.get(h).text.as_ref()?;
+        if !text.bytes.ends_with(&import_prompt()) {
+            return None;
+        }
+        let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for (id, _, quads) in self.s0.draw_with_ids(seq0, font) {
+            if id != h {
+                continue;
+            }
+            for c in quads.iter().flat_map(|q| q.corners) {
+                b = [
+                    b[0].min(c[0]),
+                    b[1].min(c[1]),
+                    b[2].max(c[0]),
+                    b[3].max(c[1]),
+                ];
+            }
+        }
+        if b[0] > b[2] {
+            return None;
+        }
+        let w = sprite_player::text_width(&import_prompt()[PROMPT_GAP..], text.size, font);
+        Some([b[2] - w - 4., b[3] - text.size * 1.8, b[2] + 4., b[3] + 4.])
     }
 
     /// Tz::MultiSeq: from the panel's context + (LightPositionX,

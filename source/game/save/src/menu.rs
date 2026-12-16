@@ -55,6 +55,12 @@ pub mod message {
     pub const LEVEL: u32 = 0xcd96;
     pub const MUNNY: u32 = 0xb7db;
     pub const DIFFICULTY: [Option<u32>; 4] = [Some(0x991e), None, Some(0x991f), Some(0xce32)];
+    /// The import list's own texts [rewrite design: the original has no
+    /// import]. sys.bar has no message under these ids (`& 0x7fff`); the
+    /// host gives their texts.
+    pub const IMPORT: u32 = 0x7f00;
+    pub const IMPORT_HELP: u32 = 0x7f01;
+    pub const IMPORT_QUESTION: u32 = 0x7f02;
 }
 
 /// Which menu is open.
@@ -65,6 +71,9 @@ pub enum Kind {
     SavePoint { world_map: bool },
     /// The title's Load list.
     Title,
+    /// The list of the saves in a file the player chose to import, over
+    /// the title's Load list [rewrite design].
+    Import,
     /// The ending's save menu (menu mode 4, FUN_1402eaea0 sets
     /// DAT_140bee0c1): FUN_1402eb150 starts it in phase 1, which goes
     /// straight to the Save list; back from the list leaves the menu
@@ -85,8 +94,12 @@ pub enum Input {
     Back,
     Left,
     Right,
-    /// The "Delete file" button (the glyph in message 0x8aa1).
+    /// The "Delete file" button (the glyph in message 0x8aa1). In the
+    /// import list: pick every save and ask to import them.
     Delete,
+    /// The Load list's "Import save" button (Square) [rewrite design]. In
+    /// the import list: ask to import the picked saves.
+    Import,
 }
 
 /// se000 sound numbers the menu asks for (FUN_1402f6270, FUN_1402eb740).
@@ -120,6 +133,12 @@ pub enum Event {
     ReturnToTitle,
     /// The menu was left without a choice.
     Closed,
+    /// The Load list's "Import save": the host asks for a file.
+    OpenImport,
+    /// The import list's question answered Yes: import these slots.
+    Import {
+        slots: Vec<usize>,
+    },
 }
 
 /// The save store as the menu sees it.
@@ -142,6 +161,8 @@ pub const WORK_FRAMES: u32 = 30;
 pub enum Purpose {
     Save,
     Load,
+    /// The saves of a file to import; Decide picks or unpicks one.
+    Import,
 }
 
 /// A question with the No / Yes rows (No is row 0, the default).
@@ -151,6 +172,8 @@ pub enum Ask {
     ReturnToTitle,
     Overwrite(usize),
     Delete(usize),
+    /// Import the picked saves.
+    Import,
 }
 
 impl Ask {
@@ -160,6 +183,7 @@ impl Ask {
             Self::ReturnToTitle => message::EXIT_QUESTION,
             Self::Overwrite(_) => message::OVERWRITE_QUESTION,
             Self::Delete(_) => message::DELETE_QUESTION,
+            Self::Import => message::IMPORT_QUESTION,
         }
     }
 }
@@ -229,6 +253,8 @@ pub struct Menu {
     events: Vec<Event>,
     /// The slot last saved or loaded in this process (FUN_1402e3980).
     last_slot: Option<usize>,
+    /// The import list's picked slots, in order.
+    picks: Vec<usize>,
 }
 
 impl Menu {
@@ -238,6 +264,9 @@ impl Menu {
             Kind::SavePoint { .. } => Screen::Top { cursor: 0 },
             Kind::Title => Screen::List {
                 purpose: Purpose::Load,
+            },
+            Kind::Import => Screen::List {
+                purpose: Purpose::Import,
             },
             Kind::Ending => Screen::List {
                 purpose: Purpose::Save,
@@ -252,6 +281,7 @@ impl Menu {
             revision: 0,
             events: vec![Event::Sound(Sound::Open)],
             last_slot,
+            picks: Vec::new(),
         };
         menu.place_cursor();
         menu
@@ -260,8 +290,12 @@ impl Menu {
     /// FUN_1402e3880 / FUN_1402eda20: the last slot used, else the slot
     /// written most recently, else the first.
     fn place_cursor(&mut self) {
-        let slot = self
-            .last_slot
+        // The import list opens on the file's first save.
+        let first = (self.kind == Kind::Import)
+            .then(|| self.slots.iter().position(Slot::is_valid))
+            .flatten();
+        let slot = first
+            .or(self.last_slot)
             .filter(|&s| s < SLOT_COUNT)
             .unwrap_or_else(|| {
                 self.slots
@@ -302,6 +336,25 @@ impl Menu {
 
     pub fn last_slot(&self) -> Option<usize> {
         self.last_slot
+    }
+
+    /// The import list's picked slots.
+    pub fn picks(&self) -> &[usize] {
+        &self.picks
+    }
+
+    /// Picks `slot` (a save) or unpicks it; the cards are drawn again.
+    fn toggle_pick(&mut self, slot: usize) {
+        match self.picks.iter().position(|&p| p == slot) {
+            Some(i) => {
+                self.picks.remove(i);
+            }
+            None => {
+                self.picks.push(slot);
+                self.picks.sort_unstable();
+            }
+        }
+        self.revision += 1;
     }
 
     /// The events since the last call.
@@ -383,6 +436,7 @@ impl Menu {
             Screen::List { purpose } => Some(match purpose {
                 Purpose::Save => message::HELP_SAVE_LIST,
                 Purpose::Load => message::HELP_LOAD_LIST,
+                Purpose::Import => message::IMPORT_HELP,
             }),
             _ => None,
         }
@@ -394,7 +448,7 @@ impl Menu {
         match self.slots.get(slot)? {
             Slot::Empty => Some(match purpose {
                 Purpose::Save => message::SAVE_NEW_FILE,
-                Purpose::Load => message::NO_DATA,
+                Purpose::Load | Purpose::Import => message::NO_DATA,
             }),
             Slot::Corrupt => Some(message::CORRUPT),
             Slot::Valid { .. } => None,
@@ -461,7 +515,12 @@ impl Menu {
     fn top_input(&mut self, input: Input, cursor: usize) {
         let rows = self.top_rows();
         match input {
-            Input::Left | Input::Right | Input::PageUp | Input::PageDown | Input::Delete => {}
+            Input::Left
+            | Input::Right
+            | Input::PageUp
+            | Input::PageDown
+            | Input::Delete
+            | Input::Import => {}
             Input::Up | Input::Down => {
                 let n = rows.len();
                 let next = if input == Input::Up {
@@ -533,10 +592,33 @@ impl Menu {
                             self.close_dialog();
                         }
                     }
-                    Kind::Title | Kind::Ending => self.events.push(Event::Closed),
+                    Kind::Title | Kind::Import | Kind::Ending => self.events.push(Event::Closed),
                 }
             }
             Input::Left | Input::Right => {}
+            Input::Import if purpose == Purpose::Load && self.kind == Kind::Title => {
+                self.sound(Sound::Decide);
+                self.events.push(Event::OpenImport);
+            }
+            Input::Import if purpose == Purpose::Import => {
+                // Nothing picked: the save under the cursor.
+                let slot = self.cursor.slot;
+                if self.picks.is_empty() && self.slots[slot].is_valid() {
+                    self.toggle_pick(slot);
+                }
+                self.ask_import();
+            }
+            Input::Import => {}
+            Input::Delete if purpose == Purpose::Import => {
+                let all: Vec<usize> = (0..self.slots.len())
+                    .filter(|&s| self.slots[s].is_valid())
+                    .collect();
+                if self.picks != all {
+                    self.picks = all;
+                    self.revision += 1;
+                }
+                self.ask_import();
+            }
             Input::Delete => {
                 let slot = self.cursor.slot;
                 if self.slots[slot].is_valid() {
@@ -551,9 +633,30 @@ impl Menu {
         }
     }
 
+    /// The import list's question, when a save is picked.
+    fn ask_import(&mut self) {
+        if self.picks.is_empty() {
+            self.sound(Sound::Error);
+            return;
+        }
+        self.sound(Sound::Decide);
+        self.open(Screen::Ask {
+            ask: Ask::Import,
+            cursor: 0,
+        });
+    }
+
     fn list_decide(&mut self, purpose: Purpose, _backend: &mut dyn Backend) {
         let slot = self.cursor.slot;
         match purpose {
+            Purpose::Import => {
+                if self.slots[slot].is_valid() {
+                    self.sound(Sound::Decide);
+                    self.toggle_pick(slot);
+                } else {
+                    self.sound(Sound::Error);
+                }
+            }
             Purpose::Load => {
                 if self.slots[slot].is_valid() {
                     self.sound(Sound::Decide);
@@ -607,16 +710,30 @@ impl Menu {
                 self.sound(Sound::Decide);
                 self.confirm(ask);
             }
-            Input::Up | Input::Down | Input::PageUp | Input::PageDown | Input::Delete => {}
+            Input::Up
+            | Input::Down
+            | Input::PageUp
+            | Input::PageDown
+            | Input::Delete
+            | Input::Import => {}
         }
     }
 
     fn confirm(&mut self, ask: Ask) {
+        if ask == Ask::Import {
+            // The host writes the files and closes the list.
+            self.events.push(Event::Import {
+                slots: self.picks.clone(),
+            });
+            self.screen = Screen::Done;
+            return;
+        }
         let (text, work) = match ask {
             Ask::JumpToWorldMap => (0, Work::Leave(Leave::WorldMap)),
             Ask::ReturnToTitle => (0, Work::Leave(Leave::Title)),
             Ask::Overwrite(slot) => (message::DELETING_PREVIOUS, Work::Save(slot)),
             Ask::Delete(slot) => (message::DELETING, Work::Delete(slot)),
+            Ask::Import => unreachable!("answered above"),
         };
         let frames = if text == 0 { 2 } else { WORK_FRAMES };
         self.screen = Screen::Work { text, frames, work };

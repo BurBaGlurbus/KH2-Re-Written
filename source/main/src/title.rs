@@ -144,7 +144,7 @@ const LOOK_CAPTURES: &[u64] = &[120, 400];
 const LOOK_END: u64 = 480;
 
 /// `--autoplay-settings`: the title presses `KH2RW_TITLE_PRESSES` lists
-/// (`<tick>:<up|down|decide|cancel>,...`; none by default: the Game
+/// (`<tick>:<up|down|left|right|decide|cancel|square|triangle>,...`; none by default: the Game
 /// Settings overlay's own script, `KH2RW_GAME_SETTINGS`, and the Mods
 /// screen's, `KH2RW_MODS_SCREEN`, drive those); captures at the ticks
 /// `KH2RW_TITLE_CAPTURES` lists, the run ending 30 ticks after the last.
@@ -161,6 +161,12 @@ fn settings_presses() -> &'static [(u64, u64)] {
                     "down" => pad_bits::DOWN,
                     "decide" => pad_bits::DECIDE,
                     "cancel" => pad_bits::CANCEL,
+                    // The pad mode's Square and Triangle (Import save,
+                    // Delete file).
+                    "square" => 0x800,
+                    "left" => 0x40,
+                    "right" => 0x80,
+                    "triangle" => 0x1000,
                     _ => return None,
                 };
                 Some((tick.trim().parse().ok()?, bits))
@@ -285,6 +291,21 @@ struct Session {
     /// The volumes last given to the mixer (the settings' music and effect
     /// gains).
     gains: Option<(f32, f32, f32)>,
+    /// The Load list's "Import save" (file picker open, or the list of
+    /// the chosen file's saves) [rewrite design].
+    importing: Option<Importing>,
+    /// Where "Import save" was drawn last frame (layout units).
+    import_prompt: Option<[f32; 4]>,
+    /// This frame's left click landed on "Import save".
+    import_click: bool,
+    /// After the picker: presses wait until every button is let go, so
+    /// the one that closed it does not reach the menu.
+    hold_presses: bool,
+}
+
+enum Importing {
+    Picking(crate::save_import::Picker),
+    List(crate::save_import::ImportList),
 }
 
 impl Session {
@@ -572,6 +593,7 @@ fn layouts_and_draw(s: &mut Session) {
             pad: 1,
         };
         let d = ui.draw_made(&f.menu, &font, &f.made_icons);
+        s.import_prompt = d.import_prompt;
         for (image, quads) in d.art {
             s.snapshot.push((f.sheets[image], quads));
         }
@@ -882,7 +904,13 @@ fn theater_frame(s: &mut Session, t: &mut Title, events: &mut Vec<Event>) {
 
 /// A frame of the Load menu (or the save-point plan's); a loaded file
 /// leaves the title.
-fn file_menu_frame(s: &mut Session, t: &mut Title, events: &mut Vec<Event>, widths: &[u8]) {
+fn file_menu_frame(
+    s: &mut Session,
+    t: &mut Title,
+    events: &mut Vec<Event>,
+    widths: &[u8],
+    notice: &mut Option<ResMut<crate::mods::hot_reload::Notice>>,
+) {
     let tick = s.tick;
     let mut loaded = None;
     if s.savepoint_plan
@@ -904,25 +932,73 @@ fn file_menu_frame(s: &mut Session, t: &mut Title, events: &mut Vec<Event>, widt
         ));
     }
     let mut file_sounds = Vec::new();
+    let mut import_events = Vec::new();
+    let mut picker_opened = false;
+    // The picker's answer: the chosen file's saves listed, or nothing.
+    if let Some(Importing::Picking(p)) = &s.importing
+        && let Some(answer) = p.take()
+    {
+        s.importing = None;
+        s.hold_presses = true;
+        if let Some(file) = answer {
+            open_import_list(s, file, widths, notice);
+        }
+    }
+    let picking = matches!(s.importing, Some(Importing::Picking(_)));
+    if s.hold_presses && s.pad.held == 0 {
+        s.hold_presses = false;
+    }
     if let Some(f) = s.files.as_mut()
         && let Some(ui) = f.ui.as_mut()
     {
-        let pressed = save_files::inputs(s.pad.pressed, s.pad.repeat);
+        // While the picker is open the game takes no presses (a pad's
+        // would still reach it).
+        let mut pressed = if picking || s.hold_presses {
+            Vec::new()
+        } else {
+            save_files::inputs(s.pad.pressed, s.pad.repeat)
+        };
+        if s.import_click && !picking {
+            // The click is "Import save", not the Decide its button is.
+            pressed.retain(|&i| i != save::menu::Input::Decide);
+            pressed.push(save::menu::Input::Import);
+        }
         let layout = &f.menu.layout;
-        for e in ui.frame(layout, &mut f.backend, &pressed) {
+        let backend: &mut dyn save::menu::Backend = match s.importing.as_mut() {
+            Some(Importing::List(list)) => list,
+            _ => &mut f.backend,
+        };
+        for e in ui.frame(layout, backend, &pressed) {
             match e {
                 save::menu::Event::Sound(n) => file_sounds.push(n as u32),
                 save::menu::Event::Loaded { slot, data } => {
                     f.last_slot = Some(slot);
                     loaded = Some((slot, data));
                 }
+                save::menu::Event::Closed if ui.menu.kind() == save::menu::Kind::Import => {
+                    import_events.push(None);
+                }
                 save::menu::Event::Closed => ui.close(layout),
+                save::menu::Event::OpenImport => {
+                    if crate::save_import::PICKER {
+                        s.importing = Some(Importing::Picking(crate::save_import::Picker::open()));
+                        picker_opened = true;
+                    }
+                }
+                save::menu::Event::Import { slots } => import_events.push(Some(slots)),
                 _ => {}
             }
         }
         if ui.is_finished() {
             f.ui = None;
         }
+    }
+    s.import_click = false;
+    if picker_opened {
+        s.event(serde_json::json!({"event":"import_picker","tick":tick}));
+    }
+    for slots in import_events {
+        finish_import(s, slots, widths, notice);
     }
     for n in file_sounds {
         s.play(n, "file menu");
@@ -933,6 +1009,108 @@ fn file_menu_frame(s: &mut Session, t: &mut Title, events: &mut Vec<Event>, widt
         s.loaded_image = Some(data);
         t.action = Some(Action::Load);
         t.leave(events);
+    }
+}
+
+/// A file menu over `backend`: the title's Load list offers "Import
+/// save", the import list dates its saves.
+fn file_ui(
+    f: &save_files::Files,
+    kind: save::menu::Kind,
+    backend: &dyn save::menu::Backend,
+    last_slot: Option<usize>,
+    widths: &[u8],
+) -> visual::file_menu::FileMenu {
+    let menu = save::menu::Menu::new(kind, backend, last_slot);
+    let mut ui =
+        visual::file_menu::FileMenu::new(menu, f.texts.clone(), &f.menu.layout, widths.to_vec());
+    ui.import_offer = crate::save_import::PICKER;
+    ui.utc_offset = crash_report::utc_offset_seconds();
+    ui
+}
+
+/// The picker chose `file`: its saves in the import list, in place of the
+/// Load list; a file that holds none says so and the Load list stays.
+fn open_import_list(
+    s: &mut Session,
+    file: PathBuf,
+    widths: &[u8],
+    notice: &mut Option<ResMut<crate::mods::hot_reload::Notice>>,
+) {
+    let tick = s.tick;
+    let found = crate::save_import::read_saves(&file);
+    s.event(serde_json::json!({"event":"import_file","tick":tick,
+        "saves":found.as_ref().map(|f| f.iter().map(|s| s.slot).collect::<Vec<_>>()).ok(),
+        "error":found.as_ref().err()}));
+    let found = match found {
+        Ok(found) => found,
+        Err(e) => {
+            eprintln!("Save import from {}: {e}", file.display());
+            if let Some(n) = notice.as_mut() {
+                n.show(vec![format!("Save import: {e}")]);
+            }
+            s.play(4, "import refused");
+            return;
+        }
+    };
+    let list = crate::save_import::ImportList::new(file, found);
+    if let Some(f) = s.files.as_mut() {
+        f.ui = Some(file_ui(f, save::menu::Kind::Import, &list, None, widths));
+        s.importing = Some(Importing::List(list));
+    }
+}
+
+/// The import list closed: with `slots`, those saves are written as
+/// `KH2RW_NN` files (a notice says what was written); either way the Load
+/// list comes back, read again, on the first save imported.
+fn finish_import(
+    s: &mut Session,
+    slots: Option<Vec<usize>>,
+    widths: &[u8],
+    notice: &mut Option<ResMut<crate::mods::hot_reload::Notice>>,
+) {
+    let tick = s.tick;
+    let Some(Importing::List(list)) = s.importing.take() else {
+        return;
+    };
+    let mut cursor = None;
+    if let Some(slots) = slots {
+        let dir = save_files::save_folder();
+        let result = crate::save_import::import_slots(&list.file, &list.found, &slots, &dir);
+        match &result {
+            Ok(out) => {
+                eprintln!(
+                    "Save import from {}: written {}, kept {:?}, same {}",
+                    list.file.display(),
+                    save_files::slot_numbers(&out.written),
+                    out.backed_up,
+                    save_files::slot_numbers(&out.same)
+                );
+                if !out.written.is_empty() {
+                    save_files::note_folder_changed();
+                }
+                cursor = slots.iter().min().copied();
+            }
+            Err(e) => eprintln!("Save import from {} failed: {e}", list.file.display()),
+        }
+        s.event(
+            serde_json::json!({"event":"import_done","tick":tick,"picked":slots,
+            "written":result.as_ref().map(|o| o.written.clone()).ok()}),
+        );
+        if let Some(n) = notice.as_mut() {
+            n.show(crate::save_import::notice_lines(&list.file, &result));
+        }
+    }
+    if let Some(f) = s.files.as_mut() {
+        f.backend.refresh();
+        let last = cursor.or(f.last_slot);
+        f.ui = Some(file_ui(
+            f,
+            save::menu::Kind::Title,
+            &f.backend,
+            last,
+            widths,
+        ));
     }
 }
 
@@ -953,13 +1131,12 @@ fn title_events(
                 {
                     // Saves dropped on the window since the title opened.
                     f.backend.refresh();
-                    let menu =
-                        save::menu::Menu::new(save::menu::Kind::Title, &f.backend, f.last_slot);
-                    f.ui = Some(visual::file_menu::FileMenu::new(
-                        menu,
-                        f.texts.clone(),
-                        &f.menu.layout,
-                        widths.to_vec(),
+                    f.ui = Some(file_ui(
+                        f,
+                        save::menu::Kind::Title,
+                        &f.backend,
+                        f.last_slot,
+                        widths,
                     ));
                     s.play(11, "file menu open");
                 }
@@ -1011,9 +1188,12 @@ fn tick(
     settings: Option<Res<crate::test_room::settings_room::SettingsRes>>,
     mods: Option<ResMut<crate::mods::screen::ModsMenu>>,
     cutscenes: Option<ResMut<crate::cutscene_menu::CutscenesMenu>>,
+    notice: Option<ResMut<crate::mods::hot_reload::Notice>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let s = &mut *session;
     s.tick += 1;
+    let mut notice = notice;
     let tick = s.tick;
     apply_gains(s, settings.as_deref());
     // The Game Settings overlay runs in place of the title's frame.
@@ -1048,6 +1228,15 @@ fn tick(
         cutscenes_choice(s, c);
     }
     let (file_open, trig) = read_input(s, &keys, &mouse, &pads, controls.as_deref());
+    // A left click on "Import save" chooses it.
+    s.import_click = mouse.just_pressed(MouseButton::Left)
+        && s.import_prompt.is_some_and(|[x0, y0, x1, y1]| {
+            windows
+                .single()
+                .ok()
+                .and_then(|w| crate::touch_controls::to_layout(w, w.cursor_position()?))
+                .is_some_and(|p| p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1)
+        });
 
     layouts_and_draw(s);
     music(s);
@@ -1071,7 +1260,7 @@ fn tick(
             t.timer = 0.;
         }
         let widths = s.font.widths.clone();
-        file_menu_frame(s, &mut t, &mut events, &widths);
+        file_menu_frame(s, &mut t, &mut events, &widths, &mut notice);
         title_events(
             s,
             events,
@@ -1148,6 +1337,16 @@ fn touch(
         return;
     }
     touch.hold_menu();
+    // A tap on the Load list's "Import save" presses Square, its button.
+    if files_open
+        && let Some([x0, y0, x1, y1]) = s.import_prompt
+        && let Some(r) = crate::touch_controls::from_layout(window, Rect::new(x0, y0, x1, y1))
+    {
+        touch.zone(r);
+        if touch.take_tap(r).is_some() {
+            touch.press(GamepadButton::West);
+        }
+    }
     // The Mods screen over the rows takes the menu buttons, not row taps.
     let mods_up =
         mods.is_some_and(|m| m.up || m.request) || cutscenes.is_some_and(|c| c.up || c.request);
@@ -1675,6 +1874,10 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         title_config: args[2].to_string_lossy().into_owned(),
         source: Some(source.clone()),
         gains: None,
+        importing: None,
+        import_prompt: None,
+        import_click: false,
+        hold_presses: false,
     };
     eprintln!(
         "Title ready. Arrows/W/S or the D-pad move, Enter/left-click/A decides, Space/Backspace/B backs out, Enter/Space/A/Start (any confirm) skips the splash and intro to the rows, Esc quits."

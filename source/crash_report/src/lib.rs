@@ -695,3 +695,37 @@ fn civil_date(days: i64) -> (i64, u32, u32) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
+
+/// Seconds the PC's clock is ahead of UTC now, to the quarter hour; 0 where
+/// the system does not say. [rewrite design: the game shows save dates]
+pub fn utc_offset_seconds() -> i64 {
+    #[cfg(windows)]
+    if let Some(local) = windows::local_time().as_deref().and_then(time_of) {
+        let utc = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        return ((local - utc) as f64 / 900.).round() as i64 * 900;
+    }
+    0
+}
+
+/// `YYYY-MM-DD HH:MM:SS` as seconds since 1970-01-01 00:00 on that clock.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn time_of(text: &str) -> Option<i64> {
+    let n: Vec<i64> = text
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|p| !p.is_empty())
+        .map(|p| p.parse().ok())
+        .collect::<Option<_>>()?;
+    let &[y, m, d, h, mi, s] = n.as_slice() else {
+        return None;
+    };
+    // Howard Hinnant's days_from_civil.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + h * 3600 + mi * 60 + s)
+}
