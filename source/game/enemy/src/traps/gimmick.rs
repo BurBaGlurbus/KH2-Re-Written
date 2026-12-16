@@ -369,6 +369,11 @@ fn reaction_callback(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> 
     if object == PLAYER_OBJECT {
         return Ok(());
     }
+    // A host object's stand-in: the host runs its trigger-11 case.
+    if let Some(&(part, _)) = ctx.world.host_proxies.iter().find(|&&(_, id)| id == object) {
+        crate::world::request_host_reaction(part, value);
+        return Ok(());
+    }
     let record = ctx
         .world
         .static_cell(0xfffd, (object >> 16) as u16, object as u16);

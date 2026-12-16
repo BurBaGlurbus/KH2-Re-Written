@@ -44,6 +44,14 @@ pub const GATE: u32 = 0xffff_0200;
 pub const CHEST: u32 = 0xffff_0300;
 /// A shop's shape is `SHOP + signal`.
 pub const SHOP: u32 = 0xffff_0400;
+/// Townsperson `k` of the area (`LoadedArea::npcs`) is `TOWNSPERSON + k`.
+pub const TOWNSPERSON: u32 = 0xffff_0900;
+/// Deliver (450), the mail job's skaters' command (chain 327: only on the
+/// board).
+const DELIVER: u16 = 450;
+/// What n_ex690_skate_r's Deliver case raises (1:41): one letter delivered,
+/// count 0 of TT06_WORK_LETTER up by one.
+const DELIVERED: i32 = 82;
 /// Command 0x37 "Save" (exec 0x37).
 const SAVE_COMMAND: u16 = 0x37;
 /// FUN_1403a89a0's mission signal: a reaction command was taken, its id
@@ -738,6 +746,31 @@ pub fn tick(
     }
     // The area's skateboards (Hop On, skateboard_room.rs).
     inputs.shapes.extend(boards.shapes());
+    // Townspeople whose own REACTION shape holds Deliver: the mail job's
+    // skaters (N_EX690_TT_*_SKATE_RTN, shape group 1, on by default). The
+    // shape's offset is Y-down, so its centre is raised by it.
+    if let Some(a) = area.as_deref() {
+        for (k, n) in a.current.npcs.iter().enumerate() {
+            let Some(e) = a.source.kinds[n.kind]
+                .reaction
+                .filter(|e| n.alive && e.argument as u16 == DELIVER)
+            else {
+                continue;
+            };
+            inputs.shapes.push(rc::Shape {
+                owner: TOWNSPERSON + k as u32,
+                group: e.group,
+                command: rc::shape_command(5, DELIVER, 0, None),
+                centre: (n.position
+                    + Vec3::Y * (f32::from(e.position_height) - f32::from(e.position[1])))
+                .to_array(),
+                radius: f32::from(e.radius),
+                height: f32::from(e.height),
+                owner_yaw: n.yaw,
+                attack: None,
+            });
+        }
+    }
     // The area's shops.
     if let Some(a) = area.as_deref() {
         for g in &a.current.shops {
@@ -1307,9 +1340,14 @@ fn inputs(
         // FUN_1403b5c10: the player object's class (its entry's +7); a
         // worn Roxas or lion Sora is not 1.
         class: game.drive.as_ref().map_or(1, |d| d.shown_class()),
-        // +0x6cb bit 0 with +0xe14: a limit runs (Limit Form's limits run
-        // as limit scenes too, T210).
-        limit: game.limits.party_limit.is_some(),
+        // +0x6cb bit 0 (set on every player object by its constructor,
+        // FUN_140405030) with +0xe14: a limit runs (Limit Form's limits run
+        // as limit scenes too, T210), or Sora rides a board (the skateboard
+        // modes write 1..3 there, FUN_14053d430 / FUN_14053d580 /
+        // FUN_14053d4f0 through FUN_140405a50). Then only 0x8000 bars a
+        // command: Deliver (0x3d51) bars Sora and Roxas on foot but not on
+        // a board, and Hop On (0xb313) is not offered while riding.
+        limit: game.limits.party_limit.is_some() || boards.skate_state() != 0,
         won: game.battle_rules.battle_won,
         // [Rewrite] Nor while the kit lacks a capture a command may start.
         disabled: search_off(game) || super::boss::captures_loading(game),
@@ -1764,6 +1802,18 @@ fn carry_out(
                 .contains(&c.target.owner) =>
         {
             boards.hop_on(c.target.owner);
+        }
+        // FUN_1403a8b10's default branch: the skater's trigger 11
+        // (FUN_1403b5fa0) with Deliver. n_ex690_skate_r's case raises 82
+        // (1:41), then plays the hand-off on the rider (6:33 motion 264,
+        // 6:34 252, 6:48 40 points in 60), the same as the board script's
+        // own case for the command (skateboard_room's trick table).
+        rc::Source::Shape
+            if (TOWNSPERSON..TOWNSPERSON + 0x100).contains(&c.target.owner)
+                && c.command == DELIVER =>
+        {
+            game.world_signals.mission_signals.push((DELIVERED, 0));
+            boards.choose(DELIVER);
         }
         // FUN_1403a8b10 case 0x7f, FUN_1403aabe0: a shop's signal.
         rc::Source::Shape if (SHOP..SHOP + 0x100).contains(&c.target.owner) => {

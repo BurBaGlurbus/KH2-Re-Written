@@ -203,6 +203,14 @@ fn search_by_part(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Res
     {
         found = Some(ctx.world.partner_stand_in(at, yaw, character));
     }
+    // So is a board the host carries natively (the mail job's start finds
+    // F_TT010 by its part, 0x13cb).
+    if found.is_none()
+        && let Ok(part) = u16::try_from(part)
+        && let Some((at, yaw)) = crate::world::host_object(part)
+    {
+        found = Some(ctx.world.host_stand_in(part, at, yaw));
+    }
     finish_search(ctx, m, args[0].value, "part", part as i32, 0, found)
 }
 

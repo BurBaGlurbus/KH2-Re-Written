@@ -1355,7 +1355,6 @@ pub fn reset_prize_ratio() {
     set_prize_ratio(0x3f80_0000);
 }
 
-/// The host's shown reaction command, each tick.
 /// `trap_player_lockon` (1:321) asked for the player's lock-on: its mode
 /// and the target's spawn serial (0 with none). The host takes it.
 static PLAYER_LOCK: std::sync::Mutex<Option<(i32, u16)>> = std::sync::Mutex::new(None);
@@ -1387,6 +1386,46 @@ pub fn take_unit_activations() -> Vec<u32> {
         .unwrap_or_default()
 }
 
+/// Objects the host carries natively that scripts still find by their
+/// entry part id (1:210): the field skateboards (`skateboard_room`). The host
+/// lists them each tick: part id, position (engine space) and yaw.
+static HOST_OBJECTS: std::sync::Mutex<Vec<(u16, crate::sysobj::Vec3, f32)>> =
+    std::sync::Mutex::new(Vec::new());
+
+pub fn set_host_objects(list: Vec<(u16, crate::sysobj::Vec3, f32)>) {
+    if let Ok(mut slot) = HOST_OBJECTS.lock() {
+        *slot = list;
+    }
+}
+
+pub fn host_object(part: u16) -> Option<(crate::sysobj::Vec3, f32)> {
+    HOST_OBJECTS
+        .lock()
+        .ok()?
+        .iter()
+        .find(|o| o.0 == part)
+        .map(|&(_, at, yaw)| (at, yaw))
+}
+
+/// `obj_reaction_callback` (1:325) on a host object's stand-in: its part id
+/// and the value (the command its trigger 11 carries out). The host takes
+/// them.
+static HOST_REACTIONS: std::sync::Mutex<Vec<(u16, i32)>> = std::sync::Mutex::new(Vec::new());
+
+pub fn request_host_reaction(part: u16, value: i32) {
+    if let Ok(mut list) = HOST_REACTIONS.lock() {
+        list.push((part, value));
+    }
+}
+
+pub fn take_host_reactions() -> Vec<(u16, i32)> {
+    HOST_REACTIONS
+        .lock()
+        .map(|mut list| std::mem::take(&mut *list))
+        .unwrap_or_default()
+}
+
+/// The host's shown reaction command, each tick.
 pub fn set_shown_rc(command: u16) {
     SHOWN_RC.store(u32::from(command), std::sync::atomic::Ordering::Relaxed);
 }
@@ -1590,6 +1629,8 @@ pub struct World {
     /// `obj_reaction_callback` (1:325): trigger 11 to run on these objects
     /// with these words ([`World::deliver_reaction_calls`]).
     pub reaction_calls: Vec<(ObjId, [Slot; 4])>,
+    /// Stand-ins of host objects ([`host_object`]) by part id.
+    pub host_proxies: Vec<(u16, ObjId)>,
     /// Duck Flare's flare pool (`flare_init`, DAT_142b59670).
     pub flares: Option<crate::traps::flare::Pool>,
     /// Trinity Limit's shot pool (`trinity_shot_init`, DAT_142b596d0).
@@ -1764,6 +1805,7 @@ impl Default for World {
             pictures_shown: 0,
             motion_syncs: Vec::new(),
             reaction_calls: Vec::new(),
+            host_proxies: Vec::new(),
             flares: None,
             shots: None,
             laser: None,
@@ -1924,6 +1966,33 @@ impl World {
             self.member_proxies.retain(|&(m, _)| m != n);
             self.member_proxies.push((n, id));
         }
+        id
+    }
+
+    /// A host object's stand-in ([`Self::host_proxies`]): a bare object
+    /// with its part id at its place.
+    pub fn host_stand_in(&mut self, part: u16, at: crate::sysobj::Vec3, yaw: f32) -> ObjId {
+        if let Some(&(_, id)) = self.host_proxies.iter().find(|&&(p, _)| p == part)
+            && let Some(Some(o)) = self.objects.get_mut(id as usize)
+        {
+            o.sys.position = at;
+            o.sys.yaw = yaw;
+            return id;
+        }
+        let id = match self.make_id {
+            Some(make) => make(),
+            None => (self.objects.len() as u32).max(1),
+        };
+        let mut o = Object::bare(id);
+        o.sys.entry_part = part;
+        o.sys.position = at;
+        o.sys.yaw = yaw;
+        if self.objects.len() <= id as usize {
+            self.objects.resize_with(id as usize + 1, || None);
+        }
+        self.objects[id as usize] = Some(Box::new(o));
+        self.host_proxies.retain(|&(p, _)| p != part);
+        self.host_proxies.push((part, id));
         id
     }
 

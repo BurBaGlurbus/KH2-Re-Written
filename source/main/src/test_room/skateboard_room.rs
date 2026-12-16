@@ -111,6 +111,12 @@ impl Boards {
         self.link.riding
     }
 
+    /// The rider's skateboard state (+0xe14: 1 riding, 2 in the air, 3 on
+    /// an edge; 0 on foot), which FUN_1403b6a10 reads like a running limit.
+    pub fn skate_state(&self) -> u32 {
+        self.ride.as_ref().map_or(0, |r| r.rider.skate_state)
+    }
+
     /// The boards' Hop On shapes for the reaction search.
     pub fn shapes(&self) -> Vec<rc::Shape> {
         self.link.shapes.clone()
@@ -206,6 +212,8 @@ struct Board {
     object: u32,
     /// Its objentry model name (F_TT010, F_TT010_SORA, ...).
     model: Vec<u8>,
+    /// Its objentry part id (+0x4c), which scripts search it by (1:210).
+    part: u16,
     /// Scene position (Y up) and yaw.
     position: Vec3,
     yaw: f32,
@@ -329,6 +337,7 @@ pub fn tick(
             boards.list.push(Board {
                 object: id,
                 model: o.model_name.to_vec(),
+                part: o.character,
                 position: Vec3::new(x, -y, -z),
                 yaw: s.yaw,
                 shape,
@@ -391,6 +400,27 @@ pub fn tick(
             .collect()
     };
     boards.link.shapes = offers;
+    // The boards are found by the scripts' part searches (1:210) through
+    // stand-ins, and `obj_reaction_callback` (1:325) on one runs the board's
+    // trigger 11 here: TT06_WORK_LETTER's start hands Hop On (327) to the
+    // board, which puts the player on it.
+    enemy::world::set_host_objects(
+        boards
+            .list
+            .iter()
+            .map(|b| (b.part, to_world(b.position.to_array()), b.yaw))
+            .collect(),
+    );
+    for (part, value) in enemy::world::take_host_reactions() {
+        let k = boards.list.iter().position(|b| b.part == part);
+        game.event(
+            serde_json::json!({"event":"board_reaction_call","tick":tick,
+            "part":part,"value":value,"board":k}),
+        );
+        if value == i32::from(HOP_ON) && boards.ride.is_none() {
+            boards.link.wanted = k.or(boards.link.wanted);
+        }
+    }
     // Trigger 11, Hop On: the capture, `skateboard_ride` (6:32) and
     // `obj_set_skateboard_mode(rider, 1)` (1:302).
     let wanted = boards.link.wanted.take();
@@ -490,6 +520,41 @@ pub fn tick(
     let mut frame = riding_frame(ride.takeoff_next);
     frame.board_attached = true;
     ride.takeoff_next = false;
+    // `KH2RW_BOARD_DELIVER=<tick>` [tour setup]: while Sora rides, from that
+    // tick every 100 ticks (eight times) the rider stands 120 in front of the
+    // next skater whose shape carries Deliver (450), facing it, and Triangle
+    // is pressed for 10 ticks.
+    if let Some(first) =
+        visual::env::var("KH2RW_BOARD_DELIVER").and_then(|v| v.trim().parse::<u64>().ok())
+    {
+        let at: Vec<u64> = (0..8).map(|k| first + 100 * k).collect();
+        if let Some(k) = at.iter().position(|&t| t == tick) {
+            let skaters: Vec<_> = area
+                .current
+                .npcs
+                .iter()
+                .filter(|n| {
+                    n.alive
+                        && area.source.kinds[n.kind]
+                            .reaction
+                            .is_some_and(|e| e.argument == 450)
+                })
+                .collect();
+            if let Some(n) = skaters.get(k % skaters.len().max(1)) {
+                let stand = n.position + Vec3::new(n.yaw.sin(), 0., n.yaw.cos()) * 120.;
+                let d = n.position - stand;
+                ride.rider.position = to_world(stand.to_array());
+                ride.rider.yaw = d.x.atan2(-d.z);
+                game.event(
+                    serde_json::json!({"event":"board_deliver_place","tick":tick,
+                    "skater":n.position.to_array(),"stand":stand.to_array()}),
+                );
+            }
+        }
+        if at.iter().any(|&t| (t..t + 10).contains(&tick)) {
+            game.input_queues.rc_queued = true;
+        }
+    }
     let floor = Floor {
         world: &game.world,
         normal: std::cell::Cell::new(ride.normal),
@@ -574,6 +639,21 @@ pub fn tick(
         game.sora.player.yaw = v.x.atan2(v.z);
     }
     apply(&mut game, object, events, tick);
+    // [Rewrite] A capture asked for while the area's captures were still
+    // loading (`boss::captures_loading`) was not played; the executable
+    // plays the board's slot at once. Once it can, the rider's motion is
+    // played (the mail job puts Sora on the board within a second of the
+    // room's arrival).
+    let shown = game.sora.player.motion_id(&game.clips);
+    if !boss::is_capture_clip(shown)
+        && !boss::captures_loading(&game)
+        && let Some(clip) = boss::capture_clip(object, ride.rider.motion)
+        && let g = &mut *game
+        && g.sora.player.capture_motion(clip, 0., &g.clips)
+    {
+        game.event(serde_json::json!({"event":"skateboard_motion","tick":tick,
+            "motion":ride.rider.motion,"played":true,"late":true}));
+    }
 }
 
 /// What the room reports to the rider while it rides ([I] stand-ins, see
@@ -592,11 +672,26 @@ fn riding_frame(takeoff: bool) -> Frame {
 fn apply(game: &mut Game, object: u32, events: Vec<BoardEvent>, tick: u64) {
     for e in events {
         match e {
-            BoardEvent::Motion { rider, blend, .. } => {
-                let played = boss::capture_clip(object, rider)
-                    .is_some_and(|clip| game.sora.player.capture_motion(clip, blend, &game.clips));
+            BoardEvent::Motion {
+                rider,
+                blend,
+                queued,
+                ..
+            } => {
+                let clip = boss::capture_clip(object, rider);
+                // `obj_motion_queue` (6:34 on the board, trap 1,13's
+                // FUN_1403c8310): after the current motion, not over it (the
+                // tricks' and Deliver's way back to 252).
+                let played = match clip {
+                    Some(clip) if queued => {
+                        game.sora.player.queue_motion(clip, blend);
+                        true
+                    }
+                    Some(clip) => game.sora.player.capture_motion(clip, blend, &game.clips),
+                    None => false,
+                };
                 game.event(serde_json::json!({"event":"skateboard_motion","tick":tick,
-                    "motion":rider,"played":played}));
+                    "motion":rider,"played":played,"queued":queued}));
             }
             BoardEvent::Signal { code, arg } => {
                 // FUN_1403aabe0: points (0x8c) and the combo's end (0x97) go
