@@ -119,6 +119,8 @@ pub struct FormSources {
     pub item_names: HashMap<u16, Vec<u8>>,
     pub gauge_up: Vec<u8>,
     pub sora_title: Vec<u8>,
+    /// 0xc5bd, the summon level-up's line (FUN_14040d530).
+    pub summon_up: Vec<u8>,
     /// Sora's level-up and bonus-level panel texts and the `bons` table.
     pub growth: super::level_growth::Texts,
     pub drive_label: Vec<u8>,
@@ -364,6 +366,7 @@ impl FormSources {
             item_names: HashMap::new(),
             gauge_up: Vec::new(),
             sora_title: Vec::new(),
+            summon_up: Vec::new(),
             growth: super::level_growth::Texts {
                 bons: bar_entry(battle, b"bons")?.to_vec(),
                 ..Default::default()
@@ -1046,6 +1049,8 @@ pub struct DriveRt {
     overlay_step: f32,
     /// Level-ups to announce ("Form Gauge Powered Up").
     pub level_ups: Vec<forms::LevelUp>,
+    /// Summon levels reached, to announce (FUN_14040d530).
+    pub summon_ups: Vec<u8>,
     /// Form EXP earned this frame (applied with Sora's ability slots).
     pub pending_exp: i32,
     /// The defeated-enemy character id for Wisdom / Final EXP.
@@ -1166,6 +1171,7 @@ impl DriveRt {
             overlay: 0.,
             overlay_step: 0.,
             level_ups: Vec::new(),
+            summon_ups: Vec::new(),
             pending_exp: 0,
             enemy_character,
             menu_forms: Vec::new(),

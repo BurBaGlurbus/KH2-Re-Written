@@ -60,6 +60,11 @@ const FAR: f32 = 300.;
 /// The summon level the gauge counts from (DAT_1409acdd6: the save's byte
 /// +0x3526, raised only by FUN_14040d530).
 const LEVEL: usize = 0x3526;
+/// 0xc5bd: the line of the summon level-up's panel (FUN_14040d530).
+pub const LEVEL_UP_LINE: u32 = 0xc5bd;
+/// FUN_1403ed390: the level-up's system effect on Sora.
+const LEVEL_UP_ELEMENT: u16 = 0x10;
+
 /// The summon's key among the room's voice players and their speakers'
 /// places (`Game::enemy_voice_slots`, `Game::actor_poses`), beside the
 /// battle actors' ids.
@@ -1277,6 +1282,8 @@ pub fn tick(
             game.sora.player.abilities.summon_boost,
         );
         game.sora.player.drive.drain_frame(battle, 1., boost);
+        let bars = std::mem::take(&mut game.sora.player.drive.summon_bars);
+        gain_exp(game, bars, tick);
         if game.sora.player.drive.time <= 0. && game.sora.player.can_command(&game.clips) {
             game.summon = Some(s);
             dismiss(game, tick);
@@ -1292,6 +1299,66 @@ pub fn tick(
         return;
     }
     game.summon = Some(s);
+}
+
+/// FUN_1403c0b50 -> FUN_14040d530: each whole bar the summon used up is
+/// summon EXP (save +0x36e4); enough raises the summon level (+0x3526) by
+/// the fmlv form-0 rows, up to FUN_14040d680's cap. A level reached gives
+/// its row's ability to Sora (FUN_1403c3f00(ability, 1)), queues its panel
+/// (Sora's name, 0xc5bd and the level) and, once for the batch, plays
+/// system effect 16 on Sora (FUN_1403ed390). [I] The area's no-EXP flag
+/// (FUN_1403a3c40) is not read, as for the forms' EXP.
+fn gain_exp(game: &mut Game, bars: i32, tick: u64) {
+    use super::status_forms::{SUMMON_EXP, SUMMON_ITEMS, SUMMON_LEVEL, summon_cap};
+    if bars <= 0 {
+        return;
+    }
+    let Some(src) = game.drive.as_ref().map(|d| Arc::clone(&d.src)) else {
+        return;
+    };
+    let owned = SUMMON_ITEMS.map(|i| {
+        game.items
+            .as_ref()
+            .is_some_and(|it| it.stock.get(&i).is_some_and(|&n| n > 0))
+    });
+    let image = &game.save.base;
+    // A new game's summon level is 1 (the Status row reads it so too).
+    let level = image.u8_at(SUMMON_LEVEL).max(1);
+    let exp = image.u32_at(SUMMON_EXP) as i32;
+    let (new_level, new_exp, ups) =
+        player::forms::summon_exp(level, exp, bars, &src.fmlv, summon_cap(&owned), false);
+    game.save.base.set_u8(SUMMON_LEVEL, new_level);
+    game.save.base.set_u32(SUMMON_EXP, new_exp.max(0) as u32);
+    game.event(serde_json::json!({"event":"summon_exp","tick":tick,"bars":bars,
+        "level":new_level,"exp":new_exp,"ups":ups}));
+    if ups.is_empty() {
+        return;
+    }
+    let mut gave = false;
+    let slots = &mut game.sora_record.ability_slots;
+    for &(_, ability) in &ups {
+        if let Some(a) = ability
+            && let Some(s) = slots.iter_mut().find(|s| **s == 0)
+        {
+            *s = a;
+            gave = true;
+        }
+    }
+    if let Some(d) = game.drive.as_mut() {
+        d.summon_ups.extend(ups.iter().map(|&(l, _)| l));
+        if let Some(p) = d.src.system_pax.clone() {
+            d.fx_requests.push(super::drive_fx::FxRequest {
+                pax: p,
+                id: LEVEL_UP_ELEMENT,
+                owner: 0xff,
+            });
+        }
+    }
+    // FUN_1403c2100: Sora's status again with the new abilities.
+    if gave {
+        let snapshot = game.sora_record.ability_slots.clone();
+        super::drive_room::rebuild_abilities(game, Some(&snapshot));
+    }
 }
 
 /// The summon's drawn root and heading while it is out (its script

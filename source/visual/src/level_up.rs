@@ -46,6 +46,11 @@ pub enum Kind {
     Level,
     /// A bonus level (queue A, kind 1).
     Bonus,
+    /// The summon level's (FUN_14040d530 -> FUN_1403edc00 ->
+    /// FUN_14017deb0: Sora's name, one line and the level). [I] Its own
+    /// queue's look is not traced; it plays as Sora's form panel with the
+    /// level shown.
+    Summon,
 }
 
 /// One queued panel: its kind, the form (forms) or the character index
@@ -65,6 +70,7 @@ impl Entry {
         let two = self.line2.is_some() as usize;
         match self.kind {
             Kind::Form => FORM_GROUPS[(self.form as usize).min(6)][two],
+            Kind::Summon => FORM_GROUPS[0][two],
             Kind::Level => LEVEL_GROUPS[(self.form as usize).min(3)][two],
             Kind::Bonus => BONUS_GROUPS[(self.form as usize).min(3)][two],
         }
@@ -72,7 +78,7 @@ impl Entry {
 
     fn origin(&self) -> f32 {
         match self.kind {
-            Kind::Form => FORM_ORIGIN,
+            Kind::Form | Kind::Summon => FORM_ORIGIN,
             _ => NORMAL_ORIGIN,
         }
     }
@@ -139,7 +145,7 @@ impl Panels {
     /// limit is dropped.
     pub fn push(&mut self, entry: Entry) {
         let (queue, limit) = match entry.kind {
-            Kind::Form => (&mut self.form, FORM_PENDING),
+            Kind::Form | Kind::Summon => (&mut self.form, FORM_PENDING),
             _ => (&mut self.normal, NORMAL_PENDING),
         };
         if queue.pending.len() < limit {

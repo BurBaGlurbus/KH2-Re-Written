@@ -60,8 +60,8 @@ const SORA_ROWS: [(usize, u32, u32, usize, u8); 6] = [
 /// FUN_140369520's Summon items (0x1405bc588).
 pub const SUMMON_ITEMS: [u16; 4] = [0x19, 0x9f, 0xa0, 0x17f];
 /// Summon level and EXP in the save (FUN_1403e88f0).
-const SUMMON_LEVEL: usize = 0x3526;
-const SUMMON_EXP: usize = 0x36e4;
+pub const SUMMON_LEVEL: usize = 0x3526;
+pub const SUMMON_EXP: usize = 0x36e4;
 /// A fresh room's forms come with its development grant: never NEW!.
 pub const ALL_SEEN: u16 = 0x1ff;
 /// Pride Lands and Atlantica hide the forms (0x1405bac00 [I: worlds]).
@@ -150,7 +150,7 @@ pub fn to_next(fmlv: &[FormLevel], form: u8, level: u8, exp: i32, cap: u8) -> u3
 }
 
 /// FUN_14040d680: the Summon level's cap.
-fn summon_cap(owned: &[bool; 4]) -> u8 {
+pub fn summon_cap(owned: &[bool; 4]) -> u8 {
     let n = 2 + owned.iter().filter(|&&o| o).count() as u8;
     if n == 6 { 7 } else { n }
 }

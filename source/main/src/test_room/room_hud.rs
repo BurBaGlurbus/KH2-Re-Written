@@ -296,6 +296,16 @@ pub fn hud_tick(
                 hud.panels.push(e);
             }
         }
+        for level in std::mem::take(&mut d.summon_ups) {
+            hud.panels.push(visual::level_up::Entry {
+                kind: visual::level_up::Kind::Summon,
+                form: 0,
+                level,
+                title: d.src.sora_title.clone(),
+                line1: d.src.summon_up.clone(),
+                line2: None,
+            });
+        }
     }
     if game.tours.growth {
         level_growth::tour(&mut game);

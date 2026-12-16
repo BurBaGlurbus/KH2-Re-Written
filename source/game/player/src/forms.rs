@@ -478,6 +478,40 @@ impl Forms {
     }
 }
 
+/// FUN_14040d530: `bars` of summon EXP on the summon `level` (save
+/// +0x3526) and `exp` (+0x36e4). FUN_1403e89b0 gives the level's fmlv row
+/// (form 0, id = level) while the level is below `cap` (FUN_14040d680):
+/// enough EXP takes the row's need off and raises the level, and the row's
+/// ability (+2) goes to Sora (FUN_1403c3f00(ability, 1)). At the cap the EXP
+/// is dropped. Returns the new level and EXP and each level reached with
+/// its ability. `no_exp` is the area flag FUN_1403a3c40.
+pub fn summon_exp(
+    level: u8,
+    exp: i32,
+    bars: i32,
+    fmlv: &[FormLevel],
+    cap: u8,
+    no_exp: bool,
+) -> (u8, i32, Vec<(u8, Option<u16>)>) {
+    let mut ups = Vec::new();
+    if bars <= 0 || no_exp {
+        return (level, exp, ups);
+    }
+    let (mut level, mut exp) = (level, exp + bars);
+    loop {
+        let row = (level < cap).then(|| level_row(fmlv, level)).flatten();
+        let Some(row) = row else {
+            return (level, 0, ups);
+        };
+        if exp < row.exp as i32 {
+            return (level, exp, ups);
+        }
+        level += 1;
+        exp -= row.exp as i32;
+        ups.push((level, (row.ability != 0).then_some(row.ability)));
+    }
+}
+
 /// FUN_1403e86b0 (Valor: each hit Sora lands on an enemy), FUN_1403e8780
 /// (Wisdom / Final: enemies defeated) and FUN_1403e8760 (Master: drive
 /// orbs). `enemy` is the defeated enemy's character id (objentry +0x4c).

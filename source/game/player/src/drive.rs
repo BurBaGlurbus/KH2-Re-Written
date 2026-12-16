@@ -57,6 +57,9 @@ pub struct Gauge {
     /// record kind 11), 1.0 without one. Every mode-1 gain is multiplied by
     /// it.
     pub rate: f32,
+    /// Whole bars a summon used up (stat+0x1af mode 3), for its EXP
+    /// (FUN_14040d530, [`crate::forms::summon_exp`]); the host takes them.
+    pub summon_bars: i32,
 }
 
 impl Gauge {
@@ -71,6 +74,7 @@ impl Gauge {
             max_time: 0.,
             form: 0,
             rate: 1.,
+            summon_bars: 0,
         }
     }
 
@@ -194,14 +198,19 @@ impl Gauge {
     }
 
     /// FUN_1403c0b50: form (or summon) time, clamped to 0..=max. Antiform
-    /// turns a refill into a drain. Returns the whole bars used up (a
-    /// summon's EXP; FUN_14040d530 is not ported).
+    /// turns a refill into a drain. Returns the whole bars used up; in a
+    /// summon (mode 3) they go to FUN_14040d530 as its EXP
+    /// ([`Gauge::summon_bars`]).
     pub fn add_time(&mut self, d: f32) -> i32 {
         let d = if self.form == 6 && d > 0. { -d } else { d };
         let bar = |t: f32, mx: f32| (t / FORM_BAR_TIME) as i32 - (t == mx) as i32;
         let before = bar(self.time, self.max_time);
         self.time = (self.time + d).clamp(0., self.max_time.max(0.));
-        before - bar(self.time, self.max_time)
+        let used = before - bar(self.time, self.max_time);
+        if self.mode == mode::SUMMON && used > 0 {
+            self.summon_bars += used;
+        }
+        used
     }
 
     /// FUN_1403a92c0's form/summon part, once per frame while the owner is
