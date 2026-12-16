@@ -47,6 +47,9 @@ const SHIP_HIT_ELEMENT: u16 = 1;
 /// The ship's destruction (FUN_1401fe240: FUN_1402c6e00(container, 2,
 /// start, 1, 0, 0) on the ship's matrix, as the hit's).
 const SHIP_DESTROY_ELEMENT: u16 = 2;
+/// The ship back from the revive (FUN_140200150: element 5 on the ship's
+/// matrix).
+const SHIP_REVIVE_ELEMENT: u16 = 5;
 const SHIP_HIT_HANDLES: u64 = 0x3_0000_0000;
 /// The opening's effect (element 0x32, FUN_14020ff40), which follows the
 /// ship (FUN_1402102b0) until it is freed.
@@ -793,6 +796,9 @@ fn ship_hit(
         vec![(SHIP_HIT_ELEMENT, None); std::mem::take(&mut f.ship_hit_effects) as usize];
     if std::mem::take(&mut f.ship_destroy_effect) {
         elements.push((SHIP_DESTROY_ELEMENT, None));
+    }
+    if std::mem::take(&mut f.ship_revive_effect) {
+        elements.push((SHIP_REVIVE_ELEMENT, None));
     }
     match f.opening_effect.take() {
         Some(super::OpeningEffect::Start) => {

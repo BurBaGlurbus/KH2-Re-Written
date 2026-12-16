@@ -611,7 +611,13 @@ pub(super) fn draw(
 ) {
     let Some(mut body) = body else { return };
     let Some(place) = place(&flight) else { return };
-    let shown = flight.ship.state != gummi::ship::State::Dead;
+    // FUN_1401fe240 hides the ship with its destruction; the revive's
+    // FUN_140200150 shows it again.
+    let shown = match flight.ship.state {
+        gummi::ship::State::Dead => false,
+        gummi::ship::State::Revive => flight.ship.revive_time >= gummi::ship::REVIVE_BACK,
+        _ => true,
+    };
     if let Some(holder) = body.holder {
         if let Ok((mut t, mut v)) = holders.get_mut(holder) {
             *t = place;

@@ -244,6 +244,11 @@ struct Flight {
     /// The rank (`Rank`, FUN_140207400).
     rank: Rank,
     reach: f32,
+    /// The ship's heal boost, prize share, regen and revive from its
+    /// ability blocks (FUN_1401fb8b0).
+    abilities: gummi::ship::AbilityNumbers,
+    /// The revive's effect (element 5) for the next `fx` tick.
+    ship_revive_effect: bool,
     /// The rail frame of the tick before (the rail's +0x5c), for 3:119 /
     /// 3:123; `None` before the first tick.
     last_matrix: Option<gummi::rail::Matrix>,
@@ -813,6 +818,11 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         }
     }
     f.ship.tick(&f.param, &pad, 1.);
+    if f.ship.regen_tick(&f.param, &f.abilities, 1.) {
+        let (tick, hp) = (f.tick, f.ship.hp.map(|h| h.hp));
+        f.log
+            .push(serde_json::json!({"event":"gummi_ship_regen","tick":tick,"hp":hp}));
+    }
     // FUN_1401fd040: the fire button asks every gun block to fire; with
     // Rapid Fire's Full Auto (DAT_1409ba860 bit 0) the guns read the held
     // buttons (pad word 0) instead of the new presses (word 2).
@@ -1029,9 +1039,34 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     // the game-over list (mode 0x34) follows in the world map.
     // FUN_1401fe240 also starts the destruction's effect (element 2 on the
     // ship's matrix, `fx`). [Not built] The parts' break (FUN_1401fa630) and
-    // the sound 0x1e0's change; state 5, where the
-    // ship comes back (the HP's +0x40 above 0, FUN_140211450), is not
-    // modelled.
+    // the sound 0x1e0's change. With the revive ability unused the ship
+    // goes to state 5 instead (FUN_1401fe240): hidden, back with the
+    // ability's share of its HP at 120 ticks (effect 5), playing at 240;
+    // the flight goes on. [Not built] The destruction's effect freed at 30.
+    // Case 5 counts from the frame after the destruction.
+    match f.ship.revive_tick(&f.abilities, 1.) {
+        gummi::ship::ReviveStep::Back => {
+            let (tick, hp) = (f.tick, f.ship.hp.map(|h| h.hp));
+            f.log
+                .push(serde_json::json!({"event":"gummi_ship_back","tick":tick,"hp":hp}));
+            f.ship_revive_effect = true;
+        }
+        gummi::ship::ReviveStep::Playing => {
+            let tick = f.tick;
+            f.log
+                .push(serde_json::json!({"event":"gummi_ship_revived","tick":tick}));
+        }
+        gummi::ship::ReviveStep::Waiting => {}
+    }
+    if f.ship.state == gummi::ship::State::Dead
+        && f.failure.is_none()
+        && f.ship.try_revive(&f.abilities)
+    {
+        let tick = f.tick;
+        f.log
+            .push(serde_json::json!({"event":"gummi_ship_revive","tick":tick}));
+        f.ship_destroy_effect = true;
+    }
     if f.ship.state == gummi::ship::State::Dead && f.failure.is_none() {
         let tick = f.tick;
         f.log
@@ -1669,7 +1704,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     // FUN_1401fb8b0: the ship's attack (+0x10: the blocks' decogumiparam +8,
     // FUN_14052f960) and its ability blocks' abilityparam sums, of which
     // +0x12 is the pick-up reach (FUN_140225ce0, into the HP's +0x48).
-    let ship_numbers = (|| -> Option<(i32, [i32; 11])> {
+    let ship_numbers = (|| -> Option<(i32, [i32; 11], gummi::ship::AbilityNumbers)> {
         let plans = library.read("gumimenu/planset.bin").ok()?;
         let table = data::bar::read_bar(&plans).ok()?;
         let e = table.entries.get(ship_plan)?;
@@ -1687,11 +1722,13 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         Some((
             plan.stats(&blocks, &deco)[4],
             plan.ability_sums(&blocks, &abilities),
+            gummi::ship::AbilityNumbers::from_records(&plan.ability_records(&blocks, &abilities)),
         ))
     })();
     eprintln!("Gummi ship: attack and ability sums {ship_numbers:?}");
-    let (ship_attack, ship_abilities) = ship_numbers.unwrap_or((0, [0; 11]));
-    let ship_reach = ship_numbers.map(|(_, sums)| sums[5]);
+    let (ship_attack, ship_abilities, ship_ability_numbers) =
+        ship_numbers.unwrap_or((0, [0; 11], Default::default()));
+    let ship_reach = ship_numbers.map(|(_, sums, _)| sums[5]);
     eprintln!("Gummi ship: pick-up reach {ship_reach:?}");
     // FUN_140207950: the rank.bin row of this route and level (EX flights
     // take the same row).
@@ -1808,8 +1845,10 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         })
         .collect();
     eprintln!(
-        "Gummi ship: playerparam max speed {}, missile 5 {:?}",
+        "Gummi ship: playerparam max speed {}, hit invincible {}, regen time {}, missile 5 {:?}",
         param.max_speed,
+        param.hit_invincible,
+        param.regen_time,
         missile.map(|m| (m.speed, m.life)),
     );
     let audio_banks = flight_audio(&mut library, route);
@@ -1900,6 +1939,8 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                     ..Rank::default()
                 },
                 reach: ship_reach.unwrap_or(0) as f32,
+                abilities: ship_ability_numbers,
+                ship_revive_effect: false,
                 last_matrix: None,
                 motion_clock: std::collections::HashMap::new(),
                 shots: Vec::new(),
@@ -3051,14 +3092,16 @@ const MEDAL_SOUND: u32 = 997_071;
 const HEAL_SOUND: u32 = 997_072;
 
 /// FUN_140214570's prizes from an enemy: `kind0` medals and `kind2` heals
-/// at its place, made at the next prize update. [U] The ship's share that
-/// trades some of one kind for the other (FUN_140225e20 / FUN_140226080) is
-/// not read.
+/// at its place, made at the next prize update, after the ship's share
+/// (FUN_140225e20 / FUN_140226080) and the low-HP heals
+/// ([`gummi::ship::AbilityNumbers::prizes`]).
 fn queue_prizes(f: &mut Flight, enemy: usize, kind0: u8, kind2: u8) {
     let Some(e) = f.script.enemies.get(enemy) else {
         return;
     };
     let at = e.position;
+    let low = f.ship.hp.is_some_and(|h| h.low());
+    let (kind0, kind2) = f.abilities.prizes(kind0, kind2, DIFFICULTY, low);
     for _ in 0..kind0 {
         f.prize_spawns.push((at, gummi::prize::Kind::Medal));
     }
@@ -3070,8 +3113,8 @@ fn queue_prizes(f: &mut Flight, enemy: usize, kind0: u8, kind2: u8) {
 /// FUN_14020d760: the prizes made this frame, then each one's frame
 /// (FUN_14020e260) in the view's frame (here the rail's, where the ship's
 /// offset lives); a medal adds to the result's medals (+0x12,
-/// FUN_140209940), a heal gives the ship HP (FUN_1401ffc60: the HP's
-/// factor, 1 with no +0x30 stat [I], times playerparam +0x64).
+/// FUN_140209940), a heal gives the ship HP (FUN_1401ffc60: the heal
+/// boost's factor times playerparam +0x64).
 fn update_prizes(f: &mut Flight, frame: &gummi::rail::Frame) {
     let tick = f.tick;
     for (at, kind) in std::mem::take(&mut f.prize_spawns) {
@@ -3116,7 +3159,7 @@ fn update_prizes(f: &mut Flight, frame: &gummi::rail::Frame) {
                 f.sounds.push(MEDAL_SOUND);
             }
             gummi::prize::Kind::Heal => {
-                let amount = f.param.heal as f32;
+                let amount = f.abilities.heal(&f.param);
                 if let Some(hp) = f.ship.hp.as_mut() {
                     hp.heal(amount);
                 }

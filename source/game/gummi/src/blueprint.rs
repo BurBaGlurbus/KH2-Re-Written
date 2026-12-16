@@ -362,6 +362,18 @@ impl Plan<'_> {
         out
     }
 
+    /// The `abilityparam` record values of each ability block that has
+    /// one, in the order FUN_1401fb8b0 reads them (see
+    /// [`crate::ship::AbilityNumbers::from_records`]).
+    pub fn ability_records(&self, blocks: &[Block], abilities: &[Ability]) -> Vec<[i16; 11]> {
+        self.abilities()
+            .into_iter()
+            .filter_map(|id| by_id(blocks, id))
+            .filter_map(|b| abilities.iter().find(|a| a.id == i32::from(b.item)))
+            .map(|a| a.values)
+            .collect()
+    }
+
     /// The ability block ids: +0xc's count (taken as 0 outside 0..=12), up
     /// to the first below 1.
     fn abilities(&self) -> Vec<i32> {

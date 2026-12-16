@@ -37,8 +37,12 @@ pub struct PlayerParam {
     pub dodge_roll: f32,
     /// +0x60: the lock-on step (ticks).
     pub lock_step: f32,
-    /// +0x6c: invincibility after a hit.
+    /// +0x4c: invincibility after a hit (FUN_1401ff340 and FUN_1401ff4f0
+    /// set +0x5dc from it).
     pub hit_invincible: f32,
+    /// +0x58: the ticks between the regen ability's heals (FUN_1401fef40,
+    /// FUN_1401fd1e0 case 2).
+    pub regen_time: f32,
     /// +0x64: a heal prize's HP (FUN_1401ffc60).
     pub heal: i32,
 }
@@ -78,7 +82,8 @@ impl PlayerParam {
             dodge_invincible: f(0x44)?,
             dodge_roll: f(0x48)?,
             lock_step: f(0x60)?,
-            hit_invincible: f(0x6c)?,
+            hit_invincible: f(0x4c)?,
+            regen_time: f(0x58)?,
             heal: i32_at(r, 0x64)?,
         })
     }
@@ -185,6 +190,102 @@ pub enum State {
     Playing,
     Goal,
     Dead,
+    /// +0x5d8 state 5 (FUN_1401fe240 with the HP's +0x40 above 0, once a
+    /// flight): the ship was destroyed and comes back
+    /// ([`Ship::revive_tick`]).
+    Revive,
+}
+
+/// The ship numbers FUN_1401fb8b0 fills from its ability blocks'
+/// `abilityparam` records that the flight reads (the HP object, ship
+/// +0x570). [Not built] +0x34 / +0x38 (record +0xe / +0x10: the special
+/// gauge's gain and start, ship +0x1308) and +0x44 (+0x1a: the charge at
+/// +0xb90), which belong to systems the flight lacks; flags bit 0 / 1 (the
+/// Teeny ships' formation and their button, FUN_1401fe590).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AbilityNumbers {
+    /// +0x30 (record +0x16): a heal prize's HP is `1 + this / 100` times
+    /// playerparam +0x64 (FUN_140225ee0, FUN_1401ffc60).
+    pub heal_boost: i32,
+    /// +0x3c (record +0x14): 100 with no such block (FUN_140225c30); each
+    /// block with a value above 0 makes it `value / 100` of itself
+    /// (FUN_140225d60). Below 100 an enemy's heal prizes become that share
+    /// and the rest medals (FUN_140214570).
+    pub prize_share: i32,
+    /// +0x4c (record +0x18): HP back every playerparam +0x58 ticks while
+    /// the ship plays (FUN_1401fef40).
+    pub regen: i32,
+    /// +0x40 (record +0x1c): once destroyed, the ship comes back with this
+    /// share of its HP (FUN_1401fe240, FUN_1402260a0).
+    pub revive: i32,
+}
+
+impl Default for AbilityNumbers {
+    fn default() -> Self {
+        AbilityNumbers {
+            heal_boost: 0,
+            prize_share: 100,
+            regen: 0,
+            revive: 0,
+        }
+    }
+}
+
+impl AbilityNumbers {
+    /// FUN_1401fb8b0's loop, from the records of the ship's ability blocks
+    /// in order (`values` from record +8, as [`crate::blueprint::Ability`]).
+    pub fn from_records<'a>(records: impl IntoIterator<Item = &'a [i16; 11]>) -> Self {
+        let mut n = AbilityNumbers::default();
+        for v in records {
+            n.heal_boost += i32::from(v[7]);
+            if v[6] > 0 {
+                n.prize_share = (f32::from(v[6]) / 100. * n.prize_share as f32) as i32;
+            }
+            n.regen += i32::from(v[8]);
+            n.revive += i32::from(v[10]);
+        }
+        n
+    }
+
+    /// FUN_1401ffc60: a heal prize's HP.
+    pub fn heal(&self, p: &PlayerParam) -> f32 {
+        (self.heal_boost as f32 / 100. + 1.) * p.heal as f32
+    }
+
+    /// FUN_140214570: an enemy's prizes (`medals`, `heals` from its record
+    /// +0xd / +0xe) on the ship's share; then, on a difficulty below 2
+    /// (FUN_140151ae0) with the ship's HP low (FUN_140226260), one more
+    /// heal for each of the record's medals.
+    pub fn prizes(&self, medals: u8, heals: u8, difficulty: u8, hp_low: bool) -> (u32, u32) {
+        let (mut kind0, mut kind2) = (i32::from(medals), i32::from(heals));
+        if self.prize_share < 100 {
+            let share = self.prize_share as f32 / 100.;
+            let heals = f32::from(heals);
+            kind2 = (heals * share) as i32;
+            kind0 = i32::from(medals) - ((share - 1.) * heals) as i32;
+        }
+        if difficulty < 2 && hp_low {
+            kind2 += i32::from(medals);
+        }
+        (kind0.max(0) as u32, kind2.max(0) as u32)
+    }
+}
+
+/// FUN_1401fd1e0 case 5 (FUN_140200290): the destruction's effect is freed
+/// after 30 ticks (DAT_140623bcc), the ship comes back at 120
+/// (DAT_1405b5330, FUN_140200150) and plays again at 240 (DAT_1405b4b20).
+pub const REVIVE_EFFECT_END: f32 = 30.;
+pub const REVIVE_BACK: f32 = 120.;
+pub const REVIVE_END: f32 = 240.;
+
+/// What a revive tick did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviveStep {
+    Waiting,
+    /// FUN_140200150: the parts back (FUN_1401fb740), the HP's share
+    /// healed, effect 5 on the ship.
+    Back,
+    Playing,
 }
 
 /// gb::PLAYER's flight fields.
@@ -225,6 +326,14 @@ pub struct Ship {
     pub hp: Option<Hp>,
     /// Flag 0x400000, set at the goal: enemy shots do nothing.
     pub goal_guard: bool,
+    /// Flag 0x80000: the revive was used (FUN_1401fe240).
+    pub revive_used: bool,
+    /// +0x5fc: ticks since the ship was destroyed (state 5).
+    pub revive_time: f32,
+    /// Flag 0x40000: back from the revive, until state 2.
+    pub revived: bool,
+    /// +0x5f4: ticks to the regen ability's next heal, from 0.
+    pub regen_left: f32,
 }
 
 /// The ship's HP (obj+0x570 + 8 / +0xc).
@@ -320,6 +429,65 @@ impl Ship {
         if self.state == State::Playing {
             self.state = State::Goal;
         }
+    }
+
+    /// FUN_1401fe240 on a destroyed ship: with the revive ability unused
+    /// (flag 0x80000 clear, +0x40 above 0) it goes to state 5 instead of 4.
+    /// True when it does.
+    pub fn try_revive(&mut self, n: &AbilityNumbers) -> bool {
+        if self.state != State::Dead || self.revive_used || n.revive <= 0 {
+            return false;
+        }
+        self.revive_used = true;
+        self.revive_time = 0.;
+        self.state = State::Revive;
+        true
+    }
+
+    /// FUN_1401fd1e0 case 5 for one tick.
+    pub fn revive_tick(&mut self, n: &AbilityNumbers, dt: f32) -> ReviveStep {
+        if self.state != State::Revive {
+            return ReviveStep::Waiting;
+        }
+        self.revive_time += dt;
+        let mut step = ReviveStep::Waiting;
+        if self.revive_time >= REVIVE_BACK && !self.revived {
+            // FUN_140200150: flag 0x10 off and 0x40000 on, the HP's share
+            // (FUN_1402260a0) healed (FUN_1402265e0), the dodge and roll
+            // stopped (flags 0x7c80 off).
+            self.revived = true;
+            if let Some(hp) = self.hp.as_mut() {
+                hp.heal((n.revive as f32 / 100. * hp.max as f32) as i32 as f32);
+            }
+            self.dodging = false;
+            self.rolling = false;
+            self.roll_speed = 0.;
+            step = ReviveStep::Back;
+        }
+        if self.revive_time >= REVIVE_END {
+            self.revived = false;
+            self.state = State::Playing;
+            step = ReviveStep::Playing;
+        }
+        step
+    }
+
+    /// FUN_1401fd1e0 case 2's regen (FUN_1402260d0 into FUN_1402265e0):
+    /// with the ability's +0x4c above 0, HP back each playerparam +0x58
+    /// ticks. True when it healed.
+    pub fn regen_tick(&mut self, p: &PlayerParam, n: &AbilityNumbers, dt: f32) -> bool {
+        if self.state != State::Playing || n.regen <= 0 {
+            return false;
+        }
+        self.regen_left -= dt;
+        if self.regen_left > 0. {
+            return false;
+        }
+        if let Some(hp) = self.hp.as_mut() {
+            hp.heal(n.regen as f32);
+        }
+        self.regen_left = p.regen_time;
+        true
     }
 
     /// FUN_1401fd1e0 case 2 for one tick with default stats (speed and
@@ -457,7 +625,12 @@ impl Ship {
     /// part (FUN_1401ffdb0 / FUN_1401ffa80). True when it struck.
     pub fn hit(&mut self, p: &PlayerParam, damage: i32) -> bool {
         // Flag 0x10 (destroyed) also turns a hit away.
-        if self.invincible > 0. || self.goal_guard || self.state == State::Dead {
+        // Flags 0x10 (destroyed) and 0x40000 (back from a revive) turn a
+        // hit away too: neither ends before state 5 does.
+        if self.invincible > 0.
+            || self.goal_guard
+            || matches!(self.state, State::Dead | State::Revive)
+        {
             return false;
         }
         self.invincible = p.hit_invincible;

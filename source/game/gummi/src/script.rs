@@ -1029,9 +1029,8 @@ impl Calls<'_, '_> {
             }
             // FUN_140228670 -> FUN_140214570: unless obj+0x470 bit 11, the
             // record's +0xd prizes of kind 0 and +0xe of kind 2
-            // (FUN_14020d560). [U] The ship's share that moves some from
-            // the first kind to the second (FUN_140225e20 / FUN_140226080)
-            // is not read.
+            // (FUN_14020d560); the ship's share and low HP change them where
+            // they are made (`ship::AbilityNumbers::prizes`).
             135 => {
                 if self.state.flags_470 & 0x800 == 0
                     && let Some(r) = self.frame.record
