@@ -1,4 +1,5 @@
-//! The Cutscenes screen the sandbox title's CUTSCENES row opens: a choice
+//! The Cutscenes screen the sandbox title's THEATER row opens (named
+//! CUTSCENES until T1344; the screen's heading reads THEATER): a choice
 //! of the in-engine cutscenes (the game's own Theater list, with every
 //! chapter and scene there) or the video cutscenes (the installed
 //! pre-rendered movies). A movie plays in the event player through the
@@ -134,7 +135,7 @@ const KINDS: [(&str, &str); 2] = [
 
 #[derive(Resource)]
 pub struct CutscenesMenu {
-    /// The title's CUTSCENES row was decided: the screen opens.
+    /// The title's THEATER row was decided: the screen opens.
     pub request: bool,
     /// The screen holds the title.
     pub up: bool,
@@ -460,7 +461,7 @@ pub fn draw(
     }
     art.text(
         f,
-        "CUTSCENES",
+        "THEATER",
         [-432., -197.],
         24.,
         1,

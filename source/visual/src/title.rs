@@ -89,7 +89,7 @@ pub struct Title {
     pub state: State,
     pub timer: f32,
     pub leaving: bool,
-    /// The sandbox's title: New Game, Load, Sandbox, Cutscenes and Mods on
+    /// The sandbox's title: New Game, Load, Sandbox, Theater and Mods on
     /// the four-row layout (`theater` set) and a fifth row under it
     /// (`continue_row`) [rewrite design].
     pub continue_only: bool,
@@ -346,21 +346,21 @@ impl Title {
     }
 }
 
-/// The sandbox title's Load, Sandbox, Cutscenes and Mods rows [rewrite
+/// The sandbox title's Load, Sandbox, Theater and Mods rows [rewrite
 /// design]:
 /// title.2ld has no such labels, so they are set from the letters of its
 /// own row labels, in image 8's texels: the `(left, right)` columns of each
 /// letter, the label band it is cut from and its scale (the U, S and X come
 /// from the smaller SQUARE ENIX line, scaled to the rows' cap height). The
 /// sandbox title is the four-row (Theater) title: NEW GAME and LOAD stay,
-/// SANDBOX takes THEATER's place and CUTSCENES takes BACK's, so the
+/// SANDBOX takes THEATER's place and THEATER takes BACK's, so the
 /// layout's own cursor scenes light them; MODS is a fifth row, BACK's label
 /// drawn one row step lower and lit by BACK's cursor scene drawn as low
 /// (`shifted`).
 pub mod continue_row {
     use data::sprite_sequence::Quad;
 
-    /// The sandbox title's rows: New Game, Load, Sandbox, Cutscenes, Mods.
+    /// The sandbox title's rows: New Game, Load, Sandbox, Theater, Mods.
     pub const ROWS: usize = 5;
     /// The image the rows are drawn from (title.2ld image 8).
     pub const IMAGE: usize = 8;
@@ -371,7 +371,7 @@ pub mod continue_row {
     /// the other labels' bands start at their letters' band.
     pub const THEATER_UV: [i32; 4] = [0, 80, 255, 100];
     /// The BACK label's texel band: the quads that draw it become
-    /// CUTSCENES, and MODS a row lower.
+    /// THEATER, and MODS a row lower.
     pub const BACK_UV: [i32; 4] = [0, 133, 255, 153];
     /// A label band of image 8: top and bottom texel rows, and the scale
     /// that brings its letters to the rows' cap height.
@@ -401,20 +401,10 @@ pub mod continue_row {
         (2, 10, SMALL, 1.3),    // S
     ];
 
-    /// CUTSCENES: the C of BACK, the U, S of the small line, the T of
-    /// THEATER, the E and N of NEW GAME.
-    #[rustfmt::skip]
-    const CUTSCENES: [Letter; 9] = [
-        (39, 52, BACK, 1.),     // C
-        (25, 34, SMALL, 1.2),   // U
-        (2, 15, THEATER, 1.),   // T
-        (2, 10, SMALL, 1.3),    // S
-        (39, 52, BACK, 1.),     // C
-        (21, 33, ROW, 1.),      // E
-        (3, 16, ROW, 1.),       // N
-        (21, 33, ROW, 1.),      // E
-        (2, 10, SMALL, 1.3),    // S
-    ];
+    /// THEATER: the THEATER label itself, its whole band (letters from
+    /// 81) in BACK's place. The row read CUTSCENES until burba renamed it
+    /// on 2026-12-16 (T1344); it opens the same Cutscenes screen.
+    const THEATER_ROW: [Letter; 1] = [(0, 255, THEATER, 1.)];
 
     /// SANDBOX: the S and X of the small line, the A, D and O of LOAD, the
     /// N of NEW GAME, the B of BACK. The small line's letters are widened
@@ -433,6 +423,14 @@ pub mod continue_row {
     /// `word` in place of one label quad (same colours and blend; its left
     /// edge and band top are the label's).
     fn spell(label: &Quad, word: &[Letter]) -> Vec<Quad> {
+        if word == THEATER_ROW {
+            // A whole label band: drawn over the label's own quad.
+            let (left, right, (top, bottom, _), _) = THEATER_ROW[0];
+            return vec![Quad {
+                uv: [left, top, right, bottom],
+                ..*label
+            }];
+        }
         let x0 = label.corners[0][0];
         let y0 = label.corners[0][1];
         let mut x = x0 + START;
@@ -524,7 +522,7 @@ pub mod continue_row {
             if cursor == 4 {
                 // Lit: the fourth row's scene, its lit row moved to the
                 // fifth; the fourth row again from the third's dim pieces.
-                extra = self.copy_row(quads, 2, 1, &CUTSCENES);
+                extra = self.copy_row(quads, 2, 1, &THEATER_ROW);
                 let mut kept = Vec::with_capacity(quads.len());
                 for q in quads.drain(..) {
                     if self.row_of(&q) == Some(3) {
@@ -580,12 +578,12 @@ pub mod continue_row {
     }
 
     /// One batch of image 8 as the sandbox title draws it: THEATER reads
-    /// SANDBOX and BACK reads CUTSCENES, or MODS when `fifth`.
+    /// SANDBOX and BACK reads THEATER, or MODS when `fifth`.
     pub fn apply(quads: &mut Vec<Quad>, fifth: bool) {
         let mut out = Vec::with_capacity(quads.len() + 24);
         for q in quads.drain(..) {
             if q.uv == BACK_UV {
-                out.extend(spell(&q, if fifth { &MODS[..] } else { &CUTSCENES[..] }));
+                out.extend(spell(&q, if fifth { &MODS[..] } else { &THEATER_ROW[..] }));
             } else if q.uv == THEATER_UV {
                 let mut band = q;
                 for c in &mut band.corners {
