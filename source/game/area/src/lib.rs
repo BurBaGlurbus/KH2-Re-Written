@@ -280,48 +280,98 @@ impl Area {
     /// record.
     pub fn activate(&mut self, objentry: impl Fn(u32) -> Option<(u8, u8)>) -> Vec<Spawn> {
         let mut out = Vec::new();
-        for (object, o) in self
-            .objects
-            .iter_mut()
-            .enumerate()
-            .filter(|(_, o)| !o.deferred)
-        {
-            o.flags |= 2;
-            for (i, a) in o.point.activators.iter().enumerate() {
-                if (o.point.kind == 6 || a.option.wrapping_sub(3) > 1)
-                    && let Some(z) = Zone::new(a, i)
-                {
-                    o.zones.push(z);
-                }
-            }
-            if o.point.kind == 9 {
-                continue;
-            }
-            for e in &o.point.entities {
-                let Some((kind, sub_type)) = objentry(e.object) else {
-                    continue;
-                };
-                if e.spawn_type == 1 && e.spawn_arg != self.entrance {
-                    continue;
-                }
-                // A type-0x10 (MINIGAME) object is made only when
-                // FUN_140551d20 says so.
-                if kind == 0x10 && !minigame_made(e.object, sub_type) {
-                    continue;
-                }
-                // Spawn types 0, 1 and 3 create the entity unless the point
-                // starts disabled; type 2 only counts (respawn points).
-                if matches!(e.spawn_type, 0 | 1 | 3) && o.flags & 1 == 0 {
-                    out.push(Spawn {
-                        set: o.set,
-                        point: object,
-                        entity: e.clone(),
-                        yaw: wrap(PI - e.rotation[1]),
-                    });
-                }
+        for object in 0..self.objects.len() {
+            if !self.objects[object].deferred {
+                self.activate_object(object, &objentry, &mut out);
             }
         }
         out
+    }
+
+    /// `func_area_activate_unit` (1:45 FUN_14042ecb0 -> FUN_1403a4d90): every
+    /// registered object of the set `name` (its first four characters
+    /// packed) is no longer deferred (flag 2 cleared) and goes through
+    /// FUN_1403ff550 now; returns the entities to create.
+    pub fn activate_unit(
+        &mut self,
+        name: u32,
+        objentry: impl Fn(u32) -> Option<(u8, u8)>,
+    ) -> Vec<Spawn> {
+        let mut out = Vec::new();
+        for object in 0..self.objects.len() {
+            if self.objects[object].set == name {
+                self.objects[object].deferred = false;
+                self.activate_object(object, &objentry, &mut out);
+            }
+        }
+        out
+    }
+
+    /// The entities each deferred object would create were it activated
+    /// now (what [`Area::activate_unit`] returns), for loading ahead.
+    pub fn deferred_spawns(&self, objentry: impl Fn(u32) -> Option<(u8, u8)>) -> Vec<Spawn> {
+        let mut out = Vec::new();
+        for (object, o) in self.objects.iter().enumerate() {
+            if o.deferred {
+                self.object_spawns(object, &objentry, &mut out);
+            }
+        }
+        out
+    }
+
+    /// FUN_1403ff550 for one object: its zones are built and its entities
+    /// listed.
+    fn activate_object(
+        &mut self,
+        object: usize,
+        objentry: &impl Fn(u32) -> Option<(u8, u8)>,
+        out: &mut Vec<Spawn>,
+    ) {
+        let o = &mut self.objects[object];
+        o.flags |= 2;
+        for (i, a) in o.point.activators.iter().enumerate() {
+            if (o.point.kind == 6 || a.option.wrapping_sub(3) > 1)
+                && let Some(z) = Zone::new(a, i)
+            {
+                o.zones.push(z);
+            }
+        }
+        self.object_spawns(object, objentry, out);
+    }
+
+    fn object_spawns(
+        &self,
+        object: usize,
+        objentry: &impl Fn(u32) -> Option<(u8, u8)>,
+        out: &mut Vec<Spawn>,
+    ) {
+        let o = &self.objects[object];
+        if o.point.kind == 9 {
+            return;
+        }
+        for e in &o.point.entities {
+            let Some((kind, sub_type)) = objentry(e.object) else {
+                continue;
+            };
+            if e.spawn_type == 1 && e.spawn_arg != self.entrance {
+                continue;
+            }
+            // A type-0x10 (MINIGAME) object is made only when
+            // FUN_140551d20 says so.
+            if kind == 0x10 && !minigame_made(e.object, sub_type) {
+                continue;
+            }
+            // Spawn types 0, 1 and 3 create the entity unless the point
+            // starts disabled; type 2 only counts (respawn points).
+            if matches!(e.spawn_type, 0 | 1 | 3) && o.flags & 1 == 0 {
+                out.push(Spawn {
+                    set: o.set,
+                    point: object,
+                    entity: e.clone(),
+                    yaw: wrap(PI - e.rotation[1]),
+                });
+            }
+        }
     }
 
     /// `trap_unit_enable` / `trap_unit_disable` (FUN_140431000 /

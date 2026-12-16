@@ -762,7 +762,10 @@ impl AreaSource {
         HashMap<u32, Vec<u8>>,
     ) {
         let zone = state.zone_spawns(|id| types.get(&id).map(|t| t.0));
-        let failed = self.load_kinds(spawns.iter().chain(&zone));
+        // A deferred set's townspeople stand once a script activates it
+        // (`func_area_activate_unit`); their kinds load now.
+        let units = state.deferred_spawns(|id| types.get(&id).copied());
+        let failed = self.load_kinds(spawns.iter().chain(&zone).chain(&units));
         // A townsperson whose kind did not load is left out (reported once
         // per spawn, as before).
         let kind_of = |this: &Self, s: &Spawn| -> Option<usize> {
@@ -800,6 +803,19 @@ impl AreaSource {
             };
             deferred.push(Deferred {
                 spawn: s,
+                unit: None,
+                kind,
+                npc: None,
+                away: 0,
+            });
+        }
+        for s in units {
+            let Some(kind) = kind_of(self, &s) else {
+                continue;
+            };
+            deferred.push(Deferred {
+                unit: Some(s.set),
+                spawn: s,
                 kind,
                 npc: None,
                 away: 0,
@@ -811,14 +827,19 @@ impl AreaSource {
         // for each room whose people say words of their own,
         // `creator::area`.)
         let mut scripts = HashMap::new();
-        let talk_file = self.library.read(&format!("libretto-{code}.bar")).unwrap_or_default();
+        let talk_file = self
+            .library
+            .read(&format!("libretto-{code}.bar"))
+            .unwrap_or_default();
         let talk_entries: Vec<&[u8]> = bar::read_bar(&talk_file)
             .map(|table| {
                 table
                     .entries
                     .iter()
                     .filter(|e| e.entry_type == 2)
-                    .filter_map(|e| talk_file.get(e.offset as usize..e.offset as usize + e.size as usize))
+                    .filter_map(|e| {
+                        talk_file.get(e.offset as usize..e.offset as usize + e.size as usize)
+                    })
                     .filter(|entry| entry.len() >= 8)
                     .collect()
             })
@@ -874,8 +895,9 @@ impl AreaSource {
 fn spawn_set_now(d: &[u8], world: u8, area: u8, progress: &Progress) -> Option<ard::SpawnSet> {
     let mut set = ard::spawn_set(d).ok()?;
     if data::made_story::room_has_points(world, area) {
-        set.points
-            .retain(|p| data::made_story::point_shown(world, area, p.id, &|flag| progress.test(flag)));
+        set.points.retain(|p| {
+            data::made_story::point_shown(world, area, p.id, &|flag| progress.test(flag))
+        });
     }
     Some(set)
 }

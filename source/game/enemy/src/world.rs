@@ -1370,6 +1370,23 @@ pub fn take_player_lock() -> Option<(i32, u16)> {
     PLAYER_LOCK.lock().ok().and_then(|mut slot| slot.take())
 }
 
+/// `func_area_activate_unit` (1:45) named these spawn sets (their first
+/// four characters packed); the host activates them on its area.
+static UNIT_ACTIVATIONS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+pub fn request_unit_activation(name: u32) {
+    if let Ok(mut list) = UNIT_ACTIVATIONS.lock() {
+        list.push(name);
+    }
+}
+
+pub fn take_unit_activations() -> Vec<u32> {
+    UNIT_ACTIVATIONS
+        .lock()
+        .map(|mut list| std::mem::take(&mut *list))
+        .unwrap_or_default()
+}
+
 pub fn set_shown_rc(command: u16) {
     SHOWN_RC.store(u32::from(command), std::sync::atomic::Ordering::Relaxed);
 }

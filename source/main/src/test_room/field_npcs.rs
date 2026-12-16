@@ -310,7 +310,34 @@ pub fn field_npc_tick(
     let engine_sora = [sora.x, -sora.y, -sora.z];
     let mut random = crate::npcs::Lcg(0x9e37 ^ game.tick as u32);
     let mut events = Vec::new();
-    for d in &mut current.deferred {
+    // `func_area_activate_unit` (FUN_1403a4d90 -> FUN_1403ff550): the named
+    // sets stop being deferred and their townspeople stand now. [U] Their
+    // other entities (enemies, objects) are not made mid-room.
+    for name in enemy::world::take_unit_activations() {
+        let made = current.state.activate_unit(name, |_| Some((15, 0))).len();
+        let mut stood = 0;
+        for d in current
+            .deferred
+            .iter_mut()
+            .filter(|d| d.unit == Some(name) && d.npc.is_none())
+        {
+            let n = crate::area::build_npc(
+                &current.state,
+                d.kind,
+                &d.spawn,
+                d.spawn.point,
+                source.kinds[d.kind].program,
+                &mut random,
+            );
+            current.npcs.push(n);
+            d.npc = Some(current.npcs.len() - 1);
+            stood += 1;
+        }
+        let set = String::from_utf8_lossy(&name.to_le_bytes()).into_owned();
+        events.push(serde_json::json!({"event":"area_unit_activated","set":set,
+            "entities":made,"townspeople":stood}));
+    }
+    for d in current.deferred.iter_mut().filter(|d| d.unit.is_none()) {
         let inside = current.state.objects[d.spawn.point].zones.iter().any(|z| {
             let raw = &current.state.objects[d.spawn.point].point.activators[z.activator].raw;
             u16::from_le_bytes([raw[0x2c], raw[0x2d]]) == 1 && z.contains(engine_sora)

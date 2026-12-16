@@ -32,6 +32,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 154) => secure_mode_start,
         (1, 178) => path_movement,
         (1, 44) => history_clear_enemy,
+        (1, 45) => area_activate_unit,
         (1, 189) => history_mark,
         (1, 291) => levelup_unit,
         (1, 190) => is_history_mark,
@@ -332,6 +333,22 @@ fn history_mark(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Resul
 /// both on its area.
 fn history_clear_enemy(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, _: &mut Args) -> Result<(), Fault> {
     ctx.world.history_clears += 1;
+    Ok(())
+}
+
+/// 1:45 FUN_14042ecb0 -> FUN_1403a4d90 `func_area_activate_unit`: the
+/// string's first four characters (up to its end) packed into a word name
+/// the registered spawn sets to activate; the host does it on its area
+/// (`area::Area::activate_unit`).
+fn area_activate_unit(_: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    let text = m.string(args[0].value, 64).unwrap_or_default();
+    let name = text
+        .iter()
+        .take(4)
+        .take_while(|&&c| c != 0)
+        .enumerate()
+        .fold(0u32, |n, (k, &c)| n | u32::from(c) << (8 * k));
+    crate::world::request_unit_activation(name);
     Ok(())
 }
 

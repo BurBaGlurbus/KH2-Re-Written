@@ -375,6 +375,9 @@ pub struct MusicChange {
 /// A zone-spawned townsperson (spawn type 2).
 pub struct Deferred {
     pub spawn: Spawn,
+    /// The spawn set it waits for (`func_area_activate_unit`) instead of a
+    /// zone: a townsperson of a deferred set.
+    pub unit: Option<u32>,
     pub kind: usize,
     /// The NPC slot once spawned.
     pub npc: Option<usize>,
