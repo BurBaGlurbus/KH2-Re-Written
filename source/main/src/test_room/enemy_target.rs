@@ -383,6 +383,49 @@ fn selection(state: &Targeting, candidates: &[Candidate<TargetId>]) -> Selection
     }
 }
 
+/// `trap_player_lockon` (FUN_1403dd650): a script sets the lock-on's state
+/// (0 none, 1 automatic, 2 locked) on the actor of spawn serial `serial`.
+/// Mode 2 then reads as a lock by hand (its sound and 0x9e). Returns
+/// whether the actor was found.
+pub fn force(
+    game: &Game,
+    gallery: &enemy_gallery::EnemyGallery,
+    state: &mut Targeting,
+    mode: i32,
+    serial: u16,
+) -> bool {
+    if mode == 0 {
+        state.holder = StableHolder::default();
+        return true;
+    }
+    let Some(actor) = gallery
+        .actors
+        .iter()
+        .find(|a| serial != 0 && a.spawn_serial == serial)
+        .map(|a| a.id)
+    else {
+        return false;
+    };
+    let candidates = candidates(game, gallery, None);
+    let Some(key) = candidates
+        .iter()
+        .map(|c| c.key)
+        .find(|k| matches!(k, TargetId::Gallery(id, _) if *id == actor))
+    else {
+        return false;
+    };
+    state.holder = StableHolder {
+        state: if mode == 2 {
+            State::Locked
+        } else {
+            State::Automatic
+        },
+        target: Some(key),
+        timer: 0.,
+    };
+    true
+}
+
 /// Source attack acquisition/hold, preserving a manual lock's stable identity.
 pub fn acquire(
     game: &Game,

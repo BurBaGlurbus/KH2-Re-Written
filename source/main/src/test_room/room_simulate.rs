@@ -1359,6 +1359,12 @@ fn lock_on(
     let cycle = std::mem::take(&mut game.input_queues.cycle_queued);
     let before = targeting.holder.target;
     let mut selected = enemy_target::select(game, gallery, targeting, toggle, cycle, 1.);
+    // A script's `trap_player_lockon` sets the lock first.
+    if let Some((mode, serial)) = enemy::world::take_player_lock() {
+        let found = enemy_target::force(game, gallery, targeting, mode, serial);
+        game.event(serde_json::json!({"event":"script_lockon","tick":tick,"mode":mode,
+            "serial":serial,"found":found}));
+    }
     if attack {
         selected = enemy_target::acquire(game, gallery, targeting);
     }

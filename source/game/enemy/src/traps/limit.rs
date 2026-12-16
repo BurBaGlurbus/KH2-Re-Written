@@ -131,6 +131,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 263) => player_set_exec_rc,
         (1, 249) => status_set_prize_ratio,
         (1, 297) => player_get_rc,
+        (1, 321) => player_lockon,
         (2, 47) => limit_motion_start,
         (2, 48) => limit_player,
         (2, 49) => limit_friend,
@@ -342,6 +343,22 @@ fn status_set_prize_ratio(
 fn player_get_rc(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     ctx.sys_of_ai(m, args[0].value)?;
     args[0] = Slot::int(i32::from(crate::world::shown_rc()));
+    Ok(())
+}
+
+/// 1:321 FUN_14042ff50 `trap_player_lockon`: `(player, mode, target)`. The
+/// player's lock-on record (+0xdc8) takes the mode through FUN_1403dd650
+/// (0 none, 1 automatic, 2 locked; a held lock is let go first) aimed at
+/// the target. Mode 2 plays se000 #7 and raises 0x9e with the target's
+/// spawn serial, as a lock by hand does. The host makes the change
+/// ([`crate::world::take_player_lock`]). [U] FUN_1403fd5f0's flags on the
+/// player's +0xdc0 are not modelled.
+fn player_lockon(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    ctx.sys_of_ai(m, args[0].value)?;
+    let mode = args[1].as_int();
+    let target = ctx.sys_of_ai(m, args[2].value)?;
+    let serial = ctx.object(target)?.sys.spawn_serial;
+    crate::world::request_player_lock(mode, serial);
     Ok(())
 }
 

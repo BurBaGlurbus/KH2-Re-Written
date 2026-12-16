@@ -1356,6 +1356,20 @@ pub fn reset_prize_ratio() {
 }
 
 /// The host's shown reaction command, each tick.
+/// `trap_player_lockon` (1:321) asked for the player's lock-on: its mode
+/// and the target's spawn serial (0 with none). The host takes it.
+static PLAYER_LOCK: std::sync::Mutex<Option<(i32, u16)>> = std::sync::Mutex::new(None);
+
+pub fn request_player_lock(mode: i32, serial: u16) {
+    if let Ok(mut slot) = PLAYER_LOCK.lock() {
+        *slot = Some((mode, serial));
+    }
+}
+
+pub fn take_player_lock() -> Option<(i32, u16)> {
+    PLAYER_LOCK.lock().ok().and_then(|mut slot| slot.take())
+}
+
 pub fn set_shown_rc(command: u16) {
     SHOWN_RC.store(u32::from(command), std::sync::atomic::Ordering::Relaxed);
 }
