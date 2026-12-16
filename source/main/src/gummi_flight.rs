@@ -265,8 +265,12 @@ struct Flight {
     lock_on: bool,
     lock: Option<usize>,
     lock_wait: f32,
-    /// The target's place on the screen for the reticle (layout units).
+    /// The target's place on the screen (layout units, from the top left).
     lock_screen: Option<[f32; 2]>,
+    /// The ship's +0x140c bit 9 (FUN_1401fd040: FUN_1401fb580 after the
+    /// fire button): a gun block still has a fire request. While it is set
+    /// the lock-on keeps a living target.
+    firing: bool,
     /// The game's shared random number (DAT_140783ca0).
     lcg: u32,
     shots_fired: u32,
@@ -822,6 +826,10 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
             g.gun.trigger();
         }
     }
+    // FUN_1401fb580 on the ship's parts: a gun part (kind 1) with a block
+    // whose +0x9c bit 0 (the fire request) is set. [Not built] Part kind
+    // 0xd's own test (its vtable +0x40).
+    f.firing = f.guns.iter().any(|g| g.gun.request);
     let ship = ship_local(f);
     let field = f.field;
     // The enemies a search shot may take, in the rail frame's space:
@@ -1903,6 +1911,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 lock: None,
                 lock_wait: 0.,
                 lock_screen: None,
+                firing: false,
                 lcg: 0,
                 shots_fired: 0,
                 script,
@@ -2208,23 +2217,35 @@ fn screen(view: &gummi::rail::View, p: [f32; 3]) -> Option<[f32; 2]> {
 /// [`gummi::ship::LOCK_WAIT`] ticks it may take the enemy nearest the ship
 /// on the screen (FUN_140219900: living, within
 /// [`gummi::ship::LOCK_REACH`] of the ship, within
-/// [`gummi::ship::LOCK_SCREEN_SQ`]); it lets its target go once that dies,
-/// leaves the reach or the screen. [I] The ship's +0x140c bit 9, which
-/// would keep a target, is taken as clear; FUN_1401e7b10's test of the
-/// enemy's lock shape is taken as passed. [Not built] The reticle sprite
-/// (FUN_1401f3460 layout 5, sequence 9).
+/// [`gummi::ship::LOCK_SCREEN_SQ`]), unless the ship is firing (its +0x140c
+/// bit 9) and its target still lives (FUN_1401e6fd0); it lets its target
+/// go once that dies, leaves the reach or the screen.
+///
+/// Both places on the screen are the 3D view's projection (2048 at the
+/// middle, one unit a layout unit) less DAT_1405b59f0/f4 (28672, 29440),
+/// so their difference is in layout units. The reticle takes the target's
+/// place less those numbers as it is ([`RETICLE_OFFSET`]).
+///
+/// [I] FUN_1401e7b10's test of the enemy's lock shape is taken as passed,
+/// and the target's place is its middle: FUN_1401e6e90 takes its first
+/// type-3 collision shape's point when it has one, and those are not read.
 fn lock_on(f: &mut Flight, frame: &gummi::rail::Frame) {
     use gummi::ship::{LOCK_REACH, LOCK_SCREEN_SQ, LOCK_WAIT};
     let Some(view) = f.view else {
         return;
     };
     let ship = ship_place(f, frame);
+    let living = |e: &gummi::enemy::Enemy| !e.destroyed() && !e.gone;
     let near = |e: &gummi::enemy::Enemy| {
         let d: f32 = (0..3).map(|k| (e.position[k] - ship[k]).powi(2)).sum();
-        !e.destroyed() && !e.gone && d.sqrt() <= LOCK_REACH
+        living(e) && d.sqrt() <= LOCK_REACH
     };
     f.lock_wait = (f.lock_wait - 1.).max(0.);
-    if f.lock_wait <= 0. {
+    let kept = f.firing
+        && f.lock
+            .and_then(|i| f.script.enemies.get(i))
+            .is_some_and(living);
+    if !kept && f.lock_wait <= 0. {
         let pick = screen(&view, ship).and_then(|s| {
             f.script
                 .enemies
@@ -2256,6 +2277,14 @@ fn lock_on(f: &mut Flight, frame: &gummi::rail::Frame) {
         f.lock = None;
     }
 }
+
+/// FUN_140219470 hands the reticle the target's projected place less
+/// DAT_1405b59f0/f4 (28672, 29440), the PS2's numbers in sixteenths of a
+/// pixel. The PC's projection is in whole units about 2048, as
+/// FUN_1401f3e10 shows by taking 1792 and 1840 (DAT_1405b1cf8/fc) off the
+/// same projection for its sprites. So, from a layout place, the reticle
+/// sits this far up and left of the target, off the screen.
+pub(crate) const RETICLE_OFFSET: [f32; 2] = [1792. - 28672., 1840. - 29440.];
 
 /// The ship's place in stage space.
 fn ship_place(f: &Flight, frame: &gummi::rail::Frame) -> [f32; 3] {

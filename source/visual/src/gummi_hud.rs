@@ -44,10 +44,14 @@
 //!   state 3 releases its parts at once (FUN_140232eb0).
 //!
 //! - The lock-on's reticle (FUN_140219470): SEQD 5 group 9, made anew for
-//!   each new target (FUN_1401f3460(sys, 5, 9)) and placed at the target's
-//!   place on the screen each frame (FUN_1401f3f10); it goes with the
-//!   target. [I] The exe fades the old one out over 8 ticks
-//!   (FUN_1401f3dd0); here it goes at once.
+//!   each new target (FUN_1401f3460(sys, 5, 9)) and placed each frame at
+//!   the place the flight hands it (FUN_1401f3f10). A new target removes
+//!   the old reticle at once: its ring of two (DAT_140af8080) steps by 2
+//!   and wraps at 2 (DAT_140af807c), so only slot 0 is used and the old
+//!   reticle there is deleted after FUN_1401f3dd0 turned it to group 8.
+//!   When the target goes with none to follow, the reticle plays group 8
+//!   (FUN_1401f3dd0(·, 8)) where it last was and goes at its end
+//!   (FUN_1401f3b30, FUN_1401f36e0 setting +0x1d0 bit 0).
 //!
 //! [Not built] MENU_GAUGE's row of 0x1b parts (one per FUN_1401f8140(·, 4),
 //! lit 0x1a by a count, or all 0x19), its SEQD 2 part (FUN_1401ffad0's
@@ -78,6 +82,8 @@ const RANK: usize = 6;
 /// SEQD 5 group 9: the lock-on's reticle.
 const RETICLE: usize = 5;
 const RETICLE_GROUP: usize = 9;
+/// SEQD 5 group 8: the reticle letting its target go (FUN_1401f3dd0).
+const RETICLE_RELEASE: usize = 8;
 /// FUN_1401f33d0(part, 0x55).
 const GAUGE_SHIFT: f32 = 85.;
 /// DAT_1405b5330 / DAT_1405b5720: the ship's corner under the gauge.
@@ -181,8 +187,9 @@ pub struct FlightHud {
     /// Once closed: each part's list, the part and its fade a tick
     /// (+0x1c4).
     closing: Option<Vec<(usize, Id, f32)>>,
-    /// The lock-on's target (the flight's enemy index) and its reticle.
-    reticle: Option<(usize, Id)>,
+    /// The lock-on's target (the flight's enemy index, none while the
+    /// reticle plays its release) and its reticle.
+    reticle: Option<(Option<usize>, Id)>,
 }
 
 fn g(seq: &Sequence, group: usize) -> Option<&data::sprite_sequence::AnimationGroup> {
@@ -460,9 +467,23 @@ impl FlightHud {
         {
             return;
         }
-        let keep = matches!((self.reticle, lock), (Some((a, _)), Some((b, _))) if a == b);
-        if !keep && let Some((_, id)) = self.reticle.take() {
+        if let Some((Some(target), id)) = self.reticle
+            && lock.is_none_or(|(t, _)| t != target)
+        {
+            if lock.is_none() && seqs[RETICLE].groups.len() > RETICLE_RELEASE {
+                self.list(RETICLE)
+                    .close(&seqs[RETICLE], id, RETICLE_RELEASE);
+                self.reticle = Some((None, id));
+            } else {
+                self.list(RETICLE).kill(id);
+                self.reticle = None;
+            }
+        }
+        if let Some((None, id)) = self.reticle
+            && (lock.is_some() || !self.list(RETICLE).alive(id))
+        {
             self.list(RETICLE).kill(id);
+            self.reticle = None;
         }
         let Some((target, at)) = lock else {
             return;
@@ -471,7 +492,7 @@ impl FlightHud {
             Some((_, id)) => id,
             None => {
                 let id = self.make(seqs, RETICLE, RETICLE_GROUP, None);
-                self.reticle = Some((target, id));
+                self.reticle = Some((Some(target), id));
                 id
             }
         };
