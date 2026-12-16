@@ -275,9 +275,10 @@ impl Area {
     }
 
     /// FUN_1403a4e10 → FUN_1403ff550 for every non-deferred object: builds
-    /// zones and returns the entities to create. `objentry_type(id)` is the
-    /// 00objentry type byte, `None` when the id has no record.
-    pub fn activate(&mut self, objentry_type: impl Fn(u32) -> Option<u8>) -> Vec<Spawn> {
+    /// zones and returns the entities to create. `objentry(id)` is the
+    /// 00objentry type and sub type bytes (+4, +5), `None` when the id has no
+    /// record.
+    pub fn activate(&mut self, objentry: impl Fn(u32) -> Option<(u8, u8)>) -> Vec<Spawn> {
         let mut out = Vec::new();
         for (object, o) in self
             .objects
@@ -297,14 +298,15 @@ impl Area {
                 continue;
             }
             for e in &o.point.entities {
-                let Some(kind) = objentry_type(e.object) else {
+                let Some((kind, sub_type)) = objentry(e.object) else {
                     continue;
                 };
                 if e.spawn_type == 1 && e.spawn_arg != self.entrance {
                     continue;
                 }
-                // Type 16 objects need FUN_140551d20 [not traced]; skipped.
-                if kind == 0x10 {
+                // A type-0x10 (MINIGAME) object is made only when
+                // FUN_140551d20 says so.
+                if kind == 0x10 && !minigame_made(e.object, sub_type) {
                     continue;
                 }
                 // Spawn types 0, 1 and 3 create the entity unless the point
@@ -579,6 +581,13 @@ impl Area {
                     out.push(Request::Group { object: index });
                     break;
                 }
+                // Type 6 (case 5) makes its spawn-type-2 entities with no
+                // living object and returns 1. Every such entity in the
+                // installed areas is a townsperson (objentry type 15): the
+                // host pops them in and out (`zone_spawns`, `field_npcs`).
+                if o.point.kind == 6 {
+                    break;
+                }
                 // Type 9 (case 8) streams its entities (FUN_1404000a0) and
                 // returns 1.
                 if o.point.kind == 9 {
@@ -723,6 +732,18 @@ fn next_wave(o: &mut SpawnObject, census: &mut dyn Census, made: &[u16]) -> bool
     false
 }
 
+/// FUN_140551d20: an objentry of type 0x10 (`MINIGAME`) is made from a spawn
+/// point when it is not object 0x61e and its sub type (+5) is one of these
+/// (the Pooh games' players and friends, Agrabah's carpet game). Prizes and
+/// the games' own pieces are left to the games.
+pub fn minigame_made(object: u32, sub_type: u8) -> bool {
+    object != 0x61e
+        && matches!(
+            sub_type,
+            0 | 1 | 2 | 5 | 6 | 0xf | 0x10 | 0x11 | 0x19 | 0x1b | 200 | 0xc9
+        )
+}
+
 /// Type 6 tests only zones whose u16 +0x2c is 1.
 fn z_option(p: &SpawnPoint, z: &Zone) -> u16 {
     let raw = &p.activators[z.activator].raw;
@@ -772,8 +793,7 @@ fn hit(
                 }),
             )
         }
-        // Type 6 (battle zones) is not modelled yet; types 2 and 9 are
-        // handled before.
+        // Types 2, 6 and 9 are handled before.
         _ => (true, None),
     }
 }

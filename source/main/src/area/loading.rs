@@ -297,10 +297,11 @@ impl AreaSource {
             programs,
         };
         let scripts = ["map", "btl", "evt"].map(|n| entry(13, tag(n)));
-        let types: HashMap<u32, u8> = self
+        // Each objentry's type and sub type (+4, +5).
+        let types: HashMap<u32, (u8, u8)> = self
             .objects
             .iter()
-            .map(|o| (o.object_id, o.object_type))
+            .map(|o| (o.object_id, (o.object_type, o.sub_type)))
             .collect();
         let mut game = Flags(&self.progress);
         let setup = script::run(&location, scripts, &mut self.rng, &mut game)
@@ -366,10 +367,11 @@ impl AreaSource {
             programs: self.progress.programs(world, area),
         };
         let scripts = ["map", "btl", "evt"].map(|n| entry(13, tag(n)));
-        let types: HashMap<u32, u8> = self
+        // Each objentry's type and sub type (+4, +5).
+        let types: HashMap<u32, (u8, u8)> = self
             .objects
             .iter()
-            .map(|o| (o.object_id, o.object_type))
+            .map(|o| (o.object_id, (o.object_type, o.sub_type)))
             .collect();
         // The script random is kept as it was: this read is not a load.
         let mut rng = self.rng;
@@ -439,10 +441,11 @@ impl AreaSource {
             programs,
         };
         let scripts = ["map", "btl", "evt"].map(|n| entry(13, tag(n)));
-        let types: HashMap<u32, u8> = self
+        // Each objentry's type and sub type (+4, +5).
+        let types: HashMap<u32, (u8, u8)> = self
             .objects
             .iter()
-            .map(|o| (o.object_id, o.object_type))
+            .map(|o| (o.object_id, (o.object_type, o.sub_type)))
             .collect();
         // The story point's map program; when it places no player at this
         // entrance (an area its story state has not opened) the area's other
@@ -497,7 +500,7 @@ impl AreaSource {
         // The sandbox: an area the finished story leaves without enemies
         // takes the latest battle program the story gave it that has some
         // (crate::sandbox).
-        let enemy = |object: u32| types.get(&object).is_some_and(|&t| t == 4 || t == 21);
+        let enemy = |object: u32| types.get(&object).is_some_and(|&(t, _)| t == 4 || t == 21);
         let has_enemies = |a: &Area| {
             a.objects
                 .iter()
@@ -751,14 +754,14 @@ impl AreaSource {
         area: u8,
         state: &Area,
         spawns: &[Spawn],
-        types: &HashMap<u32, u8>,
+        types: &HashMap<u32, (u8, u8)>,
     ) -> (
         Vec<FieldNpc>,
         Vec<Deferred>,
         HashMap<u16, Vec<Op>>,
         HashMap<u32, Vec<u8>>,
     ) {
-        let zone = state.zone_spawns(|id| types.get(&id).copied());
+        let zone = state.zone_spawns(|id| types.get(&id).map(|t| t.0));
         let failed = self.load_kinds(spawns.iter().chain(&zone));
         // A townsperson whose kind did not load is left out (reported once
         // per spawn, as before).
@@ -831,9 +834,9 @@ impl AreaSource {
                 // The type-8 objects' talks too (`TalkPoint`).
                 let wanted = npcs.iter().any(|n| n.talk == id)
                     || deferred.iter().any(|d| d.spawn.entity.talk == id)
-                    || spawns
-                        .iter()
-                        .any(|s| s.entity.talk == id && types.get(&s.entity.object) == Some(&8));
+                    || spawns.iter().any(|s| {
+                        s.entity.talk == id && types.get(&s.entity.object).map(|t| t.0) == Some(8)
+                    });
                 if wanted && let Some(script) = entry.get(off..) {
                     scripts.insert(id, dialogue::read_script(script));
                 }
