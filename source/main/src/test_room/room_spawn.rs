@@ -558,10 +558,24 @@ pub fn spawn_room(
     // The area's type-14 record: screen clear colour and fog (draw-01 §8.1).
     visual::area_fog::set_current(room.environment.map(|e| e.fog));
     // Its light table and COL_ floor light the characters (FUN_140170c10).
-    commands.insert_resource(visual::actor_light::AreaLight::new(
-        room.environment.map_or([[0x80; 4]; 16], |e| e.lights),
-        room.light_floor.as_ref(),
-    ));
+    // Then its point lights (type 27), on by the map's groups
+    // (FUN_140171b60 with the load's mask).
+    let point_lights = room
+        .point_lights
+        .as_deref()
+        .map(|b| visual::actor_light::read_point_lights(b, bg_mask))
+        .unwrap_or_default();
+    if !point_lights.is_empty() {
+        let on = point_lights.iter().filter(|l| l.on).count();
+        eprintln!("point lights: {} ({on} on)", point_lights.len());
+    }
+    commands.insert_resource(
+        visual::actor_light::AreaLight::new(
+            room.environment.map_or([[0x80; 4]; 16], |e| e.lights),
+            room.light_floor.as_ref(),
+        )
+        .with_points(point_lights),
+    );
     if let Some(e) = &room.environment {
         commands.insert_resource(ClearColor(Color::srgb_u8(
             e.clear[0], e.clear[1], e.clear[2],

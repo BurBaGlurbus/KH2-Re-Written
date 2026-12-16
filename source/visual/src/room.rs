@@ -358,6 +358,8 @@ pub struct LoadedRoom {
     /// The map's COL_ collision (type 15): the light index under a
     /// character (`actor_light`).
     pub light_floor: Option<room_collision::RoomCollision>,
+    /// The map's point lights (type 27, `actor_light::read_point_lights`).
+    pub point_lights: Option<Vec<u8>>,
 }
 
 /// Type-14 environment record (draw-01 §8.1, FUN_14016fa90).
@@ -660,6 +662,12 @@ pub fn load_room_archive(
             .find(|e| e.entry_type == 15 && e.size > 0)
             .and_then(|e| bytes.get(e.offset as usize..e.offset as usize + e.size as usize))
             .and_then(|b| room_collision::read(b).ok()),
+        point_lights: table
+            .entries
+            .iter()
+            .find(|e| e.entry_type == 27 && e.size >= 8)
+            .and_then(|e| bytes.get(e.offset as usize..e.offset as usize + e.size as usize))
+            .map(<[u8]>::to_vec),
     })
 }
 
@@ -1424,6 +1432,7 @@ pub fn draw_order(
     descriptors: &[(u16, u16, u16, i16, u16)],
     group: &[u8],
     isolated: &[u16],
+            point_lights: None,
 ) -> Vec<u32> {
     let key = |c: usize| {
         let (texture, f6, _, fa, fc) = descriptors[c];

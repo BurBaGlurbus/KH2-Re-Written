@@ -14,6 +14,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     source.verify_full_source()?;
     let mut library = Library::open(&source)?;
     for path in &args[2..] {
+        // A name the packages do not hold is skipped, so a list of guesses
+        // (every area of every world) can be passed.
+        if library.find(path).is_none() {
+            continue;
+        }
         let bytes = library.read(path)?;
         println!("{path}: {} bytes", bytes.len());
         if let Ok(table) = bar::read_bar(&bytes) {

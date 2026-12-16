@@ -8,8 +8,9 @@
 //!   feet (`+0x6c`) on its front side, lies nearest that point vertically) and
 //!   takes that polygon's first byte as an index into the area's light table
 //!   (type-14 record +0x04, 16 RGBA entries, FUN_14016f650). No polygon, or no
-//!   COL_, is entry 0. FUN_140171850 then scales it by the area's type-27
-//!   point lights (none in Twilight Town; not ported).
+//!   COL_, is entry 0. FUN_140171850 then mixes in the first of the map's
+//!   point lights (BAR type 27, [`PointLight`]) that reaches the point 100
+//!   above the feet.
 //! - The colour moves toward that entry by at most 16 per channel per frame
 //!   (actor `+0xa98`, FUN_1403b9090), and jumps to it when the object appears.
 //! - The draw: FUN_1403cc3d0 multiplies it with the object colour (`+0x4d8`,
@@ -28,6 +29,80 @@ use data::room_collision::RoomCollision;
 pub struct AreaLight {
     pub lights: [[u8; 4]; 16],
     polygons: Vec<LightPolygon>,
+    points: Vec<PointLight>,
+}
+
+/// One of the map's point lights (FUN_140171b60's 0x28-byte record, from
+/// the type-27 entry's 0x18-byte rows).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointLight {
+    /// Row +0x04: the centre, in the exe's y-down space.
+    pub at: [f32; 3],
+    /// Row +0x10.
+    pub radius: f32,
+    /// Row +0x14 RGBA bytes / 255.
+    pub colour: [f32; 4],
+    /// Row +0x00 is a map group: the light is on when the map was loaded
+    /// with that group's bit (FUN_140171b60's mask).
+    pub on: bool,
+}
+
+/// FUN_140171b60's falloff terms (DAT_140623a0c, DAT_140623a4c,
+/// DAT_140623bc4): 1 / (0.125 + 0.5 d + 16 d²), d the distance over the
+/// radius, at most 1.
+const FALLOFF: [f32; 3] = [0.125, 0.5, 16.];
+
+/// FUN_140171b60: the type-27 entry (+0 offset to the rows, +4 their byte
+/// length, 0x18 bytes each), each on when bit (row +0) of `mask` is set.
+pub fn read_point_lights(entry: &[u8], mask: u64) -> Vec<PointLight> {
+    let word = |at: usize| {
+        entry
+            .get(at..at + 4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+    };
+    let (Some(start), Some(len)) = (word(0), word(4)) else {
+        return Vec::new();
+    };
+    let rows = entry.get(start as usize..).unwrap_or(&[]);
+    rows.as_chunks::<0x18>()
+        .0
+        .iter()
+        .take(len as usize / 0x18)
+        .map(|r| {
+            let f = |at: usize| f32::from_le_bytes(r[at..at + 4].try_into().unwrap());
+            let group = u32::from_le_bytes(r[0..4].try_into().unwrap());
+            PointLight {
+                at: [f(4), f(8), f(0xc)],
+                radius: f(0x10),
+                colour: std::array::from_fn(|i| r[0x14 + i] as f32 / 255.),
+                on: group < 64 && mask >> group & 1 != 0,
+            }
+        })
+        .collect()
+}
+
+/// FUN_140171850: the first light on whose radius holds `p` (game
+/// coordinates, y down) moves `base` toward its colour by the falloff.
+pub fn point_lit(base: [u8; 4], points: &[PointLight], p: [f32; 3]) -> [u8; 4] {
+    if points.is_empty() {
+        return base;
+    }
+    let clamp = |c: [f32; 4]| c.map(|v| v.clamp(0., 1.));
+    let mut c: [f32; 4] = base.map(|v| v as f32 / 255.);
+    for l in points.iter().filter(|l| l.on) {
+        let d = [l.at[0] - p[0], l.at[1] - p[1], l.at[2] - p[2]];
+        let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if dist > l.radius {
+            continue;
+        }
+        let d = dist / l.radius;
+        let f = (1. / (FALLOFF[1] * d + FALLOFF[0] + FALLOFF[2] * d * d)).clamp(0., 1.);
+        c = clamp(c.map(|v| v * (1. - f)));
+        let lit: [f32; 4] = l.colour.map(|v| v * f);
+        c = clamp(std::array::from_fn(|i| c[i] + lit[i]));
+        break;
+    }
+    clamp(c).map(|v| (v * 255.) as u8)
 }
 
 #[derive(Clone)]
@@ -79,7 +154,11 @@ impl AreaLight {
                 }
             }
         }
-        AreaLight { lights, polygons }
+        AreaLight {
+            lights,
+            polygons,
+            points: Vec::new(),
+        }
     }
 
     /// FUN_140173610: the light index at feet `at` (game coordinates, y
@@ -103,6 +182,19 @@ impl AreaLight {
             }
         }
         best.1
+    }
+
+    /// The map's point lights (BAR type 27, [`read_point_lights`]).
+    pub fn with_points(mut self, points: Vec<PointLight>) -> Self {
+        self.points = points;
+        self
+    }
+
+    /// FUN_140170c10's colour at feet `at` (game coordinates, y down): the
+    /// table entry under them, then the point lights at 100 above them.
+    pub fn colour_at(&self, at: [f32; 3]) -> [u8; 4] {
+        let base = self.colour(self.index_at(at));
+        point_lit(base, &self.points, [at[0], at[1] - QUERY_RISE, at[2]])
     }
 
     /// The table entry for a light index (entry 0 past the table).
@@ -170,7 +262,7 @@ fn light_actors(
     *ticks -= ticks.floor();
     for (entity, transform, mut lit, shadow) in &mut actors {
         let t = transform.translation();
-        let target = area.colour(area.index_at([t.x, -t.y, -t.z]));
+        let target = area.colour_at([t.x, -t.y, -t.z]);
         let colour = match lit.colour {
             None => target,
             Some(mut c) => {
