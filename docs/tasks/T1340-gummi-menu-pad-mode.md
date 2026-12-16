@@ -22,16 +22,30 @@
 ## Checks
 
 - cargo build --release -p main --locked: PASS.
-- A run pressing Triangle on mission select: NOT RUN.
+- A run pressing Triangle on mission select: PASS (2026-12-16, run `mx1`, below).
 - Compared with the installed game: NOT RUN.
 
 ## Uncertainty
 
 - The EX prompt's button glyph is not traced.
 
+## Run (2026-12-16)
+
+- Tour aid `KH2RW_GUMMI_PAD=<tick>:<World Map pad bits>,...` added: the bits go through `menu_pad` as a real
+  press does (`KH2RW_GUMMI_KEYS` keeps passing the menus' own bits).
+- Save: the run folder's `ships.sav` with every EX record's +0x1e set and the checksum resealed (`mkex.py`, private).
+- Run `mx1`: World Map at 5458,-5300 with `--decide`; decide at 450 (mission select), Triangle (0x400) at 520,
+  decide at 600 (ship select), L1 (0x200) at 680, R1 (0x100) at 760.
+  - 520: sound 997110 (0xf36f6, the EX toggle) and the EX plate on the mission banner (capture 560).
+  - 680: the page sound 997101 and Original Blueprints (page 0) turned to Special Models (page 1), the left tab's
+    page (capture 700). 760: back to Original Blueprints (capture 790), as table 0x1405b6c40 has it.
+- Ship select keeps mission select's help text ("Select a Mission Level to fly."): the help setter FUN_1402437b0 is
+  called only by mission select (0x1904, FUN_14024ed50, FUN_14024ee90) and the top menu's rows, so the exe keeps it
+  too.
+
 ## Verdict
 
-PASS at build level; NOT RUN in a run.
+PASS at build and unattended-run level; NOT RUN against the game.
 
 ## Next
 

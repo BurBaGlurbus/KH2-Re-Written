@@ -381,17 +381,23 @@ fn menu_pad(bits: u64) -> u64 {
 /// leave window (0x4ab0) first. [Not built] Ship select and the editor end
 /// the run as the route did before.
 pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
-    // [Tour aid] KH2RW_GUMMI_KEYS=<tick>:<pad bits>,...: pressed then.
-    let extra = visual::env::var("KH2RW_GUMMI_KEYS").map_or(0, |v| {
-        v.split(',')
-            .filter_map(|p| {
-                let (t, b) = p.split_once(':')?;
-                let b = b.trim().trim_start_matches("0x");
-                (t.trim().parse::<u64>().ok()? == wm.tick)
-                    .then(|| u64::from_str_radix(b, 16).ok())?
-            })
-            .fold(0, |a, b| a | b)
-    });
+    // [Tour aid] KH2RW_GUMMI_KEYS=<tick>:<pad bits>,...: the menus' own
+    // bits pressed then; KH2RW_GUMMI_PAD the same with the World Map pad's
+    // bits, which go through `menu_pad` as a real press does.
+    let aid = |name: &'static str| {
+        visual::env::var(name).map_or(0, |v| {
+            v.split(',')
+                .filter_map(|p| {
+                    let (t, b) = p.split_once(':')?;
+                    let b = b.trim().trim_start_matches("0x");
+                    (t.trim().parse::<u64>().ok()? == wm.tick)
+                        .then(|| u64::from_str_radix(b, 16).ok())?
+                })
+                .fold(0, |a, b| a | b)
+        })
+    };
+    let extra = aid("KH2RW_GUMMI_KEYS");
+    let raw = aid("KH2RW_GUMMI_PAD");
     let (pressed, repeat) = (wm.pad.pressed | extra, wm.pad.repeat | extra);
     // Back from a flight: its result panel first (battle phase 0xe on), or
     // after a destroyed ship the game-over list (mode 0x34).
@@ -638,8 +644,8 @@ pub(super) fn gummi_tick(wm: &mut WorldMap, ui: &UiRes) -> bool {
     let events = top.tick(
         &menu.layout,
         data,
-        menu_pad(wm.pad.pressed) | extra,
-        menu_pad(wm.pad.repeat) | extra,
+        menu_pad(wm.pad.pressed | raw) | extra,
+        menu_pad(wm.pad.repeat | raw) | extra,
     );
     // Its ids are bank × 1000 + entry, all se997's.
     for e in &events {
