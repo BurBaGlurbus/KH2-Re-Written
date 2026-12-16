@@ -129,6 +129,8 @@ impl LimitState {
 pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
     Some(match (table, index) {
         (1, 263) => player_set_exec_rc,
+        (1, 249) => status_set_prize_ratio,
+        (1, 297) => player_get_rc,
         (2, 47) => limit_motion_start,
         (2, 48) => limit_player,
         (2, 49) => limit_friend,
@@ -320,6 +322,26 @@ fn player_set_exec_rc(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) ->
         words: [command as u32, 0, 0, 0, 0, 0, 0, 0],
         vector: None,
     });
+    Ok(())
+}
+
+/// 1:249 FUN_1404308c0: the prize ratio's base (`DAT_142a11418`) takes the
+/// word as it is (a float), until FUN_1403abab0 sets 1.0 again.
+fn status_set_prize_ratio(
+    _: &mut Ctx<'_>,
+    _: &mut Memory<'_>,
+    args: &mut Args,
+) -> Result<(), Fault> {
+    crate::world::set_prize_ratio(args[0].value);
+    Ok(())
+}
+
+/// 1:297 FUN_14042ff10: the reaction command the object's controller
+/// shows (`*(obj+0xdd0)+0xb42`), 0 when none is shown. [I] Only Sora has
+/// that slot here, so any object the script names answers his.
+fn player_get_rc(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
+    ctx.sys_of_ai(m, args[0].value)?;
+    args[0] = Slot::int(i32::from(crate::world::shown_rc()));
     Ok(())
 }
 

@@ -371,15 +371,18 @@ pub fn receive<W: player::World>(
 
 /// The prize rates of Sora and the members on the field (FUN_1403aba40,
 /// FUN_1403dc170): each member's Jackpot, Lucky Lucky and Drive Converter
-/// count with Sora's. [I] A member stored by a Drive form is taken as
+/// count with Sora's. The Jackpot sum starts from the ratio a script set
+/// (`DAT_142a11418`, 1:249). [I] A member stored by a Drive form is taken as
 /// withdrawn (`+0x120 & 0x10080000`, FUN_1403ba720).
 pub fn prize_rates(
     sora: &player::abilities::Abilities,
     party: &[MemberRt],
 ) -> player::enemy_prizes::PartyRates {
-    player::enemy_prizes::PartyRates::of(
+    let mut rates = player::enemy_prizes::PartyRates::of(
         std::iter::once(sora).chain(party.iter().filter(|m| !m.stored).map(|m| &m.abilities)),
-    )
+    );
+    rates.jackpot += enemy::world::prize_ratio() - 1.;
+    rates
 }
 
 /// A heal on a member (`FUN_1403d2eb0` with a positive amount): a dead

@@ -1333,6 +1333,37 @@ pub fn set_place(place: Place) {
 /// copies the mission's here for the others' damage ([`battle_scale`]).
 static NO_GAMEOVER_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// `DAT_142a11418`, the prize ratio's base (f32 bits): 1.0 after
+/// FUN_1403abab0, set by `status_set_prize_ratio` (1:249).
+static PRIZE_RATIO: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+/// The reaction command Sora's slot shows (controller +0xb40's command,
+/// +0xb42), which `player_get_rc` (1:297) reads.
+static SHOWN_RC: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// FUN_1403aba40's base: the prize ratio a script set.
+pub fn prize_ratio() -> f32 {
+    f32::from_bits(PRIZE_RATIO.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// 1:249 FUN_1404308c0 stores the word as it is.
+pub fn set_prize_ratio(bits: u32) {
+    PRIZE_RATIO.store(bits, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// FUN_1403abab0's part for the prize ratio: back to 1.0.
+pub fn reset_prize_ratio() {
+    set_prize_ratio(0x3f80_0000);
+}
+
+/// The host's shown reaction command, each tick.
+pub fn set_shown_rc(command: u16) {
+    SHOWN_RC.store(u32::from(command), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn shown_rc() -> u16 {
+    SHOWN_RC.load(std::sync::atomic::Ordering::Relaxed) as u16
+}
+
 pub fn set_no_gameover(on: bool) {
     NO_GAMEOVER_ON.store(on, std::sync::atomic::Ordering::Relaxed);
 }

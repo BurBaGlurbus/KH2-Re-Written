@@ -966,6 +966,8 @@ pub fn tick(
             ..Default::default()
         },
     );
+    // `player_get_rc` (1:297) reads the shown command.
+    enemy::world::set_shown_rc(state.slot.shown.command);
     state.points = inputs
         .shapes
         .iter()
