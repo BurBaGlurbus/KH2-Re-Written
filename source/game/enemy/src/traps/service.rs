@@ -109,6 +109,7 @@ pub fn lookup(table: u16, index: u16) -> Option<TrapFn> {
         (1, 118) => command_cage_off,
         (1, 268) => action_lightcycle,
         (6, 62) => carpet_idle,
+        (1, 226) => scatter_prize_mu,
         (1, 278) => scatter_prize,
         (1, 279) => prize_appear_tr,
         (1, 363) => prize_appear_xaldin,
@@ -384,6 +385,9 @@ forward_traps! {
     // FUN_14042a9d0: every one not taken yet flies into the object
     // (FUN_140413650 mode 0). The host keeps the pool.
     scatter_prize = "obj_scatter_prize_tr", Some(0), None, None;
+    // 1:226 FUN_14042c990 -> FUN_140414220: `PRIZE_MU`'s prizes worth the
+    // float `args[1]` at the object (FUN_1403b5cb0). The host keeps the pool.
+    scatter_prize_mu = "obj_scatter_prize_mu", Some(0), None, None;
     prize_appear_tr = "prize_appear_tr", None, None, Some(0);
     // 1:363 FUN_140431610 (a NaN word read as 0) -> FUN_14042ad40: `args[1]`
     // of `PRIZE_M_EX350_03`'s prizes (DAT_142af8b90) at the vector.

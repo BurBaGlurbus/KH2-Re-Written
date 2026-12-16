@@ -825,6 +825,22 @@ fn actor_aim_and_prizes(
                     "model":format!("{model:?}"),"count":count,"at":at}),
             );
         }
+        // `PRIZE_MU`'s, only while the room holds one (FUN_140414220 tests
+        // DAT_142aea388).
+        for (value, at) in std::mem::take(&mut a.mulan_prizes) {
+            let n = if super::struggle_orbs::mulan_prize() {
+                super::struggle_orbs::mulan_spawn(struggle_orbs, value, at, &mut || {
+                    rt.rng.range(0., 1.)
+                })
+            } else {
+                0
+            };
+            event(
+                log,
+                serde_json::json!({"event":"mulan_prizes","tick":tick,"actor":actor.id,
+                    "value":value,"count":n,"at":at}),
+            );
+        }
         let own = a.position();
         for to in std::mem::take(&mut a.tr_take_all) {
             use super::struggle_orbs::Taker;

@@ -2434,6 +2434,23 @@ pub fn mission_tick(
             script.menu_flags_mut().clone_from(words);
         }
         let calls = script.mission_tick(&game.world, player, &mut rng);
+        // Its 1:226 calls (MU01_MS102's OBJ_DAMAGE on a struck enemy):
+        // `PRIZE_MU`'s prizes, only while the room holds one (FUN_140414220
+        // tests DAT_142aea388).
+        for (value, at) in std::mem::take(&mut script.mulan_prizes) {
+            let n = if super::struggle_orbs::mulan_prize() {
+                super::struggle_orbs::mulan_spawn(
+                    &mut game.battle_rules.struggle_orbs,
+                    value,
+                    at,
+                    &mut || rng.range(0., 1.),
+                )
+            } else {
+                0
+            };
+            game.event(serde_json::json!({"event":"mulan_prizes","tick":tick,
+                "value":value,"count":n,"at":at}));
+        }
         if let (Some(before), Some(a)) = (menu_before, area.as_deref_mut()) {
             let after = script.menu_flags_mut().clone();
             for bit in 0..(before.len() * 32) as u32 {

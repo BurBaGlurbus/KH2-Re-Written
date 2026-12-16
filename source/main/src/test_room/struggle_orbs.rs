@@ -30,6 +30,12 @@
 //! FUN_140414600) adds its group's points (0x1405d0478: 10 for group 0, 1
 //! for group 1) to the mission's count 0 (FUN_1403fb2b0), the count
 //! HE00_MS104A/B fill to clear.
+//!
+//! The Land of Dragons' prizes (`PRIZE_MU`, objentry 0x5c4, class 4, placed
+//! in the morale missions' sets) are made by `obj_scatter_prize_mu` (1:226 ->
+//! FUN_140414220): a value split over three groups, the largest first. Each
+//! one Sora takes (slot 44, FUN_140414170 -> FUN_1403dc650) adds its group's
+//! worth to the mission's gauge 0 (FUN_1403fb3a0), the morale gauge.
 use super::room_area::RoomWorld;
 use super::room_state::Game;
 use super::{enemy_gallery, enemy_script};
@@ -75,6 +81,17 @@ const HE_POINTS: [i32; 2] = [10, 1];
 /// 0x1405d098e: the group of each drop kind's `PRIZE_HE`.
 const HE_GROUP: [u8; 9] = [0, 0, 1, 0, 0, 1, 1, 1, 1];
 
+/// Templates 0x1405cfee8 (`PRIZE_MU`'s): groups 0..2, each with its centre's
+/// height. Their sounds are the Struggle's. FUN_1403dc950 leaves
+/// FUN_140412d40's life (900 ticks).
+pub const PRIZE_MU: u32 = 0x5c4;
+const MU_CENTRE: [f32; 3] = [40.3, 27.9, 18.6];
+const MU_LIFE: f32 = 900.;
+/// 0x1405cff18: a group's worth (what a taken one adds to the gauge).
+const MU_WORTH: [f32; 3] = [2., 0.5, 0.1];
+/// 0x1405d0448: the share of the value each group is made from.
+const MU_SHARE: [f32; 3] = [0.9, 0.9, 1.];
+
 /// The model an orb is drawn from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OrbModel {
@@ -88,6 +105,8 @@ pub enum OrbModel {
     Mushroom,
     /// `obj/PRIZE_HE.mdlx`: a prize of Phil's training.
     Hercules,
+    /// `obj/PRIZE_MU.mdlx`: a Land of Dragons morale prize.
+    Mulan,
 }
 
 impl OrbModel {
@@ -98,6 +117,7 @@ impl OrbModel {
             OrbModel::Tron => Some((TRON_CENTRE, TRON_LIFE)),
             OrbModel::Mushroom => Some((MUSHROOM_CENTRE, MUSHROOM_LIFE)),
             OrbModel::Hercules => Some((HE_CENTRE[0], HE_LIFE)),
+            OrbModel::Mulan => Some((MU_CENTRE[0], MU_LIFE)),
             _ => None,
         }
     }
@@ -132,6 +152,7 @@ impl StruggleOrb {
             OrbModel::Tron => TRON_CENTRE,
             OrbModel::Mushroom => MUSHROOM_CENTRE,
             OrbModel::Hercules => HE_CENTRE[usize::from(self.template.min(1))],
+            OrbModel::Mulan => MU_CENTRE[usize::from(self.template.min(2))],
         }
     }
 }
@@ -161,16 +182,52 @@ pub fn hercules_spawn(
     n
 }
 
+/// FUN_140414220's prizes for `value` at `at`: for each group, largest
+/// first, `trunc(value * share / worth)` prizes, each with FUN_1403dc950's
+/// random velocity; what they are worth is taken off the value.
+pub fn mulan_spawn(
+    orbs: &mut Vec<StruggleOrb>,
+    mut value: f32,
+    at: [f32; 3],
+    random: &mut impl FnMut() -> f32,
+) -> u32 {
+    let mut n = 0;
+    for (template, (&worth, &share)) in MU_WORTH.iter().zip(&MU_SHARE).enumerate() {
+        let count = ((value * share) / worth) as i32;
+        for _ in 0..count.clamp(0, 64) {
+            let r = [random(), random(), random()];
+            orbs.push(StruggleOrb {
+                orb: Orb::spawn(0, at, r),
+                template: template as u8,
+                model: OrbModel::Mulan,
+                taker: None,
+            });
+            n += 1;
+        }
+        value -= count as f32 * worth;
+    }
+    n
+}
+
 static HE_PRIZE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static MU_PRIZE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// [Host] Whether the room's sets hold a `PRIZE_HE` (FUN_1404146a0 keeps
-/// the one made in DAT_142aea3d0), noted when a place is entered.
+/// the one made in DAT_142aea3d0) or a `PRIZE_MU` (FUN_1404141c0,
+/// DAT_142aea388), noted when a place is entered.
 pub fn note_hercules_prize(area: &::area::Area) {
-    let here = area
-        .objects
-        .iter()
-        .any(|o| o.point.entities.iter().any(|e| e.object == PRIZE_HE));
-    HE_PRIZE.store(here, std::sync::atomic::Ordering::Relaxed);
+    let holds = |id: u32| {
+        area.objects
+            .iter()
+            .any(|o| o.point.entities.iter().any(|e| e.object == id))
+    };
+    HE_PRIZE.store(holds(PRIZE_HE), std::sync::atomic::Ordering::Relaxed);
+    MU_PRIZE.store(holds(PRIZE_MU), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether `obj_scatter_prize_mu` makes prizes here.
+pub fn mulan_prize() -> bool {
+    MU_PRIZE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Whether drops make `PRIZE_HE` prizes here.
@@ -328,6 +385,8 @@ struct Ticked {
     mushroom_taken: u32,
     /// `PRIZE_HE` points taken (each prize's group's).
     hercules_points: i32,
+    /// `PRIZE_MU` worth taken (each prize's group's).
+    mulan_worth: f32,
 }
 
 /// One tick of a pool prize (FUN_140413240): it falls and bounces
@@ -380,6 +439,7 @@ fn pool_tick(
             OrbModel::Hercules => {
                 out.hercules_points += HE_POINTS[usize::from(s.template.min(1))];
             }
+            OrbModel::Mulan => out.mulan_worth += MU_WORTH[usize::from(s.template.min(2))],
             _ => out.mushroom_taken += 1,
         }
     }
@@ -414,6 +474,7 @@ fn tick_orbs(
             out.tron_taken += o.tron_taken;
             out.mushroom_taken += o.mushroom_taken;
             out.hercules_points += o.hercules_points;
+            out.mulan_worth += o.mulan_worth;
             return keep;
         }
         // FUN_14040ff50 → FUN_140413650 mode 0: a taken orb flies into its
@@ -554,6 +615,20 @@ pub fn step(game: &mut Game, actors: &[enemy_gallery::GalleryActor], tick: u64) 
             serde_json::json!({"event":"hercules_prizes_taken","tick":tick,
             "points":out.hercules_points,"mission_count":count}),
         );
+    }
+    // FUN_140414170 -> FUN_1403dc650 -> FUN_1403fb3a0(worth, 0): while the
+    // mission runs, its gauge 0 gains each prize's group's worth.
+    if out.mulan_worth > 0. {
+        let gauge = enemy_script::fighters_teamwork()
+            .lock()
+            .ok()
+            .and_then(|mut t| {
+                let g = t.gauge(0).filter(|_| t.life.running())?;
+                t.set_gauge(0, g.value + out.mulan_worth);
+                t.gauge(0).map(|g| g.value)
+            });
+        game.event(serde_json::json!({"event":"mulan_prizes_taken","tick":tick,
+            "worth":out.mulan_worth,"gauge":gauge}));
     }
     for side in taken {
         game.event(serde_json::json!({"event":"struggle_orb_taken","tick":tick,"side":side}));

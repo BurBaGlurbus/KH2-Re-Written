@@ -145,6 +145,8 @@ pub struct FormSources {
     pub prize_mushroom_pax: Option<Arc<data::object_effect::Pax>>,
     /// `obj/PRIZE_HE.mdlx`'s: Phil's training prizes (objentry 0x5f3).
     pub prize_he_pax: Option<Arc<data::object_effect::Pax>>,
+    /// `obj/PRIZE_MU.mdlx`'s: the Land of Dragons' morale prizes (0x5c4).
+    pub prize_mu_pax: Option<Arc<data::object_effect::Pax>>,
     /// Lion Sora's dash numbers: his PRTY record (objentry +0x4e) and the
     /// SSTM fields ACTION_LKDASH reads.
     pub lion: Option<player::lion::Tuning>,
@@ -381,6 +383,7 @@ impl FormSources {
             prize_tr_pax: None,
             prize_mushroom_pax: None,
             prize_he_pax: None,
+            prize_mu_pax: None,
             revert_label: Vec::new(),
             lion,
             lion_start,

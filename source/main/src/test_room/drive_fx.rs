@@ -421,6 +421,8 @@ pub struct DriveFx {
     prize_mushroom: Option<Option<(Arc<Dpd>, ::effect::prize::Prize)>>,
     /// `obj/PRIZE_HE.mdlx`'s, for Phil's training prizes, taken the same way.
     prize_he: Option<Option<(Arc<Dpd>, ::effect::prize::Prize)>>,
+    /// `obj/PRIZE_MU.mdlx`'s, for the Land of Dragons' morale prizes.
+    prize_mu: Option<Option<(Arc<Dpd>, ::effect::prize::Prize)>>,
     running: Vec<Running>,
     rng: Rng,
     models: HashMap<(usize, i16), Option<ParsedModel>>,
@@ -1518,6 +1520,7 @@ fn prize_points(
         OrbModel::Tron,
         OrbModel::Mushroom,
         OrbModel::Hercules,
+        OrbModel::Mulan,
     ] {
         let out = game
             .battle_rules
@@ -1528,6 +1531,7 @@ fn prize_points(
             OrbModel::Tron => fx.prize_tr.is_some(),
             OrbModel::Mushroom => fx.prize_mushroom.is_some(),
             OrbModel::Hercules => fx.prize_he.is_some(),
+            OrbModel::Mulan => fx.prize_mu.is_some(),
             _ => fx.prize_colosseum.is_some(),
         };
         if !out || taken {
@@ -1540,6 +1544,7 @@ fn prize_points(
                 OrbModel::Tron => d.src.prize_tr_pax.clone(),
                 OrbModel::Mushroom => d.src.prize_mushroom_pax.clone(),
                 OrbModel::Hercules => d.src.prize_he_pax.clone(),
+                OrbModel::Mulan => d.src.prize_mu_pax.clone(),
                 _ => d.src.prize_colosseum_pax.clone(),
             })
             .and_then(prize_sprites);
@@ -1553,6 +1558,7 @@ fn prize_points(
             OrbModel::Tron => fx.prize_tr = Some(sprites),
             OrbModel::Mushroom => fx.prize_mushroom = Some(sprites),
             OrbModel::Hercules => fx.prize_he = Some(sprites),
+            OrbModel::Mulan => fx.prize_mu = Some(sprites),
             _ => fx.prize_colosseum = Some(sprites),
         }
         let tick = game.tick;
@@ -1560,6 +1566,7 @@ fn prize_points(
             OrbModel::Tron => "tron_prize_model",
             OrbModel::Mushroom => "mushroom_prize_model",
             OrbModel::Hercules => "hercules_prize_model",
+            OrbModel::Mulan => "mulan_prize_model",
             _ => "colosseum_prize_model",
         };
         game.event(serde_json::json!({"event":event,"tick":tick,
@@ -1574,6 +1581,7 @@ fn prize_points(
         OrbModel::Tron,
         OrbModel::Mushroom,
         OrbModel::Hercules,
+        OrbModel::Mulan,
     ] {
         let sprites = match model {
             OrbModel::Struggle => fx.prize_tt.as_ref(),
@@ -1581,6 +1589,7 @@ fn prize_points(
             OrbModel::Tron => fx.prize_tr.as_ref().and_then(Option::as_ref),
             OrbModel::Mushroom => fx.prize_mushroom.as_ref().and_then(Option::as_ref),
             OrbModel::Hercules => fx.prize_he.as_ref().and_then(Option::as_ref),
+            OrbModel::Mulan => fx.prize_mu.as_ref().and_then(Option::as_ref),
         };
         let Some((dpd, prize)) = sprites else {
             continue;
@@ -1613,6 +1622,7 @@ fn prize_points(
                     OrbModel::Tron => "tron_prizes_drawn",
                     OrbModel::Mushroom => "mushroom_prizes_drawn",
                     OrbModel::Hercules => "hercules_prizes_drawn",
+                    OrbModel::Mulan => "mulan_prizes_drawn",
                 };
                 game.event(serde_json::json!({"event":event,"tick":tick,"quads":n}));
             }

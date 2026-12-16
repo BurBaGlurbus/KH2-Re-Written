@@ -1040,6 +1040,8 @@ pub struct ScriptBrain {
     /// `obj_scatter_prize_tr` (1:278), `prize_appear_tr` (1:279) and
     /// `prize_appear_xaldin` (1:363): whose pool, how many, and where.
     pub pool_prizes: Vec<(OrbModel, u32, Vec3)>,
+    /// `obj_scatter_prize_mu` (1:226): what the prizes are worth, and where.
+    pub mulan_prizes: Vec<(f32, Vec3)>,
     /// `prize_get_all_tr` (1:327): the prizes lying out fly into this
     /// object (`None`: the caller itself), or to where another one stood.
     pub tr_take_all: Vec<Option<Vec3>>,
@@ -1624,6 +1626,7 @@ impl ScriptBrain {
         player: Vec3,
         rng: &mut ScriptRandom,
     ) -> Vec<enemy::world::MissionCall> {
+        self.player = player;
         self.world.rng.0 = rng.0;
         let env = BrainEnv {
             own_collider: self.collider,
@@ -1675,6 +1678,7 @@ impl ScriptBrain {
             prizes: Vec::new(),
             prize_orbs: Vec::new(),
             pool_prizes: Vec::new(),
+            mulan_prizes: Vec::new(),
             tr_take_all: Vec::new(),
             bg_belt: None,
             bg_uv_speed: None,
@@ -2681,6 +2685,17 @@ impl ScriptBrain {
                         self.pool_prizes.push((OrbModel::Tron, words[1], at));
                     }
                 }
+                // `PRIZE_MU`'s prizes worth `args[2]` at the object.
+                Event::Service {
+                    name: "obj_scatter_prize_mu",
+                    object: Some(object),
+                    words,
+                    ..
+                } => {
+                    if let Some(at) = self.object_position(object) {
+                        self.mulan_prizes.push((f32::from_bits(words[1]), at));
+                    }
+                }
                 Event::Service {
                     name: name @ ("prize_appear_tr" | "prize_appear_xaldin"),
                     words,
@@ -3225,6 +3240,10 @@ impl ScriptBrain {
     fn object_position(&self, id: u32) -> Option<Vec3> {
         if id == self.object.id {
             return Some(self.object.sys.position);
+        }
+        // Sora's stand-in follows the host's player.
+        if id == PLAYER_OBJECT {
+            return Some(self.player);
         }
         let o = self.world.objects.get(id as usize)?.as_deref()?;
         Some(o.sys.position)

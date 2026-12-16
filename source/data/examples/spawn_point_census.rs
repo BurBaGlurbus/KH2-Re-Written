@@ -1,5 +1,6 @@
 //! Research tool: every installed area's battle-zone points (kind 6) and its
-//! entities of objentry type 0x10 (`MINIGAME`), for #217.
+//! entities of objentry type 0x10 (`MINIGAME`), for #217, and of type 22
+//! (prize objects).
 //!
 //! A kind-6 point prints each zone's u16 +0x2c (only 1 is tested) and its
 //! entities' spawn types. A type-0x10 entity prints its object id, the
@@ -80,6 +81,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         let Some(o) = objects.iter().find(|o| o.object_id == en.object) else {
                             continue;
                         };
+                        // Prize objects (type 22): which rooms hold the pools
+                        // (`PRIZE_MU`, `PRIZE_HE` ...) their spawners need.
+                        if o.object_type == 22 {
+                            println!(
+                                "{world}{n:02} {name} prize point {} obj {:#x} {} sub {}",
+                                p.id,
+                                en.object,
+                                String::from_utf8_lossy(&o.model_name).trim_end_matches('\0'),
+                                o.sub_type
+                            );
+                        }
                         if o.object_type == 0x10 {
                             println!(
                                 "{world}{n:02} {name} minigame point {} kind {} obj {:#x} {} sub {} spawn {} made {}",

@@ -1439,7 +1439,8 @@ pub fn load(
             drive_room::file_pax(&mut library, "obj/PRIZE_M_EX350_03.mdlx"),
             drive_room::file_pax(&mut library, "obj/PRIZE_HE.mdlx"),
         ),
-        Err(_) => (None, None, None, None, None, None, None, None, None),
+        prize_mu_pax,
+        Err(_) => (None, None, None, None, None, None, None, None, None, None),
     };
     let system_pax = config
         .effects
@@ -1449,6 +1450,7 @@ pub fn load(
     // The party limits' files: Sora's motions join his kit, the friends'
     // their motion tables.
     timer.mark("effects");
+            drive_room::file_pax(&mut library, "obj/PRIZE_MU.mdlx"),
     let mut limit_source = limits_job
         .and_then(|job| job.join().expect("party limits thread"))
         .unwrap_or_default();
@@ -1590,6 +1592,7 @@ pub fn load(
                 source,
                 &menu.messages.index,
                 menu.messages.ordinal,
+        f.prize_mu_pax = prize_mu_pax.map(Arc::new);
                 menu.messages.name_hash,
                 ids,
             )
