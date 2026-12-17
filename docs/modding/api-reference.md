@@ -913,10 +913,10 @@ What a mod that plays with others asks of the game as a whole.
 | `travel_world_map() -> i32` | from a field to the world map, as a world point's World Map; 0 |
 | `debug_menu_allow(on)` | whether F3 opens the debug menu; an open one shuts when it is locked. Back to allowed when the mods stop |
 
-| `area_entrance() -> i32` | the entrance the field came in by (the third number `travel` takes); `-2` off the field — 1.7 |
+| `area_entrance() -> i32` | the field's place, read together: world × 65536 + area × 256 + the entrance it came in by (the third number `travel` takes); `-2` off the field — 1.7 |
 
 SDK: `session::title_continue()`, `session::travel(world, area, entrance)`,
-`session::travel_world_map()`, `session::allow_debug_menu(on)`, `session::entrance()`.
+`session::travel_world_map()`, `session::allow_debug_menu(on)`, `session::entrance()`, `session::place()` (world, area, entrance).
 
 ---
 

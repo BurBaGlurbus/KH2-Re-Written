@@ -74,6 +74,11 @@ pub struct ItemRt {
 }
 
 impl ItemRt {
+    /// The slot being used, from the command to its use trigger.
+    pub fn using(&self) -> Option<usize> {
+        self.using
+    }
+
     /// FUN_1403c4d50 + FUN_1403c3f00 for Sora: a consumable takes the first
     /// empty item slot whose auto-reload item is empty or the same; anything
     /// else counts in the stock, up to 99. False when nothing was added.

@@ -395,16 +395,24 @@ impl Player {
 
     /// A Sora shown from another game's states (no tick of his own here):
     /// his cast releases at the frames he is shown at, `from` up to the
-    /// frame he stands at now, and ends once he shows another motion.
+    /// frame he stands at now, and ends once he shows another motion; his
+    /// item use fires at its frame trigger as his tick fires it.
     /// [rewrite design: the original has one Sora]
-    pub fn follow_cast(&mut self, clips: &Clips, from: u32) {
+    pub fn follow_shown(&mut self, clips: &Clips, from: u32) {
+        let from = from.max(self.frame.saturating_sub(30));
         match self.action {
             Action::Cast(i) | Action::AirCast(i) if self.cast.is_some() => {
-                for frame in from.max(self.frame.saturating_sub(30))..=self.frame {
+                for frame in from..=self.frame {
                     self.release_if_due_at(clips, i, frame);
                 }
             }
             _ => self.cast = None,
+        }
+        if self.action == Action::Item
+            && let Some(at) = clips.item.as_ref().and_then(|c| c.item_use)
+            && (from..=self.frame).contains(&at)
+        {
+            self.item_fired = true;
         }
     }
 

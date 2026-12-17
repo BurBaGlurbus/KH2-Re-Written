@@ -2284,7 +2284,11 @@ fn players(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             .filter(|s| (1..SLOTS as u8).contains(s))
     };
     linker.func_wrap(m, "area_entrance", |_c: C<'_>| {
-        crate::session::here().map_or(ERR_NONE, |(_, _, e)| i32::from(e))
+        // World, area and entrance together, so a mod never pairs a new
+        // area with the last one's entrance.
+        crate::session::here().map_or(ERR_NONE, |(w, a, e)| {
+            i32::from(w) << 16 | i32::from(a) << 8 | i32::from(e)
+        })
     })?;
     linker.func_wrap(
         m,

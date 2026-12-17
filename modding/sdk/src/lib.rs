@@ -2250,7 +2250,14 @@ pub mod session {
     /// The entrance the field came in by (None off the field). Host API
     /// 1.7.
     pub fn entrance() -> Option<u8> {
-        u8::try_from(crate::sys::area_entrance()).ok()
+        place().map(|(_, _, e)| e)
+    }
+
+    /// The field's world, area and the entrance it came in by, read
+    /// together (1.7); `None` off the field.
+    pub fn place() -> Option<(u8, u8, u8)> {
+        let n = crate::sys::area_entrance();
+        (n >= 0).then(|| ((n >> 16) as u8, (n >> 8) as u8, n as u8))
     }
 }
 

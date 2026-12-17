@@ -8,9 +8,9 @@
 //! and `present`, with the GPU skinning this room has since. Each game
 //! simulates only its own Sora: the others stand, move, swing and change
 //! forms as their games say, and this Sora walks into them as into a body.
-//! Their spells start here when their games say they cast, and fly on
-//! their own magic as KHC's rivals' do (`rival_play.rs` `tick`), released
-//! at the frames they are shown at.
+//! Their spells and items start here when their games say they cast or
+//! use one, and run on their own magic and items as KHC's rivals' do
+//! (`rival_play.rs` `tick`), released at the frames they are shown at.
 //! [rewrite design: the original has no multiplayer]
 
 use super::extension::RoomSet;
@@ -19,7 +19,7 @@ use super::rival::{Control, Rival};
 use super::room_area::{AreaRes, SceneRoot};
 use super::room_spawn::{spawn_model, spawn_skinned_model};
 use super::room_state::{Game, SoraPart, SoraRoot, WeaponPart, WeaponRoot};
-use super::{FogMaterial, drive_room, magic_room, rival};
+use super::{FogMaterial, drive_fx, drive_room, item_room, magic_room, rival};
 use bevy::prelude::*;
 use code_mods::players::{self, Ask, Shown};
 use player::{Action, Player, combat, magic};
@@ -40,7 +40,7 @@ const KEPT: usize = 32;
 /// kit has none).
 const BODY: f32 = 40.;
 /// The state's bytes' first byte: their version.
-const FORMAT: u8 = 2;
+const FORMAT: u8 = 3;
 /// How long a state carries a cast after it started (sender's ticks).
 const CASTS_KEPT: u64 = 30;
 /// Item slots a state carries (KHC `MAX_ITEM_SLOTS`).
@@ -68,6 +68,8 @@ pub struct State {
     pub items: Vec<u16>,
     /// The spells he began lately: (ticks before this state, magic type).
     pub casts: Vec<(u8, u8)>,
+    /// The items he began to use lately: (ticks before this state, slot).
+    pub uses: Vec<(u8, u8)>,
 }
 
 /// KHC `duel_wire::action_code`.
@@ -187,11 +189,13 @@ impl State {
         for &id in items {
             u16(&mut w, id);
         }
-        let casts = &self.casts[..self.casts.len().min(8)];
-        w.push(casts.len() as u8);
-        for &(age, magic) in casts {
-            w.push(age);
-            w.push(magic);
+        for list in [&self.casts, &self.uses] {
+            let list = &list[..list.len().min(8)];
+            w.push(list.len() as u8);
+            for &(age, what) in list {
+                w.push(age);
+                w.push(what);
+            }
         }
         w
     }
@@ -221,11 +225,12 @@ impl State {
         for _ in 0..count {
             items.push(r.u16()?);
         }
-        let count = usize::from(r.u8()?).min(8);
-        let mut casts = Vec::with_capacity(count);
-        for _ in 0..count {
-            casts.push((r.u8()?, r.u8()?));
-        }
+        let mut pairs = || -> Option<Vec<(u8, u8)>> {
+            let count = usize::from(r.u8()?).min(8);
+            (0..count).map(|_| Some((r.u8()?, r.u8()?))).collect()
+        };
+        let casts = pairs()?;
+        let uses = pairs()?;
         position.iter().all(|v| v.is_finite()).then_some(State {
             position,
             yaw,
@@ -242,6 +247,7 @@ impl State {
             form,
             items,
             casts,
+            uses,
         })
     }
 }
@@ -274,8 +280,16 @@ impl Reader<'_> {
 }
 
 /// The room's own Sora as a state (KHC `duel_sync::state_of`), with the
-/// casts `casts` holds (game tick, magic type).
-pub fn state_of(game: &Game, casts: &VecDeque<(u64, u8)>) -> State {
+/// casts and item uses `begun` holds (game tick, item use, magic type or
+/// slot).
+pub fn state_of(game: &Game, begun: &VecDeque<(u64, bool, u8)>) -> State {
+    let lately = |item: bool| -> Vec<(u8, u8)> {
+        begun
+            .iter()
+            .filter(|(t, i, _)| *i == item && game.tick.saturating_sub(*t) <= CASTS_KEPT)
+            .map(|&(t, _, what)| (game.tick.saturating_sub(t) as u8, what))
+            .collect()
+    };
     let (player, vitals) = (&game.sora.player, &game.sora.vitals);
     State {
         position: player.position,
@@ -304,11 +318,8 @@ pub fn state_of(game: &Game, casts: &VecDeque<(u64, u8)>) -> State {
             .as_ref()
             .map(|i| i.slots.clone())
             .unwrap_or_default(),
-        casts: casts
-            .iter()
-            .filter(|(t, _)| game.tick.saturating_sub(*t) <= CASTS_KEPT)
-            .map(|&(t, m)| (game.tick.saturating_sub(t) as u8, m))
-            .collect(),
+        casts: lately(false),
+        uses: lately(true),
     }
 }
 
@@ -391,7 +402,8 @@ struct Remote {
     shown: Option<(u64, State)>,
     velocity: Option<[f32; 3]>,
     play: Option<f64>,
-    /// His casts begun here, by his tick.
+    /// His casts and item uses begun here, by his tick (doubled, plus 1
+    /// for an item).
     cast: BTreeSet<u64>,
     /// The action and frame he was shown at last tick.
     last: Option<(Action, u32)>,
@@ -401,9 +413,9 @@ struct Remote {
 #[derive(Resource, Default)]
 pub struct OtherPlayers {
     remotes: BTreeMap<u8, Remote>,
-    /// This Sora's casts lately (game tick, magic type) and the serial of
-    /// the last one seen.
-    casts: VecDeque<(u64, u8)>,
+    /// This Sora's casts and item uses lately (game tick, item use, magic
+    /// type or slot) and the serial of the last cast seen.
+    begun: VecDeque<(u64, bool, u8)>,
     cast_serial: Option<u64>,
 }
 
@@ -538,10 +550,12 @@ pub fn take(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>, area: Opti
                 break;
             }
             let (t, s) = remote.states.pop_first().expect("first entry");
-            for &(age, magic) in &s.casts {
-                let at = t.saturating_sub(u64::from(age));
-                if remote.cast.insert(at) {
-                    begin.push(magic);
+            for (item, list) in [(false, &s.casts), (true, &s.uses)] {
+                for &(age, what) in list {
+                    let at = t.saturating_sub(u64::from(age)) << 1 | u64::from(item);
+                    if remote.cast.insert(at) {
+                        begin.push((item, what));
+                    }
                 }
             }
             remote.velocity = remote.shown.as_ref().map(|(ft, f)| {
@@ -559,8 +573,12 @@ pub fn take(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>, area: Opti
         while remote.cast.len() > 16 {
             remote.cast.pop_first();
         }
-        for magic in begin {
-            cast(game, slot, magic);
+        for (item, what) in begin {
+            if item {
+                use_item(game, slot, what);
+            } else {
+                cast(game, slot, what);
+            }
         }
         let next = remote.states.first_key_value().map(|(t, s)| (*t, s));
         let (at, yaw, frame) = glided((t, &s), next, remote.velocity, play);
@@ -625,17 +643,36 @@ fn cast(game: &mut Game, slot: u8, magic: u8) {
     });
 }
 
-/// His spells' tick: releases at the frames he is shown at, then the
-/// spells in flight move and show.
-fn spells(game: &mut Game, slot: u8, from: u32) {
+/// His game says he began to use the item in his slot `slot`: his item
+/// command runs here on his own items (the slots his state shows).
+fn use_item(game: &mut Game, slot: u8, item_slot: u8) {
     let tick = game.tick;
     as_rival(game, slot, |game| {
-        if game.magic.is_none() {
-            return;
-        }
-        game.sora.player.follow_cast(&game.clips, from);
-        magic_room::tick(game, tick);
+        item_room::request(game, usize::from(item_slot), tick);
+        let ok = game.items.as_ref().and_then(|i| i.using()).is_some();
+        game.event(serde_json::json!({"event":"other_player_item","tick":tick,
+            "slot":slot,"item_slot":item_slot,"ok":ok}));
     });
+}
+
+/// His spells' and items' tick: releases and the item trigger at the
+/// frames he is shown at, then the spells in flight move and show, and his
+/// item's sparkle starts on him.
+fn spells(game: &mut Game, slot: u8, from: u32) {
+    let tick = game.tick;
+    let queued = game.fx_state.fx_queue.len();
+    as_rival(game, slot, |game| {
+        game.sora.player.follow_shown(&game.clips, from);
+        if game.magic.is_some() {
+            magic_room::tick(game, tick);
+        }
+        item_room::tick(game, tick);
+    });
+    // His item's effects start on his object (the hand point this game
+    // knows is its own Sora's).
+    for p in &mut game.fx_state.fx_queue[queued..] {
+        p.anchor = drive_fx::Anchor::Rival(slot);
+    }
 }
 
 /// After this Sora moved: he is kept out of the others' bodies, and his
@@ -678,17 +715,29 @@ pub fn after_move(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>) {
         && others.cast_serial != Some(serial)
     {
         others.cast_serial = Some(serial);
-        others.casts.push_back((game.tick, magic));
+        others.begun.push_back((game.tick, false, magic));
+    }
+    // An item command taken this tick (its motion began on the tick just
+    // run).
+    if game.sora.player.action == Action::Item
+        && game.hit_state.action_started + 1 == game.tick
+        && let Some(slot) = game.items.as_ref().and_then(|i| i.using())
+        && !others
+            .begun
+            .iter()
+            .any(|&(t, item, _)| item && t == game.tick)
+    {
+        others.begun.push_back((game.tick, true, slot as u8));
     }
     let tick = game.tick;
     while others
-        .casts
+        .begun
         .front()
-        .is_some_and(|(t, _)| tick.saturating_sub(*t) > CASTS_KEPT || *t > tick)
+        .is_some_and(|(t, ..)| tick.saturating_sub(*t) > CASTS_KEPT || *t > tick)
     {
-        others.casts.pop_front();
+        others.begun.pop_front();
     }
-    players::set_mine(Some(state_of(game, &others.casts).encode()));
+    players::set_mine(Some(state_of(game, &others.begun).encode()));
 }
 
 #[derive(Component)]
@@ -1197,6 +1246,7 @@ mod tests {
             form: 2,
             items: vec![1, 0, 2],
             casts: vec![(3, 1), (0, 2)],
+            uses: vec![(5, 0)],
         }
     }
 
