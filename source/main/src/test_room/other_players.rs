@@ -16,10 +16,13 @@
 use super::extension::RoomSet;
 use super::fighter::{Fighter, Vitals};
 use super::rival::{Control, Rival};
-use super::room_area::{AreaRes, SceneRoot};
+use super::room_area::{AreaRes, RoomWorld, SceneRoot};
 use super::room_spawn::{spawn_model, spawn_skinned_model};
+
 use super::room_state::{Game, SoraPart, SoraRoot, WeaponPart, WeaponRoot};
-use super::{FogMaterial, drive_fx, drive_room, item_room, magic_room, rival};
+use super::{
+    FogMaterial, drive_fx, drive_room, item_room, magic_room, rival, room_effects, room_sound,
+};
 use bevy::prelude::*;
 use code_mods::players::{self, Ask, Shown};
 use player::{Action, Player, combat, magic};
@@ -40,7 +43,7 @@ const KEPT: usize = 32;
 /// kit has none).
 const BODY: f32 = 40.;
 /// The state's bytes' first byte: their version.
-const FORMAT: u8 = 3;
+const FORMAT: u8 = 4;
 /// How long a state carries a cast after it started (sender's ticks).
 const CASTS_KEPT: u64 = 30;
 /// Item slots a state carries (KHC `MAX_ITEM_SLOTS`).
@@ -70,6 +73,8 @@ pub struct State {
     pub casts: Vec<(u8, u8)>,
     /// The items he began to use lately: (ticks before this state, slot).
     pub uses: Vec<(u8, u8)>,
+    /// The floor material under him (his footsteps' sounds).
+    pub ground: u8,
 }
 
 /// KHC `duel_wire::action_code`.
@@ -197,6 +202,7 @@ impl State {
                 w.push(what);
             }
         }
+        w.push(self.ground);
         w
     }
 
@@ -231,6 +237,7 @@ impl State {
         };
         let casts = pairs()?;
         let uses = pairs()?;
+        let ground = r.u8()?;
         position.iter().all(|v| v.is_finite()).then_some(State {
             position,
             yaw,
@@ -248,6 +255,7 @@ impl State {
             items,
             casts,
             uses,
+            ground,
         })
     }
 }
@@ -320,6 +328,10 @@ pub fn state_of(game: &Game, begun: &VecDeque<(u64, bool, u8)>) -> State {
             .unwrap_or_default(),
         casts: lately(false),
         uses: lately(true),
+        ground: match &game.world {
+            RoomWorld::Map(map) => map.floor_ground(),
+            RoomWorld::Triangles(_) => 0,
+        },
     }
 }
 
@@ -633,6 +645,7 @@ pub fn take(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>, area: Opti
         };
         remote.last = Some((s.action, frame));
         spells(game, slot, from);
+        sounds(game, slot, s.ground);
     }
 }
 
@@ -717,6 +730,27 @@ fn spells(game: &mut Game, slot: u8, from: u32) {
     for p in &mut game.fx_state.fx_queue[queued..] {
         p.anchor = drive_fx::Anchor::Rival(slot);
     }
+}
+
+/// His swings, voices, cloth sounds, footsteps on his own floor and ground
+/// dust, as the room's Sora's (KHC `rival_play::tick`), at the frames he is
+/// shown at.
+fn sounds(game: &mut Game, slot: u8, ground: u8) {
+    as_rival(game, slot, |game| {
+        let room = match &game.world {
+            RoomWorld::Map(map) => {
+                let (normal, ground_was) = map.swap_floor_state(([0., -1., 0.], ground));
+                map.swap_floor_state((normal, ground));
+                Some((normal, ground_was))
+            }
+            RoomWorld::Triangles(_) => None,
+        };
+        room_sound::sora_sounds(game);
+        room_effects::sora_dust(game);
+        if let (Some(room), RoomWorld::Map(map)) = (room, &game.world) {
+            map.swap_floor_state(room);
+        }
+    });
 }
 
 /// After this Sora moved: he is kept out of the others' bodies, and his
@@ -1291,6 +1325,7 @@ mod tests {
             items: vec![1, 0, 2],
             casts: vec![(3, 1), (0, 2)],
             uses: vec![(5, 0)],
+            ground: 7,
         }
     }
 
