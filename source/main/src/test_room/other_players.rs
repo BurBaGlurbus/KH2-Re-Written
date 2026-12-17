@@ -1168,6 +1168,18 @@ pub fn present(
         .map_or(16. / 9., |w| w.width() / w.height().max(1.));
     // A name stands over the head: twice the TARGET radius above its centre.
     let top = game.rival_kit.as_ref().map_or(BODY, |k| k.target_radius) * 2.2;
+    // A player with no Sora here has no place on the screen: his ship's
+    // from the world map (or his Sora's from a room he left) would keep his
+    // name hanging in the air.
+    for slot in 1..players::SLOTS as u8 {
+        let here = game
+            .rivals
+            .iter()
+            .any(|r| r.control == Control::Remote && r.slot == slot);
+        if !here && players::shown(slot).is_some() {
+            players::set_shown(slot, None);
+        }
+    }
     for rival in game
         .rivals
         .iter_mut()

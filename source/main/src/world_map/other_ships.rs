@@ -135,6 +135,17 @@ pub(super) fn shown(
         .single()
         .ok()
         .map_or(16. / 9., |w| w.width() / w.height().max(1.));
+    // A player with no ship drawn here: no place (his Sora's from the room
+    // this game left would keep his name hanging over the map).
+    for slot in 1..players::SLOTS as u8 {
+        let drawn = wm
+            .actors
+            .iter()
+            .any(|a| a.drawn && matches!(a.kind, Kind::Other(s) if s == slot));
+        if !drawn && players::shown(slot).is_some() {
+            players::set_shown(slot, None);
+        }
+    }
     for a in &wm.actors {
         let Kind::Other(slot) = a.kind else { continue };
         if !a.drawn {

@@ -46,6 +46,7 @@ Private evidence (private storage outside the checkout): the body research sheet
 | Two games, the guest on the magic tour in Wisdom (`h31`, host soak 4000 ticks): the host showed the guest's shots 10 times (`other_player_bullets`, slot 1); captures show the guest's spells by the host | PASS (events); the shot itself not picked out in a capture |
 | Three games with the owner's Kairi picture (`h29`): her face on the party page, on her own gauge and on the others' party gauges | PASS (captures); the mods folder listed `party-faces` as a broken mod, now left out |
 | `cargo test -p code_mods` (drift test with `players_face`) | PASS (29) |
+| A player still loading (`h32`, three games): his name is no longer left in the air from the world map (`h29` host capture 1 had "Guest_Riku" floating by Kairi while Riku was away); now only "(away)" by the gauges until he arrives | PASS |
 | Two PCs on a real LAN | NOT RUN |
 
 ## Uncertainty and open items
