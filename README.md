@@ -54,6 +54,7 @@ No game data is included in or distributed with this repository.
 - You need your own legitimately purchased copy of the game.
 - Do not commit, upload or share anything taken from your game files.
 - No warranty is given; use it at your own risk.
+- Entirely coded with AI. (Claude Code)
 
 If you are a rights holder and have a concern about this project, please open an issue.
 
