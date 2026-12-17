@@ -41,6 +41,7 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("mouse_capture", Group::Input),
     ("mouse_position", Group::Input),
     ("mouse_wheel", Group::Input),
+    ("title_release", Group::Input),
     ("player_present", Group::Player),
     ("player_position", Group::Player),
     ("player_yaw", Group::Player),
@@ -324,6 +325,7 @@ pub const ADDED: &[(&str, u32)] = &[
     ("model_motion_length", 3),
     ("sound_load", 3),
     ("screen", 3),
+    ("title_release", 5),
     ("item_name", 3),
     ("item_find", 3),
     ("item_kind", 3),
@@ -692,6 +694,9 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     })?;
     linker.func_wrap(m, "mouse_capture", |mut c: C<'_>, on: i32| {
         c.data_mut().req.capture_mouse = on != 0;
+    })?;
+    linker.func_wrap(m, "title_release", |mut c: C<'_>| {
+        c.data_mut().req.title_release = true;
     })?;
     linker.func_wrap(
         m,

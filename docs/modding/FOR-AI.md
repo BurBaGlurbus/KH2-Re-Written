@@ -396,7 +396,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.3**. Functions added after 1.0 are marked with the version they
+This page is host API **1.5** (1.4 is kept for additions not in this build yet). Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -499,6 +499,7 @@ queue across ticks (the newest 256 are kept).
 | 5 | enemy defeated | — | enemy id |
 | 6 | field started (a = 1) or stopped (a = 0) | running | — |
 | 7 | a hit landed (1.3) | damage (0 for none) | who was struck; c = who struck; x, y, z = where; w = 1 guarded, 0 not |
+| 12 | the mod's title row was chosen (1.5) | 1 | — |
 
 Who, in a kind-7 event: an enemy's id (as `enemy_get` gives it), or −1 Sora, −2 − n
 party member n (−2 Donald, −3 Goofy, −4 a world's guest), −32 a code mod's own attack,
@@ -512,7 +513,7 @@ event, and two hits in one tick are one event with their sum.
 SDK: `events::next()`, `events::all()` → `Event::AreaChanged { world, area }`, `HitTaken
 { damage, hp_left }`, `HitDealt { damage, enemy }`, `PlayerKo`, `EnemyDefeated { enemy }`,
 `Field { running }`, `Hit { damage, target, attacker, at, guarded }` (1.3; `Who::Sora`,
-`Party(n)`, `Enemy(id)`, `Mod`, `Unknown`), `Other { .. }`.
+`Party(n)`, `Enemy(id)`, `Mod`, `Unknown`), `TitleEntry` (1.5), `Other { .. }`.
 
 #### `random_seed() -> i64`
 A number that differs each start (there is no clock). SDK: `kh2mod::random_seed()`.
@@ -573,6 +574,22 @@ SDK: `Binding::new("Ride", Some(Key::J), Some(Button::L3))`.
 
 #### `binding_down(handle) -> i32`, `binding_pressed(handle) -> i32`
 Either of its inputs is held / went down this tick. SDK: `binding.down()`, `.pressed()`.
+
+#### `title_release()` — 1.5
+Gives the title screen back after the mod's title row (below) was chosen. Takes effect
+after this tick; for 150 ms after it the title does not read a held confirm or back
+again. SDK: `kh2mod::title::release()`.
+
+**The title row.** A mod whose `mod.json` has `"title_entry": "LABEL"` (with the `input`
+permission) gets a row of its own on the sandbox title screen, right after LOAD: the
+label is drawn with the title's own row letters and moves with the title's cursor,
+sounds and confirm like the other rows. Only the first mod that is on and has a
+`title_entry` gets one; a label the title's letters cannot spell (they are A to Y
+without J, Q, U, W, X, Z) is left out with a line in the log. Choosing it plays the
+title's confirm sound and sends the mod event 12; from then on the title ignores its own
+input (the cursor, confirm, back, Esc and the Game Settings overlay) until the mod calls
+`title_release`, or stops. The mod draws its own screen with the HUD functions meanwhile
+(the title screen draws a mod's HUD, see `screen`).
 
 #### `mouse_delta(out) -> i32` — 1.1
 Writes how far the mouse moved since the last tick, in window pixels (x right, y down;
@@ -1920,12 +1937,13 @@ those crates load and a mod that actually calls one is turned off.
 | Field | Needed | Meaning |
 | --- | --- | --- |
 | `code` | for a code mod | Path inside the mod of the WebAssembly module. |
-| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.3. A mod with another major version is not run, nor one that uses a function the game lacks (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
+| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.5. A mod with another major version is not run, nor one that uses a function the game lacks (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
 | `license` | no (a rule of the [terms](MOD-TERMS.md), not checked) | SPDX id of the mod's open-source license, e.g. `MIT`, `Apache-2.0`, `GPL-3.0-only`. Shown on the Mods screen. |
 | `source` | no (a rule of the terms, not checked) | Where the mod's source code is published. Shown on the Mods screen. |
 | `permissions` | yes, with `code` | The host API groups the mod uses. Shown on the Mods screen. A module that imports a function of a group it does not list is not run, with the group named. |
 | `needs` | no | Files the player supplies (another game's disc image, say). The launcher asks for each as the game starts (Locate or Skip, before the code mods start; Settings changes it later) and hands it to the mod read-only. |
 | `limits` | no | Raises the default limits, up to the ceilings below. Shown on the Mods screen. |
+| `title_entry` | no (host API 1.5) | A row of the mod's own on the sandbox title screen, after LOAD, with this label (up to 40 characters, spelled with the title's row letters); needs the `input` permission. Choosing it sends the mod event 12 and hands it the title until `title_release`. See [api-reference.md](api-reference.md#title_release--15). |
 | `settings` | no (host API 1.1) | The mod's settings pages, shown as rows of the camp menu's Abilities screen; needs the `settings` permission. The schema is in [api-reference.md](api-reference.md#settings-settings--11). |
 
 The owner's choice (2026-11-27): a missing `license` or `source` does not stop a mod
@@ -2096,7 +2114,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.3"`) | **1.3** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.5"`) | **1.5** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -2163,10 +2181,12 @@ For a change that does need one:
 ### Code mods: the host API version (`api`)
 
 The host API (the functions of module `kh2` a code mod imports) has a version
-`major.minor`. This game has **1.3** (1.1 added `settings_get`, `settings_text`, the
+`major.minor`. This game has **1.5** (1.1 added `settings_get`, `settings_text`, the
 `settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`; 1.2 added
 `mesh_create`, `mesh_update`, `mesh_delete` and `mesh_show`, a mod's own meshes; 1.3's
-additions are listed in [api-reference.md](api-reference.md), each marked "1.3"). A mod says the version it was made for in `mod.json`:
+additions are listed in [api-reference.md](api-reference.md), each marked "1.3"; 1.4 is
+kept for additions not in this build yet; 1.5 added the title row: `mod.json`
+`"title_entry"`, event 12 and `title_release`). A mod says the version it was made for in `mod.json`:
 
 ```json
 "api": 1          // the same as "1.0"; what every code mod so far says
@@ -2188,7 +2208,7 @@ not run, and the Mods screen says why:
 
 - a function it uses that the game lacks (below).
 - made for a newer major version: *"This mod needs a newer Kingdom Hearts II
-  Re:Written: it was made for host API 2.0, and this build has 1.3. Update the game."*
+  Re:Written: it was made for host API 2.0, and this build has 1.5. Update the game."*
 - made for an older major version: the mod must be rebuilt with the newer SDK.
 
 A newer minor's `mod.json` key that an older game does not know is left out with a
@@ -2484,6 +2504,11 @@ bytes written by `modding/samples/make_wasm.py` (their text form is in its comme
       },
       "additionalProperties": false
     },
+    "title_entry": {
+      "type": "string",
+      "maxLength": 40,
+      "description": "Host API 1.5: the label of a row of the mod's own on the sandbox title screen, after LOAD. Needs the \"input\" permission. Choosing it sends event 12; the title is the mod's until it calls title_release."
+    },
     "settings": {
       "type": "array",
       "description": "Host API 1.1: the mod's settings pages, shown as rows of the camp menu's Abilities screen. Needs the \"settings\" permission. Values are read with settings_get / settings_text by \"<page>.<option>\".",
@@ -2772,9 +2797,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 3;
+pub const API_MINOR: u32 = 5;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.3";
+pub const API: &str = "1.5";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -2943,6 +2968,10 @@ pub mod events {
             at: crate::Vec3,
             guarded: bool,
         },
+        /// The mod's title row (`mod.json` `"title_entry"`) was chosen
+        /// (host API 1.5): its menu holds the title until
+        /// [`crate::title::release`].
+        TitleEntry,
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -3011,6 +3040,7 @@ pub mod events {
                 at: [f(16), f(20), f(24)],
                 guarded: f(28) != 0.,
             },
+            12 => Event::TitleEntry,
             _ => Event::Other {
                 kind,
                 a,
@@ -3028,6 +3058,16 @@ pub mod events {
 }
 
 /// Keyboard, mouse buttons and the controller. Permission `input`.
+/// The mod's row on the title screen (host API 1.5; `mod.json`
+/// `"title_entry"` and the `input` permission).
+pub mod title {
+    /// Gives the title its input back once the mod's menu has closed
+    /// (after [`crate::events::Event::TitleEntry`]).
+    pub fn release() {
+        crate::sys::title_release()
+    }
+}
+
 pub mod input {
     /// Key codes (the API's numbers).
     #[rustfmt::skip]
@@ -4566,6 +4606,8 @@ unsafe extern "C" {
     pub fn mouse_position(out: *mut f32) -> i32;
     /// 1.3
     pub safe fn mouse_wheel() -> f32;
+    /// 1.5
+    pub safe fn title_release();
 
     // player
     pub safe fn player_present() -> i32;

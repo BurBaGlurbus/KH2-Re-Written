@@ -18,6 +18,7 @@ fn spec(permissions: &[Group], tick_ms: u32, memory_mb: u32) -> CodeSpec {
             ..Limits::DEFAULT
         },
         settings: Vec::new(),
+        title_entry: None,
         problems: Vec::new(),
     }
 }
@@ -1292,4 +1293,46 @@ fn item_names_and_find() {
     let (_, r) = rt.requests().next().expect("running");
     // Potion is item 1 (100), "Combo Plus" is 10 long; an ability.
     assert_eq!((r.hp, r.mp), (Some(110), Some(1019)));
+}
+
+/// Host API 1.5: a title row is read from `"title_entry"` (it needs
+/// `"input"`), its event reaches the one mod sent it, and `title_release`
+/// comes back as that mod's request.
+#[test]
+fn title_entry_event_and_release() {
+    let row = read_spec(
+        r#"{"code": "m.wasm", "api": "1.5", "permissions": ["input"], "title_entry": "MULTIPLAYER"}"#,
+    );
+    assert!(row.problems.is_empty(), "{:?}", row.problems);
+    assert_eq!(row.title_entry.as_deref(), Some("MULTIPLAYER"));
+    let no_input = read_spec(
+        r#"{"code": "m.wasm", "api": "1.5", "permissions": [], "title_entry": "MULTIPLAYER"}"#,
+    );
+    assert!(!no_input.problems.is_empty());
+    let wat = r#"(module
+      (import "kh2" "event_next" (func $next (param i32) (result i32)))
+      (import "kh2" "title_release" (func $release))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")
+        (if (call $next (i32.const 0))
+          (then (if (i32.eq (i32.load (i32.const 0)) (i32.const 12))
+            (then (call $release)))))))"#;
+    let mut s = spec(&[Group::Input], 16, 16);
+    s.api = ApiVersion::new(1, 5);
+    let mut rt = Runtime::start(vec![start("row", wat, s.clone()), start("other", wat, s)]);
+    started(&mut rt);
+    rt.send_event(
+        0,
+        frame::Event {
+            kind: frame::event::TITLE_ENTRY,
+            a: 1,
+            ..Default::default()
+        },
+    );
+    rt.tick_off_field(&Arc::new(Snapshot::default()));
+    let released: Vec<bool> = rt.requests().map(|(_, r)| r.title_release).collect();
+    assert_eq!(released, vec![true, false]);
+    // The next tick asks nothing again.
+    rt.tick_off_field(&Arc::new(Snapshot::default()));
+    assert!(rt.requests().all(|(_, r)| !r.title_release));
 }

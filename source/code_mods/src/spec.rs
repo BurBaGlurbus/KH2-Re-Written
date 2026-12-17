@@ -87,7 +87,7 @@ impl ApiVersion {
 /// function its version in `api::ADDED`); raise `major` only for a change
 /// that breaks a mod made before, which the stability rules forbid unless
 /// nothing else can be done.
-pub const HOST_API: ApiVersion = ApiVersion::new(1, 3);
+pub const HOST_API: ApiVersion = ApiVersion::new(1, 5);
 
 /// The host API's major version (what `api_version` gives a mod; older code
 /// names it so).
@@ -250,6 +250,10 @@ pub struct CodeSpec {
     pub limits: Limits,
     /// Its settings pages (`"settings"`; crate::settings).
     pub settings: Vec<crate::settings::Page>,
+    /// Host API 1.5: the label of its row on the title screen (`"title_entry"`),
+    /// as written; the title spells it from its own letters, or leaves the row
+    /// out.
+    pub title_entry: Option<String>,
     /// Why the code cannot run (empty: it can). Its files still load.
     pub problems: Vec<String>,
 }
@@ -408,6 +412,25 @@ pub fn read(map: &Map<String, Value>, warnings: &mut Vec<String>) -> Option<Code
             "It has \"settings\" pages, so its \"permissions\" must list \"settings\".".to_owned(),
         );
     }
+    let title_entry = match map.get("title_entry") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if !s.trim().is_empty() => {
+            if permissions & Group::Input.bit() == 0 {
+                problems.push(
+                    "It has a \"title_entry\", whose menu takes the title's input, so its \
+                     \"permissions\" must list \"input\"."
+                        .to_owned(),
+                );
+            }
+            Some(text(map.get("title_entry"), 40).trim().to_owned())
+        }
+        Some(_) => {
+            warnings.push(
+                "\"title_entry\" must be the row's label, as text; it was left out.".to_owned(),
+            );
+            None
+        }
+    };
     if !needs.is_empty() && permissions & Group::Needs.bit() == 0 {
         // A mod that asks for files reads them: the group goes with it.
         permissions |= Group::Needs.bit();
@@ -421,6 +444,7 @@ pub fn read(map: &Map<String, Value>, warnings: &mut Vec<String>) -> Option<Code
         needs,
         limits,
         settings,
+        title_entry,
         problems,
     })
 }

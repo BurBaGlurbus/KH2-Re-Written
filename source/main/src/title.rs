@@ -298,6 +298,9 @@ struct Session {
     import_prompt: Option<[f32; 4]>,
     /// This frame's left click landed on "Import save".
     import_click: bool,
+    /// Host API 1.5: a code mod's title row (its slot) and the sandbox
+    /// title's row words with it (`continue_row::words`).
+    mod_row: Option<(usize, Vec<visual::title::continue_row::Word>)>,
     /// After the picker: presses wait until every button is let go, so
     /// the one that closed it does not reach the menu.
     hold_presses: bool,
@@ -427,7 +430,11 @@ fn setup(
             let sheet = f.sheets.len();
             f.sheets
                 .push(frame.add_sheet(&mut images, picture.rgba, picture.size, scale));
-            f.made_icons.push(visual::file_menu::MadeIcon { world, sheet, origin });
+            f.made_icons.push(visual::file_menu::MadeIcon {
+                world,
+                sheet,
+                origin,
+            });
         }
     }
     s.white = frame.add_sheet(&mut images, vec![255; 4], [1, 1], 1.);
@@ -577,9 +584,15 @@ fn layouts_and_draw(s: &mut Session) {
             .chain(cursor.into_iter().map(|b| (true, b)))
         {
             if t.continue_only && b.image == continue_row::IMAGE {
-                match rows.filter(|_| is_cursor) {
-                    Some(rows) => rows.compose(&mut b.quads, t.cursor),
-                    None => continue_row::apply(&mut b.quads, false),
+                match (rows.filter(|_| is_cursor), &s.mod_row) {
+                    (Some(rows), Some((_, words))) => {
+                        rows.compose_rows(&mut b.quads, t.cursor, words)
+                    }
+                    (Some(rows), None) => rows.compose(&mut b.quads, t.cursor),
+                    (None, _) => continue_row::apply(&mut b.quads, false),
+                }
+                if !is_cursor && let Some((_, words)) = &s.mod_row {
+                    continue_row::lift_credit(&mut b.quads, words.len());
                 }
             }
             s.snapshot.push((s.image_sheets[b.image], b.quads));
@@ -713,6 +726,26 @@ fn start_title(s: &mut Session) {
             t.cursor = 2;
         }
         t.continue_only = sandbox;
+        // A code mod's row after LOAD (host API 1.5), when its label is
+        // in the title's letters.
+        s.mod_row = sandbox
+            .then(crate::mods::code::title_entry)
+            .flatten()
+            .and_then(|(slot, label)| {
+                let word = visual::title::continue_row::mod_word(&label);
+                if word.is_none() {
+                    eprintln!(
+                        "A code mod's title row \"{label}\" was left out: its letters must be \
+                         ones the title's own labels have (no F, J or Z)."
+                    );
+                }
+                Some((slot, visual::title::continue_row::words(Some(&word?))))
+            });
+        t.mod_row = s.mod_row.is_some();
+        // Rows after the mod's stand one lower.
+        if t.mod_row && t.cursor >= 2 {
+            t.cursor += 1;
+        }
         let scene = t.main.scene;
         s.title = Some(t);
         s.event(
@@ -1153,6 +1186,14 @@ fn title_events(
                 }
                 s.event(serde_json::json!({"event":"cutscenes_row","tick":tick}));
             }
+            Event::OpenModRow => {
+                // The mod's menu holds the title until it gives it back.
+                let held = s
+                    .mod_row
+                    .as_ref()
+                    .is_some_and(|(slot, _)| crate::mods::code::hold_title(*slot));
+                s.event(serde_json::json!({"event":"mod_row","tick":tick,"held":held}));
+            }
             Event::Sound(n) => s.play(n, "title"),
             Event::FadeOut(n) => s.fade.fade_out(n, false),
             Event::FadeBgm(units) => {
@@ -1218,6 +1259,14 @@ fn tick(
     // And the Cutscenes screen; what it chose is taken up here.
     let mut cutscenes = cutscenes;
     if cutscenes.as_ref().is_some_and(|c| c.up || c.request) {
+        if let Some(o) = overlay.as_mut() {
+            o.allowed = false;
+        }
+        s.wheel = 0.;
+        return;
+    }
+    // And a code mod's menu from its title row (host API 1.5).
+    if crate::mods::code::title_held() {
         if let Some(o) = overlay.as_mut() {
             o.allowed = false;
         }
@@ -1444,7 +1493,8 @@ fn finish(
     // Esc on the Mods screen backs out of it; a restart it started leaves.
     let esc_taken = esc_taken
         || mods.as_ref().is_some_and(|m| m.esc_taken || m.up)
-        || cutscenes.as_ref().is_some_and(|c| c.esc_taken || c.up);
+        || cutscenes.as_ref().is_some_and(|c| c.esc_taken || c.up)
+        || crate::mods::code::title_held();
     let quit = quit || mods.as_ref().is_some_and(|m| m.quit);
     session.rendered_frames += 1;
     if session.autoplay.is_some()
@@ -1877,6 +1927,7 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         importing: None,
         import_prompt: None,
         import_click: false,
+        mod_row: None,
         hold_presses: false,
     };
     eprintln!(

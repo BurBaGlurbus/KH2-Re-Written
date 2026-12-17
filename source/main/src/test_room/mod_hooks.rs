@@ -1330,9 +1330,13 @@ pub fn outside_tick(
         ..Default::default()
     });
     let (mut hud, mut textures, mut sounds) = (Vec::new(), Vec::new(), Vec::new());
+    let mut released = Vec::new();
     let slots = code::with(|rt| {
         rt.tick_off_field(&snapshot);
         for (slot, r) in rt.requests() {
+            if r.title_release {
+                released.push(slot);
+            }
             hud.push((slot, r.hud.clone()));
             textures.extend(r.textures.iter().map(|t| (slot, t.clone())));
             sounds.extend(r.sounds.iter().map(|s| (slot, s.clone())));
@@ -1341,6 +1345,7 @@ pub fn outside_tick(
         rt.slots.len()
     })
     .unwrap_or(0);
+    code::title_after_tick(&released);
     st.hud = hud;
     for (slot, t) in &textures {
         st.know(*slot, t);
