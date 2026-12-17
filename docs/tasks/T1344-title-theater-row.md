@@ -22,7 +22,7 @@
 ## Evidence
 
 Private, outside the checkout:
-`C:\Users\ANIMA\kh2-issues-out\steam-save-import\theater-row.png` (title
+the private `steam-save-import\theater-row.png` (title
 rows, THEATER lit) and `theater-screen.png` (the screen's heading), from an
 unattended release run (`KH2RW_TITLE_PRESSES` / `KH2RW_TITLE_CAPTURES`,
 no real input) on a copy of test saves.

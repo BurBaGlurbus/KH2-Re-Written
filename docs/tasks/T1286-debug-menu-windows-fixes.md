@@ -107,7 +107,7 @@
 ## Evidence
 
 - Captures (private, outside the checkout):
-  `C:\Users\ANIMA\kh2-issues-out\debug-menu-20261213\run6` and later.
+  the private `debug-menu-20261213\run6` folder and later.
 - Test aid pages (`KH2RW_DEBUG_MENU_PAGE`): 19 a window of its own (World
   events) beside Quick, 20 Settings at 35% opacity with its right-click
   menu, 21 Hide HUD parts with three parts hidden, 22 the window past the
