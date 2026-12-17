@@ -409,8 +409,9 @@ pub mod continue_row {
     /// The LOAD label's texel band (the sandbox title keeps it as it is).
     pub const LOAD_UV: [i32; 4] = [0, 57, 255, 77];
     /// The THEATER label's texel band: the quads that draw it become
-    /// SANDBOX. Its band starts a texel above its letters' (81), where
-    /// the other labels' bands start at their letters' band.
+    /// SANDBOX. Its letters stand in it as NEW GAME's stand in theirs
+    /// (T1373: measured on the title, its T and R lined up with NEW
+    /// GAME's and LOAD's letters only from this band, not from 81).
     pub const THEATER_UV: [i32; 4] = [0, 80, 255, 100];
     /// The BACK label's texel band: the quads that draw it become
     /// THEATER, and MODS a row lower.
@@ -422,7 +423,7 @@ pub mod continue_row {
     type Letter = (i32, i32, Band, f32);
     const ROW: Band = (33, 53, 1.);
     const LOAD: Band = (57, 77, 1.);
-    const THEATER: Band = (81, 101, 1.);
+    const THEATER: Band = (80, 100, 1.);
     const BACK: Band = (133, 153, 1.);
     /// SQUARE ENIX: letters 12.25 texels tall against the rows' 14.
     const SMALL: Band = (114, 127, 14. / 12.25);
@@ -443,9 +444,9 @@ pub mod continue_row {
         (2, 10, SMALL, 1.3),    // S
     ];
 
-    /// THEATER: the THEATER label itself, its whole band (letters from
-    /// 81) in BACK's place. The row read CUTSCENES until burba renamed it
-    /// on 2026-12-16 (T1344); it opens the same Cutscenes screen.
+    /// THEATER: the THEATER label itself, its whole band in BACK's place.
+    /// The row read CUTSCENES until burba renamed it on 2026-12-16
+    /// (T1344); it opens the same Cutscenes screen.
     const THEATER_ROW: [Letter; 1] = [(0, 255, THEATER, 1.)];
 
     /// SANDBOX: the S and X of the small line, the A, D and O of LOAD, the
@@ -665,27 +666,20 @@ pub mod continue_row {
     }
 
     /// A label quad (any row label's band) read as `word`; any other quad
-    /// as it is. THEATER's band is moved a texel down first: it starts a
-    /// texel above its letters, where the others start at theirs.
+    /// as it is. Every label band holds its letters the same way, so a
+    /// word takes the label's place as it stands (T1373: a texel's shift
+    /// for THEATER's band left its rows a texel low).
     fn respell(q: Quad, word: &Word) -> Vec<Quad> {
-        let label = if q.uv == THEATER_UV {
-            let mut band = q;
-            for c in &mut band.corners {
-                c[1] += 1.;
-            }
-            band
-        } else if [BACK_UV, NEW_GAME_UV, LOAD_UV].contains(&q.uv) {
-            q
-        } else {
+        if ![THEATER_UV, BACK_UV, NEW_GAME_UV, LOAD_UV].contains(&q.uv) {
             return vec![q];
-        };
+        }
         match word {
             Word::Keep => vec![q],
             &Word::Whole((left, right, (top, bottom, _), _)) => vec![Quad {
                 uv: [left, top, right, bottom],
-                ..label
+                ..q
             }],
-            Word::Letters(w) => spell(&label, w),
+            Word::Letters(w) => spell(&q, w),
         }
     }
 
@@ -782,6 +776,10 @@ mod tests {
                 &tops[2..13]
             );
             assert_eq!(q[2].uv, [107, 33, 123, 53], "M of NEW GAME");
+            // THEATER's T and R are cut from its label's own band, so they
+            // stand level with the M (T1373).
+            assert_eq!(q[5].uv, [2, 80, 15, 100], "T of THEATER");
+            assert!(tops[5] == tops[2] && tops[12] == tops[2], "{tops:?}");
         }
     }
 
