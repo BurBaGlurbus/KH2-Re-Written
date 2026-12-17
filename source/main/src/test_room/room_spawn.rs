@@ -1082,6 +1082,7 @@ pub fn setup(params: SetupParams) {
                 &stats,
             ),
             friends: [None, None, None],
+            friend_players: [None; 3],
             friend_faces,
             enemy_gauge: EnemyGauge::new(&sheets[0].sequence, &mut slots),
             scan: Default::default(),

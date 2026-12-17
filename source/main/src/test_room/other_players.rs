@@ -407,6 +407,19 @@ struct Remote {
     cast: BTreeSet<u64>,
     /// The action and frame he was shown at last tick.
     last: Option<(Action, u32)>,
+    /// The HP his party gauge showed last.
+    gauge_hp: Option<i32>,
+}
+
+/// Another player's HP and MP for a party gauge, and the gauge's event of
+/// this tick (`visual::gauge::FriendStats`).
+pub struct GaugeStats {
+    pub slot: u8,
+    pub hp: i32,
+    pub max_hp: i32,
+    pub mp: i32,
+    pub max_mp: i32,
+    pub event: u8,
 }
 
 /// The other players the mods show, by slot.
@@ -417,6 +430,37 @@ pub struct OtherPlayers {
     /// type or slot) and the serial of the last cast seen.
     begun: VecDeque<(u64, bool, u8)>,
     cast_serial: Option<u64>,
+}
+
+impl OtherPlayers {
+    /// The other players shown here, by slot, for the party gauges: a fall
+    /// in HP flashes the gauge as a hit (to 0, as a KO hit), a rise as a
+    /// heal. [rewrite design: the original's party gauges are Donald's and
+    /// Goofy's]
+    pub fn gauges(&mut self) -> Vec<GaugeStats> {
+        let mut out = Vec::new();
+        for (&slot, remote) in &mut self.remotes {
+            let Some((_, s)) = &remote.shown else {
+                continue;
+            };
+            let event = match remote.gauge_hp {
+                Some(was) if s.hp < was && s.hp <= 0 => 3,
+                Some(was) if s.hp < was => 1,
+                Some(was) if s.hp > was => 4,
+                _ => 0,
+            };
+            remote.gauge_hp = Some(s.hp);
+            out.push(GaugeStats {
+                slot,
+                hp: s.hp,
+                max_hp: s.max_hp,
+                mp: s.mp[0],
+                max_mp: s.mp[1],
+                event,
+            });
+        }
+        out
+    }
 }
 
 /// A rival for another player, standing where his first state puts him.

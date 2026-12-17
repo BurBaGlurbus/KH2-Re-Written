@@ -901,6 +901,9 @@ pub struct Hud {
     /// exists, and the sheets of their faces.
     pub friends: [Option<FriendGauge>; 3],
     pub friend_faces: [Option<usize>; 3],
+    /// The other player (slot) each gauge shows instead of a member.
+    /// [rewrite design]
+    pub friend_players: [Option<u8>; 3],
     /// The Scan target gauge (GAUGE_ENEMY, layer 6) and what it shows.
     pub enemy_gauge: EnemyGauge,
     pub scan: enemy_target::ScanTracker,

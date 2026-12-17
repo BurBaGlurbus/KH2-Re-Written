@@ -159,6 +159,7 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("other_show", Group::Players),
     ("other_hide", Group::Players),
     ("other_at", Group::Players),
+    ("other_gauge", Group::Players),
     ("ship_state", Group::Players),
     ("other_ship", Group::Players),
     ("other_ship_hide", Group::Players),
@@ -404,6 +405,7 @@ pub const ADDED: &[(&str, u32)] = &[
     ("other_show", 7),
     ("other_hide", 7),
     ("other_at", 7),
+    ("other_gauge", 7),
     ("ship_state", 7),
     ("other_ship", 7),
     ("other_ship_hide", 7),
@@ -2348,6 +2350,20 @@ fn players(linker: &mut Linker<Host>, m: &str) -> Result<()> {
                 "other_at",
             )?;
             Ok(flag(s.screen.is_some()))
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "other_gauge",
+        move |mut c: C<'_>, slot: i32, out: i32| -> Result<i32> {
+            let Some(slot) = other(slot) else {
+                return Ok(ERR_ARG);
+            };
+            let Some(at) = players::gauge(slot) else {
+                return Ok(ERR_MISSING);
+            };
+            write_f32s(&mut c, out, &at, "other_gauge")?;
+            Ok(0)
         },
     )?;
     linker.func_wrap(m, "ship_state", |mut c: C<'_>, out: i32| -> Result<i32> {

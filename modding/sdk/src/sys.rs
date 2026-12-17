@@ -291,6 +291,7 @@ unsafe extern "C" {
     pub safe fn other_hide(slot: i32) -> i32;
     /// 1.7
     pub fn other_at(slot: i32, out: *mut f32) -> i32;
+    pub fn other_gauge(slot: i32, out: *mut f32) -> i32;
     /// 1.7
     pub fn ship_state(out: *mut f32) -> i32;
     /// 1.7

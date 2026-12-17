@@ -2337,6 +2337,17 @@ pub mod players {
         })
     }
 
+    /// Where the field's party gauge showing another player stands (his HP
+    /// and MP on a gauge where Donald's and Goofy's were): x and y of the
+    /// ring's centre on the HUD canvas, and its radius. None while no gauge
+    /// shows him.
+    pub fn gauge(slot: u8) -> Option<(f32, f32, f32)> {
+        let mut out = [0f32; 3];
+        // SAFETY: `out` holds 3 writable floats.
+        let r = unsafe { crate::sys::other_gauge(i32::from(slot), out.as_mut_ptr()) };
+        (r >= 0).then_some((out[0], out[1], out[2]))
+    }
+
     /// This game's Gummi ship on the world map: position and yaw (None off
     /// the map).
     pub fn ship() -> Option<(Vec3, f32)> {

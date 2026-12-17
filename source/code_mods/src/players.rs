@@ -46,6 +46,9 @@ struct State {
     mine: Option<Vec<u8>>,
     ship: Option<[f32; 4]>,
     shown: [Option<Shown>; SLOTS],
+    /// Where the party gauge showing each other player stands on the HUD
+    /// canvas (its ring's centre and radius).
+    gauges: [Option<[f32; 3]>; SLOTS],
     /// The mods stopped: the field takes every other Sora away.
     cleared: bool,
 }
@@ -55,6 +58,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     mine: None,
     ship: None,
     shown: [None; SLOTS],
+    gauges: [None; SLOTS],
     cleared: false,
 });
 
@@ -107,6 +111,20 @@ pub fn set_shown(slot: u8, shown: Option<Shown>) {
     });
 }
 
+/// The field's HUD: where the party gauge showing another player stands
+/// (None: no gauge shows him).
+pub fn set_gauge(slot: u8, at: Option<[f32; 3]>) {
+    with(|s| {
+        if let Some(v) = s.gauges.get_mut(usize::from(slot)) {
+            *v = at;
+        }
+    });
+}
+
+pub fn gauge(slot: u8) -> Option<[f32; 3]> {
+    with(|s| s.gauges.get(usize::from(slot)).copied().flatten()).flatten()
+}
+
 pub fn shown(slot: u8) -> Option<Shown> {
     with(|s| s.shown.get(usize::from(slot)).copied().flatten()).flatten()
 }
@@ -118,6 +136,7 @@ pub fn reset() {
         s.mine = None;
         s.ship = None;
         s.shown = [None; SLOTS];
+        s.gauges = [None; SLOTS];
         s.cleared = true;
     });
 }

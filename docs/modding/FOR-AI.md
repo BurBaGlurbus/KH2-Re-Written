@@ -1298,6 +1298,7 @@ own and change shape between game versions: send them as they are, to the same v
 | `other_show(slot, tick, ptr, len) -> i32` | another player's state (`player_state`'s bytes from his game), stamped with his game's tick (keep them rising): his Sora comes into the room if not there. 0, `-1` a bad slot or length (bytes that do not read are dropped) |
 | `other_hide(slot) -> i32` | his Sora leaves the room; 0 |
 | `other_at(slot, out) -> i32` | where the field shows his Sora, or the world map his ship: 7 floats (x, y, z, yaw, the height over his head, then x and y on the HUD canvas); 1 with a canvas point, 0 off the screen, `-4` not shown |
+| `other_gauge(slot, out) -> i32` | where the field's party gauge showing him stands (other players fill the party gauges after the members, with Sora's face): 3 floats (x and y of the ring's centre on the HUD canvas, its radius); `-4` while no gauge shows him |
 | `ship_state(out) -> i32` | this game's Gummi ship on the world map: 4 floats (x, y, z, yaw); 0, `-2` off the map |
 | `other_ship(slot, tick, ptr) -> i32` | another player's ship (4 floats as `ship_state` gives them): a copy of the ship flies there on this map; 0, `-1` a bad slot or a number that is not finite |
 | `other_ship_hide(slot) -> i32` | his ship leaves the map; 0 |
@@ -1305,7 +1306,7 @@ own and change shape between game versions: send them as they are, to the same v
 When the mods stop every other Sora and ship goes.
 
 SDK: `players::state()`, `players::show(slot, tick, &bytes)`, `players::hide(slot)`,
-`players::at(slot) -> Option<Shown>` (`position`, `yaw`, `top`, `screen`),
+`players::at(slot) -> Option<Shown>` (`position`, `yaw`, `top`, `screen`), `players::gauge(slot)`,
 `players::ship()`, `players::show_ship(slot, tick, position, yaw)`,
 `players::hide_ship(slot)`, `players::STATE_BYTES`.
 
@@ -5245,6 +5246,17 @@ pub mod players {
         })
     }
 
+    /// Where the field's party gauge showing another player stands (his HP
+    /// and MP on a gauge where Donald's and Goofy's were): x and y of the
+    /// ring's centre on the HUD canvas, and its radius. None while no gauge
+    /// shows him.
+    pub fn gauge(slot: u8) -> Option<(f32, f32, f32)> {
+        let mut out = [0f32; 3];
+        // SAFETY: `out` holds 3 writable floats.
+        let r = unsafe { crate::sys::other_gauge(i32::from(slot), out.as_mut_ptr()) };
+        (r >= 0).then_some((out[0], out[1], out[2]))
+    }
+
     /// This game's Gummi ship on the world map: position and yaw (None off
     /// the map).
     pub fn ship() -> Option<(Vec3, f32)> {
@@ -5575,6 +5587,7 @@ unsafe extern "C" {
     pub safe fn other_hide(slot: i32) -> i32;
     /// 1.7
     pub fn other_at(slot: i32, out: *mut f32) -> i32;
+    pub fn other_gauge(slot: i32, out: *mut f32) -> i32;
     /// 1.7
     pub fn ship_state(out: *mut f32) -> i32;
     /// 1.7

@@ -801,6 +801,15 @@ impl FriendGauge {
         self.elements[i].hidden = false;
     }
 
+    /// Scales the face (a face drawn for the player's own larger gauge,
+    /// such as Sora's on another player's gauge). [rewrite design]
+    pub fn scale_face(&mut self, scale: f32) {
+        if self.face_sheet.is_some() {
+            let i = self.find(Id::Face);
+            self.elements[i].modifiers.scale = scale;
+        }
+    }
+
     fn set_face(&mut self, sheets: &[&Sequence], group: usize, queued: Option<usize>) {
         let Some(sheet) = self.face_sheet else { return };
         let i = self.find(Id::Face);

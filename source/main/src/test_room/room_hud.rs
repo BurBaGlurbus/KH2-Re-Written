@@ -24,6 +24,10 @@ const TREASURE_BOX_CLOSED: i32 = 0x24;
 
 /// HUD frame: test-room debug keys (F4 blow hit, F5/F6 HP -/+2, F7/F8 MP -/+10, F9 drive +10)
 /// or the unattended script change stats, then the gauge logic runs.
+/// Sora's face, drawn for his own gauge, on a party gauge's smaller ring.
+/// [rewrite design]
+const OTHER_FACE_SCALE: f32 = 0.62;
+
 #[allow(clippy::too_many_arguments)]
 pub fn hud_tick(
     keys: Res<ButtonInput<KeyCode>>,
@@ -34,6 +38,7 @@ pub fn hud_tick(
     rig: Option<Res<CameraRig>>,
     camp: Option<Res<CampRes>>,
     area: Option<Res<AreaRes>>,
+    others: Option<ResMut<super::other_players::OtherPlayers>>,
 ) {
     if keys.just_pressed(KeyCode::F4) && game.unattended.autoplay.is_none() {
         game.unattended.debug_blow = true;
@@ -122,6 +127,7 @@ pub fn hud_tick(
         slots,
         friends,
         friend_faces,
+        friend_players,
         menu_skin,
         object_skin,
         ..
@@ -179,27 +185,68 @@ pub fn hud_tick(
     // Donald's and Goofy's gauges follow their members (hidden while a Drive
     // form holds them). FUN_140182400: party slot 1 set or cleared tells the
     // second gauge, which slides into the first one's place while it is empty.
-    let slot1 = game.party.first().is_some_and(|m| !m.stored);
+    // Other players fill the gauges after the members, with Sora's own
+    // face (the gauge sheet's face, sheet 1). [rewrite design]
+    let mut players = others.map(|mut o| o.gauges()).unwrap_or_default();
+    players.reverse();
+    let slot1 = match game.party.first() {
+        Some(m) => !m.stored,
+        None => !players.is_empty(),
+    };
     if slot1 != friends[0].is_some()
         && let Some(g) = friends[1].as_mut()
     {
         g.partner_changed(slot1);
     }
+    let members = game.party.len();
     for (i, slot) in friends.iter_mut().enumerate() {
-        let stats = game
-            .party
-            .get_mut(i)
-            .filter(|m| !m.stored)
-            .map(|m| FriendStats {
-                hp: m.hp,
-                max_hp: m.max_hp,
-                mp: m.mp.cur,
-                max_mp: m.mp.max,
-                event: std::mem::take(&mut m.event),
-            });
+        let (stats, player) = match game.party.get_mut(i) {
+            Some(m) => (
+                (!m.stored).then(|| FriendStats {
+                    hp: m.hp,
+                    max_hp: m.max_hp,
+                    mp: m.mp.cur,
+                    max_mp: m.mp.max,
+                    event: std::mem::take(&mut m.event),
+                }),
+                None,
+            ),
+            None if i >= members => match players.pop() {
+                Some(p) => (
+                    Some(FriendStats {
+                        hp: p.hp,
+                        max_hp: p.max_hp,
+                        mp: p.mp,
+                        max_mp: p.max_mp,
+                        event: p.event,
+                    }),
+                    Some(p.slot),
+                ),
+                None => (None, None),
+            },
+            None => (None, None),
+        };
+        // A gauge changing owner is made anew with the new owner's face.
+        if friend_players[i] != player {
+            if let Some(old) = friend_players[i] {
+                code_mods::players::set_gauge(old, None);
+            }
+            friend_players[i] = player;
+            *slot = None;
+        }
+        let face = match player {
+            Some(_) => (sheets.len() > 1).then_some(1),
+            None => friend_faces[i],
+        };
         match (stats, slot.as_mut()) {
             (Some(st), Some(g)) => g.update(&seqs, &st),
-            (Some(st), None) => *slot = Some(FriendGauge::new(&seqs, friend_faces[i], i, &st)),
+            (Some(st), None) => {
+                let mut g = FriendGauge::new(&seqs, face, i, &st);
+                if player.is_some() {
+                    g.scale_face(OTHER_FACE_SCALE);
+                }
+                *slot = Some(g);
+            }
             (None, _) => *slot = None,
         }
     }
@@ -761,6 +808,7 @@ pub fn hud_present(
         sheets,
         gauge,
         friends,
+        friend_players,
         enemy_gauge,
         field,
         reticle_draw,
@@ -894,8 +942,14 @@ pub fn hud_present(
     draws.splice(0..0, early);
     let seqs: Vec<_> = sheets.iter().map(|s| &s.sequence).collect();
     let gauges_from = draws.len();
-    for friend in friends.iter_mut().flatten() {
+    for (i, friend) in friends.iter_mut().enumerate() {
+        let Some(friend) = friend else { continue };
         let faces = friend.draw(&seqs);
+        // Where another player's gauge stands, for the mods (his name by
+        // it): the ring art's bounds, on the mods' canvas.
+        if let Some(slot) = friend_players[i] {
+            code_mods::players::set_gauge(slot, gauge_point(&faces));
+        }
         if !off(hud_part::FACES) {
             draws.extend(faces);
         }
@@ -1255,4 +1309,36 @@ pub fn hud_present(
     if let Some(c) = compare {
         c.frame(&draws, &textures, image, &mut commands);
     }
+}
+
+/// The centre and radius of a party gauge's ring art (its gauge-sheet
+/// quads) on the mods' HUD canvas (720 high; layout x 0 at
+/// `640 - 4:3 half width`, as `hud_canvas` places it).
+fn gauge_point(draws: &[Draw]) -> Option<[f32; 3]> {
+    use visual::gauge::{CANVAS_HEIGHT, CANVAS_PAD, CANVAS_WIDTH};
+    let mut low = [f32::MAX; 2];
+    let mut high = [f32::MIN; 2];
+    for d in draws {
+        let Draw::Quads {
+            quads, sheet: 0, ..
+        } = d
+        else {
+            continue;
+        };
+        for q in quads {
+            for [x, y] in q.corners {
+                low = [low[0].min(x), low[1].min(y)];
+                high = [high[0].max(x), high[1].max(y)];
+            }
+        }
+    }
+    (low[0] <= high[0]).then(|| {
+        let kx = 1280. / CANVAS_WIDTH;
+        let ky = 720. / CANVAS_HEIGHT;
+        [
+            ((low[0] + high[0]) / 2. + CANVAS_PAD) * kx,
+            (low[1] + high[1]) / 2. * ky,
+            (high[0] - low[0]) / 2. * kx,
+        ]
+    })
 }
