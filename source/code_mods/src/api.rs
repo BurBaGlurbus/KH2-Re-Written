@@ -167,6 +167,7 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("enemies_show", Group::Players),
     ("enemies_hide", Group::Players),
     ("players_seat", Group::Players),
+    ("players_face", Group::Players),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -417,6 +418,7 @@ pub const ADDED: &[(&str, u32)] = &[
     ("enemies_show", 7),
     ("enemies_hide", 7),
     ("players_seat", 7),
+    ("players_face", 7),
 ];
 
 /// The game's own sounds a mod may play by name (`sound_game`): the system
@@ -2448,5 +2450,22 @@ fn players(linker: &mut Linker<Host>, m: &str) -> Result<()> {
         players::set_seat(u8::try_from(seat).ok());
         0
     })?;
+    linker.func_wrap(
+        m,
+        "players_face",
+        |mut c: C<'_>, seat: i32, out: i32, cap: i32| -> Result<i32> {
+            let Some(seat) = u8::try_from(seat).ok().filter(|s| usize::from(*s) < SLOTS) else {
+                return Ok(ERR_ARG);
+            };
+            let Some(bytes) = players::face(seat) else {
+                return Ok(ERR_NONE);
+            };
+            if cap < bytes.len() as i32 {
+                return Ok(ERR_LIMIT);
+            }
+            write_bytes(&mut c, out, &bytes, "players_face")?;
+            Ok(bytes.len() as i32)
+        },
+    )?;
     Ok(())
 }

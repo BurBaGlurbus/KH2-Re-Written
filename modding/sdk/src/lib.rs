@@ -2411,6 +2411,38 @@ pub mod players {
     pub fn set_seat(seat: Option<u8>) -> Result<(), Error> {
         done(crate::sys::players_seat(seat.map_or(-1, i32::from)))
     }
+
+    /// A seat's HUD face as the game draws it, for the mod's own screens.
+    pub struct Face {
+        pub width: u32,
+        pub height: u32,
+        /// Laid out as Sora's face sheet (his three faces in their places);
+        /// else one picture of the whole face.
+        pub sheet: bool,
+        /// Straight RGBA, `width` by `height`.
+        pub rgba: Vec<u8>,
+    }
+
+    /// Seat `seat`'s HUD face, once the game has read the party's faces
+    /// (in a party, on the field); None before, or for a seat it has none
+    /// for (Sora's: the install's own).
+    pub fn face(seat: u8) -> Option<Face> {
+        // The largest face: 2048 x 1024.
+        const MOST: usize = 6 + 2048 * 1024 * 4;
+        let mut buf = vec![0u8; MOST];
+        // SAFETY: `buf` holds `MOST` writable bytes.
+        let n = unsafe { crate::sys::players_face(i32::from(seat), buf.as_mut_ptr(), MOST as i32) };
+        let n = usize::try_from(n).ok().filter(|&n| n >= 6)?;
+        let width = u32::from(u16::from_le_bytes([buf[0], buf[1]]));
+        let height = u32::from(u16::from_le_bytes([buf[2], buf[3]]));
+        let rgba = buf.get(6..n)?.to_vec();
+        (rgba.len() == (width * height * 4) as usize).then_some(Face {
+            width,
+            height,
+            sheet: buf[4] == 0,
+            rgba,
+        })
+    }
 }
 
 pub mod prelude {

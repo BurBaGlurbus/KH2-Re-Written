@@ -70,6 +70,8 @@ struct State {
     enemies_ask: Option<EnemiesAsk>,
     /// This game's seat in the party (0 the host), as its mod gives it.
     seat: Option<u8>,
+    /// Each seat's HUD face as the field draws it (`set_face`).
+    faces: [Option<std::sync::Arc<Vec<u8>>>; SLOTS],
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -82,6 +84,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     enemies: None,
     enemies_ask: None,
     seat: None,
+    faces: [const { None }; SLOTS],
 });
 
 fn with<T>(f: impl FnOnce(&mut State) -> T) -> Option<T> {
@@ -178,6 +181,27 @@ pub fn set_seat(seat: Option<u8>) {
 
 pub fn seat() -> Option<u8> {
     with(|s| s.seat).flatten()
+}
+
+/// What a face picture is laid out as (`players_face`'s fifth byte).
+pub const FACE_SHEET: u8 = 0;
+pub const FACE_WHOLE: u8 = 1;
+
+/// A seat's HUD face as the field draws it, for a mod's own screens
+/// (`players_face`): width and height (u16 each), its layout (`FACE_SHEET`:
+/// in Sora's face sheet's places, `FACE_WHOLE`: one picture), a zero, then
+/// straight RGBA. The field sets it when it has read the seats' faces; it
+/// outlives a mod's restart.
+pub fn set_face(seat: u8, face: Option<std::sync::Arc<Vec<u8>>>) {
+    with(|s| {
+        if let Some(f) = s.faces.get_mut(usize::from(seat)) {
+            *f = face;
+        }
+    });
+}
+
+pub fn face(seat: u8) -> Option<std::sync::Arc<Vec<u8>>> {
+    with(|s| s.faces.get(usize::from(seat)).cloned().flatten()).flatten()
 }
 
 /// The mods stopped (or were reloaded).

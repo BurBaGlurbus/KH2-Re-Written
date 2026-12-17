@@ -278,18 +278,114 @@ fn read_all(source: &ProbeSource) -> Read {
             Some((super::outfit::load_face(source, model)?, player))
         })
         .collect();
-    // A body with no face of its own: its bust from its model, in the
-    // shapes of Sora's face (so his face's flashes play on it).
-    for (face, map) in faces.iter_mut().zip(&maps) {
-        if face.is_none()
-            && let (Some(map), Some((sora, _))) = (map, read_sora_face(source))
-        {
-            let aspect = visual::portrait::face_aspect(&sora, MADE_FACE_GROUP);
-            *face = visual::portrait::bust(&map.model, aspect)
-                .map(|bust| (visual::portrait::in_face_shapes(&sora, bust), true));
+    // A body with no face of its own: the player's own picture of it in
+    // Sora's face sheet's places when there is one (`own_face`), else its
+    // bust from its model in the shapes of Sora's face (so his face's
+    // flashes play on it). The mods' own screens get it (`players_face`).
+    for (seat, (face, map)) in faces.iter_mut().zip(&maps).enumerate() {
+        let (None, Some(map), Some(name)) = (&face, map, SEAT_BODIES[seat]) else {
+            continue;
+        };
+        let Some((sora, _)) = read_sora_face(source) else {
+            continue;
+        };
+        let made = match own_face(name).and_then(|p| in_sora_places(&sora, p)) {
+            Some(sheet) => Some((sheet, players::FACE_SHEET)),
+            None => {
+                let aspect = visual::portrait::face_aspect(&sora, MADE_FACE_GROUP);
+                visual::portrait::bust(&map.model, aspect).map(|bust| {
+                    let sheet = visual::portrait::in_face_shapes(&sora, bust);
+                    (sheet, players::FACE_WHOLE)
+                })
+            }
+        };
+        if let Some((sheet, layout)) = made {
+            let bytes = face_bytes(sheet.texture_size, &sheet.texture_rgba, layout);
+            players::set_face(seat as u8, Some(Arc::new(bytes)));
+            *face = Some((sheet, true));
         }
     }
     Read { maps, faces }
+}
+
+/// The folder in the mods folder where the player may put a face picture
+/// for a body the game has none for, named for the body's model
+/// (`N_EX560.dds` or `.png`), laid out as Sora's face sheet (his normal,
+/// hurt and low-HP faces in their places) at any whole multiple of its
+/// size. [rewrite design]
+pub const OWN_FACES: &str = "party-faces";
+
+/// The player's own face picture for a body (`OWN_FACES`), decoded.
+fn own_face(body: &str) -> Option<data::hd_image::DecodedHdImage> {
+    let dir = crate::mods::mods_dir().join(OWN_FACES);
+    ["dds", "png"].iter().find_map(|ext| {
+        let bytes = std::fs::read(dir.join(format!("{body}.{ext}"))).ok()?;
+        match data::hd_image::decode_hd_image(&bytes, bytes.len()) {
+            Ok(picture) => Some(picture),
+            Err(e) => {
+                eprintln!("Party face {body}.{ext} not read: {e}");
+                None
+            }
+        }
+    })
+}
+
+/// The player's own face pictures (`OWN_FACES`) given to the mods' screens
+/// (`players_face`) as soon as the mods start: the party's page is shown
+/// before the field reads the faces. A picture must be twice as wide as it
+/// is high, as Sora's face sheet; the field checks it against the sheet.
+pub fn publish_own_faces() {
+    for (seat, name) in SEAT_BODIES.iter().enumerate() {
+        if SEAT_FACES[seat].is_some() {
+            continue;
+        }
+        if let Some(picture) = name.and_then(own_face)
+            && picture.width == picture.height * 2
+        {
+            let bytes = face_bytes(
+                [picture.width, picture.height],
+                &picture.pixels_rgba,
+                players::FACE_SHEET,
+            );
+            players::set_face(seat as u8, Some(Arc::new(bytes)));
+        }
+    }
+}
+
+/// Sora's face sheet with `picture` as its texture, when the picture is a
+/// whole multiple of the sheet's own size.
+fn in_sora_places(
+    sora: &hud::Sheet,
+    picture: data::hd_image::DecodedHdImage,
+) -> Option<hud::Sheet> {
+    let scale = sora.texel_scale.max(1);
+    let [w, h] = sora.texture_size.map(|v| v / scale);
+    let texel_scale = picture.width / w.max(1);
+    (texel_scale > 0 && picture.width == w * texel_scale && picture.height == h * texel_scale)
+        .then(|| hud::Sheet {
+            sequence: sora.sequence.clone(),
+            texture_rgba: picture.pixels_rgba,
+            texture_size: [picture.width, picture.height],
+            texel_scale,
+        })
+        .or_else(|| {
+            eprintln!(
+                "Party face {}x{} is not Sora's face sheet ({w}x{h}) at a whole size",
+                picture.width, picture.height
+            );
+            None
+        })
+}
+
+/// A face as `players_face` gives it: width, height, layout, 0, RGBA.
+fn face_bytes(size: [u32; 2], rgba: &[u8], layout: u8) -> Vec<u8> {
+    let [w, h] = size.map(|v| v.min(u32::from(u16::MAX)) as u16);
+    let mut out = Vec::with_capacity(6 + rgba.len());
+    out.extend_from_slice(&w.to_le_bytes());
+    out.extend_from_slice(&h.to_le_bytes());
+    out.extend_from_slice(&[layout, 0]);
+    out.extend_from_slice(rgba);
+    out
 }
 
 /// The face group a made face is sized by: Sora's normal face (the gauge's

@@ -43,14 +43,20 @@ const KEPT: usize = 32;
 /// kit has none).
 const BODY: f32 = 40.;
 /// The state's bytes' first byte: their version.
-const FORMAT: u8 = 4;
+const FORMAT: u8 = 5;
 /// How long a state carries a cast after it started (sender's ticks).
 const CASTS_KEPT: u64 = 30;
 /// Item slots a state carries (KHC `MAX_ITEM_SLOTS`).
 const ITEM_SLOTS: usize = 8;
+/// Wisdom bullets a state carries (KHC carries up to `MAX_FLIGHTS` flying
+/// things; a party state is held to the host API's 512 bytes: 22 each).
+const BULLETS: usize = 12;
+/// The bits of a bullet's key its own game numbers (`DriveRt::
+/// offset_bullet_keys` puts a slot above them).
+const BULLET_SERIAL: u64 = (1 << 40) - 1;
 
 /// One Sora as his game has him (KHC's `FighterState`, without the KH3
-/// layer, the flying things and the joiner's motion).
+/// layer, KH3's flying actors and the joiner's motion).
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
     pub position: [f32; 3],
@@ -75,6 +81,9 @@ pub struct State {
     pub uses: Vec<(u8, u8)>,
     /// The floor material under him (his footsteps' sounds).
     pub ground: u8,
+    /// His Wisdom bullets: key (his game's serial), position, direction
+    /// (KHC `FighterState::bullets`).
+    pub bullets: Vec<(u64, [f32; 3], [f32; 3])>,
 }
 
 /// KHC `duel_wire::action_code`.
@@ -203,6 +212,18 @@ impl State {
             }
         }
         w.push(self.ground);
+        let bullets = &self.bullets[..self.bullets.len().min(BULLETS)];
+        w.push(bullets.len() as u8);
+        for &(key, pos, dir) in bullets {
+            w.extend_from_slice(&((key & BULLET_SERIAL) as u32).to_le_bytes());
+            for v in pos {
+                w.extend_from_slice(&v.to_le_bytes());
+            }
+            for v in dir {
+                let v = (v.clamp(-1., 1.) * 32767.).round() as i16;
+                w.extend_from_slice(&v.to_le_bytes());
+            }
+        }
         w
     }
 
@@ -238,6 +259,17 @@ impl State {
         let casts = pairs()?;
         let uses = pairs()?;
         let ground = r.u8()?;
+        let count = usize::from(r.u8()?).min(BULLETS);
+        let mut bullets = Vec::with_capacity(count);
+        for _ in 0..count {
+            let key = u64::from(r.u32()?);
+            let pos = [r.f32()?, r.f32()?, r.f32()?];
+            let dir = [(); 3].map(|_| r.u16().map(|v| f32::from(v as i16) / 32767.));
+            let [Some(x), Some(y), Some(z)] = dir else {
+                return None;
+            };
+            bullets.push((key, pos, [x, y, z]));
+        }
         position.iter().all(|v| v.is_finite()).then_some(State {
             position,
             yaw,
@@ -256,6 +288,7 @@ impl State {
             casts,
             uses,
             ground,
+            bullets,
         })
     }
 }
@@ -332,6 +365,11 @@ pub fn state_of(game: &Game, begun: &VecDeque<(u64, bool, u8)>) -> State {
             RoomWorld::Map(map) => map.floor_ground(),
             RoomWorld::Triangles(_) => 0,
         },
+        bullets: game
+            .drive
+            .as_ref()
+            .map(|d| d.bullets.iter().map(|b| (b.key, b.pos, b.dir)).collect())
+            .unwrap_or_default(),
     }
 }
 
@@ -535,6 +573,24 @@ fn show(game: &mut Game, slot: u8, s: &State, at: [f32; 3], yaw: f32, frame: u32
     if after != before {
         game.event(serde_json::json!({"event":"other_player_form","tick":now,
             "slot":slot,"form":after}));
+    }
+    // His bullets under keys of his slot, never this game's own Sora's
+    // (KHC `show_bullets` on the rival's Drive state).
+    if let Some(d) = r.own.drive.as_mut() {
+        let slot_bits = (u64::from(slot) + 1) << 40;
+        let shown: Vec<_> = s
+            .bullets
+            .iter()
+            .map(|&(key, pos, dir)| (slot_bits | (key & BULLET_SERIAL), pos, dir))
+            .collect();
+        let before = d.bullets.len();
+        d.show_bullets(&shown, &mut game.fx_state.fx_styled);
+        if before == 0 && !shown.is_empty() {
+            game.event(
+                serde_json::json!({"event":"other_player_bullets","tick":now,
+                "slot":slot,"bullets":shown.len()}),
+            );
+        }
     }
     if apply_state(s, &mut r.fighter) {
         r.started = now.saturating_sub(u64::from(s.age.min(600)));
@@ -1354,6 +1410,7 @@ mod tests {
             casts: vec![(3, 1), (0, 2)],
             uses: vec![(5, 0)],
             ground: 7,
+            bullets: vec![((3 << 40) | 9, [1., 2., 3.], [0., 0.6, 0.8])],
         }
     }
 
@@ -1365,6 +1422,10 @@ mod tests {
         assert_eq!(back.action, s.action);
         assert_eq!(back.frame, 17);
         assert_eq!(back.items, s.items);
+        // A bullet keeps its game's serial (not the slot bits) and its way.
+        let (key, pos, dir) = back.bullets[0];
+        assert_eq!((key, pos), (9, [1., 2., 3.]));
+        assert!((dir[1] - 0.6).abs() < 1e-4 && (dir[2] - 0.8).abs() < 1e-4);
         assert_eq!(
             (back.hp, back.max_hp, back.mp, back.drive),
             (80, 100, [40, 120], [3, 50, 5, 2])

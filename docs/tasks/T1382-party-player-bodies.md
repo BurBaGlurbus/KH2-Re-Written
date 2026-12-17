@@ -15,6 +15,8 @@ Private evidence (private storage outside the checkout): the body research sheet
 3. The body is drawn under the Sora's own root, this game's and each other player's, from his shown bones; his Sora parts are hidden under it and shown again when it goes (out of a party). His shadow stays Sora's.
 4. **HUD faces.** Each seat's face (`obj/<model>.a.us` `face`) is put among the HUD's sheets: the party gauges that show other players use it (Sora's and Roxas's player faces at 0.62, as before; Riku's member face at its own size), and this game's own gauge wears its body's face (Riku's scaled up 1/0.62), in a Drive form too (the form's face is Sora's in the form's outfit). Kairi has no face in the game files (no `a.us` for `N_EX560`, and no other drawn picture of her as a party member was found): one is drawn from her model at load (`data::model_portrait`, rewrite design): her head and shoulders in the bind pose seen from the front, unlit (texture times vertex colour), drawn at twice the size and halved, fading out below the shoulders, with a dark outline like the drawn faces. `visual::portrait` lays it into Sora's face's shapes (one part per sprite group, covering that group's parts) so his face's animations, the hit flash and the low-HP look, play on it. The mod's party page draws the same picture in the place of Sora's normal face. `Gauge::scale_face` is new. A face changed or added makes the HUD canvas send its sheets again (it knows a sheet by its address, and a freed sheet's address can be taken by another), and a new room's HUD starts the faces over.
 5. **Drive forms colour the body** [rewrite design]: a body takes 60% of the way to the form's colour, measured as the form kit model's textures against base Sora's (image by image where both have the same images: Valor's, Wisdom's, Master's, Final's and Limit Form's outfit pages are recoloured, the face and hair are not; else the whole model, Antiform's). Valor comes to about (1.04, 0.70, 0.76) as an sRGB multiplier on the material's base colour. Another player's form is measured against this game's base Sora (his own Drive state may not have built it).
+6. **A player's own face picture** [rewrite design, owner's request]: a picture in the mods folder's `party-faces` (named for the body's model, `N_EX560.dds` or `.png`), laid out as Sora's face sheet at a whole multiple of its size, is that body's HUD face in Sora's face sheet's places (his normal, hurt and low-HP faces), before the drawn bust. The owner chose the face of the "Play as Kairi" mod (Eden3ternal, an edited KH2 illustration, no licence): it is kept on the owner's PC only, never in Git or the mod. The mods folder scan leaves `party-faces` out. Host API 1.7 `players_face(seat, out, cap)` (SDK `players::face`) gives a seat's own picture (from the mods' start) or made face (once the field read the faces) to a mod's screens; the multiplayer mod's party page draws it.
+7. **Other players' Wisdom shots** (KHC `FighterState::bullets`, `show_bullets`): the party state (format 5) carries up to 12 bullets (serial key, position, direction in 1/32767); the receiving game shows them on the player's Drive state under keys of his slot.
 
 ## Checks
 
@@ -39,6 +41,10 @@ Private evidence (private storage outside the checkout): the body research sheet
 | `cargo clippy --no-deps` on data, main, visual (my files clean; older findings in worlds.rs, boss.rs, reaction_command.rs, world_map/made.rs remain) | PASS for this change |
 | Three games through a form (`h26`): a player's own body took Valor's colour; the others' bodies did not (their Drive state has no base kit), and the player's gauge showed Sora's Valor face | FAIL, then fixed |
 | Three games through a form (`h27`): each game coloured its own body and the other players' bodies for Valor and back on the revert; gauges kept the bodies' faces | PASS (logs `party_body_tint`, captures) |
+| Party state round trip with a bullet (`a_state_survives_its_bytes`) | PASS |
+| Three games into Wisdom (`h28`): others' forms shown; no player fired a shot in the soak, so no bullet was carried | NOT RUN (bullets) |
+| Three games with the owner's Kairi picture (`h29`): her face on the party page, on her own gauge and on the others' party gauges | PASS (captures); the mods folder listed `party-faces` as a broken mod, now left out |
+| `cargo test -p code_mods` (drift test with `players_face`) | PASS (29) |
 | Two PCs on a real LAN | NOT RUN |
 
 ## Uncertainty and open items
@@ -46,7 +52,8 @@ Private evidence (private storage outside the checkout): the body research sheet
 - The fit is by eye: joints matched by distance alone, bone lengths the body's own. A bone's twist comes from the Sora bones it follows. No reference exists; the original has no such retarget.
 - A Drive form's outfit is not shown on a body: the body takes the form's colour only (the form's own model is Sora's, under the body). Wisdom, Master, Final, Limit and Antiform colours were measured, not seen in a run.
 - The first-person camera (T183) hides Sora's parts, not the body.
-- Kairi's HUD face is made, not the game's: one picture for every look (Sora's hurt and low-HP faces change their drawing; hers only takes their colour and moves).
+- Kairi's HUD face is made, not the game's, unless the player puts a picture in `party-faces`: the made one is one picture for every look.
+- Other players' Wisdom shots were not seen in a run.
 
 ## Verdict
 

@@ -225,6 +225,9 @@ pub fn start(entries: &[Entry], state: &State) {
     if STARTED.set(()).is_err() {
         return;
     }
+    // The player's own party face pictures, for the mods' screens before
+    // the field has read the party's faces.
+    crate::test_room::party_bodies::publish_own_faces();
     launch(entries, state);
 }
 
