@@ -29,7 +29,8 @@ Private evidence (private storage outside the checkout): the body research sheet
 | Four games (`h15`): all four seated; each game drew the other three's bodies (Riku, Kairi, Roxas) | PASS (logs); pictures showed two faults below |
 | `h15` pictures: a gauge showed another seat's face after a room change | FAIL, then fixed (canvas sent again, faces started over per HUD) |
 | `h15` pictures: Kairi's and Riku's arms stretched to the knees in Sora's field stance, and hands came apart in some swings (joints followed Sora's collarbone, not his arm) | FAIL, then fixed (bone lengths kept); point sheets of the field stance, a swing and a run on all three bodies look whole |
-| Four games after the fixes (`h16`) | see below |
+| Four games after the fixes (`h16`): all four seated, every game drew the other three; Riku's and Kairi's arms hang and swing with Sora's; faces match the seats | PASS (captures) |
+| A body seen in its bind pose (arms straight out) once on one guest, early in the room | open: not traced |
 | Two PCs on a real LAN | NOT RUN |
 
 ## Uncertainty and open items
