@@ -1308,8 +1308,6 @@ fn build_clip(
             || duration > 4096
             || !loop_top.is_finite()
             || loop_top < 0.
-            || loop_top > duration as f32
-            || loop_top.fract() != 0.
             || !start.is_finite()
             || !fps.is_finite()
             || fps <= 0.
@@ -1327,8 +1325,11 @@ fn build_clip(
             let root = match &motion.motion.raw {
                 Some(raw) => raw.sample(key).map_err(|e| e.to_string())?.1,
                 None if kind.model.skinning.bones.is_empty() => [0.; 3],
+                // (Shared: a mod's motion made for another skeleton, as the
+                // Mirage Arena Addon's Behemoth has, poses the bones it fits.)
                 None => {
-                    motion_eval::evaluate(&kind.model.skinning.bones, &motion.motion, key)
+                    let bones = &kind.model.skinning.bones;
+                    motion_eval::evaluate_shared(bones, &motion.motion, key, bones.len())
                         .map_err(|e| e.to_string())?
                         .root_translation
                 }
@@ -1373,7 +1374,10 @@ fn build_clip(
             choice,
             motion,
             duration,
-            loop_top: loop_top.round() as u32,
+            // Every installed motion loops on a whole tick inside its
+            // length; a mod's (Mirage Arena Addon's Meow Wow: 50 fps, its
+            // return counted in its own frames) is held to that, not refused.
+            loop_top: (loop_top.round() as u32).min(duration),
             start,
             fps,
             roots,

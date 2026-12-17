@@ -946,8 +946,11 @@ fn collision_shapes(entries: &[object_collision::Entry], bones: usize) -> Result
             continue;
         }
         let bone = e.bone as usize;
+        // No installed object names a bone past its skeleton; a mod's
+        // shape that does (Mirage Arena Addon's Noheart) is left out, as
+        // one of no size is.
         if bone != 0x4000 && bone >= bones {
-            return Err(format!("collision shape {ordinal} bone outside skeleton"));
+            continue;
         }
         // FUN_1403c94c0 knows kinds 0, 1 (an upright cylinder) and 3; a shape
         // of another kind, or of no size, hits nothing.
