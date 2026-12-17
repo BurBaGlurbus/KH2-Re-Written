@@ -1302,13 +1302,25 @@ own and change shape between game versions: send them as they are, to the same v
 | `ship_state(out) -> i32` | this game's Gummi ship on the world map: 4 floats (x, y, z, yaw); 0, `-2` off the map |
 | `other_ship(slot, tick, ptr) -> i32` | another player's ship (4 floats as `ship_state` gives them): a copy of the ship flies there on this map; 0, `-1` a bad slot or a number that is not finite |
 | `other_ship_hide(slot) -> i32` | his ship leaves the map; 0 |
+| `enemies_state(out, cap) -> i32` | this room's fighting enemies this tick (where each stands, its motion and frame) and their blows on the other players' Soras lately, in `out`; its length (at most 4096), `-2` off the field or while this game shows another's, `-3` `cap` too small |
+| `enemies_show(me, tick, ptr, len) -> i32` | another game's enemies (`enemies_state`'s bytes from its game), stamped with its tick: this game places none of its own and shows those where that game has them, in the same room (none in another). `me` is the slot that game shows this game's Sora in: its enemies' blows on him come with them, and this Sora takes each once, with this game's own defence, abilities and HP. 0, `-1` a bad slot or length |
+| `enemies_hide() -> i32` | this game runs its own enemies again; 0 |
+| `players_seat(seat) -> i32` | this game's seat in the party (0 the host, up to 3), or `-1` out of one: each seat's player shows his own body, Sora's at seat 0, Riku's, Kairi's and Roxas's at 1 to 3, moved by Sora's motions; his Sora's moves and attacks stay Sora's. The other players' bodies follow from their slots. 0, `-1` a bad seat |
 
-When the mods stop every other Sora and ship goes.
+With other players' Soras in the room, the game whose enemies the others show sends each
+of its enemies after the nearest standing Sora, its own or another player's, and looks for
+a nearer one now and then; their blows on another player's Sora show their spark there and
+go out in `enemies_state` (as KH Connected's Divided Hearts sends each half's enemies after
+its own Sora; the original has one). Hits on the enemies count from every Sora.
+
+When the mods stop every other Sora and ship goes, and this game runs its own enemies again.
 
 SDK: `players::state()`, `players::show(slot, tick, &bytes)`, `players::hide(slot)`,
 `players::at(slot) -> Option<Shown>` (`position`, `yaw`, `top`, `screen`), `players::gauge(slot)`,
 `players::ship()`, `players::show_ship(slot, tick, position, yaw)`,
-`players::hide_ship(slot)`, `players::STATE_BYTES`.
+`players::hide_ship(slot)`, `players::STATE_BYTES`, `players::enemies()`,
+`players::show_enemies(me, tick, &bytes)`, `players::hide_enemies()`, `players::ENEMY_BYTES`,
+`players::set_seat(Some(seat))`.
 
 ---
 
@@ -5184,6 +5196,8 @@ pub mod players {
 
     /// The most bytes a state has.
     pub const STATE_BYTES: usize = 512;
+    /// The most bytes of a room's enemies.
+    pub const ENEMY_BYTES: usize = 4096;
 
     fn done(r: i32) -> Result<(), Error> {
         if r < 0 {
@@ -5280,6 +5294,46 @@ pub mod players {
     /// That player's ship leaves the world map.
     pub fn hide_ship(slot: u8) {
         let _ = crate::sys::other_ship_hide(i32::from(slot));
+    }
+
+    /// This game's room's enemies this tick, to send to the other games
+    /// (None off the field, or while it shows another game's).
+    pub fn enemies() -> Option<Vec<u8>> {
+        let mut buf = vec![0u8; ENEMY_BYTES];
+        // SAFETY: `buf` holds `ENEMY_BYTES` writable bytes.
+        let n = unsafe { crate::sys::enemies_state(buf.as_mut_ptr(), ENEMY_BYTES as i32) };
+        let n = usize::try_from(n).ok()?;
+        buf.truncate(n);
+        Some(buf)
+    }
+
+    /// Another game's enemies as it sent them (`enemies`), stamped with its
+    /// tick: this game places none of its own and shows those, where that
+    /// game has them, while they keep coming (in the same room; none in
+    /// another). `me` is the slot that game shows this game's Sora in: its
+    /// enemies' hits on him come with them, and this game's Sora takes them.
+    pub fn show_enemies(me: u8, tick: u32, bytes: &[u8]) -> Result<(), Error> {
+        // SAFETY: `bytes` is a live slice of `bytes.len()` bytes.
+        done(unsafe {
+            crate::sys::enemies_show(
+                i32::from(me),
+                tick as i32,
+                bytes.as_ptr(),
+                bytes.len() as i32,
+            )
+        })
+    }
+
+    /// This game runs its own enemies again.
+    pub fn hide_enemies() {
+        let _ = crate::sys::enemies_hide();
+    }
+
+    /// This game's seat in the party (0 the host), or None out of one: the
+    /// game draws each seat's own body on its players (Sora, Riku, Kairi,
+    /// Roxas).
+    pub fn set_seat(seat: Option<u8>) -> Result<(), Error> {
+        done(crate::sys::players_seat(seat.map_or(-1, i32::from)))
     }
 }
 
@@ -5597,6 +5651,14 @@ unsafe extern "C" {
     pub fn other_ship(slot: i32, tick: i32, at: *const f32) -> i32;
     /// 1.7
     pub safe fn other_ship_hide(slot: i32) -> i32;
+    /// 1.7
+    pub fn enemies_state(out: *mut u8, cap: i32) -> i32;
+    /// 1.7
+    pub fn enemies_show(me: i32, tick: i32, bytes: *const u8, len: i32) -> i32;
+    /// 1.7
+    pub safe fn enemies_hide() -> i32;
+    /// 1.7
+    pub safe fn players_seat(seat: i32) -> i32;
     pub fn settings_get(id: *const u8, len: i32) -> i32;
     pub fn settings_text(id: *const u8, len: i32, out: *mut u8, cap: i32) -> i32;
 }

@@ -288,6 +288,13 @@ impl Gauge {
         self.set_face(sheets, FACE[self.state]);
     }
 
+    /// Scales the face (a party member's smaller face on the player's own
+    /// gauge, as a party player's body wears). [rewrite design]
+    pub fn scale_face(&mut self, scale: f32) {
+        let i = self.find(Id::Face);
+        self.elements[i].modifiers.scale = scale;
+    }
+
     fn set_face(&mut self, sheets: &[&Sequence], group: usize) {
         let Some(face) = sheets.get(1) else { return };
         let i = self.find(Id::Face);

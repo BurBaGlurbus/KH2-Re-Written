@@ -63,7 +63,12 @@ pub(super) fn tick(mut wm: ResMut<WorldMap>, mut targets: Local<Targets>) {
         return;
     }
     let me = &wm.actors[wm.cursor];
-    players::set_ship(Some([me.position[0], me.position[1], me.position[2], me.yaw]));
+    players::set_ship(Some([
+        me.position[0],
+        me.position[1],
+        me.position[2],
+        me.yaw,
+    ]));
     let (asks, cleared) = players::take();
     if cleared {
         targets.0 = [None; players::SLOTS];
@@ -89,7 +94,10 @@ pub(super) fn tick(mut wm: ResMut<WorldMap>, mut targets: Local<Targets>) {
             continue;
         };
         let to = [x, y, z];
-        let far = (0..3).map(|k| (to[k] - a.position[k]).powi(2)).sum::<f32>().sqrt();
+        let far = (0..3)
+            .map(|k| (to[k] - a.position[k]).powi(2))
+            .sum::<f32>()
+            .sqrt();
         let step = if !a.drawn || far > PUT_THERE {
             a.position = to;
             a.yaw = yaw;
@@ -104,7 +112,11 @@ pub(super) fn tick(mut wm: ResMut<WorldMap>, mut targets: Local<Targets>) {
             far * FOLLOW
         };
         a.drawn = true;
-        let wanted = if step > FAST { CURSOR_FAST } else { CURSOR_IDLE };
+        let wanted = if step > FAST {
+            CURSOR_FAST
+        } else {
+            CURSOR_IDLE
+        };
         if a.motion != wanted {
             set_motion(a, wanted, cursor::BLEND);
         }

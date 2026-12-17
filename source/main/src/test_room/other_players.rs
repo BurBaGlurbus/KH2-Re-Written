@@ -1289,6 +1289,18 @@ pub fn canvas_point(
 
 /// The systems, with the code mods' (mod_hooks.rs `add`).
 pub fn add(app: &mut crate::host::PartApp) {
+    super::shared_enemies::add(app);
+    app.init_resource::<super::party_bodies::PartyBodies>()
+        .add_systems(
+            Update,
+            (
+                super::party_bodies::present
+                    .after(present)
+                    .after(RoomSet::Present)
+                    .before(RoomSet::Finish),
+                super::party_bodies::faces.before(RoomSet::Finish),
+            ),
+        );
     app.init_resource::<OtherPlayers>()
         .add_systems(
             FixedUpdate,

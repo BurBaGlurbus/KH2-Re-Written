@@ -13,6 +13,19 @@ use std::sync::Mutex;
 pub const SLOTS: usize = 4;
 /// The most bytes a state may have.
 pub const STATE_BYTES: usize = 512;
+/// The most bytes of a room's enemies (`enemies_state`).
+pub const ENEMY_BYTES: usize = 4096;
+
+/// What a mod asked about the host's enemies: the newest ask wins.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EnemiesAsk {
+    /// Another game's enemies (`enemies_state`'s bytes from the host's
+    /// game), stamped with its tick: this game shows them in place of its
+    /// own, and takes their hits on the Sora that game calls `me`.
+    Show { me: u8, tick: u32, bytes: Vec<u8> },
+    /// This game runs its own enemies again.
+    Hide,
+}
 
 /// What a mod asked about another player.
 #[derive(Clone, Debug, PartialEq)]
@@ -51,6 +64,12 @@ struct State {
     gauges: [Option<[f32; 3]>; SLOTS],
     /// The mods stopped: the field takes every other Sora away.
     cleared: bool,
+    /// The room's enemies this tick (`enemies_state`), and the newest ask
+    /// to show another game's.
+    enemies: Option<Vec<u8>>,
+    enemies_ask: Option<EnemiesAsk>,
+    /// This game's seat in the party (0 the host), as its mod gives it.
+    seat: Option<u8>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -60,6 +79,9 @@ static STATE: Mutex<State> = Mutex::new(State {
     shown: [None; SLOTS],
     gauges: [None; SLOTS],
     cleared: false,
+    enemies: None,
+    enemies_ask: None,
+    seat: None,
 });
 
 fn with<T>(f: impl FnOnce(&mut State) -> T) -> Option<T> {
@@ -129,6 +151,35 @@ pub fn shown(slot: u8) -> Option<Shown> {
     with(|s| s.shown.get(usize::from(slot)).copied().flatten()).flatten()
 }
 
+/// The field: the room's enemies as `enemies_state` gives them (None off
+/// the field, or while it shows another game's).
+pub fn set_enemies(bytes: Option<Vec<u8>>) {
+    with(|s| s.enemies = bytes);
+}
+
+pub fn enemies() -> Option<Vec<u8>> {
+    with(|s| s.enemies.clone()).flatten()
+}
+
+/// A mod's ask about another game's enemies; a newer one replaces it.
+pub fn ask_enemies(a: EnemiesAsk) {
+    with(|s| s.enemies_ask = Some(a));
+}
+
+/// The field takes the newest ask about another game's enemies.
+pub fn take_enemies() -> Option<EnemiesAsk> {
+    with(|s| s.enemies_ask.take()).flatten()
+}
+
+/// This game's seat in the party (`players_seat`; None out of one).
+pub fn set_seat(seat: Option<u8>) {
+    with(|s| s.seat = seat);
+}
+
+pub fn seat() -> Option<u8> {
+    with(|s| s.seat).flatten()
+}
+
 /// The mods stopped (or were reloaded).
 pub fn reset() {
     with(|s| {
@@ -138,5 +189,8 @@ pub fn reset() {
         s.shown = [None; SLOTS];
         s.gauges = [None; SLOTS];
         s.cleared = true;
+        s.enemies = None;
+        s.enemies_ask = Some(EnemiesAsk::Hide);
+        s.seat = None;
     });
 }

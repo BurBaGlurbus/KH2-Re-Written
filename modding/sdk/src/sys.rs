@@ -298,6 +298,14 @@ unsafe extern "C" {
     pub fn other_ship(slot: i32, tick: i32, at: *const f32) -> i32;
     /// 1.7
     pub safe fn other_ship_hide(slot: i32) -> i32;
+    /// 1.7
+    pub fn enemies_state(out: *mut u8, cap: i32) -> i32;
+    /// 1.7
+    pub fn enemies_show(me: i32, tick: i32, bytes: *const u8, len: i32) -> i32;
+    /// 1.7
+    pub safe fn enemies_hide() -> i32;
+    /// 1.7
+    pub safe fn players_seat(seat: i32) -> i32;
     pub fn settings_get(id: *const u8, len: i32) -> i32;
     pub fn settings_text(id: *const u8, len: i32, out: *mut u8, cap: i32) -> i32;
 }

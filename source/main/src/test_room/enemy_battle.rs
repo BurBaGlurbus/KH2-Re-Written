@@ -1794,6 +1794,11 @@ pub fn tick(
                 .any(|a| a.id == owner && a.battle.as_ref().is_some_and(|b| !b.brain.gone()))
         });
     }
+    // [KHC-066] An actor sent after another player runs with his Sora
+    // swapped in for this game's: his place, his HP and air, his guard. The
+    // others are out of the list for the loop.
+    super::shared_enemies::choose_chase(&mut game, &mut gallery.actors, tick);
+    let mut rivals = std::mem::take(&mut game.rivals);
     for k in 0..gallery.actors.len() {
         let (before, rest) = gallery.actors.split_at_mut(k);
         let Some((actor, after)) = rest.split_first_mut() else {
@@ -1804,6 +1809,12 @@ pub fn tick(
         };
         if battle.error.is_some() || (spawning && !battle.started) {
             continue;
+        }
+        let swapped = actor
+            .chase_slot
+            .and_then(|slot| rivals.iter().position(|r| r.slot == slot));
+        if let Some(i) = swapped {
+            super::rival::swap(&mut game, &mut rivals[i]);
         }
         battle.started = true;
         // `KH2RW_CYCLE_BRAKE=<units>` [Test]: on the Light Cycle, while a
@@ -2461,7 +2472,11 @@ pub fn tick(
         {
             game.event(serde_json::json!({"event":"enemy_battle_act","tick":tick,"actor":actor.id,"action":battle.brain.description()}));
         }
+        if let Some(i) = swapped {
+            super::rival::swap(&mut game, &mut rivals[i]);
+        }
     }
+    game.rivals = rivals;
     let rt = game.enemy.as_mut().expect("combat session retained");
     rt.rng = rng;
     rt.next_group = groups;
@@ -2473,6 +2488,9 @@ pub fn tick(
         tick,
         minigames.vehicle_volumes(),
     );
+    // [KHC-066] The attacks of the actors sent after the other players, on
+    // each of them with his state swapped in.
+    super::enemy_battle_hits::attacks_on_others(&mut game, &mut gallery.actors, tick);
     super::struggle_orbs::step(&mut game, &gallery.actors, tick);
     super::enemy_battle_hits::retire(&mut game, &mut gallery.actors, tick);
     super::boss::requests(&mut game, &mut gallery.actors);

@@ -456,7 +456,12 @@ fn place(
     world: u8,
 ) -> Option<serde_json::Value> {
     let entry = fighter(gallery, s.entity.object, own_sephiroth)?;
-    if gallery.actors.len() >= enemy_gallery::MAX_ACTORS || super::debug_menu::spawns_stopped() {
+    // A party guest's game draws the host's enemies and places none of its
+    // own (`shared_enemies`). [rewrite design]
+    if gallery.actors.len() >= enemy_gallery::MAX_ACTORS
+        || super::debug_menu::spawns_stopped()
+        || super::shared_enemies::following()
+    {
         return None;
     }
     let [x, y, z] = s.entity.position;
@@ -1341,7 +1346,13 @@ pub fn tick(
     let ids: Vec<_> = gallery
         .actors
         .iter()
-        .filter(|a| a.spawn_serial != 0 && a.battle.is_none() && !state.enabled.contains(&a.id))
+        .filter(|a| {
+            a.spawn_serial != 0
+                && a.battle.is_none()
+                && !state.enabled.contains(&a.id)
+                // Another game's enemy, drawn here, does not fight here.
+                && !super::shared_enemies::is_drawn(a)
+        })
         .map(|a| a.id)
         .collect();
     for id in ids {

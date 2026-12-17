@@ -941,13 +941,25 @@ own and change shape between game versions: send them as they are, to the same v
 | `ship_state(out) -> i32` | this game's Gummi ship on the world map: 4 floats (x, y, z, yaw); 0, `-2` off the map |
 | `other_ship(slot, tick, ptr) -> i32` | another player's ship (4 floats as `ship_state` gives them): a copy of the ship flies there on this map; 0, `-1` a bad slot or a number that is not finite |
 | `other_ship_hide(slot) -> i32` | his ship leaves the map; 0 |
+| `enemies_state(out, cap) -> i32` | this room's fighting enemies this tick (where each stands, its motion and frame) and their blows on the other players' Soras lately, in `out`; its length (at most 4096), `-2` off the field or while this game shows another's, `-3` `cap` too small |
+| `enemies_show(me, tick, ptr, len) -> i32` | another game's enemies (`enemies_state`'s bytes from its game), stamped with its tick: this game places none of its own and shows those where that game has them, in the same room (none in another). `me` is the slot that game shows this game's Sora in: its enemies' blows on him come with them, and this Sora takes each once, with this game's own defence, abilities and HP. 0, `-1` a bad slot or length |
+| `enemies_hide() -> i32` | this game runs its own enemies again; 0 |
+| `players_seat(seat) -> i32` | this game's seat in the party (0 the host, up to 3), or `-1` out of one: each seat's player shows his own body, Sora's at seat 0, Riku's, Kairi's and Roxas's at 1 to 3, moved by Sora's motions; his Sora's moves and attacks stay Sora's. The other players' bodies follow from their slots. 0, `-1` a bad seat |
 
-When the mods stop every other Sora and ship goes.
+With other players' Soras in the room, the game whose enemies the others show sends each
+of its enemies after the nearest standing Sora, its own or another player's, and looks for
+a nearer one now and then; their blows on another player's Sora show their spark there and
+go out in `enemies_state` (as KH Connected's Divided Hearts sends each half's enemies after
+its own Sora; the original has one). Hits on the enemies count from every Sora.
+
+When the mods stop every other Sora and ship goes, and this game runs its own enemies again.
 
 SDK: `players::state()`, `players::show(slot, tick, &bytes)`, `players::hide(slot)`,
 `players::at(slot) -> Option<Shown>` (`position`, `yaw`, `top`, `screen`), `players::gauge(slot)`,
 `players::ship()`, `players::show_ship(slot, tick, position, yaw)`,
-`players::hide_ship(slot)`, `players::STATE_BYTES`.
+`players::hide_ship(slot)`, `players::STATE_BYTES`, `players::enemies()`,
+`players::show_enemies(me, tick, &bytes)`, `players::hide_enemies()`, `players::ENEMY_BYTES`,
+`players::set_seat(Some(seat))`.
 
 ---
 

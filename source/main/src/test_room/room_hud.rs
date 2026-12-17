@@ -128,6 +128,7 @@ pub fn hud_tick(
         friends,
         friend_faces,
         friend_players,
+        seat_faces,
         menu_skin,
         object_skin,
         ..
@@ -234,16 +235,23 @@ pub fn hud_tick(
             friend_players[i] = player;
             *slot = None;
         }
-        let face = match player {
-            Some(_) => (sheets.len() > 1).then_some(1),
-            None => friend_faces[i],
+        // A party player's own body's face (party_bodies.rs), else Sora's.
+        let seat_face = player.and_then(|slot| {
+            let me = code_mods::players::seat()?;
+            let seat = super::party_bodies::seat_of_slot(slot, me);
+            seat_faces[usize::from(seat)].filter(|(at, _)| *at < sheets.len())
+        });
+        let face = match (player, seat_face) {
+            (Some(_), Some((at, _))) => Some(at),
+            (Some(_), None) => (sheets.len() > 1).then_some(1),
+            (None, _) => friend_faces[i],
         };
         match (stats, slot.as_mut()) {
             (Some(st), Some(g)) => g.update(&seqs, &st),
             (Some(st), None) => {
                 let mut g = FriendGauge::new(&seqs, face, i, &st);
                 if player.is_some() {
-                    g.scale_face(OTHER_FACE_SCALE);
+                    g.scale_face(seat_face.map_or(OTHER_FACE_SCALE, |f| f.1));
                 }
                 *slot = Some(g);
             }

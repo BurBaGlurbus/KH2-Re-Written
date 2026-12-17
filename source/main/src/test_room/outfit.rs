@@ -417,7 +417,7 @@ pub struct FaceLoads {
 type FaceLoad = (String, std::thread::JoinHandle<Option<hud::Sheet>>);
 
 /// Reads the `face` sheet of `model`'s own archive, if it has one.
-fn load_face(source: &ProbeSource, model: &str) -> Option<hud::Sheet> {
+pub(super) fn load_face(source: &ProbeSource, model: &str) -> Option<hud::Sheet> {
     let library = data::path_lookup::Library::open(source).ok()?;
     let found = library.find(&format!("obj/{model}.a.us"))?;
     hud::load(source, found.index, found.ordinal, found.name_hash, b"face").ok()

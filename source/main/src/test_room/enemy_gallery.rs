@@ -105,6 +105,10 @@ pub struct GalleryActor {
     shown_serial: Option<u64>,
     /// The spawn record serial an area placed it with (0: summoned by hand).
     pub spawn_serial: u16,
+    /// [Rewrite design, KHC-066's] The other player (by slot) this actor
+    /// goes after in place of this game's Sora; None: this game's Sora, as
+    /// the game does. Only the party host's game sets it.
+    pub chase_slot: Option<u8>,
     /// The spawn record's arguments 1 and 2 (entity +0x20, +0x24), which the
     /// object's unit arguments 1 and 2 hold (FUN_1403b3080).
     pub spawn_args: [i32; 2],
@@ -707,6 +711,64 @@ impl EnemyGallery {
         self.status = "Inspection actor removed".into();
     }
 
+    /// [Rewrite design, party mode] An actor drawn for another game's enemy
+    /// (`shared_enemies`): its motion `choice` at source key `key`, where it
+    /// stands and how it shows; it has no AI or combat of its own here.
+    pub fn pose_shown(
+        &mut self,
+        id: u64,
+        choice: usize,
+        key: f32,
+        position: Vec3,
+        yaw: f32,
+        shown: (f32, bool),
+    ) -> Result<(), String> {
+        let actor = self
+            .actors
+            .iter()
+            .find(|a| a.id == id)
+            .ok_or("inspection actor absent")?;
+        if actor.battle.is_some() {
+            return Err("AI controls motion".into());
+        }
+        if choice >= actor.kind.motions.len() {
+            return Err(format!("no motion {choice}"));
+        }
+        let fresh = actor.motion_choice != Some(choice) || actor.selected_motion.is_none();
+        if fresh {
+            // The debug panel's line stays as it was: this is no inspection.
+            let status = std::mem::take(&mut self.status);
+            let loaded = load_motion(self, id, choice);
+            self.status = status;
+            loaded?;
+        }
+        let forward_only = self.forward_kinematics_only;
+        let actor = self
+            .actors
+            .iter_mut()
+            .find(|a| a.id == id)
+            .ok_or("inspection actor absent")?;
+        actor.position = position;
+        actor.yaw = yaw;
+        actor.paused = true;
+        actor.apply_root = false;
+        actor.made_shown = shown;
+        let key = actor
+            .timeline
+            .map_or(key, |t| key.clamp(t.start.min(t.end), t.end));
+        if fresh || (actor.frame - key).abs() > 1e-4 || actor.revision == 0 {
+            let motion = actor.selected_motion.clone().ok_or("no motion loaded")?;
+            let sampled = sample(&actor.kind, &motion, key, false, forward_only, !actor.gpu)?;
+            actor.pose = sampled.points;
+            actor.matrices = sampled.matrices;
+            actor.joints = sampled.joints;
+            actor.frame = key;
+            actor.revision += 1;
+            actor.dirty = false;
+        }
+        Ok(())
+    }
+
     /// The actor with spawn serial `serial` leaves (a streaming point takes
     /// it away: its class's vt+0x38). Returns its id.
     pub fn remove_serial(&mut self, serial: u16) -> Option<u64> {
@@ -1166,6 +1228,7 @@ fn summon(
         blend_from: None,
         shown_serial: None,
         spawn_serial: 0,
+        chase_slot: None,
         spawn_args: [0; 2],
         spawn_carried: Default::default(),
         made: None,

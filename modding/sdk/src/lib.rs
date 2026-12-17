@@ -2272,6 +2272,8 @@ pub mod players {
 
     /// The most bytes a state has.
     pub const STATE_BYTES: usize = 512;
+    /// The most bytes of a room's enemies.
+    pub const ENEMY_BYTES: usize = 4096;
 
     fn done(r: i32) -> Result<(), Error> {
         if r < 0 {
@@ -2368,6 +2370,46 @@ pub mod players {
     /// That player's ship leaves the world map.
     pub fn hide_ship(slot: u8) {
         let _ = crate::sys::other_ship_hide(i32::from(slot));
+    }
+
+    /// This game's room's enemies this tick, to send to the other games
+    /// (None off the field, or while it shows another game's).
+    pub fn enemies() -> Option<Vec<u8>> {
+        let mut buf = vec![0u8; ENEMY_BYTES];
+        // SAFETY: `buf` holds `ENEMY_BYTES` writable bytes.
+        let n = unsafe { crate::sys::enemies_state(buf.as_mut_ptr(), ENEMY_BYTES as i32) };
+        let n = usize::try_from(n).ok()?;
+        buf.truncate(n);
+        Some(buf)
+    }
+
+    /// Another game's enemies as it sent them (`enemies`), stamped with its
+    /// tick: this game places none of its own and shows those, where that
+    /// game has them, while they keep coming (in the same room; none in
+    /// another). `me` is the slot that game shows this game's Sora in: its
+    /// enemies' hits on him come with them, and this game's Sora takes them.
+    pub fn show_enemies(me: u8, tick: u32, bytes: &[u8]) -> Result<(), Error> {
+        // SAFETY: `bytes` is a live slice of `bytes.len()` bytes.
+        done(unsafe {
+            crate::sys::enemies_show(
+                i32::from(me),
+                tick as i32,
+                bytes.as_ptr(),
+                bytes.len() as i32,
+            )
+        })
+    }
+
+    /// This game runs its own enemies again.
+    pub fn hide_enemies() {
+        let _ = crate::sys::enemies_hide();
+    }
+
+    /// This game's seat in the party (0 the host), or None out of one: the
+    /// game draws each seat's own body on its players (Sora, Riku, Kairi,
+    /// Roxas).
+    pub fn set_seat(seat: Option<u8>) -> Result<(), Error> {
+        done(crate::sys::players_seat(seat.map_or(-1, i32::from)))
     }
 }
 

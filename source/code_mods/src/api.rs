@@ -163,6 +163,10 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("ship_state", Group::Players),
     ("other_ship", Group::Players),
     ("other_ship_hide", Group::Players),
+    ("enemies_state", Group::Players),
+    ("enemies_show", Group::Players),
+    ("enemies_hide", Group::Players),
+    ("players_seat", Group::Players),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -409,6 +413,10 @@ pub const ADDED: &[(&str, u32)] = &[
     ("ship_state", 7),
     ("other_ship", 7),
     ("other_ship_hide", 7),
+    ("enemies_state", 7),
+    ("enemies_show", 7),
+    ("enemies_hide", 7),
+    ("players_seat", 7),
 ];
 
 /// The game's own sounds a mod may play by name (`sound_game`): the system
@@ -2277,7 +2285,7 @@ fn session_net(linker: &mut Linker<Host>, m: &str) -> Result<()> {
 /// entrance the field came in by (`session`).
 #[cfg(feature = "runtime")]
 fn players(linker: &mut Linker<Host>, m: &str) -> Result<()> {
-    use crate::players::{self, Ask, SLOTS, STATE_BYTES};
+    use crate::players::{self, Ask, ENEMY_BYTES, EnemiesAsk, SLOTS, STATE_BYTES};
     // A slot of another player: 1 to 3.
     let other = |slot: i32| {
         u8::try_from(slot)
@@ -2397,6 +2405,47 @@ fn players(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             return ERR_ARG;
         };
         players::ask(Ask::HideShip { slot });
+        0
+    })?;
+    linker.func_wrap(
+        m,
+        "enemies_state",
+        |mut c: C<'_>, out: i32, cap: i32| -> Result<i32> {
+            let Some(bytes) = players::enemies() else {
+                return Ok(ERR_NONE);
+            };
+            if cap < bytes.len() as i32 {
+                return Ok(ERR_LIMIT);
+            }
+            write_bytes(&mut c, out, &bytes, "enemies_state")?;
+            Ok(bytes.len() as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "enemies_show",
+        |mut c: C<'_>, me: i32, tick: i32, ptr: i32, len: i32| -> Result<i32> {
+            if !(1..=ENEMY_BYTES as i32).contains(&len) || !(0..SLOTS as i32).contains(&me) {
+                return Ok(ERR_ARG);
+            }
+            let bytes = read_bytes(&mut c, ptr, len, "enemies_show")?;
+            players::ask_enemies(EnemiesAsk::Show {
+                me: me as u8,
+                tick: tick as u32,
+                bytes,
+            });
+            Ok(0)
+        },
+    )?;
+    linker.func_wrap(m, "enemies_hide", |_c: C<'_>| {
+        players::ask_enemies(EnemiesAsk::Hide);
+        0
+    })?;
+    linker.func_wrap(m, "players_seat", |_c: C<'_>, seat: i32| {
+        if !(-1..SLOTS as i32).contains(&seat) {
+            return ERR_ARG;
+        }
+        players::set_seat(u8::try_from(seat).ok());
         0
     })?;
     Ok(())

@@ -780,6 +780,9 @@ struct Hits<'a> {
     /// The wrapping gun's shots that struck an actor this tick: the gun and
     /// the attack's slot (`gun_shot_volumes`).
     gun_hits: Vec<(u64, usize)>,
+    /// [KHC-066] The other player swapped in as Sora for the attacks of the
+    /// actors sent after him (`attacks_on_others`): his hits go to his game.
+    remote: Option<u8>,
 }
 
 /// The fields of a gallery actor the phases read or set beside its battle.
@@ -1223,16 +1226,46 @@ fn actor_takes_hit(
             });
         }
         if !gate.ignores {
+            // [Rewrite design] The other players' games show it on the
+            // enemy as they draw it (`shared_enemies`).
+            let place = HitPlace {
+                centre,
+                target_centre: target.centre,
+                radius: target.radius,
+                height: target.height,
+                direction,
+            };
+            super::shared_enemies::note_struck(
+                tick,
+                super::shared_enemies::Struck {
+                    serial: 0,
+                    id: actor.id as u32,
+                    contact: (place.contact() - actor.position).to_array(),
+                    direction: direction.to_array(),
+                    effect: rows[row].hit_effect,
+                    random: rows[row].hit_effect_random,
+                    container: match container_of(&v, &rows[row]) {
+                        HitContainer::Second => 1,
+                        HitContainer::Own => 2,
+                        _ => 0,
+                    },
+                    context: context as u8,
+                    zero,
+                    hit_sound: rows[row].hit_sound,
+                    reaction: rows[row].reaction,
+                    damage_effect: if gate.no_damage_effect {
+                        0
+                    } else {
+                        rows[row].damage_effect
+                    },
+                    object: battle.assets.object_id,
+                    damage: damage.unwrap_or(-1),
+                },
+            );
             hit_feedback(
                 &v,
                 &rows[row],
-                HitPlace {
-                    centre,
-                    target_centre: target.centre,
-                    radius: target.radius,
-                    height: target.height,
-                    direction,
-                },
+                place,
                 HitFlags {
                     context,
                     zero,
@@ -1908,17 +1941,20 @@ fn sora_takes_hit(
         }
         // DAT_142a11400 bit 1 (a won mission) keeps Sora unhurt too
         // (FUN_1403d65a0).
-        if vitals.invulnerable > 0.
-            || player.range_invulnerable(clips)
-            || cheats.invincible
-            || *battle_won
+        // Another player's game judges whether he is unhurt (his own
+        // invulnerability and cheats, `shared_enemies::take_hit`).
+        if cx.remote.is_none()
+            && (vitals.invulnerable > 0.
+                || player.range_invulnerable(clips)
+                || cheats.invincible
+                || *battle_won)
         {
             vitals.record.hit(aid, group, false, |_| (0, 0));
             // FUN_1403d1730 still runs the hit: the ATKP sound and the
             // victim element (FUN_1403d12c0), and the spark with context
             // 4 (Sora's vt+0xb8 says "cannot be damaged").
             sora_hit_feedback(
-                &rows[0],
+                Spark::of(&rows[0]),
                 battle.assets.object_id,
                 (claw_at, body_at, body_radius),
                 strike_to_sora(&rows[0]),
@@ -1947,6 +1983,55 @@ fn sora_takes_hit(
                     (index, rows[index].interval)
                 });
         let attack = params_of(&rows[row]);
+        // [Rewrite design] Another player's Sora: his game takes the hit on
+        // him with its own numbers (`shared_enemies`); here, its spark and
+        // sound on him and the owner's word that it reached.
+        if let Some(seat) = cx.remote {
+            let direction = strike_to_sora(&rows[row]);
+            super::shared_enemies::note_hit(
+                tick,
+                super::shared_enemies::RemoteHit {
+                    serial: 0,
+                    seat,
+                    counted,
+                    hit: player::Hit {
+                        reaction: attack.reaction,
+                        original: attack.reaction,
+                        direction: [direction.x, direction.z],
+                        high,
+                        knockback: attack.knockback,
+                    },
+                    object: battle.assets.object_id,
+                    atkp,
+                    params: attack,
+                    attacker: battle.assets.attacker,
+                    hit_sound: rows[row].hit_sound,
+                    hit_effect: rows[row].hit_effect,
+                    hit_effect_random: rows[row].hit_effect_random,
+                    claw: (claw_at - sora_at).to_array(),
+                    body: (body_at - sora_at).to_array(),
+                    radius: body_radius,
+                },
+            );
+            sora_hit_feedback(
+                Spark::of(&rows[row]),
+                battle.assets.object_id,
+                (claw_at, body_at, body_radius),
+                direction,
+                (if counted { 1 } else { 4 }, vitals.target.weakness),
+                (sound_at, player.position),
+                effect_queue,
+            );
+            event(
+                log,
+                serde_json::json!({"event":"gallery_other_hit","tick":tick,"actor":actor.id,
+                    "seat":seat,"atkp":atkp,"counted":counted}),
+            );
+            if !direct {
+                battle.brain.attack_reached_player(script_slot, atkp);
+            }
+            return;
+        }
         let ab = &player.abilities;
         let state = combat::TargetState {
             hp: vitals.hp,
@@ -2040,7 +2125,7 @@ fn sora_takes_hit(
         // The ATKP sound, the victim element and the attacker's spark
         // on Sora's hit shape, counted or not (context 4 when not).
         sora_hit_feedback(
-            &rows[row],
+            Spark::of(&rows[row]),
             battle.assets.object_id,
             (claw_at, body_at, body_radius),
             direction,
@@ -2085,6 +2170,55 @@ pub fn tick(
     tick: u64,
     vehicle: &[super::minigame_room::VehicleVolume],
 ) {
+    run(game, actors, tick, vehicle, None);
+}
+
+/// [KHC-066, `hits_by_sora`] The attacks of the actors sent after another
+/// player (`GalleryActor::chase_slot`), on him: each player's in turn with
+/// his state swapped in for this game's Sora's. The hits on the actors
+/// were all taken in [`tick`], whoever struck them.
+pub fn attacks_on_others(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
+    let mut slots: Vec<u8> = actors.iter().filter_map(|a| a.chase_slot).collect();
+    if slots.is_empty() {
+        return;
+    }
+    slots.sort_unstable();
+    slots.dedup();
+    let mut rivals = std::mem::take(&mut game.rivals);
+    for slot in slots {
+        // Its player is gone: no Sora to meet.
+        let Some(i) = rivals.iter().position(|r| r.slot == slot) else {
+            continue;
+        };
+        super::rival::swap(game, &mut rivals[i]);
+        if tick.is_multiple_of(120) {
+            let after: Vec<u64> = actors
+                .iter()
+                .filter(|a| a.chase_slot == Some(slot))
+                .map(|a| a.id)
+                .collect();
+            let p = &game.sora.player;
+            let posed = game.poses.contains_key(&p.pose_key());
+            let body = game.enemy.as_ref().map_or(0, |rt| rt.sora_body.len());
+            let position = p.position;
+            game.event(
+                serde_json::json!({"event":"attacks_on_other","tick":tick,"slot":slot,
+                "actors":after,"posed":posed,"body":body,"position":position}),
+            );
+        }
+        run(game, actors, tick, &[], Some(slot));
+        super::rival::swap(game, &mut rivals[i]);
+    }
+    game.rivals = rivals;
+}
+
+fn run(
+    game: &mut Game,
+    actors: &mut [GalleryActor],
+    tick: u64,
+    vehicle: &[super::minigame_room::VehicleVolume],
+    remote: Option<u8>,
+) {
     // Where a 500xxx hit sound of each side's weapon plays (FUN_1403dadf0).
     let weapons = Weapons {
         blades: [
@@ -2094,7 +2228,11 @@ pub fn tick(
         members: game.party.iter().map(|m| m.sound_weapon()).collect(),
     };
     // Created moves' Last hit pulls, their goals on Sora as he now stands.
-    let pulls = super::move_runner::pull_goals(game);
+    let pulls = if remote.is_none() {
+        super::move_runner::pull_goals(game)
+    } else {
+        Default::default()
+    };
     let friends = friend_volumes(game);
     let Game {
         sora: Fighter { player, vitals, .. },
@@ -2154,6 +2292,14 @@ pub fn tick(
         ..
     } = game;
     let Some(rt) = enemy.as_mut() else { return };
+    // The swapped-in player's hit this tick is his own; this game's Sora's
+    // stays his.
+    let mut own_hit_tick = None;
+    let hero_hit_tick = if remote.is_some() {
+        &mut own_hit_tick
+    } else {
+        hero_hit_tick
+    };
     let sora_at = Vec3::from_array(player.position);
     let sora_turn = Quat::from_rotation_y(player.yaw);
     let sora_facing = Vec3::new(player.yaw.sin(), 0., player.yaw.cos());
@@ -2204,7 +2350,9 @@ pub fn tick(
     enemy_window_volumes(&mut volumes, rt, actors);
     enemy_strike_volumes(&mut volumes, rt, actors);
     gun_shot_volumes(&mut volumes, rt, actors);
-    gallery_targets.clear();
+    if remote.is_none() {
+        gallery_targets.clear();
+    }
     for volume in &volumes {
         rt.instance_seen.insert(volume.key, tick);
         if let std::collections::hash_map::Entry::Vacant(entry) = rt.instance_ids.entry(volume.key)
@@ -2287,10 +2435,11 @@ pub fn tick(
         enemy_battle_tour: &mut *enemy_battle_tour,
         carried_hits: Vec::new(),
         gun_hits: Vec::new(),
+        remote,
     };
     // [Rewrite debug] The debug menu's hitbox view: this tick's attack
     // volumes and Sora's body.
-    let shown = overlay::hits_wanted();
+    let shown = remote.is_none() && overlay::hits_wanted();
     if shown {
         overlay::begin_hits(
             volumes
@@ -2300,6 +2449,9 @@ pub fn tick(
         );
     }
     for actor in actors.iter_mut() {
+        // Each actor's attacks go to the Sora it is after: this game's in
+        // the first run, another player's in his.
+        let after_this = actor.chase_slot == remote;
         let Some(battle) = actor.battle.as_mut() else {
             continue;
         };
@@ -2308,18 +2460,29 @@ pub fn tick(
             position: actor.position,
             error: &mut actor.error,
         };
-        battle.hp_events.clear();
-        if battle.error.is_some() {
+        let at = if remote.is_none() {
+            battle.hp_events.clear();
+            if battle.error.is_some() {
+                continue;
+            }
+            // [Rewrite debug] Infinite health: full before any hit lands.
+            if battle.rules.endless_hp {
+                battle.brain.hold_hp();
+            }
+            actor_aim_and_prizes(&mut cx, &mut actor, battle);
+            let (at, outgoing) = outgoing_contact(&mut cx, actor.id, battle);
+            actor_takes_hit(&mut cx, &mut actor, battle, at, outgoing);
+            script_objects_take_hits(&mut cx, &mut actor, battle);
+            at
+        } else {
+            if battle.error.is_some() || !after_this {
+                continue;
+            }
+            Vec3::from_array(battle.brain.position())
+        };
+        if !after_this {
             continue;
         }
-        // [Rewrite debug] Infinite health: full before any hit lands.
-        if battle.rules.endless_hp {
-            battle.brain.hold_hp();
-        }
-        actor_aim_and_prizes(&mut cx, &mut actor, battle);
-        let (at, outgoing) = outgoing_contact(&mut cx, actor.id, battle);
-        actor_takes_hit(&mut cx, &mut actor, battle, at, outgoing);
-        script_objects_take_hits(&mut cx, &mut actor, battle);
         if battle.paused || !battle.brain.alive() || battle.brain.serial() != battle.serial {
             continue;
         }
@@ -2401,7 +2564,9 @@ pub fn tick(
                 "atkp":atkp,"struck":struck,"as_object":lent.is_some()}),
         );
     }
-    apply_pulls(rt, actors, &pulls, move_runner, world, log, tick);
+    if remote.is_none() {
+        apply_pulls(rt, actors, &pulls, move_runner, world, log, tick);
+    }
 }
 
 /// Created moves' Last hit pulls on the room's enemy and the battle actors,
@@ -2618,8 +2783,8 @@ fn volume_strike(v: &Volume, centre: Vec3, team: u8, sora_at: Vec3) -> combat::S
 /// container (`object`). `(context, weakness)`: FUN_1403d1730's context and
 /// Sora's resists; a zero resist (FUN_1403ce740) plays no sound and starts
 /// 00effect element 0x12.
-fn sora_hit_feedback(
-    row: &battle_tables::Attack,
+pub(super) fn sora_hit_feedback(
+    row: Spark,
     object: u32,
     (claw_at, body_at, body_radius): (Vec3, Vec3, f32),
     direction: Vec3,
@@ -2669,6 +2834,26 @@ fn sora_hit_feedback(
             context,
         }
     });
+}
+
+/// What of an ATKP row the hit's sound and spark on Sora read.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Spark {
+    pub element: u8,
+    pub hit_sound: i32,
+    pub hit_effect: u8,
+    pub hit_effect_random: u8,
+}
+
+impl Spark {
+    pub fn of(row: &battle_tables::Attack) -> Spark {
+        Spark {
+            element: row.element,
+            hit_sound: row.hit_sound,
+            hit_effect: row.hit_effect,
+            hit_effect_random: row.hit_effect_random,
+        }
+    }
 }
 
 /// An object id no effect container or sound bank is loaded for.

@@ -904,6 +904,10 @@ pub struct Hud {
     /// The other player (slot) each gauge shows instead of a member.
     /// [rewrite design]
     pub friend_players: [Option<u8>; 3],
+    /// Each party seat's face (its sheet here and its scale on a party
+    /// gauge), for the gauges that show other players (party_bodies.rs).
+    /// [rewrite design]
+    pub seat_faces: [Option<(usize, f32)>; 4],
     /// The Scan target gauge (GAUGE_ENEMY, layer 6) and what it shows.
     pub enemy_gauge: EnemyGauge,
     pub scan: enemy_target::ScanTracker,
