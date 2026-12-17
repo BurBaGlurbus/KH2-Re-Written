@@ -26,7 +26,7 @@ use super::{
 use bevy::prelude::*;
 use code_mods::players::{self, Ask, Shown};
 use player::{Action, Player, combat, magic};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 /// KHC's snapshot queue: states held back before one is shown, so a late
 /// one still has a newer to glide to (`SNAPSHOT_DELAY`, in the sender's
@@ -1158,9 +1158,11 @@ pub fn present(
     mut meshes: ResMut<Assets<Mesh>>,
     camera: Query<(&Camera, &GlobalTransform), super::room_state::CameraOnly>,
     window: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut missed: Local<HashSet<(u8, Action, u8)>>,
 ) {
     let game = &mut *game;
     let now = game.tick;
+    let mut misses = Vec::new();
     let camera = camera.single().ok();
     let aspect = window
         .single()
@@ -1205,7 +1207,14 @@ pub fn present(
                 Some(&clip) => (clip, 0),
                 None => continue,
             },
-            None => continue,
+            None => {
+                // Once for each motion: his form's kit has no pose for it.
+                let form = rival.own.drive.as_ref().map_or(0, |d| d.shown);
+                if missed.insert((rival.slot, p.action, form)) {
+                    misses.push((rival.slot, format!("{:?}", p.action), form));
+                }
+                continue;
+            }
         };
         let Some(cp) = o.clip_poses.get(clip) else {
             continue;
@@ -1347,6 +1356,12 @@ pub fn present(
                 top: head.y,
                 screen: camera.and_then(|(c, at)| canvas_point(c, at, head, aspect)),
             }),
+        );
+    }
+    for (slot, action, form) in misses {
+        game.event(
+            serde_json::json!({"event":"other_player_no_pose","tick":now,
+            "slot":slot,"action":action,"form":form}),
         );
     }
 }
