@@ -118,6 +118,9 @@ pub struct Host {
     settings: Arc<Mutex<settings::Values>>,
     /// Its LAN sockets (`net`, host API 1.6).
     net: net::Sockets,
+    /// This tick may be given `LATE_MS` more once; and whether it was.
+    late_allowed: bool,
+    went_late: bool,
 }
 
 #[cfg(feature = "runtime")]
@@ -203,6 +206,10 @@ struct Running {
     times: VecDeque<f32>,
     /// Every tick's count, summed time and worst time (ms), for the log.
     total: (u64, f64, f32),
+    /// The ticks (by `total`'s count) that ran past their time lately.
+    late: VecDeque<u64>,
+    /// It may show other players (`players`): they go when it turns off.
+    players: bool,
 }
 
 enum State {
@@ -243,6 +250,16 @@ const EPOCHS_PER_MS: u64 = 1;
 #[cfg(feature = "runtime")]
 /// `kh2_stop`'s time.
 const STOP_MS: u64 = 100;
+/// A tick past its time is given `LATE_MS` more, once, if fewer than
+/// `LATE_STRIKES` of its last `LATE_WINDOW` ticks needed it (the system can
+/// take the game's thread away for a moment); an endless loop still stops
+/// on its first tick. [rewrite design]
+#[cfg(feature = "runtime")]
+const LATE_MS: u64 = 250;
+#[cfg(feature = "runtime")]
+const LATE_STRIKES: usize = 3;
+#[cfg(feature = "runtime")]
+const LATE_WINDOW: u64 = 600;
 
 #[cfg(feature = "runtime")]
 fn engine() -> &'static Engine {
@@ -427,10 +444,20 @@ fn prepare(
         init_ms: spec.limits.init_s as u64 * 1000,
         settings,
         net: net::Sockets::default(),
+        late_allowed: false,
+        went_late: false,
     };
     let mut store = Store::new(engine, host);
     store.limiter(|h| &mut h.limits);
-    store.epoch_deadline_trap();
+    store.epoch_deadline_callback(|mut s| {
+        let h = s.data_mut();
+        Ok(if h.late_allowed && !h.went_late {
+            h.went_late = true;
+            wasmtime::UpdateDeadline::Continue(LATE_MS * EPOCHS_PER_MS)
+        } else {
+            wasmtime::UpdateDeadline::Interrupt
+        })
+    });
     store.set_epoch_deadline(spec.limits.init_s as u64 * 1000 * EPOCHS_PER_MS);
     check_signatures(&linker, &mut store, &module)?;
     let instance = linker
@@ -564,6 +591,7 @@ fn load(
     settings: Arc<Mutex<settings::Values>>,
 ) -> Result<Running, String> {
     let tick_ms = start.spec.limits.tick_ms;
+    let players = start.spec.allows(spec::Group::Players);
     let (mut store, instance, tick, stop) = prepare(start, stream, settings)?;
     if let Ok(init) = instance.get_typed_func::<(), i32>(&mut store, "kh2_init") {
         match init.call(&mut store, ()) {
@@ -579,6 +607,8 @@ fn load(
         tick_ms,
         times: VecDeque::new(),
         total: (0, 0., 0.),
+        late: VecDeque::new(),
+        players,
     })
 }
 
@@ -686,6 +716,11 @@ impl Runtime {
                 host.events.pop_front();
             }
             host.req.begin_tick();
+            host.net.begin_tick();
+            let count = run.total.0;
+            run.late.retain(|&t| t + LATE_WINDOW > count);
+            host.late_allowed = run.late.len() < LATE_STRIKES;
+            host.went_late = false;
             let ms = host.next_budget.take().unwrap_or(run.tick_ms);
             run.store.set_epoch_deadline(ms as u64 * EPOCHS_PER_MS + 1);
             let t = Instant::now();
@@ -693,6 +728,13 @@ impl Runtime {
             let ms = t.elapsed().as_secs_f32() * 1000.;
             match result {
                 Ok(()) => {
+                    if run.store.data().went_late {
+                        run.late.push_back(run.total.0);
+                        eprintln!(
+                            "Code mod \"{}\" ran past its time at tick {} ({ms:.1} ms); it was given more this once.",
+                            slot.name, snapshot.tick
+                        );
+                    }
                     run.total = (
                         run.total.0 + 1,
                         run.total.1 + ms as f64,
@@ -711,6 +753,10 @@ impl Runtime {
                 Err(e) => {
                     let why = format!("kh2_tick at tick {}: {}", snapshot.tick, describe(&e));
                     eprintln!("Code mod \"{}\" turned off: {why}", slot.name);
+                    // The other players it showed go with it.
+                    if run.players {
+                        players::reset();
+                    }
                     slot.status = Status::Off(why);
                     slot.state = State::Off;
                 }

@@ -40,7 +40,7 @@
 | `It uses "x", which host API 1 does not have.` | A function from a newer SDK, or a typo in your own bindings. |
 | `It has no "kh2_tick" function` | Forgot `export_mod!(YourType);`. |
 | `kh2_init said it cannot run (code 1)` | Your `init` returned `Err`; its text is in the log. |
-| `kh2_tick at tick N: it ran past its time` | One tick took longer than `limits.tick_ms` (16 ms): an endless loop, or too much work. Move setup to `init`, spread work over ticks, or raise `tick_ms` (up to 50). |
+| `kh2_tick at tick N: it ran past its time` | One tick took longer than `limits.tick_ms` (16 ms) and the 250 ms more a late tick is given once (no more than 3 times in 600 ticks): an endless loop, or too much work. Move setup to `init`, spread work over ticks, or raise `tick_ms` (up to 50). `ran past its time at tick N ... given more this once` is a warning: the tick finished. |
 | `... it stopped itself (a panic or abort in the mod)` | A Rust panic. The log has `panic: <message> at <file>:<line>` just before. |
 | `... outside the mod's memory` | A raw pointer bug (only when calling `kh2mod::sys` yourself). |
 | `... memory ... grow` / `unreachable` after an allocation | Out of memory: past `limits.memory_mb` (256). Raise it, or use less. |

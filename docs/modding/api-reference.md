@@ -890,7 +890,7 @@ An address is 6 bytes: the four octets, then the port (`u16`, little-endian).
 | `net_open(port) -> i32` | a socket on `port` of every interface (0: any free port; 1..1023 refused), broadcast allowed, never blocking; its handle, `-3` past 4 sockets, `-5` the port is taken |
 | `net_close(handle)` | closes it (also when the mod stops) |
 | `net_port(handle) -> i32` | the port it is on, `-1` no such socket |
-| `net_send(handle, to_ptr, data_ptr, len) -> i32` | sends `len` bytes (at most 8192) to the address at `to_ptr`; bytes sent, `-1` (not a local address, too long, past 64 sends this tick, no such socket), `-5` the system refused |
+| `net_send(handle, to_ptr, data_ptr, len) -> i32` | sends `len` bytes (at most 8192) to the address at `to_ptr`; bytes sent, `-1` (not a local address, too long, past 64 sends in this tick of the mod's, no such socket), `-5` the system refused |
 | `net_recv(handle, out, cap, from_ptr) -> i32` | the next packet that came: its bytes in `out` (cut to `cap`), the sender's address at `from_ptr`; its length, 0 none waiting |
 | `net_local_ip(out) -> i32` | writes this PC's address on its network (4 bytes); 0, `-4` none |
 

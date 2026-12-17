@@ -164,6 +164,9 @@ A mod that traps (a crash, a Rust panic, an out-of-bounds access), runs past its
 or goes past its memory is **turned off for the session**: it gets no more calls, its
 hooks are released (Sora's control, the camera, the HUD), the log says why, and the
 Mods screen shows it in orange. The game goes on. A mod can never take the game down.
+A tick past its time is given 250 ms more, once, while fewer than 3 of its last 600 ticks
+needed it (the system can take the game's thread away for a moment); the log says so.
+An endless loop still stops on its first tick. [rewrite design]
 
 ## Life of a code mod
 

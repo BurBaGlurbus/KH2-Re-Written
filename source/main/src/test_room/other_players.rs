@@ -737,6 +737,11 @@ fn spells(game: &mut Game, slot: u8, from: u32) {
 /// shown at.
 fn sounds(game: &mut Game, slot: u8, ground: u8) {
     as_rival(game, slot, |game| {
+        // A motion this game has no pose for (a reaction command's or a
+        // script's that his game loaded and this one did not) plays nothing.
+        if !game.poses.contains_key(&game.sora.player.pose_key()) {
+            return;
+        }
         let room = match &game.world {
             RoomWorld::Map(map) => {
                 let (normal, ground_was) = map.swap_floor_state(([0., -1., 0.], ground));

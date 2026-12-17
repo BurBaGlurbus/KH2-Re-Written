@@ -1251,7 +1251,7 @@ An address is 6 bytes: the four octets, then the port (`u16`, little-endian).
 | `net_open(port) -> i32` | a socket on `port` of every interface (0: any free port; 1..1023 refused), broadcast allowed, never blocking; its handle, `-3` past 4 sockets, `-5` the port is taken |
 | `net_close(handle)` | closes it (also when the mod stops) |
 | `net_port(handle) -> i32` | the port it is on, `-1` no such socket |
-| `net_send(handle, to_ptr, data_ptr, len) -> i32` | sends `len` bytes (at most 8192) to the address at `to_ptr`; bytes sent, `-1` (not a local address, too long, past 64 sends this tick, no such socket), `-5` the system refused |
+| `net_send(handle, to_ptr, data_ptr, len) -> i32` | sends `len` bytes (at most 8192) to the address at `to_ptr`; bytes sent, `-1` (not a local address, too long, past 64 sends in this tick of the mod's, no such socket), `-5` the system refused |
 | `net_recv(handle, out, cap, from_ptr) -> i32` | the next packet that came: its bytes in `out` (cut to `cap`), the sender's address at `from_ptr`; its length, 0 none waiting |
 | `net_local_ip(out) -> i32` | writes this PC's address on its network (4 bytes); 0, `-4` none |
 
@@ -1930,7 +1930,7 @@ for WebAssembly (clang) to build at all.
 | `It uses "x", which host API 1 does not have.` | A function from a newer SDK, or a typo in your own bindings. |
 | `It has no "kh2_tick" function` | Forgot `export_mod!(YourType);`. |
 | `kh2_init said it cannot run (code 1)` | Your `init` returned `Err`; its text is in the log. |
-| `kh2_tick at tick N: it ran past its time` | One tick took longer than `limits.tick_ms` (16 ms): an endless loop, or too much work. Move setup to `init`, spread work over ticks, or raise `tick_ms` (up to 50). |
+| `kh2_tick at tick N: it ran past its time` | One tick took longer than `limits.tick_ms` (16 ms) and the 250 ms more a late tick is given once (no more than 3 times in 600 ticks): an endless loop, or too much work. Move setup to `init`, spread work over ticks, or raise `tick_ms` (up to 50). `ran past its time at tick N ... given more this once` is a warning: the tick finished. |
 | `... it stopped itself (a panic or abort in the mod)` | A Rust panic. The log has `panic: <message> at <file>:<line>` just before. |
 | `... outside the mod's memory` | A raw pointer bug (only when calling `kh2mod::sys` yourself). |
 | `... memory ... grow` / `unreachable` after an allocation | Out of memory: past `limits.memory_mb` (256). Raise it, or use less. |
@@ -2215,6 +2215,9 @@ A mod that traps (a crash, a Rust panic, an out-of-bounds access), runs past its
 or goes past its memory is **turned off for the session**: it gets no more calls, its
 hooks are released (Sora's control, the camera, the HUD), the log says why, and the
 Mods screen shows it in orange. The game goes on. A mod can never take the game down.
+A tick past its time is given 250 ms more, once, while fewer than 3 of its last 600 ticks
+needed it (the system can take the game's thread away for a moment); the log says so.
+An endless loop still stops on its first tick. [rewrite design]
 
 ### Life of a code mod
 

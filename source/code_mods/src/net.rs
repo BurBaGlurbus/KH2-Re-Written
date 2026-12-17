@@ -54,8 +54,8 @@ pub fn local_ip() -> Option<Ipv4Addr> {
 #[derive(Default)]
 pub struct Sockets {
     open: Vec<Option<UdpSocket>>,
-    /// Packets sent in the tick `sent.0`.
-    sent: (u64, u32),
+    /// Packets sent in this tick of the mod's.
+    sent: u32,
 }
 
 impl Sockets {
@@ -95,12 +95,17 @@ impl Sockets {
         }
     }
 
-    /// Sends `data` to `to` on the tick `tick`. Bytes sent; Err(None) for a
+    /// A new tick of the mod's: its sends count from 0. (The game's own tick
+    /// stands still while a screen loads, when the mod still ticks.)
+    pub fn begin_tick(&mut self) {
+        self.sent = 0;
+    }
+
+    /// Sends `data` to `to`. Bytes sent; Err(None) for a
     /// refused send (no such socket, not a local address, too many this
     /// tick).
     pub fn send(
         &mut self,
-        tick: u64,
         handle: i32,
         to: SocketAddrV4,
         data: &[u8],
@@ -108,14 +113,11 @@ impl Sockets {
         if !local(*to.ip()) || to.port() == 0 || data.len() > PACKET {
             return Err(None);
         }
-        if self.sent.0 != tick {
-            self.sent = (tick, 0);
-        }
-        if self.sent.1 >= SENDS_PER_TICK {
+        if self.sent >= SENDS_PER_TICK {
             return Err(None);
         }
         self.get(handle).ok_or(None)?;
-        self.sent.1 += 1;
+        self.sent += 1;
         let s = self.get(handle).ok_or(None)?;
         s.send_to(data, to).map_err(Some)
     }
@@ -172,10 +174,18 @@ mod tests {
         let a = s.open(0).unwrap();
         let b = s.open(0).unwrap();
         let to = SocketAddrV4::new(Ipv4Addr::LOCALHOST, s.port(b as i32).unwrap());
-        assert_eq!(s.send(1, a as i32, to, b"hello").unwrap(), 5);
+        assert_eq!(s.send(a as i32, to, b"hello").unwrap(), 5);
         // A non-local address is refused before anything is sent.
         let far = SocketAddrV4::new(Ipv4Addr::new(8, 8, 8, 8), 47620);
-        assert!(matches!(s.send(1, a as i32, far, b"x"), Err(None)));
+        assert!(matches!(s.send(a as i32, far, b"x"), Err(None)));
+        // The sends of one tick of the mod's are counted; the next starts
+        // again.
+        for _ in 1..SENDS_PER_TICK {
+            s.send(a as i32, to, b"x").unwrap();
+        }
+        assert!(matches!(s.send(a as i32, to, b"x"), Err(None)));
+        s.begin_tick();
+        assert!(s.send(a as i32, to, b"x").is_ok());
         let mut buf = [0u8; 64];
         let mut got = None;
         for _ in 0..200 {

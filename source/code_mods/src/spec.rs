@@ -206,7 +206,9 @@ impl Group {
             Group::Session => {
                 "start the game from the title, take you where another player went, and lock the debug menu"
             }
-            Group::Players => "show other players' Soras in the room and their Gummi ships on the world map",
+            Group::Players => {
+                "show other players' Soras in the room and their Gummi ships on the world map"
+            }
         }
     }
 

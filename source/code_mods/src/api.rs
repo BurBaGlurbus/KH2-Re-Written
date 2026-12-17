@@ -2197,8 +2197,7 @@ fn session_net(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             let Some(to) = net::decode(&addr) else {
                 return Ok(ERR_ARG);
             };
-            let tick = c.data().snapshot.tick;
-            Ok(match c.data_mut().net.send(tick, handle, to, &bytes) {
+            Ok(match c.data_mut().net.send(handle, to, &bytes) {
                 Ok(n) => n as i32,
                 Err(None) => ERR_ARG,
                 Err(Some(_)) => ERR_IO,
