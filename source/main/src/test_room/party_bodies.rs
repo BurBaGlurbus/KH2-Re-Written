@@ -239,9 +239,11 @@ pub struct Body {
     of: Entity,
     skinned: bool,
     indices: Vec<Vec<u32>>,
+    /// The Drive form colour its materials have (`form_tint`).
+    tint: Vec3,
 }
 
-/// One part of a body posed on the CPU.
+/// One part of a body (posed on the CPU, or skinned).
 #[derive(Component)]
 pub struct BodyPart(usize);
 
@@ -310,7 +312,7 @@ fn copy(sheet: &hud::Sheet) -> hud::Sheet {
 /// Puts each seat's face among the HUD's sheets for the party gauges that
 /// show other players, and this game's own body's face on its own gauge
 /// (back to the form's after a Drive form put its own there).
-pub fn faces(mut bodies: ResMut<PartyBodies>, hud: Option<ResMut<Hud>>, game: Res<Game>) {
+pub fn faces(mut bodies: ResMut<PartyBodies>, hud: Option<ResMut<Hud>>) {
     let Some(mut hud) = hud else {
         return;
     };
@@ -375,15 +377,14 @@ pub fn faces(mut bodies: ResMut<PartyBodies>, hud: Option<ResMut<Hud>>, game: Re
         hud.seat_faces = faces;
         changed = true;
     }
-    // This game's own gauge: its body's face while no Drive form shows.
+    // This game's own gauge: its body's face, in a Drive form too (the
+    // form's face is Sora's in the form's outfit; the body keeps its own).
     let seat = usize::from(me);
     let own = (seat != 0)
         .then(|| read.faces.get(seat).and_then(Option::as_ref))
         .flatten();
-    let in_form = game.drive.as_ref().is_some_and(|d| d.form != 0);
     let shown = hud.sheets.get(1).map(|s| s.texture_rgba.as_ptr() as usize);
     if let Some((face, player)) = own
-        && !in_form
         && shown.is_some()
         && shown != bodies.own
     {
@@ -396,7 +397,7 @@ pub fn faces(mut bodies: ResMut<PartyBodies>, hud: Option<ResMut<Hud>>, game: Re
             .scale_face(if *player { 1. } else { MEMBER_FACE_ON_OWN });
         changed = true;
     } else if bodies.own.is_some() && shown != bodies.own {
-        // A form's face replaced it, at its own size.
+        // Back to Sora's own face (out of a party), at its own size.
         bodies.own = None;
         hud.gauge.scale_face(1.);
     }
@@ -437,8 +438,10 @@ pub fn present(
     gallery: Option<Res<EnemyGallery>>,
     sora_roots: Query<Entity, With<SoraRoot>>,
     other_roots: Query<(Entity, &OtherRoot, Option<&SkinPose>), Without<Body>>,
-    mut shown: Query<(Entity, &Body, Option<&mut SkinPose>)>,
+    mut shown: Query<(Entity, &mut Body, Option<&mut SkinPose>)>,
     body_parts: Query<(&BodyPart, &ChildOf, &Mesh3d)>,
+    part_materials: Query<(&ChildOf, &MeshMaterial3d<FogMaterial>), With<BodyPart>>,
+    mut tints: Local<std::collections::HashMap<u8, Vec3>>,
     mut sora_parts: Query<(Entity, &mut Visibility, Has<HiddenForBody>), With<SoraPart>>,
     mut other_parts: Query<
         (Entity, &OtherPart, &mut Visibility, Has<HiddenForBody>),
@@ -467,7 +470,31 @@ pub fn present(
     }
     let maps = bodies.read.as_ref().and_then(|r| r.get()).map(|r| &r.maps);
     // The Soras that wear a body: the root, its seat and its shown bones.
-    let mut wanted: Vec<(Entity, u8, Vec<Mat4>)> = Vec::new();
+    let mut wanted: Vec<(Entity, u8, Vec<Mat4>, Vec3)> = Vec::new();
+    // A Drive form's colour, from its kit's model against the base kit's.
+    // (Base Sora's model is the same in every game: this game's stands in
+    // for another player's, whose Drive state may not have built it.)
+    let base = game
+        .drive
+        .as_ref()
+        .and_then(|d| d.models.get(&0))
+        .map(|m| m.0.clone());
+    let mut tint_of = |drive: Option<&super::drive_room::DriveRt>| -> Vec3 {
+        let Some(d) = drive.filter(|d| d.shown != 0) else {
+            return Vec3::ONE;
+        };
+        if let Some(&tint) = tints.get(&d.shown) {
+            return tint;
+        }
+        let base = d.models.get(&0).map(|m| &m.0).or(base.as_ref());
+        match (base, d.models.get(&d.shown)) {
+            (Some(base), Some(form)) => *tints
+                .entry(d.shown)
+                .or_insert_with(|| form_tint(base, &form.0)),
+            // Not built yet: plain until it is.
+            _ => Vec3::ONE,
+        }
+    };
     if let (Some(me), Some(maps)) = (me, maps) {
         if let Ok(root) = sora_roots.single()
             && maps.get(usize::from(me)).is_some_and(Option::is_some)
@@ -482,7 +509,8 @@ pub fn present(
                 game.pose_display.display_bones.clone()
             };
             if !bones.is_empty() {
-                wanted.push((root, me, bones));
+                let tint = tint_of(game.drive.as_ref());
+                wanted.push((root, me, bones, tint));
             }
         }
         for (root, other, pose) in &other_roots {
@@ -490,7 +518,12 @@ pub fn present(
             if let Some(pose) = pose
                 && maps.get(usize::from(seat)).is_some_and(Option::is_some)
             {
-                wanted.push((root, seat, pose.matrices.clone()));
+                let drive = game
+                    .rivals
+                    .iter()
+                    .find(|r| r.slot == other.0)
+                    .and_then(|r| r.own.drive.as_ref());
+                wanted.push((root, seat, pose.matrices.clone(), tint_of(drive)));
             }
         }
     }
@@ -520,7 +553,7 @@ pub fn present(
             commands.entity(entity).despawn();
         }
     }
-    for (root, seat, bones) in &wanted {
+    for (root, seat, bones, tint) in &wanted {
         let Some(map) = maps
             .and_then(|m| m.get(usize::from(*seat)))
             .cloned()
@@ -530,9 +563,23 @@ pub fn present(
         };
         let posed = map.bones(bones);
         if kept.contains(root) {
-            for (entity, body, pose) in &mut shown {
+            for (entity, mut body, pose) in &mut shown {
                 if body.of != *root {
                     continue;
+                }
+                if body.tint != *tint {
+                    body.tint = *tint;
+                    let tick = game.tick;
+                    game.event(serde_json::json!({"event":"party_body_tint","tick":tick,
+                        "seat":seat,"tint":tint.to_array()}));
+                    let colour = Color::srgb(tint.x, tint.y, tint.z);
+                    for (of, material) in &part_materials {
+                        if of.parent() == entity
+                            && let Some(mut m) = materials.get_mut(&material.0)
+                        {
+                            m.base.base_color = colour;
+                        }
+                    }
                 }
                 if body.skinned {
                     if let Some(mut pose) = pose
@@ -578,6 +625,11 @@ pub fn present(
                 commands
                     .entity(entity)
                     .remove::<visual::actor_shadow::ShadowCaster>();
+                for (ordinal, part) in &spawned {
+                    if let Some(part) = part {
+                        commands.entity(*part).insert(BodyPart(*ordinal));
+                    }
+                }
                 (true, spawned)
             }
             None => {
@@ -608,6 +660,7 @@ pub fn present(
             of: *root,
             skinned,
             indices,
+            tint: Vec3::ONE,
         });
         let tick = game.tick;
         game.event(
@@ -658,6 +711,76 @@ fn hide(
         *visibility = Visibility::Inherited;
         commands.entity(part).remove::<HiddenForBody>();
     }
+}
+
+/// How much of a Drive form's colour a body takes: its clothes are not
+/// Sora's, so the whole body takes a share of it [rewrite design].
+const FORM_SHARE: f32 = 0.6;
+/// A texture whose mean moves less than this (each channel, as a ratio) is
+/// one the form leaves alone.
+const UNCHANGED: f32 = 0.1;
+
+/// A Drive form's colour on a body (Valor red, Wisdom blue, Master yellow,
+/// Final silver, Antiform dark) [rewrite design]: the form's kit model's
+/// textures against the base kit's, image by image where the two have the
+/// same images (the form's outfit pages are recoloured, its face and hair
+/// are not), else the whole of each; taken [`FORM_SHARE`] of the way.
+pub fn form_tint(base: &InspectionModel, form: &InspectionModel) -> Vec3 {
+    fn mean(pixels: &[u8]) -> (Vec3, f32) {
+        let (mut sum, mut n) = (Vec3::ZERO, 0.);
+        // Every fourth texel is plenty for a mean.
+        for p in pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .step_by(4)
+            .filter(|p| p[3] > 128)
+        {
+            sum += Vec3::new(f32::from(p[0]), f32::from(p[1]), f32::from(p[2]));
+            n += 1.;
+        }
+        (sum, n)
+    }
+    let images = |m: &InspectionModel| -> Vec<(u32, u32, Vec3, f32)> {
+        m.textures.as_ref().map_or_else(Vec::new, |t| {
+            t.images
+                .iter()
+                .filter_map(|i| i.levels.first())
+                .map(|l| {
+                    let (sum, n) = mean(&l.pixels_rgba);
+                    (l.width, l.height, sum, n)
+                })
+                .collect()
+        })
+    };
+    let (a, b) = (images(base), images(form));
+    let ratio = |x: Vec3, nx: f32, y: Vec3, ny: f32| -> Option<Vec3> {
+        (nx > 0. && ny > 0.).then(|| (y / ny) / (x / nx).max(Vec3::splat(1.)))
+    };
+    let same = a.len() == b.len() && a.iter().zip(&b).all(|(x, y)| (x.0, x.1) == (y.0, y.1));
+    let whole = if same {
+        // The texel-weighted mean of the pages the form changed.
+        let (mut sum, mut n) = (Vec3::ZERO, 0.);
+        for (x, y) in a.iter().zip(&b) {
+            if let Some(r) = ratio(x.2, x.3, y.2, y.3)
+                && (r - Vec3::ONE).abs().max_element() > UNCHANGED
+            {
+                sum += r * y.3;
+                n += y.3;
+            }
+        }
+        (n > 0.).then(|| sum / n)
+    } else {
+        let total = |v: &[(u32, u32, Vec3, f32)]| {
+            v.iter()
+                .fold((Vec3::ZERO, 0.), |(s, n), i| (s + i.2, n + i.3))
+        };
+        let ((x, nx), (y, ny)) = (total(&a), total(&b));
+        ratio(x, nx, y, ny)
+    };
+    whole.map_or(Vec3::ONE, |r| {
+        Vec3::ONE.lerp(r.min(Vec3::splat(2.)), FORM_SHARE)
+    })
 }
 
 /// Sora joints a body joint follows at most.
