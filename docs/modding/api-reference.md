@@ -523,7 +523,7 @@ Its object's name in the game's table. SDK: `enemies::all() -> Vec<Enemy>`.
 
 ## Needs (`needs`)
 
-Files the player chose for the mod's `"needs"` when the game asked as it started (or in the launcher's Settings), read-only. The mod
+Files the player chose for the mod's `"needs"` when the game asked as it started (or in the launcher's Settings), or that the game found by itself from the need's `"find"` (a Steam app's install, see [code-mods-design.md](code-mods-design.md)), read-only. A mod with a title row is asked for a missing one when the row is chosen, so read it again then. The mod
 never learns the path. Name a need by its id; for a folder need, a file inside it as
 `"<id>/<path>"` (plain parts only).
 

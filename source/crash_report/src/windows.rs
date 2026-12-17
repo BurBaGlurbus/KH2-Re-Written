@@ -3,7 +3,7 @@
 #![allow(unsafe_code)]
 
 use std::ffi::c_void;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -34,7 +34,7 @@ use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock,
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows_sys::Win32::System::Registry::{
-    HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
 };
 use windows_sys::Win32::System::SystemInformation::{
     GetLocalTime, GlobalMemoryStatusEx, MEMORYSTATUSEX,
@@ -428,13 +428,17 @@ pub fn raise_test_fault() {
 const CURRENT_VERSION: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
 
 fn registry_text(key: &str, value: &str) -> Option<String> {
+    registry_text_in(HKEY_LOCAL_MACHINE, key, value)
+}
+
+fn registry_text_in(root: HKEY, key: &str, value: &str) -> Option<String> {
     let (key, value) = (wide(key), wide(value));
     let mut buf = [0u16; 512];
     let mut size = (buf.len() * 2) as u32;
     // SAFETY: the names are zero-ended and `buf` holds `size` bytes.
     let status = unsafe {
         RegGetValueW(
-            HKEY_LOCAL_MACHINE,
+            root,
             key.as_ptr(),
             value.as_ptr(),
             RRF_RT_REG_SZ,
@@ -467,6 +471,25 @@ fn registry_number(key: &str, value: &str) -> Option<u32> {
         )
     };
     (status == 0).then_some(number)
+}
+
+/// Where Steam is installed, as Steam itself wrote it: the user's
+/// `SteamPath`, then the machine's `InstallPath` (32-bit view, then 64-bit).
+pub fn steam_folders() -> Vec<PathBuf> {
+    [
+        (HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\WOW6432Node\Valve\Steam",
+            "InstallPath",
+        ),
+        (HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath"),
+    ]
+    .into_iter()
+    .filter_map(|(root, key, value)| registry_text_in(root, key, value))
+    .filter(|t| !t.is_empty())
+    .map(PathBuf::from)
+    .collect()
 }
 
 /// Windows' edition and build, the processor, memory.

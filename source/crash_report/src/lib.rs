@@ -729,3 +729,16 @@ fn time_of(text: &str) -> Option<i64> {
     let days = era * 146_097 + doe - 719_468;
     Some(days * 86_400 + h * 3600 + mi * 60 + s)
 }
+
+/// Where Steam is installed, as its registry entries say (Windows; none
+/// elsewhere). Places to look, not evidence of anything.
+pub fn steam_folders() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        windows::steam_folders()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}

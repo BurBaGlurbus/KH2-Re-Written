@@ -127,6 +127,32 @@
           "why": {
             "type": "string",
             "maxLength": 200
+          },
+          "find": {
+            "type": "object",
+            "description": "Where the game finds it by itself before it asks: the Steam app's install folder in any Steam library (for app 2552430, the collection, the game's own folder first), then `path` inside it, when every file of `has` is there. The player choosing the app's folder in place of `path` is taken as `path` too. Games older than this ignore it and ask.",
+            "required": [
+              "steam_app"
+            ],
+            "properties": {
+              "steam_app": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "path": {
+                "type": "string",
+                "description": "Inside the app's folder, `/` between plain names (letters, digits, `-`, `_`, `.`)."
+              },
+              "has": {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false

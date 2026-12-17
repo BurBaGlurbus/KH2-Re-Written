@@ -344,6 +344,88 @@ pub fn answer_need(mod_id: &str, need: &str, path: Option<PathBuf>) -> io::Resul
     save_state(&dir, &state)
 }
 
+/// Where a mod's need is, found without asking (its `"find"`): for the
+/// collection's own app, the game folder the launcher bound (`game`) first,
+/// then the app's install in each Steam library (the registry's Steam
+/// folder, the default ones and every library `libraryfolders.vdf` lists).
+/// [rewrite design: the original has no mods]
+pub fn find_need(need: &code_mods::Need, game: Option<&Path>) -> Option<PathBuf> {
+    let find = need.find.as_ref()?;
+    let app = find.steam_app.to_string();
+    let mut apps: Vec<PathBuf> = Vec::new();
+    if app == crate::launcher::install::APP_ID {
+        apps.extend(game.map(Path::to_path_buf));
+    }
+    apps.extend(crate::launcher::install::steam_app_folders(&app));
+    apps.into_iter()
+        .map(|folder| folder.join(&find.path))
+        .find(|candidate| find.fits(candidate, need.folder))
+}
+
+/// The need's file or folder from what the player chose: the choice itself,
+/// or, for a need with a `"find"`, its path inside the chosen folder (the
+/// game's folder chosen in place of a folder inside it). None: neither is
+/// what the mod asked for.
+pub fn fit_need(need: &code_mods::Need, chosen: &Path) -> Option<PathBuf> {
+    let fits = |p: &Path| match &need.find {
+        Some(f) => f.fits(p, need.folder),
+        None if need.folder => p.is_dir(),
+        None => p.is_file(),
+    };
+    if fits(chosen) {
+        return Some(chosen.to_path_buf());
+    }
+    let inside = chosen.join(&need.find.as_ref()?.path);
+    fits(&inside).then_some(inside)
+}
+
+/// Each enabled code mod's need with nothing usable chosen (never chosen,
+/// skipped, or moved since) that the game finds by itself (`find_need`) is
+/// chosen and saved; a chosen file that is gone and not found again is
+/// forgotten, so the game asks for it. Returns how many were found.
+pub fn find_needs(game: Option<&Path>) -> usize {
+    let dir = state_dir();
+    let mut state = load_state(&dir);
+    let (mut found, mut changed) = (0, false);
+    for n in mod_needs(&scan(&mods_dir()), &state) {
+        if let Some(p) = &n.chosen {
+            match fit_need(&n.need, p) {
+                Some(q) if q == *p => continue,
+                Some(q) => {
+                    state.choose(&n.mod_id, &n.need.id, q);
+                    changed = true;
+                    continue;
+                }
+                None => {}
+            }
+        }
+        match find_need(&n.need, game) {
+            Some(p) => {
+                eprintln!(
+                    "Code mod \"{}\": {} found in the Steam install.",
+                    n.mod_name, n.need.title
+                );
+                state.choose(&n.mod_id, &n.need.id, p);
+                (found, changed) = (found + 1, true);
+            }
+            None if n.chosen.is_some() => {
+                if let Some(chosen) = state.needs.get_mut(&n.mod_id) {
+                    chosen.remove(&n.need.id);
+                    if chosen.is_empty() {
+                        state.needs.remove(&n.mod_id);
+                    }
+                }
+                changed = true;
+            }
+            None => {}
+        }
+    }
+    if changed && let Err(e) = save_state(&dir, &state) {
+        eprintln!("The mods' found files were not saved: {e}");
+    }
+    found
+}
+
 pub fn load_state(dir: &Path) -> State {
     read_limited(&dir.join(STATE), MANIFEST_LIMIT)
         .ok()
@@ -1502,6 +1584,9 @@ pub fn apply_at_start(unattended: bool, launcher: bool) {
     hot_reload::remember(&entries, &state);
     if launcher && !unattended {
         CODE_WAITS.store(true, Ordering::Relaxed);
+    } else if !unattended && find_needs(None) > 0 {
+        // Found in the Steam install (no launcher to ask).
+        code::start(&entries, &load_state(&state_dir()));
     } else {
         code::start(&entries, &state);
     }
@@ -1931,6 +2016,33 @@ assets:
             unreachable!()
         };
         assert!(mixed.warnings.iter().any(|w| w.contains("obj/REQ.bin")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A need with a `"find"` takes the folder itself or, chosen one level
+    /// up (the game's folder), the folder inside it; a folder without its
+    /// files is not it. Synthetic folders only.
+    #[test]
+    fn a_need_fits_its_folder_or_the_game_folder_above() {
+        let root = std::env::temp_dir().join(format!("kh2rw-fit-need-{}", std::process::id()));
+        let dt = root.join("Image").join("dt");
+        fs::create_dir_all(&dt).expect("synthetic folders");
+        let need = code_mods::Need {
+            id: "dt".into(),
+            title: "dt".into(),
+            folder: true,
+            why: String::new(),
+            find: Some(code_mods::Find {
+                steam_app: 1,
+                path: PathBuf::from("Image").join("dt"),
+                has: vec![PathBuf::from("a.hed")],
+            }),
+        };
+        assert_eq!(fit_need(&need, &dt), None, "no a.hed yet");
+        fs::write(dt.join("a.hed"), [0u8; 4]).expect("a synthetic file");
+        assert_eq!(fit_need(&need, &dt).as_deref(), Some(dt.as_path()));
+        assert_eq!(fit_need(&need, &root).as_deref(), Some(dt.as_path()));
+        assert_eq!(fit_need(&need, &root.join("Image")), None);
         let _ = fs::remove_dir_all(&root);
     }
 }
