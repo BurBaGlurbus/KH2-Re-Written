@@ -35,7 +35,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.6**. Functions added after 1.0 are marked with the version they
+This page is host API **1.7**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -853,7 +853,7 @@ not run.
 
 ### `party_remove(character: i32) -> i32`
 The member leaves the party; its record (HP, MP, equipment) stays in the save. Event 11
-says when. 0; `-1` no such member; `-2` while the field does not run.
+says when. The last member stays unless the mod manages the party (`party_manage`). 0; `-1` no such member; `-2` while the field does not run.
 
 ### `party_out(character: i32, out: i32) -> i32`
 With 1 the member fades out of the field (as a party change's leaver does) and stays out;
@@ -913,8 +913,40 @@ What a mod that plays with others asks of the game as a whole.
 | `travel_world_map() -> i32` | from a field to the world map, as a world point's World Map; 0 |
 | `debug_menu_allow(on)` | whether F3 opens the debug menu; an open one shuts when it is locked. Back to allowed when the mods stop |
 
+| `area_entrance() -> i32` | the entrance the field came in by (the third number `travel` takes); `-2` off the field — 1.7 |
+
 SDK: `session::title_continue()`, `session::travel(world, area, entrance)`,
-`session::travel_world_map()`, `session::allow_debug_menu(on)`.
+`session::travel_world_map()`, `session::allow_debug_menu(on)`, `session::entrance()`.
+
+---
+
+## Players (`players`) — 1.7
+
+Other players' Soras in the room and their Gummi ships on the world map, from what their
+games send. The game gives this Sora's state as bytes; the mod sends them to the other
+games (with `net`, say), whose mods hand them to `other_show`. Each game then shows that
+player as another Sora of the room: his own motions, Keyblade and Drive forms, his body
+in the way of this Sora's, a few ticks behind his game and gliding between the states it
+sent. Each game moves only its own Sora: what another one does is only shown. He is no
+lock-on target. Slots are 1 to 3 (0 is this game's own Sora). The bytes are the game's
+own and change shape between game versions: send them as they are, to the same version.
+
+| Function | Does |
+| --- | --- |
+| `player_state(out, cap) -> i32` | this Sora's state this tick in `out`; its length (at most 512), `-2` off the field, `-3` `cap` too small |
+| `other_show(slot, tick, ptr, len) -> i32` | another player's state (`player_state`'s bytes from his game), stamped with his game's tick (keep them rising): his Sora comes into the room if not there. 0, `-1` a bad slot or length (bytes that do not read are dropped) |
+| `other_hide(slot) -> i32` | his Sora leaves the room; 0 |
+| `other_at(slot, out) -> i32` | where the field shows his Sora, or the world map his ship: 7 floats (x, y, z, yaw, the height over his head, then x and y on the HUD canvas); 1 with a canvas point, 0 off the screen, `-4` not shown |
+| `ship_state(out) -> i32` | this game's Gummi ship on the world map: 4 floats (x, y, z, yaw); 0, `-2` off the map |
+| `other_ship(slot, tick, ptr) -> i32` | another player's ship (4 floats as `ship_state` gives them): a copy of the ship flies there on this map; 0, `-1` a bad slot or a number that is not finite |
+| `other_ship_hide(slot) -> i32` | his ship leaves the map; 0 |
+
+When the mods stop every other Sora and ship goes.
+
+SDK: `players::state()`, `players::show(slot, tick, &bytes)`, `players::hide(slot)`,
+`players::at(slot) -> Option<Shown>` (`position`, `yaw`, `top`, `screen`),
+`players::ship()`, `players::show_ship(slot, tick, position, yaw)`,
+`players::hide_ship(slot)`, `players::STATE_BYTES`.
 
 ---
 

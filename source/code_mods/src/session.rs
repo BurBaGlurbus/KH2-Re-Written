@@ -20,6 +20,20 @@ pub enum Travel {
 static TITLE_CONTINUE: AtomicBool = AtomicBool::new(false);
 static DEBUG_MENU_LOCKED: AtomicBool = AtomicBool::new(false);
 static TRAVEL: Mutex<Option<Travel>> = Mutex::new(None);
+/// The field's world, area and entrance (host API 1.7 `area_entrance`).
+static HERE: Mutex<Option<(u8, u8, u8)>> = Mutex::new(None);
+
+/// The field: where it is and the entrance it came in by (None off the
+/// field).
+pub fn set_here(here: Option<(u8, u8, u8)>) {
+    if let Ok(mut g) = HERE.lock() {
+        *g = here;
+    }
+}
+
+pub fn here() -> Option<(u8, u8, u8)> {
+    HERE.lock().ok().and_then(|g| *g)
+}
 
 /// `title_continue`: the title leaves as its Continue does.
 pub fn ask_title_continue() {

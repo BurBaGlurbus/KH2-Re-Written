@@ -23,6 +23,7 @@ mod decode;
 pub mod frame;
 #[cfg(feature = "runtime")]
 pub mod net;
+pub mod players;
 pub mod session;
 pub mod settings;
 mod spec;
@@ -662,6 +663,10 @@ impl Runtime {
     /// One tick off the field (the title, the world map, ...): of the
     /// running mods made for host API 1.3 or later (`EVERY_SCREEN`).
     pub fn tick_off_field(&mut self, snapshot: &Arc<Snapshot>) {
+        // Off the field there is no Sora of this game to send, and no
+        // field place (host API 1.7).
+        players::set_mine(None);
+        session::set_here(None);
         self.tick_where(snapshot, |s| s.api >= EVERY_SCREEN);
     }
 
@@ -771,6 +776,7 @@ impl Runtime {
     pub fn end(&mut self) {
         // What the mods asked of the whole game (`session`) ends with them.
         session::reset();
+        players::reset();
         for slot in &mut self.slots {
             if let State::Running(run) = &slot.state {
                 let (n, sum, worst) = run.total;

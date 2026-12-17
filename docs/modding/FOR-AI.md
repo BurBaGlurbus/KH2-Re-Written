@@ -396,7 +396,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.6**. Functions added after 1.0 are marked with the version they
+This page is host API **1.7**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -890,7 +890,7 @@ Its object's name in the game's table. SDK: `enemies::all() -> Vec<Enemy>`.
 
 ### Needs (`needs`)
 
-Files the player chose for the mod's `"needs"` when the game asked as it started (or in the launcher's Settings), read-only. The mod
+Files the player chose for the mod's `"needs"` when the game asked as it started (or in the launcher's Settings), or that the game found by itself from the need's `"find"` (a Steam app's install, see [code-mods-design.md](code-mods-design.md)), read-only. A mod with a title row is asked for a missing one when the row is chosen, so read it again then. The mod
 never learns the path. Name a need by its id; for a folder need, a file inside it as
 `"<id>/<path>"` (plain parts only).
 
@@ -1214,7 +1214,7 @@ not run.
 
 #### `party_remove(character: i32) -> i32`
 The member leaves the party; its record (HP, MP, equipment) stays in the save. Event 11
-says when. 0; `-1` no such member; `-2` while the field does not run.
+says when. The last member stays unless the mod manages the party (`party_manage`). 0; `-1` no such member; `-2` while the field does not run.
 
 #### `party_out(character: i32, out: i32) -> i32`
 With 1 the member fades out of the field (as a party change's leaver does) and stays out;
@@ -1274,8 +1274,40 @@ What a mod that plays with others asks of the game as a whole.
 | `travel_world_map() -> i32` | from a field to the world map, as a world point's World Map; 0 |
 | `debug_menu_allow(on)` | whether F3 opens the debug menu; an open one shuts when it is locked. Back to allowed when the mods stop |
 
+| `area_entrance() -> i32` | the entrance the field came in by (the third number `travel` takes); `-2` off the field — 1.7 |
+
 SDK: `session::title_continue()`, `session::travel(world, area, entrance)`,
-`session::travel_world_map()`, `session::allow_debug_menu(on)`.
+`session::travel_world_map()`, `session::allow_debug_menu(on)`, `session::entrance()`.
+
+---
+
+### Players (`players`) — 1.7
+
+Other players' Soras in the room and their Gummi ships on the world map, from what their
+games send. The game gives this Sora's state as bytes; the mod sends them to the other
+games (with `net`, say), whose mods hand them to `other_show`. Each game then shows that
+player as another Sora of the room: his own motions, Keyblade and Drive forms, his body
+in the way of this Sora's, a few ticks behind his game and gliding between the states it
+sent. Each game moves only its own Sora: what another one does is only shown. He is no
+lock-on target. Slots are 1 to 3 (0 is this game's own Sora). The bytes are the game's
+own and change shape between game versions: send them as they are, to the same version.
+
+| Function | Does |
+| --- | --- |
+| `player_state(out, cap) -> i32` | this Sora's state this tick in `out`; its length (at most 512), `-2` off the field, `-3` `cap` too small |
+| `other_show(slot, tick, ptr, len) -> i32` | another player's state (`player_state`'s bytes from his game), stamped with his game's tick (keep them rising): his Sora comes into the room if not there. 0, `-1` a bad slot or length (bytes that do not read are dropped) |
+| `other_hide(slot) -> i32` | his Sora leaves the room; 0 |
+| `other_at(slot, out) -> i32` | where the field shows his Sora, or the world map his ship: 7 floats (x, y, z, yaw, the height over his head, then x and y on the HUD canvas); 1 with a canvas point, 0 off the screen, `-4` not shown |
+| `ship_state(out) -> i32` | this game's Gummi ship on the world map: 4 floats (x, y, z, yaw); 0, `-2` off the map |
+| `other_ship(slot, tick, ptr) -> i32` | another player's ship (4 floats as `ship_state` gives them): a copy of the ship flies there on this map; 0, `-1` a bad slot or a number that is not finite |
+| `other_ship_hide(slot) -> i32` | his ship leaves the map; 0 |
+
+When the mods stop every other Sora and ship goes.
+
+SDK: `players::state()`, `players::show(slot, tick, &bytes)`, `players::hide(slot)`,
+`players::at(slot) -> Option<Shown>` (`position`, `yaw`, `top`, `screen`),
+`players::ship()`, `players::show_ship(slot, tick, position, yaw)`,
+`players::hide_ship(slot)`, `players::STATE_BYTES`.
 
 ---
 
@@ -2099,6 +2131,15 @@ the Mods screen shows), `kind` (`file` or `folder`), `why` (one line). The playe
 the file with the Mods screen's **Choose file** row; the choice is kept in `mods.json`.
 The mod reads it by offset and length; it never learns the path.
 
+An optional `find` (`steam_app`, `path`, `has`) says where the game may find it by
+itself: the game looks for the Steam app's install in every Steam library (Steam's
+registry entries, the default folders and each library `libraryfolders.vdf` lists; for
+app 2552430 the game's own folder first) and takes `path` inside it when every file of
+`has` is there. It does so as it starts, on Shift+R, and when the mod's title row is
+chosen; only when nothing is found does it ask. A title row whose mod still misses a
+file opens File Explorer's picker before the mod's menu; the app's folder chosen in
+place of `path` is taken as `path`. A game older than this hint ignores it and asks.
+
 ### Permission groups
 
 | Group | Functions |
@@ -2120,6 +2161,7 @@ The mod reads it by offset and length; it never learns the path.
 | `party` | read the party beside Sora and decide who stands in the field (1.4) |
 | `net` | UDP packets to and from games on the player's own network only; never the internet (1.6) |
 | `session` | start from the title, travel where another player went, lock the debug menu (1.6) |
+| `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7) |
 
 ### Runtime choice: Wasmtime
 
@@ -2330,7 +2372,7 @@ For a change that does need one:
 ### Code mods: the host API version (`api`)
 
 The host API (the functions of module `kh2` a code mod imports) has a version
-`major.minor`. This game has **1.6** (1.1 added `settings_get`, `settings_text`, the
+`major.minor`. This game has **1.7** (1.1 added `settings_get`, `settings_text`, the
 `settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`; 1.2 added
 `mesh_create`, `mesh_update`, `mesh_delete` and `mesh_show`, a mod's own meshes; 1.3's
 additions are listed in [api-reference.md](api-reference.md), each marked "1.3"; 1.4
@@ -2338,7 +2380,8 @@ added the `party` group: `party_manage`, the party reads, `party_join`, `party_r
 `party_out`, `party_call` and events 8 to 11; 1.5 added the title row: `mod.json`
 `"title_entry"`, event 12 and `title_release`; 1.6 added the `net` group (UDP packets on
 the player's own network only), the `session` group (`title_continue`, `travel`,
-`travel_world_map`, `debug_menu_allow`) and `model_pose`). A mod says the version it was made for in `mod.json`:
+`travel_world_map`, `debug_menu_allow`) and `model_pose`; 1.7 added the `players` group
+(other players' Soras and Gummi ships) and `area_entrance`). A mod says the version it was made for in `mod.json`:
 
 ```json
 "api": 1          // the same as "1.0"; what every code mod so far says
@@ -2623,6 +2666,32 @@ bytes written by `modding/samples/make_wasm.py` (their text form is in its comme
           "why": {
             "type": "string",
             "maxLength": 200
+          },
+          "find": {
+            "type": "object",
+            "description": "Where the game finds it by itself before it asks: the Steam app's install folder in any Steam library (for app 2552430, the collection, the game's own folder first), then `path` inside it, when every file of `has` is there. The player choosing the app's folder in place of `path` is taken as `path` too. Games older than this ignore it and ask.",
+            "required": [
+              "steam_app"
+            ],
+            "properties": {
+              "steam_app": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "path": {
+                "type": "string",
+                "description": "Inside the app's folder, `/` between plain names (letters, digits, `-`, `_`, `.`)."
+              },
+              "has": {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false
@@ -2952,9 +3021,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 6;
+pub const API_MINOR: u32 = 7;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.6";
+pub const API: &str = "1.7";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -5082,6 +5151,111 @@ pub mod session {
     pub fn allow_debug_menu(on: bool) {
         crate::sys::debug_menu_allow(i32::from(on))
     }
+
+    /// The entrance the field came in by (None off the field). Host API
+    /// 1.7.
+    pub fn entrance() -> Option<u8> {
+        u8::try_from(crate::sys::area_entrance()).ok()
+    }
+}
+
+/// Other players' Soras in the room and their Gummi ships on the world map
+/// (host API 1.7, permission `players`). The game gives this Sora's state as
+/// bytes ([`players::state`]); the mod sends them to the other games, whose
+/// mods hand them to [`players::show`], and each game shows the others as
+/// Soras of the room: their own motions, Keyblades and Drive forms, a
+/// target for the lock-on. Slots 1 to 3 (0 is this game's own Sora).
+pub mod players {
+    use crate::{Error, Vec3};
+
+    /// The most bytes a state has.
+    pub const STATE_BYTES: usize = 512;
+
+    fn done(r: i32) -> Result<(), Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// This game's Sora this tick, to send (None off the field).
+    pub fn state() -> Option<Vec<u8>> {
+        let mut buf = vec![0u8; STATE_BYTES];
+        // SAFETY: `buf` holds `STATE_BYTES` writable bytes.
+        let n = unsafe { crate::sys::player_state(buf.as_mut_ptr(), STATE_BYTES as i32) };
+        let n = usize::try_from(n).ok()?;
+        buf.truncate(n);
+        Some(buf)
+    }
+
+    /// Another player's Sora as their game sent it, stamped with their
+    /// game's tick: he comes into the room (if not there) and is shown a
+    /// few ticks behind, gliding between the states.
+    pub fn show(slot: u8, tick: u32, state: &[u8]) -> Result<(), Error> {
+        // SAFETY: `state` is a live slice of `state.len()` bytes.
+        done(unsafe {
+            crate::sys::other_show(
+                i32::from(slot),
+                tick as i32,
+                state.as_ptr(),
+                state.len() as i32,
+            )
+        })
+    }
+
+    /// That player's Sora leaves the room.
+    pub fn hide(slot: u8) {
+        let _ = crate::sys::other_hide(i32::from(slot));
+    }
+
+    /// Where another player is shown.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Shown {
+        pub position: Vec3,
+        pub yaw: f32,
+        /// The height of the top of him (for a name over his head).
+        pub top: f32,
+        /// His place on the screen in the HUD's canvas, when in front of
+        /// the camera.
+        pub screen: Option<(f32, f32)>,
+    }
+
+    /// Where the field shows another player's Sora, or the world map his
+    /// ship (None: not shown).
+    pub fn at(slot: u8) -> Option<Shown> {
+        let mut out = [0f32; 7];
+        // SAFETY: `out` holds 7 writable floats.
+        let r = unsafe { crate::sys::other_at(i32::from(slot), out.as_mut_ptr()) };
+        (r >= 0).then(|| Shown {
+            position: [out[0], out[1], out[2]],
+            yaw: out[3],
+            top: out[4],
+            screen: (r == 1).then_some((out[5], out[6])),
+        })
+    }
+
+    /// This game's Gummi ship on the world map: position and yaw (None off
+    /// the map).
+    pub fn ship() -> Option<(Vec3, f32)> {
+        let mut out = [0f32; 4];
+        // SAFETY: `out` holds 4 writable floats.
+        let r = unsafe { crate::sys::ship_state(out.as_mut_ptr()) };
+        (r >= 0).then_some(([out[0], out[1], out[2]], out[3]))
+    }
+
+    /// Another player's ship on the world map, stamped with their game's
+    /// tick.
+    pub fn show_ship(slot: u8, tick: u32, position: Vec3, yaw: f32) -> Result<(), Error> {
+        let at = [position[0], position[1], position[2], yaw];
+        // SAFETY: `at` holds 4 floats.
+        done(unsafe { crate::sys::other_ship(i32::from(slot), tick as i32, at.as_ptr()) })
+    }
+
+    /// That player's ship leaves the world map.
+    pub fn hide_ship(slot: u8) {
+        let _ = crate::sys::other_ship_hide(i32::from(slot));
+    }
 }
 
 pub mod prelude {
@@ -5089,8 +5263,8 @@ pub mod prelude {
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, enemies, export_mod,
-        hud, log, mesh, model, names, needs, net, party, player, save, session, settings, sound,
-        spawn, world,
+        hud, log, mesh, model, names, needs, net, party, player, players, save, session, settings,
+        sound, spawn, world,
     };
 }
 ```
@@ -5381,6 +5555,22 @@ unsafe extern "C" {
     pub safe fn travel_world_map() -> i32;
     /// 1.6
     pub safe fn debug_menu_allow(on: i32);
+    /// 1.7
+    pub safe fn area_entrance() -> i32;
+    /// 1.7
+    pub fn player_state(out: *mut u8, cap: i32) -> i32;
+    /// 1.7
+    pub fn other_show(slot: i32, tick: i32, state: *const u8, len: i32) -> i32;
+    /// 1.7
+    pub safe fn other_hide(slot: i32) -> i32;
+    /// 1.7
+    pub fn other_at(slot: i32, out: *mut f32) -> i32;
+    /// 1.7
+    pub fn ship_state(out: *mut f32) -> i32;
+    /// 1.7
+    pub fn other_ship(slot: i32, tick: i32, at: *const f32) -> i32;
+    /// 1.7
+    pub safe fn other_ship_hide(slot: i32) -> i32;
     pub fn settings_get(id: *const u8, len: i32) -> i32;
     pub fn settings_text(id: *const u8, len: i32, out: *mut u8, cap: i32) -> i32;
 }

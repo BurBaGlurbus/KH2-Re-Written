@@ -2411,6 +2411,7 @@ fn present_mods(
 /// The room's systems for code mods (added by `room_systems`).
 pub fn add(app: &mut crate::host::PartApp) {
     use super::RoomSet;
+    super::other_players::add(app);
     app.init_resource::<ModHooks>()
         .add_systems(
             FixedUpdate,

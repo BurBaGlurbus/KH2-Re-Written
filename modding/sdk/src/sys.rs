@@ -281,6 +281,22 @@ unsafe extern "C" {
     pub safe fn travel_world_map() -> i32;
     /// 1.6
     pub safe fn debug_menu_allow(on: i32);
+    /// 1.7
+    pub safe fn area_entrance() -> i32;
+    /// 1.7
+    pub fn player_state(out: *mut u8, cap: i32) -> i32;
+    /// 1.7
+    pub fn other_show(slot: i32, tick: i32, state: *const u8, len: i32) -> i32;
+    /// 1.7
+    pub safe fn other_hide(slot: i32) -> i32;
+    /// 1.7
+    pub fn other_at(slot: i32, out: *mut f32) -> i32;
+    /// 1.7
+    pub fn ship_state(out: *mut f32) -> i32;
+    /// 1.7
+    pub fn other_ship(slot: i32, tick: i32, at: *const f32) -> i32;
+    /// 1.7
+    pub safe fn other_ship_hide(slot: i32) -> i32;
     pub fn settings_get(id: *const u8, len: i32) -> i32;
     pub fn settings_text(id: *const u8, len: i32, out: *mut u8, cap: i32) -> i32;
 }

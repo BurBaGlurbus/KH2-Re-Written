@@ -239,7 +239,11 @@ pub fn candidates(
         }
     }
     if let Some(kit) = &game.rival_kit {
-        for r in game.rivals.iter().filter(|r| r.fighter.vitals.hp > 0) {
+        // Another player's Sora in a party (not a duel) is a friend: no
+        // lock-on. [rewrite design: the original has no multiplayer]
+        for r in game.rivals.iter().filter(|r| {
+            r.fighter.vitals.hp > 0 && (game.versus || r.control != rival::Control::Remote)
+        }) {
             out.push(Candidate {
                 key: TargetId::Rival(r.slot),
                 shape: player::ptya::Target {

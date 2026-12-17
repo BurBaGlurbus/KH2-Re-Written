@@ -145,7 +145,7 @@ pub(super) type ObjectRead = (Loaded, Option<Arc<object_effect::Pax>>, Option<St
 /// classes).
 pub(super) fn object_motions(kind: Kind) -> &'static [u16] {
     match kind {
-        Kind::Cursor => &[
+        Kind::Cursor | Kind::Other(_) => &[
             CURSOR_IDLE,
             CURSOR_FAST,
             CURSOR_RIDE,

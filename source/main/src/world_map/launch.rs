@@ -435,6 +435,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         });
     }
     let cursor = cursor.ok_or("the world map has no cursor at this entrance")?;
+    other_ships::add(&mut actors, cursor);
     if let Some([x, z]) = at {
         actors[cursor].position[0] = x;
         actors[cursor].position[2] = z;
@@ -678,7 +679,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         "bg_mask":format!("{:#018x}",wm.bg_mask),
         "hidden_map_objects":wm.hidden_bobs.iter().enumerate().filter(|(_, h)| **h).map(|(i, _)| i).collect::<Vec<_>>(),
         "actors":wm.actors.iter().map(|a| serde_json::json!({
-            "kind":match a.kind { Kind::Cursor => "cursor".to_owned(), Kind::Symbol(e) => format!("symbol {:#x} world {}", e.object, e.world), Kind::Gumi(r) => format!("gumi {r}") },
+            "kind":match a.kind { Kind::Cursor => "cursor".to_owned(), Kind::Symbol(e) => format!("symbol {:#x} world {}", e.object, e.world), Kind::Gumi(r) => format!("gumi {r}"), Kind::Other(s) => format!("player {s}") },
             "drawn":a.drawn,"reacts":a.reacts,"yaw":a.yaw,"motion":a.motion,"motions":a.motions.keys().collect::<Vec<_>>(),"position":a.position,
             "close":a.shapes.iter().filter(|s| s.kind == 7).map(|s| (s.position, s.radius, s.height)).collect::<Vec<_>>(),
             "target":a.shapes.iter().filter(|s| s.kind == object_collision::TARGET).map(|s| (s.position, s.radius)).collect::<Vec<_>>(),
@@ -1016,13 +1017,22 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
                 .add_systems(Startup, (refresh_clock, setup, setup_ui))
                 .add_systems(
                     FixedUpdate,
-                    (read_stick, tick, camp_tick, effects_tick, play_audio).chain(),
+                    (
+                        read_stick,
+                        tick,
+                        other_ships::tick,
+                        camp_tick,
+                        effects_tick,
+                        play_audio,
+                    )
+                        .chain(),
                 )
                 .add_systems(
                     Update,
                     (
                         apply_draw_groups,
                         present,
+                        other_ships::shown,
                         present_made,
                         journal_model_present,
                         present_widgets,

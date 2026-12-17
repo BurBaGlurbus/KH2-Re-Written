@@ -57,7 +57,7 @@ pub(super) fn apply_world_state(
         }
         let a = &mut wm.actors[i];
         match a.kind {
-            Kind::Cursor => {}
+            Kind::Cursor | Kind::Other(_) => {}
             Kind::Symbol(entry) => {
                 let record = state.record(entry.world).copied().unwrap_or_default();
                 let look = objects::symbol_look(entry.world, &record, eh_flag);

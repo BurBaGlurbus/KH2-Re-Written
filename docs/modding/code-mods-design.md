@@ -111,6 +111,7 @@ place of `path` is taken as `path`. A game older than this hint ignores it and a
 | `party` | read the party beside Sora and decide who stands in the field (1.4) |
 | `net` | UDP packets to and from games on the player's own network only; never the internet (1.6) |
 | `session` | start from the title, travel where another player went, lock the debug menu (1.6) |
+| `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7) |
 
 ## Runtime choice: Wasmtime
 

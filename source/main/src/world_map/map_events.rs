@@ -34,7 +34,7 @@ pub(super) fn pre_refresh(wm: &mut WorldMap) {
                 objects::symbol_pre_refresh(&before, &now)
             }
             Kind::Gumi(route) => objects::gumi_pre_refresh(state, after.symbol_slot(route)),
-            Kind::Cursor => false,
+            Kind::Cursor | Kind::Other(_) => false,
         };
         if starts {
             wm.start_effect(i, objects::effect::PRE_REFRESH);

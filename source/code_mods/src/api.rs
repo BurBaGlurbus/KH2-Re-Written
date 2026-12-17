@@ -154,6 +154,14 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("travel", Group::Session),
     ("travel_world_map", Group::Session),
     ("debug_menu_allow", Group::Session),
+    ("area_entrance", Group::Session),
+    ("player_state", Group::Players),
+    ("other_show", Group::Players),
+    ("other_hide", Group::Players),
+    ("other_at", Group::Players),
+    ("ship_state", Group::Players),
+    ("other_ship", Group::Players),
+    ("other_ship_hide", Group::Players),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -391,6 +399,14 @@ pub const ADDED: &[(&str, u32)] = &[
     ("travel", 6),
     ("travel_world_map", 6),
     ("debug_menu_allow", 6),
+    ("area_entrance", 7),
+    ("player_state", 7),
+    ("other_show", 7),
+    ("other_hide", 7),
+    ("other_at", 7),
+    ("ship_state", 7),
+    ("other_ship", 7),
+    ("other_ship_hide", 7),
 ];
 
 /// The game's own sounds a mod may play by name (`sound_game`): the system
@@ -1891,6 +1907,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     )?;
     party(linker, m)?;
     session_net(linker, m)?;
+    players(linker, m)?;
     // Settings: the values the player chose in the camp menu (the shared
     // values, so a change shows on the mod's next tick).
     linker.func_wrap(
@@ -2251,6 +2268,117 @@ fn session_net(linker: &mut Linker<Host>, m: &str) -> Result<()> {
     })?;
     linker.func_wrap(m, "debug_menu_allow", |_c: C<'_>, on: i32| {
         session::allow_debug_menu(on != 0);
+    })?;
+    Ok(())
+}
+
+/// Host API 1.7: other players' Soras and ships (`players`), and the
+/// entrance the field came in by (`session`).
+#[cfg(feature = "runtime")]
+fn players(linker: &mut Linker<Host>, m: &str) -> Result<()> {
+    use crate::players::{self, Ask, SLOTS, STATE_BYTES};
+    // A slot of another player: 1 to 3.
+    let other = |slot: i32| {
+        u8::try_from(slot)
+            .ok()
+            .filter(|s| (1..SLOTS as u8).contains(s))
+    };
+    linker.func_wrap(m, "area_entrance", |_c: C<'_>| {
+        crate::session::here().map_or(ERR_NONE, |(_, _, e)| i32::from(e))
+    })?;
+    linker.func_wrap(
+        m,
+        "player_state",
+        |mut c: C<'_>, out: i32, cap: i32| -> Result<i32> {
+            let Some(state) = players::mine() else {
+                return Ok(ERR_NONE);
+            };
+            if cap < state.len() as i32 {
+                return Ok(ERR_LIMIT);
+            }
+            write_bytes(&mut c, out, &state, "player_state")?;
+            Ok(state.len() as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "other_show",
+        move |mut c: C<'_>, slot: i32, tick: i32, ptr: i32, len: i32| -> Result<i32> {
+            let Some(slot) = other(slot) else {
+                return Ok(ERR_ARG);
+            };
+            if !(1..=STATE_BYTES as i32).contains(&len) {
+                return Ok(ERR_ARG);
+            }
+            let state = read_bytes(&mut c, ptr, len, "other_show")?;
+            players::ask(Ask::Show {
+                slot,
+                tick: tick as u32,
+                state,
+            });
+            Ok(0)
+        },
+    )?;
+    linker.func_wrap(m, "other_hide", move |_c: C<'_>, slot: i32| {
+        let Some(slot) = other(slot) else {
+            return ERR_ARG;
+        };
+        players::ask(Ask::Hide { slot });
+        0
+    })?;
+    linker.func_wrap(
+        m,
+        "other_at",
+        move |mut c: C<'_>, slot: i32, out: i32| -> Result<i32> {
+            let Some(slot) = other(slot) else {
+                return Ok(ERR_ARG);
+            };
+            let Some(s) = players::shown(slot) else {
+                return Ok(ERR_MISSING);
+            };
+            let [sx, sy] = s.screen.unwrap_or([0., 0.]);
+            write_f32s(
+                &mut c,
+                out,
+                &[s.at[0], s.at[1], s.at[2], s.yaw, s.top, sx, sy],
+                "other_at",
+            )?;
+            Ok(flag(s.screen.is_some()))
+        },
+    )?;
+    linker.func_wrap(m, "ship_state", |mut c: C<'_>, out: i32| -> Result<i32> {
+        let Some(at) = players::ship() else {
+            return Ok(ERR_NONE);
+        };
+        write_f32s(&mut c, out, &at, "ship_state")?;
+        Ok(0)
+    })?;
+    linker.func_wrap(
+        m,
+        "other_ship",
+        move |mut c: C<'_>, slot: i32, tick: i32, ptr: i32| -> Result<i32> {
+            let Some(slot) = other(slot) else {
+                return Ok(ERR_ARG);
+            };
+            let b = read_bytes(&mut c, ptr, 16, "other_ship")?;
+            let at: [f32; 4] = std::array::from_fn(|i| f32_at(&b, i * 4));
+            if at.iter().any(|v| !v.is_finite()) {
+                return Ok(ERR_ARG);
+            }
+            players::ask(Ask::Ship {
+                slot,
+                tick: tick as u32,
+                at,
+            });
+            Ok(0)
+        },
+    )?;
+    linker.func_wrap(m, "other_ship_hide", move |_c: C<'_>, slot: i32| {
+        let Some(slot) = other(slot) else {
+            return ERR_ARG;
+        };
+        players::ask(Ask::HideShip { slot });
+        0
     })?;
     Ok(())
 }

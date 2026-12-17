@@ -86,6 +86,7 @@ pub use made::game_symbols;
 use made::present_made;
 mod map_events;
 use map_events::event_tick;
+mod other_ships;
 mod present;
 use present::{
     PosedBones, bone_matrix, fire_triggers, journal_model_present, motion_time, present,
@@ -146,6 +147,8 @@ enum Kind {
     Cursor,
     Symbol(objects::SymbolEntry),
     Gumi(u8),
+    /// Another player's ship (host API 1.7), by slot. [rewrite design]
+    Other(u8),
 }
 
 struct Actor {

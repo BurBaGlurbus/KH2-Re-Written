@@ -1,0 +1,1091 @@
+//! Other players' Soras in the room (host API 1.7 `players`): each is a
+//! rival Sora (rival.rs) shown from the states a code mod hands over from
+//! the other games, as Kingdom Hearts: Connected's joiner shows the host's
+//! Soras. The state, its bytes, the glide between states and the showing
+//! of one are KHC's (`duel_wire.rs` `FighterState`, `put_fighter` and
+//! `action_code`; `duel_sync.rs` `state_of`, `apply_state`, `glided` and
+//! `show_snapshot`); the drawing is KHC's `rival_play.rs` `spawn_drawing`
+//! and `present`, with the GPU skinning this room has since. Each game
+//! simulates only its own Sora: the others stand, move, swing and change
+//! forms as their games say, and this Sora walks into them as into a body.
+//! [rewrite design: the original has no multiplayer]
+
+use super::extension::RoomSet;
+use super::fighter::{Fighter, Vitals};
+use super::rival::{Control, Rival};
+use super::room_area::{AreaRes, SceneRoot};
+use super::room_spawn::{spawn_model, spawn_skinned_model};
+use super::room_state::{Game, SoraPart, SoraRoot, WeaponPart, WeaponRoot};
+use super::{FogMaterial, drive_room, rival};
+use bevy::prelude::*;
+use code_mods::players::{self, Ask, Shown};
+use player::{Action, Player, combat};
+use std::collections::BTreeMap;
+
+/// KHC's snapshot queue: states held back before one is shown, so a late
+/// one still has a newer to glide to (`SNAPSHOT_DELAY`, in the sender's
+/// ticks), and how far behind the newest the playhead may fall before it
+/// jumps.
+const DELAY: f64 = 4.;
+const BEHIND: f64 = 30.;
+/// A Sora who moves further than this a tick between two states was put
+/// there: he does not glide (KHC `PUT_THERE`).
+const PUT_THERE: f32 = 200.;
+/// States kept a player.
+const KEPT: usize = 32;
+/// Two Soras' bodies keep this far apart (twice the TARGET radius when the
+/// kit has none).
+const BODY: f32 = 40.;
+/// The state's bytes' first byte: their version.
+const FORMAT: u8 = 1;
+/// Item slots a state carries (KHC `MAX_ITEM_SLOTS`).
+const ITEM_SLOTS: usize = 8;
+
+/// One Sora as his game has him (KHC's `FighterState`, without the KH3
+/// layer, the flying things and the joiner's motion).
+#[derive(Clone, Debug, PartialEq)]
+pub struct State {
+    pub position: [f32; 3],
+    pub yaw: f32,
+    pub action: Action,
+    pub frame: u32,
+    pub armed: bool,
+    pub blend: f32,
+    /// Ticks since the action started (a new one restarts the blend).
+    pub age: u32,
+    pub hp: i32,
+    pub max_hp: i32,
+    pub mp: [i32; 2],
+    pub drive: [u8; 4],
+    pub invulnerable: f32,
+    /// The Drive form his model shows (0 = none).
+    pub form: u8,
+    pub items: Vec<u16>,
+}
+
+/// KHC `duel_wire::action_code`.
+fn action_code(action: Action) -> (u8, u16) {
+    let arg = |i: usize| u16::try_from(i).unwrap_or(u16::MAX);
+    match action {
+        Action::Idle => (0, 0),
+        Action::Walk => (1, 0),
+        Action::Run => (2, 0),
+        Action::Jump => (3, 0),
+        Action::Fall => (4, 0),
+        Action::Land => (5, 0),
+        Action::Attack(i) => (6, arg(i)),
+        Action::AirAttack(i) => (7, arg(i)),
+        Action::Cast(i) => (8, arg(i)),
+        Action::AirCast(i) => (9, arg(i)),
+        Action::Hurt(i) => (10, arg(i)),
+        Action::Guard => (11, 0),
+        Action::GuardRecoil => (12, 0),
+        Action::WallRecoil => (13, 0),
+        Action::Item => (14, 0),
+        Action::Drive => (15, 0),
+        Action::DriveIn => (16, 0),
+        Action::HighJump => (17, 0),
+        Action::Growth(m) => (18, m),
+        Action::Scripted(m) => (19, m),
+        Action::StanceSwitch => (20, 0),
+        Action::LoweredWalk => (21, 0),
+        Action::LoweredRun => (22, 0),
+    }
+}
+
+/// KHC `duel_wire::action_from`.
+fn action_from(code: u8, arg: u16) -> Option<Action> {
+    let i = arg as usize;
+    Some(match code {
+        0 => Action::Idle,
+        1 => Action::Walk,
+        2 => Action::Run,
+        3 => Action::Jump,
+        4 => Action::Fall,
+        5 => Action::Land,
+        6 => Action::Attack(i),
+        7 => Action::AirAttack(i),
+        8 => Action::Cast(i),
+        9 => Action::AirCast(i),
+        10 => Action::Hurt(i),
+        11 => Action::Guard,
+        12 => Action::GuardRecoil,
+        13 => Action::WallRecoil,
+        14 => Action::Item,
+        15 => Action::Drive,
+        16 => Action::DriveIn,
+        17 => Action::HighJump,
+        18 => Action::Growth(arg),
+        19 => Action::Scripted(arg),
+        20 => Action::StanceSwitch,
+        21 => Action::LoweredWalk,
+        22 => Action::LoweredRun,
+        _ => return None,
+    })
+}
+
+/// KHC's number packing (`yaw_bits`, `fixed_bits`, `small`).
+fn yaw_bits(yaw: f32) -> u16 {
+    let turn = yaw.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
+    ((turn * 65536.).round() as u32 & 0xffff) as u16
+}
+
+fn yaw_of(bits: u16) -> f32 {
+    let yaw = f32::from(bits) / 65536. * std::f32::consts::TAU;
+    if yaw > std::f32::consts::PI {
+        yaw - std::f32::consts::TAU
+    } else {
+        yaw
+    }
+}
+
+fn fixed_bits(v: f32, scale: f32) -> u16 {
+    (v * scale).round().clamp(0., 65535.) as u16
+}
+
+fn small(v: i32) -> u16 {
+    v.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16 as u16
+}
+
+fn small_of(bits: u16) -> i32 {
+    i32::from(bits as i16)
+}
+
+impl State {
+    /// KHC `put_fighter` with every group and no base: the whole Sora.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut w = Vec::with_capacity(64);
+        let u16 = |w: &mut Vec<u8>, v: u16| w.extend_from_slice(&v.to_le_bytes());
+        w.push(FORMAT);
+        for v in self.position {
+            w.extend_from_slice(&v.to_le_bytes());
+        }
+        u16(&mut w, yaw_bits(self.yaw));
+        let (code, arg) = action_code(self.action);
+        w.push(code);
+        u16(&mut w, arg);
+        w.extend_from_slice(&self.age.to_le_bytes());
+        u16(&mut w, self.frame.min(0xffff) as u16);
+        u16(&mut w, fixed_bits(self.blend, 256.));
+        u16(&mut w, small(self.hp));
+        u16(&mut w, small(self.max_hp));
+        u16(&mut w, fixed_bits(self.invulnerable, 16.));
+        u16(&mut w, small(self.mp[0]));
+        u16(&mut w, small(self.mp[1]));
+        w.extend_from_slice(&self.drive);
+        w.push(self.form);
+        w.push(u8::from(self.armed));
+        let items = &self.items[..self.items.len().min(ITEM_SLOTS)];
+        w.push(items.len() as u8);
+        for &id in items {
+            u16(&mut w, id);
+        }
+        w
+    }
+
+    pub fn decode(b: &[u8]) -> Option<State> {
+        let mut r = Reader { b, at: 0 };
+        if r.u8()? != FORMAT {
+            return None;
+        }
+        let position = [r.f32()?, r.f32()?, r.f32()?];
+        let yaw = yaw_of(r.u16()?);
+        let code = r.u8()?;
+        let arg = r.u16()?;
+        let action = action_from(code, arg)?;
+        let age = r.u32()?;
+        let frame = u32::from(r.u16()?);
+        let blend = f32::from(r.u16()?) / 256.;
+        let hp = small_of(r.u16()?);
+        let max_hp = small_of(r.u16()?);
+        let invulnerable = f32::from(r.u16()?) / 16.;
+        let mp = [small_of(r.u16()?), small_of(r.u16()?)];
+        let drive = [r.u8()?, r.u8()?, r.u8()?, r.u8()?];
+        let form = r.u8()?;
+        let armed = r.u8()? != 0;
+        let count = usize::from(r.u8()?).min(ITEM_SLOTS);
+        let mut items = Vec::with_capacity(count);
+        for _ in 0..count {
+            items.push(r.u16()?);
+        }
+        position.iter().all(|v| v.is_finite()).then_some(State {
+            position,
+            yaw,
+            action,
+            frame,
+            armed,
+            blend,
+            age,
+            hp,
+            max_hp,
+            mp,
+            drive,
+            invulnerable,
+            form,
+            items,
+        })
+    }
+}
+
+struct Reader<'a> {
+    b: &'a [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn bytes(&mut self, n: usize) -> Option<&[u8]> {
+        let s = self.b.get(self.at..self.at + n)?;
+        self.at += n;
+        Some(s)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        Some(self.bytes(1)?[0])
+    }
+    fn u16(&mut self) -> Option<u16> {
+        let s = self.bytes(2)?;
+        Some(u16::from_le_bytes([s[0], s[1]]))
+    }
+    fn f32(&mut self) -> Option<f32> {
+        Some(f32::from_bits(self.u32()?))
+    }
+    fn u32(&mut self) -> Option<u32> {
+        let s = self.bytes(4)?;
+        Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+    }
+}
+
+/// The room's own Sora as a state (KHC `duel_sync::state_of`).
+pub fn state_of(game: &Game) -> State {
+    let (player, vitals) = (&game.sora.player, &game.sora.vitals);
+    State {
+        position: player.position,
+        yaw: player.yaw,
+        action: player.action,
+        frame: player.frame,
+        armed: player.armed,
+        blend: player.blend,
+        age: game
+            .tick
+            .saturating_sub(game.hit_state.action_started)
+            .min(u64::from(u32::MAX)) as u32,
+        hp: vitals.hp,
+        max_hp: vitals.target.max_hp,
+        mp: [player.mp.cur, player.mp.max],
+        drive: [
+            player.drive.level,
+            player.drive.partial,
+            player.drive.max,
+            player.drive.bars,
+        ],
+        invulnerable: vitals.invulnerable,
+        form: game.drive.as_ref().map_or(0, |d| d.shown),
+        items: game
+            .items
+            .as_ref()
+            .map(|i| i.slots.clone())
+            .unwrap_or_default(),
+    }
+}
+
+/// Puts a state's numbers on a Sora (KHC `duel_sync::apply_state`). Returns
+/// whether a new action began (the presenter restarts its blend).
+fn apply_state(s: &State, fighter: &mut Fighter) -> bool {
+    let (player, vitals) = (&mut fighter.player, &mut fighter.vitals);
+    let new_action = player.action != s.action || player.frame > s.frame;
+    player.position = s.position;
+    player.yaw = s.yaw;
+    player.action = s.action;
+    player.frame = s.frame;
+    player.armed = s.armed;
+    player.blend = s.blend;
+    player.mp.cur = s.mp[0];
+    player.mp.max = s.mp[1];
+    [
+        player.drive.level,
+        player.drive.partial,
+        player.drive.max,
+        player.drive.bars,
+    ] = s.drive;
+    vitals.hp = s.hp;
+    vitals.target.max_hp = s.max_hp;
+    vitals.invulnerable = s.invulnerable;
+    new_action
+}
+
+/// Where a Sora is at his game's tick `play`, which way he faces and his
+/// frame: between `from` and `to`, or carried on from `from` at `velocity`
+/// when no newer one has come. Actions stay `from`'s (KHC
+/// `duel_sync::glided`).
+pub fn glided(
+    from: (u64, &State),
+    to: Option<(u64, &State)>,
+    velocity: Option<[f32; 3]>,
+    play: f64,
+) -> ([f32; 3], f32, u32) {
+    let (at, a) = from;
+    let past = (play - at as f64).max(0.) as f32;
+    let Some((to_at, b)) = to else {
+        let v = velocity.unwrap_or([0.; 3]);
+        // Carried on a few ticks at most: a player gone silent stops.
+        let past = past.min(10.);
+        return (
+            [0, 1, 2].map(|k| a.position[k] + v[k] * past),
+            a.yaw,
+            a.frame,
+        );
+    };
+    let span = to_at.saturating_sub(at).max(1) as f32;
+    let t = (past / span).clamp(0., 1.);
+    let far = (0..3)
+        .map(|k| (b.position[k] - a.position[k]).powi(2))
+        .sum::<f32>()
+        .sqrt();
+    if far > PUT_THERE * span {
+        return (a.position, a.yaw, a.frame);
+    }
+    let turn = (b.yaw - a.yaw + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+        - std::f32::consts::PI;
+    let same = a.action == b.action && b.frame >= a.frame;
+    let frame = if same {
+        a.frame + ((b.frame - a.frame) as f32 * t).round() as u32
+    } else {
+        a.frame
+    };
+    (
+        [0, 1, 2].map(|k| a.position[k] + (b.position[k] - a.position[k]) * t),
+        a.yaw + turn * t,
+        frame,
+    )
+}
+
+/// One other player: his states by his game's tick, the one shown and how
+/// he was moving at it, and the playhead in his ticks.
+#[derive(Default)]
+struct Remote {
+    states: BTreeMap<u64, State>,
+    shown: Option<(u64, State)>,
+    velocity: Option<[f32; 3]>,
+    play: Option<f64>,
+}
+
+/// The other players the mods show, by slot.
+#[derive(Resource, Default)]
+pub struct OtherPlayers {
+    remotes: BTreeMap<u8, Remote>,
+}
+
+/// A rival for another player, standing where his first state puts him.
+fn spawn(game: &mut Game, slot: u8, s: &State) -> bool {
+    let mut player = Player::new(s.position, s.yaw);
+    player.abilities = game.sora.player.abilities.clone();
+    player.fmab = game.sora.player.fmab.clone();
+    player.mp = player::magic::Mp::new(s.mp[1].max(0));
+    player.drive = game.sora.player.drive;
+    let mut vitals: Vitals = game.sora.vitals.clone();
+    vitals.hp = s.hp;
+    vitals.target.max_hp = s.max_hp;
+    vitals.ko_ticks = 0;
+    vitals.record = combat::HitRecord::new(true);
+    let Some(rival) = Rival::new(game, slot, player, vitals, Control::Remote) else {
+        return false;
+    };
+    game.rivals.retain(|r| r.slot != slot);
+    game.rivals.push(rival);
+    game.rivals.sort_by_key(|r| r.slot);
+    let tick = game.tick;
+    game.event(
+        serde_json::json!({"event":"other_player_spawn","tick":tick,"slot":slot,
+        "position":s.position}),
+    );
+    true
+}
+
+fn leave(game: &mut Game, slot: u8) {
+    let before = game.rivals.len();
+    game.rivals.retain(|r| r.slot != slot);
+    if game.rivals.len() != before {
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"other_player_leave","tick":tick,"slot":slot}));
+    }
+    players::set_shown(slot, None);
+}
+
+/// A state's whole showing on a rival (KHC `duel_sync::show_snapshot`, the
+/// rival's part): his form's kit first, as the action names one of its
+/// motions; then his numbers.
+fn show(game: &mut Game, slot: u8, s: &State, at: [f32; 3], yaw: f32, frame: u32) {
+    let now = game.tick;
+    let Some(i) = game.rivals.iter().position(|r| r.slot == slot) else {
+        return;
+    };
+    let mut r = game.rivals.swap_remove(i);
+    if let Some(d) = r.own.drive.as_mut() {
+        d.preload();
+    }
+    rival::swap(game, &mut r);
+    drive_room::rebuild_weapons(game);
+    let before = game.drive.as_ref().map(|d| d.shown);
+    drive_room::show_form(game, s.form);
+    let after = game.drive.as_ref().map(|d| d.shown);
+    if let Some(it) = game.items.as_mut() {
+        it.slots.clone_from(&s.items);
+    }
+    rival::swap(game, &mut r);
+    if after != before {
+        game.event(serde_json::json!({"event":"other_player_form","tick":now,
+            "slot":slot,"form":after}));
+    }
+    if apply_state(s, &mut r.fighter) {
+        r.started = now.saturating_sub(u64::from(s.age.min(600)));
+    }
+    let p = &mut r.fighter.player;
+    p.position = at;
+    p.yaw = yaw;
+    p.frame = frame;
+    game.rivals.insert(i.min(game.rivals.len()), r);
+    game.rivals.sort_by_key(|r| r.slot);
+}
+
+/// Before the field's tick: what the mods asked (others in and out, their
+/// states), then each other player at his playhead, gliding between his
+/// states.
+pub fn take(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>, area: Option<Res<AreaRes>>) {
+    let game = &mut *game;
+    // The field's place, for `area_entrance`.
+    code_mods::session::set_here(
+        area.as_ref()
+            .map(|a| (a.current.world, a.current.area, a.current.state.entrance)),
+    );
+    // No ship of this game is on the world map while it is in the field.
+    players::set_ship(None);
+    let (asks, cleared) = players::take();
+    if cleared {
+        for slot in std::mem::take(&mut others.remotes).into_keys() {
+            leave(game, slot);
+        }
+    }
+    for a in asks {
+        match a {
+            Ask::Show { slot, tick, state } => {
+                let Some(s) = State::decode(&state) else {
+                    continue;
+                };
+                let remote = others.remotes.entry(slot).or_default();
+                let tick = u64::from(tick);
+                // A game that started again counts from 0: start over.
+                if remote.shown.as_ref().is_some_and(|(t, _)| tick + 600 < *t) {
+                    *remote = Remote::default();
+                }
+                remote.states.insert(tick, s);
+                while remote.states.len() > KEPT {
+                    remote.states.pop_first();
+                }
+            }
+            Ask::Hide { slot } => {
+                others.remotes.remove(&slot);
+                leave(game, slot);
+            }
+            Ask::Ship { .. } | Ask::HideShip { .. } => {}
+        }
+    }
+    for (&slot, remote) in &mut others.remotes {
+        let Some(&newest) = remote.states.keys().next_back() else {
+            continue;
+        };
+        // The playhead: a little behind his newest, a tick a tick.
+        let play = match remote.play {
+            Some(p) if (newest as f64 - p) <= BEHIND && p <= newest as f64 => p + 1.,
+            _ => newest as f64 - DELAY,
+        };
+        remote.play = Some(play);
+        // States at or before the playhead become the one shown.
+        while let Some((&t, _)) = remote.states.first_key_value() {
+            if t as f64 > play {
+                break;
+            }
+            let (t, s) = remote.states.pop_first().expect("first entry");
+            remote.velocity = remote.shown.as_ref().map(|(ft, f)| {
+                let span = t.saturating_sub(*ft).max(1) as f32;
+                [0, 1, 2].map(|k| (s.position[k] - f.position[k]) / span)
+            });
+            remote.shown = Some((t, s));
+        }
+        let Some((t, s)) = remote.shown.clone() else {
+            continue;
+        };
+        if !game.rivals.iter().any(|r| r.slot == slot) && !spawn(game, slot, &s) {
+            continue;
+        }
+        let next = remote.states.first_key_value().map(|(t, s)| (*t, s));
+        let (at, yaw, frame) = glided((t, &s), next, remote.velocity, play);
+        show(game, slot, &s, at, yaw, frame);
+    }
+}
+
+/// After this Sora moved: he is kept out of the others' bodies, and his
+/// state is handed to the mods for the other games.
+pub fn after_move(mut game: ResMut<Game>) {
+    let game = &mut *game;
+    let radius = game
+        .rival_kit
+        .as_ref()
+        .map_or(BODY / 2., |k| k.target_radius.max(10.));
+    let mine = Vec3::from_array(game.sora.player.position);
+    let mut push = Vec3::ZERO;
+    for r in game.rivals.iter().filter(|r| r.control == Control::Remote) {
+        let other = Vec3::from_array(r.fighter.player.position);
+        let d = Vec3::new(mine.x - other.x, 0., mine.z - other.z);
+        let apart = d.length();
+        // Bodies at different heights (one on a ledge, one jumping over)
+        // pass.
+        if (mine.y - other.y).abs() > radius * 3. || apart >= radius * 2. {
+            continue;
+        }
+        let away = if apart > 0.01 {
+            d / apart
+        } else {
+            Vec3::new(game.sora.player.yaw.sin(), 0., game.sora.player.yaw.cos())
+        };
+        push += away * (radius * 2. - apart) * 0.5;
+    }
+    if push != Vec3::ZERO {
+        game.sora.player.position = (mine + push).to_array();
+    }
+    players::set_mine(Some(state_of(game).encode()));
+}
+
+#[derive(Component)]
+pub struct OtherRoot(pub u8);
+#[derive(Component)]
+pub struct OtherPart(pub u8, pub usize);
+/// A rival's Keyblade hand: slot and hand (0, or 1 for a form's second).
+#[derive(Component)]
+pub struct OtherHand(pub u8, pub usize);
+#[derive(Component)]
+pub struct OtherWeaponPart(pub u8, pub usize, pub usize);
+/// How a rival's body and Keyblades are drawn: skinned on the GPU (their
+/// root's `SkinPose`) or posed vertex by vertex.
+#[derive(Component, Clone, Copy)]
+pub struct OtherSkin {
+    body: bool,
+    weapon: [bool; 2],
+}
+
+/// Gives each new other player copies of the room Sora's meshes (the same
+/// materials) under the scene's root, a form's model when his form
+/// changes, and removes the drawing of those who left (KHC
+/// `rival_play::spawn_drawing`).
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn spawn_drawing(
+    mut commands: Commands,
+    mut game: ResMut<Game>,
+    scene: Option<Res<SceneRoot>>,
+    sora: Query<
+        (
+            Option<&visual::actor_shadow::ShadowCaster>,
+            Option<&visual::skin::SkinPose>,
+        ),
+        With<SoraRoot>,
+    >,
+    weapon_root: Query<Option<&visual::skin::SkinPose>, (With<WeaponRoot>, Without<SoraRoot>)>,
+    parts: Query<(&SoraPart, &Mesh3d, &MeshMaterial3d<FogMaterial>)>,
+    weapon_parts: Query<(&WeaponPart, &Mesh3d, &MeshMaterial3d<FogMaterial>)>,
+    roots: Query<(Entity, &OtherRoot)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let game = &mut *game;
+    for (entity, root) in &roots {
+        if !game
+            .rivals
+            .iter()
+            .any(|r| r.slot == root.0 && r.control == Control::Remote)
+        {
+            commands.entity(entity).despawn();
+        }
+    }
+    let Some(scene) = scene else { return };
+    let (shadow, body_skin) = sora.single().unwrap_or((None, None));
+    let weapon_skin = weapon_root.iter().next().flatten();
+    for rival in game
+        .rivals
+        .iter_mut()
+        .filter(|r| r.control == Control::Remote)
+    {
+        let respawn = rival.own.drive.as_mut().and_then(|d| d.respawn.take());
+        if rival.shown.spawned && respawn.is_none() {
+            continue;
+        }
+        let slot = rival.slot;
+        for (entity, root) in &roots {
+            if root.0 == slot {
+                commands.entity(entity).despawn();
+            }
+        }
+        rival.shown.spawned = true;
+        rival.shown.key = None;
+        rival.shown.blend_from = None;
+        rival.shown.action = None;
+        let p = &rival.fighter.player;
+        let root = commands
+            .spawn((
+                OtherRoot(slot),
+                ChildOf(scene.0),
+                Transform::from_translation(Vec3::from_array(p.position))
+                    .with_rotation(Quat::from_rotation_y(p.yaw)),
+                Visibility::default(),
+            ))
+            .id();
+        if let Some(shadow) = shadow {
+            commands
+                .entity(root)
+                .insert((shadow.clone(), visual::actor_light::LitActor::default()));
+        }
+        let hands = [0, 1].map(|h| {
+            commands
+                .spawn((
+                    OtherHand(slot, h),
+                    ChildOf(root),
+                    Transform::default(),
+                    Visibility::Hidden,
+                ))
+                .id()
+        });
+        // A form's model from the rival's own Drive state.
+        let model = respawn.and_then(|form| {
+            let d = rival.own.drive.as_ref()?;
+            let (actor, weapon, weapon2) = d.models.get(&form)?;
+            Some((
+                actor.clone(),
+                weapon,
+                weapon2.as_ref(),
+                d.weapons.get(&form).copied().unwrap_or(1),
+            ))
+        });
+        if let Some((actor, weapon, weapon2, count)) = model {
+            let o = &rival.own;
+            let idle = &o.clip_poses[o.poses[&(Action::Idle, false)]];
+            let pose = idle.frame(0);
+            // `spawn_sora_body` with this player's own part marker (the
+            // room Sora's `SoraPart` would make it his).
+            let rigid = actor.skinning.rigid().filter(|_| visual::skin::enabled());
+            let bones = idle.frame_bones(0);
+            let (skinned, spawned) = match rigid {
+                Some(rigid) if bones.len() == actor.skinning.bones.len() => {
+                    commands
+                        .entity(root)
+                        .insert(visual::skin::SkinPose::new(bones));
+                    let spawned = spawn_skinned_model(
+                        &mut commands,
+                        &actor,
+                        &rigid,
+                        root,
+                        &mut meshes,
+                        &mut materials,
+                        &mut images,
+                    );
+                    (true, spawned)
+                }
+                _ => {
+                    let spawned = spawn_model(
+                        &mut commands,
+                        &actor,
+                        &pose,
+                        root,
+                        &mut meshes,
+                        &mut materials,
+                        &mut images,
+                    );
+                    (false, spawned)
+                }
+            };
+            let mut part_indices = Vec::new();
+            for (ordinal, entity) in spawned {
+                part_indices.push(actor.parts[ordinal].indices.clone());
+                if let Some(entity) = entity {
+                    commands.entity(entity).insert(OtherPart(slot, ordinal));
+                }
+            }
+            rival.shown.part_indices = part_indices;
+            let armed = &o.clip_poses[o.poses[&(Action::Idle, true)]];
+            rival.shown.weapon_indices = [Vec::new(), Vec::new()];
+            for (h, &hand) in hands.iter().enumerate().take(usize::from(count).min(2)) {
+                let model = if h == 0 {
+                    weapon
+                } else {
+                    weapon2.unwrap_or(weapon)
+                };
+                let pose = armed.weapon_frame(h, 0).unwrap_or_default();
+                if pose.is_empty() {
+                    continue;
+                }
+                for (ordinal, entity) in spawn_model(
+                    &mut commands,
+                    model,
+                    &pose,
+                    hand,
+                    &mut meshes,
+                    &mut materials,
+                    &mut images,
+                ) {
+                    rival.shown.weapon_indices[h].push(model.parts[ordinal].indices.clone());
+                    if let Some(entity) = entity {
+                        commands
+                            .entity(entity)
+                            .insert(OtherWeaponPart(slot, h, ordinal));
+                    }
+                }
+            }
+            commands.entity(root).insert(OtherSkin {
+                body: skinned,
+                weapon: [false; 2],
+            });
+            continue;
+        }
+        // The room Sora's own meshes: skinned on the GPU as his are.
+        let skinned = game.body_display.sora_skinned;
+        if skinned && let Some(pose) = body_skin {
+            commands
+                .entity(root)
+                .insert(visual::skin::SkinPose::new(pose.matrices.clone()));
+        }
+        for (part, mesh, material) in &parts {
+            let Some(copy) = meshes.get(&mesh.0).cloned() else {
+                continue;
+            };
+            let e = commands
+                .spawn((
+                    OtherPart(slot, part.0),
+                    ChildOf(root),
+                    Mesh3d(meshes.add(copy)),
+                    material.clone(),
+                    Transform::default(),
+                ))
+                .id();
+            if skinned {
+                commands.entity(e).insert(visual::skin::SkinnedPart(root));
+            }
+        }
+        rival.shown.part_indices = game.body_display.part_indices.clone();
+        rival.shown.weapon_indices = [game.body_display.weapon_indices.clone(), Vec::new()];
+        let weapon_skinned = game.body_display.weapon_skinned;
+        if weapon_skinned && let Some(pose) = weapon_skin {
+            commands
+                .entity(hands[0])
+                .insert(visual::skin::SkinPose::new(pose.matrices.clone()));
+        }
+        for (part, mesh, material) in &weapon_parts {
+            let Some(copy) = meshes.get(&mesh.0).cloned() else {
+                continue;
+            };
+            let e = commands
+                .spawn((
+                    OtherWeaponPart(slot, 0, part.0),
+                    ChildOf(hands[0]),
+                    Mesh3d(meshes.add(copy)),
+                    material.clone(),
+                    Transform::default(),
+                ))
+                .id();
+            if weapon_skinned {
+                commands
+                    .entity(e)
+                    .insert(visual::skin::SkinnedPart(hands[0]));
+            }
+        }
+        commands.entity(root).insert(OtherSkin {
+            body: skinned,
+            weapon: [weapon_skinned, false],
+        });
+    }
+}
+
+/// Poses each other player from his own kit at the newest tick, with the
+/// motion crossfade blended (KHC `rival_play::present`): his bones'
+/// matrices when his body is skinned on the GPU, else its points. Writes
+/// where each one stands for the mods.
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn present(
+    fixed: Res<Time<Fixed>>,
+    virt: Res<Time<Virtual>>,
+    mut game: ResMut<Game>,
+    mut roots: Query<
+        (
+            &OtherRoot,
+            &mut Transform,
+            Option<&OtherSkin>,
+            Option<&mut visual::skin::SkinPose>,
+        ),
+        Without<OtherHand>,
+    >,
+    mut hands: Query<
+        (
+            &OtherHand,
+            &mut Transform,
+            &mut Visibility,
+            Option<&mut visual::skin::SkinPose>,
+        ),
+        Without<OtherRoot>,
+    >,
+    parts: Query<(&OtherPart, &Mesh3d)>,
+    weapon_parts: Query<(&OtherWeaponPart, &Mesh3d)>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    camera: Query<(&Camera, &GlobalTransform), super::room_state::CameraOnly>,
+    window: Query<&Window, With<bevy::window::PrimaryWindow>>,
+) {
+    let game = &mut *game;
+    let now = game.tick;
+    let camera = camera.single().ok();
+    let aspect = window
+        .single()
+        .ok()
+        .map_or(16. / 9., |w| w.width() / w.height().max(1.));
+    // A name stands over the head: twice the TARGET radius above its centre.
+    let top = game.rival_kit.as_ref().map_or(BODY, |k| k.target_radius) * 2.2;
+    for rival in game
+        .rivals
+        .iter_mut()
+        .filter(|r| r.control == Control::Remote)
+    {
+        let skin = roots
+            .iter()
+            .find(|(root, ..)| root.0 == rival.slot)
+            .and_then(|(_, _, s, _)| s.copied());
+        let Some(skin) = skin else { continue };
+        let p = &rival.fighter.player;
+        let o = &rival.own;
+        let Some(&clip) = o.poses.get(&(p.action, p.armed)) else {
+            continue;
+        };
+        let Some(cp) = o.clip_poses.get(clip) else {
+            continue;
+        };
+        let frame = p.motion_frame(&o.clips) as usize;
+        let shown = &mut rival.shown;
+        if shown.action != Some((p.action, rival.started)) {
+            if shown.action.is_some() && !shown.display.is_empty() {
+                shown.blend_from = Some((shown.display.clone(), rival.started));
+            }
+            shown.action = Some((p.action, rival.started));
+        }
+        if shown.key != Some((clip, frame)) {
+            shown.key = Some((clip, frame));
+            // Skinned on the GPU the kept target is the bones' matrices,
+            // as points (four a bone) so the crossfade blends them alike.
+            shown.target = if skin.body {
+                cp.frame_bones(frame)
+                    .iter()
+                    .flat_map(|m| {
+                        let c = m.to_cols_array_2d();
+                        c.map(|col| Vec3::new(col[0], col[1], col[2]))
+                    })
+                    .collect()
+            } else {
+                cp.frame(frame)
+            };
+        }
+        let mut display = shown.target.clone();
+        if let Some((from, start)) = &shown.blend_from {
+            let overstep = if virt.is_paused() {
+                0.
+            } else {
+                fixed.overstep_fraction()
+            };
+            let elapsed = now.saturating_sub(*start) as f32 + overstep;
+            let weight = if p.blend > 2. {
+                ((elapsed + 3.) / p.blend).clamp(0., 1.)
+            } else {
+                1.
+            };
+            if weight >= 1. || from.len() != display.len() {
+                shown.blend_from = None;
+            } else {
+                for (d, f) in display.iter_mut().zip(from) {
+                    *d = f.lerp(*d, weight);
+                }
+            }
+        }
+        if skin.body {
+            let bones: Vec<Mat4> = display
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| {
+                    Mat4::from_cols(
+                        c[0].extend(0.),
+                        c[1].extend(0.),
+                        c[2].extend(0.),
+                        c[3].extend(1.),
+                    )
+                })
+                .collect();
+            for (root, _, _, pose) in &mut roots {
+                if root.0 == rival.slot
+                    && let Some(mut pose) = pose
+                    && pose.matrices.len() == bones.len()
+                {
+                    pose.matrices.clone_from(&bones);
+                }
+            }
+        } else {
+            for (part, handle) in &parts {
+                if part.0 != rival.slot {
+                    continue;
+                }
+                if let Some(indices) = shown.part_indices.get(part.1) {
+                    let positions = indices
+                        .iter()
+                        .filter_map(|&i| display.get(i as usize).map(|v| v.to_array()));
+                    visual::room::set_positions(&mut meshes, &handle.0, positions);
+                }
+            }
+        }
+        shown.display = display;
+        for (h, mut transform, mut visibility, pose) in &mut hands {
+            if h.0 != rival.slot {
+                continue;
+            }
+            let matrices = if h.1 == 0 { &cp.weapon } else { &cp.weapon2 };
+            let has = !matrices.is_empty() && !shown.weapon_indices[h.1].is_empty();
+            if let Some(m) = matrices.get(frame.min(matrices.len().saturating_sub(1))) {
+                *transform = Transform::from_matrix(*m);
+            }
+            *visibility = if p.armed && has {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+            if skin.weapon[h.1]
+                && let Some(mut pose) = pose
+                && let Some(bones) = cp.weapon_bones(h.1, frame)
+                && pose.matrices.len() == bones.len()
+            {
+                pose.matrices = bones;
+            }
+        }
+        for h in 0..2 {
+            if skin.weapon[h] {
+                continue;
+            }
+            let Some(pose) = cp.weapon_frame(h, frame) else {
+                continue;
+            };
+            for (part, handle) in &weapon_parts {
+                if part.0 != rival.slot || part.1 != h {
+                    continue;
+                }
+                if let Some(indices) = shown.weapon_indices[h].get(part.2) {
+                    let positions = indices
+                        .iter()
+                        .filter_map(|&i| pose.get(i as usize).map(|v| v.to_array()));
+                    visual::room::set_positions(&mut meshes, &handle.0, positions);
+                }
+            }
+        }
+        for (root, mut transform, ..) in &mut roots {
+            if root.0 == rival.slot {
+                transform.translation = Vec3::from_array(p.position);
+                transform.rotation = Quat::from_rotation_y(p.yaw);
+            }
+        }
+        let centre = rival::rival_centre(rival);
+        let head = Vec3::new(p.position[0], centre[1] + top, p.position[2]);
+        players::set_shown(
+            rival.slot,
+            Some(Shown {
+                at: p.position,
+                yaw: p.yaw,
+                top: head.y,
+                screen: camera.and_then(|(c, at)| canvas_point(c, at, head, aspect)),
+            }),
+        );
+    }
+}
+
+/// A point of the scene on the HUD's canvas (720 high, centred on x 640),
+/// or None behind the camera or off the screen.
+pub fn canvas_point(
+    camera: &Camera,
+    at: &GlobalTransform,
+    point: Vec3,
+    aspect: f32,
+) -> Option<[f32; 2]> {
+    let ndc = camera.world_to_ndc(at, point)?;
+    if !(0. ..=1.).contains(&ndc.z) || ndc.x.abs() > 1.2 || ndc.y.abs() > 1.2 {
+        return None;
+    }
+    Some([640. + ndc.x * 360. * aspect, 360. - ndc.y * 360.])
+}
+
+/// The systems, with the code mods' (mod_hooks.rs `add`).
+pub fn add(app: &mut crate::host::PartApp) {
+    app.init_resource::<OtherPlayers>()
+        .add_systems(
+            FixedUpdate,
+            (
+                take.after(super::mod_hooks::tick).before(RoomSet::CampTick),
+                after_move
+                    .after(RoomSet::SoraMove)
+                    .before(RoomSet::SummonTick),
+            ),
+        )
+        .add_systems(
+            Update,
+            (
+                spawn_drawing.in_set(RoomSet::ObjectPresent),
+                present.after(RoomSet::Present).before(RoomSet::Finish),
+            ),
+        );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(position: [f32; 3], action: Action, frame: u32) -> State {
+        State {
+            position,
+            yaw: 0.5,
+            action,
+            frame,
+            armed: true,
+            blend: 6.,
+            age: 12,
+            hp: 80,
+            max_hp: 100,
+            mp: [40, 120],
+            drive: [3, 50, 5, 2],
+            invulnerable: 0.,
+            form: 2,
+            items: vec![1, 0, 2],
+        }
+    }
+
+    #[test]
+    fn a_state_survives_its_bytes() {
+        let s = state([10., -4.5, 300.25], Action::Attack(3), 17);
+        let back = State::decode(&s.encode()).expect("decodes");
+        assert_eq!(back.position, s.position);
+        assert_eq!(back.action, s.action);
+        assert_eq!(back.frame, 17);
+        assert_eq!(back.items, s.items);
+        assert_eq!(
+            (back.hp, back.max_hp, back.mp, back.drive),
+            (80, 100, [40, 120], [3, 50, 5, 2])
+        );
+        assert!((back.yaw - 0.5).abs() < 1e-3);
+        assert!(State::decode(&s.encode()[..10]).is_none());
+    }
+
+    #[test]
+    fn a_sora_glides_between_states_and_his_action_does_not() {
+        let a = state([0., 0., 0.], Action::Run, 4);
+        let b = state([10., 0., 0.], Action::Run, 8);
+        let (at, _, frame) = glided((10, &a), Some((12, &b)), None, 11.);
+        assert_eq!(at, [5., 0., 0.]);
+        assert_eq!(frame, 6);
+        let put = state([5000., 0., 0.], Action::Idle, 0);
+        assert_eq!(glided((10, &a), Some((11, &put)), None, 10.5).0, a.position);
+    }
+}

@@ -113,9 +113,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 6;
+pub const API_MINOR: u32 = 7;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.6";
+pub const API: &str = "1.7";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -2243,6 +2243,111 @@ pub mod session {
     pub fn allow_debug_menu(on: bool) {
         crate::sys::debug_menu_allow(i32::from(on))
     }
+
+    /// The entrance the field came in by (None off the field). Host API
+    /// 1.7.
+    pub fn entrance() -> Option<u8> {
+        u8::try_from(crate::sys::area_entrance()).ok()
+    }
+}
+
+/// Other players' Soras in the room and their Gummi ships on the world map
+/// (host API 1.7, permission `players`). The game gives this Sora's state as
+/// bytes ([`players::state`]); the mod sends them to the other games, whose
+/// mods hand them to [`players::show`], and each game shows the others as
+/// Soras of the room: their own motions, Keyblades and Drive forms, a
+/// target for the lock-on. Slots 1 to 3 (0 is this game's own Sora).
+pub mod players {
+    use crate::{Error, Vec3};
+
+    /// The most bytes a state has.
+    pub const STATE_BYTES: usize = 512;
+
+    fn done(r: i32) -> Result<(), Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// This game's Sora this tick, to send (None off the field).
+    pub fn state() -> Option<Vec<u8>> {
+        let mut buf = vec![0u8; STATE_BYTES];
+        // SAFETY: `buf` holds `STATE_BYTES` writable bytes.
+        let n = unsafe { crate::sys::player_state(buf.as_mut_ptr(), STATE_BYTES as i32) };
+        let n = usize::try_from(n).ok()?;
+        buf.truncate(n);
+        Some(buf)
+    }
+
+    /// Another player's Sora as their game sent it, stamped with their
+    /// game's tick: he comes into the room (if not there) and is shown a
+    /// few ticks behind, gliding between the states.
+    pub fn show(slot: u8, tick: u32, state: &[u8]) -> Result<(), Error> {
+        // SAFETY: `state` is a live slice of `state.len()` bytes.
+        done(unsafe {
+            crate::sys::other_show(
+                i32::from(slot),
+                tick as i32,
+                state.as_ptr(),
+                state.len() as i32,
+            )
+        })
+    }
+
+    /// That player's Sora leaves the room.
+    pub fn hide(slot: u8) {
+        let _ = crate::sys::other_hide(i32::from(slot));
+    }
+
+    /// Where another player is shown.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Shown {
+        pub position: Vec3,
+        pub yaw: f32,
+        /// The height of the top of him (for a name over his head).
+        pub top: f32,
+        /// His place on the screen in the HUD's canvas, when in front of
+        /// the camera.
+        pub screen: Option<(f32, f32)>,
+    }
+
+    /// Where the field shows another player's Sora, or the world map his
+    /// ship (None: not shown).
+    pub fn at(slot: u8) -> Option<Shown> {
+        let mut out = [0f32; 7];
+        // SAFETY: `out` holds 7 writable floats.
+        let r = unsafe { crate::sys::other_at(i32::from(slot), out.as_mut_ptr()) };
+        (r >= 0).then(|| Shown {
+            position: [out[0], out[1], out[2]],
+            yaw: out[3],
+            top: out[4],
+            screen: (r == 1).then_some((out[5], out[6])),
+        })
+    }
+
+    /// This game's Gummi ship on the world map: position and yaw (None off
+    /// the map).
+    pub fn ship() -> Option<(Vec3, f32)> {
+        let mut out = [0f32; 4];
+        // SAFETY: `out` holds 4 writable floats.
+        let r = unsafe { crate::sys::ship_state(out.as_mut_ptr()) };
+        (r >= 0).then_some(([out[0], out[1], out[2]], out[3]))
+    }
+
+    /// Another player's ship on the world map, stamped with their game's
+    /// tick.
+    pub fn show_ship(slot: u8, tick: u32, position: Vec3, yaw: f32) -> Result<(), Error> {
+        let at = [position[0], position[1], position[2], yaw];
+        // SAFETY: `at` holds 4 floats.
+        done(unsafe { crate::sys::other_ship(i32::from(slot), tick as i32, at.as_ptr()) })
+    }
+
+    /// That player's ship leaves the world map.
+    pub fn hide_ship(slot: u8) {
+        let _ = crate::sys::other_ship_hide(i32::from(slot));
+    }
 }
 
 pub mod prelude {
@@ -2250,7 +2355,7 @@ pub mod prelude {
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, enemies, export_mod,
-        hud, log, mesh, model, names, needs, net, party, player, save, session, settings, sound,
-        spawn, world,
+        hud, log, mesh, model, names, needs, net, party, player, players, save, session, settings,
+        sound, spawn, world,
     };
 }

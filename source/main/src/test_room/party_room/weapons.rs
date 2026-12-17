@@ -305,7 +305,9 @@ fn drop_extra(
     let removing = std::mem::take(&mut game.party_state.removing);
     for c in removing {
         match game.party.iter().position(|m| m.kind.character == c) {
-            Some(i) if game.party.len() > 1 => {
+            // The last member goes only while a mod manages the party (a
+            // party of other players has no Donald or Goofy).
+            Some(i) if game.party.len() > 1 || crate::mods::code::party_managed() => {
                 remove_member(commands, game, roots, parts, i);
             }
             _ => game.party_state.mod_events.push((

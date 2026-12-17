@@ -1,0 +1,123 @@
+//! Host API 1.7 `players`: other players' Soras for a mod that plays with
+//! other games. The field hands the mod its own Sora's state as bytes
+//! (`player_state`); the mod sends them to the other games, which hand them
+//! back (`other_show`) and the field shows each as another Sora in the room,
+//! as Kingdom Hearts: Connected's joiner shows the host's. What the mod asks
+//! is held here for the field; the field writes back where each one stands.
+//! On the world map the same holds for the Gummi ships (`ship_state`,
+//! `other_ship`). [rewrite design: the original has no mods]
+
+use std::sync::Mutex;
+
+/// The other players' places: slots 1 to 3 (0 is the game's own Sora).
+pub const SLOTS: usize = 4;
+/// The most bytes a state may have.
+pub const STATE_BYTES: usize = 512;
+
+/// What a mod asked about another player.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// A state of another player's Sora (`player_state`'s bytes from their
+    /// game), stamped with their game's tick.
+    Show { slot: u8, tick: u32, state: Vec<u8> },
+    /// That player's Sora leaves the room.
+    Hide { slot: u8 },
+    /// Another player's Gummi ship on the world map: where it is, which way
+    /// it faces, stamped with their game's tick.
+    Ship { slot: u8, tick: u32, at: [f32; 4] },
+    /// That player's ship leaves the world map.
+    HideShip { slot: u8 },
+}
+
+/// Where the field or the world map shows another player: position, yaw,
+/// the top of his body (for a name over him), and his place on the screen
+/// in the HUD's canvas (x, y; off screen when behind the camera).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Shown {
+    pub at: [f32; 3],
+    pub yaw: f32,
+    pub top: f32,
+    pub screen: Option<[f32; 2]>,
+}
+
+struct State {
+    asks: Vec<Ask>,
+    /// The game's own Sora this tick (`player_state`), and its ship.
+    mine: Option<Vec<u8>>,
+    ship: Option<[f32; 4]>,
+    shown: [Option<Shown>; SLOTS],
+    /// The mods stopped: the field takes every other Sora away.
+    cleared: bool,
+}
+
+static STATE: Mutex<State> = Mutex::new(State {
+    asks: Vec::new(),
+    mine: None,
+    ship: None,
+    shown: [None; SLOTS],
+    cleared: false,
+});
+
+fn with<T>(f: impl FnOnce(&mut State) -> T) -> Option<T> {
+    STATE.lock().ok().map(|mut g| f(&mut g))
+}
+
+/// A mod's ask, for the field (or the world map) to take.
+pub fn ask(a: Ask) {
+    with(|s| {
+        // A long stay off the field must not pile them up: the newest few.
+        if s.asks.len() >= 256 {
+            s.asks.drain(..128);
+        }
+        s.asks.push(a);
+    });
+}
+
+/// The part showing other players takes what was asked, and whether the
+/// mods stopped since.
+pub fn take() -> (Vec<Ask>, bool) {
+    with(|s| (std::mem::take(&mut s.asks), std::mem::take(&mut s.cleared))).unwrap_or_default()
+}
+
+/// The field: the game's own Sora as `player_state` gives it (None off the
+/// field).
+pub fn set_mine(state: Option<Vec<u8>>) {
+    with(|s| s.mine = state);
+}
+
+pub fn mine() -> Option<Vec<u8>> {
+    with(|s| s.mine.clone()).flatten()
+}
+
+/// The world map: the game's own ship (x, y, z, yaw; None off the map).
+pub fn set_ship(at: Option<[f32; 4]>) {
+    with(|s| s.ship = at);
+}
+
+pub fn ship() -> Option<[f32; 4]> {
+    with(|s| s.ship).flatten()
+}
+
+/// Where another player is shown (None: not shown).
+pub fn set_shown(slot: u8, shown: Option<Shown>) {
+    with(|s| {
+        if let Some(v) = s.shown.get_mut(usize::from(slot)) {
+            *v = shown;
+        }
+    });
+}
+
+pub fn shown(slot: u8) -> Option<Shown> {
+    with(|s| s.shown.get(usize::from(slot)).copied().flatten()).flatten()
+}
+
+/// The mods stopped (or were reloaded).
+pub fn reset() {
+    with(|s| {
+        s.asks.clear();
+        s.mine = None;
+        s.ship = None;
+        s.shown = [None; SLOTS];
+        s.cleared = true;
+    });
+}

@@ -88,7 +88,7 @@ impl ApiVersion {
 /// function its version in `api::ADDED`); raise `major` only for a change
 /// that breaks a mod made before, which the stability rules forbid unless
 /// nothing else can be done.
-pub const HOST_API: ApiVersion = ApiVersion::new(1, 6);
+pub const HOST_API: ApiVersion = ApiVersion::new(1, 7);
 
 /// The host API's major version (what `api_version` gives a mod; older code
 /// names it so).
@@ -129,10 +129,13 @@ pub enum Group {
     /// Start from the title, travel where another player went, and lock
     /// the debug menu (host API 1.6).
     Session,
+    /// Show other players' Soras in the room and their Gummi ships on the
+    /// world map, from what their games send (host API 1.7).
+    Players,
 }
 
 impl Group {
-    pub const LISTED: [Group; 18] = [
+    pub const LISTED: [Group; 19] = [
         Group::Input,
         Group::Player,
         Group::Control,
@@ -151,6 +154,7 @@ impl Group {
         Group::Party,
         Group::Net,
         Group::Session,
+        Group::Players,
     ];
 
     pub fn name(self) -> &'static str {
@@ -174,6 +178,7 @@ impl Group {
             Group::Party => "party",
             Group::Net => "net",
             Group::Session => "session",
+            Group::Players => "players",
         }
     }
 
@@ -201,6 +206,7 @@ impl Group {
             Group::Session => {
                 "start the game from the title, take you where another player went, and lock the debug menu"
             }
+            Group::Players => "show other players' Soras in the room and their Gummi ships on the world map",
         }
     }
 

@@ -33,6 +33,8 @@ pub mod mission_choice;
 pub mod mission_readout;
 pub mod mod_hooks;
 mod mod_travel;
+mod other_players;
+pub use other_players::canvas_point;
 pub mod nav_map;
 pub mod nm_gun;
 pub mod piece;
