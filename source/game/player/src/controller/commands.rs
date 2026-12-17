@@ -393,6 +393,21 @@ impl Player {
         self.cast.is_some()
     }
 
+    /// A Sora shown from another game's states (no tick of his own here):
+    /// his cast releases at the frames he is shown at, `from` up to the
+    /// frame he stands at now, and ends once he shows another motion.
+    /// [rewrite design: the original has one Sora]
+    pub fn follow_cast(&mut self, clips: &Clips, from: u32) {
+        match self.action {
+            Action::Cast(i) | Action::AirCast(i) if self.cast.is_some() => {
+                for frame in from.max(self.frame.saturating_sub(30))..=self.frame {
+                    self.release_if_due_at(clips, i, frame);
+                }
+            }
+            _ => self.cast = None,
+        }
+    }
+
     /// The spell released since the last call.
     pub fn take_released(&mut self) -> Option<Released> {
         self.released.take()
