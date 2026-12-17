@@ -1421,3 +1421,61 @@ fn party_reads_and_changes() {
         s => panic!("must be off: {s:?}"),
     }
 }
+
+/// A need's `"find"` is read when every part of it is usable (a bad one is
+/// warned about and left out), and a need chosen while the mod runs
+/// (`set_need`, the title row's question) is read from its next tick.
+#[test]
+fn need_find_hint_and_a_need_chosen_while_running() {
+    let map: serde_json::Map<String, serde_json::Value> = serde_json::from_str(
+        r#"{"code": "m.wasm", "api": "1.5", "permissions": ["needs"], "needs": [
+            {"id": "dt", "kind": "folder", "find": {"steam_app": 2552430, "path": "Image/dt", "has": ["kh2_first.hed"]}},
+            {"id": "bad", "kind": "folder", "find": {"steam_app": 1, "path": "../up"}}]}"#,
+    )
+    .expect("the test's mod.json is JSON");
+    let mut warnings = Vec::new();
+    let read_back = read(&map, &mut warnings).expect("a code mod");
+    let find = read_back.needs[0].find.as_ref().expect("the hint");
+    assert_eq!(find.steam_app, 2552430);
+    assert_eq!(find.path, PathBuf::from("Image").join("dt"));
+    assert_eq!(find.has, vec![PathBuf::from("kh2_first.hed")]);
+    assert!(read_back.needs[1].find.is_none());
+    assert_eq!(
+        warnings.iter().filter(|w| w.contains("\"find\"")).count(),
+        1,
+        "{warnings:?}"
+    );
+
+    // The mod gives the title back once dt/f.bin is there with 5 bytes.
+    let wat = r#"(module
+      (import "kh2" "need_size" (func $size (param i32 i32) (result i64)))
+      (import "kh2" "title_release" (func $release))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "dt/f.bin")
+      (func (export "kh2_tick")
+        (if (i64.eq (call $size (i32.const 0) (i32.const 8)) (i64.const 5))
+          (then (call $release)))))"#;
+    let mut s = spec(&[Group::Needs, Group::Input], 16, 16);
+    s.api = ApiVersion::new(1, 5);
+    let need = Need {
+        id: "dt".into(),
+        title: "dt".into(),
+        folder: true,
+        why: String::new(),
+        find: None,
+    };
+    s.needs = vec![need.clone()];
+    let mut m = start("needer", wat, s);
+    m.needs = vec![(need, None)];
+    let mut rt = Runtime::start(vec![m]);
+    started(&mut rt);
+    rt.tick_off_field(&Arc::new(Snapshot::default()));
+    assert!(rt.requests().all(|(_, r)| !r.title_release));
+    let folder = std::env::temp_dir().join(format!("kh2rw-need-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a temp folder");
+    std::fs::write(folder.join("f.bin"), [1, 2, 3, 4, 5]).expect("a synthetic file");
+    rt.set_need(0, "dt", folder.clone());
+    rt.tick_off_field(&Arc::new(Snapshot::default()));
+    assert!(rt.requests().all(|(_, r)| r.title_release));
+    let _ = std::fs::remove_dir_all(folder);
+}

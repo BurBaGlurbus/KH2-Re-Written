@@ -7,7 +7,7 @@
 use super::{Contents, Entry, State, find};
 use code_mods::{CodeSpec, ModStart, Runtime, Status};
 use data::mod_files::Source;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -401,11 +401,24 @@ struct TitleRow {
     /// When the title was last given back (its input waits a moment, so
     /// the press that closed the mod's menu is not the title's too).
     released: Option<std::time::Instant>,
+    /// The row's mod misses a file or folder: File Explorer's picker asks
+    /// for it before the mod's menu opens.
+    asking: Option<Asking>,
+}
+
+/// A title row's need being asked for. [rewrite design]
+struct Asking {
+    slot: usize,
+    need: super::ModNeed,
+    picker: crate::launcher::folder_dialog::Picker,
+    /// Asked again: the last choice was not what the mod asked for.
+    again: bool,
 }
 
 static TITLE_ROW: Mutex<TitleRow> = Mutex::new(TitleRow {
     holder: None,
     released: None,
+    asking: None,
 });
 
 /// How long the title's input waits after a mod gives it back.
@@ -449,9 +462,129 @@ pub fn hold_title(slot: usize) -> bool {
     running
 }
 
+/// The title row was chosen: its mod's files are looked for (`game`: the
+/// game's folder) and handed to it; one still missing is asked for in File
+/// Explorer's picker first (`ask`: not in an unattended run), and the menu
+/// opens once it is chosen. True while the title is held for it.
+pub fn choose_title_row(slot: usize, game: Option<&Path>, ask: bool) -> bool {
+    if TITLE_ROW.lock().is_ok_and(|t| t.asking.is_some()) {
+        return true;
+    }
+    match missing_need(slot, game) {
+        Some(n) if ask && crate::launcher::folder_dialog::AVAILABLE => {
+            ask_need(slot, n, false);
+            true
+        }
+        _ => hold_title(slot),
+    }
+}
+
+/// The first need of the slot's mod with nothing usable chosen, after the
+/// game looked for each where the mod says (`super::find_needs`); the ones
+/// it has are handed to the running mod.
+fn missing_need(slot: usize, game: Option<&Path>) -> Option<super::ModNeed> {
+    let id = with(|rt| rt.slots.get(slot).map(|s| s.id.clone())).flatten()?;
+    super::find_needs(game);
+    let mut missing = None;
+    for n in super::current_needs()
+        .into_iter()
+        .filter(|n| n.mod_id == id)
+    {
+        let usable = n
+            .chosen
+            .as_deref()
+            .and_then(|p| super::fit_need(&n.need, p));
+        match usable {
+            Some(p) => {
+                with(|rt| rt.set_need(slot, &n.need.id, p));
+            }
+            None if missing.is_none() => missing = Some(n),
+            None => {}
+        }
+    }
+    missing
+}
+
+/// Opens the picker for `n`, where its game's Steam folders are.
+fn ask_need(slot: usize, n: super::ModNeed, again: bool) {
+    use crate::launcher::{folder_dialog, install};
+    let title = if again {
+        format!("That is not it. {}", n.need.why)
+    } else {
+        format!("{} needs {}. {}", n.mod_name, n.need.title, n.need.why)
+    };
+    // A Steam game's need opens on Steam's games folder.
+    let steam = || {
+        install::steam_libraries()
+            .into_iter()
+            .map(|l| l.join("steamapps").join("common"))
+            .find(|c| c.is_dir())
+    };
+    let start = n
+        .need
+        .find
+        .as_ref()
+        .and_then(|_| steam())
+        .or_else(|| n.chosen.clone());
+    let picker = if n.need.folder {
+        folder_dialog::open(&title, start.as_deref())
+    } else {
+        folder_dialog::open_file_named(&title, start.as_deref(), "All files", &["*"])
+    };
+    if let Ok(mut t) = TITLE_ROW.lock() {
+        t.asking = Some(Asking {
+            slot,
+            need: n,
+            picker,
+            again,
+        });
+    }
+}
+
+/// The picker's answer: the choice saved and handed to the mod, then the
+/// next missing one asked for or the menu opened; closed without one, the
+/// title takes its input back.
+fn asked_answer() {
+    let done = {
+        let Ok(mut t) = TITLE_ROW.lock() else { return };
+        let Some(answer) = t.asking.as_ref().and_then(|a| a.picker.take()) else {
+            return;
+        };
+        t.asking.take().map(|a| (a, answer))
+    };
+    let Some((a, answer)) = done else { return };
+    let Some(chosen) = answer else {
+        if let Ok(mut t) = TITLE_ROW.lock() {
+            t.released = Some(std::time::Instant::now());
+        }
+        return;
+    };
+    let Some(path) = super::fit_need(&a.need.need, &chosen) else {
+        if a.again {
+            if let Ok(mut t) = TITLE_ROW.lock() {
+                t.released = Some(std::time::Instant::now());
+            }
+        } else {
+            ask_need(a.slot, a.need, true);
+        }
+        return;
+    };
+    if let Err(e) = super::answer_need(&a.need.mod_id, &a.need.need.id, Some(path.clone())) {
+        eprintln!("The mod's file was not saved: {e}");
+    }
+    with(|rt| rt.set_need(a.slot, &a.need.need.id, path));
+    match missing_need(a.slot, None) {
+        Some(n) => ask_need(a.slot, n, false),
+        None => {
+            hold_title(a.slot);
+        }
+    }
+}
+
 /// After a tick off the field: the holder's `title_release`, or the holder
 /// turned off, gives the title back.
 pub fn title_after_tick(released: &[usize]) {
+    asked_answer();
     let Ok(mut t) = TITLE_ROW.lock() else { return };
     let Some(slot) = t.holder else { return };
     let gone = with(|rt| !rt.running(slot)).unwrap_or(true);
@@ -473,7 +606,9 @@ pub fn release_title() {
 /// A mod's menu holds the title, or gave it back a moment ago: the title
 /// takes no input (and Esc neither opens Game Settings nor quits).
 pub fn title_held() -> bool {
-    TITLE_ROW
-        .lock()
-        .is_ok_and(|t| t.holder.is_some() || t.released.is_some_and(|r| r.elapsed() < TITLE_SETTLE))
+    TITLE_ROW.lock().is_ok_and(|t| {
+        t.holder.is_some()
+            || t.asking.is_some()
+            || t.released.is_some_and(|r| r.elapsed() < TITLE_SETTLE)
+    })
 }

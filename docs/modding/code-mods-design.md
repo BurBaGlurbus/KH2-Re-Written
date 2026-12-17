@@ -81,6 +81,15 @@ the Mods screen shows), `kind` (`file` or `folder`), `why` (one line). The playe
 the file with the Mods screen's **Choose file** row; the choice is kept in `mods.json`.
 The mod reads it by offset and length; it never learns the path.
 
+An optional `find` (`steam_app`, `path`, `has`) says where the game may find it by
+itself: the game looks for the Steam app's install in every Steam library (Steam's
+registry entries, the default folders and each library `libraryfolders.vdf` lists; for
+app 2552430 the game's own folder first) and takes `path` inside it when every file of
+`has` is there. It does so as it starts, on Shift+R, and when the mod's title row is
+chosen; only when nothing is found does it ask. A title row whose mod still misses a
+file opens File Explorer's picker before the mod's menu; the app's folder chosen in
+place of `path` is taken as `path`. A game older than this hint ignores it and asks.
+
 ## Permission groups
 
 | Group | Functions |

@@ -2,6 +2,7 @@
 //! `permissions`, `needs`, `limits` and `settings` (docs/modding/code-mods-design.md).
 
 use serde_json::{Map, Value};
+use std::path::{Path, PathBuf};
 
 /// A host API version, `major.minor` (docs/modding/compatibility.md):
 /// a minor version only adds (new functions under new names, new event
@@ -220,6 +221,34 @@ pub struct Need {
     /// A folder rather than one file.
     pub folder: bool,
     pub why: String,
+    /// Where the game may find it by itself (`"find"`), before it asks.
+    pub find: Option<Find>,
+}
+
+/// Where a need is in a Steam game's install (`"find"`): the game looks in
+/// every Steam library for the app's folder, and takes `path` inside it when
+/// every file of `has` is there. A game older than this hint ignores it and
+/// asks, as before. [rewrite design: the original has no mods]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Find {
+    /// The Steam app id (2552430 is the KINGDOM HEARTS -HD 1.5+2.5 ReMIX-
+    /// collection, whose folder this game already knows).
+    pub steam_app: u32,
+    /// Inside the app's folder, `/` between names (empty: the folder itself).
+    pub path: PathBuf,
+    /// Files (inside a folder need) that must be there.
+    pub has: Vec<PathBuf>,
+}
+
+impl Find {
+    /// `candidate` is the need: a folder (or file) holding every `has`.
+    pub fn fits(&self, candidate: &Path, folder: bool) -> bool {
+        if folder {
+            candidate.is_dir() && self.has.iter().all(|h| candidate.join(h).is_file())
+        } else {
+            candidate.is_file()
+        }
+    }
 }
 
 /// What a mod may use. Defaults and ceilings are in the design doc's table.
@@ -293,6 +322,31 @@ fn text(value: Option<&Value>, limit: usize) -> String {
         Some(Value::String(s)) => s.chars().filter(|c| !c.is_control()).take(limit).collect(),
         _ => String::new(),
     }
+}
+
+/// A need's `"find"` block, when every part of it is usable.
+fn find_hint(value: &Value) -> Option<Find> {
+    let f = value.as_object()?;
+    let steam_app = u32::try_from(f.get("steam_app")?.as_u64()?).ok()?;
+    let path = match f.get("path") {
+        None | Some(Value::Null) => PathBuf::new(),
+        Some(Value::String(p)) if p.is_empty() => PathBuf::new(),
+        Some(Value::String(p)) => crate::cache::plain_path(p)?,
+        Some(_) => return None,
+    };
+    let has = match f.get("has") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(list)) if list.len() <= 16 => list
+            .iter()
+            .map(|h| crate::cache::plain_path(h.as_str()?))
+            .collect::<Option<Vec<_>>>()?,
+        Some(_) => return None,
+    };
+    Some(Find {
+        steam_app,
+        path,
+        has,
+    })
 }
 
 fn plain_id(id: &str) -> bool {
@@ -384,6 +438,18 @@ pub fn read(map: &Map<String, Value>, warnings: &mut Vec<String>) -> Option<Code
                         continue;
                     }
                     let kind = text(n.get("kind"), 20);
+                    let find = match n.get("find") {
+                        None | Some(Value::Null) => None,
+                        Some(f) => {
+                            let found = find_hint(f);
+                            if found.is_none() {
+                                warnings.push(format!(
+                                    "\"needs\" \"{id}\" has a \"find\" this game cannot use (a steam_app number, a plain path and plain \"has\" names); it is asked for instead."
+                                ));
+                            }
+                            found
+                        }
+                    };
                     needs.push(Need {
                         title: Some(text(n.get("title"), 80))
                             .filter(|t| !t.is_empty())
@@ -391,6 +457,7 @@ pub fn read(map: &Map<String, Value>, warnings: &mut Vec<String>) -> Option<Code
                         id,
                         folder: kind.eq_ignore_ascii_case("folder"),
                         why: text(n.get("why"), 200),
+                        find,
                     });
                 }
             }

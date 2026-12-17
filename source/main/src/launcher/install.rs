@@ -16,7 +16,7 @@ use std::sync::atomic::AtomicU64;
 use std::time::UNIX_EPOCH;
 use validation::{KH2_EXECUTABLE, SourceManifest};
 
-const APP_ID: &str = "2552430";
+pub const APP_ID: &str = "2552430";
 pub const SETTINGS: &str = "launcher.json";
 /// Schema 2 manifests list ~16k chunk digests (about 1.2 MB).
 const MANIFEST_LIMIT: u64 = 8 << 20;
@@ -183,21 +183,64 @@ fn vdf_values(text: &str, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// Steam library folders: the default install locations and every library
-/// they list in `steamapps/libraryfolders.vdf`.
+/// Steam library folders: where Steam's registry entries say it is, the
+/// default install locations, and every library they list in
+/// `steamapps/libraryfolders.vdf`, each once.
 pub fn steam_libraries() -> Vec<PathBuf> {
-    let mut libraries = Vec::new();
-    for root in validation::host::steam_roots() {
+    // Each library once, however it was written (case, `/` or `\`).
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let mut libraries: Vec<PathBuf> = Vec::new();
+    let mut add = |folder: PathBuf, libraries: &mut Vec<PathBuf>| {
+        let Ok(key) = fs::canonicalize(&folder) else {
+            return;
+        };
+        if !seen.contains(&key) {
+            seen.push(key);
+            libraries.push(folder);
+        }
+    };
+    let roots = crash_report::steam_folders()
+        .into_iter()
+        .chain(validation::host::steam_roots());
+    for root in roots {
         if !root.is_dir() {
             continue;
         }
-        libraries.push(root.clone());
+        add(root.clone(), &mut libraries);
         if let Ok(bytes) = read_limited(&root.join("steamapps/libraryfolders.vdf"), CONFIG_LIMIT) {
             let text = String::from_utf8_lossy(&bytes);
-            libraries.extend(vdf_values(&text, "path").into_iter().map(PathBuf::from));
+            for path in vdf_values(&text, "path") {
+                add(PathBuf::from(path), &mut libraries);
+            }
         }
     }
     libraries
+}
+
+/// The install folder of Steam app `app` in each library that has one
+/// (its `appmanifest_<app>.acf` names it), without duplicates.
+pub fn steam_app_folders(app: &str) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    for library in steam_libraries() {
+        let apps = library.join("steamapps");
+        let Ok(bytes) = read_limited(&apps.join(format!("appmanifest_{app}.acf")), CONFIG_LIMIT)
+        else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let Some(dir) = validation::vdf_value(&text, "installdir") else {
+            continue;
+        };
+        let folder = apps.join("common").join(dir);
+        if !folder.is_dir() {
+            continue;
+        }
+        let folder = fs::canonicalize(&folder).unwrap_or(folder);
+        if !found.contains(&folder) {
+            found.push(folder);
+        }
+    }
+    found
 }
 
 /// Where the collection's Proton prefix in `library` keeps "Documents".
@@ -225,28 +268,10 @@ pub fn game_documents() -> Vec<PathBuf> {
 /// Installs of the collection (Steam app 2552430) that hold the KH2FM
 /// executable, without duplicates.
 pub fn detect_installs() -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = Vec::new();
-    for library in steam_libraries() {
-        let apps = library.join("steamapps");
-        let Ok(bytes) = read_limited(
-            &apps.join(format!("appmanifest_{APP_ID}.acf")),
-            CONFIG_LIMIT,
-        ) else {
-            continue;
-        };
-        let text = String::from_utf8_lossy(&bytes);
-        let Some(dir) = validation::vdf_value(&text, "installdir") else {
-            continue;
-        };
-        let folder = apps.join("common").join(dir);
-        if !has_executable(&folder) {
-            continue;
-        }
-        let folder = fs::canonicalize(&folder).unwrap_or(folder);
-        if !found.contains(&folder) {
-            found.push(folder);
-        }
-    }
+    let mut found: Vec<PathBuf> = steam_app_folders(APP_ID)
+        .into_iter()
+        .filter(|f| has_executable(f))
+        .collect();
     // An app's own folder for the game (Android): the folder copied into it,
     // or its contents copied straight in.
     if let Some(app) = validation::host::app_folders() {

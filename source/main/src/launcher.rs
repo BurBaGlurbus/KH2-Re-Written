@@ -1398,8 +1398,12 @@ fn save(l: &Launcher) {
 /// Past the folder and the quick start: the test list for a developer,
 /// otherwise the game, after preloading when that is on.
 fn begin(l: &mut Launcher, b: Bound) {
-    // The enabled code mods' files not asked for yet: one question each,
-    // then the mods start (`crate::mods::start_code_mods`).
+    // The enabled code mods' files: found by the game where the mod says
+    // where to look (its Steam install), else one question each, then the
+    // mods start (`crate::mods::start_code_mods`).
+    if crate::mods::code_mods_wait() {
+        crate::mods::find_needs(Some(&b.folder));
+    }
     if crate::mods::code_mods_wait()
         && let Some(n) = crate::mods::current_needs()
             .into_iter()
@@ -1487,17 +1491,17 @@ fn need_answered(
     path: Option<PathBuf>,
     settings: bool,
 ) {
-    if let Some(p) = &path {
-        let fits = if n.need.folder {
-            p.is_dir()
-        } else {
-            p.is_file()
-        };
-        if !fits {
-            l.menu.play(collection_menu::Cue::Refused);
-            return need_screen(l, b, n, settings);
-        }
-    }
+    // The game's folder chosen for a folder inside it is taken as that one.
+    let path = match path {
+        Some(p) => match crate::mods::fit_need(&n.need, &p) {
+            Some(fits) => Some(fits),
+            None => {
+                l.menu.play(collection_menu::Cue::Refused);
+                return need_screen(l, b, n, settings);
+            }
+        },
+        None => None,
+    };
     if let Err(e) = crate::mods::answer_need(&n.mod_id, &n.need.id, path) {
         eprintln!("The mod's file was not saved: {e}");
     }

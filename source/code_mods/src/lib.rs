@@ -31,7 +31,7 @@ pub use api::{ADDED, FUNCTIONS, GAME_SOUNDS, group_of, since};
 pub use collision::Collision;
 pub use frame::{Requests, Snapshot};
 pub use spec::{
-    API_VERSION, ApiVersion, CodeSpec, Group, HOST_API, Limits, MODULE_LIMIT, Need, read,
+    API_VERSION, ApiVersion, CodeSpec, Find, Group, HOST_API, Limits, MODULE_LIMIT, Need, read,
 };
 
 use std::collections::{HashMap, VecDeque};
@@ -721,6 +721,19 @@ impl Runtime {
             events.push_back(event);
             while events.len() > 256 {
                 events.pop_front();
+            }
+        }
+    }
+
+    /// A need's file or folder chosen while the mod runs (asked for from
+    /// its title row): its next read of the need uses it.
+    /// [rewrite design: the original has no mods]
+    pub fn set_need(&mut self, slot: usize, id: &str, path: PathBuf) {
+        if let Some(State::Running(run)) = self.slots.get_mut(slot).map(|s| &mut s.state) {
+            let host = run.store.data_mut();
+            if let Some((_, chosen)) = host.needs.iter_mut().find(|(n, _)| n.id == id) {
+                *chosen = Some(path);
+                host.open_needs.clear();
             }
         }
     }

@@ -433,6 +433,8 @@ impl Outcome {
 /// Reads the mods folder again and applies what can change live. Code
 /// mods held back for the launcher's questions are left to them.
 pub fn reload() -> Outcome {
+    // A code mod turned on since: its files found where it says to look.
+    super::find_needs(None);
     let entries = super::scan(&super::mods_dir());
     let state = super::load_state(&super::state_dir());
     let new = looks(&entries, &state);

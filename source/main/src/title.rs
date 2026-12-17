@@ -1206,11 +1206,14 @@ fn title_events(
                 s.event(serde_json::json!({"event":"cutscenes_row","tick":tick}));
             }
             Event::OpenModRow => {
-                // The mod's menu holds the title until it gives it back.
-                let held = s
-                    .mod_row
-                    .as_ref()
-                    .is_some_and(|(slot, _)| crate::mods::code::hold_title(*slot));
+                // The mod's menu holds the title until it gives it back; a
+                // folder it needs and the game cannot find is asked for
+                // first (File Explorer's picker; not in unattended runs).
+                let ask = s.autoplay.is_none();
+                let game = PathBuf::from(&s.root_manifest.0);
+                let held = s.mod_row.as_ref().is_some_and(|(slot, _)| {
+                    crate::mods::code::choose_title_row(*slot, Some(&game), ask)
+                });
                 s.event(serde_json::json!({"event":"mod_row","tick":tick,"held":held}));
             }
             Event::Sound(n) => s.play(n, "title"),
