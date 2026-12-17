@@ -317,6 +317,11 @@ pub mod event {
     /// The title is held for the mod until it calls `title_release`. (8 to 11
     /// are host API 1.4's party events.)
     pub const TITLE_ENTRY: u32 = 12;
+    /// Host API 1.8: a talk with a person of the room ended: a = the
+    /// person's talk number (a made room's person who says words of the
+    /// recipe's own: 20000 + room x 32 + its place among them), b = the
+    /// room's world << 8 | its area.
+    pub const TALK_ENDED: u32 = 13;
 
     /// Who struck or was struck in a `HIT` event: an enemy is its id (as
     /// `enemy_get` gives it); these are the others.
@@ -480,6 +485,9 @@ pub struct Spawn {
     pub kind: String,
     pub position: [f32; 3],
     pub yaw: f32,
+    /// A practice dummy (`enemy_spawn_dummy`, host API 1.8): its HP held
+    /// at its most and its attacks reaching no one.
+    pub dummy: bool,
 }
 
 /// What the `save` group reads (host API 1.3).

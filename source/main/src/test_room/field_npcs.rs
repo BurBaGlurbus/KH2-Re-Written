@@ -151,14 +151,29 @@ pub fn field_npc_tick(
         game.event(serde_json::json!({"event":"made_flag","tick":tick,
             "flag":data::made_story::words(&flag),"by":"talk","talk":n.talk}));
     }
+    // A code mod hears that a talk ended (host API 1.8, `TALK_ENDED`).
+    if *was_talking
+        && talk.active.is_none()
+        && let Some(i) = *talk_npc
+        && let Some(n) = current.npcs.get(i)
+    {
+        let place = i32::from(current.world) << 8 | i32::from(current.area);
+        game.party_state.mod_events.push((
+            code_mods::frame::event::TALK_ENDED,
+            i32::from(n.talk),
+            place,
+        ));
+    }
     let sora = Vec3::from_array(game.sora.player.position);
     let talking = talk.active.is_some();
     let talks = |command: u16| talk_command(&game, command);
+    // (`get`: a room left during a talk has none of its people.)
     if *was_talking
         && !talking
         && let Some(i) = *talk_npc
+        && let Some(kind) = current.npcs.get(i).map(|n| n.kind)
     {
-        let anims = &source.kinds[current.npcs[i].kind].anims;
+        let anims = &source.kinds[kind].anims;
         current.npcs[i].after_talk(anims, sora);
     }
     *was_talking = talking;
@@ -274,6 +289,14 @@ pub fn field_npc_tick(
                     radius: t.radius,
                     height: t.height,
                 };
+                // [rewrite design] A made room's person whose model's
+                // target shape is too small to frame from (the Moogle's,
+                // about 2 units: the game talks to it through its shop, not
+                // this camera) is framed from 1.5 m out and 1 m up. (T1383)
+                if i64::from(n.talk) >= creator::area::SAYS_TALK && t.radius < 20. {
+                    talk.target.radius = 150.;
+                    talk.target.height = 100.;
+                }
                 // The camera shape's bone and the marker's TARGET bone, as
                 // posed this tick.
                 talk.mark = kind.mark.as_ref().map(|m| Shape {

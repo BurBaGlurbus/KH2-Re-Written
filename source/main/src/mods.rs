@@ -801,6 +801,28 @@ fn read_packed(id: String, archive: &Path) -> Entry {
     read_mod(id, archive.to_path_buf(), true, &contents, complete)
 }
 
+/// `contents` with the files under `made` (a code mod's made folder) that
+/// stand under `create/` or `files/` and that the mod does not hold
+/// itself, in name order. [rewrite design: a code mod makes a world, a
+/// room's map or a recipe from the player's own files at run time, so the
+/// mod ships none of a game's bytes; the game reads them as it starts]
+fn with_made_files(contents: &Contents, made: &Path) -> Contents {
+    let mut out = contents.clone();
+    if !made.is_dir() {
+        return out;
+    }
+    let mut found = Contents::new();
+    walk(made, "", MAX_DEPTH, &mut found);
+    for (path, source) in found {
+        let lower = path.to_ascii_lowercase();
+        let allowed = lower.starts_with("create/") || lower.starts_with(&format!("{FILES}/"));
+        if allowed && find(&out, &path).is_none() && out.len() < MAX_FILES {
+            out.push((path, source));
+        }
+    }
+    out
+}
+
 /// The mod that `contents` holds.
 fn read_mod(
     id: String,
@@ -833,6 +855,16 @@ fn read_mod(
     let format = match mod_format::migrate_manifest(&mut map) {
         Ok(format) => format,
         Err(why) => return broken(why.to_string()),
+    };
+    // A code mod's made files (host API 1.8): what it wrote into its cache's
+    // `made` folder from the player's own install stands as its own files.
+    let with_made;
+    let contents = match map.get("code") {
+        Some(serde_json::Value::String(_)) => {
+            with_made = with_made_files(contents, &code::made_dir(&id));
+            &with_made
+        }
+        _ => contents,
     };
     let migrated;
     let contents = if mod_format::recipes_need_migration(format) {

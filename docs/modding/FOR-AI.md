@@ -396,7 +396,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.7**. Functions added after 1.0 are marked with the version they
+This page is host API **1.8**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -504,6 +504,7 @@ queue across ticks (the newest 256 are kept).
 | 10 | a `party_join` ended (1.4) | character (−1 when its record was not found) | party index, −1 when it could not load |
 | 11 | a member left the party (1.4) | character | the index it had, −1 when `party_remove` found no such member |
 | 12 | the mod's title row was chosen (1.5) | 1 | — |
+| 13 | a talk with a made world's person ended (1.8) | the talk's number (20000 + area × 32 + the person's place in the room's `things`) | world × 256 + area |
 
 Who, in a kind-7 event: an enemy's id (as `enemy_get` gives it), or −1 Sora, −2 − n
 party member n (−2 Donald, −3 Goofy, −4 a world's guest), −32 a code mod's own attack,
@@ -519,7 +520,8 @@ SDK: `events::next()`, `events::all()` → `Event::AreaChanged { world, area }`,
 `Field { running }`, `Hit { damage, target, attacker, at, guarded }` (1.3; `Who::Sora`,
 `Party(n)`, `Enemy(id)`, `Mod`, `Unknown`), `PartyCommand { character }`,
 `PartyAutoChange { character }`, `PartyJoined { character, index }`, `PartyRemoved {
-character, index }` (1.4), `TitleEntry` (1.5), `Other { .. }`.
+character, index }` (1.4), `TitleEntry` (1.5), `TalkEnded { talk, world, area }` (1.8),
+`Other { .. }`.
 
 #### `random_seed() -> i64`
 A number that differs each start (there is no clock). SDK: `kh2mod::random_seed()`.
@@ -857,6 +859,12 @@ Other sounds of the game (a Keyblade's hits, a world's sounds) are not offered.
 The area's short name, e.g. `tt07` (world letters and two digits). SDK:
 `world::area_name()`.
 
+#### `world_find(name_ptr, len) -> i32` — 1.8
+The number this run gives a made world (its `create/worlds/<id>.json` id, as `travel`
+takes it), `-4` none of that id. Made worlds are numbered as the game reads the mods, so
+the number can change between runs: look it up rather than keep it. SDK:
+`world::find(id) -> Option<u8>`.
+
 #### `collision_count() -> i32`
 Triangles in the area's collision (walls and floors; in field coordinates). Ready from
 the area's first tick.
@@ -920,6 +928,13 @@ The mod's own folder, `<data folder>/mod-cache/<mod>`, kept between sessions, wi
 
 SDK: `cache::read(name)`, `read_at`, `write(name, &bytes)`, `append`, `delete`, `size`,
 `used`, `limit`.
+
+**Made files** (1.8). A code mod can make game files the way a plain mod ships them:
+whatever it writes under `made/create/` and `made/files/` in its cache is read as if it
+were in the mod's own `create/` and `files/` folders (a file the mod itself has wins). The
+game reads mods as it starts, so files made during `kh2_init` are seen from the next start;
+a made world (`made/create/worlds/<id>.json`) is on the world map from then on. This is how
+a mod builds content from the player's own install (`needs`) without shipping any of it.
 
 ---
 
@@ -1149,7 +1164,12 @@ together keep at most 24 of their enemies alive in the room, and the room at mos
 enemies; past that a spawn is left out (the log has each one made, `mod_spawn`). A
 changed area takes them away with the room's own.
 
-SDK: `spawn::kinds() -> Vec<String>`, `spawn::enemy(kind, at, yaw)`.
+#### `enemy_spawn_dummy(name_ptr, name_len, x, y, z, yaw: f32) -> i32` — 1.8
+As `enemy_spawn`, but a practice dummy: it takes every hit and shows the damage, its HP
+never runs out, and its attacks hurt no one. The same returns and limits.
+
+SDK: `spawn::kinds() -> Vec<String>`, `spawn::enemy(kind, at, yaw)`,
+`spawn::dummy(kind, at, yaw)` (1.8).
 
 ---
 
@@ -2389,7 +2409,7 @@ For a change that does need one:
 ### Code mods: the host API version (`api`)
 
 The host API (the functions of module `kh2` a code mod imports) has a version
-`major.minor`. This game has **1.7** (1.1 added `settings_get`, `settings_text`, the
+`major.minor`. This game has **1.8** (1.1 added `settings_get`, `settings_text`, the
 `settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`; 1.2 added
 `mesh_create`, `mesh_update`, `mesh_delete` and `mesh_show`, a mod's own meshes; 1.3's
 additions are listed in [api-reference.md](api-reference.md), each marked "1.3"; 1.4
@@ -2398,7 +2418,9 @@ added the `party` group: `party_manage`, the party reads, `party_join`, `party_r
 `"title_entry"`, event 12 and `title_release`; 1.6 added the `net` group (UDP packets on
 the player's own network only), the `session` group (`title_continue`, `travel`,
 `travel_world_map`, `debug_menu_allow`) and `model_pose`; 1.7 added the `players` group
-(other players' Soras and Gummi ships) and `area_entrance`). A mod says the version it was made for in `mod.json`:
+(other players' Soras and Gummi ships) and `area_entrance`; 1.8 added `world_find`,
+`enemy_spawn_dummy`, event 13 (a made world's talk ended) and made files under the cache's
+`made/` folder). A mod says the version it was made for in `mod.json`:
 
 ```json
 "api": 1          // the same as "1.0"; what every code mod so far says
@@ -3038,9 +3060,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 7;
+pub const API_MINOR: u32 = 8;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.7";
+pub const API: &str = "1.8";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -3236,6 +3258,15 @@ pub mod events {
         /// (host API 1.5): its menu holds the title until
         /// [`crate::title::release`].
         TitleEntry,
+        /// A talk with a person of the room ended (host API 1.8): the
+        /// person's talk number (a made room's person who says words of
+        /// the recipe's own is 20000 + the room's number x 32 + its place
+        /// among them) and the room's world and area.
+        TalkEnded {
+            talk: i32,
+            world: u8,
+            area: u8,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -3318,6 +3349,11 @@ pub mod events {
                 index: u8::try_from(bb).ok(),
             },
             12 => Event::TitleEntry,
+            13 => Event::TalkEnded {
+                talk: a,
+                world: (bb >> 8) as u8,
+                area: bb as u8,
+            },
             _ => Event::Other {
                 kind,
                 a,
@@ -4017,6 +4053,15 @@ pub mod world {
         let n = unsafe { crate::sys::area_name(b.as_mut_ptr(), 16) };
         b.truncate(n.clamp(0, 16) as usize);
         String::from_utf8_lossy(&b).into_owned()
+    }
+    /// A world's number by its file code (`"he"`) or a made world's own
+    /// name (`"sky_port"`, host API 1.8); None when no world has it. A made
+    /// world's number is handed out as the mods are read, so it can differ
+    /// from one start to the next: ask for it, never keep it.
+    pub fn find(name: &str) -> Option<u8> {
+        // SAFETY: the name's bytes, read by the host.
+        let n = unsafe { crate::sys::world_find(name.as_ptr(), name.len() as i32) };
+        u8::try_from(n).ok()
     }
     /// Every collision triangle of the area (walls and floors).
     pub fn triangles() -> Vec<[Vec3; 3]> {
@@ -4764,6 +4809,29 @@ pub mod spawn {
         // SAFETY: the name's bytes are readable.
         let r = unsafe {
             crate::sys::enemy_spawn(kind.as_ptr(), kind.len() as i32, at[0], at[1], at[2], yaw)
+        };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Brings in a practice dummy of `kind` (host API 1.8): hits land and
+    /// it reacts, but its HP stays at its most and its attacks reach no
+    /// one (the debug menu's spawn with Infinite health and Doesn't
+    /// attack back). Counts among the mods' 24.
+    pub fn dummy(kind: &str, at: Vec3, yaw: f32) -> Result<(), Error> {
+        // SAFETY: the name's bytes are readable.
+        let r = unsafe {
+            crate::sys::enemy_spawn_dummy(
+                kind.as_ptr(),
+                kind.len() as i32,
+                at[0],
+                at[1],
+                at[2],
+                yaw,
+            )
         };
         if r < 0 {
             Err(Error::of(r as i64))
@@ -5524,6 +5592,8 @@ unsafe extern "C" {
     // world
     pub safe fn area_id() -> i32;
     pub fn area_name(out: *mut u8, cap: i32) -> i32;
+    /// 1.8
+    pub fn world_find(name: *const u8, len: i32) -> i32;
     pub safe fn collision_count() -> i32;
     pub fn collision_triangles(out: *mut f32, first: i32, count: i32) -> i32;
     pub fn raycast(fx: f32, fy: f32, fz: f32, tx: f32, ty: f32, tz: f32, out: *mut f32) -> i32;
@@ -5596,6 +5666,7 @@ unsafe extern "C" {
     pub fn enemy_kind_name(index: i32, out: *mut u8, cap: i32) -> i32;
     /// 1.3
     pub fn enemy_spawn(name: *const u8, len: i32, x: f32, y: f32, z: f32, yaw: f32) -> i32;
+    pub fn enemy_spawn_dummy(name: *const u8, len: i32, x: f32, y: f32, z: f32, yaw: f32) -> i32;
     /// 1.3
     pub safe fn munny() -> i32;
     /// 1.3

@@ -138,6 +138,8 @@ unsafe extern "C" {
     // world
     pub safe fn area_id() -> i32;
     pub fn area_name(out: *mut u8, cap: i32) -> i32;
+    /// 1.8
+    pub fn world_find(name: *const u8, len: i32) -> i32;
     pub safe fn collision_count() -> i32;
     pub fn collision_triangles(out: *mut f32, first: i32, count: i32) -> i32;
     pub fn raycast(fx: f32, fy: f32, fz: f32, tx: f32, ty: f32, tz: f32, out: *mut f32) -> i32;
@@ -210,6 +212,7 @@ unsafe extern "C" {
     pub fn enemy_kind_name(index: i32, out: *mut u8, cap: i32) -> i32;
     /// 1.3
     pub fn enemy_spawn(name: *const u8, len: i32, x: f32, y: f32, z: f32, yaw: f32) -> i32;
+    pub fn enemy_spawn_dummy(name: *const u8, len: i32, x: f32, y: f32, z: f32, yaw: f32) -> i32;
     /// 1.3
     pub safe fn munny() -> i32;
     /// 1.3

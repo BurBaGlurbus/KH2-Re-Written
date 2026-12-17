@@ -60,12 +60,31 @@ pub fn chain_test() -> bool {
 }
 
 /// What such a test adds to the next run of `program`
-/// (`KH2RW_CHAIN_ARGS_<PROGRAM>`, split on `|`).
+/// (`KH2RW_CHAIN_ARGS_<PROGRAM>`, split on `|`). `{n}` in them is how many
+/// runs of that program came before in this process, so a room a mod's
+/// travel starts gets capture and log paths of its own. [Test aid]
 pub fn chain_args(program: &str) -> Vec<String> {
+    use std::sync::Mutex;
+    static RUNS: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
     let name = format!("KH2RW_CHAIN_ARGS_{}", program.to_uppercase());
-    std::env::var(name)
-        .map(|v| v.split('|').map(str::to_owned).collect())
-        .unwrap_or_default()
+    let Ok(v) = std::env::var(name) else {
+        return Vec::new();
+    };
+    let n = RUNS.lock().map_or(0, |mut runs| {
+        match runs.iter_mut().find(|(p, _)| p == program) {
+            Some((_, n)) => {
+                *n += 1;
+                *n
+            }
+            None => {
+                runs.push((program.to_owned(), 0));
+                0
+            }
+        }
+    });
+    v.split('|')
+        .map(|a| a.replace("{n}", &n.to_string()))
+        .collect()
 }
 
 /// Set on a program the launcher started.

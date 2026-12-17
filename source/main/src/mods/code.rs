@@ -47,6 +47,15 @@ pub fn cache_root() -> PathBuf {
     super::state_dir().join(CACHE_FOLDER)
 }
 
+/// The folder in a code mod's cache whose files stand as the mod's own
+/// (host API 1.8, `super::with_made_files`): its `made` folder.
+pub const MADE_FOLDER: &str = "made";
+
+/// The made folder of the mod `id`.
+pub fn made_dir(id: &str) -> PathBuf {
+    cache_root().join(folder_name(id)).join(MADE_FOLDER)
+}
+
 /// The folder code mods' settings values are kept in, in the data folder
 /// (`<mod folder name>.json` each).
 pub const SETTINGS_FOLDER: &str = "mod-settings";

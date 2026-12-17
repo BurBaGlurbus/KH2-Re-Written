@@ -35,7 +35,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.7**. Functions added after 1.0 are marked with the version they
+This page is host API **1.8**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -143,6 +143,7 @@ queue across ticks (the newest 256 are kept).
 | 10 | a `party_join` ended (1.4) | character (−1 when its record was not found) | party index, −1 when it could not load |
 | 11 | a member left the party (1.4) | character | the index it had, −1 when `party_remove` found no such member |
 | 12 | the mod's title row was chosen (1.5) | 1 | — |
+| 13 | a talk with a made world's person ended (1.8) | the talk's number (20000 + area × 32 + the person's place in the room's `things`) | world × 256 + area |
 
 Who, in a kind-7 event: an enemy's id (as `enemy_get` gives it), or −1 Sora, −2 − n
 party member n (−2 Donald, −3 Goofy, −4 a world's guest), −32 a code mod's own attack,
@@ -158,7 +159,8 @@ SDK: `events::next()`, `events::all()` → `Event::AreaChanged { world, area }`,
 `Field { running }`, `Hit { damage, target, attacker, at, guarded }` (1.3; `Who::Sora`,
 `Party(n)`, `Enemy(id)`, `Mod`, `Unknown`), `PartyCommand { character }`,
 `PartyAutoChange { character }`, `PartyJoined { character, index }`, `PartyRemoved {
-character, index }` (1.4), `TitleEntry` (1.5), `Other { .. }`.
+character, index }` (1.4), `TitleEntry` (1.5), `TalkEnded { talk, world, area }` (1.8),
+`Other { .. }`.
 
 ### `random_seed() -> i64`
 A number that differs each start (there is no clock). SDK: `kh2mod::random_seed()`.
@@ -496,6 +498,12 @@ Other sounds of the game (a Keyblade's hits, a world's sounds) are not offered.
 The area's short name, e.g. `tt07` (world letters and two digits). SDK:
 `world::area_name()`.
 
+### `world_find(name_ptr, len) -> i32` — 1.8
+The number this run gives a made world (its `create/worlds/<id>.json` id, as `travel`
+takes it), `-4` none of that id. Made worlds are numbered as the game reads the mods, so
+the number can change between runs: look it up rather than keep it. SDK:
+`world::find(id) -> Option<u8>`.
+
 ### `collision_count() -> i32`
 Triangles in the area's collision (walls and floors; in field coordinates). Ready from
 the area's first tick.
@@ -559,6 +567,13 @@ The mod's own folder, `<data folder>/mod-cache/<mod>`, kept between sessions, wi
 
 SDK: `cache::read(name)`, `read_at`, `write(name, &bytes)`, `append`, `delete`, `size`,
 `used`, `limit`.
+
+**Made files** (1.8). A code mod can make game files the way a plain mod ships them:
+whatever it writes under `made/create/` and `made/files/` in its cache is read as if it
+were in the mod's own `create/` and `files/` folders (a file the mod itself has wins). The
+game reads mods as it starts, so files made during `kh2_init` are seen from the next start;
+a made world (`made/create/worlds/<id>.json`) is on the world map from then on. This is how
+a mod builds content from the player's own install (`needs`) without shipping any of it.
 
 ---
 
@@ -788,7 +803,12 @@ together keep at most 24 of their enemies alive in the room, and the room at mos
 enemies; past that a spawn is left out (the log has each one made, `mod_spawn`). A
 changed area takes them away with the room's own.
 
-SDK: `spawn::kinds() -> Vec<String>`, `spawn::enemy(kind, at, yaw)`.
+### `enemy_spawn_dummy(name_ptr, name_len, x, y, z, yaw: f32) -> i32` — 1.8
+As `enemy_spawn`, but a practice dummy: it takes every hit and shows the damage, its HP
+never runs out, and its attacks hurt no one. The same returns and limits.
+
+SDK: `spawn::kinds() -> Vec<String>`, `spawn::enemy(kind, at, yaw)`,
+`spawn::dummy(kind, at, yaw)` (1.8).
 
 ---
 

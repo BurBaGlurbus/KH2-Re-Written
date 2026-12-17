@@ -113,9 +113,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 7;
+pub const API_MINOR: u32 = 8;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.7";
+pub const API: &str = "1.8";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -311,6 +311,15 @@ pub mod events {
         /// (host API 1.5): its menu holds the title until
         /// [`crate::title::release`].
         TitleEntry,
+        /// A talk with a person of the room ended (host API 1.8): the
+        /// person's talk number (a made room's person who says words of
+        /// the recipe's own is 20000 + the room's number x 32 + its place
+        /// among them) and the room's world and area.
+        TalkEnded {
+            talk: i32,
+            world: u8,
+            area: u8,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -393,6 +402,11 @@ pub mod events {
                 index: u8::try_from(bb).ok(),
             },
             12 => Event::TitleEntry,
+            13 => Event::TalkEnded {
+                talk: a,
+                world: (bb >> 8) as u8,
+                area: bb as u8,
+            },
             _ => Event::Other {
                 kind,
                 a,
@@ -1092,6 +1106,15 @@ pub mod world {
         let n = unsafe { crate::sys::area_name(b.as_mut_ptr(), 16) };
         b.truncate(n.clamp(0, 16) as usize);
         String::from_utf8_lossy(&b).into_owned()
+    }
+    /// A world's number by its file code (`"he"`) or a made world's own
+    /// name (`"sky_port"`, host API 1.8); None when no world has it. A made
+    /// world's number is handed out as the mods are read, so it can differ
+    /// from one start to the next: ask for it, never keep it.
+    pub fn find(name: &str) -> Option<u8> {
+        // SAFETY: the name's bytes, read by the host.
+        let n = unsafe { crate::sys::world_find(name.as_ptr(), name.len() as i32) };
+        u8::try_from(n).ok()
     }
     /// Every collision triangle of the area (walls and floors).
     pub fn triangles() -> Vec<[Vec3; 3]> {
@@ -1839,6 +1862,29 @@ pub mod spawn {
         // SAFETY: the name's bytes are readable.
         let r = unsafe {
             crate::sys::enemy_spawn(kind.as_ptr(), kind.len() as i32, at[0], at[1], at[2], yaw)
+        };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Brings in a practice dummy of `kind` (host API 1.8): hits land and
+    /// it reacts, but its HP stays at its most and its attacks reach no
+    /// one (the debug menu's spawn with Infinite health and Doesn't
+    /// attack back). Counts among the mods' 24.
+    pub fn dummy(kind: &str, at: Vec3, yaw: f32) -> Result<(), Error> {
+        // SAFETY: the name's bytes are readable.
+        let r = unsafe {
+            crate::sys::enemy_spawn_dummy(
+                kind.as_ptr(),
+                kind.len() as i32,
+                at[0],
+                at[1],
+                at[2],
+                yaw,
+            )
         };
         if r < 0 {
             Err(Error::of(r as i64))

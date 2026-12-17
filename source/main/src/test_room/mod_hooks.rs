@@ -354,8 +354,11 @@ pub struct ModHooks {
 }
 
 /// Spawn serials of the enemies code mods bring in (above an area's own,
-/// below a script summoner's 0xf000).
-const MOD_SPAWN_SERIAL: u16 = 0xe000;
+/// below the crowds' 0xc000, KHC's halves' 0xd000, the party's drawn
+/// enemies' 0xe000 and a script summoner's 0xf000). They had shared 0xe000
+/// with the drawn enemies (T1381), which are never armed, so no mod's enemy
+/// got its AI. (T1383)
+const MOD_SPAWN_SERIAL: u16 = 0xb000;
 /// The most enemies mods may have in the room at once.
 const MOD_SPAWN_LIVE: usize = 24;
 
@@ -997,17 +1000,23 @@ pub fn tick(
             continue;
         };
         h.spawned = (h.spawned + 1) & 0x0fff;
-        gallery.queue_spawn(
+        // A practice dummy (host API 1.8) keeps its HP and harms no one.
+        let rules = super::enemy_battle::SpawnRules {
+            endless_hp: s.dummy,
+            harmless: s.dummy,
+        };
+        gallery.queue_spawn_ruled(
             entry,
             Vec3::from_array(s.position),
             s.yaw,
             MOD_SPAWN_SERIAL | h.spawned,
+            rules,
         );
         room -= 1;
         let tick = game.tick;
         game.event(
             serde_json::json!({"event":"mod_spawn","tick":tick,"slot":slot,
-            "model":s.kind,"position":s.position}),
+            "model":s.kind,"position":s.position,"dummy":s.dummy}),
         );
     }
     h.models.draws = draws;
@@ -1928,8 +1937,24 @@ pub fn present(
     mut state: Local<HudState>,
     draws: HudDraws,
     mut audio: Option<ResMut<Audio>>,
+    outside: Option<Res<OutsideMods>>,
 ) {
     let h = &mut *hooks;
+    // Every texture the mods hold that this presentation has not got: one
+    // made off the field, at the mod's start or on a long tick reaches only
+    // the store of all of them (`OutsideMods::know`), and a mod's menu drew
+    // nothing in the field with it. (T1383)
+    let mut textures = std::mem::take(&mut h.textures);
+    if let Some(o) = outside.as_deref() {
+        for (&(slot, id), op) in &o.textures {
+            let coming = textures
+                .iter()
+                .any(|(s, t)| *s == slot && matches!(t, TextureOp::Put { id: i, .. } if *i == id));
+            if !coming && !state.textures.contains_key(&(slot, id)) {
+                textures.push((slot, op.clone()));
+            }
+        }
+    }
     // The game's own sounds (`sound_game`) resolve through the field's
     // banks first, as its sound requests do.
     let mut game_sounds = Vec::new();
@@ -1948,7 +1973,7 @@ pub fn present(
         .map(|o| o.mixer.clone());
     let input = Presented {
         hud: &h.hud,
-        textures: std::mem::take(&mut h.textures),
+        textures,
         sounds: std::mem::take(&mut h.sounds),
         dropped: std::mem::take(&mut h.dropped),
         hidden: h.menu,

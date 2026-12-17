@@ -94,6 +94,7 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("stream_queued", Group::Sound),
     ("area_id", Group::World),
     ("area_name", Group::World),
+    ("world_find", Group::World),
     ("collision_count", Group::World),
     ("collision_triangles", Group::World),
     ("raycast", Group::World),
@@ -132,6 +133,7 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("enemy_kind_count", Group::Spawn),
     ("enemy_kind_name", Group::Spawn),
     ("enemy_spawn", Group::Spawn),
+    ("enemy_spawn_dummy", Group::Spawn),
     ("party_manage", Group::Party),
     ("party_count", Group::Party),
     ("party_member", Group::Party),
@@ -419,6 +421,8 @@ pub const ADDED: &[(&str, u32)] = &[
     ("enemies_hide", 7),
     ("players_seat", 7),
     ("players_face", 7),
+    ("enemy_spawn_dummy", 8),
+    ("world_find", 8),
 ];
 
 /// The game's own sounds a mod may play by name (`sound_game`): the system
@@ -1390,6 +1394,17 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
             Ok(name.len() as i32)
         },
     )?;
+    // A world's number by its file code or a made world's own name
+    // (host API 1.8): a made world's number is handed out as the mods are
+    // read, so a mod asks for it.
+    linker.func_wrap(
+        m,
+        "world_find",
+        |mut c: C<'_>, ptr: i32, len: i32| -> Result<i32> {
+            let name = read_str(&mut c, ptr, len.min(64), "world_find")?;
+            Ok(data::worlds::index(&name).map_or(ERR_NONE, i32::from))
+        },
+    )?;
     linker.func_wrap(m, "collision_count", |c: C<'_>| {
         c.data().snapshot.collision.triangles.len() as i32
     })?;
@@ -1913,6 +1928,38 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                 kind,
                 position: [x, y, z],
                 yaw,
+                dummy: false,
+            });
+            Ok(0)
+        },
+    )?;
+    // Host API 1.8: a practice dummy, as the debug menu's spawn with
+    // Infinite health and Doesn't attack back.
+    linker.func_wrap(
+        m,
+        "enemy_spawn_dummy",
+        |mut c: C<'_>, ptr: i32, len: i32, x: f32, y: f32, z: f32, yaw: f32| -> Result<i32> {
+            let Some(kind) = read_model_name(&mut c, ptr, len, "enemy_spawn_dummy")? else {
+                return Ok(ERR_ARG);
+            };
+            if ![x, y, z, yaw].iter().all(|v| v.is_finite()) {
+                return Ok(ERR_ARG);
+            }
+            let h = c.data_mut();
+            if !h.snapshot.enemy_kinds.contains(&kind) {
+                return Ok(ERR_MISSING);
+            }
+            if h.snapshot.field & frame::field::RUNNING == 0 {
+                return Ok(ERR_NONE);
+            }
+            if h.req.spawns.len() >= SPAWNS {
+                return Ok(ERR_LIMIT);
+            }
+            h.req.spawns.push(frame::Spawn {
+                kind,
+                position: [x, y, z],
+                yaw,
+                dummy: true,
             });
             Ok(0)
         },

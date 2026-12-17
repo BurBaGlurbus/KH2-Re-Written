@@ -467,18 +467,25 @@ fn indexed(p: &Picture) -> (Vec<[u8; 4]>, Vec<u8>) {
     let palette: Vec<[u8; 4]> = if unique.len() <= 256 {
         unique
     } else {
+        // Each box's channel ranges, worked out once as the box is made
+        // (not again for every cut: a large picture took seconds).
+        let ranges = |b: &[[u8; 4]]| -> [u8; 4] {
+            std::array::from_fn(|ch| {
+                let lo = b.iter().map(|c| c[ch]).min().unwrap_or(0);
+                let hi = b.iter().map(|c| c[ch]).max().unwrap_or(0);
+                hi - lo
+            })
+        };
         let mut boxes: Vec<Vec<[u8; 4]>> = vec![texels.clone()];
+        let mut box_ranges: Vec<[u8; 4]> = vec![ranges(&texels)];
         while boxes.len() < 256 {
             // The box with the widest channel range is cut at its median.
             let mut best = None;
-            for (i, b) in boxes.iter().enumerate() {
+            for (i, (b, r)) in boxes.iter().zip(&box_ranges).enumerate() {
                 if b.len() < 2 {
                     continue;
                 }
-                for ch in 0..4 {
-                    let lo = b.iter().map(|c| c[ch]).min().unwrap_or(0);
-                    let hi = b.iter().map(|c| c[ch]).max().unwrap_or(0);
-                    let range = hi - lo;
+                for (ch, &range) in r.iter().enumerate() {
                     if range > 0 && best.is_none_or(|(_, _, r)| range > r) {
                         best = Some((i, ch, range));
                     }
@@ -486,8 +493,11 @@ fn indexed(p: &Picture) -> (Vec<[u8; 4]>, Vec<u8>) {
             }
             let Some((i, ch, _)) = best else { break };
             let mut b = boxes.swap_remove(i);
+            box_ranges.swap_remove(i);
             b.sort_unstable_by_key(|c| c[ch]);
             let rest = b.split_off(b.len() / 2);
+            box_ranges.push(ranges(&b));
+            box_ranges.push(ranges(&rest));
             boxes.push(b);
             boxes.push(rest);
         }

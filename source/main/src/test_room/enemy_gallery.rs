@@ -439,6 +439,21 @@ impl EnemyGallery {
         self.queue_spawn_with(entry, position, yaw, serial, [0; 2], Default::default());
     }
 
+    /// `queue_spawn` with rules of its own (a code mod's practice dummy).
+    pub fn queue_spawn_ruled(
+        &mut self,
+        entry: usize,
+        position: Vec3,
+        yaw: f32,
+        serial: u16,
+        rules: SpawnRules,
+    ) {
+        self.queue_spawn(entry, position, yaw, serial);
+        if let Some(Request::Summon { rules: r, .. }) = self.pending.last_mut() {
+            *r = rules;
+        }
+    }
+
     /// `queue_spawn` with the spawn record's arguments 1 and 2.
     pub fn queue_spawn_with(
         &mut self,
