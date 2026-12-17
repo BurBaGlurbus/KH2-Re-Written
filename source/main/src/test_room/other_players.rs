@@ -1124,13 +1124,24 @@ pub fn present(
         let Some(skin) = skin else { continue };
         let p = &rival.fighter.player;
         let o = &rival.own;
-        let Some(&clip) = o.poses.get(&(p.action, p.armed)) else {
-            continue;
+        // A motion this game has no pose for keeps his last pose; before
+        // his first one he stands idle (not in the bind pose he was made
+        // in).
+        let (clip, frame) = match o.poses.get(&(p.action, p.armed)) {
+            Some(&clip) => (clip, p.motion_frame(&o.clips) as usize),
+            None if rival.shown.key.is_none() => match o
+                .poses
+                .get(&(Action::Idle, p.armed))
+                .or_else(|| o.poses.get(&(Action::Idle, false)))
+            {
+                Some(&clip) => (clip, 0),
+                None => continue,
+            },
+            None => continue,
         };
         let Some(cp) = o.clip_poses.get(clip) else {
             continue;
         };
-        let frame = p.motion_frame(&o.clips) as usize;
         let shown = &mut rival.shown;
         if shown.action != Some((p.action, rival.started)) {
             if shown.action.is_some() && !shown.display.is_empty() {

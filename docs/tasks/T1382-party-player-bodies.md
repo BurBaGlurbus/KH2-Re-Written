@@ -30,13 +30,14 @@ Private evidence (private storage outside the checkout): the body research sheet
 | `h15` pictures: a gauge showed another seat's face after a room change | FAIL, then fixed (canvas sent again, faces started over per HUD) |
 | `h15` pictures: Kairi's and Riku's arms stretched to the knees in Sora's field stance, and hands came apart in some swings (joints followed Sora's collarbone, not his arm) | FAIL, then fixed (bone lengths kept); point sheets of the field stance, a swing and a run on all three bodies look whole |
 | Four games after the fixes (`h16`): all four seated, every game drew the other three; Riku's and Kairi's arms hang and swing with Sora's; faces match the seats | PASS (captures) |
-| A body seen in its bind pose (arms straight out) once on one guest, early in the room | open: not traced |
+| A body seen in its bind pose (arms straight out) once on one guest, early in the room (`h16`) | FAIL, then fixed: another player made with this game's Sora's pose of that moment, in a motion this game has no pose for, kept it; before his first known pose he now stands idle (`other_players`). Three games (`h17`): none seen |
+| Drive forms: each form model (`P_EX100_BTLF`, `_MAGF`, `_TRIF`, `_ULTF`, `_HTLF`, `_KH1F`) has Sora's 228 bones, so a body follows a form's motions | PASS (bone counts); a form's outfit is not shown on a body |
 | Two PCs on a real LAN | NOT RUN |
 
 ## Uncertainty and open items
 
 - The fit is by eye: joints matched by distance alone, bone lengths the body's own. A bone's twist comes from the Sora bones it follows. No reference exists; the original has no such retarget.
-- Drive forms and outfits are not shown on a body: a form's model is Sora's, under the body.
+- A Drive form's outfit is not shown on a body (the body moves with the form; the form's own model is Sora's, under the body).
 - The first-person camera (T183) hides Sora's parts, not the body.
 - Kairi has no HUD face of her own.
 
