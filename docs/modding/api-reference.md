@@ -146,7 +146,7 @@ queue across ticks (the newest 256 are kept).
 
 Who, in a kind-7 event: an enemy's id (as `enemy_get` gives it), or −1 Sora, −2 − n
 party member n (−2 Donald, −3 Goofy, −4 a world's guest), −32 a code mod's own attack,
-−100 not known. Kind 7 comes for each hit as the game lands it: Sora's, the party's and
+−33 another player's Sora (1.7: his Keyblade and body blows strike this game's enemies), −100 not known. Kind 7 comes for each hit as the game lands it: Sora's, the party's and
 mods' hits on the room's enemies, the enemies' hits on Sora and the party, and Sora's
 guards (w = 1, damage 0). A hit an attack already landed on that target (the same swing
 again) is not a new event. Kinds 2 and 3 stay as they were.

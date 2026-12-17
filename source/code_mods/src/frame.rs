@@ -327,6 +327,8 @@ pub mod event {
         pub const PARTY: i32 = -2;
         /// A code mod's own attack (`attack_sphere`).
         pub const MOD: i32 = -32;
+        /// Another player's Sora (host API 1.7 `players`).
+        pub const FRIEND: i32 = -33;
         /// The game cannot say.
         pub const UNKNOWN: i32 = -100;
     }

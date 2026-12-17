@@ -105,6 +105,55 @@ struct Volume {
 }
 type VolumeCentre = (Vec3, f32, f32, Option<Vec3>);
 
+/// Volume keys of other players' Soras' blows (`friend_volumes`): this bit,
+/// their slot, then their own Keyblade key. [rewrite design: the original
+/// has one Sora]
+const FRIEND_KEY: u64 = 1 << 53;
+
+fn is_friend(v: &Volume) -> bool {
+    v.key & FRIEND_KEY != 0 && v.magic.is_none()
+}
+
+/// Other players' Soras' Keyblade and body blows this tick (host API 1.7
+/// `players`; KHC's rivals strike as Sora does, `sora_volumes` on the
+/// rival swapped in): they strike this game's enemies with this Sora's
+/// numbers, and feed none of his combo, Drive or HP. None in a duel.
+fn friend_volumes(game: &mut Game) -> Vec<Volume> {
+    let mut out = Vec::new();
+    if game.versus || game.enemy.is_none() {
+        return out;
+    }
+    let mut rivals = std::mem::take(&mut game.rivals);
+    for r in rivals
+        .iter_mut()
+        .filter(|r| r.control == super::rival::Control::Remote && r.fighter.vitals.hp > 0)
+    {
+        let (slot, started) = (r.slot, r.started);
+        super::rival::swap(game, r);
+        let p = &game.sora.player;
+        if let (Some(rt), Some(&clip)) = (game.enemy.as_mut(), game.poses.get(&p.pose_key())) {
+            let frame = p.motion_frame(&game.clips) as usize;
+            let volumes = sora_volumes(
+                rt,
+                &game.clip_poses[clip],
+                frame,
+                Vec3::from_array(p.position),
+                Quat::from_rotation_y(p.yaw),
+                started,
+                &game.sora_record.sora_attack,
+            );
+            let tag = FRIEND_KEY | (u64::from(slot) << 48);
+            out.extend(volumes.into_iter().map(|mut v| {
+                v.key = tag | (v.key & ((1 << 48) - 1));
+                v
+            }));
+        }
+        super::rival::swap(game, r);
+    }
+    game.rivals = rivals;
+    out
+}
+
 /// The places of the weapons a hit sound can play at this tick: Sora's two
 /// Keyblade slots and each member's slot-0 weapon.
 struct Weapons {
@@ -1150,8 +1199,8 @@ fn actor_takes_hit(
                     pool: target.parts,
                     // Sora's own volumes (blade, body, spells) are the
                     // leader's; a member's are a party member's.
-                    by_leader: v.member.is_none(),
-                    by_party: v.member.is_some(),
+                    by_leader: v.member.is_none() && !is_friend(&v),
+                    by_party: v.member.is_some() || is_friend(&v),
                 },
             )
         } else {
@@ -1165,6 +1214,7 @@ fn actor_takes_hit(
                 target: actor.id as u32 as i32,
                 attacker: match v.member {
                     Some(i) => who::PARTY - i as i32,
+                    None if is_friend(&v) => who::FRIEND,
                     None if v.key & super::mod_hooks::MOD_ATTACK_KEY != 0 => who::MOD,
                     None => who::SORA,
                 },
@@ -1227,10 +1277,10 @@ fn actor_takes_hit(
                 party_struck.push((party_room::SCENE_MEMBER, v.key));
             }
             // Sora's own hits feed his combo, Drive and Valor EXP.
-            if damage > 0 {
+            if damage > 0 && !is_friend(&v) {
                 *enemy_outgoing_hits += 1;
             }
-            if v.member.is_none() {
+            if v.member.is_none() && !is_friend(&v) {
                 player.connected = true;
                 // A created hit's hit stop and On hit, at the enemy's
                 // middle (`move_runner`). [rewrite design]
@@ -1290,7 +1340,7 @@ fn actor_takes_hit(
             }
             event(
                 log,
-                serde_json::json!({"event":"gallery_hit","tick":tick,"actor":actor.id,"member":v.member,"atkp":v.atkp,"sub":v.sub,"damage":damage,"hp":battle.brain.hp(),"step":row,"parts":target.parts}),
+                serde_json::json!({"event":"gallery_hit","tick":tick,"actor":actor.id,"member":v.member,"friend":is_friend(&v),"atkp":v.atkp,"sub":v.sub,"damage":damage,"hp":battle.brain.hp(),"step":row,"parts":target.parts}),
             );
         }
     }
@@ -1403,8 +1453,8 @@ fn script_objects_take_hits(
                     revenge: rows[row].revenge,
                     tr_reaction: rows[row].tr_reaction,
                     pool: 0,
-                    by_leader: v.member.is_none(),
-                    by_party: v.member.is_some(),
+                    by_leader: v.member.is_none() && !is_friend(v),
+                    by_party: v.member.is_some() || is_friend(v),
                 },
             );
             event(
@@ -2045,6 +2095,7 @@ pub fn tick(
     };
     // Created moves' Last hit pulls, their goals on Sora as he now stands.
     let pulls = super::move_runner::pull_goals(game);
+    let friends = friend_volumes(game);
     let Game {
         sora: Fighter { player, vitals, .. },
         clips,
@@ -2149,6 +2200,7 @@ pub fn tick(
         party_volumes,
         *enemy_battle_tour,
     );
+    volumes.extend(friends);
     enemy_window_volumes(&mut volumes, rt, actors);
     enemy_strike_volumes(&mut volumes, rt, actors);
     gun_shot_volumes(&mut volumes, rt, actors);

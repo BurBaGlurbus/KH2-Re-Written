@@ -331,6 +331,8 @@ pub mod events {
         Enemy(u32),
         /// A code mod's own attack (`attack::sphere`).
         Mod,
+        /// Another player's Sora (1.7, `players`).
+        Friend,
         Unknown,
     }
 
@@ -340,6 +342,7 @@ pub mod events {
                 -1 => Who::Sora,
                 -31..=-2 => Who::Party((-2 - n) as u8),
                 -32 => Who::Mod,
+                -33 => Who::Friend,
                 -100 => Who::Unknown,
                 n => Who::Enemy(n as u32),
             }
