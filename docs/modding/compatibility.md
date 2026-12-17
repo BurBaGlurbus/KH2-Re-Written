@@ -74,12 +74,15 @@ For a change that does need one:
 ## Code mods: the host API version (`api`)
 
 The host API (the functions of module `kh2` a code mod imports) has a version
-`major.minor`. This game has **1.5** (1.1 added `settings_get`, `settings_text`, the
+`major.minor`. This game has **1.6** (1.1 added `settings_get`, `settings_text`, the
 `settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`; 1.2 added
 `mesh_create`, `mesh_update`, `mesh_delete` and `mesh_show`, a mod's own meshes; 1.3's
-additions are listed in [api-reference.md](api-reference.md), each marked "1.3"; 1.4 is
-kept for additions not in this build yet; 1.5 added the title row: `mod.json`
-`"title_entry"`, event 12 and `title_release`). A mod says the version it was made for in `mod.json`:
+additions are listed in [api-reference.md](api-reference.md), each marked "1.3"; 1.4
+added the `party` group: `party_manage`, the party reads, `party_join`, `party_remove`,
+`party_out`, `party_call` and events 8 to 11; 1.5 added the title row: `mod.json`
+`"title_entry"`, event 12 and `title_release`; 1.6 added the `net` group (UDP packets on
+the player's own network only), the `session` group (`title_continue`, `travel`,
+`travel_world_map`, `debug_menu_allow`) and `model_pose`). A mod says the version it was made for in `mod.json`:
 
 ```json
 "api": 1          // the same as "1.0"; what every code mod so far says

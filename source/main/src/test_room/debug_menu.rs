@@ -3565,8 +3565,15 @@ pub fn tick(params: TickParams) {
         keys.clear_just_pressed(KeyCode::Escape);
     }
     let blocked = camp.as_ref().is_some_and(|c| c.menu_up()) || game.talking;
+    // A code mod may lock the debug menu (host API 1.6 `debug_menu_allow`):
+    // a multiplayer host keeps it to whom they gave it. An open one shuts.
+    let locked = !code_mods::session::debug_menu_allowed();
+    if locked && menu.open {
+        menu.open = false;
+        asks.sounds.push(SOUND_CLOSE);
+    }
     if !menu.open {
-        if (input.toggle || input.help) && !blocked {
+        if (input.toggle || input.help) && !blocked && !locked {
             menu.open = true;
             menu.focused = true;
             menu.minimized = false;

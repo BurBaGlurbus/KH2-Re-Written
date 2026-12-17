@@ -462,16 +462,52 @@ pub const CHARACTERS: &str = "create/characters";
 pub const DRIVES: &str = "create/drives";
 pub const LIMITS: &str = "create/limits";
 pub const SUMMONS: &str = "create/summons";
+/// Movement and system values (`prty`, `fmab`, `sstm`): Mythril Studio's
+/// Feel kind.
+pub const FEEL: &str = "create/feel";
+/// Levels, bonuses, drops, form levels, battle levels, chests and shops:
+/// Mythril Studio's Progression kind.
+pub const PROGRESSION: &str = "create/progression";
 /// The folders of table recipes.
-pub const TABLE_KINDS: [&str; 5] = [ENEMIES, CHARACTERS, DRIVES, LIMITS, SUMMONS];
+pub const TABLE_KINDS: [&str; 7] = [
+    ENEMIES,
+    CHARACTERS,
+    DRIVES,
+    LIMITS,
+    SUMMONS,
+    FEEL,
+    PROGRESSION,
+];
 
 /// The tables a table recipe may change, and the game file each is in.
-pub const TABLES: [(&str, &str); 4] = [
+pub const TABLES: [(&str, &str); 14] = [
     ("enmp", "00battle.bin"),
     ("plrp", "00battle.bin"),
     ("fmlv", "00battle.bin"),
     ("cmd", "03system.bin"),
+    // Attack rows: a limit's or summon's hits (Mythril Studio's Hits
+    // step), each the game's row (SubId, Id, Switch) with its changes.
+    ("atkp", "00battle.bin"),
+    // Movement (Feel): in 03system.bin's preferences archive (`pref`).
+    ("prty", "03system.bin"),
+    ("fmab", "03system.bin"),
+    ("sstm", "03system.bin"),
+    // Progression.
+    ("lvup", "00battle.bin"),
+    ("bons", "00battle.bin"),
+    ("przt", "00battle.bin"),
+    ("btlv", "00battle.bin"),
+    ("trsr", "03system.bin"),
+    ("shop", "03system.bin"),
 ];
+
+/// The tables kept in 03system.bin's preferences archive (its `pref` entry,
+/// type 1), whose own entries are lists.
+const IN_PREFERENCES: [&str; 3] = ["prty", "fmab", "sstm"];
+
+/// The tables written in the shape `data::game_lists::view` gives them (a
+/// map, or the shops' helper lists), not as a list of records.
+const SHAPED: [&str; 7] = ["prty", "fmab", "sstm", "lvup", "bons", "trsr", "shop"];
 
 /// What a table recipe changes, ready for the game.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -547,10 +583,11 @@ fn records_yaml(records: &[Value], field: &str, out: &mut String) -> Result<(), 
 /// `what` names it in the game's messages.
 pub fn list_edit(change: &TableChange, what: &str) -> data::mod_files::Change {
     use data::mod_files::{BarEdit, Change, Source};
-    Change::Bar(vec![BarEdit {
+    let edit = Change::Bar(vec![BarEdit {
         name: change.list.clone(),
         index: 0,
-        entry_type: 2,
+        // The shops are an entry of their own type.
+        entry_type: if change.list == "shop" { 41 } else { 2 },
         content: Change::Lists(vec![(
             Source::Made {
                 name: what.to_owned(),
@@ -558,7 +595,119 @@ pub fn list_edit(change: &TableChange, what: &str) -> data::mod_files::Change {
             },
             change.list.clone(),
         )]),
-    }])
+    }]);
+    if IN_PREFERENCES.contains(&change.list.as_str()) {
+        Change::Bar(vec![BarEdit {
+            name: "pref".to_owned(),
+            index: 0,
+            entry_type: 1,
+            content: edit,
+        }])
+    } else {
+        edit
+    }
+}
+
+/// The tables a recipe keeps whole (every record of the game's, beside
+/// the game's copy), of which only the records that differ are given.
+const WHOLE_LISTS: [&str; 2] = ["przt", "btlv"];
+
+/// The tables whose records may be given in part (only the fields given
+/// change: `game_lists::set_given`).
+const PARTIAL: [&str; 2] = ["prty", "sstm"];
+
+/// What of `records` differs from `game`: a record (a block of plain
+/// values) whole, or only its fields that differ when `partial`; a block of
+/// records by the ones that differ; a list of records by the ones that
+/// differ from the game's in their place. None when nothing does.
+fn changed(records: &Value, game: &Value, partial: bool) -> Option<Value> {
+    if records == game {
+        return None;
+    }
+    let plain =
+        |v: &Value| !v.is_object() && !v.as_array().is_some_and(|a| a.iter().any(Value::is_object));
+    match (records, game) {
+        (Value::Object(r), Value::Object(g)) if r.values().all(plain) => {
+            if !partial {
+                return Some(records.clone());
+            }
+            let fields: serde_json::Map<String, Value> = r
+                .iter()
+                .filter(|(k, v)| g.get(*k) != Some(v))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            Some(Value::Object(fields))
+        }
+        (Value::Object(r), Value::Object(g)) => {
+            let out: serde_json::Map<String, Value> = r
+                .iter()
+                .filter_map(|(k, v)| {
+                    let c = match g.get(k) {
+                        Some(gv) => changed(v, gv, partial),
+                        None => Some(v.clone()),
+                    };
+                    c.map(|c| (k.clone(), c))
+                })
+                .collect();
+            (!out.is_empty()).then_some(Value::Object(out))
+        }
+        (Value::Array(r), Value::Array(g)) if r.iter().any(Value::is_object) => {
+            let out: Vec<Value> = r
+                .iter()
+                .enumerate()
+                .filter(|(i, v)| g.get(*i) != Some(v))
+                .map(|(_, v)| v.clone())
+                .collect();
+            (!out.is_empty()).then_some(Value::Array(out))
+        }
+        _ => Some(records.clone()),
+    }
+}
+
+/// A block of named values (and lists of them) as YAML, `indent` spaces in:
+/// a value that is a block, or a list of blocks, goes on the lines after
+/// its name; any other on its name's line.
+fn block_yaml(value: &Value, indent: usize, field: &str, out: &mut String) -> Result<(), Problem> {
+    let pad = " ".repeat(indent);
+    match value {
+        Value::Object(map) => {
+            for (key, v) in map {
+                let at = format!("{field}.{key}");
+                if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric()) {
+                    return Err(problem(&at, "is not a name", "letters and digits"));
+                }
+                let nested =
+                    v.is_object() || v.as_array().is_some_and(|a| a.iter().any(Value::is_object));
+                if nested {
+                    out.push_str(&format!(
+                        "{pad}{key}:
+"
+                    ));
+                    block_yaml(v, indent + 2, &at, out)?;
+                } else {
+                    out.push_str(&format!(
+                        "{pad}{key}: {}
+",
+                        yaml_scalar(v, &at)?
+                    ));
+                }
+            }
+        }
+        Value::Array(items) => {
+            for (i, item) in items.iter().enumerate() {
+                let mut one = String::new();
+                block_yaml(item, indent + 2, &format!("{field}[{i}]"), &mut one)?;
+                // The first line's indent becomes the dash.
+                out.push_str(&one.replacen(&format!("{pad}  "), &format!("{pad}- "), 1));
+            }
+        }
+        other => out.push_str(&format!(
+            "{pad}{}
+",
+            yaml_scalar(other, field)?
+        )),
+    }
+    Ok(())
 }
 
 /// A new enemy's rows, from an enemy recipe with `"new": true`: the game's
@@ -617,7 +766,7 @@ pub fn table(text: &[u8]) -> Result<TableChange, Problem> {
         return Err(problem(
             "list",
             "is not a table the Studio changes",
-            "enmp, plrp, fmlv or cmd",
+            "enmp, plrp, fmlv, cmd, atkp, prty, fmab, sstm, lvup, bons, przt, btlv, trsr or shop",
         ));
     };
     let records = v.get("records").ok_or_else(|| {
@@ -642,18 +791,41 @@ pub fn table(text: &[u8]) -> Result<TableChange, Problem> {
                 records_yaml(levels, &format!("records.{form}"), &mut yaml)?;
             }
         }
-        (Value::Array(records), list) if list != "fmlv" => {
+        (records @ Value::Object(_), list) if SHAPED.contains(&list) => {
+            // Only what differs from the game's (the recipe keeps every
+            // record whole beside the game's copy), so two recipes of one
+            // table change their own parts of it.
+            let changed = match v.get("game") {
+                Some(game) => changed(records, game, PARTIAL.contains(&list)),
+                None => Some(records.clone()),
+            };
+            if let Some(changed) = changed {
+                block_yaml(&changed, 0, "records", &mut yaml)?;
+            }
+        }
+        (records @ Value::Array(_), list) if WHOLE_LISTS.contains(&list) => {
+            let changed = match v.get("game") {
+                Some(game) => changed(records, game, false),
+                None => Some(records.clone()),
+            };
+            if let Some(Value::Array(changed)) = changed {
+                records_yaml(&changed, "records", &mut yaml)?;
+            }
+        }
+        (Value::Array(records), list) if list != "fmlv" && !SHAPED.contains(&list) => {
             records_yaml(records, "records", &mut yaml)?;
         }
         _ => {
             return Err(problem(
                 "records",
                 "is not written the way this table takes it",
-                "a list of records (a map of form to levels for fmlv)",
+                "a list of records (a map for fmlv, prty, fmab, sstm, lvup, bons, trsr and shop)",
             ));
         }
     }
-    if yaml.is_empty() {
+    // A Feel or Progression recipe that changes nothing yet gives the game
+    // nothing to do (`yaml` stays empty).
+    if yaml.is_empty() && !SHAPED.contains(list) && !WHOLE_LISTS.contains(list) {
         return Err(problem("records", "is empty", "at least one record"));
     }
     let mut texts = Vec::new();

@@ -44,6 +44,7 @@ export_mod!(Hello);
 | `model` | `models` | the game's own models drawn in the field, their bounds |
 | `mesh` | `models` | meshes of the mod's own, drawn in the field (host API 1.2) |
 | `settings` | `settings` | the mod's settings pages in the camp menu (host API 1.1) |
+| `party` | `party` | the party beside Sora: who stands in the field, joins, removals, events (host API 1.4) |
 | `sys` | — | the raw `extern "C"` imports (the ABI) |
 
 Start with [docs/modding/tutorial.md](../../docs/modding/tutorial.md); every function is

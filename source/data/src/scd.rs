@@ -325,6 +325,17 @@ impl Bank<'_> {
         let format = b
             .get(at + 0x20..at + 0x20 + extra)
             .ok_or_else(|| invalid("truncated SCD extradata"))?;
+        // A stream with loop marks keeps them first, in a `MARK` chunk
+        // (its length at 4, the chunk included), then the format.
+        let format = match format.get(..4) {
+            Some(b"MARK") => {
+                let mark = u32_at(format, 4)? as usize;
+                format
+                    .get(mark..)
+                    .ok_or_else(|| invalid("truncated SCD MARK chunk"))?
+            }
+            _ => format,
+        };
         let data = b
             .get(at + 0x20 + extra..at + 0x20 + extra + size)
             .ok_or_else(|| invalid("truncated SCD audio"))?;

@@ -93,7 +93,8 @@ fn route_flag(made: &data::worlds::Made) -> data::made_story::Flag {
 /// set and kept. True when this flight was the first, so the world's
 /// symbol is not on the map yet.
 pub(super) fn route_flown(world: u8) -> bool {
-    data::worlds::made(world).is_some_and(|made| crate::save_files::raise_made_flag(&route_flag(&made)))
+    data::worlds::made(world)
+        .is_some_and(|made| crate::save_files::raise_made_flag(&route_flag(&made)))
 }
 
 /// A map route's flight and, for a made world's route, the world: route
@@ -175,27 +176,55 @@ pub(super) fn place_routes(
 /// the mods of this run bring, a world point's only once Sora has been in
 /// its room. With none of them open, the world's first room.
 pub(super) fn landings(src: &AreaSource, made: &data::worlds::Made) -> Vec<data::worlds::Landing> {
+    let open = open_landings(src, made);
+    if open.is_empty()
+        && let Some(first) = first_landing(src, made)
+    {
+        return vec![first];
+    }
+    open
+}
+
+/// The landing spots of `made` the menu offers as boxes: those whose rooms
+/// the mods of this run bring, a reached one's only once Sora has been in
+/// its room. None: the menu has its two rows and lands in the first room.
+pub(super) fn open_landings(
+    src: &AreaSource,
+    made: &data::worlds::Made,
+) -> Vec<data::worlds::Landing> {
     let rooms = src.rooms(made.index);
-    let there: Vec<&data::worlds::Landing> =
-        made.map.iter().flat_map(|m| &m.landings).filter(|l| rooms.contains(&l.area)).collect();
-    let open: Vec<data::worlds::Landing> = there
+    made.map
         .iter()
+        .flat_map(|m| &m.landings)
+        .filter(|l| rooms.contains(&l.area))
         .filter(|l| {
             !l.reach
                 || data::worlds::landing_point(made.index, l.area)
                     .is_none_or(|p| src.progress().world.point_touched(p))
         })
-        .map(|l| (*l).clone())
-        .collect();
-    if open.is_empty() && !there.is_empty() && rooms.contains(&made.first.0) {
-        return vec![data::worlds::Landing {
-            area: made.first.0,
-            entrance: made.first.1,
-            picture: None,
-            reach: false,
-        }];
-    }
-    open
+        .cloned()
+        .collect()
+}
+
+/// A landing with no spot open yet: the world's first room at its first
+/// entrance, when the mods of this run bring it and the world has a
+/// landing spot at all.
+pub(super) fn first_landing(
+    src: &AreaSource,
+    made: &data::worlds::Made,
+) -> Option<data::worlds::Landing> {
+    let rooms = src.rooms(made.index);
+    let any = made
+        .map
+        .iter()
+        .flat_map(|m| &m.landings)
+        .any(|l| rooms.contains(&l.area));
+    (any && rooms.contains(&made.first.0)).then(|| data::worlds::Landing {
+        area: made.first.0,
+        entrance: made.first.1,
+        picture: None,
+        reach: false,
+    })
 }
 
 /// Words as one of the game's messages. A character the game's font does
@@ -204,7 +233,9 @@ pub(super) fn text(words: &str) -> Vec<u8> {
     data::message_write::encode_text(words).unwrap_or_else(|_| {
         let kept: String = words
             .chars()
-            .filter(|c| !matches!(c, '{' | '}') && data::message_write::encode_text(&c.to_string()).is_ok())
+            .filter(|c| {
+                !matches!(c, '{' | '}') && data::message_write::encode_text(&c.to_string()).is_ok()
+            })
             .collect();
         data::message_write::encode_text(&kept).unwrap_or_default()
     })
@@ -381,14 +412,19 @@ pub(super) fn spawn(
     use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
     let mut test: Option<Handle<Image>> = None;
     for (i, a) in wm.actors.iter().enumerate() {
-        let Kind::Symbol(entry) = a.kind else { continue };
+        let Kind::Symbol(entry) = a.kind else {
+            continue;
+        };
         let Some(spot) = data::worlds::made(entry.world).and_then(|m| m.map) else {
             continue;
         };
         // A model of the mod's stands in the picture's place: as wide as the
         // symbol, its middle where the picture's would be, turned as its
         // recipe says.
-        if let Some(model) = spot.model.as_ref().and_then(|b| creator::import::read_gltf(b).ok())
+        if let Some(model) = spot
+            .model
+            .as_ref()
+            .and_then(|b| creator::import::read_gltf(b).ok())
             && let Some((low, high)) = creator::world::model_bounds(&model)
         {
             let wide = (high[0] - low[0]).max(high[2] - low[2]).max(1e-3);
@@ -401,7 +437,10 @@ pub(super) fn spawn(
                     MadeSymbol {
                         actor: i,
                         lift: lift(&spot),
-                        turn: Some((f32::from(spot.model_turn).to_radians(), f32::from(spot.model_spin))),
+                        turn: Some((
+                            f32::from(spot.model_turn).to_radians(),
+                            f32::from(spot.model_spin),
+                        )),
                     },
                 ))
                 .id();
@@ -492,13 +531,18 @@ pub(super) fn present_made(
         let rotation = match symbol.turn {
             // (A model stands as it is turned, and turns on if it spins.)
             Some((turn, spin)) => {
-                let spun = if spin > 0. { time.elapsed_secs() / spin * std::f32::consts::TAU } else { 0. };
+                let spun = if spin > 0. {
+                    time.elapsed_secs() / spin * std::f32::consts::TAU
+                } else {
+                    0.
+                };
                 Quat::from_rotation_y(turn + spun)
             }
             None => camera.rotation,
         };
-        *transform = Transform::from_translation(present::to_scene([p[0], p[1] - symbol.lift, p[2]]))
-            .with_rotation(rotation);
+        *transform =
+            Transform::from_translation(present::to_scene([p[0], p[1] - symbol.lift, p[2]]))
+                .with_rotation(rotation);
         let want = if a.drawn {
             Visibility::Inherited
         } else {

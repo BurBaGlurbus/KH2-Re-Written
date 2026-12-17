@@ -741,6 +741,12 @@ pub fn camp_tick(params: CampTickParams) {
         let time = game.save.play_frames(tick);
         let t0 = std::time::Instant::now();
         sounds = menu.frame(layout, c.pad.pressed, c.pad.repeat, time);
+        if let Some(equipment) = menu.data.items.equipment.first()
+            && equipment.weapon != game.sora_record.equipment.weapon
+            && let Some(drive) = game.drive.as_mut()
+        {
+            drive.prefetch_equipped(equipment.weapon);
+        }
         if menu_timing() {
             game.event(serde_json::json!({"event":"camp_timing","tick":tick,
                 "state":format!("{:?}",menu.state),"sub":menu.substate,
@@ -2089,6 +2095,7 @@ pub fn save_menu_tick(
     let tick = game.tick;
     let mut sounds = Vec::new();
     if std::mem::take(&mut game.menu_asks.save_menu_wanted) && !c.menu_up() {
+        let world_map = game_save::at_world_point(game, area);
         if c.files.is_none()
             && let Some(source) = c.picture_source.clone()
         {
@@ -2106,7 +2113,7 @@ pub fn save_menu_tick(
                     &source,
                     (&sys.index, sys.ordinal, sys.name_hash),
                     b,
-                    0,
+                    usize::from(world_map),
                 )
             }) {
                 Ok(mut f) => {
@@ -2139,7 +2146,14 @@ pub fn save_menu_tick(
             }
         }
         let snapshot = game_save::capture(game, c, area);
-        let world_map = game_save::at_world_point(game, area);
+        if let (Some(f), Some(source)) = (&mut c.files, &c.picture_source)
+            && let Err(e) = f.select_point_layout(source, world_map)
+        {
+            game.event(
+                serde_json::json!({"event":"file_layout_unavailable","tick":tick,
+                "error":e.to_string()}),
+            );
+        }
         if world_map {
             game_save::world_map_ahead(game, c, area);
         }
@@ -2267,7 +2281,7 @@ pub fn camp_present(
         let d = ui.draw_made(&f.menu, &font, &f.made_icons);
         for (image, quads) in d.art {
             if let Some(&sheet) = f.sheets.get(image) {
-                frame.draws.push((sheet, quads));
+                frame.push_menu(sheet, quads);
             }
         }
         for (sheet, quads) in d.sheets {

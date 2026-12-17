@@ -835,11 +835,6 @@ fn command_menu(
     }
 }
 
-/// The field after Sora's step, when this instance simulates (a joiner's
-/// snapshots carry it all): spells, shots, items, the area's zone task and
-/// what it asks for, the party, the battle state and the Drive form's
-/// updates.
-#[allow(clippy::too_many_arguments)]
 /// A made room's door that its story flag rule keeps shut says its words
 /// on the guide line while Sora stands at it (`data::made_story`).
 fn made_door_shut(game: &mut Game, a: &mut AreaRes, words: &str, tick: u64) {
@@ -851,6 +846,11 @@ fn made_door_shut(game: &mut Game, a: &mut AreaRes, words: &str, tick: u64) {
     a.guide_hold = 120;
 }
 
+/// The field after Sora's step, when this instance simulates (a joiner's
+/// snapshots carry it all): spells, shots, items, the area's zone task and
+/// what it asks for, the party, the battle state and the Drive form's
+/// updates.
+#[allow(clippy::too_many_arguments)]
 fn field_after_step(
     game: &mut Game,
     mut area: Option<&mut AreaRes>,
@@ -948,7 +948,8 @@ fn field_after_step(
             if blocked.contains(&(w, d)) {
                 return true;
             }
-            let shut = data::made_story::door_shut(here.0, here.1, (w, d), &|f| source.story_flag(f));
+            let shut =
+                data::made_story::door_shut(here.0, here.1, (w, d), &|f| source.story_flag(f));
             let is_shut = shut.is_some();
             if is_shut {
                 *shut_door.borrow_mut() = shut;
@@ -1111,13 +1112,6 @@ fn field_after_step(
     {
         game_save::jump_to_field(&mut *game, c, Some(a), place);
     }
-    // A door's fade to black is done: the next world opens (game_save.rs).
-    if let (Some(a), Some(c)) = (area.as_deref_mut(), camp.as_deref())
-        && a.pending.is_some()
-        && let Some(place) = game.world_signals.door_out
-    {
-        game_save::jump_to_field(&mut *game, c, Some(&*a), place);
-    }
     // A gate's reaction was taken (reaction_command.rs), a world
     // screen's answer was raised (FUN_1402f5e50 → FUN_1403aabe0), or a
     // cup's Yes jumps to its battle program (FUN_14030a3b0).
@@ -1161,9 +1155,9 @@ fn field_after_step(
         // A door into a made world that is not there (its mod is off, or
         // the room was never made) stays shut.
         let jump = match jump {
-            Some(crate::area::SignalJump::Field { world, area: place, .. })
-                if !data::worlds::of_game(world) && !a.source.rooms(world).contains(&place) =>
-            {
+            Some(crate::area::SignalJump::Field {
+                world, area: place, ..
+            }) if !data::worlds::of_game(world) && !a.source.rooms(world).contains(&place) => {
                 game.event(serde_json::json!({"event":"door_shut","tick":tick,
                     "world":world,"area":place,"why":"no such room of a made world"}));
                 None
@@ -1258,9 +1252,9 @@ fn field_after_step(
         drive_room::add_form_exp(&mut *game, exp, slots.as_deref_mut());
         let battle = game.battle_rules.battle_style == 2 || battle_target(game, gallery);
         drive_room::tick(&mut *game, slots.as_deref().map(|s| s.as_slice()), battle);
-        drive_room::limit_tick(&mut *game);
         // The capture's form time (the die, the card) drains the same way.
         super::capture_form::tick(&mut *game, battle);
+        drive_room::limit_tick(&mut *game);
         drive_room::motion_effects(&mut *game);
     }
 }
@@ -1358,13 +1352,15 @@ fn lock_on(
     }
     let cycle = std::mem::take(&mut game.input_queues.cycle_queued);
     let before = targeting.holder.target;
-    let mut selected = enemy_target::select(game, gallery, targeting, toggle, cycle, 1.);
     // A script's `trap_player_lockon` sets the lock first.
     if let Some((mode, serial)) = enemy::world::take_player_lock() {
         let found = enemy_target::force(game, gallery, targeting, mode, serial);
-        game.event(serde_json::json!({"event":"script_lockon","tick":tick,"mode":mode,
-            "serial":serial,"found":found}));
+        game.event(
+            serde_json::json!({"event":"script_lockon","tick":tick,"mode":mode,
+            "serial":serial,"found":found}),
+        );
     }
+    let mut selected = enemy_target::select(game, gallery, targeting, toggle, cycle, 1.);
     if attack {
         selected = enemy_target::acquire(game, gallery, targeting);
     }
@@ -1572,6 +1568,13 @@ fn field_presses(
         }
         _ => (direction, stick),
     };
+    // [Test aid] `KH2RW_ROOM_STAY=1`: an unattended run stands still.
+    let (direction, stick) =
+        if game.unattended.autoplay.is_some() && super::room_launch::stay_test() {
+            (Vec2::ZERO, Vec2::ZERO)
+        } else {
+            (direction, stick)
+        };
     // [Tour aid] `KH2RW_TOUR_GOTO` with a distance walks him into the zone.
     let (direction, stick) = match super::area_enemies::tour_walk(tick) {
         Some(way) => (Vec2::from_array(way), Vec2::Y),
@@ -2501,8 +2504,8 @@ pub fn bound_world(
 /// FUN_1403efa60 for Sora's Keyblade (slot 0, slot 1 the same): hidden when
 /// its set has no motion for his slot, out, with element 0 and a fade, on
 /// variant 0 or 3. In a limit's or summon's scene and for a Sora another
-/// instance moves, it just follows the stance they set. The executable has no
-/// put-away here: after a battle he keeps it in hand, lowered.
+/// instance moves, it just follows the stance they set. As requested for
+/// party members, fade the lowered weapon once the field stance resumes.
 pub(super) fn keyblade_tick(game: &mut Game, tick: u64) {
     let p = &game.sora.player;
     if game.limits.party_limit.is_some() || game.replica || summon::sora_camera_pose(game).is_some()
@@ -2523,7 +2526,13 @@ pub(super) fn keyblade_tick(game: &mut Game, tick: u64) {
     let motion = cp.weapon_motions[0].is_some();
     let variant = p.clip(&game.clips).slot & 3;
     let was = p.weapon.shown;
-    if game.sora.player.weapon.tick(motion, variant, false)
+    let put_away = !p.armed
+        && !p.battle_flag
+        && matches!(
+            p.action,
+            player::Action::Idle | player::Action::Walk | player::Action::Run
+        );
+    if game.sora.player.weapon.tick(motion, variant, put_away)
         && let Some(pax) = game
             .body_display
             .weapon_pax

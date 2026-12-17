@@ -768,6 +768,33 @@ fn tick(mut wm: ResMut<WorldMap>, ui: Res<UiRes>) {
     if fading && wm.fade.state == visual::fade::State::Idle && wm.tick < FADE_IN_TICKS {
         crate::load_timer::trace("wm faded in");
     }
+    // A code mod takes the map to a field another player went to (host API
+    // 1.6 `travel`), as a landing does, when no menu or event holds it.
+    // [rewrite design: the original has no mods]
+    if wm.leaving.is_none()
+        && wm.landing.is_none()
+        && wm.gummi.is_none()
+        && wm.event.is_none()
+        && let Some(code_mods::session::Travel::Area {
+            world,
+            area,
+            entrance,
+        }) = code_mods::session::take_travel(|t| {
+            matches!(t, code_mods::session::Travel::Area { .. })
+        })
+    {
+        let tick = wm.tick;
+        wm.log
+            .push(serde_json::json!({"event":"mod_travel","tick":tick,
+            "world":world,"area":area,"entrance":entrance}));
+        wm.fade.fade_out(15, false);
+        wm.leaving = Some(world_state::Target {
+            world,
+            area,
+            entrance,
+            spawn: None,
+        });
+    }
     // FUN_1401563f0: the jump goes once the fade is opaque.
     if wm.leaving.is_some() && wm.fade.state == visual::fade::State::Held {
         wm.jump = wm.leaving.take();

@@ -769,6 +769,8 @@ pub fn synthetic_container() -> Container {
 /// The art, texts and backend of one open file menu.
 pub struct Files {
     pub menu: Menu2ld,
+    layout_index: usize,
+    other_layout: Option<data::menu_layout::Layout>,
     pub sheets: Vec<usize>,
     pub texts: Texts,
     pub backend: FileBackend,
@@ -779,6 +781,40 @@ pub struct Files {
 }
 
 impl Files {
+    /// Both save.2ld layouts use the same pictures. Keep the other layout
+    /// across visits without replacing the backend, snapshot or last slot.
+    pub fn select_point_layout(
+        &mut self,
+        source: &ProbeSource,
+        world_point: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let wanted = usize::from(world_point);
+        if wanted == self.layout_index {
+            return Ok(());
+        }
+        let layout = match self.other_layout.take() {
+            Some(layout) => layout,
+            None => {
+                let archive = Library::open(source)?.read("menu/us/save.2ld")?;
+                let table = data::bar::read_bar(&archive)?;
+                let e = table
+                    .entries
+                    .iter()
+                    .filter(|e| e.entry_type == menu_screen::LAYD)
+                    .nth(wanted)
+                    .ok_or("save point layout absent")?;
+                let bytes = archive
+                    .get(e.offset as usize..)
+                    .and_then(|b| b.get(..e.size as usize))
+                    .ok_or("invalid save point layout")?;
+                data::menu_layout::read_layd(bytes)?
+            }
+        };
+        self.other_layout = Some(std::mem::replace(&mut self.menu.layout, layout));
+        self.layout_index = wanted;
+        Ok(())
+    }
+
     /// The made worlds' own card icons (`data::worlds::Own`), each ready to
     /// be a sheet after the menu's own: the world, where the icon it stands
     /// for lies on the menu's icon sheet, the picture at that icon's size
@@ -854,6 +890,8 @@ impl Files {
         texts.unknown_place = loaded.last().cloned().flatten().unwrap_or_default();
         Ok(Self {
             menu,
+            layout_index: layout,
+            other_layout: None,
             sheets: Vec::new(),
             texts,
             backend,

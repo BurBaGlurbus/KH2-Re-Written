@@ -386,6 +386,26 @@ pub mod continue_row {
     pub const ROWS: usize = 5;
     /// The image the rows are drawn from (title.2ld image 8).
     pub const IMAGE: usize = 8;
+
+    /// The title's device sheet contains both the credit and the rows.
+    /// Keep their left inset, moving the right-hand decoration separately.
+    /// Only the thin strip between the two ends grows with the window.
+    pub fn fit_to_view(quads: &mut Vec<Quad>, view_width: f32) {
+        // The settings hint is a single sprite. The shortcut stays active.
+        quads.retain(|q| q.uv != [3, 232, 256, 254]);
+        let extra = (view_width - crate::overlay::WIDE_WIDTH) * 0.5;
+        if extra <= 0. {
+            return;
+        }
+        for q in quads {
+            let strip = q.uv == [3, 160, 5, 185];
+            let right = q.corners.iter().map(|c| c[0]).sum::<f32>() / 4. > 256.;
+            for c in &mut q.corners {
+                let anchor_right = if strip { c[0] > 256. } else { right };
+                c[0] += if anchor_right { extra } else { -extra };
+            }
+        }
+    }
     /// The LOAD label's texel band (the sandbox title keeps it as it is).
     pub const LOAD_UV: [i32; 4] = [0, 57, 255, 77];
     /// The THEATER label's texel band: the quads that draw it become
@@ -762,6 +782,35 @@ mod tests {
                 &tops[2..13]
             );
             assert_eq!(q[2].uv, [107, 33, 123, 53], "M of NEW GAME");
+        }
+    }
+
+    #[test]
+    fn wide_rows_keep_labels_and_credit_left_and_extend_the_strip() {
+        use crate::overlay::WIDE_WIDTH;
+        use data::sprite_sequence::Quad;
+        let sprite = |uv, l, r| Quad {
+            uv,
+            corners: [[l, 0.], [r, 0.], [l, 20.], [r, 20.]],
+            colors: [[1.; 4]; 4],
+            blend: 0,
+        };
+        let mut rows = vec![
+            sprite([3, 232, 256, 254], 344., 597.),
+            sprite([0, 113, 170, 128], -61., 109.),
+            sprite([3, 160, 5, 185], -47., 522.),
+            sprite([19, 57, 32, 77], 48., 61.),
+            sprite([128, 159, 255, 174], 461., 588.),
+        ];
+        let original = rows.clone();
+        continue_row::fit_to_view(&mut rows, WIDE_WIDTH);
+        assert_eq!(rows, original[1..]);
+        continue_row::fit_to_view(&mut rows, WIDE_WIDTH + 256.);
+        for (row, (l, r)) in
+            rows.iter()
+                .zip([(-189., -19.), (-175., 650.), (-80., -67.), (589., 716.)])
+        {
+            assert_eq!((row.corners[0][0], row.corners[1][0]), (l, r));
         }
     }
 

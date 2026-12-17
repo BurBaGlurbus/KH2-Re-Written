@@ -302,6 +302,20 @@ impl Runner {
         self.hit_stop.holding()
     }
 
+    /// The created moves read again at their next use (the recipes were
+    /// read again, `mods::reload_created`): runs of the old ones end.
+    /// [rewrite design]
+    fn reset(&mut self) {
+        self.moves = None;
+        self.spells.clear();
+        self.spell_programs.clear();
+        self.spell = None;
+        self.scan = None;
+        self.tails.clear();
+        self.shots.clear();
+        self.latches.clear();
+    }
+
     fn load(&mut self, log: &mut Vec<serde_json::Value>) {
         if self.moves.is_some() {
             return;
@@ -327,6 +341,8 @@ impl Runner {
                         motion: 0,
                         record: 0,
                         gates: Vec::new(),
+                        sequence: None,
+                        items: Vec::new(),
                         speed: 1.,
                         hits: s.hits,
                         timeline: s.timeline,
@@ -880,7 +896,8 @@ fn runs(game: &mut Game) -> Vec<Now> {
 
 /// Before Sora's tick: the created attacks whose conditions beyond their
 /// record's do not hold now are held back from the attack chooser (in a
-/// Drive form, Drive bars, HP below a share, MP).
+/// Drive form, Drive bars, HP below a share, MP, none of the items its
+/// sequence needs worn). Their sequences go to the chooser.
 fn gate(game: &mut Game) {
     let Some(moves) = game.move_runner.moves.as_ref() else {
         return;
@@ -892,15 +909,25 @@ fn gate(game: &mut Game) {
         game.sora.vitals.target.max_hp as f32,
     );
     let mp = game.sora.player.mp.cur as f32;
+    let worn = &game.sora_record.equipment;
+    let wearing = |item: &u16| {
+        worn.weapon == *item || worn.armor.contains(item) || worn.accessories.contains(item)
+    };
     let blocked: Vec<u8> = moves
         .iter()
         .filter(|r| {
             r.m.gates
                 .iter()
                 .any(|g| !g.holds(form, bars, hp, max_hp, mp))
+                || (!r.m.items.is_empty() && !r.m.items.iter().any(wearing))
         })
         .map(|r| r.m.record)
         .collect();
+    // (A rebuilt player starts with none: they are given again.)
+    let sequenced = moves.iter().filter(|r| r.m.sequence.is_some()).count();
+    if game.sora.player.sequences.len() != sequenced {
+        game.sora.player.sequences = moves.iter().filter_map(|r| r.m.sequence.clone()).collect();
+    }
     if blocked != game.sora.player.blocked_records {
         let tick = game.tick;
         game.event(
@@ -918,6 +945,23 @@ pub fn push(game: &mut Game) {
     // (Pulls a held tick left untaken are not carried over.)
     game.move_runner.pulls.clear();
     let mut log = Vec::new();
+    // Mythril Studio's Reload changes: the recipes read again, and the
+    // moves with them; what could not be taken waits for a restart.
+    if crate::mods::reload_asked(game.tick) {
+        let tick = game.tick;
+        log.push(match crate::mods::reload_created() {
+            Ok(r) => {
+                game.move_runner.reset();
+                let kept: Vec<serde_json::Value> = r
+                    .kept
+                    .iter()
+                    .map(|(name, why)| serde_json::json!({"move":name,"why":why}))
+                    .collect();
+                serde_json::json!({"event":"moves_reloaded","tick":tick,"taken":r.taken,"kept":kept})
+            }
+            Err(why) => serde_json::json!({"event":"moves_reloaded","tick":tick,"error":why}),
+        });
+    }
     game.move_runner.load(&mut log);
     for l in log {
         game.event(l);

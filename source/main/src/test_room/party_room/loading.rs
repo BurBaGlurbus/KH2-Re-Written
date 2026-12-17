@@ -352,6 +352,11 @@ pub struct PartyKind {
     /// their p3 gate compares with (FUN_14040dd70 case 8).
     pub body_bank_bytes: Option<Vec<u8>>,
     pub body_bank: Option<u16>,
+    /// The member's battle voice bank (`voice/us/battle/<world>0_<name>`),
+    /// read with a member that joins or takes a leaver's place in the
+    /// field; registered with the room's banks into `voices`
+    /// (`weapons::take_sounds`).
+    pub voice_bank_bytes: Option<Vec<u8>>,
     /// The body's ATTACK shapes (collision type 6): group, radius.
     pub body_attacks: Vec<(u8, f32)>,
     /// The personality (records, follow distances, voice name) and the
@@ -1470,6 +1475,7 @@ pub fn load(
         weapon_bank: None,
         body_bank_bytes,
         body_bank: None,
+        voice_bank_bytes: None,
         member,
         jump_max,
         body_attacks,
@@ -1534,7 +1540,12 @@ pub fn keep_reserve(game: &mut Game, objects: &[u16], world: u8) {
         return;
     };
     let row = game_save::world_party(&game.save.party_table, world);
-    let want = game_save::party_type(row[3]);
+    let mut want = game_save::party_type(row[3]);
+    // A reserve a code mod brought into the field (`party_manage`) keeps no
+    // record beside it.
+    if crate::mods::code::party_managed() && in_field(game, &src, objects, want) {
+        want = 0x12;
+    }
     let held = game
         .party_state
         .reserve
@@ -1562,22 +1573,35 @@ pub fn keep_reserve(game: &mut Game, objects: &[u16], world: u8) {
 /// (FUN_1403e90e0). The newcomer takes the leaver's list index, so its follow
 /// angle and gauge; `swap_weapons` finishes it.
 pub fn start_replace(game: &mut Game, i: usize, new: Reserve) {
+    if i >= game.party.len() {
+        return;
+    }
+    let Some((item, handle)) = load_member(game, &new) else {
+        return;
+    };
+    let m = &mut game.party[i];
+    m.rebody = true;
+    m.replacing = Some(new);
+    m.reload = Some((item, handle));
+}
+
+/// A member's kind loading on a thread: its weapon item and the thread.
+pub type MemberLoad = (u16, std::thread::JoinHandle<Result<PartyKind, String>>);
+
+/// The load `start_replace` and `start_join` run for `new` (its body, its
+/// equipped weapon, its limit motions), on a thread with its own library.
+fn load_member(game: &Game, new: &Reserve) -> Option<MemberLoad> {
     let (Some(src), limits) = (
         game.party_state.party_reload.clone(),
         game.limits.party_limits.clone(),
     ) else {
-        return;
+        return None;
     };
-    let Some(entry) = src
+    let entry = src
         .objects
         .iter()
-        .find(|o| o.object_id == u32::from(new.object))
-    else {
-        return;
-    };
-    let Some(member) = party_roster::by_character(new.character) else {
-        return;
-    };
+        .find(|o| o.object_id == u32::from(new.object))?;
+    let member = party_roster::by_character(new.character)?;
     let name: &'static str = Box::leak(
         String::from_utf8_lossy(&entry.model_name)
             .into_owned()
@@ -1587,12 +1611,27 @@ pub fn start_replace(game: &mut Game, i: usize, new: Reserve) {
     let weapon = (item != 0)
         .then(|| weapon_object(&src, name, item))
         .flatten();
-    let Some(m) = game.party.get_mut(i) else {
-        return;
-    };
+    // Its battle voices: this world's, else its home world's (as the room's
+    // load reads them, `finish_party_load`).
+    let world = game
+        .save
+        .world
+        // (A made world has the voices of the world its recipe names for
+        // them.)
+        .and_then(|w| {
+            ::area::progress::world_code(data::worlds::asset(w, data::worlds::Asset::Voices))
+        })
+        .unwrap_or("tt");
+    let voice_paths = [
+        format!("voice/us/battle/{world}0_{}.win32.scd", member.voice),
+        format!(
+            "voice/us/battle/{}0_{}.win32.scd",
+            member.home, member.voice
+        ),
+    ];
     let handle = std::thread::spawn(move || {
         let mut library = Library::open(&src.source).map_err(|e| e.to_string())?;
-        load(
+        let mut kind = load(
             &src.source,
             &mut library,
             &src.system,
@@ -1604,11 +1643,44 @@ pub fn start_replace(game: &mut Game, i: usize, new: Reserve) {
             limits.motions(member.character),
             weapon.as_deref(),
         )
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        kind.voice_bank_bytes = voice_paths.iter().find_map(|p| library.read(p).ok());
+        Ok(kind)
     });
-    m.rebody = true;
-    m.replacing = Some(new);
-    m.reload = Some((item, handle));
+    Some((item, handle))
+}
+
+/// A member joining the party as one of its own (a code mod's
+/// `party_join`): its record and its kind loading. `swap_weapons` adds it
+/// once loaded.
+pub struct Joining {
+    pub new: Reserve,
+    pub load: MemberLoad,
+}
+
+/// `new` joins the party as a member of its own (a third beside Donald and
+/// Goofy), loading on a thread as a replacement does. [rewrite design: a
+/// code mod's `party_join`; the original has two members in the field]
+fn start_join(game: &mut Game, new: Reserve) {
+    let tick = game.tick;
+    let character = new.character;
+    match load_member(game, &new) {
+        Some(load) => {
+            game.party_state.joining = Some(Joining { new, load });
+            game.event(
+                serde_json::json!({"event":"party_join_start","tick":tick,"character":character}),
+            );
+        }
+        None => {
+            game.party_state.mod_events.push((
+                code_mods::frame::event::PARTY_JOINED,
+                i32::from(character),
+                -1,
+            ));
+            game.event(serde_json::json!({"event":"party_join_error","tick":tick,
+                "character":character,"error":"no member or object to load"}));
+        }
+    }
 }
 
 /// `--party-notice <row hex>:<mode>`: the row before the event, and its mode.
@@ -1698,8 +1770,10 @@ pub fn notice_texts(
 /// A member the row holds as active, and a field member it doesn't, make a
 /// replacement (the row starting empty changes nothing). `KH2RW_PARTY` picks
 /// the party by hand.
+/// A code mod managing the party (`party_manage`) decides instead.
 pub fn keep_actors(game: &mut Game, objects: &[u16], world: u8) {
-    if visual::env::is_set("KH2RW_PARTY")
+    if crate::mods::code::party_managed()
+        || visual::env::is_set("KH2RW_PARTY")
         || game.party_state.party_reload.is_none()
         || game.party.iter().any(|m| m.reload.is_some() || m.stored)
         || game
@@ -1754,10 +1828,194 @@ pub fn keep_actors(game: &mut Game, objects: &[u16], world: u8) {
     start_replace(game, i, new);
 }
 
+/// The character of member type `t`'s object in this place, if it has one.
+fn object_character(src: &ReloadSource, objects: &[u16], t: u8) -> Option<u8> {
+    let o = *objects.get(t as usize)?;
+    if o == 0 {
+        return None;
+    }
+    src.objects
+        .iter()
+        .find(|e| e.object_id == u32::from(o))
+        .map(|e| e.character as u8)
+}
+
+/// Member `character` is the place's member of type `t`: the same character
+/// as its object (a guest is this world's guest), else the same type.
+fn fits(src: &ReloadSource, objects: &[u16], character: u8, t: u8) -> bool {
+    match object_character(src, objects, t) {
+        Some(c) => c == character,
+        None => game_save::character_type(character) == t,
+    }
+}
+
+/// Member type `t` of this place stands in the field, comes back from a
+/// replacement, or is joining.
+fn in_field(game: &Game, src: &ReloadSource, objects: &[u16], t: u8) -> bool {
+    game.party
+        .iter()
+        .filter(|m| !m.away)
+        .map(|m| {
+            m.replacing
+                .as_ref()
+                .map_or(m.kind.character, |r| r.character)
+        })
+        .chain(game.party_state.joining.as_ref().map(|j| j.new.character))
+        .any(|c| fits(src, objects, c, t))
+}
+
+/// The party as the code mods read it (`party` group, host API 1.4): the
+/// members, the world's row and the place's party objects. [rewrite
+/// design: the original has no mods]
+pub fn mod_view(
+    game: &Game,
+    members: &crate::area::Members,
+    world: u8,
+) -> code_mods::frame::PartyView {
+    use code_mods::frame::{PartyMember, PartyView, party_flag};
+    let changing = game.party_state.change_in.map(|c| c.member);
+    let src = game.party_state.party_reload.as_ref();
+    let object_of = |name: &str| {
+        src.and_then(|s| s.objects.iter().find(|e| e.model_name == name.as_bytes()))
+            .map_or(0, |e| e.object_id as u16)
+    };
+    let party = game
+        .party
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let mut flags = 0;
+            if m.away {
+                flags |= party_flag::OUT;
+            } else if m.stored {
+                flags |= party_flag::HELD;
+            }
+            if m.reload.is_some() || m.replacing.is_some() || changing == Some(i) {
+                flags |= party_flag::BUSY;
+            }
+            if m.hp <= 0 || m.down() {
+                flags |= party_flag::DOWN;
+            }
+            PartyMember {
+                character: m.kind.character,
+                object: object_of(m.kind.name),
+                hp: m.hp,
+                max_hp: m.max_hp,
+                mp: m.mp.cur,
+                max_mp: m.mp.max,
+                flags,
+                position: m.follower.position,
+                yaw: m.follower.yaw,
+            }
+        })
+        .collect();
+    let row_set = game
+        .save
+        .party_table
+        .get(world as usize)
+        .is_some_and(|r| *r != [0; 4]);
+    let characters = game
+        .party_state
+        .party_reload
+        .as_ref()
+        .map(|src| {
+            let mut seen: Vec<(u16, u8)> = Vec::new();
+            for &o in members.objects.iter().chain(&members.friends) {
+                if o != 0
+                    && !seen.iter().any(|s| s.0 == o)
+                    && let Some(e) = src.objects.iter().find(|e| e.object_id == u32::from(o))
+                    && party_roster::by_character(e.character as u8).is_some()
+                {
+                    seen.push((o, e.character as u8));
+                }
+            }
+            seen
+        })
+        .unwrap_or_default();
+    PartyView {
+        members: party,
+        row: game_save::world_party(&game.save.party_table, world),
+        row_set,
+        place: members.objects.clone(),
+        friends: members.friends.clone(),
+        characters,
+    }
+}
+
+/// The party changes code mods asked for, in order, as far as they can run
+/// now: a join waits for the one loading, a removal and the members' loads, a
+/// member sent out waits for the change fading. [rewrite design]
+pub fn apply_mod_ops(game: &mut Game) {
+    use code_mods::frame::{PartyOp, event};
+    let tick = game.tick;
+    while let Some(&op) = game.party_state.mod_ops.front() {
+        let index = |game: &Game, c: u8| game.party.iter().position(|m| m.kind.character == c);
+        match op {
+            PartyOp::Join(object) => {
+                let busy = game.party_state.joining.is_some()
+                    || !game.party_state.removing.is_empty()
+                    || game
+                        .party
+                        .iter()
+                        .any(|m| m.reload.is_some() || m.replacing.is_some());
+                if busy {
+                    return;
+                }
+                let new = game
+                    .party_state
+                    .party_reload
+                    .clone()
+                    .and_then(|src| make_reserve(&src, &game.save.base, object))
+                    .filter(|_| game.party.len() < code_mods::frame::PARTY_MAX);
+                match new {
+                    Some(new) => start_join(game, new),
+                    None => game
+                        .party_state
+                        .mod_events
+                        .push((event::PARTY_JOINED, -1, -1)),
+                }
+            }
+            PartyOp::Remove(c) => {
+                if !game.party_state.removing.contains(&c) {
+                    game.party_state.removing.push(c);
+                }
+            }
+            PartyOp::Out(c, true) => {
+                let Some(i) = index(game, c) else {
+                    game.party_state.mod_ops.pop_front();
+                    continue;
+                };
+                if !game.party[i].away {
+                    if game.party_state.change_in.is_some() {
+                        return;
+                    }
+                    super::super::party_change::send_out(game, i, tick);
+                }
+            }
+            PartyOp::Out(c, false) => {
+                if let Some(i) = index(game, c)
+                    && game.party[i].away
+                    && game.party_state.change_in.is_none_or(|ch| ch.member != i)
+                {
+                    let sora = game.sora.player.position;
+                    let (mut seed, mut sector) = (tick as u32 | 1, i as u8);
+                    let (at, yaw) =
+                        player::forms::return_spot(&game.world, sora, &mut seed, &mut sector);
+                    super::super::party_change::come_back(game, i, at, yaw);
+                }
+            }
+            PartyOp::Call(c) => super::super::party_change::call_out(game, c),
+        }
+        game.party_state.mod_ops.pop_front();
+        game.event(serde_json::json!({"event":"party_mod_op","tick":tick,
+            "op":format!("{op:?}")}));
+    }
+}
+
 /// FUN_1403c2fc0: the newcomer stands where the leaver stood when the line to
 /// Sora is clear (both 100 up), else 200 to 300 from him; and faces him. Its
 /// numbers follow its record.
-pub(super) fn finish_replace(game: &mut Game, i: usize) {
+pub(crate) fn finish_replace(game: &mut Game, i: usize) {
     let sora = game.sora.player.position;
     let Some(m) = game.party.get(i) else { return };
     let at = m.follower.position;

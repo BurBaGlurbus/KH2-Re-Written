@@ -162,6 +162,77 @@ pub struct State<'a> {
     /// Records the rewrite holds back this tick (a created attack whose
     /// conditions beyond the record's own do not hold). [rewrite design]
     pub blocked: &'a [u8],
+    /// Created attacks' places in a combo, and the records played so far
+    /// in the combo under way, oldest first. [rewrite design]
+    pub sequences: &'a [Sequence],
+    pub history: &'a [u8],
+}
+
+/// A created attack's place in a combo (its recipe's Master Attack
+/// Sequence, switched on): the records it may or may not come right after,
+/// those its combo must or must not already hold, whether it may start a
+/// combo, the finisher steps it plays at and the abilities that hold it
+/// back. Nothing set is the game's own rules. Once it names attacks to
+/// follow or to share a combo with ([`Sequence::places`]), it takes over
+/// from the game's: where it holds, the attack plays ahead of every other
+/// record, whatever the combo's length and the target's distance. Its
+/// ability, ground or air, and the rewrite's gates always apply
+/// (`allowed`, `select`). [rewrite design]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sequence {
+    /// The created attack's record.
+    pub record: u8,
+    pub opens: bool,
+    /// Empty: after any.
+    pub after: Vec<u8>,
+    pub not_after: Vec<u8>,
+    /// Empty: in any combo.
+    pub with: Vec<u8>,
+    pub not_with: Vec<u8>,
+    /// The finisher steps it plays at, as [`Combo::finish`] counts them
+    /// (1 the combo's finisher, 2 the first Finishing Plus's, ...); empty:
+    /// any.
+    pub finish: Vec<u8>,
+    /// Ability bits that hold it back while the battler has one.
+    pub conflicts: Vec<u16>,
+}
+
+impl Sequence {
+    /// It names attacks to follow or to share a combo with: it places the
+    /// attack itself, in place of the game's combo rules.
+    pub fn places(&self) -> bool {
+        !self.after.is_empty() || !self.with.is_empty()
+    }
+
+    /// Whether record `r` may play now with the combo count `c` (as the
+    /// press made it): a count back at its first step is a new combo, so
+    /// nothing came before it.
+    pub fn holds(&self, r: &Record, s: &State, c: Combo) -> bool {
+        let earlier: &[u8] = if c.step <= 1 { &[] } else { s.history };
+        let last = earlier.last();
+        if earlier.is_empty() && !self.opens {
+            return false;
+        }
+        if !self.after.is_empty() && !last.is_some_and(|p| self.after.contains(p)) {
+            return false;
+        }
+        if last.is_some_and(|p| self.not_after.contains(p)) {
+            return false;
+        }
+        if !self.with.is_empty() && !earlier.iter().any(|p| self.with.contains(p)) {
+            return false;
+        }
+        if earlier.iter().any(|p| self.not_with.contains(p)) {
+            return false;
+        }
+        if r.flags & flag::FINISHER != 0
+            && !self.finish.is_empty()
+            && !self.finish.contains(&c.finish)
+        {
+            return false;
+        }
+        !self.conflicts.iter().any(|&b| s.abilities.has(b))
+    }
 }
 
 impl State<'_> {
@@ -213,6 +284,16 @@ pub fn allowed(r: &Record, s: &State, c: Combo) -> bool {
     }
     if s.airborne != r.air() {
         return false;
+    }
+    // [rewrite design] A Master Attack Sequence: its own rules, and, once
+    // it places the attack itself, in place of the combo gates.
+    if let Some(q) = s.sequences.iter().find(|q| q.record == r.id) {
+        if !q.holds(r, s, c) {
+            return false;
+        }
+        if q.places() {
+            return true;
+        }
     }
     if r.flags & flag::FINISHER == 0 {
         !limit_reached(s, c)
@@ -358,6 +439,13 @@ pub fn select(
     scene: &Scene,
     probe_blocked: bool,
 ) -> Option<usize> {
+    // [rewrite design] An attack whose Master Attack Sequence places it
+    // and holds plays first, wherever the target is.
+    if let Some(i) = records.iter().position(|r| {
+        s.sequences.iter().any(|q| q.record == r.id && q.places()) && allowed(r, s, c)
+    }) {
+        return Some(i);
+    }
     let mut marks = vec![false; records.len()];
     // The facing used for the angle bands: toward the target when there is
     // one, else the battler's own facing.
@@ -417,4 +505,124 @@ pub fn select(
     let i = find(records, if s.airborne { 9 } else { 5 })?;
     marks[i] = true;
     pick(records, &marks, scene.current_motion)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A created attack's sequence: one that may only come right after
+    /// record 5 never starts a combo, and a finisher of the first Finishing
+    /// Plus plays only at that step. [rewrite design]
+    #[test]
+    fn a_sequence_asks_what_came_before_and_the_finisher_step() {
+        let abilities = Abilities::default();
+        let after_five = Sequence {
+            record: 40,
+            opens: true,
+            after: vec![5],
+            not_after: Vec::new(),
+            with: Vec::new(),
+            not_with: vec![7],
+            finish: Vec::new(),
+            conflicts: Vec::new(),
+        };
+        let plus_one = Sequence {
+            record: 41,
+            after: Vec::new(),
+            not_with: Vec::new(),
+            finish: vec![2],
+            ..after_five.clone()
+        };
+        let state = |history: &'static [u8]| State {
+            abilities: &abilities,
+            airborne: false,
+            mp_charging: false,
+            combo_window: true,
+            finisher_window: false,
+            actionable: true,
+            blocked: &[],
+            sequences: &[],
+            history,
+        };
+        let swing = Record {
+            id: 40,
+            motion: 1,
+            ..Record::default()
+        };
+        let start = Combo { step: 1, finish: 1 };
+        let second = Combo { step: 2, finish: 1 };
+        assert!(!after_five.holds(&swing, &state(&[5]), start));
+        assert!(after_five.holds(&swing, &state(&[5]), second));
+        assert!(!after_five.holds(&swing, &state(&[6]), second));
+        assert!(!after_five.holds(&swing, &state(&[7, 5]), second));
+        let finisher = Record {
+            id: 41,
+            motion: 2,
+            flags: flag::FINISHER,
+            ..Record::default()
+        };
+        assert!(!plus_one.holds(&finisher, &state(&[5, 5, 5]), Combo { step: 3, finish: 1 }));
+        assert!(plus_one.holds(
+            &finisher,
+            &state(&[5, 5, 5, 41]),
+            Combo { step: 4, finish: 2 }
+        ));
+        // Switched on, it takes over: right after record 5 it is chosen
+        // ahead of the game's attack that is always considered, with no
+        // target in its distance band.
+        let records = [
+            Record {
+                id: 5,
+                kind: kind::ALWAYS,
+                motion: 10,
+                ..Record::default()
+            },
+            Record {
+                kind: kind::TARGET,
+                near: 1000.,
+                far: 2000.,
+                ..swing
+            },
+        ];
+        let on = [after_five];
+        let with_on = |history: &'static [u8]| State {
+            sequences: &on,
+            ..state(history)
+        };
+        let scene = Scene {
+            origin: [0.; 3],
+            facing: [0., 1.],
+            target: None,
+            others: &[],
+            jump_height: 0.,
+            current_motion: 0,
+        };
+        assert_eq!(
+            select(&records, &with_on(&[5]), second, &scene, false),
+            Some(1)
+        );
+        assert_eq!(
+            select(&records, &with_on(&[6]), second, &scene, false),
+            Some(0)
+        );
+        // Nothing set is the game's own rules: out of its band, the game's
+        // attack plays; past the combo's limit, a combo hit does not.
+        let plain = [Sequence {
+            after: Vec::new(),
+            not_with: Vec::new(),
+            ..on[0].clone()
+        }];
+        let game = |history: &'static [u8]| State {
+            sequences: &plain,
+            ..state(history)
+        };
+        assert_eq!(
+            select(&records, &game(&[5]), second, &scene, false),
+            Some(0)
+        );
+        let past = Combo { step: 4, finish: 2 };
+        assert!(!allowed(&records[1], &game(&[5]), past));
+        assert!(allowed(&records[1], &with_on(&[5]), past));
+    }
 }

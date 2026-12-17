@@ -8,9 +8,11 @@
 
 use crate::frame::{self, CameraOverride, HudDraw, SoundOp, TextureOp, Vertex};
 use crate::spec::Group;
+#[cfg(feature = "runtime")]
 use crate::{ERR_ARG, ERR_IO, ERR_LIMIT, ERR_MISSING, ERR_NONE, Host};
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
+#[cfg(feature = "runtime")]
 use wasmtime::{Caller, Linker, Memory, Result, bail};
 
 /// Every function and the group it belongs to.
@@ -130,6 +132,28 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("enemy_kind_count", Group::Spawn),
     ("enemy_kind_name", Group::Spawn),
     ("enemy_spawn", Group::Spawn),
+    ("party_manage", Group::Party),
+    ("party_count", Group::Party),
+    ("party_member", Group::Party),
+    ("party_row", Group::Party),
+    ("party_place", Group::Party),
+    ("party_place_friends", Group::Party),
+    ("party_object_character", Group::Party),
+    ("party_join", Group::Party),
+    ("party_remove", Group::Party),
+    ("party_out", Group::Party),
+    ("party_call", Group::Party),
+    ("model_pose", Group::Models),
+    ("net_open", Group::Net),
+    ("net_close", Group::Net),
+    ("net_port", Group::Net),
+    ("net_send", Group::Net),
+    ("net_recv", Group::Net),
+    ("net_local_ip", Group::Net),
+    ("title_continue", Group::Session),
+    ("travel", Group::Session),
+    ("travel_world_map", Group::Session),
+    ("debug_menu_allow", Group::Session),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -142,6 +166,7 @@ pub const DRIVE_BARS: i32 = 9;
 pub const ABILITY_SLOTS: usize = frame::ABILITY_SLOTS;
 
 /// A change to the game's progress, accepted while the field runs.
+#[cfg(feature = "runtime")]
 fn save_op(c: &mut C<'_>, op: frame::SaveOp) -> i32 {
     let h = c.data_mut();
     let running = h.snapshot.field & frame::field::RUNNING != 0;
@@ -155,6 +180,7 @@ fn save_op(c: &mut C<'_>, op: frame::SaveOp) -> i32 {
     0
 }
 
+#[cfg(feature = "runtime")]
 fn link_save(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
     let m = "kh2";
     linker.func_wrap(m, "munny", |c: C<'_>| {
@@ -271,6 +297,7 @@ fn link_save(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
 }
 
 /// `count` mesh vertices from the mod's memory; None when one is not finite.
+#[cfg(feature = "runtime")]
 fn mesh_vertices(
     c: &mut C<'_>,
     ptr: i32,
@@ -342,6 +369,28 @@ pub const ADDED: &[(&str, u32)] = &[
     ("enemy_kind_count", 3),
     ("enemy_kind_name", 3),
     ("enemy_spawn", 3),
+    ("party_manage", 4),
+    ("party_count", 4),
+    ("party_member", 4),
+    ("party_row", 4),
+    ("party_place", 4),
+    ("party_place_friends", 4),
+    ("party_object_character", 4),
+    ("party_join", 4),
+    ("party_remove", 4),
+    ("party_out", 4),
+    ("party_call", 4),
+    ("model_pose", 6),
+    ("net_open", 6),
+    ("net_close", 6),
+    ("net_port", 6),
+    ("net_send", 6),
+    ("net_recv", 6),
+    ("net_local_ip", 6),
+    ("title_continue", 6),
+    ("travel", 6),
+    ("travel_world_map", 6),
+    ("debug_menu_allow", 6),
 ];
 
 /// The game's own sounds a mod may play by name (`sound_game`): the system
@@ -429,6 +478,7 @@ pub const MESH_VERTEX: usize = 36;
 pub const SETTING_ADDR: usize = 2 * crate::settings::ID_LEN + 1;
 
 /// A settings call's `"<page>.<option>"`; None when it cannot be one.
+#[cfg(feature = "runtime")]
 fn read_setting_addr(c: &mut C<'_>, ptr: i32, len: i32) -> Result<Option<String>> {
     if !(3..=SETTING_ADDR as i32).contains(&len) {
         return Ok(None);
@@ -447,6 +497,7 @@ fn model_name(bytes: &[u8]) -> Option<String> {
     .then(|| String::from_utf8_lossy(bytes).into_owned())
 }
 
+#[cfg(feature = "runtime")]
 fn read_model_name(c: &mut C<'_>, ptr: i32, len: i32, what: &str) -> Result<Option<String>> {
     if !(1..=MODEL_NAME as i32).contains(&len) {
         return Ok(None);
@@ -455,8 +506,10 @@ fn read_model_name(c: &mut C<'_>, ptr: i32, len: i32, what: &str) -> Result<Opti
     Ok(model_name(&bytes))
 }
 
+#[cfg(feature = "runtime")]
 type C<'a> = Caller<'a, Host>;
 
+#[cfg(feature = "runtime")]
 fn memory(c: &mut C<'_>) -> Result<Memory> {
     match c.get_export("memory").and_then(|e| e.into_memory()) {
         Some(m) => Ok(m),
@@ -464,6 +517,7 @@ fn memory(c: &mut C<'_>) -> Result<Memory> {
     }
 }
 
+#[cfg(feature = "runtime")]
 fn span(ptr: i32, len: i32, size: usize, what: &str) -> Result<std::ops::Range<usize>> {
     let (p, l) = (ptr as u32 as usize, len as u32 as usize);
     if len < 0 || p.checked_add(l).is_none_or(|end| end > size) {
@@ -472,12 +526,14 @@ fn span(ptr: i32, len: i32, size: usize, what: &str) -> Result<std::ops::Range<u
     Ok(p..p + l)
 }
 
+#[cfg(feature = "runtime")]
 fn read_bytes(c: &mut C<'_>, ptr: i32, len: i32, what: &str) -> Result<Vec<u8>> {
     let m = memory(c)?;
     let data = m.data(&*c);
     Ok(data[span(ptr, len, data.len(), what)?].to_vec())
 }
 
+#[cfg(feature = "runtime")]
 fn read_str(c: &mut C<'_>, ptr: i32, len: i32, what: &str) -> Result<String> {
     let bytes = read_bytes(c, ptr, len, what)?;
     match String::from_utf8(bytes) {
@@ -486,6 +542,7 @@ fn read_str(c: &mut C<'_>, ptr: i32, len: i32, what: &str) -> Result<String> {
     }
 }
 
+#[cfg(feature = "runtime")]
 fn write_bytes(c: &mut C<'_>, ptr: i32, bytes: &[u8], what: &str) -> Result<()> {
     let m = memory(c)?;
     let data = m.data_mut(&mut *c);
@@ -498,6 +555,7 @@ fn f32s(values: &[f32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
+#[cfg(feature = "runtime")]
 fn write_f32s(c: &mut C<'_>, ptr: i32, values: &[f32], what: &str) -> Result<()> {
     write_bytes(c, ptr, &f32s(values), what)
 }
@@ -511,6 +569,7 @@ fn flag(b: bool) -> i32 {
 }
 
 /// A slice of matrices out to the mod: how many were written.
+#[cfg(feature = "runtime")]
 fn write_mats(
     c: &mut C<'_>,
     out: i32,
@@ -529,6 +588,7 @@ fn write_mats(
     Ok((to - from) as i32)
 }
 
+#[cfg(feature = "runtime")]
 pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     let m = "kh2";
     // Core.
@@ -1562,6 +1622,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                 matrix,
                 motion: None,
                 lit: false,
+                bones: None,
             });
             Ok(0)
         },
@@ -1602,6 +1663,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                     looped: flags & MODEL_LOOP != 0,
                 }),
                 lit: flags & MODEL_LIT != 0,
+                bones: None,
             });
             Ok(0)
         },
@@ -1827,6 +1889,8 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
             Ok(0)
         },
     )?;
+    party(linker, m)?;
+    session_net(linker, m)?;
     // Settings: the values the player chose in the camp menu (the shared
     // values, so a change shows on the mod's next tick).
     linker.func_wrap(
@@ -1856,5 +1920,337 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
             Ok(text.len() as i32)
         },
     )?;
+    Ok(())
+}
+
+/// Bytes `party_member` writes: character, object, HP, maximum HP, MP,
+/// maximum MP, flags (i32 each), position (3 f32) and yaw (f32).
+pub const PARTY_MEMBER_BYTES: usize = 44;
+/// Changes to the party a mod may ask for in one tick.
+const PARTY_OPS: usize = 16;
+
+/// The party (`party`, host API 1.4): who stands beside Sora, the world's
+/// row and the place's party objects; joining, leaving, sending out and
+/// calling back. The game carries the changes out on the field's tick.
+#[cfg(feature = "runtime")]
+fn party(linker: &mut Linker<Host>, m: &str) -> Result<()> {
+    // Held until changed: the mod decides who stands in the field.
+    linker.func_wrap(m, "party_manage", |mut c: C<'_>, on: i32| {
+        c.data_mut().req.party_manage = on != 0;
+    })?;
+    linker.func_wrap(m, "party_count", |c: C<'_>| {
+        c.data()
+            .snapshot
+            .party
+            .as_ref()
+            .map_or(ERR_NONE, |p| p.members.len() as i32)
+    })?;
+    linker.func_wrap(
+        m,
+        "party_member",
+        |mut c: C<'_>, index: i32, out: i32| -> Result<i32> {
+            let member = {
+                let Some(p) = c.data().snapshot.party.as_ref() else {
+                    return Ok(ERR_NONE);
+                };
+                let Some(v) = usize::try_from(index).ok().and_then(|i| p.members.get(i)) else {
+                    return Ok(ERR_ARG);
+                };
+                *v
+            };
+            let mut b = Vec::with_capacity(PARTY_MEMBER_BYTES);
+            for v in [
+                i32::from(member.character),
+                i32::from(member.object),
+                member.hp,
+                member.max_hp,
+                member.mp,
+                member.max_mp,
+                member.flags as i32,
+            ] {
+                b.extend(v.to_le_bytes());
+            }
+            for f in member.position.iter().chain([&member.yaw]) {
+                b.extend(f.to_le_bytes());
+            }
+            write_bytes(&mut c, out, &b, "party_member")?;
+            Ok(1)
+        },
+    )?;
+    linker.func_wrap(m, "party_row", |mut c: C<'_>, out: i32| -> Result<i32> {
+        let Some((row, set)) = c.data().snapshot.party.as_ref().map(|p| (p.row, p.row_set)) else {
+            return Ok(ERR_NONE);
+        };
+        let b: Vec<u8> = row
+            .iter()
+            .flat_map(|&v| i32::from(v).to_le_bytes())
+            .collect();
+        write_bytes(&mut c, out, &b, "party_row")?;
+        Ok(set as i32)
+    })?;
+    linker.func_wrap(m, "party_place", |c: C<'_>, kind: i32| {
+        let Some(p) = c.data().snapshot.party.as_ref() else {
+            return ERR_NONE;
+        };
+        usize::try_from(kind)
+            .ok()
+            .map_or(ERR_ARG, |t| p.place.get(t).map_or(0, |&o| i32::from(o)))
+    })?;
+    linker.func_wrap(
+        m,
+        "party_place_friends",
+        |mut c: C<'_>, out: i32, cap: i32| -> Result<i32> {
+            let Some(friends) = c.data().snapshot.party.as_ref().map(|p| p.friends.clone()) else {
+                return Ok(ERR_NONE);
+            };
+            let n = friends.len().min(cap.max(0) as usize);
+            let b: Vec<u8> = friends[..n]
+                .iter()
+                .flat_map(|&o| i32::from(o).to_le_bytes())
+                .collect();
+            write_bytes(&mut c, out, &b, "party_place_friends")?;
+            Ok(friends.len() as i32)
+        },
+    )?;
+    linker.func_wrap(m, "party_object_character", |c: C<'_>, object: i32| {
+        let Some(p) = c.data().snapshot.party.as_ref() else {
+            return ERR_NONE;
+        };
+        p.characters
+            .iter()
+            .find(|(o, _)| i32::from(*o) == object)
+            .map_or(ERR_ARG, |&(_, ch)| i32::from(ch))
+    })?;
+    linker.func_wrap(m, "party_join", |mut c: C<'_>, object: i32| {
+        let h = c.data_mut();
+        let Some(p) = h.snapshot.party.as_ref() else {
+            return ERR_NONE;
+        };
+        let Some(&(object, _)) = p.characters.iter().find(|(o, _)| i32::from(*o) == object) else {
+            return ERR_ARG;
+        };
+        let asked = h
+            .req
+            .party
+            .iter()
+            .filter(|op| matches!(op, frame::PartyOp::Join(_)))
+            .count();
+        if p.members.len() + asked >= frame::PARTY_MAX {
+            return ERR_LIMIT;
+        }
+        party_op(h, frame::PartyOp::Join(object))
+    })?;
+    linker.func_wrap(m, "party_remove", |mut c: C<'_>, character: i32| {
+        let h = c.data_mut();
+        match member_character(h, character) {
+            Some(ch) => party_op(h, frame::PartyOp::Remove(ch)),
+            None => ERR_ARG,
+        }
+    })?;
+    linker.func_wrap(m, "party_call", |mut c: C<'_>, character: i32| {
+        let h = c.data_mut();
+        match member_character(h, character) {
+            Some(ch) => party_op(h, frame::PartyOp::Call(ch)),
+            None => ERR_ARG,
+        }
+    })?;
+    linker.func_wrap(m, "party_out", |mut c: C<'_>, character: i32, out: i32| {
+        let h = c.data_mut();
+        let Some(character) = member_character(h, character) else {
+            return ERR_ARG;
+        };
+        party_op(h, frame::PartyOp::Out(character, out != 0))
+    })?;
+    Ok(())
+}
+
+/// `character` when it is a member of the party (ERR: None).
+#[cfg(feature = "runtime")]
+fn member_character(h: &Host, character: i32) -> Option<u8> {
+    let p = h.snapshot.party.as_ref()?;
+    let ch = u8::try_from(character).ok()?;
+    p.members.iter().any(|m| m.character == ch).then_some(ch)
+}
+
+/// Queues a party change while the field runs.
+#[cfg(feature = "runtime")]
+fn party_op(h: &mut Host, op: frame::PartyOp) -> i32 {
+    let running = h.snapshot.field & frame::field::RUNNING != 0;
+    if h.snapshot.party.is_none() || !running {
+        return ERR_NONE;
+    }
+    if h.req.party.len() >= PARTY_OPS {
+        return ERR_LIMIT;
+    }
+    h.req.party.push(op);
+    0
+}
+
+/// The most bones `model_pose` takes.
+pub const POSE_BONES: usize = 512;
+
+/// Host API 1.6: a model in a pose the mod gives, the LAN (`net`) and the
+/// session asks (`session`). [rewrite design: the original has no mods]
+#[cfg(feature = "runtime")]
+fn session_net(linker: &mut Linker<Host>, m: &str) -> Result<()> {
+    use crate::net;
+    use crate::session::{self, Travel};
+    linker.func_wrap(
+        m,
+        "model_pose",
+        |mut c: C<'_>,
+         ptr: i32,
+         len: i32,
+         matrix: i32,
+         bones: i32,
+         count: i32,
+         flags: i32|
+         -> Result<i32> {
+            let Some(name) = read_model_name(&mut c, ptr, len, "model_pose")? else {
+                return Ok(ERR_ARG);
+            };
+            let b = read_bytes(&mut c, matrix, 64, "model_pose")?;
+            let matrix: [f32; 16] = std::array::from_fn(|i| f32_at(&b, i * 4));
+            let Some(n) = usize::try_from(count)
+                .ok()
+                .filter(|n| (1..=POSE_BONES).contains(n))
+            else {
+                return Ok(ERR_ARG);
+            };
+            let b = read_bytes(&mut c, bones, (n * 64) as i32, "model_pose")?;
+            let pose: Vec<[f32; 16]> = (0..n)
+                .map(|k| std::array::from_fn(|i| f32_at(&b, k * 64 + i * 4)))
+                .collect();
+            if matrix
+                .iter()
+                .chain(pose.iter().flatten())
+                .any(|v| !v.is_finite())
+                || flags & !MODEL_LIT != 0
+            {
+                return Ok(ERR_ARG);
+            }
+            let req = &mut c.data_mut().req;
+            if req.models.len() >= MODELS {
+                return Ok(ERR_LIMIT);
+            }
+            req.models.push(frame::ModelDraw {
+                name,
+                matrix,
+                motion: None,
+                lit: flags & MODEL_LIT != 0,
+                bones: Some(Arc::new(pose)),
+            });
+            Ok(0)
+        },
+    )?;
+    // The LAN.
+    linker.func_wrap(m, "net_open", |mut c: C<'_>, port: i32| {
+        let Ok(port) = u16::try_from(port) else {
+            return ERR_ARG;
+        };
+        if port != 0 && port < 1024 {
+            return ERR_ARG;
+        }
+        match c.data_mut().net.open(port) {
+            Ok(h) => h as i32,
+            Err(e) if e.kind() == std::io::ErrorKind::OutOfMemory => ERR_LIMIT,
+            Err(e) => {
+                c.data_mut().log(2, &format!("net_open({port}): {e}"));
+                ERR_IO
+            }
+        }
+    })?;
+    linker.func_wrap(m, "net_close", |mut c: C<'_>, handle: i32| {
+        c.data_mut().net.close(handle);
+    })?;
+    linker.func_wrap(m, "net_port", |c: C<'_>, handle: i32| {
+        c.data().net.port(handle).map_or(ERR_ARG, i32::from)
+    })?;
+    linker.func_wrap(
+        m,
+        "net_send",
+        |mut c: C<'_>, handle: i32, to: i32, data: i32, len: i32| -> Result<i32> {
+            let addr = read_bytes(&mut c, to, net::ADDR_BYTES as i32, "net_send")?;
+            if !(0..=net::PACKET as i32).contains(&len) {
+                return Ok(ERR_ARG);
+            }
+            let bytes = read_bytes(&mut c, data, len, "net_send")?;
+            let Some(to) = net::decode(&addr) else {
+                return Ok(ERR_ARG);
+            };
+            let tick = c.data().snapshot.tick;
+            Ok(match c.data_mut().net.send(tick, handle, to, &bytes) {
+                Ok(n) => n as i32,
+                Err(None) => ERR_ARG,
+                Err(Some(_)) => ERR_IO,
+            })
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "net_recv",
+        |mut c: C<'_>, handle: i32, out: i32, cap: i32, from: i32| -> Result<i32> {
+            let mut buf = vec![0u8; net::PACKET];
+            let got = match c.data().net.recv(handle, &mut buf) {
+                Ok(g) => g,
+                Err(None) => return Ok(ERR_ARG),
+                Err(Some(_)) => return Ok(ERR_IO),
+            };
+            let Some((n, sender)) = got else {
+                return Ok(0);
+            };
+            // A packet longer than `cap` is cut: what fits is given.
+            let n = n.min(cap.max(0) as usize);
+            write_bytes(&mut c, out, &buf[..n], "net_recv")?;
+            write_bytes(&mut c, from, &net::encode(sender), "net_recv")?;
+            Ok(n as i32)
+        },
+    )?;
+    linker.func_wrap(m, "net_local_ip", |mut c: C<'_>, out: i32| -> Result<i32> {
+        match net::local_ip() {
+            Some(ip) => {
+                write_bytes(&mut c, out, &ip.octets(), "net_local_ip")?;
+                Ok(0)
+            }
+            None => Ok(ERR_MISSING),
+        }
+    })?;
+    // The session.
+    linker.func_wrap(m, "title_continue", |c: C<'_>| {
+        if c.data().snapshot.screen != frame::screen::TITLE {
+            return ERR_NONE;
+        }
+        session::ask_title_continue();
+        0
+    })?;
+    linker.func_wrap(
+        m,
+        "travel",
+        |_c: C<'_>, world: i32, area: i32, entrance: i32| {
+            let (Ok(world), Ok(area), Ok(entrance)) = (
+                u8::try_from(world),
+                u8::try_from(area),
+                u8::try_from(entrance),
+            ) else {
+                return ERR_ARG;
+            };
+            if world >= 0x20 || area == 0xff {
+                return ERR_ARG;
+            }
+            session::ask_travel(Travel::Area {
+                world,
+                area,
+                entrance,
+            });
+            0
+        },
+    )?;
+    linker.func_wrap(m, "travel_world_map", |_c: C<'_>| {
+        session::ask_travel(Travel::WorldMap);
+        0
+    })?;
+    linker.func_wrap(m, "debug_menu_allow", |_c: C<'_>, on: i32| {
+        session::allow_debug_menu(on != 0);
+    })?;
     Ok(())
 }

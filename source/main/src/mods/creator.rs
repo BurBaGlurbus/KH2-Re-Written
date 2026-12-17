@@ -86,8 +86,10 @@ const PICTURE_LIMIT: u64 = 16 << 20;
 /// stand in without the mod.
 pub(super) fn register_worlds(contents: &Contents, warnings: &mut Vec<String>) {
     let json = |text: &[u8]| {
-        serde_json::from_slice::<serde_json::Value>(text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text))
-            .map_err(|e| ::creator::recipe::Problem::new("", &format!("it is not JSON ({e})"), "JSON"))
+        serde_json::from_slice::<serde_json::Value>(
+            text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text),
+        )
+        .map_err(|e| ::creator::recipe::Problem::new("", &format!("it is not JSON ({e})"), "JSON"))
     };
     let worlds = read_kind(
         "",
@@ -157,7 +159,7 @@ pub(super) fn read_edits(
             )]),
         }]),
     };
-    let mut out = Vec::new();
+    let mut out = game_edits(mod_name, contents, warnings);
     for item in read_kind(
         mod_name,
         contents,
@@ -209,10 +211,13 @@ pub(super) fn read_edits(
         ) {
             for change in std::iter::once(&change).chain(&change.also) {
                 let what = format!("{mod_name}: {} recipe {}", change.list, change.name);
-                out.push(super::ModEdits {
-                    path: change.file.clone(),
-                    change: tables::list_edit(change, &what),
-                });
+                // A Feel or Progression recipe that changes nothing yet.
+                if !change.yaml.is_empty() {
+                    out.push(super::ModEdits {
+                        path: change.file.clone(),
+                        change: tables::list_edit(change, &what),
+                    });
+                }
                 if !change.texts.is_empty() {
                     out.push(message_edit(what, "sys", &change.texts));
                 }
@@ -272,6 +277,131 @@ pub(super) fn read_edits(
             path: edit.0,
             change: edit.1,
         });
+    }
+    // Missions (Mythril Studio's Mission kind): a copy of a game mission
+    // with its record changed, and its information text
+    // (`creator::mission`).
+    for mission in read_kind(
+        mod_name,
+        contents,
+        &format!("{}/", ::creator::mission::MISSIONS),
+        &|_: &str, file: &str, text: &[u8]| {
+            let v: serde_json::Value = serde_json::from_slice(text).map_err(|e| {
+                ::creator::recipe::Problem::new("", &format!("it is not JSON ({e})"), "JSON")
+            })?;
+            let name = v
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(file)
+                .to_owned();
+            let m = ::creator::mission::read(&v)?;
+            Ok(m.edits(&format!("{mod_name}: mission recipe {name}")))
+        },
+        warnings,
+    ) {
+        for (path, change) in mission {
+            out.push(super::ModEdits { path, change });
+        }
+    }
+    out
+}
+
+/// The largest game cutscene file read.
+const GAME_SCENE_LIMIT: u64 = 8 << 20;
+
+/// The game cutscenes of a mod (`create/cutscenes/*.json` of format 2,
+/// `creator::recipe::game_cutscene`): each one's event script put in its
+/// room's archive in place of the entry of its name (or added), as an
+/// OpenKH mod's `binarc` would, and the texts of its subtitles in its
+/// world's message file, as a `kh2msg` would. A file with a problem is
+/// left out and the Mods screen says why; made scenes (format 1) are the
+/// Theater's (`super::scenes`).
+fn game_edits(
+    mod_name: &str,
+    contents: &Contents,
+    warnings: &mut Vec<String>,
+) -> Vec<super::ModEdits> {
+    use ::creator::recipe::game_cutscene as game;
+    use data::mod_files::{BarEdit, Change, Source};
+    let folder = format!("{}/", ::creator::scene::FOLDER);
+    let mut files: Vec<&(String, Source)> = contents
+        .iter()
+        .filter(|(p, _)| {
+            let lower = p.to_ascii_lowercase();
+            lower.starts_with(&folder)
+                && lower.ends_with(".json")
+                && !lower[folder.len()..].contains('/')
+        })
+        .collect();
+    files.sort_by_key(|(p, _)| p.to_lowercase());
+    let mut out = Vec::new();
+    for (path, source) in files {
+        let Ok(text) = source.read(GAME_SCENE_LIMIT) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(
+            text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&text),
+        ) else {
+            continue;
+        };
+        if !game::is_game(&v) {
+            continue;
+        }
+        if let Some(p) = game::problems(&v).first() {
+            warnings.push(format!("{path} was left out: {}.", p.sentence()));
+            continue;
+        }
+        let (Some(target), Ok(script)) = (game::target(&v), game::script(&v)) else {
+            continue;
+        };
+        let what = format!("{mod_name}: cutscene {path}");
+        out.push(super::ModEdits {
+            path: target.ard_path(),
+            change: Change::Bar(vec![BarEdit {
+                name: target.name.clone(),
+                index: 0,
+                entry_type: 22,
+                content: Change::Replace(Source::Made {
+                    name: what.clone(),
+                    bytes: std::sync::Arc::new(script),
+                }),
+            }]),
+        });
+        let texts = game::texts(&v);
+        if !texts.is_empty() {
+            out.push(super::ModEdits {
+                path: target.messages_path(),
+                change: Change::Bar(vec![BarEdit {
+                    name: target.world.clone(),
+                    index: 0,
+                    entry_type: 2,
+                    content: Change::Messages(vec![(
+                        Source::Made {
+                            name: what,
+                            bytes: std::sync::Arc::new(
+                                ::creator::tables::messages_yaml(&texts).into_bytes(),
+                            ),
+                        },
+                        "en".to_owned(),
+                    )]),
+                }]),
+            });
+        }
+        // The scene's own motions (animations made in another program,
+        // kept in the mod as game motions): each a new file of the game
+        // at the path its Animation records read it from.
+        for m in game::motions(&v) {
+            match super::find(contents, &m.file) {
+                Some(source) => out.push(super::ModEdits {
+                    path: m.path.clone(),
+                    change: Change::Replace(source.clone()),
+                }),
+                None => warnings.push(format!(
+                    "{path}: its animation {} is not in the mod, so its actor has no motion there.",
+                    m.file
+                )),
+            }
+        }
     }
     out
 }
@@ -362,7 +492,7 @@ pub(super) fn read_models(
                 Some((_, source)) => out.push(super::ItemModel {
                     key: super::ItemKey::Look(skeleton.to_owned()),
                     placement: crate::imported_model::Placement::default(),
-                    source: source.clone(),
+                    source: animated(path, &v["look"], file, source, contents, warnings),
                     bones: ::creator::look::bones_by_hand(&v),
                 }),
                 None => warnings.push(format!(
@@ -407,11 +537,51 @@ pub(super) fn read_models(
         out.push(super::ItemModel {
             key,
             placement: crate::imported_model::Placement::of(model),
-            source: model_source.clone(),
+            source: animated(path, model, file, model_source, contents, warnings),
             bones: Vec::new(),
         });
     }
     out
+}
+
+/// A model file with its recipe block's texture animation written in
+/// (`creator::texture_animation`, the frames read from the mod); the file
+/// itself when the block animates nothing or the model cannot be read.
+fn animated(
+    path: &str,
+    block: &serde_json::Value,
+    file: &str,
+    source: &data::mod_files::Source,
+    contents: &Contents,
+    warnings: &mut Vec<String>,
+) -> data::mod_files::Source {
+    if !::creator::texture_animation::animates(block) {
+        return source.clone();
+    }
+    let read = |name: &str| -> Option<Vec<u8>> {
+        contents
+            .iter()
+            .find(|(p, _)| p.eq_ignore_ascii_case(name))
+            .and_then(|(_, s)| s.read(16 << 20).ok())
+    };
+    let mut problems = Vec::new();
+    let baked = source
+        .read(64 << 20)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| ::creator::texture_animation::bake(&bytes, block, &read, &mut problems));
+    warnings.extend(problems.into_iter().map(|p| format!("{path}: {p}")));
+    match baked {
+        Ok(bytes) => data::mod_files::Source::Made {
+            name: file.to_owned(),
+            bytes: std::sync::Arc::new(bytes),
+        },
+        Err(why) => {
+            warnings.push(format!(
+                "{path}: its texture animation was left out: {why}."
+            ));
+            source.clone()
+        }
+    }
 }
 
 type Reader<'a, T> = dyn Fn(&str, &str, &[u8]) -> Result<T, ::creator::recipe::Problem> + 'a;

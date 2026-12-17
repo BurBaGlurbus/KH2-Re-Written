@@ -469,6 +469,17 @@ pub struct PartyState {
     pub cure_pick: Option<usize>,
     /// The row's reserve (`row[3]`).
     pub reserve: Option<party_room::Reserve>,
+    /// A member joining beside the others while it loads (a code mod's
+    /// `party_full`).
+    pub joining: Option<party_room::Joining>,
+    /// The party changes code mods asked for (`party` group, host API 1.4)
+    /// not carried out yet, oldest first (`party_room::apply_mod_ops`).
+    pub mod_ops: std::collections::VecDeque<code_mods::frame::PartyOp>,
+    /// Members (by character) a mod asked to leave the party; their meshes
+    /// go in `swap_weapons`.
+    pub removing: Vec<u8>,
+    /// Party events for the code mods' next tick: kind, a, b.
+    pub mod_events: Vec<(u32, i32, i32)>,
     /// An event changed the party: the row before it, and sub-op 7's mode.
     pub party_notice: Option<([u8; 4], i16)>,
     /// The vacuums' pull on each party member this tick (boss::requests).
@@ -888,8 +899,8 @@ pub struct Hud {
     pub gauge: Gauge,
     /// Donald's and Goofy's gauges (GAUGE_FRIEND), made when the member
     /// exists, and the sheets of their faces.
-    pub friends: [Option<FriendGauge>; 2],
-    pub friend_faces: [Option<usize>; 2],
+    pub friends: [Option<FriendGauge>; 3],
+    pub friend_faces: [Option<usize>; 3],
     /// The Scan target gauge (GAUGE_ENEMY, layer 6) and what it shows.
     pub enemy_gauge: EnemyGauge,
     pub scan: enemy_target::ScanTracker,
@@ -1182,6 +1193,12 @@ impl Game {
         }
         self.sound_state.actor_stopped.remove(&id);
         self.actor_held.remove(&id);
+        // Spell effects snapshot these maps every frame. Retaining a
+        // deleted actor would keep its last transform and bone data alive.
+        self.actor_state.actor_poses.remove(&id);
+        self.actor_state.actor_bones.remove(&id);
+        self.actor_state.actor_centres.remove(&id);
+        self.actor_state.actor_scan.remove(&id);
     }
 
     /// A run log is open (`--log`): `event` writes only then, so records

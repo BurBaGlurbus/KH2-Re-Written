@@ -11,6 +11,7 @@ Start with [ARCHITECTURE.md](../ARCHITECTURE.md) for the layout of the repositor
 | [fidelity-contract.md](fidelity-contract.md) | Scope and what counts as established (P00) |
 | [milestones.md](milestones.md) | Roadmap status and work queue |
 | [unknowns.md](unknowns.md) | Open evidence and decisions |
+| [Faster loads, simpler Rust and sharper graphics](perf/load_and_render_review.md) | Loading, code design and MSAA review with [runnable Rust examples](perf/load_examples.rs) and a measurement plan |
 | [supported-builds.md](research/supported-builds.md) | Builds that may be selected, with their identity |
 | [source-and-release-policy.md](research/source-and-release-policy.md) | What may be read, stored and distributed (P01) |
 | [source-manifest-schema.md](research/source-manifest-schema.md) | Schema v1 of the source manifest written by `source` |

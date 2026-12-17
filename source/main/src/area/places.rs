@@ -392,14 +392,24 @@ impl AreaSource {
         // the rows of every world would give Riku. Its rooms that set no
         // party take the world's own setting.)
         const WORLD_FRIEND: usize = 3;
-        let mut objects = self.members.objects(world, variant, |flag| self.progress.test(flag));
+        let mut objects = self
+            .members
+            .objects(world, variant, |flag| self.progress.test(flag));
         if !data::worlds::of_game(world) {
             objects[WORLD_FRIEND] = data::worlds::friend(world).map_or(0, |theirs| {
-                self.members.objects(theirs, variant, |flag| self.progress.test(flag))[WORLD_FRIEND]
+                self.members
+                    .objects(theirs, variant, |flag| self.progress.test(flag))[WORLD_FRIEND]
             });
         }
-        let own_party: Vec<u32> = data::worlds::party(world).map(u32::from).into_iter().collect();
-        let party_set = if party_set.is_empty() { own_party.as_slice() } else { party_set };
+        let own_party: Vec<u32> = data::worlds::party(world)
+            .map(u32::from)
+            .into_iter()
+            .collect();
+        let party_set = if party_set.is_empty() {
+            own_party.as_slice()
+        } else {
+            party_set
+        };
         let mut record = member_table::NEW_RECORD;
         let presets: Vec<u32> = if party_set.is_empty() {
             self.members.presets.get(1).copied().into_iter().collect()
@@ -450,23 +460,27 @@ impl AreaSource {
         let bytes = self.library.read(&format!("libretto-{code}.bar")).ok()?;
         let table = bar::read_bar(&bytes).ok()?;
         // (Every talk entry: a made world's file has one for each room.)
-        table.entries.iter().filter(|e| e.entry_type == 2).find_map(|e| {
-            let entry = bytes.get(e.offset as usize..e.offset as usize + e.size as usize)?;
-            let count = i32::from_le_bytes(entry.get(4..8)?.try_into().ok()?).max(0) as usize;
-            (0..count).find_map(|r| {
-                let rec = entry.get(8 + r * 8..16 + r * 8)?;
-                if u16::from_le_bytes([rec[0], rec[1]]) != talk {
-                    return None;
-                }
-                let at = u32::from_le_bytes(rec[4..8].try_into().ok()?) as usize;
-                dialogue::read_script(entry.get(at..)?)
-                    .into_iter()
-                    .find_map(|op| match op {
-                        Op::Signal(n) => Some(n as i32),
-                        _ => None,
-                    })
+        table
+            .entries
+            .iter()
+            .filter(|e| e.entry_type == 2)
+            .find_map(|e| {
+                let entry = bytes.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+                let count = i32::from_le_bytes(entry.get(4..8)?.try_into().ok()?).max(0) as usize;
+                (0..count).find_map(|r| {
+                    let rec = entry.get(8 + r * 8..16 + r * 8)?;
+                    if u16::from_le_bytes([rec[0], rec[1]]) != talk {
+                        return None;
+                    }
+                    let at = u32::from_le_bytes(rec[4..8].try_into().ok()?) as usize;
+                    dialogue::read_script(entry.get(at..)?)
+                        .into_iter()
+                        .find_map(|op| match op {
+                            Op::Signal(n) => Some(n as i32),
+                            _ => None,
+                        })
+                })
             })
-        })
     }
 
     pub fn signal_jump(&self, events: &[EventEntry], signal: i32) -> Option<SignalJump> {
@@ -586,9 +600,14 @@ impl AreaSource {
     pub fn command_layout(&self, world: u8, area: u8, language: &str, default: bool) -> String {
         // (A made world has the menu its recipe names: a world of the
         // game's, and which of its menus.)
-        let (of, variant) = data::worlds::menu(world)
-            .unwrap_or_else(|| (world, self.command_variant(world, area)));
-        command_layout(progress::world_code(of).unwrap_or("zz"), variant, language, default)
+        let (of, variant) =
+            data::worlds::menu(world).unwrap_or_else(|| (world, self.command_variant(world, area)));
+        command_layout(
+            progress::world_code(of).unwrap_or("zz"),
+            variant,
+            language,
+            default,
+        )
     }
 
     /// The installed copy of `name`, and the source to read it from.
@@ -613,10 +632,27 @@ impl AreaSource {
         if let Some(p) = ard {
             return p;
         }
-        // (A made world's rooms that set no music play the world's own.)
+        // (A made world's rooms that set no music play the world's own;
+        // where the world sets none either, what plays goes on, as it
+        // was when Sora came in. Where nothing plays yet, a save loaded
+        // in such a room, they play the music of the world's first room.)
         if let Some(own) = data::worlds::music(world) {
             return own;
         }
+        if let Some(made) = data::worlds::made(world) {
+            return self.last_pair.unwrap_or_else(|| {
+                if made.first.0 == area {
+                    [0, 0]
+                } else {
+                    self.arif_pair(world, made.first.0)
+                }
+            });
+        }
+        self.arif_pair(world, area)
+    }
+
+    /// The pair of a room's arif row for the world's set index.
+    fn arif_pair(&self, world: u8, area: u8) -> [u16; 2] {
         let word = |o: usize| {
             self.arif
                 .get(o..o + 2)
@@ -638,7 +674,13 @@ impl AreaSource {
         if area as u16 >= count {
             return [0, 0];
         }
-        let set = self.progress.arif_set.get(world as usize).copied().unwrap_or(0).max(0) as usize;
+        let set = self
+            .progress
+            .arif_set
+            .get(world as usize)
+            .copied()
+            .unwrap_or(0)
+            .max(0) as usize;
         let at = off as usize + area as usize * 0x40 + 0x10 + set.min(7) * 4;
         match (word(at), word(at + 2)) {
             (Some(f), Some(b)) => [f, b],

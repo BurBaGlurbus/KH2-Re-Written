@@ -100,6 +100,12 @@ impl Bound {
     /// `held` is None when the object is gone or withdrawn.
     pub fn step(&mut self, flags: u32, fade: f32, binding: bool, held: Option<Held>) -> Tick {
         let mut out = Tick::default();
+        // BindOnlyStart can fix the transform during hit stop. Once the
+        // owner resumes or leaves there is no further bind step to clear
+        // that stop, so the instance's wait and fade would never advance.
+        if !binding && self.stopped && held.is_none_or(|h| !h.stopped) {
+            self.stopped = false;
+        }
         if flags & 1 != 0 && binding && !self.let_go {
             match held {
                 None => {
@@ -134,5 +140,27 @@ impl Bound {
         }
         out.muted = self.hidden || self.stopped;
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixed_effect_can_finish_after_hit_stop() {
+        let playing = Held::plain(MotionKey::Serial(1));
+        let stopped = Held {
+            stopped: true,
+            ..playing
+        };
+        for next in [Some(playing), None] {
+            let mut bound = Bound::new(3, Some(stopped));
+            assert!(bound.step(3, 0., true, Some(stopped)).muted);
+            assert!(bound.step(3, 0., false, Some(stopped)).muted);
+            let tick = bound.step(3, 0., false, next);
+            assert!(!tick.muted && !bound.stopped);
+            assert!(!tick.follow && tick.end.is_none());
+        }
     }
 }

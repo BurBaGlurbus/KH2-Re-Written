@@ -52,9 +52,10 @@ fn name_ok(name: &str) -> bool {
 pub fn flag(text: &str, world: &str) -> Result<Flag, String> {
     let (of, name) = text.split_once(':').unwrap_or((world, text));
     if of == "game" {
-        let number = name
-            .strip_prefix("0x")
-            .map_or_else(|| name.parse::<u32>().ok(), |hex| u32::from_str_radix(hex, 16).ok());
+        let number = name.strip_prefix("0x").map_or_else(
+            || name.parse::<u32>().ok(),
+            |hex| u32::from_str_radix(hex, 16).ok(),
+        );
         return number
             .filter(|n| *n < 19 * 0x400)
             .map(Flag::Game)
@@ -118,7 +119,9 @@ pub fn sets(v: &Value, world: &str) -> Result<Option<Flag>, (&'static str, Strin
     match v.get("sets") {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) if text.trim().is_empty() => Ok(None),
-        Some(Value::String(text)) => set_flag(text.trim(), world).map(Some).map_err(|e| ("sets", e)),
+        Some(Value::String(text)) => set_flag(text.trim(), world)
+            .map(Some)
+            .map_err(|e| ("sets", e)),
         Some(_) => Err(("sets", "is not a flag's name".to_owned())),
     }
 }
@@ -200,7 +203,8 @@ pub fn add_room(world: u8, area: u8, room: &Room) {
                 .or_insert_with(|| (rule.clone(), says.clone()));
         }
         for (signal, rule, says) in &room.jumps {
-            r.jumps.insert((world, area, *signal), (rule.clone(), says.clone()));
+            r.jumps
+                .insert((world, area, *signal), (rule.clone(), says.clone()));
         }
         for (bit, flag) in &room.chests {
             if *bit != 0 {
@@ -267,7 +271,12 @@ pub fn state() -> Value {
         flags
             .into_iter()
             .filter(|(_, set)| !set.is_empty())
-            .map(|(world, set)| (world, Value::Array(set.into_iter().map(Value::String).collect())))
+            .map(|(world, set)| {
+                (
+                    world,
+                    Value::Array(set.into_iter().map(Value::String).collect()),
+                )
+            })
             .collect(),
     )
 }
@@ -297,7 +306,12 @@ pub fn restore(v: &Value) {
 /// Whether spawn point `point` of a room stands now (one without a rule
 /// does).
 pub fn point_shown(world: u8, area: u8, point: u16, game: &dyn Fn(u32) -> bool) -> bool {
-    rules(|r| r.points.get(&(world, area, point)).is_none_or(|rule| holds(rule, game))).unwrap_or(true)
+    rules(|r| {
+        r.points
+            .get(&(world, area, point))
+            .is_none_or(|rule| holds(rule, game))
+    })
+    .unwrap_or(true)
 }
 
 /// Whether a room has a rule for any of its spawn points.
@@ -306,7 +320,13 @@ pub fn room_has_points(world: u8, area: u8) -> bool {
 }
 
 fn shut_words((rule, says): &(Rule, String), game: &dyn Fn(u32) -> bool) -> Option<String> {
-    (!holds(rule, game)).then(|| if says.is_empty() { SHUT.to_owned() } else { says.clone() })
+    (!holds(rule, game)).then(|| {
+        if says.is_empty() {
+            SHUT.to_owned()
+        } else {
+            says.clone()
+        }
+    })
 }
 
 /// When the exit of a room into room `to` (world, room) is shut now: what

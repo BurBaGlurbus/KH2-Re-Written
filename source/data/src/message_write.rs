@@ -196,7 +196,8 @@ pub fn decode_text(encoded: &[u8]) -> String {
                 out.push('}');
             }
             C::Command => {
-                let (Some(&code), arguments) = (bytes.first(), bytes.get(1..).unwrap_or(&[])) else {
+                let (Some(&code), arguments) = (bytes.first(), bytes.get(1..).unwrap_or(&[]))
+                else {
                     continue;
                 };
                 if code == 0 {

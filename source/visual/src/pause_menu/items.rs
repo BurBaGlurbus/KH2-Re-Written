@@ -770,7 +770,8 @@ impl Camp {
             };
             slots.push(Some((BAR_WEAPON, WHITE, named(e.weapon, 0xb, self))));
             for &f in &e.forms {
-                slots.push(Some((BAR_FORM, WHITE, named(f, 0xb, self))));
+                let glyph = type_icon(weapon_type(e.character), false);
+                slots.push(Some((BAR_FORM, WHITE, named(f, glyph, self))));
             }
             slots.push(None);
             for &a in &e.armor {

@@ -361,7 +361,7 @@ pub const WEAPON_FADE: f32 = 16.;
 /// is hidden and has a motion, the owner playing variant 0 or 3 (`+0x188`)
 /// shows it, fading in. Nothing else about the stance puts it away: variants
 /// 1 and 2 only keep a hidden weapon hidden. `put_away` is the one departure
-/// from the executable, the owner's choice for party members: see
+/// from the executable, the owner's choice for the party: see
 /// [`WeaponDraw::tick`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WeaponDraw {
@@ -390,11 +390,11 @@ impl WeaponDraw {
     /// where the executable keeps it in hand. Coming back in battle it fades
     /// up again from where it was.
     pub fn tick(&mut self, motion: bool, variant: usize, put_away: bool) -> bool {
-        if !motion {
+        if !motion || (put_away && !self.shown) {
             *self = WeaponDraw::default();
             return false;
         }
-        if self.shown && put_away {
+        if put_away {
             self.alpha -= 1. / WEAPON_FADE;
             if self.alpha <= 0. {
                 *self = WeaponDraw::default();
@@ -411,6 +411,21 @@ impl WeaponDraw {
         }
         false
     }
+}
+
+#[test]
+fn lowered_weapon_fades_once_then_stays_hidden_until_drawn() {
+    let mut weapon = WeaponDraw {
+        shown: true,
+        alpha: 1.,
+    };
+    for _ in 0..WEAPON_FADE as usize {
+        assert!(!weapon.tick(true, 3, true));
+    }
+    assert!(!weapon.shown);
+    assert!(!weapon.tick(true, 3, true));
+    assert_eq!(weapon, WeaponDraw::default());
+    assert!(weapon.tick(true, 0, false));
 }
 
 /// FUN_140422520 (the ground mode): idle at no speed, run from

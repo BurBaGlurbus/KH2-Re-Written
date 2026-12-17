@@ -77,7 +77,9 @@
 use crate::import::Imported;
 use crate::recipe::Problem;
 use data::bar::{self, Bar, BarData, BarItem};
-use data::map_write::{self, Frames, Look, Moving, Picture, Placement, Polygon, RadarMark, Triangle};
+use data::map_write::{
+    self, Frames, Look, Moving, Picture, Placement, Polygon, RadarMark, Triangle,
+};
 use serde_json::Value;
 
 /// How a material collides.
@@ -117,6 +119,8 @@ pub struct Material {
     /// second.
     pub frames: Vec<usize>,
     pub frame_ticks: u16,
+    /// Its picture is drawn texel by texel, not smoothed (pixel art).
+    pub sharp: bool,
 }
 
 impl Default for Material {
@@ -130,6 +134,7 @@ impl Default for Material {
             scroll: [0.; 2],
             frames: Vec::new(),
             frame_ticks: 8,
+            sharp: false,
         }
     }
 }
@@ -150,11 +155,19 @@ pub fn layers(recipe: &Value) -> Result<Vec<Layer>, Problem> {
     let Some(list) = recipe.get("layers").filter(|l| !l.is_null()) else {
         return Ok(Vec::new());
     };
-    let list = list
-        .as_array()
-        .ok_or_else(|| problem("layers", "is not a list", "[{ \"name\": \"Bridge\", \"shown\": false }]"))?;
+    let list = list.as_array().ok_or_else(|| {
+        problem(
+            "layers",
+            "is not a list",
+            "[{ \"name\": \"Bridge\", \"shown\": false }]",
+        )
+    })?;
     if list.len() > LAYERS {
-        return Err(problem("layers", &format!("has {} layers", list.len()), "at most 63"));
+        return Err(problem(
+            "layers",
+            &format!("has {} layers", list.len()),
+            "at most 63",
+        ));
     }
     let mut out: Vec<Layer> = Vec::new();
     for (i, l) in list.iter().enumerate() {
@@ -164,7 +177,11 @@ pub fn layers(recipe: &Value) -> Result<Vec<Layer>, Problem> {
             .filter(|n| !n.is_empty())
             .ok_or_else(|| problem(&format!("layers[{i}].name"), "is missing", "\"Bridge\""))?;
         if out.iter().any(|o| o.name == name) {
-            return Err(problem(&format!("layers[{i}].name"), "is a name another layer has", "a name of its own"));
+            return Err(problem(
+                &format!("layers[{i}].name"),
+                "is a name another layer has",
+                "a name of its own",
+            ));
         }
         out.push(Layer {
             name: name.to_owned(),
@@ -214,10 +231,36 @@ pub const LIGHT_FLAGS: u32 = 0x8_03F1;
 
 /// MapGen's footstep sounds (`ground`), from 1.
 pub const SURFACES: [&str; 30] = [
-    "Stone", "Stone (special)", "Dirt", "Dirt (special)", "Sand", "Sand (special)", "Wood",
-    "Board", "Creaky wood", "Lawn", "Grass", "Dry grass", "Water", "Deep water", "Snow", "Metal",
-    "Iron wire", "Carpet", "Cloth", "Sofa", "Roof", "Roof (special)", "Electric",
-    "Electric (special)", "Glass", "Rubber", "Bone", "Paper", "Fragment", "Last",
+    "Stone",
+    "Stone (special)",
+    "Dirt",
+    "Dirt (special)",
+    "Sand",
+    "Sand (special)",
+    "Wood",
+    "Board",
+    "Creaky wood",
+    "Lawn",
+    "Grass",
+    "Dry grass",
+    "Water",
+    "Deep water",
+    "Snow",
+    "Metal",
+    "Iron wire",
+    "Carpet",
+    "Cloth",
+    "Sofa",
+    "Roof",
+    "Roof (special)",
+    "Electric",
+    "Electric (special)",
+    "Glass",
+    "Rubber",
+    "Bone",
+    "Paper",
+    "Fragment",
+    "Last",
 ];
 
 /// A map object placed from another room.
@@ -299,7 +342,12 @@ impl Light {
             let (colour, range) = match fog {
                 Some(f) => (
                     f.colour,
-                    [f.near, f.far, (255. * (1. - f.strength / 100.)).round().clamp(0., 255.), 255.],
+                    [
+                        f.near,
+                        f.far,
+                        (255. * (1. - f.strength / 100.)).round().clamp(0., 255.),
+                        255.,
+                    ],
                 ),
                 None => ([0x80; 3], [1000., 1_000_000., 0., 255.]),
             };
@@ -327,7 +375,11 @@ pub fn light(recipe: &Value) -> Result<Option<Light>, Problem> {
         return Ok(None);
     };
     if !l.is_object() {
-        return Err(problem("light", "is not a block", "{ \"background\": \"#101622\" }"));
+        return Err(problem(
+            "light",
+            "is not a block",
+            "{ \"background\": \"#101622\" }",
+        ));
     }
     let colour = |v: &Value, field: &str| -> Result<[u8; 3], Problem> {
         v.as_str()
@@ -345,7 +397,8 @@ pub fn light(recipe: &Value) -> Result<Option<Light>, Problem> {
         out.shadow = Some(
             v.as_u64()
                 .filter(|a| *a <= 255)
-                .ok_or_else(|| problem("light.shadow", "is not a number from 0 to 255", "128"))? as u8,
+                .ok_or_else(|| problem("light.shadow", "is not a number from 0 to 255", "128"))?
+                as u8,
         );
     }
     match l.get("fog") {
@@ -360,14 +413,22 @@ pub fn light(recipe: &Value) -> Result<Option<Light>, Problem> {
                         .filter(|n| (0. ..=most).contains(n))
                         .map(|n| n as f32)
                         .ok_or_else(|| {
-                            problem(&format!("light.fog.{key}"), "is not a number it can be", &format!("{default}"))
+                            problem(
+                                &format!("light.fog.{key}"),
+                                "is not a number it can be",
+                                &format!("{default}"),
+                            )
                         }),
                 }
             };
             let near = number("near", 1000., 1_000_000.)?;
             let far = number("far", 10_000., 1_000_000.)?;
             if far <= near {
-                return Err(problem("light.fog.far", "is not past near", "a distance greater than near"));
+                return Err(problem(
+                    "light.fog.far",
+                    "is not past near",
+                    "a distance greater than near",
+                ));
             }
             out.fog = Some(Some(Fog {
                 colour: match f.get("colour") {
@@ -379,7 +440,13 @@ pub fn light(recipe: &Value) -> Result<Option<Light>, Problem> {
                 strength: number("strength", 100., 100.)?,
             }));
         }
-        Some(_) => return Err(problem("light.fog", "is not a block or false", "{ \"colour\": \"#8090a0\" }")),
+        Some(_) => {
+            return Err(problem(
+                "light.fog",
+                "is not a block or false",
+                "{ \"colour\": \"#8090a0\" }",
+            ));
+        }
     }
     Ok(Some(out))
 }
@@ -409,7 +476,10 @@ pub fn exits(recipe: &Value) -> Vec<RadarMark> {
 
 /// Whether the room gets a navigation map (`"minimap": false` for none).
 pub fn minimap(recipe: &Value) -> bool {
-    recipe.get("minimap").and_then(Value::as_bool).unwrap_or(true)
+    recipe
+        .get("minimap")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
 }
 
 /// A recipe's `model` block, with the recipe's own light, ways out and
@@ -483,26 +553,75 @@ pub fn read(recipe: &Value) -> Result<Option<Settings>, Problem> {
                 mat.collision = Collision::ALL
                     .into_iter()
                     .find(|c| c.word() == word)
-                    .ok_or_else(|| problem(&at("collision"), "is not a collision", "walk, wall or none"))?;
+                    .ok_or_else(|| {
+                        problem(&at("collision"), "is not a collision", "walk, wall or none")
+                    })?;
             }
             if let Some(b) = v.get("camera") {
-                mat.camera = b.as_bool().ok_or_else(|| problem(&at("camera"), "is not true or false", "true"))?;
+                mat.camera = b
+                    .as_bool()
+                    .ok_or_else(|| problem(&at("camera"), "is not true or false", "true"))?;
             }
             if let Some(b) = v.get("shown") {
-                mat.shown = b.as_bool().ok_or_else(|| problem(&at("shown"), "is not true or false", "true"))?;
+                mat.shown = b
+                    .as_bool()
+                    .ok_or_else(|| problem(&at("shown"), "is not true or false", "true"))?;
             }
             if let Some(s) = v.get("surface") {
-                mat.surface = s
-                    .as_u64()
-                    .filter(|s| (1..=30).contains(s))
-                    .ok_or_else(|| problem(&at("surface"), "is not a surface from 1 to 30", "1"))?
-                    as u8;
+                mat.surface =
+                    s.as_u64().filter(|s| (1..=30).contains(s)).ok_or_else(|| {
+                        problem(&at("surface"), "is not a surface from 1 to 30", "1")
+                    })? as u8;
             }
-            if let Some(l) = v.get("layer").and_then(Value::as_str).filter(|l| !l.is_empty()) {
-                mat.group = layer_group(&layers, l)
-                    .ok_or_else(|| problem(&at("layer"), "is not a layer of the recipe", "a name of layers"))?;
+            if let Some(l) = v
+                .get("layer")
+                .and_then(Value::as_str)
+                .filter(|l| !l.is_empty())
+            {
+                mat.group = layer_group(&layers, l).ok_or_else(|| {
+                    problem(
+                        &at("layer"),
+                        "is not a layer of the recipe",
+                        "a name of layers",
+                    )
+                })?;
             }
             mat.scroll = two(v.get("scroll"), &at("scroll"))?;
+            // An animated picture's frames: places in the model's images
+            // (a Source map's materials, `games::source_map`).
+            if let Some(list) = v.get("frames").filter(|f| !f.is_null()) {
+                mat.frames = list
+                    .as_array()
+                    .and_then(|l| {
+                        l.iter()
+                            .map(|i| i.as_u64().map(|i| i as usize))
+                            .collect::<Option<Vec<_>>>()
+                    })
+                    .ok_or_else(|| {
+                        problem(
+                            &at("frames"),
+                            "is not a list of picture numbers",
+                            "[3, 4, 5]",
+                        )
+                    })?;
+            }
+            if let Some(t) = v.get("frame_time") {
+                mat.frame_ticks =
+                    t.as_u64()
+                        .filter(|t| (1..=6000).contains(t))
+                        .ok_or_else(|| {
+                            problem(
+                                &at("frame_time"),
+                                "is not sixtieths of a second from 1 to 6000",
+                                "8",
+                            )
+                        })? as u16;
+            }
+            if let Some(sharp) = v.get("sharp") {
+                mat.sharp = sharp
+                    .as_bool()
+                    .ok_or_else(|| problem(&at("sharp"), "is not true or false", "true"))?;
+            }
             materials.push((name.clone(), mat));
         }
     }
@@ -521,7 +640,9 @@ pub fn read(recipe: &Value) -> Result<Option<Settings>, Problem> {
                 .get("from")
                 .and_then(Value::as_str)
                 .filter(|f| f.starts_with("map/") && f.ends_with(".map"))
-                .ok_or_else(|| problem(&at("from"), "is not a room's map file", "\"map/tt05.map\""))?
+                .ok_or_else(|| {
+                    problem(&at("from"), "is not a room's map file", "\"map/tt05.map\"")
+                })?
                 .to_owned(),
             object: t
                 .get("object")
@@ -536,7 +657,13 @@ pub fn read(recipe: &Value) -> Result<Option<Settings>, Problem> {
                 Some(v) => v
                     .as_str()
                     .and_then(|word| Collide::ALL.into_iter().find(|c| c.word() == word))
-                    .ok_or_else(|| problem(&at("collide"), "is not a way to collide", "none, box or shape"))?,
+                    .ok_or_else(|| {
+                        problem(
+                            &at("collide"),
+                            "is not a way to collide",
+                            "none, box or shape",
+                        )
+                    })?,
             },
         });
     }
@@ -608,14 +735,22 @@ fn placement(s: &Settings) -> Matrix {
     let [rx, ry, rz] = s.rotate.map(f32::to_radians);
     let q = |axis: [f32; 3], a: f32| {
         let h = a / 2.;
-        [axis[0] * h.sin(), axis[1] * h.sin(), axis[2] * h.sin(), h.cos()]
+        [
+            axis[0] * h.sin(),
+            axis[1] * h.sin(),
+            axis[2] * h.sin(),
+            h.cos(),
+        ]
     };
     let one = |rot: [f32; 4]| crate::import::trs([0.; 3], rot, [1.; 3]);
     let turned = mul(
         &one(q([0., 0., 1.], rz)),
         &mul(&one(q([0., 1., 0.], ry)), &one(q([1., 0., 0.], rx))),
     );
-    let scaled = mul(&turned, &crate::import::trs([0.; 3], [0., 0., 0., 1.], [s.scale; 3]));
+    let scaled = mul(
+        &turned,
+        &crate::import::trs([0.; 3], [0., 0., 0., 1.], [s.scale; 3]),
+    );
     let mut m = scaled;
     m[12] += s.offset[0];
     m[13] += s.offset[1];
@@ -722,7 +857,12 @@ impl Items {
 fn first_level(payload: &[u8]) -> &[u8] {
     const MODEL_DATA: usize = 0x90;
     let word = |at: usize| -> Option<u32> {
-        Some(u32::from_le_bytes(payload.get(MODEL_DATA + at..MODEL_DATA + at + 4)?.try_into().ok()?))
+        Some(u32::from_le_bytes(
+            payload
+                .get(MODEL_DATA + at..MODEL_DATA + at + 4)?
+                .try_into()
+                .ok()?,
+        ))
     };
     if word(0) != Some(u32::MAX) {
         return payload;
@@ -730,8 +870,12 @@ fn first_level(payload: &[u8]) -> &[u8] {
     let Some(first) = word(0x10).filter(|&o| o != 0) else {
         return payload;
     };
-    let end = word(0x14).filter(|&o| o != 0).map_or(payload.len(), |o| MODEL_DATA + o as usize);
-    payload.get(MODEL_DATA + first as usize..end).unwrap_or(payload)
+    let end = word(0x14)
+        .filter(|&o| o != 0)
+        .map_or(payload.len(), |o| MODEL_DATA + o as usize);
+    payload
+        .get(MODEL_DATA + first as usize..end)
+        .unwrap_or(payload)
 }
 
 /// How steep a prop's face may be and still be walked on: its normal's
@@ -752,7 +896,10 @@ fn prop_shape(archive: &[u8], p: &Prop) -> Option<(Vec<([[f32; 3]; 3], bool)>, b
     let (scale, moves) = match &record {
         Some(r) => {
             let f = |o: usize| f32::from_le_bytes(r[o..o + 4].try_into().unwrap());
-            ([f(0x18), f(0x1c), f(0x20)], i32::from_le_bytes(r[0x2c..0x30].try_into().unwrap()) >= 0)
+            (
+                [f(0x18), f(0x1c), f(0x20)],
+                i32::from_le_bytes(r[0x2c..0x30].try_into().unwrap()) >= 0,
+            )
         }
         None => ([1.; 3], false),
     };
@@ -769,11 +916,21 @@ fn prop_shape(archive: &[u8], p: &Prop) -> Option<(Vec<([[f32; 3]; 3], bool)>, b
     // Where the placement puts a point of the model: turned about up, then
     // moved (`visual::scenery::Placement::transform`).
     let (sin, cos) = p.turn.to_radians().sin_cos();
-    let placed = |v: [f32; 3]| [p.at[0] + v[0] * cos + v[2] * sin, p.at[1] + v[1], p.at[2] - v[0] * sin + v[2] * cos];
+    let placed = |v: [f32; 3]| {
+        [
+            p.at[0] + v[0] * cos + v[2] * sin,
+            p.at[1] + v[1],
+            p.at[2] - v[0] * sin + v[2] * cos,
+        ]
+    };
     let normal = |[a, b, c]: [[f32; 3]; 3]| -> Option<[f32; 3]> {
         let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
         let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
         (len.is_finite() && len > 1e-6).then(|| n.map(|x| x / len))
     };
@@ -790,18 +947,62 @@ fn prop_shape(archive: &[u8], p: &Prop) -> Option<(Vec<([[f32; 3]; 3], bool)>, b
                 }
             }
             let corner = |x: bool, y: bool, z: bool| {
-                placed([if x { hi[0] } else { lo[0] }, if y { hi[1] } else { lo[1] }, if z { hi[2] } else { lo[2] }])
+                placed([
+                    if x { hi[0] } else { lo[0] },
+                    if y { hi[1] } else { lo[1] },
+                    if z { hi[2] } else { lo[2] },
+                ])
             };
             // Each side seen from outside, its corners going round to the left.
             let mut side = |four: [[f32; 3]; 4], walked: bool| {
                 out.push(([four[0], four[1], four[2]], walked));
                 out.push(([four[0], four[2], four[3]], walked));
             };
-            side([corner(false, true, false), corner(false, true, true), corner(true, true, true), corner(true, true, false)], true);
-            side([corner(true, false, false), corner(true, true, false), corner(true, true, true), corner(true, false, true)], false);
-            side([corner(false, false, true), corner(false, true, true), corner(false, true, false), corner(false, false, false)], false);
-            side([corner(true, false, true), corner(true, true, true), corner(false, true, true), corner(false, false, true)], false);
-            side([corner(false, false, false), corner(false, true, false), corner(true, true, false), corner(true, false, false)], false);
+            side(
+                [
+                    corner(false, true, false),
+                    corner(false, true, true),
+                    corner(true, true, true),
+                    corner(true, true, false),
+                ],
+                true,
+            );
+            side(
+                [
+                    corner(true, false, false),
+                    corner(true, true, false),
+                    corner(true, true, true),
+                    corner(true, false, true),
+                ],
+                false,
+            );
+            side(
+                [
+                    corner(false, false, true),
+                    corner(false, true, true),
+                    corner(false, true, false),
+                    corner(false, false, false),
+                ],
+                false,
+            );
+            side(
+                [
+                    corner(true, false, true),
+                    corner(true, true, true),
+                    corner(false, true, true),
+                    corner(false, false, true),
+                ],
+                false,
+            );
+            side(
+                [
+                    corner(false, false, false),
+                    corner(false, true, false),
+                    corner(true, true, false),
+                    corner(true, false, false),
+                ],
+                false,
+            );
         }
         Collide::Shape => {
             for part in &model.parts {
@@ -853,7 +1054,8 @@ fn polygons_of(coct: &[u8]) -> Result<Vec<Polygon>, String> {
     let mut out = Vec::new();
     for (i, corners) in c.triangle_indices().map_err(|e| e.to_string())? {
         let p = &c.polygons[i];
-        let (Some(a), Some(b), Some(d)) = (point(corners[0]), point(corners[1]), point(corners[2])) else {
+        let (Some(a), Some(b), Some(d)) = (point(corners[0]), point(corners[1]), point(corners[2]))
+        else {
             continue;
         };
         // The way the polygon's own plane looks.
@@ -861,8 +1063,15 @@ fn polygons_of(coct: &[u8]) -> Result<Vec<Polygon>, String> {
             .ok()
             .and_then(|k| c.plane_bits.get(k))
             .map(|v| [0, 1, 2].map(|k| f32::from_bits(v[k])));
-        let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [d[0] - a[0], d[1] - a[1], d[2] - a[2]]);
-        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        let (u, v) = (
+            [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+            [d[0] - a[0], d[1] - a[1], d[2] - a[2]],
+        );
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
         let against = own.is_some_and(|o| n[0] * o[0] + n[1] * o[1] + n[2] * o[2] < 0.);
         out.push(Polygon {
             corners: if against { [a, d, b] } else { [a, b, d] },
@@ -900,16 +1109,19 @@ fn bob_of(archive: &[u8], n: usize) -> Option<(Vec<(usize, Entry)>, Option<Vec<u
             out.push(e.clone());
         }
     }
-    let record = list.iter().find(|e| e.1.0 == 21).and_then(|(_, (_, _, d))| {
-        let word = |at: usize| Some(i32::from_le_bytes(d.get(at..at + 4)?.try_into().ok()?));
-        let (off, size) = (word(0)?.max(0) as usize, word(4)?.max(0) as usize);
-        d.get(off..off + size)?
-            .as_chunks::<0x68>()
-            .0
-            .iter()
-            .find(|r| i32::from_le_bytes(r[0x24..0x28].try_into().unwrap()) == n as i32)
-            .map(|r| r.to_vec())
-    });
+    let record = list
+        .iter()
+        .find(|e| e.1.0 == 21)
+        .and_then(|(_, (_, _, d))| {
+            let word = |at: usize| Some(i32::from_le_bytes(d.get(at..at + 4)?.try_into().ok()?));
+            let (off, size) = (word(0)?.max(0) as usize, word(4)?.max(0) as usize);
+            d.get(off..off + size)?
+                .as_chunks::<0x68>()
+                .0
+                .iter()
+                .find(|r| i32::from_le_bytes(r[0x24..0x28].try_into().unwrap()) == n as i32)
+                .map(|r| r.to_vec())
+        });
     Some((out, record))
 }
 
@@ -937,13 +1149,13 @@ pub fn build(
 ) -> Result<Built, String> {
     let mut built = Built::default();
     // The game room this one starts from.
-    let base = match &s.base {
-        Some(path) => Some(
-            read_map(path)
-                .ok_or_else(|| format!("{path}, the room this one starts from, could not be read"))?,
-        ),
-        None => None,
-    };
+    let base =
+        match &s.base {
+            Some(path) => Some(read_map(path).ok_or_else(|| {
+                format!("{path}, the room this one starts from, could not be read")
+            })?),
+            None => None,
+        };
     let whole = placement(s);
     // Each mesh where its nodes put it (or where the file has it).
     let mut placed: Vec<(usize, Matrix)> = Vec::new();
@@ -1017,20 +1229,23 @@ pub fn build(
         let with_picture = texture.is_some() && part.image.is_some() && texture != white;
         let scroll = match texture {
             Some(t) if mat.scroll != [0.; 2] => {
-                let at = scrolls.iter().position(|x| *x == (t, mat.scroll)).or_else(|| {
-                    (scrolls.len() < 31).then(|| {
-                        scrolls.push((t, mat.scroll));
-                        scrolls.len() - 1
-                    })
-                });
+                let at = scrolls
+                    .iter()
+                    .position(|x| *x == (t, mat.scroll))
+                    .or_else(|| {
+                        (scrolls.len() < 31).then(|| {
+                            scrolls.push((t, mat.scroll));
+                            scrolls.len() - 1
+                        })
+                    });
                 scrolls_left |= at.is_none();
                 at.map_or(0, |i| i as u8 + 1)
             }
             _ => 0,
         };
-        if let Some(t) = texture
-            .filter(|t| with_picture && !mat.frames.is_empty() && !frames.iter().any(|f| f.picture == *t))
-        {
+        if let Some(t) = texture.filter(|t| {
+            with_picture && !mat.frames.is_empty() && !frames.iter().any(|f| f.picture == *t)
+        }) {
             let images: Vec<Picture> = mat
                 .frames
                 .iter()
@@ -1043,7 +1258,11 @@ pub fn build(
                 ));
             }
             if !images.is_empty() {
-                frames.push(Frames { picture: t, images, ticks: mat.frame_ticks });
+                frames.push(Frames {
+                    picture: t,
+                    images,
+                    ticks: mat.frame_ticks,
+                });
             }
         }
         for tri in part.indices.as_chunks::<3>().0 {
@@ -1075,6 +1294,8 @@ pub fn build(
                     texture,
                     group: mat.group,
                     scroll,
+                    one_sided: part.one_sided,
+                    sharp: mat.sharp,
                 });
                 built.layered += usize::from(mat.group != 0);
             }
@@ -1154,14 +1375,38 @@ pub fn build(
             if walked {
                 built.walked += 1;
                 floors.push(corners);
-                body.push(Polygon { corners: engine, flags: WALK_FLAGS, ground: 0, floor_level: 0, group: 0 });
-                light.push(Polygon { corners: engine, flags: LIGHT_FLAGS, ground: 0, floor_level: 0, group: 0 });
+                body.push(Polygon {
+                    corners: engine,
+                    flags: WALK_FLAGS,
+                    ground: 0,
+                    floor_level: 0,
+                    group: 0,
+                });
+                light.push(Polygon {
+                    corners: engine,
+                    flags: LIGHT_FLAGS,
+                    ground: 0,
+                    floor_level: 0,
+                    group: 0,
+                });
             } else {
                 built.walls += 1;
-                body.push(Polygon { corners: engine, flags: WALL_FLAGS, ground: 0, floor_level: 0, group: 0 });
+                body.push(Polygon {
+                    corners: engine,
+                    flags: WALL_FLAGS,
+                    ground: 0,
+                    floor_level: 0,
+                    group: 0,
+                });
             }
             built.camera += 1;
-            camera.push(Polygon { corners: engine, flags: CAMERA_FLAGS, ground: 0, floor_level: 0, group: 0 });
+            camera.push(Polygon {
+                corners: engine,
+                flags: CAMERA_FLAGS,
+                ground: 0,
+                floor_level: 0,
+                group: 0,
+            });
         }
     }
     let nothing = lo[0] > hi[0];
@@ -1189,11 +1434,15 @@ pub fn build(
         return Err("no material of the model can be walked on or bumped into".into());
     }
     if scrolls_left {
-        built
-            .notes
-            .push("More than 31 pictures slide: a map holds 31 scrolls, and the rest stand still.".into());
+        built.notes.push(
+            "More than 31 pictures slide: a map holds 31 scrolls, and the rest stand still.".into(),
+        );
     }
-    built.bounds = if nothing { ([0.; 3], [0.; 3]) } else { (lo, hi) };
+    built.bounds = if nothing {
+        ([0.; 3], [0.; 3])
+    } else {
+        (lo, hi)
+    };
     built.based = base.is_some();
     built.triangles = triangles.len();
     built.textures = pictures.len();
@@ -1262,7 +1511,11 @@ pub fn build(
         ));
         bank = Some(items.list.len());
         items.made((7, own, map_write::textures(&pictures, &moving)));
-        items.made((5, if base.is_some() { own } else { *b"eh_1" }, map_write::doct(&tree)));
+        items.made((
+            5,
+            if base.is_some() { own } else { *b"eh_1" },
+            map_write::doct(&tree),
+        ));
         Ok(())
     };
     if let (Some(archive), Some(path)) = (&base, &s.base) {
@@ -1315,7 +1568,10 @@ pub fn build(
                 items.made((kind, name, made));
             }
         }
-        built.sky = items.list.iter().any(|(t, n, _)| *t == 4 && n[..2] == *b"SK");
+        built.sky = items
+            .list
+            .iter()
+            .any(|(t, n, _)| *t == 4 && n[..2] == *b"SK");
         own_model(&mut items)?;
     } else {
         own_model(&mut items)?;
@@ -1330,9 +1586,10 @@ pub fn build(
         // The sky and the environment: the sky's room's, else this room's.
         let sky_archive = s.sky.as_deref().and_then(read_map);
         if s.sky.is_some() && sky_archive.is_none() {
-            built
-                .notes
-                .push(format!("{} could not be read: no sky.", s.sky.as_deref().unwrap_or("")));
+            built.notes.push(format!(
+                "{} could not be read: no sky.",
+                s.sky.as_deref().unwrap_or("")
+            ));
         }
         let environment_of = |a: &[u8]| {
             entries(a)
@@ -1401,15 +1658,17 @@ pub fn build(
             .find(|(f, _)| *f == p.from)
             .and_then(|(_, a)| a.as_deref())
         else {
-            built
-                .notes
-                .push(format!("{} could not be read: its prop is left out.", p.from));
+            built.notes.push(format!(
+                "{} could not be read: its prop is left out.",
+                p.from
+            ));
             continue;
         };
         let Some((model_entries, record)) = bob_of(archive, p.object) else {
-            built
-                .notes
-                .push(format!("{} has no map object {}: it is left out.", p.from, p.object));
+            built.notes.push(format!(
+                "{} has no map object {}: it is left out.",
+                p.from, p.object
+            ));
             continue;
         };
         let index = match copied.iter().position(|c| *c == (p.from.clone(), p.object)) {

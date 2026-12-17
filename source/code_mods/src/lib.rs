@@ -1,19 +1,29 @@
 //! Code mods: WebAssembly programs carried in a `.kh2mod` and run in a
 //! sandbox (docs/modding/code-mods-design.md). A mod sees only the host API
 //! (`api`, version `HOST_API`; docs/modding/compatibility.md): the tick's
-//! snapshot in, requests out. It has no file system, no network, no clock
-//! and no other program; a trap, an overrun of its time
+//! snapshot in, requests out. It has no file system, no clock and no other
+//! program, and no network but its own LAN's (`net`, host API 1.6); a trap, an overrun of its time
 //! or its memory turns it off for the session and the game goes on.
 //!
 //! The game makes a [`Snapshot`] each field tick, hands it to
 //! [`Runtime::tick`], and applies each running mod's [`Requests`]. Nothing
 //! here knows the engine. [rewrite design: the original has no mods]
+//!
+//! The sandbox itself (Wasmtime) is the `runtime` feature, on by default.
+//! Without it the crate keeps the host API's types and tables and reads a
+//! mod's `mod.json`, and [`Runtime::start`] turns every mod off: Mythril
+//! Studio uses the game's library this way, since it makes mods and never
+//! runs a code mod (code mods are made apart from it, docs/modding).
+#![cfg_attr(not(feature = "runtime"), allow(dead_code, unused_imports))]
 
 mod api;
 mod cache;
 pub mod collision;
 mod decode;
 pub mod frame;
+#[cfg(feature = "runtime")]
+pub mod net;
+pub mod session;
 pub mod settings;
 mod spec;
 
@@ -30,6 +40,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+#[cfg(feature = "runtime")]
 use wasmtime::{Config, Engine, Linker, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc};
 
 /// A bad argument.
@@ -54,9 +65,11 @@ impl Stream {
     pub fn queued(&self) -> usize {
         self.samples.len() / 2
     }
+    #[cfg(feature = "runtime")]
     fn room(&self) -> usize {
         api::STREAM_FRAMES.saturating_sub(self.queued())
     }
+    #[cfg(feature = "runtime")]
     fn push(&mut self, samples: impl Iterator<Item = f32>) {
         self.samples
             .extend(samples.map(|s| if s.is_finite() { s.clamp(-1., 1.) } else { 0. }));
@@ -73,6 +86,7 @@ impl Stream {
 }
 
 /// A code mod's state inside its store.
+#[cfg(feature = "runtime")]
 pub struct Host {
     limits: StoreLimits,
     name: String,
@@ -101,8 +115,11 @@ pub struct Host {
     init_ms: u64,
     /// Its settings' values, shared with its slot (the camp menu sets them).
     settings: Arc<Mutex<settings::Values>>,
+    /// Its LAN sockets (`net`, host API 1.6).
+    net: net::Sockets,
 }
 
+#[cfg(feature = "runtime")]
 impl Host {
     fn log(&mut self, level: i32, text: &str) {
         let second = self.snapshot.tick / 60;
@@ -176,6 +193,7 @@ pub struct ModStart {
     pub settings_file: Option<PathBuf>,
 }
 
+#[cfg(feature = "runtime")]
 struct Running {
     store: Store<Host>,
     tick: TypedFunc<(), ()>,
@@ -187,7 +205,9 @@ struct Running {
 }
 
 enum State {
+    #[cfg(feature = "runtime")]
     Starting(mpsc::Receiver<Result<Running, String>>),
+    #[cfg(feature = "runtime")]
     Running(Box<Running>),
     Off,
 }
@@ -216,11 +236,14 @@ pub struct Runtime {
     pub slots: Vec<Slot>,
 }
 
+#[cfg(feature = "runtime")]
 /// Epochs per second: the watchdog advances one each millisecond.
 const EPOCHS_PER_MS: u64 = 1;
+#[cfg(feature = "runtime")]
 /// `kh2_stop`'s time.
 const STOP_MS: u64 = 100;
 
+#[cfg(feature = "runtime")]
 fn engine() -> &'static Engine {
     static ENGINE: std::sync::OnceLock<Engine> = std::sync::OnceLock::new();
     ENGINE.get_or_init(|| {
@@ -249,6 +272,7 @@ fn engine() -> &'static Engine {
     })
 }
 
+#[cfg(feature = "runtime")]
 /// Why a module cannot run with the permissions it lists (checked before
 /// it is instantiated).
 pub fn check_imports(module: &Module, spec: &CodeSpec) -> Result<(), String> {
@@ -299,11 +323,13 @@ pub fn check_imports(module: &Module, spec: &CodeSpec) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(feature = "runtime")]
 /// wasm-bindgen's placeholder modules: a crate that links wasm-bindgen
 /// (Bevy on wasm32 does) leaves imports from these that its own tool would
 /// have replaced. A code mod gets a function for each that only traps.
 const WASM_BINDGEN: [&str; 2] = ["__wbindgen_placeholder__", "__wbindgen_externref_xform__"];
 
+#[cfg(feature = "runtime")]
 /// The trap-on-call functions for `module`'s wasm-bindgen imports.
 fn link_wasm_bindgen(linker: &mut Linker<Host>, module: &Module) -> wasmtime::Result<()> {
     for import in module.imports() {
@@ -322,6 +348,7 @@ fn link_wasm_bindgen(linker: &mut Linker<Host>, module: &Module) -> wasmtime::Re
     Ok(())
 }
 
+#[cfg(feature = "runtime")]
 /// A trap's message, first line and the mod's own frames.
 fn describe(e: &wasmtime::Error) -> String {
     if let Some(trap) = e.downcast_ref::<wasmtime::Trap>() {
@@ -336,6 +363,7 @@ fn describe(e: &wasmtime::Error) -> String {
     text.lines().take(8).collect::<Vec<_>>().join(" / ")
 }
 
+#[cfg(feature = "runtime")]
 /// A mod's module compiled, checked, linked and instantiated, its `kh2_init`
 /// not yet run: the store, the instance and its tick and stop.
 fn prepare(
@@ -397,6 +425,7 @@ fn prepare(
         long_tick_at: None,
         init_ms: spec.limits.init_s as u64 * 1000,
         settings,
+        net: net::Sockets::default(),
     };
     let mut store = Store::new(engine, host);
     store.limiter(|h| &mut h.limits);
@@ -437,6 +466,7 @@ fn prepare(
 /// Each `kh2` function the module imports, against the host's own: one
 /// taking or giving other values is named (a mod built for another major
 /// version of the API), not left to the linker's message.
+#[cfg(feature = "runtime")]
 fn check_signatures(
     linker: &Linker<Host>,
     store: &mut Store<Host>,
@@ -478,6 +508,7 @@ pub struct Checked {
     pub newer_than_asked: Vec<(String, ApiVersion)>,
 }
 
+#[cfg(feature = "runtime")]
 /// Compiles and links a code mod's module as the game does, without
 /// running its `kh2_init` or a tick: why it would not start, else what was
 /// found (a compatibility check; `main`'s `mod_compat_check`).
@@ -517,6 +548,7 @@ pub fn check(wasm: &[u8], spec: &CodeSpec) -> Result<Checked, String> {
     })
 }
 
+#[cfg(feature = "runtime")]
 type Prepared = (
     Store<Host>,
     wasmtime::Instance,
@@ -524,6 +556,7 @@ type Prepared = (
     Option<TypedFunc<(), ()>>,
 );
 
+#[cfg(feature = "runtime")]
 fn load(
     start: ModStart,
     stream: Arc<Mutex<Stream>>,
@@ -548,6 +581,7 @@ fn load(
     })
 }
 
+#[cfg(feature = "runtime")]
 impl Runtime {
     /// Starts each mod on a worker thread (compile, check, `kh2_init`).
     pub fn start(mods: Vec<ModStart>) -> Runtime {
@@ -722,6 +756,8 @@ impl Runtime {
     /// not the game is closing: a reload of the mods (Shift+R) ends the old
     /// runtime before it starts the new one. [rewrite design]
     pub fn end(&mut self) {
+        // What the mods asked of the whole game (`session`) ends with them.
+        session::reset();
         for slot in &mut self.slots {
             if let State::Running(run) = &slot.state {
                 let (n, sum, worst) = run.total;
@@ -744,5 +780,53 @@ impl Runtime {
     }
 }
 
-#[cfg(test)]
+/// Without the sandbox (the `runtime` feature off): no mod runs, and each is
+/// said to be off, with why. Its settings pages are still kept.
+#[cfg(not(feature = "runtime"))]
+impl Runtime {
+    pub fn start(mods: Vec<ModStart>) -> Runtime {
+        let slots = mods
+            .into_iter()
+            .map(|m| {
+                let pages = m.spec.settings.clone();
+                let values = match &m.settings_file {
+                    Some(file) => settings::Values::kept(pages, file.clone()),
+                    None => settings::Values::new(pages),
+                };
+                Slot {
+                    id: m.id,
+                    name: m.name,
+                    status: Status::Off(
+                        "This build has no code-mod engine (code mods run in the game).".into(),
+                    ),
+                    stream: Arc::new(Mutex::new(Stream::default())),
+                    settings: Arc::new(Mutex::new(values)),
+                    api: m.spec.api,
+                    state: State::Off,
+                }
+            })
+            .collect();
+        Runtime { slots }
+    }
+
+    pub fn poll(&mut self) {}
+
+    pub fn tick(&mut self, _snapshot: &Arc<Snapshot>) {}
+
+    pub fn tick_off_field(&mut self, _snapshot: &Arc<Snapshot>) {}
+
+    pub fn requests(&mut self) -> impl Iterator<Item = (usize, &mut Requests)> {
+        std::iter::empty()
+    }
+
+    pub fn running(&self, _slot: usize) -> bool {
+        false
+    }
+
+    pub fn stop(&mut self) {}
+
+    pub fn end(&mut self) {}
+}
+
+#[cfg(all(test, feature = "runtime"))]
 mod tests;

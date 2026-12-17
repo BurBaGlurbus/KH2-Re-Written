@@ -28,7 +28,9 @@ pub fn read(recipe: &Value) -> Result<Option<(String, Pattern)>, Problem> {
         .get("model")
         .and_then(Value::as_str)
         .filter(|m| {
-            !m.is_empty() && m.len() <= 32 && m.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            !m.is_empty()
+                && m.len() <= 32
+                && m.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         })
         .ok_or_else(|| Problem::new("pattern.model", "is not a model's name", "\"M_EX020\""))?
         .to_owned();
@@ -57,14 +59,36 @@ pub fn made(recipe: &Value) -> Result<Option<enemy_pattern::Made>, Problem> {
         ));
     }
     let most = u64::from(enemy_pattern::MOST_OBJECT);
-    let object = number(o.get("id"), "object.id", [1, most], "an object id the game does not use, such as 3000")?;
-    let like = number(o.get("like"), "object.like", [1, most], "the game's object it copies (kh2create list objects)")?;
+    let object = number(
+        o.get("id"),
+        "object.id",
+        [1, most],
+        "an object id the game does not use, such as 3000",
+    )?;
+    let like = number(
+        o.get("like"),
+        "object.like",
+        [1, most],
+        "the game's object it copies (kh2create list objects)",
+    )?;
     if object == like {
-        return Err(Problem::new("object.id", "is the object it copies", "an id of its own"));
+        return Err(Problem::new(
+            "object.id",
+            "is the object it copies",
+            "an id of its own",
+        ));
     }
-    let base = number(recipe.get("base"), "base", [0, 0xffff], "the game's row it is based on")?;
+    let base = number(
+        recipe.get("base"),
+        "base",
+        [0, 0xffff],
+        "the game's row it is based on",
+    )?;
     let row = number(
-        recipe.get("records").and_then(|r| r.get(0)).and_then(|r| r.get("Id")),
+        recipe
+            .get("records")
+            .and_then(|r| r.get(0))
+            .and_then(|r| r.get("Id")),
         "records[0].Id",
         [0, 0xffff],
         "the new enemy's own row",
@@ -104,7 +128,10 @@ pub fn edit(recipe: &Value, what: &str) -> Result<Option<(String, Change)>, Prob
     let Some((model, _)) = read(recipe)? else {
         return Ok(None);
     };
-    let text = recipe.get("pattern").map(Value::to_string).unwrap_or_default();
+    let text = recipe
+        .get("pattern")
+        .map(Value::to_string)
+        .unwrap_or_default();
     Ok(Some((
         format!("obj/{model}.mdlx"),
         Change::EnemyPattern(Source::Made {

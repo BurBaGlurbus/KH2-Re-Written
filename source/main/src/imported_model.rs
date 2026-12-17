@@ -75,20 +75,7 @@ pub fn spawn(
     materials: &mut Assets<FogMaterial>,
     images: &mut Assets<Image>,
 ) -> Entity {
-    let textures: Vec<Option<Handle<Image>>> = model
-        .images
-        .iter()
-        .map(|bytes| {
-            let picture = image::load_from_memory(bytes).ok()?.into_rgba8();
-            let (w, h) = picture.dimensions();
-            Some(visual::room::static_rgba_image(
-                w,
-                h,
-                picture.into_raw(),
-                images,
-            ))
-        })
-        .collect();
+    let textures = pictures(model, images);
     let holder = commands
         .spawn((
             place.transform(),
@@ -100,6 +87,7 @@ pub fn spawn(
     if let Some(layer) = &layer {
         commands.entity(holder).insert(layer.clone());
     }
+    let mut made = Vec::new();
     for part in &model.parts {
         let mut mesh = Mesh::new(
             bevy::mesh::PrimitiveTopology::TriangleList,
@@ -117,11 +105,22 @@ pub fn spawn(
         let material = materials.add_fogged(StandardMaterial {
             base_color: Color::srgba(c[0], c[1], c[2], c[3]),
             base_color_texture: part.image.and_then(|i| textures.get(i).cloned().flatten()),
+            // A picture's see-through texels are cut out (as glTF's MASK).
+            alpha_mode: if part.image.is_some() {
+                AlphaMode::Mask(0.5)
+            } else {
+                AlphaMode::Opaque
+            },
             unlit: true,
-            cull_mode: None,
-            double_sided: true,
+            // A part drawn from its front only (`Part::one_sided`) has its
+            // back faces culled.
+            cull_mode: part
+                .one_sided
+                .then_some(bevy::render::render_resource::Face::Back),
+            double_sided: !part.one_sided,
             ..default()
         });
+        made.push((part.image, material.clone()));
         let e = commands
             .spawn((
                 Mesh3d(meshes.add(mesh)),
@@ -134,6 +133,9 @@ pub fn spawn(
         if let Some(layer) = &layer {
             commands.entity(e).insert(layer.clone());
         }
+    }
+    if let Some(moving) = MovingPictures::of(model, &textures, &made) {
+        commands.entity(holder).insert(moving);
     }
     holder
 }
@@ -152,21 +154,9 @@ pub fn spawn_posable(
     materials: &mut Assets<FogMaterial>,
     images: &mut Assets<Image>,
 ) -> Vec<Entity> {
-    let textures: Vec<Option<Handle<Image>>> = model
-        .images
-        .iter()
-        .map(|bytes| {
-            let picture = image::load_from_memory(bytes).ok()?.into_rgba8();
-            let (w, h) = picture.dimensions();
-            Some(visual::room::static_rgba_image(
-                w,
-                h,
-                picture.into_raw(),
-                images,
-            ))
-        })
-        .collect();
+    let textures = pictures(model, images);
     let mut out = Vec::new();
+    let mut made = Vec::new();
     for (part, positions) in model.parts.iter().zip(posed) {
         let mut mesh = Mesh::new(
             bevy::mesh::PrimitiveTopology::TriangleList,
@@ -181,11 +171,22 @@ pub fn spawn_posable(
         let material = materials.add_fogged(StandardMaterial {
             base_color: Color::srgba(c[0], c[1], c[2], c[3]),
             base_color_texture: part.image.and_then(|i| textures.get(i).cloned().flatten()),
+            // A picture's see-through texels are cut out (as glTF's MASK).
+            alpha_mode: if part.image.is_some() {
+                AlphaMode::Mask(0.5)
+            } else {
+                AlphaMode::Opaque
+            },
             unlit: true,
-            cull_mode: None,
-            double_sided: true,
+            // A part drawn from its front only (`Part::one_sided`) has its
+            // back faces culled.
+            cull_mode: part
+                .one_sided
+                .then_some(bevy::render::render_resource::Face::Back),
+            double_sided: !part.one_sided,
             ..default()
         });
+        made.push((part.image, material.clone()));
         let e = commands
             .spawn((
                 Mesh3d(meshes.add(mesh)),
@@ -202,5 +203,201 @@ pub fn spawn_posable(
         }
         out.push(e);
     }
+    // The moving pictures go with the first part (its parent's faces ask).
+    if let (Some(first), Some(moving)) = (out.first(), MovingPictures::of(model, &textures, &made))
+    {
+        commands.entity(*first).insert(moving);
+    }
     out
+}
+
+/// The model's pictures as textures; an animated one
+/// (`Imported::texture_footers`) kept on the CPU too, so its patches can be
+/// painted into it, and repeating when it scrolls.
+fn pictures(
+    model: &creator::import::Imported,
+    images: &mut Assets<Image>,
+) -> Vec<Option<Handle<Image>>> {
+    model
+        .images
+        .iter()
+        .enumerate()
+        .map(|(i, bytes)| {
+            let picture = image::load_from_memory(bytes).ok()?.into_rgba8();
+            let (w, h) = picture.dimensions();
+            let footer = model
+                .texture_footers
+                .iter()
+                .find(|(p, _)| *p == i)
+                .map(|f| &f.1);
+            if footer.is_none() {
+                return Some(visual::room::static_rgba_image(
+                    w,
+                    h,
+                    picture.into_raw(),
+                    images,
+                ));
+            }
+            let mut image = Image::new(
+                bevy::render::render_resource::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                bevy::render::render_resource::TextureDimension::D2,
+                picture.into_raw(),
+                bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+                bevy::asset::RenderAssetUsages::default(),
+            );
+            // A scrolled picture repeats.
+            image.sampler = if footer.is_some_and(|f| !f.scrolls.is_empty()) {
+                visual::room::map_sampler([true, true])
+            } else {
+                bevy::image::ImageSampler::nearest()
+            };
+            Some(images.add(image))
+        })
+        .collect()
+}
+
+/// A user's model's moving pictures (`creator::texture_animation`): each
+/// animated picture's patches, played as the game's faces are
+/// (`face_animation`: the idle animation, or what the parent's
+/// `FaceAsks` ask for), and its UV scrolls. [rewrite design]
+#[derive(Component)]
+pub struct MovingPictures {
+    pictures: Vec<Moving>,
+    random: u64,
+    seconds: f32,
+}
+
+struct Moving {
+    image: Option<Handle<Image>>,
+    /// The picture's own pixels and size.
+    own: Vec<u8>,
+    width: u32,
+    nodes: Vec<(
+        data::model_texture_play::Patch,
+        crate::test_room::face_animation::Node,
+    )>,
+    shown: Vec<Option<u16>>,
+    /// UV a second.
+    scroll: [f32; 2],
+    materials: Vec<Handle<FogMaterial>>,
+}
+
+impl MovingPictures {
+    fn of(
+        model: &creator::import::Imported,
+        textures: &[Option<Handle<Image>>],
+        made: &[(Option<usize>, Handle<FogMaterial>)],
+    ) -> Option<Self> {
+        let mut pictures = Vec::new();
+        for (picture, footer) in &model.texture_footers {
+            let Some((width, height, own)) = model
+                .images
+                .get(*picture)
+                .and_then(|b| data::texture_footer::decode(b))
+            else {
+                continue;
+            };
+            let speed = footer.scrolls.iter().fold([0f32; 2], |a, s| {
+                let [u, v] = s.pixels_a_second();
+                [a[0] + u, a[1] + v]
+            });
+            let nodes: Vec<_> = footer
+                .patches
+                .iter()
+                .filter(|p| p.x + p.width <= width && p.y + p.height <= height)
+                .map(|p| (p.clone(), crate::test_room::face_animation::Node::idle()))
+                .collect();
+            pictures.push(Moving {
+                image: textures.get(*picture).cloned().flatten(),
+                own,
+                width,
+                shown: vec![None; nodes.len()],
+                nodes,
+                scroll: [speed[0] / width as f32, speed[1] / height as f32],
+                materials: made
+                    .iter()
+                    .filter(|(p, _)| *p == Some(*picture))
+                    .map(|(_, m)| m.clone())
+                    .collect(),
+            });
+        }
+        (!pictures.is_empty()).then(|| Self {
+            pictures,
+            random: 0x9e37_79b9_7f4a_7c15 ^ model.images.len() as u64,
+            seconds: 0.,
+        })
+    }
+}
+
+/// Plays every user's model's moving pictures (one tick a 60th of a
+/// second).
+pub fn animate(
+    time: Res<Time>,
+    mut moving: Query<(&mut MovingPictures, &ChildOf)>,
+    asks: Query<&crate::test_room::face_animation::FaceAsks>,
+    mut materials: ResMut<Assets<FogMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+) {
+    let ticks = (time.delta_secs() * 60.).min(8.);
+    for (mut m, parent) in &mut moving {
+        let m = &mut *m;
+        m.seconds += time.delta_secs();
+        let asked = asks
+            .get(parent.parent())
+            .map(|a| a.0.as_slice())
+            .unwrap_or(&[]);
+        for p in &mut m.pictures {
+            for (patch, node) in &mut p.nodes {
+                node.step(patch, asked, ticks, &mut m.random);
+            }
+            let state: Vec<Option<u16>> = p.nodes.iter().map(|(_, n)| n.image()).collect();
+            if state != p.shown
+                && let Some(mut image) = p.image.as_ref().and_then(|h| images.get_mut(h))
+                && let Some(data) = image.data.as_mut()
+                && data.len() == p.own.len()
+            {
+                // The own pixels, each shown patch image over them.
+                data.copy_from_slice(&p.own);
+                for ((patch, _), shown) in p.nodes.iter().zip(&state) {
+                    let Some(pixels) = shown.and_then(|i| patch.images.get(i as usize)) else {
+                        continue;
+                    };
+                    let line = (patch.width * 4) as usize;
+                    for row in 0..patch.height {
+                        let to = (((patch.y + row) * p.width + patch.x) * 4) as usize;
+                        let from = row as usize * line;
+                        if let (Some(dst), Some(src)) =
+                            (data.get_mut(to..to + line), pixels.get(from..from + line))
+                        {
+                            dst.copy_from_slice(src);
+                        }
+                    }
+                }
+                if visual::env::is_set("KH2RW_FACE_LOG") {
+                    eprintln!(
+                        "{}",
+                        serde_json::json!({"event":"imported_picture",
+                        "seconds":m.seconds,"images":state})
+                    );
+                }
+                p.shown = state;
+            }
+            if p.scroll != [0., 0.] {
+                let offset = Vec2::new(
+                    (p.scroll[0] * m.seconds).rem_euclid(1.),
+                    (p.scroll[1] * m.seconds).rem_euclid(1.),
+                );
+                let transform = bevy::math::Affine2::from_translation(offset);
+                for material in &p.materials {
+                    if let Some(mut mat) = materials.get_mut(material) {
+                        mat.base.uv_transform = transform;
+                    }
+                }
+            }
+        }
+    }
 }

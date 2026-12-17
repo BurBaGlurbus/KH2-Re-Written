@@ -29,6 +29,11 @@ pub struct Part {
     pub colours: Vec<[f32; 4]>,
     /// The file's mesh this part is a primitive of.
     pub mesh: usize,
+    /// Drawn from its front only (back faces culled), as a Birth by Sleep
+    /// map's walls and furniture are; false: from both sides. Read from
+    /// the material's `extras.kh2_one_sided` (a glTF's own `doubleSided`
+    /// is left as models have always been drawn: both sides).
+    pub one_sided: bool,
 }
 
 /// A node of the file: its name, parent and rest transform.
@@ -74,6 +79,9 @@ pub struct Imported {
     /// The nodes that place a mesh: (node, mesh). A mesh no node names is
     /// where the file has it.
     pub mesh_nodes: Vec<(usize, usize)>,
+    /// Each animated picture's texture footer (`texture_animation`): the
+    /// picture and its patches and scrolls.
+    pub texture_footers: Vec<(usize, data::texture_footer::Footer)>,
 }
 
 impl Imported {
@@ -253,6 +261,18 @@ pub fn read_gltf(bytes: &[u8]) -> Result<Imported, String> {
         };
         out.images.push(bytes);
     }
+    // The pictures' texture footers (`texture_animation::embed`).
+    for f in json["extras"]["kh2_texture_footers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let (Some(picture), Some(text)) = (f["picture"].as_u64(), f["footer"].as_str()) else {
+            continue;
+        };
+        let footer = data::texture_footer::read(&base64(text)?).map_err(|e| e.to_string())?;
+        out.texture_footers.push((picture as usize, footer));
+    }
     let textures = json["textures"].as_array().cloned().unwrap_or_default();
     let materials = json["materials"].as_array().cloned().unwrap_or_default();
     // Nodes and parents.
@@ -272,9 +292,19 @@ pub fn read_gltf(bytes: &[u8]) -> Result<Imported, String> {
             .unwrap_or_else(|| default.to_vec())
     };
     for (i, n) in nodes.iter().enumerate() {
-        let t = vec_of(&n["translation"], 3, &[0.; 3]);
-        let r = vec_of(&n["rotation"], 4, &[0., 0., 0., 1.]);
-        let s = vec_of(&n["scale"], 3, &[1.; 3]);
+        // A node is placed by its three parts or by one matrix (which is
+        // taken apart into them).
+        let (t, r, s) = match vec_of(&n["matrix"], 16, &[]).as_slice() {
+            m if m.len() == 16 => {
+                let (t, q, s) = untrs(&std::array::from_fn(|k| m[k]));
+                (t.to_vec(), q.to_vec(), s.to_vec())
+            }
+            _ => (
+                vec_of(&n["translation"], 3, &[0.; 3]),
+                vec_of(&n["rotation"], 4, &[0., 0., 0., 1.]),
+                vec_of(&n["scale"], 3, &[1.; 3]),
+            ),
+        };
         out.nodes.push(Node {
             name: n["name"]
                 .as_str()
@@ -368,6 +398,7 @@ pub fn read_gltf(bytes: &[u8]) -> Result<Imported, String> {
                 let pbr = &m["pbrMetallicRoughness"];
                 let c = vec_of(&pbr["baseColorFactor"], 4, &[1.; 4]);
                 part.colour = [c[0], c[1], c[2], c[3]];
+                part.one_sided = m["extras"]["kh2_one_sided"].as_bool() == Some(true);
                 part.image = pbr["baseColorTexture"]["index"]
                     .as_u64()
                     .and_then(|t| textures.get(t as usize))
@@ -658,7 +689,7 @@ pub fn untrs(m: &Matrix) -> ([f32; 3], [f32; 4], [f32; 3]) {
 
 /// A channel's value at `time` (seconds): keys interpolated, rotations
 /// along the shorter way and normalised.
-fn sample(channel: &Channel, time: f32) -> Option<Vec<f32>> {
+pub(crate) fn sample(channel: &Channel, time: f32) -> Option<Vec<f32>> {
     let last = channel.times.len().checked_sub(1)?;
     let after = channel
         .times
@@ -863,7 +894,7 @@ pub fn rig_glb(parents: &[i32], rest: &[Matrix]) -> Vec<u8> {
 }
 
 /// A binary glTF of a description and its data.
-fn glb(description: &Value, mut bin: Vec<u8>) -> Vec<u8> {
+pub(crate) fn glb(description: &Value, mut bin: Vec<u8>) -> Vec<u8> {
     let mut text = serde_json::to_vec(description).unwrap_or_default();
     while !text.len().is_multiple_of(4) {
         text.push(b' ');

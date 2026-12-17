@@ -1336,3 +1336,88 @@ fn title_entry_event_and_release() {
     rt.tick_off_field(&Arc::new(Snapshot::default()));
     assert!(rt.requests().all(|(_, r)| !r.title_release));
 }
+
+/// The `party` group: `party_manage` holds; joins stop at `PARTY_MAX`;
+/// a change for a character not in the party is refused; the reads follow
+/// the snapshot; the group needs its permission.
+#[test]
+fn party_reads_and_changes() {
+    let wat = r#"(module
+      (import "kh2" "tick_count" (func $tick (result i64)))
+      (import "kh2" "party_manage" (func $manage (param i32)))
+      (import "kh2" "party_count" (func $count (result i32)))
+      (import "kh2" "party_row" (func $row (param i32) (result i32)))
+      (import "kh2" "party_place" (func $place (param i32) (result i32)))
+      (import "kh2" "party_object_character" (func $character (param i32) (result i32)))
+      (import "kh2" "party_join" (func $join (param i32) (result i32)))
+      (import "kh2" "party_out" (func $out (param i32 i32) (result i32)))
+      (import "kh2" "party_call" (func $call (param i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")
+        (if (i64.eq (call $tick) (i64.const 1))
+          (then
+            (call $manage (i32.const 1))
+            ;; Two members and the row set: join the guest (object 0x5a,
+            ;; character 10) once; a second join is past the limit.
+            (if (i32.and
+                  (i32.and (i32.eq (call $count) (i32.const 2))
+                           (i32.eq (call $row (i32.const 0)) (i32.const 1)))
+                  (i32.eq (call $character (call $place (i32.const 3))) (i32.const 10)))
+              (then
+                (drop (call $join (call $place (i32.const 3))))
+                (if (i32.eq (call $join (call $place (i32.const 3))) (i32.const -3))
+                  (then (drop (call $call (i32.const 2)))))))
+            (drop (call $out (i32.const 3) (i32.const 1)))
+            ;; Not a member: refused.
+            (if (i32.ne (call $out (i32.const 99) (i32.const 1)) (i32.const -1))
+              (then (drop (call $call (i32.const 3)))))))
+        (if (i64.eq (call $tick) (i64.const 3))
+          (then (call $manage (i32.const 0))))))"#;
+    use frame::{PartyMember, PartyOp, PartyView};
+    let view = Arc::new(PartyView {
+        members: vec![
+            PartyMember {
+                character: 2,
+                ..Default::default()
+            },
+            PartyMember {
+                character: 3,
+                ..Default::default()
+            },
+        ],
+        row: [0, 1, 2, 3],
+        row_set: true,
+        place: vec![0, 0x10, 0x11, 0x5a],
+        friends: vec![0x10, 0x5a],
+        characters: vec![(0x10, 2), (0x11, 3), (0x5a, 10)],
+    });
+    let mut rt = Runtime::start(vec![start("party", wat, spec(&[Group::Party], 16, 16))]);
+    started(&mut rt);
+    let mut managed = Vec::new();
+    for tick in 1..=4 {
+        rt.tick(&Arc::new(Snapshot {
+            tick,
+            field: frame::field::RUNNING,
+            party: Some(view.clone()),
+            ..Default::default()
+        }));
+        let (_, r) = rt.requests().next().expect("running");
+        if tick == 1 {
+            assert_eq!(
+                r.party,
+                vec![PartyOp::Join(0x5a), PartyOp::Call(2), PartyOp::Out(3, true)]
+            );
+        } else {
+            assert!(r.party.is_empty(), "ops last one tick");
+        }
+        managed.push(r.party_manage);
+    }
+    assert_eq!(managed, vec![true, true, false, false]);
+    // Without the permission the module is refused.
+    let mut rt = Runtime::start(vec![start("no-party", wat, spec(&[], 16, 16))]);
+    started(&mut rt);
+    match &rt.slots[0].status {
+        Status::Off(why) => assert!(why.contains("\"party\" group"), "{why}"),
+        s => panic!("must be off: {s:?}"),
+    }
+}

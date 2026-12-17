@@ -657,7 +657,9 @@ pub struct FriendGauge {
 
 impl FriendGauge {
     /// `sheets[0]` is the gauge sequence; `face` is the sheet index of the
-    /// member's own face sequence; `slot` 0 is Donald's, 1 Goofy's.
+    /// member's own face sequence; `slot` 0 is Donald's, 1 Goofy's, 2 a
+    /// third member's (a code mod's `party_full`), one more pitch along,
+    /// above Goofy's. [rewrite design: the original has two]
     pub fn new(
         sheets: &[&Sequence],
         face: Option<usize>,

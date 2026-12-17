@@ -90,8 +90,10 @@ pub fn follow(
     if let (Ok(sheet), Some((index, picture))) = (sheet.as_mut(), own.as_ref()) {
         let on = sheet.repaint(picture);
         let tick = game.tick;
-        game.event(serde_json::json!({"event":"command_menu_picture","tick":tick,
-            "world":index,"on":on,"size":sheet.texture_size,"scale":sheet.texel_scale}));
+        game.event(
+            serde_json::json!({"event":"command_menu_picture","tick":tick,
+            "world":index,"on":on,"size":sheet.texture_size,"scale":sheet.texel_scale}),
+        );
     }
     *painted = wanted;
     install(&mut game, m, name, sheet);

@@ -41,6 +41,22 @@ const MOUNT_SLOT: i32 = 252;
 const JUMP_BIT: u64 = 0x100;
 const REACTION_BIT: u64 = 0x400;
 
+// The reaction search has first use of Triangle. A physical press also
+// reaches the board later in this tick, unlike a scripted tour request.
+fn get_off(pressed: u64, consumed: bool, mounting: bool, chosen: Option<u16>) -> bool {
+    chosen == Some(GET_OFF) || (!mounting && !consumed && pressed & REACTION_BIT != 0)
+}
+
+fn release_board(game: &mut Game, object: u32) {
+    let motion = game.sora.player.motion_id(&game.clips);
+    if let Some(slot) = boss::capture_slot(motion)
+        && boss::capture_clip(object, slot as i32) == Some(motion)
+    {
+        // Get Off plays motion 0 and cancels the queued return to riding.
+        game.sora.player.play_motion(0, 0., &game.clips);
+    }
+}
+
 /// What the boards share with the reaction search and the command menu
 /// (`Boards`' methods below). It goes with the room's resources, so it
 /// starts empty each time the room does.
@@ -312,11 +328,12 @@ pub fn tick(
     let tick = game.tick;
     if boards.seen_loads != Some(area.loads) {
         boards.seen_loads = Some(area.loads);
+        if let Some(ride) = boards.ride.take() {
+            release_board(&mut game, boards.list[ride.board].object);
+        }
         boards.list.clear();
-        boards.ride = None;
         boards.rails = rails(&area);
-        boards.link.rail_id = None;
-        boards.link.riding = false;
+        boards.link = Link::default();
         for s in &area.current.spawns {
             let Some(o) = area.source.object(s.entity.object) else {
                 continue;
@@ -480,14 +497,17 @@ pub fn tick(
     boards.link.riding = true;
     let object = boards.list[k].object;
     // Triangle: Get Off (330): `obj_detach`, Sora's motion 0.
-    if game.input_queues.pad.pressed & REACTION_BIT != 0
-        || chosen == Some(GET_OFF)
-        || tour() && tick == 420
+    if get_off(
+        game.input_queues.pad.pressed,
+        game.reaction.press.is_some(),
+        wanted.is_some(),
+        chosen,
+    ) || tour() && tick == 420
     {
         game.event(serde_json::json!({"event":"skateboard_get_off","tick":tick}));
+        release_board(&mut game, object);
         boards.ride = None;
-        boards.link.riding = false;
-        boards.link.menu = None;
+        boards.link = Link::default();
         return;
     }
     let Boards {
@@ -891,4 +911,19 @@ fn trick(rider: &mut Rider, command: u16, frame: &Frame) -> (Vec<BoardEvent>, Op
         .zip(t.motion)
         .map(|((points, period), motion)| (motion, points, period, 0.));
     (events, hold)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_unused_press_after_mount_dismounts() {
+        assert!(!get_off(REACTION_BIT, true, true, None));
+        assert!(!get_off(REACTION_BIT, false, true, None));
+        assert!(!get_off(REACTION_BIT, true, false, None));
+        assert!(!get_off(0, false, false, Some(JUMP)));
+        assert!(get_off(REACTION_BIT, false, false, None));
+        assert!(get_off(0, false, false, Some(GET_OFF)));
+    }
 }

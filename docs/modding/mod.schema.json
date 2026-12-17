@@ -96,7 +96,10 @@
           "models",
           "settings",
           "save",
-          "spawn"
+          "spawn",
+          "party",
+          "net",
+          "session"
         ]
       }
     },

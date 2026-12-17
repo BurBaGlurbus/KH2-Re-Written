@@ -1,0 +1,68 @@
+//! Host API 1.6 `session`: what a mod that plays with other players asks
+//! of the game as a whole, held here for the part that carries it out
+//! (the title, the world map, the field): starting from the title, going
+//! where another player went, and whether F3 opens the debug menu.
+//! [rewrite design: the original has no mods]
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Where a mod asked the game to go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Travel {
+    /// A field area: world, area and entrance numbers as the save holds
+    /// them.
+    Area { world: u8, area: u8, entrance: u8 },
+    /// The world map (from a field, as its World Map choice goes).
+    WorldMap,
+}
+
+static TITLE_CONTINUE: AtomicBool = AtomicBool::new(false);
+static DEBUG_MENU_LOCKED: AtomicBool = AtomicBool::new(false);
+static TRAVEL: Mutex<Option<Travel>> = Mutex::new(None);
+
+/// `title_continue`: the title leaves as its Continue does.
+pub fn ask_title_continue() {
+    TITLE_CONTINUE.store(true, Ordering::Relaxed);
+}
+
+/// The title takes the ask, once.
+pub fn take_title_continue() -> bool {
+    TITLE_CONTINUE.swap(false, Ordering::Relaxed)
+}
+
+/// `debug_menu_allow`.
+pub fn allow_debug_menu(on: bool) {
+    DEBUG_MENU_LOCKED.store(!on, Ordering::Relaxed);
+}
+
+/// F3 opens the debug menu (no mod has locked it).
+pub fn debug_menu_allowed() -> bool {
+    !DEBUG_MENU_LOCKED.load(Ordering::Relaxed)
+}
+
+/// `travel` / `travel_world_map`: the last ask wins.
+pub fn ask_travel(t: Travel) {
+    if let Ok(mut g) = TRAVEL.lock() {
+        *g = Some(t);
+    }
+}
+
+/// The part that can go there takes the ask.
+pub fn take_travel(can: impl FnOnce(&Travel) -> bool) -> Option<Travel> {
+    let mut g = TRAVEL.lock().ok()?;
+    if g.as_ref().is_some_and(can) {
+        g.take()
+    } else {
+        None
+    }
+}
+
+/// The mods stopped (or were reloaded): nothing they asked holds.
+pub fn reset() {
+    TITLE_CONTINUE.store(false, Ordering::Relaxed);
+    DEBUG_MENU_LOCKED.store(false, Ordering::Relaxed);
+    if let Ok(mut g) = TRAVEL.lock() {
+        *g = None;
+    }
+}

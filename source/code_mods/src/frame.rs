@@ -299,6 +299,20 @@ pub mod event {
     /// none), b = who was struck, c = who struck (`who`), x, y, z = where,
     /// w = 1 when it was guarded (no damage), else 0.
     pub const HIT: u32 = 7;
+    /// While a mod manages the party (`party_manage`, host API 1.4): the
+    /// player chose a member in the Party list (a = its character). The
+    /// game changes no one; the mod decides.
+    pub const PARTY_COMMAND: u32 = 8;
+    /// While a mod manages the party: a member holding Auto Change fell
+    /// (a = its character). The game swaps in no one.
+    pub const PARTY_AUTO_CHANGE: u32 = 9;
+    /// A `party_join` ended: a = the character, b = its party index, or -1
+    /// when it could not load (a = -1 when not even its record was found).
+    pub const PARTY_JOINED: u32 = 10;
+    /// A member left the party (`party_remove`, or the game dropping a
+    /// third member with no mod managing): a = the character, b = the index
+    /// it had, or -1 when a `party_remove` found no such member.
+    pub const PARTY_REMOVED: u32 = 11;
     /// Host API 1.5: the mod's title row (`"title_entry"`) was chosen, a = 1.
     /// The title is held for the mod until it calls `title_release`. (8 to 11
     /// are host API 1.4's party events.)
@@ -374,6 +388,77 @@ pub struct Snapshot {
     /// has them (`item_name`, `item_find`, host API 1.3); empty until the
     /// field first reads them.
     pub item_names: Arc<Vec<ItemName>>,
+    /// The party and the world's party row (the `party` group, host API
+    /// 1.4); None off the field.
+    pub party: Option<Arc<PartyView>>,
+}
+
+/// The most members in the party beside Sora (`party_join`): the game's
+/// two and one more. [rewrite design: the original has two]
+pub const PARTY_MAX: usize = 3;
+
+/// What the `party` group reads (host API 1.4).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PartyView {
+    /// The members beside Sora, in the party's order (0 Donald's gauge, 1
+    /// Goofy's, 2 a third's).
+    pub members: Vec<PartyMember>,
+    /// The world's party row: Sora's slot, the two in the field, the
+    /// reserve; each a member type (1 Donald, 2 Goofy, 3 the world's guest,
+    /// 0x12 none) with bit 7 set when the story locks it.
+    pub row: [u8; 4],
+    /// The save holds the world's row (else `row` is the room's own).
+    pub row_set: bool,
+    /// The place's object of each member type (`place[t]`, 0 none).
+    pub place: Vec<u16>,
+    /// The place's own party objects (the area's friends list).
+    pub friends: Vec<u16>,
+    /// The character of each of the place's party objects.
+    pub characters: Vec<(u16, u8)>,
+}
+
+/// One member of the party (`party_member`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PartyMember {
+    pub character: u8,
+    /// Its body's object.
+    pub object: u16,
+    pub hp: i32,
+    pub max_hp: i32,
+    pub mp: i32,
+    pub max_mp: i32,
+    /// `party_flag` bits.
+    pub flags: u32,
+    pub position: [f32; 3],
+    pub yaw: f32,
+}
+
+/// A party member's state (`PartyMember::flags`).
+pub mod party_flag {
+    /// Out of the field: sent out (`party_out`) or left out by the row.
+    pub const OUT: u32 = 1;
+    /// Held out of the field for now by a Drive form, a summon, a limit or
+    /// an event.
+    pub const HELD: u32 = 2;
+    /// Loading or fading: a change asked of it has not ended.
+    pub const BUSY: u32 = 4;
+    /// Down (KO).
+    pub const DOWN: u32 = 8;
+}
+
+/// A change to the party a mod asks for (`party` group).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartyOp {
+    /// The place's party object joins as a member of its own.
+    Join(u16),
+    /// The member (by character) leaves the party; its record stays in
+    /// the save.
+    Remove(u8),
+    /// The member leaves the field (true, fading out) or comes back beside
+    /// Sora (false).
+    Out(u8, bool),
+    /// Sora calls the member by name (his call motion and line).
+    Call(u8),
 }
 
 /// One item of the game's item table with a name.
@@ -583,6 +668,10 @@ pub struct ModelDraw {
     pub motion: Option<ModelMotion>,
     /// Lit by the area's light (`model_play` flag 2).
     pub lit: bool,
+    /// Posed by the mod: each bone's matrix in the model's root space, as
+    /// `player_bones` gives Sora's (`model_pose`, host API 1.6). Drawn
+    /// only when the count is the model's.
+    pub bones: Option<Arc<Vec<[f32; 16]>>>,
 }
 
 /// A game model's motion a mod plays (`model_play`).
@@ -660,6 +749,10 @@ pub struct Requests {
     pub capture_mouse: bool,
     pub camera: Option<CameraOverride>,
     pub pose: Option<Arc<Vec<[f32; 16]>>>,
+    /// The mod decides who stands in the field (`party_manage`, host API
+    /// 1.4): the game stops following the world's row and its Party list
+    /// and Auto Change send events instead.
+    pub party_manage: bool,
 
     pub position: Option<[f32; 3]>,
     pub yaw: Option<f32>,
@@ -687,6 +780,8 @@ pub struct Requests {
     /// Host API 1.5: `title_release` was called (the title takes its
     /// input back).
     pub title_release: bool,
+    /// Changes to the party, in the order asked (taken each field tick).
+    pub party: Vec<PartyOp>,
 }
 
 impl Requests {
@@ -756,6 +851,7 @@ impl Requests {
         self.motion_loads.clear();
         self.save.clear();
         self.spawns.clear();
+        self.party.clear();
         self.mesh_draws.clear();
         self.hud.clear();
         self.title_release = false;

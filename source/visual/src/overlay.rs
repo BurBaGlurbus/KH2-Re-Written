@@ -692,6 +692,9 @@ fn camera(settings: CameraSettings) -> impl Bundle {
             // app's clear colour (the field sets it to its sky).
             Camera {
                 order: settings.order,
+                // The first frame can precede the scene texture upload.
+                // Only the offscreen 3D camera should clear to the sky.
+                clear_color: ClearColorConfig::Custom(Color::BLACK),
                 output_mode: CameraOutputMode::Write {
                     blend_state: None,
                     clear_color: ClearColorConfig::Custom(Color::BLACK),

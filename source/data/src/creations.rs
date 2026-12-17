@@ -546,6 +546,71 @@ impl Gate {
     }
 }
 
+/// A created attack's place in a combo, its recipe's Master Attack
+/// Sequence (`sequence`): which attacks it may come right after or share a
+/// combo with, whether it may start one, which finisher steps it plays at,
+/// the items it needs worn and the abilities that turn it off. The rewrite
+/// checks it as the attack chooser tests the attack's record
+/// (`player::ptya::Sequence`). Attacks are named as `like` names them, or
+/// by another created attack's name. [rewrite design]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sequence {
+    /// Switched on: it takes over from the game's combo rules for this
+    /// attack (off: it is kept and not used).
+    pub on: bool,
+    /// It may be a combo's first attack.
+    pub opens: bool,
+    /// Only right after one of these (empty: after any).
+    pub after: Vec<Pointer>,
+    /// Never right after one of these.
+    pub not_after: Vec<Pointer>,
+    /// Only in a combo that already holds one of these (empty: any).
+    pub with: Vec<Pointer>,
+    /// Never in a combo that already holds one of these.
+    pub not_with: Vec<Pointer>,
+    /// The finisher steps it plays at: 0 the combo's own finisher, 1 the
+    /// one the first Finishing Plus allows, 2 the second's... (empty: any).
+    pub finish: Vec<u8>,
+    /// Items (Keyblades, armour, accessories) of which one must be worn,
+    /// such as the Keyblade whose Finishing Plus it stands for (empty:
+    /// none needed).
+    pub items: Vec<u16>,
+    /// Ability bits that hold it back while Sora has them.
+    pub conflicts: Vec<u16>,
+}
+
+impl Default for Sequence {
+    fn default() -> Self {
+        Sequence {
+            on: false,
+            opens: true,
+            after: Vec::new(),
+            not_after: Vec::new(),
+            with: Vec::new(),
+            not_with: Vec::new(),
+            finish: Vec::new(),
+            items: Vec::new(),
+            conflicts: Vec::new(),
+        }
+    }
+}
+
+impl Sequence {
+    /// Nothing is asked: the attack plays wherever its record fits.
+    pub fn is_empty(&self) -> bool {
+        *self == Sequence::default()
+    }
+}
+
+/// A sequence's attacks as the ids of their records in the set.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SequenceIds {
+    pub after: Vec<u8>,
+    pub not_after: Vec<u8>,
+    pub with: Vec<u8>,
+    pub not_with: Vec<u8>,
+}
+
 /// The new ability a created attack needs: an ability the player finds
 /// in the Abilities menu and turns on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -598,6 +663,9 @@ pub struct AttackCreation {
     /// the attack chooser runs (`player::ptya::State::blocked`).
     /// [rewrite design]
     pub gates: Vec<Gate>,
+    /// Its place in a combo (Master Attack Sequence): checked by the
+    /// rewrite with the record's own conditions. [rewrite design]
+    pub sequence: Sequence,
     /// Hit windows, in the frames of the animation as the game has it
     /// (before `speed`).
     pub hits: Vec<Hit>,
@@ -845,6 +913,8 @@ pub struct Numbers {
     pub hit_rows: Vec<u16>,
     /// The ability it needs, when it has an `unlock`.
     pub ability: Option<AbilityNumbers>,
+    /// Its sequence's attacks as record ids (none: it has no sequence).
+    pub sequence: Option<SequenceIds>,
 }
 
 /// Every creation of the enabled mods, numbered together.
@@ -1770,7 +1840,25 @@ impl Set {
                 like_record,
                 hit_rows,
                 ability: abilities.next().flatten(),
+                sequence: None,
             });
+        }
+        // The sequences, once every created attack has its record: an
+        // attack named there is another creation or one of the game's.
+        for (i, a) in self.attacks.iter().enumerate() {
+            // (A sequence switched off is not used, so not looked up.)
+            if !a.sequence.on {
+                continue;
+            }
+            let made: Vec<(&AttackCreation, u8)> = self
+                .attacks
+                .iter()
+                .zip(&out)
+                .filter(|(o, _)| o.battle_file == a.battle_file && o.record_set == a.record_set)
+                .map(|(o, n)| (o, n.record))
+                .collect();
+            let ids = sequence_ids(a, &made, read, &mut named)?;
+            out[i].sequence = Some(ids);
         }
         let spells = self.pick_spells(read, &mut next_attack, &mut next_message)?;
         let items = self.pick_items(read, &mut next_message, next_item, &made)?;
@@ -2609,6 +2697,23 @@ pub fn message_texts(file: &[u8]) -> io::Result<HashMap<u16, String>> {
         .collect())
 }
 
+/// The texts of a system message file by id, with their codes in OpenKH's
+/// message syntax (`message_write::decode_text`): what a text change
+/// starts from, so it keeps the game's own colours and icons.
+pub fn message_codes(file: &[u8]) -> io::Result<HashMap<u16, String>> {
+    let archive = bar::parse_bar(file)?;
+    let list = messages_of(&archive)?;
+    Ok(message::read_messages(list)?
+        .entries
+        .iter()
+        .filter_map(|m| {
+            let start = m.source_offset as usize;
+            let bytes = list.get(start..start + m.encoded_length as usize)?;
+            Some((m.id as u16, crate::message_write::decode_text(bytes)))
+        })
+        .collect())
+}
+
 /// The names of the game's abilities by their bit, from the item table of
 /// `system` and the messages `texts`. (Of items sharing a bit, the last
 /// with a name: the table's dummies come first.)
@@ -2675,6 +2780,86 @@ pub fn attack_names(table: &[AttackRow], abilities: &HashMap<u16, String>) -> Ve
         names.push(name);
     }
     names
+}
+
+/// A created attack's own name (its recipe's `name`, else its file's),
+/// without the mod's.
+pub fn created_name(a: &AttackCreation) -> &str {
+    a.name.split_once(": ").map_or(a.name.as_str(), |(_, n)| n)
+}
+
+/// The record ids of the attacks a sequence names: the created attacks of
+/// the same set with that name (an attack's variants share it; the name
+/// as a recipe writes one too), else one of the game's (`attack_names`);
+/// a number is a record id.
+fn sequence_ids<'a>(
+    a: &'a AttackCreation,
+    made: &[(&AttackCreation, u8)],
+    read: &dyn Fn(&str) -> io::Result<Vec<u8>>,
+    named: &mut Vec<(&'a AttackCreation, Vec<AttackRow>, Vec<String>)>,
+) -> io::Result<SequenceIds> {
+    let mut one = |p: &Pointer| -> io::Result<Vec<u8>> {
+        let name = match p {
+            Pointer::Number(n) => {
+                return u8::try_from(*n)
+                    .map(|id| vec![id])
+                    .map_err(|_| invalid(format!("{}: the game has no attack {n}", a.name)));
+            }
+            Pointer::Name(name) => name.trim(),
+        };
+        let mine: Vec<u8> = made
+            .iter()
+            .filter(|(o, _)| {
+                let own = created_name(o);
+                own.eq_ignore_ascii_case(name) || slug(own) == slug(name)
+            })
+            .map(|(_, id)| *id)
+            .collect();
+        if !mine.is_empty() {
+            return Ok(mine);
+        }
+        let known = named.iter().position(|(other, _, _)| {
+            other.battle_file == a.battle_file
+                && other.weapon_set == a.weapon_set
+                && other.record_set == a.record_set
+        });
+        let at = match known {
+            Some(at) => at,
+            None => {
+                let table =
+                    attack_table(&read(&a.battle_file)?, &read(&a.weapon_set)?, a.record_set)?;
+                let texts = message_texts(&read(&a.names_file)?)?;
+                let names = attack_names(&table, &ability_names(&read(&a.system_file)?, &texts)?);
+                named.push((a, table, names));
+                named.len() - 1
+            }
+        };
+        let (_, table, names) = &named[at];
+        names
+            .iter()
+            .position(|n| n.eq_ignore_ascii_case(name))
+            .map(|i| vec![table[i].id])
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{}: its sequence names \"{name}\", which is neither one of the game's attacks (see: kh2create list attacks) nor an attack of the mods",
+                    a.name
+                ))
+            })
+    };
+    let q = &a.sequence;
+    let mut list = |l: &[Pointer]| -> io::Result<Vec<u8>> {
+        let mut ids = Vec::new();
+        for p in l {
+            ids.extend(one(p)?);
+        }
+        Ok(ids)
+    };
+    Ok(SequenceIds {
+        after: list(&q.after)?,
+        not_after: list(&q.not_after)?,
+        with: list(&q.with)?,
+        not_with: list(&q.not_with)?,
+    })
 }
 
 /// What an attack creation points at, as numbers: the motion it copies,

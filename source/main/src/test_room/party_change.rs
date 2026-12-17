@@ -47,6 +47,9 @@ pub struct ChangeIn {
     pub loading: bool,
     /// A KO started it (ability 130) rather than the Party list.
     pub ko: bool,
+    /// A code mod sent the member out (`party_out`): at the fade's end it
+    /// leaves the field and no one comes in (`send_out`).
+    pub out: bool,
 }
 
 impl ChangeIn {
@@ -56,6 +59,7 @@ impl ChangeIn {
             alpha: 1.,
             loading: false,
             ko,
+            out: false,
         }
     }
 
@@ -209,12 +213,24 @@ pub fn tick(mut game: ResMut<Game>, area: Option<Res<AreaRes>>) {
     if super::guest_limit_tour::on() {
         super::guest_limit_tour::step(game, world, tick);
     }
+    // A code mod managing the party (`party_manage`) gets the Party list's
+    // choice and the Auto Change as events and decides.
+    let managed = crate::mods::code::party_managed();
     if let Some(character) = game.party_state.party_change_request.take() {
         let i = game
             .party
             .iter()
             .position(|m| m.kind.character == character);
         match i {
+            Some(_) if managed => {
+                game.party_state.mod_events.push((
+                    code_mods::frame::event::PARTY_COMMAND,
+                    i32::from(character),
+                    0,
+                ));
+                game.event(serde_json::json!({"event":"party_change_mod","tick":tick,
+                    "member":character}));
+            }
             Some(i) if can_start(game, world) && member_ready(game, i, world) => {
                 call(game, i, tick);
             }
@@ -225,10 +241,17 @@ pub fn tick(mut game: ResMut<Game>, area: Option<Res<AreaRes>>) {
     // FUN_1403c33d0: the KO asked this tick; the member's own test runs
     // as it was before the dead bit.
     for i in 0..game.party.len() {
-        if std::mem::take(&mut game.party[i].auto_change)
-            && can_start(game, world)
-            && member_free(game, i, world)
-        {
+        if !std::mem::take(&mut game.party[i].auto_change) {
+            continue;
+        }
+        if managed {
+            let character = game.party[i].kind.character;
+            game.party_state.mod_events.push((
+                code_mods::frame::event::PARTY_AUTO_CHANGE,
+                i32::from(character),
+                0,
+            ));
+        } else if can_start(game, world) && member_free(game, i, world) {
             start(game, i, true, tick);
         }
     }
@@ -240,6 +263,10 @@ pub fn tick(mut game: ResMut<Game>, area: Option<Res<AreaRes>>) {
     }
     if !c.loading {
         c.alpha -= 1. / FADE;
+        if c.alpha <= 0. && c.out {
+            gone(game, c.member, tick);
+            return;
+        }
         if c.alpha <= 0. {
             c.alpha = 0.;
             let leaver = game.party[c.member].kind.character;
@@ -277,4 +304,55 @@ pub fn tick(mut game: ResMut<Game>, area: Option<Res<AreaRes>>) {
     let left = game.party_state.reserve.as_ref().map(|r| r.character);
     game.event(serde_json::json!({"event":"party_change_end","tick":tick,
         "member":newcomer,"left":left,"row":row,"ko":c.ko}));
+}
+
+/// A code mod's `party_out`: member `i` fades out of the field as a
+/// party change's leaver does; no one comes in. [rewrite design]
+pub fn send_out(game: &mut Game, i: usize, tick: u64) {
+    start(game, i, false, tick);
+    if let Some(c) = game.party_state.change_in.as_mut() {
+        c.out = true;
+    }
+}
+
+/// `send_out`'s fade has ended: the member is out of the field.
+fn gone(game: &mut Game, i: usize, tick: u64) {
+    let Some(m) = game.party.get_mut(i) else {
+        return;
+    };
+    m.away = true;
+    m.stored = true;
+    m.follower.attack = None;
+    m.cast = None;
+    m.auto_change = false;
+    let character = m.kind.character;
+    game.event(serde_json::json!({"event":"party_out","tick":tick,"member":character}));
+}
+
+/// A code mod's `party_call`: Sora's call motion, and he says the member's
+/// name (as he calls the reserve, FUN_140405440).
+pub fn call_out(game: &mut Game, character: u8) {
+    game.sora.player.play_motion(CALL_MOTION, 0., &game.clips);
+    game.sora.player.queue_motion(0, 0.);
+    sora_calls(game, character);
+}
+
+/// A member out of the field stands in it again at `at` (a code mod's
+/// `party_out`): a new object, as a reserve comes in (no KO, act or effect
+/// carries over); one sent out while down gets back a quarter of its HP.
+/// [rewrite design]
+pub fn come_back(game: &mut Game, i: usize, at: [f32; 3], yaw: f32) {
+    let m = &mut game.party[i];
+    let (slot, personality) = (m.follower.slot, m.follower.personality);
+    m.follower = Follower::spawn(at, yaw, slot).with_personality(personality);
+    m.cast = None;
+    m.ko_fx = false;
+    m.auto_change = false;
+    m.away = false;
+    m.stored = false;
+    if m.hp <= 0 {
+        m.hp = (m.max_hp / 4).max(1);
+        m.event = 4;
+    }
+    party_room::finish_replace(game, i);
 }

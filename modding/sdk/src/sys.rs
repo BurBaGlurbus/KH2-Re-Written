@@ -230,6 +230,57 @@ unsafe extern "C" {
     pub safe fn story_flag(flag: i32) -> i32;
     /// 1.3
     pub safe fn story_flag_set(flag: i32, on: i32) -> i32;
+    /// 1.4
+    pub safe fn party_manage(on: i32);
+    /// 1.4
+    pub safe fn party_count() -> i32;
+    /// 1.4
+    pub fn party_member(index: i32, out: *mut u8) -> i32;
+    /// 1.4
+    pub fn party_row(out: *mut i32) -> i32;
+    /// 1.4
+    pub safe fn party_place(kind: i32) -> i32;
+    /// 1.4
+    pub fn party_place_friends(out: *mut i32, cap: i32) -> i32;
+    /// 1.4
+    pub safe fn party_object_character(object: i32) -> i32;
+    /// 1.4
+    pub safe fn party_join(object: i32) -> i32;
+    /// 1.4
+    pub safe fn party_remove(character: i32) -> i32;
+    /// 1.4
+    pub safe fn party_out(character: i32, out: i32) -> i32;
+    /// 1.4
+    pub safe fn party_call(character: i32) -> i32;
+    /// 1.6
+    pub fn model_pose(
+        name: *const u8,
+        len: i32,
+        matrix: *const f32,
+        bones: *const f32,
+        count: i32,
+        flags: i32,
+    ) -> i32;
+    /// 1.6
+    pub safe fn net_open(port: i32) -> i32;
+    /// 1.6
+    pub safe fn net_close(handle: i32);
+    /// 1.6
+    pub safe fn net_port(handle: i32) -> i32;
+    /// 1.6
+    pub fn net_send(handle: i32, to: *const u8, data: *const u8, len: i32) -> i32;
+    /// 1.6
+    pub fn net_recv(handle: i32, out: *mut u8, cap: i32, from: *mut u8) -> i32;
+    /// 1.6
+    pub fn net_local_ip(out: *mut u8) -> i32;
+    /// 1.6
+    pub safe fn title_continue() -> i32;
+    /// 1.6
+    pub safe fn travel(world: i32, area: i32, entrance: i32) -> i32;
+    /// 1.6
+    pub safe fn travel_world_map() -> i32;
+    /// 1.6
+    pub safe fn debug_menu_allow(on: i32);
     pub fn settings_get(id: *const u8, len: i32) -> i32;
     pub fn settings_text(id: *const u8, len: i32, out: *mut u8, cap: i32) -> i32;
 }

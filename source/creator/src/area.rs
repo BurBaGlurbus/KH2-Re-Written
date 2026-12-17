@@ -50,6 +50,13 @@
 //! - the room's `12soundinfo` row (`sound`, the whole row by OpenKH's names:
 //!   reverb, ambience and footstep banks).
 //!
+//! An enemy comes as Sora nears it, as in the game's own rooms: the enemies
+//! standing together ([`GROUP_APART`]) are one group point of type 2 (spawn
+//! type 2), its zone their places and `near` around them (`"near": 800` on an
+//! enemy; [`NEAR`] when not given). `"near": 0` has an enemy stand in the
+//! room from the start, on the first point, and so does an enemy that walks
+//! a path.
+//!
 //! The room maker's extras:
 //! - the recipe's `layers` (`crate::map`) are shown or hidden as the room is
 //!   entered (`VisibilityOn` / `VisibilityOff` of each layer's background
@@ -60,7 +67,10 @@
 //! - `"music_file": "music/yard.ogg"` (and `"battle_music_file"`) is the
 //!   room's music from a sound file of the mod: its number is made from the
 //!   recipe's name and the file's (`music_number`), where the Studio builds
-//!   the file as the game's music (`music_scd`);
+//!   the file as the game's music (`music_scd`); a room of a made world
+//!   that gives neither (and whose world gives no `assets.music`) keeps
+//!   playing what plays as Sora comes in (the music of the world's first
+//!   room, where nothing plays yet: a save loaded there);
 //! - a chest's numbers are handed out as the mods are read (`Numbers`): its
 //!   `trsr` id, its place among the room's chests and the bit of the save
 //!   that remembers it opened, none of them another mod's.
@@ -104,8 +114,7 @@ pub const PARTY: [&str; 7] = [
 ];
 
 /// What a story flag's name is, for a problem's line.
-const FLAG_WORDS: &str =
-    "a flag's name such as \"gate_open\", another made world's as \"sky_port:gate_open\", or one of the game's as \"game:5123\"";
+const FLAG_WORDS: &str = "a flag's name such as \"gate_open\", another made world's as \"sky_port:gate_open\", or one of the game's as \"game:5123\"";
 
 /// The spawn set's name when the recipe gives none.
 pub const SET: &str = "xm00";
@@ -135,9 +144,24 @@ pub const ARRIVAL_OBJECTS: [i64; 3] = [566, 567, 568];
 /// The names of the worlds in the game's list files (`data::game_lists`),
 /// in the game's order.
 pub const WORLD_NAMES: [&str; 19] = [
-    "ZZ", "EndofSea", "TwilightTown", "DestinyIsland", "HollowBastion", "BeastsCastle",
-    "OlympusColiseum", "Agrabah", "TheLandOfDragons", "100AcreWood", "PrideLand", "Atlantica",
-    "DisneyCastle", "TimelessRiver", "HalloweenTown", "WorldMap", "PortRoyal", "SpaceParanoids",
+    "ZZ",
+    "EndofSea",
+    "TwilightTown",
+    "DestinyIsland",
+    "HollowBastion",
+    "BeastsCastle",
+    "OlympusColiseum",
+    "Agrabah",
+    "TheLandOfDragons",
+    "100AcreWood",
+    "PrideLand",
+    "Atlantica",
+    "DisneyCastle",
+    "TimelessRiver",
+    "HalloweenTown",
+    "WorldMap",
+    "PortRoyal",
+    "SpaceParanoids",
     "TheWorldThatNeverWas",
 ];
 
@@ -216,7 +240,33 @@ pub struct Thing {
     /// What the game says at a door while its rule shuts it (`shut`;
     /// empty: `data::made_story::SHUT`).
     pub shut: String,
+    /// An enemy: how near Sora comes before it appears (`near`; 0: it
+    /// stands in the room from the start).
+    pub near: f32,
 }
+
+/// How near Sora comes to an enemy before it appears, when the recipe does
+/// not say (the game's own group zones reach 4 to 7 m from their middles:
+/// `tt07`, `hb09`, `al01`).
+pub const NEAR: f32 = 600.;
+/// The most `near` may be.
+pub const MOST_NEAR: f32 = 5000.;
+/// Enemies standing this close to one another (and no more than
+/// [`GROUP_STEP`] apart in height) come together, as one group.
+pub const GROUP_APART: f32 = 700.;
+pub const GROUP_STEP: f32 = 250.;
+/// How long after one enemy of a group the next comes, in frames (`al01`'s
+/// groups hold 10 and 25).
+pub const GROUP_DELAY: i64 = 10;
+/// How far a group's zone reaches under its lowest enemy's feet and over
+/// its highest's (the game's stand from about half a metre under the floor
+/// to 3 m over it).
+const ZONE_UNDER: f32 = 100.;
+const ZONE_OVER: f32 = 300.;
+
+/// How far around a door's box its name is said (the game's own doors say
+/// theirs about 3 m from the door's middle).
+pub const GUIDE_REACH: f32 = 200.;
 
 /// The talk number of a room's first person who says words of the recipe's
 /// own (`says`): 32 such people a room, the rooms one after another. (The
@@ -233,19 +283,33 @@ fn says(v: Option<&Value>, field: &str) -> Result<Vec<String>, Problem> {
     let lines: Vec<String> = match v {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::String(one)) => vec![one.clone()],
-        Some(Value::Array(many)) if many.iter().all(Value::is_string) => {
-            many.iter().filter_map(Value::as_str).map(str::to_owned).collect()
-        }
+        Some(Value::Array(many)) if many.iter().all(Value::is_string) => many
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
         Some(_) => {
-            return Err(problem(field, "is not words to say", "a text, or a list of texts: [\"Hello!\", \"Nice day.\"]"));
+            return Err(problem(
+                field,
+                "is not words to say",
+                "a text, or a list of texts: [\"Hello!\", \"Nice day.\"]",
+            ));
         }
     };
     if lines.len() > SAYS_LINES {
-        return Err(problem(field, "is more than a person says at once", "8 texts at most"));
+        return Err(problem(
+            field,
+            "is more than a person says at once",
+            "8 texts at most",
+        ));
     }
     for line in &lines {
         if line.trim().is_empty() {
-            return Err(problem(field, "has a text with no words", "words in each text"));
+            return Err(problem(
+                field,
+                "has a text with no words",
+                "words in each text",
+            ));
         }
         if data::message_write::encode_text(line).is_err() {
             return Err(problem(
@@ -559,7 +623,11 @@ pub fn door_room(text: &str) -> Option<(String, u8)> {
     if let Some(room) = room_of(text) {
         return Some(room);
     }
-    let name = text.trim().trim_start_matches("map/").trim_end_matches(".map").to_ascii_lowercase();
+    let name = text
+        .trim()
+        .trim_start_matches("map/")
+        .trim_end_matches(".map")
+        .to_ascii_lowercase();
     let (id, n) = name.split_at_checked(name.len().checked_sub(2)?)?;
     if !n.bytes().all(|b| b.is_ascii_digit()) || id.len() > 16 {
         return None;
@@ -598,7 +666,11 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
         return Ok(None);
     };
     if !a.is_object() {
-        return Err(problem("area", "is not a block", "{ \"room\": \"tt05\", ... }"));
+        return Err(problem(
+            "area",
+            "is not a block",
+            "{ \"room\": \"tt05\", ... }",
+        ));
     }
     let room = a
         .get("room")
@@ -613,11 +685,24 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
         )
     })?;
     let new = a.get("new").and_then(Value::as_bool).unwrap_or(false);
-    let set = a.get("set").and_then(Value::as_str).unwrap_or(SET).to_owned();
+    let set = a
+        .get("set")
+        .and_then(Value::as_str)
+        .unwrap_or(SET)
+        .to_owned();
     if set.is_empty() || set.len() > 4 || !set.is_ascii() {
-        return Err(problem("area.set", "is not a name of four letters", "\"xm00\""));
+        return Err(problem(
+            "area.set",
+            "is not a name of four letters",
+            "\"xm00\"",
+        ));
     }
-    let list = |key: &str| a.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+    let list = |key: &str| {
+        a.get(key)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
     // Whose flags a flag's bare name means: the room's world, a made one
     // by its own name.
     let story_world = data::worlds::index(&world)
@@ -678,6 +763,28 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
             to_world,
             entrance: whole(t.get("entrance"), &at("entrance"), 0, [0, 255])?,
             size: three(t.get("size"), &at("size"), [300., 250., 120.])?,
+            near: match t.get("near") {
+                None | Some(Value::Null) if kind == ThingKind::Enemy => NEAR,
+                None | Some(Value::Null) => 0.,
+                v if kind == ThingKind::Enemy => {
+                    let near = number(v, &at("near"), 0.)? as f32;
+                    if !(0. ..=MOST_NEAR).contains(&near) {
+                        return Err(problem(
+                            &at("near"),
+                            "is not a distance from 0 to 5000",
+                            "how near Sora comes before the enemy appears, such as 600 (6 m); 0: it stands there from the start",
+                        ));
+                    }
+                    near
+                }
+                Some(_) => {
+                    return Err(problem(
+                        &at("near"),
+                        "is on a thing that is not an enemy",
+                        "near on an enemy only",
+                    ));
+                }
+            },
             rule: data::made_story::rule(t, &story_world)
                 .map_err(|(key, why)| problem(&at(key), &why, FLAG_WORDS))?,
             sets: data::made_story::sets(t, &story_world)
@@ -724,9 +831,12 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
     for (i, t) in things.iter().enumerate() {
         if t.kind == ThingKind::Door
             && t.to_world.is_none()
-            && things[..i]
-                .iter()
-                .any(|d| d.kind == ThingKind::Door && d.to_world.is_none() && d.to == t.to && d.rule != t.rule)
+            && things[..i].iter().any(|d| {
+                d.kind == ThingKind::Door
+                    && d.to_world.is_none()
+                    && d.to == t.to
+                    && d.rule != t.rule
+            })
         {
             return Err(problem(
                 &format!("area.things[{i}].after"),
@@ -745,7 +855,11 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
         }
         let field = format!("area.things[{i}].says");
         if t.kind != ThingKind::Person {
-            return Err(problem(&field, "is on a thing that is not a person", "says on a person only"));
+            return Err(problem(
+                &field,
+                "is on a thing that is not a person",
+                "says on a person only",
+            ));
         }
         if !data::worlds::index(&world).is_some_and(data::worlds::is_made) {
             return Err(problem(
@@ -755,7 +869,11 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
             ));
         }
         if speakers == SAYS_PEOPLE {
-            return Err(problem(&field, "is one person too many who say words of their own", "32 such people a room"));
+            return Err(problem(
+                &field,
+                "is one person too many who say words of their own",
+                "32 such people a room",
+            ));
         }
         t.talk = SAYS_TALK + i64::from(area) * SAYS_PEOPLE as i64 + speakers as i64;
         speakers += 1;
@@ -772,14 +890,21 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
                 Some(Value::Array(many)) if many.iter().all(Value::is_string) => {
                     many.iter().filter_map(Value::as_str).collect()
                 }
-                Some(_) => return Err(problem(&at(key), "is not a list of layers", "[\"Bridge\"]")),
+                Some(_) => {
+                    return Err(problem(&at(key), "is not a list of layers", "[\"Bridge\"]"));
+                }
             };
             names
                 .into_iter()
                 .filter(|n| !n.is_empty())
                 .map(|n| {
-                    crate::map::layer_group(&layers, n)
-                        .ok_or_else(|| problem(&at(key), "names a layer the recipe does not have", "a name of layers"))
+                    crate::map::layer_group(&layers, n).ok_or_else(|| {
+                        problem(
+                            &at(key),
+                            "names a layer the recipe does not have",
+                            "a name of layers",
+                        )
+                    })
                 })
                 .collect()
         };
@@ -800,7 +925,12 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
         let field = format!("area.paths[{i}]");
         let walker = match p.get("walker") {
             None | Some(Value::Null) => None,
-            v => Some(whole(v, &format!("{field}.walker"), 0, [0, things.len() as i64 - 1])? as usize),
+            v => Some(whole(
+                v,
+                &format!("{field}.walker"),
+                0,
+                [0, things.len() as i64 - 1],
+            )? as usize),
         };
         let mut points = Vec::new();
         for (j, q) in p
@@ -818,7 +948,11 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
         None => None,
         Some(p) if PARTY.contains(&p) => Some(p.to_owned()),
         Some(_) => {
-            return Err(problem("area.party", "is not a party setting", &PARTY.join(", ")));
+            return Err(problem(
+                "area.party",
+                "is not a party setting",
+                &PARTY.join(", "),
+            ));
         }
     };
     let music = match a.get("music") {
@@ -827,7 +961,13 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
             whole(m.first(), "area.music[0]", 0, [0, 0xffff])?,
             whole(m.get(1), "area.music[1]", 0, [0, 0xffff])?,
         ]),
-        Some(_) => return Err(problem("area.music", "is not two numbers", "[field, battle]")),
+        Some(_) => {
+            return Err(problem(
+                "area.music",
+                "is not two numbers",
+                "[field, battle]",
+            ));
+        }
     };
     // The room's own music: a sound file of the mod for the field, one
     // for battles (the field's when there is none).
@@ -838,7 +978,9 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
             None | Some(Value::Null) => Ok(None),
             Some(Value::String(f)) if f.is_empty() => Ok(None),
             Some(Value::String(f))
-                if [".wav", ".ogg"].iter().any(|e| f.to_ascii_lowercase().ends_with(e)) =>
+                if [".wav", ".ogg"]
+                    .iter()
+                    .any(|e| f.to_ascii_lowercase().ends_with(e)) =>
             {
                 let number = music_number(recipe_name, f);
                 if !music_files.iter().any(|(have, _)| have == f) {
@@ -868,7 +1010,11 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
     let mission = match a.get("mission") {
         None | Some(Value::Null) => None,
         Some(m) => {
-            let name = m.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+            let name = m
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
             if name.len() > 31 || !name.is_ascii() || name.contains('"') {
                 return Err(problem(
                     "area.mission.name",
@@ -876,13 +1022,20 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
                     "up to 31 letters, such as \"TT05_MS101\"",
                 ));
             }
-            Some((whole(m.get("id"), "area.mission.id", 0, [0, i32::MAX as i64])?, name))
+            Some((
+                whole(m.get("id"), "area.mission.id", 0, [0, i32::MAX as i64])?,
+                name,
+            ))
         }
     };
     let name = match a.get("name") {
         None | Some(Value::Null) => None,
         Some(n) => {
-            let text = n.get("text").and_then(Value::as_str).unwrap_or("").to_owned();
+            let text = n
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
             // A new room's name has a message kept for it.
             let id = if new && n.get("id").is_none_or(Value::is_null) {
                 let index = i64::from(data::worlds::index(&world).unwrap_or(0));
@@ -897,7 +1050,12 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
     };
     let mut localset = Vec::new();
     for (i, p) in list("localset").iter().enumerate() {
-        localset.push(whole(Some(p), &format!("area.localset[{i}]"), 0, [0, 0xffff])?);
+        localset.push(whole(
+            Some(p),
+            &format!("area.localset[{i}]"),
+            0,
+            [0, 0xffff],
+        )?);
     }
     let sound = match a.get("sound") {
         None | Some(Value::Null) => None,
@@ -910,11 +1068,22 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
                         &SOUND_FIELDS.join(", "),
                     ));
                 }
-                whole(Some(value), &format!("area.sound.{key}"), 0, [-32768, 32767])?;
+                whole(
+                    Some(value),
+                    &format!("area.sound.{key}"),
+                    0,
+                    [-32768, 32767],
+                )?;
             }
             Some(row.clone())
         }
-        Some(_) => return Err(problem("area.sound", "is not a block", "{ \"Reverb\": 30, ... }")),
+        Some(_) => {
+            return Err(problem(
+                "area.sound",
+                "is not a block",
+                "{ \"Reverb\": 30, ... }",
+            ));
+        }
     };
     let mut close_exits = Vec::new();
     for (i, name) in list("close_exits").iter().enumerate() {
@@ -957,7 +1126,10 @@ pub fn read(recipe: &Value) -> Result<Option<Area>, Problem> {
         layers: layers
             .iter()
             .enumerate()
-            .filter_map(|(i, l)| Some((crate::map::layer_group(&layers, &l.name)?, l.shown)).filter(|_| i < crate::map::LAYERS))
+            .filter_map(|(i, l)| {
+                Some((crate::map::layer_group(&layers, &l.name)?, l.shown))
+                    .filter(|_| i < crate::map::LAYERS)
+            })
             .collect(),
         music_files,
     }))
@@ -1081,7 +1253,9 @@ impl Area {
             self.area
         );
         for _ in 0..8 {
-            out.push_str(&format!("    - BgmField: {field}\n      BgmBattle: {battle}\n"));
+            out.push_str(&format!(
+                "    - BgmField: {field}\n      BgmBattle: {battle}\n"
+            ));
         }
         out.push_str("    Voice: 0\n    NavigationMapItem: 255\n    Command: 0\n");
         out
@@ -1110,6 +1284,78 @@ impl Area {
     /// every mod read (`what` as [`Self::edits`] takes it).
     pub fn story(&self, what: &str) -> data::made_story::Room {
         self.story_of(&self.chests(what, &mut numbers()))
+    }
+
+    /// Thing `i` is an enemy that comes as Sora nears it (`near` above 0;
+    /// one that walks a path stands on the path's point from the start).
+    pub fn comes(&self, i: usize) -> bool {
+        self.things
+            .get(i)
+            .is_some_and(|t| t.kind == ThingKind::Enemy && t.near > 0.)
+            && !self.paths.iter().any(|p| p.walker == Some(i))
+    }
+
+    /// The enemies that come as Sora nears them, in lots: each stands
+    /// within [`GROUP_APART`] of another of its lot, with the same `near`
+    /// and the same story rule.
+    pub fn groups(&self) -> Vec<Vec<usize>> {
+        let mut lots: Vec<Vec<usize>> = Vec::new();
+        for (i, t) in self.things.iter().enumerate() {
+            if !self.comes(i) {
+                continue;
+            }
+            let close = |j: &usize| {
+                let o = &self.things[*j];
+                o.near == t.near
+                    && o.rule == t.rule
+                    && (o.at[0] - t.at[0]).hypot(o.at[2] - t.at[2]) <= GROUP_APART
+                    && (o.at[1] - t.at[1]).abs() <= GROUP_STEP
+            };
+            let joined: Vec<usize> = (0..lots.len())
+                .filter(|k| lots[*k].iter().any(close))
+                .collect();
+            match joined.first().copied() {
+                None => lots.push(vec![i]),
+                Some(k) => {
+                    lots[k].push(i);
+                    // (It may stand between two lots: they are one now.)
+                    for other in joined[1..].iter().rev() {
+                        let moved = lots.remove(*other);
+                        lots[k].extend(moved);
+                    }
+                    lots[k].sort_unstable();
+                }
+            }
+        }
+        lots
+    }
+
+    /// A lot's zone: its enemies' places and `near` around them (the stage
+    /// place of the middle of its floor, and its size).
+    pub fn group_zone(&self, lot: &[usize]) -> ([f32; 3], [f32; 3]) {
+        let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for t in lot.iter().filter_map(|i| self.things.get(*i)) {
+            for k in 0..3 {
+                low[k] = low[k].min(t.at[k]);
+                high[k] = high[k].max(t.at[k]);
+            }
+        }
+        let near = lot
+            .first()
+            .and_then(|i| self.things.get(*i))
+            .map_or(NEAR, |t| t.near);
+        (
+            [
+                (low[0] + high[0]) / 2.,
+                low[1] - ZONE_UNDER,
+                (low[2] + high[2]) / 2.,
+            ],
+            [
+                high[0] - low[0] + 2. * near,
+                high[1] - low[1] + ZONE_UNDER + ZONE_OVER,
+                high[2] - low[2] + 2. * near,
+            ],
+        )
     }
 
     /// The spawn set, and what it says about story flags (the two name the
@@ -1143,7 +1389,10 @@ impl Area {
                 ("PositionY", float(-t.at[1])),
                 ("PositionZ", float(-t.at[2])),
                 ("RotationX", "0".into()),
-                ("RotationY", float(std::f32::consts::PI - t.turn.to_radians())),
+                (
+                    "RotationY",
+                    float(std::f32::consts::PI - t.turn.to_radians()),
+                ),
                 ("RotationZ", "0".into()),
                 ("SpawnType", "0".into()),
                 ("SpawnArgument", "0".into()),
@@ -1168,7 +1417,7 @@ impl Area {
             .things
             .iter()
             .enumerate()
-            .filter(|(_, t)| placed(t) && t.rule.is_empty())
+            .filter(|(i, t)| placed(t) && t.rule.is_empty() && !self.comes(*i))
             .map(|(i, t)| entity(i, t))
             .collect();
         if !entities.is_empty() || !self.paths.is_empty() {
@@ -1235,7 +1484,9 @@ impl Area {
                 .collect();
             head(&mut out, 1, point, [0, 0, 0, 0]);
             list(&mut out, "Entities", &entities);
-            out.push_str("  EventActivators: []\n  WalkPath: []\n  ReturnParameters: []\n  Signals: []\n");
+            out.push_str(
+                "  EventActivators: []\n  WalkPath: []\n  ReturnParameters: []\n  Signals: []\n",
+            );
             point += 1;
         }
         // Each door: an exit point with its box, or (into another world)
@@ -1252,13 +1503,27 @@ impl Area {
             } else {
                 head(&mut out, 1, point, [t.to as u8, t.entrance as u8, 0, 0]);
                 if !t.rule.is_empty() {
-                    story
-                        .doors
-                        .push(((self.world_index(), t.to as u8), t.rule.clone(), t.shut.clone()));
+                    story.doors.push((
+                        (self.world_index(), t.to as u8),
+                        t.rule.clone(),
+                        t.shut.clone(),
+                    ));
                 }
             }
             out.push_str("  Entities: []\n  EventActivators:\n");
-            activator(&mut out, 0, t.at, t.size, t.turn, [0, 0]);
+            activator(&mut out, 0, 0, t.at, t.size, t.turn, [0, 0]);
+            // A door of the same world says where it leads as Sora comes
+            // near and faces it, as the game's own doors do: a second,
+            // wider zone of option 1 (the room's name once he has been
+            // there, "???" before).
+            if t.to_world.is_none() {
+                let wide = [
+                    t.size[0].abs() + 2. * GUIDE_REACH,
+                    t.size[1],
+                    t.size[2].abs() + 2. * GUIDE_REACH,
+                ];
+                activator(&mut out, 0, 1, t.at, wide, t.turn, [0, 0]);
+            }
             out.push_str("  WalkPath: []\n  ReturnParameters: []\n  Signals: []\n");
             point += 1;
         }
@@ -1273,7 +1538,7 @@ impl Area {
                     story.boxes.push((point as u16, flag.clone()));
                 }
                 out.push_str("  Entities: []\n  EventActivators:\n");
-                activator(&mut out, z.shape, z.at, z.size, z.turn, [0, 0]);
+                activator(&mut out, z.shape, 0, z.at, z.size, z.turn, [0, 0]);
                 out.push_str("  WalkPath: []\n  ReturnParameters: []\n  Signals: []\n");
                 point += 1;
             }
@@ -1283,7 +1548,15 @@ impl Area {
                 for k in 0..z.show.len().max(z.hide.len()) {
                     // (A zone's group is its number and one: 0 is none.)
                     let group = |list: &[u8]| list.get(k).map_or(0, |g| g + 1);
-                    activator(&mut out, z.shape, z.at, z.size, z.turn, [group(&z.show), group(&z.hide)]);
+                    activator(
+                        &mut out,
+                        z.shape,
+                        0,
+                        z.at,
+                        z.size,
+                        z.turn,
+                        [group(&z.show), group(&z.hide)],
+                    );
                 }
                 out.push_str("  WalkPath: []\n  ReturnParameters: []\n  Signals: []\n");
                 point += 1;
@@ -1293,8 +1566,8 @@ impl Area {
         // after the others (whose numbers stay as they were), which the
         // game makes only while the rule holds.
         let mut rules: Vec<&Rule> = Vec::new();
-        for t in self.things.iter().filter(|t| placed(t) && !t.rule.is_empty()) {
-            if !rules.contains(&&t.rule) {
+        for (i, t) in self.things.iter().enumerate() {
+            if placed(t) && !t.rule.is_empty() && !self.comes(i) && !rules.contains(&&t.rule) {
                 rules.push(&t.rule);
             }
         }
@@ -1303,13 +1576,51 @@ impl Area {
                 .things
                 .iter()
                 .enumerate()
-                .filter(|(_, t)| placed(t) && t.rule == *rule)
+                .filter(|(i, t)| placed(t) && t.rule == *rule && !self.comes(*i))
                 .map(|(i, t)| entity(i, t))
                 .collect();
             head(&mut out, 0, point, [0, 0, 0, 0]);
             list(&mut out, "Entities", &entities);
-            out.push_str("  EventActivators: []\n  WalkPath: []\n  ReturnParameters: []\n  Signals: []\n");
+            out.push_str(
+                "  EventActivators: []\n  WalkPath: []\n  ReturnParameters: []\n  Signals: []\n",
+            );
             story.points.push((point as u16, rule.clone()));
+            point += 1;
+        }
+        // The enemies that come as Sora nears them: a group point for each
+        // lot standing together, as the game's own rooms have them (type 2,
+        // its entities of spawn type 2, a zone around their places: `tt07`'s
+        // `b_00`). They are the last points, so the others keep their
+        // numbers.
+        for lot in self.groups() {
+            let entities: Vec<Vec<(&str, String)>> = lot
+                .iter()
+                .enumerate()
+                .map(|(n, &i)| {
+                    let mut fields = entity(i, &self.things[i]);
+                    for f in &mut fields {
+                        if f.0 == "SpawnType" {
+                            f.1 = "2".into();
+                        }
+                    }
+                    // (The point waits a record's delay once it is made:
+                    // one comes a moment after another.)
+                    if n + 1 < lot.len() {
+                        fields.push(("SpawnDelay", GROUP_DELAY.to_string()));
+                    }
+                    fields
+                })
+                .collect();
+            head(&mut out, 2, point, [0, 0, 0, 0]);
+            list(&mut out, "Entities", &entities);
+            out.push_str("  EventActivators:\n");
+            let (at, size) = self.group_zone(&lot);
+            activator(&mut out, 0, 0, at, size, 0., [0, 0]);
+            out.push_str("  WalkPath: []\n  ReturnParameters: []\n  Signals: []\n");
+            let rule = &self.things[lot[0]].rule;
+            if !rule.is_empty() {
+                story.points.push((point as u16, rule.clone()));
+            }
             point += 1;
         }
         (out, story)
@@ -1378,7 +1689,11 @@ impl Area {
         for (group, shown) in &self.layers {
             out.push_str(&format!(
                 "{} {group}\n",
-                if *shown { "VisibilityOn" } else { "VisibilityOff" }
+                if *shown {
+                    "VisibilityOn"
+                } else {
+                    "VisibilityOff"
+                }
             ));
         }
         out + &self.settings_text()
@@ -1499,9 +1814,16 @@ impl Area {
         // the person and the window).
         let mut talks = Vec::new();
         let mut words = Vec::new();
-        for (k, t) in self.things.iter().filter(|t| !t.says.is_empty()).enumerate() {
+        for (k, t) in self
+            .things
+            .iter()
+            .filter(|t| !t.says.is_empty())
+            .enumerate()
+        {
             let first = (usize::from(self.area) * SAYS_PEOPLE + k) * SAYS_LINES + 1;
-            let ids: Vec<u16> = (0..t.says.len()).map(|line| (first + line) as u16).collect();
+            let ids: Vec<u16> = (0..t.says.len())
+                .map(|line| (first + line) as u16)
+                .collect();
             words.extend(ids.iter().copied().zip(t.says.iter().cloned()));
             talks.push((t.talk as u16, ids));
         }
@@ -1663,12 +1985,21 @@ fn list(out: &mut String, key: &str, records: &[Vec<(&str, String)>]) {
 }
 
 /// One zone (event activator) standing on `at`, `size` across, under an
-/// `EventActivators:` line. `groups` are the background groups it shows
-/// and hides (each its number and one; 0 none).
-fn activator(out: &mut String, shape: i64, at: [f32; 3], size: [f32; 3], turn: f32, groups: [u8; 2]) {
+/// `EventActivators:` line. `option` is what an exit's zone is for (0 the
+/// way through, 1 where the destination's name is said). `groups` are the
+/// background groups it shows and hides (each its number and one; 0 none).
+fn activator(
+    out: &mut String,
+    shape: i64,
+    option: u8,
+    at: [f32; 3],
+    size: [f32; 3],
+    turn: f32,
+    groups: [u8; 2],
+) {
     let half = size.map(|s| s.abs() / 2.);
     out.push_str(&format!(
-        "  - Shape: {shape}\n    Option: 0\n    PositionX: {}\n    PositionY: {}\n    PositionZ: {}\n    ScaleX: {}\n    ScaleY: {}\n    ScaleZ: {}\n    RotationX: 0\n    RotationY: {}\n    RotationZ: 0\n    Flags: 0\n    Type: 0\n    OnBgGroup: {}\n    OffBgGroup: {}\n",
+        "  - Shape: {shape}\n    Option: {option}\n    PositionX: {}\n    PositionY: {}\n    PositionZ: {}\n    ScaleX: {}\n    ScaleY: {}\n    ScaleZ: {}\n    RotationX: 0\n    RotationY: {}\n    RotationZ: 0\n    Flags: 0\n    Type: 0\n    OnBgGroup: {}\n    OffBgGroup: {}\n",
         float(at[0]),
         float(-(at[1] + half[1])),
         float(-at[2]),
@@ -1715,8 +2046,8 @@ mod tests {
         assert_eq!(set.points[1].exit_area(), 6);
         assert_eq!(set.points[2].kind, 3);
         assert_eq!(set.points[2].header_word(), 16);
-        let programs = data::area_script_write::compile(&format!("Program 1\n{}", area.map_text()))
-            .unwrap();
+        let programs =
+            data::area_script_write::compile(&format!("Program 1\n{}", area.map_text())).unwrap();
         assert_eq!(programs.len(), 1);
         let trsr = data::yaml_subset::parse(&area.treasure_yaml()).unwrap();
         assert!(trsr.get("60000").is_some());

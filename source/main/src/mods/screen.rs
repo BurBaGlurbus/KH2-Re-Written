@@ -908,6 +908,19 @@ fn code_details(
             y,
         ) + 2.;
     }
+    // [Rewrite] A mod that talks to other games on the LAN (host API 1.6's
+    // `net` group) says so too.
+    if s.allows(code_mods::Group::Net) {
+        y = paragraph(
+            art,
+            f,
+            "Network: it sends and receives packets on your own network (LAN) to play with others there. Windows may ask to let the game through its firewall.",
+            12.,
+            WARN,
+            left,
+            y,
+        ) + 2.;
+    }
     let l = s.limits;
     if l != code_mods::Limits::DEFAULT {
         let line = format!(

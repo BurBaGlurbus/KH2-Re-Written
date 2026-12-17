@@ -673,6 +673,11 @@ pub struct Player {
     pub combo: ptya::Combo,
     /// Attack records the rewrite holds back (`ptya::State::blocked`).
     pub blocked_records: Vec<u8>,
+    /// Created attacks' places in a combo (`ptya::State::sequences`), and
+    /// the records the combo under way has played, oldest first.
+    /// [rewrite design]
+    pub sequences: Vec<ptya::Sequence>,
+    pub combo_records: Vec<u8>,
     /// obj+0x120 bit 25: the last attack connected (set by a hit or a
     /// clash, cleared when an attack starts).
     pub connected: bool,
@@ -903,13 +908,13 @@ impl Player {
             arc: actor_physics::Arc::default(),
             air_velocity: [0.; 2],
             sampler: actor_physics::Sampler::default(),
+            gambler: None,
+            card_hovered: false,
             pending_jump: None,
             jump_cut: JumpCut::default(),
             head_bump: false,
             ceiling_stop: 0.,
             action: Action::Idle,
-            gambler: None,
-            card_hovered: false,
             frame: 0,
             prior_frame: 0,
             blend_clock: 0.,
@@ -921,6 +926,8 @@ impl Player {
             blend: 0.,
             combo: ptya::Combo::default(),
             blocked_records: Vec::new(),
+            sequences: Vec::new(),
+            combo_records: Vec::new(),
             connected: false,
             abilities: abilities::Abilities::default(),
             mp_charging: false,

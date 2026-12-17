@@ -995,6 +995,9 @@ pub fn service(params: ServiceParams) {
             if let Some(id) = battle_actor
                 && let Some(game) = game.as_deref_mut()
             {
+                if let Some(actor) = gallery.actors.iter_mut().find(|a| a.id == id) {
+                    actor.error = Some(error.to_string());
+                }
                 game.event(serde_json::json!({"event":"enemy_battle_rejected","actor":id,"tick":game.tick,"reason":error}));
             }
             if let Some(model) = summoned
@@ -1068,7 +1071,9 @@ fn summon(
             GalleryRoot(id),
             ChildOf(world),
             Transform::from_translation(position).with_rotation(Quat::from_rotation_y(yaw)),
-            Visibility::default(),
+            // The mesh starts in bind pose. Present publishes visibility
+            // together with the first matrices or CPU vertex update.
+            Visibility::Hidden,
         ))
         .id();
     let matrices: Vec<Mat4> = kind.model.poses[0]
@@ -1723,7 +1728,16 @@ pub fn present(
             transform.translation = actor.position;
             transform.rotation = Quat::from_rotation_y(actor.yaw);
             transform.scale.y = actor.battle.as_ref().map_or(1., |b| b.brain.scale_y());
-            *visibility = if actor.made_shown.1
+            // Area placements receive their Battle request on the next
+            // field tick. A manual static preview can draw immediately.
+            let awaiting_pose = actor.revision == 0 && actor.error.is_none()
+                && (actor.battle.is_some()
+                    || actor.spawn_serial != 0
+                    || gallery.pending.iter().any(|request| {
+                        matches!(request, Request::Battle { actor: id } if *id == actor.id)
+                    }));
+            *visibility = if awaiting_pose
+                || actor.made_shown.1
                 || actor
                     .battle
                     .as_ref()

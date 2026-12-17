@@ -141,8 +141,12 @@ fn png_length(bytes: &[u8]) -> io::Result<usize> {
                 has_data = true;
             }
             b"IEND" => {
-                if length != 0 || !has_data || end != bytes.len() {
-                    return Err(invalid("invalid PNG end or non-storage trailing data"));
+                // The picture ends at its first end chunk, as the PC exes'
+                // PNG reader takes it: Birth by Sleep's fruit menu
+                // (`arc/menu/40_fruit.arc`) has whole image data, an end
+                // chunk, then 166 bytes of an older copy and a second one.
+                if length != 0 || !has_data {
+                    return Err(invalid("invalid PNG end"));
                 }
                 return Ok(end);
             }

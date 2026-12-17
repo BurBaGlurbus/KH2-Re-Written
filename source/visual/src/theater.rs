@@ -86,8 +86,20 @@ pub struct Cursors {
     pub in_scenes: bool,
 }
 
+/// A picture of a chapter (or of one of its scenes) that is not the game's
+/// own: a mod's made scenes' [rewrite design]. `image` is the sheet of the
+/// layout's images it is drawn from; none: no picture behind the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnPicture {
+    pub chapter: usize,
+    pub scene: Option<usize>,
+    pub image: Option<usize>,
+}
+
 pub struct Theater {
     chapters: Vec<ChapterView>,
+    /// Pictures that stand in for the game's own (`OwnPicture`).
+    own: Vec<OwnPicture>,
     texts: Texts,
     in_scenes: bool,
     /// (cursor row, top) of each list.
@@ -226,6 +238,7 @@ impl Theater {
         let c = resume.unwrap_or_default();
         let mut t = Theater {
             chapters,
+            own: Vec::new(),
             texts,
             in_scenes: c.in_scenes,
             chapter: c.chapter,
@@ -237,6 +250,12 @@ impl Theater {
         };
         t.request_picture();
         t
+    }
+
+    /// The pictures that stand in for the game's own (a mod's chapters).
+    pub fn set_pictures(&mut self, own: Vec<OwnPicture>) {
+        self.own = own;
+        self.request_picture();
     }
 
     pub fn cursors(&self) -> Cursors {
@@ -255,8 +274,29 @@ impl Theater {
     /// locked), shown after the old one and five frames.
     fn request_picture(&mut self) {
         let k = self.chapter_index();
-        let image = match self.chapters.get(k) {
-            Some(c) if c.available && k < LOCKED_IMAGE => k,
+        // A chapter's own picture: its scene's at the cursor, else its own.
+        let scene = (self.in_scenes)
+            .then(|| (self.scene.0 + self.scene.1).checked_sub(1))
+            .flatten();
+        let own = self
+            .own
+            .iter()
+            .find(|p| p.chapter == k && scene.is_some() && p.scene == scene && p.image.is_some())
+            .or_else(|| {
+                self.own
+                    .iter()
+                    .find(|p| p.chapter == k && p.scene.is_none())
+            });
+        let image = match (own, self.chapters.get(k)) {
+            (Some(p), _) => match p.image {
+                Some(image) => image,
+                None => {
+                    self.picture = None;
+                    self.pending = None;
+                    return;
+                }
+            },
+            (None, Some(c)) if c.available && k < LOCKED_IMAGE => k,
             _ => LOCKED_IMAGE,
         };
         if self.picture.map(|p| p.0) != Some(image) {
@@ -304,8 +344,8 @@ impl Theater {
                 self.scene = after;
             } else {
                 self.chapter = after;
-                self.request_picture();
             }
+            self.request_picture();
             return out;
         }
         if pressed & DECIDE != 0 {
@@ -357,11 +397,13 @@ impl Theater {
                 self.in_scenes = true;
                 self.panel = (PANEL_FROM_RIGHT, 0.);
                 self.scene = (0, 0);
+                self.request_picture();
                 Vec::new()
             }
             Next::Chapters => {
                 self.in_scenes = false;
                 self.panel = (PANEL_FROM_LEFT, 0.);
+                self.request_picture();
                 Vec::new()
             }
             Next::Leave => vec![Out::Leave],

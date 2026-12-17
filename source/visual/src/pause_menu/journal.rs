@@ -949,7 +949,10 @@ impl Journal {
             // (A made world without a page of its own opens the world
             // grid, as a place with no journal world does.)
             if data::journal_table::game_world_of_made(world).is_some()
-                && !data.worlds.iter().any(|r| r.world as i32 == world && data.flag(r.unlock))
+                && !data
+                    .worlds
+                    .iter()
+                    .any(|r| r.world as i32 == world && data.flag(r.unlock))
             {
                 world = -1;
             }
@@ -1457,7 +1460,10 @@ impl Journal {
         let mut cursor = None;
         let mut count = 0;
         if data::journal_table::game_world_of_made(target).is_some() {
-            cursor = self.cells.iter().position(|&k| self.data.worlds[k].world as i32 == target);
+            cursor = self
+                .cells
+                .iter()
+                .position(|&k| self.data.worlds[k].world as i32 == target);
         }
         for w in self.data.worlds.iter().filter(|_| cursor.is_none()) {
             if w.world < 0x14 && (self.flag(w.unlock) || show_all) {
@@ -1470,7 +1476,11 @@ impl Journal {
         }
         let at = cursor.unwrap_or(0).min(n.saturating_sub(1));
         // (Scrolled so far that the cursor's row is the grid's last.)
-        let from = if n > rows.len() { (at / 6).saturating_sub(2) * 6 } else { 0 };
+        let from = if n > rows.len() {
+            (at / 6).saturating_sub(2) * 6
+        } else {
+            0
+        };
         self.list = MenuList::new(rows, at - from);
         self.list.cursor = at - from;
         self.list.mask = 0x7f | 0x3000;
@@ -1526,8 +1536,10 @@ impl Journal {
                         .find(|(world, _)| *world == made)
                         .map(|(_, image)| *image)
                         .unwrap_or_else(|| {
-                            usize::try_from(data::journal_table::journal_world(data::worlds::base(made)))
-                                .unwrap_or(16)
+                            usize::try_from(data::journal_table::journal_world(data::worlds::base(
+                                made,
+                            )))
+                            .unwrap_or(16)
                         }),
                     None if self.flag(w.unlock) => w.world as usize,
                     None => 16,
@@ -1552,7 +1564,11 @@ impl Journal {
             let n = n as i32;
             let per_row = n.min(6);
             let lines = n / 6 + i32::from(n % 6 != 0);
-            let stand = if self.cells.len() > rows.len() { 3 } else { lines };
+            let stand = if self.cells.len() > rows.len() {
+                3
+            } else {
+                lines
+            };
             let mut x0 = -((per_row - 1) * col_pitch) / 2;
             let mut y = -((stand - 1) * row_pitch) / 2;
             for line in 0..lines {
@@ -1767,12 +1783,21 @@ impl Journal {
         if let Some(g) = self.grid.as_mut() {
             // (The world grid steps over every world, the ones scrolled out
             // of its cells too; `select_world` shows the rows it scrolls to.)
-            let all = if self.state == SELECT_WORLD { self.cells.len().max(n) } else { n };
+            let all = if self.state == SELECT_WORLD {
+                self.cells.len().max(n)
+            } else {
+                n
+            };
             let from = g.scroll;
             g.cursor = before as i32;
             g.step(all as i32, pad, self.list.mask);
             scrolled = g.scroll != from;
-            let shown = if scrolled { all.saturating_sub(g.scroll.max(0) as usize).min(self.list.rows.len()) } else { n };
+            let shown = if scrolled {
+                all.saturating_sub(g.scroll.max(0) as usize)
+                    .min(self.list.rows.len())
+            } else {
+                n
+            };
             self.list.cursor = (g.cursor.max(0) as usize).min(shown.saturating_sub(1));
         } else {
             let mask = self.list.mask;
@@ -1935,7 +1960,11 @@ impl Journal {
     fn select_world(&mut self, layout: &Layout, pad: &Pad, sounds: &mut Vec<u32>) -> bool {
         let seq = &layout.sequences[SEQUENCE];
         let (input, moved) = self.input(pad);
-        if self.grid.as_ref().is_some_and(|g| g.scroll.max(0) as usize != self.worlds_from) {
+        if self
+            .grid
+            .as_ref()
+            .is_some_and(|g| g.scroll.max(0) as usize != self.worlds_from)
+        {
             self.show_worlds(layout);
         }
         if self.substate == 2 {
@@ -1968,7 +1997,11 @@ impl Journal {
                 self.world = w;
                 self.slide(seq, 0, 1);
                 self.hide_help(seq);
-                self.pending = Some(if has_notes(w) { NOTES_PAGE } else { COLLECTION_PAGE });
+                self.pending = Some(if has_notes(w) {
+                    NOTES_PAGE
+                } else {
+                    COLLECTION_PAGE
+                });
                 self.substate = 2;
             }
             In::R2 | In::L2 | In::Triangle | In::None => {}

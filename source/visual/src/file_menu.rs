@@ -682,7 +682,9 @@ impl FileMenu {
         }
         let mut t = Text::new(bytes, seq0.groups[HELP[0]].text_scale as f32);
         t.colour = match self.menu.kind() {
-            save::menu::Kind::Title | save::menu::Kind::Import => HELP_LOAD_COLOUR,
+            save::menu::Kind::Title
+            | save::menu::Kind::Import
+            | save::menu::Kind::SavePoint { world_map: true } => HELP_LOAD_COLOUR,
             _ => HELP_SAVE_COLOUR,
         };
         let h = self.s0.create(seq0, PRIO_TAB, 0, HELP[0], None, Some(t));
@@ -1115,7 +1117,17 @@ impl FileMenu {
     ) -> Draw {
         let layout = &menu.layout;
         let mut art = Vec::new();
-        for b in menu_screen::draw(menu, &self.frame, [0, 0]) {
+        for mut b in menu_screen::draw(menu, &self.frame, [0, 0]) {
+            // A world point uses the red panels, but its header is SAVE.
+            // Both titles are on the same sheet, including the shadow copy.
+            if b.image == 0 && self.menu.kind() == (save::menu::Kind::SavePoint { world_map: true })
+            {
+                for q in &mut b.quads {
+                    if q.uv == [1, 70, 115, 87] {
+                        q.uv = [1, 53, 115, 70];
+                    }
+                }
+            }
             art.push((b.image, b.quads));
         }
         let seq0 = &layout.sequences[0];

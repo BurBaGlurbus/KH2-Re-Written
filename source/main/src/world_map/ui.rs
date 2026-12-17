@@ -445,14 +445,48 @@ impl Ui {
     /// visit count.
     fn prepare_made(&mut self, src: &AreaSource, made: &data::worlds::Made) -> Prepared {
         let text = super::made::text;
-        let landings = super::made::landings(src, made);
+        // Before any landing spot is open (a first visit) the menu has its
+        // two rows, "Land in <world>" and Cancel, as the game's own menu has
+        // before a world point is touched, and lands in the first room.
+        let landings = super::made::open_landings(src, made);
+        let first = super::made::first_landing(src, made).filter(|_| landings.is_empty());
         let spot = made.map.as_ref();
         // A picture as a landing picture: on a card of the game's own
-        // pictures' size, whole and in the middle.
+        // pictures' size, whole and in the middle. A picture with no
+        // see-through corner (a screenshot of the place, as the game's
+        // own are) fills the card, cut at its long sides.
         let card = self.pictures.first().map(|t| (t.size, t.texel_scale));
         let mut add = |p: &data::worlds::Picture| -> Option<usize> {
             let (size, texel_scale) = card?;
             let from = image::RgbaImage::from_raw(p.size[0], p.size[1], p.rgba.clone())?;
+            let (last_x, last_y) = (p.size[0].checked_sub(1)?, p.size[1].checked_sub(1)?);
+            let whole = [(0, 0), (last_x, 0), (0, last_y), (last_x, last_y)]
+                .iter()
+                .all(|&(x, y)| from.get_pixel(x, y).0[3] == 255);
+            if whole {
+                let fill =
+                    (size[0] as f32 / p.size[0] as f32).max(size[1] as f32 / p.size[1] as f32);
+                let (w, h) = (
+                    ((p.size[0] as f32 * fill).ceil() as u32).max(size[0]),
+                    ((p.size[1] as f32 * fill).ceil() as u32).max(size[1]),
+                );
+                let large =
+                    image::imageops::resize(&from, w, h, image::imageops::FilterType::Triangle);
+                let cut = image::imageops::crop_imm(
+                    &large,
+                    (w - size[0]) / 2,
+                    (h - size[1]) / 2,
+                    size[0],
+                    size[1],
+                )
+                .to_image();
+                self.pictures.push(Texture {
+                    rgba: cut.into_raw(),
+                    size,
+                    texel_scale,
+                });
+                return Some(self.pictures.len() - 1);
+            }
             let fit =
                 (size[0] as f32 / p.size[0] as f32).min(size[1] as f32 / p.size[1] as f32) * 0.9;
             let (w, h) = (
@@ -503,27 +537,36 @@ impl Ui {
                     .unwrap_or_else(|| text(&data::worlds::room_name(made.index, l.area)))
             })
             .collect();
-        let default_target = cells
-            .first()
-            .copied()
-            .flatten()
-            .map_or(Target::NONE, |c| c.target);
+        let default_target = match first {
+            Some(l) => Target::at(made.index, l.area, l.entrance),
+            None => cells
+                .first()
+                .copied()
+                .flatten()
+                .map_or(Target::NONE, |c| c.target),
+        };
         // What the menu says of the world, where the game's worlds tell
-        // their story so far; it has no next objective.
+        // their story so far; its next objective is its journal page's.
         let about = spot
             .map(|s| super::made::wrapped(&s.about, 34, 3))
             .filter(|a| !a.is_empty());
+        let objective = made
+            .journal
+            .as_ref()
+            .and_then(|j| j.objective.as_deref())
+            .map(|o| super::made::wrapped(o, 34, 2))
+            .filter(|o| !o.is_empty());
         let texts = MenuTexts {
-            rows: [
-                text(&format!("Land on {}", made.name)),
-                self.message(landing::CANCEL_ROW),
-            ],
+            rows: [self.land_row(made), self.message(landing::CANCEL_ROW)],
             cell_names,
             labels: world_map_menu::label_messages()
                 .into_iter()
                 .map(|id| self.message(id))
                 .collect(),
-            story: [about.map_or_else(|| text("---"), |a| text(&a)), text("---")],
+            story: [
+                about.map_or_else(|| text("---"), |a| text(&a)),
+                objective.map_or_else(|| text("---"), |o| text(&o)),
+            ],
             notice: self.message(landing::BLOCKED_NOTICE),
             heading: self.message(landing::EPISODE_HEADING),
             episodes: Vec::new(),
@@ -540,6 +583,33 @@ impl Ui {
             name: text(&made.name),
             visits: None,
             battle_level: Some(made.battle_level),
+        }
+    }
+
+    /// The two-row menu's first row for a made world, in the game's own
+    /// words: the row of the world it borrows from ("Land in Twilight
+    /// Town") with the made world's name in place of that world's name.
+    /// Where the row does not hold the name as the panel writes it, "Land
+    /// in <name>".
+    fn land_row(&self, made: &data::worlds::Made) -> Vec<u8> {
+        let trim = |mut b: Vec<u8>| {
+            while b.last() == Some(&0) {
+                b.pop();
+            }
+            b
+        };
+        let row = self.message(*landing::LAND_ROW.get(made.like as usize).unwrap_or(&0));
+        let theirs = trim(self.message(landing::world_name(made.like, false)));
+        let mine = trim(super::made::text(&made.name));
+        let at = (!theirs.is_empty() && !mine.is_empty())
+            .then(|| {
+                row.windows(theirs.len())
+                    .position(|w| w == theirs.as_slice())
+            })
+            .flatten();
+        match at {
+            Some(at) => [&row[..at], &mine[..], &row[at + theirs.len()..]].concat(),
+            None => super::made::text(&format!("Land in {}", made.name)),
         }
     }
 

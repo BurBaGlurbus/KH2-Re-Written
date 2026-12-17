@@ -87,7 +87,7 @@ impl ApiVersion {
 /// function its version in `api::ADDED`); raise `major` only for a change
 /// that breaks a mod made before, which the stability rules forbid unless
 /// nothing else can be done.
-pub const HOST_API: ApiVersion = ApiVersion::new(1, 5);
+pub const HOST_API: ApiVersion = ApiVersion::new(1, 6);
 
 /// The host API's major version (what `api_version` gives a mod; older code
 /// names it so).
@@ -119,10 +119,19 @@ pub enum Group {
     Save,
     /// Bring the game's own enemies into the room (host API 1.3).
     Spawn,
+    /// Change who stands in the field: every member of a world's party at
+    /// once (host API 1.4).
+    Party,
+    /// UDP packets to and from other games on the player's own network
+    /// (host API 1.6). The Mods screen warns.
+    Net,
+    /// Start from the title, travel where another player went, and lock
+    /// the debug menu (host API 1.6).
+    Session,
 }
 
 impl Group {
-    pub const LISTED: [Group; 15] = [
+    pub const LISTED: [Group; 18] = [
         Group::Input,
         Group::Player,
         Group::Control,
@@ -138,6 +147,9 @@ impl Group {
         Group::Settings,
         Group::Save,
         Group::Spawn,
+        Group::Party,
+        Group::Net,
+        Group::Session,
     ];
 
     pub fn name(self) -> &'static str {
@@ -158,6 +170,9 @@ impl Group {
             Group::Settings => "settings",
             Group::Save => "save",
             Group::Spawn => "spawn",
+            Group::Party => "party",
+            Group::Net => "net",
+            Group::Session => "session",
         }
     }
 
@@ -180,6 +195,11 @@ impl Group {
             Group::Settings => "keep its own settings, which you change in the camp menu",
             Group::Save => "change your munny, items, abilities, Drive gauge and story progress",
             Group::Spawn => "bring the game's own enemies into the room",
+            Group::Party => "keep every party member of a world in the field",
+            Group::Net => "send and receive packets on your own network (LAN only)",
+            Group::Session => {
+                "start the game from the title, take you where another player went, and lock the debug menu"
+            }
         }
     }
 

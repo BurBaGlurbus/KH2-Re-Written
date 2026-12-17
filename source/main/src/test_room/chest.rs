@@ -91,6 +91,7 @@ pub fn sync_holdings(
     let objects = area.current.members.objects.clone();
     party_room::keep_reserve(&mut game, &objects, here.0);
     party_room::keep_actors(&mut game, &objects, here.0);
+    party_room::apply_mod_ops(&mut game);
     let mut camp = camp;
     let Game {
         items,

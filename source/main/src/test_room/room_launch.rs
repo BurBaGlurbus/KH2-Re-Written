@@ -1194,6 +1194,10 @@ fn start_party_state(
         cure_target: 0,
         cure_pick: None,
         reserve: None,
+        joining: None,
+        mod_ops: Default::default(),
+        removing: Vec::new(),
+        mod_events: Vec::new(),
         party_notice,
         party_push: Vec::new(),
     }
@@ -1446,7 +1450,7 @@ fn start_camp(
 
 /// A party member as the room starts: slot `i` of the room's party at the
 /// spawn point, its battle style from `--party-styles` or its new game's.
-fn start_member(
+pub(crate) fn start_member(
     i: usize,
     kind: Arc<party_room::PartyKind>,
     spawn: [f32; 3],
@@ -1893,9 +1897,13 @@ pub(super) fn prepare_with(
     let warm_sounds = loaded.area.as_ref().map_or_else(Vec::new, |(_, a)| {
         super::room_area::neighbour_ambients(&loaded.step_info, a)
     });
-    let area_res = loaded
-        .area
-        .map(|area| area_setup(area, arrival, !stay && !soak && !room_survey));
+    let area_res = loaded.area.map(|area| {
+        area_setup(
+            area,
+            arrival,
+            !stay && !soak && !room_survey && !stay_test(),
+        )
+    });
     let talk_room = loaded.npc.is_some();
     let mut player = Player::new(loaded.spawn.to_array(), loaded.yaw);
     player.ceiling_stop = loaded.sstm.ceiling_stop;
@@ -1949,7 +1957,9 @@ pub(super) fn prepare_with(
         // the room starts with every ability unequipped.
         player.abilities.set(101);
         player.abilities.set(player::abilities::bit::GUARD);
-        player.abilities.set(player::abilities::bit::AERIAL_RECOVERY);
+        player
+            .abilities
+            .set(player::abilities::bit::AERIAL_RECOVERY);
     }
     if let Some(h) = &loaded.hud {
         player.mp = magic::Mp::new(h.stats.1);
@@ -2358,6 +2368,13 @@ pub(super) fn prepare_with(
     Ok((part, part_args))
 }
 
+/// `KH2RW_ROOM_STAY=1` [test aid]: unattended area runs stand still instead
+/// of walking anywhere, also those a chain starts (a room given back after
+/// a made scene, whose config the game writes).
+pub(super) fn stay_test() -> bool {
+    visual::env::is_set("KH2RW_ROOM_STAY")
+}
+
 /// The first area's `AreaRes`: the script place, the world point, the music,
 /// the banner and, after a world change, the fade in from black.
 fn area_setup(
@@ -2390,6 +2407,7 @@ fn area_setup(
         source,
         current,
         previous: None,
+        came_from: None,
         pending: None,
         // FUN_1401561b0 mode 1: a world change fades in from black over
         // n = 15 with no iris.
@@ -2508,9 +2526,12 @@ fn enemy_setup(
         sora_target_radius: e.sora_target_radius,
         // The test room's own Shadow stays out of the Light Cycle's
         // missions (it is not in their spawn groups).
+        // [Test] `KH2RW_NO_TEST_SHADOW=1` (Mythril Studio's Play, unless its
+        // Settings ask for the Shadow) keeps it out too.
         enabled: !game.tours.enemy_battle
             && !game.sephiroth
             && !game.boss_fight
+            && !visual::env::is_set("KH2RW_NO_TEST_SHADOW")
             && !area_res.is_some_and(|a| {
                 a.current
                     .state
@@ -2849,6 +2870,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                             unlock_all::sandbox_start,
                             chest::sync_holdings,
                             voice_partner::story_flags,
+                            super::made_scenes::tick,
                             story_events::tick,
                             field_tutorial::tick,
                             area_reset::tick,
@@ -2972,6 +2994,7 @@ pub fn room_systems(app: &mut crate::host::PartApp) {
                         super::face_animation::member_asks,
                         super::face_animation::npc_asks,
                         super::face_animation::animate,
+                        crate::imported_model::animate,
                     )
                         .chain()
                         .after(drive_room::present)

@@ -799,7 +799,10 @@ pub const VIEW_KINDS: [&str; 9] = [
 /// A record's decimal fields as decimals (`read_record` keeps their bits),
 /// so the value shown and given back is the number a mod writes.
 fn decimals(fields: &[Fd], mut rec: Rec) -> Rec {
-    for fd in fields.iter().filter(|fd| matches!(fd.kind, K::F32) && fd.count == 1) {
+    for fd in fields
+        .iter()
+        .filter(|fd| matches!(fd.kind, K::F32) && fd.count == 1)
+    {
         if let Some(bits) = rec.get(fd.name).and_then(Value::as_i64) {
             let v = f32::from_bits(bits as u32);
             if v.is_finite() {
@@ -897,7 +900,8 @@ pub fn view(kind: &str, bytes: &[u8]) -> io::Result<Value> {
         }
         "shop" => {
             const HEAD: usize = 0x10;
-            let counts = [u16_at(bytes, 6)?, u16_at(bytes, 8)?, u16_at(bytes, 10)?].map(usize::from);
+            let counts =
+                [u16_at(bytes, 6)?, u16_at(bytes, 8)?, u16_at(bytes, 10)?].map(usize::from);
             let valid_at = u32_at(bytes, 12)? as usize;
             let (shop_size, stock_size) = (record_size(SHOP_ENTRY), record_size(INVENTORY));
             let stock_base = HEAD + counts[0] * shop_size;
@@ -939,14 +943,15 @@ pub fn view(kind: &str, bytes: &[u8]) -> io::Result<Value> {
             );
             out.insert(
                 "ValidProductEntryHelpers".into(),
-                list(products(valid_at, bytes.len().saturating_sub(valid_at) / 2)?),
+                list(products(
+                    valid_at,
+                    bytes.len().saturating_sub(valid_at) / 2,
+                )?),
             );
             Value::Object(out)
         }
         other => {
-            return Err(invalid(format!(
-                "the list type \"{other}\" is not viewed"
-            )));
+            return Err(invalid(format!("the list type \"{other}\" is not viewed")));
         }
     })
 }

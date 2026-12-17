@@ -20,8 +20,9 @@ replacements as well. It installs and turns on and off the same way.
 ## What a code mod is
 
 A program compiled to WebAssembly (`wasm32-unknown-unknown`), run by the game inside a
-sandbox. The program sees nothing of the computer: no files, no network, no other
-programs, no clock. It sees only what the game hands it through the **host API**: the
+sandbox. The program sees nothing of the computer: no files, no network but the
+player's own LAN (the `net` group, 1.6, never the internet), no other programs, no
+clock. It sees only what the game hands it through the **host API**: the
 pad and keys, Sora's state, the room's collision, the camera, a HUD canvas, a sound
 output, a private cache folder, and files the player chose for it. That is the whole
 surface; there is no other way out.
@@ -98,6 +99,9 @@ The mod reads it by offset and length; it never learns the path.
 | `attack` | attack spheres that strike enemies as Sora's own hits (one hit per key) |
 | `models` | draw the game's own `obj/` models in the field, read their bounds; make and draw meshes of the mod's own (1.2) |
 | `settings` | read the values of its own settings pages (`mod.json` `"settings"`), which the player changes in the camp menu's Abilities screen (1.1) |
+| `party` | read the party beside Sora and decide who stands in the field (1.4) |
+| `net` | UDP packets to and from games on the player's own network only; never the internet (1.6) |
+| `session` | start from the title, travel where another player went, lock the debug menu (1.6) |
 
 ## Runtime choice: Wasmtime
 
@@ -212,7 +216,9 @@ Named here so no one looks for them; each would be a later API version:
   and hands over samples.
 - Running other programs: a mod cannot start a tool (a converter, a decoder) on the
   player's PC.
-- Party members' state and control; Drive forms, magic and commands by id.
+- Party members' actions and AI (the `party` group, 1.4, reads them and decides who
+  stands in the field); Drive forms, magic and
+  commands by id.
 - Menus and the camp; save files themselves (the progress in them is the `save` group,
   1.3).
 - Rebinding a mod's keys from a screen (bindings are fixed by the mod).

@@ -446,9 +446,9 @@ fn load_hud(
             };
             // The members' faces: the 'face' sequence of their own archives
             // (obj/<model>.a.<lang>), after Sora's.
-            let mut friend_faces = [None; 2];
+            let mut friend_faces = [None; 3];
             if let Ok(library) = data::path_lookup::Library::open(source) {
-                for (i, name) in party_names().into_iter().enumerate() {
+                for (i, name) in party_names().into_iter().enumerate().take(3) {
                     if let Some(found) = library.find(&format!("obj/{name}.a.us"))
                         && let Ok(sheet) =
                             hud::load(source, found.index, found.ordinal, found.name_hash, b"face")
@@ -1147,7 +1147,7 @@ pub fn load(
                 // mods' files: the packages are not open yet.)
                 if data::mod_files::original(
                     &data::path_lookup::md5(format!("map/{}{area:02}.map", made.code).as_bytes()),
-                    data::original_payload::MAX_ORIGINAL_BYTES,
+                    data::original_payload::MAX_MOD_BYTES,
                 )
                 .is_none() =>
             {
@@ -1317,14 +1317,26 @@ pub fn load(
     let early_area = match area_job.take() {
         Some(job) => {
             let loaded = job.join().map_err(|_| "area load thread panicked")??;
-            let friends = loaded
-                .2
-                .members
-                .friends
+            let members = &loaded.2.members;
+            // With a code mod managing the party (`party_manage`) all of
+            // the place's members load, up to three, Donald's and Goofy's
+            // types first so their gauges keep their slots.
+            let full = crate::mods::code::party_managed();
+            let mut objects = members.friends.clone();
+            if full {
+                objects.sort_by_key(|&o| {
+                    members
+                        .objects
+                        .iter()
+                        .position(|&t| t == o)
+                        .unwrap_or(usize::MAX)
+                });
+            }
+            let friends = objects
                 .iter()
                 .filter_map(|&o| loaded.1.model_name(u32::from(o)))
                 .map(|n| &*Box::leak(n.into_boxed_str()))
-                .take(2)
+                .take(if full { 3 } else { 2 })
                 .collect();
             let _ = FIELD_PARTY.set(friends);
             Some(loaded)
@@ -1427,6 +1439,7 @@ pub fn load(
         prize_tr_pax,
         prize_mushroom_pax,
         prize_he_pax,
+        prize_mu_pax,
     ) = match data::path_lookup::Library::open(source) {
         Ok(mut library) => (
             drive_room::object_pax(&mut library, &config.player_object_name),
@@ -1438,8 +1451,8 @@ pub fn load(
             drive_room::file_pax(&mut library, "obj/PRIZE_TR.mdlx"),
             drive_room::file_pax(&mut library, "obj/PRIZE_M_EX350_03.mdlx"),
             drive_room::file_pax(&mut library, "obj/PRIZE_HE.mdlx"),
+            drive_room::file_pax(&mut library, "obj/PRIZE_MU.mdlx"),
         ),
-        prize_mu_pax,
         Err(_) => (None, None, None, None, None, None, None, None, None, None),
     };
     let system_pax = config
@@ -1450,7 +1463,6 @@ pub fn load(
     // The party limits' files: Sora's motions join his kit, the friends'
     // their motion tables.
     timer.mark("effects");
-            drive_room::file_pax(&mut library, "obj/PRIZE_MU.mdlx"),
     let mut limit_source = limits_job
         .and_then(|job| job.join().expect("party limits thread"))
         .unwrap_or_default();
@@ -1580,6 +1592,7 @@ pub fn load(
         f.prize_tr_pax = prize_tr_pax.map(Arc::new);
         f.prize_mushroom_pax = prize_mushroom_pax.map(Arc::new);
         f.prize_he_pax = prize_he_pax.map(Arc::new);
+        f.prize_mu_pax = prize_mu_pax.map(Arc::new);
         if let Ok(library) = data::path_lookup::Library::open(source) {
             f.outfits = outfit::catalog(&objects, |path| library.find(path).is_some());
         }
@@ -1592,7 +1605,6 @@ pub fn load(
                 source,
                 &menu.messages.index,
                 menu.messages.ordinal,
-        f.prize_mu_pax = prize_mu_pax.map(Arc::new);
                 menu.messages.name_hash,
                 ids,
             )
@@ -1729,7 +1741,10 @@ pub fn load(
     // (A made world has the voices of the world its recipe names for them.)
     let voice_world = config.area.as_ref().map_or("tt".to_owned(), |a| {
         match ::area::progress::world_index(&a.world) {
-            Some(w) => data::worlds::code_or_zz(data::worlds::asset(w, data::worlds::Asset::Voices)).to_owned(),
+            Some(w) => {
+                data::worlds::code_or_zz(data::worlds::asset(w, data::worlds::Asset::Voices))
+                    .to_owned()
+            }
             None => a.world.clone(),
         }
     });

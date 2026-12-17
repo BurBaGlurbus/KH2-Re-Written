@@ -266,7 +266,12 @@ impl ShadowReceivers {
     pub fn add_chunk(&mut self, entity: Entity, positions: &[[f32; 3]]) {
         let mut grid = Grid::default();
         for t in positions.as_chunks::<3>().0 {
-            grid.add(t.map(Vec3::from_array));
+            let [a, b, c] = t.map(Vec3::from_array);
+            // A straight-down projection has no area on a vertical face.
+            // Otherwise a single line of the silhouette runs down a wall.
+            if (b - a).cross(c - a).y.abs() > f32::EPSILON {
+                grid.add([a, b, c]);
+            }
         }
         self.chunks.push((entity, grid));
     }
@@ -930,6 +935,15 @@ impl Plugin for ActorShadowPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receivers_include_floor_and_ramp_but_skip_the_vertical_riser() {
+        let mut receivers = ShadowReceivers::default();
+        let [o, x, y, z] = [Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z];
+        let positions = [o, x, z, o, x, y, o, x, z + y].map(|v| v.to_array());
+        receivers.add_chunk(Entity::PLACEHOLDER, &positions);
+        assert_eq!(receivers.chunks[0].1.triangles, [[o, x, z], [o, x, z + y]]);
+    }
 
     /// A triangle over a great many cells (the World of Nothing's far
     /// ground lies over hundreds of millions, and filing it cell by cell

@@ -314,7 +314,7 @@ pub struct ModHooks {
     enemies: HashMap<u32, (i32, bool)>,
     running: bool,
     /// A menu is over the field (the mods' HUD is not drawn).
-    menu: bool,
+    pub(super) menu: bool,
     rest: Option<Rest>,
     /// Applied after Sora's move.
     move_to: Option<[f32; 3]>,
@@ -809,6 +809,23 @@ pub fn tick(
             w: hit.guarded as i32 as f32,
         });
     }
+    // What the party did for a mod since the last tick (host API 1.4).
+    for (kind, a, b) in std::mem::take(&mut game.party_state.mod_events) {
+        events.push(f::Event {
+            kind,
+            a,
+            b,
+            ..Default::default()
+        });
+    }
+    // The party for the `party` group (host API 1.4).
+    let party = area.as_ref().map(|a| {
+        Arc::new(super::party_room::mod_view(
+            &game,
+            &a.current.members,
+            a.current.world,
+        ))
+    });
     let camera = camera.single().ok().map(|(t, proj)| f::Camera {
         matrix: cols(t.to_matrix()),
         fov: match proj {
@@ -856,6 +873,7 @@ pub fn tick(
         field: state,
         screen,
         save,
+        party,
         enemy_kinds,
         item_names: code::item_names(),
         keys,
@@ -883,6 +901,7 @@ pub fn tick(
     let mut wanted = Vec::new();
     let mut wanted_motions = Vec::new();
     let mut spawns = Vec::new();
+    let mut party_ops = Vec::new();
     code::with(|rt| {
         rt.tick(&snapshot);
         slots = rt.slots.len();
@@ -915,6 +934,8 @@ pub fn tick(
             merged.hide_hud |= r.hide_hud;
             merged.hide_weapon |= r.hide_weapon;
             merged.capture_mouse |= r.capture_mouse;
+            merged.party_manage |= r.party_manage;
+            party_ops.extend(std::mem::take(&mut r.party));
             if r.camera.is_some() {
                 merged.camera = r.camera;
             }
@@ -1001,6 +1022,12 @@ pub fn tick(
     h.yaw = merged.yaw.filter(|_| running);
     code::set_gate(merged.lock, merged.block);
     code::set_hidden(merged.hide_hud, merged.hide_weapon);
+    code::set_party_managed(merged.party_manage);
+    // The mods' party changes, done in order as the party can take them
+    // (`party_room::apply_mod_ops`).
+    if running {
+        game.party_state.mod_ops.extend(party_ops);
+    }
     // This tick's presses of blocked buttons do not reach Sora.
     let q = &mut game.input_queues;
     if code::blocked(block::ATTACK) {
@@ -1455,7 +1482,7 @@ pub fn models(
         // for a model whose vertices follow several bones) it stands in
         // its bind pose.
         let rigid = read.rigid.as_ref().filter(|_| visual::skin::enabled());
-        let skinned = draw.motion.is_some() && rigid.is_some();
+        let skinned = (draw.motion.is_some() || draw.bones.is_some()) && rigid.is_some();
         let n = nth.entry((*slot, name.as_str(), skinned)).or_default();
         let id = (*slot, name.clone(), *n, skinned);
         *n += 1;
@@ -1510,6 +1537,17 @@ pub fn models(
             commands
                 .entity(entity)
                 .insert(visual::actor_light::LitActor::default());
+        }
+        // The mod's own pose (`model_pose`, host API 1.6), when it has the
+        // model's bones.
+        if let Some(bones) = draw.bones.as_ref().filter(|_| skinned)
+            && let Ok(mut skin) = skins.get_mut(entity)
+            && skin.matrices.len() == bones.len()
+        {
+            for (m, b) in skin.matrices.iter_mut().zip(bones.iter()) {
+                *m = Mat4::from_cols_array(b);
+            }
+            skin.revision = skin.revision.wrapping_add(1);
         }
         // This tick's frame of its motion (the bind pose until it is read).
         if let Some(motion) = draw.motion.filter(|_| skinned)
@@ -2379,6 +2417,9 @@ pub fn add(app: &mut crate::host::PartApp) {
             (
                 tick.after(RoomSet::ReadPad).before(RoomSet::CampTick),
                 apply_save.after(tick).before(RoomSet::CampTick),
+                super::mod_travel::travel
+                    .after(apply_save)
+                    .before(RoomSet::CampTick),
                 after_move
                     .after(RoomSet::SoraMove)
                     .before(RoomSet::SummonTick),

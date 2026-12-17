@@ -8,6 +8,12 @@ use std::io::{self, Read, Seek, SeekFrom};
 
 pub const MAX_ORIGINAL_BYTES: u32 = 32 * 1024 * 1024;
 
+/// The cap on an enabled mod's own file in place of an installed one or
+/// added to the game: a map built from another game's whole room runs past
+/// the installed files' 32 MiB. [rewrite design: the original holds every
+/// file in memory it has]
+pub const MAX_MOD_BYTES: u32 = 256 * 1024 * 1024;
+
 const MASTER: [u8; 256] = [
     0x7E, 0x88, 0x97, 0x55, 0x0B, 0x06, 0xF1, 0x08, 0xEB, 0xBB, 0x14, 0x1C, 0xD8, 0x7A, 0xEC, 0x41,
     0x34, 0xB2, 0xA3, 0x46, 0xEF, 0x6B, 0xFE, 0xE1, 0xCF, 0x53, 0xA5, 0x05, 0x12, 0xD2, 0x8E, 0x52,
@@ -82,7 +88,7 @@ pub fn read_original_limited<R: Read + Seek>(
     // lists it): the mod's bytes, with every change made; no package
     // holds anything for it.
     if crate::mod_files::is_added(&entry.name_hash) {
-        let bytes = crate::mod_files::added(&entry.name_hash, limit)
+        let bytes = crate::mod_files::added(&entry.name_hash, limit.max(MAX_MOD_BYTES))
             .ok_or_else(|| invalid("the mod's new file could not be read"))?;
         return Ok(DecodedOriginal {
             header: AssetHeader {
@@ -120,8 +126,11 @@ pub fn read_original_limited<R: Read + Seek>(
     // An enabled mod's file in place of the installed bytes (`mod_files`),
     // with the mods' edits inside it; the entry's own header is kept for
     // its remastered pictures.
-    if let Some(mut bytes) = crate::mod_files::original(&entry.name_hash, limit) {
-        if let Some(edited) = crate::mod_files::edited(&entry.name_hash, &bytes, limit) {
+    if let Some(mut bytes) = crate::mod_files::original(&entry.name_hash, limit.max(MAX_MOD_BYTES))
+    {
+        if let Some(edited) =
+            crate::mod_files::edited(&entry.name_hash, &bytes, limit.max(MAX_MOD_BYTES))
+        {
             bytes = edited;
         }
         return Ok(DecodedOriginal {

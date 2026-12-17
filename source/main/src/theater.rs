@@ -122,6 +122,10 @@ pub fn program_areas(library: &mut Library) -> Result<ProgramAreas, Box<dyn std:
     )?)
 }
 
+/// A mod chapter's (or scene's) own picture as read: its chapter, its scene
+/// (none: the chapter's) and its RGBA and size (none: no picture).
+pub type OwnPicture = (usize, Option<usize>, Option<(Vec<u8>, [u32; 2])>);
+
 /// What the title needs to show the Theater and start its scenes.
 pub struct Screen {
     pub chapters: Vec<event_viewer::Chapter>,
@@ -141,6 +145,15 @@ pub struct Screen {
     /// The main layout (the THEATER logo and lines): scene 0 then 1, or 1
     /// at once when coming back from a scene (FUN_1402bbc00).
     pub task: Option<data::menu_layout::LayoutTask>,
+    /// The mods' made scenes (`mods::scenes`), a chapter per mod after the
+    /// game's own: each one's scenes' keys. [rewrite design]
+    pub made: Vec<Vec<String>>,
+    /// Their own pictures (`creator::scene::picture`): by chapter, the
+    /// scene (none: the chapter's, its first scene's that has one) and the
+    /// picture (none: no picture behind the list), until they are sheets.
+    pub pictures: Vec<OwnPicture>,
+    /// The same as the list takes them, once they are sheets (`title`).
+    pub own: Vec<visual::theater::OwnPicture>,
 }
 
 fn locate(library: &Library, name: &str) -> Result<(&'static str, usize, [u8; 16]), String> {
@@ -201,7 +214,7 @@ impl Screen {
             play_all: sys.next().unwrap_or_default(),
         };
         let mut names = names.into_iter().map(Option::unwrap_or_default);
-        let views = chapters
+        let mut views: Vec<visual::theater::ChapterView> = chapters
             .iter()
             .map(|c| {
                 let name = names.next().unwrap_or_default();
@@ -216,6 +229,42 @@ impl Screen {
                 }
             })
             .collect();
+        // Every made scene of the mods, under its mod's name, always there
+        // [rewrite design: the original Theater lists only the game's].
+        let mut made: Vec<(String, Vec<&crate::mods::scenes::Scene>)> = Vec::new();
+        for scene in crate::mods::scenes::all() {
+            match made.iter_mut().find(|(m, _)| *m == scene.mod_name) {
+                Some((_, list)) => list.push(scene),
+                None => made.push((scene.mod_name.clone(), vec![scene])),
+            }
+        }
+        let text = |t: &str| ::creator::scene::game_text(t).0;
+        let mut pictures = Vec::new();
+        for (i, (_, list)) in made.iter().enumerate() {
+            let chapter = views.len() + i;
+            let mut first = None;
+            for (j, scene) in list.iter().enumerate() {
+                if let Some(p) = scene.picture() {
+                    if first.is_none() {
+                        first = Some(p.clone());
+                    }
+                    pictures.push((chapter, Some(j), Some(p)));
+                }
+            }
+            pictures.push((chapter, None, first));
+        }
+        views.extend(
+            made.iter()
+                .map(|(name, list)| visual::theater::ChapterView {
+                    name: text(name),
+                    available: true,
+                    scenes: list.iter().map(|s| text(&s.name)).collect(),
+                }),
+        );
+        let made: Vec<Vec<String>> = made
+            .into_iter()
+            .map(|(_, list)| list.into_iter().map(|s| s.key.clone()).collect())
+            .collect();
         let layout = ["menu/eventviewer.2ld", "menu/us/eventviewer.2ld"]
             .into_iter()
             .find_map(|n| locate(&library, n).ok())
@@ -223,8 +272,11 @@ impl Screen {
         let menu = visual::menu_screen::load_with_originals(source, layout.0, layout.1, layout.2)?;
         // Unlocked by a cleared file; KH2RW_THEATER=1 opens it for tests
         // [rewrite test aid].
-        let unlocked =
-            flag_in(&saved, CLEAR_FLAG) || resume.is_some() || visual::env::is_set("KH2RW_THEATER");
+        // A mod's made scenes open it too.
+        let unlocked = flag_in(&saved, CLEAR_FLAG)
+            || resume.is_some()
+            || visual::env::is_set("KH2RW_THEATER")
+            || !made.is_empty();
         Ok(Self {
             chapters,
             views,
@@ -237,6 +289,9 @@ impl Screen {
             ui: None,
             sheets: Vec::new(),
             task: None,
+            made,
+            pictures,
+            own: Vec::new(),
         })
     }
 
@@ -248,6 +303,24 @@ impl Screen {
         chapter: usize,
         scene: usize,
     ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        // A mod's chapter: its made scenes, by key (`--event made:<key>`).
+        if let Some(keys) = chapter
+            .checked_sub(self.chapters.len())
+            .and_then(|k| self.made.get(k))
+        {
+            let picked: Vec<String> = if scene == 0 {
+                keys.iter().map(|k| format!("made:{k}")).collect()
+            } else {
+                keys.get(scene - 1)
+                    .map(|k| format!("made:{k}"))
+                    .into_iter()
+                    .collect()
+            };
+            if picked.is_empty() {
+                return Err("no such made scene".into());
+            }
+            return Ok(picked);
+        }
         let mut library = Library::open(source)?;
         let c = self.chapters.get(chapter).ok_or("no such chapter")?;
         let rows: Vec<&event_viewer::Row> = if scene == 0 {

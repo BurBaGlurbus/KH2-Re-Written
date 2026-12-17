@@ -17,7 +17,7 @@ collision = { path = "../game/collision" }
 event = { path = "../game/event" }
 data = { path = "../data" }
 creator = { path = "../creator" }
-code_mods = { path = "../code_mods" }
+code_mods = { path = "../code_mods", default-features = false }
 crash_report = { path = "../crash_report" }
 player = { path = "../game/player" }
 enemy = { path = "../game/enemy" }
@@ -48,6 +48,11 @@ bevy = { version = "=0.19.1", default-features = false, features = ["x11", "wayl
 [lib]
 name = "kh2rw"
 path = "src/lib.rs"
+
+# Checks a code mod by compiling it: needs the sandbox.
+[[example]]
+name = "mod_compat_check"
+required-features = ["code-mods"]
 
 [[bin]]
 name = "KH2RW"
@@ -93,6 +98,11 @@ test = false
 bench = false
 
 [features]
+default = ["code-mods"]
+# The code-mod sandbox (Wasmtime; docs/modding): on for the game. A program
+# that uses this library but never runs a code mod (Mythril Studio) turns
+# default features off and leaves it out; its mods are then said to be off.
+code-mods = ["code_mods/runtime"]
 # Opt-in performance diagnostics (see `src/perf.rs`): Bevy's frame time,
 # entity and memory diagnostics, and `--perf <dir>` per-frame records.
 perf-diag = ["dep:stats_alloc", "bevy/sysinfo_plugin"]

@@ -113,9 +113,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 5;
+pub const API_MINOR: u32 = 6;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.5";
+pub const API: &str = "1.6";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -284,6 +284,29 @@ pub mod events {
             at: crate::Vec3,
             guarded: bool,
         },
+        /// While the mod manages the party (`party::manage`, host API 1.4):
+        /// the player chose this member (character) in the Party list. The
+        /// game changes no one.
+        PartyCommand {
+            character: u8,
+        },
+        /// While the mod manages the party: this member, holding Auto
+        /// Change, fell. The game swaps in no one.
+        PartyAutoChange {
+            character: u8,
+        },
+        /// A `party::join` ended: the member joined at `index`, or `None`
+        /// when it could not load.
+        PartyJoined {
+            character: u8,
+            index: Option<u8>,
+        },
+        /// A member left the party (`party::remove`): it had `index`, or
+        /// `None` when no such member was there.
+        PartyRemoved {
+            character: u8,
+            index: Option<u8>,
+        },
         /// The mod's title row (`mod.json` `"title_entry"`) was chosen
         /// (host API 1.5): its menu holds the title until
         /// [`crate::title::release`].
@@ -355,6 +378,16 @@ pub mod events {
                 attacker: Who::of(c),
                 at: [f(16), f(20), f(24)],
                 guarded: f(28) != 0.,
+            },
+            8 => Event::PartyCommand { character: a as u8 },
+            9 => Event::PartyAutoChange { character: a as u8 },
+            10 => Event::PartyJoined {
+                character: a as u8,
+                index: u8::try_from(bb).ok(),
+            },
+            11 => Event::PartyRemoved {
+                character: a as u8,
+                index: u8::try_from(bb).ok(),
             },
             12 => Event::TitleEntry,
             _ => Event::Other {
@@ -1603,6 +1636,31 @@ pub mod model {
         }
     }
 
+    /// Draws `name` this tick in a pose the mod gives: each bone's matrix in
+    /// the model's root space, as [`crate::player::bones`] gives Sora's (so
+    /// another player's Sora, sent over [`crate::net`], stands as he does).
+    /// Drawn only when `bones` has as many as the model; until the model
+    /// is read (a few frames) nothing is drawn. `flags`: [`LIT`]. Host API
+    /// 1.6.
+    pub fn pose(name: &str, transform: &Mat4, bones: &[Mat4], flags: i32) -> Result<(), Error> {
+        // SAFETY: the name's bytes, 16 floats and 16 per bone are readable.
+        let r = unsafe {
+            crate::sys::model_pose(
+                name.as_ptr(),
+                name.len() as i32,
+                transform.as_ptr(),
+                bones.as_ptr().cast(),
+                bones.len() as i32,
+                flags,
+            )
+        };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
     /// How long motion `motion` of `name` is, in ticks: `Ok(Some(n))`;
     /// `Ok(None)` while it is being read (asking starts the read);
     /// `Err(Error::Missing)` when the model has no such motion. Host API
@@ -1866,11 +1924,333 @@ pub mod save {
     }
 }
 
+/// The party beside Sora and who stands in the field (permission `party`,
+/// host API 1.4). The reads are the field's (None off it); the changes
+/// apply on the field's next tick.
+pub mod party {
+    use crate::{Error, Vec3};
+
+    /// The most members beside Sora: the game's two and one more.
+    pub const MAX: usize = 3;
+    /// The row's empty member type.
+    pub const NO_MEMBER: u8 = 0x12;
+
+    /// Member types, as the world's row and `place` name them.
+    pub mod kind {
+        pub const DONALD: u8 = 1;
+        pub const GOOFY: u8 = 2;
+        /// The world's guest (Mulan, Beast, Auron, Jack, ...).
+        pub const GUEST: u8 = 3;
+    }
+
+    /// One member of the party.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Member {
+        /// The character id (2 Donald, 3 Goofy, a guest's own).
+        pub character: u8,
+        /// Its body's object.
+        pub object: u16,
+        pub hp: i32,
+        pub max_hp: i32,
+        pub mp: i32,
+        pub max_mp: i32,
+        /// Out of the field: sent out (`out`) or left out by the row.
+        pub out: bool,
+        /// Held out of the field for now by a Drive form, a summon, a limit
+        /// or an event.
+        pub held: bool,
+        /// A change asked of it (a load, a fade) has not ended.
+        pub busy: bool,
+        pub down: bool,
+        pub position: Vec3,
+        pub yaw: f32,
+    }
+
+    /// The game's member type of a character (2 Donald, 3 Goofy, any
+    /// other a guest).
+    pub fn kind_of(character: u8) -> u8 {
+        match character {
+            2 => kind::DONALD,
+            3 => kind::GOOFY,
+            _ => kind::GUEST,
+        }
+    }
+
+    /// With `true` the mod decides who stands in the field: the game stops
+    /// putting members in and out by the world's row, and its Party list
+    /// and Auto Change send `PartyCommand` and `PartyAutoChange` events in
+    /// place of a swap. With `false` the game takes over again at once
+    /// (members past two leave). Holds until changed.
+    pub fn manage(on: bool) {
+        crate::sys::party_manage(on as i32)
+    }
+
+    /// The members beside Sora, in the party's order (the HP gauges'
+    /// order); None off the field.
+    pub fn members() -> Option<Vec<Member>> {
+        let n = crate::sys::party_count();
+        if n < 0 {
+            return None;
+        }
+        let mut out = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let mut b = [0u8; 44];
+            // SAFETY: 44 writable bytes.
+            if unsafe { crate::sys::party_member(i, b.as_mut_ptr()) } != 1 {
+                return None;
+            }
+            let int = |k: usize| i32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            let f = |k: usize| f32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            let flags = int(24);
+            out.push(Member {
+                character: int(0) as u8,
+                object: int(4) as u16,
+                hp: int(8),
+                max_hp: int(12),
+                mp: int(16),
+                max_mp: int(20),
+                out: flags & 1 != 0,
+                held: flags & 2 != 0,
+                busy: flags & 4 != 0,
+                down: flags & 8 != 0,
+                position: [f(28), f(32), f(36)],
+                yaw: f(40),
+            });
+        }
+        Some(out)
+    }
+
+    /// The world's party row: Sora's slot, the two in the field and the
+    /// reserve, each a member type (`kind`, `NO_MEMBER`) with bit 7 set
+    /// when the story locks it; and whether the save holds the row (else
+    /// it is the room's own). None off the field.
+    pub fn row() -> Option<([u8; 4], bool)> {
+        let mut r = [0i32; 4];
+        // SAFETY: four writable i32.
+        let set = unsafe { crate::sys::party_row(r.as_mut_ptr()) };
+        (set >= 0).then(|| (r.map(|v| v as u8), set == 1))
+    }
+
+    /// The place's object of member type `kind` (None: the place has none).
+    pub fn place(kind: u8) -> Option<u16> {
+        let o = crate::sys::party_place(i32::from(kind));
+        (o > 0).then_some(o as u16)
+    }
+
+    /// The place's own party objects (the area's friends list).
+    pub fn place_friends() -> Vec<u16> {
+        let mut b = [0i32; 16];
+        // SAFETY: 16 writable i32.
+        let n = unsafe { crate::sys::party_place_friends(b.as_mut_ptr(), 16) };
+        b[..n.clamp(0, 16) as usize]
+            .iter()
+            .map(|&o| o as u16)
+            .collect()
+    }
+
+    /// The character of one of the place's party objects.
+    pub fn object_character(object: u16) -> Option<u8> {
+        let c = crate::sys::party_object_character(i32::from(object));
+        (c >= 0).then_some(c as u8)
+    }
+
+    fn done(r: i32) -> Result<(), Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The place's party object `object` joins as a member of its own: it
+    /// loads for a moment, then stands near Sora with its own AI, gauge and
+    /// voices (`PartyJoined` says when). `Limit` past `MAX` members.
+    pub fn join(object: u16) -> Result<(), Error> {
+        done(crate::sys::party_join(i32::from(object)))
+    }
+
+    /// The member leaves the party; its record stays in the save.
+    pub fn remove(character: u8) -> Result<(), Error> {
+        done(crate::sys::party_remove(i32::from(character)))
+    }
+
+    /// The member leaves the field, fading out (`true`), or comes back
+    /// beside Sora (`false`; one that was down stands with a quarter of
+    /// its HP).
+    pub fn out(character: u8, out: bool) -> Result<(), Error> {
+        done(crate::sys::party_out(i32::from(character), out as i32))
+    }
+
+    /// Sora calls the member by name: his call motion and line.
+    pub fn call(character: u8) -> Result<(), Error> {
+        done(crate::sys::party_call(i32::from(character)))
+    }
+}
+
+/// Other games on the player's own network: UDP packets to and from
+/// addresses of the LAN only (private ranges, link-local, loopback,
+/// broadcast). Needs the `net` permission; the Mods screen says so. Host
+/// API 1.6.
+pub mod net {
+    use crate::Error;
+
+    /// The largest packet.
+    pub const PACKET: usize = 8192;
+    /// Packets a mod may send in one tick.
+    pub const SENDS_PER_TICK: u32 = 64;
+
+    /// An IPv4 address and port.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub struct Addr {
+        pub ip: [u8; 4],
+        pub port: u16,
+    }
+
+    impl Addr {
+        /// Everyone on the network (255.255.255.255) at `port`.
+        pub const fn broadcast(port: u16) -> Addr {
+            Addr { ip: [255; 4], port }
+        }
+        fn bytes(self) -> [u8; 6] {
+            let p = self.port.to_le_bytes();
+            [self.ip[0], self.ip[1], self.ip[2], self.ip[3], p[0], p[1]]
+        }
+        /// `a.b.c.d` or `a.b.c.d:port` (`port` when none is written).
+        pub fn parse(text: &str, port: u16) -> Option<Addr> {
+            let (ip, port) = match text.trim().split_once(':') {
+                Some((ip, p)) => (ip, p.parse().ok()?),
+                None => (text.trim(), port),
+            };
+            let mut o = [0u8; 4];
+            let mut parts = ip.split('.');
+            for b in &mut o {
+                *b = parts.next()?.parse().ok()?;
+            }
+            parts.next().is_none().then_some(Addr { ip: o, port })
+        }
+    }
+
+    impl core::fmt::Display for Addr {
+        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            let [a, b, c, d] = self.ip;
+            write!(f, "{a}.{b}.{c}.{d}:{}", self.port)
+        }
+    }
+
+    /// A UDP socket: every interface, broadcast allowed, never blocking.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Socket(i32);
+
+    impl Socket {
+        /// Opens one on `port` (0: any free port). A mod holds four at most.
+        pub fn open(port: u16) -> Result<Socket, Error> {
+            let h = crate::sys::net_open(i32::from(port));
+            if h < 0 {
+                Err(Error::of(h as i64))
+            } else {
+                Ok(Socket(h))
+            }
+        }
+        /// The port it is on.
+        pub fn port(self) -> u16 {
+            crate::sys::net_port(self.0).max(0) as u16
+        }
+        /// Sends `data` (at most [`PACKET`] bytes) to `to`, which must be
+        /// on the LAN.
+        pub fn send(self, to: Addr, data: &[u8]) -> Result<(), Error> {
+            let a = to.bytes();
+            // SAFETY: six address bytes and `data` are readable.
+            let r = unsafe {
+                crate::sys::net_send(self.0, a.as_ptr(), data.as_ptr(), data.len() as i32)
+            };
+            if r < 0 {
+                Err(Error::of(r as i64))
+            } else {
+                Ok(())
+            }
+        }
+        /// The next packet that came: its length in `out` (cut to fit) and
+        /// sender; None when none waits.
+        pub fn recv(self, out: &mut [u8]) -> Option<(usize, Addr)> {
+            let mut a = [0u8; 6];
+            // SAFETY: `out` and six address bytes are writable.
+            let r = unsafe {
+                crate::sys::net_recv(self.0, out.as_mut_ptr(), out.len() as i32, a.as_mut_ptr())
+            };
+            (r > 0).then(|| {
+                (
+                    r as usize,
+                    Addr {
+                        ip: [a[0], a[1], a[2], a[3]],
+                        port: u16::from_le_bytes([a[4], a[5]]),
+                    },
+                )
+            })
+        }
+        pub fn close(self) {
+            crate::sys::net_close(self.0)
+        }
+    }
+
+    /// This PC's address on its network, when it has one.
+    pub fn local_ip() -> Option<[u8; 4]> {
+        let mut o = [0u8; 4];
+        // SAFETY: four bytes are writable.
+        (unsafe { crate::sys::net_local_ip(o.as_mut_ptr()) } == 0).then_some(o)
+    }
+}
+
+/// The game as a whole, for a mod that plays with others: starting from
+/// the title, going where another player went, the debug menu. Needs the
+/// `session` permission. Host API 1.6.
+pub mod session {
+    use crate::Error;
+
+    fn done(r: i32) -> Result<(), Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// While the mod holds the title (its title row's menu): the title
+    /// leaves as the sandbox's Continue does, to the world map.
+    pub fn title_continue() -> Result<(), Error> {
+        done(crate::sys::title_continue())
+    }
+
+    /// Goes to field area `area` of world `world` at `entrance` (the
+    /// numbers the save and `world::area()` use): a room of the same world
+    /// as a warp, another world as its door, from the world map as a
+    /// landing. Taken when the field or map can go (no menu, no area
+    /// change under way); the last ask wins.
+    pub fn travel(world: u8, area: u8, entrance: u8) -> Result<(), Error> {
+        done(crate::sys::travel(
+            i32::from(world),
+            i32::from(area),
+            i32::from(entrance),
+        ))
+    }
+
+    /// From a field to the world map, as a world point's World Map.
+    pub fn travel_world_map() -> Result<(), Error> {
+        done(crate::sys::travel_world_map())
+    }
+
+    /// Whether F3 opens the debug menu (an open one shuts). Back to
+    /// allowed when the mod stops.
+    pub fn allow_debug_menu(on: bool) {
+        crate::sys::debug_menu_allow(i32::from(on))
+    }
+}
+
 pub mod prelude {
     pub use crate::events::{self, Event, Who};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, enemies, export_mod,
-        hud, log, mesh, model, names, needs, player, save, settings, sound, spawn, world,
+        hud, log, mesh, model, names, needs, net, party, player, save, session, settings, sound,
+        spawn, world,
     };
 }

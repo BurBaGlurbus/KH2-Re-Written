@@ -357,6 +357,10 @@ impl Camp {
     fn slot_text(&self, s: &Slot) -> Vec<u8> {
         if s.id == 0 {
             let g = match s.sec {
+                1 => type_icon(
+                    items::weapon_type(self.data.items.equipment[self.member()].character),
+                    false,
+                ),
                 2 => 7,
                 3 => 0x11,
                 4 => 0,

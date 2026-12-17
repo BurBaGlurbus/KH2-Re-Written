@@ -34,7 +34,32 @@ pub struct Triangle {
     /// The scroll record that moves its picture, from 1 (0: none; at most
     /// 31, `Moving::scrolls`).
     pub scroll: u8,
+    /// Drawn from its front only (counter clockwise seen from the front,
+    /// as glTF winds it): its chunk's descriptor has `ONE_SIDED` set.
+    pub one_sided: bool,
+    /// Its picture is drawn texel by texel, not smoothed (pixel art): its
+    /// chunk's descriptor has `SHARP` set.
+    pub sharp: bool,
 }
+
+/// A chunk descriptor's flags 1 bit (bytes 6 and 7) that the rewrite's
+/// own maps set on a chunk drawn from its front only: the game's own maps
+/// have only 0 and 1 there and are drawn from both sides.
+/// [rewrite design: the original draws every map chunk from both sides]
+pub const ONE_SIDED: u16 = 0x8000;
+
+/// The most pictures a map's textures name with a byte each, as the game's
+/// own maps do. A rewrite map with more pictures (a whole Source map has
+/// several hundred) names each with two bytes, and a reader tells by the
+/// picture count.
+/// [rewrite design: the original's table is a byte a texture, 256 pictures at most]
+pub const WIDE_PICTURES: usize = 256;
+
+/// A chunk descriptor's flags 1 bit that the rewrite's own maps set on a
+/// chunk whose picture is drawn texel by texel (the nearest texel, as
+/// pixel art asks), where the game's own maps smooth every picture.
+/// [rewrite design: the original smooths every map picture]
+pub const SHARP: u16 = 0x4000;
 
 /// A picture for the map: straight RGBA, any size (it is fitted to a power
 /// of two between 128 and 512 texels a side).
@@ -223,7 +248,9 @@ pub fn draw_tree(triangles: &[Triangle]) -> DrawTree {
         groups.sort_unstable();
         groups.dedup();
         let side = |k: usize| b[k + 3] - b[k];
-        let k = (0..3).max_by(|&x, &y| side(x).total_cmp(&side(y))).unwrap_or(0);
+        let k = (0..3)
+            .max_by(|&x, &y| side(x).total_cmp(&side(y)))
+            .unwrap_or(0);
         if groups.len() == 1 && (of.len() <= CELL_TRIANGLES || side(k) <= CELL_SIDE) {
             tree.cells.push(of);
             tree.groups.push(groups[0]);
@@ -267,6 +294,8 @@ pub fn model(
         qwc: u16,
         look: Look,
         scroll: u8,
+        one_sided: bool,
+        sharp: bool,
         polygons: i16,
     }
     let mut chunks = Vec::new();
@@ -279,13 +308,22 @@ pub fn model(
                 .filter_map(|&i| triangles.get(i))
                 .filter(|t| t.texture == look.texture)
                 .collect();
-            // (A chunk moves whole: one scroll record a chunk.)
-            let mut scrolls: Vec<u8> = of_look.iter().map(|t| t.scroll & 0x1f).collect();
-            scrolls.sort_unstable();
-            scrolls.dedup();
-            for scroll in scrolls {
-                let mine: Vec<&Triangle> =
-                    of_look.iter().copied().filter(|t| t.scroll & 0x1f == scroll).collect();
+            // (A chunk moves whole: one scroll record a chunk; it is drawn
+            // from one side or both, and its picture smoothed or not.)
+            let mut kinds: Vec<(u8, bool, bool)> = of_look
+                .iter()
+                .map(|t| (t.scroll & 0x1f, t.one_sided, t.sharp))
+                .collect();
+            kinds.sort_unstable();
+            kinds.dedup();
+            for (scroll, one_sided, sharp) in kinds {
+                let mine: Vec<&Triangle> = of_look
+                    .iter()
+                    .copied()
+                    .filter(|t| {
+                        t.scroll & 0x1f == scroll && t.one_sided == one_sided && t.sharp == sharp
+                    })
+                    .collect();
                 for p in packets(&mine) {
                     let (vif, qwc) = vif_packet(&p);
                     group.push(chunks.len() as u16);
@@ -294,6 +332,8 @@ pub fn model(
                         qwc,
                         look: *look,
                         scroll,
+                        one_sided,
+                        sharp,
                         polygons: p.len() as i16,
                     });
                 }
@@ -361,7 +401,10 @@ pub fn model(
         let mut d = Vec::with_capacity(16);
         w32(&mut d, tags[i] as u32);
         d.extend((c.look.texture as i16).to_le_bytes());
-        w16(&mut d, 0); // flags 1
+        w16(
+            &mut d,
+            if c.one_sided { ONE_SIDED } else { 0 } | if c.sharp { SHARP } else { 0 },
+        ); // flags 1
         d.extend(16i16.to_le_bytes()); // priority
         d.extend(i16::from(c.look.alpha).to_le_bytes()); // transparency
         // Flags 2: the scroll record + 1 in bits 1 to 5, shadows on, no
@@ -505,7 +548,11 @@ fn sized(p: &Picture, width: usize, height: usize) -> Picture {
             rgba.extend(p.rgba.get(at..at + 4).unwrap_or(&[255, 255, 255, 255]));
         }
     }
-    Picture { width, height, rgba }
+    Picture {
+        width,
+        height,
+        rgba,
+    }
 }
 
 /// Pictures shown one after another in place of picture `picture` (its
@@ -557,7 +604,20 @@ fn texa(env: usize, width: usize, height: usize, sprites: &[Vec<u8>], ticks: u16
     let w32 = |out: &mut Vec<u8>, v: u32| out.extend(v.to_le_bytes());
     let (slots, animations, records) = (40u32, 44u32, 48u32);
     let images = (records as usize + (sprites.len() + 1) * 8).next_multiple_of(16);
-    for v in [0x1c, env as u16, 0, 8, 0, 0, 1, sprites.len() as u16, 0, 0, width as u16, height as u16] {
+    for v in [
+        0x1c,
+        env as u16,
+        0,
+        8,
+        0,
+        0,
+        1,
+        sprites.len() as u16,
+        0,
+        0,
+        width as u16,
+        height as u16,
+    ] {
         w16(&mut out, v);
     }
     for v in [slots, animations, images as u32, 0] {
@@ -607,7 +667,10 @@ pub fn textures(pictures: &[Picture], moving: &Moving) -> Vec<u8> {
         let p = fitted(p);
         // An animated picture and its frames as one tall picture, so they
         // share a palette.
-        let frames = moving.frames.iter().find(|f| f.picture == i && !f.images.is_empty());
+        let frames = moving
+            .frames
+            .iter()
+            .find(|f| f.picture == i && !f.images.is_empty());
         let (colours, mut indices) = match frames {
             Some(f) => {
                 let mut all = p.clone();
@@ -620,8 +683,10 @@ pub fn textures(pictures: &[Picture], moving: &Moving) -> Vec<u8> {
             None => indexed(&p),
         };
         if let Some(f) = frames {
-            let sprites: Vec<Vec<u8>> =
-                indices.chunks(p.width * p.height).map(<[u8]>::to_vec).collect();
+            let sprites: Vec<Vec<u8>> = indices
+                .chunks(p.width * p.height)
+                .map(<[u8]>::to_vec)
+                .collect();
             footer.push((i, texa(i, p.width, p.height, &sprites, f.ticks)));
             indices.truncate(p.width * p.height);
         }
@@ -676,7 +741,13 @@ pub fn textures(pictures: &[Picture], moving: &Moving) -> Vec<u8> {
     let count = pictures.len();
     let header_len = 0x24usize;
     let mut out = vec![0u8; header_len];
-    out.extend((0..count).map(|i| i as u8));
+    // Each texture's picture: a byte each as the game's own maps have
+    // them, two bytes each past `WIDE_PICTURES` pictures.
+    if count > WIDE_PICTURES {
+        out.extend((0..count).flat_map(|i| (i as u16).to_le_bytes()));
+    } else {
+        out.extend((0..count).map(|i| i as u8));
+    }
     while !out.len().is_multiple_of(16) {
         out.push(0);
     }
@@ -684,7 +755,16 @@ pub fn textures(pictures: &[Picture], moving: &Moving) -> Vec<u8> {
     let w32 = |out: &mut Vec<u8>, v: u32| out.extend(v.to_le_bytes());
     let w64 = |out: &mut Vec<u8>, v: u64| out.extend(v.to_le_bytes());
     let transfer = |out: &mut Vec<u8>, bitblt: u64, trxreg: u64, qwc: u32, offset: u32| {
-        for v in [0x1000_0006u32, 0, 0x1300_0000, 0x5000_0006, 4, 0x1000_0000, 0xe, 0] {
+        for v in [
+            0x1000_0006u32,
+            0,
+            0x1300_0000,
+            0x5000_0006,
+            4,
+            0x1000_0000,
+            0xe,
+            0,
+        ] {
             w32(out, v);
         }
         w64(out, bitblt);
@@ -721,7 +801,13 @@ pub fn textures(pictures: &[Picture], moving: &Moving) -> Vec<u8> {
         0,
     );
     for &(dbw, rrw, rrh, qwc, offset) in &transfers {
-        transfer(&mut out, TEX_BASE << 32 | dbw << 48, rrw | rrh << 32, qwc, offset);
+        transfer(
+            &mut out,
+            TEX_BASE << 32 | dbw << 48,
+            rrw | rrh << 32,
+            qwc,
+            offset,
+        );
     }
     let environment_base = out.len();
     for &(tex0, clamp) in &environments {
@@ -800,7 +886,11 @@ pub fn textures(pictures: &[Picture], moving: &Moving) -> Vec<u8> {
     };
     add(&mut out, transfer_base + 0x74, palette_base);
     for i in 0..count {
-        add(&mut out, transfer_base + 0x90 * (1 + i) + 0x74, picture_base);
+        add(
+            &mut out,
+            transfer_base + 0x90 * (1 + i) + 0x74,
+            picture_base,
+        );
     }
     out
 }
@@ -825,7 +915,10 @@ pub fn doct(tree: &DrawTree) -> Vec<u8> {
             .find(|n| n.children.is_empty() && n.cells.start == i)
             .map_or([0.; 6], |n| n.bounds)
     };
-    let (e1, e2) = ((tree.nodes.len() * 48) as u32, (tree.cells.len() * 28) as u32);
+    let (e1, e2) = (
+        (tree.nodes.len() * 48) as u32,
+        (tree.cells.len() * 28) as u32,
+    );
     for v in [
         0x5443_4F44,
         2,
@@ -854,7 +947,10 @@ pub fn doct(tree: &DrawTree) -> Vec<u8> {
     }
     for i in 0..tree.cells.len() {
         // Flags: the background group's bit in the second byte.
-        w32(&mut out, u32::from(tree.groups.get(i).copied().unwrap_or(0)) << 8);
+        w32(
+            &mut out,
+            u32::from(tree.groups.get(i).copied().unwrap_or(0)) << 8,
+        );
         bbox(&mut out, cell_box(i));
     }
     out
@@ -985,7 +1081,11 @@ fn coct_faces(mut items: Vec<join::Face>) -> Result<Vec<u8>, [usize; 2]> {
     let mut from = 0;
     while from < items.len() {
         let group = items[from].like.group;
-        let to = from + items[from..].iter().take_while(|f| f.like.group == group).count();
+        let to = from
+            + items[from..]
+                .iter()
+                .take_while(|f| f.like.group == group)
+                .count();
         cut(&mut items[from..to], &mut ranges, from);
         from = to;
     }
@@ -1007,22 +1107,22 @@ fn coct_faces(mut items: Vec<join::Face>) -> Result<Vec<u8>, [usize; 2]> {
             let p = &f.like;
             let plane = &f.plane;
             let mut index = |vertices: &mut Vec<[f32; 3]>, c: [f32; 3]| -> i16 {
-                *vertex_at
-                    .entry(c.map(f32::to_bits))
-                    .or_insert_with(|| {
-                        vertices.push(c);
-                        vertices.len() - 1
-                    }) as i16
+                *vertex_at.entry(c.map(f32::to_bits)).or_insert_with(|| {
+                    vertices.push(c);
+                    vertices.len() - 1
+                }) as i16
             };
             let mut v = [-1i16; 4];
             for (k, c) in f.corners[..f.count].iter().enumerate() {
                 v[k] = index(&mut vertices, *c);
             }
             // (Kept once by their numbers: a zero is a zero with either sign.)
-            let plane_index = *plane_at.entry(plane.map(|x| (x + 0.).to_bits())).or_insert_with(|| {
-                planes.push(*plane);
-                planes.len() - 1
-            });
+            let plane_index = *plane_at
+                .entry(plane.map(|x| (x + 0.).to_bits()))
+                .or_insert_with(|| {
+                    planes.push(*plane);
+                    planes.len() - 1
+                });
             // The polygon's box, one unit larger (MapGen's inflate).
             let b = box_of(&mut f.corners[..f.count].iter().copied());
             let b = [
@@ -1058,7 +1158,12 @@ fn coct_faces(mut items: Vec<join::Face>) -> Result<Vec<u8>, [usize; 2]> {
             whole[k] = whole[k].min(mesh_box[k]);
             whole[k + 3] = whole[k + 3].max(mesh_box[k + 3]);
         }
-        meshes.push((mesh_box, first as u16, records.len() as u16, items[r.start].like.group));
+        meshes.push((
+            mesh_box,
+            first as u16,
+            records.len() as u16,
+            items[r.start].like.group,
+        ));
     }
     if vertices.len() > COCT_POINTS || records.len() > COCT_FACES || meshes.len() > COCT_FACES {
         return Err([vertices.len(), records.len()]);
@@ -1150,7 +1255,12 @@ fn coct_faces(mut items: Vec<join::Face>) -> Result<Vec<u8>, [usize; 2]> {
 
 /// The type-14 environment record (MapColor): clear colour, the 16-entry
 /// light table, fog colour and its near, far, min and max.
-pub fn environment(clear: [u8; 4], lights: [[u8; 4]; 16], fog: [u8; 4], range: [f32; 4]) -> Vec<u8> {
+pub fn environment(
+    clear: [u8; 4],
+    lights: [[u8; 4]; 16],
+    fog: [u8; 4],
+    range: [f32; 4],
+) -> Vec<u8> {
     let mut out = Vec::with_capacity(0x58);
     out.extend(clear);
     for l in lights {
@@ -1236,14 +1346,23 @@ pub fn hd(p: &Picture) -> Option<Picture> {
     let (sw, sh) = (p.width.max(1), p.height.max(1));
     let mut rgba = Vec::with_capacity(w * h * 4);
     for y in 0..h {
-        let (y0, y1) = (y * sh / h, ((y + 1) * sh).div_ceil(h).max(y * sh / h + 1).min(sh));
+        let (y0, y1) = (
+            y * sh / h,
+            ((y + 1) * sh).div_ceil(h).max(y * sh / h + 1).min(sh),
+        );
         for x in 0..w {
-            let (x0, x1) = (x * sw / w, ((x + 1) * sw).div_ceil(w).max(x * sw / w + 1).min(sw));
+            let (x0, x1) = (
+                x * sw / w,
+                ((x + 1) * sw).div_ceil(w).max(x * sw / w + 1).min(sw),
+            );
             let mut sum = [0u32; 4];
             let mut n = 0u32;
             for sy in y0..y1 {
                 for sx in x0..x1 {
-                    if let Some(c) = p.rgba.get((sy * p.width + sx) * 4..(sy * p.width + sx) * 4 + 4) {
+                    if let Some(c) = p
+                        .rgba
+                        .get((sy * p.width + sx) * 4..(sy * p.width + sx) * 4 + 4)
+                    {
                         for ch in 0..4 {
                             sum[ch] += u32::from(c[ch]);
                         }
@@ -1332,7 +1451,11 @@ pub fn radar(floors: &[[[f32; 3]; 3]], exits: &[RadarMark]) -> Option<Vec<u8>> {
             let [a, b, c] = *t;
             let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
             let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-            let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+            let n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
             let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
             (len > 1e-6 && (n[1] / len).abs() > 0.5).then_some((*t, n))
         })
@@ -1371,8 +1494,18 @@ pub fn radar(floors: &[[[f32; 3]; 3]], exits: &[RadarMark]) -> Option<Vec<u8>> {
         let px: Vec<[f32; 2]> = corners.iter().map(|c| pixel(*c)).collect();
         let most = (side - 1) as f32;
         let span = |k: usize| {
-            let lo = px.iter().map(|p| p[k]).fold(f32::MAX, f32::min).floor().clamp(0., most);
-            let hi = px.iter().map(|p| p[k]).fold(f32::MIN, f32::max).ceil().clamp(0., most);
+            let lo = px
+                .iter()
+                .map(|p| p[k])
+                .fold(f32::MAX, f32::min)
+                .floor()
+                .clamp(0., most);
+            let hi = px
+                .iter()
+                .map(|p| p[k])
+                .fold(f32::MIN, f32::max)
+                .ceil()
+                .clamp(0., most);
             lo as usize..=hi as usize
         };
         for y in span(1) {
@@ -1435,9 +1568,17 @@ pub fn radar(floors: &[[[f32; 3]; 3]], exits: &[RadarMark]) -> Option<Vec<u8>> {
         let hx = e.half[0].max(upp * 1.5);
         let hz = e.half[1].max(upp * 1.5);
         let corner = |dx: f32, dz: f32| [e.at[0] + dx * c + dz * s, e.at[1] - dx * s + dz * c];
-        fill(&[corner(-hx, -hz), corner(hx, -hz), corner(hx, hz), corner(-hx, hz)], &mut |at, _| {
-            cells[at] = 3;
-        });
+        fill(
+            &[
+                corner(-hx, -hz),
+                corner(hx, -hz),
+                corner(hx, hz),
+                corner(-hx, hz),
+            ],
+            &mut |at, _| {
+                cells[at] = 3;
+            },
+        );
     }
     // TIM2: the file header, the picture header with the radar's numbers
     // where a plain TIM2 has its sizes and GS registers, 4-bit pixels (the

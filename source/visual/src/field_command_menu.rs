@@ -20,7 +20,8 @@ const ROW_ANCHOR: f32 = 410.;
 const PANEL_ANCHOR: f32 = 388.;
 const CURSOR_SHIFT: f32 = 8.;
 /// Text offset, size and font reference height (font 1: 18 px).
-const TEXT_OFFSET: [f32; 2] = [10., -8.];
+// Centre the international font cell (24 high at size 18) on the row.
+const TEXT_OFFSET: [f32; 2] = [10., -CELL[1] * TEXT_SIZE / FONT_REFERENCE / 2.];
 const TEXT_SIZE: f32 = 14.;
 const FONT_REFERENCE: f32 = 18.;
 /// System font cell and page geometry (international: 18x24, 28 per row).

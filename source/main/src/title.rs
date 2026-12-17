@@ -445,6 +445,19 @@ fn setup(
                 .map(|t| frame.add_sheet(&mut images, t.rgba, t.size, t.texel_scale));
             th.sheets.push(slot);
         }
+        // The mods' chapters' own pictures, after the layout's images.
+        for (chapter, scene, picture) in std::mem::take(&mut th.pictures) {
+            let image = picture.map(|(rgba, size)| {
+                th.sheets
+                    .push(Some(frame.add_sheet(&mut images, rgba, size, 1.)));
+                th.sheets.len() - 1
+            });
+            th.own.push(visual::theater::OwnPicture {
+                chapter,
+                scene,
+                image,
+            });
+        }
     }
     s.font_sheet = frame.add_sheet(
         &mut images,
@@ -545,7 +558,7 @@ fn read_input(
 
 /// The layouts advance and the frame's sprites are gathered: title rows,
 /// the Load menu, the New Game dialog and the Theater list.
-fn layouts_and_draw(s: &mut Session) {
+fn layouts_and_draw(s: &mut Session, view_width: f32) {
     // Sprite and layout tasks (priority ~0x7532) run first, then the 2D
     // draw (103000), then the title task (300000), then the fade (330000).
     if let Some(t) = s.title.as_mut() {
@@ -594,6 +607,9 @@ fn layouts_and_draw(s: &mut Session) {
                 if !is_cursor && let Some((_, words)) = &s.mod_row {
                     continue_row::lift_credit(&mut b.quads, words.len());
                 }
+            }
+            if b.image == continue_row::IMAGE {
+                continue_row::fit_to_view(&mut b.quads, view_width);
             }
             s.snapshot.push((s.image_sheets[b.image], b.quads));
         }
@@ -868,9 +884,12 @@ fn theater_frame(s: &mut Session, t: &mut Title, events: &mut Vec<Event>) {
             task.update(&th.menu.layout, 1.);
         }
         let (views, texts) = (th.views.clone(), th.texts.clone());
-        let ui = th
-            .ui
-            .get_or_insert_with(|| visual::theater::Theater::new(views, texts, resume));
+        let own = th.own.clone();
+        let ui = th.ui.get_or_insert_with(|| {
+            let mut ui = visual::theater::Theater::new(views, texts, resume);
+            ui.set_pictures(own);
+            ui
+        });
         let outs = if s.handoff.is_some() {
             Vec::new()
         } else {
@@ -1171,7 +1190,7 @@ fn title_events(
                         f.last_slot,
                         widths,
                     ));
-                    s.play(11, "file menu open");
+                    // Menu::new queues its own Open sound on the first frame.
                 }
             }
             Event::OpenMods => {
@@ -1220,6 +1239,7 @@ fn title_events(
 /// One 60 Hz title frame: input, the title task, layouts and fade.
 #[allow(clippy::too_many_arguments)]
 fn tick(
+    frame: Res<Ui2dFrame>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     pads: Query<(&Gamepad, Option<&Name>)>,
@@ -1265,6 +1285,22 @@ fn tick(
         s.wheel = 0.;
         return;
     }
+    // A code mod holding the title starts the sandbox's Continue (the world
+    // map; host API 1.6 `title_continue`), as the row does.
+    if crate::mods::code::title_held()
+        && code_mods::session::take_title_continue()
+        && crate::sandbox::on()
+        && s.handoff.is_none()
+        && let Some(t) = s.title.as_mut()
+        && !t.leaving
+    {
+        crate::mods::code::release_title();
+        t.action = Some(Action::Continue);
+        let mut ev = vec![Event::Sound(visual::title::SOUND_DECIDE)];
+        t.leave(&mut ev);
+        s.event(serde_json::json!({"event":"mod_title_continue","tick":tick}));
+        title_events(s, ev, None, None, &[]);
+    }
     // And a code mod's menu from its title row (host API 1.5).
     if crate::mods::code::title_held() {
         if let Some(o) = overlay.as_mut() {
@@ -1287,7 +1323,7 @@ fn tick(
                 .is_some_and(|p| p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1)
         });
 
-    layouts_and_draw(s);
+    layouts_and_draw(s, frame.view_width());
     music(s);
     start_title(s);
     if let Some(mut t) = s.title.take() {
@@ -1452,7 +1488,17 @@ fn touch(
 
 /// This frame's layouts and dialog, then the fade on top.
 fn draw(session: Res<Session>, mut frame: ResMut<Ui2dFrame>) {
-    frame.draws.extend(session.snapshot.iter().cloned());
+    let rows = session.image_sheets.get(GLYPH_IMAGE);
+    let panels = session.files.as_ref().and_then(|f| f.sheets.first());
+    for (sheet, quads) in &session.snapshot {
+        if Some(sheet) == rows {
+            frame.push_fitted(*sheet, quads.clone());
+        } else if Some(sheet) == panels {
+            frame.push_menu(*sheet, quads.clone());
+        } else {
+            frame.draws.push((*sheet, quads.clone()));
+        }
+    }
     if session.fade_drawn {
         let ([r, g, b, a], additive) = session.fade.colour();
         let [x0, y0, x1, y1] = FADE_RECT;
@@ -1798,7 +1844,7 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         &source,
         (&m.index, m.ordinal, m.name_hash),
         backend,
-        usize::from(!savepoint_plan),
+        1, // Load and the unattended world-point plan both use the red layout.
     ) {
         Ok(f) => Some(f),
         Err(e) => {

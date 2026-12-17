@@ -186,7 +186,7 @@ pub fn camera_pose(timeline: &Timeline, frame: f32) -> Option<(Transform, f32)> 
 }
 
 impl Fx {
-    pub fn new(files: EffectFiles, common: Option<Dpd>, commands: &[Command]) -> Self {
+    pub fn new(files: EffectFiles, common: Option<Arc<Dpd>>, commands: &[Command]) -> Self {
         let mut script: Vec<Command> = commands
             .iter()
             .filter(|c| {
@@ -224,18 +224,14 @@ impl Fx {
             }
         }
         Fx {
-            paxes: files
-                .paxes
-                .into_iter()
-                .map(|(i, p)| (i, Arc::new(p)))
-                .collect(),
-            common: common.map(Arc::new),
+            paxes: files.paxes.into_iter().collect(),
+            common,
             script,
             next: 0,
             declared: HashMap::new(),
             running: HashMap::new(),
             spawned_effects: Vec::new(),
-            map: files.map.map(Arc::new),
+            map: files.map,
             map_effects: object_effects,
             map_mask: None,
             object_paxes,
@@ -508,6 +504,34 @@ impl Fx {
         }
     }
 
+    /// Back to the event's start: nothing declared, bound or running (the
+    /// files, the pictures and the meshes stay). For a player that goes
+    /// back in time (`super::replay`).
+    pub(super) fn rewind(&mut self) {
+        self.next = 0;
+        self.declared.clear();
+        self.running.clear();
+        self.spawned_effects.clear();
+        self.map_effects.retain(|(group, _)| *group == OBJECT_GROUP);
+        self.map_mask = None;
+        self.bound.clear();
+        self.containers.clear();
+        self.trigger_time.clear();
+        self.rng = Rng::default();
+        self.waves.clear();
+        for c in &mut self.crowds {
+            if let Some((at, yaw, members)) = c.placements.first() {
+                c.at = *at;
+                c.yaw = *yaw;
+                c.members = members.clone();
+            }
+            c.shown = false;
+            c.standing = false;
+        }
+        clear_batches(&mut self.batches);
+        self.dirty = true;
+    }
+
     /// One 60 Hz tick: due script records and motion triggers, then every
     /// instance one game frame, converted to scene-space triangles.
     pub(super) fn step(
@@ -516,6 +540,19 @@ impl Fx {
         timeline: &Timeline,
         actors: &[ActorRuntime],
         bg_mask: u64,
+    ) {
+        self.step_seen(frame, timeline, actors, bg_mask, None);
+    }
+
+    /// `step` seen through `camera` instead of the event's own (a viewer
+    /// that looks at the scene from elsewhere, `super::replay`).
+    pub(super) fn step_seen(
+        &mut self,
+        frame: f32,
+        timeline: &Timeline,
+        actors: &[ActorRuntime],
+        bg_mask: u64,
+        camera: Option<Transform>,
     ) {
         self.map_groups(bg_mask, frame);
         while let Some(c) = self.script.get(self.next).cloned() {
@@ -528,7 +565,7 @@ impl Fx {
         self.fire_triggers(frame, timeline, actors);
         clear_batches(&mut self.batches);
         self.dirty = true;
-        let Some((cam, _)) = camera_pose(timeline, frame) else {
+        let Some(cam) = camera.or_else(|| camera_pose(timeline, frame).map(|c| c.0)) else {
             return;
         };
         let to_scene =
@@ -805,6 +842,27 @@ pub fn present(
     mut images: ResMut<Assets<Image>>,
     mut seen: Query<&mut Visibility, With<EffectMesh>>,
 ) {
+    present_under(
+        &mut commands,
+        &mut fx,
+        None,
+        &mut meshes,
+        &mut materials,
+        &mut images,
+        &mut seen,
+    );
+}
+
+/// `present` with the meshes made under `parent` (none: at the top).
+pub(super) fn present_under(
+    commands: &mut Commands,
+    fx: &mut Fx,
+    parent: Option<Entity>,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<EffectMaterial>,
+    images: &mut Assets<Image>,
+    seen: &mut Query<&mut Visibility, With<EffectMesh>>,
+) {
     if !fx.dirty {
         return;
     }
@@ -812,13 +870,13 @@ pub fn present(
     fx.meshes.begin();
     let batches = std::mem::take(&mut fx.batches);
     for (key, batch) in &batches {
-        if batch.is_empty() || fx.meshes.show(key, batch, &mut meshes, &mut seen) {
+        if batch.is_empty() || fx.meshes.show(key, batch, meshes, seen) {
             continue;
         }
         let material = match fx.materials.get(key) {
             Some(m) => m.clone(),
             None => {
-                let texture = key.texture.map(|t| fx.image(t, key.repeat, &mut images));
+                let texture = key.texture.map(|t| fx.image(t, key.repeat, images));
                 let m = materials.add(
                     EffectMaterial::new(key.blend, texture, key.layer as f32 * 500., true)
                         .writing_depth(key.depth_write),
@@ -828,8 +886,8 @@ pub fn present(
             }
         };
         fx.meshes
-            .spawn(*key, batch, material, None, &mut commands, &mut meshes);
+            .spawn(*key, batch, material, parent, commands, meshes);
     }
     fx.batches = batches;
-    fx.meshes.finish(&mut commands, &mut seen);
+    fx.meshes.finish(commands, seen);
 }

@@ -232,8 +232,19 @@ impl Picture {
         }
         let image = image::RgbaImage::from_raw(self.size[0], self.size[1], self.rgba.clone())?;
         let size = [base[0] * scale, base[1] * scale];
-        let image = image::imageops::resize(&image, size[0], size[1], image::imageops::FilterType::Triangle);
-        Some((Picture { size, rgba: image.into_raw() }, scale))
+        let image = image::imageops::resize(
+            &image,
+            size[0],
+            size[1],
+            image::imageops::FilterType::Triangle,
+        );
+        Some((
+            Picture {
+                size,
+                rgba: image.into_raw(),
+            },
+            scale,
+        ))
     }
 
     /// The picture made `size` pixels, whatever its own shape (an icon in
@@ -246,8 +257,16 @@ impl Picture {
             return Some(self.clone());
         }
         let image = image::RgbaImage::from_raw(self.size[0], self.size[1], self.rgba.clone())?;
-        let image = image::imageops::resize(&image, size[0], size[1], image::imageops::FilterType::Triangle);
-        Some(Picture { size, rgba: image.into_raw() })
+        let image = image::imageops::resize(
+            &image,
+            size[0],
+            size[1],
+            image::imageops::FilterType::Triangle,
+        );
+        Some(Picture {
+            size,
+            rgba: image.into_raw(),
+        })
     }
 
     /// The picture in a frame of `size` pixels with its own shape kept: as
@@ -257,7 +276,8 @@ impl Picture {
         if size[0] == 0 || size[1] == 0 || self.size[0] == 0 || self.size[1] == 0 {
             return None;
         }
-        let times = (size[0] as f32 / self.size[0] as f32).min(size[1] as f32 / self.size[1] as f32);
+        let times =
+            (size[0] as f32 / self.size[0] as f32).min(size[1] as f32 / self.size[1] as f32);
         let inner = [
             ((self.size[0] as f32 * times).round() as u32).clamp(1, size[0]),
             ((self.size[1] as f32 * times).round() as u32).clamp(1, size[1]),
@@ -267,7 +287,10 @@ impl Picture {
         }
         let small = self.sized(inner)?;
         let mut rgba = vec![0u8; size[0] as usize * size[1] as usize * 4];
-        let (left, top) = (((size[0] - inner[0]) / 2) as usize, ((size[1] - inner[1]) / 2) as usize);
+        let (left, top) = (
+            ((size[0] - inner[0]) / 2) as usize,
+            ((size[1] - inner[1]) / 2) as usize,
+        );
         let row = inner[0] as usize * 4;
         for y in 0..inner[1] as usize {
             let to = ((top + y) * size[0] as usize + left) * 4;
@@ -294,7 +317,16 @@ impl Picture {
                     }
                     let mut sum = [0u32; 3];
                     let mut count = 0u32;
-                    for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                    for (dx, dy) in [
+                        (-1i32, 0i32),
+                        (1, 0),
+                        (0, -1),
+                        (0, 1),
+                        (-1, -1),
+                        (1, -1),
+                        (-1, 1),
+                        (1, 1),
+                    ] {
                         let (nx, ny) = (x as i32 + dx, y as i32 + dy);
                         if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
                             continue;
@@ -321,7 +353,10 @@ impl Picture {
                 break;
             }
         }
-        Picture { size: self.size, rgba }
+        Picture {
+            size: self.size,
+            rgba,
+        }
     }
 }
 
@@ -334,7 +369,10 @@ fn picture_within(bytes: &[u8], side: u32) -> Option<Picture> {
     };
     let image = image.into_rgba8();
     let size = [image.width(), image.height()];
-    (size[0] > 0 && size[1] > 0).then(|| Picture { size, rgba: image.into_raw() })
+    (size[0] > 0 && size[1] > 0).then(|| Picture {
+        size,
+        rgba: image.into_raw(),
+    })
 }
 
 /// The test symbol: what a made world shows on the map when its recipe
@@ -343,7 +381,9 @@ fn picture_within(bytes: &[u8], side: u32) -> Option<Picture> {
 pub fn test_symbol() -> Picture {
     const SIDE: u32 = 256;
     let mut rgba = vec![0u8; (SIDE * SIDE * 4) as usize];
-    let mix = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t.clamp(0., 1.));
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| {
+        [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t.clamp(0., 1.))
+    };
     // Coverage of an edge at signed distance `d` (inside is negative).
     let cover = |d: f32| (0.5 - d).clamp(0., 1.);
     for y in 0..SIDE {
@@ -364,7 +404,8 @@ pub fn test_symbol() -> Picture {
             let (s, c) = (-0.35f32).sin_cos();
             let (rx, ry) = (px * c - py * s, px * s + py * c);
             let ring = ((rx / 118.).powi(2) + (ry / 30.).powi(2)).sqrt();
-            let band = |from: f32, to: f32| cover((from - ring) * 30.).min(cover((ring - to) * 30.));
+            let band =
+                |from: f32, to: f32| cover((from - ring) * 30.).min(cover((ring - to) * 30.));
             let ring_alpha = band(0.80, 1.0).max(0.6 * band(0.66, 0.76));
             let ring_colour = mix([1.0, 0.86, 0.42], [1.0, 0.62, 0.22], (ring - 0.66) / 0.34);
             // The far half of the ring goes behind the planet.
@@ -390,7 +431,10 @@ pub fn test_symbol() -> Picture {
             rgba[at + 3] = (alpha * 255. + 0.5) as u8;
         }
     }
-    Picture { size: [SIDE, SIDE], rgba }
+    Picture {
+        size: [SIDE, SIDE],
+        rgba,
+    }
 }
 
 /// The first entrance of the world map that stands for a made world: the
@@ -516,7 +560,9 @@ pub fn id_ok(id: &str) -> bool {
     chars.next().is_some_and(|c| c.is_ascii_lowercase())
         && id.len() >= 3
         && id.len() <= 24
-        && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
 fn code_of(k: usize) -> Option<String> {
@@ -566,7 +612,8 @@ pub fn set(index: u8, change: impl FnOnce(&mut Made)) {
 /// The made world of number `index`.
 pub fn made(index: u8) -> Option<Made> {
     let made = MADE.read().unwrap_or_else(|e| e.into_inner());
-    made.get(usize::from(index).checked_sub(usize::from(GAME_COUNT))?).cloned()
+    made.get(usize::from(index).checked_sub(usize::from(GAME_COUNT))?)
+        .cloned()
 }
 
 /// Whether `index` is a made world of this run.
@@ -610,7 +657,9 @@ pub fn index(text: &str) -> Option<u8> {
         return Some(i as u8);
     }
     let made = MADE.read().unwrap_or_else(|e| e.into_inner());
-    made.iter().find(|m| m.code == text || m.id == text).map(|m| m.index)
+    made.iter()
+        .find(|m| m.code == text || m.id == text)
+        .map(|m| m.index)
 }
 
 /// The world of the game whose tables answer for `index`: itself, a made
@@ -646,7 +695,10 @@ pub fn asset(index: u8, what: Asset) -> u8 {
 /// menus (None: `index` is a world of the game, whose rooms say which).
 pub fn menu(index: u8) -> Option<(u8, u8)> {
     let m = made(index)?;
-    Some((m.assets.menu.unwrap_or(m.like).min(GAME_COUNT - 1), m.assets.menu_variant))
+    Some((
+        m.assets.menu.unwrap_or(m.like).min(GAME_COUNT - 1),
+        m.assets.menu_variant,
+    ))
 }
 
 /// The world whose friend joins the party in `index`: itself, or for a made
@@ -679,7 +731,10 @@ pub fn room_name(index: u8, room: u8) -> String {
 /// A room's name read: `tt05`, `xa05` or `sky_port05` (with or without
 /// `map/` and `.map`) as its world's number and the room.
 pub fn room_of(text: &str) -> Option<(u8, u8)> {
-    let room = text.trim().trim_start_matches("map/").trim_end_matches(".map");
+    let room = text
+        .trim()
+        .trim_start_matches("map/")
+        .trim_end_matches(".map");
     let digits = room.len().checked_sub(2)?;
     let (world, n) = room.split_at_checked(digits)?;
     if !n.bytes().all(|b| b.is_ascii_digit()) {
@@ -720,7 +775,10 @@ pub fn path_in_run(path: &str) -> std::borrow::Cow<'_, str> {
 /// Every world's file code, in number order: the game's, then the made
 /// worlds'.
 pub fn codes() -> Vec<&'static str> {
-    GAME.iter().copied().chain(all_made().into_iter().map(|m| m.code)).collect()
+    GAME.iter()
+        .copied()
+        .chain(all_made().into_iter().map(|m| m.code))
+        .collect()
 }
 
 /// What a world is named by where the name is kept or shown to a mod: the
@@ -738,7 +796,12 @@ static SHOWN: RwLock<Vec<&'static str>> = RwLock::new(Vec::new());
 /// name): None for a world of the game, which has its own names.
 pub fn shown(index: u8) -> Option<&'static str> {
     let name = made(index)?.name;
-    if let Some(kept) = SHOWN.read().unwrap_or_else(|e| e.into_inner()).iter().find(|k| **k == name) {
+    if let Some(kept) = SHOWN
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|k| **k == name)
+    {
         return Some(kept);
     }
     let kept: &'static str = Box::leak(name.into_boxed_str());

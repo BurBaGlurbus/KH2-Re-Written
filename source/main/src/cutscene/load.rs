@@ -124,7 +124,7 @@ fn object_collision(archive: &[u8]) -> Option<&[u8]> {
 
 /// SSTM FallMax (03system `pref` / `sstm`, the record its second word
 /// names): an event object's +0x138 (FUN_14040a440).
-fn sstm_fall_max(library: &mut Library) -> Option<f32> {
+pub(super) fn sstm_fall_max(library: &mut Library) -> Option<f32> {
     let system = library.read("03system.bin").ok()?;
     let entry = |bytes: &[u8], name: &[u8; 4]| -> Option<(usize, usize)> {
         let table = bar::read_bar(bytes).ok()?;
@@ -155,14 +155,14 @@ pub struct FrameTrigger {
 /// motion triggers of the event's animations.
 pub struct EffectFiles {
     /// ReadEffect PAX files (`event/effect/<name>.pax`) by their Id.
-    pub paxes: Vec<(i16, object_effect::Pax)>,
+    pub paxes: Vec<(i16, std::sync::Arc<object_effect::Pax>)>,
     /// Frame triggers by (actor id, script animation path).
     pub triggers: HashMap<(i16, String), Vec<FrameTrigger>>,
     /// The crowds the event's SeqMob records make.
     pub crowds: Vec<EventCrowd>,
     /// The map's own effect container (the map BAR's type-18 entry), whose
     /// elements play with their background groups as in the field.
-    pub map: Option<object_effect::Pax>,
+    pub map: Option<std::sync::Arc<object_effect::Pax>>,
     /// The room's save points (`area::SceneObjects`): each one's scene
     /// position and its object's effects, whose element 1 plays there as
     /// in the field (FUN_140418e30).
@@ -300,7 +300,7 @@ fn landing_motions(
     Some((land, after))
 }
 
-fn locator(library: &Library, name: &str) -> Result<(&'static str, usize, [u8; 16])> {
+pub(super) fn locator(library: &Library, name: &str) -> Result<(&'static str, usize, [u8; 16])> {
     let found = library
         .find(name)
         .ok_or_else(|| format!("{name} is not in the installed packages"))?;
@@ -315,7 +315,7 @@ fn locator(library: &Library, name: &str) -> Result<(&'static str, usize, [u8; 1
 /// the townspeople), which goes with its last crowd (FUN_14041f350 ->
 /// FUN_14041f880), so a crowd made again has the whole pool. The
 /// townspeople stand on the map's floor (mask 4).
-fn event_crowds(
+pub(super) fn event_crowds(
     library: &mut Library,
     commands: &[Command],
     actors: &HashMap<i16, objentry::ObjectEntry>,
@@ -449,6 +449,130 @@ pub fn motion_path(script: &str, actor: &str, prefix: &str) -> Option<String> {
     Some(format!("anm/{prefix}/{dir}/{actor}/{file}.anb"))
 }
 
+/// How an event's models are read.
+pub(super) fn model_options() -> ModelOptions {
+    ModelOptions {
+        pose_profiles: vec![PoseProfile::Legacy],
+        textures: true,
+        texture_modes: vec![TextureMode::OriginalIndexed],
+        uv_profiles: vec![UvProfile::Kkdf2IntegerTruncated],
+    }
+}
+
+/// An event crowd's object: its archive holds its members' effect and no
+/// model.
+pub(super) fn is_crowd(entry: &objentry::ObjectEntry) -> bool {
+    entry.object_type == enemy::crowd::OBJECT_TYPE && enemy::crowd::is_event_crowd(entry.sub_type)
+}
+
+/// Actor `id` of an event, made from its object entry: its model, look
+/// bone, map bodies, foot table and landing motions.
+pub(super) fn read_actor(
+    source: &ProbeSource,
+    library: &mut Library,
+    entry: &objentry::ObjectEntry,
+    id: i16,
+    name: String,
+    options: &ModelOptions,
+) -> Result<Actor> {
+    let model_name = String::from_utf8_lossy(&entry.model_name).into_owned();
+    if is_crowd(entry) {
+        return Ok(Actor {
+            id,
+            name,
+            model_name,
+            model: InspectionModel::empty(),
+            look_bone: None,
+            body: None,
+            root_motion: false,
+            tilt: None,
+            feet: Vec::new(),
+            landing: None,
+        });
+    }
+    let (index, ordinal, name_hash) = locator(library, &format!("obj/{model_name}.mdlx"))?;
+    let mut models = model_inspection::read_models(
+        source,
+        &[ModelItem {
+            index: index.into(),
+            ordinal,
+            name_hash,
+        }],
+        options,
+    )
+    .map_err(|e| format!("obj/{model_name}.mdlx: {e}"))?;
+    let archive = library.read(&format!("obj/{model_name}.mdlx")).ok();
+    let look = archive.as_deref().and_then(look_bone);
+    let collision = archive.as_deref().and_then(object_collision);
+    let entries = collision
+        .and_then(|b| data::object_collision::read(b).ok())
+        .unwrap_or_default();
+    let feet = collision
+        .map(|b| foot_table(b, &entries, &models[0].skinning.bones))
+        .unwrap_or_default();
+    let body = super::collide::event_body(&entries, entry.object_type);
+    let tilt = super::slope_tilt::entries(&entries, entry.object_type);
+    // Only an object with a map body falls and lands.
+    let landing = if body.is_some() {
+        landing_motions(source, library, entry)
+    } else {
+        None
+    };
+    Ok(Actor {
+        id,
+        name,
+        model_name,
+        model: models.remove(0),
+        look_bone: look,
+        body,
+        root_motion: !matches!(entry.object_type, 7 | 0x16 | 0x18),
+        tilt,
+        landing,
+        feet,
+    })
+}
+
+/// The motion at `path` with its frame triggers (the ANB's type-16 entry)
+/// and its texture animation ranges (range trigger 0x17).
+pub(super) fn read_motion(
+    library: &mut Library,
+    path: &str,
+) -> Result<(InterpolatedMotion, Vec<FrameTrigger>, Vec<TextureRange>)> {
+    let anb = library.read(path)?;
+    motion_of(path, &anb)
+}
+
+/// The motion in the ANB `anb` (named `path` in what is said of it), as
+/// `read_motion` reads one from the install.
+pub(super) fn motion_of(
+    path: &str,
+    anb: &[u8],
+) -> Result<(InterpolatedMotion, Vec<FrameTrigger>, Vec<TextureRange>)> {
+    let (mut list, mut ranges) = (Vec::new(), Vec::new());
+    // The ANB's trigger entry (BAR type 16): its frame records.
+    match motion_trigger::inspect_anb(anb) {
+        Ok(entries) => {
+            list = entries
+                .iter()
+                .flat_map(|e| e.records.frames.iter())
+                .map(|f| FrameTrigger {
+                    frame: f.frame as f32,
+                    id: f.trigger,
+                    parameters: f.parameters.clone(),
+                })
+                .collect();
+            ranges = entries
+                .iter()
+                .flat_map(|e| e.records.ranges.iter())
+                .filter(|r| r.trigger == 0x17)
+                .filter_map(|r| Some((r.start_frame, r.end_frame, *r.parameters.first()? as u16)))
+                .collect();
+        }
+        Err(e) => eprintln!("{path}: motion triggers unreadable: {e}"),
+    }
+    Ok((motion::read_anb(anb, 0)?.motion, list, ranges))
+}
+
 pub fn load(
     source: &ProbeSource,
     id: &EventId,
@@ -512,12 +636,7 @@ pub fn load(
         }
     }
 
-    let options = ModelOptions {
-        pose_profiles: vec![PoseProfile::Legacy],
-        textures: true,
-        texture_modes: vec![TextureMode::OriginalIndexed],
-        uv_profiles: vec![UvProfile::Kkdf2IntegerTruncated],
-    };
+    let options = model_options();
     // The model is the object entry's (e.g. 0x68 is W_EX010_10, Oathkeeper);
     // the script's actor name selects the motion directory.
     let objects = objentry::read(&library.read("00objentry.bin")?)?;
@@ -540,73 +659,18 @@ pub fn load(
             .iter()
             .find(|o| o.object_id == object as u32)
             .ok_or_else(|| format!("object entry {object:#x} absent"))?;
-        let model_name = String::from_utf8_lossy(&entry.model_name).into_owned();
-        // A crowd's archive holds its members' effect and no model.
-        if entry.object_type == enemy::crowd::OBJECT_TYPE
-            && enemy::crowd::is_event_crowd(entry.sub_type)
-        {
+        if is_crowd(entry) {
             crowd_actors.insert(id, entry.clone());
-            actors.push(Actor {
-                id,
-                name,
-                model_name,
-                model: InspectionModel::empty(),
-                look_bone: None,
-                body: None,
-                root_motion: false,
-                tilt: None,
-                feet: Vec::new(),
-                landing: None,
-            });
-            continue;
         }
-        let (index, ordinal, name_hash) = locator(&library, &format!("obj/{model_name}.mdlx"))?;
-        let mut models = model_inspection::read_models(
-            source,
-            &[ModelItem {
-                index: index.into(),
-                ordinal,
-                name_hash,
-            }],
-            &options,
-        )
-        .map_err(|e| format!("obj/{model_name}.mdlx: {e}"))?;
-        let archive = library.read(&format!("obj/{model_name}.mdlx")).ok();
-        let look = archive.as_deref().and_then(look_bone);
-        let collision = archive.as_deref().and_then(object_collision);
-        let entries = collision
-            .and_then(|b| data::object_collision::read(b).ok())
-            .unwrap_or_default();
-        let feet = collision
-            .map(|b| foot_table(b, &entries, &models[0].skinning.bones))
-            .unwrap_or_default();
-        let body = super::collide::event_body(&entries, entry.object_type);
-        let tilt = super::slope_tilt::entries(&entries, entry.object_type);
-        // Only an object with a map body falls and lands.
-        let landing = if body.is_some() {
-            landing_motions(source, &library, entry)
-        } else {
-            None
-        };
-        if let Some((land, after)) = &landing {
+        let actor = read_actor(source, &mut library, entry, id, name, &options)?;
+        if let Some((land, after)) = &actor.landing {
             eprintln!(
                 "{}",
                 serde_json::json!({"event":"event_land_motions","actor":id,
                     "land_window":land.frame_window().ok(),"then_motion_0":after.is_some()})
             );
         }
-        actors.push(Actor {
-            id,
-            name,
-            model_name,
-            model: models.remove(0),
-            look_bone: look,
-            body,
-            root_motion: !matches!(entry.object_type, 7 | 0x16 | 0x18),
-            tilt,
-            landing,
-            feet,
-        });
+        actors.push(actor);
     }
 
     let mut motions = HashMap::new();
@@ -622,37 +686,14 @@ pub fn load(
             .1;
         let path = motion_path(&script, actor_name, LANGUAGE)
             .ok_or_else(|| format!("motion name {script} has no anm_ prefix"))?;
-        let anb = library.read(&path)?;
-        // The ANB's trigger entry (BAR type 16): its frame records.
-        match motion_trigger::inspect_anb(&anb) {
-            Ok(entries) => {
-                let list: Vec<FrameTrigger> = entries
-                    .iter()
-                    .flat_map(|e| e.records.frames.iter())
-                    .map(|f| FrameTrigger {
-                        frame: f.frame as f32,
-                        id: f.trigger,
-                        parameters: f.parameters.clone(),
-                    })
-                    .collect();
-                if !list.is_empty() {
-                    triggers.insert((actor, script.clone()), list);
-                }
-                let ranges: Vec<TextureRange> = entries
-                    .iter()
-                    .flat_map(|e| e.records.ranges.iter())
-                    .filter(|r| r.trigger == 0x17)
-                    .filter_map(|r| {
-                        Some((r.start_frame, r.end_frame, *r.parameters.first()? as u16))
-                    })
-                    .collect();
-                if !ranges.is_empty() {
-                    texture_ranges.insert((actor, script.clone()), ranges);
-                }
-            }
-            Err(e) => eprintln!("{path}: motion triggers unreadable: {e}"),
+        let (motion, list, ranges) = read_motion(&mut library, &path)?;
+        if !list.is_empty() {
+            triggers.insert((actor, script.clone()), list);
         }
-        motions.insert((actor, script), motion::read_anb(&anb, 0)?.motion);
+        if !ranges.is_empty() {
+            texture_ranges.insert((actor, script.clone()), ranges);
+        }
+        motions.insert((actor, script), motion);
     }
 
     let mut voices = HashMap::new();
@@ -787,7 +828,7 @@ pub fn load(
         // the whole event (eh_event_140 holds a texture outside the PSMT8
         // profile the DPD reader takes).
         match object_effect::read_pax_file(&mut library, &format!("event/effect/{name}.pax")) {
-            Ok(pax) => pax_files.push((id, pax)),
+            Ok(pax) => pax_files.push((id, std::sync::Arc::new(pax))),
             Err(e) => eprintln!("event/effect/{name}.pax left out: {e}"),
         }
     }
@@ -805,7 +846,7 @@ pub fn load(
         paxes: pax_files,
         triggers,
         crowds,
-        map: crate::area::map_pax(&map, &replacements),
+        map: crate::area::map_pax(&map, &replacements).map(std::sync::Arc::new),
         points: Vec::new(),
     };
     let texcommon = match object_effect::read_dpd_file(&mut library, "effect/texcommon.dpd") {
@@ -863,6 +904,7 @@ pub fn load(
         window,
         icons,
         tutorial_colour,
+        balloon_colour,
         paxes,
         texcommon,
         layouts,
@@ -885,7 +927,7 @@ pub fn load(
 /// and 0x40c, swapped when `DAT_142ae7d40` is 0x40b [I: taken as not, its
 /// writer is not traced]. 0x319, 0x31a and 0x3ee (FUN_1403c3320) are in no
 /// installed event and stay themselves.
-fn stand_in(object: u16, party: &Party) -> u16 {
+pub(super) fn stand_in(object: u16, party: &Party) -> u16 {
     let member = match object {
         0x236 | 0x23b => party.player,
         0x237 => party.second,
@@ -903,8 +945,7 @@ fn stand_in(object: u16, party: &Party) -> u16 {
 }
 
 /// The world's party for the stand-ins; an object of 0 was not found.
-struct Party {
-        balloon_colour,
+pub(super) struct Party {
     /// The player's object: `memt` member 3 + form in a Drive form
     /// (FUN_140405190 with the save's current form), else the member the
     /// first party byte names.
@@ -936,7 +977,7 @@ const KINGDOM_KEY: u16 = 0x29;
 /// Without one (the Theater, the Cutscenes screen) every flag counts as
 /// set, the party is Sora, Donald and Goofy with no form, and the weapons
 /// are the Kingdom Key and each member's first [I].
-fn world_party(
+pub(super) fn world_party(
     library: &mut Library,
     world: &str,
     area: u8,
@@ -1052,7 +1093,11 @@ fn ambient_bed(library: &mut Library, world: &str, area: u8) -> Option<u32> {
 }
 
 /// `pause.2ld`, pause definition 4 with its messages and the system font.
-fn load_pause(source: &ProbeSource, library: &mut Library, wanted: u16) -> Result<PauseSource> {
+pub(super) fn load_pause(
+    source: &ProbeSource,
+    library: &mut Library,
+    wanted: u16,
+) -> Result<PauseSource> {
     let (pi, po, ph) = locator(library, &format!("menu/{LANGUAGE}/pause.2ld"))?;
     let layout = menu_screen::load(source, pi, po, ph)?;
     let missions = library.read("14mission.bar")?;

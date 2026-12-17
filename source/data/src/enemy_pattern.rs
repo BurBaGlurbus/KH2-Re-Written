@@ -246,15 +246,20 @@ pub fn patch_script(script: &[u8], pattern: &Pattern) -> io::Result<Vec<u8>> {
             })
     };
     let program = Program::read(script)?;
-    let damage = program.triggers.iter().position(|t| t.id as u32 == DAMAGE_TRIGGER);
+    let damage = program
+        .triggers
+        .iter()
+        .position(|t| t.id as u32 == DAMAGE_TRIGGER);
     if pattern.when_hit.is_some() && damage.is_none() {
         return Err(invalid("this enemy's script has no hit trigger"));
     }
     // Where the script keeps its object, for the hit routine.
     let object = match (&pattern.when_hit, damage) {
-        (Some(_), Some(k)) => object_at(&program, program.triggers[k].address).ok_or_else(|| {
-            invalid("this enemy's hit trigger does not show where its object is kept")
-        })?,
+        (Some(_), Some(k)) => {
+            object_at(&program, program.triggers[k].address).ok_or_else(|| {
+                invalid("this enemy's hit trigger does not show where its object is kept")
+            })?
+        }
         _ => 8,
     };
     if pattern.steps.is_empty() || pattern.steps.len() > MOST_STEPS {
@@ -264,7 +269,11 @@ pub fn patch_script(script: &[u8], pattern: &Pattern) -> io::Result<Vec<u8>> {
     // (The step counter, then how often the approach act ran for this step.)
     let tries = work + 4;
     // (Only an attack step moves in: a pattern of plain acts needs none.)
-    let approach = if pattern.steps.iter().any(|s| matches!(s, Step::Attack { .. })) {
+    let approach = if pattern
+        .steps
+        .iter()
+        .any(|s| matches!(s, Step::Attack { .. }))
+    {
         string_of(&pattern.approach)?
     } else {
         0
@@ -524,7 +533,9 @@ pub fn made(object: u32) -> Option<Made> {
 /// The stats row a made enemy's object fights with where its script binds
 /// `row`: its own for the row it is based on, else `row`.
 pub fn made_row(object: u32, row: u16) -> u16 {
-    made(object).filter(|m| m.base == row).map_or(row, |m| m.row)
+    made(object)
+        .filter(|m| m.base == row)
+        .map_or(row, |m| m.row)
 }
 
 /// The object table (`00objentry.bin`: a count at +4, records of 0x60
@@ -541,7 +552,8 @@ pub fn objects_with(table: &[u8], made: &Made) -> io::Result<Vec<u8>> {
         .and_then(|n| n.checked_add(8))
         .filter(|end| *end <= table.len())
         .ok_or_else(|| invalid("the object table is cut short"))?;
-    let id_at = |k: usize| u32::from_le_bytes(table[8 + k * RECORD..12 + k * RECORD].try_into().unwrap());
+    let id_at =
+        |k: usize| u32::from_le_bytes(table[8 + k * RECORD..12 + k * RECORD].try_into().unwrap());
     if (0..count).any(|k| id_at(k) == made.object) {
         return Err(invalid(format!(
             "object {} is in the game already; a made enemy's object needs an id of its own",
@@ -571,7 +583,9 @@ pub fn patch_model(model: &[u8], pattern: &Pattern) -> io::Result<Vec<u8>> {
     let item = archive
         .items
         .iter_mut()
-        .find(|i| i.entry_type == 3 && matches!(&i.data, crate::bar::BarData::Bytes(b) if !b.is_empty()))
+        .find(|i| {
+            i.entry_type == 3 && matches!(&i.data, crate::bar::BarData::Bytes(b) if !b.is_empty())
+        })
         .ok_or_else(|| invalid("this model has no script"))?;
     let crate::bar::BarData::Bytes(script) = &item.data else {
         return Err(invalid("this model has no script"));

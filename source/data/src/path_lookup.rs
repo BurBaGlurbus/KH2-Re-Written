@@ -153,6 +153,7 @@ impl Library {
 
     pub fn read_found_limited(&mut self, found: &Found, limit: u32) -> Result<Vec<u8>> {
         if found.index == MODS {
+            let limit = limit.max(crate::original_payload::MAX_MOD_BYTES);
             return crate::mod_files::added(&found.name_hash, limit)
                 .ok_or_else(|| "the mod's file could not be read".into());
         }
@@ -255,7 +256,7 @@ impl Library {
         if found.index == MODS {
             // A mod's new file: its HD pictures are the mod's own, placed
             // as a mod tool places them.
-            let limit = crate::original_payload::MAX_ORIGINAL_BYTES;
+            let limit = crate::original_payload::MAX_MOD_BYTES;
             let file = crate::mod_files::added(&found.name_hash, limit);
             return Ok(crate::mod_files::patched_pictures(
                 &found.name_hash,

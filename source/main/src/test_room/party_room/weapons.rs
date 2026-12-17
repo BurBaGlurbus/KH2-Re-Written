@@ -3,6 +3,7 @@
 use super::*;
 use crate::test_room::party_limit;
 use crate::test_room::room_load::bar_entry;
+use crate::test_room::room_sound::Audio;
 use visual::area_fog::FogMaterial;
 
 /// FUN_1403ef8b0: the weapon object of `item` in the WENT set of the
@@ -110,19 +111,68 @@ pub fn wear(game: &mut Game, character: u8, model: &str) {
     m.reload = Some((item, handle));
 }
 
+/// A loaded kind's sounds into the room's banks, as the room's load puts
+/// its members' (`room_load::finish_party_load`): the weapon's and the
+/// body's banks, and the battle voices a joining or replacing member read.
+fn take_sounds(kind: &mut PartyKind, audio: Option<&mut Audio>, battle: &[u8]) {
+    let Some(audio) = audio else {
+        return;
+    };
+    let banks = &mut audio.banks;
+    let mut put = |bytes: Option<Vec<u8>>| -> Option<u16> {
+        let bytes = bytes?;
+        let number = data::scd::read(&bytes).ok()?.number;
+        if !banks.numbers().contains(&number) {
+            banks.insert(bytes).ok()?;
+        }
+        Some(number)
+    };
+    if let Some(n) = put(kind.weapon_bank_bytes.take()) {
+        kind.weapon_bank = Some(n);
+    }
+    if let Some(n) = put(kind.body_bank_bytes.take()) {
+        kind.body_bank = Some(n);
+    }
+    if let Some(bytes) = kind.voice_bank_bytes.take()
+        && let Ok(bank) = audio.banks.insert(bytes)
+        && let Ok(vtbl) = bar_entry(battle, b"vtbl")
+    {
+        kind.voices = crate::test_room::drive_room::Voices::read(vtbl, bank);
+    }
+}
+
 /// A rebuilt kind takes the member's place, and its weapon meshes are
 /// spawned again (the body too when it is another model).
 #[allow(clippy::too_many_arguments)]
 pub fn swap_weapons(
     mut commands: Commands,
     mut game: ResMut<Game>,
-    roots: Query<(Entity, &PartyRoot)>,
-    parts: Query<(Entity, &PartyPart)>,
+    mut roots: Query<(Entity, &mut PartyRoot)>,
+    mut parts: Query<(Entity, &mut PartyPart)>,
     weapon_roots: Query<(Entity, &ChildOf), With<PartyWeaponRoot>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<FogMaterial>>,
     mut images: ResMut<Assets<Image>>,
+    scene: Option<Res<crate::test_room::room_area::SceneRoot>>,
+    mut audio: Option<ResMut<Audio>>,
 ) {
+    let battle = game
+        .party_state
+        .party_reload
+        .as_ref()
+        .map(|s| s.battle.clone())
+        .unwrap_or_default();
+    drop_extra(&mut commands, &mut game, &mut roots, &mut parts);
+    join_member(
+        &mut commands,
+        &mut game,
+        scene.map(|s| s.0),
+        &mut meshes,
+        &mut materials,
+        &mut images,
+        audio.as_deref_mut(),
+        &battle,
+    );
     let tick = game.tick;
     let mut events = Vec::new();
     let mut replaced = Vec::new();
@@ -145,11 +195,14 @@ pub fn swap_weapons(
             Err(_) => continue,
         };
         let replacing = m.replacing.take();
+        take_sounds(&mut kind, audio.as_deref_mut(), &battle);
         if replacing.is_none() {
             kind.voices = m.kind.voices.clone();
         }
         m.kind = Arc::new(kind);
         if let Some(new) = replacing {
+            // The newcomer speaks with its own voices, not the leaver's.
+            m.voices = m.kind.voices.clone();
             // FUN_1403e90e0: the leaver's record is already written.
             m.hp = new.hp;
             m.max_hp = new.max_hp;
@@ -225,4 +278,222 @@ pub fn swap_weapons(
     for i in replaced {
         finish_replace(&mut game, i);
     }
+}
+
+/// Members leave the party: each one a code mod asked to remove
+/// (`party_remove`, `PartyState::removing`), and with no mod managing the
+/// party (`party_manage`) and more than two members, the one the world's
+/// row leaves out of the field (one away first, else one the row holds as
+/// its reserve, else the last). The two left follow the row as the
+/// original's do (`follow_party_table`), one back from away standing near
+/// Sora. [rewrite design: the original has two members]
+fn drop_extra(
+    commands: &mut Commands,
+    game: &mut Game,
+    roots: &mut Query<(Entity, &mut PartyRoot)>,
+    parts: &mut Query<(Entity, &mut PartyPart)>,
+) {
+    let busy = game.party_state.joining.is_some()
+        || game.party_state.change_in.is_some()
+        || game
+            .party
+            .iter()
+            .any(|m| m.reload.is_some() || m.replacing.is_some());
+    if busy {
+        return;
+    }
+    let removing = std::mem::take(&mut game.party_state.removing);
+    for c in removing {
+        match game.party.iter().position(|m| m.kind.character == c) {
+            Some(i) if game.party.len() > 1 => {
+                remove_member(commands, game, roots, parts, i);
+            }
+            _ => game.party_state.mod_events.push((
+                code_mods::frame::event::PARTY_REMOVED,
+                i32::from(c),
+                -1,
+            )),
+        }
+    }
+    if crate::mods::code::party_managed() || game.party.len() <= 2 {
+        return;
+    }
+    let world = game.save.world.unwrap_or(0);
+    let row = game_save::world_party(&game.save.party_table, world);
+    let active = [game_save::party_type(row[1]), game_save::party_type(row[2])];
+    let held = |m: &MemberRt| active.contains(&game_save::character_type(m.kind.character));
+    let i = game
+        .party
+        .iter()
+        .rposition(|m| m.away)
+        .or_else(|| game.party.iter().rposition(|m| !held(m)))
+        .unwrap_or(game.party.len() - 1);
+    remove_member(commands, game, roots, parts, i);
+    let was_away: Vec<bool> = game.party.iter().map(|m| m.away).collect();
+    follow_party_table(game, world);
+    let sora = game.sora.player.position;
+    for k in 0..game.party.len() {
+        if was_away.get(k) == Some(&true) && !game.party[k].away {
+            let (mut seed, mut sector) = (game.tick as u32 | 1, k as u8);
+            let (at, yaw) = player::forms::return_spot(&game.world, sora, &mut seed, &mut sector);
+            let f = &mut game.party[k].follower;
+            f.position = at;
+            f.yaw = yaw;
+        }
+    }
+}
+
+/// Member `i` leaves the party: its record to the save, its meshes with it,
+/// and the later members' numbers move down. A code mod hears of it
+/// (`PARTY_REMOVED`). [rewrite design: the original has two members]
+fn remove_member(
+    commands: &mut Commands,
+    game: &mut Game,
+    roots: &mut Query<(Entity, &mut PartyRoot)>,
+    parts: &mut Query<(Entity, &mut PartyPart)>,
+    i: usize,
+) {
+    let m = game.party.remove(i);
+    game_save::store_reserve(
+        &Reserve {
+            character: m.kind.character,
+            object: 0,
+            save: m.save,
+            hp: m.hp,
+            max_hp: m.max_hp,
+            mp: m.mp.cur,
+            max_mp: m.mp.max,
+        },
+        &mut game.save.base,
+    );
+    for (e, mut r) in roots.iter_mut() {
+        match r.0.cmp(&i) {
+            std::cmp::Ordering::Equal => commands.entity(e).try_despawn(),
+            std::cmp::Ordering::Greater => r.0 -= 1,
+            std::cmp::Ordering::Less => {}
+        }
+    }
+    for (e, mut p) in parts.iter_mut() {
+        match p.member.cmp(&i) {
+            std::cmp::Ordering::Equal => commands.entity(e).try_despawn(),
+            std::cmp::Ordering::Greater => p.member -= 1,
+            std::cmp::Ordering::Less => {}
+        }
+    }
+    for (k, m) in game.party.iter_mut().enumerate() {
+        m.follower.slot = k as u8;
+    }
+    game.party_state.mod_events.push((
+        code_mods::frame::event::PARTY_REMOVED,
+        i32::from(m.kind.character),
+        i as i32,
+    ));
+    let tick = game.tick;
+    let party: Vec<u8> = game.party.iter().map(|m| m.kind.character).collect();
+    game.event(serde_json::json!({"event":"party_drop","tick":tick,
+        "character":m.kind.character,"member":m.kind.name,"party":party}));
+}
+
+/// A member joining beside the others (`party_join`, `loading::start_join`)
+/// is loaded: it becomes the party's next member, with a root, body and
+/// weapon of its own under the scene, and stands as a replacement does
+/// (`finish_replace`). [rewrite design: the original has two members]
+#[allow(clippy::too_many_arguments)]
+fn join_member(
+    commands: &mut Commands,
+    game: &mut Game,
+    scene: Option<Entity>,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<FogMaterial>,
+    images: &mut Assets<Image>,
+    audio: Option<&mut Audio>,
+    battle: &[u8],
+) {
+    if !game
+        .party_state
+        .joining
+        .as_ref()
+        .is_some_and(|j| j.load.1.is_finished())
+    {
+        return;
+    }
+    // It stands under the scene: with none yet it waits.
+    let Some(world) = scene else { return };
+    let Some(Joining {
+        new,
+        load: (item, handle),
+    }) = game.party_state.joining.take()
+    else {
+        return;
+    };
+    let tick = game.tick;
+    let mut kind = match handle.join() {
+        Ok(Ok(kind)) => kind,
+        Ok(Err(e)) => {
+            eprintln!("party member {}: join failed: {e}", new.character);
+            game.party_state.mod_events.push((
+                code_mods::frame::event::PARTY_JOINED,
+                i32::from(new.character),
+                -1,
+            ));
+            game.event(serde_json::json!({"event":"party_join_error","tick":tick,
+                "character":new.character,"error":e}));
+            return;
+        }
+        Err(_) => {
+            game.party_state.mod_events.push((
+                code_mods::frame::event::PARTY_JOINED,
+                i32::from(new.character),
+                -1,
+            ));
+            game.event(serde_json::json!({"event":"party_join_error","tick":tick,
+                "character":new.character,"error":"the load thread panicked"}));
+            return;
+        }
+    };
+    take_sounds(&mut kind, audio, battle);
+    let i = game.party.len();
+    // FUN_1403c2fc0's spot 200 to 300 from Sora, as a member back from a
+    // Drive form stands.
+    let (mut seed, mut sector) = (game.tick as u32 | 1, i as u8);
+    let (at, yaw) = player::forms::return_spot(
+        &game.world,
+        game.sora.player.position,
+        &mut seed,
+        &mut sector,
+    );
+    let mut m = crate::test_room::room_launch::start_member(i, Arc::new(kind), at, yaw, &[]);
+    m.hp = new.hp;
+    m.max_hp = new.max_hp;
+    m.mp = player::magic::Mp::new(new.max_mp);
+    let delta = new.mp - m.mp.cur;
+    if delta != 0 {
+        m.mp.add(delta);
+    }
+    m.save = new.save;
+    m.weapon_item = item;
+    let root = commands
+        .spawn((
+            PartyRoot(i),
+            ChildOf(world),
+            Transform::from_translation(Vec3::from_array(at)),
+            Visibility::default(),
+        ))
+        .id();
+    if let Some(idle) = m.kind.motions.get(&0) {
+        spawn_body(commands, &m.kind, idle, root, i, meshes, materials, images);
+        spawn_weapon(commands, &m.kind, idle, root, i, meshes, materials, images);
+    }
+    let name = m.kind.name;
+    game.party.push(m);
+    game.party_state.mod_events.push((
+        code_mods::frame::event::PARTY_JOINED,
+        i32::from(new.character),
+        i as i32,
+    ));
+    game.event(
+        serde_json::json!({"event":"party_join","tick":tick,"slot":i,
+        "character":new.character,"member":name}),
+    );
+    finish_replace(game, i);
 }

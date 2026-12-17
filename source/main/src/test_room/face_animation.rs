@@ -50,8 +50,9 @@ pub struct FacePage {
     random: u64,
 }
 
-/// One node's player.
-struct Node {
+/// One node's player (an imported model's patches play with it too:
+/// `imported_model::MovingPictures`).
+pub(crate) struct Node {
     /// Index into the set's `play`.
     play: usize,
     animation: Option<usize>,
@@ -252,7 +253,7 @@ impl Spawning {
     }
 }
 
-fn next_random(state: &mut u64) -> u64 {
+pub(crate) fn next_random(state: &mut u64) -> u64 {
     *state ^= *state << 13;
     *state ^= *state >> 7;
     *state ^= *state << 17;
@@ -260,6 +261,40 @@ fn next_random(state: &mut u64) -> u64 {
 }
 
 impl Node {
+    /// A player of no animation yet.
+    pub(crate) fn idle() -> Self {
+        Self {
+            play: 0,
+            animation: None,
+            record: 0,
+            left: 0.,
+            image: None,
+            stopped: true,
+            asked: false,
+        }
+    }
+
+    /// The image shown now (none: the texture's own pixels).
+    pub(crate) fn image(&self) -> Option<u16> {
+        self.image
+    }
+
+    /// One frame of `ticks`: the last number in `asked` the patch answers
+    /// plays from its top, else its idle animation (as `animate` does).
+    pub(crate) fn step(&mut self, patch: &Patch, asked: &[u16], ticks: f32, random: &mut u64) {
+        let wanted = asked.iter().rev().find_map(|&n| patch.animation_for(n));
+        match wanted {
+            Some(animation) if self.animation != Some(animation) || !self.asked => {
+                self.start(patch, Some(animation), true, random);
+            }
+            Some(_) => self.advance(patch, ticks, random),
+            None if self.asked || self.animation.is_none() && patch.default_animation.is_some() => {
+                self.start(patch, patch.default_animation, false, random);
+            }
+            None => self.advance(patch, ticks, random),
+        }
+    }
+
     /// Makes `animation` current from its first record.
     fn start(&mut self, patch: &Patch, animation: Option<usize>, asked: bool, random: &mut u64) {
         self.animation = animation;

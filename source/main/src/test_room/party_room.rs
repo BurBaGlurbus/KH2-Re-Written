@@ -43,10 +43,11 @@ pub use entry::{friend_places, place_at_entrance};
 mod hits;
 pub use hits::{heal_member, prize_rates, probe_claw, receive};
 mod loading;
-use loading::finish_replace;
+pub(crate) use loading::finish_replace;
 pub use loading::{
-    KindClips, MotionData, OpenWindow, PartyKind, ReloadSource, Reserve, keep_actors, keep_reserve,
-    load, make_reserve, notice_arg, notice_texts, parse_notice, start_replace,
+    Joining, KindClips, MotionData, OpenWindow, PartyKind, ReloadSource, Reserve, apply_mod_ops,
+    keep_actors, keep_reserve, load, make_reserve, mod_view, notice_arg, notice_texts,
+    parse_notice, start_replace,
 };
 mod weapons;
 pub use weapons::{start_reweapon, swap_weapons, weapon_object, wear};
@@ -826,8 +827,11 @@ pub fn follow_party_table(game: &mut Game, world: u8) {
         .iter()
         .map(|m| (m.kind.character, m.away, m.stored))
         .collect();
+    // With a code mod managing the party (`party_manage`) the mod says who
+    // stands in the field, not the row.
+    let full = crate::mods::code::party_managed();
     let mut moved = Vec::new();
-    for (i, away) in row_moves(known, row, &state) {
+    for (i, away) in row_moves(known && !full, row, &state) {
         let m = &mut game.party[i];
         m.away = away;
         m.stored = away;
@@ -840,7 +844,9 @@ pub fn follow_party_table(game: &mut Game, world: u8) {
             "row":row,"moved":moved}),
         );
     }
-    if game.party.iter().any(|m| m.stored) {
+    // With a code mod managing the party the order stays: each member keeps
+    // its gauge.
+    if game.party.iter().any(|m| m.stored) || full {
         return;
     }
     let characters: Vec<u8> = game.party.iter().map(|m| m.kind.character).collect();
@@ -911,7 +917,7 @@ pub fn renumber(
         && order.len() == 2
     {
         // A gauge's slot is fixed when it is made: they are made again.
-        h.friends = [None, None];
+        h.friends = [None, None, None];
         h.friend_faces.swap(0, 1);
     }
     if let Some(m) = model.as_mut()
@@ -1021,8 +1027,8 @@ struct MemberView<'a> {
     struck_last: &'a [(usize, u64)],
     body: player::Body,
     spells: bool,
-    hp: [Option<(i32, i32)>; 3],
-    mp_all: [Option<(i32, i32)>; 3],
+    hp: party_members::Vitals,
+    mp_all: party_members::Vitals,
     battle: bool,
     /// A boss's pull on each member this tick (`boss::requests`).
     party_push: &'a [[f32; 3]],
@@ -2222,19 +2228,21 @@ pub fn tick(game: &mut Game, tick: u64) {
         .collect();
     let sora_target = key_at(&enemies, *selected_target);
     let lock = sora_target.filter(|_| *target_locked);
-    let hp: [Option<(i32, i32)>; 3] = {
+    // A member out of the field (`away`) is no one to heal.
+    let hp: party_members::Vitals = {
         let sora = enemy.as_ref().map(|_| (vitals.hp, vitals.target.max_hp));
-        let mut hp = [sora, None, None];
-        for (i, m) in party.iter().enumerate().take(2) {
-            hp[i + 1] = Some((m.hp, m.max_hp));
+        let mut hp = [sora, None, None, None];
+        for (i, m) in party.iter().enumerate().take(3) {
+            hp[i + 1] = (!m.away).then_some((m.hp, m.max_hp));
         }
         hp
     };
-    // The MP of Sora, Donald and Goofy, and Sora's item slots.
-    let mp_all: [Option<(i32, i32)>; 3] = {
-        let mut mp = [Some((player.mp.cur, player.mp.max)), None, None];
-        for (i, m) in party.iter().enumerate().take(2) {
-            mp[i + 1] = Some((m.mp.cur, m.mp.max));
+    // The MP of Sora and the members (a third with a code mod's
+    // `party_full`), and Sora's item slots.
+    let mp_all: party_members::Vitals = {
+        let mut mp = [Some((player.mp.cur, player.mp.max)), None, None, None];
+        for (i, m) in party.iter().enumerate().take(3) {
+            mp[i + 1] = (!m.away).then_some((m.mp.cur, m.mp.max));
         }
         mp
     };

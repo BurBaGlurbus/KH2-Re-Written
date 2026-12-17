@@ -195,14 +195,18 @@ pub fn read_layout(bytes: &[u8]) -> io::Result<TextureLayout> {
         picture_base,
         palette_base,
     ] = header_words.map(|v| v as usize);
-    if map + environments > transfer_base
+    // (A rewrite map with more pictures than a byte names holds two bytes
+    // a texture: `map_write::WIDE_PICTURES`.)
+    let wide = transfers > crate::map_write::WIDE_PICTURES;
+    let named = if wide { environments * 2 } else { environments };
+    if map + named > transfer_base
         || transfer_base + (transfers + 1) * 144 > environment_base
         || environment_base + environments * 160 > picture_base
         || picture_base > palette_base
     {
         return Err(invalid("model texture tables overlap or are unordered"));
     }
-    result.offset_data = range(bytes, map, environments)?.to_vec();
+    result.offset_data = range(bytes, map, named)?.to_vec();
     let picture = range(bytes, picture_base, palette_base - picture_base)?;
     let palette = range(bytes, palette_base, colors * 4)?;
     result.picture_sha256 = Some(hash(picture));
@@ -247,7 +251,14 @@ pub fn read_layout(bytes: &[u8]) -> io::Result<TextureLayout> {
             address,
             tex0,
         });
-        let transfer_ordinal = result.offset_data[ordinal] as usize;
+        let transfer_ordinal = if wide {
+            usize::from(u16::from_le_bytes([
+                result.offset_data[ordinal * 2],
+                result.offset_data[ordinal * 2 + 1],
+            ]))
+        } else {
+            result.offset_data[ordinal] as usize
+        };
         let transfer = result
             .transfers
             .get(transfer_ordinal + 1)

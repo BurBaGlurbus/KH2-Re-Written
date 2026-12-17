@@ -38,6 +38,7 @@ pub mod hot_reload;
 pub mod openkh;
 pub mod pcpatch;
 pub mod preload_panel;
+pub mod scenes;
 pub mod screen;
 
 /// The folder mods go in, beside the game's executable.
@@ -954,9 +955,37 @@ pub struct CreatedMove {
     /// Its record's id and the conditions the rewrite checks for it.
     pub record: u8,
     pub gates: Vec<data::creations::Gate>,
+    /// Its place in a combo (Master Attack Sequence, switched on), which
+    /// takes over the attack chooser's combo rules for it, and the items of
+    /// which one must be worn (none: no sequence, or switched off).
+    pub sequence: Option<player::ptya::Sequence>,
+    pub items: Vec<u16>,
     pub speed: f32,
     pub hits: Vec<(data::creations::Hit, u16)>,
     pub timeline: data::creations::MoveTimeline,
+}
+
+/// A created attack's sequence as the attack chooser checks it.
+fn chooser_sequence(
+    a: &data::creations::AttackCreation,
+    n: &data::creations::Numbers,
+) -> Option<player::ptya::Sequence> {
+    let q = &a.sequence;
+    if !q.on {
+        return None;
+    }
+    let ids = n.sequence.as_ref()?;
+    Some(player::ptya::Sequence {
+        record: n.record,
+        opens: q.opens,
+        after: ids.after.clone(),
+        not_after: ids.not_after.clone(),
+        with: ids.with.clone(),
+        not_with: ids.not_with.clone(),
+        // A recipe counts finisher steps from 0; the combo's count from 1.
+        finish: q.finish.iter().map(|f| f.saturating_add(1)).collect(),
+        conflicts: q.conflicts.clone(),
+    })
 }
 
 /// The enabled mods' created moves, once the game has read a file the
@@ -964,15 +993,27 @@ pub struct CreatedMove {
 pub fn created_moves() -> Option<Vec<CreatedMove>> {
     let set = CREATED.get()?;
     let numbers = set.numbered()?;
+    let again = RELOADED
+        .lock()
+        .ok()
+        .and_then(|r| r.clone())
+        .unwrap_or_default();
     Some(
         set.attacks
             .iter()
+            .map(|a| again.0.iter().find(|r| r.name == a.name).unwrap_or(a))
             .zip(numbers)
             .map(|(a, n)| CreatedMove {
                 name: a.name.clone(),
                 motion: n.motion,
                 record: n.record,
                 gates: a.gates.clone(),
+                sequence: chooser_sequence(a, n),
+                items: if a.sequence.on {
+                    a.sequence.items.clone()
+                } else {
+                    Vec::new()
+                },
                 speed: a.speed.unwrap_or(1.),
                 hits: a
                     .hits
@@ -1161,8 +1202,14 @@ pub fn created_spells() -> Vec<CreatedSpell> {
     let Some(set) = CREATED.get() else {
         return Vec::new();
     };
+    let again = RELOADED
+        .lock()
+        .ok()
+        .and_then(|r| r.clone())
+        .unwrap_or_default();
     set.spells
         .iter()
+        .map(|s| again.1.iter().find(|r| r.name == s.name).unwrap_or(s))
         .zip(set.numbered_spells().unwrap_or_default())
         .map(|(s, n)| {
             // Its hits take its own copy of the row they name among the
@@ -1185,6 +1232,165 @@ pub fn created_spells() -> Vec<CreatedSpell> {
             }
         })
         .collect()
+}
+
+/// The created attacks and spells read again while the game runs (Mythril
+/// Studio's Reload changes, `reload_created`): each stands in for the one
+/// of its name read at start. [rewrite design]
+type Reread = (
+    Vec<data::creations::AttackCreation>,
+    Vec<data::creations::SpellCreation>,
+);
+static RELOADED: std::sync::Mutex<Option<Reread>> = std::sync::Mutex::new(None);
+
+/// The file Mythril Studio writes anew to have the recipes read again
+/// while the test room runs (its Reload changes).
+pub const RELOAD_ENV: &str = "KH2RW_RELOAD_FILE";
+
+/// What that file said when last looked at.
+static RELOAD_SEEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Whether the Studio asked for the recipes again since it last did
+/// (looked at four times a second; nothing to look at without the
+/// Studio). [rewrite design]
+pub fn reload_asked(tick: u64) -> bool {
+    if !tick.is_multiple_of(15) {
+        return false;
+    }
+    let Some(file) = std::env::var_os(RELOAD_ENV).filter(|f| !f.is_empty()) else {
+        return false;
+    };
+    let Ok(said) = fs::read_to_string(file) else {
+        return false;
+    };
+    let Ok(mut seen) = RELOAD_SEEN.lock() else {
+        return false;
+    };
+    if seen.as_deref() == Some(said.as_str()) {
+        return false;
+    }
+    *seen = Some(said);
+    true
+}
+
+/// A reload of the recipes: the moves and spells it took, and those it
+/// could not (each with why), which the game takes only as it starts.
+#[derive(Debug, Default)]
+pub struct Reloaded {
+    pub taken: Vec<String>,
+    pub kept: Vec<(String, String)>,
+}
+
+/// `new`'s hits with what the move runner reads while the game runs put
+/// back as `old` has it: an own shape's window and shape, and the hit
+/// stop (a Keyblade window's frames are in the copied motion; the rest is
+/// in the battle table).
+fn as_started(
+    old: &[data::creations::Hit],
+    new: &[data::creations::Hit],
+) -> Vec<data::creations::Hit> {
+    new.iter()
+        .zip(old)
+        .map(|(n, o)| {
+            let mut n = n.clone();
+            if n.shape.is_some() && o.shape.is_some() {
+                n.shape = o.shape;
+                n.frames = o.frames;
+            }
+            n.on_hit.hit_stop = o.on_hit.hit_stop;
+            n
+        })
+        .collect()
+}
+
+/// Reads the enabled mods' attack and spell recipes again. One that
+/// changed only in what the move runner reads while the game runs (its
+/// timeline, own hit shapes and their windows, hit stops, a spell's
+/// programs) stands in for the one read at start from now on; one that
+/// changed in anything else, is new or is gone is named in `kept`.
+/// [rewrite design]
+pub fn reload_created() -> Result<Reloaded, String> {
+    let set = CREATED
+        .get()
+        .ok_or("the game read no created moves as it started")?;
+    let entries = scan(&mods_dir());
+    let state = load_state(&state_dir());
+    let on: Vec<&Mod> = entries
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Mod(m) if state.on(m) => Some(&**m),
+            _ => None,
+        })
+        .collect();
+    let attacks: Vec<_> = on
+        .iter()
+        .flat_map(|m| m.creations.iter().cloned())
+        .collect();
+    let spells: Vec<_> = on.iter().flat_map(|m| m.spells.iter().cloned()).collect();
+    let mut out = Reloaded::default();
+    let mut guard = RELOADED.lock().map_err(|e| e.to_string())?;
+    let again = guard.get_or_insert_with(Default::default);
+    for old in &set.attacks {
+        let Some(new) = attacks.iter().find(|a| a.name == old.name) else {
+            out.kept.push((old.name.clone(), "it is gone".into()));
+            continue;
+        };
+        let mut started = new.clone();
+        started.timeline = old.timeline.clone();
+        if new.hits.len() == old.hits.len() {
+            started.hits = as_started(&old.hits, &new.hits);
+        }
+        if started != *old {
+            out.kept.push((
+                new.name.clone(),
+                "its animation, hits or numbers changed".into(),
+            ));
+            continue;
+        }
+        let now = again.0.iter().find(|r| r.name == new.name).unwrap_or(old);
+        if now != new {
+            out.taken.push(new.name.clone());
+        }
+        again.0.retain(|r| r.name != new.name);
+        again.0.push(new.clone());
+    }
+    for old in &set.spells {
+        let Some(new) = spells.iter().find(|s| s.name == old.name) else {
+            out.kept.push((old.name.clone(), "it is gone".into()));
+            continue;
+        };
+        let mut started = new.clone();
+        started.timeline = old.timeline.clone();
+        started.programs = old.programs.clone();
+        if new.hits.len() == old.hits.len() {
+            started.hits = as_started(&old.hits, &new.hits);
+        }
+        if started != *old {
+            out.kept
+                .push((new.name.clone(), "its hits or numbers changed".into()));
+            continue;
+        }
+        let now = again.1.iter().find(|r| r.name == new.name).unwrap_or(old);
+        if now != new {
+            out.taken.push(new.name.clone());
+        }
+        again.1.retain(|r| r.name != new.name);
+        again.1.push(new.clone());
+    }
+    for name in attacks
+        .iter()
+        .map(|a| &a.name)
+        .filter(|n| !set.attacks.iter().any(|o| &o.name == *n))
+        .chain(
+            spells
+                .iter()
+                .map(|s| &s.name)
+                .filter(|n| !set.spells.iter().any(|o| &o.name == *n)),
+        )
+    {
+        out.kept.push((name.clone(), "it is new".into()));
+    }
+    Ok(out)
 }
 
 pub fn active_files(

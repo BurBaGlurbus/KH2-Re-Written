@@ -97,14 +97,22 @@ fn flat(items: &[(Polygon, [f32; 4])], members: &[usize], out: &mut Vec<Face>) {
     let (like, plane) = items[members[0]];
     // The plane's own two directions, so that a triangle wound about the
     // plane's normal turns left.
-    let n = [f64::from(plane[0]), f64::from(plane[1]), f64::from(plane[2])];
+    let n = [
+        f64::from(plane[0]),
+        f64::from(plane[1]),
+        f64::from(plane[2]),
+    ];
     let least = (0..3)
         .min_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs()))
         .unwrap_or(0);
     let mut axis = [0f64; 3];
     axis[least] = 1.;
     let cross = |a: [f64; 3], b: [f64; 3]| {
-        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
     };
     let u = cross(n, axis);
     let ul = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt().max(1e-12);
@@ -134,7 +142,12 @@ fn flat(items: &[(Polygon, [f32; 4])], members: &[usize], out: &mut Vec<Face>) {
         for (k, &id) in ids.iter().enumerate() {
             corners[k] = points[id as usize];
         }
-        Face { corners, count: ids.len(), like, plane }
+        Face {
+            corners,
+            count: ids.len(),
+            like,
+            plane,
+        }
     };
     // Which triangle has each edge, by the way it runs. An edge two
     // triangles run the same way means they overlap: the plane keeps its
@@ -200,8 +213,11 @@ fn cornered(mut shape: Vec<u32>, at: &[P2]) -> Vec<u32> {
         }
         let kept: Vec<u32> = (0..n)
             .filter(|&i| {
-                let (a, b, c) =
-                    (at[shape[(i + n - 1) % n] as usize], at[shape[i] as usize], at[shape[(i + 1) % n] as usize]);
+                let (a, b, c) = (
+                    at[shape[(i + n - 1) % n] as usize],
+                    at[shape[i] as usize],
+                    at[shape[(i + 1) % n] as usize],
+                );
                 let (e1, e2) = (sub2(b, a), sub2(c, b));
                 let straight = cross2(e1, e2).abs() <= 1e-5 * length2(e1) * length2(e2)
                     && e1[0] * e2[0] + e1[1] * e2[1] > 0.;
@@ -237,7 +253,10 @@ fn grown(triangles: &[[u32; 3]], at: &[P2]) -> Vec<Vec<u32>> {
             let n = shapes[p].len();
             i %= n;
             let (a, b) = (shapes[p][i], shapes[p][(i + 1) % n]);
-            let with = owner.get(&(b, a)).copied().filter(|&q| q != p && shapes[q].len() >= 3);
+            let with = owner
+                .get(&(b, a))
+                .copied()
+                .filter(|&q| q != p && shapes[q].len() >= 3);
             let Some((q, (one, gone, fresh))) =
                 with.and_then(|q| Some((q, taken(&shapes[p], i, &shapes[q], q, &owner, at)?)))
             else {
@@ -327,16 +346,26 @@ fn taken(
         return None;
     }
     let corner = |i: usize| -> u32 {
-        if i < fresh { p[(start + count + i) % n] } else { q[(t + count + 1 + i - fresh) % m] }
+        if i < fresh {
+            p[(start + count + i) % n]
+        } else {
+            q[(t + count + 1 + i - fresh) % m]
+        }
     };
     let turn = |i: usize| {
-        not_inward(at[corner((i + len - 1) % len) as usize], at[corner(i) as usize], at[corner((i + 1) % len) as usize])
+        not_inward(
+            at[corner((i + len - 1) % len) as usize],
+            at[corner(i) as usize],
+            at[corner((i + 1) % len) as usize],
+        )
     };
     if !turn(0) || !turn(fresh - 1) {
         return None;
     }
     let one: Vec<u32> = (0..len).map(corner).collect();
-    let gone = (0..count).map(|k| (p[(start + k) % n], p[(start + k + 1) % n])).collect();
+    let gone = (0..count)
+        .map(|k| (p[(start + k) % n], p[(start + k + 1) % n]))
+        .collect();
     Some((one, gone, fresh - 1))
 }
 
@@ -435,7 +464,8 @@ fn recut(
                     return false;
                 }
                 let p = at[other as usize];
-                let slack = -1e-7 * (length2(sub2(b, a)) + length2(sub2(c, b)) + length2(sub2(a, c))).powi(2);
+                let slack = -1e-7
+                    * (length2(sub2(b, a)) + length2(sub2(c, b)) + length2(sub2(a, c))).powi(2);
                 cross2(sub2(b, a), sub2(p, a)) >= slack
                     && cross2(sub2(c, b), sub2(p, b)) >= slack
                     && cross2(sub2(a, c), sub2(p, c)) >= slack
@@ -445,7 +475,11 @@ fn recut(
         rest.remove(ear);
     }
     let last = [rest[0], rest[1], rest[2]];
-    if !bulges(at[last[0] as usize], at[last[1] as usize], at[last[2] as usize]) {
+    if !bulges(
+        at[last[0] as usize],
+        at[last[1] as usize],
+        at[last[2] as usize],
+    ) {
         return None;
     }
     cut.push(last);

@@ -534,6 +534,8 @@ pub struct MergedChunk {
     /// An alpha chunk's place in the transparent sort.
     pub sort: Option<f32>,
     pub bit: u8,
+    /// Drawn from its front only (a rewrite map's `map_write::ONE_SIDED`).
+    pub one_sided: bool,
     pub positions: Vec<[f32; 3]>,
     pub uvs: Vec<[f32; 2]>,
     pub colors: Vec<[f32; 4]>,
@@ -632,6 +634,17 @@ pub fn spawn_room(
                 visual::room::region_image(w, h, px, r.wrap, animated, images)
             })
             .collect();
+        // A rewrite map's picture drawn texel by texel (a chunk that shows
+        // it has `map_write::SHARP`): the nearest texel, not smoothed.
+        for (i, t) in part.textures.iter().enumerate() {
+            let sharp = part.model.chunks.iter().any(|c| {
+                c.texture_index == t.environment_ordinal as i16
+                    && (c.header_words[1] >> 16) as u16 & data::map_write::SHARP != 0
+            });
+            if sharp && let Some(mut image) = images.get_mut(&handles[i]) {
+                image.sampler = visual::room::sharp_sampler(regions[i].wrap);
+            }
+        }
         for t in &part.texa {
             if let Some(i) = part
                 .textures
@@ -681,14 +694,14 @@ pub fn spawn_room(
         // Opaque chunks drawn with the same texture and UV scroll record share
         // one material, so the renderer can batch them and a scroll rewrites
         // one material a tick, not one per chunk.
-        let mut shared: HashMap<(Option<usize>, u32), Handle<FogMaterial>> = HashMap::new();
+        let mut shared: HashMap<(Option<usize>, u32, bool), Handle<FogMaterial>> = HashMap::new();
         // Rooms hold thousands of small chunks, each a draw of its own (and
         // an entity to extract every frame). Chunks that also share a
         // background group become one mesh: opaque ones anywhere in the
         // list (depth decides), alpha ones only with their neighbour in the
         // batch order, so the blending order stands.
         let mut merged: Vec<MergedChunk> = Vec::new();
-        let mut opaque: HashMap<(Option<usize>, u8, u32), usize> = HashMap::new();
+        let mut opaque: HashMap<(Option<usize>, u8, u32, bool), usize> = HashMap::new();
         let mut last_alpha = None;
         let mut in_order: Vec<usize> = (0..part.model.chunks.len()).collect();
         in_order.sort_by_key(|&c| order[c]);
@@ -737,6 +750,9 @@ pub fn spawn_room(
                 .zip(texture_slot);
             // Sky layer 0 is never fogged (draw-01 §4.5).
             let sky0 = part.name == *b"SK0";
+            // A rewrite map's chunk drawn from its front only (the game's
+            // own are drawn from both sides).
+            let one_sided = (chunk.header_words[1] >> 16) as u16 & data::map_write::ONE_SIDED != 0;
             let blend = if chunk.transparency_flag == 0 {
                 0
             } else if chunk.header_words[3] & 0x40 != 0 {
@@ -754,7 +770,7 @@ pub fn spawn_room(
                 },
                 base_color_texture: texture,
                 unlit: true,
-                cull_mode: None,
+                cull_mode: one_sided.then_some(bevy::render::render_resource::Face::Back),
                 // GS TEST: opaque pass keeps alpha > 31.5/255
                 // (AREF 0x10); the alpha pass blends, additive when
                 // the descriptor's fc bit 6 is set, subtractive when
@@ -778,9 +794,13 @@ pub fn spawn_room(
             let record_id = if scroll.is_some() { scroll_id } else { 0 };
             let key = (texture_slot, blend, bit, record_id);
             let into = if blend == 0 {
-                opaque.get(&(texture_slot, bit, record_id)).copied()
+                opaque
+                    .get(&(texture_slot, bit, record_id, one_sided))
+                    .copied()
             } else {
-                last_alpha.filter(|&last: &usize| merged[last].key == key)
+                last_alpha.filter(|&last: &usize| {
+                    merged[last].key == key && merged[last].one_sided == one_sided
+                })
             };
             if let Some(i) = into {
                 let m = &mut merged[i];
@@ -792,7 +812,7 @@ pub fn spawn_room(
             // (An alpha run's material holds its place in the order.)
             let material = if blend == 0 {
                 shared
-                    .entry((texture_slot, record_id))
+                    .entry((texture_slot, record_id, one_sided))
                     .or_insert_with(|| add(base))
                     .clone()
             } else {
@@ -812,15 +832,16 @@ pub fn spawn_room(
                 }
             });
             if blend == 0 {
-                opaque.insert((texture_slot, bit, record_id), merged.len());
+                opaque.insert((texture_slot, bit, record_id, one_sided), merged.len());
             } else {
                 last_alpha = Some(merged.len());
             }
             merged.push(MergedChunk {
                 key,
                 sort: (blend != 0)
-                    .then(|| sort_base + (part_index * 4096) as f32 + order[chunk_index] as f32),
+                    .then(|| sort_base + (part_index * 65536) as f32 + order[chunk_index] as f32),
                 bit,
+                one_sided,
                 positions,
                 uvs,
                 colors,
@@ -1060,7 +1081,7 @@ pub fn setup(params: SetupParams) {
                 &sheets.iter().map(|s| &s.sequence).collect::<Vec<_>>(),
                 &stats,
             ),
-            friends: [None, None],
+            friends: [None, None, None],
             friend_faces,
             enemy_gauge: EnemyGauge::new(&sheets[0].sequence, &mut slots),
             scan: Default::default(),

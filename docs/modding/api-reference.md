@@ -35,7 +35,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.5** (1.4 is kept for additions not in this build yet). Functions added after 1.0 are marked with the version they
+This page is host API **1.6**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -138,6 +138,10 @@ queue across ticks (the newest 256 are kept).
 | 5 | enemy defeated | — | enemy id |
 | 6 | field started (a = 1) or stopped (a = 0) | running | — |
 | 7 | a hit landed (1.3) | damage (0 for none) | who was struck; c = who struck; x, y, z = where; w = 1 guarded, 0 not |
+| 8 | the Party list chose a member while a mod manages the party (1.4) | character | — |
+| 9 | a member holding Auto Change fell while a mod manages the party (1.4) | character | — |
+| 10 | a `party_join` ended (1.4) | character (−1 when its record was not found) | party index, −1 when it could not load |
+| 11 | a member left the party (1.4) | character | the index it had, −1 when `party_remove` found no such member |
 | 12 | the mod's title row was chosen (1.5) | 1 | — |
 
 Who, in a kind-7 event: an enemy's id (as `enemy_get` gives it), or −1 Sora, −2 − n
@@ -152,7 +156,9 @@ event, and two hits in one tick are one event with their sum.
 SDK: `events::next()`, `events::all()` → `Event::AreaChanged { world, area }`, `HitTaken
 { damage, hp_left }`, `HitDealt { damage, enemy }`, `PlayerKo`, `EnemyDefeated { enemy }`,
 `Field { running }`, `Hit { damage, target, attacker, at, guarded }` (1.3; `Who::Sora`,
-`Party(n)`, `Enemy(id)`, `Mod`, `Unknown`), `TitleEntry` (1.5), `Other { .. }`.
+`Party(n)`, `Enemy(id)`, `Mod`, `Unknown`), `PartyCommand { character }`,
+`PartyAutoChange { character }`, `PartyJoined { character, index }`, `PartyRemoved {
+character, index }` (1.4), `TitleEntry` (1.5), `Other { .. }`.
 
 ### `random_seed() -> i64`
 A number that differs each start (there is no clock). SDK: `kh2mod::random_seed()`.
@@ -624,10 +630,19 @@ How many ticks motion `motion` of the model lasts. 0 while it is being read (ask
 the read: ask again a later tick), `-4` when the model has no such motion, `-1` a bad
 name or slot.
 
+### `model_pose(name_ptr, name_len, matrix_ptr, bones_ptr, count, flags) -> i32` — 1.6
+Draws the model this tick as `model_show` does, in a pose the mod gives: `count` bone
+matrices (16 × `f32` each, column-major) in the model's root space, the space
+`player_bones` gives Sora's in. Another player's Sora, sent over the LAN (`net`), stands as
+he does on his own screen. Skinned on the GPU; drawn in its bind pose when `count` is not
+the model's bone count or GPU skinning is off. `flags` 2 lights it as `model_play` does. It
+counts toward the 4 models a tick. 0, `-1` (a bad name, `count` not 1..512, a matrix not
+finite, other flags), `-3` past 4 models.
+
 SDK: `model::show(name, &matrix)`, `model::bounds(name) -> Result<Option<(min, max)>>`,
 `model::place(position, yaw, scale) -> Mat4`, `model::play(name, &matrix, motion, time,
 model::LOOP | model::LIT)` (1.3), `model::motion_length(name, motion) -> Result<Option<u32>>`
-(1.3).
+(1.3), `model::pose(name, &matrix, &bones, model::LIT)` (1.6).
 
 ### `mesh_create(vertices, vertex_count, indices, index_count, width, height, rgba) -> i32` — 1.2
 A mesh of the mod's own: `vertex_count` vertices of 36 bytes each (position x, y, z,
@@ -777,6 +792,132 @@ SDK: `spawn::kinds() -> Vec<String>`, `spawn::enemy(kind, at, yaw)`.
 
 ---
 
+## Party (`party`) — 1.4
+
+The members beside Sora and who stands in the field. The reads are the field's (`-2` off
+it); a change is asked for now and done on the field's next ticks, in the order asked, as
+far as the party can take it (a join waits for a member loading, a member sent out waits
+for a change fading). A mod that asks for none of them changes nothing: the game's own
+party rules run. [Rewrite design: the original has two members in the field, a world's
+guest taking Donald's or Goofy's place, and no mods.]
+
+### `party_manage(on: i32)`
+With 1 the mod decides who stands in the field: the game stops putting members in and out
+of the field by the world's party row, keeps every member it has (up to three), and its
+Party list and Auto Change swap no one but send events 8 and 9 for the mod to act on. The
+Party list then lists every member, one out of the field too. With 0 the game takes over
+again at once: a third member leaves (its record kept in the save) and the row decides
+who stands. Holds until changed; several mods: any one asking keeps it on.
+
+### `party_count() -> i32`, `party_member(index: i32, out: i32) -> i32`
+How many members beside Sora (0 to 3), in the party's order (the HP gauges' order: the
+third gauge sits above Goofy's). `party_member` writes member `index` into 44 bytes at
+`out` and returns 1 (`-1` past the end):
+
+| Offset | Type | Field |
+| --- | --- | --- |
+| 0 | i32 | character (2 Donald, 3 Goofy, a guest's own id) |
+| 4 | i32 | object of its body (0 when not known) |
+| 8 | i32 | HP |
+| 12 | i32 | max HP |
+| 16 | i32 | MP |
+| 20 | i32 | max MP |
+| 24 | i32 | flags: 1 out of the field (sent out, or left out by the row), 2 held out for now (a Drive form, a summon, a limit, an event), 4 busy (a change asked of it has not ended: a load, a fade), 8 down |
+| 28..40 | 3 × f32 | position |
+| 40 | f32 | facing (yaw) |
+
+### `party_row(out: i32) -> i32`
+The world's party row into four i32 at `out`: Sora's slot, the two in the field and the
+reserve, each a member type (1 Donald, 2 Goofy, 3 the world's guest, 0x12 none) with bit
+7 set when the story locks it. Returns 1 when the save holds the row, 0 when the world
+has none yet (the room's own party stands).
+
+### `party_place(kind: i32) -> i32`
+The place's party object for member type `kind` (the area's party list: Mulan's object
+for type 3 in the Land of Dragons), or 0 when it has none.
+
+### `party_place_friends(out: i32, cap: i32) -> i32`
+The place's own party objects (the area's friends list, who stands in a room with no row)
+as i32 into `out`, up to `cap`; returns how many there are.
+
+### `party_object_character(object: i32) -> i32`
+The character of one of the place's party objects (`-1` an object the place does not
+have, or one that is no party member).
+
+### `party_join(object: i32) -> i32`
+The place's party object `object` joins as a member of its own: it loads for a moment,
+then stands 200 to 300 units from Sora with its own AI, battle voices and HP gauge.
+Event 10 says when it stood (or could not load). 0; `-1` an object the place does not
+have; `-3` past three members (those asked for this tick count); `-2` while the field does
+not run.
+
+### `party_remove(character: i32) -> i32`
+The member leaves the party; its record (HP, MP, equipment) stays in the save. Event 11
+says when. 0; `-1` no such member; `-2` while the field does not run.
+
+### `party_out(character: i32, out: i32) -> i32`
+With 1 the member fades out of the field (as a party change's leaver does) and stays out;
+with 0 it comes back 200 to 300 units from Sora (one that was down stands with a quarter
+of its HP). 0; `-1` no such member; `-2` while the field does not run.
+
+### `party_call(character: i32) -> i32`
+Sora calls the member by name: his call motion and the line, as in a party change. 0;
+`-1` no such member; `-2` while the field does not run.
+
+The changes together: at most 16 a tick (`-3` past that).
+
+SDK: `party::manage(on)`, `party::members() -> Option<Vec<Member>>`, `party::row()`,
+`party::place(kind)`, `party::place_friends()`, `party::object_character(object)`,
+`party::join(object)`, `party::remove(character)`, `party::out(character, out)`,
+`party::call(character)`, `party::kind_of(character)`, `party::MAX`, `party::kind`.
+
+---
+
+## Net (`net`) — 1.6
+
+UDP packets to and from other games on the player's own network. Only addresses of a
+local network are reached or heard: the private ranges (10/8, 172.16/12, 192.168/16),
+link-local, loopback, 255.255.255.255 and a private network's own broadcast (`x.y.z.255`).
+A packet to anywhere else is refused (`-1`) before it is sent, and packets from elsewhere
+are dropped: a mod cannot reach a server on the internet. The Mods screen says a mod with
+this permission uses the network, and Windows may ask the player to let the game through
+its firewall the first time.
+
+An address is 6 bytes: the four octets, then the port (`u16`, little-endian).
+
+| Function | Does |
+| --- | --- |
+| `net_open(port) -> i32` | a socket on `port` of every interface (0: any free port; 1..1023 refused), broadcast allowed, never blocking; its handle, `-3` past 4 sockets, `-5` the port is taken |
+| `net_close(handle)` | closes it (also when the mod stops) |
+| `net_port(handle) -> i32` | the port it is on, `-1` no such socket |
+| `net_send(handle, to_ptr, data_ptr, len) -> i32` | sends `len` bytes (at most 8192) to the address at `to_ptr`; bytes sent, `-1` (not a local address, too long, past 64 sends this tick, no such socket), `-5` the system refused |
+| `net_recv(handle, out, cap, from_ptr) -> i32` | the next packet that came: its bytes in `out` (cut to `cap`), the sender's address at `from_ptr`; its length, 0 none waiting |
+| `net_local_ip(out) -> i32` | writes this PC's address on its network (4 bytes); 0, `-4` none |
+
+The functions answer on every screen, so a lobby on the title keeps its players.
+
+SDK: `net::Socket::open(port)`, `.send(addr, &bytes)`, `.recv(&mut buf) -> Option<(len,
+Addr)>`, `.port()`, `.close()`, `net::Addr { ip, port }`, `Addr::broadcast(port)`,
+`Addr::parse(text, port)`, `net::local_ip()`, `net::PACKET`.
+
+---
+
+## Session (`session`) — 1.6
+
+What a mod that plays with others asks of the game as a whole.
+
+| Function | Does |
+| --- | --- |
+| `title_continue() -> i32` | while the mod's title row holds the title (`TITLE_ENTRY`), the sandbox title leaves as its Continue does, to the world map; the title is given back at once. 0, `-2` not on the title |
+| `travel(world, area, entrance) -> i32` | goes to field area `area` of world `world` at `entrance` (the numbers `area_id` gives): a room of the same world as a warp, another world as a door to it (the field starts there), from the world map as a landing. Taken when the field or map can go (no menu, no area change, no landing menu); the last ask wins. 0, `-1` a bad number |
+| `travel_world_map() -> i32` | from a field to the world map, as a world point's World Map; 0 |
+| `debug_menu_allow(on)` | whether F3 opens the debug menu; an open one shuts when it is locked. Back to allowed when the mods stop |
+
+SDK: `session::title_continue()`, `session::travel(world, area, entrance)`,
+`session::travel_world_map()`, `session::allow_debug_menu(on)`.
+
+---
+
 ## Save (`save`) — 1.3
 
 The game's progress: munny, the item stock, Sora's ability slots, the Drive gauge and
@@ -838,7 +979,9 @@ Each of these would come with a later API version:
   its effects by id.
 - Sound formats other than .wav and .ogg: a mod decodes those in its own code and hands
   `sound_create` or `stream_push` the samples.
-- Party members' state and control; Drive forms, magic and commands by id.
+- Party members' actions and AI (the `party` group, 1.4, reads them and decides who
+  stands in the field); Drive forms, magic and
+  commands by id.
 - Menus and the camp of the mod's own (beyond its settings pages, `settings`); save
   files themselves (the progress in them is `save`).
 - A rebinding screen (a key option on a settings page, 1.3, sets one key).

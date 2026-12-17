@@ -374,6 +374,18 @@ pub fn hides_weapon() -> bool {
     HIDE_WEAPON.load(Ordering::Relaxed)
 }
 
+/// A code mod decides who stands in the field (`party_manage`, host API
+/// 1.4). [rewrite design: the original has no mods]
+static PARTY_MANAGED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_party_managed(on: bool) {
+    PARTY_MANAGED.store(on, Ordering::Relaxed);
+}
+
+pub fn party_managed() -> bool {
+    PARTY_MANAGED.load(Ordering::Relaxed)
+}
+
 /// The game is closing: each running mod's `kh2_stop`.
 pub fn stop() {
     with(|rt| rt.stop());
@@ -446,6 +458,15 @@ pub fn title_after_tick(released: &[usize]) {
     if gone || released.contains(&slot) {
         t.holder = None;
         t.released = Some(std::time::Instant::now());
+    }
+}
+
+/// The holder asked the title to leave as Continue does (host API 1.6
+/// `title_continue`): the title is given back to leave at once.
+pub fn release_title() {
+    if let Ok(mut t) = TITLE_ROW.lock() {
+        t.holder = None;
+        t.released = None;
     }
 }
 

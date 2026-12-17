@@ -168,6 +168,14 @@ pub fn on_skeleton(clip: &Clip, parents: &[i32], rest: &[Matrix]) -> io::Result<
         .map(|m| inverse(m).unwrap_or(IDENTITY))
         .collect();
     if driver.iter().all(Option::is_none) {
+        // A clip made on another skeleton whose joints carry a person's
+        // names (Mixamo's, Birth by Sleep's): put on the skeleton read as
+        // a person, part for part (`retarget`).
+        if let Some(moves) = crate::retarget::clip_moves(clip)
+            && let Some(body) = crate::retarget::find_body(parents, rest)
+        {
+            return crate::retarget::on_body(&moves, parents, rest, &body);
+        }
         return Err(io::Error::other(
             "no joint of the clip is named for a bone of the skeleton (bone_000, bone_001, ...)",
         ));

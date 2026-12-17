@@ -53,6 +53,7 @@ impl Fade {
 
     pub fn fade_in(&mut self, n: u32, white: bool) {
         self.white = white;
+        self.alpha = 0x80;
         self.state = State::InDelay;
         self.delay = 1;
         self.setup(n);

@@ -167,6 +167,9 @@ pub struct AreaRes {
     pub current: LoadedArea,
     /// The area before this one (unattended runs avoid going back).
     pub previous: Option<u8>,
+    /// The room before this one, world and area (a made scene that plays
+    /// only when the player comes from a room, `made_scenes`).
+    pub came_from: Option<(u8, u8)>,
     /// A jump requested by an exit: world, area, entrance.
     pub pending: Option<(u8, u8, u8)>,
     /// The area-change presentation in progress.
@@ -220,8 +223,8 @@ pub enum PlaceBanner {
 /// otherwise; the exe also asks for game mode 1 or 2 (DAT_140716750),
 /// taken here as met [I].
 pub fn place_banner(source: &AreaSource, world: u8, area: u8) -> Option<PlaceBanner> {
-    let picture = ::area::progress::WORLDS
-        .get(world as usize)
+    // (A made world's rooms too: its file code of this run names them.)
+    let picture = data::worlds::code(world)
         .map(|code| format!("map/us/{code}{area:02}.bar"))
         .and_then(|name| {
             let (found, probe) = source.find(&name)?;
@@ -727,6 +730,7 @@ pub fn transition_time(area: Option<Res<AreaRes>>, mut time: ResMut<Time<Virtual
 /// `area_transition`'s system parameters.
 #[derive(SystemParam)]
 pub struct AreaTransitionParams<'w, 's> {
+    camp: Option<Res<'w, super::camp_menu::CampRes>>,
     commands: Commands<'w, 's>,
     meshes: ResMut<'w, Assets<Mesh>>,
     materials: ResMut<'w, Assets<FogMaterial>>,
@@ -745,6 +749,7 @@ pub struct AreaTransitionParams<'w, 's> {
 /// FUN_140152680; the iris presentation is not drawn yet).
 pub fn area_transition(params: AreaTransitionParams) {
     let AreaTransitionParams {
+        camp,
         mut commands,
         mut meshes,
         mut materials,
@@ -763,8 +768,16 @@ pub fn area_transition(params: AreaTransitionParams) {
     let Some((world, number, entrance)) = area.pending else {
         return;
     };
-    // A door to another world starts a new program instead.
-    if game.world_signals.door_out.is_some() {
+    // At black the fixed field schedule is suspended. Dispatch the door
+    // here, exactly once, before attempting any local room replacement.
+    if let Some(place) = game.world_signals.door_out.take() {
+        area.pending = None;
+        if let Some(c) = camp {
+            game_save::jump_to_field(&mut game, &c, Some(&area), place);
+        } else {
+            area.transition = None;
+            game.event(serde_json::json!({"event":"area_error","error":"door has no camp"}));
+        }
         return;
     }
     // The screen stays black until the worker has decoded the area.
@@ -941,11 +954,15 @@ pub fn area_transition(params: AreaTransitionParams) {
         "entrance":entrance,"programs":next.programs,
         "jump_name":crate::dev_names::jump(world, number, next.programs[2]),"bg_mask":format!("{:#x}", next.state.setup.bg_mask),
         "spawn":position.to_array(),"yaw":yaw,
+        // The room's music pair, and which slots take a new track (the
+        // others go on playing).
+        "bgm":next.music.pair,"bgm_changed":[next.music.slots[0].is_some(), next.music.slots[1].is_some()],
         "save_points":next.save_points.iter().map(|(p, _)| p.to_array()).collect::<Vec<_>>(),
         "bob_models":next.bobs.models.len(),
         "bobs_unread":next.bobs.models.iter().filter(|m| m.is_none()).count(),
         "bob_levels":next.bobs.models.iter().flatten().map(|b| b.far.len() + 1).collect::<Vec<_>>()}));
     area.previous = Some(area.current.area);
+    area.came_from = Some((area.current.world, area.current.area));
     area.visited.insert((next.world, next.area));
     area.music = Some(std::mem::take(&mut next.music));
     area.banner = place_banner(&area.source, next.world, next.area);
@@ -1020,6 +1037,9 @@ pub fn area_transition(params: AreaTransitionParams) {
     // The old place's mission goes with it (FUN_1403a3460); the new place
     // loads its own (FUN_1403a3fa0), as a cup's next round does.
     game.mission = None;
+    // Its no-game-over status no longer scales damage.
+    enemy::world::set_no_gameover(false);
+    enemy::world::reset_prize_ratio();
     game.mission_state.mission_tried = false;
     game.mission_state.mission_cleared = false;
     game.mission_state.mission_failed = false;
@@ -1027,11 +1047,6 @@ pub fn area_transition(params: AreaTransitionParams) {
     game.fx_state.fx_clear_map.push(None);
     game.fx_state.map_fx_pending = true;
     game.fx_state.cleanups.push(cleanup::Scope::RoomChange);
-    // Its no-game-over status no longer scales damage.
-    enemy::world::set_no_gameover(false);
-    enemy::world::reset_prize_ratio();
-    // Its no-game-over status no longer scales damage.
-    enemy::world::set_no_gameover(false);
     party_room::room_loaded(&mut game);
     // FUN_140405630 with spawn reason 0: an object an area load builds while
     // Sora is in a form plays the arrival motion 0x35 and its elements.
@@ -1068,7 +1083,9 @@ pub fn area_transition(params: AreaTransitionParams) {
                     .as_ref()
                     .and_then(|h| h.iris.as_ref())
                     .map(|s| sprite_sequence::Player::new(&s.sequence, 0));
-                t.fade.fade_in(1, false);
+                // Keep the normal room iris, with the same black ramp as
+                // a landing instead of revealing the field in two ticks.
+                t.fade.fade_in(15, false);
             }
         }
     }

@@ -223,7 +223,9 @@ impl Journal {
                         item: t.item,
                     });
                 }
-            } else if made_chest(t) || t.kind == 0 && t.flag & 0xf7ff != 0 && (self.flag(t.flag) || all) {
+            } else if made_chest(t)
+                || t.kind == 0 && t.flag & 0xf7ff != 0 && (self.flag(t.flag) || all)
+            {
                 entries.push(Entry {
                     world: world as u8,
                     opened: t.opened != 0 && self.data.opened_bits.contains(&t.opened),

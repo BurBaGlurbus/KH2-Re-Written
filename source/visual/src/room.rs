@@ -907,6 +907,25 @@ pub fn map_sampler(wrap: [bool; 2]) -> ImageSampler {
     ImageSampler::Descriptor(sampler)
 }
 
+/// The sampler of a rewrite map's picture drawn texel by texel
+/// (`data::map_write::SHARP`): the nearest texel, repeated or clamped as
+/// the map's own sampler does.
+/// [rewrite design: the original smooths every map picture]
+pub fn sharp_sampler(wrap: [bool; 2]) -> ImageSampler {
+    let mode = |w: bool| {
+        if w {
+            ImageAddressMode::Repeat
+        } else {
+            ImageAddressMode::ClampToEdge
+        }
+    };
+    ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: mode(wrap[0]),
+        address_mode_v: mode(wrap[1]),
+        ..ImageSamplerDescriptor::nearest()
+    })
+}
+
 /// A map HD image with its mip levels (`levels`, full size first, as
 /// `mip_levels` gives them) on the exe's map sampler. The pixels live only
 /// on the GPU. An image longer than the device takes goes through
@@ -1413,6 +1432,7 @@ pub fn arena(half_size: f32, wall_height: f32, tile: f32) -> (LoadedRoom, ArenaM
             camera_collisions: Vec::new(),
             environment: None,
             light_floor: None,
+            point_lights: None,
         },
         ArenaMesh {
             positions,
@@ -1432,7 +1452,6 @@ pub fn draw_order(
     descriptors: &[(u16, u16, u16, i16, u16)],
     group: &[u8],
     isolated: &[u16],
-            point_lights: None,
 ) -> Vec<u32> {
     let key = |c: usize| {
         let (texture, f6, _, fa, fc) = descriptors[c];

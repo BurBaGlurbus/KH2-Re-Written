@@ -75,6 +75,8 @@
 !/source/visual/assets/kingdom-hearts-final-rewrite-logo.png
 !/source/visual/assets/title-art-sunset-crab.png
 !/docs/**/*.md
+# Standalone synthetic Rust tests accompanying the load and rendering review.
+!/docs/perf/load_examples.rs
 # The mod template (docs/mods.md): an authored mod.json and a generated logo;
 # and the mods folder's own note. Mods put in /mods/ stay out of Git.
 !/docs/mod-template/mod.json

@@ -33,7 +33,7 @@ pub struct MenuSources {
 pub struct HudSource {
     pub sheets: Vec<Sheet>,
     /// The sheet index of Donald's and Goofy's own face sequences.
-    pub friend_faces: [Option<usize>; 2],
+    pub friend_faces: [Option<usize>; 3],
     /// The field 2D archive's 'fiel' sheet: the lock-on reticle.
     pub field: Sheet,
     /// The field 2D archive's 'mapj' area-change iris (areas only).

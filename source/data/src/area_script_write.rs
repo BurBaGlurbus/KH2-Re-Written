@@ -473,8 +473,10 @@ pub fn patch(old: &[u8], programs: &[(i16, Vec<u8>)]) -> io::Result<Vec<u8>> {
 /// after, whichever program the story picks). An entry with no programs
 /// stays as it is.
 pub fn append(old: &[u8], text: &str) -> io::Result<Vec<u8>> {
-    let mut programs = compile(&format!("Program 0
-{text}"))?;
+    let mut programs = compile(&format!(
+        "Program 0
+{text}"
+    ))?;
     let Some((_, more)) = programs.pop() else {
         return Ok(old.to_vec());
     };

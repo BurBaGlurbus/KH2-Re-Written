@@ -479,13 +479,17 @@ pub fn journal_world(game_world: u8) -> i8 {
 pub const MADE_WORLD: i8 = 0x20;
 
 fn made_world(game_world: u8) -> i8 {
-    i8::try_from(i32::from(MADE_WORLD) + i32::from(game_world) - i32::from(crate::worlds::GAME_COUNT))
-        .unwrap_or(-1)
+    i8::try_from(
+        i32::from(MADE_WORLD) + i32::from(game_world) - i32::from(crate::worlds::GAME_COUNT),
+    )
+    .unwrap_or(-1)
 }
 
 /// The game world of a made world's journal world.
 pub fn game_world_of_made(journal_world: i32) -> Option<u8> {
-    let k = journal_world.checked_sub(i32::from(MADE_WORLD)).filter(|k| *k >= 0)?;
+    let k = journal_world
+        .checked_sub(i32::from(MADE_WORLD))
+        .filter(|k| *k >= 0)?;
     let world = u8::try_from(k + i32::from(crate::worlds::GAME_COUNT)).ok()?;
     crate::worlds::is_made(world).then_some(world)
 }

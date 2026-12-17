@@ -185,7 +185,13 @@ fn raw(b: &[u8], asset: i32, whole: bool) -> Found {
     let (mut four_bit, mut eight_bit) = (0, 0);
     let mut bases = Vec::new();
     for p in 0..gs_infos {
-        let key = usize::from(bytes_at::<1>(b, offset_data + p)?[0]);
+        // (Two bytes a texture in a rewrite map with more pictures than a
+        // byte names: `map_write::WIDE_PICTURES`.)
+        let key = if i64::from(texture_infos) > crate::map_write::WIDE_PICTURES as i64 {
+            usize::from(u16::from_le_bytes(bytes_at::<2>(b, offset_data + p * 2)?))
+        } else {
+            usize::from(bytes_at::<1>(b, offset_data + p)?[0])
+        };
         // (A key with no transfer stops OpenKH's patch.)
         let mut place = asset.wrapping_add(*pictures.get(key)?).wrapping_add(INSIDE);
         if psm(p)? == 20 {

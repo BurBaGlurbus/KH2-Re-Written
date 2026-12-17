@@ -285,7 +285,12 @@ impl WorldState {
     pub fn record(&self, world: u8) -> Option<&WorldRecord> {
         // A made world is open from the start: no story flag closes it
         // [rewrite design].
-        static OPEN: WorldRecord = WorldRecord { state: 2, landing_set: 0, value: 0, flags: 0 };
+        static OPEN: WorldRecord = WorldRecord {
+            state: 2,
+            landing_set: 0,
+            value: 0,
+            flags: 0,
+        };
         self.records
             .get(world as usize)
             .or_else(|| data::worlds::is_made(world).then_some(&OPEN))

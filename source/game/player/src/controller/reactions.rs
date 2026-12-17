@@ -410,6 +410,8 @@ impl Player {
             let state = ptya::State {
                 abilities: &self.abilities,
                 blocked: &self.blocked_records,
+                sequences: &self.sequences,
+                history: &self.combo_records,
                 airborne: true,
                 mp_charging: self.mp_charging,
                 combo_window: false,

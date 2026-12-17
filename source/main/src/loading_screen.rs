@@ -211,6 +211,7 @@ fn spawn(mut commands: Commands) {
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn present(
+    frame: Res<visual::overlay::Ui2dFrame>,
     mut commands: Commands,
     mut shot: Local<bool>,
     host: Option<Res<crate::host::HostView>>,
@@ -289,16 +290,15 @@ fn present(
         }
     }
     if let Ok((mut sprite, mut visibility)) = fades.single_mut() {
-        let black = if loading {
-            0.
-        } else if HELD.load(Ordering::Relaxed) {
+        sprite.custom_size = Some(Vec2::new(frame.view_width() + 2., HEIGHT + 2.));
+        let black = if held {
             1.
         } else {
             screen.arrival.map_or(0., arrival_alpha).max(leaving())
         };
         // A part's first frames are slow (its pipelines build): the fade
         // advances two frames at most per frame drawn, so it is seen whole.
-        if let Some(a) = screen.arrival.as_mut() {
+        if !held && let Some(a) = screen.arrival.as_mut() {
             *a += frames.min(2.);
             if *a > ARRIVAL_HOLD + ARRIVAL_RAMP {
                 screen.arrival = None;

@@ -94,6 +94,8 @@ impl Player {
         let state = ptya::State {
             abilities: &self.abilities,
             blocked: &self.blocked_records,
+            sequences: &self.sequences,
+            history: &self.combo_records,
             airborne: self.in_air(),
             mp_charging: self.mp_charging,
             combo_window: Clip::within(&clip.combo_windows, frame),
@@ -160,6 +162,14 @@ impl Player {
         if record.jump > 0. && !airborne {
             self.combo = ptya::Combo { step: 1, finish: 1 };
         }
+        // [rewrite design] The records of the combo under way, which
+        // created attacks' sequences ask about.
+        if self.combo.step <= 1 {
+            self.combo_records.clear();
+        }
+        if self.combo_records.len() < 100 {
+            self.combo_records.push(record.id);
+        }
         self.arm();
         self.pending_jump = None;
         let action = if airborne || record.leaves_ground() {
@@ -186,6 +196,8 @@ impl Player {
         let state = ptya::State {
             abilities: &self.abilities,
             blocked: &self.blocked_records,
+            sequences: &self.sequences,
+            history: &self.combo_records,
             airborne: self.in_air(),
             mp_charging: self.mp_charging,
             combo_window: Clip::within(&clip.combo_windows, frame),
@@ -263,6 +275,8 @@ impl Player {
         let state = ptya::State {
             abilities: &self.abilities,
             blocked: &self.blocked_records,
+            sequences: &self.sequences,
+            history: &self.combo_records,
             airborne: self.in_air(),
             mp_charging: self.mp_charging,
             combo_window: Clip::within(&clip.combo_windows, frame),
@@ -408,6 +422,8 @@ impl Player {
         let state = ptya::State {
             abilities: &self.abilities,
             blocked: &self.blocked_records,
+            sequences: &self.sequences,
+            history: &self.combo_records,
             airborne: self.in_air(),
             mp_charging: self.mp_charging,
             combo_window: Clip::within(&clip.combo_windows, frame),

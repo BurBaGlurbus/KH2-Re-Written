@@ -4,7 +4,9 @@
 //!
 //! cargo run -p data --release --example raw_record_check --locked -- <raw file>
 fn main() {
-    let path = std::env::args().nth(1).expect("usage: raw_record_check <raw file>");
+    let path = std::env::args()
+        .nth(1)
+        .expect("usage: raw_record_check <raw file>");
     let bytes = std::fs::read(&path).expect("read the raw file");
     match data::mod_files::decode_record(&bytes, 512 << 20) {
         Ok((file, pictures)) => {

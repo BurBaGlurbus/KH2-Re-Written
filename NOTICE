@@ -128,6 +128,15 @@ same pin, retaining distinct raw offset records after the first table slot.
 Header-overlapping records are exposed explicitly. Character mappings, units
 and runtime movement rules are not inferred from these records.
 
+The map writer (data/src/map_write.rs) and the map recipe builder
+(creator/src/map.rs) follow OpenKH at commit
+2fc6c2c4a9783a7ab0124e2a82cd71fcbae4404b (Apache-2.0): OpenKh.Command.MapGen
+(MapBuilder.cs, MapVifPacketBuilder.cs, FlattenCollisionBuilder.cs,
+DoctDummyBuilder.cs, MapGenConfig.cs and its mapdef.yml choices), and
+OpenKh.Kh2 ModelBackground.cs, ModelTexture.cs, Coct.cs, Doct.cs and
+BobDescriptor.cs. The code is written anew in Rust; the collision is cut into
+meshes of its own and the textures are quantized by median cut.
+
 OpenKH - Open Kingdom Hearts Research and Development
 Copyright 2019-2022 OpenKH Team and Contributors
 

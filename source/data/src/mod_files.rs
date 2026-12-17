@@ -241,6 +241,10 @@ pub enum Change {
         area: u8,
         room: std::sync::Arc<crate::made_story::Room>,
     },
+    /// Mythril Studio's Mission kind (`mission_write`): it is a mission file;
+    /// this JSON's `mission` block written into its record. A mission file
+    /// the game does not have starts as a copy of the block's `base`.
+    Mission(Source),
     /// `imgd`, `imgz`, `fac`: pictures made from the mod's PNG (or IMGD)
     /// files (`imgd_write`).
     Pictures(PictureMethod, Vec<PictureSource>),
@@ -421,6 +425,26 @@ pub fn apply_change(old: &[u8], change: &Change, limit: u64) -> std::io::Result<
                 .map_err(|e| std::io::Error::new(e.kind(), format!("{name}: {e}")))
         }
         Change::MadeStory { .. } => Ok(old.to_vec()),
+        Change::Mission(text) => {
+            let name = text.describe();
+            let invalid = |m: String| std::io::Error::new(std::io::ErrorKind::InvalidData, m);
+            let v: serde_json::Value = serde_json::from_slice(&text.read(limit)?)
+                .map_err(|e| invalid(format!("{name}: {e}")))?;
+            let base;
+            let file = if old.is_empty() {
+                let from =
+                    crate::mission_write::base(&v).map_err(|e| invalid(format!("{name}: {e}")))?;
+                base = crate::probe_source::read_installed(
+                    &format!("msn/us/{from}.bar"),
+                    u32::try_from(limit).unwrap_or(u32::MAX),
+                )?;
+                base.as_slice()
+            } else {
+                old
+            };
+            crate::mission_write::patch_file(file, &v)
+                .map_err(|e| std::io::Error::new(e.kind(), format!("{name}: {e}")))
+        }
     }
 }
 

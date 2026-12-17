@@ -1205,6 +1205,21 @@ impl DriveRt {
     /// and captures is built or on its way. `set_outfit` takes it.
     pub fn prefetch(&mut self, outfit: Option<u32>) {
         let w = self.weapons_for(0);
+        self.prefetch_base(outfit, w);
+    }
+
+    /// Start decoding on equip, while the menu is still open. Only a
+    /// matching base kit can be reused when the change is committed.
+    pub fn prefetch_equipped(&mut self, main: u16) {
+        if main == self.main_weapon || self.shown != 0 || crate::keyblade_model::held().is_some() {
+            return;
+        }
+        let mut w = self.weapons_for(0);
+        w.main = main;
+        self.prefetch_base(self.outfit, w);
+    }
+
+    fn prefetch_base(&mut self, outfit: Option<u32>, w: Weapons) {
         let weapons = (w.main, w.sub);
         if self.prefetch.as_ref().is_some_and(|p| {
             p.outfit == outfit && p.weapons == weapons && p.generation == self.kit_generation
@@ -1556,8 +1571,15 @@ impl DriveRt {
     /// background and swapped in when ready (the weapon-change list,
     /// FUN_14036afa0 / FUN_14036b210, replaces the weapon objects).
     pub fn keyblades_changed(&mut self, main: u16) {
+        let changed = self.main_weapon != main;
+        self.main_weapon = main;
+        let ahead = if changed && crate::keyblade_model::held().is_none() {
+            self.take_prefetch(self.outfit)
+        } else {
+            None
+        };
         crate::keyblade_model::hold(None);
-        self.rebuild_shown(main, None);
+        self.rebuild_shown(main, ahead);
     }
 
     /// [Rewrite debug] Sora's hand holds weapon model `model` in place of
@@ -2263,8 +2285,18 @@ pub fn rebuild_weapons(game: &mut Game) {
                 if let Some(d) = game.drive.as_mut() {
                     d.reweapon = None;
                 }
+                let drawn = game.sora.player.weapon;
+                let same_body = game
+                    .drive
+                    .as_ref()
+                    .is_some_and(|d| d.shown == form && !d.outfit_pending);
                 match swap_kit(game, form) {
                     Ok(()) => {
+                        // Rebuilding the current kit keeps the hand's pose.
+                        // A real form or outfit change starts hidden as usual.
+                        if same_body {
+                            game.sora.player.weapon = drawn;
+                        }
                         // The old kit swapped out is stale: not kept.
                         if let Some(d) = game.drive.as_mut() {
                             d.stash.remove(&form);

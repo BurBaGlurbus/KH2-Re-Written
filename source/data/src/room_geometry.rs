@@ -63,8 +63,10 @@ fn list(bytes: &[u8], offset: usize) -> io::Result<Vec<u16>> {
     Err(invalid("unterminated map group list"))
 }
 pub fn read(bytes: &[u8]) -> io::Result<RoomModel> {
-    if bytes.len() > 32 * 1024 * 1024 {
-        return Err(invalid("map model exceeds 32 MiB"));
+    // (The rewrite's own maps hold up to 65534 chunks and a whole map
+    // made from another game's room; the game's own stay under 4096.)
+    if bytes.len() > 256 * 1024 * 1024 {
+        return Err(invalid("map model exceeds 256 MiB"));
     }
     let bytes = bytes
         .get(0x90..)
@@ -74,8 +76,8 @@ pub fn read(bytes: &[u8]) -> io::Result<RoomModel> {
         return Err(invalid("unsupported map model type or linked model"));
     }
     let count = (header[4] & 0xffff) as usize;
-    if count > 4096 {
-        return Err(invalid("map exceeds 4096 chunks"));
+    if count > 0xfffe {
+        return Err(invalid("map exceeds 65534 chunks"));
     }
     span(bytes, 32, count * 16)?;
     let group_table = header[6] as usize;
@@ -91,7 +93,7 @@ pub fn read(bytes: &[u8]) -> io::Result<RoomModel> {
     for entry in span(bytes, group_table, group_bytes)?.as_chunks::<4>().0 {
         let group = list(bytes, u32::from_le_bytes(*entry) as usize)?;
         group_items += group.len();
-        if group_items > 262144 {
+        if group_items > 1 << 20 {
             return Err(invalid("map groups exceed bounded total"));
         }
         rendering_groups.push(group);
@@ -167,7 +169,7 @@ pub fn read(bytes: &[u8]) -> io::Result<RoomModel> {
             }
             total_vertices += data.strips.len();
             total_indices += indices.len() - previous_indices;
-            if total_vertices > 2_000_000 || total_indices > 12_000_000 || packets.len() >= 4096 {
+            if total_vertices > 8_000_000 || total_indices > 48_000_000 || packets.len() >= 4096 {
                 return Err(invalid("map geometry limits exceeded"));
             }
             packets.push(RoomPacket {

@@ -10,8 +10,10 @@ mod fx;
 mod landing;
 mod layout;
 mod load;
+pub mod made;
 mod musical;
 mod pacing;
+pub mod replay;
 mod root_motion;
 pub(crate) mod screen;
 mod slope_tilt;
@@ -116,10 +118,11 @@ fn room_objects(event: Res<Event>, mut roots: Query<&mut Visibility, With<RoomOb
     }
 }
 
+#[derive(Clone)]
 struct ActorRuntime {
     id: i16,
     name: String,
-    model: InspectionModel,
+    model: Arc<InspectionModel>,
     motions: HashMap<String, Arc<InterpolatedMotion>>,
     /// Each motion's texture animation ranges (`load::Loaded::texture_ranges`).
     texture_ranges: HashMap<String, Vec<load::TextureRange>>,
@@ -260,7 +263,8 @@ fn foot_on_ground(
 /// An event object's placement at `frame`: the script's position and turn
 /// with its moves, and where the map collision left it.
 fn actor_placement(
-    event: &Event,
+    timeline: &Timeline,
+    id: i16,
     grounds: &collide::Grounds,
     index: usize,
     state: &event::timeline::ActorFrame<'_>,
@@ -269,10 +273,9 @@ fn actor_placement(
     Option<event::timeline::Placement>,
     event::actor_motion::Pose,
 ) {
-    let actor = &event.actors[index];
     // Moves (0x47), paths (0x1F), turns (0x29), scale and mirroring
     // (0x28, 0x3A) between the placements (event::actor_motion).
-    let moved = event.timeline.motion.pose(actor.id, frame);
+    let moved = timeline.motion.pose(id, frame);
     let placement = match (state.placement, moved.position) {
         (Some(mut p), _) => {
             if let Some(position) = moved.position {
@@ -299,6 +302,262 @@ fn actor_placement(
         p
     });
     (placement, moved)
+}
+
+/// An event object as the presenter draws it at an event frame
+/// (`show_actor`).
+struct Shown {
+    /// Each vertex and each bone's matrix, in model space.
+    positions: Vec<[f32; 3]>,
+    bones: Vec<Mat4>,
+    /// Its root in the scene (before an attachment moves it).
+    transform: Transform,
+    /// SeqAlpha (0x0E), 0..=1.
+    alpha: f32,
+    /// SeqPart's visible mesh groups, where a list applies.
+    groups: Option<Vec<i16>>,
+    /// For the test logs: the look bone, its weight and its Y axis before
+    /// and after the look; the feet put on the ground while SeqIk stands
+    /// the object; the slope's pitch and its turn, in degrees.
+    looked: Option<(usize, f32, [f32; 4], [f32; 4])>,
+    feet_placed: Option<u32>,
+    tilted: Option<(f32, f32)>,
+}
+
+/// What `show_actor` found.
+enum Showing {
+    /// The object is away, or has no motion to show.
+    Hidden,
+    /// Its pose could not be sampled: it stays as it was last drawn.
+    Kept,
+    Shown(Box<Shown>),
+}
+
+/// Actor `index` at event frame `frame`, as the event player draws it: its
+/// record's motion (or a landing's), the look, the feet on the ground, the
+/// blend from the record before, its part list, and where it stands.
+fn show_actor(
+    timeline: &Timeline,
+    actors: &[ActorRuntime],
+    grounds: &collide::Grounds,
+    index: usize,
+    frame: f32,
+) -> Showing {
+    let actor = &actors[index];
+    let Some(state) = timeline.actor_at(actor.id, frame) else {
+        return Showing::Hidden;
+    };
+    // After a landing the set's motions 5 and 0 play until the next
+    // record (`landing`).
+    // The record's own motion plays (not a landing's): its loop and
+    // its blend lead-in apply.
+    let mut record_motion = false;
+    let (motion, motion_frame) = match actor
+        .landing
+        .as_ref()
+        .and_then(|l| landing::playing(l, grounds.landed(index), state.animation.start, frame))
+    {
+        Some((m, start, t, _)) => (m, start + t),
+        None => {
+            let Some(motion) = actor.motions.get(&state.animation.name) else {
+                return Showing::Hidden;
+            };
+            record_motion = true;
+            (&**motion, state.animation.motion_frame(state.elapsed))
+        }
+    };
+    // The motion free-runs from the record's frame at 30 motion
+    // frames per second; past its end it jumps to FrameReturn (equal
+    // to the end holds the last pose, earlier loops) [core-spec].
+    let sample = motion_sample(motion, motion_frame);
+    // Look-at (0x36): the look bone turns in the anb evaluator's per-bone
+    // pass, before skinning (FUN_1401d3b80; `event::look_at`).
+    let look = actor.look_bone.filter(|_| !*NO_LOOK_AT).and_then(|bone| {
+        Some((
+            bone,
+            event::look_at::look(&timeline.other, actor.id, frame)?,
+        ))
+    });
+    // The look bone's Y axis before and after the look (test log).
+    let mut turned = None;
+    // Where the object stands, for its feet and for its drawing.
+    let (placement, moved) = actor_placement(timeline, actor.id, grounds, index, &state, frame);
+    // SeqIk (0x1C): the leg chains' targets go onto the map (the turn
+    // is the script's; the slope's tilt comes after the pose).
+    let standing = placement
+        .filter(|_| !*NO_FOOT_IK && !actor.feet.is_empty() && foot_ik_on(&actor.foot_ik, frame));
+    let placed_feet = std::cell::Cell::new(0u32);
+    let place = |foot: &data::motion_eval::Foot, target: [f32; 3], shin: f32| {
+        let p = standing?;
+        let at = frame::actor_transform(p.position, p.rotation, Vec3::from_array(moved.scale));
+        let on = foot_on_ground(&at, grounds.world.as_ref()?, foot, target, shin)?;
+        placed_feet.set(placed_feet.get() + 1);
+        Some(on)
+    };
+    let ground = standing.map(|_| data::motion_eval::Ground {
+        feet: &actor.feet,
+        place: &place,
+    });
+    let Ok((pose, evaluated)) = actor.model.skinning.sample_evaluated_on(
+        motion,
+        sample,
+        ground.as_ref(),
+        |matrices, parents| {
+            if let Some((bone, (dir, w))) = look {
+                let before = matrices.get(bone).map(|m| m[1]);
+                data::model_pose::apply_look_direction(matrices, parents, bone, dir, w);
+                turned = before.zip(matrices.get(bone).map(|m| m[1]));
+            }
+        },
+    ) else {
+        return Showing::Kept;
+    };
+    // SeqPlayAnimation's blend: the pose the record replaced leads into
+    // its motion (`event::timeline::Animation::blend_weight`), joint by
+    // joint as a motion switch blends (FUN_1401c3a30) [I: the chains
+    // are not solved again].
+    let lead_in = record_motion
+        .then(|| state.animation.blend_weight(state.elapsed))
+        .flatten()
+        .and_then(|weight| {
+            let before = timeline.animation_before(actor.id, state.animation)?;
+            let from_motion = actor.motions.get(&before.name)?;
+            let at = before.motion_frame((state.animation.start - before.start) as f32);
+            let skinning = &actor.model.skinning;
+            let (_, from) = skinning
+                .sample_evaluated(from_motion, motion_sample(from_motion, at))
+                .ok()?;
+            let n = skinning.bones.len();
+            if n == 0 || from.joints.len() < n || evaluated.joints.len() < n {
+                return None;
+            }
+            let parents: Vec<i32> = skinning.bones.iter().map(|b| b.header_i32[1]).collect();
+            let mut matrices: Vec<_> = data::motion_eval::blend_poses(
+                &parents,
+                &from.joints[..n],
+                &evaluated.joints[..n],
+                weight,
+            )
+            .iter()
+            .map(|w| w.matrix())
+            .collect();
+            if let Some((bone, (dir, w))) = look {
+                data::model_pose::apply_look_direction(&mut matrices, &parents, bone, dir, w);
+            }
+            skinning.pose_from_look_matrices(matrices).ok()
+        });
+    let pose = lead_in.unwrap_or(pose);
+    let bones: Vec<Mat4> = pose
+        .matrix_bits
+        .iter()
+        .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
+        .collect();
+    let positions = pose
+        .position_bits
+        .iter()
+        .map(|p| p.map(f32::from_bits))
+        .collect();
+    // A part list names the VISIBLE mesh groups (bits 6..10 of the mesh
+    // descriptor); every other group is hidden (screen-spec 4).
+    let groups = timeline
+        .actors
+        .iter()
+        .find(|a| a.id == actor.id)
+        .and_then(|a| a.parts.iter().rev().find(|(at, _)| *at as f32 <= frame))
+        .map(|(_, list)| list.iter().copied().take_while(|&g| g >= 0).collect());
+    let mut transform = Transform::default();
+    let mut tilted = None;
+    if let Some(p) = placement {
+        // The y-down script position and turn in the field's scene
+        // frame (cutscene::frame), as the exe's object matrix has them.
+        transform = frame::actor_transform(p.position, p.rotation, Vec3::from_array(moved.scale));
+        // FUN_1403ccb90 → FUN_1403cd220: on the map, in the ground
+        // action, the turn follows the floor under the 2nd and 3rd body.
+        if let (Some(pair), Some(world)) = (actor.tilt.as_ref(), grounds.world.as_ref())
+            && grounds.on_ground(index)
+            && let Some(q) = slope_tilt::tilt(
+                pair,
+                &transform,
+                |i| bones.get(i).copied(),
+                |a, c| world.segment(a, c, collide::EVENT_CLASS).map(|h| h.0),
+            )
+        {
+            tilted = Some((
+                (q * Vec3::Z).y.asin().to_degrees(),
+                transform.rotation.angle_between(q).to_degrees(),
+            ));
+            transform.rotation = q;
+        }
+    }
+    Showing::Shown(Box::new(Shown {
+        positions,
+        bones,
+        transform,
+        alpha: moved.alpha,
+        groups,
+        looked: look
+            .zip(turned)
+            .map(|((bone, (_, w)), (before, after))| (bone, w, before, after)),
+        feet_placed: standing.map(|_| placed_feet.get()),
+        tilted,
+    }))
+}
+
+/// AttachEffect type 1 (FUN_1402d07d0 -> FUN_1403d9fe0): the child's
+/// origin sits at the parent's bone; its own motion animates from there.
+/// The root of actor `child` under its latest attachment at `frame`, from
+/// the posed actors' bones and roots (by actor index); None: not attached,
+/// or its parent is not posed.
+fn attached_root(
+    timeline: &Timeline,
+    actors: &[ActorRuntime],
+    child: i16,
+    frame: f32,
+    bones: &HashMap<usize, Vec<Mat4>>,
+    placed: &HashMap<usize, Transform>,
+) -> Option<Transform> {
+    let att = timeline
+        .attachments
+        .iter()
+        .rev()
+        .find(|a| a.child == child && a.frame as f32 <= frame)?;
+    let parent = actors.iter().position(|a| a.id == att.parent)?;
+    let m = bones.get(&parent)?.get(att.bone as usize)?;
+    let base = placed.get(&parent)?;
+    // FUN_1401a7af0 reads the parent's bone matrix and negates its
+    // y and z columns (DAT_140623c48 = -1.0), and the child's own
+    // vertices are converted the same way before its local matrix
+    // (FUN_1403ccb90: identity here, local position +0x670 zeroed by
+    // FUN_1403d9fe0). The two conversions cancel in the space these
+    // poses are drawn in, so the child sits at  v * M_child * M_bone.
+    // Checked against the PS2 evaluator's matrices for tt19 event
+    // 613 (T361): with a flip left in, Roxas's keychains stood up or
+    // out sideways; without it they hang. Matrices are row-vector
+    // words, hence the product order for the column-major Mat4.
+    Some(*base * Transform::from_matrix(*m))
+}
+
+/// The event camera in the scene at `frame` and its field of view
+/// (radians), before any shake: its keys (cutscene::frame), and while
+/// SeqFollowPlayer (0x4A) runs, FUN_1402d3590 puts the camera's eye and
+/// target through the player object's matrix (+0x40), so the shot rides
+/// with the ship or vehicle. `placed` is the posed actors' roots by index.
+fn camera_at(
+    timeline: &Timeline,
+    actors: &[ActorRuntime],
+    placed: &HashMap<usize, Transform>,
+    frame: f32,
+) -> Option<(Transform, f32)> {
+    let (mut transform, fov) = fx::camera_pose(timeline, frame)?;
+    if timeline.follows_player(frame)
+        && let Some(id) = timeline.followed_actor()
+        && let Some(i) = actors.iter().position(|a| a.id == id)
+        && let Some(m) = placed.get(&i)
+    {
+        transform.translation = m.rotation * transform.translation + m.translation;
+        transform.rotation = m.rotation * transform.rotation;
+    }
+    Some((transform, fov))
 }
 
 #[derive(Resource)]
@@ -1179,6 +1438,18 @@ fn setup(
         overlay.font.size,
         overlay.font.texel_scale as f32,
     ));
+    // The balloons draw the event font with program 5, the field talk
+    // window's look (no black edge).
+    if balloons.sheet.is_some() {
+        let mut rgba = overlay.font.rgba.clone();
+        visual::dialogue::event_font_rgba(&mut rgba);
+        balloons.event_font = Some(frame.add_sheet(
+            &mut images,
+            rgba,
+            overlay.font.size,
+            overlay.font.texel_scale as f32,
+        ));
+    }
     overlay.white_sheet = Some(frame.add_sheet(&mut images, vec![255; 4], [1, 1], 1.));
     commands.spawn((
         Camera {
@@ -1438,18 +1709,6 @@ fn tick(
         {
             *ambient_state = AmbientState::FadedOut;
             if let Some(out) = output.as_ref()
-    // The balloons draw the event font with program 5, the field talk
-    // window's look (no black edge).
-    if balloons.sheet.is_some() {
-        let mut rgba = overlay.font.rgba.clone();
-        visual::dialogue::event_font_rgba(&mut rgba);
-        balloons.event_font = Some(frame.add_sheet(
-            &mut images,
-            rgba,
-            overlay.font.size,
-            overlay.font.texel_scale as f32,
-        ));
-    }
                 && let Ok(mut mixer) = out.mixer.lock()
             {
                 mixer.fade(AMBIENT_KEY, 0., 2., audio::FadeEnd::Stop);
@@ -1688,238 +1947,77 @@ fn present(
     let mut alphas: HashMap<usize, f32> = HashMap::new();
     for (root, mut transform, mut visibility) in &mut roots {
         let actor = &event.actors[root.0];
-        let Some(state) = event.timeline.actor_at(actor.id, frame) else {
-            *visibility = Visibility::Hidden;
-            continue;
-        };
-        // After a landing the set's motions 5 and 0 play until the next
-        // record (`landing`).
-        // The record's own motion plays (not a landing's): its loop and
-        // its blend lead-in apply.
-        let mut record_motion = false;
-        let (motion, motion_frame) =
-            match actor.landing.as_ref().and_then(|l| {
-                landing::playing(l, grounds.landed(root.0), state.animation.start, frame)
-            }) {
-                Some((m, start, t, _)) => (m, start + t),
-                None => {
-                    let Some(motion) = actor.motions.get(&state.animation.name) else {
-                        *visibility = Visibility::Hidden;
-                        continue;
-                    };
-                    record_motion = true;
-                    (&**motion, state.animation.motion_frame(state.elapsed))
-                }
-            };
-        // The motion free-runs from the record's frame at 30 motion
-        // frames per second; past its end it jumps to FrameReturn (equal
-        // to the end holds the last pose, earlier loops) [core-spec].
-        let sample = motion_sample(motion, motion_frame);
-        // Look-at (0x36): the look bone turns in the anb evaluator's per-bone
-        // pass, before skinning (FUN_1401d3b80; `event::look_at`).
-        let look = actor.look_bone.filter(|_| !*NO_LOOK_AT).and_then(|bone| {
-            Some((
-                bone,
-                event::look_at::look(&event.timeline.other, actor.id, frame)?,
-            ))
-        });
-        // The look bone's Y axis before and after the look (test log).
-        let mut turned = None;
-        // Where the object stands, for its feet and for its drawing.
-        let (placement, moved) = actor_placement(&event, &grounds, root.0, &state, frame);
-        // SeqIk (0x1C): the leg chains' targets go onto the map (the turn
-        // is the script's; the slope's tilt comes after the pose).
-        let standing = placement.filter(|_| {
-            !*NO_FOOT_IK && !actor.feet.is_empty() && foot_ik_on(&actor.foot_ik, frame)
-        });
-        let placed_feet = std::cell::Cell::new(0u32);
-        let place = |foot: &data::motion_eval::Foot, target: [f32; 3], shin: f32| {
-            let p = standing?;
-            let at = frame::actor_transform(p.position, p.rotation, Vec3::from_array(moved.scale));
-            let on = foot_on_ground(&at, grounds.world.as_ref()?, foot, target, shin)?;
-            placed_feet.set(placed_feet.get() + 1);
-            Some(on)
-        };
-        let ground = standing.map(|_| data::motion_eval::Ground {
-            feet: &actor.feet,
-            place: &place,
-        });
-        let Ok((pose, evaluated)) = actor.model.skinning.sample_evaluated_on(
-            motion,
-            sample,
-            ground.as_ref(),
-            |matrices, parents| {
-                if let Some((bone, (dir, w))) = look {
-                    let before = matrices.get(bone).map(|m| m[1]);
-                    data::model_pose::apply_look_direction(matrices, parents, bone, dir, w);
-                    turned = before.zip(matrices.get(bone).map(|m| m[1]));
-                }
-            },
-        ) else {
-            continue;
-        };
-        if standing.is_some() {
-            let whole = frame.floor() as i32;
-            if whole % LOOK_LOG_EVERY == 0 && look_logged.insert((actor.id + 4000, whole)) {
-                eprintln!(
-                    "{}",
-                    serde_json::json!({"event":"event_feet","actor":actor.id,"frame":whole,
-                        "feet":actor.feet.len(),"on_ground":placed_feet.get()})
-                );
+        let shown = match show_actor(&event.timeline, &event.actors, &grounds, root.0, frame) {
+            Showing::Hidden => {
+                *visibility = Visibility::Hidden;
+                continue;
             }
-        }
-        // SeqPlayAnimation's blend: the pose the record replaced leads into
-        // its motion (`event::timeline::Animation::blend_weight`), joint by
-        // joint as a motion switch blends (FUN_1401c3a30) [I: the chains
-        // are not solved again].
-        let lead_in = record_motion
-            .then(|| state.animation.blend_weight(state.elapsed))
-            .flatten()
-            .and_then(|weight| {
-                let before = event.timeline.animation_before(actor.id, state.animation)?;
-                let from_motion = actor.motions.get(&before.name)?;
-                let at = before.motion_frame((state.animation.start - before.start) as f32);
-                let skinning = &actor.model.skinning;
-                let (_, from) = skinning
-                    .sample_evaluated(from_motion, motion_sample(from_motion, at))
-                    .ok()?;
-                let n = skinning.bones.len();
-                if n == 0 || from.joints.len() < n || evaluated.joints.len() < n {
-                    return None;
-                }
-                let parents: Vec<i32> = skinning.bones.iter().map(|b| b.header_i32[1]).collect();
-                let mut matrices: Vec<_> = data::motion_eval::blend_poses(
-                    &parents,
-                    &from.joints[..n],
-                    &evaluated.joints[..n],
-                    weight,
-                )
-                .iter()
-                .map(|w| w.matrix())
-                .collect();
-                if let Some((bone, (dir, w))) = look {
-                    data::model_pose::apply_look_direction(&mut matrices, &parents, bone, dir, w);
-                }
-                skinning.pose_from_look_matrices(matrices).ok()
-            });
-        let pose = lead_in.unwrap_or(pose);
-        if let (Some((bone, (_, w))), Some((before, after))) = (look, turned) {
-            let whole = frame.floor() as i32;
-            if whole % LOOK_LOG_EVERY == 0 && look_logged.insert((actor.id, whole)) {
-                let unit = |v: [f32; 4]| Vec3::new(v[0], v[1], v[2]).normalize_or_zero();
-                let degrees = unit(before)
-                    .dot(unit(after))
-                    .clamp(-1., 1.)
-                    .acos()
-                    .to_degrees();
-                eprintln!(
-                    "{}",
-                    serde_json::json!({"event":"look_at","actor":actor.id,"frame":whole,
-                        "bone":bone,"weight":w,"turn_degrees":degrees})
-                );
-            }
-        }
-        bones.insert(
-            root.0,
-            pose.matrix_bits
-                .iter()
-                .map(|m| Mat4::from_cols_array(&m.map(f32::from_bits)))
-                .collect(),
-        );
-        poses.insert(
-            root.0,
-            pose.position_bits
-                .iter()
-                .map(|p| p.map(f32::from_bits))
-                .collect(),
-        );
-        let listed = event
-            .timeline
-            .actors
-            .iter()
-            .find(|a| a.id == actor.id)
-            .and_then(|a| a.parts.iter().rev().find(|(at, _)| *at as f32 <= frame))
-            .map(|(_, list)| list.as_slice());
-        // A part list names the VISIBLE mesh groups (bits 6..10 of the mesh
-        // descriptor); every other group is hidden (screen-spec 4).
-        if let Some(list) = listed {
-            visible_groups.insert(
-                root.0,
-                list.iter().copied().take_while(|&g| g >= 0).collect(),
+            Showing::Kept => continue,
+            Showing::Shown(shown) => *shown,
+        };
+        let whole = frame.floor() as i32;
+        if let Some(on_ground) = shown.feet_placed
+            && whole % LOOK_LOG_EVERY == 0
+            && look_logged.insert((actor.id + 4000, whole))
+        {
+            eprintln!(
+                "{}",
+                serde_json::json!({"event":"event_feet","actor":actor.id,"frame":whole,
+                    "feet":actor.feet.len(),"on_ground":on_ground})
             );
         }
-        *visibility = Visibility::Inherited;
-        alphas.insert(root.0, moved.alpha);
-        if let Some(p) = placement {
-            // The y-down script position and turn in the field's scene
-            // frame (cutscene::frame), as the exe's object matrix has them.
-            *transform =
-                frame::actor_transform(p.position, p.rotation, Vec3::from_array(moved.scale));
-            // FUN_1403ccb90 → FUN_1403cd220: on the map, in the ground
-            // action, the turn follows the floor under the 2nd and 3rd body.
-            if let (Some(pair), Some(world), Some(b)) = (
-                actor.tilt.as_ref(),
-                grounds.world.as_ref(),
-                bones.get(&root.0),
-            ) && grounds.on_ground(root.0)
-                && let Some(q) = slope_tilt::tilt(
-                    pair,
-                    &transform,
-                    |i| b.get(i).copied(),
-                    |a, c| world.segment(a, c, collide::EVENT_CLASS).map(|h| h.0),
-                )
-            {
-                let whole = frame.floor() as i32;
-                if whole % LOOK_LOG_EVERY == 0 && look_logged.insert((actor.id + 2000, whole)) {
-                    let pitch = (q * Vec3::Z).y.asin().to_degrees();
-                    eprintln!(
-                        "{}",
-                        serde_json::json!({"event":"event_tilt","actor":actor.id,"frame":whole,
-                            "pitch_degrees":pitch,"turn_degrees":transform.rotation.angle_between(q).to_degrees()})
-                    );
-                }
-                transform.rotation = q;
-            }
-        } else {
-            *transform = Transform::default();
+        if let Some((bone, w, before, after)) = shown.looked
+            && whole % LOOK_LOG_EVERY == 0
+            && look_logged.insert((actor.id, whole))
+        {
+            let unit = |v: [f32; 4]| Vec3::new(v[0], v[1], v[2]).normalize_or_zero();
+            let degrees = unit(before)
+                .dot(unit(after))
+                .clamp(-1., 1.)
+                .acos()
+                .to_degrees();
+            eprintln!(
+                "{}",
+                serde_json::json!({"event":"look_at","actor":actor.id,"frame":whole,
+                    "bone":bone,"weight":w,"turn_degrees":degrees})
+            );
         }
+        bones.insert(root.0, shown.bones);
+        poses.insert(root.0, shown.positions);
+        if let Some(list) = shown.groups {
+            visible_groups.insert(root.0, list);
+        }
+        *visibility = Visibility::Inherited;
+        alphas.insert(root.0, shown.alpha);
+        if let Some((pitch, turn)) = shown.tilted
+            && whole % LOOK_LOG_EVERY == 0
+            && look_logged.insert((actor.id + 2000, whole))
+        {
+            eprintln!(
+                "{}",
+                serde_json::json!({"event":"event_tilt","actor":actor.id,"frame":whole,
+                    "pitch_degrees":pitch,"turn_degrees":turn})
+            );
+        }
+        *transform = shown.transform;
         placed.insert(root.0, *transform);
         // Light (0x4E): the rig's lights as this object sees them.
         if !*NO_LIGHT_RIGS && let Some(rig) = light_rig(&actor.light_rigs, frame) {
             lights.insert(root.0, Light::new(rig, &transform));
         }
     }
-    // AttachEffect type 1 (FUN_1402d07d0 -> FUN_1403d9fe0): the child's
-    // origin sits at the parent's bone; its own motion animates from there.
+    // AttachEffect type 1: the child's origin sits at the parent's bone
+    // (`attached_root`).
     for (root, mut transform, _) in &mut roots {
-        let child_id = event.actors[root.0].id;
-        let Some(att) = event
-            .timeline
-            .attachments
-            .iter()
-            .rev()
-            .find(|a| a.child == child_id && a.frame as f32 <= frame)
-        else {
-            continue;
-        };
-        let Some(parent) = event.actors.iter().position(|a| a.id == att.parent) else {
-            continue;
-        };
-        if let (Some(m), Some(base)) = (
-            bones.get(&parent).and_then(|b| b.get(att.bone as usize)),
-            placed.get(&parent),
+        if let Some(at) = attached_root(
+            &event.timeline,
+            &event.actors,
+            event.actors[root.0].id,
+            frame,
+            &bones,
+            &placed,
         ) {
-            // FUN_1401a7af0 reads the parent's bone matrix and negates its
-            // y and z columns (DAT_140623c48 = -1.0), and the child's own
-            // vertices are converted the same way before its local matrix
-            // (FUN_1403ccb90: identity here, local position +0x670 zeroed by
-            // FUN_1403d9fe0). The two conversions cancel in the space these
-            // poses are drawn in, so the child sits at  v * M_child * M_bone.
-            // Checked against the PS2 evaluator's matrices for tt19 event
-            // 613 (T361): with a flip left in, Roxas's keychains stood up or
-            // out sideways; without it they hang. Matrices are row-vector
-            // words, hence the product order for the column-major Mat4.
-            *transform = *base * Transform::from_matrix(*m);
+            *transform = at;
         }
     }
     // SeqKage (0x0B), ShadowAlpha (0x37) and SeqBgcol (0x0C) on the shadows.
@@ -2019,21 +2117,10 @@ fn present(
     }
     // The exe's camera output negates y and z (FUN_1402d3d40) into its
     // y-down world, so the keys as stored are the scene's (cutscene::frame).
-    if let Some((pose, fov)) = fx::camera_pose(&event.timeline, frame)
+    if let Some((pose, fov)) = camera_at(&event.timeline, &event.actors, &placed, frame)
         && let Ok((mut transform, mut projection)) = cameras.single_mut()
     {
         *transform = pose;
-        // SeqFollowPlayer (0x4A): while it runs, FUN_1402d3590 puts the
-        // camera's eye and target through the player object's matrix
-        // (+0x40), so the shot rides with the ship or vehicle.
-        if event.timeline.follows_player(frame)
-            && let Some(id) = event.timeline.followed_actor()
-            && let Some(i) = event.actors.iter().position(|a| a.id == id)
-            && let Some(m) = placed.get(&i)
-        {
-            transform.translation = m.rotation * transform.translation + m.translation;
-            transform.rotation = m.rotation * transform.rotation;
-        }
         // SetShake (0x27, FUN_140528bc0): each axis +-amplitude/2 times the
         // envelope, a new random value every tick, added to the eye in the
         // camera's rolled frame.
@@ -2082,6 +2169,71 @@ fn resize_scene(
     }
     frame.sheets[sheet].size = size;
     blur.resize(size, &mut images, &mut frame);
+}
+
+/// The subtitles on screen at event frame `frame`, each as its glyphs of
+/// the event font (`widths`) in the overlay's space; `messages` holds the
+/// texts by message id.
+fn subtitle_glyphs(
+    timeline: &Timeline,
+    messages: &HashMap<u16, Vec<u8>>,
+    widths: &[u8],
+    frame: f32,
+) -> Vec<Vec<dialogue::Glyph>> {
+    // The project name's mode: a recap's subtitles stand lower, larger and
+    // unscaled (event::project).
+    let mode = timeline
+        .other
+        .iter()
+        .find_map(|c| match c {
+            data::event_script::Command::Project { name, .. } => Some(event::project::mode(name)),
+            _ => None,
+        })
+        .unwrap_or(0);
+    let (scale, line) = event::project::subtitle_scale_and_line(mode);
+    let mut out = Vec::new();
+    for (slot, message) in timeline.subtitles_at(frame) {
+        let Some(bytes) = messages.get(&message) else {
+            continue;
+        };
+        // The window opened at the slot's last show; its text runs one
+        // budget step a game frame (60 a second, two an event frame).
+        let shown = timeline
+            .subtitles
+            .iter()
+            .filter(|s| s.slot == slot && !s.hide && s.frame as f32 <= frame)
+            .map(|s| s.frame)
+            .max()
+            .unwrap_or(0);
+        let ticks = ((frame - shown as f32) * 2.).floor().max(0.) as usize + 1;
+        let mut text = dialogue::Text::new(bytes.clone(), 0x80f0_f0f0, widths);
+        let mut glyphs = Vec::new();
+        for tick in 0..ticks.min(1 << 14) {
+            // WINDOW_CREDIT's alignment 4: the page's bottom on the line
+            // (FUN_1403afd90), here drawn centred half a page above it.
+            let half = text.page_size().1 / 2;
+            glyphs = text.draw(256, line as i32 - half, widths);
+            // A subtitle turns its own pages: a page is done once its
+            // delays (code 0x14 n, n game frames) have run out, and the
+            // next page (after 0x10) starts. tt 13610 "...remember me this
+            // time?{14 d3 00}{10}I'm SO FLATTERED." shows its second page
+            // 211 game frames in;
+            // a page holding only a delay keeps the window empty that long.
+            if text.complete && (tick + 1 == ticks || !text.next_page(widths)) {
+                break;
+            }
+        }
+        for g in &mut glyphs {
+            g.rect = [
+                256. + (g.rect[0] - 256.) * scale,
+                line + (g.rect[1] - line) * scale,
+                256. + (g.rect[2] - 256.) * scale,
+                line + (g.rect[3] - line) * scale,
+            ];
+        }
+        out.push(glyphs);
+    }
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2155,41 +2307,7 @@ fn compose(
     layout::compose(&layouts, &mut frame);
     layer(&mut frame, 1);
     layer(&mut frame, 0);
-    // The project name's mode: a recap's subtitles stand lower, larger and
-    // unscaled (event::project).
-    let mode = event
-        .timeline
-        .other
-        .iter()
-        .find_map(|c| match c {
-            data::event_script::Command::Project { name, .. } => Some(event::project::mode(name)),
-            _ => None,
-        })
-        .unwrap_or(0);
-    let (scale, line) = event::project::subtitle_scale_and_line(mode);
-    for (_slot, message) in event.timeline.subtitles_at(f) {
-        let Some(bytes) = overlay.messages.get(&message) else {
-            continue;
-        };
-        let mut text = dialogue::Text::new(bytes.clone(), 0x80f0_f0f0, &overlay.font.widths);
-        let mut glyphs = Vec::new();
-        for _ in 0..4096 {
-            // WINDOW_CREDIT's alignment 4: the page's bottom on the line
-            // (FUN_1403afd90), here drawn centred half a page above it.
-            let half = text.page_size().1 / 2;
-            glyphs = text.draw(256, line as i32 - half, &overlay.font.widths);
-            if text.complete {
-                break;
-            }
-        }
-        for g in &mut glyphs {
-            g.rect = [
-                256. + (g.rect[0] - 256.) * scale,
-                line + (g.rect[1] - line) * scale,
-                256. + (g.rect[2] - 256.) * scale,
-                line + (g.rect[3] - line) * scale,
-            ];
-        }
+    for glyphs in subtitle_glyphs(&event.timeline, &overlay.messages, &overlay.font.widths, f) {
         frame
             .draws
             .push((font_sheet, dialogue::glyph_quads(&glyphs)));
@@ -2465,6 +2583,11 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     if args.len() < 2 {
         return Err("usage: kh2fm event <Steam-root> <manifest> [--event tt:19:613] [--load-only] [--bg-mask <hex>] [--autoplay <new-capture-dir> [--pause-at <frame>]] [--captures f1,f2,...] [--then-room <config>]".into());
     }
+    // A mod's made scene (`made`): asked for by name, or in place of the
+    // game's scene it replaces. None: the game's own scene, as before.
+    if let Some(scene) = made::wanted(&args) {
+        return made::prepare(args, scene);
+    }
     let mut id = load::EventId {
         world: "tt".into(),
         area: 19,
@@ -2679,6 +2802,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         sheet: loaded.window,
         icon_plane: loaded.icons,
         tutorial_colour: loaded.tutorial_colour,
+        balloon_colour: loaded.balloon_colour,
         ..Default::default()
     };
     let mut motions_by_actor: HashMap<i16, HashMap<String, Arc<InterpolatedMotion>>> =
@@ -2746,7 +2870,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             texture_ranges: ranges_by_actor.remove(&a.id).unwrap_or_default(),
             id: a.id,
             name: a.name,
-            model: a.model,
+            model: Arc::new(a.model),
             look_bone: a.look_bone,
             body: a.body,
             root_motion: a.root_motion,
@@ -2802,7 +2926,6 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
     let field_track = id.field_bgm;
     let names: Vec<_> = actors.iter().map(|a| a.name.clone()).collect();
     eprintln!(
-        balloon_colour: loaded.balloon_colour,
         "Event ready ({} actors: {names:?}). Esc pauses (Continue / Skip Scene).",
         actors.len()
     );
@@ -2898,7 +3021,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             })
             .insert_resource(fx::Fx::new(
                 loaded.paxes,
-                loaded.texcommon,
+                loaded.texcommon.map(Arc::new),
                 &loaded.commands,
             ))
             .insert_resource(StartupRes(Some(Startup { room: loaded.room })))

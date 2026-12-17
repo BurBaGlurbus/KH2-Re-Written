@@ -659,7 +659,8 @@ pub struct Follower {
     pub position: Vec3,
     pub yaw: f32,
     pub gait: Gait,
-    /// Party slot 0 or 1 (obj+0xdd0).
+    /// Party slot 0 or 1 (obj+0xdd0); 2 for a world's guest kept in the
+    /// field beside both (a code mod's `party_full`, host API 1.4).
     pub slot: u8,
     /// Ticks in the current motion.
     pub tick: u32,
@@ -723,6 +724,24 @@ fn wrap(a: f32) -> f32 {
     (a + std::f32::consts::PI).rem_euclid(tau) - std::f32::consts::PI
 }
 
+/// HP (or MP) and maximum of Sora (0) and the members (1 to 3): a third
+/// member stands in the field with a code mod's `party_full`. [rewrite
+/// design: the original has two members]
+pub type Vitals = [Option<(i32, i32)>; 4];
+
+/// The members a member at party index `own` (1 to 3) looks at after
+/// itself and Sora: the other of Donald and Goofy first (FUN_1401b53b0's
+/// `3 - own`), then a third member.
+fn others(own: usize) -> impl Iterator<Item = usize> {
+    let first = match own {
+        1 | 2 => Some(3 - own),
+        _ => None,
+    };
+    first
+        .into_iter()
+        .chain((1..=3).filter(move |&i| i != own && Some(i) != first))
+}
+
 /// What a tick needs from the room.
 pub struct Scene<'a, W: World> {
     pub leader: Vec3,
@@ -749,10 +768,11 @@ pub struct Scene<'a, W: World> {
     pub range: &'a dyn Fn(u16) -> Option<(u32, u32)>,
     /// This member's MP: current, maximum and whether an MP Charge runs.
     pub mp: Option<(i32, i32, bool)>,
-    /// HP and maximum HP of Sora, Donald and Goofy (None: absent).
-    pub hp: [Option<(i32, i32)>; 3],
-    /// MP and maximum MP of the same three.
-    pub mp_all: [Option<(i32, i32)>; 3],
+    /// HP and maximum HP of Sora, Donald, Goofy and a third member (a code
+    /// mod's `party_full`) (None: absent).
+    pub hp: Vitals,
+    /// MP and maximum MP of the same.
+    pub mp_all: Vitals,
     /// The member's character record: its abilities, item slots and
     /// frequencies.
     pub save: &'a Save,
@@ -787,7 +807,7 @@ impl Follower {
             tick: 0,
             attack: None,
             history: [255; 3],
-            seed: 0x1234_5678 ^ (slot as u32 * 0x9e37_79b9),
+            seed: 0x1234_5678 ^ (slot as u32).wrapping_mul(0x9e37_79b9),
             permit: false,
             special: Special::new(),
             fall: 0.,
@@ -899,7 +919,13 @@ impl Follower {
     }
 
     fn goal_at(&self, leader: Vec3, leader_yaw: f32, distance: f32) -> Vec3 {
-        let offset = SLOT_YAW * 2. * self.slot as f32 - SLOT_YAW;
+        // A third member (`party_full`) walks straight behind the leader,
+        // between the other two. [rewrite design: the original has two]
+        let offset = if self.slot >= 2 {
+            0.
+        } else {
+            SLOT_YAW * 2. * self.slot as f32 - SLOT_YAW
+        };
         let a = leader_yaw + offset;
         [
             leader[0] - a.sin() * distance,
@@ -945,24 +971,30 @@ impl Follower {
 
     /// Partner-in-need (obj+0xf78, FUN_1401b53b0): Sora when his HP is at
     /// most a quarter of the maximum, else the other member under it.
-    fn partner_in_need(&self, hp: &[Option<(i32, i32)>; 3]) -> Option<usize> {
+    fn partner_in_need(&self, hp: &Vitals) -> Option<usize> {
         let own = self.slot as usize + 1;
-        [0, 3 - own]
-            .into_iter()
-            .find(|&i| hp[i].is_some_and(|(cur, max)| cur * 4 <= max))
+        std::iter::once(0).chain(others(own)).find(|&i| {
+            hp.get(i)
+                .copied()
+                .flatten()
+                .is_some_and(|(cur, max)| cur * 4 <= max)
+        })
     }
 
     /// FUN_1401cc1a0: the member Cure heals: the partner-in-need, else
     /// the first of itself, Sora and the other member whose HP is under
     /// `max × ratio` (FUN_1401b3310 truncates the product).
-    pub fn heal_target(&self, ratio: f32, hp: &[Option<(i32, i32)>; 3]) -> Option<usize> {
+    pub fn heal_target(&self, ratio: f32, hp: &Vitals) -> Option<usize> {
         if let Some(i) = self.partner_in_need(hp) {
             return Some(i);
         }
         let own = self.slot as usize + 1;
-        [own, 0, 3 - own]
-            .into_iter()
-            .find(|&i| hp[i].is_some_and(|(cur, max)| cur < (max as f32 * ratio) as i32))
+        [own, 0].into_iter().chain(others(own)).find(|&i| {
+            hp.get(i)
+                .copied()
+                .flatten()
+                .is_some_and(|(cur, max)| cur < (max as f32 * ratio) as i32)
+        })
     }
 
     /// The spell gate of FUN_1401b2880: the ability held, equipped and not
@@ -994,15 +1026,14 @@ impl Follower {
     /// slots, each while its frequency is Often or a partner is in need.
     pub fn item_pick<W: World>(&self, need: ItemNeed, scene: &Scene<W>) -> Option<(u16, u8)> {
         let own = self.slot as usize + 1;
+        let hp = |i: usize| scene.hp.get(i).copied().flatten();
+        let mp = |i: usize| scene.mp_all.get(i).copied().flatten();
         let low = |i: usize| match need {
-            ItemNeed::Hp => {
-                scene.hp[i].is_some_and(|(cur, max)| cur < (max as f32 * ITEM_BELOW) as i32)
-            }
+            ItemNeed::Hp => hp(i).is_some_and(|(cur, max)| cur < (max as f32 * ITEM_BELOW) as i32),
             // A dead member is out of the MP check.
             ItemNeed::Mp => {
-                scene.hp[i].is_some_and(|(cur, _)| cur > 0)
-                    && scene.mp_all[i]
-                        .is_some_and(|(cur, max)| cur < (max as f32 * ITEM_BELOW) as i32)
+                hp(i).is_some_and(|(cur, _)| cur > 0)
+                    && mp(i).is_some_and(|(cur, max)| cur < (max as f32 * ITEM_BELOW) as i32)
             }
         };
         let mut target = match need {
@@ -1010,7 +1041,7 @@ impl Follower {
             ItemNeed::Mp => None,
         };
         let mut count = 0;
-        for i in [own, 0, 3 - own] {
+        for i in [own, 0].into_iter().chain(others(own)) {
             if low(i) {
                 target.get_or_insert(i);
                 count += 1;
@@ -1969,5 +2000,49 @@ impl Follower {
         a.tick = self.ctl.frame().max(0.) as u32;
         self.tick = a.tick;
         self.attack = Some(a);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The others a member looks at: the original's other member first, a
+    /// third (`party_full`) after.
+    #[test]
+    fn others_keep_the_original_order() {
+        assert_eq!(others(1).collect::<Vec<_>>(), [2, 3]);
+        assert_eq!(others(2).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(others(3).collect::<Vec<_>>(), [1, 2]);
+    }
+
+    /// A third member heals itself and the others, and is healed by them;
+    /// with two members the choice is the original's.
+    #[test]
+    fn a_third_member_heals_and_is_healed() {
+        let full = Some((100, 100));
+        let third = Follower::spawn([0.; 3], 0., 2);
+        assert_eq!(
+            third.heal_target(0.5, &[full, full, full, Some((30, 100))]),
+            Some(3)
+        );
+        assert_eq!(
+            third.heal_target(0.5, &[full, full, Some((40, 100)), full]),
+            Some(2)
+        );
+        assert_eq!(
+            third.heal_target(0.5, &[Some((25, 100)), full, full, Some((30, 100))]),
+            Some(0)
+        );
+        let donald = Follower::spawn([0.; 3], 0., 0);
+        assert_eq!(
+            donald.heal_target(0.5, &[full, full, full, Some((40, 100))]),
+            Some(3)
+        );
+        assert_eq!(
+            donald.heal_target(0.5, &[full, full, Some((40, 100)), None]),
+            Some(2)
+        );
+        assert_eq!(donald.heal_target(0.5, &[full, full, full, None]), None);
     }
 }

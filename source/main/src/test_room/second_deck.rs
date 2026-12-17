@@ -150,6 +150,10 @@ pub struct Room {
     /// The members FUN_1403c3950 / FUN_1403e37f0 hold back from a change
     /// (in a limit's motion, rebuilt, or locked in the row), by character.
     pub change_locked: Vec<u8>,
+    /// A code mod manages the party (`party_manage`): every member is
+    /// listed, one out of the field too, and choosing one tells the mod
+    /// (`party_change::party_change_request`). [rewrite design]
+    pub managed: bool,
     /// Commands the current form disables (FUN_1403b6cb0).
     pub masked: Vec<u16>,
     /// The summon state (DAT_142a24edc: 0 none, 1 appearing, 2 out, 3
@@ -287,7 +291,11 @@ impl SecondDeck {
     pub fn party_list(&self, room: &Room) -> Vec<(u16, usize)> {
         room.members
             .iter()
-            .take(2)
+            .take(if room.managed {
+                code_mods::frame::PARTY_MAX
+            } else {
+                2
+            })
             .filter_map(|&(character, up)| {
                 let command = *MEMBER_COMMANDS.get(character as usize)?;
                 (command != 0).then(|| {
@@ -444,12 +452,22 @@ pub fn room(game: &Game, world: Option<u8>) -> Room {
     // Menu 8 reads the row, so a swap shows here at once (FUN_1403f29e0).
     let row = game_save::world_party(&game.save.party_table, world.unwrap_or(0));
     let characters: Vec<u8> = game.party.iter().map(|m| m.kind.character).collect();
-    let members = game_save::party_order(&row, &characters)
-        .into_iter()
-        .map(|i| &game.party[i])
-        .filter(|m| !m.stored)
-        .map(|m| (m.kind.character, m.hp > 0))
-        .collect();
+    // With a code mod managing the party every member is listed in party
+    // order, one out of the field too (it can be called back, even down).
+    let managed = crate::mods::code::party_managed();
+    let members = if managed {
+        game.party
+            .iter()
+            .map(|m| (m.kind.character, m.hp > 0 || m.away))
+            .collect()
+    } else {
+        game_save::party_order(&row, &characters)
+            .into_iter()
+            .map(|i| &game.party[i])
+            .filter(|m| !m.stored)
+            .map(|m| (m.kind.character, m.hp > 0))
+            .collect()
+    };
     let charms = sd
         .summons
         .iter()
@@ -473,10 +491,23 @@ pub fn room(game: &Game, world: Option<u8>) -> Room {
         })
         .collect();
     let w = world.unwrap_or(0);
-    let change_blocked =
-        !super::party_change::can_start(game, w) && !super::party_change::limit_running(game);
+    let can = if managed {
+        !super::party_change::limit_running(game)
+            && game.party_state.change_in.is_none()
+            && game.summon.is_none()
+    } else {
+        super::party_change::can_start(game, w)
+    };
+    let change_blocked = !can && !super::party_change::limit_running(game);
     let change_locked = (0..game.party.len())
-        .filter(|&i| !super::party_change::member_free(game, i, w))
+        .filter(|&i| {
+            let m = &game.party[i];
+            if managed && m.away {
+                m.reload.is_some() || m.replacing.is_some()
+            } else {
+                !super::party_change::member_free(game, i, w)
+            }
+        })
         .map(|i| game.party[i].kind.character)
         .collect();
     let mut commands = vec![SUMMON, PARTY, LIMIT, DISMISS];
@@ -502,6 +533,7 @@ pub fn room(game: &Game, world: Option<u8>) -> Room {
         held_bits,
         change_blocked,
         change_locked,
+        managed,
         masked,
         summon_state: super::summon::state_of(game),
         genie: game

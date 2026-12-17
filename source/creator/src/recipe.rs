@@ -29,6 +29,9 @@ use data::creations::{
 };
 use serde_json::{Map, Value};
 
+pub mod cutscene;
+pub mod game_cutscene;
+
 /// Where a mod's recipes are, and the attacks among them.
 pub const FOLDER: &str = "create";
 pub const ATTACKS: &str = "create/attacks";
@@ -318,6 +321,7 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
             "the motion's number in that set",
         ));
     }
+    let sequence = sequence(map)?;
     Ok(AttackCreation {
         name: format!("{mod_name}: {name}"),
         battle_file: character.battle_file.to_owned(),
@@ -331,10 +335,22 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
         layers: layers(map)?,
         like_record: pointer(map, "", "like", (0, 255))?,
         air: flag(when, "when.", "air")?,
-        finisher: flag(when, "when.", "finisher")?,
+        // Finisher steps of its sequence make it a finisher.
+        finisher: match flag(when, "when.", "finisher")? {
+            None if !sequence.finish.is_empty() => Some(true),
+            Some(false) if !sequence.finish.is_empty() => {
+                return Err(Problem::new(
+                    "sequence.finish",
+                    "names finisher steps of an attack that is not a finisher",
+                    "no `finish`, or `when.finisher` true (or left out)",
+                ));
+            }
+            f => f,
+        },
         distance: pair(when, "when.", "distance")?.map(|d| [d[0] as f32, d[1] as f32]),
         target: flag(when, "when.", "target")?,
         gates: gates(when)?,
+        sequence,
         hits,
         unlock: unlock(map, mod_name, character)?,
         clip: None,
@@ -355,6 +371,97 @@ pub fn attack(mod_name: &str, file: &str, text: &[u8]) -> Result<AttackCreation,
             ),
         },
     })
+}
+
+/// An attack's Master Attack Sequence (`sequence`): its place in a combo,
+/// used in place of the game's combo rules while `on` is true.
+/// `after`, `not_after`, `with` and `not_with` name attacks as `like` does
+/// (or another created attack by its name); `opens` (true) lets it start
+/// a combo; `finish` lists finisher steps (0 the combo's finisher, 1 the
+/// first Finishing Plus's...); `items` are item numbers of which one must
+/// be worn; `conflicts` ability bits that turn it off.
+fn sequence(map: &Map<String, Value>) -> Result<data::creations::Sequence, Problem> {
+    let mut out = data::creations::Sequence::default();
+    let block = match map.get("sequence") {
+        None | Some(Value::Null) => return Ok(out),
+        Some(Value::Object(block)) => block,
+        Some(_) => {
+            return Err(Problem::new(
+                "sequence",
+                "is not a { ... } block",
+                "a block like { \"after\": [\"ground-1\"], \"finish\": [1] }",
+            ));
+        }
+    };
+    let attacks = |key: &str| -> Result<Vec<Pointer>, Problem> {
+        let field = format!("sequence.{key}");
+        let expected = "a list of attacks' names (or ids), like [\"ground-1\", \"Sky Breaker\"]";
+        match block.get(key) {
+            None | Some(Value::Null) => Ok(Vec::new()),
+            Some(Value::Array(items)) if items.len() <= 64 => items
+                .iter()
+                .map(|v| match v {
+                    Value::String(s) if !s.trim().is_empty() => {
+                        Ok(Pointer::Name(s.trim().to_owned()))
+                    }
+                    v => v
+                        .as_u64()
+                        .filter(|n| *n <= 255)
+                        .map(|n| Pointer::Number(n as u16))
+                        .ok_or_else(|| {
+                            Problem::new(&field, "holds something not an attack", expected)
+                        }),
+                })
+                .collect(),
+            Some(_) => Err(Problem::new(&field, "is not a list of attacks", expected)),
+        }
+    };
+    let numbers = |key: &str, high: u64, expected: &str| -> Result<Vec<u64>, Problem> {
+        let field = format!("sequence.{key}");
+        match block.get(key) {
+            None | Some(Value::Null) => Ok(Vec::new()),
+            Some(Value::Array(items)) if items.len() <= 64 => items
+                .iter()
+                .map(|v| {
+                    v.as_u64().filter(|n| *n <= high).ok_or_else(|| {
+                        Problem::new(&field, "holds something not a number in range", expected)
+                    })
+                })
+                .collect(),
+            Some(_) => Err(Problem::new(&field, "is not a list", expected)),
+        }
+    };
+    out.on = flag(block, "sequence.", "on")?.unwrap_or(false);
+    out.opens = flag(block, "sequence.", "opens")?.unwrap_or(true);
+    out.after = attacks("after")?;
+    out.not_after = attacks("not_after")?;
+    out.with = attacks("with")?;
+    out.not_with = attacks("not_with")?;
+    out.finish = numbers(
+        "finish",
+        9,
+        "a list of finisher steps from 0 (the combo's finisher) to 9, like [1]",
+    )?
+    .into_iter()
+    .map(|n| n as u8)
+    .collect();
+    out.items = numbers(
+        "items",
+        0xffff,
+        "a list of item numbers (see: kh2create list items)",
+    )?
+    .into_iter()
+    .map(|n| n as u16)
+    .collect();
+    out.conflicts = numbers(
+        "conflicts",
+        255,
+        "a list of ability bits (see: kh2create list abilities)",
+    )?
+    .into_iter()
+    .map(|n| n as u16)
+    .collect();
+    Ok(out)
 }
 
 /// The conditions of `when` no record field carries (the rewrite checks
@@ -1166,6 +1273,22 @@ pub const ATTACK_SCHEMA: &str = r#"{
         "held": { "type": "boolean", "description": "Preview only: the attack button held." }
       }
     },
+    "sequence": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Rewrite test room: the Master Attack Sequence, the attack's place in a combo, used while `on` is true. Attacks are named as `like` names them, or by another created attack's name. Left out or off: the game's combo rules.",
+      "properties": {
+        "on": { "type": "boolean", "description": "true: the sequence takes over from the game's combo rules for this attack (where it holds, the attack plays ahead of the game's attacks, whatever the combo's length and the target's distance). Left out or false: kept, not used." },
+        "opens": { "type": "boolean", "description": "false: never a combo's first attack. Left out: true." },
+        "after": { "type": "array", "items": { "type": ["string", "integer"] }, "description": "Only right after one of these attacks." },
+        "not_after": { "type": "array", "items": { "type": ["string", "integer"] }, "description": "Never right after one of these attacks." },
+        "with": { "type": "array", "items": { "type": ["string", "integer"] }, "description": "Only in a combo that already holds one of these attacks." },
+        "not_with": { "type": "array", "items": { "type": ["string", "integer"] }, "description": "Never in a combo that already holds one of these attacks." },
+        "finish": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 9 }, "description": "The finisher steps it plays at: 0 the combo's own finisher, 1 the one the first Finishing Plus allows, 2 the second's. Makes it a finisher." },
+        "items": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 65535 }, "description": "Item numbers (Keyblades, armour, accessories) of which one must be worn, such as the Keyblade whose Finishing Plus it stands for." },
+        "conflicts": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 }, "description": "Ability bits that turn it off while Sora has one of them." }
+      }
+    },
     "variant": { "type": "string", "description": "Move builder: this recipe's tab name (a variant of another attack)." },
     "variant_of": { "type": "string", "description": "Move builder: the file (without .json) this is a variant of." },
     "unlock": {
@@ -1735,6 +1858,35 @@ mod tests {
         assert!(Gate::HpBelow(30.).holds(false, 0, 5., 20., 0.));
         assert!(!Gate::HpBelow(30.).holds(false, 0, 20., 20., 0.));
         assert!(!Gate::DriveAtLeast(2).holds(false, 1, 1., 1., 0.));
+    }
+
+    /// A Master Attack Sequence reads; finisher steps make the attack a
+    /// finisher, and a plain attack's steps are a mistake.
+    #[test]
+    fn an_attack_sequence_reads() {
+        let text = br#"{ "animation": 165, "like": 5,
+            "sequence": { "on": true, "opens": false, "after": ["ground-1", 7], "not_with": ["Sky Breaker"],
+                "finish": [1], "items": [71], "conflicts": [150] } }"#;
+        let a = attack("m", "a", text).unwrap();
+        let q = &a.sequence;
+        assert!(q.on && !q.opens && q.finish == [1] && q.items == [71] && q.conflicts == [150]);
+        assert_eq!(
+            q.after,
+            vec![Pointer::Name("ground-1".into()), Pointer::Number(7)]
+        );
+        assert_eq!(a.finisher, Some(true));
+        assert!(
+            attack("m", "a", br#"{ "animation": 165, "like": 5 }"#)
+                .unwrap()
+                .sequence
+                .is_empty()
+        );
+        let plain = br#"{ "animation": 165, "like": 5, "when": { "finisher": false },
+            "sequence": { "finish": [0] } }"#;
+        assert_eq!(
+            attack("m", "a", plain).unwrap_err().field,
+            "sequence.finish"
+        );
     }
 
     /// A spell's timeline reads (a hit without a shape becomes a sphere in

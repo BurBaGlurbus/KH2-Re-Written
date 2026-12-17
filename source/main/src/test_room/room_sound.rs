@@ -304,7 +304,12 @@ pub fn read_footsteps(source: &ProbeSource, world: u8) -> Option<Footsteps> {
     // (A made world without a table of its own steps as the world its
     // recipe names for that does.)
     let like = data::worlds::code_or_zz(data::worlds::asset(world, data::worlds::Asset::Steps));
-    let named = |code: &str| table.entries.iter().find(|e| e.name_bytes[..2] == *code.as_bytes());
+    let named = |code: &str| {
+        table
+            .entries
+            .iter()
+            .find(|e| e.name_bytes[..2] == *code.as_bytes())
+    };
     let entry = named(code).or_else(|| named(like))?;
     let start = entry.offset as usize;
     let info = visual::footsteps::WorldInfo::read(

@@ -67,6 +67,10 @@ static DETAILS: Mutex<BTreeMap<&'static str, String>> = Mutex::new(BTreeMap::new
 static OUTPUT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 static DIALOG: AtomicBool = AtomicBool::new(true);
 static REPORTED: AtomicBool = AtomicBool::new(false);
+/// The error codes' first part (`set_code_prefix`).
+static CODE_PREFIX: Mutex<&'static str> = Mutex::new("KH2");
+/// The heading of the `set_detail` lines (`set_state_section`).
+static STATE_SECTION: Mutex<&'static str> = Mutex::new("Game state");
 
 /// A lock that a panic while it was held does not spoil.
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -116,6 +120,67 @@ pub fn install(build: Build, fallback_dir: Option<PathBuf>) {
 /// off so nothing waits for a click; the log is written either way.
 pub fn set_dialog(shown: bool) {
     DIALOG.store(shown, Ordering::Relaxed);
+}
+
+/// The error codes' first part, such as "MS" for `MS-XXXX-XXXX` (another
+/// program on this crate, such as Mythril Studio). Default "KH2".
+pub fn set_code_prefix(prefix: &'static str) {
+    *lock(&CODE_PREFIX) = prefix;
+}
+
+/// The heading of the section the `set_detail` lines go in. Default
+/// "Game state".
+pub fn set_state_section(name: &'static str) {
+    *lock(&STATE_SECTION) = name;
+}
+
+/// The error code a crash by a panic at `location` ("file:line:column")
+/// with `message` gets, for a program that tells of a panic it lives
+/// through (one on a thread of its own) under the same code.
+pub fn code_for(location: &str, message: &str) -> String {
+    error_code(&format!("{location}|{message}"))
+}
+
+/// `text` with the user's own folder written `%USERPROFILE%`: the log and
+/// the dialog's copy get shared, and that folder's name is the account's.
+pub fn private(text: &str) -> String {
+    let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) else {
+        return text.to_owned();
+    };
+    let home = home.to_string_lossy();
+    let home = home.trim_end_matches(['\\', '/']);
+    // (Not a bare drive or root.)
+    if home.len() < 4 {
+        return text.to_owned();
+    }
+    // As written, with forward slashes, and escaped as `{:?}` writes it.
+    [
+        home.to_owned(),
+        home.replace('\\', "/"),
+        home.replace('\\', "\\\\"),
+    ]
+    .iter()
+    .fold(text.to_owned(), |text, form| {
+        replace_any_case(&text, form, "%USERPROFILE%")
+    })
+}
+
+/// `text` with every `from` (in any ASCII case) replaced by `to`.
+fn replace_any_case(text: &str, from: &str, to: &str) -> String {
+    // ASCII lowercasing keeps every byte where it was.
+    let (hay, needle) = (text.to_ascii_lowercase(), from.to_ascii_lowercase());
+    if needle.is_empty() {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(found) = hay[at..].find(&needle) {
+        out += &text[at..at + found];
+        out += to;
+        at += found + needle.len();
+    }
+    out += &text[at..];
+    out
 }
 
 /// A line for the log's "Game state" section (the part running, the GPU);
@@ -368,15 +433,20 @@ fn fault_crash(
     }
 }
 
-/// `KH2-XXXX-XXXX`: FNV-1a over `seed` with its digits left out (counts and
-/// addresses in a message do not change the code).
+/// `KH2-XXXX-XXXX` (the prefix as set): FNV-1a over `seed` with its digits
+/// left out (counts and addresses in a message do not change the code).
 fn error_code(seed: &str) -> String {
     let mut hash: u32 = 0x811c_9dc5;
     for b in seed.bytes().filter(|b| !b.is_ascii_digit()) {
         hash ^= u32::from(b);
         hash = hash.wrapping_mul(0x0100_0193);
     }
-    format!("KH2-{:04X}-{:04X}", hash >> 16, hash & 0xffff)
+    format!(
+        "{}-{:04X}-{:04X}",
+        lock(&CODE_PREFIX),
+        hash >> 16,
+        hash & 0xffff
+    )
 }
 
 /// Writes the log, prints where, and shows the dialog. Only the first
@@ -391,14 +461,14 @@ fn report(crash: &Crash) {
         version: "unknown",
         commit: None,
     });
-    let text = report_text(crash, &build, &sections(crash));
+    let text = private(&report_text(crash, &build, &sections(crash)));
     let written = write_log(&text);
     let code = crash.code();
     match &written {
         Some(path) => eprintln!(
             "{} ({code}). Crash log: {}",
             crash.headline(build.name),
-            path.display()
+            private(&path.display().to_string())
         ),
         None => eprintln!(
             "{} ({code}). The crash log could not be written:\n{text}",
@@ -420,19 +490,19 @@ fn show_dialog(crash: &Crash, build: &Build, log: Option<&Path>) {
             Some(path) => format!("Everything about it was saved to:\n{}", path.display()),
             None => "The crash log could not be written.".to_owned(),
         };
-        let content = format!(
+        let content = private(&format!(
             "Error code: {code}\n\n{message}\n({})\n\n{saved}",
             crash.location
-        );
+        ));
         let first_line = crash.message.lines().next().unwrap_or_default();
         let first_line: String = first_line.chars().take(300).collect();
-        let clip = format!(
+        let clip = private(&format!(
             "{code} | {} {} ({}) | {first_line} | {}",
             build.name,
             build.version,
             build.commit.unwrap_or("commit not recorded"),
             crash.location
-        );
+        ));
         windows::show_dialog(&windows::Dialog {
             title: build.name,
             instruction: &crash.headline(build.name),
@@ -552,7 +622,7 @@ fn sections(crash: &Crash) -> Vec<(String, Vec<String>)> {
         .iter()
         .map(|(k, v)| format!("{k}: {v}"))
         .collect();
-    out.push(("Game state".to_owned(), details));
+    out.push(((*lock(&STATE_SECTION)).to_owned(), details));
 
     #[cfg(windows)]
     out.push(("System".to_owned(), windows::system_lines()));
