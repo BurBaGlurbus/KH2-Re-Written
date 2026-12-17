@@ -299,6 +299,10 @@ pub mod event {
     /// none), b = who was struck, c = who struck (`who`), x, y, z = where,
     /// w = 1 when it was guarded (no damage), else 0.
     pub const HIT: u32 = 7;
+    /// Host API 1.5: the mod's title row (`"title_entry"`) was chosen, a = 1.
+    /// The title is held for the mod until it calls `title_release`. (8 to 11
+    /// are host API 1.4's party events.)
+    pub const TITLE_ENTRY: u32 = 12;
 
     /// Who struck or was struck in a `HIT` event: an enemy is its id (as
     /// `enemy_get` gives it); these are the others.
@@ -680,6 +684,9 @@ pub struct Requests {
     pub save: Vec<SaveOp>,
     /// Enemies to bring in this tick.
     pub spawns: Vec<Spawn>,
+    /// Host API 1.5: `title_release` was called (the title takes its
+    /// input back).
+    pub title_release: bool,
 }
 
 impl Requests {
@@ -751,5 +758,6 @@ impl Requests {
         self.spawns.clear();
         self.mesh_draws.clear();
         self.hud.clear();
+        self.title_release = false;
     }
 }

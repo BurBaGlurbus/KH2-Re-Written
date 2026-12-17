@@ -41,6 +41,8 @@ unsafe extern "C" {
     pub fn mouse_position(out: *mut f32) -> i32;
     /// 1.3
     pub safe fn mouse_wheel() -> f32;
+    /// 1.5
+    pub safe fn title_release();
 
     // player
     pub safe fn player_present() -> i32;

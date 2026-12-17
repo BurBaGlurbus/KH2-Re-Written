@@ -202,6 +202,8 @@ pub struct Slot {
     /// The host API its `mod.json` names: from 1.3 it is ticked off the
     /// field too (`tick_off_field`).
     pub api: ApiVersion,
+    /// Its title row's label (host API 1.5, `"title_entry"`).
+    pub title_entry: Option<String>,
     state: State,
 }
 
@@ -553,6 +555,7 @@ impl Runtime {
             .into_iter()
             .map(|m| {
                 let (id, name, api) = (m.id.clone(), m.name.clone(), m.spec.api);
+                let title_entry = m.spec.title_entry.clone();
                 let stream = Arc::new(Mutex::new(Stream::default()));
                 let pages = m.spec.settings.clone();
                 let values = match &m.settings_file {
@@ -581,6 +584,7 @@ impl Runtime {
                     stream,
                     settings,
                     api,
+                    title_entry,
                     state,
                 }
             })
@@ -671,6 +675,18 @@ impl Runtime {
                     slot.status = Status::Off(why);
                     slot.state = State::Off;
                 }
+            }
+        }
+    }
+
+    /// An event for one mod alone (its title row was chosen), taken with
+    /// its next tick's.
+    pub fn send_event(&mut self, slot: usize, event: frame::Event) {
+        if let Some(State::Running(run)) = self.slots.get_mut(slot).map(|s| &mut s.state) {
+            let events = &mut run.store.data_mut().events;
+            events.push_back(event);
+            while events.len() > 256 {
+                events.pop_front();
             }
         }
     }

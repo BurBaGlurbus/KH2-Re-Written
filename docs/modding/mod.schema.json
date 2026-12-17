@@ -163,6 +163,11 @@
       },
       "additionalProperties": false
     },
+    "title_entry": {
+      "type": "string",
+      "maxLength": 40,
+      "description": "Host API 1.5: the label of a row of the mod's own on the sandbox title screen, after LOAD. Needs the \"input\" permission. Choosing it sends event 12; the title is the mod's until it calls title_release."
+    },
     "settings": {
       "type": "array",
       "description": "Host API 1.1: the mod's settings pages, shown as rows of the camp menu's Abilities screen. Needs the \"settings\" permission. Values are read with settings_get / settings_text by \"<page>.<option>\".",

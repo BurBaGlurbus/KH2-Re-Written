@@ -113,9 +113,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 3;
+pub const API_MINOR: u32 = 5;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.3";
+pub const API: &str = "1.5";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -284,6 +284,10 @@ pub mod events {
             at: crate::Vec3,
             guarded: bool,
         },
+        /// The mod's title row (`mod.json` `"title_entry"`) was chosen
+        /// (host API 1.5): its menu holds the title until
+        /// [`crate::title::release`].
+        TitleEntry,
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -352,6 +356,7 @@ pub mod events {
                 at: [f(16), f(20), f(24)],
                 guarded: f(28) != 0.,
             },
+            12 => Event::TitleEntry,
             _ => Event::Other {
                 kind,
                 a,
@@ -369,6 +374,16 @@ pub mod events {
 }
 
 /// Keyboard, mouse buttons and the controller. Permission `input`.
+/// The mod's row on the title screen (host API 1.5; `mod.json`
+/// `"title_entry"` and the `input` permission).
+pub mod title {
+    /// Gives the title its input back once the mod's menu has closed
+    /// (after [`crate::events::Event::TitleEntry`]).
+    pub fn release() {
+        crate::sys::title_release()
+    }
+}
+
 pub mod input {
     /// Key codes (the API's numbers).
     #[rustfmt::skip]

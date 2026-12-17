@@ -35,7 +35,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.3**. Functions added after 1.0 are marked with the version they
+This page is host API **1.5** (1.4 is kept for additions not in this build yet). Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -138,6 +138,7 @@ queue across ticks (the newest 256 are kept).
 | 5 | enemy defeated | — | enemy id |
 | 6 | field started (a = 1) or stopped (a = 0) | running | — |
 | 7 | a hit landed (1.3) | damage (0 for none) | who was struck; c = who struck; x, y, z = where; w = 1 guarded, 0 not |
+| 12 | the mod's title row was chosen (1.5) | 1 | — |
 
 Who, in a kind-7 event: an enemy's id (as `enemy_get` gives it), or −1 Sora, −2 − n
 party member n (−2 Donald, −3 Goofy, −4 a world's guest), −32 a code mod's own attack,
@@ -151,7 +152,7 @@ event, and two hits in one tick are one event with their sum.
 SDK: `events::next()`, `events::all()` → `Event::AreaChanged { world, area }`, `HitTaken
 { damage, hp_left }`, `HitDealt { damage, enemy }`, `PlayerKo`, `EnemyDefeated { enemy }`,
 `Field { running }`, `Hit { damage, target, attacker, at, guarded }` (1.3; `Who::Sora`,
-`Party(n)`, `Enemy(id)`, `Mod`, `Unknown`), `Other { .. }`.
+`Party(n)`, `Enemy(id)`, `Mod`, `Unknown`), `TitleEntry` (1.5), `Other { .. }`.
 
 ### `random_seed() -> i64`
 A number that differs each start (there is no clock). SDK: `kh2mod::random_seed()`.
@@ -212,6 +213,22 @@ SDK: `Binding::new("Ride", Some(Key::J), Some(Button::L3))`.
 
 ### `binding_down(handle) -> i32`, `binding_pressed(handle) -> i32`
 Either of its inputs is held / went down this tick. SDK: `binding.down()`, `.pressed()`.
+
+### `title_release()` — 1.5
+Gives the title screen back after the mod's title row (below) was chosen. Takes effect
+after this tick; for 150 ms after it the title does not read a held confirm or back
+again. SDK: `kh2mod::title::release()`.
+
+**The title row.** A mod whose `mod.json` has `"title_entry": "LABEL"` (with the `input`
+permission) gets a row of its own on the sandbox title screen, right after LOAD: the
+label is drawn with the title's own row letters and moves with the title's cursor,
+sounds and confirm like the other rows. Only the first mod that is on and has a
+`title_entry` gets one; a label the title's letters cannot spell (they are A to Y
+without J, Q, U, W, X, Z) is left out with a line in the log. Choosing it plays the
+title's confirm sound and sends the mod event 12; from then on the title ignores its own
+input (the cursor, confirm, back, Esc and the Game Settings overlay) until the mod calls
+`title_release`, or stops. The mod draws its own screen with the HUD functions meanwhile
+(the title screen draws a mod's HUD, see `screen`).
 
 ### `mouse_delta(out) -> i32` — 1.1
 Writes how far the mouse moved since the last tick, in window pixels (x right, y down;

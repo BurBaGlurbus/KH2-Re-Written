@@ -378,3 +378,81 @@ pub fn hides_weapon() -> bool {
 pub fn stop() {
     with(|rt| rt.stop());
 }
+
+/// Host API 1.5: the title row a code mod adds (`"title_entry"`), and the
+/// title held for that mod's menu from the row's choice until its
+/// `title_release`. [rewrite design: the original has no mods]
+#[derive(Default)]
+struct TitleRow {
+    /// The slot holding the title.
+    holder: Option<usize>,
+    /// When the title was last given back (its input waits a moment, so
+    /// the press that closed the mod's menu is not the title's too).
+    released: Option<std::time::Instant>,
+}
+
+static TITLE_ROW: Mutex<TitleRow> = Mutex::new(TitleRow {
+    holder: None,
+    released: None,
+});
+
+/// How long the title's input waits after a mod gives it back.
+const TITLE_SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// The first started mod with a title row it may have (one not turned
+/// off): its slot and the label as written.
+pub fn title_entry() -> Option<(usize, String)> {
+    with(|rt| {
+        rt.poll();
+        rt.slots.iter().enumerate().find_map(|(i, s)| {
+            let label = s.title_entry.clone()?;
+            (!matches!(s.status, Status::Off(_))).then_some((i, label))
+        })
+    })
+    .flatten()
+}
+
+/// The title row was chosen: the mod is told (event `TITLE_ENTRY`) and
+/// holds the title. False when it is not running (still starting, or off).
+pub fn hold_title(slot: usize) -> bool {
+    let running = with(|rt| {
+        rt.poll();
+        if !rt.running(slot) {
+            return false;
+        }
+        rt.send_event(
+            slot,
+            code_mods::frame::Event {
+                kind: code_mods::frame::event::TITLE_ENTRY,
+                a: 1,
+                ..Default::default()
+            },
+        );
+        true
+    })
+    .unwrap_or(false);
+    if running && let Ok(mut t) = TITLE_ROW.lock() {
+        t.holder = Some(slot);
+    }
+    running
+}
+
+/// After a tick off the field: the holder's `title_release`, or the holder
+/// turned off, gives the title back.
+pub fn title_after_tick(released: &[usize]) {
+    let Ok(mut t) = TITLE_ROW.lock() else { return };
+    let Some(slot) = t.holder else { return };
+    let gone = with(|rt| !rt.running(slot)).unwrap_or(true);
+    if gone || released.contains(&slot) {
+        t.holder = None;
+        t.released = Some(std::time::Instant::now());
+    }
+}
+
+/// A mod's menu holds the title, or gave it back a moment ago: the title
+/// takes no input (and Esc neither opens Game Settings nor quits).
+pub fn title_held() -> bool {
+    TITLE_ROW
+        .lock()
+        .is_ok_and(|t| t.holder.is_some() || t.released.is_some_and(|r| r.elapsed() < TITLE_SETTLE))
+}
