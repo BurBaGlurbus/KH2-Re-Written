@@ -1413,6 +1413,7 @@ pub fn arena(half_size: f32, wall_height: f32, tile: f32) -> (LoadedRoom, ArenaM
             camera_collisions: Vec::new(),
             environment: None,
             light_floor: None,
+            point_lights: None,
         },
         ArenaMesh {
             positions,
@@ -1432,7 +1433,6 @@ pub fn draw_order(
     descriptors: &[(u16, u16, u16, i16, u16)],
     group: &[u8],
     isolated: &[u16],
-            point_lights: None,
 ) -> Vec<u32> {
     let key = |c: usize| {
         let (texture, f6, _, fa, fc) = descriptors[c];
