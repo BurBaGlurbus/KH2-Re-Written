@@ -43,6 +43,7 @@ Private evidence (private storage outside the checkout): the body research sheet
 | Three games through a form (`h27`): each game coloured its own body and the other players' bodies for Valor and back on the revert; gauges kept the bodies' faces | PASS (logs `party_body_tint`, captures) |
 | Party state round trip with a bullet (`a_state_survives_its_bytes`) | PASS |
 | Three games into Wisdom (`h28`): others' forms shown; no player fired a shot in the soak, so no bullet was carried | NOT RUN (bullets) |
+| Two games, the guest on the magic tour in Wisdom (`h31`, host soak 4000 ticks): the host showed the guest's shots 10 times (`other_player_bullets`, slot 1); captures show the guest's spells by the host | PASS (events); the shot itself not picked out in a capture |
 | Three games with the owner's Kairi picture (`h29`): her face on the party page, on her own gauge and on the others' party gauges | PASS (captures); the mods folder listed `party-faces` as a broken mod, now left out |
 | `cargo test -p code_mods` (drift test with `players_face`) | PASS (29) |
 | Two PCs on a real LAN | NOT RUN |
@@ -53,7 +54,6 @@ Private evidence (private storage outside the checkout): the body research sheet
 - A Drive form's outfit is not shown on a body: the body takes the form's colour only (the form's own model is Sora's, under the body). Wisdom, Master, Final, Limit and Antiform colours were measured, not seen in a run.
 - The first-person camera (T183) hides Sora's parts, not the body.
 - Kairi's HUD face is made, not the game's, unless the player puts a picture in `party-faces`: the made one is one picture for every look.
-- Other players' Wisdom shots were not seen in a run.
 
 ## Verdict
 
