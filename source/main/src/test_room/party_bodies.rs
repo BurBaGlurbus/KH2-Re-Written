@@ -200,7 +200,8 @@ impl BodyMap {
 
 /// The HUD face each seat's player shows, and whether it is a player's
 /// face (drawn for the player's own gauge) or a party member's (Riku's,
-/// for the smaller ring). Kairi has none of her own: Sora's stands in.
+/// for the smaller ring). Kairi has none of her own: one is made from her
+/// model in Sora's face's shapes (`visual::portrait`).
 const SEAT_FACES: [Option<(&str, bool)>; 4] = [
     Some(("P_EX100", true)),
     Some(("P_EH000", false)),
@@ -261,21 +262,40 @@ fn read_model(source: &ProbeSource, name: &str) -> Option<InspectionModel> {
 /// read) and face.
 fn read_all(source: &ProbeSource) -> Read {
     let sora = read_model(source, "P_EX100");
-    let maps = SEAT_BODIES
+    let maps: Vec<Option<Arc<BodyMap>>> = SEAT_BODIES
         .iter()
         .map(|name| {
             let body = read_model(source, (*name)?)?;
             BodyMap::new(sora.as_ref()?, Arc::new(body)).map(Arc::new)
         })
         .collect();
-    let faces = SEAT_FACES
+    let mut faces: Vec<Option<(hud::Sheet, bool)>> = SEAT_FACES
         .iter()
         .map(|face| {
             let (model, player) = (*face)?;
             Some((super::outfit::load_face(source, model)?, player))
         })
         .collect();
+    // A body with no face of its own: its bust from its model, in the
+    // shapes of Sora's face (so his face's flashes play on it).
+    for (face, map) in faces.iter_mut().zip(&maps) {
+        if face.is_none()
+            && let (Some(map), Some((sora, _))) = (map, read_sora_face(source))
+        {
+            let aspect = visual::portrait::face_aspect(&sora, MADE_FACE_GROUP);
+            *face = visual::portrait::bust(&map.model, aspect)
+                .map(|bust| (visual::portrait::in_face_shapes(&sora, bust), true));
+        }
+    }
     Read { maps, faces }
+}
+
+/// The face group a made face is sized by: Sora's normal face (the gauge's
+/// `FACE[0]`).
+const MADE_FACE_GROUP: usize = 3;
+
+fn read_sora_face(source: &ProbeSource) -> Option<(hud::Sheet, bool)> {
+    Some((super::outfit::load_face(source, SEAT_FACES[0]?.0)?, true))
 }
 
 fn copy(sheet: &hud::Sheet) -> hud::Sheet {
@@ -346,7 +366,7 @@ pub fn faces(mut bodies: ResMut<PartyBodies>, hud: Option<ResMut<Hud>>, game: Re
         Some((_, true)) => PLAYER_FACE_ON_PARTY,
         _ => 1.,
     };
-    // Kairi's seat shows Sora's face.
+    // A seat with no face at all shows Sora's.
     let faces: [Option<(usize, f32)>; 4] = std::array::from_fn(|seat| {
         let from = if read.faces[seat].is_some() { seat } else { 0 };
         bodies.pushed[from].map(|(at, _)| (at, scale(from)))

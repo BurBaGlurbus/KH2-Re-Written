@@ -284,7 +284,8 @@ fn decode_admitted(
     plans: &[Admitted],
 ) -> Vec<io::Result<TextureImage>> {
     let threads = plans.len().min(8);
-    if threads <= 1 {
+    // A code mod built on this crate (wasm) has no threads.
+    if threads <= 1 || cfg!(target_family = "wasm") {
         return plans
             .iter()
             .enumerate()
