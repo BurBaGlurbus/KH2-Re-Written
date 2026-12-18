@@ -1337,6 +1337,8 @@ pub fn outside_tick(
     frame: Option<Res<Ui2dFrame>>,
 ) {
     if code::with(|_| ()).is_none() {
+        // No mods running: nothing of theirs stays drawn.
+        st.hud.clear();
         return;
     }
     let down = read_keys(&devices);
@@ -2062,7 +2064,11 @@ pub fn present_outside(
         let s = &s.current;
         m.set_gains(s.music_gain(), s.effects_gain(), s.voices_gain(), &[]);
     }
-    let hud = std::mem::take(&mut st.hud);
+    // The last tick's draws stay until the next tick's replace them: the
+    // ticks are fixed at 60 a second and frames come at their own rate, so
+    // a frame with no tick before it drew nothing and the mods' menus
+    // flickered on the title. (T1385)
+    let hud = st.hud.clone();
     let input = Presented {
         hud: &hud,
         textures,
