@@ -712,14 +712,26 @@ pub fn load(
     let (mi, mo, mh) = locator(&library, &format!("msg/{LANGUAGE}/{}.bar", id.world))?;
     message_ids.sort_unstable();
     message_ids.dedup();
-    let texts = hud::load_messages(
+    let texts = hud::load_messages_optional(
         source,
         mi,
         mo,
         mh,
         &message_ids.iter().map(|&m| m as u32).collect::<Vec<_>>(),
     )?;
-    let mut messages: HashMap<u16, Vec<u8>> = message_ids.iter().copied().zip(texts).collect();
+    // A subtitle whose text no English archive holds (tt08's event 297 names
+    // 0x47d3) is left out, as the Theater's replay leaves it, instead of
+    // refusing the whole event. [U] What the executable shows for it is not
+    // traced.
+    let mut messages: HashMap<u16, Vec<u8>> = HashMap::new();
+    for (id, text) in message_ids.iter().copied().zip(texts) {
+        match text {
+            Some(text) => {
+                messages.insert(id, text);
+            }
+            None => eprintln!("subtitle message {id:#x} not found; left out"),
+        }
+    }
     // A balloon's text (YS::WINDOW ctor FUN_1403bb0e0 -> FUN_1403ad9a0): the
     // id without bit 15 is searched in three message slots in turn: slot 0
     // (jm.bar, loaded only for the journal), slot 1 sys.bar, slot 2 the

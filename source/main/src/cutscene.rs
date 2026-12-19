@@ -2386,8 +2386,12 @@ fn finish(
         let frame = event.frame;
         commands.spawn(Screenshot::primary_window()).observe(
             move |captured: On<ScreenshotCaptured>,
-                  mut event: ResMut<Event>,
+                  event: Option<ResMut<Event>>,
                   mut time: ResMut<Time<Virtual>>| {
+                // Likewise after the event has handed over.
+                let Some(mut event) = event else {
+                    return;
+                };
                 let image = captured
                     .image
                     .clone()
@@ -2410,7 +2414,9 @@ fn finish(
             },
         );
     }
-    let captures_done = event.captures_taken >= event.captures.len();
+    // A skipped event takes no more of its captures (their frames never
+    // come), so an unattended run ends with it.
+    let captures_done = event.captures_taken >= event.captures.len() || event.skipped;
     let window_closed = closed.read().count() > 0;
     if window_closed || (event.finished && (event.autoplay.is_none() || captures_done)) {
         stage::end_movie(&mut movie, &audio);

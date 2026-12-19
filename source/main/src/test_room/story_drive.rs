@@ -1,0 +1,364 @@
+//! `KH2RW_STORY_DRIVE=1` [Tour aid]: an unattended chain run from New Game
+//! plays on by itself. The story walk (`area::story_chain::walk`) knows the
+//! next entry the story fires; when the field stands idle the aid does what
+//! a player would to reach it, plainest first, and logs each step
+//! (`story_drive`) with what kind of stand-in it was:
+//!
+//! - the next step is in another room: Sora walks into the exit to it
+//!   (`exit`); a room no exit of this one reaches is warped to (`warp`,
+//!   scripted);
+//! - the next step waits on a signal: Sora walks into each zone of the room
+//!   that posts one (`zone`); then the room's counted enemies go down
+//!   (`defeat`, scripted); then the signal itself is raised (`raise`,
+//!   scripted).
+//!
+//! While one of Twilight Town's jobs runs, the aid switches on the tour aids
+//! that play it (`JOB_AIDS`, the recipes of T1390-T1394 and T1425-T1426)
+//! and waits [`JOB_WAIT`] before any step of its own.
+//!
+//! An arrival entry fires by itself, so the aid waits for it. Nothing here
+//! changes the game's rules: it stands in for a player's walking and
+//! fighting, and the log says which steps were stood in for.
+
+use super::room_area::AreaRes;
+use super::room_state::Game;
+use ::area::story_chain::{Hop, Reach, Walk};
+
+/// Ticks the field stands idle before the first step, and between steps.
+const FIRST: u64 = 300;
+const EVERY: u64 = 300;
+/// How far before an exit's zone Sora stands to walk in.
+const BACK: f32 = 150.;
+
+/// How long a job's own aids get before the steps above.
+const JOB_WAIT: u64 = 7000;
+
+/// The tour aids that play each job (`+n`: n ticks after the job starts).
+const JOB_AIDS: &[(&str, &[(&str, &str)])] = &[
+    ("TT06_WORK_LETTER", &[("KH2RW_BOARD_DELIVER", "+600")]),
+    (
+        "TT06_WORK_BAGGAGE",
+        &[
+            ("KH2RW_TOUR_CHASE", "F_TT030:90:10::-58,-4064"),
+            ("KH2RW_TOUR_TAP_ATTACK", "6"),
+        ],
+    ),
+    (
+        "TT06_WORK_PERFORM",
+        &[
+            ("KH2RW_TOUR_CHASE", "F_TT020:60:10"),
+            ("KH2RW_TOUR_TAP_ATTACK", "8"),
+        ],
+    ),
+    (
+        "TT07_WORK_POSTER",
+        &[
+            ("KH2RW_TOUR_RC_SHAPE", "448,449"),
+            ("KH2RW_TOUR_RC_ROTATE", "40"),
+            ("KH2RW_RC_PRESS", "*"),
+        ],
+    ),
+    ("TT07_WORK_WORM", &[]),
+    (
+        "TT07_WORK_CLEAN",
+        &[
+            ("KH2RW_TOUR_CHASE", "F_TT040/F_TT120/F_TT130:60:10"),
+            ("KH2RW_TOUR_TAP_ATTACK", "8"),
+        ],
+    ),
+];
+
+/// The job whose aids are on.
+static JOB: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Switches the aids to `job`'s (none: all off); true when `job` has some.
+fn job_aids(game: &mut Game, job: Option<&str>, tick: u64) -> bool {
+    let aids = job.and_then(|j| JOB_AIDS.iter().find(|(n, _)| *n == j));
+    let mut on = JOB.lock().unwrap_or_else(|e| e.into_inner());
+    let want = aids.map(|(n, _)| (*n).to_owned());
+    if *on != want {
+        for (_, list) in JOB_AIDS {
+            for (name, _) in *list {
+                visual::env::set(name, None);
+            }
+        }
+        if let Some((_, list)) = aids {
+            for (name, value) in *list {
+                let value = match value.strip_prefix('+') {
+                    Some(n) => (tick + n.parse::<u64>().unwrap_or(0)).to_string(),
+                    None => (*value).to_owned(),
+                };
+                visual::env::set(name, Some(&value));
+            }
+        }
+        game.event(serde_json::json!({"event":"story_drive_job","tick":tick,"job":want}));
+        *on = want;
+    }
+    aids.is_some()
+}
+
+#[derive(Default)]
+struct Drive {
+    /// The area load the steps below were taken in.
+    load: u32,
+    /// The tick that load was first seen.
+    since: u64,
+    /// The next step's index when the room was entered, and the steps
+    /// taken for it.
+    hop: Option<usize>,
+    tried: Vec<u16>,
+    defeated: bool,
+    raised: bool,
+    warped: bool,
+    stuck: bool,
+    /// When a mission's end was first seen.
+    end_seen: Option<u64>,
+}
+
+static WALK: std::sync::OnceLock<Option<Walk>> = std::sync::OnceLock::new();
+static STATE: std::sync::Mutex<Option<Drive>> = std::sync::Mutex::new(None);
+/// Set while the drive has the room's counted enemies go down.
+static DEFEAT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn enabled() -> bool {
+    visual::env::is_set("KH2RW_STORY_DRIVE") && super::story_events::enabled()
+}
+
+/// Whether the drive has the counted enemies go down (read by
+/// `area_enemies`'s `KH2RW_TOUR_DEFEAT` path).
+pub fn defeating() -> bool {
+    DEFEAT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The step to work toward: the first of the walk whose flag the story has
+/// not set, or a step without a flag before it that the room stands at (its
+/// place and programs: a job board's choice, signal 0x3c, starts the job's
+/// programs in the same room).
+fn next(walk: &Walk, area: &AreaRes) -> Option<usize> {
+    let progress = area.source.progress();
+    let flagged = |h: &Hop| h.flag.filter(|&f| f >= 0);
+    let index = walk
+        .hops
+        .iter()
+        .position(|h| flagged(h).is_some_and(|f| !progress.test(f as u32)))?;
+    let from = walk.hops[..index]
+        .iter()
+        .rposition(|h| flagged(h).is_some())
+        .map_or(0, |i| i + 1);
+    let c = &area.current;
+    let taken = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
+    Some(
+        (from..index)
+            .find(|&i| {
+                let h = &walk.hops[i];
+                (h.world, h.area, h.programs) == (c.world, c.area, c.programs)
+                    && !taken.contains(&i)
+            })
+            .unwrap_or(index),
+    )
+}
+
+/// Steps without a flag the drive has raised: the room comes back to the
+/// same programs for the next of them (the three recaps' doors in tt27,
+/// signals 10, 0xb and 0xc).
+static TAKEN: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+/// The exit point of this room that leads to `hop`'s room.
+fn exit_to(area: &AreaRes, hop: &Hop, tried: &[u16]) -> Option<(u16, [f32; 3], f32)> {
+    let world = area.current.world;
+    area.current.state.objects.iter().find_map(|o| {
+        if o.point.kind != 1 || o.flags & 2 == 0 || o.flags & 1 != 0 || tried.contains(&o.point.id)
+        {
+            return None;
+        }
+        let to = match o.point.exit_area() {
+            100 => (0x12, 1),
+            101 => (2, 40),
+            a => (world, a),
+        };
+        (to == (hop.world, hop.area))
+            .then(|| o.zones.first().map(|z| (o.point.id, z.center, z.rot_y)))
+            .flatten()
+    })
+}
+
+/// A zone point of this room that posts a signal, not yet walked into.
+fn zone(area: &AreaRes, tried: &[u16]) -> Option<(u16, [f32; 3])> {
+    area.current.state.objects.iter().find_map(|o| {
+        (o.point.kind == 3 && o.flags & 2 != 0 && o.flags & 1 == 0 && !tried.contains(&o.point.id))
+            .then(|| o.zones.first().map(|z| (o.point.id, z.center)))
+            .flatten()
+    })
+}
+
+/// The spot on the floor under or over `p` (a zone's centre may lie
+/// below the floor or above it).
+fn on_floor(game: &Game, p: [f32; 3]) -> [f32; 3] {
+    let y = player::World::floor(&game.world, p[0], p[2], p[1] + 400.).unwrap_or(p[1]);
+    [p[0], y, p[2]]
+}
+
+/// Whether Sora presses Attack at `tick` (the autoplay's own presses
+/// aside): `KH2RW_TOUR_TAP_ATTACK`'s every n ticks while a job's aids have
+/// it on, else every 20 while a mission runs, as a player fights.
+pub fn attack(game: &Game, tick: u64) -> bool {
+    if tick < 300 {
+        return false;
+    }
+    match visual::env::var("KH2RW_TOUR_TAP_ATTACK")
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&n| n > 0)
+    {
+        Some(n) => tick.is_multiple_of(n),
+        None => game.mission.is_some() && tick.is_multiple_of(20),
+    }
+}
+
+/// The camp's pad while the drive runs: a camp the story opened (a party
+/// notice) is answered with Cancel every 40 ticks and closed with START
+/// every 200, as a player puts it away; a closed camp is left shut.
+pub fn camp_press(open: bool, tick: u64) -> u64 {
+    if !open {
+        0
+    } else if tick.is_multiple_of(200) {
+        0x2
+    } else if tick.is_multiple_of(40) {
+        0x8
+    } else {
+        0
+    }
+}
+
+/// One field tick (from `area_enemies::tick`, which has the room's points).
+pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
+    if !enabled() {
+        return;
+    }
+    let Some(walk) = WALK.get_or_init(|| area.source.story_walk(None).map(|(w, _)| w)) else {
+        return;
+    };
+    let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let drive = guard.get_or_insert_with(Drive::default);
+    if drive.load != area.loads || drive.since == 0 {
+        *drive = Drive {
+            load: area.loads,
+            since: tick.max(1),
+            ..Drive::default()
+        };
+        DEFEAT.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+    if area.pending.is_some() || area.transition.is_some() {
+        return;
+    }
+    let Some(index) = next(walk, area) else {
+        return;
+    };
+    // A step fired, or a mission's end is on its way to the entries (its
+    // overlays first): the room's clock starts again.
+    // (For 20 s at most: an end that never reaches them is stood in for.)
+    if game.mission.as_ref().is_some_and(|m| m.end.is_some()) {
+        let seen = *drive.end_seen.get_or_insert(tick);
+        if tick < seen + 1200 {
+            drive.since = tick;
+        }
+    }
+    if drive.hop != Some(index) {
+        drive.hop = Some(index);
+        drive.since = tick;
+        drive.tried.clear();
+        drive.defeated = false;
+        drive.raised = false;
+        drive.stuck = false;
+        DEFEAT.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+    let job = game
+        .mission
+        .is_some()
+        .then(|| {
+            area.current
+                .state
+                .setup
+                .missions
+                .first()
+                .map(|(_, n)| n.clone())
+        })
+        .flatten();
+    let first = if job_aids(game, job.as_deref(), tick) {
+        JOB_WAIT
+    } else {
+        FIRST
+    };
+    let idle = tick.saturating_sub(drive.since);
+    if idle < first || !(idle - first).is_multiple_of(EVERY) {
+        return;
+    }
+    let hop = &walk.hops[index];
+    let here = (area.current.world, area.current.area);
+    let log = |game: &mut Game, how: &str, detail: serde_json::Value| {
+        game.event(
+            serde_json::json!({"event":"story_drive","tick":tick,"step":index + 1,
+            "world":here.0,"area":here.1,"to":[hop.world,hop.area],"how":how,
+            "scripted":matches!(how, "warp" | "defeat" | "raise"),"detail":detail}),
+        );
+    };
+    if (hop.world, hop.area) != here {
+        if let Some((id, [x, y, z], rot_y)) = exit_to(area, hop, &drive.tried) {
+            drive.tried.push(id);
+            // The way in (`direction_ok`'s heading, engine axes, z flipped
+            // to the scene's), as `KH2RW_TOUR_GOTO` with a `back`.
+            let way = ::area::forward(-rot_y - std::f32::consts::FRAC_PI_2);
+            let to = on_floor(game, [x - way[0] * BACK, -y, -z + way[2] * BACK]);
+            game.sora.player.position = to;
+            game.sora.player.yaw = way[0].atan2(-way[2]);
+            super::area_enemies::walk_in(tick + 90, [way[0], -way[2]]);
+            log(game, "exit", serde_json::json!({"point":id,"to":to}));
+        } else if !drive.warped {
+            drive.warped = true;
+            super::debug_menu::warp_with(area, (hop.world, hop.area, hop.entrance), hop.request);
+            log(
+                game,
+                "warp",
+                serde_json::json!({"entrance":hop.entrance,"programs":hop.request}),
+            );
+        }
+        return;
+    }
+    match hop.reach {
+        Reach::Raised(signal, arg) => {
+            if let Some((id, [x, y, z])) = zone(area, &drive.tried) {
+                drive.tried.push(id);
+                game.sora.player.position = on_floor(game, [x, -y, -z]);
+                log(game, "zone", serde_json::json!({"point":id}));
+            } else if !drive.defeated {
+                drive.defeated = true;
+                DEFEAT.store(true, std::sync::atomic::Ordering::Relaxed);
+                log(game, "defeat", serde_json::Value::Null);
+            } else if !drive.raised {
+                drive.raised = true;
+                if hop.flag.is_none_or(|f| f < 0) {
+                    TAKEN.lock().unwrap_or_else(|e| e.into_inner()).push(index);
+                }
+                game.world_signals
+                    .mission_signals
+                    .push((signal, arg.max(0)));
+                log(
+                    game,
+                    "raise",
+                    serde_json::json!({"signal":signal,"arg":arg.max(0)}),
+                );
+            } else if !drive.stuck {
+                drive.stuck = true;
+                log(game, "stuck", serde_json::Value::Null);
+            }
+        }
+        _ if !drive.stuck => {
+            drive.stuck = true;
+            log(
+                game,
+                "stuck",
+                serde_json::json!({"reach":format!("{:?}", hop.reach)}),
+            );
+        }
+        _ => {}
+    }
+}

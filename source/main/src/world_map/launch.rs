@@ -343,6 +343,17 @@ pub fn prepare(options: WorldMapOptions) -> Result<crate::host::Part> {
     if let Some(image) = &load_image {
         crate::test_room::game_save::apply_progress(src.progress_mut(), image);
     }
+    // [Test aid] A chained story run's landing (`KH2RW_WM_AUTOPLAY_LAND`
+    // with `KH2RW_CHAIN=1`): the cursor starts beside the world the next
+    // story step lands in, where a player would fly before landing.
+    if autoplay.is_some()
+        && crate::save_files::chain_test()
+        && visual::env::is_set("KH2RW_WM_AUTOPLAY_LAND")
+        && let Some(world) = story_landing(&src)
+    {
+        eprintln!("Story landing aid: the cursor starts beside world {world} [scripted].");
+        target = world_state::world_map_entry(world);
+    }
     // --all-worlds opens every world, on top of a loaded save's state too.
     // The sandbox is already open, with no flag (`AreaSource::open`).
     if all_worlds && !sandbox {
@@ -1071,4 +1082,17 @@ pub fn prepare(options: WorldMapOptions) -> Result<crate::host::Part> {
 /// launcher menu.
 pub fn main(args: Vec<PathBuf>, _interactive: bool) -> std::process::ExitCode {
     crate::host::run_program("wm", args)
+}
+
+/// The world the story's next unmet step lands in from the world map, when
+/// that step is a landing (the story walk's first step whose flag is clear).
+fn story_landing(src: &AreaSource) -> Option<u8> {
+    let (walk, _) = src.story_walk(None)?;
+    let progress = src.progress();
+    let hop = walk.hops.iter().find(|h| {
+        h.flag
+            .filter(|&f| f >= 0)
+            .is_some_and(|f| !progress.test(f as u32))
+    })?;
+    matches!(hop.reach, ::area::story_chain::Reach::WorldMap).then_some(hop.world)
 }

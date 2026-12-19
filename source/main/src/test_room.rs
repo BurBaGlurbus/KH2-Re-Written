@@ -128,6 +128,7 @@ pub mod skateboard_room;
 pub mod soak_tour;
 pub mod spell_fx;
 pub mod status_forms;
+pub mod story_drive;
 pub mod story_events;
 pub mod summon;
 pub mod summon_picture;

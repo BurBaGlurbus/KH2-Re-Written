@@ -144,7 +144,7 @@ pub(super) static FIELD_PARTY: std::sync::OnceLock<Vec<&'static str>> = std::syn
 /// free for the command the aid takes; the opening walk stays (it brings him
 /// out of the room's start stance).
 pub fn autoplay_quiet() -> bool {
-    visual::env::is_set("KH2RW_TOUR_RC_SHAPE")
+    visual::env::is_set("KH2RW_TOUR_RC_SHAPE") || super::story_drive::enabled()
 }
 
 /// Scripted input for unattended verification runs.
@@ -159,6 +159,11 @@ pub fn autoplay_input(tick: u64) -> (Vec2, bool, bool) {
     let jump = matches!(tick, 300 | 560 | 1520);
     // (spell slots are scripted in `simulate`)
     let attack = matches!(tick, 400 | 410 | 440 | 470 | 500 | 575 | 590 | 610 | 630);
+    // The story drive walks Sora itself (`story_drive`): the opening walk
+    // would take him out by a door near his start.
+    if super::story_drive::enabled() {
+        return (Vec2::ZERO, false, false);
+    }
     if autoplay_quiet() {
         return (stick, false, false);
     }

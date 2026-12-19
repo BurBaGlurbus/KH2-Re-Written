@@ -255,7 +255,12 @@ pub fn tick(
         if let Some(p) = visual::env::var("KH2RW_TOUR_DAMAGE").and_then(|v| v.trim().parse().ok()) {
             player::debug_config::set_percent(&player::debug_config::PLAYER_DAMAGE, p);
         }
-        if let Some(n) = visual::env::var("KH2RW_STORY_STEP").and_then(|v| v.trim().parse().ok()) {
+        // Once per process: the parts a chain test hands over to (events,
+        // the next rooms) run in the same process and go on from there.
+        static STEP_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if let Some(n) = visual::env::var("KH2RW_STORY_STEP").and_then(|v| v.trim().parse().ok())
+            && !STEP_DONE.swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
             let message = super::debug_menu::story_jump(n, a);
             let tick = game.tick;
             game.event(

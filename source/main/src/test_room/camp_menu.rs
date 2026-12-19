@@ -629,6 +629,8 @@ pub fn camp_tick(params: CampTickParams) {
         } else if game.versus {
             // A screen's script's keys.
             std::mem::take(&mut game.menu_asks.camp_press)
+        } else if super::story_drive::enabled() {
+            super::story_drive::camp_press(c.open.is_some(), tick)
         } else if super::room_input::autoplay_quiet() {
             0
         } else {
