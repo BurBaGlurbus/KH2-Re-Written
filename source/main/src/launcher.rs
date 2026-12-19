@@ -1544,10 +1544,7 @@ fn game_flow(dir: &Path, b: &Bound) {
     let (dir, b) = (dir.to_path_buf(), b.clone());
     crate::host::set_flow(move |action| {
         if let Some(why) = action.strip_prefix(crate::host::FAILED) {
-            return Some(crate::host::Request::new(
-                "launcher",
-                vec!["--problem".into(), why.into()],
-            ));
+            return Some(LauncherOptions::problem(why));
         }
         let args = match action {
             "Continue" => install::test_args(&dir, "wm", &b),
@@ -1560,10 +1557,7 @@ fn game_flow(dir: &Path, b: &Bound) {
         };
         match args {
             Ok(args) => crate::host::Request::from_strings(args),
-            Err(why) => Some(crate::host::Request::new(
-                "launcher",
-                vec!["--problem".into(), why.into()],
-            )),
+            Err(why) => Some(LauncherOptions::problem(&why)),
         }
     });
 }
@@ -2669,13 +2663,11 @@ pub fn main() -> std::process::ExitCode {
 /// The launcher; `debug` keeps the test list (`kh2fm --tests`). It is the
 /// first part of the game's one window (`crate::host`).
 pub fn main_with(debug: bool) -> std::process::ExitCode {
-    let args = if debug {
-        vec!["--tests".into()]
-    } else {
-        Vec::new()
-    };
     crate::host::exit_code(crate::host::run(
-        crate::host::Request::new("launcher", args),
+        crate::host::Request::Launcher(LauncherOptions {
+            tests: debug,
+            problem: None,
+        }),
         crate::host::Boot {
             visible: true,
             // The whole-flow chain test stays behind the owner's windows.
@@ -2685,15 +2677,45 @@ pub fn main_with(debug: bool) -> std::process::ExitCode {
     ))
 }
 
-/// The launcher as a part: `--tests` for the test list, `--problem <why>`
-/// when the game came back because a part could not load.
-pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
-    let debug = args.iter().any(|a| a == "--tests");
-    let problem = args
-        .iter()
-        .position(|a| a == "--problem")
-        .and_then(|i| args.get(i + 1))
-        .map(|why| why.to_string_lossy().into_owned());
+/// The launcher's options: the test list, or the reason the game came back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LauncherOptions {
+    /// `--tests`: the developer test list.
+    pub tests: bool,
+    /// `--problem <why>`: the game came back because a part could not load.
+    pub problem: Option<String>,
+}
+
+impl LauncherOptions {
+    /// The launcher back with the reason a part could not load.
+    pub fn problem(why: &str) -> crate::host::Request {
+        crate::host::Request::Launcher(Self {
+            tests: false,
+            problem: Some(why.to_owned()),
+        })
+    }
+
+    /// `launcher`'s command line (other arguments are left alone, as
+    /// before).
+    pub fn from_args(args: &[PathBuf]) -> Self {
+        Self {
+            tests: args.iter().any(|a| a == "--tests"),
+            problem: args
+                .iter()
+                .position(|a| a == "--problem")
+                .and_then(|i| args.get(i + 1))
+                .map(|why| why.to_string_lossy().into_owned()),
+        }
+    }
+}
+
+/// The launcher as a part: the test list, or the reason the game came back
+/// (`LauncherOptions`).
+pub fn prepare(options: LauncherOptions) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
+    let LauncherOptions {
+        tests: debug,
+        problem,
+    } = options;
     let dir = install::data_dir();
     // The first open makes the folders and files the game keeps.
     static FIRST_FILES: std::sync::Once = std::sync::Once::new();

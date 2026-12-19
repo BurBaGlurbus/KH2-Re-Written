@@ -36,34 +36,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// A part to start: its program name (as on the command line) and its
-/// arguments.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Request {
-    pub program: String,
-    pub args: Vec<PathBuf>,
-}
-
-impl Request {
-    pub fn new(program: impl Into<String>, args: Vec<PathBuf>) -> Self {
-        Self {
-            program: program.into(),
-            args,
-        }
-    }
-
-    /// A request from a hand-over's argument list (the program first).
-    pub fn from_strings(mut args: Vec<String>) -> Option<Self> {
-        if args.is_empty() {
-            return None;
-        }
-        let program = args.remove(0);
-        Some(Self::new(
-            program,
-            args.into_iter().map(PathBuf::from).collect(),
-        ))
-    }
-}
+mod request;
+pub use request::{PartArgs, Request, RoomKind};
 
 type Install = Box<dyn FnOnce(&mut PartApp) + Send>;
 
@@ -225,15 +199,21 @@ pub fn switch(next: Request) {
     ask(next, true);
 }
 
-/// A chain test's additions for the next run of that program.
+/// A chain test's additions for the next run of that program (read as a
+/// command line: they come from the environment).
 fn with_chain(mut next: Request) -> Request {
-    let extra = crate::save_files::chain_args(&next.program);
-    next.args.extend(extra.into_iter().map(PathBuf::from));
+    let extra: Vec<PathBuf> = crate::save_files::chain_args(next.program())
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    if let Err(e) = next.add_args(&extra) {
+        eprintln!("The chain test's arguments for {} were not taken: {e}", next.program());
+    }
     next
 }
 
 fn ask(next: Request, now: bool) {
-    crate::load_timer::trace(&format!("handoff {}", next.program));
+    crate::load_timer::trace(&format!("handoff {}", next.program()));
     let next = with_chain(next);
     if let Ok(mut n) = NEXT.lock() {
         *n = Some((next, now));
@@ -273,7 +253,10 @@ pub fn handoff(action: &str) -> bool {
 pub fn handoff_with(action: &str, extra: &[String]) -> bool {
     match flow(action) {
         Some(mut next) => {
-            next.args.extend(extra.iter().map(PathBuf::from));
+            let extra: Vec<PathBuf> = extra.iter().map(PathBuf::from).collect();
+            if let Err(e) = next.add_args(&extra) {
+                eprintln!("The {action} hand-over's arguments were not taken: {e}");
+            }
             request(next);
             true
         }
@@ -320,30 +303,29 @@ struct Host {
 }
 
 /// Runs the parts from `first` until one exits without a next part.
-#[cfg_attr(not(feature = "perf-diag"), allow(unused_mut))]
-pub fn run(mut first: Request, boot: Boot) -> AppExit {
+pub fn run(first: Request, boot: Boot) -> AppExit {
+    run_with(first, boot, None)
+}
+
+/// `run`, with `--perf <new-dir>`'s folder when the command line gave one
+/// (`run_command_line`).
+#[cfg_attr(not(feature = "perf-diag"), allow(unused_variables))]
+fn run_with(first: Request, boot: Boot, perf_dir: Option<PathBuf>) -> AppExit {
     // The player's enabled mods, before the first part reads a file.
-    crate::mods::apply_at_start(boot.unattended, first.program == "launcher");
-    // `--perf <new-dir>`: the per-frame record of the whole run (perf.rs),
-    // taken out of the part's own arguments (only the host reads it).
-    #[cfg(feature = "perf-diag")]
-    let perf_dir = first
-        .args
-        .iter()
-        .position(|a| a == "--perf")
-        .filter(|&i| i + 1 < first.args.len())
-        .map(|i| {
-            first.args.remove(i);
-            first.args.remove(i)
-        });
-    let saved = crate::early_renderer::saved_settings(&first.program, &first.args, boot.unattended);
-    let job = start_job(boot.prepare, first.clone());
+    crate::mods::apply_at_start(boot.unattended, matches!(first, Request::Launcher(_)));
+    let saved = crate::early_renderer::saved_settings(
+        first.program(),
+        first.config_path(),
+        boot.unattended,
+    );
+    let program = first.program().to_owned();
+    let job = start_job(boot.prepare, first);
     let mut app = app(&boot, saved);
     #[cfg(feature = "perf-diag")]
     app.add_plugins(crate::perf::PerfPlugin { dir: perf_dir });
     app.insert_resource(Host {
         stage: Stage::Loading {
-            program: first.program,
+            program,
             job: Some(job),
             started: Instant::now(),
         },
@@ -365,7 +347,7 @@ pub fn run_prepared(
     boot: Boot,
     extra: impl FnOnce(&mut App),
 ) -> AppExit {
-    let saved = crate::early_renderer::saved_settings(program, &[], boot.unattended);
+    let saved = crate::early_renderer::saved_settings(program, None, boot.unattended);
     let mut app = app(&boot, saved);
     extra(&mut app);
     app.insert_resource(Host {
@@ -393,9 +375,8 @@ fn start_job(prepare: Prepare, request: Request) -> JoinHandle<Prepared> {
     std::thread::Builder::new()
         .name("part load".into())
         .spawn(move || {
-            let program = request.program.clone();
-            let source = (request.args.len() >= 2 && program != "launcher")
-                .then(|| (request.args[0].clone(), request.args[1].clone()));
+            let program = request.program();
+            let source = request.source_paths();
             let part = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepare(request)))
                 .unwrap_or_else(|_| Err(format!("{program}: the load panicked")));
             crate::load_timer::trace(&format!("prepared {program} ok={}", part.is_ok()));
@@ -606,7 +587,7 @@ fn swap_parts(world: &mut World) {
             .as_ref()
             .is_some_and(|(r, _)| *r == next);
         if !decoding {
-            crate::load_timer::trace(&format!("ahead {}", next.program));
+            crate::load_timer::trace(&format!("ahead {}", next.program()));
             let job = start_job(world.resource::<Host>().prepare, next.clone());
             world.resource_mut::<Host>().prefetch = Some((next, job));
         }
@@ -625,13 +606,13 @@ fn swap_parts(world: &mut World) {
         let ahead = world.resource_mut::<Host>().prefetch.take();
         let job = match ahead {
             Some((r, job)) if r == next => {
-                crate::load_timer::trace(&format!("prefetched {}", next.program));
+                crate::load_timer::trace(&format!("prefetched {}", next.program()));
                 job
             }
             _ => start_job(world.resource::<Host>().prepare, next.clone()),
         };
         world.resource_mut::<Host>().stage = Stage::Loading {
-            program: next.program,
+            program: next.program().to_owned(),
             job: Some(job),
             started: Instant::now(),
         };
@@ -757,9 +738,10 @@ fn finish_loading(world: &mut World) {
             // In the game the launcher comes back with the reason.
             match flow(&format!("{FAILED}{e}")).filter(|_| program != "launcher") {
                 Some(next) => {
-                    let job = start_job(world.resource::<Host>().prepare, next.clone());
+                    let program = next.program().to_owned();
+                    let job = start_job(world.resource::<Host>().prepare, next);
                     world.resource_mut::<Host>().stage = Stage::Loading {
-                        program: next.program,
+                        program,
                         job: Some(job),
                         started: Instant::now(),
                     };
@@ -939,27 +921,24 @@ fn leave(world: &mut World) {
     crate::loading_screen::set_leaving(0.);
 }
 
-/// The parts by program name (as `kh2fm <program>` names them).
+/// The part a request names, decoded.
 pub fn prepare(request: Request) -> Prepared {
-    let Request { program, args } = request;
-    crash_report::set_detail("Part last loaded", format!("{program} {args:?}"));
+    crash_report::set_detail("Part last loaded", format!("{request:?}"));
     let text = |e: Box<dyn std::error::Error>| e.to_string();
-    match program.as_str() {
-        "title" => crate::title::prepare(args).map_err(text),
-        "wm" => crate::world_map::prepare(args).map_err(text),
-        "event" => crate::cutscene::prepare(args).map_err(text),
-        "ending" => crate::ending::prepare(args).map_err(text),
-        "gummi" => crate::gummi_flight::prepare(args).map_err(text),
-        "launcher" => crate::launcher::prepare(args).map_err(text),
-        "room" | "talk" | "play" | "tt" | "eh" => {
-            crate::test_room::prepare(&program, args).map_err(text)
-        }
-        other => Err(format!("{other} is not a part of the game")),
+    match request {
+        Request::Title(o) => crate::title::prepare(o).map_err(text),
+        Request::WorldMap(a) => crate::world_map::prepare(a.0).map_err(text),
+        Request::Event(a) => crate::cutscene::prepare(a.0).map_err(text),
+        Request::Ending(a) => crate::ending::prepare(a.0).map_err(text),
+        Request::Gummi(a) => crate::gummi_flight::prepare(a.0).map_err(text),
+        Request::Launcher(o) => crate::launcher::prepare(o).map_err(text),
+        Request::Room(kind, a) => crate::test_room::prepare(kind, a.0).map_err(text),
     }
 }
 
-/// An unattended run's arguments (captures, tours): its window stays
-/// behind the owner's and leaves the keyboard alone.
+/// An unattended run's command line (captures, tours): its window stays
+/// behind the owner's and leaves the keyboard alone. (A request says so
+/// itself: `Request::unattended`.)
 pub fn unattended(args: &[PathBuf]) -> bool {
     args.iter().filter_map(|a| a.to_str()).any(|a| {
         a.starts_with("--autoplay")
@@ -968,14 +947,37 @@ pub fn unattended(args: &[PathBuf]) -> bool {
     })
 }
 
-/// Runs `program` as the first part, as `kh2fm <program>` does.
-pub fn run_program(program: &str, args: Vec<PathBuf>) -> std::process::ExitCode {
+/// Runs the part a command line names as the first part (`kh2fm
+/// <program> <args>`): the process's own arguments, read once here.
+/// `--perf <new-dir>` is the host's own (the per-frame record of the whole
+/// run, perf.rs), taken out before the part's options are read.
+pub fn run_command_line(program: &str, mut args: Vec<PathBuf>) -> Result<AppExit, String> {
+    let perf_dir = args
+        .iter()
+        .position(|a| a == "--perf")
+        .filter(|&i| cfg!(feature = "perf-diag") && i + 1 < args.len())
+        .map(|i| {
+            args.remove(i);
+            args.remove(i)
+        });
+    let first = Request::from_command_line(program, args)?;
     let boot = Boot {
         visible: true,
-        unattended: unattended(&args),
+        unattended: first.unattended(),
         prepare,
     };
-    exit_code(run(Request::new(program, args), boot))
+    Ok(run_with(first, boot, perf_dir))
+}
+
+/// Runs `program` as the first part, as `kh2fm <program>` does.
+pub fn run_program(program: &str, args: Vec<PathBuf>) -> std::process::ExitCode {
+    match run_command_line(program, args) {
+        Ok(exit) => exit_code(exit),
+        Err(e) => {
+            eprintln!("{} rejected: {e}", part_name(program));
+            std::process::ExitCode::FAILURE
+        }
+    }
 }
 
 pub fn exit_code(exit: AppExit) -> std::process::ExitCode {

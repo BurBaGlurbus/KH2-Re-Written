@@ -114,14 +114,7 @@ pub fn run(
     mut extension: Option<Box<dyn RoomExtension>>,
 ) -> Result<AppExit, Box<dyn std::error::Error>> {
     let Some(e) = extension.as_mut() else {
-        return Ok(crate::host::run(
-            crate::host::Request::new("room", args.clone()),
-            crate::host::Boot {
-                visible: true,
-                unattended: crate::host::unattended(&args),
-                prepare: crate::host::prepare,
-            },
-        ));
+        return Ok(crate::host::run_command_line("room", args)?);
     };
     let unattended = crate::host::unattended(&args);
     let (part, args) = prepare_with(args, Some(&mut *e))?;
@@ -135,16 +128,19 @@ pub fn run(
     }))
 }
 
-/// Decodes the room a program name and its arguments start (`room`,
-/// `talk`, `play`, `tt`, `eh`; no arguments: their launch files).
+/// Decodes the room a program and its arguments start (`room`, `talk`,
+/// `play`, `tt`, `eh`; no arguments: their launch files).
 pub fn prepare(
-    program: &str,
+    kind: crate::host::RoomKind,
     args: Vec<PathBuf>,
 ) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
-    let args = match program {
-        "talk" if args.is_empty() => vec!["talk".into()],
-        "play" if args.is_empty() => crate::launcher::play_args()?,
-        "tt" | "eh" if args.is_empty() => crate::launcher::field_args(program)?,
+    use crate::host::RoomKind;
+    let args = match kind {
+        RoomKind::Talk if args.is_empty() => vec!["talk".into()],
+        RoomKind::Play if args.is_empty() => crate::launcher::play_args()?,
+        RoomKind::Tt | RoomKind::Eh if args.is_empty() => {
+            crate::launcher::field_args(kind.program())?
+        }
         _ => args,
     };
     prepare_with(args, None).map(|(part, _)| part)

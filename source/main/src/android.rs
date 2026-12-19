@@ -37,7 +37,7 @@ pub fn run(
     bevy::android::android_activity::set_input_observer(observe_pad);
     crate::sandbox::enable();
     crate::host::run(
-        crate::host::Request::new("launcher", Vec::new()),
+        crate::host::Request::Launcher(crate::launcher::LauncherOptions::default()),
         crate::host::Boot {
             visible: true,
             unattended: false,
