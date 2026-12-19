@@ -927,10 +927,10 @@ pub fn prepare(request: Request) -> Prepared {
     let text = |e: Box<dyn std::error::Error>| e.to_string();
     match request {
         Request::Title(o) => crate::title::prepare(o).map_err(text),
-        Request::WorldMap(a) => crate::world_map::prepare(a.0).map_err(text),
+        Request::WorldMap(o) => crate::world_map::prepare(o).map_err(text),
         Request::Event(o) => crate::cutscene::prepare(o).map_err(text),
         Request::Ending(o) => crate::ending::prepare(o).map_err(text),
-        Request::Gummi(a) => crate::gummi_flight::prepare(a.0).map_err(text),
+        Request::Gummi(o) => crate::gummi_flight::prepare(o).map_err(text),
         Request::Launcher(o) => crate::launcher::prepare(o).map_err(text),
         Request::Room(kind, a) => crate::test_room::prepare(kind, a.0).map_err(text),
     }

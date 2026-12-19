@@ -12,8 +12,10 @@ use std::path::{Path, PathBuf};
 
 use crate::cutscene::EventOptions;
 use crate::ending::EndingOptions;
+use crate::gummi_flight::GummiOptions;
 use crate::launcher::LauncherOptions;
 use crate::title::TitleOptions;
+use crate::world_map::WorldMapOptions;
 
 /// Which room program starts a field: `room`, `talk`, `play`, `tt` or `eh`.
 /// They differ only when started with no arguments (each its own launch
@@ -60,10 +62,10 @@ pub struct PartArgs(pub Vec<PathBuf>);
 pub enum Request {
     Launcher(LauncherOptions),
     Title(TitleOptions),
-    WorldMap(PartArgs),
+    WorldMap(WorldMapOptions),
     Event(EventOptions),
     Ending(EndingOptions),
-    Gummi(PartArgs),
+    Gummi(GummiOptions),
     Room(RoomKind, PartArgs),
 }
 
@@ -89,10 +91,10 @@ impl Request {
         Ok(match program {
             "launcher" => Self::Launcher(LauncherOptions::from_args(&args)),
             "title" => Self::Title(TitleOptions::from_args(&args)?),
-            "wm" => Self::WorldMap(PartArgs(args)),
+            "wm" => Self::WorldMap(WorldMapOptions::from_args(&args)?),
             "event" => Self::Event(EventOptions::from_args(&args)?),
             "ending" => Self::Ending(EndingOptions::from_args(&args)?),
-            "gummi" => Self::Gummi(PartArgs(args)),
+            "gummi" => Self::Gummi(GummiOptions::from_args(&args)?),
             other => match RoomKind::of_program(other) {
                 Some(kind) => Self::Room(kind, PartArgs(args)),
                 None => return Err(format!("{other} is not a part of the game")),
@@ -127,9 +129,9 @@ impl Request {
             Self::Title(o) => o.add_flags(extra)?,
             Self::Event(o) => o.add_flags(extra)?,
             Self::Ending(o) => o.add_flags(extra)?,
-            Self::WorldMap(a) | Self::Gummi(a) | Self::Room(_, a) => {
-                a.0.extend(extra.iter().cloned())
-            }
+            Self::WorldMap(o) => o.add_flags(extra)?,
+            Self::Gummi(o) => o.add_flags(extra)?,
+            Self::Room(_, a) => a.0.extend(extra.iter().cloned()),
         }
         Ok(())
     }
@@ -142,7 +144,9 @@ impl Request {
             Self::Title(o) => o.unattended(),
             Self::Event(o) => o.unattended(),
             Self::Ending(o) => o.unattended(),
-            Self::WorldMap(a) | Self::Gummi(a) | Self::Room(_, a) => super::unattended(&a.0),
+            Self::WorldMap(o) => o.unattended(),
+            Self::Gummi(o) => o.unattended(),
+            Self::Room(_, a) => super::unattended(&a.0),
         }
     }
 
@@ -154,9 +158,9 @@ impl Request {
             Self::Title(o) => o.paths.as_ref().map(|[r, m, _]| (r.clone(), m.clone())),
             Self::Event(o) => Some((o.root.clone(), o.manifest.clone())),
             Self::Ending(o) => Some((o.root.clone(), o.manifest.clone())),
-            Self::WorldMap(a) | Self::Gummi(a) | Self::Room(_, a) => {
-                (a.0.len() >= 2).then(|| (a.0[0].clone(), a.0[1].clone()))
-            }
+            Self::WorldMap(o) => Some((o.root.clone(), o.manifest.clone())),
+            Self::Gummi(o) => Some((o.root.clone(), o.manifest.clone())),
+            Self::Room(_, a) => (a.0.len() >= 2).then(|| (a.0[0].clone(), a.0[1].clone())),
         }
     }
 
@@ -166,8 +170,8 @@ impl Request {
         match self {
             Self::Launcher(_) => None,
             Self::Title(o) => o.paths.as_ref().map(|[_, _, c]| c.as_path()),
-            Self::Event(_) | Self::Ending(_) => None,
-            Self::WorldMap(a) | Self::Gummi(a) | Self::Room(_, a) => {
+            Self::Event(_) | Self::Ending(_) | Self::WorldMap(_) | Self::Gummi(_) => None,
+            Self::Room(_, a) => {
                 a.0.get(2)
                     .filter(|c| !c.to_string_lossy().starts_with("--"))
                     .map(PathBuf::as_path)

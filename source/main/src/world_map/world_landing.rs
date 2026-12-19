@@ -345,32 +345,13 @@ pub(super) fn reenter_map(
     camp: Option<&crate::test_room::world_map_camp::WorldMapCamp>,
     route: u8,
 ) -> serde_json::Value {
-    let (root, manifest, launch) = &wm.launch;
-    let mut args = vec![
-        "wm".to_owned(),
-        root.to_string_lossy().into_owned(),
-        manifest.to_string_lossy().into_owned(),
-    ];
+    let mut next = wm.launch.clone();
     // An unattended run's capture folder is its own (a chain test names the
     // next one, `chain_args`).
-    let mut rest = launch.iter();
-    while let Some(a) = rest.next() {
-        if a == "--autoplay" {
-            rest.next();
-        } else {
-            args.push(a.clone());
-        }
-    }
+    next.autoplay = None;
     let handed = hand_over_at_route(wm, camp, route);
-    if handed {
-        args.push("--load-image".into());
-        args.push(
-            crate::save_files::handoff_path()
-                .to_string_lossy()
-                .into_owned(),
-        );
-    }
-    let started = crate::save_files::start_next(args);
+    next.load_image = handed.then(crate::save_files::handoff_path);
+    let started = crate::save_files::start_part(crate::host::Request::WorldMap(next));
     serde_json::json!({"event":"map_reenter","route":route,
         "entrance":13 + route.saturating_sub(1),"save":handed,"started":started})
 }
@@ -386,44 +367,19 @@ pub(super) fn start_flight(
     level: u8,
     ex: bool,
 ) -> serde_json::Value {
-    let (root, manifest, launch) = &wm.launch;
-    let mut args = vec![
-        "gummi".to_owned(),
-        root.to_string_lossy().into_owned(),
-        manifest.to_string_lossy().into_owned(),
-        "--route".into(),
-        route.to_string(),
-        "--level".into(),
-        level.to_string(),
-    ];
-    if ex {
-        args.push("--ex".into());
-    }
-    if let Some(plan) = wm.ship_plans.and_then(|p| (p[0] >= 0).then_some(p[0])) {
-        args.push("--plan".into());
-        args.push(plan.to_string());
-    }
-    if let Some(k) = wm.ship_custom {
-        args.push("--custom".into());
-        args.push(k.to_string());
-    }
-    for a in launch {
-        args.push("--wm".into());
-        args.push(a.clone());
-    }
     let handed = hand_over_at_route(wm, camp, route);
-    if handed {
-        for a in [
-            "--load-image".to_owned(),
-            crate::save_files::handoff_path()
-                .to_string_lossy()
-                .into_owned(),
-        ] {
-            args.push("--wm".into());
-            args.push(a);
-        }
-    }
-    let started = crate::save_files::start_next(args);
+    let mut back = wm.launch.clone();
+    back.load_image = handed.then(crate::save_files::handoff_path);
+    let flight = crate::gummi_flight::GummiOptions {
+        route,
+        level,
+        ex,
+        plan: wm.ship_plans.and_then(|p| (p[0] >= 0).then_some(p[0])),
+        custom: wm.ship_custom,
+        back: Some(back),
+        ..crate::gummi_flight::GummiOptions::new(wm.launch.root.clone(), wm.launch.manifest.clone())
+    };
+    let started = crate::save_files::start_part(crate::host::Request::Gummi(flight));
     serde_json::json!({"event":"flight_start","route":route,"level":level,"ex":ex,
         "plans":wm.ship_plans,"custom":wm.ship_custom,"save":handed,"started":started})
 }

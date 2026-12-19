@@ -15,237 +15,257 @@ pub(super) fn parse_story(spec: &str) -> Result<(u32, u32)> {
     Ok((num(a)?, num(b)?))
 }
 
-/// The world map's command-line options.
-struct MapOptions {
-    from: String,
-    story: Vec<(u32, u32)>,
-    load_only: bool,
-    all_worlds: bool,
-    autoplay: Option<PathBuf>,
-    decide: bool,
-    touched: Vec<u32>,
-    slots: Vec<(usize, u8)>,
-    extra_events: Vec<u32>,
-    at: Option<[f32; 2]>,
-    field: Option<PathBuf>,
-    seen: Vec<u32>,
-    play_time: u32,
-    world_times: [u32; 19],
-    load_image: Option<save::data::SaveData>,
-    load_image_path: Option<PathBuf>,
-    save_dump: Option<PathBuf>,
-    gummi_return: Option<[u32; 9]>,
-    gummi_found: Vec<u32>,
-    gummi_plan: Option<i16>,
-    gummi_custom: Option<usize>,
-    launch: Vec<String>,
+/// What starts the world map, and what a flight or a Gummi menu hands back
+/// to it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorldMapOptions {
+    /// The selected source: Steam root and manifest.
+    pub root: PathBuf,
+    pub manifest: PathBuf,
+    /// `--from <world code>`: the world left (tt when not given).
+    pub from: String,
+    /// `--story <first>:<last>`: story flag ranges set.
+    pub story: Vec<(u32, u32)>,
+    pub load_only: bool,
+    /// `--all-worlds`: the state the story ends with
+    /// (`Progress::finish_story`).
+    pub all_worlds: bool,
+    pub autoplay: Option<PathBuf>,
+    pub decide: bool,
+    /// `--touch`: world points to mark touched (save points visited), as a
+    /// save would hold them.
+    pub touched: Vec<u32>,
+    /// `--slot <n>:<state>`: a symbol slot's state (save +0x4158 + n − 1),
+    /// as a save would hold it (the Gummi routes use slots 1..=9).
+    pub slots: Vec<(usize, u8)>,
+    /// `--event <id>`: libretto-wm.bar events played after the queued ones.
+    pub events: Vec<u32>,
+    /// `--at <x>,<z>`: the cursor starts at this ground position instead.
+    pub at: Option<[f32; 2]>,
+    /// `--field <test-room config>`: the config whose sources a landing's
+    /// field uses.
+    pub field: Option<PathBuf>,
+    /// `--seen`: world-event bits to mark seen (FUN_1403deab0), as a save
+    /// would hold them.
+    pub seen: Vec<u32>,
+    /// `--play-time <h>:<m>`: the total play time a save would hold (save
+    /// +0x2444), in frames.
+    pub play_time: u32,
+    /// `--world-time <world>:<h>:<m>`: each world's own play time (save
+    /// +0x244c + 4 × world), in frames.
+    pub world_times: [u32; 19],
+    /// `--load-image <save>`: a save to start from (read as the map
+    /// decodes).
+    pub load_image: Option<PathBuf>,
+    /// `--save-dump <file>`: a landing's save also goes there (tests).
+    pub save_dump: Option<PathBuf>,
+    /// `--gummi-result`: a flight's result (route, level, EX, score, best
+    /// medal, destroyed, rank, rank up, end).
+    pub gummi_result: Option<[u32; 9]>,
+    /// `--gummi-found`: the treasure bits a flight found (its DAT_140af5330
+    /// list).
+    pub gummi_found: Vec<u32>,
+    /// `--gummi-settings`: the flight's pause settings (DAT_1409ba860 bits
+    /// 0..2), which FUN_1401e2080 wrote into the save.
+    pub gummi_settings: Option<u8>,
+    /// `--gummi-advice`: the advice a flight's opening showed
+    /// (FUN_1402c7e70's bits).
+    pub gummi_advice: Vec<u32>,
+    /// `--gummi-plan` / `--gummi-custom`: the ship the flight flew, so Retry
+    /// flies it again.
+    pub gummi_plan: Option<i16>,
+    pub gummi_custom: Option<usize>,
 }
 
-/// Reads the world map's options (`args` past the Steam root and manifest).
-fn parse_map_options(args: &[PathBuf]) -> Result<MapOptions> {
-    let mut from = "tt".to_owned();
-    let mut story = Vec::new();
-    let mut load_only = false;
-    let mut all_worlds = false;
-    let mut autoplay = None;
-    let mut decide = false;
-    let mut touched: Vec<u32> = Vec::new();
-    let mut slots: Vec<(usize, u8)> = Vec::new();
-    let mut extra_events: Vec<u32> = Vec::new();
-    let mut at: Option<[f32; 2]> = None;
-    let mut field: Option<PathBuf> = None;
-    let mut seen: Vec<u32> = Vec::new();
-    let mut play_time: u32 = 0;
-    let mut world_times = [0u32; 19];
-    // A save to start from, and a file a landing's save also goes to (tests).
-    let mut load_image: Option<save::data::SaveData> = None;
-    let mut load_image_path: Option<PathBuf> = None;
-    let mut save_dump: Option<PathBuf> = None;
-    let mut gummi_return: Option<[u32; 9]> = None;
-    let mut gummi_found: Vec<u32> = Vec::new();
-    let mut gummi_settings: Option<u8> = None;
-    let mut gummi_advice: Vec<u32> = Vec::new();
-    let mut gummi_plan: Option<i16> = None;
-    let mut gummi_custom: Option<usize> = None;
-    // The arguments a flight hands back: all but the save and the result.
-    let mut launch = Vec::new();
-    {
-        let mut it = args[2..].iter().map(|a| a.to_string_lossy().into_owned());
-        while let Some(a) = it.next() {
-            if a == "--load-image"
-                || a == "--gummi-result"
-                || a == "--gummi-found"
-                || a == "--gummi-settings"
-                || a == "--gummi-advice"
-                || a == "--gummi-plan"
-                || a == "--gummi-custom"
-            {
-                it.next();
-            } else {
-                launch.push(a);
-            }
+impl WorldMapOptions {
+    /// The world map of this source with nothing else set.
+    pub fn new(root: PathBuf, manifest: PathBuf) -> Self {
+        Self {
+            root,
+            manifest,
+            from: "tt".to_owned(),
+            story: Vec::new(),
+            load_only: false,
+            all_worlds: false,
+            autoplay: None,
+            decide: false,
+            touched: Vec::new(),
+            slots: Vec::new(),
+            events: Vec::new(),
+            at: None,
+            field: None,
+            seen: Vec::new(),
+            play_time: 0,
+            world_times: [0; 19],
+            load_image: None,
+            save_dump: None,
+            gummi_result: None,
+            gummi_found: Vec::new(),
+            gummi_settings: None,
+            gummi_advice: Vec::new(),
+            gummi_plan: None,
+            gummi_custom: None,
         }
     }
-    let mut options = args[2..].iter();
-    while let Some(option) = options.next() {
-        let mut value = || -> Result<String> {
-            Ok(options
-                .next()
-                .and_then(|v| v.to_str())
-                .ok_or("option value absent")?
-                .to_owned())
+
+    /// `wm`'s command line: `<Steam-root> <manifest>` and options.
+    pub fn from_args(args: &[PathBuf]) -> std::result::Result<Self, String> {
+        let [root, manifest, flags @ ..] = args else {
+            return Err("usage: kh2fm wm <Steam-root> <manifest> [--from <world code>] [--story <first>:<last>]... [--touch <world point>,...] [--seen <world-event bit>,...] [--slot <n>:<state>]... [--at <x>,<z>] [--event <id>]... [--field <test-room config>] [--play-time <h>:<m>] [--world-time <world>:<h>:<m>]... [--all-worlds] [--load-only] [--autoplay <new-capture-dir> [--decide]]".into());
         };
-        match option.to_str() {
-            Some("--from") => from = value()?,
-            Some("--story") => story.push(parse_story(&value()?)?),
-            Some("--load-only") => load_only = true,
-            // The state the story ends with (`Progress::finish_story`).
-            Some("--all-worlds") => all_worlds = true,
-            Some("--autoplay") => autoplay = Some(PathBuf::from(value()?)),
-            Some("--decide") => decide = true,
-            // Play this libretto-wm.bar event after the queued ones.
-            Some("--event") => {
-                let v = value()?;
-                let v = v.trim();
-                extra_events.push(match v.strip_prefix("0x") {
-                    Some(h) => u32::from_str_radix(h, 16)?,
-                    None => v.parse()?,
-                });
-            }
-            // World points to mark touched (save points visited), as a
-            // save would hold them.
-            // A symbol slot's state (save +0x4158 + n − 1), as a save would
-            // hold it (the Gummi routes use slots 1..=9).
-            Some("--slot") => {
-                let v = value()?;
-                let (n, s) = v.split_once(':').ok_or("--slot wants <n>:<state>")?;
-                slots.push((n.trim().parse()?, s.trim().parse()?));
-            }
-            // Start the cursor at this ground position instead.
-            Some("--at") => {
-                let v = value()?;
-                let (x, z) = v.split_once(',').ok_or("--at wants <x>,<z>")?;
-                at = Some([x.trim().parse()?, z.trim().parse()?]);
-            }
-            // A test-room config whose sources the landing's field uses.
-            Some("--field") => field = Some(PathBuf::from(value()?)),
-            Some("--load-image") => {
-                let path = PathBuf::from(value()?);
-                load_image = Some(crate::test_room::game_save::read_image(&path)?);
-                load_image_path = Some(path);
-            }
-            Some("--save-dump") => save_dump = Some(PathBuf::from(value()?)),
-            Some("--gummi-result") => {
-                let v = value()?;
-                let n: Vec<u32> = v
-                    .split(':')
-                    .map(|p| p.trim().parse::<u32>())
-                    .collect::<std::result::Result<_, _>>()?;
-                gummi_return = Some(std::array::from_fn(|k| n.get(k).copied().unwrap_or(0)));
-            }
-            // The treasure bits a flight found (its DAT_140af5330 list).
-            Some("--gummi-found") => {
-                for b in value()?.split(',').filter(|b| !b.trim().is_empty()) {
-                    gummi_found.push(b.trim().parse()?);
-                }
-            }
-            // The flight's pause settings (DAT_1409ba860 bits 0..2), which
-            // FUN_1401e2080 wrote into the save.
-            Some("--gummi-settings") => gummi_settings = Some(value()?.trim().parse()?),
-            // The ship the flight flew, so Retry flies it again.
-            Some("--gummi-plan") => gummi_plan = Some(value()?.trim().parse()?),
-            Some("--gummi-custom") => gummi_custom = Some(value()?.trim().parse()?),
-            // The advice a flight's opening showed (FUN_1402c7e70's bits).
-            Some("--gummi-advice") => {
-                for id in value()?.split(',').filter(|b| !b.trim().is_empty()) {
-                    gummi_advice.push(id.trim().parse()?);
-                }
-            }
-            // World-event bits to mark seen (FUN_1403deab0), as a save would
-            // hold them.
-            Some("--seen") => {
-                for b in value()?.split(',') {
-                    let b = b.trim();
-                    seen.push(match b.strip_prefix("0x") {
+        let mut o = Self::new(root.clone(), manifest.clone());
+        o.add_flags(flags)?;
+        Ok(o)
+    }
+
+    /// The options after the two paths.
+    pub fn add_flags(&mut self, flags: &[PathBuf]) -> std::result::Result<(), String> {
+        self.read_flags(flags).map_err(|e| e.to_string())
+    }
+
+    /// Unattended (captures): the window stays behind the owner's.
+    pub fn unattended(&self) -> bool {
+        self.autoplay.is_some()
+    }
+
+    /// This map as a flight or the Gummi menu's World Map hands it back:
+    /// all but the save and a flight's result.
+    pub fn handed_back(&self) -> Self {
+        Self {
+            load_image: None,
+            gummi_result: None,
+            gummi_found: Vec::new(),
+            gummi_settings: None,
+            gummi_advice: Vec::new(),
+            gummi_plan: None,
+            gummi_custom: None,
+            ..self.clone()
+        }
+    }
+
+    fn read_flags(&mut self, flags: &[PathBuf]) -> Result<()> {
+        let o = self;
+        let mut options = flags.iter();
+        while let Some(option) = options.next() {
+            let mut value = || -> Result<String> {
+                Ok(options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .ok_or("option value absent")?
+                    .to_owned())
+            };
+            match option.to_str() {
+                Some("--from") => o.from = value()?,
+                Some("--story") => o.story.push(parse_story(&value()?)?),
+                Some("--load-only") => o.load_only = true,
+                Some("--all-worlds") => o.all_worlds = true,
+                Some("--autoplay") => o.autoplay = Some(PathBuf::from(value()?)),
+                Some("--decide") => o.decide = true,
+                Some("--event") => {
+                    let v = value()?;
+                    let v = v.trim();
+                    o.events.push(match v.strip_prefix("0x") {
                         Some(h) => u32::from_str_radix(h, 16)?,
-                        None => b.parse()?,
+                        None => v.parse()?,
                     });
                 }
-            }
-            // The total play time a save would hold (save +0x2444), as
-            // <hours>:<minutes>.
-            Some("--play-time") => {
-                let v = value()?;
-                let (h, m) = v.split_once(':').ok_or("--play-time wants <h>:<m>")?;
-                let (h, m): (u32, u32) = (h.trim().parse()?, m.trim().parse()?);
-                play_time = (h * 3600 + m * 60) * 60;
-            }
-            // A world's own play time (save +0x244c + 4 × world) as
-            // <world>:<hours>:<minutes>.
-            Some("--world-time") => {
-                let v = value()?;
-                let mut it = v.split(':').map(|x| x.trim().parse::<u32>());
-                let (Some(Ok(w)), Some(Ok(h)), Some(Ok(m))) = (it.next(), it.next(), it.next())
-                else {
-                    return Err("--world-time wants <world>:<h>:<m>".into());
-                };
-                if let Some(t) = world_times.get_mut(w as usize) {
-                    *t = (h * 3600 + m * 60) * 60;
+                Some("--slot") => {
+                    let v = value()?;
+                    let (n, s) = v.split_once(':').ok_or("--slot wants <n>:<state>")?;
+                    o.slots.push((n.trim().parse()?, s.trim().parse()?));
                 }
-            }
-            Some("--touch") => {
-                for p in value()?.split(',') {
-                    touched.push(p.trim().parse()?);
+                Some("--at") => {
+                    let v = value()?;
+                    let (x, z) = v.split_once(',').ok_or("--at wants <x>,<z>")?;
+                    o.at = Some([x.trim().parse()?, z.trim().parse()?]);
                 }
+                Some("--field") => o.field = Some(PathBuf::from(value()?)),
+                Some("--load-image") => o.load_image = Some(PathBuf::from(value()?)),
+                Some("--save-dump") => o.save_dump = Some(PathBuf::from(value()?)),
+                Some("--gummi-result") => {
+                    let v = value()?;
+                    let n: Vec<u32> = v
+                        .split(':')
+                        .map(|p| p.trim().parse::<u32>())
+                        .collect::<std::result::Result<_, _>>()?;
+                    o.gummi_result = Some(std::array::from_fn(|k| n.get(k).copied().unwrap_or(0)));
+                }
+                Some("--gummi-found") => {
+                    for b in value()?.split(',').filter(|b| !b.trim().is_empty()) {
+                        o.gummi_found.push(b.trim().parse()?);
+                    }
+                }
+                Some("--gummi-settings") => o.gummi_settings = Some(value()?.trim().parse()?),
+                Some("--gummi-plan") => o.gummi_plan = Some(value()?.trim().parse()?),
+                Some("--gummi-custom") => o.gummi_custom = Some(value()?.trim().parse()?),
+                Some("--gummi-advice") => {
+                    for id in value()?.split(',').filter(|b| !b.trim().is_empty()) {
+                        o.gummi_advice.push(id.trim().parse()?);
+                    }
+                }
+                Some("--seen") => {
+                    for b in value()?.split(',') {
+                        let b = b.trim();
+                        o.seen.push(match b.strip_prefix("0x") {
+                            Some(h) => u32::from_str_radix(h, 16)?,
+                            None => b.parse()?,
+                        });
+                    }
+                }
+                Some("--play-time") => {
+                    let v = value()?;
+                    let (h, m) = v.split_once(':').ok_or("--play-time wants <h>:<m>")?;
+                    let (h, m): (u32, u32) = (h.trim().parse()?, m.trim().parse()?);
+                    o.play_time = (h * 3600 + m * 60) * 60;
+                }
+                Some("--world-time") => {
+                    let v = value()?;
+                    let mut it = v.split(':').map(|x| x.trim().parse::<u32>());
+                    let (Some(Ok(w)), Some(Ok(h)), Some(Ok(m))) = (it.next(), it.next(), it.next())
+                    else {
+                        return Err("--world-time wants <world>:<h>:<m>".into());
+                    };
+                    if let Some(t) = o.world_times.get_mut(w as usize) {
+                        *t = (h * 3600 + m * 60) * 60;
+                    }
+                }
+                Some("--touch") => {
+                    for p in value()?.split(',') {
+                        o.touched.push(p.trim().parse()?);
+                    }
+                }
+                _ => return Err("unknown world map option".into()),
             }
-            _ => return Err("unknown world map option".into()),
         }
+        Ok(())
     }
+}
+
+/// Decodes the world map for the host (`crate::host`).
+pub fn prepare(options: WorldMapOptions) -> Result<crate::host::Part> {
+    // The save to start from, read here on the load worker; a flight's
+    // pause settings and advice go into it.
+    let mut load_image = match &options.load_image {
+        Some(path) => Some(crate::test_room::game_save::read_image(path)?),
+        None => None,
+    };
     if let Some(image) = load_image.as_mut()
-        && (gummi_settings.is_some() || !gummi_advice.is_empty())
+        && (options.gummi_settings.is_some() || !options.gummi_advice.is_empty())
     {
         let mut bytes = image.bytes().to_vec();
-        if let Some(bits) = gummi_settings {
+        if let Some(bits) = options.gummi_settings {
             ::gummi::record::set_settings(&mut bytes, bits);
         }
-        for &id in &gummi_advice {
+        for &id in &options.gummi_advice {
             ::gummi::advice::set_seen(&mut bytes, id);
         }
         image.set_slice(0, &bytes);
         image.seal();
     }
-    Ok(MapOptions {
-        from,
-        story,
-        load_only,
-        all_worlds,
-        autoplay,
-        decide,
-        touched,
-        slots,
-        extra_events,
-        at,
-        field,
-        seen,
-        play_time,
-        world_times,
-        load_image,
-        load_image_path,
-        save_dump,
-        gummi_return,
-        gummi_found,
-        gummi_plan,
-        gummi_custom,
-        launch,
-    })
-}
-
-/// Decodes the world map for the host (`crate::host`).
-pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
-    if args.len() < 2 {
-        return Err("usage: kh2fm wm <Steam-root> <manifest> [--from <world code>] [--story <first>:<last>]... [--touch <world point>,...] [--seen <world-event bit>,...] [--slot <n>:<state>]... [--at <x>,<z>] [--event <id>]... [--field <test-room config>] [--play-time <h>:<m>] [--world-time <world>:<h>:<m>]... [--all-worlds] [--load-only] [--autoplay <new-capture-dir> [--decide]]".into());
-    }
-    let MapOptions {
+    let launch = options.handed_back();
+    let WorldMapOptions {
+        root,
+        manifest,
         mut from,
         mut story,
         load_only,
@@ -254,21 +274,21 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         decide,
         touched,
         slots,
-        extra_events,
+        events: extra_events,
         at,
         field,
         seen,
         mut play_time,
         mut world_times,
-        load_image,
-        load_image_path,
+        load_image: load_image_path,
         save_dump,
-        gummi_return,
+        gummi_result: gummi_return,
         gummi_found,
         gummi_plan,
         gummi_custom,
-        launch,
-    } = parse_map_options(&args)?;
+        ..
+    } = options;
+    let args = [root, manifest];
     let sandbox = crate::sandbox::on();
     if sandbox {
         story.clear();
@@ -591,7 +611,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part> {
         gummi_return,
         gummi_found,
         gummi_handout: Default::default(),
-        launch: (args[0].clone(), args[1].clone(), launch),
+        launch,
         jump: None,
         commands,
         sounds: Vec::new(),

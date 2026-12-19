@@ -362,16 +362,14 @@ struct Flight {
     /// The pause menu's Retry, Gummi Menu or World Map: the flight ends and
     /// hands it back.
     quit: Option<visual::gummi_pause::Choice>,
-    /// `--wm <arg>`...: the world map's own arguments, handed back with the
-    /// result when the flight ends.
-    back: Vec<String>,
+    /// The world map's own options, handed back with the result when the
+    /// flight ends.
+    back: Option<crate::world_map::WorldMapOptions>,
     /// The blueprint plan flown (`--plan`), handed back so the world map's
     /// Retry flies the same ship.
     plan: Option<i16>,
     /// The saved ship flown (`--custom`), handed back the same way.
     custom: Option<usize>,
-    root: PathBuf,
-    manifest: PathBuf,
     autoplay: Option<PathBuf>,
     captures: Vec<u64>,
     captures_taken: usize,
@@ -1414,51 +1412,33 @@ fn finish(
     // script's destroyed count.
     // A destroyed ship hands back the place for its game-over list (the
     // last field, 1).
-    if !window_closed && flight.autoplay.is_none() && !flight.back.is_empty() {
-        let mut args = vec![
-            "wm".to_owned(),
-            flight.root.to_string_lossy().into_owned(),
-            flight.manifest.to_string_lossy().into_owned(),
-        ];
-        args.extend(flight.back.iter().cloned());
-        args.push("--gummi-result".into());
-        args.push(format!(
-            "{}:{}:{}:{}:{}:{}:{}:{}:{}",
-            flight.route,
-            flight.level,
-            u8::from(flight.ex),
-            flight.score.value,
-            flight.medal.best,
+    if !window_closed
+        && flight.autoplay.is_none()
+        && let Some(back) = &flight.back
+    {
+        let mut wm = back.clone();
+        wm.gummi_result = Some([
+            u32::from(flight.route),
+            u32::from(flight.level),
+            u32::from(flight.ex),
+            // (Never below 0; the map reads them as such.)
+            u32::try_from(flight.score.value).unwrap_or(0),
+            u32::try_from(flight.medal.best).unwrap_or(0),
             destroyed_count(&flight),
-            flight.rank.value,
-            u8::from(flight.rank.up),
-            result_end(&flight)
-        ));
+            u32::from(flight.rank.value),
+            u32::from(flight.rank.up),
+            u32::from(result_end(&flight)),
+        ]);
         // FUN_1401e2080 wrote the pause menu's choices into the save's
         // settings word; they go back with the result.
-        args.push("--gummi-settings".into());
-        args.push(flight.settings.bits().to_string());
+        wm.gummi_settings = Some(flight.settings.bits());
         // The chosen ship, for Retry (FUN_1401e1630 flies the plan in the
         // save's ship slot again; the rewrite's world map is a new part).
-        if let Some(plan) = flight.plan {
-            args.push("--gummi-plan".into());
-            args.push(plan.to_string());
-        }
-        if let Some(k) = flight.custom {
-            args.push("--gummi-custom".into());
-            args.push(k.to_string());
-        }
-        if !flight.advice_seen.is_empty() {
-            args.push("--gummi-advice".into());
-            let ids: Vec<String> = flight.advice_seen.iter().map(u32::to_string).collect();
-            args.push(ids.join(","));
-        }
-        if !flight.treasures.found.is_empty() {
-            args.push("--gummi-found".into());
-            let bits: Vec<String> = flight.treasures.found.iter().map(u32::to_string).collect();
-            args.push(bits.join(","));
-        }
-        crate::save_files::start_next(args);
+        wm.gummi_plan = flight.plan;
+        wm.gummi_custom = flight.custom;
+        wm.gummi_advice = flight.advice_seen.clone();
+        wm.gummi_found = flight.treasures.found.clone();
+        crate::save_files::start_part(crate::host::Request::WorldMap(wm));
     }
     exit.write(AppExit::Success);
 }
@@ -1478,47 +1458,134 @@ fn result_end(f: &Flight) -> u8 {
 /// Decodes a flight for the host (`crate::host`): `kh2fm gummi <Steam-root>
 /// <manifest> --route <1..9> --level <1..3> [--ex] [--wm <arg>]...
 /// [--autoplay <new-capture-dir> [--captures t1,t2,...]]`.
-pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
-    if args.len() < 2 {
-        return Err("usage: kh2fm gummi <Steam-root> <manifest> --route <1..9> --level <1..3> [--ex] [--wm <arg>]... [--autoplay <new-capture-dir> [--captures t1,t2,...]]".into());
-    }
-    let (mut route, mut level, mut ex) = (1u8, 1u8, false);
-    let mut back = Vec::new();
-    let mut autoplay = None;
-    // The chosen ship (DAT_140aef488..): `--plan <id>` (a planinfo plan)
-    // or `--custom <k>` (a saved ship in the handed save). With neither,
-    // `--ship <n>` takes `gumimenu/planset.bin` entry n, 0 when not given.
-    let mut ship_plan = 0usize;
-    let mut flown_plan = None;
-    let mut custom_ship: Option<usize> = None;
-    let mut captures = vec![60, 600, 1800, 3600, 6000];
-    let mut options = args[2..].iter();
-    while let Some(option) = options.next() {
-        let mut value = || -> Result<String, Box<dyn std::error::Error>> {
-            Ok(options
-                .next()
-                .and_then(|v| v.to_str())
-                .ok_or("option value absent")?
-                .to_owned())
-        };
-        match option.to_str() {
-            Some("--route") => route = value()?.parse()?,
-            Some("--level") => level = value()?.parse()?,
-            Some("--ex") => ex = true,
-            Some("--ship") => ship_plan = value()?.parse()?,
-            Some("--plan") => flown_plan = Some(value()?.parse::<i16>()?),
-            Some("--custom") => custom_ship = Some(value()?.parse::<usize>()?),
-            Some("--wm") => back.push(value()?),
-            Some("--autoplay") => autoplay = Some(PathBuf::from(value()?)),
-            Some("--captures") => {
-                captures = value()?
-                    .split(',')
-                    .map(|v| v.trim().parse::<u64>())
-                    .collect::<Result<_, _>>()?;
-            }
-            _ => return Err("unknown gummi option".into()),
+/// What starts a flight.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GummiOptions {
+    /// The selected source: Steam root and manifest.
+    pub root: PathBuf,
+    pub manifest: PathBuf,
+    /// `--route <1..9>`, `--level <1..3>`, `--ex`.
+    pub route: u8,
+    pub level: u8,
+    pub ex: bool,
+    /// The chosen ship (DAT_140aef488..): `--plan <id>` (a planinfo plan) or
+    /// `--custom <k>` (a saved ship in the handed save). With neither,
+    /// `--ship <n>` takes `gumimenu/planset.bin` entry n.
+    pub ship: usize,
+    pub plan: Option<i16>,
+    pub custom: Option<usize>,
+    /// The world map to hand the result back to (`--wm <arg>`... on a
+    /// command line: its options), with the save it handed over.
+    pub back: Option<crate::world_map::WorldMapOptions>,
+    pub autoplay: Option<PathBuf>,
+    /// `--captures t1,t2,...`: the unattended run's capture ticks.
+    pub captures: Option<Vec<u64>>,
+}
+
+impl GummiOptions {
+    /// Route 1, level 1 of this source, with nothing else set.
+    pub fn new(root: PathBuf, manifest: PathBuf) -> Self {
+        Self {
+            root,
+            manifest,
+            route: 1,
+            level: 1,
+            ex: false,
+            ship: 0,
+            plan: None,
+            custom: None,
+            back: None,
+            autoplay: None,
+            captures: None,
         }
     }
+
+    /// `gummi`'s command line: `<Steam-root> <manifest>` and options.
+    pub fn from_args(args: &[PathBuf]) -> Result<Self, String> {
+        let [root, manifest, flags @ ..] = args else {
+            return Err("usage: kh2fm gummi <Steam-root> <manifest> --route <1..9> --level <1..3> [--ex] [--wm <arg>]... [--autoplay <new-capture-dir> [--captures t1,t2,...]]".into());
+        };
+        let mut o = Self::new(root.clone(), manifest.clone());
+        o.add_flags(flags)?;
+        Ok(o)
+    }
+
+    /// The options after the two paths. `--wm` arguments add to the world
+    /// map handed back.
+    pub fn add_flags(&mut self, flags: &[PathBuf]) -> Result<(), String> {
+        self.read_flags(flags).map_err(|e| e.to_string())
+    }
+
+    fn read_flags(&mut self, flags: &[PathBuf]) -> Result<(), Box<dyn std::error::Error>> {
+        let mut back = Vec::new();
+        let mut options = flags.iter();
+        while let Some(option) = options.next() {
+            let mut value = || -> Result<String, Box<dyn std::error::Error>> {
+                Ok(options
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .ok_or("option value absent")?
+                    .to_owned())
+            };
+            match option.to_str() {
+                Some("--route") => self.route = value()?.parse()?,
+                Some("--level") => self.level = value()?.parse()?,
+                Some("--ex") => self.ex = true,
+                Some("--ship") => self.ship = value()?.parse()?,
+                Some("--plan") => self.plan = Some(value()?.parse::<i16>()?),
+                Some("--custom") => self.custom = Some(value()?.parse::<usize>()?),
+                Some("--wm") => back.push(PathBuf::from(value()?)),
+                Some("--autoplay") => self.autoplay = Some(PathBuf::from(value()?)),
+                Some("--captures") => {
+                    self.captures = Some(
+                        value()?
+                            .split(',')
+                            .map(|v| v.trim().parse::<u64>())
+                            .collect::<Result<_, _>>()?,
+                    );
+                }
+                _ => return Err("unknown gummi option".into()),
+            }
+        }
+        if !back.is_empty() {
+            match &mut self.back {
+                Some(wm) => wm.add_flags(&back)?,
+                None => {
+                    let mut wm = crate::world_map::WorldMapOptions::new(
+                        self.root.clone(),
+                        self.manifest.clone(),
+                    );
+                    wm.add_flags(&back)?;
+                    self.back = Some(wm);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Unattended (captures, or a world map that was): the window stays
+    /// behind the owner's.
+    pub fn unattended(&self) -> bool {
+        self.autoplay.is_some() || self.back.as_ref().is_some_and(|w| w.unattended())
+    }
+}
+
+pub fn prepare(options: GummiOptions) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
+    let GummiOptions {
+        root,
+        manifest,
+        route,
+        level,
+        ex,
+        ship: ship_plan,
+        plan: flown_plan,
+        custom: custom_ship,
+        back,
+        autoplay,
+        captures,
+    } = options;
+    let captures = captures.unwrap_or_else(|| vec![60, 600, 1800, 3600, 6000]);
+    let args = [root, manifest];
     if !(1..=9).contains(&route) || !(1..=3).contains(&level) {
         return Err("--route is 1..9 and --level 1..3".into());
     }
@@ -1658,12 +1725,11 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         .filter(|c| c.2 != 0)
         .collect();
     eprintln!("Gummi treasures carried (group, slot, place): {carriers:?}");
-    // The save the world map handed over (`--wm --load-image`).
+    // The save the world map handed over (its `load_image`).
     let save_image = back
-        .iter()
-        .position(|a| a == "--load-image")
-        .and_then(|k| back.get(k + 1))
-        .and_then(|p| crate::test_room::game_save::read_image(std::path::Path::new(p)).ok());
+        .as_ref()
+        .and_then(|wm| wm.load_image.as_ref())
+        .and_then(|p| crate::test_room::game_save::read_image(p).ok());
     // The flown ship's blueprint (DAT_140aef488): a saved ship
     // (`--custom <k>`, save +0x55a0 + 0x160 + 0x710 k) or a planinfo plan
     // (`--plan <id>`); with neither, the planset entry below and the
@@ -1882,7 +1948,6 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         advice.as_ref().map(|n| n.record.id),
     );
     let autoplaying = autoplay.is_some();
-    let (root, manifest) = (args[0].clone(), args[1].clone());
     Ok(crate::host::Part::new(
         "Kingdom Hearts II Re:Written (Gummi flight; rewrite)",
         move |app| {
@@ -2002,8 +2067,6 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 back,
                 plan: flown_plan,
                 custom: custom_ship,
-                root,
-                manifest,
                 autoplay,
                 captures,
                 captures_taken: 0,

@@ -2498,17 +2498,13 @@ fn finish(
             crate::save_files::start_part(next);
         }
         if !window_closed && let Some(config) = &g.then_map {
-            crate::save_files::start_next(vec![
-                "wm".into(),
-                g.root.to_string_lossy().into_owned(),
-                g.manifest.to_string_lossy().into_owned(),
-                "--field".into(),
-                config.to_string_lossy().into_owned(),
-                "--load-image".into(),
-                crate::save_files::handoff_path()
-                    .to_string_lossy()
-                    .into_owned(),
-            ]);
+            crate::save_files::start_part(crate::host::Request::WorldMap(
+                crate::world_map::WorldMapOptions {
+                    field: Some(config.clone()),
+                    load_image: Some(crate::save_files::handoff_path()),
+                    ..crate::world_map::WorldMapOptions::new(g.root.clone(), g.manifest.clone())
+                },
+            ));
         }
         exit.write(AppExit::Success);
     }
