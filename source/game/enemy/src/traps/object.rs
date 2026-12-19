@@ -285,12 +285,17 @@ fn followers_start(ctx: &mut Ctx<'_>, leader: ObjId, slot: i32, blend: f32, rest
     }
 }
 
-/// 1:12 FUN_14042b3b0 -> FUN_1403c6dc0: change motion unless it already plays.
+/// 1:12 FUN_14042b3b0 -> FUN_1403c6dc0: change motion unless it already
+/// plays. FUN_1403c6dc0 zeroes the queue's indices (+0x50) first, whether or
+/// not the motion changes, so what a flinch queued behind itself (idle) is
+/// dropped: Cargo Climb's cart, hit just before its `finish` act starts 231,
+/// went back to idle when 231 ended, ran `finish` again and paid twice.
 fn motion_change(ctx: &mut Ctx<'_>, _: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of(args[0].value)?;
     let (slot, blend) = (args[1].as_int(), args[2].as_float());
     let env = ctx.env;
     let obj = ctx.object(id)?;
+    obj.sys.motion_queue.clear();
     obj.sys
         .motion_change(slot.max(0) as usize, blend, env.clips(obj.sys.model));
     followers_start(ctx, id, slot, blend, false);
