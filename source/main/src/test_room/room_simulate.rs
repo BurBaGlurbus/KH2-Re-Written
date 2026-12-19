@@ -23,9 +23,9 @@ use super::{
     Stage, boss, carpet_room, current_event, drive_room, enemy_battle, enemy_battle_tour,
     enemy_gallery, enemy_target, extension, game_save, item_room, light_cycle_race,
     limit_form_tour, limit_tour, magic_room, magic_tour, mickey, mickey_deck, minigame_room,
-    move_runner, party_anim_tour, party_hit_tour, party_limit, party_room, pooh_room, prize_room,
-    reaction_command, rival, second_deck, shortcut_menu, skateboard_room, sora_capture, spell_fx,
-    story_events, summon, summon_tour, wall_hit,
+    move_runner, object_deck, party_anim_tour, party_hit_tour, party_limit, party_room, pooh_room,
+    prize_room, reaction_command, rival, second_deck, shortcut_menu, skateboard_room, sora_capture,
+    spell_fx, story_events, summon, summon_tour, wall_hit,
 };
 use crate::area;
 use bevy::prelude::*;
@@ -297,7 +297,11 @@ fn command_menu(
             .flatten();
         // The top deck's rows as they were when the limit took the menu; they
         // come back when it ends.
-        if limit_running || enemy_deck.is_some() || mickey_deck::on(game) || super::nm_gun::riding()
+        if limit_running
+            || enemy_deck.is_some()
+            || mickey_deck::on(game)
+            || object_deck::on(game)
+            || super::nm_gun::riding()
         {
             if game.limits.deck_saved.is_none() {
                 game.limits.deck_saved = Some((m.menu.items.clone(), m.menu.opens.clone()));
@@ -439,6 +443,8 @@ fn command_menu(
             .and_then(|r| r.special_deck())
             .or_else(|| summon::special_deck(game))
             .or_else(|| mickey_deck::rows(game))
+            // A script object's deck (mode 12, object_deck.rs).
+            .or_else(|| object_deck::rows(game))
             // The wrapping gun's one row (FUN_140403f10, nm_gun.rs).
             .or_else(super::nm_gun::rows);
         if let Some(rows) = special {
@@ -449,6 +455,7 @@ fn command_menu(
                     label: deck
                         .and_then(|d| d.names.get(&cmd).cloned())
                         .or_else(|| mickey_deck::name(game, cmd))
+                        .or_else(|| object_deck::name(game, cmd))
                         .or_else(|| super::nm_gun::name(game, cmd))
                         .unwrap_or_default(),
                     icon: deck
@@ -467,7 +474,7 @@ fn command_menu(
             }
             m.menu.overridden = [false; 8];
             records = [None; 8];
-            let base = mickey_deck::record_base(game);
+            let base = object_deck::base(game);
             // The gun runs its own row on Decide (nm_gun::tick); no record.
             if !super::nm_gun::riding() {
                 for (k, r) in records.iter_mut().take(n).enumerate() {
@@ -475,13 +482,15 @@ fn command_menu(
                 }
             }
             // FUN_1403b19b0's overrides on his rows (mickey_deck.rs): an
-            // Attack-kind row takes record 0's command, Limit record 2's.
-            if base == mickey_deck::RECORD {
+            // Attack-kind row takes record 0's command, Limit record 2's;
+            // the same for the object deck's.
+            if base == mickey_deck::RECORD || base == object_deck::RECORD {
                 let icon = |cmd: u16| deck.and_then(|d| d.commands.get(&cmd)).map(|c| c.icon);
                 for (k, record, cmd) in mickey_deck::overrides(&rows, icon, offers.or(enemy_rows)) {
                     let label = deck
                         .and_then(|d| d.names.get(&cmd).cloned())
                         .or_else(|| mickey_deck::name(game, cmd))
+                        .or_else(|| object_deck::name(game, cmd))
                         .unwrap_or_default();
                     let item = Item {
                         label,
@@ -523,6 +532,10 @@ fn command_menu(
                 // King Mickey's deck (mode 1) on his own `comd`.
                 m.menu.list = Some(rows.iter().map(|r| r.1 as u8).collect());
                 m.menu.list_mode = mickey_deck::MODE;
+            } else if base == object_deck::RECORD {
+                // A script object's deck (mode 12) on its own `comd`.
+                m.menu.list = Some(rows.iter().map(|r| r.1 as u8).collect());
+                m.menu.list_mode = object_deck::MODE;
             } else if super::nm_gun::riding() {
                 // The wrapping gun's row on its own `comd` (sheet mode 10).
                 m.menu.list = Some(rows.iter().map(|r| r.1 as u8).collect());
@@ -546,6 +559,12 @@ fn command_menu(
         // list-mode deck.
         let face = match m.menu.list.as_ref().and_then(|l| l.first()) {
             Some(&s) if scripted_menu && decide && (1..=4).contains(&s) => face | 1 << (s - 1),
+            _ => face,
+        };
+        // [Tour aid] An unattended enemy run presses the object deck's row
+        // of `KH2RW_TOUR_DECK_PICK=<command>[:<every>]` (every 20 ticks).
+        let face = match object_deck::tour_selector(game) {
+            Some((s, every)) if tick.is_multiple_of(every) => face | 1 << (s - 1),
             _ => face,
         };
         // The shortcut's own presses are taken below, by their slot.
@@ -585,6 +604,7 @@ fn command_menu(
             && enemy_deck.is_none()
             && enemy_rows.is_none()
             && !super::nm_gun::riding()
+            && !object_deck::on(game)
             && m.menu.rows().first().is_some_and(|i| i.icon == 1);
         // A row a limit's command took runs that command, not the row's own.
         let mut took_offer = false;
@@ -595,6 +615,9 @@ fn command_menu(
                 Some(k) => game.reaction.deck_pick = Some(k),
                 None if mickey_deck::is_record(record) => {
                     attack |= mickey_deck::take(game, record);
+                }
+                None if object_deck::is_record(record) => {
+                    game.reaction.object_pick = object_deck::take(game, record);
                 }
                 None => game.limits.limit_decide = Some(record),
             }

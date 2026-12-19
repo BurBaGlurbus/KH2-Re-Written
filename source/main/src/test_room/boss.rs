@@ -567,6 +567,87 @@ pub enum Watch {
     Sora,
 }
 
+/// The partner's object entry, its clips registered as a member part
+/// (`enemy_battle::load_member_part`): read once per entry; `None` until they
+/// load or when they cannot.
+fn partner_entry(game: &Game) -> Option<u32> {
+    static TRIED: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+    let m = game.party.first().filter(|m| !m.stored)?;
+    let source = game.drive.as_ref()?.source();
+    let objects = super::enemy_prepare::objects(&source).ok()?;
+    let trim = |b: &[u8]| b.split(|&c| c == 0).next().unwrap_or_default().to_vec();
+    let name = trim(m.kind.name.as_bytes());
+    let o = objects.iter().find(|o| trim(&o.model_name) == name)?;
+    let entry = o.object_id;
+    if enemy_battle::made_part(entry).is_none() {
+        let mut tried = TRIED.lock().ok()?;
+        if tried.contains(&entry) {
+            return None;
+        }
+        tried.push(entry);
+        enemy_battle::load_member_part(&source, o);
+    }
+    enemy_battle::made_part(entry).map(|_| entry)
+}
+
+/// FUN_1403d7280: a script's thread hooked on the party member's stand-in
+/// drives it (B_EX170_LAST walks, jumps and swings Riku by the pad while
+/// Sora is held, L1670), and the member's own think waits (P_EH000_LAST
+/// reads `obj_is_hook`): the member stands, faces and plays as the stand-in
+/// does, as a party limit's scene drives it (`follow_script`). When the
+/// hook ends the member's controller takes over again.
+fn lead_partner(
+    game: &mut Game,
+    actor: u64,
+    object: u32,
+    held: Option<super::enemy_script::HeldMember>,
+) {
+    let tick = game.tick;
+    match held {
+        Some(h) => {
+            let Some(m) = game.party.first_mut().filter(|m| !m.stored) else {
+                return;
+            };
+            let motion = h
+                .motion
+                .and_then(|s| u16::try_from(s).ok())
+                .filter(|s| m.kind.motions.contains_key(s))
+                .unwrap_or(0);
+            m.limit = Some(player::party_members::Scripted {
+                motion,
+                tick: h.tick,
+                serial: h.serial,
+                blend: h.blend,
+                queue: [None; 2],
+                position: h.position,
+                yaw: h.yaw,
+                done: false,
+            });
+            // The stand-in's slot as last logged (-1: a capture holds it).
+            static LOGGED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-2);
+            let slot = h.motion.map_or(-1, |s| s as i64);
+            let changed = LOGGED.swap(slot, std::sync::atomic::Ordering::Relaxed) != slot;
+            if game.partner_lead != Some(actor) || tick.is_multiple_of(30) || changed {
+                game.event(serde_json::json!({"event":"boss_partner_led","tick":tick,
+                    "object":object,"position":h.position,"yaw":h.yaw,"slot":h.motion,
+                    "played":motion,"motion_tick":h.tick,"air":h.air}));
+            }
+            game.partner_lead = Some(actor);
+        }
+        None if game.partner_lead == Some(actor) => {
+            if let Some(m) = game.party.first_mut() {
+                m.limit = None;
+            }
+            game.partner_lead = None;
+            game.event(
+                serde_json::json!({"event":"boss_partner_let_go","tick":tick,
+                "object":object}),
+            );
+        }
+        None => {}
+    }
+}
+
 /// Each script actor's requests of this tick, in the order the engine
 /// carries them out after the objects: Sora's captures and queued motions,
 /// then the presentation calls (`camera_watch` is camera mode 3,
@@ -575,6 +656,11 @@ pub enum Watch {
 /// `screen_fadeout` / `screen_fadein` (0:87 / 0:88, FUN_14041de30 /
 /// FUN_14041de70) the same with white 0).
 pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
+    super::object_deck::keep(game, |id| {
+        actors
+            .iter()
+            .any(|a| a.id == id && a.battle.as_ref().is_some_and(|b| b.error.is_none()))
+    });
     // The scripts' move requests on Sora this tick (`obj_move_request`).
     let mut requested = [0f32; 3];
     for actor in actors.iter_mut() {
@@ -625,6 +711,9 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
             }
             _ => {}
         }
+        if let Some(mode) = a.special_command.take() {
+            super::object_deck::set(game, actor.id, object, mode);
+        }
         let hp = std::mem::take(&mut a.sora_hp);
         game.treasure.jigsaw_got.append(&mut a.jigsaw);
         for name in std::mem::take(&mut a.menu_switches) {
@@ -653,6 +742,28 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         let members_placed = std::mem::take(&mut a.members_placed);
         let members_faced = std::mem::take(&mut a.members_faced);
         let members_motions = std::mem::take(&mut a.members_motions);
+        // The partner's stand-in wears the member's own clips once a
+        // script's thread is hooked on it, so that thread's motions on it
+        // are the member's. [I] Before that it moves with the member and
+        // plays nothing of its own.
+        if a.partner_held.is_some()
+            && a.partner_model() == Some(0)
+            && let Some(entry) = partner_entry(game)
+        {
+            a.set_partner_model(entry);
+            let clips = enemy_battle::made_part(entry).map(|k| &k.clips);
+            let hooks: Vec<_> = clips.map_or_else(Vec::new, |c| {
+                c.hooks()
+                    .into_iter()
+                    .map(|h| (h, c.hook(h).map_or(0, |t| t.slots().len())))
+                    .collect()
+            });
+            game.event(
+                serde_json::json!({"event":"boss_partner_model","tick":game.tick,
+                "object":object,"entry":entry,"slots":clips.map(|c| c.slots()),"hooks":hooks}),
+            );
+        }
+        let held = a.partner_held;
         let faced = a.sora_faced.take();
         let sysjumps = std::mem::take(&mut a.sora_sysjumps);
         let starts = std::mem::take(&mut a.sora_motion_starts);
@@ -693,6 +804,7 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
         if let Some(yaw) = faced {
             game.sora.player.yaw = yaw;
         }
+        lead_partner(game, actor.id, object, held);
         // `obj_set_pos` on a member's stand-in: the member stands there.
         for (n, p) in members_placed {
             if let Some(m) = game.party.get_mut(n as usize).filter(|m| !m.stored) {

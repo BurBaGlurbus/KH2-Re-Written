@@ -531,9 +531,16 @@ impl Object {
         self.hold_or_let_go(world, env);
         // The tail of BTLOBJ vt+0x10, FUN_1403b4980: the movement request
         // (+0x10 direction, +0x1c speed) lasts one tick; a script that wants
-        // to keep moving sets it again.
-        self.sys.move_direction = [0.; 3];
-        self.sys.move_speed = 0.;
+        // to keep moving sets it again. A hooked object's thread is stepped
+        // inside its own update (FUN_1403d7280), after this and before its
+        // physics; here the hooker's tick steps it earlier, so a hooked
+        // object keeps the request for its physics and drops it after
+        // (B_EX170_LAST walks Riku by the pad so, L1794).
+        let hooked = self.sys.hook.is_some();
+        if !hooked {
+            self.sys.move_direction = [0.; 3];
+            self.sys.move_speed = 0.;
+        }
         self.sys.begin_tick(env);
         self.carry_out_motion_effects(world, env);
         // FUN_1401b15f0: a friend's think runs before its acts (FUN_1403b4f80),
@@ -543,6 +550,10 @@ impl Object {
         self.tick_threads(world, env);
         self.sys.defer_ground = true;
         self.sys.end_tick(env);
+        if hooked {
+            self.sys.move_direction = [0.; 3];
+            self.sys.move_speed = 0.;
+        }
         self.finish_ground(world, env);
     }
 

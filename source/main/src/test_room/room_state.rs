@@ -164,6 +164,12 @@ pub struct Game {
     /// The object whose own `comd` art the command menu wears
     /// (`obj_hook_command_image`, FUN_1403daf00).
     pub menu_object_skin: Option<u32>,
+    /// A script object's list deck (`obj_set_special_command`,
+    /// object_deck.rs).
+    pub object_deck: Option<super::object_deck::Deck>,
+    /// The battle actor whose script leads the party member (its thread
+    /// hooked on the member's stand-in, boss.rs `lead_partner`).
+    pub partner_lead: Option<u64>,
     /// The area's mission (boss.rs), whether its load was tried, the event
     /// signals posted for it, and whether its clear has finished.
     pub mission: Option<boss::Mission>,

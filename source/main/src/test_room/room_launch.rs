@@ -2165,6 +2165,8 @@ fn prepare_room(
         reaction: Default::default(),
         offers_seen: 0,
         menu_object_skin: None,
+        object_deck: None,
+        partner_lead: None,
         mission: None,
         mickey: None,
         current_event: Default::default(),

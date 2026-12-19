@@ -334,7 +334,8 @@ fn is_fly(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), 
 fn motion_hook(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
     let hook = args[1].as_int();
-    if ctx.env.motion_hook(id, hook) {
+    let model = ctx.object(id)?.sys.model;
+    if ctx.env.motion_hook(model, hook) {
         ctx.object(id)?.sys.set_motion_hook(Some(hook));
     }
     Ok(())

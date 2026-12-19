@@ -267,6 +267,9 @@ pub struct State {
     /// The deck row (0..3) picked while an enemy's script held the decks
     /// ([`enemy_deck`]); carried out on the next tick.
     pub deck_pick: Option<usize>,
+    /// A row of a script object's deck taken (object_deck.rs): the actor
+    /// whose script gets it, and the command; carried out on the next tick.
+    pub object_pick: Option<(u64, u16)>,
     /// mgr+0xbe4: the command groups a script locked (bit g locks the
     /// commands whose `cmd` +0x2e is g). The manager's set-up
     /// (FUN_1403f27d0) clears it, so it starts clear with each room.
@@ -309,6 +312,7 @@ impl Default for State {
             pulse: false,
             request_made: false,
             deck_pick: None,
+            object_pick: None,
             group_lock: 0,
             input_off: false,
             layers_off: false,
@@ -1238,6 +1242,56 @@ pub fn tick(
                 &mut minigames,
                 held,
             );
+        }
+    }
+    // A row of a script object's deck (FUN_1403b21d0): its mode below 4
+    // (FUN_140401d60, its record's locks) runs it as Sora's request, whose
+    // default branch (FUN_1403a8b10) is trigger 11 on the row's target, the
+    // object that set the deck. [U] What the manager's vt+0x20 checks
+    // before the request is not traced; the script's own case checks Riku's
+    // state (B_EX170_LAST L9370).
+    if let Some((actor, command)) = state.object_pick.take() {
+        let row = commands.rows.get(&command).copied();
+        let mode = row.map(|r| {
+            let world = World {
+                commands: &commands,
+                actors,
+                modes: exec_modes(&game, &commands),
+                abilities: &game.sora.player.abilities,
+                stock: game.items.as_ref().map(|i| &i.stock),
+            };
+            rc::mode(&world, &r, &inputs.sora)
+        });
+        game.event(serde_json::json!({"event":"object_deck_pick","tick":tick,
+            "command":command,"command_name":crate::dev_names::command(command),
+            "owner":actor,"mode":mode}));
+        if mode.is_some_and(|m| m < 4) {
+            if let Some(&counter) = commands.counters.get(&command) {
+                game.hit_state.command_presses.push(counter);
+            }
+            let c = rc::Candidate {
+                command,
+                target: rc::Target {
+                    owner: actor as u32,
+                    ..Default::default()
+                },
+                source: rc::Source::Offered,
+                ..Default::default()
+            };
+            carry_out(
+                &mut game,
+                actors,
+                c,
+                row,
+                tick,
+                &mut boards,
+                &mut pooh,
+                &mut minigames,
+                held,
+            );
+        } else if mode.is_some_and(|m| m.wrapping_sub(5) < 2) {
+            // FUN_140402110: a mode 5 or 6 row buzzes (se 5).
+            game.sound_requests.sound_queue.push((5, "menu_denied"));
         }
     }
     game.reaction = state;

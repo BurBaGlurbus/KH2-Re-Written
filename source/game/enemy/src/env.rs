@@ -352,8 +352,9 @@ pub trait Env {
     fn event_path(&self) -> Vec<(i32, i32)> {
         Vec::new()
     }
-    /// The model has hook motions `hook` (FUN_1403c7c10 finds the table).
-    fn motion_hook(&self, _object: u32, _hook: i32) -> bool {
+    /// The object's model word `model` has hook motions `hook`
+    /// (FUN_1403c7c10 finds the table in the object's own set).
+    fn motion_hook(&self, _model: u32, _hook: i32) -> bool {
         false
     }
     /// The camera's eye and what it looks at (`camera_eye`, `camera_at`).

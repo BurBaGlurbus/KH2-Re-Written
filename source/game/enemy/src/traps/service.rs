@@ -433,6 +433,13 @@ forward_traps! {
     laser_end = "special_last_xemnus_laser_end", None, None, None;
     laser_optimize = "special_last_xemnus_laser_optimize", None, None, None;
     laser_optimize_end = "special_last_xemnus_laser_optimize_end", None, None, None;
+    // 10:6 FUN_140536540 -> FUN_1403db140(object, mode): the command menu
+    // takes sheet mode `args[1]` (FUN_1403b2a90; FUN_1404060e0 builds the
+    // mode's rows with the object as their target) and wears the `comd`
+    // image and sequence of the object's archive (+0x928, types 0x18 /
+    // 0x19); +0x124 bit 11 marks it. 10:7 FUN_1403db100 takes it off while
+    // that bit is set. Only B_EX170_LAST calls it, on itself, with mode 12.
+    // The host builds the deck.
     friend_set_special_command = "obj_set_special_command", Some(0), None, None;
     friend_reset_special_command = "obj_reset_special_command", Some(0), None, None;
     friend_disable_follow = "friend_disable_follow_player", Some(0), None, None;

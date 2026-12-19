@@ -554,9 +554,51 @@ impl Clip {
 }
 /// A motion set's clips, and for each hook table the set as that table leaves
 /// it: FUN_1403c8cd0 looks in the table first, then in the set.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Clips(HashMap<usize, Clip>, HashMap<i32, Clips>);
 impl Clips {
+    /// The motion slots the set has, in order.
+    pub fn slots(&self) -> Vec<usize> {
+        let mut s: Vec<usize> = self.0.keys().copied().collect();
+        s.sort_unstable();
+        s
+    }
+    /// The set keyed by motion id: each id's first present variant in the
+    /// battle stance's order, the hook tables too (see `load_member_part`).
+    fn by_motion_id(self) -> Clips {
+        fn ids<T: Clone>(slots: &HashMap<usize, T>) -> HashMap<usize, T> {
+            let top = slots.keys().max().map_or(0, |&s| s / 4);
+            (0..=top)
+                .filter_map(|id| {
+                    let slot = data::motion::motion_set_index(
+                        |s| slots.contains_key(&s),
+                        u16::try_from(id).ok()?,
+                        true,
+                        true,
+                    )?;
+                    Some((id, slots.get(&slot)?.clone()))
+                })
+                .collect()
+        }
+        let Clips(clips, hooks) = self;
+        let hooks: HashMap<usize, Clips> = hooks
+            .into_iter()
+            .filter_map(|(h, t)| Some((usize::try_from(h).ok()?, t.by_motion_id())))
+            .collect();
+        Clips(
+            ids(&clips),
+            ids(&hooks)
+                .into_iter()
+                .map(|(h, t)| (h as i32, t))
+                .collect(),
+        )
+    }
+    /// The hook tables the set has (`obj_motion_hook`), in order.
+    pub fn hooks(&self) -> Vec<i32> {
+        let mut s: Vec<i32> = self.1.keys().copied().collect();
+        s.sort_unstable();
+        s
+    }
     pub fn hook(&self, hook: i32) -> Option<&Clips> {
         self.1.get(&hook)
     }
@@ -1203,6 +1245,41 @@ pub fn load_made_part(source: &ProbeSource, object: &data::objentry::ObjectEntry
         return;
     }
     load_into(made_parts(), source, object);
+}
+
+/// A party member's set as a script drives the member's stand-in: a player
+/// type's set holds four variants of each motion (slot = id * 4 + variant),
+/// and FUN_1403c7c50 starts the first present one in the stance's order
+/// (`data::motion::motion_set_index`; [I] the battle stance with the weapon
+/// out, as B_EX170_LAST's Riku holds his). So `sysobj_motion_start` 197 and
+/// `obj_motion_hook` 251 name motion ids; the clips and hook tables are
+/// keyed by id here. A set without variants keeps its slots.
+pub fn load_member_part(source: &ProbeSource, object: &data::objentry::ObjectEntry) {
+    if made_part(object.object_id).is_some() {
+        return;
+    }
+    let Ok(entry) = super::enemy_catalog::plain_entry(source, object) else {
+        return;
+    };
+    let Ok(kind) = super::enemy_catalog::load_entry_kind(source, &entry) else {
+        return;
+    };
+    let Ok(clips) = build_clips(&kind, |_| Ok(Vec::new())) else {
+        return;
+    };
+    let clips = if kind.variants {
+        clips.by_motion_id()
+    } else {
+        clips
+    };
+    if let Ok(mut kinds) = made_parts().lock() {
+        kinds.insert(
+            object.object_id,
+            Box::leak(Box::new(MadeKind {
+                clips: Arc::new(clips),
+            })),
+        );
+    }
 }
 
 fn load_into(
@@ -1955,6 +2032,14 @@ pub fn tick(
                 .zip(&game.world_signals.balloon_states)
             {
                 *slot = b;
+            }
+            // `player_get_movement` (1:113): the stick's request, as the
+            // summons read it; B_EX170_LAST's hook 1670 walks Riku by it.
+            a.facts.stick = game.summon_stick;
+            if visual::env::var("KH2RW_TOUR_DECK_PICK").is_some()
+                && let Some(toward) = a.tour_partner_toward()
+            {
+                a.facts.stick = toward;
             }
             a.facts.player_air = game.sora.player.in_air();
             a.facts.player_centre = super::SORA_OBJ[2];
