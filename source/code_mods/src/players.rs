@@ -53,6 +53,16 @@ pub struct Shown {
     pub screen: Option<[f32; 2]>,
 }
 
+/// Host API 1.10 (`other_pose`): another player's Sora drawn in a pose the
+/// mod gives (each bone in his root's space, as `player_bones` gives this
+/// game's), in place of his motion's, until it is taken away.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pose {
+    pub bones: std::sync::Arc<Vec<[f32; 16]>>,
+    /// His Keyblades are not drawn while he is posed.
+    pub hide_weapon: bool,
+}
+
 struct State {
     asks: Vec<Ask>,
     /// The game's own Sora this tick (`player_state`), and its ship.
@@ -72,6 +82,8 @@ struct State {
     seat: Option<u8>,
     /// Each seat's HUD face as the field draws it (`set_face`).
     faces: [Option<std::sync::Arc<Vec<u8>>>; SLOTS],
+    /// The pose each other player is drawn in (`other_pose`).
+    poses: [Option<Pose>; SLOTS],
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -85,6 +97,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     enemies_ask: None,
     seat: None,
     faces: [const { None }; SLOTS],
+    poses: [const { None }; SLOTS],
 });
 
 fn with<T>(f: impl FnOnce(&mut State) -> T) -> Option<T> {
@@ -204,6 +217,20 @@ pub fn face(seat: u8) -> Option<std::sync::Arc<Vec<u8>>> {
     with(|s| s.faces.get(usize::from(seat)).cloned().flatten()).flatten()
 }
 
+/// Host API 1.10: draws another player in this pose (None: his motion's
+/// again).
+pub fn set_pose(slot: u8, pose: Option<Pose>) {
+    with(|s| {
+        if let Some(p) = s.poses.get_mut(usize::from(slot)) {
+            *p = pose;
+        }
+    });
+}
+
+pub fn pose(slot: u8) -> Option<Pose> {
+    with(|s| s.poses.get(usize::from(slot)).cloned().flatten()).flatten()
+}
+
 /// The mods stopped (or were reloaded).
 pub fn reset() {
     with(|s| {
@@ -216,5 +243,6 @@ pub fn reset() {
         s.enemies = None;
         s.enemies_ask = Some(EnemiesAsk::Hide);
         s.seat = None;
+        s.poses = [const { None }; SLOTS];
     });
 }

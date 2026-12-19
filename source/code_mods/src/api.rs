@@ -69,6 +69,7 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("player_set_position", Group::Control),
     ("player_set_yaw", Group::Control),
     ("player_set_pose", Group::Control),
+    ("deck_party", Group::Control),
     ("player_set_hp", Group::Control),
     ("player_set_mp", Group::Control),
     ("camera_get", Group::Camera),
@@ -160,6 +161,7 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("player_state", Group::Players),
     ("other_show", Group::Players),
     ("other_hide", Group::Players),
+    ("other_pose", Group::Players),
     ("other_at", Group::Players),
     ("other_gauge", Group::Players),
     ("ship_state", Group::Players),
@@ -179,6 +181,11 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
 
 /// Enemies one mod may bring in a tick.
 pub const SPAWNS: usize = 4;
+/// `deck_party`: the most rows, bytes of a label or a row, and bytes of
+/// all the rows.
+pub const DECK_ROWS: usize = 128;
+pub const DECK_TEXT: usize = 40;
+pub const DECK_ROWS_BYTES: usize = DECK_ROWS * (DECK_TEXT + 1);
 /// The most munny, of one item, Drive bars, and the ability slots (as the
 /// game keeps them).
 pub const MUNNY_MAX: i32 = 999_999;
@@ -416,6 +423,8 @@ pub const ADDED: &[(&str, u32)] = &[
     ("player_state", 7),
     ("other_show", 7),
     ("other_hide", 7),
+    ("deck_party", 10),
+    ("other_pose", 10),
     ("other_at", 7),
     ("other_gauge", 7),
     ("ship_state", 7),
@@ -1003,6 +1012,32 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                 return Ok(ERR_ARG);
             }
             c.data_mut().req.pose = Some(Arc::new(mats));
+            Ok(0)
+        },
+    )?;
+    // Host API 1.10: the mod's own command in the Party row's place.
+    linker.func_wrap(
+        m,
+        "deck_party",
+        |mut c: C<'_>, label: i32, label_len: i32, rows: i32, rows_len: i32| -> Result<i32> {
+            if label_len <= 0 {
+                c.data_mut().req.deck_party = None;
+                return Ok(0);
+            }
+            if label_len > DECK_TEXT as i32 || !(0..=DECK_ROWS_BYTES as i32).contains(&rows_len) {
+                return Ok(ERR_LIMIT);
+            }
+            let label = read_str(&mut c, label, label_len, "deck_party")?;
+            let rows = read_str(&mut c, rows, rows_len, "deck_party")?;
+            let rows: Vec<String> = rows
+                .split('\n')
+                .filter(|r| !r.is_empty())
+                .map(str::to_owned)
+                .collect();
+            if rows.len() > DECK_ROWS || rows.iter().any(|r| r.len() > DECK_TEXT) {
+                return Ok(ERR_LIMIT);
+            }
+            c.data_mut().req.deck_party = Some(Arc::new(crate::frame::DeckParty { label, rows }));
             Ok(0)
         },
     )?;
@@ -2368,6 +2403,41 @@ fn players(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             i32::from(w) << 16 | i32::from(a) << 8 | i32::from(e)
         })
     })?;
+    // Host API 1.10: another player drawn in the mod's pose.
+    linker.func_wrap(
+        m,
+        "other_pose",
+        move |mut c: C<'_>, slot: i32, ptr: i32, count: i32, flags: i32| -> Result<i32> {
+            let Some(slot) = other(slot) else {
+                return Ok(ERR_ARG);
+            };
+            if count <= 0 {
+                players::set_pose(slot, None);
+                return Ok(0);
+            }
+            if count > 1024 {
+                return Ok(ERR_LIMIT);
+            }
+            let b = read_bytes(&mut c, ptr, count * 64, "other_pose")?;
+            let bones: Vec<[f32; 16]> = b
+                .as_chunks::<64>()
+                .0
+                .iter()
+                .map(|m| std::array::from_fn(|i| f32_at(m, i * 4)))
+                .collect();
+            if bones.iter().flatten().any(|v| !v.is_finite()) {
+                return Ok(ERR_ARG);
+            }
+            players::set_pose(
+                slot,
+                Some(players::Pose {
+                    bones: Arc::new(bones),
+                    hide_weapon: flags & 1 != 0,
+                }),
+            );
+            Ok(0)
+        },
+    )?;
     linker.func_wrap(
         m,
         "player_state",

@@ -398,6 +398,20 @@ pub fn party_managed() -> bool {
     PARTY_MANAGED.load(Ordering::Relaxed)
 }
 
+/// Host API 1.10: a code mod's own command in the second deck's Party row
+/// (`deck_party`). [rewrite design: the original has no mods]
+static DECK_PARTY: Mutex<Option<Arc<code_mods::frame::DeckParty>>> = Mutex::new(None);
+
+pub fn set_deck_party(deck: Option<Arc<code_mods::frame::DeckParty>>) {
+    if let Ok(mut d) = DECK_PARTY.lock() {
+        *d = deck;
+    }
+}
+
+pub fn deck_party() -> Option<Arc<code_mods::frame::DeckParty>> {
+    DECK_PARTY.lock().ok().and_then(|d| d.clone())
+}
+
 /// The game is closing: each running mod's `kh2_stop`.
 pub fn stop() {
     with(|rt| rt.stop());

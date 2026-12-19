@@ -938,6 +938,9 @@ pub fn tick(
             merged.hide_weapon |= r.hide_weapon;
             merged.capture_mouse |= r.capture_mouse;
             merged.party_manage |= r.party_manage;
+            if merged.deck_party.is_none() {
+                merged.deck_party = r.deck_party.clone();
+            }
             party_ops.extend(std::mem::take(&mut r.party));
             if r.camera.is_some() {
                 merged.camera = r.camera;
@@ -1032,6 +1035,7 @@ pub fn tick(
     code::set_gate(merged.lock, merged.block);
     code::set_hidden(merged.hide_hud, merged.hide_weapon);
     code::set_party_managed(merged.party_manage);
+    code::set_deck_party(merged.deck_party.filter(|_| running));
     // The mods' party changes, done in order as the party can take them
     // (`party_room::apply_mod_ops`).
     if running {
@@ -1442,19 +1446,70 @@ pub fn camera(
     }
 }
 
-/// A mod's pose for Sora, over the game's (GPU-skinned bodies).
-pub fn pose(hooks: Res<ModHooks>, mut skins: Query<&mut visual::skin::SkinPose, With<SoraRoot>>) {
-    let Some(pose) = hooks.pose.as_ref() else {
+/// Frames a mod's pose blends in and out over (host API 1.10).
+/// [rewrite design: the original has no mods]
+pub const POSE_BLEND: f32 = 8.;
+
+/// What [`pose`] keeps between frames: the pose drawn last, and the one a
+/// switch into or out of a mod's pose blends from.
+#[derive(Default)]
+pub struct PoseBlend {
+    posed: bool,
+    from: Vec<Mat4>,
+    frames: f32,
+    last: Vec<Mat4>,
+}
+
+/// `to` that far (0..1) from `from`, column by column.
+pub fn blend_bones(from: &[Mat4], to: &mut [Mat4], weight: f32) {
+    for (t, f) in to.iter_mut().zip(from) {
+        *t = Mat4::from_cols(
+            f.x_axis.lerp(t.x_axis, weight),
+            f.y_axis.lerp(t.y_axis, weight),
+            f.z_axis.lerp(t.z_axis, weight),
+            f.w_axis.lerp(t.w_axis, weight),
+        );
+    }
+}
+
+/// A mod's pose for Sora, over the game's (GPU-skinned bodies), blended
+/// in and out over [`POSE_BLEND`] frames (host API 1.10). The pose drawn
+/// is also the one the body his seat wears follows (`party_bodies`).
+pub fn pose(
+    hooks: Res<ModHooks>,
+    mut game: ResMut<Game>,
+    mut blend: Local<PoseBlend>,
+    mut skins: Query<&mut visual::skin::SkinPose, With<SoraRoot>>,
+) {
+    let Ok(mut skin) = skins.single_mut() else {
         return;
     };
-    if let Ok(mut skin) = skins.single_mut()
-        && skin.matrices.len() == pose.len()
-    {
-        for (m, p) in skin.matrices.iter_mut().zip(pose.iter()) {
-            *m = Mat4::from_cols_array(p);
-        }
-        skin.revision = skin.revision.wrapping_add(1);
+    let posed = hooks
+        .pose
+        .as_ref()
+        .filter(|p| p.len() == skin.matrices.len());
+    if posed.is_some() != blend.posed {
+        blend.posed = posed.is_some();
+        blend.from = std::mem::take(&mut blend.last);
+        blend.frames = 0.;
     }
+    let blending = blend.frames < POSE_BLEND && blend.from.len() == skin.matrices.len();
+    if posed.is_none() && !blending {
+        blend.last.clone_from(&skin.matrices);
+        return;
+    }
+    let mut shown: Vec<Mat4> = match posed {
+        Some(p) => p.iter().map(Mat4::from_cols_array).collect(),
+        None => skin.matrices.clone(),
+    };
+    if blending {
+        blend.frames += 1.;
+        blend_bones(&blend.from, &mut shown, blend.frames / POSE_BLEND);
+    }
+    skin.matrices.clone_from(&shown);
+    skin.revision = skin.revision.wrapping_add(1);
+    game.pose_display.display_bones.clone_from(&shown);
+    blend.last = shown;
 }
 
 /// A game model a code mod shows (its children are the model's parts).
@@ -2464,7 +2519,9 @@ pub fn add(app: &mut crate::host::PartApp) {
                 mod_meshes.in_set(RoomSet::ObjectPresent),
                 mouse,
                 camera.after(RoomSet::AreaUpdate).before(RoomSet::Draw),
-                pose.after(RoomSet::Present).before(RoomSet::Finish),
+                pose.after(RoomSet::Present)
+                    .before(super::party_bodies::present)
+                    .before(RoomSet::Finish),
                 present.after(RoomSet::Finish).before(RoomSet::GameSettings),
             ),
         )

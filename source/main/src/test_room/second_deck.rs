@@ -35,6 +35,8 @@ const GENIE_FORMS: [(u8, u16); 4] = [(1, 0x217), (2, 0x218), (4, 0x219), (5, 0x2
 pub const SUMMON_LIST: usize = 7;
 pub const PARTY_LIST: usize = 8;
 pub const LIMIT_LIST: usize = 9;
+/// A code mod's own list in the Party row's place (host API 1.10).
+pub const MOD_LIST: usize = visual::field_command_menu::MOD_LIST;
 /// 0x1405c8fa0 (FUN_1403e6080): the Party list's command by character id
 /// (2 Donald, 3 Goofy, 5 Auron, 6 Mulan, 7 Aladdin, 8 Jack Sparrow, 9 Beast,
 /// 10 Jack Skellington, 11 Simba, 12 Tron, 13 Riku, 15 Ping).
@@ -165,6 +167,26 @@ pub struct Room {
     pub forms_owned: [bool; 7],
     /// Sora's body is the lion (his class's kind, +0xde0, is 7).
     pub lion: bool,
+    /// A code mod's own command in the Party row's place (`deck_party`,
+    /// host API 1.10). [rewrite design]
+    pub mod_deck: Option<std::sync::Arc<code_mods::frame::DeckParty>>,
+}
+
+/// A code mod's text in the system font: a letter the font lacks (and a
+/// brace, which would start a code) is a space. [rewrite design]
+pub fn mod_text(text: &str) -> Vec<u8> {
+    let space = data::message_write::encode_text(" ").unwrap_or_default();
+    let mut out = Vec::new();
+    for c in text.chars() {
+        let one = if matches!(c, '{' | '}') {
+            None
+        } else {
+            data::message_write::encode_text(&c.to_string()).ok()
+        };
+        let one = one.unwrap_or_else(|| space.clone());
+        out.extend(one.iter().take_while(|&&b| b != 0));
+    }
+    out
 }
 
 /// FUN_1403e81a0 / FUN_1403e7800: with the lion's body (+0xde0 = 7) no
@@ -414,6 +436,14 @@ impl SecondDeck {
             let colour = Self::list_rule(self.with_mask(room, GENIE, 0), &forms);
             items.push(self.item(GENIE, colour));
             opens.push(Some(GENIE_LIST));
+        } else if let Some(d) = room.mod_deck.as_ref() {
+            // [rewrite design] A code mod's own command, with Party's icon.
+            items.push(Item {
+                label: mod_text(&d.label),
+                icon: self.commands.get(&PARTY).map_or(0, |c| c.icon),
+                colour: if d.rows.is_empty() { 5 } else { 0 },
+            });
+            opens.push(Some(MOD_LIST));
         } else {
             let colour = Self::list_rule(self.with_mask(room, PARTY, 0), &party);
             items.push(self.item(PARTY, colour));
@@ -542,6 +572,7 @@ pub fn room(game: &Game, world: Option<u8>) -> Room {
             .is_some_and(|s| s.command == super::summon::GENIE),
         forms_owned: game.drive.as_ref().map_or([false; 7], |d| d.forms.owned),
         lion: sora_is_lion(game),
+        mod_deck: crate::mods::code::deck_party(),
     }
 }
 
@@ -597,6 +628,37 @@ pub fn decide(
         return decision;
     };
     match decision {
+        Decision::Open(row) if menu.opens_of(row) == Some(MOD_LIST) => {
+            // [rewrite design] The mod's rows; the one chosen goes to it.
+            let rows = room.mod_deck.as_ref().map_or(&[][..], |d| &d.rows[..]);
+            sd.list = (0..rows.len() as u16).collect();
+            sd.list_kind = MOD_LIST;
+            let items = rows
+                .iter()
+                .map(|r| Item {
+                    label: mod_text(r),
+                    icon: 0,
+                    colour: 0,
+                })
+                .collect();
+            menu.open_sub(MOD_LIST, items);
+            game.event(serde_json::json!({"event":"second_deck_list","tick":tick,
+                "kind":MOD_LIST,"rows":rows.len()}));
+            Decision::None
+        }
+        Decision::ExecuteSub { row, index } if sd.list_kind == MOD_LIST => {
+            let rows = sd.list.len() as i32;
+            game.party_state.mod_events.push((
+                code_mods::frame::event::DECK_ROW,
+                index as i32,
+                rows,
+            ));
+            game.event(
+                serde_json::json!({"event":"second_deck_command","tick":tick,
+                "row":row,"mod_row":index,"built":true}),
+            );
+            Decision::None
+        }
         Decision::Open(row) => {
             if let Some(kind) = menu.opens_of(row) {
                 let list = sd.list(room, kind);

@@ -74,7 +74,7 @@ For a change that does need one:
 ## Code mods: the host API version (`api`)
 
 The host API (the functions of module `kh2` a code mod imports) has a version
-`major.minor`. This game has **1.9** (1.1 added `settings_get`, `settings_text`, the
+`major.minor`. This game has **1.10** (1.1 added `settings_get`, `settings_text`, the
 `settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`; 1.2 added
 `mesh_create`, `mesh_update`, `mesh_delete` and `mesh_show`, a mod's own meshes; 1.3's
 additions are listed in [api-reference.md](api-reference.md), each marked "1.3"; 1.4
@@ -86,7 +86,9 @@ the player's own network only), the `session` group (`title_continue`, `travel`,
 (other players' Soras and Gummi ships) and `area_entrance`; 1.8 added `world_find`,
 `enemy_spawn_dummy`, event 13 (a made world's talk ended) and made files under the cache's
 `made/` folder; 1.9 added the duel, `duel_set`, `duel_hits`, `duel_take`, `duel_tally`
-and `duel_refill`, and six game sound names). A mod says the version it was made for in `mod.json`:
+and `duel_refill`, and six game sound names; 1.10 added `deck_party` (a mod's own command
+in the second deck's Party row, event 14) and `other_pose` (another player's Sora drawn in
+the mod's pose)). A mod says the version it was made for in `mod.json`:
 
 ```json
 "api": 1          // the same as "1.0"; what every code mod so far says

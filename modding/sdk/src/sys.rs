@@ -72,6 +72,8 @@ unsafe extern "C" {
     pub safe fn player_set_position(x: f32, y: f32, z: f32) -> i32;
     pub safe fn player_set_yaw(yaw: f32) -> i32;
     pub fn player_set_pose(matrices: *const f32, count: i32) -> i32;
+    /// 1.10
+    pub fn deck_party(label: *const u8, label_len: i32, rows: *const u8, rows_len: i32) -> i32;
     pub safe fn player_set_hp(hp: i32);
     pub safe fn player_set_mp(mp: i32);
 
@@ -297,6 +299,8 @@ unsafe extern "C" {
     pub fn other_gauge(slot: i32, out: *mut f32) -> i32;
     /// 1.7
     pub fn ship_state(out: *mut f32) -> i32;
+    /// 1.10
+    pub fn other_pose(slot: i32, matrices: *const f32, count: i32, flags: i32) -> i32;
     /// 1.7
     pub fn other_ship(slot: i32, tick: i32, at: *const f32) -> i32;
     /// 1.7

@@ -113,9 +113,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 9;
+pub const API_MINOR: u32 = 10;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.9";
+pub const API: &str = "1.10";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -320,6 +320,12 @@ pub mod events {
             world: u8,
             area: u8,
         },
+        /// A row of the mod's own command in the Party row's place
+        /// ([`crate::deck::replace_party`], host API 1.10) was chosen: its
+        /// place in the rows the mod gave.
+        DeckRow {
+            row: usize,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -406,6 +412,9 @@ pub mod events {
                 talk: a,
                 world: (bb >> 8) as u8,
                 area: bb as u8,
+            },
+            14 => Event::DeckRow {
+                row: a.max(0) as usize,
             },
             _ => Event::Other {
                 kind,
@@ -769,6 +778,41 @@ pub mod control {
     }
     pub fn set_mp(mp: i32) {
         crate::sys::player_set_mp(mp)
+    }
+}
+
+/// The command deck (host API 1.10). Permission `control`.
+pub mod deck {
+    use crate::Error;
+
+    /// The most rows, and bytes of a label or a row.
+    pub const ROWS: usize = 128;
+    pub const TEXT: usize = 40;
+
+    /// The second deck's Party row shows the mod's own command instead:
+    /// `label` on the row, and `rows` in the list it opens, in the game's
+    /// own art and sounds (a long list scrolls). The row chosen comes as
+    /// [`crate::events::Event::DeckRow`]; the game does nothing else with
+    /// it. Holds until [`restore_party`]. Text the game's font has no
+    /// letter for shows as a space.
+    pub fn replace_party(label: &str, rows: &[&str]) -> Result<(), Error> {
+        let joined = rows.join("\n");
+        // SAFETY: both are live slices of the lengths given.
+        let r = unsafe {
+            crate::sys::deck_party(
+                label.as_ptr(),
+                label.len() as i32,
+                joined.as_ptr(),
+                joined.len() as i32,
+            )
+        };
+        if r < 0 { Err(Error::of(r as i64)) } else { Ok(()) }
+    }
+
+    /// The game's own Party row again.
+    pub fn restore_party() {
+        // SAFETY: length 0 reads nothing.
+        unsafe { crate::sys::deck_party(std::ptr::null(), 0, std::ptr::null(), 0) };
     }
 }
 
@@ -2357,6 +2401,29 @@ pub mod players {
     /// That player's Sora leaves the room.
     pub fn hide(slot: u8) {
         let _ = crate::sys::other_hide(i32::from(slot));
+    }
+
+    /// Host API 1.10: that player's Sora (and the body his seat wears) is
+    /// drawn in this pose until [`clear_pose`]: every bone, each in his
+    /// root's space, as [`crate::player::bones`] gives this game's. The
+    /// game blends into it and back out. `hide_weapon`: his Keyblades are
+    /// not drawn meanwhile.
+    pub fn pose(slot: u8, bones: &[crate::Mat4], hide_weapon: bool) -> Result<(), Error> {
+        // SAFETY: bones.len() * 16 readable floats.
+        done(unsafe {
+            crate::sys::other_pose(
+                i32::from(slot),
+                bones.as_ptr() as *const f32,
+                bones.len() as i32,
+                i32::from(hide_weapon),
+            )
+        })
+    }
+
+    /// That player's motion is drawn again.
+    pub fn clear_pose(slot: u8) {
+        // SAFETY: count 0 reads nothing.
+        let _ = unsafe { crate::sys::other_pose(i32::from(slot), std::ptr::null(), 0, 0) };
     }
 
     /// Where another player is shown.

@@ -69,11 +69,20 @@ fn sub_groups(kind: usize) -> Option<[usize; 4]> {
         9 => Some([56, 53, 55, 54]),
         // The Limit Form's limits (T_EF0[12]).
         12 => Some([52, 53, 55, 54]),
+        // [rewrite design] A code mod's list in the Party row's place, in
+        // Party's art.
+        MOD_LIST => Some([36, 33, 35, 34]),
         _ => None,
     }
 }
 /// Level step: each submenu level sits 16 units right of the one below.
 const LEVEL_STEP: f32 = 16.;
+/// [rewrite design] The kind of a code mod's own list (host API 1.10,
+/// `deck_party`): no kind of the original's.
+pub const MOD_LIST: usize = 13;
+/// [rewrite design] The most rows a submenu shows at once: a longer list
+/// (only a code mod's is) scrolls with its cursor.
+pub const SUB_ROWS: usize = 8;
 
 /// The reaction slot's groups (0x140718358, both rows equal): shown 2, mode
 /// 7 (the partner's) 5, record flag bit 3 set 3; empty 0 (the fade-out),
@@ -285,10 +294,24 @@ pub struct Sub {
     pub kind: usize,
     pub items: Vec<Item>,
     pub cursor: usize,
+    /// The first row shown of a list longer than [`SUB_ROWS`].
+    pub top: usize,
     slots: Vec<Slot>,
     counter: usize,
     last_cursor: Option<usize>,
     last_count: usize,
+}
+
+impl Sub {
+    /// The first row shown and how many show.
+    pub fn window(&self) -> (usize, usize) {
+        let n = self.items.len();
+        if n <= SUB_ROWS {
+            (0, n)
+        } else {
+            (self.top.min(n - SUB_ROWS), SUB_ROWS)
+        }
+    }
 }
 
 /// [`CommandMenu::touch_rows`].
@@ -466,9 +489,13 @@ impl CommandMenu {
         let n = self.rows().len();
         let deck = (0..n).map(|i| row(ROOT_BASE[0], i, n)).collect();
         let sub = self.sub.as_ref().map(|s| {
-            let m = s.items.len();
-            (0..m)
-                .map(|i| row(ROOT_BASE[0] + LEVEL_STEP, i, m))
+            let (top, m) = s.window();
+            // (A row scrolled out of a long list is off the screen.)
+            (0..s.items.len())
+                .map(|i| match i.checked_sub(top).filter(|&k| k < m) {
+                    Some(k) => row(ROOT_BASE[0] + LEVEL_STEP, k, m),
+                    None => [-1000.; 4],
+                })
                 .collect()
         });
         let reaction = self
@@ -537,6 +564,7 @@ impl CommandMenu {
             kind,
             items,
             cursor: 0,
+            top: 0,
             slots: Vec::new(),
             counter: 0,
             last_cursor: None,
@@ -800,8 +828,14 @@ impl CommandMenu {
         let Some([panel, cursor_group, row_group, last_group]) = sub_groups(sub.kind) else {
             return;
         };
-        let n = sub.items.len();
-        let cur = sub.cursor.min(n.saturating_sub(1));
+        let cur = sub.cursor.min(sub.items.len().saturating_sub(1));
+        // A long list shows the rows around its cursor.
+        if cur < sub.top {
+            sub.top = cur;
+        } else if cur >= sub.top + SUB_ROWS {
+            sub.top = cur + 1 - SUB_ROWS;
+        }
+        let (top, n) = sub.window();
         if sub.last_count != n {
             sub.slots.clear();
         }
@@ -851,9 +885,9 @@ impl CommandMenu {
         let mut y = ROW_ANCHOR - PITCH * n as f32;
         let mut cursor_y = y;
         for i in 0..n {
-            if i != cur {
+            if top + i != cur {
                 let group = if i == n - 1 { last_group } else { row_group };
-                let item = &sub.items[i];
+                let item = &sub.items[top + i];
                 let (label, colour) = (item.label.clone(), ROW_TEXT[item.colour.min(8)]);
                 place(sub, group, true, [x, y], Some(label), colour);
             } else {

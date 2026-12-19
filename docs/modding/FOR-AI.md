@@ -396,7 +396,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.9**. Functions added after 1.0 are marked with the version they
+This page is host API **1.10**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -505,6 +505,7 @@ queue across ticks (the newest 256 are kept).
 | 11 | a member left the party (1.4) | character | the index it had, −1 when `party_remove` found no such member |
 | 12 | the mod's title row was chosen (1.5) | 1 | — |
 | 13 | a talk with a made world's person ended (1.8) | the talk's number (20000 + area × 32 + the person's place in the room's `things`) | world × 256 + area |
+| 14 | a row of the mod's own command in the Party row's place was chosen (1.10, `deck_party`) | the row's place in the rows the mod gave | how many rows it gave |
 
 Who, in a kind-7 event: an enemy's id (as `enemy_get` gives it), or −1 Sora, −2 − n
 party member n (−2 Donald, −3 Goofy, −4 a world's guest), −32 a code mod's own attack,
@@ -521,7 +522,7 @@ SDK: `events::next()`, `events::all()` → `Event::AreaChanged { world, area }`,
 `Party(n)`, `Enemy(id)`, `Mod`, `Unknown`), `PartyCommand { character }`,
 `PartyAutoChange { character }`, `PartyJoined { character, index }`, `PartyRemoved {
 character, index }` (1.4), `TitleEntry` (1.5), `TalkEnded { talk, world, area }` (1.8),
-`Other { .. }`.
+`DeckRow { row }` (1.10), `Other { .. }`.
 
 #### `random_seed() -> i64`
 A number that differs each start (there is no clock). SDK: `kh2mod::random_seed()`.
@@ -692,6 +693,17 @@ count is ignored), up to 1024. Only on the GPU skinning path (the default); with
 `KH2RW_CPU_SKIN` set it has no effect. The game's own motion keeps running underneath
 (effects and hit volumes follow it). SDK: `control::set_pose(&bones)`,
 `control::clear_pose()`.
+
+#### `deck_party(label: i32, label_len: i32, rows: i32, rows_len: i32) -> i32`
+1.10. Sticky. The second command deck's Party row shows the mod's own command instead:
+`label` (UTF-8, at most 40 bytes) on the row, with Party's icon, and the rows (UTF-8,
+one per line, `\n` between them, empty lines dropped; at most 128 rows of 40 bytes) in
+the list it opens, drawn and sounded as the game's own lists (a long one scrolls). With
+no rows the row is greyed. Choosing a row sends event 14 with its place; the game does
+nothing else with it. A letter the game's font has no picture for shows as a space.
+`label_len` 0 gives the game its Party row back. When two mods ask, the first one in the
+mods' order has the row. 0, `-3` a label or row too long or too many rows. SDK:
+`deck::replace_party(label, &rows)`, `deck::restore_party()`.
 
 #### `player_set_hp(hp: i32)`, `player_set_mp(mp: i32)`
 Sets HP / MP this tick, before Sora moves (kept to 0..max). At 0 HP the game's own
@@ -1322,6 +1334,7 @@ own and change shape between game versions: send them as they are, to the same v
 | `player_state(out, cap) -> i32` | this Sora's state this tick in `out`; its length (at most 512), `-2` off the field, `-3` `cap` too small |
 | `other_show(slot, tick, ptr, len) -> i32` | another player's state (`player_state`'s bytes from his game), stamped with his game's tick (keep them rising): his Sora comes into the room if not there. 0, `-1` a bad slot or length (bytes that do not read are dropped) |
 | `other_hide(slot) -> i32` | his Sora leaves the room; 0 |
+| `other_pose(slot, ptr, count, flags) -> i32` | 1.10, sticky: his Sora is drawn in this pose (as `player_set_pose` takes one: `count` matrices of 16 f32, each bone in his root's space, for the body the other players wear on Sora's skeleton) instead of his motion, blended in and out over 8 frames; flags bit 0 puts his Keyblade away. `count` 0 gives him his motion back. A pose that does not hold every bone of the body shown is not drawn. 0, `-1` a bad slot or a number that is not finite, `-3` more than 1024 bones |
 | `other_at(slot, out) -> i32` | where the field shows his Sora, or the world map his ship: 7 floats (x, y, z, yaw, the height over his head, then x and y on the HUD canvas); 1 with a canvas point, 0 off the screen, `-4` not shown |
 | `other_gauge(slot, out) -> i32` | where the field's party gauge showing him stands (other players fill the party gauges after the members, with Sora's face): 3 floats (x and y of the ring's centre on the HUD canvas, its radius); `-4` while no gauge shows him |
 | `ship_state(out) -> i32` | this game's Gummi ship on the world map: 4 floats (x, y, z, yaw); 0, `-2` off the map |
@@ -1346,7 +1359,8 @@ SDK: `players::state()`, `players::show(slot, tick, &bytes)`, `players::hide(slo
 `players::ship()`, `players::show_ship(slot, tick, position, yaw)`,
 `players::hide_ship(slot)`, `players::STATE_BYTES`, `players::enemies()`,
 `players::show_enemies(me, tick, &bytes)`, `players::hide_enemies()`, `players::ENEMY_BYTES`,
-`players::set_seat(Some(seat))`.
+`players::set_seat(Some(seat))`, `players::pose(slot, &bones, hide_weapon)`,
+`players::clear_pose(slot)` (1.10).
 
 #### Duels — 1.9
 
@@ -2447,7 +2461,7 @@ For a change that does need one:
 ### Code mods: the host API version (`api`)
 
 The host API (the functions of module `kh2` a code mod imports) has a version
-`major.minor`. This game has **1.9** (1.1 added `settings_get`, `settings_text`, the
+`major.minor`. This game has **1.10** (1.1 added `settings_get`, `settings_text`, the
 `settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`; 1.2 added
 `mesh_create`, `mesh_update`, `mesh_delete` and `mesh_show`, a mod's own meshes; 1.3's
 additions are listed in [api-reference.md](api-reference.md), each marked "1.3"; 1.4
@@ -2459,7 +2473,9 @@ the player's own network only), the `session` group (`title_continue`, `travel`,
 (other players' Soras and Gummi ships) and `area_entrance`; 1.8 added `world_find`,
 `enemy_spawn_dummy`, event 13 (a made world's talk ended) and made files under the cache's
 `made/` folder; 1.9 added the duel, `duel_set`, `duel_hits`, `duel_take`, `duel_tally`
-and `duel_refill`, and six game sound names). A mod says the version it was made for in `mod.json`:
+and `duel_refill`, and six game sound names; 1.10 added `deck_party` (a mod's own command
+in the second deck's Party row, event 14) and `other_pose` (another player's Sora drawn in
+the mod's pose)). A mod says the version it was made for in `mod.json`:
 
 ```json
 "api": 1          // the same as "1.0"; what every code mod so far says
@@ -3099,9 +3115,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 9;
+pub const API_MINOR: u32 = 10;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.9";
+pub const API: &str = "1.10";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -3306,6 +3322,12 @@ pub mod events {
             world: u8,
             area: u8,
         },
+        /// A row of the mod's own command in the Party row's place
+        /// ([`crate::deck::replace_party`], host API 1.10) was chosen: its
+        /// place in the rows the mod gave.
+        DeckRow {
+            row: usize,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -3392,6 +3414,9 @@ pub mod events {
                 talk: a,
                 world: (bb >> 8) as u8,
                 area: bb as u8,
+            },
+            14 => Event::DeckRow {
+                row: a.max(0) as usize,
             },
             _ => Event::Other {
                 kind,
@@ -3755,6 +3780,41 @@ pub mod control {
     }
     pub fn set_mp(mp: i32) {
         crate::sys::player_set_mp(mp)
+    }
+}
+
+/// The command deck (host API 1.10). Permission `control`.
+pub mod deck {
+    use crate::Error;
+
+    /// The most rows, and bytes of a label or a row.
+    pub const ROWS: usize = 128;
+    pub const TEXT: usize = 40;
+
+    /// The second deck's Party row shows the mod's own command instead:
+    /// `label` on the row, and `rows` in the list it opens, in the game's
+    /// own art and sounds (a long list scrolls). The row chosen comes as
+    /// [`crate::events::Event::DeckRow`]; the game does nothing else with
+    /// it. Holds until [`restore_party`]. Text the game's font has no
+    /// letter for shows as a space.
+    pub fn replace_party(label: &str, rows: &[&str]) -> Result<(), Error> {
+        let joined = rows.join("\n");
+        // SAFETY: both are live slices of the lengths given.
+        let r = unsafe {
+            crate::sys::deck_party(
+                label.as_ptr(),
+                label.len() as i32,
+                joined.as_ptr(),
+                joined.len() as i32,
+            )
+        };
+        if r < 0 { Err(Error::of(r as i64)) } else { Ok(()) }
+    }
+
+    /// The game's own Party row again.
+    pub fn restore_party() {
+        // SAFETY: length 0 reads nothing.
+        unsafe { crate::sys::deck_party(std::ptr::null(), 0, std::ptr::null(), 0) };
     }
 }
 
@@ -5345,6 +5405,29 @@ pub mod players {
         let _ = crate::sys::other_hide(i32::from(slot));
     }
 
+    /// Host API 1.10: that player's Sora (and the body his seat wears) is
+    /// drawn in this pose until [`clear_pose`]: every bone, each in his
+    /// root's space, as [`crate::player::bones`] gives this game's. The
+    /// game blends into it and back out. `hide_weapon`: his Keyblades are
+    /// not drawn meanwhile.
+    pub fn pose(slot: u8, bones: &[crate::Mat4], hide_weapon: bool) -> Result<(), Error> {
+        // SAFETY: bones.len() * 16 readable floats.
+        done(unsafe {
+            crate::sys::other_pose(
+                i32::from(slot),
+                bones.as_ptr() as *const f32,
+                bones.len() as i32,
+                i32::from(hide_weapon),
+            )
+        })
+    }
+
+    /// That player's motion is drawn again.
+    pub fn clear_pose(slot: u8) {
+        // SAFETY: count 0 reads nothing.
+        let _ = unsafe { crate::sys::other_pose(i32::from(slot), std::ptr::null(), 0, 0) };
+    }
+
     /// Where another player is shown.
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Shown {
@@ -5694,6 +5777,8 @@ unsafe extern "C" {
     pub safe fn player_set_position(x: f32, y: f32, z: f32) -> i32;
     pub safe fn player_set_yaw(yaw: f32) -> i32;
     pub fn player_set_pose(matrices: *const f32, count: i32) -> i32;
+    /// 1.10
+    pub fn deck_party(label: *const u8, label_len: i32, rows: *const u8, rows_len: i32) -> i32;
     pub safe fn player_set_hp(hp: i32);
     pub safe fn player_set_mp(mp: i32);
 
@@ -5919,6 +6004,8 @@ unsafe extern "C" {
     pub fn other_gauge(slot: i32, out: *mut f32) -> i32;
     /// 1.7
     pub fn ship_state(out: *mut f32) -> i32;
+    /// 1.10
+    pub fn other_pose(slot: i32, matrices: *const f32, count: i32, flags: i32) -> i32;
     /// 1.7
     pub fn other_ship(slot: i32, tick: i32, at: *const f32) -> i32;
     /// 1.7

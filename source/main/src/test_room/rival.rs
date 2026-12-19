@@ -154,6 +154,11 @@ pub struct Shown {
     /// The model's parts' vertex indices, and each Keyblade's.
     pub part_indices: Vec<Vec<u32>>,
     pub weapon_indices: [Vec<Vec<u32>>; 2],
+    /// Host API 1.10 (`other_pose`): a code mod poses him, and the shown
+    /// pose a switch into or out of that blends from, with the frames
+    /// blended so far. [rewrite design]
+    pub mod_posed: bool,
+    pub mod_blend: Option<(Vec<Vec3>, f32)>,
 }
 
 /// The second slot's id.

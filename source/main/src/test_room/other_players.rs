@@ -1271,6 +1271,33 @@ pub fn present(
                 }
             }
         }
+        // Host API 1.10: a code mod's pose for him (`other_pose`), blended
+        // in and out over the frames Sora's own takes. [rewrite design]
+        let mod_pose =
+            players::pose(rival.slot).filter(|m| skin.body && m.bones.len() * 4 == display.len());
+        if mod_pose.is_some() != shown.mod_posed {
+            shown.mod_posed = mod_pose.is_some();
+            shown.mod_blend = (!shown.display.is_empty()).then(|| (shown.display.clone(), 0.));
+        }
+        if let Some(m) = &mod_pose {
+            display = m
+                .bones
+                .iter()
+                .flat_map(|b| (0..4).map(move |c| Vec3::new(b[c * 4], b[c * 4 + 1], b[c * 4 + 2])))
+                .collect();
+        }
+        if let Some((from, frames)) = shown.mod_blend.as_mut() {
+            *frames += 1.;
+            let weight = *frames / super::mod_hooks::POSE_BLEND;
+            if weight >= 1. || from.len() != display.len() {
+                shown.mod_blend = None;
+            } else {
+                for (d, f) in display.iter_mut().zip(from.iter()) {
+                    *d = f.lerp(*d, weight);
+                }
+            }
+        }
+        let hide_weapon = mod_pose.as_ref().is_some_and(|m| m.hide_weapon);
         if skin.body {
             let bones: Vec<Mat4> = display
                 .as_chunks::<4>()
@@ -1316,7 +1343,7 @@ pub fn present(
             if let Some(m) = matrices.get(frame.min(matrices.len().saturating_sub(1))) {
                 *transform = Transform::from_matrix(*m);
             }
-            *visibility = if p.armed && has {
+            *visibility = if p.armed && has && !hide_weapon {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden

@@ -322,6 +322,9 @@ pub mod event {
     /// recipe's own: 20000 + room x 32 + its place among them), b = the
     /// room's world << 8 | its area.
     pub const TALK_ENDED: u32 = 13;
+    /// Host API 1.10: a row of the mod's own command in the Party row's
+    /// place (`deck_party`) was chosen: a = the row, b = the rows it had.
+    pub const DECK_ROW: u32 = 14;
 
     /// Who struck or was struck in a `HIT` event: an enemy is its id (as
     /// `enemy_get` gives it); these are the others.
@@ -744,6 +747,15 @@ pub struct MeshDraw {
     pub lit: bool,
 }
 
+/// Host API 1.10 (`deck_party`): a mod's own command where the second
+/// command deck shows Party, with its label and the rows of its list.
+/// [rewrite design: the original has no mods]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeckParty {
+    pub label: String,
+    pub rows: Vec<String>,
+}
+
 /// What one mod asks of the game. The first group holds until the mod
 /// changes it; the second applies once (cleared before each tick); the HUD
 /// list is the last tick's; the queues are taken by the game.
@@ -763,6 +775,9 @@ pub struct Requests {
     /// 1.4): the game stops following the world's row and its Party list
     /// and Auto Change send events instead.
     pub party_manage: bool,
+    /// Host API 1.10: the mod's own command in the second deck's Party
+    /// row (`deck_party`).
+    pub deck_party: Option<Arc<DeckParty>>,
 
     pub position: Option<[f32; 3]>,
     pub yaw: Option<f32>,

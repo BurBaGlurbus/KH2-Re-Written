@@ -1479,3 +1479,71 @@ fn need_find_hint_and_a_need_chosen_while_running() {
     assert!(rt.requests().all(|(_, r)| r.title_release));
     let _ = std::fs::remove_dir_all(folder);
 }
+
+/// Host API 1.10: `deck_party` puts the mod's label and rows (empty rows
+/// dropped) in its requests, refuses a label or row too long and clears on
+/// an empty label; `other_pose` keeps a pose for the slot, refuses one
+/// that is not finite, and clears on a count of 0.
+#[test]
+fn deck_party_rows_and_other_pose() {
+    let wat = r#"(module
+      (import "kh2" "deck_party" (func $deck (param i32 i32 i32 i32) (result i32)))
+      (import "kh2" "other_pose" (func $pose (param i32 i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "Emote")
+      (data (i32.const 16) "Wave\n\nBow\n")
+      (data (i32.const 64) "0123456789012345678901234567890123456789X")
+      (global $t (mut i32) (i32.const 0))
+      (func (export "kh2_tick")
+        (global.set $t (i32.add (global.get $t) (i32.const 1)))
+        ;; Two identity bones at 1024 (and a NaN one after them).
+        (f32.store (i32.const 1024) (f32.const 1))
+        (f32.store (i32.const 1044) (f32.const 1))
+        (f32.store (i32.const 1064) (f32.const 1))
+        (f32.store (i32.const 1084) (f32.const 1))
+        (f32.store (i32.const 1088) (f32.const 1))
+        (f32.store (i32.const 1108) (f32.const 1))
+        (f32.store (i32.const 1128) (f32.const 1))
+        (f32.store (i32.const 1148) (f32.const 1))
+        (f32.store (i32.const 1152) (f32.const nan))
+        (if (i32.eq (global.get $t) (i32.const 1))
+          (then
+            (i32.store (i32.const 512) (call $deck (i32.const 0) (i32.const 5) (i32.const 16) (i32.const 10)))
+            (i32.store (i32.const 516) (call $deck (i32.const 64) (i32.const 41) (i32.const 16) (i32.const 10)))
+            (i32.store (i32.const 520) (call $deck (i32.const 0) (i32.const 5) (i32.const 64) (i32.const 41)))
+            (i32.store (i32.const 524) (call $pose (i32.const 3) (i32.const 1024) (i32.const 2) (i32.const 1)))
+            (i32.store (i32.const 528) (call $pose (i32.const 3) (i32.const 1088) (i32.const 2) (i32.const 0)))
+            (i32.store (i32.const 532) (call $pose (i32.const 0) (i32.const 1024) (i32.const 2) (i32.const 0)))
+            (if (i32.or (i32.or (i32.load (i32.const 512)) (i32.ne (i32.load (i32.const 516)) (i32.const -3)))
+                        (i32.or (i32.ne (i32.load (i32.const 520)) (i32.const -3))
+                                (i32.or (i32.load (i32.const 524))
+                                        (i32.or (i32.ne (i32.load (i32.const 528)) (i32.const -1))
+                                                (i32.ne (i32.load (i32.const 532)) (i32.const -1))))))
+              (then unreachable))))
+        (if (i32.eq (global.get $t) (i32.const 2))
+          (then
+            (drop (call $deck (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0)))
+            (drop (call $pose (i32.const 3) (i32.const 0) (i32.const 0) (i32.const 0)))))))"#;
+    assert_eq!(
+        (ERR_ARG, ERR_LIMIT),
+        (-1, -3),
+        "the numbers the module checks"
+    );
+    let mut s = spec(&[Group::Control, Group::Players], 16, 16);
+    s.api = ApiVersion::new(1, 10);
+    let mut rt = Runtime::start(vec![start("deck", wat, s)]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    let (_, r) = rt.requests().next().expect("running");
+    let deck = r.deck_party.clone().expect("the mod's command");
+    assert_eq!(deck.label, "Emote");
+    assert_eq!(deck.rows, ["Wave", "Bow"]);
+    let pose = players::pose(3).expect("slot 3's pose");
+    assert_eq!(pose.bones.len(), 2);
+    assert_eq!(pose.bones[1][0], 1.);
+    assert!(pose.hide_weapon);
+    rt.tick(&Arc::new(Snapshot::default()));
+    let (_, r) = rt.requests().next().expect("still running");
+    assert_eq!(r.deck_party, None);
+    assert!(players::pose(3).is_none());
+}

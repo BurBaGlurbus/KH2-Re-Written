@@ -35,7 +35,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.9**. Functions added after 1.0 are marked with the version they
+This page is host API **1.10**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -144,6 +144,7 @@ queue across ticks (the newest 256 are kept).
 | 11 | a member left the party (1.4) | character | the index it had, −1 when `party_remove` found no such member |
 | 12 | the mod's title row was chosen (1.5) | 1 | — |
 | 13 | a talk with a made world's person ended (1.8) | the talk's number (20000 + area × 32 + the person's place in the room's `things`) | world × 256 + area |
+| 14 | a row of the mod's own command in the Party row's place was chosen (1.10, `deck_party`) | the row's place in the rows the mod gave | how many rows it gave |
 
 Who, in a kind-7 event: an enemy's id (as `enemy_get` gives it), or −1 Sora, −2 − n
 party member n (−2 Donald, −3 Goofy, −4 a world's guest), −32 a code mod's own attack,
@@ -160,7 +161,7 @@ SDK: `events::next()`, `events::all()` → `Event::AreaChanged { world, area }`,
 `Party(n)`, `Enemy(id)`, `Mod`, `Unknown`), `PartyCommand { character }`,
 `PartyAutoChange { character }`, `PartyJoined { character, index }`, `PartyRemoved {
 character, index }` (1.4), `TitleEntry` (1.5), `TalkEnded { talk, world, area }` (1.8),
-`Other { .. }`.
+`DeckRow { row }` (1.10), `Other { .. }`.
 
 ### `random_seed() -> i64`
 A number that differs each start (there is no clock). SDK: `kh2mod::random_seed()`.
@@ -331,6 +332,17 @@ count is ignored), up to 1024. Only on the GPU skinning path (the default); with
 `KH2RW_CPU_SKIN` set it has no effect. The game's own motion keeps running underneath
 (effects and hit volumes follow it). SDK: `control::set_pose(&bones)`,
 `control::clear_pose()`.
+
+### `deck_party(label: i32, label_len: i32, rows: i32, rows_len: i32) -> i32`
+1.10. Sticky. The second command deck's Party row shows the mod's own command instead:
+`label` (UTF-8, at most 40 bytes) on the row, with Party's icon, and the rows (UTF-8,
+one per line, `\n` between them, empty lines dropped; at most 128 rows of 40 bytes) in
+the list it opens, drawn and sounded as the game's own lists (a long one scrolls). With
+no rows the row is greyed. Choosing a row sends event 14 with its place; the game does
+nothing else with it. A letter the game's font has no picture for shows as a space.
+`label_len` 0 gives the game its Party row back. When two mods ask, the first one in the
+mods' order has the row. 0, `-3` a label or row too long or too many rows. SDK:
+`deck::replace_party(label, &rows)`, `deck::restore_party()`.
 
 ### `player_set_hp(hp: i32)`, `player_set_mp(mp: i32)`
 Sets HP / MP this tick, before Sora moves (kept to 0..max). At 0 HP the game's own
@@ -961,6 +973,7 @@ own and change shape between game versions: send them as they are, to the same v
 | `player_state(out, cap) -> i32` | this Sora's state this tick in `out`; its length (at most 512), `-2` off the field, `-3` `cap` too small |
 | `other_show(slot, tick, ptr, len) -> i32` | another player's state (`player_state`'s bytes from his game), stamped with his game's tick (keep them rising): his Sora comes into the room if not there. 0, `-1` a bad slot or length (bytes that do not read are dropped) |
 | `other_hide(slot) -> i32` | his Sora leaves the room; 0 |
+| `other_pose(slot, ptr, count, flags) -> i32` | 1.10, sticky: his Sora is drawn in this pose (as `player_set_pose` takes one: `count` matrices of 16 f32, each bone in his root's space, for the body the other players wear on Sora's skeleton) instead of his motion, blended in and out over 8 frames; flags bit 0 puts his Keyblade away. `count` 0 gives him his motion back. A pose that does not hold every bone of the body shown is not drawn. 0, `-1` a bad slot or a number that is not finite, `-3` more than 1024 bones |
 | `other_at(slot, out) -> i32` | where the field shows his Sora, or the world map his ship: 7 floats (x, y, z, yaw, the height over his head, then x and y on the HUD canvas); 1 with a canvas point, 0 off the screen, `-4` not shown |
 | `other_gauge(slot, out) -> i32` | where the field's party gauge showing him stands (other players fill the party gauges after the members, with Sora's face): 3 floats (x and y of the ring's centre on the HUD canvas, its radius); `-4` while no gauge shows him |
 | `ship_state(out) -> i32` | this game's Gummi ship on the world map: 4 floats (x, y, z, yaw); 0, `-2` off the map |
@@ -985,7 +998,8 @@ SDK: `players::state()`, `players::show(slot, tick, &bytes)`, `players::hide(slo
 `players::ship()`, `players::show_ship(slot, tick, position, yaw)`,
 `players::hide_ship(slot)`, `players::STATE_BYTES`, `players::enemies()`,
 `players::show_enemies(me, tick, &bytes)`, `players::hide_enemies()`, `players::ENEMY_BYTES`,
-`players::set_seat(Some(seat))`.
+`players::set_seat(Some(seat))`, `players::pose(slot, &bones, hide_weapon)`,
+`players::clear_pose(slot)` (1.10).
 
 ### Duels — 1.9
 
