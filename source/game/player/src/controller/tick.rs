@@ -849,7 +849,10 @@ impl Player {
                     }
                     _ => self.start(Action::Land, &mut step),
                 }
-            } else if !airborne && !moved.on_floor {
+            } else if !airborne && !moved.on_floor && !frozen {
+                // FUN_1403b9090's leave branch is behind the same test as
+                // the land test (no obj+0x18c & 0x1000020, no bit 6): a
+                // no-gravity range keeps a body on its height off a ledge.
                 // Walked off a ledge: fall keeping this tick's horizontal
                 // own move, capped at 8 per tick, as the velocity
                 // (FUN_1403b9090's leave branch reads param_2, without the
