@@ -921,10 +921,20 @@ pub fn tick(
             out = d;
             at = centre + d * reach * 0.6;
         }
-        let floor = floor_at(at).unwrap_or(at.y);
-        state.aid_home.get_or_insert(game.sora.player.position);
-        game.sora.player.position = [at.x, floor, at.z];
-        game.sora.player.yaw = (-out.x).atan2(-out.z);
+        // Still none: the nearest floor farther out ([`stand_by_floor`]).
+        let floor = match floor_at(at) {
+            Some(y) => Some(y),
+            None => stand_by_floor(&game.world, centre).map(|p| {
+                out = ((p - centre) * flat).normalize_or(out);
+                at = p;
+                p.y
+            }),
+        };
+        if let Some(floor) = floor {
+            state.aid_home.get_or_insert(game.sora.player.position);
+            game.sora.player.position = [at.x, floor, at.z];
+            game.sora.player.yaw = (-out.x).atan2(-out.z);
+        }
     }
     // [Tour aid] A place the aid stood him on that does not hold him once
     // the shape's object goes (F_TR160's beam leaves after its Freeze, its
@@ -947,14 +957,16 @@ pub fn tick(
         && let Some(every) = rc_rotate()
         && every > 0
         && tick.is_multiple_of(every)
-        // Not while he carries or throws (a barrel's Launch holds him).
-        && matches!(
+        // Not while he carries or throws (a barrel's Launch holds him). A
+        // ledge he caught after a leap (motion 7, no climb without a press)
+        // is let go of.
+        && (matches!(
             game.sora.player.action,
             player::Action::Idle
                 | player::Action::Walk
                 | player::Action::Run
                 | player::Action::StanceSwitch
-        )
+        ) || game.sora.player.hang_camera())
         && let Some(entry) = inputs.shapes.iter().find_map(|s| {
             commands.contains(&s.command).then(|| {
                 actors
@@ -974,25 +986,30 @@ pub fn tick(
         alike.sort_by_key(|a| a.id);
         if let Some(next) = alike.iter().find(|a| a.id > last).or(alike.first()) {
             RC_ROTATE_LAST.store(next.id, std::sync::atomic::Ordering::Relaxed);
-            // 120 to the side that has a floor (+x first): a poster's object
-            // stands in its wall, some lower than the street beside it, so
-            // the floor is looked for from a little above, then higher.
-            let around = (0..16).map(|k| {
-                let a = std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::TAU / 16.;
-                next.position + Vec3::new(a.sin(), 0., a.cos()) * 120.
-            });
-            let (at, floor) = [30., 200., 400., 600.]
+            // The nearest floor beside it (a poster's object stands in its
+            // wall, above a street that may lie some way out from it).
+            // In front of it first: a poster's leap (F_TT060) lerps Sora to
+            // 100 before its face, and a lerp across a ledge drops him.
+            let ahead = Vec3::new(next.yaw.sin(), 0., next.yaw.cos());
+            let spot = [100., 150., 200.]
                 .into_iter()
-                .find_map(|up| {
-                    around.clone().find_map(|p| {
-                        player::World::floor(&game.world, p.x, p.z, p.y + up).map(|y| (p, y))
-                    })
+                .find_map(|r| {
+                    let p = next.position + ahead * r;
+                    let y = player::World::floor(&game.world, p.x, p.z, next.position.y + 60.)?;
+                    (y >= next.position.y - 250.).then_some(Vec3::new(p.x, y, p.z))
                 })
-                .unwrap_or_else(|| {
-                    let p = next.position + Vec3::new(120., 0., 0.);
-                    (p, p.y)
-                });
-            game.sora.player.position = [at.x, floor, at.z];
+                .or_else(|| stand_by_floor(&game.world, next.position));
+            game.event(serde_json::json!({"event":"tour_rc_rotate","tick":tick,
+                "actor":next.id,"at":next.position.to_array(),"yaw":next.yaw,
+                "stand":spot.map(|s| s.to_array())}));
+            // None: this one is skipped, the next turn goes on.
+            if let Some(spot) = spot {
+                let to = next.position - spot;
+                game.sora
+                    .player
+                    .tour_drop(spot.to_array(), to.x.atan2(to.z));
+                state.aid_home = Some(spot.to_array());
+            }
         }
     }
     let world = World {
@@ -1595,6 +1612,28 @@ fn exec_modes(game: &Game, commands: &Commands) -> HashMap<u16, u8> {
 static RC_ROTATE_LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// `KH2RW_TOUR_RC_ROTATE`'s period [Tour aid].
+/// [Tour aid] The nearest floor to `centre` that a standing Sora can reach
+/// it from: rings 120 to 600 out, sixteen ways each (+x first), a floor no
+/// higher than a little above the centre. A floor within 250 below it is
+/// taken first (a street beside a poster, not the ground under the street's
+/// edge), then within 500, then within 800.
+fn stand_by_floor(world: &impl player::World, centre: Vec3) -> Option<Vec3> {
+    let around = [120., 180., 240., 320., 420., 600.]
+        .into_iter()
+        .flat_map(|r| {
+            (0..16).map(move |k| {
+                let a = std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::TAU / 16.;
+                centre + Vec3::new(a.sin(), 0., a.cos()) * r
+            })
+        });
+    [250., 500., 800.].into_iter().find_map(|drop| {
+        around.clone().find_map(|p| {
+            let y = player::World::floor(world, p.x, p.z, centre.y + 60.)?;
+            (y >= centre.y - drop).then_some(Vec3::new(p.x, y, p.z))
+        })
+    })
+}
+
 fn rc_rotate() -> Option<u64> {
     visual::env::var("KH2RW_TOUR_RC_ROTATE").and_then(|v| v.trim().parse().ok())
 }
