@@ -491,7 +491,7 @@ impl Ship {
     }
 
     /// FUN_1401fd1e0 case 2 for one tick with default stats (speed and
-    /// dodge stat 0, no slow-down source) in field mode 0: the dodge
+    /// dodge stat 0, no slow-down source) in field mode `mode`: the dodge
     /// (FUN_1401fe860), the move (FUN_1401ffe80) into the box
     /// (FUN_1401e9b00), the bank (FUN_1401fd930), the roll (FUN_1401fda40)
     /// and the invincibility clock; then the field's z decay (FUN_1401e94a0).
@@ -500,7 +500,7 @@ impl Ship {
     /// ship first glides back toward the box's middle (field +0x80 negated,
     /// normalised, times dt · min(1.5, length / 50), through FUN_1401e9b00),
     /// then the dodge's fall-off, the bank and the roll run as in play.
-    pub fn tick(&mut self, p: &PlayerParam, pad: &Pad, dt: f32) {
+    pub fn tick(&mut self, p: &PlayerParam, pad: &Pad, mode: u8, dt: f32) {
         let idle = Pad::default();
         let pad = match self.state {
             State::Playing => pad,
@@ -524,7 +524,9 @@ impl Ship {
             } else {
                 p.dodge_roll
             };
-            self.roll_speed = w * DEGREE;
+            // Mode 2 (FUN_1401e9a90, the view from the front) turns the roll
+            // the other way (DAT_140623c48 = -1).
+            self.roll_speed = w * DEGREE * if mode == 2 { -1. } else { 1. };
             self.rolling = true;
             if self.invincible <= 0. {
                 self.invincible = p.dodge_invincible;
@@ -562,14 +564,18 @@ impl Ship {
         // FUN_1401e9b00.
         self.offset[0] = (self.offset[0] + delta[0]).clamp(-BOX_X, BOX_X);
         self.offset[1] = (self.offset[1] + delta[1]).clamp(-BOX_Y, BOX_Y);
-        // FUN_1401fd930: field modes 0 and 2 bank against the stick.
+        // FUN_1401fd930: field modes 0 and 2 bank against the stick (mode 2
+        // the other way, DAT_140623c48); the side views (1 and 3) level out.
         let mut target = 0.;
-        if !self.rolling {
+        if !self.rolling && matches!(mode, 0 | 2) {
             if sx > 0. {
                 target = -p.bank * DEGREE * mag * slow;
             } else if sx < 0. {
                 target = p.bank * DEGREE * mag * slow;
             }
+        }
+        if mode == 2 {
+            target = -target;
         }
         self.bank = wrap(self.bank + ks * (target - self.bank) * p.bank_blend);
         // FUN_1401fda40's roll.

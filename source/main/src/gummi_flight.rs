@@ -601,6 +601,33 @@ fn autoplay_input(t: u64) -> ([f32; 3], u64) {
     if t == 400 {
         raw |= BACK;
     }
+    // [Tour aid] KH2RW_GUMMI_STICK=<from>-<to>:<x>:<y>,...: the stick held
+    // over those ticks of play; KH2RW_GUMMI_DODGE=<tick>,...: the dodge
+    // pressed then.
+    let mut stick = stick;
+    if let Some(v) = visual::env::var("KH2RW_GUMMI_STICK") {
+        for part in v.split(',') {
+            let f: Vec<&str> = part.split(':').collect();
+            if let [span, x, y] = f[..]
+                && let Some((a, b)) = span.split_once('-')
+                && let (Ok(a), Ok(b), Ok(x), Ok(y)) = (
+                    a.trim().parse::<u64>(),
+                    b.trim().parse::<u64>(),
+                    x.trim().parse::<f32>(),
+                    y.trim().parse::<f32>(),
+                )
+                && (a..=b).contains(&t)
+            {
+                stick = [x, y, x.hypot(y).min(1.)];
+            }
+        }
+    }
+    if visual::env::var("KH2RW_GUMMI_DODGE").is_some_and(|v| {
+        v.split(',')
+            .any(|k| k.trim().parse::<u64>().ok() == Some(t))
+    }) {
+        raw |= BACK;
+    }
     (stick, raw)
 }
 
@@ -824,7 +851,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
                 "mode":mode,"request":request}));
         }
     }
-    f.ship.tick(&f.param, &pad, 1.);
+    f.ship.tick(&f.param, &pad, f.field.mode, 1.);
     if f.ship.regen_tick(&f.param, &f.abilities, 1.) {
         let (tick, hp) = (f.tick, f.ship.hp.map(|h| h.hp));
         f.log
