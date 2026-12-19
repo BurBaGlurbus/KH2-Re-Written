@@ -1,6 +1,6 @@
-# T1450: World title logos in the arrival cutscenes
+# T1480: World title logos in the arrival cutscenes
 
-- ID: T1450
+- ID: T1480 (first committed as T1450 in 5580ca8c; another record took that number the same day)
 - Gate: P11 story progression (event player fidelity)
 - Owner: Claude for burba (worktree `world-logo`)
 - Prerequisites: T500 (event player), T986/T988 (event effects)
