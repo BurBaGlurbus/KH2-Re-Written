@@ -40,6 +40,12 @@ struct Running {
     instance: Instance,
     dpd: Arc<Dpd>,
     bind: Option<Bind>,
+    /// Element flag 0x20000 (instance +0x70 bit 1, FUN_1402c58f0 ->
+    /// FUN_1402c4da0): the element's own matrix under the camera's, again
+    /// every tick, so it stays in front of the lens. The worlds' title
+    /// logos are such elements of the arrival events' own effect files
+    /// (`al_event_101.pax` holds Agrabah's).
+    camera: Option<Mat>,
 }
 
 /// A bone's matrix and the actor's root in scene space.
@@ -214,6 +220,7 @@ impl Fx {
                     instance,
                     dpd,
                     bind: None,
+                    camera: None,
                 })
             });
             if let Some(running) = started {
@@ -268,8 +275,11 @@ impl Fx {
         let element = pax.by_id(entry)?;
         let dpx = pax.effect(element.effect_number)?;
         let local = ::effect::instance_matrix(element.translation, element.rotation, element.scale);
+        // Flag 0x20000 puts the element under the camera (FUN_1402c58f0
+        // tests it before the actor binding, so it wins over flag 1).
+        let camera = (element.flags & 0x20000 != 0).then_some(local);
         let bind = match actor {
-            Some(actor) if element.flags & 1 != 0 => Some(Bind {
+            Some(actor) if camera.is_none() && element.flags & 1 != 0 => Some(Bind {
                 actor,
                 bone: element.bone,
                 local,
@@ -282,12 +292,14 @@ impl Fx {
         let instance = Instance::new(dpd.clone(), dpx.pdata, local, wait)?;
         let log = serde_json::json!({"event":"effect_start","frame":frame,
             "element":entry,"dpd":dpx.dpd,"pdata":dpx.pdata,"bound":bind.is_some(),
-            "bone":element.bone,"position":element.translation,"source":label});
+            "bone":element.bone,"position":element.translation,"camera":camera.is_some(),
+            "source":label});
         Some((
             Running {
                 instance,
                 dpd,
                 bind,
+                camera,
             },
             log,
         ))
@@ -489,6 +501,7 @@ impl Fx {
                                 instance,
                                 dpd,
                                 bind: None,
+                                camera: None,
                             },
                         ));
                         started += 1;
@@ -576,6 +589,18 @@ impl Fx {
                 .inverse()
             * Mat4::from_diagonal(Vec4::new(1., -1., -1., 1.));
         let view: Mat = view_m.to_cols_array_2d();
+        // Camera elements (flag 0x20000, FUN_1402c4da0): the camera's
+        // matrix in the effect's game space times the element's own.
+        let camera_m: Mat = view_m.inverse().to_cols_array_2d();
+        for r in self
+            .running
+            .values_mut()
+            .chain(self.spawned_effects.iter_mut())
+        {
+            if let Some(local) = &r.camera {
+                r.instance.world = ::effect::math::mul(&camera_m, local);
+            }
+        }
         // Bound instances follow their actor's bone this tick.
         let mut poses: HashMap<i16, Option<Pose>> = HashMap::new();
         for r in self
