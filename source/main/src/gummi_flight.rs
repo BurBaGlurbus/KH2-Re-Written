@@ -2559,6 +2559,11 @@ fn script_events(f: &mut Flight, enemy: usize, events: Vec<gummi::script::Event>
                 serde_json::json!({"event":"gummi_enemy_sound","tick":tick,"enemy":enemy,
                     "id":id,"position":position})
             }
+            // [Not built] The flight's map has no draw groups yet: logged.
+            gummi::script::Event::MapGroupOff { group } => {
+                serde_json::json!({"event":"gummi_map_group_off","tick":tick,"enemy":enemy,
+                    "group":group})
+            }
             gummi::script::Event::Leave => {
                 let e = &f.script.enemies[enemy];
                 serde_json::json!({"event":"gummi_enemy_leave","tick":tick,"enemy":enemy,

@@ -24,7 +24,7 @@ const BUDGET: u64 = 200_000;
 
 /// The calls carried out: (table, index, flags as the table holds them:
 /// low bits the argument count, bit 30 a result).
-pub const BUILT: [(u16, u16, u32); 82] = [
+pub const BUILT: [(u16, u16, u32); 92] = [
     (0, 3, 0x4000_0000),
     (0, 4, 0x4000_0002),
     (0, 5, 0x4000_0002),
@@ -107,6 +107,16 @@ pub const BUILT: [(u16, u16, u32); 82] = [
     (3, 77, 0x4000_0001),
     (3, 78, 0x4000_0001),
     (3, 79, 0x4000_0001),
+    (0, 6, 0x4000_0001),
+    (0, 13, 0x4000_0002),
+    (0, 36, 0x4000_0002),
+    (0, 82, 0x4000_0002),
+    (3, 52, 0x4000_0005),
+    (3, 57, 0x2),
+    (3, 85, 0x4000_0003),
+    (3, 124, 0x2),
+    (3, 125, 0x4000_0001),
+    (3, 175, 0x1),
 ];
 
 fn flags(table: u16, index: u16) -> Option<u32> {
@@ -272,6 +282,9 @@ pub struct State {
     /// FUN_1401f6890): the kind (1 / 0), a value, a place, a value.
     /// [U] Their reader is not traced.
     pub marks: Vec<(u8, u32, [f32; 4], u32)>,
+    /// obj+0x58 (w obj+0x64), which 3:124 sets with w 0 and 3:125 reads
+    /// (FUN_1401e76c0 / FUN_1401e6ca0). [U] What else reads it is not traced.
+    pub vector_58: [f32; 4],
 }
 
 /// What one run did, for the flight's log.
@@ -296,6 +309,12 @@ pub enum Event {
     },
     /// 3:114: the enemy's score and the ship's share of it (FUN_1402144f0).
     Reward,
+    /// 3:175 (FUN_140229220): the map's draw group off: DAT_140abcbd8's bit
+    /// cleared, the map objects of the group hidden (FUN_14016ecb0 sets their
+    /// +0x180 bit 2) and its effects stopped (FUN_1402c65a0).
+    MapGroupOff {
+        group: u8,
+    },
     /// 3:135: prize drops, by kind (0 and 2) and count (FUN_140214570).
     Prizes {
         kind0: u8,
@@ -355,7 +374,7 @@ struct Calls<'a, 'b> {
     state: &'a mut State,
     events: Vec<Event>,
     /// DAT_14072fe50: the 16-byte cell 3:66 answers with.
-    cell: [[f32; 4]; 5],
+    cell: [[f32; 4]; 8],
 }
 
 /// Where the script reads `cell`: one 16-byte cell for the place calls
@@ -386,7 +405,7 @@ impl Scripted {
             frame,
             state: &mut me.state,
             events: Vec::new(),
-            cell: [[0.; 4]; 5],
+            cell: [[0.; 4]; 8],
         };
         let init = instance.trigger(enemy::object::INIT);
         if init > 0 {
@@ -413,7 +432,7 @@ impl Scripted {
             frame,
             state: &mut self.state,
             events: Vec::new(),
-            cell: [[0.; 4]; 5],
+            cell: [[0.; 4]; 8],
         };
         let exit = script::tick_tree(&mut self.instance, main, &mut calls, BUDGET);
         let events = calls.events;
@@ -632,6 +651,39 @@ impl Host for Calls<'_, '_> {
                 let state = self.frame.rng.step();
                 args[0] = Slot::float((b - a) * state as f32 * RANDOM_SCALE + a);
             }
+            // trap_vector_len (FUN_14041cf70).
+            (0, 6) => {
+                let v = vector(m, args[0].value)?;
+                args[0] = Slot::float((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt());
+            }
+            // trap_vector_roty (FUN_14041cfe0 -> FUN_1403b7680), as the
+            // field's, into its own cell.
+            (0, 13) => {
+                let v = sanitized(m, args[0].value)?;
+                self.cell[5] = enemy::traps::math::rotate_y(&v, float(args[1]));
+                args[0] = Slot::address(CELL + 80);
+            }
+            // trap_vector_mul (FUN_14041cd50): all four lanes times the
+            // scalar, into its own cell.
+            (0, 36) => {
+                let v = sanitized(m, args[0].value)?;
+                let k = float(args[1]);
+                self.cell[6] = v.map(|c| c * k);
+                args[0] = Slot::address(CELL + 96);
+            }
+            // trap_vector_outer_product (FUN_14041d570 -> FUN_140142120):
+            // a x b, w 0, into its own cell.
+            (0, 82) => {
+                let a = sanitized(m, args[0].value)?;
+                let b = sanitized(m, args[1].value)?;
+                self.cell[7] = [
+                    b[2] * a[1] - b[1] * a[2],
+                    b[0] * a[2] - a[0] * b[2],
+                    a[0] * b[1] - b[0] * a[1],
+                    0.,
+                ];
+                args[0] = Slot::address(CELL + 112);
+            }
             (3, _) => self.gummi(m, index, args)?,
             _ => return Err(Fault::Trap { table, index }),
         }
@@ -650,7 +702,7 @@ impl Calls<'_, '_> {
         // may name the ship; the others the work area.
         if !matches!(
             index,
-            23 | 24 | 25 | 27 | 32 | 43 | 44 | 66 | 69 | 98 | 106 | 119 | 123
+            23 | 24 | 25 | 27 | 32 | 43 | 44 | 57 | 66 | 69 | 98 | 106 | 119 | 123 | 175
         ) {
             self.object(m, args[0])?;
         }
@@ -860,6 +912,61 @@ impl Calls<'_, '_> {
             // (+0x1c8, FUN_1402c6b30). [U] Effects are not built in the
             // flight: answered as an object with no list does, 0.
             53 => args[0] = Slot::address(0),
+            // FUN_140226d20 -> FUN_1401e7800: an effect of the object's own
+            // list (+0x1c8, FUN_1402c6b30) placed at a vector. [U] As 3:53:
+            // answered as an object with no list does, 0, and nothing placed.
+            52 => args[0] = Slot::address(0),
+            // FUN_140228f20 -> FUN_1401f2670: the weapon's group (+0x90),
+            // which 3:8 fires.
+            57 => {
+                let group = args[1].value as u8;
+                self.weapon(args[0].value)?.group = group;
+            }
+            // FUN_140228160 -> FUN_1402152a0: a frame along the path at
+            // obj+0x460 (FUN_140214e90) at the given speed; the place is the
+            // new one (FUN_1401e7150, no mean as 3:4 takes) and the facing
+            // (+0x28) moves the rate's share toward the path's way, then is
+            // normalised, w 0. 0 at its end or with no path. [U] The same
+            // share turns +0x38 toward the path's up; +0x38 is not kept here.
+            85 => {
+                let (speed, rate) = (float(args[1]), float(args[2]));
+                let paths = self.frame.paths;
+                let on_rail = self.frame.on_rail;
+                let e = &mut *self.frame.enemy;
+                let step = e
+                    .follower
+                    .as_mut()
+                    .and_then(|f| paths.get(f.path).map(|p| (f, p)))
+                    .and_then(|(f, path)| {
+                        let (at, dir, _up) = f.step(path, speed)?;
+                        Some((if path.flags & 1 != 0 { on_rail(at) } else { at }, dir))
+                    });
+                if let Some((at, dir)) = step {
+                    e.position = at;
+                    let f = self.state.facing;
+                    let v: [f32; 3] = std::array::from_fn(|k| f[k] + (dir[k] - f[k]) * rate);
+                    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                    if len != 0. {
+                        self.state.facing = v.map(|c| c / len);
+                    }
+                }
+                args[0] = Slot::int(step.is_some() as i32);
+            }
+            // FUN_1402275c0 -> FUN_1401e76c0: obj+0x58 from a vector, w 0.
+            124 => {
+                let v = vector(m, args[1].value)?;
+                self.state.vector_58 = [v[0], v[1], v[2], 0.];
+            }
+            // FUN_140227600 -> FUN_1401e6ca0: obj+0x58 into the place cell
+            // (DAT_14072fe50).
+            125 => {
+                self.cell[0] = self.state.vector_58;
+                args[0] = Slot::address(CELL);
+            }
+            // FUN_140229220: the map's draw group off.
+            175 => self.events.push(Event::MapGroupOff {
+                group: args[0].value as u8,
+            }),
             // FUN_140227090 -> FUN_1401e6ba0: the object's place (obj+8;
             // [I] a rail-relative object's is not turned, FUN_1401e8140), or
             // the ship's.
