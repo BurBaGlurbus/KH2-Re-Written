@@ -208,7 +208,7 @@ pub use room_input::{
     show_devices,
 };
 mod room_launch;
-pub use room_launch::{launch_file_args, main, prepare, room_systems, run};
+pub use room_launch::{RoomOptions, launch_file_args, main, prepare, room_systems, run};
 mod room_load;
 pub use room_load::{
     AbilitySource, Loaded, bar_entry, bar_entry_typed, ensure_attack_rows, load, params_of,

@@ -35,7 +35,7 @@ pub fn restore() {
 }
 
 /// Turns the sandbox on for this process; the programs it starts get `ENV`
-/// (`save_files::start_next`, `launcher::spawn`).
+/// (`launcher::spawn`).
 pub fn enable() {
     ON.store(true, std::sync::atomic::Ordering::Relaxed);
 }

@@ -93,40 +93,6 @@ pub const UNDER_LAUNCHER: &str = "KH2RW_UNDER_LAUNCHER";
 /// arguments as a JSON list.
 pub const NEXT_PROGRAM: &str = "kh2fm-next ";
 
-/// Starts the next program of a chain (room to map to field, event to room):
-/// the next part in this window when the host runs it (always, from the
-/// game's own entry points), else (a program outside the host) a new
-/// process, or under the launcher a line asking it for one.
-pub fn start_next(args: Vec<String>) -> bool {
-    // In the game's window the next part loads in place (`crate::host`).
-    if crate::host::active() {
-        return match crate::host::Request::from_strings(args) {
-            Some(next) => {
-                crate::host::request(next);
-                true
-            }
-            None => false,
-        };
-    }
-    crate::load_timer::trace(&format!(
-        "handoff {}",
-        args.first().map_or("", String::as_str)
-    ));
-    if std::env::var_os(UNDER_LAUNCHER).is_some() {
-        println!("{NEXT_PROGRAM}{}", serde_json::json!(args));
-        return true;
-    }
-    let extra = args.first().map(|p| chain_args(p)).unwrap_or_default();
-    std::env::current_exe()
-        .and_then(|exe| {
-            let mut command = std::process::Command::new(exe);
-            crate::sandbox::mark(&mut command);
-            command.args(&args).args(extra).spawn()
-        })
-        .inspect_err(|e| eprintln!("The next program could not start: {e}"))
-        .is_ok()
-}
-
 /// Starts the next part of a chain (room to map to field, event to room) in
 /// this window (`crate::host`), where every part runs. True when it was
 /// asked for.

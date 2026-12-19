@@ -707,21 +707,14 @@ fn world_map_image(game: &Game, c: &CampRes, area: Option<&AreaRes>) -> (SaveDat
     (image, from, target.entrance)
 }
 
-/// The world map part's arguments (the hand-over file holds the image).
-fn world_map_request(game: &Game) -> Option<Vec<String>> {
+/// The world map part's request (the hand-over file holds the image).
+fn world_map_request(game: &Game) -> Option<crate::host::Request> {
     let args = &game.save.args;
     let (root, manifest, config) = (args.first()?, args.get(1)?, args.get(2)?);
-    Some(vec![
-        "wm".into(),
-        root.to_string_lossy().into_owned(),
-        manifest.to_string_lossy().into_owned(),
-        "--field".into(),
-        config.to_string_lossy().into_owned(),
-        "--load-image".into(),
-        crate::save_files::handoff_path()
-            .to_string_lossy()
-            .into_owned(),
-    ])
+    let mut wm = crate::world_map::WorldMapOptions::new(root.clone(), manifest.clone());
+    wm.field = Some(config.clone());
+    wm.load_image = Some(crate::save_files::handoff_path());
+    Some(crate::host::Request::WorldMap(wm))
 }
 
 /// A world point's menu offers the World Map: the world map starts decoding
@@ -736,12 +729,10 @@ pub fn world_map_ahead(game: &Game, c: &CampRes, area: Option<&AreaRes>) {
         return;
     }
     let (image, _, _) = world_map_image(game, c, area);
-    let Some(args) = world_map_request(game) else {
+    let Some(next) = world_map_request(game) else {
         return;
     };
-    if crate::save_files::write_handoff(&image).is_ok()
-        && let Some(next) = crate::host::Request::from_strings(args)
-    {
+    if crate::save_files::write_handoff(&image).is_ok() {
         crate::host::decode_ahead(next);
     }
 }
@@ -770,8 +761,8 @@ pub fn jump_to_world_map(game: &mut Game, c: &CampRes, area: Option<&AreaRes>) {
         eprintln!("The world map could not start: {e}");
         return;
     }
-    if let Some(args) = world_map_request(game) {
-        crate::save_files::start_next(args);
+    if let Some(next) = world_map_request(game) {
+        crate::save_files::start_part(next);
     }
 }
 
@@ -809,16 +800,15 @@ pub fn jump_to_field(
     let started = (game.unattended.autoplay.is_none() || crate::save_files::chain_test())
         && crate::save_files::write_handoff(&image).is_ok()
         && match (args.first(), args.get(1), &config) {
-            (Some(root), Some(manifest), Some(config)) => crate::save_files::start_next(vec![
-                "room".into(),
-                root.to_string_lossy().into_owned(),
-                manifest.to_string_lossy().into_owned(),
-                config.to_string_lossy().into_owned(),
-                "--load-image".into(),
-                crate::save_files::handoff_path()
-                    .to_string_lossy()
-                    .into_owned(),
-            ]),
+            (Some(root), Some(manifest), Some(config)) => {
+                crate::save_files::start_part(crate::host::Request::Room(
+                    crate::host::RoomKind::Room,
+                    crate::test_room::RoomOptions::on_save(
+                        [root.clone(), manifest.clone(), config.clone()],
+                        crate::save_files::handoff_path(),
+                    ),
+                ))
+            }
             _ => false,
         };
     game.event(

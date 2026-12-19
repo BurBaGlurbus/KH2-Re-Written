@@ -14,6 +14,7 @@ use crate::cutscene::EventOptions;
 use crate::ending::EndingOptions;
 use crate::gummi_flight::GummiOptions;
 use crate::launcher::LauncherOptions;
+use crate::test_room::RoomOptions;
 use crate::title::TitleOptions;
 use crate::world_map::WorldMapOptions;
 
@@ -52,11 +53,6 @@ impl RoomKind {
     }
 }
 
-/// A part's arguments as a command line gave them, for a part whose options
-/// are not typed yet.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PartArgs(pub Vec<PathBuf>);
-
 /// A part to start, with its options.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Request {
@@ -66,7 +62,7 @@ pub enum Request {
     Event(EventOptions),
     Ending(EndingOptions),
     Gummi(GummiOptions),
-    Room(RoomKind, PartArgs),
+    Room(RoomKind, RoomOptions),
 }
 
 impl Request {
@@ -95,22 +91,15 @@ impl Request {
             "event" => Self::Event(EventOptions::from_args(&args)?),
             "ending" => Self::Ending(EndingOptions::from_args(&args)?),
             "gummi" => Self::Gummi(GummiOptions::from_args(&args)?),
+            // `room talk`: the talk room's launch file.
+            "room" if args.len() == 1 && args[0].as_os_str() == "talk" => {
+                Self::Room(RoomKind::Talk, RoomOptions::default())
+            }
             other => match RoomKind::of_program(other) {
-                Some(kind) => Self::Room(kind, PartArgs(args)),
+                Some(kind) => Self::Room(kind, RoomOptions::from_args(&args)?),
                 None => return Err(format!("{other} is not a part of the game")),
             },
         })
-    }
-
-    /// A hand-over still written as a command line (the program first).
-    pub(crate) fn from_strings(mut args: Vec<String>) -> Option<Self> {
-        if args.is_empty() {
-            return None;
-        }
-        let program = args.remove(0);
-        Self::from_command_line(&program, args.into_iter().map(PathBuf::from).collect())
-            .inspect_err(|e| eprintln!("The next part could not start: {e}"))
-            .ok()
     }
 
     /// Options added to this request as a command line gives them (a chain
@@ -131,7 +120,7 @@ impl Request {
             Self::Ending(o) => o.add_flags(extra)?,
             Self::WorldMap(o) => o.add_flags(extra)?,
             Self::Gummi(o) => o.add_flags(extra)?,
-            Self::Room(_, a) => a.0.extend(extra.iter().cloned()),
+            Self::Room(_, o) => o.add_flags(extra)?,
         }
         Ok(())
     }
@@ -146,7 +135,7 @@ impl Request {
             Self::Ending(o) => o.unattended(),
             Self::WorldMap(o) => o.unattended(),
             Self::Gummi(o) => o.unattended(),
-            Self::Room(_, a) => super::unattended(&a.0),
+            Self::Room(_, o) => o.unattended(),
         }
     }
 
@@ -160,7 +149,7 @@ impl Request {
             Self::Ending(o) => Some((o.root.clone(), o.manifest.clone())),
             Self::WorldMap(o) => Some((o.root.clone(), o.manifest.clone())),
             Self::Gummi(o) => Some((o.root.clone(), o.manifest.clone())),
-            Self::Room(_, a) => (a.0.len() >= 2).then(|| (a.0[0].clone(), a.0[1].clone())),
+            Self::Room(_, o) => o.paths.as_ref().map(|[r, m, _]| (r.clone(), m.clone())),
         }
     }
 
@@ -171,11 +160,7 @@ impl Request {
             Self::Launcher(_) => None,
             Self::Title(o) => o.paths.as_ref().map(|[_, _, c]| c.as_path()),
             Self::Event(_) | Self::Ending(_) | Self::WorldMap(_) | Self::Gummi(_) => None,
-            Self::Room(_, a) => {
-                a.0.get(2)
-                    .filter(|c| !c.to_string_lossy().starts_with("--"))
-                    .map(PathBuf::as_path)
-            }
+            Self::Room(_, o) => o.paths.as_ref().map(|[_, _, c]| c.as_path()),
         }
     }
 }
@@ -189,7 +174,7 @@ mod tests {
     }
 
     /// A room, an event that goes back to the title and a title read from
-    /// command lines come out as those parts, with what their flags said.
+    /// command lines come out as the typed requests the parts hand over.
     #[test]
     fn command_lines_read_into_their_parts() {
         let room = Request::from_command_line(
@@ -205,6 +190,21 @@ mod tests {
         .unwrap();
         assert_eq!(room.program(), "room");
         assert_eq!(room.config_path(), Some(Path::new("room.json")));
+        assert_eq!(
+            room,
+            Request::Room(
+                RoomKind::Room,
+                RoomOptions::on_save(
+                    ["steam".into(), "manifest.json".into(), "room.json".into()],
+                    "a.sav".into(),
+                ),
+            )
+        );
+        assert!(!room.unattended());
+        assert_eq!(
+            Request::from_command_line("room", line(&["talk"])).unwrap(),
+            Request::Room(RoomKind::Talk, RoomOptions::default())
+        );
         let event = Request::from_command_line(
             "event",
             line(&[
@@ -218,14 +218,22 @@ mod tests {
             ]),
         )
         .unwrap();
-        assert_eq!(event.program(), "event");
+        let mut wanted = EventOptions::new("steam".into(), "manifest.json".into());
+        wanted.event = Some("es:0:994".into());
+        wanted.demo = true;
+        wanted.then_title = Some("title.json".into());
+        assert_eq!(event, Request::Event(wanted));
         let title = Request::from_command_line(
             "title",
             line(&["steam", "manifest.json", "title.json", "--autoplay", "caps"]),
         )
         .unwrap();
-        assert_eq!(title.program(), "title");
+        let mut wanted =
+            TitleOptions::new("steam".into(), "manifest.json".into(), "title.json".into());
+        wanted.autoplay = Some((crate::title::TitlePlan::Plain, "caps".into()));
+        assert_eq!(title, Request::Title(wanted));
         assert!(title.unattended());
         assert!(Request::from_command_line("nothing", Vec::new()).is_err());
+        assert!(Request::from_command_line("room", line(&["steam", "manifest.json"])).is_err());
     }
 }

@@ -37,7 +37,7 @@ use std::{
 };
 
 mod request;
-pub use request::{PartArgs, Request, RoomKind};
+pub use request::{Request, RoomKind};
 
 type Install = Box<dyn FnOnce(&mut PartApp) + Send>;
 
@@ -932,7 +932,7 @@ pub fn prepare(request: Request) -> Prepared {
         Request::Ending(o) => crate::ending::prepare(o).map_err(text),
         Request::Gummi(o) => crate::gummi_flight::prepare(o).map_err(text),
         Request::Launcher(o) => crate::launcher::prepare(o).map_err(text),
-        Request::Room(kind, a) => crate::test_room::prepare(kind, a.0).map_err(text),
+        Request::Room(kind, o) => crate::test_room::prepare(kind, o).map_err(text),
     }
 }
 

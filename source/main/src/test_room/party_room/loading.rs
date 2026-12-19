@@ -1690,10 +1690,6 @@ pub fn parse_notice(v: &str) -> Option<([u8; 4], i16)> {
     Some((n.to_be_bytes(), mode.parse().ok()?))
 }
 
-pub fn notice_arg(row: [u8; 4], mode: i16) -> String {
-    format!("{:08x}:{mode}", u32::from_be_bytes(row))
-}
-
 /// FUN_140320680 and FUN_140320fc0: who came, who went, and the third line.
 pub fn notice_texts(
     game: &Game,

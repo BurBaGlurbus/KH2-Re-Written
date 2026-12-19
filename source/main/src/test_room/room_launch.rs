@@ -128,27 +128,43 @@ pub fn run(
     }))
 }
 
-/// Decodes the room a program and its arguments start (`room`, `talk`,
-/// `play`, `tt`, `eh`; no arguments: their launch files).
+/// Decodes the room a program and its options start (`room`, `talk`,
+/// `play`, `tt`, `eh`; no paths: their launch files, read here).
 pub fn prepare(
     kind: crate::host::RoomKind,
-    args: Vec<PathBuf>,
+    options: RoomOptions,
 ) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
     use crate::host::RoomKind;
-    let args = match kind {
-        RoomKind::Talk if args.is_empty() => vec!["talk".into()],
-        RoomKind::Play if args.is_empty() => crate::launcher::play_args()?,
-        RoomKind::Tt | RoomKind::Eh if args.is_empty() => {
-            crate::launcher::field_args(kind.program())?
+    let options = match &options.paths {
+        Some(_) => options,
+        None => {
+            if options != RoomOptions::default() {
+                return Err("room options need the Steam root, manifest and config".into());
+            }
+            let args = match kind {
+                RoomKind::Room => launch_file_args("launch")?,
+                RoomKind::Talk => launch_file_args("launch-talk")?,
+                RoomKind::Play => crate::launcher::play_args()?,
+                RoomKind::Tt | RoomKind::Eh => crate::launcher::field_args(kind.program())?,
+            };
+            RoomOptions::from_args(&args)?
         }
-        _ => args,
     };
-    prepare_with(args, None).map(|(part, _)| part)
+    let Some(paths) = options.paths.clone() else {
+        return Err("the room's launch file names no paths".into());
+    };
+    prepare_room(options, None, paths.to_vec()).map(|(part, _)| part)
 }
 
-/// What `room`'s options after the three paths ask for (`parse_room_options`).
-struct RoomOptions {
-    log_path: Option<PathBuf>,
+/// What starts a room (`room`, `talk`, `play`, `tt`, `eh`): its paths and
+/// what its options ask for. Paths and plain values only: the save image
+/// is read as the room decodes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomOptions {
+    /// Steam root, manifest and test-room config. None: the program's
+    /// launch file, read as the room decodes.
+    pub paths: Option<[PathBuf; 3]>,
+    pub log_path: Option<PathBuf>,
     limit: Option<u64>,
     autoplay: Option<PathBuf>,
     show_collision: bool,
@@ -160,7 +176,7 @@ struct RoomOptions {
     gear_tour_quick: bool,
     enemy_tour: bool,
     enemy_battle_tour: bool,
-    boss_fight: bool,
+    pub boss_fight: bool,
     sephiroth: bool,
     sephiroth_result: Option<PathBuf>,
     sephiroth_tour: bool,
@@ -197,13 +213,14 @@ struct RoomOptions {
     enemy_audit: Option<PathBuf>,
     // `--load-image <file>`: start from a save image (the title's Load, tests);
     // `--save-dump <file>`: each written save also goes to a file (tests).
-    load_image: Option<save::data::SaveData>,
-    /// A landing decoded ahead (`--ahead-key`): its save file, whose clock
-    /// is read again on entry.
-    clock_from: Option<PathBuf>,
-    party_notice: Option<([u8; 4], i16)>,
-    event_skipped: bool,
-    story_resume: Option<([f32; 3], f32, bool)>,
+    pub load_image: Option<PathBuf>,
+    /// `--ahead-key <key>`: a landing decoded ahead from the world map
+    /// (`world_landing`): the key only tells it apart; the save's clock is
+    /// read again on entry.
+    pub ahead_key: Option<String>,
+    pub party_notice: Option<([u8; 4], i16)>,
+    pub event_skipped: bool,
+    pub story_resume: Option<([f32; 3], f32, bool)>,
     save_dump: Option<PathBuf>,
     // Capture ticks replacing the unattended run's own list (research).
     capture_at: Option<Vec<u64>>,
@@ -215,12 +232,84 @@ struct RoomOptions {
     // `--uncapped` / `--frame-cap N`: no V-Sync and no limit, or a cap of N
     // frames per second, whatever the settings say (frame-rate checks).
     frame_rate: Option<Option<u16>>,
+    /// `--form-moves` / `--form-moves-chain`: the magic tour's form moves
+    /// only, with Combo Master for the chain.
+    form_moves: bool,
+    form_moves_chain: bool,
+}
+
+impl Default for RoomOptions {
+    fn default() -> Self {
+        Self::defaults()
+    }
 }
 
 impl RoomOptions {
+    /// The room of this source and test-room config, with no options.
+    pub fn new(root: PathBuf, manifest: PathBuf, config: PathBuf) -> Self {
+        Self {
+            paths: Some([root, manifest, config]),
+            ..Self::defaults()
+        }
+    }
+
+    /// The room of `paths` started from a save image (a field's hand-over).
+    pub fn on_save(paths: [PathBuf; 3], image: PathBuf) -> Self {
+        Self {
+            paths: Some(paths),
+            load_image: Some(image),
+            ..Self::defaults()
+        }
+    }
+
+    /// `room`'s command line: `<Steam-root> <manifest> <test-room-config>`
+    /// and options, or nothing (the launch file).
+    pub fn from_args(args: &[PathBuf]) -> Result<Self, String> {
+        if args.is_empty() {
+            return Ok(Self::defaults());
+        }
+        let [root, manifest, config, flags @ ..] = args else {
+            return Err("usage: room <Steam-root> <manifest> <test-room-config> [--log new.jsonl] [--frames N] [--autoplay <new-capture-dir> | --ability-tour <new-capture-dir> | --gear-tour <new-capture-dir> | --enemy-tour <new-capture-dir>] [--enemy-audit <new-private-report.json>] [--gamepad] [--show-collision] [--basic-fk] [--uncapped | --frame-cap N] [--perf-overlay]".into());
+        };
+        let mut o = Self::new(root.clone(), manifest.clone(), config.clone());
+        o.add_flags(flags)?;
+        Ok(o)
+    }
+
+    /// The options after the three paths. Each option sets its field; an
+    /// unknown or repeated one is an error.
+    pub fn add_flags(&mut self, flags: &[PathBuf]) -> Result<(), String> {
+        let mut options = flags.iter();
+        while let Some(option) = options.next() {
+            let known = match option.to_str() {
+                Some(flag) => {
+                    let o = &mut *self;
+                    (|| -> Result<bool, Box<dyn std::error::Error>> {
+                        Ok(run_option(o, flag, &mut options)?
+                            || start_option(o, flag, &mut options)?
+                            || soak_option(o, flag, &mut options)?
+                            || tour_option(o, flag, &mut options)?)
+                    })()
+                    .map_err(|e| e.to_string())?
+                }
+                None => false,
+            };
+            if !known {
+                return Err("unknown/duplicate test room option".into());
+            }
+        }
+        Ok(())
+    }
+
+    /// Unattended (captures, tours): the window stays behind the owner's.
+    pub fn unattended(&self) -> bool {
+        self.autoplay.is_some() || self.outfit_tour.is_some()
+    }
+
     /// Every option at its default (none given).
     fn defaults() -> Self {
         Self {
+            paths: None,
             log_path: None,
             limit: None,
             autoplay: None,
@@ -269,7 +358,7 @@ impl RoomOptions {
             game_over_tour: false,
             enemy_audit: None,
             load_image: None,
-            clock_from: None,
+            ahead_key: None,
             party_notice: None,
             event_skipped: false,
             story_resume: None,
@@ -279,41 +368,10 @@ impl RoomOptions {
             #[cfg(feature = "perf-diag")]
             perf_dir: None,
             frame_rate: None,
+            form_moves: false,
+            form_moves_chain: false,
         }
     }
-}
-
-/// Reads `room`'s options after the three paths (an extension has taken its
-/// own already). Each option sets its field; an unknown or repeated one is
-/// an error.
-fn parse_room_options(args: &[PathBuf]) -> Result<RoomOptions, Box<dyn std::error::Error>> {
-    let mut o = RoomOptions::defaults();
-    let mut image = ImageSource::default();
-    let mut options = args[3..].iter();
-    while let Some(option) = options.next() {
-        let known = match option.to_str() {
-            Some(flag) => {
-                run_option(&mut o, flag, &mut options)?
-                    || start_option(&mut o, &mut image, flag, &mut options)?
-                    || soak_option(&mut o, flag, &mut options)?
-                    || tour_option(&mut o, flag, &mut options)?
-            }
-            None => false,
-        };
-        if !known {
-            return Err("unknown/duplicate test room option".into());
-        }
-    }
-    o.clock_from = if image.ahead { image.path } else { None };
-    Ok(o)
-}
-
-/// `--load-image`'s file, and whether `--ahead-key` said the landing was
-/// decoded ahead: together they give `clock_from`.
-#[derive(Default)]
-struct ImageSource {
-    path: Option<PathBuf>,
-    ahead: bool,
 }
 
 /// Sets the option if it is one about how the run goes: frame rate,
@@ -388,21 +446,18 @@ fn run_option(
 /// repeats are refused).
 fn start_option(
     o: &mut RoomOptions,
-    image: &mut ImageSource,
     flag: &str,
     options: &mut std::slice::Iter<'_, PathBuf>,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     match flag {
         "--load-image" => {
-            let path = options.next().ok_or("save image absent")?;
-            o.load_image = Some(game_save::read_image(path)?);
-            image.path = Some(PathBuf::from(path));
+            o.load_image = Some(options.next().cloned().ok_or("save image absent")?);
         }
         // A landing decoded ahead from the world map (`world_landing`):
         // the key only tells it apart; the clock is read again on entry.
         "--ahead-key" => {
-            options.next().ok_or("ahead key absent")?;
-            image.ahead = true;
+            let key = options.next().ok_or("ahead key absent")?;
+            o.ahead_key = Some(key.to_string_lossy().into_owned());
         }
         "--party-notice" => {
             let v = options.next().ok_or("party notice absent")?;
@@ -430,10 +485,7 @@ fn start_option(
             o.outfit_tour = Some(0);
             o.place_tour = true;
         }
-        "--boss-fight" => {
-            o.boss_fight = true;
-            enemy_battle::set_boss_fight();
-        }
+        "--boss-fight" => o.boss_fight = true,
         "--sephiroth" => o.sephiroth = true,
         "--sephiroth-result" => {
             o.sephiroth_result = Some(
@@ -450,8 +502,8 @@ fn start_option(
                 .ok_or("magic form absent")?
                 .parse::<u8>()?;
         }
-        "--form-moves" => magic_tour::set_moves_only(),
-        "--form-moves-chain" => magic_tour::set_chain(),
+        "--form-moves" => o.form_moves = true,
+        "--form-moves-chain" => o.form_moves_chain = true,
         _ => return Ok(false),
     }
     Ok(true)
@@ -470,7 +522,6 @@ fn soak_option(
         "--soak" if o.autoplay.is_none() => {
             o.magic_tour = true;
             o.soak = true;
-            magic_tour::set_looped();
             o.autoplay = Some(options.next().cloned().ok_or("soak directory absent")?);
         }
         "--soak-ticks" => {
@@ -497,7 +548,6 @@ fn soak_option(
         "--room-survey" if o.autoplay.is_none() => {
             o.magic_tour = true;
             o.room_survey = true;
-            magic_tour::set_idle();
             o.autoplay = Some(options.next().cloned().ok_or("survey directory absent")?);
         }
         "--survey-rooms" => {
@@ -1712,18 +1762,56 @@ pub(super) fn prepare_with(
     } else if args.len() == 1 && args[0].as_os_str() == "talk" {
         args = launch_file_args("launch-talk")?;
     }
-    let started = Instant::now();
-    if args.len() < 3 {
-        return Err("usage: room <Steam-root> <manifest> <test-room-config> [--log new.jsonl] [--frames N] [--autoplay <new-capture-dir> | --ability-tour <new-capture-dir> | --gear-tour <new-capture-dir> | --enemy-tour <new-capture-dir>] [--enemy-audit <new-private-report.json>] [--gamepad] [--show-collision] [--basic-fk] [--uncapped | --frame-cap N] [--perf-overlay]".into());
-    }
-    if let Some(e) = extension.as_mut() {
+    if let Some(e) = extension.as_mut()
+        && args.len() >= 3
+    {
         let kept = e.take_options(&args[3..])?;
         args.truncate(3);
         args.extend(kept);
     }
+    // (An extension's room starts from its own command line.)
+    let options = RoomOptions::from_args(&args)?;
+    if options.paths.is_none() {
+        return Err("the room's launch file names no paths".into());
+    }
+    prepare_room(options, extension, args)
+}
+
+/// The room's decode from its options; `args` are those an extension's
+/// `setup_game` and `build_app` see (the three paths, then what the
+/// extension kept of its command line), returned for `build_app`.
+fn prepare_room(
+    options: RoomOptions,
+    mut extension: Option<&mut Box<dyn RoomExtension>>,
+    args: Vec<PathBuf>,
+) -> Result<(crate::host::Part, Vec<PathBuf>), Box<dyn std::error::Error>> {
+    let started = Instant::now();
     let schedule = extension.as_ref().and_then(|e| e.schedule());
-    let options = parse_room_options(&args)?;
     let scheduled = ScheduledTour::of(&options);
+    // What the options switch on for the run (the magic tour's moves and
+    // loop, a boss fight), and the save image, read here on the load worker.
+    if options.boss_fight {
+        enemy_battle::set_boss_fight();
+    }
+    if options.form_moves {
+        magic_tour::set_moves_only();
+    }
+    if options.form_moves_chain {
+        magic_tour::set_chain();
+    }
+    if options.soak {
+        magic_tour::set_looped();
+    }
+    if options.room_survey {
+        magic_tour::set_idle();
+    }
+    let load_image = match &options.load_image {
+        Some(path) => Some(game_save::read_image(path)?),
+        None => None,
+    };
+    // A landing decoded ahead: its save file, whose clock is read again on
+    // entry.
+    let clock_from = options.ahead_key.as_ref().and(options.load_image.clone());
     let RoomOptions {
         log_path,
         limit,
@@ -1772,8 +1860,6 @@ pub(super) fn prepare_with(
         party_camp_tour,
         game_over_tour,
         enemy_audit,
-        load_image,
-        clock_from,
         party_notice,
         event_skipped,
         story_resume,
@@ -1783,6 +1869,11 @@ pub(super) fn prepare_with(
         #[cfg(feature = "perf-diag")]
         perf_dir,
         frame_rate,
+        paths: _,
+        load_image: _,
+        ahead_key: _,
+        form_moves: _,
+        form_moves_chain: _,
     } = options;
     let mut timer = LoadTimer::new();
     let source = Arc::new(ProbeSource::bind_session(&args[0], &args[1])?);

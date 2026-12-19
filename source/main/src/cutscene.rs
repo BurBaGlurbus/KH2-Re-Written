@@ -2419,30 +2419,17 @@ fn finish(
         }
         let g = &event.given;
         if !window_closed && let Some(config) = &g.then_room {
-            let mut args = vec![
-                "room".to_owned(),
-                g.root.to_string_lossy().into_owned(),
-                g.manifest.to_string_lossy().into_owned(),
-                config.to_string_lossy().into_owned(),
-            ];
-            args.push("--load-image".into());
-            args.push(
-                crate::save_files::handoff_path()
-                    .to_string_lossy()
-                    .into_owned(),
+            let mut room = crate::test_room::RoomOptions::on_save(
+                [g.root.clone(), g.manifest.clone(), config.clone()],
+                crate::save_files::handoff_path(),
             );
-            if let Some((row, mode)) = g.party_notice {
-                args.push("--party-notice".into());
-                args.push(crate::test_room::party_room::notice_arg(row, mode));
-            }
-            if event.skipped {
-                args.push("--event-skipped".into());
-            }
-            if let Some(resume) = g.resume {
-                args.push("--story-resume".into());
-                args.push(crate::test_room::story_events::resume_arg(resume));
-            }
-            crate::save_files::start_next(args);
+            room.party_notice = g.party_notice;
+            room.event_skipped = event.skipped;
+            room.story_resume = g.resume;
+            crate::save_files::start_part(crate::host::Request::Room(
+                crate::host::RoomKind::Room,
+                room,
+            ));
         }
         if !window_closed && let Some(rows) = g.theater {
             // FUN_1403acde0: "Play all" goes on to the next scene unless the

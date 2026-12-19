@@ -714,6 +714,21 @@ fn loaded_args(dir: &Path, b: &Bound) -> Result<(Vec<String>, bool), String> {
     Ok((args, at_map))
 }
 
+/// The part a loaded file starts in this window (as `loaded_args`).
+fn loaded_request(dir: &Path, b: &Bound) -> Result<crate::host::Request, String> {
+    if crate::save_files::handoff_world() == Some(::area::world_state::WORLD_MAP) {
+        // A file saved on the world map starts there, with what it holds.
+        let mut next = install::test_request(dir, "wm", b)?;
+        if let crate::host::Request::WorldMap(wm) = &mut next {
+            wm.all_worlds = false;
+            wm.load_image = Some(crate::save_files::handoff_path());
+        }
+        Ok(next)
+    } else {
+        install::test_request(dir, "load", b)
+    }
+}
+
 fn start_boss(index: usize, dir: &Path, b: &Bound) -> Result<Running, String> {
     let args = install::test_args(dir, &format!("boss:{index}"), b)?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -1519,10 +1534,7 @@ static PRELOADED: AtomicBool = AtomicBool::new(false);
 /// in this window (`crate::host`); the hand-overs after it follow
 /// `game_flow`.
 fn start_game(l: &mut Launcher, b: Bound) {
-    let started = install::test_args(&l.dir, "title", &b).and_then(|args| {
-        crate::host::Request::from_strings(args).ok_or_else(|| "no title arguments".to_owned())
-    });
-    match started {
+    match install::test_request(&l.dir, "title", &b) {
         Ok(title) => {
             game_flow(&l.dir, &b);
             crate::host::switch(title);
@@ -1546,19 +1558,16 @@ fn game_flow(dir: &Path, b: &Bound) {
         if let Some(why) = action.strip_prefix(crate::host::FAILED) {
             return Some(LauncherOptions::problem(why));
         }
-        let args = match action {
-            "Continue" => install::test_args(&dir, "wm", &b),
-            "Demo" | "Title" => install::test_args(&dir, "title", &b),
-            "Load" => loaded_args(&dir, &b).map(|(args, _)| args),
+        let next = match action {
+            "Continue" => install::test_request(&dir, "wm", &b),
+            "Demo" | "Title" => install::test_request(&dir, "title", &b),
+            "Load" => loaded_request(&dir, &b),
             // New Game: the room at the fresh image's place (tt01) with the
             // story events on (crate::story).
-            "NewGame" => install::test_args(&dir, "load", &b),
+            "NewGame" => install::test_request(&dir, "load", &b),
             _ => return None,
         };
-        match args {
-            Ok(args) => crate::host::Request::from_strings(args),
-            Err(why) => Some(LauncherOptions::problem(&why)),
-        }
+        Some(next.unwrap_or_else(|why| LauncherOptions::problem(&why)))
     });
 }
 

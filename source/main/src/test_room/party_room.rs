@@ -46,8 +46,8 @@ mod loading;
 pub(crate) use loading::finish_replace;
 pub use loading::{
     Joining, KindClips, MotionData, OpenWindow, PartyKind, ReloadSource, Reserve, apply_mod_ops,
-    keep_actors, keep_reserve, load, make_reserve, mod_view, notice_arg, notice_texts,
-    parse_notice, start_replace,
+    keep_actors, keep_reserve, load, make_reserve, mod_view, notice_texts, parse_notice,
+    start_replace,
 };
 mod weapons;
 pub use weapons::{start_reweapon, swap_weapons, weapon_object, wear};

@@ -426,27 +426,19 @@ fn ahead_key(image: &save::data::SaveData, config: &std::path::Path) -> Option<S
     Some(format!("{:016x}", h.finish()))
 }
 
-/// The field part's arguments for `target` from the image at `image_path`.
-fn field_args(
+/// The field part's request for `target` from the image at `image_path`.
+fn field_request(
     h: &FieldHandoff,
     config: &std::path::Path,
     image_path: &std::path::Path,
     key: Option<&str>,
-) -> Vec<String> {
-    let mut args = [
-        "room",
-        &h.root.to_string_lossy(),
-        &h.manifest.to_string_lossy(),
-        &config.to_string_lossy(),
-        "--load-image",
-        &image_path.to_string_lossy(),
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    if let Some(k) = key {
-        args.extend(["--ahead-key".to_owned(), k.to_owned()]);
-    }
-    args
+) -> crate::host::Request {
+    let mut room = crate::test_room::RoomOptions::on_save(
+        [h.root.clone(), h.manifest.clone(), config.to_path_buf()],
+        image_path.to_path_buf(),
+    );
+    room.ahead_key = key.map(str::to_owned);
+    crate::host::Request::Room(crate::host::RoomKind::Room, room)
 }
 
 /// With the nearby-rooms setting, the field of the landing menu's point under
@@ -508,14 +500,12 @@ pub(super) fn landing_ahead(
     if crate::save_files::write_image(&path, &image).is_err() {
         return;
     }
-    let args = field_args(h, &config, &path, Some(&key));
-    if let Some(next) = crate::host::Request::from_strings(args) {
-        crate::load_timer::trace(&format!("landing ahead {code}{:02}", target.area));
-        if let Ok(mut a) = AHEAD.lock() {
-            *a = Some((target, key));
-        }
-        crate::host::decode_ahead(next);
+    let next = field_request(h, &config, &path, Some(&key));
+    crate::load_timer::trace(&format!("landing ahead {code}{:02}", target.area));
+    if let Ok(mut a) = AHEAD.lock() {
+        *a = Some((target, key));
     }
+    crate::host::decode_ahead(next);
 }
 
 /// Writes the field config for `target` and, unless the run is unattended,
@@ -553,11 +543,11 @@ pub(super) fn start_field(
         eprintln!("Save dump rejected: {e}");
     }
     // The field decoded ahead for this target, when the save and config it
-    // was made from are still the same: the same arguments, so the host
+    // was made from are still the same: the same request, so the host
     // takes it; the image is written again for the field's clock.
     let ahead = AHEAD.lock().ok().and_then(|mut a| a.take());
     let ahead_path = crate::save_files::ahead_handoff_path();
-    let ahead_args = ahead.filter(|(t, _)| *t == target).and_then(|(_, key)| {
+    let ahead_request = ahead.filter(|(t, _)| *t == target).and_then(|(_, key)| {
         let config = crate::launcher::landing_room_config_named(
             &h.arena,
             code,
@@ -569,30 +559,24 @@ pub(super) fn start_field(
         .ok()?;
         (ahead_key(image, &config)? == key
             && crate::save_files::write_image(&ahead_path, image).is_ok())
-        .then(|| field_args(h, &config, &ahead_path, Some(&key)))
+        .then(|| field_request(h, &config, &ahead_path, Some(&key)))
     });
-    let used_ahead = ahead_args.is_some();
-    if let Some(args) = ahead_args
+    let used_ahead = ahead_request.is_some();
+    if let Some(next) = ahead_request
         && (!unattended || crate::save_files::chain_test())
     {
-        let started = crate::save_files::start_next(args);
+        let started = crate::save_files::start_part(next);
         return serde_json::json!({"event":"field_start","world":code,"area":target.area,
             "entrance":target.entrance,"programs":programs,"ahead":true,"started":started});
     }
     let started = (!unattended || crate::save_files::chain_test())
         && crate::save_files::write_handoff(image).is_ok()
-        && crate::save_files::start_next(
-            [
-                "room",
-                &h.root.to_string_lossy(),
-                &h.manifest.to_string_lossy(),
-                &config.to_string_lossy(),
-                "--load-image",
-                &crate::save_files::handoff_path().to_string_lossy(),
-            ]
-            .map(str::to_owned)
-            .to_vec(),
-        );
+        && crate::save_files::start_part(field_request(
+            h,
+            &config,
+            &crate::save_files::handoff_path(),
+            None,
+        ));
     serde_json::json!({"event":"field_start","world":code,"area":target.area,
         "entrance":target.entrance,"programs":programs,"config":config.file_name().map(|n| n.to_string_lossy().into_owned()),
         "ahead":used_ahead,"started":started})
