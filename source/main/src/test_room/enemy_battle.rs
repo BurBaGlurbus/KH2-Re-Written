@@ -827,6 +827,9 @@ pub struct BattleActor {
     /// The HP after each hit applied this tick, in order: the damage events
     /// the lock manager hands the Scan gauge (FUN_1403d2eb0 / FUN_1403d2c50).
     pub hp_events: Vec<(u8, i32)>,
+    /// The hook on Sora this actor's script held when last looked at
+    /// (`player_hook`), for [`drop_older_player_hooks`].
+    pub player_hook_seen: Option<u32>,
     clips: Arc<Clips>,
     pub paused: bool,
     pub error: Option<String>,
@@ -1387,6 +1390,36 @@ fn build_clip(
     }
 }
 
+/// Sora holds one hook (+0xd48): FUN_14042ca20 stops the thread he held
+/// before when another object hooks him. Each script here keeps its own
+/// stand-in of him, so a hook a script started since the last look stops the
+/// others' (Poster Duty: each poster hooks him for its leap, and the
+/// poster left behind went on reading his marks and counted the next one
+/// too).
+fn drop_older_player_hooks(actors: &mut [super::enemy_gallery::GalleryActor]) {
+    let hook = |b: &BattleActor| match &b.brain {
+        Brain::Script(s) => s.player_hook(),
+        _ => None,
+    };
+    let newest = actors.iter().rposition(|a| {
+        a.battle
+            .as_ref()
+            .is_some_and(|b| hook(b).is_some() && hook(b) != b.player_hook_seen)
+    });
+    for (i, a) in actors.iter_mut().enumerate() {
+        let Some(b) = a.battle.as_mut() else {
+            continue;
+        };
+        if newest.is_some_and(|n| n != i)
+            && hook(b).is_some()
+            && let Brain::Script(s) = &mut b.brain
+        {
+            s.drop_player_hook();
+        }
+        b.player_hook_seen = hook(b);
+    }
+}
+
 /// The ENMP row an actor's assets are first read with.
 pub fn first_binding(entry: &Entry) -> EnemyBinding {
     let port = hand_port(entry);
@@ -1540,6 +1573,7 @@ impl BattleActor {
             serial: 0,
             contacts: ContactState::default(),
             hp_events: Vec::new(),
+            player_hook_seen: None,
             clips,
             paused: false,
             error: None,
@@ -1802,6 +1836,7 @@ pub fn tick(
     // swapped in for this game's: his place, his HP and air, his guard. The
     // others are out of the list for the loop.
     super::shared_enemies::choose_chase(&mut game, &mut gallery.actors, tick);
+    drop_older_player_hooks(&mut gallery.actors);
     let mut rivals = std::mem::take(&mut game.rivals);
     for k in 0..gallery.actors.len() {
         let (before, rest) = gallery.actors.split_at_mut(k);
