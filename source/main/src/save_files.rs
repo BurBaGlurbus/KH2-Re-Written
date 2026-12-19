@@ -127,6 +127,21 @@ pub fn start_next(args: Vec<String>) -> bool {
         .is_ok()
 }
 
+/// Starts the next part of a chain (room to map to field, event to room) in
+/// this window (`crate::host`), where every part runs. True when it was
+/// asked for.
+pub fn start_part(next: crate::host::Request) -> bool {
+    if crate::host::active() {
+        crate::host::request(next);
+        return true;
+    }
+    eprintln!(
+        "The next part ({}) could not start outside the game's window.",
+        next.program()
+    );
+    false
+}
+
 /// The image a landing decoded ahead starts from (`world_landing`), apart
 /// from `handoff_path` so that nothing else reads it.
 pub fn ahead_handoff_path() -> PathBuf {

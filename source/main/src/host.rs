@@ -207,7 +207,10 @@ fn with_chain(mut next: Request) -> Request {
         .map(PathBuf::from)
         .collect();
     if let Err(e) = next.add_args(&extra) {
-        eprintln!("The chain test's arguments for {} were not taken: {e}", next.program());
+        eprintln!(
+            "The chain test's arguments for {} were not taken: {e}",
+            next.program()
+        );
     }
     next
 }
@@ -248,15 +251,12 @@ pub fn handoff(action: &str) -> bool {
     }
 }
 
-/// `handoff` with arguments added to the part it starts (the Theater's
-/// rows for the title after a scene).
-pub fn handoff_with(action: &str, extra: &[String]) -> bool {
+/// `handoff` with the part it starts changed by `then` first (the
+/// Theater's rows for the title after a scene).
+pub fn handoff_then(action: &str, then: impl FnOnce(&mut Request)) -> bool {
     match flow(action) {
         Some(mut next) => {
-            let extra: Vec<PathBuf> = extra.iter().map(PathBuf::from).collect();
-            if let Err(e) = next.add_args(&extra) {
-                eprintln!("The {action} hand-over's arguments were not taken: {e}");
-            }
+            then(&mut next);
             request(next);
             true
         }
@@ -928,8 +928,8 @@ pub fn prepare(request: Request) -> Prepared {
     match request {
         Request::Title(o) => crate::title::prepare(o).map_err(text),
         Request::WorldMap(a) => crate::world_map::prepare(a.0).map_err(text),
-        Request::Event(a) => crate::cutscene::prepare(a.0).map_err(text),
-        Request::Ending(a) => crate::ending::prepare(a.0).map_err(text),
+        Request::Event(o) => crate::cutscene::prepare(o).map_err(text),
+        Request::Ending(o) => crate::ending::prepare(o).map_err(text),
         Request::Gummi(a) => crate::gummi_flight::prepare(a.0).map_err(text),
         Request::Launcher(o) => crate::launcher::prepare(o).map_err(text),
         Request::Room(kind, a) => crate::test_room::prepare(kind, a.0).map_err(text),

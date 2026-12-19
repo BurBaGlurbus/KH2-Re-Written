@@ -10,6 +10,8 @@
 //! were.
 use std::path::{Path, PathBuf};
 
+use crate::cutscene::EventOptions;
+use crate::ending::EndingOptions;
 use crate::launcher::LauncherOptions;
 use crate::title::TitleOptions;
 
@@ -59,8 +61,8 @@ pub enum Request {
     Launcher(LauncherOptions),
     Title(TitleOptions),
     WorldMap(PartArgs),
-    Event(PartArgs),
-    Ending(PartArgs),
+    Event(EventOptions),
+    Ending(EndingOptions),
     Gummi(PartArgs),
     Room(RoomKind, PartArgs),
 }
@@ -88,8 +90,8 @@ impl Request {
             "launcher" => Self::Launcher(LauncherOptions::from_args(&args)),
             "title" => Self::Title(TitleOptions::from_args(&args)?),
             "wm" => Self::WorldMap(PartArgs(args)),
-            "event" => Self::Event(PartArgs(args)),
-            "ending" => Self::Ending(PartArgs(args)),
+            "event" => Self::Event(EventOptions::from_args(&args)?),
+            "ending" => Self::Ending(EndingOptions::from_args(&args)?),
             "gummi" => Self::Gummi(PartArgs(args)),
             other => match RoomKind::of_program(other) {
                 Some(kind) => Self::Room(kind, PartArgs(args)),
@@ -123,11 +125,11 @@ impl Request {
                 *o = more;
             }
             Self::Title(o) => o.add_flags(extra)?,
-            Self::WorldMap(a)
-            | Self::Event(a)
-            | Self::Ending(a)
-            | Self::Gummi(a)
-            | Self::Room(_, a) => a.0.extend(extra.iter().cloned()),
+            Self::Event(o) => o.add_flags(extra)?,
+            Self::Ending(o) => o.add_flags(extra)?,
+            Self::WorldMap(a) | Self::Gummi(a) | Self::Room(_, a) => {
+                a.0.extend(extra.iter().cloned())
+            }
         }
         Ok(())
     }
@@ -138,11 +140,9 @@ impl Request {
         match self {
             Self::Launcher(_) => false,
             Self::Title(o) => o.unattended(),
-            Self::WorldMap(a)
-            | Self::Event(a)
-            | Self::Ending(a)
-            | Self::Gummi(a)
-            | Self::Room(_, a) => super::unattended(&a.0),
+            Self::Event(o) => o.unattended(),
+            Self::Ending(o) => o.unattended(),
+            Self::WorldMap(a) | Self::Gummi(a) | Self::Room(_, a) => super::unattended(&a.0),
         }
     }
 
@@ -152,11 +152,11 @@ impl Request {
         match self {
             Self::Launcher(_) => None,
             Self::Title(o) => o.paths.as_ref().map(|[r, m, _]| (r.clone(), m.clone())),
-            Self::WorldMap(a)
-            | Self::Event(a)
-            | Self::Ending(a)
-            | Self::Gummi(a)
-            | Self::Room(_, a) => (a.0.len() >= 2).then(|| (a.0[0].clone(), a.0[1].clone())),
+            Self::Event(o) => Some((o.root.clone(), o.manifest.clone())),
+            Self::Ending(o) => Some((o.root.clone(), o.manifest.clone())),
+            Self::WorldMap(a) | Self::Gummi(a) | Self::Room(_, a) => {
+                (a.0.len() >= 2).then(|| (a.0[0].clone(), a.0[1].clone()))
+            }
         }
     }
 
@@ -166,15 +166,12 @@ impl Request {
         match self {
             Self::Launcher(_) => None,
             Self::Title(o) => o.paths.as_ref().map(|[_, _, c]| c.as_path()),
-            Self::WorldMap(a)
-            | Self::Event(a)
-            | Self::Ending(a)
-            | Self::Gummi(a)
-            | Self::Room(_, a) => a
-                .0
-                .get(2)
-                .filter(|c| !c.to_string_lossy().starts_with("--"))
-                .map(PathBuf::as_path),
+            Self::Event(_) | Self::Ending(_) => None,
+            Self::WorldMap(a) | Self::Gummi(a) | Self::Room(_, a) => {
+                a.0.get(2)
+                    .filter(|c| !c.to_string_lossy().starts_with("--"))
+                    .map(PathBuf::as_path)
+            }
         }
     }
 }
@@ -193,14 +190,28 @@ mod tests {
     fn command_lines_read_into_their_parts() {
         let room = Request::from_command_line(
             "room",
-            line(&["steam", "manifest.json", "room.json", "--load-image", "a.sav"]),
+            line(&[
+                "steam",
+                "manifest.json",
+                "room.json",
+                "--load-image",
+                "a.sav",
+            ]),
         )
         .unwrap();
         assert_eq!(room.program(), "room");
         assert_eq!(room.config_path(), Some(Path::new("room.json")));
         let event = Request::from_command_line(
             "event",
-            line(&["steam", "manifest.json", "--event", "es:0:994", "--demo", "--then-title", "title.json"]),
+            line(&[
+                "steam",
+                "manifest.json",
+                "--event",
+                "es:0:994",
+                "--demo",
+                "--then-title",
+                "title.json",
+            ]),
         )
         .unwrap();
         assert_eq!(event.program(), "event");

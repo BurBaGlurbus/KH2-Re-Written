@@ -38,7 +38,6 @@ use data::probe_source::ProbeSource;
 use event::Timeline;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use visual::area_fog::AddFogged;
 use visual::overlay::Ui2dFrame;
@@ -47,24 +46,19 @@ use visual::overlay::Ui2dFrame;
 /// `--event made:<mod id>/<slug>` (the Theater's queue), or the game's
 /// scene `--event` names when a mod's scene replaces it. None: the game's
 /// own scene plays.
-pub fn wanted(args: &[PathBuf]) -> Option<&'static crate::mods::scenes::Scene> {
-    let mut options = args.iter().skip(2);
-    let mut event = None;
-    while let Some(o) = options.next() {
-        match o.to_str() {
-            Some("--made") => {
-                return options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .and_then(crate::mods::scenes::find);
-            }
-            Some("--event") => event = options.next().and_then(|v| v.to_str()),
-            _ => {}
-        }
+pub fn wanted(
+    options: &super::EventOptions,
+) -> Result<Option<&'static crate::mods::scenes::Scene>, String> {
+    if let Some(key) = &options.made {
+        return crate::mods::scenes::find(key)
+            .map(Some)
+            .ok_or_else(|| format!("no made scene {key}"));
     }
-    let event = event?;
+    let Some(event) = options.event.as_deref() else {
+        return Ok(None);
+    };
     if let Some(key) = event.strip_prefix("made:") {
-        return crate::mods::scenes::find(key);
+        return Ok(crate::mods::scenes::find(key));
     }
     let found = crate::mods::scenes::replacing(event);
     if let Some(s) = found {
@@ -73,7 +67,7 @@ pub fn wanted(args: &[PathBuf]) -> Option<&'static crate::mods::scenes::Scene> {
             serde_json::json!({"event":"made_replaces","scene":s.key,"replaced":event})
         );
     }
-    found
+    Ok(found)
 }
 
 /// A motion read: sampled from the game's keys from its first tick for its
@@ -320,80 +314,24 @@ fn read_sound(
     }
 }
 
-/// Reads everything `made` plays and builds the event player's part for it.
-/// `args` are the event player's own (`super::prepare`).
+/// Reads everything `made` plays and builds the event player's part for it,
+/// from the event player's own options (`super::prepare`). What follows the
+/// scene (a room, the title, the ending chain's next scene) is as the
+/// game's scene's would be (`super::finish`); a made scene needs no event,
+/// programs or save of the room.
 pub fn prepare(
-    args: Vec<PathBuf>,
+    options: super::EventOptions,
     made: &'static crate::mods::scenes::Scene,
 ) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
-    let mut theater = None;
-    let mut theater_queue = None;
-    let mut cutscenes = None;
-    let mut ending = false;
-    let mut ending_queue = None;
-    let mut journal = None;
-    let mut then_title = None;
-    let mut then_room = None;
-    let mut then_map = None;
-    let mut party_notice = None;
-    let mut resume = None;
-    let mut autoplay: Option<PathBuf> = None;
-    let mut pause_at = None;
-    let mut captures: Vec<f32> = vec![30., 120., 300.];
-    let mut load_only = false;
-    let mut options = args[2..].iter();
-    while let Some(option) = options.next() {
-        let value = |o: &mut std::slice::Iter<'_, PathBuf>| o.next().cloned();
-        let text = |o: &mut std::slice::Iter<'_, PathBuf>| {
-            o.next().and_then(|v| v.to_str()).map(str::to_owned)
-        };
-        match option.to_str() {
-            Some("--theater") => theater = text(&mut options),
-            Some("--theater-queue") => theater_queue = text(&mut options),
-            Some("--cutscenes") => cutscenes = text(&mut options),
-            // A replaced scene of the ending chain goes on to the chain's
-            // next scene, as the game's own scene would (`super::finish`).
-            Some("--ending") => ending = true,
-            Some("--ending-queue") => ending_queue = text(&mut options),
-            Some("--journal") => journal = text(&mut options),
-            Some("--then-title") => then_title = text(&mut options),
-            Some("--then-room") => {
-                let config = value(&mut options).ok_or("room config absent")?;
-                then_room = Some([args[0].clone(), args[1].clone(), config]);
-            }
-            Some("--then-map") => {
-                let config = value(&mut options).ok_or("field config absent")?;
-                then_map = Some([args[0].clone(), args[1].clone(), config]);
-            }
-            Some("--party-notice") => party_notice = value(&mut options),
-            Some("--resume") => resume = value(&mut options),
-            Some("--autoplay") => autoplay = value(&mut options),
-            Some("--pause-at") => {
-                pause_at = Some(
-                    text(&mut options)
-                        .ok_or("pause frame absent")?
-                        .parse::<f32>()?
-                        / 2.,
-                )
-            }
-            Some("--captures") => {
-                captures = text(&mut options)
-                    .ok_or("captures absent")?
-                    .split(',')
-                    .map(|v| v.parse::<f32>())
-                    .collect::<Result<_, _>>()?;
-            }
-            // Read where the game's own scene would use them; a made scene
-            // needs no event, programs or save of the room.
-            Some("--event" | "--made" | "--programs" | "--bg-mask") => {
-                options.next();
-            }
-            Some("--load-only") => load_only = true,
-            Some("--party-save" | "--field-kept" | "--demo") => {}
-            _ => return Err("unknown/duplicate event option".into()),
-        }
-    }
-    let source = Arc::new(ProbeSource::bind_session(&args[0], &args[1])?);
+    let theater = options.theater;
+    let autoplay = options.autoplay.clone();
+    let load_only = options.load_only;
+    let pause_at = options.pause_at.map(|at| at / 2.);
+    let captures = options
+        .captures
+        .clone()
+        .unwrap_or_else(|| vec![30., 120., 300.]);
+    let source = Arc::new(ProbeSource::bind_session(&options.root, &options.manifest)?);
     if let Some(dir) = &autoplay {
         source.output_path(&dir.join("event-00.png"))?;
         if !dir.is_dir() || std::fs::read_dir(dir)?.next().is_some() {
@@ -579,7 +517,6 @@ pub fn prepare(
     let timeline = Timeline::default();
     let layouts = layout::Layouts::new(Vec::new(), &timeline);
     let autoplaying = autoplay.is_some();
-    let source_args = [args[0].clone(), args[1].clone()];
     let key = made.key.clone();
     Ok(crate::host::Part::new(
         "Kingdom Hearts II Re:Written (event; rewrite)",
@@ -595,18 +532,7 @@ pub fn prepare(
                 skipped: false,
                 voices_started: 0,
                 autoplay,
-                then_room,
-                resume,
-                then_map,
-                party_notice,
-                theater,
-                cutscenes,
-                theater_queue,
-                ending,
-                ending_queue,
-                journal,
-                then_title,
-                source_args,
+                given: options,
                 // The event clock runs at half the scene's frames.
                 captures: captures.iter().map(|c| c / 2.).collect(),
                 captures_taken: 0,

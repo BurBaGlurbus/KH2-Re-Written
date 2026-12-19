@@ -273,7 +273,7 @@ struct Session {
     /// The Theater (FUN_1402b9a20), when its files are installed.
     theater: Option<crate::theater::Screen>,
     /// The event part a Theater pick starts.
-    theater_request: Option<Vec<String>>,
+    theater_request: Option<crate::host::Request>,
     /// `--autoplay-theater`.
     theater_plan: bool,
     /// `--autoplay-theater-play`: the plan picks a scene.
@@ -283,9 +283,9 @@ struct Session {
     /// `--autoplay-settings`: captures only, the overlay's script presses.
     settings_plan: bool,
     /// The Steam root and manifest, for the event a pick starts.
-    root_manifest: (String, String),
+    root_manifest: (PathBuf, PathBuf),
     /// This title's config, for the title after an event.
-    title_config: String,
+    title_config: PathBuf,
     /// The source, for a pick's lookups.
     source: Option<std::sync::Arc<ProbeSource>>,
     /// The volumes last given to the mixer (the settings' music and effect
@@ -843,17 +843,12 @@ fn cutscenes_choice(s: &mut Session, c: &mut crate::cutscene_menu::CutscenesMenu
     let Some(t) = s.title.as_mut() else {
         return;
     };
-    s.theater_request = Some(vec![
-        "event".to_owned(),
-        s.root_manifest.0.clone(),
-        s.root_manifest.1.clone(),
-        "--event".to_owned(),
-        video.event.to_owned(),
-        "--cutscenes".to_owned(),
-        row.to_string(),
-        "--then-title".to_owned(),
-        s.title_config.clone(),
-    ]);
+    s.theater_request = Some(crate::host::Request::Event(crate::cutscene::EventOptions {
+        event: Some(video.event.to_owned()),
+        cutscenes: Some(row),
+        then_title: Some(s.title_config.clone()),
+        ..crate::cutscene::EventOptions::new(s.root_manifest.0.clone(), s.root_manifest.1.clone())
+    }));
     // As a Theater pick: 15 frames to black, the BGM to silence.
     t.action = Some(Action::Theater);
     s.handoff = Some(Action::Theater);
@@ -913,22 +908,17 @@ fn theater_frame(s: &mut Session, t: &mut Title, events: &mut Vec<Event>) {
                         .and_then(|src| th.queue(src, chapter, scene).map_err(|e| e.to_string()));
                     match picked {
                         Ok(queue) => {
-                            let mut args = vec![
-                                "event".to_owned(),
-                                s.root_manifest.0.clone(),
-                                s.root_manifest.1.clone(),
-                                "--event".to_owned(),
-                                queue[0].clone(),
-                                "--theater".to_owned(),
-                                crate::theater::cursors_arg(cursors),
-                                "--then-title".to_owned(),
-                                s.title_config.clone(),
-                            ];
-                            if queue.len() > 1 {
-                                args.push("--theater-queue".into());
-                                args.push(queue[1..].join("|"));
-                            }
-                            s.theater_request = Some(args);
+                            use crate::cutscene::EventOptions;
+                            s.theater_request = Some(crate::host::Request::Event(EventOptions {
+                                event: Some(queue[0].clone()),
+                                theater: Some(cursors),
+                                then_title: Some(s.title_config.clone()),
+                                theater_queue: queue[1..].to_vec(),
+                                ..EventOptions::new(
+                                    s.root_manifest.0.clone(),
+                                    s.root_manifest.1.clone(),
+                                )
+                            }));
                             // FUN_1402b9a20 play: fade out 15
                             // frames black, the BGM to silence.
                             events.push(Event::FadeOut(15));
@@ -1622,21 +1612,22 @@ fn finish(
                     && session
                         .theater_request
                         .take()
-                        .is_some_and(crate::save_files::start_next);
+                        .is_some_and(crate::save_files::start_part);
                 // The idle demo (FUN_1402b4590 action 3): es01 program 56
                 // plays event 994, the `lop` movie, then the title again.
                 let demo = a == Action::Demo
                     && !crate::sandbox::on()
-                    && crate::save_files::start_next(vec![
-                        "event".to_owned(),
-                        session.root_manifest.0.clone(),
-                        session.root_manifest.1.clone(),
-                        "--event".to_owned(),
-                        DEMO_EVENT.to_owned(),
-                        "--demo".to_owned(),
-                        "--then-title".to_owned(),
-                        session.title_config.clone(),
-                    ]);
+                    && crate::save_files::start_part(crate::host::Request::Event(
+                        crate::cutscene::EventOptions {
+                            event: Some(DEMO_EVENT.to_owned()),
+                            demo: true,
+                            then_title: Some(session.title_config.clone()),
+                            ..crate::cutscene::EventOptions::new(
+                                session.root_manifest.0.clone(),
+                                session.root_manifest.1.clone(),
+                            )
+                        },
+                    ));
                 if !theater && !demo && !crate::host::handoff(&format!("{a:?}")) {
                     crate::load_timer::trace(&format!("handoff title {a:?}"));
                     println!("kh2fm-handoff {a:?}");
@@ -2048,11 +2039,8 @@ pub fn prepare(options: TitleOptions) -> Result<crate::host::Part, Box<dyn std::
         theater_play,
         look_plan,
         settings_plan,
-        root_manifest: (
-            args[0].to_string_lossy().into_owned(),
-            args[1].to_string_lossy().into_owned(),
-        ),
-        title_config: args[2].to_string_lossy().into_owned(),
+        root_manifest: (args[0].clone(), args[1].clone()),
+        title_config: args[2].clone(),
         source: Some(source.clone()),
         gains: None,
         importing: None,
