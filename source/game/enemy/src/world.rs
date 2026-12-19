@@ -2074,6 +2074,7 @@ impl World {
                     capture.loop_start = loop_start;
                     return;
                 }
+                sys.capture_ended_slot = u32::try_from(capture.motion).ok();
                 sys.capture = None;
                 sys.capture_held = Some(u32::MAX);
                 sys.motion.flags.word &= !(1 << 14);
@@ -2860,9 +2861,17 @@ impl Ctx<'_> {
             // plays a captured motion. The host loops a captured clip that
             // has played its length (F_TT110's ride, slot 254, whose loop
             // starts at its first frame) until he starts one of his own, so
-            // the bit lasts while he is held in it. [I]
+            // the bit lasts while he is held in it. [I] The motion he goes
+            // back to clears it (FUN_1403c8a40 writes +0x18c anew at each
+            // motion start: bit 14 only for a captured one), though its end
+            // still holds above: Lingering Will's arrow catches him again
+            // only once that bit is off.
             if proxy.sys.capture.is_none() {
-                if proxy.sys.capture_held.is_some() {
+                if proxy
+                    .sys
+                    .capture_held
+                    .is_some_and(|h| Some(h) == proxy.sys.capture_ended_slot)
+                {
                     proxy.sys.motion.flags.word |= 1 << 14;
                 } else {
                     proxy.sys.motion.flags.word &= !(1 << 14);

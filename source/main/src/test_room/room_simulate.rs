@@ -402,14 +402,20 @@ fn command_menu(
                 .collect();
             m.menu.close_sub();
             // [Tour setup] An unattended enemy run puts the cursor on the
-            // row that does something (dispatcher case not 0).
+            // row that does something (dispatcher case not 0), or with
+            // `KH2RW_TOUR_DECK_PICK=<command>` only that command's row.
+            let only = std::env::var("KH2RW_TOUR_DECK_PICK")
+                .ok()
+                .and_then(|v| v.parse::<u16>().ok());
             if game.tours.enemy_battle
                 && enemy_battle_tour::mashes()
-                && let Some(k) = rows.iter().position(|cmd| {
-                    game.reaction_commands
-                        .as_ref()
-                        .and_then(|c| c.rows.get(cmd))
-                        .is_some_and(|r| r.exec != 0)
+                && let Some(k) = rows.iter().position(|&cmd| {
+                    only.is_none_or(|c| c == cmd)
+                        && game
+                            .reaction_commands
+                            .as_ref()
+                            .and_then(|c| c.rows.get(&cmd))
+                            .is_some_and(|r| r.exec != 0)
                 })
             {
                 m.menu.cursor = k;
