@@ -3769,6 +3769,25 @@ impl ScriptBrain {
             .any(|t| t.hooked == Some(PLAYER_OBJECT))
     }
 
+    /// The hook on Sora this script holds (its stand-in's +0xd48), while a
+    /// thread of its own still runs it.
+    pub fn player_hook(&self) -> Option<u32> {
+        let h = self.world.player_proxy.as_deref()?.sys.hook?;
+        self.object
+            .threads
+            .iter()
+            .any(|t| t.hooked == Some(PLAYER_OBJECT) && t.handle == h)
+            .then_some(h)
+    }
+
+    /// Another object hooked Sora: this script's hook on him stops (its
+    /// thread is dropped at its next step).
+    pub fn drop_player_hook(&mut self) {
+        if let Some(p) = self.world.player_proxy.as_deref_mut() {
+            p.sys.hook = None;
+        }
+    }
+
     /// A gone object's hooks on Sora, alone (its other threads went with it).
     pub fn tick_player_hooks(&mut self, room: &RoomWorld, player: Vec3, rng: &mut ScriptRandom) {
         self.player = player;

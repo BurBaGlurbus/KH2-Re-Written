@@ -102,6 +102,10 @@ pub enum Reaction {
         land: usize,
     },
     BlowLand,
+    /// `Ts::ACTION_TT_BALL_BLOW` (action 0x24, FUN_14053adf0): the blow's
+    /// flight with a horizontal floor of 1 (DAT_140623a80), landing as a
+    /// jump does (script event 0xe, then the land motion).
+    BallBlow,
     /// Physics mode 8 (a flying object's blow, see [`FlyBlow`]).
     FlyBlow,
 }
