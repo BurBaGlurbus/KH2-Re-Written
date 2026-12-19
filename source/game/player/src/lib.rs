@@ -756,6 +756,13 @@ pub struct Player {
     /// climbing root does, and gravity holds as under a no-gravity range.
     /// The game's own moves never set it. [rewrite design]
     pub move_hover: bool,
+    /// A ride's own physics mode places him this tick (the carpet's mode
+    /// 10, FUN_140422fd0's rider): the motion plays, but his move, gravity
+    /// and the ground mode's walk-off (FUN_1403b9090) are the ride's. A
+    /// capture on the rider (FUN_1403c6cc0) changes only his motion, so it
+    /// plays on the carpet's place. [rewrite seam: the ride runs outside the
+    /// controller]
+    pub ride_held: bool,
     /// The ridden mesh's carry for the next tick (FUN_14040a0a0, the fourth
     /// argument of FUN_1403b9090): kept apart from the move and the push so
     /// that it joins the move after the floor projection and stays out of
@@ -957,6 +964,7 @@ impl Player {
             hang: None,
             push: [0.; 3],
             move_hover: false,
+            ride_held: false,
             ride_carry: [0.; 3],
             on_object: false,
             lion_tuning: None,

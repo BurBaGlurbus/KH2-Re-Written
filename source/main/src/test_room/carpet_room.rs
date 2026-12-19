@@ -64,6 +64,10 @@ pub struct Carpet {
     place: Option<Vec3>,
     /// The placed carpet object whose motion was asked for.
     asked: Option<u64>,
+    /// Where the ride put Sora last tick (scene frame): a place set since
+    /// by someone else (a boss's `obj_set_pos` as it grabs him) is where
+    /// the ride goes on from.
+    put: Option<[f32; 3]>,
 }
 
 static RIDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -170,6 +174,8 @@ pub fn tick(
         }
         RIDING.store(false, std::sync::atomic::Ordering::Relaxed);
         set_action(None);
+        game.sora.player.ride_held = false;
+        carpet.put = None;
         return;
     }
     if carpet.tuning.is_none() {
@@ -187,6 +193,14 @@ pub fn tick(
         // FUN_1403d6470: state 10 at the body's spawn.
         Rider::new(to_world(game.sora.player.position))
     });
+    // The ride's mode moves him; the motion he plays (a capture too) does
+    // not (`player::Controller::ride_held`).
+    game.sora.player.ride_held = true;
+    // A script placed him (Jafar's grab, `obj_set_pos` on Sora): the mode
+    // goes on from there, as FUN_140422fd0's rider reads his own place.
+    if carpet.put.is_some_and(|p| p != game.sora.player.position) {
+        rider.pos = to_world(game.sora.player.position);
+    }
     if let Some(v) = BLOW.lock().ok().and_then(|mut b| b.take()) {
         // ACTION_CARPETBLOW enter (FUN_140423cd0 + FUN_1404228b0): the hover
         // height is kept from the ride, the speed floor from the blow.
@@ -293,6 +307,7 @@ pub fn tick(
     let pos = rider.pos;
     let h = Vec2::new(rider.vel[0], rider.vel[2]);
     game.sora.player.position = from_world(pos).to_array();
+    carpet.put = Some(game.sora.player.position);
     if h.length() > 0.5 {
         game.sora.player.yaw = h.x.atan2(-h.y);
     }

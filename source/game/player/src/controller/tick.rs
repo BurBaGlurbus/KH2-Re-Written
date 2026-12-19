@@ -770,13 +770,14 @@ impl Player {
         // vertically as well; a still body on an object's mesh is solved
         // all the same (FUN_1403b9090 runs every tick), which starts the
         // ride the tick after a landing.
-        if airborne
-            || hover_ended
-            || disp[0] != 0.
-            || disp[2] != 0.
-            || push[1] != 0.
-            || carry != [0.; 3]
-            || self.on_object
+        if !self.ride_held
+            && (airborne
+                || hover_ended
+                || disp[0] != 0.
+                || disp[2] != 0.
+                || push[1] != 0.
+                || carry != [0.; 3]
+                || self.on_object)
         {
             let body = Body {
                 radius: p.radius,
