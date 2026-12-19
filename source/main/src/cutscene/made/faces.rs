@@ -199,11 +199,13 @@ fn picture(
             continue;
         };
         let p = &set.play[*node].patch;
+        let strip = &set.images[*strip].levels[0];
         p.paint_strip(
             &mut rgba,
             width,
             *image,
-            &set.images[*strip].levels[0].pixels_rgba,
+            &strip.pixels_rgba,
+            (strip.width, strip.height),
             k,
         );
         open |= holes(&rgba, width, [p.x * k, p.y * k, p.width * k, p.height * k]);

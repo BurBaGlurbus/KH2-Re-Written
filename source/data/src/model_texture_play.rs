@@ -306,26 +306,90 @@ impl Patch {
         self.restore_at(rgba, texture_width, own, 1);
     }
 
-    /// Paints image `image` of a strip: the patch's images below one
-    /// another, each `scale` times the patch, onto a texture `scale` times
-    /// the original's size (the remaster's form of a node's images).
+    /// Where image `image` lies in the strip, in the exe's units: the
+    /// strip's logical size and the image's corner. The exe loads a chunk's
+    /// images as one picture `width` by `height * image count`
+    /// (FUN_1401a26e0) and copies image `n` from `(0, n * height)`
+    /// (FUN_1401bfd80 gives the height back as the picture's height over
+    /// the image count). G_MN800's strip (544 by 4032, two columns of its
+    /// 136 by 144 images at twice the size) is the one the exe lays out
+    /// otherwise: FUN_1401d0320 halves its size into the logical one and
+    /// puts the images past 2048 rows into the second column.
+    fn strip_place(&self, image: u16, strip_size: (u32, u32)) -> ((u64, u64), (u64, u64)) {
+        let (width, height) = (u64::from(self.width), u64::from(self.height));
+        let count = self.images.len().max(1) as u64;
+        let n = u64::from(image);
+        if strip_size.1 == 0xfc0 && (width, height) == (0x88, 0x90) {
+            let logical = (u64::from(strip_size.0) / 2, u64::from(strip_size.1) / 2);
+            let corner = if (n + 1) * height > 0x800 {
+                (width, (n - 0x800 / height) * height)
+            } else {
+                (0, n * height)
+            };
+            return (logical, corner);
+        }
+        ((width, height * count), (0, n * height))
+    }
+
+    /// Paints image `image` of a strip (the remaster's picture of the
+    /// chunk's images, `strip_size` RGBA) onto a texture `scale` times the
+    /// original's size. The exe copies the image's rectangle of the strip
+    /// in logical units (`strip_place`), which the PC maps onto the
+    /// picture by its real size over its logical size in each direction,
+    /// then onto the patch. A strip with a row for every image at a
+    /// multiple of the patch is a plain cut. One with fewer or more rows
+    /// than images (P_EX330, P_MU000_RTN, N_MU050_RTN...) is cut into
+    /// image-count equal slices all the same, so a slice need not match
+    /// one of its rows.
     pub fn paint_strip(
         &self,
         rgba: &mut [u8],
         texture_width: u32,
         image: u16,
         strip: &[u8],
+        strip_size: (u32, u32),
         scale: u32,
     ) {
-        let (width, height) = (self.width * scale, self.height * scale);
-        let line = (width * 4) as usize;
+        let (strip_width, strip_height) = (u64::from(strip_size.0), u64::from(strip_size.1));
+        let (width, height) = (
+            u64::from(self.width * scale),
+            u64::from(self.height * scale),
+        );
+        let ((logical_width, logical_height), (left, top)) = self.strip_place(image, strip_size);
+        if width == 0 || height == 0 || strip_width == 0 || strip_height == 0 {
+            return;
+        }
+        if logical_width == 0 || logical_height == 0 {
+            return;
+        }
+        let (patch_width, patch_height) = (u64::from(self.width), u64::from(self.height));
+        // Each target texel takes the strip texel under its centre: logical
+        // x = left + (c + 1/2) * patch width / width, real = logical * real
+        // size / logical size.
+        let columns: Vec<usize> = (0..width)
+            .map(|c| {
+                let x = ((2 * left * width + (2 * c + 1) * patch_width) * strip_width
+                    / (2 * width * logical_width))
+                    .min(strip_width - 1);
+                (x * 4) as usize
+            })
+            .collect();
         for row in 0..height {
-            let from = ((u32::from(image) * height + row) * width * 4) as usize;
-            let to = (((self.y * scale + row) * texture_width + self.x * scale) * 4) as usize;
-            if let (Some(dst), Some(src)) =
-                (rgba.get_mut(to..to + line), strip.get(from..from + line))
-            {
-                dst.copy_from_slice(src);
+            let y = ((2 * top * height + (2 * row + 1) * patch_height) * strip_height
+                / (2 * height * logical_height))
+                .min(strip_height - 1);
+            let from = (y * strip_width * 4) as usize;
+            let to = ((u64::from(self.y * scale) + row) * u64::from(texture_width)
+                + u64::from(self.x * scale)) as usize
+                * 4;
+            let (Some(dst), Some(src)) = (
+                rgba.get_mut(to..to + (width * 4) as usize),
+                strip.get(from..from + (strip_width * 4) as usize),
+            ) else {
+                continue;
+            };
+            for (d, &c) in dst.as_chunks_mut::<4>().0.iter_mut().zip(&columns) {
+                d.copy_from_slice(&src[c..c + 4]);
             }
         }
     }
