@@ -140,8 +140,12 @@ pub fn hud_tick(
     let mickey_skin = mickey_deck::skin(&game, listed).filter(|_| game.menu_object_skin.is_none());
     // The wrapping gun's `comd` with its list deck (nm_gun.rs).
     let gun_skin = (listed && super::nm_gun::riding()).then_some(super::nm_gun::GUN);
+    // A script object's list deck wears its archive's `comd`
+    // (FUN_1403db140, object_deck.rs).
+    let deck_skin = super::object_deck::skin(&game, listed);
     let wanted_object = game
         .menu_object_skin
+        .or(deck_skin)
         .or(mickey_skin.as_ref().map(|s| s.0))
         .or(gun_skin);
     if object_skin.as_ref().map(|s| s.0) != wanted_object {

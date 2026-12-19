@@ -967,7 +967,12 @@ pub fn push_party(game: &mut Game, tick: u64) {
             continue;
         };
         let mut pushes = Vec::new();
-        if !game.sora.player.dead() {
+        // [I] A member a boss script holds on Sora's bones (B_EX170_LAST's
+        // obj_attach of Riku with 0x4002, later Sora hung on Riku) moves
+        // with that attachment, not by its own step, so FUN_1403b9090's
+        // push never reaches the pair; pushing here walks the two away.
+        let held = i == 0 && game.partner_lead.is_some();
+        if !game.sora.player.dead() && !held {
             let mut sora = super::actor_push::sora(
                 &game.target_state.sora_obj_shapes,
                 game.sora_record.sora_weight,

@@ -100,6 +100,7 @@ pub mod motion_sound;
 pub mod move_runner;
 pub mod npc_motion;
 pub mod object_camera;
+mod object_deck;
 pub mod outfit;
 pub mod party_anim_tour;
 pub mod party_blade;

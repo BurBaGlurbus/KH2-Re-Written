@@ -534,10 +534,18 @@ impl Env for BrainEnv<'_> {
             None => &NoClips,
         }
     }
-    /// FUN_1403c7c10: the set's slot `hook` becomes the hook table (+0x160).
-    /// [I] The object's own set, whichever object is named.
-    fn motion_hook(&self, _object: u32, hook: i32) -> bool {
-        self.clips.base.hook(hook).is_some()
+    /// FUN_1403c7c10: the set's slot `hook` becomes the hook table (+0x160),
+    /// looked for in the named object's own set: the host's, or a made
+    /// object's or a stand-in's by its entry (B_EX170_LAST hooks table 251
+    /// of P_EH000_LAST's set on Riku, L1484).
+    fn motion_hook(&self, model: u32, hook: i32) -> bool {
+        let entry = enemy::sysobj::model_entry(model);
+        if entry == 0 {
+            return self.clips.base.hook(hook).is_some();
+        }
+        super::enemy_battle::made_kind(entry)
+            .or_else(|| super::enemy_battle::made_part(entry))
+            .is_some_and(|made| made.clips.hook(hook).is_some())
     }
     fn player_position(&self) -> Vec3 {
         self.player
@@ -1141,6 +1149,10 @@ pub struct ScriptBrain {
     pub members_faced: Vec<(u32, f32)>,
     pub members_motions: Vec<(u32, usize, f32)>,
     member_serials: Vec<(u32, enemy::world::ObjId, u64)>,
+    /// The party member's stand-in while this script's thread is hooked on
+    /// it (`obj_hook`, +0xd48): the script leads it and the member follows
+    /// (boss.rs). Refreshed at the end of each tick.
+    pub partner_held: Option<HeldMember>,
     pub sora_faced: Option<f32>,
     /// `obj_sysjump` on Sora: the upward speeds of the falls to start.
     pub sora_sysjumps: Vec<f32>,
@@ -1175,6 +1187,9 @@ pub struct ScriptBrain {
     /// `obj_hook_command_image` (true) / `obj_reset_command_image` (false)
     /// on this object since the host last looked.
     pub command_image: Option<bool>,
+    /// `obj_set_special_command` (the sheet mode) / `obj_reset_special_command`
+    /// (`None`) on this object since the host last looked.
+    pub special_command: Option<Option<u8>>,
     /// See [`ScriptReports::occ`].
     pub occ: Vec<Occ>,
     /// Its own collider id once its meshes joined the map (the host sets
@@ -1187,6 +1202,22 @@ pub struct ScriptBrain {
     /// The mixer key of each `obj_play_se_loop` handle the script holds,
     /// until `obj_fadeout_se` ends it.
     pub sound_loop_keys: std::collections::HashMap<u32, u32>,
+}
+
+/// The party member's stand-in as a hooked script thread leaves it each tick
+/// (B_EX170_LAST's Riku while Sora is held in the dark): where it stands and
+/// faces in the engine frame, and the slot of the member's own set it plays
+/// (`None` while a capture holds it), with that motion's clock.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HeldMember {
+    pub position: Vec3,
+    pub yaw: f32,
+    pub motion: Option<usize>,
+    pub tick: u32,
+    pub serial: u64,
+    pub blend: f32,
+    /// In the air by its physics (`obj_is_air`'s side).
+    pub air: bool,
 }
 
 /// An object camera a script started (FUN_1403db2f0): the object entry
@@ -1716,6 +1747,7 @@ impl ScriptBrain {
             members_placed: Vec::new(),
             members_faced: Vec::new(),
             members_motions: Vec::new(),
+            partner_held: None,
             member_serials: Vec::new(),
             sora_faced: None,
             sora_sysjumps: Vec::new(),
@@ -1732,6 +1764,7 @@ impl ScriptBrain {
             scope_calls: Vec::new(),
             picture_calls: Vec::new(),
             command_image: None,
+            special_command: None,
             occ: Vec::new(),
             collider: None,
             own_pose: None,
@@ -1912,8 +1945,10 @@ impl ScriptBrain {
             return;
         }
         // The party member's stand-in, once a script found it, stands where
-        // the member does.
+        // the member does; while a script's thread is hooked on it the
+        // script leads it instead, and the member follows (`partner_held`).
         if self.world.partner_proxy.is_some()
+            && self.partner_hook().is_none()
             && let Some((at, yaw, character)) = self.facts.partner
         {
             self.world.partner_stand_in(at, yaw, character);
@@ -2833,6 +2868,18 @@ impl ScriptBrain {
                     name: name @ ("obj_hook_command_image" | "obj_reset_command_image"),
                     ..
                 } => self.command_image = Some(name == "obj_hook_command_image"),
+                // 10:6 FUN_1403db140 (the sheet mode in the second word) and
+                // 10:7 FUN_1403db100: the command menu's object deck
+                // (object_deck.rs).
+                Event::Service {
+                    name: "obj_set_special_command",
+                    words,
+                    ..
+                } => self.special_command = Some(u8::try_from(words[1]).ok()),
+                Event::Service {
+                    name: "obj_reset_special_command",
+                    ..
+                } => self.special_command = Some(None),
                 Event::Service {
                     name: "command_override_top",
                     words,
@@ -3524,9 +3571,61 @@ impl ScriptBrain {
         self.record_faults();
     }
 
+    /// The partner's stand-in and its hook, while a thread holds one.
+    fn partner_hook(&self) -> Option<&enemy::world::Object> {
+        let id = self.world.partner_proxy?;
+        self.world
+            .objects
+            .get(id as usize)?
+            .as_deref()
+            .filter(|o| o.sys.hook.is_some() && !o.sys.gone)
+    }
+
+    /// The model word of the partner's stand-in: the member's own entry,
+    /// whose clips the host registered (`enemy_battle::load_made_part`), so
+    /// the script's motion starts, root motion and ends on it are the
+    /// member's. `None` when no stand-in was made.
+    pub fn set_partner_model(&mut self, entry: u32) -> Option<()> {
+        let id = self.world.partner_proxy?;
+        let o = self.world.objects.get_mut(id as usize)?.as_mut()?;
+        o.sys.model = enemy::sysobj::model_entry(entry);
+        Some(())
+    }
+
+    /// [Tour aid] `KH2RW_TOUR_DECK_PICK`: the stick a player would hold to
+    /// walk the hooked stand-in toward this script's own object (the final
+    /// Xemnas's Riku carrying Sora to Rescue, group 7 radius 200), in the
+    /// script's coordinates; none once within 150 or with no hook.
+    pub fn tour_partner_toward(&self) -> Option<Vec3> {
+        let from = self.partner_hook()?.sys.position;
+        let to = self.object.sys.position;
+        let d = [to[0] - from[0], 0., to[2] - from[2]];
+        let n = (d[0] * d[0] + d[2] * d[2]).sqrt();
+        (n > 150.).then(|| [d[0] / n, 0., d[2] / n])
+    }
+
+    /// The partner's stand-in's model word, when there is a stand-in.
+    pub fn partner_model(&self) -> Option<u32> {
+        let id = self.world.partner_proxy?;
+        Some(self.world.objects.get(id as usize)?.as_ref()?.sys.model)
+    }
+
     /// The motions the script queued behind Sora's (his stand-in's queue);
     /// a running limit keeps its own.
     fn take_player_queue(&mut self) {
+        self.partner_held = self.partner_hook().map(|o| {
+            let s = &o.sys;
+            HeldMember {
+                position: s.position,
+                yaw: s.yaw,
+                // A capture plays the captor's set: nothing of the member's.
+                motion: (s.capture.is_none()).then_some(s.motion.slot),
+                tick: s.motion.tick,
+                serial: s.motion.serial,
+                blend: s.motion.blend,
+                air: s.airborne,
+            }
+        });
         if self.limit.is_some() || self.world.limit.is_some() {
             return;
         }
