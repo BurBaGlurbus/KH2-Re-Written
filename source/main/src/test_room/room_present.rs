@@ -552,8 +552,13 @@ pub fn finish(params: FinishParams) {
         let tick = game.tick;
         commands.spawn(Screenshot::primary_window()).observe(
             move |event: On<ScreenshotCaptured>,
-                  mut game: ResMut<Game>,
+                  game: Option<ResMut<Game>>,
                   mut time: ResMut<Time<Virtual>>| {
+                // A capture asked for just before the room handed over (a
+                // chain test's next part) lands after the room is gone.
+                let Some(mut game) = game else {
+                    return;
+                };
                 let image = event
                     .image
                     .clone()
