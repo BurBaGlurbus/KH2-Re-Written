@@ -121,6 +121,8 @@ const AUTOPLAY_CAPTURES: [u64; 14] = [
     40, 130, 190, 270, 333, 360, 430, 560, 700, 790, 815, 860, 960, 1000,
 ];
 const AUTOPLAY_END: u64 = 1060;
+/// A chained run's landing gives up this long after the last arrival scene.
+const LAND_GIVE_UP: u64 = 3000;
 /// The map's first tick waits until the window's frames have settled: the
 /// first frames upload the meshes and textures and build the render
 /// pipelines (two stalls of 200-400 ms on the measured PC), and a tick run
@@ -1678,10 +1680,19 @@ fn finish(
     }
     // The jump (FUN_1403946d0 → FUN_140152990): the world map ends and,
     // given a field config to start from, the field opens at the target.
-    let jumped = (wm.jump.is_some() || wm.flight.is_some()) && wm.autoplay.is_none()
+    // [Test aid] A chained run's landing (`KH2RW_WM_AUTOPLAY_LAND` with
+    // `KH2RW_CHAIN=1`) ends the map at its jump, however long the arrival
+    // scenes played first, not at the tour's fixed end.
+    let land = wm.autoplay.is_some()
+        && crate::save_files::chain_test()
+        && visual::env::is_set("KH2RW_WM_AUTOPLAY_LAND");
+    let jumped = wm.jump.is_some() && land
+        || (wm.jump.is_some() || wm.flight.is_some()) && wm.autoplay.is_none()
         || wm.reenter.is_some() && (wm.autoplay.is_none() || crate::save_files::chain_test());
     let done = jumped
-        || wm.autoplay.is_some()
+        || land && wm.tick - wm.event_ticks >= LAND_GIVE_UP
+        || !land
+            && wm.autoplay.is_some()
             && wm.tick >= AUTOPLAY_END
             && wm.captures_taken >= AUTOPLAY_CAPTURES.len();
     // Once: the host fades the map out over the next frames while the

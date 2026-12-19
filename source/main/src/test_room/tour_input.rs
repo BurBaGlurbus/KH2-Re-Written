@@ -77,7 +77,11 @@ pub fn up_down(game: &Game, deck: &DeckPress, tick: u64) -> Option<(bool, bool)>
     {
         Some((false, false))
     } else if game.unattended.autoplay.is_some() {
-        Some((tick == AUTOPLAY_MENU_UP, tick == AUTOPLAY_MENU_DOWN))
+        let quiet = super::room_input::autoplay_quiet();
+        Some((
+            tick == AUTOPLAY_MENU_UP && !quiet,
+            tick == AUTOPLAY_MENU_DOWN && !quiet,
+        ))
     } else {
         None
     }
@@ -184,6 +188,14 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
             } else {
                 (cycle_goal_stick(game), false, attack)
             }
+        } else if super::story_drive::enabled() {
+            // The story drive's fights (`story_drive::attack`).
+            let (stick, jump, attack) = autoplay_input(tick);
+            (
+                stick,
+                jump,
+                attack || super::story_drive::attack(game, tick),
+            )
         } else {
             autoplay_input(tick)
         }

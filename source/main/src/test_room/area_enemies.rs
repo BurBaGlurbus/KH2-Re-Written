@@ -84,7 +84,12 @@ fn counted(source: &AreaSource, object: u32) -> bool {
 /// raises 3, and the area's last 2. [U] The second condition on the
 /// object (its +0x9f0 record's +0x30 below 100) is not modelled.
 /// `KH2RW_TOUR_DEFEAT=<tick>[:<every>]` (see `tick`).
+/// The story drive's `defeat` step (`story_drive`) does the same every 30
+/// ticks.
 fn tour_defeat() -> Option<(u64, u64)> {
+    if super::story_drive::defeating() {
+        return Some((0, 30));
+    }
     let v = visual::env::var("KH2RW_TOUR_DEFEAT")?;
     let mut n = v.split(':').map(|t| t.trim().parse::<u64>().ok());
     let from = n.next()??;
@@ -794,6 +799,7 @@ pub fn tick(
             );
         }
     }
+    super::story_drive::tick(&mut game, &mut area, tick);
     // `KH2RW_TOUR_GOTO=<tick>:<point>[:<back>][,..]` [Tour aid]: an
     // unattended run walks nowhere, so at each tick Sora is put at the
     // centre of that area point's first zone, and those who follow him come
@@ -1404,6 +1410,11 @@ pub fn tick(
 /// `KH2RW_TOUR_GOTO`'s walk in: until which tick, and the way (scene x, z)
 /// [Tour aid].
 static TOUR_WALK: std::sync::Mutex<Option<(u64, [f32; 2])>> = std::sync::Mutex::new(None);
+
+/// Sora walks that way (scene x, z) until tick `until` [Tour aid].
+pub fn walk_in(until: u64, way: [f32; 2]) {
+    *TOUR_WALK.lock().unwrap_or_else(|e| e.into_inner()) = Some((until, way));
+}
 
 /// The way `KH2RW_TOUR_GOTO` has Sora walk at `tick`, if any [Tour aid].
 pub fn tour_walk(tick: u64) -> Option<[f32; 2]> {

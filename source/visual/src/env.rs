@@ -32,3 +32,15 @@ pub fn var(name: &'static str) -> Option<&'static str> {
 pub fn is_set(name: &'static str) -> bool {
     var_os(name).is_some()
 }
+
+/// Puts `value` in place of `name`'s (`None`: unset) for the rest of the
+/// run. Only the story drive (`story_drive`, a tour aid) calls it, to switch
+/// a job's tour aids on while the job runs.
+pub fn set(name: &'static str, value: Option<&str>) {
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let value = value.map(|v| &*Box::leak(std::ffi::OsString::from(v).into_boxed_os_str()));
+    match cache.iter_mut().find(|(n, _)| *n == name) {
+        Some(c) => c.1 = value,
+        None => cache.push((name, value)),
+    }
+}
