@@ -8,7 +8,8 @@
 //! screen to screen. The top menu's "World Map" asks first in the leave
 //! window. [Not built] The 3D room, rows and carousel (G_MN100_BG,
 //! G_MN200_*): their camera and easing aren't traced, so the screens are
-//! drawn over black; the EX prompt's button glyph.
+//! drawn over black. The EX prompt's glyph is its art's own part (sprite
+//! 123 of groups 89/90); the remaster's picture is blank there (T1423).
 use crate::field_command_menu::Font;
 use crate::sprite_player::{self, Id, Sprites, Text};
 use crate::world_map_menu::Sheet;
