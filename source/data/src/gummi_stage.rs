@@ -208,6 +208,33 @@ pub struct Path {
     pub ups: Vec<[f32; 3]>,
 }
 
+/// Script tables 3 to 6: a zone's cue (16 bytes). FUN_1401ec470 makes one
+/// object of each cue whose `zone` is the starting zone's `group`:
+/// - table 3, gb::CAMERAC (FUN_1401ee3f0): a scripted view turn to `kind`
+///   (0 behind, 1 front, 2 and 3 the sides), the opposite turn taken the
+///   change's way unless `sub`; within the level range only;
+/// - table 4, gb::ALERT (FUN_1401f4370/4320/43c0/4410): the HUD's warning of
+///   that turn; within the level range only;
+/// - table 5, gb::FADEC: a screen fade, `kind` 0 in or 1 out, `sub` 0 white
+///   or 1 black, over `value` (a float) frames;
+/// - table 6, gb::EX: effect `kind` at the ship (FUN_140217c20) when not 0,
+///   and sound `value` (a u32, FUN_140212650) when above 0.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cue {
+    /// +0.
+    pub id: u16,
+    /// +2: the zone's group id.
+    pub zone: u16,
+    /// +4.
+    pub kind: u8,
+    /// +5.
+    pub sub: u8,
+    /// +6, +7: the level range (FUN_140151ae0), tables 3 and 4.
+    pub levels: [u8; 2],
+    /// +8.
+    pub value: u32,
+}
+
 fn table(stage: &Stage, k: usize, size: usize) -> impl Iterator<Item = &[u8]> {
     let (at, count) = stage.tables[k];
     stage
@@ -283,6 +310,20 @@ impl Stage {
             at += 0x1c + 0x20 * n;
         }
         out
+    }
+
+    /// Script table `k` (3 to 6): the zones' cues.
+    pub fn cues(&self, k: usize) -> Vec<Cue> {
+        table(self, k, 16)
+            .map(|r| Cue {
+                id: u16_at(r, 0),
+                zone: u16_at(r, 2),
+                kind: r[4],
+                sub: r[5],
+                levels: [r[6], r[7]],
+                value: u32::from_le_bytes([r[8], r[9], r[10], r[11]]),
+            })
+            .collect()
     }
 
     /// Script table 1.

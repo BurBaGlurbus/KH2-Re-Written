@@ -326,8 +326,8 @@ pub fn window_tick(mut flight: ResMut<Flight>, mut hud: ResMut<Hud>) {
 }
 
 /// The HUD task's frame (FUN_140211970) after the flight's.
-pub fn tick(flight: Res<Flight>, mut hud: ResMut<Hud>) {
-    let f = &*flight;
+pub fn tick(mut flight: ResMut<Flight>, mut hud: ResMut<Hud>) {
+    let f = &mut *flight;
     let Hud { menu, hud, .. } = &mut *hud;
     let Some(menu) = menu.as_ref() else {
         return;
@@ -365,6 +365,16 @@ pub fn tick(flight: Res<Flight>, mut hud: ResMut<Hud>) {
         [p[0] + o[0], p[1] + o[1]]
     });
     hud.reticle(&menu.layout.sequences, f.lock.zip(reticle));
+    // FUN_1401f56d0: the view-turn alert's marks.
+    let sounds = hud.alert(&menu.layout.sequences, f.alert, f.field.turning(), 1.);
+    if f.alert != 0 {
+        let (tick, bits) = (f.tick, f.alert);
+        f.log.push(
+            serde_json::json!({"event":"gummi_alert","tick":tick,"bits":bits,
+            "sounds":sounds}),
+        );
+    }
+    f.sounds.extend(sounds);
     hud.tick(
         &menu.layout.sequences,
         &n,

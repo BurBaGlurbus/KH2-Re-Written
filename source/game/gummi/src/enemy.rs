@@ -143,6 +143,30 @@ struct Generator {
     done: bool,
 }
 
+/// Which script table a zone cue comes from (`data::gummi_stage::Cue`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CueTable {
+    /// Table 3, gb::CAMERAC: a scripted view turn.
+    Camera,
+    /// Table 4, gb::ALERT: the HUD's warning of a view turn.
+    Alert,
+    /// Table 5, gb::FADEC: a screen fade.
+    Fade,
+    /// Table 6, gb::EX: an effect at the ship and a sound.
+    Ex,
+}
+
+/// A zone cue, as the stage file holds it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cue {
+    pub table: CueTable,
+    pub zone: u16,
+    pub kind: u8,
+    pub sub: u8,
+    pub levels: [u8; 2],
+    pub value: u32,
+}
+
 /// What a tick of the script did, for the host's log.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -150,6 +174,9 @@ pub enum Event {
         index: usize,
         group: u16,
     },
+    /// FUN_1401ec470 made a cue's object as its zone started; FUN_1401ee780
+    /// runs each kind's list once, later in the same frame, and frees it.
+    Cue(Cue),
     Spawn {
         enemy: usize,
         group: usize,
@@ -164,6 +191,8 @@ pub enum Event {
 pub struct Script {
     zones: Vec<Zone>,
     groups: Vec<Group>,
+    /// Script tables 3 to 6.
+    pub cues: Vec<Cue>,
     /// The next zone (in table order, sorted by distance) to test.
     next_zone: usize,
     generators: Vec<Generator>,
@@ -227,6 +256,16 @@ impl Script {
                             in_wave: 0,
                             done: false,
                         });
+                    }
+                }
+                // Then the zone's cues: the camera turns and alerts within
+                // the level range, every fade and EX cue.
+                for c in &self.cues {
+                    let ranged = matches!(c.table, CueTable::Camera | CueTable::Alert);
+                    if c.zone == z.group
+                        && (!ranged || (c.levels[0] <= difficulty && difficulty <= c.levels[1]))
+                    {
+                        out.push(Event::Cue(*c));
                     }
                 }
             }

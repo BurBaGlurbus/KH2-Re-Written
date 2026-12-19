@@ -341,6 +341,16 @@ struct Flight {
     goal_task: Option<gummi::goal::GoalTask>,
     fader: Option<gummi::goal::Fader>,
     fade: f32,
+    /// The stage's own fader (the second set, DAT_140af7408, which gb::FADEC
+    /// cues start: FUN_14020f4f0 / FUN_14020f190 in, FUN_14020f580 /
+    /// FUN_14020f220 out, with param 3 clear), its colour and this tick's
+    /// opacity.
+    stage_fader: Option<(gummi::goal::Fader, [f32; 3])>,
+    stage_fade: f32,
+    /// The view-turn alert's bits (DAT_140aee5fc: 0x10 the opposite turn,
+    /// 0x20 the next, 0x40 the one before) set by this tick's gb::ALERT cues,
+    /// for the HUD (FUN_1401f56d0).
+    alert: u8,
     /// The ship destroyed: the sequence up to the game-over list
     /// (`gummi::goal::Failure`), the camera's orbit, and the list's turn
     /// (the flight hands back to the world map for it).
@@ -535,10 +545,6 @@ fn gun_blocks(
     out
 }
 
-/// FUN_140151ae0's difficulty while the flight has no save behind it.
-/// [I] Standard.
-const DIFFICULTY: u8 = 1;
-
 /// [I] The reach of a shot on an enemy, times its `enemyparam` scale: the
 /// exe tests the shot against the enemy model's collision shapes
 /// (FUN_1401e5b60), which are not read here.
@@ -712,6 +718,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
         return;
     }
     let f = &mut *flight;
+    f.alert = 0;
     // The pause menu (`pause::tick`) reads the pad; the flight holds.
     if f.paused {
         f.pad.update_raw(f.raw, controller::MODE_GUMMI, 1.);
@@ -947,7 +954,9 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     let takers = &f.path_takers;
     let events = f.script.tick(
         frame.distance,
-        DIFFICULTY,
+        // FUN_140151ae0: DAT_140716c04, the mission's level that mission
+        // select stores (FUN_14024e9e0 -> FUN_140151b50(row + 1)).
+        f.level,
         |object| param.get(&object).copied(),
         |object| takers.contains(&object),
         // [I] FUN_1401eae80's rail placement is read as the current rail
@@ -962,6 +971,7 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
                 serde_json::json!({"event":"gummi_zone","tick":tick,"index":index,"group":group,
                     "distance":frame.distance})
             }
+            gummi::enemy::Event::Cue(c) => stage_cue(f, c),
             gummi::enemy::Event::Spawn {
                 enemy,
                 group,
@@ -1332,6 +1342,9 @@ fn tick(mut flight: ResMut<Flight>, models: Res<EnemyModels>) {
     if let Some(fader) = f.fader.as_mut() {
         f.fade = fader.tick(1.);
     }
+    if let Some((fader, _)) = f.stage_fader.as_mut() {
+        f.stage_fade = fader.tick(1.);
+    }
     if f.finished {
         return;
     }
@@ -1609,6 +1622,24 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
             })
             .collect(),
     );
+    // Script tables 3 to 6: the zones' cues.
+    for (k, table) in [
+        (3, gummi::enemy::CueTable::Camera),
+        (4, gummi::enemy::CueTable::Alert),
+        (5, gummi::enemy::CueTable::Fade),
+        (6, gummi::enemy::CueTable::Ex),
+    ] {
+        script
+            .cues
+            .extend(stage.cues(k).iter().map(|c| gummi::enemy::Cue {
+                table,
+                zone: c.zone,
+                kind: c.kind,
+                sub: c.sub,
+                levels: c.levels,
+                value: c.value,
+            }));
+    }
     // Script table 2 (FUN_1401efb50's gb::PATH list).
     let paths = stage.paths();
     script.path_ids = paths.iter().map(|p| p.id).collect();
@@ -1989,6 +2020,9 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 goal_task: None,
                 fader: None,
                 fade: 0.,
+                stage_fader: None,
+                stage_fade: 0.,
+                alert: 0,
                 failure: None,
                 orbit: None,
                 failed: false,
@@ -2065,11 +2099,22 @@ fn draw_fade(
     mut images: ResMut<Assets<Image>>,
     mut white: Local<Option<usize>>,
 ) {
-    let (true, Some(mut frame)) = (flight.fader.is_some() && flight.fade > 0., frame) else {
+    let stage = flight
+        .stage_fader
+        .filter(|_| flight.stage_fade > 0.)
+        .map(|(_, c)| c);
+    let main = flight.fader.is_some() && flight.fade > 0.;
+    let (true, Some(mut frame)) = (main || stage.is_some(), frame) else {
         return;
     };
     let w = *white.get_or_insert_with(|| frame.add_sheet(&mut images, vec![255; 4], [1, 1], 1.));
-    frame.fill(w, [1., 1., 1., flight.fade.clamp(0., 1.)]);
+    // [I] The stage's set is drawn under the first set's cover.
+    if let Some(c) = stage {
+        frame.fill(w, [c[0], c[1], c[2], flight.stage_fade.clamp(0., 1.)]);
+    }
+    if main {
+        frame.fill(w, [1., 1., 1., flight.fade.clamp(0., 1.)]);
+    }
 }
 
 /// The goal's task (FUN_140231c20): the screen fades out to white over 10
@@ -2342,6 +2387,65 @@ const VIEW_SOUND: u32 = 0xf36d5;
 /// DAT_1409ba860 bit 2); one pressed while the other is held asks for the
 /// opposite mode, or, mid-turn, the next one the last change's way; 0x20000
 /// asks for the opposite. Each plays the change sound. True when one ran.
+/// A zone cue's run (FUN_1401ee780's lists), with its log entry.
+fn stage_cue(f: &mut Flight, c: gummi::enemy::Cue) -> serde_json::Value {
+    use gummi::enemy::CueTable;
+    let tick = f.tick;
+    let mut entry = serde_json::json!({"event":"gummi_cue","tick":tick,
+        "table":format!("{:?}",c.table),"zone":c.zone,"kind":c.kind,"sub":c.sub});
+    match c.table {
+        // gb::CAMERAC (FUN_1401ee3f0): nothing while the ship is destroyed
+        // (FUN_1401ffdd0: +0x5d8 == 4).
+        CueTable::Camera => {
+            if f.ship.state != gummi::ship::State::Dead {
+                f.field.scripted_turn(c.kind, c.sub);
+            }
+            entry["mode"] = serde_json::json!(f.field.mode);
+            entry["request"] = serde_json::json!(f.field.request);
+        }
+        // gb::ALERT (FUN_1401f4370 / 4320 / 43c0 / 4410): the bit of the
+        // turn from the field's mode to the cue's.
+        CueTable::Alert => {
+            if let Some(target) = Field::cue_mode(c.kind) {
+                f.alert |= match f.field.turn_to(target) {
+                    1 => 0x20,
+                    2 => 0x10,
+                    3 => 0x40,
+                    _ => 0,
+                };
+            }
+            entry["alert"] = serde_json::json!(f.alert);
+        }
+        // gb::FADEC: kind 0 fades in, 1 out; sub 0 white, 1 black; over
+        // the float in +8.
+        CueTable::Fade => {
+            let length = f32::from_bits(c.value);
+            let colour = if c.sub == 1 { [0.; 3] } else { [1.; 3] };
+            let fader = match c.kind {
+                0 => Some(gummi::goal::Fader::white_in(length)),
+                1 => Some(gummi::goal::Fader::white_out(length)),
+                _ => None,
+            };
+            if let Some(fader) = fader {
+                f.stage_fader = Some((fader, colour));
+            }
+            entry["length"] = serde_json::json!(length);
+        }
+        // gb::EX: a party voice line (FUN_140217c20 -> FUN_140212420) and a
+        // sound (FUN_140212650).
+        CueTable::Ex => {
+            if c.kind != 0 {
+                f.voice_line = Some(u32::from(c.kind));
+            }
+            if (c.value as i32) > 0 {
+                f.sounds.push(c.value);
+            }
+            entry["sound"] = serde_json::json!(c.value);
+        }
+    }
+    entry
+}
+
 fn view_change(f: &mut Flight, held: u64, pressed: u64) -> bool {
     const NEXT: u64 = 0x8000;
     const BEFORE: u64 = 0x1_0000;
@@ -3101,7 +3205,7 @@ fn queue_prizes(f: &mut Flight, enemy: usize, kind0: u8, kind2: u8) {
     };
     let at = e.position;
     let low = f.ship.hp.is_some_and(|h| h.low());
-    let (kind0, kind2) = f.abilities.prizes(kind0, kind2, DIFFICULTY, low);
+    let (kind0, kind2) = f.abilities.prizes(kind0, kind2, f.level, low);
     for _ in 0..kind0 {
         f.prize_spawns.push((at, gummi::prize::Kind::Medal));
     }

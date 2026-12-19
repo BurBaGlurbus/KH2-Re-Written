@@ -190,7 +190,63 @@ pub struct FlightHud {
     /// The lock-on's target (the flight's enemy index, none while the
     /// reticle plays its release) and its reticle.
     reticle: Option<(Option<usize>, Id)>,
+    /// The view-turn alert's three marks and their pops, in
+    /// [`ALERT_MARKS`]' order.
+    alerts: [AlertMark; 3],
 }
+
+/// One of the alert's marks (DAT_140aeb5b0 + 0x3008 + 8 k) and its pop
+/// (+0x3020 + 8 k) with the pop's time left (+0x3040 + 4 k).
+#[derive(Clone, Copy, Debug, Default)]
+struct AlertMark {
+    mark: Option<Id>,
+    pop: Option<Id>,
+    timer: f32,
+}
+
+/// SEQD 5 groups of the alert's marks (FUN_1401f5000 state 1,
+/// FUN_1401f56d0), for the flight's alert bits 0x10 (the opposite turn),
+/// 0x20 (the next) and 0x40 (the one before): the mark's own group, the
+/// group it rests on, its flash, the pop it makes, the pop's close and the
+/// pop's sound (FUN_140212650).
+struct AlertSpec {
+    mark: usize,
+    rest: usize,
+    flash: usize,
+    pop: usize,
+    pop_close: usize,
+    sound: u32,
+}
+
+const ALERT_MARKS: [AlertSpec; 3] = [
+    AlertSpec {
+        mark: 0x22,
+        rest: 0x23,
+        flash: 0x1b,
+        pop: 0x2a,
+        pop_close: 0x29,
+        sound: 0xf36ad,
+    },
+    AlertSpec {
+        mark: 0x1f,
+        rest: 0x20,
+        flash: 0x1a,
+        pop: 0x28,
+        pop_close: 0x27,
+        sound: 0xf36ab,
+    },
+    AlertSpec {
+        mark: 0x25,
+        rest: 0x26,
+        flash: 0x1c,
+        pop: 0x2c,
+        pop_close: 0x2b,
+        sound: 0xf36ac,
+    },
+];
+
+/// FUN_1401f56d0: a pop lasts 60 ticks (0x42700000) unless the field turns.
+const ALERT_POP_TICKS: f32 = 60.;
 
 fn g(seq: &Sequence, group: usize) -> Option<&data::sprite_sequence::AnimationGroup> {
     seq.groups.get(group)
@@ -455,6 +511,72 @@ impl FlightHud {
 
     pub fn closed(&self) -> bool {
         self.closing.is_some()
+    }
+
+    /// FUN_1401f3dd0: `group` played unless the sprite already plays it.
+    fn play(&mut self, seqs: &[Sequence], seq: usize, id: Id, group: usize) {
+        if self.list(seq).get(id).player.group != group {
+            self.list(seq).set(&seqs[seq], id, group, None);
+        }
+    }
+
+    /// The view-turn alert for one frame (FUN_1401f56d0, run by FUN_1401f5000
+    /// state 2): the marks are made at the first frame (state 1); each bit
+    /// of `bits` (0x10, 0x20, 0x40, set by the stage's gb::ALERT cues) flashes
+    /// its mark and makes its pop for 60 ticks, which ends early while the
+    /// field `turning` (FUN_1401e9ae0). The sounds of the pops made.
+    /// [Not built] The marks' other use: bits 2, 4 and 8 of +0x304c, set from
+    /// counts of the 256 slots' flags 0x10/0x20/0x40, which nothing here
+    /// reads.
+    pub fn alert(&mut self, seqs: &[Sequence], bits: u8, turning: bool, dt: f32) -> Vec<u32> {
+        let mut sounds = Vec::new();
+        let Some(seq) = seqs.get(RETICLE) else {
+            return sounds;
+        };
+        let has = |g: usize| seq.groups.len() > g;
+        if self.closing.is_some() {
+            return sounds;
+        }
+        for (k, spec) in ALERT_MARKS.iter().enumerate() {
+            if !(has(spec.mark) && has(spec.rest) && has(spec.flash)) {
+                continue;
+            }
+            if self.alerts[k].mark.is_none() {
+                self.alerts[k].mark = Some(self.make(seqs, RETICLE, spec.mark, None));
+                continue;
+            }
+            let mark = self.alerts[k].mark.unwrap();
+            if self.list(RETICLE).done(mark) {
+                self.play(seqs, RETICLE, mark, spec.rest);
+            }
+            let flash = bits & (0x10 << k) != 0;
+            if flash {
+                self.list(RETICLE)
+                    .set(&seqs[RETICLE], mark, spec.flash, None);
+            }
+            let made = flash && self.alerts[k].pop.is_none() && has(spec.pop);
+            if made {
+                self.alerts[k].pop = Some(self.make(seqs, RETICLE, spec.pop, None));
+                self.alerts[k].timer = ALERT_POP_TICKS;
+                sounds.push(spec.sound);
+            }
+            // The turning test runs after the first pop is made and before
+            // the other two are.
+            if turning && (k == 0 || !made) {
+                self.alerts[k].timer = 0.;
+            }
+            if 0. < self.alerts[k].timer {
+                self.alerts[k].timer -= dt;
+            } else if let Some(pop) = self.alerts[k].pop {
+                if self.list(RETICLE).done(pop) {
+                    self.list(RETICLE).kill(pop);
+                    self.alerts[k].pop = None;
+                } else if has(spec.pop_close) {
+                    self.play(seqs, RETICLE, pop, spec.pop_close);
+                }
+            }
+        }
+        sounds
     }
 
     /// The lock-on's target and its place in layout units (512 by 416,

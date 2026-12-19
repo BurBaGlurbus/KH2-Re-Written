@@ -334,8 +334,53 @@ impl Field {
 
     /// FUN_1401ea0d0(field, true): the opposite mode, marked backwards.
     pub fn opposite(&mut self) {
-        self.flags |= 4;
+        self.opposite_way(true);
+    }
+
+    /// FUN_1401ea0d0: the opposite mode, marked backwards or not.
+    pub fn opposite_way(&mut self, backwards: bool) {
+        if backwards {
+            self.flags |= 4;
+        } else {
+            self.flags &= !4;
+        }
         self.ask((self.mode + 2) % 4);
+    }
+
+    /// The mode a stage cue's kind names (FUN_1401ee3f0, FUN_1401ee780's
+    /// alert switch): 0 behind, 1 the front (mode 2), 2 and 3 the sides
+    /// (modes 1 and 3).
+    pub fn cue_mode(kind: u8) -> Option<u8> {
+        match kind {
+            0 => Some(0),
+            1 => Some(2),
+            2 => Some(1),
+            3 => Some(3),
+            _ => None,
+        }
+    }
+
+    /// The turn from the mode to `target`: 1 the next, 2 the opposite, 3
+    /// the one before, 0 none.
+    pub fn turn_to(&self, target: u8) -> u8 {
+        (target + 4 - self.mode) % 4
+    }
+
+    /// gb::CAMERAC's run (FUN_1401ee3f0) with a living ship: the turn to
+    /// the cue's mode (the opposite one marked backwards unless `sub`),
+    /// then the scripted flag (FUN_1401e9ef0). Nothing clears that flag but
+    /// the field's reset, so the pad cannot turn the view for the rest of
+    /// the flight.
+    pub fn scripted_turn(&mut self, kind: u8, sub: u8) {
+        if let Some(target) = Self::cue_mode(kind) {
+            match self.turn_to(target) {
+                1 => self.next(),
+                2 => self.opposite_way(sub == 0),
+                3 => self.previous(),
+                _ => {}
+            }
+        }
+        self.flags |= 8;
     }
 
     /// FUN_1401e94a0, once a frame: a request becomes the mode (bit 1
