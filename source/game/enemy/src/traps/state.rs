@@ -591,18 +591,23 @@ fn target_is_exist(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Re
 /// act, then FUN_1403d2e80 sets the bit), effect 0 on it and event signal 4
 /// with its entry id, the mission's clear ([`Object::die`]); the final
 /// ride's dragon dies this way after its last part breaks (B_EX330 word
-/// 8560). Its `dead` act then fades it out and leaves. [I] Other classes,
-/// a boss already dead by HP (whose `dead` act calls this) and a boss
-/// finishing another object: the object is finished and removed, as before
-/// (their +0xb0 routines are not traced here).
+/// 8560). Its `dead` act then fades it out and leaves. The other battle
+/// classes' +0xb0 (ZAKO FUN_140419d10, and the thunks FUN_1404106c0,
+/// FUN_140411600, ... into FUN_140410af0) also start the act `dead` when the
+/// table has one (FUN_1403ca880 / FUN_1403cae60 on "dead", DAT_1405cf140),
+/// then set the dead mark (FUN_1403d2e80): Junk Sweep's junk (F_TT040)
+/// finished by a hit flies off in its `dead` act and posts 130, which counts
+/// the job down. [I] An object with no `dead` act, one already dead (whose
+/// `dead` act calls this) and an object finished by another: it is finished
+/// and removed, as before.
 fn obj_dead(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     use crate::sysobj::{class_flag, state_flag};
     let id = ctx.sys_of_ai(m, args[0].value)?;
     let mine = id == ctx.me.id;
     let sys = &ctx.object(id)?.sys;
     if mine
-        && sys.class_flags & class_flag::BOSS != 0
         && sys.state_flags & state_flag::DEAD_MARKED == 0
+        && (sys.class_flags & class_flag::BOSS != 0 || ctx.me.acts.find(b"dead").is_some())
     {
         ctx.me.die(ctx.world, None);
         return Ok(());

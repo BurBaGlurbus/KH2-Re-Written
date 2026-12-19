@@ -578,33 +578,9 @@ struct Event {
     skipped: bool,
     voices_started: usize,
     autoplay: Option<PathBuf>,
-    /// `--then-room`: the room's arguments (Steam root, manifest, config) when
-    /// a story event ends (FUN_1403a46e0's target, field side).
-    then_room: Option<[PathBuf; 3]>,
-    /// Passed on to the room: an event's change of party.
-    party_notice: Option<PathBuf>,
-    /// A Theater scene: the list's rows, and the scenes left to play.
-    theater: Option<String>,
-    /// `--cutscenes <row>`: a movie the title's Cutscenes screen started;
-    /// the title opens the screen on that row again after it.
-    cutscenes: Option<String>,
-    theater_queue: Option<String>,
-    /// `--then-title <config>`: the title follows (the idle demo, a Theater
-    /// scene), with the launcher's flow or else this config.
-    then_title: Option<String>,
-    /// The ending chain: the events still to play, then the ending screen.
-    ending: bool,
-    ending_queue: Option<String>,
-    /// `--journal`: the Journal completion the ending chain carries.
-    journal: Option<String>,
-    /// Steam root and manifest, for the next scene.
-    source_args: [PathBuf; 2],
-    /// `--resume`: Sora's place for a room that comes back in place after an
-    /// event with no jump (`--story-resume` there).
-    resume: Option<PathBuf>,
-    /// `--then-map <field config>`: the world map starts after the event
-    /// (a jump of kind 4), on the hand-off save.
-    then_map: Option<[PathBuf; 3]>,
+    /// What this event was started with: what follows it (a room, the
+    /// title, the next scene of a chain, the world map) is read from here.
+    given: EventOptions,
     captures: Vec<f32>,
     captures_taken: usize,
     capture_pending: bool,
@@ -645,21 +621,23 @@ const MAX_CATCH_UP: u64 = 2;
 
 impl Event {
     /// The title after this event: the launcher's flow when it has one,
-    /// else the title config this event was given.
-    fn back_to_title(&self, extra: Vec<String>) {
-        if crate::host::handoff_with("Title", &extra) {
+    /// else the title config this event was given; `back` sets where the
+    /// title opens (the Theater's rows, the Cutscenes screen's row).
+    fn back_to_title(&self, back: impl Fn(&mut crate::title::TitleOptions)) {
+        let to = |next: &mut crate::host::Request| {
+            if let crate::host::Request::Title(t) = next {
+                back(t);
+            }
+        };
+        if crate::host::handoff_then("Title", to) {
             return;
         }
-        if let Some(config) = &self.then_title {
-            let [root, manifest] = &self.source_args;
-            let mut args = vec![
-                "title".to_owned(),
-                root.to_string_lossy().into_owned(),
-                manifest.to_string_lossy().into_owned(),
-                config.clone(),
-            ];
-            args.extend(extra);
-            crate::save_files::start_next(args);
+        if let Some(config) = &self.given.then_title {
+            let g = &self.given;
+            let mut title =
+                crate::title::TitleOptions::new(g.root.clone(), g.manifest.clone(), config.clone());
+            back(&mut title);
+            crate::save_files::start_part(crate::host::Request::Title(title));
         }
     }
 }
@@ -2439,273 +2417,324 @@ fn finish(
         for line in event.log.drain(..) {
             println!("{line}");
         }
-        if !window_closed && let Some(room) = &event.then_room {
-            let mut args = vec!["room".to_owned()];
-            args.extend(room.iter().map(|p| p.to_string_lossy().into_owned()));
-            args.push("--load-image".into());
-            args.push(
-                crate::save_files::handoff_path()
-                    .to_string_lossy()
-                    .into_owned(),
+        let g = &event.given;
+        if !window_closed && let Some(config) = &g.then_room {
+            let mut room = crate::test_room::RoomOptions::on_save(
+                [g.root.clone(), g.manifest.clone(), config.clone()],
+                crate::save_files::handoff_path(),
             );
-            if let Some(notice) = &event.party_notice {
-                args.push("--party-notice".into());
-                args.push(notice.to_string_lossy().into_owned());
-            }
-            if event.skipped {
-                args.push("--event-skipped".into());
-            }
-            if let Some(resume) = &event.resume {
-                args.push("--story-resume".into());
-                args.push(resume.to_string_lossy().into_owned());
-            }
-            crate::save_files::start_next(args);
+            room.party_notice = g.party_notice;
+            room.event_skipped = event.skipped;
+            room.story_resume = g.resume;
+            crate::save_files::start_part(crate::host::Request::Room(
+                crate::host::RoomKind::Room,
+                room,
+            ));
         }
-        if !window_closed && let Some(rows) = event.theater.clone() {
+        if !window_closed && let Some(rows) = g.theater {
             // FUN_1403acde0: "Play all" goes on to the next scene unless the
             // player chose Return to Menu; otherwise the title opens the
             // Theater on the same rows.
-            let next = event
-                .theater_queue
-                .as_deref()
-                .filter(|_| !event.skipped)
-                .and_then(|q| {
-                    let mut parts = q.splitn(2, '|');
-                    Some((parts.next()?.to_owned(), parts.next().map(str::to_owned)))
-                });
-            match next {
+            match g.theater_queue.split_first().filter(|_| !event.skipped) {
                 Some((scene, rest)) => {
-                    let [root, manifest] = &event.source_args;
-                    let mut args = vec![
-                        "event".to_owned(),
-                        root.to_string_lossy().into_owned(),
-                        manifest.to_string_lossy().into_owned(),
-                        "--event".into(),
-                        scene,
-                        "--theater".into(),
-                        rows,
-                    ];
-                    if let Some(config) = &event.then_title {
-                        args.push("--then-title".into());
-                        args.push(config.clone());
-                    }
-                    if let Some(rest) = rest {
-                        args.push("--theater-queue".into());
-                        args.push(rest);
-                    }
-                    crate::save_files::start_next(args);
+                    crate::save_files::start_part(crate::host::Request::Event(EventOptions {
+                        event: Some(scene.clone()),
+                        theater: Some(rows),
+                        then_title: g.then_title.clone(),
+                        theater_queue: rest.to_vec(),
+                        ..EventOptions::new(g.root.clone(), g.manifest.clone())
+                    }));
                 }
-                None => {
-                    event.back_to_title(vec!["--theater-resume".to_owned(), rows]);
-                }
+                None => event.back_to_title(|t| t.theater_resume = Some(rows)),
             }
         }
         // A movie from the Cutscenes screen: back to that screen.
-        if !window_closed && let Some(row) = event.cutscenes.clone() {
-            event.back_to_title(vec!["--cutscenes-resume".to_owned(), row]);
+        if !window_closed && let Some(row) = g.cutscenes {
+            event.back_to_title(|t| t.cutscenes_resume = Some(row));
         }
         // The idle demo: back to the title.
         if !window_closed
-            && event.theater.is_none()
-            && event.cutscenes.is_none()
-            && !event.ending
-            && event.then_title.is_some()
+            && g.theater.is_none()
+            && g.cutscenes.is_none()
+            && !g.ending
+            && g.then_title.is_some()
         {
-            event.back_to_title(Vec::new());
+            event.back_to_title(|_| {});
         }
         // The ending chain (eh20 signal 7 → es programs 51, 58, 60, 61):
         // each event in turn, a skip going on as the field's jump would,
         // then menu mode 0x0F (jump kind 5).
-        if !window_closed && event.ending {
-            let [root, manifest] = &event.source_args;
-            let (root, manifest) = (
-                root.to_string_lossy().into_owned(),
-                manifest.to_string_lossy().into_owned(),
-            );
-            let next = event.ending_queue.as_deref().and_then(|q| {
-                let mut parts = q.splitn(2, '|');
-                Some((parts.next()?.to_owned(), parts.next().map(str::to_owned)))
-            });
-            let args = match next {
-                Some((scene, rest)) => {
-                    let mut args = vec![
-                        "event".to_owned(),
-                        root,
-                        manifest,
-                        "--event".into(),
-                        scene,
-                        "--ending".into(),
-                    ];
-                    if let Some(rest) = rest {
-                        args.extend(["--ending-queue".to_owned(), rest]);
-                    }
-                    if let Some(j) = &event.journal {
-                        args.extend(["--journal".to_owned(), j.clone()]);
-                    }
-                    args
-                }
+        if !window_closed && g.ending {
+            let next = match g.ending_queue.split_first() {
+                Some((scene, rest)) => crate::host::Request::Event(EventOptions {
+                    event: Some(scene.clone()),
+                    ending: true,
+                    ending_queue: rest.to_vec(),
+                    journal: g.journal,
+                    ..EventOptions::new(g.root.clone(), g.manifest.clone())
+                }),
                 None => {
-                    let mut args = vec!["ending".to_owned(), root, manifest];
-                    if let Some(j) = &event.journal {
-                        args.extend(["--journal".to_owned(), j.clone()]);
-                    }
                     let handoff = crate::save_files::handoff_path();
-                    if handoff.is_file() {
-                        args.extend([
-                            "--load-image".to_owned(),
-                            handoff.to_string_lossy().into_owned(),
-                        ]);
-                    }
-                    args
+                    crate::host::Request::Ending(crate::ending::EndingOptions {
+                        journal: g.journal.unwrap_or(0),
+                        load_image: handoff.is_file().then_some(handoff),
+                        ..crate::ending::EndingOptions::new(g.root.clone(), g.manifest.clone())
+                    })
                 }
             };
-            crate::save_files::start_next(args);
+            crate::save_files::start_part(next);
         }
-        if !window_closed && let Some([root, manifest, config]) = &event.then_map {
-            crate::save_files::start_next(vec![
-                "wm".into(),
-                root.to_string_lossy().into_owned(),
-                manifest.to_string_lossy().into_owned(),
-                "--field".into(),
-                config.to_string_lossy().into_owned(),
-                "--load-image".into(),
-                crate::save_files::handoff_path()
-                    .to_string_lossy()
-                    .into_owned(),
-            ]);
+        if !window_closed && let Some(config) = &g.then_map {
+            crate::save_files::start_part(crate::host::Request::WorldMap(
+                crate::world_map::WorldMapOptions {
+                    field: Some(config.clone()),
+                    load_image: Some(crate::save_files::handoff_path()),
+                    ..crate::world_map::WorldMapOptions::new(g.root.clone(), g.manifest.clone())
+                },
+            ));
         }
         exit.write(AppExit::Success);
     }
 }
 
 /// Decodes an event for the host (`crate::host`).
-pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
-    if args.len() < 2 {
-        return Err("usage: kh2fm event <Steam-root> <manifest> [--event tt:19:613] [--load-only] [--bg-mask <hex>] [--autoplay <new-capture-dir> [--pause-at <frame>]] [--captures f1,f2,...] [--then-room <config>]".into());
-    }
-    // A mod's made scene (`made`): asked for by name, or in place of the
-    // game's scene it replaces. None: the game's own scene, as before.
-    if let Some(scene) = made::wanted(&args) {
-        return made::prepare(args, scene);
-    }
-    let mut id = load::EventId {
-        world: "tt".into(),
-        area: 19,
-        name: "613".into(),
-        field_bgm: None,
-    };
-    let mut load_only = false;
-    let mut demo = false;
-    let mut theater = None;
-    let mut cutscenes = None;
-    let mut programs: Option<[i16; 3]> = None;
-    let mut field_kept = false;
-    let mut party_save = false;
-    let mut theater_queue = None;
-    let mut ending = false;
-    let mut journal = None;
-    let mut then_title = None;
-    let mut ending_queue = None;
-    let mut then_room = None;
-    let mut party_notice = None;
-    let mut resume = None;
-    let mut then_map = None;
-    let mut bg_mask = u64::MAX;
-    let mut autoplay = None;
-    let mut pause_at = None;
-    let mut captures = vec![
-        10., 100., 200., 300., 400., 520., 600., 700., 760., 900., 1000.,
-    ];
-    let mut options = args[2..].iter();
-    while let Some(option) = options.next() {
-        match option.to_str() {
-            Some("--load-only") => load_only = true,
-            // The title's attract demo (es01 program 56): any button skips.
-            Some("--demo") => demo = true,
-            // A Theater scene: the list's rows to go back to, and the
-            // scenes "Play all" still has to play.
-            Some("--theater") => {
-                theater = options.next().and_then(|v| v.to_str()).map(str::to_owned)
-            }
-            Some("--cutscenes") => {
-                cutscenes = options.next().and_then(|v| v.to_str()).map(str::to_owned)
-            }
-            // A room started the event and handed its save over: the
-            // party, the Drive form and the weapons come from it.
-            Some("--party-save") => party_save = true,
-            // The programs of the room the event plays in (map, btl, evt;
-            // -1: the story table's): its objects stand in the scene.
-            Some("--programs") => {
-                programs = options.next().and_then(|v| v.to_str()).and_then(|v| {
-                    let mut p = v.split(',').map(|n| n.parse::<i16>().ok());
-                    Some([p.next()??, p.next()??, p.next()??])
-                })
-            }
-            // The event plays over the running field (`evtp` flags bit 0
-            // clear): the room keeps its save points too.
-            Some("--field-kept") => field_kept = true,
-            Some("--ending") => ending = true,
-            Some("--journal") => {
-                journal = options.next().and_then(|v| v.to_str()).map(str::to_owned)
-            }
-            Some("--then-title") => {
-                then_title = options.next().and_then(|v| v.to_str()).map(str::to_owned)
-            }
-            Some("--ending-queue") => {
-                ending_queue = options.next().and_then(|v| v.to_str()).map(str::to_owned)
-            }
-            Some("--theater-queue") => {
-                theater_queue = options.next().and_then(|v| v.to_str()).map(str::to_owned)
-            }
-            Some("--autoplay") => autoplay = options.next().cloned(),
-            Some("--then-room") => {
-                let config = options.next().cloned().ok_or("room config absent")?;
-                then_room = Some([args[0].clone(), args[1].clone(), config]);
-            }
-            Some("--party-notice") => {
-                party_notice = options.next().cloned();
-            }
-            Some("--resume") => resume = options.next().cloned(),
-            Some("--then-map") => {
-                let config = options.next().cloned().ok_or("field config absent")?;
-                then_map = Some([args[0].clone(), args[1].clone(), config]);
-            }
-            Some("--pause-at") => {
-                pause_at = Some(
-                    options
-                        .next()
-                        .and_then(|v| v.to_str())
-                        .ok_or("pause frame absent")?
-                        .parse::<f32>()?,
-                );
-            }
-            Some("--bg-mask") => {
-                let value = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .ok_or("bg mask absent")?;
-                bg_mask = u64::from_str_radix(value.trim_start_matches("0x"), 16)?;
-            }
-            Some("--captures") => {
-                captures = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .ok_or("captures absent")?
-                    .split(',')
-                    .map(|v| v.parse::<f32>())
-                    .collect::<Result<_, _>>()?;
-            }
-            Some("--event") => {
-                let spec = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .ok_or("event absent")?;
-                id = load::EventId::parse(spec)?;
-            }
-            _ => return Err("unknown/duplicate event option".into()),
+/// What starts an event (the game's scene, or a mod's made scene) and what
+/// follows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EventOptions {
+    /// The selected source: Steam root and manifest.
+    pub root: PathBuf,
+    pub manifest: PathBuf,
+    /// `--event <world:area:name[:bgm]>` (tt:19:613 when not given), or
+    /// `made:<key>`; read as the event decodes.
+    pub event: Option<String>,
+    /// `--made <key>`: a mod's made scene by name.
+    pub made: Option<String>,
+    /// `--load-only`: decode and stop.
+    pub load_only: bool,
+    /// `--demo`: the title's attract demo (es01 program 56), any button skips.
+    pub demo: bool,
+    /// `--theater`: a Theater scene, and the list's cursors to go back to.
+    pub theater: Option<visual::theater::Cursors>,
+    /// `--theater-queue`: the scenes "Play all" still has to play.
+    pub theater_queue: Vec<String>,
+    /// `--cutscenes <row>`: a movie the title's Cutscenes screen started;
+    /// the title opens the screen on that row again after it.
+    pub cutscenes: Option<usize>,
+    /// `--party-save`: a room started the event and handed its save over:
+    /// the party, the Drive form and the weapons come from it.
+    pub party_save: bool,
+    /// `--programs`: the programs of the room the event plays in (map, btl,
+    /// evt; -1: the story table's): its objects stand in the scene.
+    pub programs: Option<[i16; 3]>,
+    /// `--field-kept`: the event plays over the running field (`evtp`
+    /// flags bit 0 clear): the room keeps its save points too.
+    pub field_kept: bool,
+    /// `--ending`: the ending chain, the events still to play
+    /// (`--ending-queue`), then the ending screen.
+    pub ending: bool,
+    pub ending_queue: Vec<String>,
+    /// `--journal`: the Journal completion the ending chain carries.
+    pub journal: Option<i32>,
+    /// `--then-title <config>`: the title follows (the idle demo, a Theater
+    /// scene), with the launcher's flow or else this config (empty: the
+    /// flow's only).
+    pub then_title: Option<PathBuf>,
+    /// `--then-room <config>`: the room when a story event ends
+    /// (FUN_1403a46e0's target, field side), on the hand-off save.
+    pub then_room: Option<PathBuf>,
+    /// `--then-map <field config>`: the world map starts after the event (a
+    /// jump of kind 4), on the hand-off save.
+    pub then_map: Option<PathBuf>,
+    /// `--party-notice`: passed on to the room, an event's change of party
+    /// (the row before it and its mode).
+    pub party_notice: Option<([u8; 4], i16)>,
+    /// `--resume`: Sora's place for a room that comes back in place after an
+    /// event with no jump (the room's `story_resume`).
+    pub resume: Option<([f32; 3], f32, bool)>,
+    /// `--autoplay <new-capture-dir>`.
+    pub autoplay: Option<PathBuf>,
+    /// `--pause-at <frame>`: the unattended pause.
+    pub pause_at: Option<f32>,
+    /// `--bg-mask <hex>`: the map's background groups shown at the start.
+    pub bg_mask: Option<u64>,
+    /// `--captures f1,f2,...`: the unattended run's capture frames (the
+    /// scene's own list when not given).
+    pub captures: Option<Vec<f32>>,
+}
+
+impl EventOptions {
+    /// An event of this source with nothing else set (tt:19:613).
+    pub fn new(root: PathBuf, manifest: PathBuf) -> Self {
+        Self {
+            root,
+            manifest,
+            event: None,
+            made: None,
+            load_only: false,
+            demo: false,
+            theater: None,
+            theater_queue: Vec::new(),
+            cutscenes: None,
+            party_save: false,
+            programs: None,
+            field_kept: false,
+            ending: false,
+            ending_queue: Vec::new(),
+            journal: None,
+            then_title: None,
+            then_room: None,
+            then_map: None,
+            party_notice: None,
+            resume: None,
+            autoplay: None,
+            pause_at: None,
+            bg_mask: None,
+            captures: None,
         }
     }
-    let source = Arc::new(ProbeSource::bind_session(&args[0], &args[1])?);
+
+    /// `event`'s command line: `<Steam-root> <manifest>` and options.
+    pub fn from_args(args: &[PathBuf]) -> Result<Self, String> {
+        let [root, manifest, flags @ ..] = args else {
+            return Err("usage: kh2fm event <Steam-root> <manifest> [--event tt:19:613] [--load-only] [--bg-mask <hex>] [--autoplay <new-capture-dir> [--pause-at <frame>]] [--captures f1,f2,...] [--then-room <config>]".into());
+        };
+        let mut o = Self::new(root.clone(), manifest.clone());
+        o.add_flags(flags)?;
+        Ok(o)
+    }
+
+    /// The options after the two paths (a later one wins).
+    pub fn add_flags(&mut self, flags: &[PathBuf]) -> Result<(), String> {
+        let text = |v: Option<&PathBuf>, absent: &str| -> Result<String, String> {
+            v.and_then(|v| v.to_str())
+                .map(str::to_owned)
+                .ok_or_else(|| absent.to_owned())
+        };
+        let queue = |v: Option<&PathBuf>| -> Vec<String> {
+            v.and_then(|v| v.to_str())
+                .map(|q| q.split('|').map(str::to_owned).collect())
+                .unwrap_or_default()
+        };
+        let mut options = flags.iter();
+        while let Some(option) = options.next() {
+            match option.to_str() {
+                Some("--load-only") => self.load_only = true,
+                Some("--demo") => self.demo = true,
+                Some("--theater") => {
+                    let rows = text(options.next(), "theater rows absent")?;
+                    self.theater = Some(
+                        crate::theater::parse_cursors(&rows)
+                            .ok_or("--theater wants five numbers")?,
+                    );
+                }
+                Some("--cutscenes") => {
+                    let row = text(options.next(), "cutscenes row absent")?;
+                    self.cutscenes = Some(row.parse().map_err(|_| "--cutscenes wants a row")?);
+                }
+                Some("--party-save") => self.party_save = true,
+                Some("--programs") => {
+                    self.programs = options.next().and_then(|v| v.to_str()).and_then(|v| {
+                        let mut p = v.split(',').map(|n| n.parse::<i16>().ok());
+                        Some([p.next()??, p.next()??, p.next()??])
+                    })
+                }
+                Some("--field-kept") => self.field_kept = true,
+                Some("--ending") => self.ending = true,
+                Some("--journal") => {
+                    let j = text(options.next(), "journal absent")?;
+                    self.journal = Some(j.parse().map_err(|_| "--journal wants a number")?);
+                }
+                Some("--then-title") => {
+                    self.then_title = options.next().filter(|v| v.to_str().is_some()).cloned()
+                }
+                Some("--ending-queue") => self.ending_queue = queue(options.next()),
+                Some("--theater-queue") => self.theater_queue = queue(options.next()),
+                Some("--autoplay") => self.autoplay = options.next().cloned(),
+                Some("--then-room") => {
+                    self.then_room = Some(options.next().cloned().ok_or("room config absent")?)
+                }
+                Some("--party-notice") => {
+                    self.party_notice = options.next().and_then(|v| {
+                        crate::test_room::party_room::parse_notice(&v.to_string_lossy())
+                    })
+                }
+                Some("--resume") => {
+                    self.resume = options.next().and_then(|v| {
+                        crate::test_room::story_events::parse_resume(&v.to_string_lossy())
+                    })
+                }
+                Some("--then-map") => {
+                    self.then_map = Some(options.next().cloned().ok_or("field config absent")?)
+                }
+                Some("--pause-at") => {
+                    let at = text(options.next(), "pause frame absent")?;
+                    self.pause_at = Some(at.parse::<f32>().map_err(|e| e.to_string())?);
+                }
+                Some("--bg-mask") => {
+                    let value = text(options.next(), "bg mask absent")?;
+                    self.bg_mask = Some(
+                        u64::from_str_radix(value.trim_start_matches("0x"), 16)
+                            .map_err(|e| e.to_string())?,
+                    );
+                }
+                Some("--captures") => {
+                    self.captures = Some(
+                        text(options.next(), "captures absent")?
+                            .split(',')
+                            .map(|v| v.parse::<f32>())
+                            .collect::<Result<_, _>>()
+                            .map_err(|e| e.to_string())?,
+                    );
+                }
+                Some("--event") => self.event = Some(text(options.next(), "event absent")?),
+                Some("--made") => self.made = Some(text(options.next(), "made scene absent")?),
+                _ => return Err("unknown/duplicate event option".into()),
+            }
+        }
+        Ok(())
+    }
+
+    /// Unattended (captures): the window stays behind the owner's.
+    pub fn unattended(&self) -> bool {
+        self.autoplay.is_some()
+    }
+}
+
+pub fn prepare(options: EventOptions) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
+    // A mod's made scene (`made`): asked for by name, or in place of the
+    // game's scene it replaces. None: the game's own scene, as before.
+    if let Some(scene) = made::wanted(&options)? {
+        return made::prepare(options, scene);
+    }
+    let id = match &options.event {
+        Some(spec) => load::EventId::parse(spec)?,
+        None => load::EventId {
+            world: "tt".into(),
+            area: 19,
+            name: "613".into(),
+            field_bgm: None,
+        },
+    };
+    let EventOptions {
+        load_only,
+        demo,
+        theater,
+        programs,
+        field_kept,
+        party_save,
+        pause_at,
+        bg_mask,
+        ..
+    } = options;
+    let autoplay = options.autoplay.clone();
+    let bg_mask = bg_mask.unwrap_or(u64::MAX);
+    let captures = options.captures.clone().unwrap_or_else(|| {
+        vec![
+            10., 100., 200., 300., 400., 520., 600., 700., 760., 900., 1000.,
+        ]
+    });
+    let source = Arc::new(ProbeSource::bind_session(&options.root, &options.manifest)?);
     if let Some(dir) = &autoplay {
         source.output_path(&dir.join("event-00.png"))?;
         if !dir.is_dir() || std::fs::read_dir(dir)?.next().is_some() {
@@ -2930,7 +2959,6 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         actors.len()
     );
     let autoplaying = autoplay.is_some();
-    let source_args = [args[0].clone(), args[1].clone()];
     Ok(crate::host::Part::new(
         "Kingdom Hearts II Re:Written (event; rewrite)",
         move |app| {
@@ -2945,18 +2973,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
                 skipped: false,
                 voices_started: 0,
                 autoplay,
-                then_room,
-                resume,
-                then_map,
-                party_notice,
-                theater,
-                cutscenes,
-                theater_queue,
-                ending,
-                ending_queue,
-                journal,
-                then_title,
-                source_args,
+                given: options,
                 captures,
                 captures_taken: 0,
                 capture_pending: false,

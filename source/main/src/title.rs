@@ -273,7 +273,7 @@ struct Session {
     /// The Theater (FUN_1402b9a20), when its files are installed.
     theater: Option<crate::theater::Screen>,
     /// The event part a Theater pick starts.
-    theater_request: Option<Vec<String>>,
+    theater_request: Option<crate::host::Request>,
     /// `--autoplay-theater`.
     theater_plan: bool,
     /// `--autoplay-theater-play`: the plan picks a scene.
@@ -283,9 +283,9 @@ struct Session {
     /// `--autoplay-settings`: captures only, the overlay's script presses.
     settings_plan: bool,
     /// The Steam root and manifest, for the event a pick starts.
-    root_manifest: (String, String),
+    root_manifest: (PathBuf, PathBuf),
     /// This title's config, for the title after an event.
-    title_config: String,
+    title_config: PathBuf,
     /// The source, for a pick's lookups.
     source: Option<std::sync::Arc<ProbeSource>>,
     /// The volumes last given to the mixer (the settings' music and effect
@@ -843,17 +843,12 @@ fn cutscenes_choice(s: &mut Session, c: &mut crate::cutscene_menu::CutscenesMenu
     let Some(t) = s.title.as_mut() else {
         return;
     };
-    s.theater_request = Some(vec![
-        "event".to_owned(),
-        s.root_manifest.0.clone(),
-        s.root_manifest.1.clone(),
-        "--event".to_owned(),
-        video.event.to_owned(),
-        "--cutscenes".to_owned(),
-        row.to_string(),
-        "--then-title".to_owned(),
-        s.title_config.clone(),
-    ]);
+    s.theater_request = Some(crate::host::Request::Event(crate::cutscene::EventOptions {
+        event: Some(video.event.to_owned()),
+        cutscenes: Some(row),
+        then_title: Some(s.title_config.clone()),
+        ..crate::cutscene::EventOptions::new(s.root_manifest.0.clone(), s.root_manifest.1.clone())
+    }));
     // As a Theater pick: 15 frames to black, the BGM to silence.
     t.action = Some(Action::Theater);
     s.handoff = Some(Action::Theater);
@@ -913,22 +908,17 @@ fn theater_frame(s: &mut Session, t: &mut Title, events: &mut Vec<Event>) {
                         .and_then(|src| th.queue(src, chapter, scene).map_err(|e| e.to_string()));
                     match picked {
                         Ok(queue) => {
-                            let mut args = vec![
-                                "event".to_owned(),
-                                s.root_manifest.0.clone(),
-                                s.root_manifest.1.clone(),
-                                "--event".to_owned(),
-                                queue[0].clone(),
-                                "--theater".to_owned(),
-                                crate::theater::cursors_arg(cursors),
-                                "--then-title".to_owned(),
-                                s.title_config.clone(),
-                            ];
-                            if queue.len() > 1 {
-                                args.push("--theater-queue".into());
-                                args.push(queue[1..].join("|"));
-                            }
-                            s.theater_request = Some(args);
+                            use crate::cutscene::EventOptions;
+                            s.theater_request = Some(crate::host::Request::Event(EventOptions {
+                                event: Some(queue[0].clone()),
+                                theater: Some(cursors),
+                                then_title: Some(s.title_config.clone()),
+                                theater_queue: queue[1..].to_vec(),
+                                ..EventOptions::new(
+                                    s.root_manifest.0.clone(),
+                                    s.root_manifest.1.clone(),
+                                )
+                            }));
                             // FUN_1402b9a20 play: fade out 15
                             // frames black, the BGM to silence.
                             events.push(Event::FadeOut(15));
@@ -1622,21 +1612,22 @@ fn finish(
                     && session
                         .theater_request
                         .take()
-                        .is_some_and(crate::save_files::start_next);
+                        .is_some_and(crate::save_files::start_part);
                 // The idle demo (FUN_1402b4590 action 3): es01 program 56
                 // plays event 994, the `lop` movie, then the title again.
                 let demo = a == Action::Demo
                     && !crate::sandbox::on()
-                    && crate::save_files::start_next(vec![
-                        "event".to_owned(),
-                        session.root_manifest.0.clone(),
-                        session.root_manifest.1.clone(),
-                        "--event".to_owned(),
-                        DEMO_EVENT.to_owned(),
-                        "--demo".to_owned(),
-                        "--then-title".to_owned(),
-                        session.title_config.clone(),
-                    ]);
+                    && crate::save_files::start_part(crate::host::Request::Event(
+                        crate::cutscene::EventOptions {
+                            event: Some(DEMO_EVENT.to_owned()),
+                            demo: true,
+                            then_title: Some(session.title_config.clone()),
+                            ..crate::cutscene::EventOptions::new(
+                                session.root_manifest.0.clone(),
+                                session.root_manifest.1.clone(),
+                            )
+                        },
+                    ));
                 if !theater && !demo && !crate::host::handoff(&format!("{a:?}")) {
                     crate::load_timer::trace(&format!("handoff title {a:?}"));
                     println!("kh2fm-handoff {a:?}");
@@ -1685,85 +1676,167 @@ fn launch_file_args() -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
     Ok(args)
 }
 
+/// The unattended run a title plays (`--autoplay` and its kinds).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TitlePlan {
+    /// `--autoplay`: the rows as they come.
+    #[default]
+    Plain,
+    /// `--autoplay-files`: the file menu.
+    Files,
+    /// `--autoplay-savepoint`: the file menu from a save point.
+    SavePoint,
+    /// `--autoplay-settings`: the Game Settings overlay.
+    Settings,
+    /// `--autoplay-look`: the title's look.
+    Look,
+    /// `--autoplay-theater`: the Theater list.
+    Theater,
+    /// `--autoplay-theater-play`: the Theater list, a scene played.
+    TheaterPlay,
+}
+
+/// What starts the title.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TitleOptions {
+    /// Steam root, manifest and title config. None: the private launch file
+    /// (`launch-title.json`), read as the title decodes.
+    pub paths: Option<[PathBuf; 3]>,
+    /// `--log <new.jsonl>`.
+    pub log: Option<PathBuf>,
+    /// `--frames <n>`: the run stops after that many.
+    pub frames: Option<u64>,
+    /// An unattended run and its new, empty capture folder.
+    pub autoplay: Option<(TitlePlan, PathBuf)>,
+    /// `--theater-resume`: back from a Theater scene, its list's cursors.
+    pub theater_resume: Option<visual::theater::Cursors>,
+    /// `--cutscenes-resume`: back from a movie the Cutscenes screen started,
+    /// its row.
+    pub cutscenes_resume: Option<usize>,
+}
+
+impl TitleOptions {
+    /// The title of this source and title config.
+    pub fn new(root: PathBuf, manifest: PathBuf, config: PathBuf) -> Self {
+        Self {
+            paths: Some([root, manifest, config]),
+            ..Self::default()
+        }
+    }
+
+    /// `title`'s command line: `<Steam-root> <manifest> <title-config>`
+    /// and options, or nothing (the launch file).
+    pub fn from_args(args: &[PathBuf]) -> Result<Self, String> {
+        if args.is_empty() {
+            return Ok(Self::default());
+        }
+        let [root, manifest, config, flags @ ..] = args else {
+            return Err("usage: title <Steam-root> <manifest> <title-config> [--log new.jsonl] [--frames N] [--autoplay <new-capture-dir>]".into());
+        };
+        let mut o = Self::new(root.clone(), manifest.clone(), config.clone());
+        o.add_flags(flags)?;
+        Ok(o)
+    }
+
+    /// The options after the three paths; an unknown or repeated one is an
+    /// error.
+    pub fn add_flags(&mut self, flags: &[PathBuf]) -> Result<(), String> {
+        let mut options = flags.iter();
+        while let Some(option) = options.next() {
+            let plan = match option.to_str() {
+                Some("--autoplay") => Some(TitlePlan::Plain),
+                Some("--autoplay-savepoint") => Some(TitlePlan::SavePoint),
+                Some("--autoplay-settings") => Some(TitlePlan::Settings),
+                Some("--autoplay-look") => Some(TitlePlan::Look),
+                Some("--autoplay-theater-play") => Some(TitlePlan::TheaterPlay),
+                Some("--autoplay-theater") => Some(TitlePlan::Theater),
+                Some("--autoplay-files") => Some(TitlePlan::Files),
+                _ => None,
+            };
+            match option.to_str() {
+                Some(_) if plan.is_some() && self.autoplay.is_none() => {
+                    // (A plan with no folder after it is no plan, as before.)
+                    self.autoplay = plan.zip(options.next().cloned());
+                }
+                Some("--log") if self.log.is_none() => self.log = options.next().cloned(),
+                Some("--frames") if self.frames.is_none() => {
+                    self.frames = Some(
+                        options
+                            .next()
+                            .and_then(|v| v.to_str())
+                            .ok_or("frame limit absent")?
+                            .parse::<u64>()
+                            .map_err(|e| e.to_string())?,
+                    )
+                }
+                Some("--theater-resume") => {
+                    self.theater_resume = options
+                        .next()
+                        .and_then(|v| v.to_str())
+                        .and_then(crate::theater::parse_cursors);
+                }
+                // Back from a movie the Cutscenes screen started: its row.
+                Some("--cutscenes-resume") => {
+                    self.cutscenes_resume = options
+                        .next()
+                        .and_then(|v| v.to_str())
+                        .and_then(|v| v.parse::<usize>().ok());
+                }
+                _ => return Err("unknown/duplicate title option".into()),
+            }
+        }
+        Ok(())
+    }
+
+    /// Unattended (captures): the window stays behind the owner's.
+    pub fn unattended(&self) -> bool {
+        self.autoplay.is_some()
+    }
+
+    /// With no paths, the launch file's (its options under any given here).
+    fn or_launch_file(self) -> Result<Self, Box<dyn std::error::Error>> {
+        if self.paths.is_some() {
+            return Ok(self);
+        }
+        let file = Self::from_args(&launch_file_args()?)?;
+        Ok(Self {
+            paths: file.paths,
+            log: self.log.or(file.log),
+            frames: self.frames.or(file.frames),
+            autoplay: self.autoplay.or(file.autoplay),
+            theater_resume: self.theater_resume.or(file.theater_resume),
+            cutscenes_resume: self.cutscenes_resume.or(file.cutscenes_resume),
+        })
+    }
+}
+
 /// Decodes the title for the host (`crate::host`), which shows the loading
 /// screen meanwhile.
-pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
+pub fn prepare(options: TitleOptions) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
     // A New Game left the sandbox (`crate::sandbox::disable`); the title
     // the story returns to is the sandbox's again, and story mode waits
     // for the next New Game.
     crate::sandbox::restore();
     crate::story::disable();
-    if args.is_empty() {
-        args = launch_file_args()?;
-    }
-    if args.len() < 3 {
-        return Err("usage: title <Steam-root> <manifest> <title-config> [--log new.jsonl] [--frames N] [--autoplay <new-capture-dir>]".into());
-    }
-    let (mut log_path, mut limit, mut autoplay) = (None, None, None);
-    let mut files_plan = false;
-    let mut savepoint_plan = false;
-    let mut theater_resume = None;
-    let mut cutscenes_resume = None;
-    let mut theater_plan = false;
-    let mut theater_play = false;
-    let mut look_plan = false;
-    let mut settings_plan = false;
-    let mut options = args[3..].iter();
-    while let Some(option) = options.next() {
-        match option.to_str() {
-            Some("--log") if log_path.is_none() => log_path = options.next().cloned(),
-            Some("--frames") if limit.is_none() => {
-                limit = Some(
-                    options
-                        .next()
-                        .and_then(|v| v.to_str())
-                        .ok_or("frame limit absent")?
-                        .parse::<u64>()?,
-                )
-            }
-            Some("--autoplay") if autoplay.is_none() => autoplay = options.next().cloned(),
-            Some("--autoplay-savepoint") if autoplay.is_none() => {
-                files_plan = true;
-                savepoint_plan = true;
-                autoplay = options.next().cloned();
-            }
-            Some("--theater-resume") => {
-                theater_resume = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .and_then(crate::theater::parse_cursors);
-            }
-            // Back from a movie the Cutscenes screen started: its row.
-            Some("--cutscenes-resume") => {
-                cutscenes_resume = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .and_then(|v| v.parse::<usize>().ok());
-            }
-            Some("--autoplay-settings") if autoplay.is_none() => {
-                settings_plan = true;
-                autoplay = options.next().cloned();
-            }
-            Some("--autoplay-look") if autoplay.is_none() => {
-                look_plan = true;
-                autoplay = options.next().cloned();
-            }
-            Some("--autoplay-theater-play") if autoplay.is_none() => {
-                theater_plan = true;
-                theater_play = true;
-                autoplay = options.next().cloned();
-            }
-            Some("--autoplay-theater") if autoplay.is_none() => {
-                theater_plan = true;
-                autoplay = options.next().cloned();
-            }
-            Some("--autoplay-files") if autoplay.is_none() => {
-                files_plan = true;
-                autoplay = options.next().cloned();
-            }
-            _ => return Err("unknown/duplicate title option".into()),
-        }
-    }
+    let TitleOptions {
+        paths,
+        log: log_path,
+        frames: limit,
+        autoplay,
+        theater_resume,
+        cutscenes_resume,
+    } = options.or_launch_file()?;
+    let Some(args) = paths else {
+        return Err("the title's launch file names no paths".into());
+    };
+    let plan = autoplay.as_ref().map(|(plan, _)| *plan);
+    let files_plan = matches!(plan, Some(TitlePlan::Files | TitlePlan::SavePoint));
+    let savepoint_plan = plan == Some(TitlePlan::SavePoint);
+    let theater_plan = matches!(plan, Some(TitlePlan::Theater | TitlePlan::TheaterPlay));
+    let theater_play = plan == Some(TitlePlan::TheaterPlay);
+    let look_plan = plan == Some(TitlePlan::Look);
+    let settings_plan = plan == Some(TitlePlan::Settings);
+    let autoplay = autoplay.map(|(_, dir)| dir);
     let source = std::sync::Arc::new(ProbeSource::bind_session(&args[0], &args[1])?);
     let log_path = match log_path {
         Some(path) => {
@@ -1966,11 +2039,8 @@ pub fn prepare(mut args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std:
         theater_play,
         look_plan,
         settings_plan,
-        root_manifest: (
-            args[0].to_string_lossy().into_owned(),
-            args[1].to_string_lossy().into_owned(),
-        ),
-        title_config: args[2].to_string_lossy().into_owned(),
+        root_manifest: (args[0].clone(), args[1].clone()),
+        title_config: args[2].clone(),
         source: Some(source.clone()),
         gains: None,
         importing: None,

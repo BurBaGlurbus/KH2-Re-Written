@@ -422,18 +422,21 @@ fn jump(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fa
 /// Grandstander ball (F_TT020) struck: the velocity is `dir.xz` normalised
 /// times `speed` with `up` upward, then action 0x24 `Ts::ACTION_TT_BALL_BLOW`
 /// (FUN_14053adc0, built on `YS::ACTION_JUMP`) starts motion 3
-/// (FUN_14053b4d0). [I] The jump's arc stands for that action's own frame
-/// (FUN_14053adf0) with the apex `up² / 2G`; the runtime factors it reads
-/// (DAT_142ae5760 +0x18 / +0x20) and its wall bounce (0.8, at most 5° a
-/// frame) are not built.
+/// (FUN_14053b4d0). The action is entered at once (FUN_1403b4da0(obj,
+/// 0x24)), not at a take-off frame event: the ball's script starts motion
+/// 211 right after, which a jump armed for take-off never left the ground
+/// from, so the ball never landed (LAND, 154) and Grandstander's count
+/// never ran down. Its frame is the blow's ([`Sysobj::ball_blow_now`]).
 fn tt_ball_blow(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<(), Fault> {
     let id = ctx.sys_of_ai(m, args[0].value)?;
     let d = read_sanitized(ctx, m, args[1].value)?;
     let (up, speed) = (args[2].as_float(), args[3].as_float());
-    let height = up * up / (2. * player::actor_physics::G);
+    // FUN_140142080: a zero length leaves the vector as it is.
+    let len = d[0].hypot(d[2]);
+    let k = if len != 0. { speed / len } else { speed };
     let env = ctx.env;
     let obj = ctx.object(id)?;
-    obj.sys.launch_jump([d[0], 0., -d[2]], height, speed);
+    obj.sys.ball_blow_now([d[0] * k, up, -d[2] * k]);
     obj.sys.motion_start(3, 0., env.clips(obj.sys.model));
     Ok(())
 }

@@ -339,18 +339,8 @@ impl Screen {
     }
 }
 
-/// `--theater-resume` text: chapter cursor, top, scene cursor, top, list.
-pub fn cursors_arg(c: visual::theater::Cursors) -> String {
-    format!(
-        "{},{},{},{},{}",
-        c.chapter.0,
-        c.chapter.1,
-        c.scene.0,
-        c.scene.1,
-        u8::from(c.in_scenes)
-    )
-}
-
+/// `--theater` / `--theater-resume` text on a command line: chapter
+/// cursor, top, scene cursor, top, list.
 pub fn parse_cursors(v: &str) -> Option<visual::theater::Cursors> {
     let n: Vec<usize> = v
         .split(',')

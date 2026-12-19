@@ -354,8 +354,15 @@ impl Object {
     /// FUN_1403d3ba0: a cure heals; otherwise the kill veto (vt+0xa8,
     /// FUN_1403d35f0) leaves the pool one above its floor, a pattern-15
     /// object takes at most 1 from a hit with a normal reaction by anyone
-    /// but the leader, and the HP change (FUN_1403d2eb0) runs.
+    /// but the leader, and the HP change (FUN_1403d2eb0) runs. An object
+    /// whose script bound no battle sheet has no HP record (+0x5c0 is set
+    /// only by FUN_140411350 and FUN_1404112b0, `btlobj_set_sheet` and its
+    /// copy) and takes nothing: Twilight Town's cargo cart and Struggle
+    /// ball are pushed by hits forever.
     fn apply_damage(&mut self, world: &mut World, env: &dyn Env, hit: &Hit<'_>) -> i32 {
+        if self.sys.sheet == 0 {
+            return 0;
+        }
         let pool = usize::from(hit.pool);
         let Some(p) = self.sys.pool(pool) else {
             return 0;

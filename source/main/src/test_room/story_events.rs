@@ -23,7 +23,7 @@
 use super::camp_menu::CampRes;
 use super::room_area::{AreaRes, Transition, start_area_job_with};
 use super::room_state::Game;
-use super::{Stage, game_save, party_room};
+use super::{Stage, game_save};
 use crate::area::{Fired, SignalJump};
 use bevy::prelude::*;
 use save::slots::field;
@@ -90,6 +90,11 @@ pub const EVENT_END: i32 = 0x4c;
 
 /// `--story-resume x,y,z,yaw[,end]` (scene coordinates and yaw; `end` 1 when
 /// the event held the field and its end raises 0x4c, the default).
+/// `--story-resume`'s text for a place (`parse_resume` reads it back).
+pub fn resume_arg(([x, y, z], yaw, end): ([f32; 3], f32, bool)) -> String {
+    format!("{x},{y},{z},{yaw},{}", u8::from(end))
+}
+
 pub fn parse_resume(v: &str) -> Option<([f32; 3], f32, bool)> {
     let n: Vec<f32> = v
         .split(',')
@@ -622,14 +627,7 @@ fn run_entry(
         }
         let p = game.sora.player.position;
         let held = entry.event.is_some_and(|(_, mode)| takes_field(mode));
-        let resume = format!(
-            "{},{},{},{},{}",
-            p[0],
-            p[1],
-            p[2],
-            game.sora.player.yaw,
-            u8::from(held)
-        );
+        let resume = (p, game.sora.player.yaw, held);
         start_event(
             game,
             camp,
@@ -775,48 +773,35 @@ pub(super) fn leave_mode(
     let args = game.save.args.clone();
     let unattended = game.unattended.autoplay.is_some() && !crate::save_files::chain_test();
     let (root, manifest) = match (args.first(), args.get(1)) {
-        (Some(r), Some(m)) => (
-            r.to_string_lossy().into_owned(),
-            m.to_string_lossy().into_owned(),
-        ),
-        _ => (String::new(), String::new()),
+        (Some(r), Some(m)) => (r.clone(), m.clone()),
+        _ => (std::path::PathBuf::new(), std::path::PathBuf::new()),
     };
+    use crate::cutscene::EventOptions;
+    use crate::host::Request;
     let started = match (&jump, &event) {
-        _ if unattended || root.is_empty() => false,
+        _ if unattended || root.as_os_str().is_empty() => false,
         (SignalJump::Ending, Some(ev)) => {
             crate::save_files::write_handoff(&image).is_ok()
-                && crate::save_files::start_next(vec![
-                    "event".into(),
-                    root,
-                    manifest,
-                    "--event".into(),
-                    with_field_track(ev, a),
-                    "--party-save".into(),
-                    "--ending".into(),
-                ])
+                && crate::save_files::start_part(Request::Event(EventOptions {
+                    event: Some(with_field_track(ev, a)),
+                    party_save: true,
+                    ending: true,
+                    ..EventOptions::new(root, manifest)
+                }))
         }
         (SignalJump::Ending, None) => {
             crate::save_files::write_handoff(&image).is_ok()
-                && crate::save_files::start_next(vec![
-                    "ending".into(),
-                    root,
-                    manifest,
-                    "--load-image".into(),
-                    crate::save_files::handoff_path()
-                        .to_string_lossy()
-                        .into_owned(),
-                ])
+                && crate::save_files::start_part(Request::Ending(crate::ending::EndingOptions {
+                    load_image: Some(crate::save_files::handoff_path()),
+                    ..crate::ending::EndingOptions::new(root, manifest)
+                }))
         }
         // [I] An event before kind 6 plays, then the title.
-        (_, Some(ev)) => crate::save_files::start_next(vec![
-            "event".into(),
-            root,
-            manifest,
-            "--event".into(),
-            with_field_track(ev, a),
-            "--then-title".into(),
-            String::new(),
-        ]),
+        (_, Some(ev)) => crate::save_files::start_part(Request::Event(EventOptions {
+            event: Some(with_field_track(ev, a)),
+            then_title: Some(std::path::PathBuf::new()),
+            ..EventOptions::new(root, manifest)
+        })),
         (_, None) => {
             game.screen_state.screen_fade.fade_out(15, false);
             crate::host::handoff("Title")
@@ -929,7 +914,7 @@ fn start_event(
     (world, number, entrance): (u8, u8, u8),
     programs: [i16; 3],
     notice: Option<([u8; 4], i16)>,
-    resume: Option<String>,
+    resume: Option<([f32; 3], f32, bool)>,
     then_map: bool,
     // The event plays over the running field (`takes_field` false): the
     // room's save points stay in it (`--field-kept`).
@@ -950,7 +935,7 @@ fn start_event(
                     let journal = c.journal_source.as_ref().map_or(0, |j| {
                         super::journal_data(c, j, 1, i32::from(world), false).completion()
                     });
-                    crate::save_files::start_next(crate::ending::chain_args(
+                    crate::save_files::start_part(crate::ending::chain_request(
                         root, manifest, event, &image, &stock, journal,
                     ))
                 }
@@ -1006,49 +991,20 @@ fn start_event(
     let started = (game.unattended.autoplay.is_none() || crate::save_files::chain_test())
         && crate::save_files::write_handoff(&image).is_ok()
         && match (args.first(), args.get(1), &config) {
-            (Some(root), Some(manifest), Some(config)) => crate::save_files::start_next(
-                vec![
-                    "event".into(),
-                    root.to_string_lossy().into_owned(),
-                    manifest.to_string_lossy().into_owned(),
-                    "--event".into(),
-                    with_field_track(event, a),
-                    "--party-save".into(),
-                ]
-                .into_iter()
-                .chain(
-                    event_programs(event, a, (world, number), programs)
-                        .into_iter()
-                        .flat_map(|p| {
-                            [
-                                "--programs".to_owned(),
-                                format!("{},{},{}", p[0], p[1], p[2]),
-                            ]
-                        }),
-                )
-                .chain(kept.then(|| "--field-kept".to_owned()))
-                .chain([
-                    if then_map {
-                        "--then-map"
-                    } else {
-                        "--then-room"
-                    }
-                    .into(),
-                    config.to_string_lossy().into_owned(),
-                ])
-                .chain(notice.into_iter().flat_map(|(old, mode)| {
-                    [
-                        "--party-notice".to_owned(),
-                        party_room::notice_arg(old, mode),
-                    ]
+            (Some(root), Some(manifest), Some(config)) => {
+                use crate::cutscene::EventOptions;
+                crate::save_files::start_part(crate::host::Request::Event(EventOptions {
+                    event: Some(with_field_track(event, a)),
+                    party_save: true,
+                    programs: event_programs(event, a, (world, number), programs),
+                    field_kept: kept,
+                    then_map: then_map.then(|| config.clone()),
+                    then_room: (!then_map).then(|| config.clone()),
+                    party_notice: notice,
+                    resume,
+                    ..EventOptions::new(root.clone(), manifest.clone())
                 }))
-                .chain(
-                    resume
-                        .iter()
-                        .flat_map(|r| ["--resume".to_owned(), r.clone()]),
-                )
-                .collect::<Vec<_>>(),
-            ),
+            }
             _ => false,
         };
     if started {
@@ -1058,6 +1014,6 @@ fn start_event(
     game.event(
         serde_json::json!({"event":"story_event","tick":tick,"name":event,
         "world":world,"area":number,"entrance":entrance,"programs":programs,"started":started,
-        "resume":resume,"then_map":then_map}),
+        "resume":resume.map(resume_arg),"then_map":then_map}),
     );
 }

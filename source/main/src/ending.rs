@@ -134,27 +134,138 @@ pub fn chain(
     out
 }
 
-/// The event part's arguments for the chain after `first` (eh_event_140).
-pub fn chain_args(
+/// The event part that starts the chain after `first` (eh_event_140).
+pub fn chain_request(
     root: &std::path::Path,
     manifest: &std::path::Path,
     first: &str,
     image: &save::data::SaveData,
     stock: &std::collections::BTreeMap<u16, u8>,
     journal: i32,
-) -> Vec<String> {
-    vec![
-        "event".to_owned(),
-        root.to_string_lossy().into_owned(),
-        manifest.to_string_lossy().into_owned(),
-        "--event".to_owned(),
-        first.to_owned(),
-        "--ending".to_owned(),
-        "--ending-queue".to_owned(),
-        chain(image, stock, journal).join("|"),
-        "--journal".to_owned(),
-        journal.to_string(),
-    ]
+) -> crate::host::Request {
+    crate::host::Request::Event(crate::cutscene::EventOptions {
+        event: Some(first.to_owned()),
+        ending: true,
+        ending_queue: chain(image, stock, journal)
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+        journal: Some(journal),
+        ..crate::cutscene::EventOptions::new(root.to_path_buf(), manifest.to_path_buf())
+    })
+}
+
+/// What starts the ending screen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndingOptions {
+    /// The selected source: Steam root and manifest.
+    pub root: PathBuf,
+    pub manifest: PathBuf,
+    /// `--load-image <save>`: the game as it ended (a blank save without).
+    pub load_image: Option<PathBuf>,
+    /// `--journal <percent>`: Jiminy's Journal completion, worked out where
+    /// the chain started (the room holds the Journal's tables).
+    pub journal: i32,
+    /// `--then-title <config>`: the title's config when no hand-over flow
+    /// is set (a part started directly).
+    pub then_title: Option<PathBuf>,
+    /// `--autoplay <tick>`: scripted presses from that tick, of
+    /// `--autoplay-keys` (pad bits; decide when none is named).
+    pub autoplay: Option<u32>,
+    pub autoplay_keys: Vec<u64>,
+    /// `--capture <new png> [--at <tick>]`: pictures for unattended checks
+    /// (tick 600 unless `--at` follows).
+    pub captures: Vec<(u32, PathBuf)>,
+    /// `--quit-at <tick>`: end the run there (unattended checks).
+    pub quit_at: Option<u32>,
+}
+
+impl EndingOptions {
+    /// The ending of this source with nothing else set.
+    pub fn new(root: PathBuf, manifest: PathBuf) -> Self {
+        Self {
+            root,
+            manifest,
+            load_image: None,
+            journal: 0,
+            then_title: None,
+            autoplay: None,
+            autoplay_keys: Vec::new(),
+            captures: Vec::new(),
+            quit_at: None,
+        }
+    }
+
+    /// `ending`'s command line: `<Steam-root> <manifest>` and options.
+    pub fn from_args(args: &[PathBuf]) -> Result<Self, String> {
+        let [root, manifest, flags @ ..] = args else {
+            return Err("usage: kh2fm ending <Steam-root> <manifest> [--load-image <save>] [--autoplay <ticks>]".into());
+        };
+        let mut o = Self::new(root.clone(), manifest.clone());
+        o.add_flags(flags)?;
+        Ok(o)
+    }
+
+    /// The options after the two paths.
+    pub fn add_flags(&mut self, flags: &[PathBuf]) -> Result<(), String> {
+        let mut options = flags.iter();
+        let number = |o: Option<&PathBuf>| -> Result<u32, String> {
+            o.and_then(|v| v.to_str())
+                .and_then(|v| v.parse().ok())
+                .ok_or_else(|| "an ending option needs a number".into())
+        };
+        while let Some(o) = options.next() {
+            match o.to_str() {
+                Some("--load-image") => self.load_image = options.next().cloned(),
+                // The picture is taken at tick 600 unless `--at` follows.
+                Some("--capture") => {
+                    let path = options.next().cloned().ok_or("--capture needs a path")?;
+                    self.captures.push((600, path));
+                }
+                Some("--at") => {
+                    let at = number(options.next())?;
+                    self.captures.last_mut().ok_or("--at follows --capture")?.0 = at;
+                }
+                Some("--quit-at") => self.quit_at = Some(number(options.next())?),
+                Some("--journal") => self.journal = number(options.next())? as i32,
+                Some("--then-title") => {
+                    self.then_title = Some(
+                        options
+                            .next()
+                            .filter(|v| v.to_str().is_some())
+                            .cloned()
+                            .ok_or("--then-title needs a title config")?,
+                    )
+                }
+                Some("--autoplay") => self.autoplay = Some(number(options.next())?),
+                Some("--autoplay-keys") => {
+                    let list = options
+                        .next()
+                        .and_then(|v| v.to_str())
+                        .ok_or("--autoplay-keys needs a list")?;
+                    for k in list.split(',') {
+                        self.autoplay_keys.push(match k {
+                            "decide" => DECIDE,
+                            "back" => CANCEL,
+                            "left" => LEFT,
+                            "right" => RIGHT,
+                            "up" => UP,
+                            "down" => DOWN,
+                            "none" => 0,
+                            _ => return Err("unknown autoplay key".into()),
+                        });
+                    }
+                }
+                _ => return Err("unknown ending option".into()),
+            }
+        }
+        Ok(())
+    }
+
+    /// Unattended (scripted presses): the window stays behind the owner's.
+    pub fn unattended(&self) -> bool {
+        self.autoplay.is_some() || !self.autoplay_keys.is_empty()
+    }
 }
 
 /// The report's sys.bar ids (| 0x8000 in the exe; FUN_1403ad9a0 masks it).
@@ -302,10 +413,10 @@ struct Ending {
     /// The logical pad (FUN_14039b780): presses and the menu's repeat.
     pad: visual::controller::Pad,
     /// Steam root and manifest, for the title.
-    source_args: [String; 2],
+    source_args: [PathBuf; 2],
     /// `--then-title <config>`: the title's config when no hand-over flow
     /// is set (a part started directly).
-    then_title: Option<String>,
+    then_title: Option<PathBuf>,
     autoplay: Option<Autoplay>,
     /// `--capture <new png> [--at <tick>]`: pictures for unattended checks.
     captures: Vec<(u32, PathBuf)>,
@@ -411,12 +522,9 @@ fn to_title(e: &Ending) {
     }
     if let Some(config) = &e.then_title {
         let [root, manifest] = &e.source_args;
-        crate::save_files::start_next(vec![
-            "title".to_owned(),
-            root.clone(),
-            manifest.clone(),
-            config.clone(),
-        ]);
+        crate::save_files::start_part(crate::host::Request::Title(
+            crate::title::TitleOptions::new(root.clone(), manifest.clone(), config.clone()),
+        ));
         return;
     }
     crate::load_timer::trace("handoff ending Title");
@@ -1140,78 +1248,20 @@ fn locate(library: &Library, name: &str) -> Result<(&'static str, usize, [u8; 16
 /// for unattended checks `[--autoplay <tick> [--autoplay-keys
 /// decide,back,left,right,up,down,none]]
 /// [--capture <png> [--at <tick>]]... [--quit-at <tick>]`.
-pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
-    if args.len() < 2 {
-        return Err("usage: kh2fm ending <Steam-root> <manifest> [--load-image <save>] [--autoplay <ticks>]".into());
-    }
-    let mut image_path = None;
-    let mut autoplay: Option<Autoplay> = None;
-    let mut keys = Vec::new();
-    let mut captures: Vec<(u32, PathBuf)> = Vec::new();
-    let mut quit_at = None;
-    let mut journal = 0i32;
-    let mut then_title = None;
-    let mut options = args[2..].iter();
-    let number = |o: Option<&PathBuf>| -> Result<u32, Box<dyn std::error::Error>> {
-        o.and_then(|v| v.to_str())
-            .and_then(|v| v.parse().ok())
-            .ok_or_else(|| "an ending option needs a number".into())
-    };
-    while let Some(o) = options.next() {
-        match o.to_str() {
-            Some("--load-image") => image_path = options.next().cloned(),
-            // The picture is taken at tick 600 unless `--at` follows.
-            Some("--capture") => {
-                let path = options.next().cloned().ok_or("--capture needs a path")?;
-                captures.push((600, path));
-            }
-            Some("--at") => {
-                let at = number(options.next())?;
-                captures.last_mut().ok_or("--at follows --capture")?.0 = at;
-            }
-            Some("--quit-at") => quit_at = Some(number(options.next())?),
-            // Jiminy's Journal completion, worked out where the chain
-            // started (the room holds the Journal's tables).
-            Some("--journal") => journal = number(options.next())? as i32,
-            Some("--then-title") => {
-                then_title = Some(
-                    options
-                        .next()
-                        .and_then(|v| v.to_str())
-                        .ok_or("--then-title needs a title config")?
-                        .to_owned(),
-                )
-            }
-            Some("--autoplay") => {
-                autoplay = Some(Autoplay {
-                    start: number(options.next())?,
-                    keys: Vec::new(),
-                })
-            }
-            Some("--autoplay-keys") => {
-                let list = options
-                    .next()
-                    .and_then(|v| v.to_str())
-                    .ok_or("--autoplay-keys needs a list")?;
-                for k in list.split(',') {
-                    keys.push(match k {
-                        "decide" => DECIDE,
-                        "back" => CANCEL,
-                        "left" => LEFT,
-                        "right" => RIGHT,
-                        "up" => UP,
-                        "down" => DOWN,
-                        "none" => 0,
-                        _ => return Err("unknown autoplay key".into()),
-                    });
-                }
-            }
-            _ => return Err("unknown ending option".into()),
-        }
-    }
-    if let Some(a) = autoplay.as_mut() {
-        a.keys = keys;
-    }
+pub fn prepare(options: EndingOptions) -> Result<crate::host::Part, Box<dyn std::error::Error>> {
+    let EndingOptions {
+        root,
+        manifest,
+        load_image: image_path,
+        journal,
+        then_title,
+        autoplay,
+        autoplay_keys: keys,
+        captures,
+        quit_at,
+    } = options;
+    let autoplay = autoplay.map(|start| Autoplay { start, keys });
+    let args = [root, manifest];
     let source = ProbeSource::bind_session(&args[0], &args[1])?;
     source.verify_session()?;
     let mut image = match image_path {
@@ -1338,10 +1388,7 @@ pub fn prepare(args: Vec<PathBuf>) -> Result<crate::host::Part, Box<dyn std::err
         wipe,
         saved: false,
         pad: visual::controller::Pad::default(),
-        source_args: [
-            args[0].to_string_lossy().into_owned(),
-            args[1].to_string_lossy().into_owned(),
-        ],
+        source_args: args,
         then_title,
         autoplay,
         captures,

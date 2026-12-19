@@ -76,7 +76,7 @@ use cursor_lock::{
 mod gummi_run;
 use gummi_run::gummi_tick;
 mod launch;
-pub use launch::{main, prepare};
+pub use launch::{WorldMapOptions, main, prepare};
 mod loading;
 use loading::{
     Loaded, MotionMap, ObjectRead, RangeMap, TriggerMap, blend, map_body, read_model, read_object,
@@ -341,9 +341,9 @@ struct WorldMap {
     /// The result's prize hand-out (FUN_140239580's end) and its item
     /// window.
     gummi_handout: gummi_run::Handout,
-    /// The install, the manifest and this map's other arguments, which a
-    /// flight hands back.
-    launch: (PathBuf, PathBuf, Vec<String>),
+    /// This map's options as a flight or the Gummi menu hands them back
+    /// (`WorldMapOptions::handed_back`).
+    launch: WorldMapOptions,
     /// The landing's target once a world point is decided.
     jump: Option<world_state::Target>,
     /// 03system 'cmd': each command's execute id (FUN_1403b68b0).

@@ -906,8 +906,22 @@ pub fn tick(
                 0 => s.radius,
                 d => s.radius.min(f32::from(d)),
             });
-        let at = centre + out * reach * 0.6;
-        let floor = player::World::floor(&game.world, at.x, at.z, at.y + 30.).unwrap_or(at.y);
+        let floor_at = |p: Vec3| player::World::floor(&game.world, p.x, p.z, p.y + 30.);
+        let mut at = centre + out * reach * 0.6;
+        // No floor that way (a poster on a wall faces the street, its
+        // object's centre is behind it): the side of the centre that has one.
+        if floor_at(at).is_none()
+            && let Some(d) = (0..16)
+                .map(|k| {
+                    let a = k as f32 * std::f32::consts::TAU / 16.;
+                    Vec3::new(a.sin(), 0., a.cos())
+                })
+                .find(|&d| floor_at(centre + d * reach * 0.6).is_some())
+        {
+            out = d;
+            at = centre + d * reach * 0.6;
+        }
+        let floor = floor_at(at).unwrap_or(at.y);
         state.aid_home.get_or_insert(game.sora.player.position);
         game.sora.player.position = [at.x, floor, at.z];
         game.sora.player.yaw = (-out.x).atan2(-out.z);
@@ -960,8 +974,24 @@ pub fn tick(
         alike.sort_by_key(|a| a.id);
         if let Some(next) = alike.iter().find(|a| a.id > last).or(alike.first()) {
             RC_ROTATE_LAST.store(next.id, std::sync::atomic::Ordering::Relaxed);
-            let at = next.position + Vec3::new(120., 0., 0.);
-            let floor = player::World::floor(&game.world, at.x, at.z, at.y + 30.).unwrap_or(at.y);
+            // 120 to the side that has a floor (+x first): a poster's object
+            // stands in its wall, some lower than the street beside it, so
+            // the floor is looked for from a little above, then higher.
+            let around = (0..16).map(|k| {
+                let a = std::f32::consts::FRAC_PI_2 + k as f32 * std::f32::consts::TAU / 16.;
+                next.position + Vec3::new(a.sin(), 0., a.cos()) * 120.
+            });
+            let (at, floor) = [30., 200., 400., 600.]
+                .into_iter()
+                .find_map(|up| {
+                    around.clone().find_map(|p| {
+                        player::World::floor(&game.world, p.x, p.z, p.y + up).map(|y| (p, y))
+                    })
+                })
+                .unwrap_or_else(|| {
+                    let p = next.position + Vec3::new(120., 0., 0.);
+                    (p, p.y)
+                });
             game.sora.player.position = [at.x, floor, at.z];
         }
     }

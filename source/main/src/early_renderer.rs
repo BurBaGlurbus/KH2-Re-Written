@@ -158,15 +158,12 @@ fn backends_of(api: u8) -> Option<Backends> {
 /// folder; `KH2RW_SETTINGS_FILE` first): its Graphics API, window size and
 /// Screen Mode. Unattended runs keep the defaults (None) unless that
 /// variable names a file.
-pub fn saved_settings(program: &str, args: &[PathBuf], unattended: bool) -> Option<Settings> {
+pub fn saved_settings(program: &str, config: Option<&Path>, unattended: bool) -> Option<Settings> {
     let file = std::env::var_os("KH2RW_SETTINGS_FILE")
         .map(PathBuf::from)
         .or_else(|| {
             (!unattended).then(|| {
-                let config = (program != "launcher")
-                    .then(|| args.get(2))
-                    .flatten()
-                    .filter(|a| !a.to_string_lossy().starts_with("--"));
+                let config = config.filter(|_| program != "launcher");
                 config
                     .map(|c| c.parent().unwrap_or(Path::new(".")).to_path_buf())
                     .unwrap_or_else(crate::launcher::install::data_dir)

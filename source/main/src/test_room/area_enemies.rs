@@ -879,9 +879,9 @@ pub fn tick(
             }
         }
     }
-    // `KH2RW_TOUR_CHASE=<model>:<distance>:<every>[:<until>]` [Tour aid]: an
+    // `KH2RW_TOUR_CHASE=<model>:<distance>:<every>[:<until>[:<x>,<z>|downhill]]` [Tour aid]: an
     // animal that runs from the player. Every `every` ticks, before tick
-    // `until`, Sora stands `distance` units from the first actor of that
+    // `until`, Sora stands `distance` units from the nearest actor of that
     // model, on his side of it, as a player who chases it (F_TT110 offers its command within 300,
     // TT12_WORK_BOX). Not while he is in the air, rides it (a captured
     // motion) or is hurt: he jumps on, and when it throws him off he runs
@@ -899,22 +899,61 @@ pub fn tick(
             && !busy
             && num(3).is_none_or(|until| (tick as f32) < until)
             && tick.is_multiple_of(every as u64)
-            && let Some(at) = gallery.actors.iter().find_map(|a| {
-                (gallery.catalog.entries[a.entry].model_name == *model)
-                    .then(|| a.battle.as_ref().map(|b| b.brain.position()))
-                    .flatten()
-            })
+            // `<model>` may name several, split by `/`: the nearest one still
+            // in play of any (Junk Sweep's F_TT040/F_TT120/F_TT130).
+            && let sora = Vec3::from_array(game.sora.player.position)
+            && let Some(at) = gallery
+                .actors
+                .iter()
+                .filter(|a| {
+                    model
+                        .split('/')
+                        .any(|m| gallery.catalog.entries[a.entry].model_name == m.trim())
+                })
+                .filter_map(|a| {
+                    a.battle
+                        .as_ref()
+                        .filter(|b| b.brain.alive() && !b.brain.gone())
+                        .map(|b| Vec3::from_array(b.brain.position()))
+                })
+                .min_by(|p, q| p.distance(sora).total_cmp(&q.distance(sora)))
         {
-            let at = Vec3::from_array(at);
-            let sora = Vec3::from_array(game.sora.player.position);
             let away = Vec3::new(sora.x - at.x, 0., sora.z - at.z);
-            let away = if away.length() > 1. {
+            let mut away = if away.length() > 1. {
                 away.normalize()
             } else {
                 Vec3::Z
             };
+            let floor = |p: Vec3| player::World::floor(&game.world, p.x, p.z, at.y + 150.);
+            // A fifth field `<x>,<z>`: on the side of it away from that
+            // point, so his hits send it there (Cargo Climb's cart to zone
+            // 118); or `downhill`: on the side where the floor is lowest.
+            let toward = n.get(4).and_then(|t| {
+                let (x, z) = t.split_once(',')?;
+                Some(Vec3::new(
+                    x.trim().parse().ok()?,
+                    0.,
+                    z.trim().parse().ok()?,
+                ))
+            });
+            if let Some(t) = toward {
+                away = Vec3::new(at.x - t.x, 0., at.z - t.z).normalize_or(away);
+            } else if n.get(4).is_some_and(|t| t.trim() == "downhill")
+                && let Some(low) = (0..16)
+                    .map(|k| {
+                        let a = k as f32 * std::f32::consts::TAU / 16.;
+                        Vec3::new(a.sin(), 0., a.cos())
+                    })
+                    .filter_map(|d| floor(at + d * distance).map(|y| (d, y)))
+                    .min_by(|p, q| p.1.total_cmp(&q.1))
+            {
+                away = low.0;
+            }
             let to = at + away * distance;
-            game.sora.player.position = [to.x, sora.y, to.z];
+            // On the floor there when there is one (a slope), else at his height.
+            let y = floor(to).unwrap_or(sora.y);
+            game.sora.player.position = [to.x, y, to.z];
+            game.sora.player.yaw = (-away.x).atan2(-away.z);
             game.event(serde_json::json!({"event":"tour_chase","tick":tick,
                 "at":at.to_array(),"to":to.to_array(),"authored_debug_placement":true}));
         }

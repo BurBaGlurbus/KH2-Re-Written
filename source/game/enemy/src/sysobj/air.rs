@@ -677,7 +677,7 @@ impl Sysobj {
     pub(super) fn update_reaction(&mut self, clips: &dyn Clips, env: &dyn Env) {
         if self.reaction == Reaction::FlyBlow {
             self.update_fly_blow(clips, env);
-        } else if let Reaction::Blow { land } = self.reaction {
+        } else if let Reaction::Blow { .. } | Reaction::BallBlow = self.reaction {
             if let Some(blow) = &mut self.blow {
                 if self.sampler.due(0.) {
                     self.sampler.store(blow.step(
@@ -705,8 +705,13 @@ impl Sysobj {
                     self.position[1] = y;
                     self.blow = None;
                     self.airborne = false;
-                    self.reaction = Reaction::BlowLand;
-                    self.motion_start(land, 0., clips);
+                    if let Reaction::Blow { land } = self.reaction {
+                        self.reaction = Reaction::BlowLand;
+                        self.motion_start(land, 0., clips);
+                    } else {
+                        self.reaction = Reaction::None;
+                        self.touch_down(clips);
+                    }
                 }
             }
         } else {
@@ -1039,6 +1044,19 @@ impl Sysobj {
         self.sampler.reset();
         self.airborne = true;
         self.reaction = Reaction::Blow { land: 17 };
+    }
+
+    /// `obj_tt_ball_blow` (FUN_14053e0d0 -> FUN_1403b4da0(obj, 0x24)): the
+    /// ball's blow, entered at once. Its frame (FUN_14053adf0) brakes as
+    /// the blow's (BlowBrakeXZ, BlowBrakeUp, gravity, FallMax) with the
+    /// horizontal floor 1 (DAT_140623a80). [I] The wall bounce it solves
+    /// (0.8 of the speed, turned at most 5° a frame) is not built.
+    pub fn ball_blow_now(&mut self, velocity: Vec3) {
+        self.blow_now(velocity);
+        if let Some(blow) = &mut self.blow {
+            blow.min_xz = 1.;
+        }
+        self.reaction = Reaction::BallBlow;
     }
 
     /// `trap_obj_is_fly` (FUN_14042ef50): the physics mode has the fly bit

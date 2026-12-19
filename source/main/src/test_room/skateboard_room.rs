@@ -5,8 +5,9 @@
 //! from then on `player::skateboard::Rider` moves Sora: ride, ollie, air and
 //! landing, with his motions taken from the board's capture slots.
 //!
-//! Stand-ins, each [I]: the riding range bit (+0x18c bit 14) and the
-//! motion-change window are taken as always on while riding, the ollie's
+//! Stand-ins, each [I]: the riding range bit (+0x18c bit 14) and bit 1 are
+//! taken as always on while riding (the motion-change window comes from
+//! the captured motion's ranges, `window_bits`), the ollie's
 //! take-off frame event as the tick after its motion starts, and Triangle
 //! as Get Off (330, a row of the exe's riding command menu, which the room
 //! does not draw). Rails (Grind, 523) are not offered: who sets the rider's
@@ -538,6 +539,7 @@ pub fn tick(
         jump_held: game.input_queues.pad.held & JUMP_BIT != 0,
     };
     let mut frame = riding_frame(ride.takeoff_next);
+    frame.ranges = frame.ranges & !0x1c | window_bits(&game);
     frame.board_attached = true;
     ride.takeoff_next = false;
     // `KH2RW_BOARD_DELIVER=<tick>` [tour setup]: while Sora rides, from that
@@ -685,6 +687,27 @@ fn riding_frame(takeoff: bool) -> Frame {
         takeoff,
         ..Frame::default()
     }
+}
+
+/// The rider's motion-change window (+0x18c & 0x1c) from the capture he
+/// plays: FUN_14040d810 sets bits 2, 3 and 4 for motion ranges 0, 1 and 2.
+/// The ride routines (FUN_14053c4e0, FUN_14053bf30, FUN_14053c040) change
+/// his motion only inside it, so a trick without those ranges plays out:
+/// Deliver's 264 has none, and its range 26 (state 327, which Deliver's
+/// record needs) starts only at frame 35, so one press delivers one letter.
+/// [I] While the captures still load (`boss::captures_loading`) the shown
+/// motion is not the board's, and the window is taken as open.
+fn window_bits(game: &Game) -> u32 {
+    let p = &game.sora.player;
+    if !boss::is_capture_clip(p.motion_id(&game.clips)) {
+        return 0x1c;
+    }
+    let frame = p.motion_frame(&game.clips);
+    p.clip(&game.clips)
+        .windows
+        .iter()
+        .filter(|w| w.2 <= 2 && (w.0..=w.1).contains(&frame))
+        .fold(0, |bits, w| bits | 4 << w.2)
 }
 
 /// The rider's requests: motions from the board's capture slots, signals

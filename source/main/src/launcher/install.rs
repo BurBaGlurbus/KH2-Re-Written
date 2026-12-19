@@ -1026,9 +1026,116 @@ pub fn combined_room_config(arena: &Path, talk: &Path) -> Result<PathBuf, String
     Ok(out)
 }
 
+/// What a test on a bound folder starts: the event player, the world map, or
+/// a part on a config with the launch file's options.
+enum TestStart {
+    Event,
+    /// The world map with every world open; its landing starts the field
+    /// from this arena config when there is one.
+    WorldMap {
+        field: Option<PathBuf>,
+    },
+    Part {
+        command: &'static str,
+        config: PathBuf,
+        /// The launch file's options (a developer's own, as written there).
+        options: Vec<String>,
+        /// On the hand-over file's image (a loaded file).
+        on_handoff: bool,
+        boss_fight: bool,
+    },
+}
+
 /// `kh2fm` arguments for a test on a bound folder: the program, the folder,
-/// its manifest, the config and the launch file's options.
+/// its manifest, the config and the launch file's options (a child
+/// program's command line).
 pub fn test_args(dir: &Path, program: &str, b: &Bound) -> Result<Vec<String>, String> {
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+    let start = test_start(dir, program, b)?;
+    let command = match &start {
+        TestStart::Event => "event",
+        TestStart::WorldMap { .. } => "wm",
+        TestStart::Part { command, .. } => command,
+    };
+    let mut args = vec![command.to_owned(), path(&b.folder), path(&b.manifest)];
+    match start {
+        TestStart::Event => {}
+        TestStart::WorldMap { field } => {
+            args.push("--all-worlds".to_owned());
+            if let Some(arena) = field {
+                args.extend(["--field".to_owned(), path(&arena)]);
+            }
+        }
+        TestStart::Part {
+            config,
+            options,
+            on_handoff,
+            boss_fight,
+            ..
+        } => {
+            args.push(path(&config));
+            args.extend(options);
+            if on_handoff {
+                args.extend([
+                    "--load-image".to_owned(),
+                    path(&crate::save_files::handoff_path()),
+                ]);
+            }
+            if boss_fight {
+                args.push("--boss-fight".to_owned());
+            }
+        }
+    }
+    Ok(args)
+}
+
+/// The part a test on a bound folder starts in this window (the game's
+/// hand-overs after the launcher): the same part `test_args` names, typed.
+/// The launch file's options are read as its command line.
+pub fn test_request(dir: &Path, program: &str, b: &Bound) -> Result<crate::host::Request, String> {
+    use crate::host::{Request, RoomKind};
+    let (root, manifest) = (b.folder.clone(), b.manifest.clone());
+    let flags = |options: &[String]| options.iter().map(PathBuf::from).collect::<Vec<_>>();
+    Ok(match test_start(dir, program, b)? {
+        TestStart::Event => Request::Event(crate::cutscene::EventOptions::new(root, manifest)),
+        TestStart::WorldMap { field } => {
+            let mut wm = crate::world_map::WorldMapOptions::new(root, manifest);
+            wm.all_worlds = true;
+            wm.field = field;
+            Request::WorldMap(wm)
+        }
+        TestStart::Part {
+            command: "title",
+            config,
+            options,
+            ..
+        } => {
+            let mut title = crate::title::TitleOptions::new(root, manifest, config);
+            title.add_flags(&flags(&options))?;
+            Request::Title(title)
+        }
+        TestStart::Part {
+            command: "room",
+            config,
+            options,
+            on_handoff,
+            boss_fight,
+        } => {
+            let mut room = crate::test_room::RoomOptions::new(root, manifest, config);
+            room.add_flags(&flags(&options))?;
+            if on_handoff {
+                room.load_image = Some(crate::save_files::handoff_path());
+            }
+            room.boss_fight |= boss_fight;
+            Request::Room(RoomKind::Room, room)
+        }
+        TestStart::Part { command, .. } => {
+            return Err(format!("{command} runs as a program of its own"));
+        }
+    })
+}
+
+fn test_start(dir: &Path, program: &str, b: &Bound) -> Result<TestStart, String> {
     // The event player and the world map read everything by name from the
     // bound folder and check the source themselves; no private config.
     // A launch file of this build (a developer's own config) wins; without
@@ -1040,35 +1147,24 @@ pub fn test_args(dir: &Path, program: &str, b: &Bound) -> Result<Vec<String>, St
             .filter(|(config, _)| config_identity(config).as_deref() == Some(b.identity.as_str()))
     };
     let made = |key: &str| made_config(dir, b, key);
-    if program == "event" || program == "wm" {
-        let mut args = vec![
-            program.to_owned(),
-            b.folder.to_string_lossy().into_owned(),
-            b.manifest.to_string_lossy().into_owned(),
-        ];
-        // The world map's landing starts the field from the arena config's
-        // sources when one is at hand.
-        if program == "wm" {
-            args.push("--all-worlds".to_owned());
-            if let Some(arena) = own("launch").map(|(a, _)| a).or_else(|| made("room").ok()) {
-                args.extend(["--field".to_owned(), arena.to_string_lossy().into_owned()]);
-            }
-        }
-        return Ok(args);
+    if program == "event" {
+        return Ok(TestStart::Event);
     }
+    // The world map's landing starts the field from the arena config's
+    // sources when one is at hand.
+    if program == "wm" {
+        let field = own("launch").map(|(a, _)| a).or_else(|| made("room").ok());
+        return Ok(TestStart::WorldMap { field });
+    }
+    let (mut on_handoff, mut boss_fight) = (false, false);
     let (command, config, options) = match program {
         // A loaded file: the room's sources, at the save's place.
         "load" => {
-            let (arena, mut options) = match own("launch") {
+            let (arena, options) = match own("launch") {
                 Some(own) => own,
                 None => (made("room")?, Vec::new()),
             };
-            options.extend([
-                "--load-image".to_owned(),
-                crate::save_files::handoff_path()
-                    .to_string_lossy()
-                    .into_owned(),
-            ]);
+            on_handoff = true;
             ("room", arena, options)
         }
         "title" => {
@@ -1105,11 +1201,11 @@ pub fn test_args(dir: &Path, program: &str, b: &Bound) -> Result<Vec<String>, St
                 .strip_prefix("boss:")
                 .and_then(|i| BOSS_FIGHTS.get(i.parse::<usize>().ok()?))
                 .ok_or_else(|| format!("unknown test {other}"))?;
-            let (arena, mut options) = match own("launch") {
+            let (arena, options) = match own("launch") {
                 Some(own) => own,
                 None => (made("room")?, Vec::new()),
             };
-            options.push("--boss-fight".to_owned());
+            boss_fight = true;
             ("room", boss_room_config(&arena, fight)?, options)
         }
     };
@@ -1118,14 +1214,13 @@ pub fn test_args(dir: &Path, program: &str, b: &Bound) -> Result<Vec<String>, St
             "This test's config was made for a different build than the chosen folder.".into(),
         );
     }
-    let mut args = vec![
-        command.to_owned(),
-        b.folder.to_string_lossy().into_owned(),
-        b.manifest.to_string_lossy().into_owned(),
-        config.to_string_lossy().into_owned(),
-    ];
-    args.extend(options);
-    Ok(args)
+    Ok(TestStart::Part {
+        command,
+        config,
+        options,
+        on_handoff,
+        boss_fight,
+    })
 }
 
 /// `kh2fm tt` or `kh2fm eh` without arguments: the world's field config

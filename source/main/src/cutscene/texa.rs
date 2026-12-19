@@ -209,13 +209,17 @@ pub fn animate(
                 && let Some(data) = target.data.as_mut()
             {
                 match (shown, &state.own, state.strip) {
-                    (Shown::Image(i), _, Some(strip)) => patch.paint_strip(
-                        data,
-                        state.texture_width,
-                        i,
-                        &set.images[strip].levels[0].pixels_rgba,
-                        state.scale,
-                    ),
+                    (Shown::Image(i), _, Some(strip)) => {
+                        let strip = &set.images[strip].levels[0];
+                        patch.paint_strip(
+                            data,
+                            state.texture_width,
+                            i,
+                            &strip.pixels_rgba,
+                            (strip.width, strip.height),
+                            state.scale,
+                        )
+                    }
                     (Shown::Image(i), _, None) => {
                         patch.paint(data, state.texture_width, i, &play.clut_rgba)
                     }

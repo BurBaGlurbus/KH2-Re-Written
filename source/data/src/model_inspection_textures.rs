@@ -155,12 +155,14 @@ pub struct InspectionTextures {
 pub struct TexturePlay {
     pub patch: crate::model_texture_play::Patch,
     pub clut_rgba: Vec<u8>,
-    /// The remaster's strip of the patch's images: its image in the set and
-    /// its multiple of the patch. The exe uploads image `n` from its pointer
-    /// into the chunk (FUN_1401bfe60) and finds a remaster picture by that
-    /// pointer's file offset (FUN_14012aa20), so the strip is the picture
-    /// made for a place inside the patch's own chunk, its images one below
-    /// another (some strips hold one more than the PS2 images).
+    /// The remaster's strip of the patch's images: the page's multiple of
+    /// the original (`page_multiple`) and the strip's image in the set. The
+    /// exe loads the chunk's images as one picture keyed at their pixels
+    /// (FUN_1401a26e0 → FUN_1401a37a0), so the strip is the picture made
+    /// for a place inside the patch's own chunk, whatever its size; image
+    /// `n` is the `n`-th of image-count equal slices of it
+    /// (`Patch::paint_strip`), even where the strip has fewer or more rows
+    /// than the PS2 images.
     pub strip: Option<(u32, usize)>,
 }
 fn invalid(message: &str) -> io::Error {
@@ -475,37 +477,32 @@ fn read_one_set(
         .map(|replacement| admit(replacement.borrow(), total_rgba).unwrap_or(Admitted::Skip))
         .collect();
     images.extend(decode_admitted(replacements, &plans).into_iter().flatten());
-    // Each patch's strip: the picture made for its chunk, when it is a
-    // column of whole multiples of the patch with a row for every image.
-    let mut play = play;
-    for p in &mut play {
-        let (from, to) = (
-            asset_offset + p.patch.chunk.start,
-            asset_offset + p.patch.chunk.end,
-        );
-        let Some(ordinal) = metadata.iter().find_map(|m| {
-            let at = (m.original_asset_offset as u32 & 0xff_ffff) as usize;
-            (from..to).contains(&at).then_some(m.ordinal)
-        }) else {
-            continue;
-        };
-        let Some(index) = images.iter().position(|i| {
-            matches!(i.identity, ImageIdentity::Replacement { replacement_ordinal } if replacement_ordinal == ordinal)
-        }) else {
-            continue;
-        };
-        let level = &images[index].levels[0];
-        let (width, height) = (p.patch.width.max(1), p.patch.height.max(1));
-        let k = level.width / width;
-        let rows = level.height.checked_div(height * k).unwrap_or(0);
-        if k > 1
-            && level.width == width * k
-            && level.height == height * k * rows
-            && rows as usize >= p.patch.images.len()
-        {
-            p.strip = Some((k, index));
-        }
-    }
+    // Each patch's strip: the picture made for its chunk. The exe takes
+    // whatever picture the chunk's images have, whatever its size, and cuts
+    // it by the image count (`Patch::paint_strip`); its multiple is the
+    // page's, found once the pages are fitted below.
+    let strip_images: Vec<Option<usize>> = play
+        .iter()
+        .map(|p| {
+            let (from, to) = (
+                asset_offset + p.patch.chunk.start,
+                asset_offset + p.patch.chunk.end,
+            );
+            let ordinal = metadata.iter().find_map(|m| {
+                let at = (m.original_asset_offset as u32 & 0xff_ffff) as usize;
+                (from..to).contains(&at).then_some(m.ordinal)
+            })?;
+            images
+                .iter()
+                .position(|i| {
+                    matches!(i.identity, ImageIdentity::Replacement { replacement_ordinal } if replacement_ordinal == ordinal)
+                })
+                .filter(|&index| {
+                    let level = &images[index].levels[0];
+                    level.width > 0 && level.height > 0
+                })
+        })
+        .collect();
     let mut set = InspectionTextures {
         texture_bar_ordinal,
         modes: modes.to_vec(),
@@ -524,6 +521,12 @@ fn read_one_set(
         .map(|(ordinal, env)| (ordinal, env.region_crop()))
         .collect();
     set.fit_hd_regions(&crops);
+    for (play, index) in strip_images.into_iter().enumerate() {
+        let environment = set.play[play].patch.environment;
+        if let (Some(index), Some(k)) = (index, set.page_multiple(environment)) {
+            set.play[play].strip = Some((k, index));
+        }
+    }
     Ok(set)
 }
 
@@ -553,6 +556,22 @@ impl InspectionTextures {
             return Ok(binding);
         }
         self.bind(environment, TextureMode::OriginalIndexed)
+    }
+
+    /// How many times the original's size the environment's page is drawn
+    /// (`bind_hd_or_original`; 1 for the original), when it is a whole
+    /// multiple of it in both directions.
+    pub fn page_multiple(&self, environment: usize) -> Option<u32> {
+        let original = self
+            .bind(environment, TextureMode::OriginalIndexed)
+            .ok()?
+            .image_index?;
+        let original = self.images.get(original)?.levels.first()?;
+        let page = self.bind_hd_or_original(environment).ok()?.image_index?;
+        let page = self.images.get(page)?.levels.first()?;
+        let k = page.width.checked_div(original.width)?;
+        (k >= 1 && page.width == original.width * k && page.height == original.height * k)
+            .then_some(k)
     }
 
     /// Fits region-sized remaster images to their pages. A map object's

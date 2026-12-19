@@ -498,11 +498,13 @@ fn picture(
             continue;
         };
         let patch = &set.play[node.play].patch;
+        let strip = &set.images[*strip].levels[0];
         patch.paint_strip(
             &mut rgba,
             width,
             *image,
-            &set.images[*strip].levels[0].pixels_rgba,
+            &strip.pixels_rgba,
+            (strip.width, strip.height),
             k,
         );
         open |= holes(

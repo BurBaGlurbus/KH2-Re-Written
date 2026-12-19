@@ -110,23 +110,21 @@ pub fn tick(
         .ok()
     });
     let p = game.sora.player.position;
-    let resume = format!("{},{},{},{},0", p[0], p[1], p[2], game.sora.player.yaw);
+    let resume = (p, game.sora.player.yaw, false);
     // An unattended run stops at the hand-over, as the story's events do.
     let started = (game.unattended.autoplay.is_none() || crate::save_files::chain_test())
         && crate::save_files::write_handoff(&image).is_ok()
         && match (args.first(), args.get(1), &config) {
-            (Some(root), Some(manifest), Some(config)) => crate::save_files::start_next(vec![
-                "event".into(),
-                root.to_string_lossy().into_owned(),
-                manifest.to_string_lossy().into_owned(),
-                "--made".into(),
-                scene.key.clone(),
-                "--party-save".into(),
-                "--then-room".into(),
-                config.to_string_lossy().into_owned(),
-                "--resume".into(),
-                resume.clone(),
-            ]),
+            (Some(root), Some(manifest), Some(config)) => {
+                use crate::cutscene::EventOptions;
+                crate::save_files::start_part(crate::host::Request::Event(EventOptions {
+                    made: Some(scene.key.clone()),
+                    party_save: true,
+                    then_room: Some(config.clone()),
+                    resume: Some(resume),
+                    ..EventOptions::new(root.clone(), manifest.clone())
+                }))
+            }
             _ => false,
         };
     if started {
@@ -136,5 +134,6 @@ pub fn tick(
         game.limits.limit = Some(tick);
     }
     game.event(serde_json::json!({"event":"made_scene_enter","tick":tick,
-        "scene":scene.key,"world":world,"area":number,"started":started,"resume":resume}));
+        "scene":scene.key,"world":world,"area":number,"started":started,
+        "resume":super::story_events::resume_arg(resume)}));
 }
