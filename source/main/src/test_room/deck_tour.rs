@@ -5,6 +5,12 @@
 //! layout in turn. The tour owns the four summon charms [test-room values:
 //! the room has no charms otherwise]. Before that, the Magic list opens and L1
 //! is held over it: the shortcut menu takes its place and casts one spell.
+//!
+//! [Tour aid] `KH2RW_TOUR_DECK_PRESSES="<tick> <press>,..."` (press: up,
+//! down, decide, back, left, right) runs those presses in place of the
+//! tour's own, with no L1 and no layouts, a capture 12 ticks after each, and
+//! ends 60 ticks after the last: a code mod's list in the Party row's place
+//! (host API 1.10) opened and a row taken, for one.
 use visual::field_command_menu::Buttons;
 
 /// The world layouts (field2d/<lang>/<code>command.2dd) the install holds.
@@ -61,17 +67,44 @@ const SHORTCUT_HELD: [std::ops::Range<u64>; 2] = [30..70, 200..240];
 /// Circle at this tick: the first shortcut.
 const SHORTCUT_PRESS: u64 = 62;
 
+/// The presses of `KH2RW_TOUR_DECK_PRESSES`, when it is set.
+fn own_presses() -> Option<&'static [(u64, Press)]> {
+    static OWN: std::sync::OnceLock<Option<Vec<(u64, Press)>>> = std::sync::OnceLock::new();
+    OWN.get_or_init(|| {
+        let v = visual::env::var("KH2RW_TOUR_DECK_PRESSES")?;
+        let presses: Vec<(u64, Press)> = v
+            .split(',')
+            .filter_map(|step| {
+                let mut w = step.split_whitespace();
+                let at = w.next()?.parse().ok()?;
+                let press = match w.next()? {
+                    "up" => Press::Up,
+                    "down" => Press::Down,
+                    "decide" => Press::Decide,
+                    "back" => Press::Back,
+                    "left" => Press::Left,
+                    "right" => Press::Right,
+                    _ => return None,
+                };
+                Some((at, press))
+            })
+            .collect();
+        (!presses.is_empty()).then_some(presses)
+    })
+    .as_deref()
+}
+
 pub fn shortcut_held(tick: u64) -> bool {
-    SHORTCUT_HELD.iter().any(|r| r.contains(&tick))
+    own_presses().is_none() && SHORTCUT_HELD.iter().any(|r| r.contains(&tick))
 }
 
 pub fn shortcut_press(tick: u64) -> bool {
-    tick == SHORTCUT_PRESS
+    own_presses().is_none() && tick == SHORTCUT_PRESS
 }
 
 pub fn press(tick: u64) -> Buttons {
     let mut b = Buttons::default();
-    for &(at, p) in &INPUTS {
+    for &(at, p) in own_presses().unwrap_or(&INPUTS) {
         if at == tick {
             match p {
                 Press::Up => b.up = true,
@@ -88,6 +121,9 @@ pub fn press(tick: u64) -> Buttons {
 
 /// The layout loaded at `tick`, if one is.
 pub fn layout_at(tick: u64) -> Option<&'static str> {
+    if own_presses().is_some() {
+        return None;
+    }
     let k = tick.checked_sub(LAYOUT_START)?;
     if !k.is_multiple_of(LAYOUT_STEP) {
         return None;
@@ -102,6 +138,9 @@ pub fn reaction(tick: u64) -> bool {
 }
 
 pub fn captures() -> Vec<u64> {
+    if let Some(own) = own_presses() {
+        return own.iter().map(|&(at, _)| at + 12).collect();
+    }
     let mut c = vec![
         20, 31, 34, 40, 50, 60, 71, 74, 80, 90, 104, 140, 215, 230, 245, 320, 430, 540, 600, 700,
         800,
@@ -111,5 +150,8 @@ pub fn captures() -> Vec<u64> {
 }
 
 pub fn end() -> u64 {
+    if let Some(own) = own_presses() {
+        return own.iter().map(|&(at, _)| at).max().unwrap_or(0) + 60;
+    }
     LAYOUT_START + LAYOUTS.len() as u64 * LAYOUT_STEP + 20
 }

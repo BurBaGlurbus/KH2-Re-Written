@@ -6,7 +6,7 @@
 - **Prerequisites:** T1374 (other players as real Soras, host API 1.7), T1455 (host API 1.9), T202-T204 (the second command deck), the code mods' `player_set_pose` (T1064)
 - **Build/source identity:** installed Steam KH2FM PC build, selected-source validated at each run; the main checkout on local `main` `98f4eabd` with that checkout's uncommitted work of other threads (not part of this change).
 
-Private evidence (private storage outside the checkout, the emotes scratch folder): the one-game runs `solo1` (the arena test room) and `solo2` (Twilight Town), the two-game run `emo1` (logs, room logs, captures), the test mods folders `mods-solo`, `mods-host`, `mods-guest`, the scripts `run-solo.sh` and `run-field.sh` and the exe they ran.
+Private evidence (private storage outside the checkout, the emotes scratch folder): the one-game runs `solo1` (the arena test room) and `solo2` (Twilight Town), the two-game runs `emo1` to `emo3` (logs, room logs, captures), the deck run `deck1`, the test mods folders `mods-solo`, `mods-host`, `mods-guest`, `mods-deck`, the scripts `run-solo.sh`, `run-field.sh`, `run-emotes.sh` and `run-deck.sh` and the exe they ran.
 
 ## What changed
 
@@ -14,6 +14,7 @@ Private evidence (private storage outside the checkout, the emotes scratch folde
 2. **`other_pose`** (host API 1.10, group `players`): a mod gives another player's shown Sora a pose (each bone in his root's space, as `player_set_pose` takes them, for the body the other players wear on Sora's skeleton); `other_players::present` draws it instead of his motion, blended in and out over 8 frames, and flag bit 0 puts his Keyblade away. A pose whose bone count is not his body's is not drawn. Kept in `code_mods::players` (`set_pose`, `pose`), cleared when the mods stop.
 3. **This Sora's pose** (`mod_hooks.rs`): `player_set_pose` now blends in and out over 8 frames (`POSE_BLEND`, `blend_bones`) and writes the pose to the seat body too (`pose_display`), so a seat's body (Riku, Kairi, Roxas on Sora's skeleton) follows it.
 4. SDK: `API_MINOR` 10, `deck::replace_party`, `deck::restore_party`, `Event::DeckRow { row }`, `players::pose`, `players::clear_pose`. Docs: `api-reference.md` (`deck_party`, event 14, `other_pose`), `compatibility.md`, `FOR-AI.md` regenerated.
+5. Tour aid (`deck_tour.rs`): `KH2RW_TOUR_DECK_PRESSES="<tick> <press>,..."` (up, down, decide, back, left, right) runs those presses in `--command-deck-tour` in place of its own, with no L1 and no layouts, a capture 12 ticks after each and the end 60 ticks after the last.
 
 ## Checks
 
@@ -24,20 +25,21 @@ Private evidence (private storage outside the checkout, the emotes scratch folde
 | `cargo clippy -p main -p code_mods -p visual --all-targets --locked --no-deps -- -D warnings` | none in this change's files; three others' existing findings (`boss.rs`, `reaction_command.rs`, `world_map/made.rs`) stop it, so it was run again with those three lints allowed: PASS |
 | `cargo fmt --all --check` | this change's files PASS; two other threads' files (`imported_model.rs`, `summon.rs`) are not formatted |
 | One game, KH2 Multiplayer 0.8, arena test room (`solo1`) and Twilight Town (`solo2`), quiet autoplay, the mod's script choosing each emote (event 14 as the deck sends it): Wave, Bow, Cheer, Clap on Sora with his Keyblade away, Bow ending by itself, emotes ended by Sora running, by an item and by the field stopping; 0.05 to 0.07 ms a mod tick, worst 0.90 ms | PASS |
-| Two whole games on one PC (`emo1`) | see the run below |
-| The deck's Emote row and its list by hand (art, scrolling, sounds) | NOT RUN |
+| Two whole games on one PC (`emo1` to `emo3`, the KH2 Multiplayer mod's MP-008): in `emo3` each game drew the other player's emote (`other_pose`) on that player's seat body, from where the sender was | PASS (`emo1`, `emo2` failed on the test's own timing, recorded in MP-008) |
+| The deck's Emote row and its list (`deck1`: `--command-deck-tour` with `KH2RW_TOUR_DECK_PRESSES="400 left,430 down,450 down,470 right,500 down,520 down,540 decide,700 up,900 up"`, the mod alone): the second deck shows Emote in the Party row, right opens the mod's five rows in Party's list art, down walks the cursor, decide on Cheer sends event 14 (`second_deck_command` with `mod_row` 2) and the mod plays Cheer on Sora, arms up, Keyblade away | PASS |
+| The list's title, scrolling past eight rows, the menu sounds, a real pad | NOT RUN (the title is Party's own picture, FRIENDS: the list has no title of the mod's) |
 | Full test suite | NOT RUN (by the project's rule) |
 
 ## Uncertainty
 
-- The list's look (the label's icon, the greyed row, scrolling past eight) was not seen in a capture: no unattended aid opens the second deck's Party row.
+- The list's title is Party's picture (FRIENDS); scrolling past eight rows was not seen (the mod had five).
 - The blend reads this Sora's bones as last drawn; a pose given during a Drive form's change may blend from the form's last frame.
 - A pose for a Drive form's own skeleton (another bone count) is the mod's to make; the other players' poses are drawn only on the seat bodies (Sora's skeleton).
 
 ## Verdict
 
-PASS at build, unit and one-game run level; the deck by hand NOT RUN.
+PASS at build, unit, one-game, two-game (one PC) and deck-tour level; a real pad, scrolling and two PCs NOT RUN.
 
 ## Next task
 
-A by-hand check of the deck's Emote list; two PCs.
+A long list (past eight rows) and a list title of the mod's own; two PCs.
