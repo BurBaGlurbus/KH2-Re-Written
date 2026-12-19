@@ -58,8 +58,8 @@ Route 5 and route 9 at level 3 (`probe5`, `probe9`) left 14 of their objects wit
 - G_OE110: 3:41 3:54 3:110 3:120. G_OE140: 0:44 3:110 3:134. G_EE100/G_EE110: 3:12 3:40 3:41 3:54/3:112 3:81 3:134.
   G_ED110: 0:39 3:12 3:31 3:47 3:55. G_EX100/110/120: 0:38 0:39 0:49 3:51 3:82 3:83. G_ED120: 3:12 3:19 3:21 3:33
   3:50 3:54 3:111 3:112 3:134.
-- G_EX240, G_EX250_1, G_EX270, G_EX920, G_EX220, G_EX260: 3:64/3:65/3:70/3:71/3:81 (object-to-object places and
-  motion queries) and table-0 effect calls (0:13/0:36 now built; 0:46 0:82 done; 0:6).
+- G_EX240, G_EX250_1, G_EX270, G_EX920, G_EX220, G_EX260: mostly 3:64 3:65 3:70 3:71 3:81 3:84 (places between
+  objects and motion queries, not traced here), with 0:46 (trap_vector_homing), 0:49 and part calls.
 - G_EC120, G_EC140(_WHITE), G_OE160, G_EB110 and the G_EX900 family (the last boss): 14 to 34 calls each, many on
   effects (table 0's trap_effect_*) and parts (3:100..3:112, 3:133..3:171).
 - The table-0 effect calls (0:38 0:39 0:41 0:44 0:49 0:51 0:52 0:85) need enemy effect lists in the flight first.
