@@ -474,6 +474,23 @@ fn flag_table(
     for b in &walk.detours {
         detour.entry(b.flag).or_insert(b);
     }
+    // A flag open when the exe's order rule's two flags end the other way
+    // round (`o<hop>`): the rule's own flag and its world's entries then.
+    let mut order: HashMap<u32, (usize, String)> = HashMap::new();
+    for &(hop, f) in &walk.order_flags {
+        order.insert(f, (hop, "order rule".into()));
+    }
+    for b in &walk.other_order {
+        order.entry(b.flag).or_insert((
+            b.hop,
+            format!(
+                "{} {:?} {:#x}",
+                place_name(b.world, b.area),
+                b.programs,
+                b.signal
+            ),
+        ));
+    }
     let mut text = String::from("kind\tid\tworld\tstep\tname\tsetters\n");
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for &(a, b) in &ranges {
@@ -486,6 +503,8 @@ fn flag_table(
                 "branch of the walk"
             } else if detour.contains_key(&f) {
                 "room revisit"
+            } else if order.contains_key(&f) {
+                "other order"
             } else if setters.iter().all(|s| s.starts_with("op7")) {
                 "no setter"
             } else {
@@ -504,6 +523,10 @@ fn flag_table(
                         b.programs,
                         b.signal
                     ),
+                    (None, None, None) if order.contains_key(&f) => {
+                        let (hop, at) = &order[&f];
+                        format!("o{hop} {at}")
+                    }
                     (s, _, _) => step(s),
                 },
                 w.names.progress_name(f).unwrap_or(""),

@@ -495,6 +495,15 @@ pub struct Walk {
     /// (EH_LASTBOSS_RESET at the clear), with the hop they were set at:
     /// no state between hops holds them.
     pub pulsed: Vec<(usize, u32)>,
+    /// With `walk_detours` only: what the exe's order rule ([`ORDER_RULE`])
+    /// sets when its two flags end the other way round (Hollow Bastion's
+    /// 418 before Olympus's 201: START2A), with the hop before which the
+    /// walk set the second one.
+    pub order_flags: Vec<(usize, u32)>,
+    /// With `walk_detours` only: the entries of the rule's world live with
+    /// their flag clear in that other order (he03 program 11, 201202_END,
+    /// which START2A's script writes).
+    pub other_order: Vec<Branch>,
     /// Why it stopped ("nothing fires ...", "hop limit", ...).
     pub stop: String,
     /// The hops before the ending; the rest are played from the clear
@@ -519,6 +528,12 @@ pub struct Branch {
 /// entrance 99, where a clear save starts.
 const CLEAR_FLAGS: [u32; 2] = [0x4848, 0x4849];
 const CLEAR_PLACE: (u8, u8, u8) = (0x12, 0x12, 99);
+
+/// FUN_14039afc0's order rule (`Progress::set`): once 0x102b (Hollow
+/// Bastion's 418_END) is set with 0x1822, 0x1809 (START2B) follows when
+/// Olympus's 0x1865 (201_END) is already set, else 0x1807 (START2A). As
+/// (first, second, the other order's flag, its world).
+const ORDER_RULE: (u32, u32, u32, u8) = (0x102b, 0x1865, 0x1807, 6);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Place {
@@ -1111,27 +1126,92 @@ pub fn walk_detours(
     out
 }
 
-/// `Walk::detours` after a hop: each room of `world` as it stands.
+/// `Walk::detours` after a hop: each room of `world` as it stands, then,
+/// for each entry found, the world once that entry is taken (up to
+/// [`DETOUR_DEPTH`] entries in a row). `seen` holds the flags recorded,
+/// `expanded` those whose taking was followed: a flag first met too deep
+/// to follow is followed when it is met again nearer the walk.
 fn scan_detours(
     source: &mut impl Source,
     progress: &Progress,
     world: u8,
     hop: usize,
-    seen: &mut HashSet<u32>,
+    (seen, expanded): (&mut HashSet<u32>, &mut HashSet<u32>),
     out: &mut Vec<Branch>,
 ) {
-    for area in 0..progress::AREAS_PER_WORLD as u8 {
-        if source.scripts(world, area).is_none() {
-            continue;
+    // (the state, the rooms to read, how many entries were taken).
+    let all = |world| (0..progress::AREAS_PER_WORLD as u8).map(move |a| (world, a, 0, [-1; 3]));
+    let mut work: Vec<(Progress, Vec<Room>, usize)> =
+        vec![(progress.clone(), all(world).collect(), 0)];
+    while let Some((state, rooms, depth)) = work.pop() {
+        for room in rooms {
+            for (f, jump) in detour_room(source, &state, room, hop, seen, out) {
+                if depth + 1 >= DETOUR_DEPTH || !expanded.insert(f) {
+                    continue;
+                }
+                let mut after = state.clone();
+                after.set(f);
+                // Where that entry's jump takes the player within the
+                // world (kind 2, a program: FREE_ON's minigame, po09
+                // program 72, whose quit sets FREE_OFF), then every room
+                // of the world, the player still in it: a door out and
+                // back in (he04's 125_OUT, then 125_In), or another room
+                // whose program the entry's flag wrote (a Timeless River
+                // window taken first turns wi04 to program 2, 109_END_B).
+                let mut next = Vec::new();
+                if let Some(j) = jump
+                    && j[0] == 2
+                    && j[1] == i16::from(world)
+                    && let Some(t) =
+                        world_state::resolve_program(source.program_areas(), world, j[4] as u16)
+                {
+                    next.push((world, t.area, j[3] as u8, [j[4]; 3]));
+                }
+                next.extend(all(world));
+                work.push((after, next, depth + 1));
+            }
         }
-        let Some((s, programs)) = setup(source, progress, world, area, 0, [-1; 3]) else {
-            continue;
-        };
-        for e in &s.events {
-            if let Some(f) = e.flag.filter(|&f| f >= 0)
-                && live(progress, e)
-                && seen.insert(f as u32)
-            {
+    }
+}
+
+/// How many entries in a row a detour may take.
+const DETOUR_DEPTH: usize = 3;
+
+/// A room to read: world, area, entrance, requested programs.
+type Room = (u8, u8, u8, [i16; 3]);
+
+/// A room's setup for the detours, or None when the area has no scripts.
+fn room_entries(
+    source: &mut impl Source,
+    progress: &Progress,
+    world: u8,
+    area: u8,
+    entrance: u8,
+    request: [i16; 3],
+) -> Option<(AreaSetup, [i16; 3])> {
+    source.scripts(world, area)?;
+    setup(source, progress, world, area, entrance, request)
+}
+
+/// One room read as a detour: each entry live with its flag clear, each
+/// flag recorded once. Returns every such entry's flag and jump.
+fn detour_room(
+    source: &mut impl Source,
+    progress: &Progress,
+    (world, area, entrance, request): Room,
+    hop: usize,
+    seen: &mut HashSet<u32>,
+    out: &mut Vec<Branch>,
+) -> Vec<(u32, Option<[i16; 6]>)> {
+    let Some((s, programs)) = room_entries(source, progress, world, area, entrance, request) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for e in &s.events {
+        if let Some(f) = e.flag.filter(|&f| f >= 0)
+            && live(progress, e)
+        {
+            if seen.insert(f as u32) {
                 out.push(Branch {
                     hop,
                     world,
@@ -1140,31 +1220,11 @@ fn scan_detours(
                     signal: e.signal,
                     flag: f as u32,
                 });
-                // And the room once that entry is taken, the player still
-                // in it (a door out and back in: he04's 125_OUT, then
-                // 125_In).
-                let mut after = progress.clone();
-                after.set(f as u32);
-                if let Some((s2, programs2)) = setup(source, &after, world, area, 0, [-1; 3]) {
-                    for e2 in &s2.events {
-                        if let Some(f2) = e2.flag.filter(|&f| f >= 0)
-                            && live(&after, e2)
-                            && seen.insert(f2 as u32)
-                        {
-                            out.push(Branch {
-                                hop,
-                                world,
-                                area,
-                                programs: programs2,
-                                signal: e2.signal,
-                                flag: f2 as u32,
-                            });
-                        }
-                    }
-                }
             }
+            found.push((f as u32, e.jump));
         }
     }
+    found
 }
 
 fn walk_with(
@@ -1192,11 +1252,14 @@ fn walk_with(
     let mut battle: Option<Option<Vec<u8>>> = None;
     let mut worlds_seen: Vec<u8> = vec![w0];
     let mut detours_seen: HashSet<u32> = HashSet::new();
+    let mut detours_expanded: HashSet<u32> = HashSet::new();
     let mut walk = Walk {
         hops: Vec::new(),
         branches: Vec::new(),
         detours: Vec::new(),
         pulsed: Vec::new(),
+        order_flags: Vec::new(),
+        other_order: Vec::new(),
         stop: "hop limit".into(),
         ending: None,
     };
@@ -1596,6 +1659,13 @@ fn walk_with(
                 });
             }
         }
+        // The state before the hop, for the order rule's other order.
+        let (first, second, _, _) = ORDER_RULE;
+        let before = (detours
+            && walk.order_flags.is_empty()
+            && !progress.test(first)
+            && !progress.test(second))
+        .then(|| progress.clone());
         // FUN_1403f61a0.
         if let Some(f) = e.flag.filter(|&f| f >= 0)
             && !progress.test(f as u32)
@@ -1637,9 +1707,33 @@ fn walk_with(
                 &progress,
                 place.world,
                 walk.hops.len() - 1,
-                &mut detours_seen,
+                (&mut detours_seen, &mut detours_expanded),
                 &mut walk.detours,
             );
+            // The walk ended the rule's second flag first: the first one
+            // ending here instead gives the other flag.
+            let (_, _, other, rule_world) = ORDER_RULE;
+            if let Some(mut alt) = before
+                && progress.test(second)
+                && !progress.test(first)
+            {
+                alt.set(first);
+                if alt.test(other) {
+                    let hop = walk.hops.len() - 1;
+                    walk.order_flags.push((hop, other));
+                    let mut seen = HashSet::new();
+                    for area in 0..progress::AREAS_PER_WORLD as u8 {
+                        detour_room(
+                            source,
+                            &alt,
+                            (rule_world, area, 0, [-1; 3]),
+                            hop,
+                            &mut seen,
+                            &mut walk.other_order,
+                        );
+                    }
+                }
+            }
         }
         let wonders = progress.wonders_redirect();
         match e.jump {
