@@ -23,11 +23,44 @@ const CURSOR_SHIFT: f32 = 8.;
 // Centre the international font cell (24 high at size 18) on the row.
 const TEXT_OFFSET: [f32; 2] = [10., -CELL[1] * TEXT_SIZE / FONT_REFERENCE / 2.];
 const TEXT_SIZE: f32 = 14.;
-/// [rewrite design] A list panel's title picture (130x12 texels, the last
-/// quad of the panel's group: Summon's and Party's in zz0command.2dd [I:
-/// read from their quads]) and the size a code mod's title is written at.
-const TITLE_TEXELS: [i32; 2] = [130, 12];
+/// [rewrite design] The size a code mod's list title is written at.
 const TITLE_SIZE: f32 = 13.;
+/// [rewrite design] The list panels whose difference is the title picture:
+/// Party's (the art a code mod's list borrows) and Summon's. On every
+/// layout read (zz0, tt0, hb0, lk0, tr0) their panels' pieces were the
+/// same but for the title's (one, or two for a glow) [I: read from the
+/// quads they draw].
+const TITLE_PANELS: [usize; 2] = [36, 73];
+
+/// The texture rectangles a group's animations draw.
+fn group_uvs(seq: &Sequence, group: usize) -> Vec<[i32; 4]> {
+    let Some(g) = seq.groups.get(group) else {
+        return Vec::new();
+    };
+    let mut uvs = Vec::new();
+    for a in seq.animations.get(g.animations.clone()).unwrap_or(&[]) {
+        let parts = seq
+            .sprite_groups
+            .get(a.sprite_group)
+            .cloned()
+            .unwrap_or(0..0);
+        for part in seq.parts.get(parts).unwrap_or(&[]) {
+            if let Some(sprite) = seq.sprites.get(part.sprite) {
+                uvs.push(sprite.uv);
+            }
+        }
+    }
+    uvs
+}
+
+/// The title picture's rectangles in Party's list panel: those Summon's
+/// panel does not draw.
+fn title_uvs(seq: &Sequence) -> Vec<[i32; 4]> {
+    let other = group_uvs(seq, TITLE_PANELS[1]);
+    let mut uvs = group_uvs(seq, TITLE_PANELS[0]);
+    uvs.retain(|uv| !other.contains(uv));
+    uvs
+}
 const FONT_REFERENCE: f32 = 18.;
 /// System font cell and page geometry (international: 18x24, 28 per row).
 const CELL: [f32; 2] = [18., 24.];
@@ -1251,12 +1284,13 @@ fn draw_slots(
         // The list panel (slot 0) of a list with its own title: the panel's
         // title picture goes, and the title is written where it was.
         let retitled = match title {
-            Some(t) if i == 0 => quads
-                .iter()
-                .rposition(|q| {
-                    q.uv[2] - q.uv[0] == TITLE_TEXELS[0] && q.uv[3] - q.uv[1] == TITLE_TEXELS[1]
-                })
-                .map(|k| (t, quads.remove(k))),
+            Some(t) if i == 0 => {
+                let uvs = title_uvs(seq);
+                let first = quads.iter().position(|q| uvs.contains(&q.uv));
+                let place = first.map(|k| quads[k]);
+                quads.retain(|q| !uvs.contains(&q.uv));
+                place.map(|q| (t, q))
+            }
             _ => None,
         };
         out.push(Draw::Quads { quads, z: 0, sheet });
@@ -1266,12 +1300,17 @@ fn draw_slots(
             let width = text_width(t, font, TITLE_SIZE);
             let height = CELL[1] * TITLE_SIZE / FONT_REFERENCE;
             let origin = [(x0 + x1 - width) / 2., (y0 + y1 - height) / 2.];
-            let rgba = [1., 1., 1., q.colors[0][3]];
-            out.push(Draw::Quads {
-                quads: label_quads(t, origin, rgba, font, TITLE_SIZE).0,
-                z: 0,
-                sheet: font_sheet,
-            });
+            // A dark copy one unit down-right under the white keeps it
+            // readable on the pale title plates (lk0's).
+            let alpha = q.colors[0][3];
+            for (shift, rgba) in [(1., [0., 0., 0., alpha]), (0., [1., 1., 1., alpha])] {
+                let at = [origin[0] + shift, origin[1] + shift];
+                out.push(Draw::Quads {
+                    quads: label_quads(t, at, rgba, font, TITLE_SIZE).0,
+                    z: 0,
+                    sheet: font_sheet,
+                });
+            }
         }
         if let Some(text) = &s.text {
             // Text RGB from the colour table; alpha from the row's current

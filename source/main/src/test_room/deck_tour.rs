@@ -10,7 +10,8 @@
 //! down, decide, back, left, right) runs those presses in place of the
 //! tour's own, with no L1 and no layouts, a capture 12 ticks after each, and
 //! ends 60 ticks after the last: a code mod's list in the Party row's place
-//! (host API 1.10) opened and a row taken, for one.
+//! (host API 1.10) opened and a row taken, for one. With it,
+//! `KH2RW_TOUR_DECK_LAYOUT=<code>` loads that world layout at tick 10.
 use visual::field_command_menu::Buttons;
 
 /// The world layouts (field2d/<lang>/<code>command.2dd) the install holds.
@@ -122,7 +123,10 @@ pub fn press(tick: u64) -> Buttons {
 /// The layout loaded at `tick`, if one is.
 pub fn layout_at(tick: u64) -> Option<&'static str> {
     if own_presses().is_some() {
-        return None;
+        // `KH2RW_TOUR_DECK_LAYOUT=<code>` (a LAYOUTS code): that layout, once.
+        return visual::env::var("KH2RW_TOUR_DECK_LAYOUT")
+            .filter(|_| tick == 10)
+            .and_then(|v| LAYOUTS.iter().copied().find(|&c| c == v));
     }
     let k = tick.checked_sub(LAYOUT_START)?;
     if !k.is_multiple_of(LAYOUT_STEP) {
