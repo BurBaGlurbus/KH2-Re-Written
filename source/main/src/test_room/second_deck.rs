@@ -642,6 +642,10 @@ pub fn decide(
                 })
                 .collect();
             menu.open_sub(MOD_LIST, items);
+            // Its title is the mod's label, in capitals as the game's are.
+            if let (Some(sub), Some(d)) = (menu.sub.as_mut(), room.mod_deck.as_ref()) {
+                sub.title = Some(mod_text(&d.label.to_uppercase()));
+            }
             game.event(serde_json::json!({"event":"second_deck_list","tick":tick,
                 "kind":MOD_LIST,"rows":rows.len()}));
             Decision::None

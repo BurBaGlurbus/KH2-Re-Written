@@ -23,6 +23,11 @@ const CURSOR_SHIFT: f32 = 8.;
 // Centre the international font cell (24 high at size 18) on the row.
 const TEXT_OFFSET: [f32; 2] = [10., -CELL[1] * TEXT_SIZE / FONT_REFERENCE / 2.];
 const TEXT_SIZE: f32 = 14.;
+/// [rewrite design] A list panel's title picture (130x12 texels, the last
+/// quad of the panel's group: Summon's and Party's in zz0command.2dd [I:
+/// read from their quads]) and the size a code mod's title is written at.
+const TITLE_TEXELS: [i32; 2] = [130, 12];
+const TITLE_SIZE: f32 = 13.;
 const FONT_REFERENCE: f32 = 18.;
 /// System font cell and page geometry (international: 18x24, 28 per row).
 const CELL: [f32; 2] = [18., 24.];
@@ -296,6 +301,9 @@ pub struct Sub {
     pub cursor: usize,
     /// The first row shown of a list longer than [`SUB_ROWS`].
     pub top: usize,
+    /// [rewrite design] A code mod's list (host API 1.10) titled with its
+    /// own words in place of the panel's title picture (Party's FRIENDS).
+    pub title: Option<Vec<u8>>,
     slots: Vec<Slot>,
     counter: usize,
     last_cursor: Option<usize>,
@@ -565,6 +573,7 @@ impl CommandMenu {
             items,
             cursor: 0,
             top: 0,
+            title: None,
             slots: Vec::new(),
             counter: 0,
             last_cursor: None,
@@ -1171,9 +1180,10 @@ impl CommandMenu {
             sheet,
         }];
         let sheets = [sheet, font_sheet, icon_sheet];
-        draw_slots(&mut self.slots, seq, font, sheets, &mut out);
+        draw_slots(&mut self.slots, seq, font, sheets, None, &mut out);
         if let Some(sub) = self.sub.as_mut() {
-            draw_slots(&mut sub.slots, seq, font, sheets, &mut out);
+            let title = sub.title.as_deref();
+            draw_slots(&mut sub.slots, seq, font, sheets, title, &mut out);
         }
         // The ReactionDecideSprites come after the slots (created later at
         // the same priority, 0x14b7).
@@ -1217,6 +1227,7 @@ fn draw_slots(
     seq: &Sequence,
     font: &Font,
     [sheet, font_sheet, icon_sheet]: [usize; 3],
+    title: Option<&[u8]>,
     out: &mut Vec<Draw>,
 ) {
     let m = Modifiers::default();
@@ -1236,11 +1247,32 @@ fn draw_slots(
         }
         let mut m = m;
         m.color = [s.rgb, s.rgb, s.rgb, 1.];
-        out.push(Draw::Quads {
-            quads: seq.quads(&s.player, [X_ORIGIN + base[0], base[1]], &m),
-            z: 0,
-            sheet,
-        });
+        let mut quads = seq.quads(&s.player, [X_ORIGIN + base[0], base[1]], &m);
+        // The list panel (slot 0) of a list with its own title: the panel's
+        // title picture goes, and the title is written where it was.
+        let retitled = match title {
+            Some(t) if i == 0 => quads
+                .iter()
+                .rposition(|q| {
+                    q.uv[2] - q.uv[0] == TITLE_TEXELS[0] && q.uv[3] - q.uv[1] == TITLE_TEXELS[1]
+                })
+                .map(|k| (t, quads.remove(k))),
+            _ => None,
+        };
+        out.push(Draw::Quads { quads, z: 0, sheet });
+        if let Some((t, q)) = retitled {
+            let [x0, y0] = q.corners[0];
+            let [x1, y1] = q.corners[3];
+            let width = text_width(t, font, TITLE_SIZE);
+            let height = CELL[1] * TITLE_SIZE / FONT_REFERENCE;
+            let origin = [(x0 + x1 - width) / 2., (y0 + y1 - height) / 2.];
+            let rgba = [1., 1., 1., q.colors[0][3]];
+            out.push(Draw::Quads {
+                quads: label_quads(t, origin, rgba, font, TITLE_SIZE).0,
+                z: 0,
+                sheet: font_sheet,
+            });
+        }
         if let Some(text) = &s.text {
             // Text RGB from the colour table; alpha from the row's current
             // animation colour (flags 4 and 8 set).
