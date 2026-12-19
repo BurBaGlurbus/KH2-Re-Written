@@ -284,9 +284,46 @@ pub fn candidates(
                 key: TargetId::Gallery(actor.id, key),
                 shape: target(shape),
             }));
+        } else if let Some(lock) = &actor.drawn_lock {
+            // [Rewrite design] A party guest's copy of one of the host's
+            // enemies: the shapes the host's game lets a Sora lock onto. A
+            // held lock whose shape went is kept on the first one left.
+            if let Some(TargetId::Gallery(id, ordinal)) = held
+                && id == actor.id
+                && !lock.shapes.iter().any(|&(key, _)| key == ordinal)
+                && let Some(&(_, shape)) = lock.shapes.first()
+            {
+                out.push(Candidate {
+                    key: TargetId::Gallery(actor.id, ordinal),
+                    shape,
+                });
+            }
+            out.extend(lock.shapes.iter().map(|&(key, shape)| Candidate {
+                key: TargetId::Gallery(actor.id, key),
+                shape,
+            }));
         }
     }
     out
+}
+
+/// A party guest's drawn enemy's lock shape for `ordinal` (else its first).
+fn drawn_shape(
+    gallery: &enemy_gallery::EnemyGallery,
+    actor: u64,
+    ordinal: usize,
+) -> Option<player::ptya::Target> {
+    let lock = gallery
+        .actors
+        .iter()
+        .find(|a| a.id == actor && a.battle.is_none())?
+        .drawn_lock
+        .as_ref()?;
+    lock.shapes
+        .iter()
+        .find(|(key, _)| *key == ordinal)
+        .or(lock.shapes.first())
+        .map(|&(_, shape)| shape)
 }
 
 pub fn select(
@@ -459,12 +496,15 @@ pub fn camera_anchor(
 ) -> Option<[f32; 3]> {
     match id {
         TargetId::Gallery(actor, ordinal) => {
-            let battle = gallery
+            let Some(battle) = gallery
                 .actors
                 .iter()
                 .find(|a| a.id == actor)?
                 .battle
-                .as_ref()?;
+                .as_ref()
+            else {
+                return drawn_shape(gallery, actor, ordinal).map(|s| s.centre);
+            };
             // FUN_1403bdbe0: the lock reference is keyed by the held TARGET
             // record's group: the camera anchor is the first live kind-7
             // record of that group (FUN_1403b5650 with kind 7), else the
@@ -544,12 +584,17 @@ pub fn untargetable_but_present(
             .enemy
             .as_ref()
             .is_some_and(|rt| rt.enabled && !rt.enemy.targetable()),
-        TargetId::Gallery(actor, _) => gallery
-            .actors
-            .iter()
-            .find(|a| a.id == actor)
-            .and_then(|a| a.battle.as_ref())
-            .is_some_and(|battle| !battle.brain.targetable()),
+        TargetId::Gallery(actor, _) => {
+            gallery
+                .actors
+                .iter()
+                .find(|a| a.id == actor)
+                .is_some_and(|a| match (&a.battle, &a.drawn_lock) {
+                    (Some(battle), _) => !battle.brain.targetable(),
+                    (None, Some(lock)) => lock.shapes.is_empty(),
+                    (None, None) => false,
+                })
+        }
         TargetId::Rival(slot) => game
             .rivals
             .iter()
@@ -590,10 +635,12 @@ fn hp_pool(game: &Game, gallery: &enemy_gallery::EnemyGallery, id: TargetId) -> 
         }
         TargetId::Gallery(id, _) => {
             let actor = gallery.actors.iter().find(|actor| actor.id == id)?;
-            let battle = actor
-                .battle
-                .as_ref()
-                .filter(|battle| battle.brain.targetable())?;
+            let Some(battle) = &actor.battle else {
+                // A party guest's copy of the host's enemy: the host's HP.
+                let lock = actor.drawn_lock.as_ref()?;
+                return (!lock.shapes.is_empty()).then_some((lock.hp, lock.max_hp));
+            };
+            let battle = Some(battle).filter(|battle| battle.brain.targetable())?;
             match pool {
                 0 => Some((battle.brain.hp(), battle.assets.stats.max_hp)),
                 pool => battle.brain.pool(usize::from(pool)),
@@ -726,16 +773,16 @@ pub fn reticle_view(
             1 << 40 | ordinal as u64,
         ),
         TargetId::Gallery(actor, ordinal) => (
-            battle_held_shape(
-                gallery
-                    .actors
-                    .iter()
-                    .find(|a| a.id == actor)?
-                    .battle
-                    .as_ref()?,
-                ordinal,
-            )
-            .map(|s| s.centre.to_array())?,
+            match gallery
+                .actors
+                .iter()
+                .find(|a| a.id == actor)?
+                .battle
+                .as_ref()
+            {
+                Some(battle) => battle_held_shape(battle, ordinal).map(|s| s.centre.to_array())?,
+                None => drawn_shape(gallery, actor, ordinal)?.centre,
+            },
             (actor & 0xff_ffff) << 16 | (ordinal as u64 & 0xffff),
         ),
         TargetId::Rival(slot) => (rival_centre(game, slot)?, 2 << 40 | u64::from(slot)),

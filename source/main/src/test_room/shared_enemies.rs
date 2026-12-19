@@ -5,8 +5,10 @@
 //! them, in their motion at its frame, with no AI here (Kingdom Hearts:
 //! Connected's `split_arena::replica`, KHC-066). Their fights are the
 //! host's: the guests' blows reach them through their Soras in the host's
-//! game (`enemy_battle_hits::friend_volumes`). [rewrite design: the original
-//! has one player]
+//! game (`enemy_battle_hits::friend_volumes`). Each carries the shapes a Sora
+//! may lock onto and its HP, so a guest locks onto the drawn copy as the host
+//! does onto his (`enemy_target`). [rewrite design: the original has one
+//! player]
 
 use super::enemy_gallery::{EnemyGallery, GalleryActor};
 use super::room_area::AreaRes;
@@ -19,11 +21,14 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Bumped when the bytes change shape.
-const FORMAT: u8 = 3;
+const FORMAT: u8 = 4;
 /// Enemies a message holds at most (the gallery holds 32 actors).
 pub const MAX: usize = 32;
-/// Bytes of one enemy.
-const ONE: usize = 34;
+/// Bytes of one enemy, before its lock shapes.
+const ONE: usize = 43;
+/// Lock shapes one enemy carries at most, and the bytes of one.
+pub const MAX_LOCKS: usize = 4;
+const ONE_LOCK: usize = 11;
 /// Hits on the guests a message holds at most, and the bytes of one.
 pub const MAX_HITS: usize = 10;
 const ONE_HIT: usize = 84;
@@ -73,6 +78,39 @@ pub struct Shown {
     /// Its alpha (0 to 255) and whether it is hidden.
     pub alpha: u8,
     pub hidden: bool,
+    /// Its HP and most HP (the lock's gauge).
+    pub hp: i32,
+    pub max_hp: i32,
+    /// The shapes a Sora may lock onto now (none: it cannot be locked
+    /// onto), the first `locks` of them.
+    pub lock: [Lock; MAX_LOCKS],
+    pub locks: u8,
+}
+
+/// One TARGET shape a Sora may lock onto (`enemy_target::lock_shapes`): the
+/// lock's key (its group's first shape) and the shape, its centre from where
+/// the enemy stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Lock {
+    pub key: u8,
+    pub offset: [i16; 3],
+    pub radius: u16,
+    pub height: u16,
+}
+
+/// A guest's drawn enemy's lock shapes in this game's space, and its HP
+/// (`GalleryActor::drawn_lock`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DrawnLock {
+    pub hp: i32,
+    pub max_hp: i32,
+    pub shapes: Vec<(usize, player::ptya::Target)>,
+}
+
+impl Shown {
+    fn locks(&self) -> &[Lock] {
+        &self.lock[..usize::from(self.locks).min(MAX_LOCKS)]
+    }
 }
 
 /// One of the host's enemies' blows on a guest's Sora, as the host's game
@@ -141,7 +179,12 @@ pub struct Message {
 
 pub fn encode(m: &Message) -> Vec<u8> {
     let list = &m.list[..m.list.len().min(MAX)];
-    let mut w = Vec::with_capacity(4 + list.len() * ONE);
+    let hits = &m.hits[..m.hits.len().min(MAX_HITS)];
+    let struck = &m.struck[..m.struck.len().min(MAX_STRUCK)];
+    // The lock shapes take what room the rest leaves, enemy by enemy.
+    let fixed = 6 + list.len() * ONE + hits.len() * ONE_HIT + struck.len() * ONE_STRUCK;
+    let mut room = code_mods::players::ENEMY_BYTES.saturating_sub(fixed) / ONE_LOCK;
+    let mut w = Vec::with_capacity(fixed + room.min(list.len() * MAX_LOCKS) * ONE_LOCK);
     w.extend([FORMAT, m.place.0, m.place.1, list.len() as u8]);
     for s in list {
         w.extend(s.id.to_le_bytes());
@@ -154,8 +197,20 @@ pub fn encode(m: &Message) -> Vec<u8> {
         w.extend(s.choice.to_le_bytes());
         w.extend(s.key.to_le_bytes());
         w.extend([s.alpha, u8::from(s.hidden)]);
+        w.extend(s.hp.to_le_bytes());
+        w.extend(s.max_hp.to_le_bytes());
+        let locks = &s.locks()[..s.locks().len().min(room)];
+        room -= locks.len();
+        w.push(locks.len() as u8);
+        for l in locks {
+            w.push(l.key);
+            for v in l.offset {
+                w.extend(v.to_le_bytes());
+            }
+            w.extend(l.radius.to_le_bytes());
+            w.extend(l.height.to_le_bytes());
+        }
     }
-    let hits = &m.hits[..m.hits.len().min(MAX_HITS)];
     w.push(hits.len() as u8);
     for h in hits {
         let (p, a) = (&h.params, &h.attacker);
@@ -185,7 +240,6 @@ pub fn encode(m: &Message) -> Vec<u8> {
             w.extend(v.to_le_bytes());
         }
     }
-    let struck = &m.struck[..m.struck.len().min(MAX_STRUCK)];
     w.push(struck.len() as u8);
     for k in struck {
         w.extend(k.serial.to_le_bytes());
@@ -212,26 +266,18 @@ pub fn encode(m: &Message) -> Vec<u8> {
 pub fn decode(b: &[u8]) -> Option<Message> {
     let (&[format, world, area, n], rest) = b.split_first_chunk::<4>()?;
     let n = usize::from(n);
-    if format != FORMAT || n > MAX || rest.len() < n * ONE + 1 {
-        return None;
-    }
-    let (rest, tail) = rest.split_at(n * ONE);
-    let (&hits_n, tail) = tail.split_first()?;
-    let hits_n = usize::from(hits_n);
-    if hits_n > MAX_HITS || tail.len() < hits_n * ONE_HIT + 1 {
-        return None;
-    }
-    let (tail, after) = tail.split_at(hits_n * ONE_HIT);
-    let (&struck_n, after) = after.split_first()?;
-    let struck_n = usize::from(struck_n);
-    if struck_n > MAX_STRUCK || after.len() != struck_n * ONE_STRUCK {
+    if format != FORMAT || n > MAX {
         return None;
     }
     let u16_at = |c: &[u8], i: usize| u16::from_le_bytes([c[i], c[i + 1]]);
     let u32_at = |c: &[u8], i: usize| u32::from_le_bytes([c[i], c[i + 1], c[i + 2], c[i + 3]]);
     let f32_at = |c: &[u8], i: usize| f32::from_bits(u32_at(c, i));
+    let i16_at = |c: &[u8], i: usize| i16::from_le_bytes([c[i], c[i + 1]]);
+    let i32_at = |c: &[u8], i: usize| u32_at(c, i) as i32;
     let mut list = Vec::with_capacity(n);
-    for c in rest.as_chunks::<ONE>().0 {
+    let mut tail = rest;
+    for _ in 0..n {
+        let (c, after) = tail.split_first_chunk::<ONE>()?;
         let s = Shown {
             id: u32_at(c, 0),
             entry: u16_at(c, 4),
@@ -246,14 +292,40 @@ pub fn decode(b: &[u8]) -> Option<Message> {
                 1 => true,
                 _ => return None,
             },
+            hp: i32_at(c, 34),
+            max_hp: i32_at(c, 38),
+            lock: [Lock::default(); MAX_LOCKS],
+            locks: c[42],
         };
-        if !s.at.iter().chain([&s.yaw, &s.key]).all(|v| v.is_finite()) {
+        if !s.at.iter().chain([&s.yaw, &s.key]).all(|v| v.is_finite())
+            || usize::from(s.locks) > MAX_LOCKS
+        {
             return None;
         }
+        let (shapes, after) = after.split_at_checked(usize::from(s.locks) * ONE_LOCK)?;
+        let mut s = s;
+        for (l, c) in s.lock.iter_mut().zip(shapes.as_chunks::<ONE_LOCK>().0) {
+            *l = Lock {
+                key: c[0],
+                offset: [i16_at(c, 1), i16_at(c, 3), i16_at(c, 5)],
+                radius: u16_at(c, 7),
+                height: u16_at(c, 9),
+            };
+        }
         list.push(s);
+        tail = after;
     }
-    let i16_at = |c: &[u8], i: usize| i16::from_le_bytes([c[i], c[i + 1]]);
-    let i32_at = |c: &[u8], i: usize| u32_at(c, i) as i32;
+    let (&hits_n, tail) = tail.split_first()?;
+    let hits_n = usize::from(hits_n);
+    if hits_n > MAX_HITS || tail.len() < hits_n * ONE_HIT + 1 {
+        return None;
+    }
+    let (tail, after) = tail.split_at(hits_n * ONE_HIT);
+    let (&struck_n, after) = after.split_first()?;
+    let struck_n = usize::from(struck_n);
+    if struck_n > MAX_STRUCK || after.len() != struck_n * ONE_STRUCK {
+        return None;
+    }
     let flag = |b: u8| match b {
         0 => Some(false),
         1 => Some(true),
@@ -396,6 +468,37 @@ fn shown_of(gallery: &EnemyGallery, a: &GalleryActor) -> Option<Shown> {
         (None, Some(_)) => a.made_shown,
         _ => return None,
     };
+    let (mut hp, mut max_hp) = (0, 0);
+    let mut lock = [Lock::default(); MAX_LOCKS];
+    let mut locks = 0;
+    if let Some(b) = &a.battle {
+        hp = b.brain.hp();
+        max_hp = b.assets.stats.max_hp;
+        // The shapes `enemy_target::candidates` gives this game's Sora.
+        if b.brain.targetable() {
+            let groups = b.assets.default_groups;
+            let live = super::enemy_target::lock_shapes(
+                &b.pose.targets,
+                |g| b.brain.group_on(g, groups),
+                &b.assets.unlockable_targets,
+            );
+            let small = |v: f32| v.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+            let size = |v: f32| v.round().clamp(0., u16::MAX as f32) as u16;
+            for (key, shape) in live {
+                let (Ok(key), Some(l)) = (u8::try_from(key), lock.get_mut(locks)) else {
+                    continue;
+                };
+                let offset = shape.centre - a.position;
+                *l = Lock {
+                    key,
+                    offset: offset.to_array().map(small),
+                    radius: size(shape.radius),
+                    height: size(shape.height),
+                };
+                locks += 1;
+            }
+        }
+    }
     Some(Shown {
         id: a.id as u32,
         entry: u16::try_from(a.entry).ok()?,
@@ -406,6 +509,10 @@ fn shown_of(gallery: &EnemyGallery, a: &GalleryActor) -> Option<Shown> {
         key: a.frame,
         alpha: (alpha.clamp(0., 1.) * 255.).round() as u8,
         hidden,
+        hp,
+        max_hp,
+        lock,
+        locks: locks as u8,
     })
 }
 
@@ -889,6 +996,27 @@ pub fn follow(
             }
         }
         let shown = (f32::from(s.alpha) / 255., s.hidden);
+        // What this game's Sora may lock onto, where it is drawn.
+        if let Some(actor) = gallery.actors.iter_mut().find(|a| a.id == id) {
+            let here = Vec3::from_array(at);
+            actor.drawn_lock = Some(DrawnLock {
+                hp: s.hp,
+                max_hp: s.max_hp,
+                shapes: s
+                    .locks()
+                    .iter()
+                    .map(|l| {
+                        let offset = Vec3::from_array(l.offset.map(f32::from));
+                        let shape = player::ptya::Target {
+                            centre: (here + offset).to_array(),
+                            radius: f32::from(l.radius),
+                            height: f32::from(l.height),
+                        };
+                        (usize::from(l.key), shape)
+                    })
+                    .collect(),
+            });
+        }
         if let Err(e) = gallery.pose_shown(
             id,
             usize::from(s.choice),
@@ -966,6 +1094,25 @@ mod tests {
             key: 12.5,
             alpha: 255,
             hidden: false,
+            hp: 120,
+            max_hp: 300,
+            lock: [
+                Lock {
+                    key: 0,
+                    offset: [0, 90, -4],
+                    radius: 60,
+                    height: 120,
+                },
+                Lock {
+                    key: 3,
+                    offset: [-12, 150, 0],
+                    radius: 25,
+                    height: 0,
+                },
+                Lock::default(),
+                Lock::default(),
+            ],
+            locks: 2,
         }
     }
 
@@ -1058,7 +1205,10 @@ mod tests {
             vec![struck(10), unhurt],
         );
         let b = encode(&m);
-        assert_eq!(b.len(), 4 + 2 * ONE + 1 + 2 * ONE_HIT + 1 + 2 * ONE_STRUCK);
+        assert_eq!(
+            b.len(),
+            4 + 2 * ONE + 4 * ONE_LOCK + 1 + 2 * ONE_HIT + 1 + 2 * ONE_STRUCK
+        );
         assert_eq!(decode(&b), Some(m.clone()));
         assert_eq!(decode(&b[..b.len() - 1]), None);
         let nan = Shown {
@@ -1082,15 +1232,40 @@ mod tests {
             decode(&encode(&message(vec![], vec![], vec![nowhere]))),
             None
         );
+        let unlockable = Shown {
+            locks: 0,
+            lock: [Lock::default(); MAX_LOCKS],
+            ..one(2)
+        };
+        let m = message(vec![unlockable], vec![], vec![]);
+        assert_eq!(decode(&encode(&m)), Some(m));
+        let too_many = Shown {
+            locks: MAX_LOCKS as u8 + 1,
+            ..one(3)
+        };
+        let mut b = encode(&message(vec![one(3)], vec![], vec![]));
+        b[4 + ONE - 1] = too_many.locks;
+        assert_eq!(decode(&b), None);
         let empty = message(vec![], vec![], vec![]);
         assert_eq!(decode(&encode(&empty)), Some(empty));
+        // A full message fits: the lock shapes past the room left are
+        // dropped, enemy by enemy.
         let full = message(
-            (0..MAX as u32).map(one).collect(),
+            (0..MAX as u32)
+                .map(|id| Shown {
+                    locks: MAX_LOCKS as u8,
+                    ..one(id)
+                })
+                .collect(),
             (0..MAX_HITS as u32).map(blow).collect(),
             (0..MAX_STRUCK as u32).map(struck).collect(),
         );
-        assert!(encode(&full).len() <= code_mods::players::ENEMY_BYTES);
-        assert_eq!(decode(&encode(&full)), Some(full));
+        let b = encode(&full);
+        assert!(b.len() <= code_mods::players::ENEMY_BYTES);
+        let back = decode(&b).unwrap();
+        assert_eq!(back.list[0], full.list[0]);
+        assert!(back.list.last().unwrap().locks < MAX_LOCKS as u8);
+        assert_eq!((back.hits, back.struck), (full.hits, full.struck));
     }
 
     #[test]

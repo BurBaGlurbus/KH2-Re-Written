@@ -109,6 +109,10 @@ pub struct GalleryActor {
     /// goes after in place of this game's Sora; None: this game's Sora, as
     /// the game does. Only the party host's game sets it.
     pub chase_slot: Option<u8>,
+    /// [Rewrite design] A party guest's drawn copy of one of the host's
+    /// enemies: the shapes the host's game lets a Sora lock onto and its
+    /// HP, from the host's newest message (`shared_enemies::follow`).
+    pub drawn_lock: Option<super::shared_enemies::DrawnLock>,
     /// The spawn record's arguments 1 and 2 (entity +0x20, +0x24), which the
     /// object's unit arguments 1 and 2 hold (FUN_1403b3080).
     pub spawn_args: [i32; 2],
@@ -1244,6 +1248,7 @@ fn summon(
         shown_serial: None,
         spawn_serial: 0,
         chase_slot: None,
+        drawn_lock: None,
         spawn_args: [0; 2],
         spawn_carried: Default::default(),
         made: None,
