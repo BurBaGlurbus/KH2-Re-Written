@@ -88,7 +88,7 @@ impl ApiVersion {
 /// function its version in `api::ADDED`); raise `major` only for a change
 /// that breaks a mod made before, which the stability rules forbid unless
 /// nothing else can be done.
-pub const HOST_API: ApiVersion = ApiVersion::new(1, 8);
+pub const HOST_API: ApiVersion = ApiVersion::new(1, 9);
 
 /// The host API's major version (what `api_version` gives a mod; older code
 /// names it so).
@@ -207,7 +207,7 @@ impl Group {
                 "start the game from the title, take you where another player went, and lock the debug menu"
             }
             Group::Players => {
-                "show other players' Soras in the room and their Gummi ships on the world map"
+                "show other players' Soras in the room and their Gummi ships on the world map, and duel them"
             }
         }
     }

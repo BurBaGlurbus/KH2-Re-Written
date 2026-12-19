@@ -20,6 +20,7 @@ mod api;
 mod cache;
 pub mod collision;
 mod decode;
+pub mod duel;
 pub mod frame;
 #[cfg(feature = "runtime")]
 pub mod net;
@@ -756,6 +757,7 @@ impl Runtime {
                     // The other players it showed go with it.
                     if run.players {
                         players::reset();
+                        duel::reset();
                     }
                     slot.status = Status::Off(why);
                     slot.state = State::Off;
@@ -823,6 +825,7 @@ impl Runtime {
         // What the mods asked of the whole game (`session`) ends with them.
         session::reset();
         players::reset();
+        duel::reset();
         for slot in &mut self.slots {
             if let State::Running(run) = &slot.state {
                 let (n, sum, worst) = run.total;

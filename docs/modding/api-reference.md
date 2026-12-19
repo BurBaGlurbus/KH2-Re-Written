@@ -35,7 +35,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.8**. Functions added after 1.0 are marked with the version they
+This page is host API **1.9**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -477,6 +477,11 @@ as `sound_play`. The names (the system sounds the field and its menus play):
 | `save_point` | the save point's hum (it loops: stop its voice) |
 | `info_bar` | the information bar appears |
 | `item_used` | an item is used |
+| `timer_beep` | 1.9: a countdown's beep |
+| `minigame_end` | 1.9: a game ends with no winner (a draw) |
+| `game_over` | 1.9: a game is lost |
+| `cup_won` | 1.9: a cup is won |
+| `cup_start`, `cup_round` | 1.9: a cup match starts / a new round starts (the cups' bank, read once a duel is on: silent before) |
 
 Names are only ever added; a later version may add more. SDK:
 `sound::play_game("decide", 1., 1., 0.) -> Option<Voice>`.
@@ -947,7 +952,7 @@ games send. The game gives this Sora's state as bytes; the mod sends them to the
 games (with `net`, say), whose mods hand them to `other_show`. Each game then shows that
 player as another Sora of the room: his own motions, Keyblade and Drive forms, his body
 in the way of this Sora's, a few ticks behind his game and gliding between the states it
-sent. Each game moves only its own Sora: what another one does is only shown. He is no
+sent. Each game moves only its own Sora: what another one does is only shown. Outside a duel he is no
 lock-on target. Slots are 1 to 3 (0 is this game's own Sora). The bytes are the game's
 own and change shape between game versions: send them as they are, to the same version.
 
@@ -981,6 +986,39 @@ SDK: `players::state()`, `players::show(slot, tick, &bytes)`, `players::hide(slo
 `players::hide_ship(slot)`, `players::STATE_BYTES`, `players::enemies()`,
 `players::show_enemies(me, tick, &bytes)`, `players::hide_enemies()`, `players::ENEMY_BYTES`,
 `players::set_seat(Some(seat))`.
+
+### Duels — 1.9
+
+This game's Sora can fight the other players' Soras the mod names (as KH Connected's
+duels do). Each game judges its own Sora's blows (his Keyblade's and body's attack
+windows, his spells) against the others' bodies as it shows them, with their guards,
+their Reflect, the record that lets one attack hit a Sora only so often, and their
+flinches: a flinch (a light hit's hurt motion) has no invulnerable frames, a knock-down,
+its getting up and a dodge keep theirs. A Sora takes one blow a tick. A Magnet makes him
+flinch and pulls him toward it. What lands goes out as bytes for the struck player's game,
+which takes it on its own Sora by his own defence, abilities and HP, with the duel's rule
+on top: attacks × `damage`, hits on Magic × `magic` instead, and no hit more than
+`hit_cap` % of his max HP. The struck game plays the hit's sound and spark and his
+reaction; a knock-out is not a game over. While a duel is on the room does not pause, no
+door leads out, the Drive gauge works as in battle, the others' Soras can be locked on and
+the debug menu's Invincible is turned off.
+
+| Function | Does |
+| --- | --- |
+| `duel_set(slots, damage, magic, hit_cap, flags) -> i32` | starts a duel against the slots in `slots` (bit 1 slot 1 ... bit 3 slot 3; 0 ends it), with `damage` and `magic` in hundredths (50 to 1000; KH Connected's are 300 and 150), `hit_cap` 1 to 100 (100: no cap; KH Connected's 40), `flags` bit 0 *defender wins* (a blow the striker's game saw land misses if the struck Sora cannot be hit by the time it arrives). Starting one clears the tallies. 0, `-1` a bad number |
+| `duel_hits(slot, out, cap) -> i32` | the blows this Sora landed on slot `slot`'s lately (each is in the bytes for 12 ticks, in case one message is lost: the struck game takes each once), for the mod to send to that player's game. The byte count (at most 2048), `-4` none, `-3` `cap` too small, `-1` a bad slot |
+| `duel_take(slot, ptr, len) -> i32` | slot `slot`'s blows on this Sora (`duel_hits`'s bytes from that player's game, about this game); they land on the next tick. 0, `-1` a bad slot or length |
+| `duel_tally(slot, out) -> i32` | 3 u32 in `out`: blows this Sora landed on slot `slot`'s, slot `slot`'s blows taken here and the HP they took, since the duel began. 1 while a duel is on, 0 not, `-1` a bad slot |
+| `duel_refill() -> i32` | this Sora back to full for a new round on the next tick: HP, MP, the Drive gauge, out of any form, up from a knock-out. 0 |
+
+The bytes are the game's own: send them as they are, to the same version. A mod keeps
+the match itself: its rounds, its clock and who won (from HP, `players_state`'s or the
+other games'). The game event `Hit` comes for each blow this Sora takes, its attacker
+`-33`.
+
+SDK: `duel::start(slots, Rules { damage, magic, hit_cap, defender_wins })`, `duel::stop()`,
+`duel::hits(slot)`, `duel::take(slot, &bytes)`, `duel::tally(slot) -> (Tally, bool)`,
+`duel::refill()`, `duel::HIT_BYTES`.
 
 ---
 

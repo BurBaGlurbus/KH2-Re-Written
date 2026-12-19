@@ -24,6 +24,7 @@ pub mod command_layout;
 pub mod crowd;
 pub mod current_event;
 pub mod debug_menu;
+mod duel_hits;
 pub mod field_tutorial;
 pub mod light_cycle_race;
 pub mod medal_scatter;

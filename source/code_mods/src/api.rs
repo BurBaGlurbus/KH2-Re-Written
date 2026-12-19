@@ -170,6 +170,11 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("enemies_hide", Group::Players),
     ("players_seat", Group::Players),
     ("players_face", Group::Players),
+    ("duel_set", Group::Players),
+    ("duel_hits", Group::Players),
+    ("duel_take", Group::Players),
+    ("duel_tally", Group::Players),
+    ("duel_refill", Group::Players),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -423,6 +428,11 @@ pub const ADDED: &[(&str, u32)] = &[
     ("players_face", 7),
     ("enemy_spawn_dummy", 8),
     ("world_find", 8),
+    ("duel_set", 9),
+    ("duel_hits", 9),
+    ("duel_take", 9),
+    ("duel_tally", 9),
+    ("duel_refill", 9),
 ];
 
 /// The game's own sounds a mod may play by name (`sound_game`): the system
@@ -446,6 +456,16 @@ pub const GAME_SOUNDS: &[(&str, u32)] = &[
     ("save_point", 29),
     ("info_bar", 34),
     ("item_used", 37),
+    // 1.9: the duel's (KH: Connected's match cues): the countdown's beep,
+    // the draw's and the loss's stingers, the win's fanfare.
+    ("timer_beep", 43),
+    ("minigame_end", 44),
+    ("game_over", 19),
+    ("cup_won", 53),
+    // 1.9: the cups' bank (se007), read while a duel is on: the match's
+    // start and a new round's.
+    ("cup_start", 7013),
+    ("cup_round", 7016),
 ];
 
 /// The host API version `name` came in; None for a function the host has
@@ -2514,5 +2534,88 @@ fn players(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             Ok(bytes.len() as i32)
         },
     )?;
+    duel(linker, m, other)
+}
+
+/// Host API 1.9: this game's Sora against the other players' (`duel`, in
+/// the `players` group; `crate::duel`).
+#[cfg(feature = "runtime")]
+fn duel(
+    linker: &mut Linker<Host>,
+    m: &str,
+    other: impl Fn(i32) -> Option<u8> + Copy + Send + Sync + 'static,
+) -> Result<()> {
+    use crate::duel::{self, HIT_BYTES, Rules};
+    linker.func_wrap(
+        m,
+        "duel_set",
+        |_c: C<'_>, mask: i32, damage: i32, magic: i32, hit_cap: i32, flags: i32| {
+            // Slots 1 to 3 only.
+            if mask & !0b1110 != 0 {
+                return ERR_ARG;
+            }
+            if mask == 0 {
+                duel::set(None);
+                return 0;
+            }
+            let Some(rules) = Rules::from_mod(damage, magic, hit_cap, flags) else {
+                return ERR_ARG;
+            };
+            duel::set(Some((mask as u8, rules)));
+            0
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "duel_hits",
+        move |mut c: C<'_>, slot: i32, out: i32, cap: i32| -> Result<i32> {
+            let Some(slot) = other(slot) else {
+                return Ok(ERR_ARG);
+            };
+            let Some(bytes) = duel::out(slot) else {
+                return Ok(ERR_NONE);
+            };
+            if cap < bytes.len() as i32 {
+                return Ok(ERR_LIMIT);
+            }
+            write_bytes(&mut c, out, &bytes, "duel_hits")?;
+            Ok(bytes.len() as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "duel_take",
+        move |mut c: C<'_>, slot: i32, ptr: i32, len: i32| -> Result<i32> {
+            let Some(slot) = other(slot) else {
+                return Ok(ERR_ARG);
+            };
+            if !(1..=HIT_BYTES as i32).contains(&len) {
+                return Ok(ERR_ARG);
+            }
+            let bytes = read_bytes(&mut c, ptr, len, "duel_take")?;
+            duel::take_in(slot, bytes);
+            Ok(0)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "duel_tally",
+        move |mut c: C<'_>, slot: i32, out: i32| -> Result<i32> {
+            let Some(slot) = other(slot) else {
+                return Ok(ERR_ARG);
+            };
+            let t = duel::tally(slot);
+            let bytes: Vec<u8> = [t.landed, t.taken, t.damage]
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect();
+            write_bytes(&mut c, out, &bytes, "duel_tally")?;
+            Ok(flag(duel::settings().is_some()))
+        },
+    )?;
+    linker.func_wrap(m, "duel_refill", |_c: C<'_>| {
+        duel::ask_refill();
+        0
+    })?;
     Ok(())
 }

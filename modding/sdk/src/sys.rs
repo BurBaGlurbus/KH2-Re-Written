@@ -310,6 +310,12 @@ unsafe extern "C" {
     /// 1.7
     pub safe fn players_seat(seat: i32) -> i32;
     pub fn players_face(seat: i32, out: *mut u8, cap: i32) -> i32;
+    /// 1.9
+    pub safe fn duel_set(mask: i32, damage: i32, magic: i32, hit_cap: i32, flags: i32) -> i32;
+    pub fn duel_hits(slot: i32, out: *mut u8, cap: i32) -> i32;
+    pub fn duel_take(slot: i32, bytes: *const u8, len: i32) -> i32;
+    pub fn duel_tally(slot: i32, out: *mut u8) -> i32;
+    pub safe fn duel_refill() -> i32;
     pub fn settings_get(id: *const u8, len: i32) -> i32;
     pub fn settings_text(id: *const u8, len: i32, out: *mut u8, cap: i32) -> i32;
 }

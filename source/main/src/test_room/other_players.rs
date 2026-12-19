@@ -43,7 +43,7 @@ const KEPT: usize = 32;
 /// kit has none).
 const BODY: f32 = 40.;
 /// The state's bytes' first byte: their version.
-const FORMAT: u8 = 5;
+const FORMAT: u8 = 6;
 /// How long a state carries a cast after it started (sender's ticks).
 const CASTS_KEPT: u64 = 30;
 /// Item slots a state carries (KHC `MAX_ITEM_SLOTS`).
@@ -72,6 +72,9 @@ pub struct State {
     pub mp: [i32; 2],
     pub drive: [u8; 4],
     pub invulnerable: f32,
+    /// His own invulnerable frames (a dodge roll's, Quick Run's): the duel
+    /// misses him through them (`duel_hits::untouchable`).
+    pub roll: f32,
     /// The Drive form his model shows (0 = none).
     pub form: u8,
     pub items: Vec<u16>,
@@ -193,6 +196,7 @@ impl State {
         u16(&mut w, small(self.hp));
         u16(&mut w, small(self.max_hp));
         u16(&mut w, fixed_bits(self.invulnerable, 16.));
+        u16(&mut w, fixed_bits(self.roll, 16.));
         u16(&mut w, small(self.mp[0]));
         u16(&mut w, small(self.mp[1]));
         w.extend_from_slice(&self.drive);
@@ -243,6 +247,7 @@ impl State {
         let hp = small_of(r.u16()?);
         let max_hp = small_of(r.u16()?);
         let invulnerable = f32::from(r.u16()?) / 16.;
+        let roll = f32::from(r.u16()?) / 16.;
         let mp = [small_of(r.u16()?), small_of(r.u16()?)];
         let drive = [r.u8()?, r.u8()?, r.u8()?, r.u8()?];
         let form = r.u8()?;
@@ -283,6 +288,7 @@ impl State {
             mp,
             drive,
             invulnerable,
+            roll,
             form,
             items,
             casts,
@@ -353,6 +359,7 @@ pub fn state_of(game: &Game, begun: &VecDeque<(u64, bool, u8)>) -> State {
             player.drive.bars,
         ],
         invulnerable: vitals.invulnerable,
+        roll: player.invulnerable,
         form: game.drive.as_ref().map_or(0, |d| d.shown),
         items: game
             .items
@@ -395,6 +402,7 @@ fn apply_state(s: &State, fighter: &mut Fighter) -> bool {
     vitals.hp = s.hp;
     vitals.target.max_hp = s.max_hp;
     vitals.invulnerable = s.invulnerable;
+    player.invulnerable = s.roll;
     new_action
 }
 
@@ -1384,6 +1392,7 @@ pub fn canvas_point(
 /// The systems, with the code mods' (mod_hooks.rs `add`).
 pub fn add(app: &mut crate::host::PartApp) {
     super::shared_enemies::add(app);
+    super::duel_hits::add(app);
     app.init_resource::<super::party_bodies::PartyBodies>()
         .add_systems(
             Update,
@@ -1432,6 +1441,7 @@ mod tests {
             mp: [40, 120],
             drive: [3, 50, 5, 2],
             invulnerable: 0.,
+            roll: 1.5,
             form: 2,
             items: vec![1, 0, 2],
             casts: vec![(3, 1), (0, 2)],

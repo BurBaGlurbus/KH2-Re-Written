@@ -113,9 +113,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 8;
+pub const API_MINOR: u32 = 9;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.8";
+pub const API: &str = "1.9";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -2491,12 +2491,141 @@ pub mod players {
     }
 }
 
+/// Host API 1.9: this game's Sora fights the other players' Soras the game
+/// shows (`players`), with Kingdom Hearts: Connected's duel rules. Turn a
+/// duel on with [`duel::start`] against the other players' slots; each
+/// tick send [`duel::hits`] for each of them to that player's game, and
+/// hand what their games send to [`duel::take`]. Each game finds the blows
+/// its own Sora lands and the struck player's game takes them on its own
+/// Sora, with its own defence, HP and reactions. While a duel is on, no
+/// knock-out ends the game (the Sora lies down until [`duel::refill`]),
+/// doors do not take him away and nothing pauses the field.
+pub mod duel {
+    use crate::Error;
+
+    fn done(r: i32) -> Result<(), Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The most bytes of one player's hits.
+    pub const HIT_BYTES: usize = 2048;
+
+    /// The duel's hit rules (KHC's defaults: attacks ×3, magic ×1.5, no
+    /// hit over 40 % of the struck Sora's max HP).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Rules {
+        /// Multipliers on the game's own damage: attacks (Strength) and
+        /// magic (spells, Reflect's counter, form magic), 0.5 to 10.
+        pub damage: f32,
+        pub magic: f32,
+        /// No hit takes more than this percent of max HP (1 to 100; 100:
+        /// no cap).
+        pub hit_cap: u8,
+        /// A hit also misses when the struck Sora cannot be hit as his own
+        /// game has him now (else what the striker's game saw decides).
+        pub defender_wins: bool,
+    }
+
+    impl Default for Rules {
+        fn default() -> Self {
+            Rules {
+                damage: 3.,
+                magic: 1.5,
+                hit_cap: 40,
+                defender_wins: false,
+            }
+        }
+    }
+
+    /// What this game's Sora did against one other player since the duel
+    /// began.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Tally {
+        /// Blows this game found landing on them.
+        pub landed: u32,
+        /// Their blows taken here and the HP they took.
+        pub taken: u32,
+        pub damage: u32,
+    }
+
+    /// Turns the duel on against the other players in `slots` (1 to 3).
+    pub fn start(slots: &[u8], rules: Rules) -> Result<(), Error> {
+        let mask = slots.iter().fold(0i32, |m, &s| {
+            m | 1i32.checked_shl(u32::from(s)).unwrap_or(0)
+        });
+        if mask == 0 {
+            return Err(Error::Argument);
+        }
+        let hundredths = |k: f32| (k * 100.).round() as i32;
+        done(crate::sys::duel_set(
+            mask,
+            hundredths(rules.damage),
+            hundredths(rules.magic),
+            i32::from(rules.hit_cap),
+            i32::from(rules.defender_wins),
+        ))
+    }
+
+    /// No duel.
+    pub fn stop() {
+        let _ = crate::sys::duel_set(0, 0, 0, 0, 0);
+    }
+
+    /// The blows this game's Sora landed on the player in `slot` lately,
+    /// as bytes for that player's game (the same ones come for a few ticks:
+    /// a lost packet is made good, and their game takes each once). None:
+    /// none lately.
+    pub fn hits(slot: u8) -> Option<Vec<u8>> {
+        let mut buf = vec![0u8; HIT_BYTES];
+        // SAFETY: `buf` holds `HIT_BYTES` writable bytes.
+        let n =
+            unsafe { crate::sys::duel_hits(i32::from(slot), buf.as_mut_ptr(), HIT_BYTES as i32) };
+        let n = usize::try_from(n).ok().filter(|&n| n > 0)?;
+        buf.truncate(n);
+        Some(buf)
+    }
+
+    /// The bytes of [`hits`] from the game of the player in `slot`: their
+    /// blows on this game's Sora.
+    pub fn take(slot: u8, bytes: &[u8]) -> Result<(), Error> {
+        // SAFETY: `bytes` is valid for `bytes.len()` bytes.
+        done(unsafe { crate::sys::duel_take(i32::from(slot), bytes.as_ptr(), bytes.len() as i32) })
+    }
+
+    /// What this game's Sora did against the player in `slot`, and whether
+    /// a duel is on.
+    pub fn tally(slot: u8) -> (Tally, bool) {
+        let mut buf = [0u8; 12];
+        // SAFETY: `buf` holds 12 writable bytes.
+        let on = unsafe { crate::sys::duel_tally(i32::from(slot), buf.as_mut_ptr()) };
+        let n = |i: usize| u32::from_le_bytes([buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]);
+        (
+            Tally {
+                landed: n(0),
+                taken: n(4),
+                damage: n(8),
+            },
+            on == 1,
+        )
+    }
+
+    /// This game's Sora back to full for a round: HP, MP and the Drive
+    /// gauge, out of any form, standing if he was knocked out.
+    pub fn refill() {
+        let _ = crate::sys::duel_refill();
+    }
+}
+
 pub mod prelude {
     pub use crate::events::{self, Event, Who};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
-        Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, enemies, export_mod,
-        hud, log, mesh, model, names, needs, net, party, player, players, save, session, settings,
-        sound, spawn, world,
+        Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, duel, enemies,
+        export_mod, hud, log, mesh, model, names, needs, net, party, player, players, save,
+        session, settings, sound, spawn, world,
     };
 }
