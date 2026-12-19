@@ -452,6 +452,20 @@ impl Ui2dFrame {
         self.sheets.len() - 1
     }
 
+    /// Drops every sheet and this frame's draws: a part's sheets (its HUD,
+    /// menus, pictures) go with it when the host leaves it, as this list
+    /// outlives the parts. Returns how many sheets went.
+    pub fn clear_sheets(&mut self) -> usize {
+        let n = self.sheets.len();
+        self.sheets.clear();
+        self.draws.clear();
+        self.fitted.clear();
+        self.menu_art.clear();
+        self.masks.clear();
+        self.materials.clear();
+        n
+    }
+
     /// An existing image (e.g. a render target) as a sheet; `srgb` when
     /// its format is sRGB, so samples are re-encoded to gamma.
     pub fn add_image(&mut self, image: Handle<Image>, size: [u32; 2], srgb: bool) -> usize {

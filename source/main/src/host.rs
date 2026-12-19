@@ -898,6 +898,16 @@ fn leave(world: &mut World) {
     for id in brought {
         world.remove_resource_by_id(id);
     }
+    // The 2D sheets the part added go too: the list is the overlay
+    // plugin's, so it kept every part's images (a chained story run from New
+    // Game ran the GPU out of memory on Day 6).
+    let sheets = world
+        .get_resource_mut::<visual::overlay::Ui2dFrame>()
+        .map_or(0, |mut f| f.clear_sheets());
+    crate::load_timer::trace(&format!(
+        "left: {sheets} sheets, {} images remain",
+        world.resource::<Assets<Image>>().len()
+    ));
     // The shared state a part may have changed.
     world.insert_resource(Time::<Fixed>::from_hz(60.));
     world.insert_resource(ClearColor(Color::BLACK));
