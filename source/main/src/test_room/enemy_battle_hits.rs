@@ -1130,6 +1130,7 @@ fn actor_takes_hit(
     cx: &mut Hits<'_>,
     actor: &mut ActorRef<'_>,
     battle: &mut super::enemy_battle::BattleActor,
+    others: [&mut [GalleryActor]; 2],
     at: Vec3,
     outgoing: Option<(Volume, WorldShape, Vec3, Vec3)>,
 ) {
@@ -1188,8 +1189,20 @@ fn actor_takes_hit(
         let gate = battle.brain.hit_gate();
         let context = gate.context(counted);
         let zero = gate.zero(rows[row].element);
+        // The engine has one object list: while the struck fighter's
+        // OBJ_DAMAGE runs, the other fighters' objects stand in its list as
+        // in its tick (B_EX400's Merge looks its twin up by unit argument,
+        // `obj_search_by_unit_arg`, from OBJ_DAMAGE).
+        let [before, after] = others;
         let damage = if counted {
-            battle.brain.hit(
+            if let super::enemy_battle::Brain::Script(me) = &mut battle.brain {
+                for other in before.iter_mut().chain(after.iter_mut()) {
+                    if let Some(other) = super::enemy_battle::fighter_brain(other) {
+                        other.lend_objects(me);
+                    }
+                }
+            }
+            let damage = battle.brain.hit(
                 direction.to_array(),
                 target.high,
                 &attack,
@@ -1205,7 +1218,15 @@ fn actor_takes_hit(
                     by_leader: v.member.is_none() && !is_friend(&v),
                     by_party: v.member.is_some() || is_friend(&v),
                 },
-            )
+            );
+            if let super::enemy_battle::Brain::Script(me) = &mut battle.brain {
+                for other in before.iter_mut().chain(after.iter_mut()) {
+                    if let Some(other) = super::enemy_battle::fighter_brain(other) {
+                        other.take_back_objects(me);
+                    }
+                }
+            }
+            damage
         } else {
             None
         };
@@ -2448,7 +2469,11 @@ fn run(
             sora_body.iter().map(|b| (b.0, b.1)),
         );
     }
-    for actor in actors.iter_mut() {
+    for k in 0..actors.len() {
+        let (before, rest) = actors.split_at_mut(k);
+        let Some((actor, after)) = rest.split_first_mut() else {
+            continue;
+        };
         // Each actor's attacks go to the Sora it is after: this game's in
         // the first run, another player's in his.
         let after_this = actor.chase_slot == remote;
@@ -2471,7 +2496,7 @@ fn run(
             }
             actor_aim_and_prizes(&mut cx, &mut actor, battle);
             let (at, outgoing) = outgoing_contact(&mut cx, actor.id, battle);
-            actor_takes_hit(&mut cx, &mut actor, battle, at, outgoing);
+            actor_takes_hit(&mut cx, &mut actor, battle, [before, after], at, outgoing);
             script_objects_take_hits(&mut cx, &mut actor, battle);
             at
         } else {

@@ -351,6 +351,12 @@ fn act_sweep(game: &mut Game, gallery: &mut enemy_gallery::EnemyGallery, since: 
     if !since.is_multiple_of(every) {
         return;
     }
+    // A reaction command's sequence (Sora held in a capture) runs to its end
+    // first: a forced act would cut the boss's half of it (B_EX400's Merge
+    // throw, 300 frames of motion 151 before its vanish).
+    if matches!(game.sora.player.action, player::Action::Scripted(_)) {
+        return;
+    }
     let step = (since / every) as usize;
     let tick = game.tick;
     // `KH2RW_TOUR_ACT_ACTOR=<id>`: only that actor (a fight's second copy of

@@ -439,6 +439,11 @@ fn obj_attach(ctx: &mut Ctx<'_>, m: &mut Memory<'_>, args: &mut Args) -> Result<
     let callback = (args[4].as_int() != 0).then(|| (args[4].as_int(), args[5].value, by));
     let sys = &mut ctx.object(held)?.sys;
     sys.to_ground_mode();
+    // FUN_1403b4da0(held, 3) writes the mode: a blow in flight (mode 4 or 8)
+    // ends there and does not land later over the holder's motions
+    // (B_EX400's Merge: the twin a finisher blew, carried by Sora, played
+    // its blow landing over the throw).
+    sys.drop_blow();
     sys.attached = Some(crate::sysobj::Attach {
         to: holder,
         bone,

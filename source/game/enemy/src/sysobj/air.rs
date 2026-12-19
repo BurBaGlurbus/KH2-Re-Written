@@ -757,6 +757,16 @@ impl Sysobj {
         }
     }
 
+    /// Another physics mode replaced the blow's (mode 4) or the flying
+    /// blow's (mode 8): its flight and its landing motion are dropped.
+    pub(crate) fn drop_blow(&mut self) {
+        if matches!(self.reaction, Reaction::Blow { .. } | Reaction::FlyBlow) {
+            self.reaction = Reaction::None;
+        }
+        self.blow = None;
+        self.fly_blow = None;
+    }
+
     /// FUN_140410300: out of the flying blow with no velocity, into mode 5
     /// or (`+0x18c` bit 6) mode 0.
     pub(crate) fn end_fly_blow(&mut self) {
