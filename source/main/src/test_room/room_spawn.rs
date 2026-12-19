@@ -1392,8 +1392,11 @@ pub fn setup(params: SetupParams) {
         }
         rt.indices = indices;
     }
-    // Donald and Goofy: one root per member with a mesh per model part.
-    for (i, member) in game.party.iter().enumerate() {
+    // Donald and Goofy: one root per member with a mesh per model part. A
+    // loaded save's reorder (`follow_party_table` in `apply_game`) is still
+    // to come to the meshes (`renumber`): they take the numbers it moves.
+    for (k, member) in game.party.iter().enumerate() {
+        let i = party_room::mesh_number(&game, k);
         let kind = &member.kind;
         let Some(idle) = kind.motions.get(&0) else {
             continue;

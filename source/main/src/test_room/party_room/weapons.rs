@@ -176,7 +176,13 @@ pub fn swap_weapons(
     let tick = game.tick;
     let mut events = Vec::new();
     let mut replaced = Vec::new();
+    // The numbers the members' meshes carry: a reorder `renumber` has not
+    // yet carried to them keeps their old ones.
+    let numbers: Vec<usize> = (0..game.party.len())
+        .map(|i| mesh_number(&game, i))
+        .collect();
     for (i, m) in game.party.iter_mut().enumerate() {
+        let number = numbers[i];
         if !m.reload.as_ref().is_some_and(|(_, h)| h.is_finished()) {
             continue;
         }
@@ -225,9 +231,9 @@ pub fn swap_weapons(
         m.weapon_item = item;
         // FUN_1403d7c70: a new weapon object starts hidden (FUN_1403ef750).
         m.weapon_draw = Default::default();
-        let root = roots.iter().find(|(_, r)| r.0 == i).map(|(e, _)| e);
+        let root = roots.iter().find(|(_, r)| r.0 == number).map(|(e, _)| e);
         for (e, part) in &parts {
-            if part.member == i && (part.weapon || rebody) {
+            if part.member == number && (part.weapon || rebody) {
                 commands.entity(e).try_despawn();
             }
         }
@@ -247,7 +253,7 @@ pub fn swap_weapons(
                     &m.kind,
                     idle,
                     root,
-                    i,
+                    number,
                     &mut meshes,
                     &mut materials,
                     &mut images,
@@ -262,7 +268,7 @@ pub fn swap_weapons(
                 &m.kind,
                 idle,
                 root,
-                i,
+                number,
                 &mut meshes,
                 &mut materials,
                 &mut images,
@@ -355,6 +361,12 @@ fn remove_member(
     parts: &mut Query<(Entity, &mut PartyPart)>,
     i: usize,
 ) {
+    // The meshes carry the numbers before a reorder `renumber` has not yet
+    // carried to them: the leaver's goes, and the order loses its place.
+    let number = mesh_number(game, i);
+    if game.save.party_moved {
+        drop_from_order(&mut game.save.party_order, i);
+    }
     let m = game.party.remove(i);
     game_save::store_reserve(
         &Reserve {
@@ -369,14 +381,14 @@ fn remove_member(
         &mut game.save.base,
     );
     for (e, mut r) in roots.iter_mut() {
-        match r.0.cmp(&i) {
+        match r.0.cmp(&number) {
             std::cmp::Ordering::Equal => commands.entity(e).try_despawn(),
             std::cmp::Ordering::Greater => r.0 -= 1,
             std::cmp::Ordering::Less => {}
         }
     }
     for (e, mut p) in parts.iter_mut() {
-        match p.member.cmp(&i) {
+        match p.member.cmp(&number) {
             std::cmp::Ordering::Equal => commands.entity(e).try_despawn(),
             std::cmp::Ordering::Greater => p.member -= 1,
             std::cmp::Ordering::Less => {}
@@ -474,6 +486,7 @@ fn join_member(
     }
     m.save = new.save;
     m.weapon_item = item;
+    // A new index no pending reorder moves: its number is its index.
     let root = commands
         .spawn((
             PartyRoot(i),

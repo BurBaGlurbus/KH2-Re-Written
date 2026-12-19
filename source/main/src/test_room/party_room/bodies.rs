@@ -436,7 +436,15 @@ pub fn present(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<FogMaterial>>,
     mut second_shown: Local<Vec<bool>>,
+    mut mismatch_logged: Local<bool>,
 ) {
+    // [rewrite design] A part whose ordinal its member's model lacks (its
+    // number out of step with the party) is skipped, not indexed: the first
+    // is logged.
+    let mut mismatch: Option<(usize, usize, bool, usize)> = None;
+    let mut missing = |part: &PartyPart, len: usize| {
+        mismatch.get_or_insert((part.member, part.ordinal, part.weapon, len));
+    };
     while shown.len() < game.party.len() {
         shown.push(ShownPose::default());
     }
@@ -581,7 +589,11 @@ pub fn present(
             {
                 set_alpha(&mut mat, fade);
             }
-            let positions = model.parts[part.ordinal].indices.iter().map(|&i| {
+            let Some(model_part) = model.parts.get(part.ordinal) else {
+                missing(part, model.parts.len());
+                continue;
+            };
+            let positions = model_part.indices.iter().map(|&i| {
                 pose.get(i as usize)
                     .copied()
                     .unwrap_or(Vec3::ZERO)
@@ -633,10 +645,14 @@ pub fn present(
                     &m.kind.weapon,
                 )
             {
+                let Some(weapon_part) = weapon.parts.get(part.ordinal) else {
+                    missing(part, weapon.parts.len());
+                    continue;
+                };
                 visual::mesh_upload::centre(
                     handle.0.id(),
                     entity,
-                    visual::skin::posed_centre(&weapon.parts[part.ordinal].indices, rigid, bones),
+                    visual::skin::posed_centre(&weapon_part.indices, rigid, bones),
                 );
             }
             continue;
@@ -650,10 +666,14 @@ pub fn present(
             && let Some(motion) = m.kind.motions.get(&s.motion)
             && let Some((local, _)) = motion.weapon_local(Some(weapon), motion.frame_of(s.tick))
         {
+            let Some(weapon_part) = weapon.parts.get(part.ordinal) else {
+                missing(part, weapon.parts.len());
+                continue;
+            };
             let turn = Quat::from_rotation_y(s.yaw);
             let member = Vec3::from_array(m.follower.position);
             let back = Quat::from_rotation_y(-m.follower.yaw);
-            let positions = weapon.parts[part.ordinal].indices.iter().map(|&i| {
+            let positions = weapon_part.indices.iter().map(|&i| {
                 let world = Vec3::from_array(s.position) + turn * local[i as usize];
                 (back * (world - member)).to_array()
             });
@@ -677,14 +697,14 @@ pub fn present(
                     if alpha < 1.
                         && let Some(rigid) = &m.kind.rigid
                     {
+                        let Some(body_part) = m.kind.model.parts.get(part.ordinal) else {
+                            missing(part, m.kind.model.parts.len());
+                            continue;
+                        };
                         visual::mesh_upload::centre(
                             handle.0.id(),
                             entity,
-                            visual::skin::posed_centre(
-                                &m.kind.model.parts[part.ordinal].indices,
-                                rigid,
-                                matrices,
-                            ),
+                            visual::skin::posed_centre(&body_part.indices, rigid, matrices),
                         );
                     }
                     continue;
@@ -694,7 +714,11 @@ pub fn present(
         if frame.is_empty() {
             continue;
         }
-        let positions = model.parts[part.ordinal].indices.iter().map(|&i| {
+        let Some(model_part) = model.parts.get(part.ordinal) else {
+            missing(part, model.parts.len());
+            continue;
+        };
+        let positions = model_part.indices.iter().map(|&i| {
             frame
                 .get(i as usize)
                 .copied()
@@ -703,6 +727,16 @@ pub fn present(
         });
         // Unchanged parts (no new tick, no blend) are not uploaded again.
         visual::room::set_positions(&mut meshes, &handle.0, positions);
+    }
+    if let Some((member, ordinal, weapon, len)) = mismatch
+        && !std::mem::replace(&mut *mismatch_logged, true)
+    {
+        let tick = game.tick;
+        let name = game.party.get(member).map(|m| m.kind.name);
+        game.event(
+            serde_json::json!({"event":"party_part_mismatch","tick":tick,
+            "member":member,"name":name,"ordinal":ordinal,"weapon":weapon,"parts":len}),
+        );
     }
 }
 

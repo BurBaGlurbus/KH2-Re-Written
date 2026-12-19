@@ -862,8 +862,16 @@ pub fn follow_party_table(game: &mut Game, world: u8) {
     for (i, m) in game.party.iter_mut().enumerate() {
         m.follower.slot = i as u8;
     }
+    // [rewrite design] A second reorder before `renumber` has run (the
+    // meshes still carry the first one's old numbers) composes with it,
+    // else the first is lost and the meshes follow the wrong members.
+    let order = if game.save.party_moved {
+        compose_orders(&game.save.party_order, &order)
+    } else {
+        order
+    };
+    game.save.party_moved = order.iter().enumerate().any(|(i, &o)| i != o);
     game.save.party_order = order;
-    game.save.party_moved = true;
     let tick = game.tick;
     let party: Vec<u8> = game.party.iter().map(|m| m.kind.character).collect();
     game.event(serde_json::json!({"event":"party_order","tick":tick,"world":world,"party":party}));
@@ -894,6 +902,45 @@ pub fn row_moves(known: bool, row: [u8; 4], members: &[(u8, bool, bool)]) -> Vec
         .collect()
 }
 
+/// Two reorders in turn as one: `second` indexes the party `first` made,
+/// and each entry of the result is the index before `first`.
+pub fn compose_orders(first: &[usize], second: &[usize]) -> Vec<usize> {
+    second
+        .iter()
+        .map(|&k| first.get(k).copied().unwrap_or(k))
+        .collect()
+}
+
+/// The number member `k`'s meshes carry (`PartyRoot`, `PartyPart::member`):
+/// `k`, or while a reorder waits for `renumber`, its index before it, which
+/// `renumber` turns into `k`. [rewrite design]
+pub fn mesh_number(game: &Game, k: usize) -> usize {
+    if game.save.party_moved {
+        game.save.party_order.get(k).copied().unwrap_or(k)
+    } else {
+        k
+    }
+}
+
+/// Member `i` leaves while a reorder waits for `renumber`: its entry goes,
+/// and the old numbers after its own move down, as its meshes' do.
+pub fn drop_from_order(order: &mut Vec<usize>, i: usize) {
+    if i >= order.len() {
+        return;
+    }
+    let gone = order.remove(i);
+    for o in order.iter_mut() {
+        if *o > gone {
+            *o -= 1;
+        }
+    }
+}
+
+/// The member index a mesh numbered `old` belongs to after `order`.
+pub fn renumbered(order: &[usize], old: usize) -> usize {
+    order.iter().position(|&o| o == old).unwrap_or(old)
+}
+
 /// The meshes, gauges and camp models follow `follow_party_table`.
 pub fn renumber(
     mut game: ResMut<Game>,
@@ -906,15 +953,16 @@ pub fn renumber(
         return;
     }
     let order = std::mem::take(&mut game.save.party_order);
-    let new_of = |old: usize| order.iter().position(|&o| o == old).unwrap_or(old);
+    let new_of = |old: usize| renumbered(&order, old);
     for mut r in &mut roots {
         r.0 = new_of(r.0);
     }
     for mut p in &mut parts {
         p.member = new_of(p.member);
     }
+    let swapped = order == [1, 0];
     if let Some(h) = hud.as_mut()
-        && order.len() == 2
+        && swapped
     {
         // A gauge's slot is fixed when it is made: they are made again.
         h.friends = [None, None, None];
@@ -922,7 +970,7 @@ pub fn renumber(
     }
     if let Some(m) = model.as_mut()
         && m.friends.len() >= 2
-        && order.len() == 2
+        && swapped
     {
         m.friends.swap(0, 1);
     }
@@ -2453,5 +2501,39 @@ pub fn tick(game: &mut Game, tick: u64) {
             continue;
         };
         log_event(log, record);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Meshes made while a reorder waits for `renumber` (a loaded save's
+    /// party, then the room's spawn), a second reorder, a leaver: each mesh
+    /// ends on the member it was made for.
+    #[test]
+    fn meshes_follow_party_reorders() {
+        // The pending order as `mesh_number` reads it.
+        let number = |order: &[usize], k: usize| order.get(k).copied().unwrap_or(k);
+        // A save's row swaps [Donald, Goofy]; the room spawns after it.
+        let order = vec![1, 0];
+        let spawned: Vec<usize> = (0..2).map(|k| number(&order, k)).collect();
+        let after: Vec<usize> = spawned.iter().map(|&n| renumbered(&order, n)).collect();
+        assert_eq!(after, [0, 1]);
+        // Two reorders before `renumber`: three members, then a swap back.
+        let first = vec![2, 0, 1];
+        let both = compose_orders(&first, &[1, 2, 0]);
+        // Member k now was member both[k] before either: its meshes land on k.
+        for (k, &old) in both.iter().enumerate() {
+            assert_eq!(renumbered(&both, old), k);
+        }
+        assert_eq!(both, [0, 1, 2]);
+        // A leaver while the order waits.
+        let mut order = vec![2, 0, 1];
+        drop_from_order(&mut order, 0);
+        assert_eq!(order, [0, 1]);
+        let mut order = vec![2, 0, 1];
+        drop_from_order(&mut order, 1);
+        assert_eq!(order, [1, 0]);
     }
 }
