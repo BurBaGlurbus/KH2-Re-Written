@@ -377,6 +377,18 @@ fn tour_keys(frame: u64) -> u64 {
         .fold(0, |acc, b| acc | b)
 }
 
+/// [Test aid] The story drive backs out of a screen it did not choose a row
+/// on (the walk has no rows): a talk to Port Royal's helmsman opens the
+/// sailing screen (`ca_na`, signal 118) and held the chain there. Cancel
+/// (0x8) every 30 frames from frame 60, unless the tour's own keys choose.
+fn drive_back(frame: u64) -> u64 {
+    let on = super::story_drive::enabled()
+        && visual::env::var("KH2RW_TOUR_WORLD_MENU_KEYS").is_none()
+        && frame >= 60
+        && frame.is_multiple_of(30);
+    if on { 0x8 } else { 0 }
+}
+
 /// The screen's frame while it's up. Returns true while it holds the pad.
 pub fn tick(c: &mut CampRes, game: &mut Game, audio: &mut Audio) -> bool {
     let Some(up) = c.world_menu.as_mut() else {
@@ -387,7 +399,7 @@ pub fn tick(c: &mut CampRes, game: &mut Game, audio: &mut Audio) -> bool {
     let (pressed, repeat) = if c.curtain.is_some() {
         (0, 0)
     } else {
-        let tour = tour_keys(up.frames);
+        let tour = tour_keys(up.frames) | drive_back(up.frames);
         (c.pad.pressed | tour, c.pad.repeat | tour)
     };
     up.frames += 1;
