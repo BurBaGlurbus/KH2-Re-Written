@@ -1584,8 +1584,10 @@ fn field_presses(
     let right = Vec2::new(-forward.y, forward.x);
     let direction = forward * stick.y + right * stick.x;
     // Unattended area runs head for an exit that does not lead back to the
-    // previous area, so each run walks a chain of areas.
-    let (direction, stick) = match area.filter(|a| a.explore && game.unattended.autoplay.is_some())
+    // previous area, so each run walks a chain of areas (not in a room
+    // whose story step the story drive waits for, `story_drive::hold`).
+    let (direction, stick) = match area
+        .filter(|a| a.explore && game.unattended.autoplay.is_some() && !super::story_drive::hold())
     {
         // (Also while the next area opens: the pad is on again.)
         Some(a) if a.pending.is_none() && !super::room_area::field_held(Some(a)) => {

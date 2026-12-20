@@ -163,6 +163,16 @@ fn next(walk: &Walk, area: &AreaRes) -> Option<usize> {
 /// signals 10, 0xb and 0xc).
 static TAKEN: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 
+/// Sora is in the room of a step that is raised there: the unattended
+/// stick stays centred, so its wandering does not walk him out through
+/// another exit before the step is reached (`hold`).
+static HOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the unattended stick is held centred (`HOLD`).
+pub fn hold() -> bool {
+    enabled() && HOLD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The exit point of this room that leads to `hop`'s room.
 fn exit_to(area: &AreaRes, hop: &Hop, tried: &[u16]) -> Option<(u16, [f32; 3], f32)> {
     let world = area.current.world;
@@ -251,8 +261,17 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         return;
     }
     let Some(index) = next(walk, area) else {
+        HOLD.store(false, std::sync::atomic::Ordering::Relaxed);
         return;
     };
+    {
+        let hop = &walk.hops[index];
+        HOLD.store(
+            (hop.world, hop.area) == (area.current.world, area.current.area)
+                && matches!(hop.reach, Reach::Raised(..)),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
     // A step fired, or a mission's end is on its way to the entries (its
     // overlays first): the room's clock starts again.
     // (For 20 s at most: an end that never reaches them is stood in for.)

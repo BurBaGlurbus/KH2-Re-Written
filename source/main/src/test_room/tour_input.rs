@@ -192,7 +192,11 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
             // The story drive's fights (`story_drive::attack`).
             let (stick, jump, attack) = autoplay_input(tick);
             (
-                stick,
+                if super::story_drive::hold() {
+                    Vec2::ZERO
+                } else {
+                    stick
+                },
                 jump,
                 attack || super::story_drive::attack(game, tick),
             )
