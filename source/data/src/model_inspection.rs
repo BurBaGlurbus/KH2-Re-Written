@@ -535,41 +535,35 @@ fn read_models_profile_as_read(
                 // The archive's first texture entry with bytes, as the game
                 // finds one by type. The installed models each hold one,
                 // named `tim_`; a mod's can be named otherwise, or have a
-                // second from another mod after it.
-                if entries.is_empty() {
-                    return Err(format!(
-                        "textured inspection requires a nonempty BAR/type-7 entry; found {:?}",
-                        bar.entries
-                            .iter()
-                            .map(|e| (
-                                e.entry_type,
-                                String::from_utf8_lossy(&e.name_bytes).into_owned(),
-                                e.size
-                            ))
-                            .collect::<Vec<_>>()
-                    )
-                    .into());
-                }
-                let (ordinal, record) = entries[0];
-                let start = record.offset as usize;
-                let set = crate::model_inspection_textures::read_textures(
-                    &original.bytes[start..start + record.size as usize],
-                    start,
-                    ordinal,
-                    &replacements,
-                    &options.texture_modes,
-                    &mut texture_rgba,
-                )?;
-                texture_images += set.images.len();
-                // Events load every actor in one call; tt01's scenes need
-                // more than 64 images together.
-                if texture_images > MAX_INSPECTION_TEXTURES {
-                    return Err(format!(
+                // second from another mod after it. Timeless River's
+                // F_WI000 holds none (its entries are a model, a script and
+                // a type 23): it loads untextured, as the enemy preview
+                // shows such a model, instead of refusing the whole load.
+                // [U] What the executable draws it with is not traced.
+                match entries.first() {
+                    None => None,
+                    Some(&(ordinal, record)) => {
+                        let start = record.offset as usize;
+                        let set = crate::model_inspection_textures::read_textures(
+                            &original.bytes[start..start + record.size as usize],
+                            start,
+                            ordinal,
+                            &replacements,
+                            &options.texture_modes,
+                            &mut texture_rgba,
+                        )?;
+                        texture_images += set.images.len();
+                        // Events load every actor in one call; tt01's scenes need
+                        // more than 64 images together.
+                        if texture_images > MAX_INSPECTION_TEXTURES {
+                            return Err(format!(
                         "cumulative inspection texture count exceeds {MAX_INSPECTION_TEXTURES}"
                     )
                     .into());
+                        }
+                        Some(Arc::new(set))
+                    }
                 }
-                Some(Arc::new(set))
             } else {
                 None
             };
