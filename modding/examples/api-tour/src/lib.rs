@@ -15,7 +15,7 @@
 //! Example code mod for Kingdom Hearts II Re:Written (Apache-2.0). Terms for every
 //! code mod: docs/modding/MOD-TERMS.md (open source, always free).
 
-use kh2mod::hud::{Face, Font, Texture};
+use kh2mod::hud::{Button, Face, Font, PadKind, Texture};
 use kh2mod::prelude::*;
 use kh2mod::sound::{Sound, music};
 
@@ -120,6 +120,12 @@ const NAMES: &[&str] = &[
     "music_play_game",
     "music_stop",
     "game_music_hold",
+    "hud_game_text",
+    "hud_game_text_size",
+    "hud_icon",
+    "hud_pad_icon",
+    "item_icon",
+    "hud_clip",
 ];
 
 impl Tour {
@@ -372,6 +378,84 @@ impl Tour {
             }
             _ => {}
         }
+    }
+
+    /// Host API 1.14 in the field: a box at the bottom of the screen with a
+    /// line in the game's own font running through it, the game's icons
+    /// (an item's, and four buttons as each kind of pad shows them) and a
+    /// red bar, all cut to the box by a clip rectangle.
+    fn game_hud(&mut self) {
+        let first = self.waiting("hud_clip");
+        let (x, y, w, h) = (440., 626., 400., 70.);
+        hud::rect(x - 4., y - 4., w + 8., h + 8., Color(0, 0, 0, 170));
+        let clipped = hud::clip(x, y, w, h);
+        // The line runs right to left through the box.
+        let line = "Kingdom Hearts II in the game's own font";
+        let wide = hud::game_text_size(18., line).map_or(0., |s| s.width);
+        let run = (self.field as f32 * 2.) % (w + wide);
+        let drawn = hud::game_text(x + w - run, y + 4., 18., Color::WHITE, 0., line);
+        // An item's icon, then the buttons of each kind of pad.
+        let potion = names::find("Potion");
+        let item = potion.and_then(names::icon);
+        let mut icon = hud::icon(item.unwrap_or(0), x + 6., y + 36., 28., Color::WHITE);
+        let buttons = [
+            Button::Cross,
+            Button::Circle,
+            Button::Square,
+            Button::Triangle,
+        ];
+        let kinds = [PadKind::Xbox, PadKind::PlayStation, PadKind::Generic];
+        for (k, kind) in kinds.into_iter().enumerate() {
+            for (b, button) in buttons.into_iter().enumerate() {
+                if let Some(n) = hud::pad_icon(button, kind) {
+                    let at = x + 50. + (k * 4 + b) as f32 * 28.;
+                    icon = icon.and(hud::icon(n, at, y + 36., 28., Color::WHITE));
+                }
+            }
+        }
+        // A bar that sticks out of the box on the right and below.
+        hud::rect(x + w - 30., y + h - 16., 90., 40., Color::rgb(230, 40, 40));
+        hud::clip_clear();
+        if !first {
+            return;
+        }
+        let small = hud::game_text_size(18., "Potion");
+        let big = hud::game_text_size(36., "Potion");
+        self.judge(
+            "hud_game_text_size",
+            matches!((small, big), (Some(s), Some(b))
+                if s.width > 0. && (b.width - s.width * 2.).abs() < 6. && s.height == 24.),
+            format!("{small:?}, twice the size {big:?}"),
+        );
+        let huge = hud::game_text(0., 0., 500., Color::WHITE, 0., "x");
+        self.judge(
+            "hud_game_text",
+            drawn.is_ok() && huge == Err(kh2mod::Error::Argument),
+            format!("{drawn:?}, size 500 {huge:?}"),
+        );
+        self.judge("hud_icon", icon.is_ok(), format!("{icon:?}"));
+        let cross = hud::pad_icon(Button::Cross, PadKind::PlayStation);
+        let key = hud::pad_icon(Button::Cross, PadKind::Keyboard);
+        self.judge(
+            "hud_pad_icon",
+            cross == Some(68) && key.is_none(),
+            format!(
+                "PlayStation cross {cross:?}, a key {key:?}; in use {:?}",
+                hud::pad_kind()
+            ),
+        );
+        let none = names::icon(0xffff);
+        self.judge(
+            "item_icon",
+            item.is_some() && none.is_none(),
+            format!("Potion ({potion:?}) {item:?}, item 65535 {none:?}"),
+        );
+        let bad = hud::clip(0., 0., -1., 1.);
+        self.judge(
+            "hud_clip",
+            clipped.is_ok() && bad == Err(kh2mod::Error::Argument),
+            format!("{clipped:?}, a width of -1 {bad:?}"),
+        );
     }
 
     /// Read on every screen: the pads and what was typed.
@@ -765,6 +849,7 @@ impl Mod for Tour {
             }
             if self.field >= 30 {
                 self.field_1_14(at);
+                self.game_hud();
             }
             if self.field > 40 && !self.enemy_done {
                 self.with_enemy(at);

@@ -124,8 +124,11 @@ the Drive gauge: it is a test, not a mod to keep on. For the 1.14 checks it draw
 gem (its own `.glb`) turning on Sora's right and the game's skateboard on his left, puts
 its ring picture on both for a few seconds, writes a line in its own font at the panel's
 top right, and for about six seconds holds the field's music and plays its own hum, then
-one of the game's tracks, then gives the field's music back. The panel hides itself for
-two seconds then, so the models can be seen. Its assets come from `make_assets.py` (a
+one of the game's tracks, then gives the field's music back. A box at the bottom of the
+screen shows a line in the game's own font running through it, a Potion's icon, four
+buttons as an Xbox pad, a PlayStation pad and any other pad show them, and a red bar, all
+cut to the box by a clip rectangle. The panel hides itself for
+two seconds, so the models can be seen. Its assets come from `make_assets.py` (a
 ring, a tone, a hum, a line of text, a gem and a dot font, all made from numbers).
 
 Use it after a change to the game's side of the API, and as a worked example of the

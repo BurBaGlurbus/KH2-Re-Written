@@ -102,7 +102,7 @@ version 1, so list the group the function is in:
 | `player_set_position`, `player_set_yaw`, `player_set_pose`, `player_set_hp`, `player_set_mp`, `player_hide_weapon` | `control` | `player`, which only reads |
 | `duel_set` and the other `duel_` functions | `players` | (there is no `duel` group) |
 | `drive_gauge`, `drive_gauge_set` | `save` | `player` |
-| `item_name`, `item_find`, `item_kind`, `screen` | core, no permission | `save` |
+| `item_name`, `item_find`, `item_kind`, `item_icon` (1.14), `screen` | core, no permission | `save` |
 | `enemy_set_hp`, `enemy_move`, `enemy_remove` (1.13) | `spawn` (the group that changes the room's enemies) | `enemies`, which only reads (`enemy_state` and `lock_target` are there) |
 | `player_stats`, `equipment`, `drive_gauge_fill` (1.13) | `save` | `player` |
 | `effect_play` (1.13) | `models` | `players`, where `duel_effect` is |
@@ -195,6 +195,10 @@ gives `-1` for an empty name or one over 64 bytes, and reads text that is not UT
 its bad bytes replaced (no trap).
 SDK: `names::item(id)`, `names::find("Potion")`, `names::kind(id)`, `names::ABILITY`,
 `names::ability(slot_value)`.
+
+### `item_icon(id) -> i32` — 1.14
+Item `id`'s icon, the one the game's menus draw before its name: a number for `hud_icon`.
+`-2` before the names are read, `-4` an item with no name. SDK: `names::icon(id)`.
 
 Story flags have no names in the game's data (they are numbers its scripts test), so the
 API names none.
@@ -597,7 +601,7 @@ works on every screen, from `kh2_init` on. A collection file (`.ttc`) gives its 
 ### `hud_text_font(font, x, y, size, rgba, align, ptr, len) -> i32` — 1.14
 `hud_text` in one of the mod's own fonts (`font` from `font_asset`) in place of a face of
 the game's: the same position, size (1..400), colour, alignment, cut (500 characters) and
-limit (256 texts a tick, shared with `hud_text`). A character the font lacks is not drawn
+limit (200 texts a tick, shared with `hud_text`). A character the font lacks is not drawn
 and takes no room. 0; `-1` a font the mod has not loaded, a size out of range or a number
 that is not finite; `-3` past the texts.
 
@@ -609,6 +613,78 @@ line's height and the ascent. 1; `-1` a font the mod has not loaded or a size ou
 SDK: `hud::Font::from_asset("fonts/title.ttf") -> Result<Font>`, then
 `font.text(x, y, size, color, align, "...")` and `font.text_size(size, "...") ->
 Option<TextSize>`.
+
+### The game's own font and icons — 1.14
+The font the game's menus and windows use and the small pictures it puts before an
+item's name or shows for a button. Both are read from the player's own game when a field
+loads, so nothing of the game ships in a mod, and both are there only in a field: on the
+title screen, the world map and the other screens these functions answer `-2` and draw
+nothing (use `hud_text` or the mod's own font and pictures there).
+
+### `hud_game_text(x, y, size, rgba, align, ptr, len) -> i32` — 1.14
+A text in the game's own font, in the mod's draw order. `y` is the line's top and `align`
+is `hud_text`'s. At size 18 the font is as the game's menus draw it (a line 24 units
+tall); other sizes scale it. White (`0xFFFFFFFF`) is the game's own white. The font has
+the letters of the game's language: a letter it lacks, and `{` or `}`, is a space. 0;
+`-1` a number that is not finite or a size outside 1..400; `-2` outside a field; `-3`
+past 200 texts a tick (`hud_text` and `hud_text_font` count with it). Text that is not
+UTF-8 traps.
+
+### `hud_game_text_size(size: f32, ptr, len, out) -> i32` — 1.14
+3 × `f32` at `out`: the width of the text drawn by `hud_game_text` at `size`, one line's
+height and the ascent. 1; `-1` a size outside 1..400; `-2` outside a field.
+
+SDK: `hud::game_text(x, y, size, color, align, "...") -> Result<()>`,
+`hud::game_text_size(size, "...") -> Option<TextSize>`.
+
+### `hud_icon(icon, x, y, size: f32, rgba) -> i32` — 1.14
+One of the game's icons as a square of `size` with its top left at `x`, `y`, in the mod's
+draw order; white draws it as the game does. The icons, by number:
+
+| Number | Icon |
+|---|---|
+| 0, 1 | a consumable item (one that goes in a battle slot; one used from the menu) |
+| 2 | a document (maps, recipes, reports, key items) |
+| 3, 13 | an ability; an equipped ability |
+| 4, 5, 6 | a Keyblade, a staff, a shield (14, 15, 16: the same with sparkles) |
+| 7, 17 | armor, an accessory |
+| 8, 18 | magic; magic that is blocked |
+| 9 | a synthesis material (38 to 54: each kind and rank of material) |
+| 10, 11 | an exclamation mark, a question mark |
+| 12 | a consumable that refills itself |
+| 19, 25, 29 | the party, a Drive form, a summon |
+| 26, 27, 28 | the party's AI settings: often, sometimes, rarely |
+| 55 to 59 | Gummi: paint, ability, ship, block, upgrade |
+
+A button's number comes from `hud_pad_icon`, an item's from `item_icon`. A number with no
+picture draws nothing. 0; `-1` a number outside 0..255, a number that is not finite or a
+size outside 1..400; `-2` outside a field; `-3` past 256 icons a tick.
+
+### `hud_pad_icon(button, kind) -> i32`, `hud_pad_kind() -> i32` — 1.14
+`hud_pad_icon` gives the icon number of one of the game's buttons as a pad of `kind`
+shows it (1 Xbox, 2 PlayStation, 3 another pad: plain buttons with one lit). The buttons,
+by their PlayStation names as the game's own texts have them: 0 circle, 1 cross, 2
+square, 3 triangle, 4 L1, 5 R1, 6 L2, 7 R2, 8 SELECT, 9 START, 10 the D-pad. `-1` for a
+button or a kind outside those (a key has no picture: kind 0 gives `-1`). No permission
+is checked beyond `hud`, and it answers on every screen.
+
+`hud_pad_kind` says whose pictures the game shows now: 0 the keyboard and mouse were used
+last (the game shows key names), 1 an Xbox pad, 2 a PlayStation pad, 3 another pad. 0
+outside a field.
+
+SDK: `hud::icon(icon, x, y, size, color) -> Result<()>`, the numbers in `hud::icons`
+(`icons::KEYBLADE`, ...), `hud::pad_icon(Button::Cross, PadKind::PlayStation) ->
+Option<u8>`, `hud::pad_kind() -> PadKind`, `hud::button_icon(Button::Triangle) -> u8`
+(for the pad in use; an Xbox pad's while the keyboard is).
+
+### `hud_clip(x, y, width, height: f32) -> i32`, `hud_clip_clear()` — 1.14
+A clip rectangle: everything this mod draws after `hud_clip` (triangles, every kind of
+text, icons) is cut to the rectangle, until the next `hud_clip`, `hud_clip_clear` or the
+end of the tick. A scrolling list draws all its rows and lets the rectangle cut the ones
+that stick out. One rectangle holds at a time (a second `hud_clip` replaces the first,
+it does not narrow it), and each mod has its own. 0; `-1` a number that is not finite or
+a negative width or height; `-3` past 256 rectangles a tick. It works on every screen.
+SDK: `hud::clip(x, y, w, h) -> Result<()>`, `hud::clip_clear()`.
 
 ### `hud_hide_game(on: i32)`
 Sticky. Hides the game's own HUD (gauges, command menu, lock-on, mission widgets); the
@@ -1715,7 +1791,7 @@ Counts, each for one mod unless said:
 | Log lines | 200 in 60 ticks, 1000 characters each | left out, with one note |
 | Events waiting | 256 | the oldest are dropped |
 | Bindings | 64 | `-3` |
-| HUD | 20,000 vertices and 200 texts (500 characters each) a tick | `-3` |
+| HUD | 20,000 vertices and 200 texts (500 characters each, all the text functions together) a tick; 256 of the game's icons and 256 clip rectangles a tick (1.14) | `-3` |
 | Textures | 64 (a side over 2048 is `-1`) | `-3` |
 | Sound clips | 256 and 64 M samples (a file over 64 MiB for `sound_load` is `-1`) | `-3` |
 | Stream | one second queued (48,000 frames) | `stream_push` takes what fits |

@@ -329,6 +329,36 @@ title.text(640., 40., size, Color::WHITE, 0.5, text);
 Ship only fonts whose licence lets you (many free fonts do; the fonts on your PC mostly
 do not).
 
+## The game's own font, icons and a scrolling list (`hud`, `"api": "1.14"`)
+
+The game's font and icons are read from the player's game, so they work only in a field
+(`Err(Unavailable)` elsewhere), and your mod ships none of them.
+
+```rust
+use kh2mod::hud::{self, Button};
+
+// A button prompt: the picture of Triangle for the pad in use, then a line.
+let _ = hud::icon(hud::button_icon(Button::Triangle), 40., 600., 28., Color::WHITE);
+let _ = hud::game_text(74., 602., 18., Color::WHITE, 0., "Open the shop");
+
+// A list taller than its box: draw every row, let the clip cut them.
+let (x, y, w, h) = (900., 200., 300., 240.);
+hud::rect(x, y, w, h, Color(0, 0, 0, 170));
+let _ = hud::clip(x, y, w, h);
+for (i, item) in self.stock.iter().enumerate() {
+    let row = y + 4. + i as f32 * 26. - self.scroll;
+    if let Some(icon) = names::icon(*item) {
+        let _ = hud::icon(icon, x + 6., row, 24., Color::WHITE);
+    }
+    let name = names::item(*item).unwrap_or_default();
+    let _ = hud::game_text(x + 36., row, 18., Color::WHITE, 0., &name);
+}
+hud::clip_clear();
+```
+
+`hud::game_text_size(18., "...")` gives a line's width for centring it or fitting it to a
+box.
+
 ## Read a file the player owns (`needs`, `cache`)
 
 `mod.json`:

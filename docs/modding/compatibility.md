@@ -124,8 +124,11 @@ its event motions, as bones for `player_set_pose` and `other_pose`), `sound_game
 are marked "1.13" in [api-reference.md](api-reference.md); 1.14 added the mod's own
 models (`model_asset` and its draws: a `.glb`, or the game's `.mdlx` with its `.mset`),
 its own fonts (`font_asset`, `hud_text_font`, `hud_text_font_size`), a texture of the
-mod's on a model it shows (`model_texture`, `model_asset_texture`), and music
-(`music_play`, `music_play_game`, `music_stop`, `music_pause`, `game_music_hold`)). A mod says the version it was
+mod's on a model it shows (`model_texture`, `model_asset_texture`), music
+(`music_play`, `music_play_game`, `music_stop`, `music_pause`, `game_music_hold`), and
+on the HUD the game's own font (`hud_game_text`, `hud_game_text_size`), its icons
+(`hud_icon`, `hud_pad_icon`, `hud_pad_kind`, `item_icon`) and a clip rectangle
+(`hud_clip`, `hud_clip_clear`)). A mod says the version it was
 made for in `mod.json`:
 
 ```json
