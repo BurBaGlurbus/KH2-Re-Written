@@ -696,10 +696,18 @@ pub fn load(
         motions.insert((actor, script), motion);
     }
 
+    // A voice clip the installed packages do not hold (Timeless River's
+    // event 119 names wi11901Ape) is left out, as a missing track or
+    // subtitle is, instead of refusing the whole event. [U] Whether the
+    // executable plays something else for it is not traced.
     let mut voices = HashMap::new();
     for name in voice_names {
-        let bytes = library.read(&format!("voice/{LANGUAGE}/event/{name}.win32.scd"))?;
-        voices.insert(name, bytes);
+        match library.read(&format!("voice/{LANGUAGE}/event/{name}.win32.scd")) {
+            Ok(bytes) => {
+                voices.insert(name, bytes);
+            }
+            Err(err) => eprintln!("event voice {name} left out: {err}"),
+        }
     }
     let mut music = HashMap::new();
     music_ids.extend(id.field_bgm);
