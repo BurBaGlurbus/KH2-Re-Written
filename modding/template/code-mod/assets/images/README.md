@@ -7,4 +7,4 @@ Put the mod's own pictures in this folder: `.png` (8 bits a channel) or `.dds`, 
 let (icon, [w, h]) = hud::Texture::from_asset("images/icon.png")?;
 ```
 
-The path starts below `assets`. `pack.ps1` puts the whole `assets` folder in the `.kh2mod`. This note is not packed as an asset; you can delete it.
+The path starts below `assets`. `pack.ps1` puts the whole `assets` folder in the `.kh2mod`. The game does not count this note as an asset; you can delete it.
