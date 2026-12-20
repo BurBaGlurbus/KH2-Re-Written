@@ -137,10 +137,18 @@ pub fn defeating() -> bool {
 fn next(walk: &Walk, area: &AreaRes) -> Option<usize> {
     let progress = area.source.progress();
     let flagged = |h: &Hop| h.flag.filter(|&f| f >= 0);
+    // The first step whose flag is not set, never one before a step the
+    // drive has already passed: some flags switch each other off (Space
+    // Paranoids' TRON_IN clears TRON_OUT, steps 609 and 607), and the walk
+    // would go back to the older step for ever.
+    let floor = FLOOR.load(std::sync::atomic::Ordering::Relaxed);
     let index = walk
         .hops
         .iter()
-        .position(|h| flagged(h).is_some_and(|f| !progress.test(f as u32)))?;
+        .skip(floor)
+        .position(|h| flagged(h).is_some_and(|f| !progress.test(f as u32)))?
+        + floor;
+    FLOOR.store(index, std::sync::atomic::Ordering::Relaxed);
     let from = walk.hops[..index]
         .iter()
         .rposition(|h| flagged(h).is_some())
@@ -161,6 +169,9 @@ fn next(walk: &Walk, area: &AreaRes) -> Option<usize> {
             .unwrap_or(index),
     )
 }
+
+/// The step `next` last found: the walk does not go back before it.
+static FLOOR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Steps without a flag the drive has raised: the room comes back to the
 /// same programs for the next of them (the three recaps' doors in tt27,
