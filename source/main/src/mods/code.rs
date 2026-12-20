@@ -262,6 +262,8 @@ pub fn restart(entries: &[Entry], state: &State) -> usize {
 
 /// Starts the enabled code mods of `entries`; how many.
 fn launch(entries: &[Entry], state: &State) -> usize {
+    let (player, enemies, duel) = crate::test_room::mod_players_formats();
+    code_mods::players::set_version(player, enemies, duel);
     let mut starts = Vec::new();
     for e in entries {
         let Entry::Mod(m) = e else { continue };

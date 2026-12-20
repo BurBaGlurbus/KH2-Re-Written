@@ -107,6 +107,9 @@ pub struct Host {
     sounds: u32,
     sound_samples: usize,
     next_voice: u32,
+    /// Host API 1.14 (`sound_follow`): the voices that follow something,
+    /// the oldest first.
+    follows: VecDeque<api::Follow>,
     stream: Arc<Mutex<Stream>>,
     seed: u64,
     /// Lines logged in the current second of ticks, and that second.
@@ -524,6 +527,7 @@ fn prepare(
         sounds: 0,
         sound_samples: 0,
         next_voice: 0,
+        follows: VecDeque::new(),
         stream,
         seed,
         log_count: (0, 0),
@@ -834,6 +838,7 @@ impl Runtime {
                 host.events.pop_front();
             }
             host.req.begin_tick();
+            api::follow_sounds(host);
             host.net.begin_tick();
             let count = run.total.0;
             run.late.retain(|&t| t + LATE_WINDOW > count);

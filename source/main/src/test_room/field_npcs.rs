@@ -164,6 +164,19 @@ pub fn field_npc_tick(
             place,
         ));
     }
+    // A code mod hears that a talk began (host API 1.14, `TALK_STARTED`).
+    if !*was_talking
+        && talk.active.is_some()
+        && let Some(i) = *talk_npc
+        && let Some(n) = current.npcs.get(i)
+    {
+        let place = i32::from(current.world) << 8 | i32::from(current.area);
+        game.party_state.mod_events.push((
+            code_mods::frame::event::TALK_STARTED,
+            i32::from(n.talk),
+            place,
+        ));
+    }
     let sora = Vec3::from_array(game.sora.player.position);
     let talking = talk.active.is_some();
     let talks = |command: u16| talk_command(&game, command);

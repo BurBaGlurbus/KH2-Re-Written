@@ -466,7 +466,16 @@ pub struct ModHooks {
     /// loaded it, by the place of its width table (a language change
     /// loads another): the widths and the measure made of them.
     game_font: Option<(usize, Arc<Vec<u8>>, f::GameText)>,
+    /// Host API 1.14: the menu last told to the mods (`MENU`), the saves
+    /// made as last seen (`SAVE_MADE`), and the people's names of the room
+    /// (`npc_name`).
+    menu_shown: i32,
+    saves: u32,
+    npc_names: Vec<Arc<str>>,
 }
+
+/// With this many orbs in the room a mod's `prize_drop` adds no more.
+const MOD_PRIZES_LIVE: usize = 256;
 
 /// The game's own font's line height and cell at size 18, as
 /// `field_command_menu` draws it.
@@ -608,6 +617,40 @@ pub struct FieldMenus<'w> {
 }
 
 impl FieldMenus<'_> {
+    /// The menu up over the field, for the mods' `MENU` event
+    /// (`f::event::menu`, host API 1.14).
+    fn which(&self, game: &Game) -> i32 {
+        use f::event::menu;
+        if self.settings.as_ref().is_some_and(|g| g.up()) {
+            return menu::SETTINGS;
+        }
+        if let Some(c) = self.camp.as_ref() {
+            if c.files.as_ref().is_some_and(|f| f.ui.is_some()) {
+                return menu::FILES;
+            }
+            if c.shop.is_some() {
+                return menu::SHOP;
+            }
+            if c.world_menu.is_some() {
+                return menu::WORLD;
+            }
+            if c.journal.is_some() || c.curtain.is_some() {
+                return menu::JOURNAL;
+            }
+            if c.open.is_some() {
+                return menu::CAMP;
+            }
+        }
+        if self.debug.open {
+            return menu::DEBUG;
+        }
+        if self.up(game) {
+            menu::OTHER
+        } else {
+            menu::NONE
+        }
+    }
+
     fn up(&self, game: &Game) -> bool {
         // A duel's slowed field (host API 1.11) skips steps: no menu is up.
         !((game.battle_rules.field_step || game.versus)
@@ -623,6 +666,8 @@ impl FieldMenus<'_> {
 
 #[derive(SystemParam)]
 pub struct Devices<'w, 's> {
+    touches: Option<Res<'w, Touches>>,
+    window: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
     keys: Res<'w, ButtonInput<KeyCode>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
     pads: Query<'w, 's, (Entity, &'static Gamepad)>,
@@ -727,6 +772,26 @@ fn read_pad(d: &Devices) -> f::Pad {
 /// one the `pad_*` functions read).
 fn read_pads(d: &Devices) -> Vec<f::Pad> {
     d.pads.iter().map(|(_, pad)| pad_state(pad)).collect()
+}
+
+/// The fingers on the screen (`touch_state`, host API 1.14), on the HUD's
+/// canvas: those down, then those that went up this tick.
+fn read_touches(d: &Devices) -> Vec<f::Touch> {
+    let (Some(touches), Ok(window)) = (d.touches.as_ref(), d.window.single()) else {
+        return Vec::new();
+    };
+    let at = |p: Vec2| canvas_point(p.x, p.y, window.width(), window.height());
+    let down = touches.iter().map(|t| f::Touch {
+        id: t.id() as u32,
+        phase: if touches.just_pressed(t.id()) { 1 } else { 2 },
+        at: at(t.position()),
+    });
+    let up = touches.iter_just_released().map(|t| f::Touch {
+        id: t.id() as u32,
+        phase: 3,
+        at: at(t.position()),
+    });
+    down.chain(up).take(16).collect()
 }
 
 /// What was typed since the last tick (`text_typed`): the characters of
@@ -900,6 +965,26 @@ pub fn tick(
         | (if loading { field::LOADING } else { 0 })
         | (if scene != 0 { field::EVENT } else { 0 });
     h.menu = menu;
+    // A menu came up or went away, and a save was made (host API 1.14).
+    let which = menus.which(&game);
+    if which != h.menu_shown {
+        events.push(f::Event {
+            kind: f::event::MENU,
+            a: which,
+            b: h.menu_shown,
+            ..Default::default()
+        });
+        h.menu_shown = which;
+    }
+    let saves = game.menu_asks.files_saved;
+    if saves > h.saves {
+        events.push(f::Event {
+            kind: f::event::SAVE_MADE,
+            a: saves as i32,
+            ..Default::default()
+        });
+    }
+    h.saves = saves;
     if running != h.running {
         h.running = running;
         events.push(f::Event {
@@ -1154,7 +1239,7 @@ pub fn tick(
     let lock = super::mod_state::lock_target(targeting.as_deref(), &game);
     super::mod_state::changes(&mut h.seen, scene, &stats, lock, &mut events);
     // The game's progress for the `save` group (host API 1.3).
-    let save = Some(f::SaveView {
+    let mut save = Some(f::SaveView {
         munny: game.enemy.as_ref().map(|rt| rt.munny),
         items: Arc::new(
             game.items
@@ -1173,7 +1258,15 @@ pub fn tick(
             .map(|a| Arc::new(a.source.progress().words().to_vec())),
         stats: Some(stats),
         equipment: super::mod_state::equipment(&mut h.equipment, &game),
+        ..Default::default()
     });
+    if let Some(save) = save.as_mut() {
+        super::mod_state::levels(&game, save);
+    }
+    // The room's people, chests and prizes (host API 1.14).
+    let room = area
+        .as_deref()
+        .map(|a| Arc::new(super::mod_state::room(&game, a, &mut h.npc_names)));
     // The game's own font for the mods, once the camp menu has loaded it.
     if let Some(c) = camp.as_deref() {
         let at = c.source.font.widths.as_ptr() as usize;
@@ -1193,6 +1286,8 @@ pub fn tick(
         lock,
         game_text: h.game_font.as_ref().map(|f| f.2.clone()),
         pad_kind: camp.as_deref().map_or(0, |c| c.glyph.min(3) as u8),
+        room,
+        touches: read_touches(&devices),
         measure: Some(super::mod_state::measure()),
         typed: read_typed(&mut devices),
         sound_range: game.sound_state.sound_range,
@@ -1229,6 +1324,7 @@ pub fn tick(
     let mut wanted = Vec::new();
     let mut wanted_motions = Vec::new();
     let mut spawns = Vec::new();
+    let mut prizes = Vec::new();
     let mut party_ops = Vec::new();
     let mut model_textures = Vec::new();
     let mut release = None;
@@ -1353,6 +1449,7 @@ pub fn tick(
             h.save_ops
                 .extend(std::mem::take(&mut r.save).into_iter().map(|s| (slot, s)));
             spawns.extend(std::mem::take(&mut r.spawns).into_iter().map(|s| (slot, s)));
+            prizes.extend(std::mem::take(&mut r.prizes).into_iter().map(|p| (slot, p)));
             h.enemy_ops.extend(
                 std::mem::take(&mut r.enemy_ops)
                     .into_iter()
@@ -1424,6 +1521,30 @@ pub fn tick(
             serde_json::json!({"event":"mod_spawn","tick":tick,"slot":slot,
             "model":s.kind,"position":s.position,"dummy":s.dummy}),
         );
+    }
+    // The orbs the mods drop (`prize_drop`, host API 1.14): made as an
+    // enemy's are, with the room's own draws.
+    if running && let Some(rt) = game.enemy.as_mut() {
+        let mut dropped = Vec::new();
+        for (slot, (kind, at)) in prizes {
+            if rt.orbs.len() >= MOD_PRIZES_LIVE {
+                break;
+            }
+            let r = [
+                rt.rng.range(0., 1.),
+                rt.rng.range(0., 1.),
+                rt.rng.range(0., 1.),
+            ];
+            rt.orbs.push(player::enemy_prizes::Orb::spawn(kind, at, r));
+            dropped.push((slot, kind, at));
+        }
+        let tick = game.tick;
+        for (slot, kind, at) in dropped {
+            game.event(
+                serde_json::json!({"event":"mod_prize","tick":tick,"slot":slot,
+                "kind":kind,"position":at}),
+            );
+        }
     }
     h.models.draws = draws;
     h.mesh_draws = mesh_draws;
@@ -1547,6 +1668,11 @@ pub fn apply_save(
                     let p = a.source.progress_mut();
                     if on { p.set(flag) } else { p.clear(flag) }
                 }
+            }
+            // As the debug menu's Magic page sets a spell: its element
+            // item's count, and the shortcuts follow.
+            f::SaveOp::Magic(magic, level) => {
+                super::debug_menu::set_spell_tier(&mut game, camp.as_deref_mut(), magic, level);
             }
         }
         let tick = game.tick;
@@ -1791,6 +1917,7 @@ pub fn outside_tick(
         pads: read_pads(&devices),
         measure: Some(super::mod_state::measure()),
         typed: read_typed(&mut devices),
+        touches: read_touches(&devices),
         ..Default::default()
     });
     let (mut hud, mut textures, mut sounds) = (Vec::new(), Vec::new(), Vec::new());
@@ -2882,6 +3009,10 @@ fn present_mods(
                     }
                 }
                 SoundOp::MusicPause(on) => m.hold(MUSIC_VOICE | (slot as u32 & 0xf), on),
+                SoundOp::Place { voice, gain, pan } => {
+                    let key = VOICE_BASE | (slot as u32 & 0xf) << 12 | (voice & 0xfff);
+                    m.place(key, gain, [(1. - pan).min(1.), (1. + pan).min(1.)]);
+                }
             }
         }
         for (slot, clip, gain, fade) in input.game_music {

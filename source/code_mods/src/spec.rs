@@ -192,16 +192,20 @@ impl Group {
             Group::Camera => "move the camera",
             Group::Hud => "draw on the screen and hide the game's HUD",
             Group::Sound => "play its own sounds",
-            Group::World => "read the room's walls and floors",
+            Group::World => "read the room's walls and floors, its people, chests and prizes",
             Group::Enemies => "read the room's enemies",
             Group::Needs => "read the files you choose for it",
             Group::Cache => "keep files in its own cache folder",
             Group::Attack => "hit the room's enemies with its own attacks",
             Group::Models => "show the game's own models in the field",
             Group::Settings => "keep its own settings, which you change in the camp menu",
-            Group::Save => "change your munny, items, abilities, Drive gauge and story progress",
-            Group::Spawn => "bring the game's own enemies into the room",
-            Group::Party => "keep every party member of a world in the field",
+            Group::Save => {
+                "change your munny, items, abilities, spells, Drive gauge and story progress"
+            }
+            Group::Spawn => "bring the game's own enemies and prize orbs into the room",
+            Group::Party => {
+                "keep every party member of a world in the field and set their HP and MP"
+            }
             Group::Net => "send and receive packets on your own network (LAN only)",
             Group::Session => {
                 "start the game from the title, take you where another player went, and lock the debug menu"

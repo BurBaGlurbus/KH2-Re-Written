@@ -901,7 +901,7 @@ fn code_details(
         y = paragraph(
             art,
             f,
-            "Warning: it can change your munny, items, abilities, Drive gauge and story              progress. A save made while it runs keeps what it changed: keep a copy of your              saves.",
+            "Warning: it can change your munny, items, abilities, spells, Drive gauge and story              progress. A save made while it runs keeps what it changed: keep a copy of your              saves.",
             12.,
             WARN,
             left,

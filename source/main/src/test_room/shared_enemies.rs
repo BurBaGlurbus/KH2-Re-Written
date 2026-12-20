@@ -21,7 +21,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Bumped when the bytes change shape.
-const FORMAT: u8 = 4;
+pub(super) const FORMAT: u8 = 4;
 /// Enemies a message holds at most (the gallery holds 32 actors).
 pub const MAX: usize = 32;
 /// Bytes of one enemy, before its lock shapes.

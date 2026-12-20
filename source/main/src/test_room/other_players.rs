@@ -43,7 +43,7 @@ const KEPT: usize = 32;
 /// kit has none).
 const BODY: f32 = 40.;
 /// The state's bytes' first byte: their version.
-const FORMAT: u8 = 6;
+pub(super) const FORMAT: u8 = 6;
 /// How long a state carries a cast after it started (sender's ticks).
 const CASTS_KEPT: u64 = 30;
 /// Item slots a state carries (KHC `MAX_ITEM_SLOTS`).

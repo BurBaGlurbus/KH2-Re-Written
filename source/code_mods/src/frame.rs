@@ -467,6 +467,35 @@ pub mod event {
     /// Host API 1.13: a reaction command was taken: a = the command's
     /// number.
     pub const REACTION_USED: u32 = 22;
+    /// Host API 1.14: the game was saved from the save screen: a = how
+    /// many saves this session has made.
+    pub const SAVE_MADE: u32 = 23;
+    /// Host API 1.14: a talk with one of the room's people began: a and b
+    /// as `TALK_ENDED`'s.
+    pub const TALK_STARTED: u32 = 24;
+    /// Host API 1.14: a menu came up over the field or went away: a = the
+    /// menu now up (`menu::*`, 0 none), b = the one before.
+    pub const MENU: u32 = 25;
+
+    /// The menus of a `MENU` event.
+    pub mod menu {
+        pub const NONE: i32 = 0;
+        /// The camp menu (Items, Abilities, Status, ...).
+        pub const CAMP: i32 = 1;
+        /// The save and load screen.
+        pub const FILES: i32 = 2;
+        pub const SHOP: i32 = 3;
+        pub const JOURNAL: i32 = 4;
+        /// One of the worlds' own screens (a reaction command or a talk
+        /// opens it over the field).
+        pub const WORLD: i32 = 5;
+        /// The Game Settings overlay.
+        pub const SETTINGS: i32 = 6;
+        pub const DEBUG: i32 = 7;
+        /// Another screen that holds the field (a tutorial, a mission's
+        /// choice, the game over screen).
+        pub const OTHER: i32 = 8;
+    }
 
     /// Who struck or was struck in a `HIT` event: an enemy is its id (as
     /// `enemy_get` gives it); these are the others.
@@ -568,6 +597,12 @@ pub struct Snapshot {
     /// shows now: 0 the keyboard's and mouse's (used last), 1 Xbox, 2
     /// PlayStation, 3 another pad's.
     pub pad_kind: u8,
+    /// Host API 1.14: the room's people, chests and prizes; None off the
+    /// field.
+    pub room: Option<Arc<Room>>,
+    /// Host API 1.14 (`touch_count`, `touch_state`): the fingers on the
+    /// screen.
+    pub touches: Vec<Touch>,
     /// Host API 1.13: the text typed since the last tick (`text_typed`).
     pub typed: String,
     /// Host API 1.13 (`sound_play_at`): the distance at which the room's
@@ -613,6 +648,10 @@ pub struct PartyMember {
     pub flags: u32,
     pub position: [f32; 3],
     pub yaw: f32,
+    /// Host API 1.14 (`party_stats`): the numbers it fights with.
+    pub strength: i32,
+    pub magic: i32,
+    pub defense: i32,
 }
 
 /// A party member's state (`PartyMember::flags`).
@@ -641,6 +680,91 @@ pub enum PartyOp {
     Out(u8, bool),
     /// Sora calls the member by name (his call motion and line).
     Call(u8),
+    /// Host API 1.14 (`party_set_hp`): the member's HP, from 1 to its
+    /// most; a member that is down is left down.
+    Hp(u8, i32),
+    /// Host API 1.14 (`party_set_mp`): the member's MP, from 0 to its most.
+    Mp(u8, i32),
+}
+
+/// Host API 1.14: what stands in the room beside the fighters (the
+/// `world` group's `npc_`, `chest_` and `prize_` functions).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Room {
+    pub npcs: Vec<Npc>,
+    pub chests: Vec<RoomChest>,
+    pub prizes: Vec<Prize>,
+}
+
+/// One of the room's people.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Npc {
+    /// Its object number (the game's object table).
+    pub object: u32,
+    /// Its talk's number (0: it has none), as `TALK_ENDED` gives it.
+    pub talk: u16,
+    /// `npc_flag` bits.
+    pub flags: u32,
+    pub position: [f32; 3],
+    pub yaw: f32,
+    /// Its model's name.
+    pub name: Arc<str>,
+}
+
+pub mod npc_flag {
+    /// In the room now (a person a zone brings is away until it does).
+    pub const HERE: u32 = 1;
+    /// Sora can talk to it now.
+    pub const TALKS: u32 = 2;
+}
+
+/// One of the room's chests.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RoomChest {
+    pub object: u32,
+    /// The item inside (0: the game has no row for the chest).
+    pub item: u16,
+    /// 0 closed, 1 opening, 2 opened.
+    pub state: u8,
+    pub position: [f32; 3],
+    pub yaw: f32,
+}
+
+/// A prize lying in the room: an orb, or an item's box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Prize {
+    /// `prize::*` for an orb, `prize::ITEM` for an item's box.
+    pub kind: u8,
+    /// The item of a box (0 for an orb).
+    pub item: u16,
+    pub position: [f32; 3],
+}
+
+/// The prizes' kinds (`prize_state`, `prize_drop`): the game's own
+/// numbers for its orbs.
+pub mod prize {
+    pub const SMALL_HP: u8 = 0;
+    pub const BIG_HP: u8 = 1;
+    pub const BIG_MUNNY: u8 = 2;
+    pub const MEDIUM_MUNNY: u8 = 3;
+    pub const SMALL_MUNNY: u8 = 4;
+    pub const SMALL_MP: u8 = 5;
+    pub const BIG_MP: u8 = 6;
+    pub const SMALL_DRIVE: u8 = 7;
+    pub const BIG_DRIVE: u8 = 8;
+    /// An item's box (`prize_state` only).
+    pub const ITEM: u8 = 100;
+}
+
+/// Host API 1.14 (`touch_state`): a finger on the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Touch {
+    /// The same number while the finger stays down.
+    pub id: u32,
+    /// 1 it came down this tick, 2 it is down, 3 it went up this tick.
+    pub phase: u8,
+    /// Where, on the HUD's canvas.
+    pub at: [f32; 2],
 }
 
 /// One item of the game's item table with a name.
@@ -686,6 +810,15 @@ pub struct SaveView {
     /// weapon (one), armor, accessories and the items in his battle slots
     /// (0: an empty slot).
     pub equipment: Arc<[Vec<u16>; 4]>,
+    /// Host API 1.14 (`magic_level`): the level of Fire, Blizzard,
+    /// Thunder, Cure, Magnet and Reflect (0: not learnt); None in a room
+    /// with no magic.
+    pub magic: Option<[u8; 6]>,
+    /// Host API 1.14 (`form_state`): the Drive forms 1 to 6 (Valor,
+    /// Wisdom, Limit, Master, Final, Antiform): level, EXP, owned.
+    pub forms: Option<[(u8, i32, bool); 6]>,
+    /// Host API 1.14 (`summon_state`): the summons' shared level and EXP.
+    pub summon: Option<(u8, i32)>,
 }
 
 impl SaveView {
@@ -720,6 +853,9 @@ pub enum SaveOp {
     /// Host API 1.13 (`drive_gauge_fill`): the part of a bar filled (0 to
     /// 99) and the full bars (no more than the gauge has).
     DriveFill(u8, u8),
+    /// Host API 1.14 (`magic_level_set`): a spell (0 Fire to 5 Reflect)
+    /// and its level (0 takes it away, 3 the most).
+    Magic(u8, u8),
 }
 
 impl Snapshot {
@@ -874,6 +1010,13 @@ pub enum SoundOp {
     MusicStop(u16),
     /// Host API 1.14 (`music_pause`): the mod's music held or let go on.
     MusicPause(bool),
+    /// Host API 1.14 (`sound_move`, `sound_follow`): a playing voice moved
+    /// to a new gain and pan.
+    Place {
+        voice: u32,
+        gain: f32,
+        pan: f32,
+    },
 }
 
 /// Host API 1.14: what a mod's own model file is (`model_asset`).
@@ -1148,6 +1291,8 @@ pub struct Requests {
     pub save: Vec<SaveOp>,
     /// Enemies to bring in this tick.
     pub spawns: Vec<Spawn>,
+    /// Host API 1.14 (`prize_drop`): orbs to drop this tick: kind, place.
+    pub prizes: Vec<(u8, [f32; 3])>,
     /// Host API 1.5: `title_release` was called (the title takes its
     /// input back).
     pub title_release: bool,
@@ -1246,6 +1391,7 @@ impl Requests {
         self.motion_loads.clear();
         self.save.clear();
         self.spawns.clear();
+        self.prizes.clear();
         self.party.clear();
         self.mesh_draws.clear();
         self.hud.clear();

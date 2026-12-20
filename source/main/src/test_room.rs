@@ -35,6 +35,16 @@ pub mod mission_readout;
 pub mod mod_hooks;
 mod mod_state;
 pub(crate) use mod_state::{font_load as mod_font_load, measure as mod_text_measure};
+
+/// The formats of the bytes games exchange through code mods (a Sora's
+/// state, a room's enemies, a duel's hits), for `players_version`.
+pub(crate) fn mod_players_formats() -> (u8, u8, u8) {
+    (
+        other_players::FORMAT,
+        shared_enemies::FORMAT,
+        duel_hits::FORMAT,
+    )
+}
 mod mod_travel;
 mod other_players;
 pub mod party_bodies;

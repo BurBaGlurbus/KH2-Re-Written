@@ -2432,3 +2432,219 @@ fn the_game_font_icons_and_clip_are_drawn_in_order() {
         r.hud
     );
 }
+
+/// Host API 1.14: the game's levels, the party's numbers, the room's
+/// people, chests and prizes and the touches are read from the snapshot;
+/// a spell's level, a member's HP and a prize reach the game as asks; a
+/// voice that follows an enemy is placed each tick until the enemy is gone.
+#[test]
+fn the_game_state_of_1_14_is_read_and_asked() {
+    let wat = r#"(module
+      (import "kh2" "tick_count" (func $tick (result i64)))
+      (import "kh2" "magic_level" (func $magic (param i32) (result i32)))
+      (import "kh2" "magic_level_set" (func $magic_set (param i32 i32) (result i32)))
+      (import "kh2" "form_state" (func $form (param i32 i32) (result i32)))
+      (import "kh2" "summon_state" (func $summon (param i32) (result i32)))
+      (import "kh2" "party_stats" (func $stats (param i32 i32) (result i32)))
+      (import "kh2" "party_set_hp" (func $hp (param i32 i32) (result i32)))
+      (import "kh2" "party_set_mp" (func $mp (param i32 i32) (result i32)))
+      (import "kh2" "npc_count" (func $npcs (result i32)))
+      (import "kh2" "npc_state" (func $npc (param i32 i32) (result i32)))
+      (import "kh2" "npc_name" (func $npc_name (param i32 i32 i32) (result i32)))
+      (import "kh2" "chest_count" (func $chests (result i32)))
+      (import "kh2" "chest_state" (func $chest (param i32 i32) (result i32)))
+      (import "kh2" "prize_count" (func $prizes (result i32)))
+      (import "kh2" "prize_state" (func $prize (param i32 i32) (result i32)))
+      (import "kh2" "prize_drop" (func $drop (param i32 f32 f32 f32) (result i32)))
+      (import "kh2" "sound_follow" (func $follow (param i32 f32 i32 i32) (result i32)))
+      (import "kh2" "sound_move" (func $move (param i32 f32 f32 f32 f32) (result i32)))
+      (import "kh2" "touch_count" (func $touches (result i32)))
+      (import "kh2" "touch_state" (func $touch (param i32 i32) (result i32)))
+      (import "kh2" "players_version" (func $version (result i32)))
+      (memory (export "memory") 1)
+      (func $is (param i32 i32) (if (i32.ne (local.get 0) (local.get 1)) (then unreachable)))
+      (func (export "kh2_tick")
+        (if (i64.ne (call $tick) (i64.const 1)) (then (return)))
+        (call $is (call $magic (i32.const 3)) (i32.const 2))
+        (call $is (call $magic (i32.const 6)) (i32.const -1))
+        (call $is (call $magic_set (i32.const 0) (i32.const 3)) (i32.const 0))
+        (call $is (call $magic_set (i32.const 0) (i32.const 4)) (i32.const -1))
+        (call $is (call $form (i32.const 5) (i32.const 100)) (i32.const 1))
+        (call $is (i32.load (i32.const 100)) (i32.const 4))
+        (call $is (i32.load (i32.const 104)) (i32.const 77))
+        (call $is (i32.load (i32.const 108)) (i32.const 1))
+        (call $is (call $form (i32.const 0) (i32.const 100)) (i32.const -1))
+        (call $is (call $summon (i32.const 100)) (i32.const 1))
+        (call $is (i32.load (i32.const 100)) (i32.const 3))
+        (call $is (call $stats (i32.const 0) (i32.const 100)) (i32.const 1))
+        (call $is (i32.load (i32.const 104)) (i32.const 12))
+        (call $is (call $stats (i32.const 1) (i32.const 100)) (i32.const -1))
+        (call $is (call $hp (i32.const 2) (i32.const 50)) (i32.const 0))
+        (call $is (call $mp (i32.const 9) (i32.const 5)) (i32.const -1))
+        (call $is (call $npcs) (i32.const 1))
+        (call $is (call $npc (i32.const 0) (i32.const 100)) (i32.const 1))
+        (call $is (i32.load (i32.const 104)) (i32.const 21))
+        (call $is (i32.load (i32.const 108)) (i32.const 3))
+        (call $is (call $npc (i32.const 1) (i32.const 100)) (i32.const 0))
+        (call $is (call $npc_name (i32.const 0) (i32.const 200) (i32.const 16)) (i32.const 6))
+        (call $is (i32.load8_u (i32.const 200)) (i32.const 78))
+        (call $is (call $chests) (i32.const 1))
+        (call $is (call $chest (i32.const 0) (i32.const 100)) (i32.const 1))
+        (call $is (i32.load (i32.const 104)) (i32.const 1))
+        (call $is (i32.load (i32.const 108)) (i32.const 2))
+        (call $is (call $prizes) (i32.const 2))
+        (call $is (call $prize (i32.const 1) (i32.const 100)) (i32.const 1))
+        (call $is (i32.load (i32.const 100)) (i32.const 100))
+        (call $is (i32.load (i32.const 104)) (i32.const 1))
+        (call $is (call $drop (i32.const 0) (f32.const 1) (f32.const 2) (f32.const 3))
+          (i32.const 0))
+        (call $is (call $drop (i32.const 9) (f32.const 1) (f32.const 2) (f32.const 3))
+          (i32.const -1))
+        (call $is (call $follow (i32.const 1) (f32.const 1) (i32.const 2) (i32.const 7))
+          (i32.const 0))
+        (call $is (call $follow (i32.const 3) (f32.const 1) (i32.const 2) (i32.const 99))
+          (i32.const -4))
+        (call $is (call $follow (i32.const 3) (f32.const 1) (i32.const 4) (i32.const 0))
+          (i32.const -1))
+        (call $is (call $move (i32.const 2) (f32.const 1) (f32.const 0) (f32.const 0)
+          (f32.const 0)) (i32.const 0))
+        (call $is (call $touches) (i32.const 1))
+        (call $is (call $touch (i32.const 0) (i32.const 100)) (i32.const 1))
+        (call $is (i32.load (i32.const 100)) (i32.const 4))
+        (call $is (i32.load (i32.const 104)) (i32.const 1))
+        (call $is (call $touch (i32.const 1) (i32.const 100)) (i32.const 0))
+        (call $is (call $version) (i32.const 0x060401))))"#;
+    crate::players::set_version(6, 4, 1);
+    let groups = [
+        Group::Save,
+        Group::Party,
+        Group::World,
+        Group::Spawn,
+        Group::Sound,
+        Group::Input,
+        Group::Players,
+    ];
+    let mut rt = Runtime::start(vec![start("state114", wat, spec(&groups, 16, 16))]);
+    started(&mut rt);
+    let enemy = frame::Enemy {
+        id: 7,
+        alive: true,
+        hp: 10,
+        max_hp: 10,
+        position: [0., 0., -100.],
+        yaw: 0.,
+        name: String::new(),
+        motion: 0,
+        act: -1,
+        elapsed: 0,
+        flags: 0,
+    };
+    let mut identity = [0f32; 16];
+    for k in [0, 5, 10, 15] {
+        identity[k] = 1.;
+    }
+    let snapshot = |tick: u64, enemies: Vec<frame::Enemy>| {
+        Arc::new(Snapshot {
+            tick,
+            field: frame::field::RUNNING,
+            camera: Some(frame::Camera {
+                matrix: identity,
+                fov: 1.,
+            }),
+            enemies,
+            save: Some(frame::SaveView {
+                magic: Some([1, 0, 3, 2, 0, 0]),
+                forms: Some([
+                    (1, 0, true),
+                    (1, 0, false),
+                    (1, 0, false),
+                    (1, 0, false),
+                    (4, 77, true),
+                    (1, 0, false),
+                ]),
+                summon: Some((3, 9)),
+                ..Default::default()
+            }),
+            party: Some(Arc::new(frame::PartyView {
+                members: vec![frame::PartyMember {
+                    character: 2,
+                    hp: 30,
+                    max_hp: 60,
+                    strength: 11,
+                    magic: 12,
+                    defense: 13,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })),
+            room: Some(Arc::new(frame::Room {
+                npcs: vec![frame::Npc {
+                    object: 0x500,
+                    talk: 21,
+                    flags: 3,
+                    position: [1., 2., 3.],
+                    yaw: 0.5,
+                    name: Arc::from("N_TEST"),
+                }],
+                chests: vec![frame::RoomChest {
+                    object: 0x600,
+                    item: 1,
+                    state: 2,
+                    position: [0.; 3],
+                    yaw: 0.,
+                }],
+                prizes: vec![
+                    frame::Prize {
+                        kind: frame::prize::BIG_HP,
+                        item: 0,
+                        position: [0.; 3],
+                    },
+                    frame::Prize {
+                        kind: frame::prize::ITEM,
+                        item: 1,
+                        position: [0.; 3],
+                    },
+                ],
+            })),
+            touches: vec![frame::Touch {
+                id: 4,
+                phase: 1,
+                at: [100., 200.],
+            }],
+            ..Default::default()
+        })
+    };
+    let places = |sounds: &[frame::SoundOp]| -> Vec<u32> {
+        sounds
+            .iter()
+            .filter_map(|s| match s {
+                frame::SoundOp::Place { voice, .. } => Some(*voice),
+                _ => None,
+            })
+            .collect()
+    };
+    rt.tick(&snapshot(1, vec![enemy.clone()]));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    {
+        let (_, r) = rt.requests().next().expect("the mod's requests");
+        assert_eq!(r.save, vec![frame::SaveOp::Magic(0, 3)]);
+        assert_eq!(r.party, vec![frame::PartyOp::Hp(2, 50)]);
+        assert_eq!(r.prizes, vec![(0, [1., 2., 3.])]);
+        assert_eq!(places(&std::mem::take(&mut r.sounds)), vec![1, 2]);
+    }
+    // The enemy is still there: the voice that follows it is placed again
+    // (the moved one is not); once it is gone, no more.
+    rt.tick(&snapshot(2, vec![enemy]));
+    {
+        let (_, r) = rt.requests().next().expect("the mod's requests");
+        assert_eq!(places(&std::mem::take(&mut r.sounds)), vec![1]);
+    }
+    rt.tick(&snapshot(3, Vec::new()));
+    rt.tick(&snapshot(4, Vec::new()));
+    let (_, r) = rt.requests().next().expect("the mod's requests");
+    assert!(places(&r.sounds).is_empty(), "{:?}", r.sounds);
+}

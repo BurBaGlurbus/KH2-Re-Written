@@ -1902,6 +1902,9 @@ pub fn mod_view(
                 flags,
                 position: m.follower.position,
                 yaw: m.follower.yaw,
+                strength: m.kind.strength,
+                magic: m.kind.magic,
+                defense: m.kind.target.defense,
             }
         })
         .collect();
@@ -2001,6 +2004,21 @@ pub fn apply_mod_ops(game: &mut Game) {
                 }
             }
             PartyOp::Call(c) => super::super::party_change::call_out(game, c),
+            // (A member that is down stays down: its KO runs its own time.)
+            PartyOp::Hp(c, hp) => {
+                if let Some(i) = index(game, c) {
+                    let m = &mut game.party[i];
+                    if m.hp > 0 && !m.down() {
+                        m.hp = hp.clamp(1, m.max_hp.max(1));
+                    }
+                }
+            }
+            PartyOp::Mp(c, mp) => {
+                if let Some(i) = index(game, c) {
+                    let m = &mut game.party[i];
+                    m.mp.cur = mp.clamp(0, m.mp.max);
+                }
+            }
         }
         game.party_state.mod_ops.pop_front();
         game.event(serde_json::json!({"event":"party_mod_op","tick":tick,

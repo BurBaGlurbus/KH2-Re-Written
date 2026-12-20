@@ -233,6 +233,26 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("hud_clip", Group::Hud),
     ("hud_clip_clear", Group::Hud),
     ("item_icon", Group::Core),
+    ("magic_level", Group::Save),
+    ("magic_level_set", Group::Save),
+    ("form_state", Group::Save),
+    ("summon_state", Group::Save),
+    ("party_stats", Group::Party),
+    ("party_set_hp", Group::Party),
+    ("party_set_mp", Group::Party),
+    ("npc_count", Group::World),
+    ("npc_state", Group::World),
+    ("npc_name", Group::World),
+    ("chest_count", Group::World),
+    ("chest_state", Group::World),
+    ("prize_count", Group::World),
+    ("prize_state", Group::World),
+    ("prize_drop", Group::Spawn),
+    ("sound_follow", Group::Sound),
+    ("sound_move", Group::Sound),
+    ("touch_count", Group::Input),
+    ("touch_state", Group::Input),
+    ("players_version", Group::Players),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -560,6 +580,26 @@ pub const ADDED: &[(&str, u32)] = &[
     ("hud_clip", 14),
     ("hud_clip_clear", 14),
     ("item_icon", 14),
+    ("magic_level", 14),
+    ("magic_level_set", 14),
+    ("form_state", 14),
+    ("summon_state", 14),
+    ("party_stats", 14),
+    ("party_set_hp", 14),
+    ("party_set_mp", 14),
+    ("npc_count", 14),
+    ("npc_state", 14),
+    ("npc_name", 14),
+    ("chest_count", 14),
+    ("chest_state", 14),
+    ("prize_count", 14),
+    ("prize_state", 14),
+    ("prize_drop", 14),
+    ("sound_follow", 14),
+    ("sound_move", 14),
+    ("touch_count", 14),
+    ("touch_state", 14),
+    ("players_version", 14),
 ];
 
 /// `sound_game_id`: ids past this are no sound (the banks are numbered
@@ -1520,7 +1560,9 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
         },
     )?;
     linker.func_wrap(m, "sound_stop", |mut c: C<'_>, voice: i32| {
-        c.data_mut().req.sounds.push(SoundOp::Stop(voice as u32));
+        let h = c.data_mut();
+        h.follows.retain(|f| f.voice != voice as u32);
+        h.req.sounds.push(SoundOp::Stop(voice as u32));
     })?;
     linker.func_wrap(
         m,
@@ -4158,6 +4200,359 @@ fn added_1_14(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             .and_then(|id| names.iter().find(|i| i.id == id))
             .map_or(ERR_MISSING, |i| i32::from(i.icon))
     })?;
+    state_1_14(linker, m)
+}
+
+/// A voice that follows something (`sound_follow`, host API 1.14): the
+/// gain asked, and what it follows (1 Sora, 2 an enemy by id, 3 a party
+/// member by its place in the party).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Follow {
+    pub voice: u32,
+    pub gain: f32,
+    pub kind: u8,
+    pub id: u32,
+}
+
+/// The voices of one mod that follow something at a time; one more takes
+/// the oldest's place.
+pub const FOLLOWS: usize = 32;
+/// The orbs one mod may drop a tick (`prize_drop`).
+pub const PRIZE_DROPS: usize = 32;
+
+/// Where what a voice follows is now; None once it is gone.
+#[cfg(feature = "runtime")]
+fn follow_target(s: &frame::Snapshot, kind: u8, id: u32) -> Option<[f32; 3]> {
+    match kind {
+        1 => s.player.as_ref().map(|p| p.position),
+        2 => s
+            .enemies
+            .iter()
+            .find(|e| e.id == id && e.alive)
+            .map(|e| e.position),
+        3 => s
+            .party
+            .as_ref()?
+            .members
+            .get(id as usize)
+            .filter(|m| m.flags & (frame::party_flag::OUT | frame::party_flag::HELD) == 0)
+            .map(|m| m.position),
+        _ => None,
+    }
+}
+
+/// Before a mod's tick: each voice that follows something is heard from
+/// where that is now; one whose target is gone follows no more (it plays
+/// on where it was).
+#[cfg(feature = "runtime")]
+pub(crate) fn follow_sounds(h: &mut Host) {
+    if h.follows.is_empty() {
+        return;
+    }
+    let snapshot = h.snapshot.clone();
+    let Some(camera) = snapshot.camera else {
+        return;
+    };
+    let sounds = &mut h.req.sounds;
+    h.follows.retain(|f| {
+        let Some(at) = follow_target(&snapshot, f.kind, f.id) else {
+            return false;
+        };
+        let (share, pan) = heard(&camera.matrix, at, snapshot.sound_range);
+        sounds.push(SoundOp::Place {
+            voice: f.voice,
+            gain: f.gain * share,
+            pan: pan.clamp(-1., 1.),
+        });
+        true
+    });
+}
+
+/// Host API 1.14, the game's state: spell, form and summon levels, the
+/// party's numbers, the room's people, chests and prizes, a sound that
+/// follows something, touches, and the players' state version.
+#[cfg(feature = "runtime")]
+fn state_1_14(linker: &mut Linker<Host>, m: &str) -> Result<()> {
+    fn i32s(values: &[i32]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+    linker.func_wrap(m, "magic_level", |c: C<'_>, magic: i32| {
+        let Some(levels) = c.data().snapshot.save.as_ref().and_then(|s| s.magic) else {
+            return ERR_NONE;
+        };
+        usize::try_from(magic)
+            .ok()
+            .and_then(|i| levels.get(i))
+            .map_or(ERR_ARG, |l| i32::from(*l))
+    })?;
+    linker.func_wrap(
+        m,
+        "magic_level_set",
+        |mut c: C<'_>, magic: i32, level: i32| {
+            if !(0..6).contains(&magic) || !(0..=3).contains(&level) {
+                return ERR_ARG;
+            }
+            if c.data()
+                .snapshot
+                .save
+                .as_ref()
+                .is_none_or(|s| s.magic.is_none())
+            {
+                return ERR_NONE;
+            }
+            save_op(&mut c, frame::SaveOp::Magic(magic as u8, level as u8))
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "form_state",
+        |mut c: C<'_>, form: i32, out: i32| -> Result<i32> {
+            if !(1..=6).contains(&form) {
+                return Ok(ERR_ARG);
+            }
+            let Some(forms) = c.data().snapshot.save.as_ref().and_then(|s| s.forms) else {
+                return Ok(ERR_NONE);
+            };
+            let (level, exp, owned) = forms[form as usize - 1];
+            let b = i32s(&[i32::from(level), exp, i32::from(owned)]);
+            write_bytes(&mut c, out, &b, "form_state")?;
+            Ok(1)
+        },
+    )?;
+    linker.func_wrap(m, "summon_state", |mut c: C<'_>, out: i32| -> Result<i32> {
+        let Some((level, exp)) = c.data().snapshot.save.as_ref().and_then(|s| s.summon) else {
+            return Ok(ERR_NONE);
+        };
+        write_bytes(&mut c, out, &i32s(&[i32::from(level), exp]), "summon_state")?;
+        Ok(1)
+    })?;
+    linker.func_wrap(
+        m,
+        "party_stats",
+        |mut c: C<'_>, index: i32, out: i32| -> Result<i32> {
+            let member = {
+                let Some(p) = c.data().snapshot.party.as_ref() else {
+                    return Ok(ERR_NONE);
+                };
+                let Some(v) = usize::try_from(index).ok().and_then(|i| p.members.get(i)) else {
+                    return Ok(ERR_ARG);
+                };
+                *v
+            };
+            let b = i32s(&[member.strength, member.magic, member.defense]);
+            write_bytes(&mut c, out, &b, "party_stats")?;
+            Ok(1)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "party_set_hp",
+        |mut c: C<'_>, character: i32, hp: i32| {
+            let h = c.data_mut();
+            let Some(character) = member_character(h, character) else {
+                return ERR_ARG;
+            };
+            party_op(h, frame::PartyOp::Hp(character, hp.max(1)))
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "party_set_mp",
+        |mut c: C<'_>, character: i32, mp: i32| {
+            let h = c.data_mut();
+            let Some(character) = member_character(h, character) else {
+                return ERR_ARG;
+            };
+            party_op(h, frame::PartyOp::Mp(character, mp.max(0)))
+        },
+    )?;
+    // The room's people, chests and prizes.
+    linker.func_wrap(m, "npc_count", |c: C<'_>| {
+        let room = c.data().snapshot.room.as_ref();
+        room.map_or(ERR_NONE, |r| r.npcs.len() as i32)
+    })?;
+    linker.func_wrap(
+        m,
+        "npc_state",
+        |mut c: C<'_>, index: i32, out: i32| -> Result<i32> {
+            let Some(room) = c.data().snapshot.room.clone() else {
+                return Ok(ERR_NONE);
+            };
+            let Some(n) = usize::try_from(index).ok().and_then(|i| room.npcs.get(i)) else {
+                return Ok(0);
+            };
+            let mut b = i32s(&[n.object as i32, i32::from(n.talk), n.flags as i32]);
+            b.extend(f32s(&[n.position[0], n.position[1], n.position[2], n.yaw]));
+            write_bytes(&mut c, out, &b, "npc_state")?;
+            Ok(1)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "npc_name",
+        |mut c: C<'_>, index: i32, out: i32, cap: i32| -> Result<i32> {
+            let Some(room) = c.data().snapshot.room.clone() else {
+                return Ok(ERR_NONE);
+            };
+            let Some(n) = usize::try_from(index).ok().and_then(|i| room.npcs.get(i)) else {
+                return Ok(ERR_MISSING);
+            };
+            let len = n.name.len().min(cap.max(0) as usize);
+            write_bytes(&mut c, out, &n.name.as_bytes()[..len], "npc_name")?;
+            Ok(n.name.len() as i32)
+        },
+    )?;
+    linker.func_wrap(m, "chest_count", |c: C<'_>| {
+        let room = c.data().snapshot.room.as_ref();
+        room.map_or(ERR_NONE, |r| r.chests.len() as i32)
+    })?;
+    linker.func_wrap(
+        m,
+        "chest_state",
+        |mut c: C<'_>, index: i32, out: i32| -> Result<i32> {
+            let Some(room) = c.data().snapshot.room.clone() else {
+                return Ok(ERR_NONE);
+            };
+            let Some(ch) = usize::try_from(index).ok().and_then(|i| room.chests.get(i)) else {
+                return Ok(0);
+            };
+            let mut b = i32s(&[ch.object as i32, i32::from(ch.item), i32::from(ch.state)]);
+            b.extend(f32s(&[
+                ch.position[0],
+                ch.position[1],
+                ch.position[2],
+                ch.yaw,
+            ]));
+            write_bytes(&mut c, out, &b, "chest_state")?;
+            Ok(1)
+        },
+    )?;
+    linker.func_wrap(m, "prize_count", |c: C<'_>| {
+        let room = c.data().snapshot.room.as_ref();
+        room.map_or(ERR_NONE, |r| r.prizes.len() as i32)
+    })?;
+    linker.func_wrap(
+        m,
+        "prize_state",
+        |mut c: C<'_>, index: i32, out: i32| -> Result<i32> {
+            let Some(room) = c.data().snapshot.room.clone() else {
+                return Ok(ERR_NONE);
+            };
+            let Some(p) = usize::try_from(index).ok().and_then(|i| room.prizes.get(i)) else {
+                return Ok(0);
+            };
+            let mut b = i32s(&[i32::from(p.kind), i32::from(p.item)]);
+            b.extend(f32s(&p.position));
+            write_bytes(&mut c, out, &b, "prize_state")?;
+            Ok(1)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "prize_drop",
+        |mut c: C<'_>, kind: i32, x: f32, y: f32, z: f32| -> i32 {
+            let h = c.data_mut();
+            if !(0..=i32::from(frame::prize::BIG_DRIVE)).contains(&kind)
+                || ![x, y, z].iter().all(|v| v.is_finite())
+            {
+                return ERR_ARG;
+            }
+            if h.snapshot.room.is_none() || h.snapshot.field & frame::field::RUNNING == 0 {
+                return ERR_NONE;
+            }
+            if h.req.prizes.len() >= PRIZE_DROPS {
+                return ERR_LIMIT;
+            }
+            h.req.prizes.push((kind as u8, [x, y, z]));
+            0
+        },
+    )?;
+    // A playing voice moved, or following something.
+    linker.func_wrap(
+        m,
+        "sound_move",
+        |mut c: C<'_>, voice: i32, gain: f32, x: f32, y: f32, z: f32| -> i32 {
+            let h = c.data_mut();
+            if voice <= 0 || ![gain, x, y, z].iter().all(|v| v.is_finite()) {
+                return ERR_ARG;
+            }
+            let Some(camera) = h.snapshot.camera else {
+                return ERR_NONE;
+            };
+            h.follows.retain(|f| f.voice != voice as u32);
+            let (share, pan) = heard(&camera.matrix, [x, y, z], h.snapshot.sound_range);
+            h.req.sounds.push(SoundOp::Place {
+                voice: voice as u32,
+                gain: gain.clamp(0., 4.) * share,
+                pan: pan.clamp(-1., 1.),
+            });
+            0
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "sound_follow",
+        |mut c: C<'_>, voice: i32, gain: f32, kind: i32, id: i32| -> i32 {
+            let h = c.data_mut();
+            if voice <= 0 || !gain.is_finite() || !(0..=3).contains(&kind) {
+                return ERR_ARG;
+            }
+            h.follows.retain(|f| f.voice != voice as u32);
+            if kind == 0 {
+                return 0;
+            }
+            let Some(camera) = h.snapshot.camera else {
+                return ERR_NONE;
+            };
+            let Some(at) = follow_target(&h.snapshot, kind as u8, id as u32) else {
+                return ERR_MISSING;
+            };
+            if h.follows.len() >= FOLLOWS {
+                h.follows.pop_front();
+            }
+            let gain = gain.clamp(0., 4.);
+            h.follows.push_back(Follow {
+                voice: voice as u32,
+                gain,
+                kind: kind as u8,
+                id: id as u32,
+            });
+            let (share, pan) = heard(&camera.matrix, at, h.snapshot.sound_range);
+            h.req.sounds.push(SoundOp::Place {
+                voice: voice as u32,
+                gain: gain * share,
+                pan: pan.clamp(-1., 1.),
+            });
+            0
+        },
+    )?;
+    linker.func_wrap(m, "touch_count", |c: C<'_>| {
+        c.data().snapshot.touches.len() as i32
+    })?;
+    linker.func_wrap(
+        m,
+        "touch_state",
+        |mut c: C<'_>, index: i32, out: i32| -> Result<i32> {
+            let touch = usize::try_from(index)
+                .ok()
+                .and_then(|i| c.data().snapshot.touches.get(i).copied());
+            let Some(t) = touch else {
+                return Ok(0);
+            };
+            let mut b = i32s(&[t.id as i32, i32::from(t.phase)]);
+            b.extend(f32s(&t.at));
+            write_bytes(&mut c, out, &b, "touch_state")?;
+            Ok(1)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "players_version",
+        |_: C<'_>| match crate::players::version() {
+            0 => ERR_NONE,
+            v => v,
+        },
+    )?;
     Ok(())
 }
 

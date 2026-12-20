@@ -28,7 +28,7 @@ use player::{Action, abilities, combat, magic};
 use std::collections::{HashMap, VecDeque};
 
 /// The bytes' first byte: their version.
-const FORMAT: u8 = 1;
+pub(super) const FORMAT: u8 = 1;
 /// Ticks a blow is sent again for (a packet may be lost; the struck game
 /// takes each once).
 const HIT_RESENT: u64 = 12;

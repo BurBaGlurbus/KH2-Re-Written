@@ -66,6 +66,92 @@ pub fn stats(game: &Game) -> f::Stats {
     }
 }
 
+/// Spell, Drive form and summon levels for the `save` group (host API
+/// 1.14).
+pub fn levels(game: &Game, save: &mut f::SaveView) {
+    use super::status_forms::{SUMMON_EXP, SUMMON_LEVEL};
+    save.magic = game.magic.as_ref().map(|m| m.levels);
+    save.forms = game.drive.as_ref().map(|d| {
+        std::array::from_fn(|i| {
+            let r = &d.forms.records[i];
+            (r.level, r.exp, d.forms.owned[i + 1])
+        })
+    });
+    let image = &game.save.base;
+    save.summon = Some((
+        image.u8_at(SUMMON_LEVEL).max(1),
+        image.u32_at(SUMMON_EXP) as i32,
+    ));
+}
+
+/// The room's people, chests and prizes for the `world` group (host API
+/// 1.14). `names` keeps the people's model names between ticks.
+pub fn room(game: &Game, area: &super::room_area::AreaRes, names: &mut Vec<Arc<str>>) -> f::Room {
+    use crate::chests::ChestState;
+    let kinds = &area.source.kinds;
+    let same =
+        names.len() == kinds.len() && names.iter().zip(kinds.iter()).all(|(a, k)| **a == *k.name);
+    if !same {
+        *names = kinds.iter().map(|k| Arc::from(k.name.as_str())).collect();
+    }
+    let current = &area.current;
+    let npcs = current
+        .npcs
+        .iter()
+        .map(|n| {
+            let talks = n.alive && n.talk != 0 && current.scripts.contains_key(&n.talk);
+            f::Npc {
+                object: n.object,
+                talk: n.talk,
+                flags: if n.alive { f::npc_flag::HERE } else { 0 }
+                    | if talks { f::npc_flag::TALKS } else { 0 },
+                position: n.position.to_array(),
+                yaw: n.yaw,
+                name: names.get(n.kind).cloned().unwrap_or_else(|| Arc::from("")),
+            }
+        })
+        .collect();
+    let chests = current
+        .chests
+        .iter()
+        .map(|c| f::RoomChest {
+            object: c.object,
+            item: c.item.unwrap_or(0),
+            state: match c.state {
+                ChestState::Unread | ChestState::Closed => 0,
+                ChestState::Opening(_) => 1,
+                ChestState::Opened => 2,
+            },
+            position: c.position.to_array(),
+            yaw: c.yaw,
+        })
+        .collect();
+    let mut prizes = Vec::new();
+    if let Some(rt) = game.enemy.as_ref() {
+        // (An orb flying into its collector is taken already.)
+        prizes.extend(
+            rt.orbs
+                .iter()
+                .filter(|o| o.flight.is_none())
+                .map(|o| f::Prize {
+                    kind: o.kind,
+                    item: 0,
+                    position: o.position,
+                }),
+        );
+        prizes.extend(rt.drops.iter().map(|d| f::Prize {
+            kind: f::prize::ITEM,
+            item: d.item,
+            position: d.position,
+        }));
+    }
+    f::Room {
+        npcs,
+        chests,
+        prizes,
+    }
+}
+
 /// What Sora wears (weapon, armor, accessories, battle items), made again
 /// only when it changed.
 pub fn equipment(kept: &mut Arc<[Vec<u16>; 4]>, game: &Game) -> Arc<[Vec<u16>; 4]> {

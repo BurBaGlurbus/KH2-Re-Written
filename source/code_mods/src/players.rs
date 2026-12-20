@@ -136,6 +136,22 @@ pub fn take() -> (Vec<Ask>, bool) {
     with(|s| (std::mem::take(&mut s.asks), std::mem::take(&mut s.cleared))).unwrap_or_default()
 }
 
+/// Host API 1.14 (`players_version`): the version of the bytes this game
+/// exchanges with other games (`player_state`, `enemies_state`,
+/// `duel_hits`), 0 until the game says it.
+static VERSION: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// The game: the formats of a Sora's state, a room's enemies and a duel's
+/// hits, as its own code tags them.
+pub fn set_version(player: u8, enemies: u8, duel: u8) {
+    let v = i32::from(player) << 16 | i32::from(enemies) << 8 | i32::from(duel);
+    VERSION.store(v, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn version() -> i32 {
+    VERSION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// The field: the game's own Sora as `player_state` gives it (None off the
 /// field).
 pub fn set_mine(state: Option<Vec<u8>>) {
