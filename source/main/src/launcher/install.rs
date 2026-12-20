@@ -877,6 +877,15 @@ fn write_field_config(
     }
     o.insert("area".into(), area);
     let dir = arena.parent().unwrap_or(Path::new("."));
+    // [Test] Chain runs side by side share the arena's folder: each
+    // process writes its own landing file, or one run's next room is
+    // opened with another's programs (an Olympus hand-over read Timeless
+    // River's and found no player at its entrance).
+    let name = if crate::save_files::chain_test() {
+        format!("{name}-{}", std::process::id())
+    } else {
+        name.to_owned()
+    };
     let (out, next) = (
         dir.join(format!("{name}.json")),
         dir.join(format!("{name}.json.new")),
