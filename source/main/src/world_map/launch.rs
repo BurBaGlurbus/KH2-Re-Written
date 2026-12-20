@@ -1093,8 +1093,8 @@ pub fn main(args: Vec<PathBuf>, _interactive: bool) -> std::process::ExitCode {
     crate::host::run_program("wm", args)
 }
 
-/// The world the story's next unmet step lands in from the world map, when
-/// that step is a landing (the story walk's first step whose flag is clear).
+/// The world the story's next unmet step is in (the story walk's first step
+/// whose flag is clear): its landing, or the world it is played in.
 fn story_landing(src: &AreaSource) -> Option<u8> {
     let (walk, _) = src.story_walk(None)?;
     let progress = src.progress();
@@ -1103,5 +1103,8 @@ fn story_landing(src: &AreaSource) -> Option<u8> {
             .filter(|&f| f >= 0)
             .is_some_and(|f| !progress.test(f as u32))
     })?;
-    matches!(hop.reach, ::area::story_chain::Reach::WorldMap).then_some(hop.world)
+    // (A step the walk has in a world, not on the map, is the world the
+    // player lands on for it too: the Final Mix mushroom of the world just
+    // left, say.)
+    (hop.world != world_state::WORLD_MAP).then_some(hop.world)
 }

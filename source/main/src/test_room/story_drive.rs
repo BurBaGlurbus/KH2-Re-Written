@@ -340,7 +340,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         game.event(
             serde_json::json!({"event":"story_drive","tick":tick,"step":index + 1,
             "world":here.0,"area":here.1,"to":[hop.world,hop.area],"how":how,
-            "scripted":matches!(how, "warp" | "defeat" | "raise"),"detail":detail}),
+            "scripted":matches!(how, "warp" | "defeat" | "raise" | "object"),"detail":detail}),
         );
     };
     if (hop.world, hop.area) != here {
@@ -396,6 +396,14 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 drive.stuck = true;
                 log(game, "stuck", serde_json::Value::Null);
             }
+        }
+        // The Final Mix mushroom the walk has the player use before he
+        // leaves its world: its script's flag (trap 0:14), set as the
+        // object sets it when used; its minigame is not played.
+        Reach::Object(flag) if !drive.raised => {
+            drive.raised = true;
+            area.source.progress_mut().set(flag);
+            log(game, "object", serde_json::json!({"flag":flag}));
         }
         _ if !drive.stuck => {
             drive.stuck = true;
