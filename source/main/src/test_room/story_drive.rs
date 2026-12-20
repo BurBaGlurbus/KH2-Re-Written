@@ -151,8 +151,12 @@ fn next(walk: &Walk, area: &AreaRes) -> Option<usize> {
         (from..index)
             .find(|&i| {
                 let h = &walk.hops[i];
+                // An unflagged arrival in this room at these programs has
+                // played already: its event is what brought the room here
+                // (Atlantica's lm02 event 900 before its second song).
                 (h.world, h.area, h.programs) == (c.world, c.area, c.programs)
                     && !taken.contains(&i)
+                    && !matches!(h.reach, Reach::Arrival(0))
             })
             .unwrap_or(index),
     )
