@@ -47,6 +47,11 @@ pub const WORLD_MAP_CURSOR: u32 = 0x3a1;
 /// player factory (FUN_1403a7cb0, `YS::TRPLAYER`).
 pub const LIGHT_CYCLE_RIDER: u32 = 0x5f5;
 
+/// P_EX100_AL_CARPET: Agrabah's carpet body, Sora's spawn in al14's ride
+/// programs (`e_50`..`e_55`, `m_00`; `test_room::carpet_room`), placed
+/// as the player as the Light Cycle rider is.
+pub const CARPET_RIDER: u32 = 0x4ff;
+
 /// A spawn object (the 0x58-byte runtime record).
 #[derive(Clone, Debug)]
 pub struct SpawnObject {
@@ -576,6 +581,7 @@ impl Area {
             .iter()
             .find(|s| s.entity.object == PLAYER)
             .or_else(|| spawns.iter().find(|s| s.entity.object == LIGHT_CYCLE_RIDER))
+            .or_else(|| spawns.iter().find(|s| s.entity.object == CARPET_RIDER))
             .or_else(|| spawns.iter().find(|s| s.entity.object == WORLD_MAP_CURSOR))
     }
 
