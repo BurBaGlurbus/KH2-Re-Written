@@ -520,6 +520,7 @@ pub fn tick(
             res.rt = Some(r);
             let tick = game.tick;
             game.event(serde_json::json!({"event":"game_over_start","tick":tick}));
+            super::story_drive::fell();
             game.sound_requests
                 .sound_queue
                 .push((GAME_OVER_SOUND, "game_over"));
@@ -542,7 +543,8 @@ pub fn tick(
     let phase_before = r.phase;
     // [Tour aid] `KH2RW_TOUR_MICKEY=1`: Mickey's prompt takes its first row.
     let mickey_tour = r.mickey && visual::env::var("KH2RW_TOUR_MICKEY").is_some_and(|v| v == "1");
-    let pad = if *tour || mickey_tour {
+    // (The story drive answers it as a player retries: Continue.)
+    let pad = if *tour || mickey_tour || super::story_drive::enabled() {
         // Unattended: Continue once the list has been up for two seconds.
         (u64::from(r.screen_ticks == 150) * 0x4, 0)
     } else {

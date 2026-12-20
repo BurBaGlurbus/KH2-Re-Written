@@ -168,6 +168,24 @@ static TAKEN: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 /// another exit before the step is reached (`hold`).
 static HOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The step Sora fell on (a game over while the drive waited for it): on
+/// the retry the drive stands in for the fight first, before its zones.
+static FELL: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
+
+/// Sora fell (`game_over`): the drive's current step is retried with the
+/// fight stood in for first.
+pub fn fell() {
+    if !enabled() {
+        return;
+    }
+    let hop = STATE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|d| d.hop);
+    *FELL.lock().unwrap_or_else(|e| e.into_inner()) = hop;
+}
+
 /// Whether the unattended stick is held centred (`HOLD`).
 pub fn hold() -> bool {
     enabled() && HOLD.load(std::sync::atomic::Ordering::Relaxed)
@@ -302,8 +320,13 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 .map(|(_, n)| n.clone())
         })
         .flatten();
+    let fell = *FELL.lock().unwrap_or_else(|e| e.into_inner()) == Some(index);
     let first = if job_aids(game, job.as_deref(), tick) {
         JOB_WAIT
+    } else if fell {
+        // A retry after a fall stands in for the fight soon, before the
+        // enemies catch Sora again.
+        FIRST / 5
     } else {
         FIRST
     };
@@ -344,7 +367,11 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
     }
     match hop.reach {
         Reach::Raised(signal, arg) => {
-            if let Some((id, [x, y, z])) = zone(area, &drive.tried) {
+            if fell && !drive.defeated {
+                drive.defeated = true;
+                DEFEAT.store(true, std::sync::atomic::Ordering::Relaxed);
+                log(game, "defeat", serde_json::json!({"after_fall":true}));
+            } else if let Some((id, [x, y, z])) = zone(area, &drive.tried) {
                 drive.tried.push(id);
                 game.sora.player.position = on_floor(game, [x, -y, -z]);
                 log(game, "zone", serde_json::json!({"point":id}));
