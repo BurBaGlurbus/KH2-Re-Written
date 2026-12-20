@@ -475,6 +475,8 @@ pub struct Values {
     pub pages: Vec<Page>,
     values: Vec<Vec<i32>>,
     file: Option<PathBuf>,
+    /// A value changed by `set_later` is not in the file yet.
+    unsaved: bool,
 }
 
 impl Values {
@@ -488,6 +490,7 @@ impl Values {
             pages,
             values,
             file: None,
+            unsaved: false,
         }
     }
 
@@ -562,6 +565,37 @@ impl Values {
             eprintln!("Mod settings could not be kept: {e}");
         }
         true
+    }
+
+    /// Sets an option (brought into range) and leaves the file for
+    /// [`Values::keep`]: a mod that sets its options every tick writes the
+    /// file once a tick, not once a call. True when it changed.
+    pub fn set_later(&mut self, page: usize, option: usize, v: i32) -> bool {
+        let Some(kind) = self
+            .pages
+            .get(page)
+            .and_then(|p| p.options.get(option))
+            .map(|o| &o.kind)
+        else {
+            return false;
+        };
+        let v = kind.clamp(v);
+        let slot = &mut self.values[page][option];
+        if *slot == v {
+            return false;
+        }
+        *slot = v;
+        self.unsaved = true;
+        true
+    }
+
+    /// Writes the file if `set_later` changed a value since the last write.
+    pub fn keep(&mut self) {
+        if std::mem::take(&mut self.unsaved)
+            && let Err(e) = self.save()
+        {
+            eprintln!("Mod settings could not be kept: {e}");
+        }
     }
 
     /// One step of an option (`Kind::step`); its new value.

@@ -33,6 +33,7 @@ fn start(name: &str, wat: &str, spec: CodeSpec) -> ModStart {
         needs: Vec::new(),
         settings_file: None,
         assets: Vec::new(),
+        measure: None,
     }
 }
 
@@ -1679,6 +1680,17 @@ fn travel_takes_a_made_world_past_31() {
       (func (export "kh2_tick")
         (if (i32.ne (call $travel (i32.const {none}) (i32.const 1) (i32.const 0)) (i32.const -1))
           (then unreachable))
+        ;; A world, an area or an entrance that is no byte, and area 255.
+        (if (i32.ne (call $travel (i32.const -1) (i32.const 1) (i32.const 0)) (i32.const -1))
+          (then unreachable))
+        (if (i32.ne (call $travel (i32.const 256) (i32.const 1) (i32.const 0)) (i32.const -1))
+          (then unreachable))
+        (if (i32.ne (call $travel (i32.const 2) (i32.const 300) (i32.const 0)) (i32.const -1))
+          (then unreachable))
+        (if (i32.ne (call $travel (i32.const 2) (i32.const 1) (i32.const -4)) (i32.const -1))
+          (then unreachable))
+        (if (i32.ne (call $travel (i32.const 2) (i32.const 255) (i32.const 0)) (i32.const -1))
+          (then unreachable))
         (if (call $travel (i32.const {last}) (i32.const 1) (i32.const 2))
           (then unreachable))))"#
     );
@@ -1954,5 +1966,265 @@ fn a_mod_reads_its_own_assets() {
         }
         other => panic!("one texture, not {other:?}"),
     }
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// The LAN (1.6): one mod's two sockets on this PC, a packet from one to
+/// the other with its sender's address; a port below 1024, a socket that
+/// is not open and an address off the local network are refused.
+#[test]
+fn net_loopback_send_and_receive() {
+    let wat = r#"(module
+      (import "kh2" "net_open" (func $open (param i32) (result i32)))
+      (import "kh2" "net_port" (func $port (param i32) (result i32)))
+      (import "kh2" "net_send" (func $send (param i32 i32 i32 i32) (result i32)))
+      (import "kh2" "net_recv" (func $recv (param i32 i32 i32 i32) (result i32)))
+      (import "kh2" "net_close" (func $close (param i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "\7f\00\00\01")
+      (data (i32.const 16) "ping")
+      (data (i32.const 32) "\08\08\08\08\09\00")
+      (global $t (mut i32) (i32.const 0))
+      (global $a (mut i32) (i32.const 0))
+      (global $b (mut i32) (i32.const 0))
+      (global $done (mut i32) (i32.const 0))
+      (func (export "kh2_tick")
+        (global.set $t (i32.add (global.get $t) (i32.const 1)))
+        (if (i32.eq (global.get $t) (i32.const 1))
+          (then
+            (if (i32.ne (call $open (i32.const 80)) (i32.const -1)) (then unreachable))
+            (global.set $a (call $open (i32.const 0)))
+            (global.set $b (call $open (i32.const 0)))
+            (if (i32.lt_s (global.get $a) (i32.const 0)) (then unreachable))
+            (if (i32.lt_s (global.get $b) (i32.const 0)) (then unreachable))
+            (if (i32.ne (call $port (i32.const 99)) (i32.const -1)) (then unreachable))
+            ;; 127.0.0.1 and the second socket's port.
+            (i32.store16 (i32.const 4) (call $port (global.get $b)))
+            (if (call $recv (global.get $b) (i32.const 100) (i32.const 64) (i32.const 200))
+              (then unreachable))
+            (if (i32.ne (call $send (global.get $a) (i32.const 32) (i32.const 16) (i32.const 4))
+              (i32.const -1)) (then unreachable))
+            (if (i32.ne (call $send (i32.const 99) (i32.const 0) (i32.const 16) (i32.const 4))
+              (i32.const -1)) (then unreachable))
+            (if (i32.ne (call $send (global.get $a) (i32.const 0) (i32.const 16) (i32.const 4))
+              (i32.const 4)) (then unreachable))))
+        (if (i32.and (i32.gt_s (global.get $t) (i32.const 1)) (i32.eqz (global.get $done)))
+          (then
+            (if (i32.eq (call $recv (global.get $b) (i32.const 100) (i32.const 64) (i32.const 200))
+              (i32.const 4))
+              (then
+                (if (i32.ne (i32.load (i32.const 100)) (i32.load (i32.const 16)))
+                  (then unreachable))
+                (if (i32.ne (i32.load (i32.const 200)) (i32.load (i32.const 0)))
+                  (then unreachable))
+                (if (i32.ne (i32.load16_u (i32.const 204)) (call $port (global.get $a)))
+                  (then unreachable))
+                (call $close (global.get $a))
+                (if (i32.ne (call $port (global.get $a)) (i32.const -1)) (then unreachable))
+                (global.set $done (i32.const 1))))))
+        ;; No packet after forty ticks: the mod stops, and the test fails.
+        (if (i32.and (i32.gt_s (global.get $t) (i32.const 40)) (i32.eqz (global.get $done)))
+          (then unreachable))))"#;
+    let mut rt = Runtime::start(vec![start("net", wat, spec(&[Group::Net], 16, 16))]);
+    started(&mut rt);
+    for _ in 0..42 {
+        rt.tick(&Arc::new(Snapshot::default()));
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+}
+
+/// The other players and the duel (1.7, 1.9): the seat, a slot shown and
+/// hidden, a duel set, its hits read (none, then the field's), a hit
+/// handed over and the tally; bad slots, seats and rules are refused.
+#[test]
+fn players_seat_slots_and_duel() {
+    let wat = r#"(module
+      (import "kh2" "players_seat" (func $seat (param i32) (result i32)))
+      (import "kh2" "other_show" (func $show (param i32 i32 i32 i32) (result i32)))
+      (import "kh2" "other_hide" (func $hide (param i32) (result i32)))
+      (import "kh2" "duel_set" (func $set (param i32 i32 i32 i32 i32) (result i32)))
+      (import "kh2" "duel_hits" (func $hits (param i32 i32 i32) (result i32)))
+      (import "kh2" "duel_take" (func $take (param i32 i32 i32) (result i32)))
+      (import "kh2" "duel_tally" (func $tally (param i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "seat-state")
+      (data (i32.const 32) "blow")
+      (global $t (mut i32) (i32.const 0))
+      (func (export "kh2_tick")
+        (global.set $t (i32.add (global.get $t) (i32.const 1)))
+        (if (i32.eq (global.get $t) (i32.const 1))
+          (then
+            (if (i32.ne (call $seat (i32.const 4)) (i32.const -1)) (then unreachable))
+            (if (i32.ne (call $seat (i32.const -2)) (i32.const -1)) (then unreachable))
+            (if (call $seat (i32.const 2)) (then unreachable))
+            ;; Slot 0 is this game's own Sora; 4 is past the last.
+            (if (i32.ne (call $show (i32.const 0) (i32.const 7) (i32.const 0) (i32.const 10))
+              (i32.const -1)) (then unreachable))
+            (if (i32.ne (call $show (i32.const 4) (i32.const 7) (i32.const 0) (i32.const 10))
+              (i32.const -1)) (then unreachable))
+            (if (i32.ne (call $show (i32.const 2) (i32.const 7) (i32.const 0) (i32.const 0))
+              (i32.const -1)) (then unreachable))
+            (if (i32.ne (call $show (i32.const 2) (i32.const 7) (i32.const 0) (i32.const 513))
+              (i32.const -1)) (then unreachable))
+            (if (call $show (i32.const 2) (i32.const 7) (i32.const 0) (i32.const 10))
+              (then unreachable))
+            (if (i32.ne (call $hide (i32.const 0)) (i32.const -1)) (then unreachable))
+            (if (call $hide (i32.const 2)) (then unreachable))
+            ;; A duel against slot 0, or with a damage no lobby allows.
+            (if (i32.ne (call $set (i32.const 1) (i32.const 300) (i32.const 150) (i32.const 40) (i32.const 0))
+              (i32.const -1)) (then unreachable))
+            (if (i32.ne (call $set (i32.const 4) (i32.const 5000) (i32.const 150) (i32.const 40) (i32.const 0))
+              (i32.const -1)) (then unreachable))
+            (if (call $set (i32.const 4) (i32.const 300) (i32.const 150) (i32.const 40) (i32.const 1))
+              (then unreachable))
+            ;; No blows on slot 2 yet; the duel is on and nothing counted.
+            (if (i32.ne (call $hits (i32.const 2) (i32.const 100) (i32.const 64)) (i32.const -2))
+              (then unreachable))
+            (if (i32.ne (call $hits (i32.const 0) (i32.const 100) (i32.const 64)) (i32.const -1))
+              (then unreachable))
+            (if (i32.ne (call $tally (i32.const 2) (i32.const 200)) (i32.const 1))
+              (then unreachable))
+            (if (i32.load (i32.const 200)) (then unreachable))
+            (if (i32.ne (call $take (i32.const 2) (i32.const 32) (i32.const 0)) (i32.const -1))
+              (then unreachable))
+            (if (call $take (i32.const 2) (i32.const 32) (i32.const 4)) (then unreachable))))
+        (if (i32.eq (global.get $t) (i32.const 2))
+          (then
+            ;; The field's blows on slot 2: too small a room, then read.
+            (if (i32.ne (call $hits (i32.const 2) (i32.const 100) (i32.const 2)) (i32.const -3))
+              (then unreachable))
+            (if (i32.ne (call $hits (i32.const 2) (i32.const 100) (i32.const 64)) (i32.const 3))
+              (then unreachable))
+            (if (i32.ne (i32.load8_u (i32.const 102)) (i32.const 9)) (then unreachable))
+            (if (i32.ne (call $tally (i32.const 2) (i32.const 200)) (i32.const 1))
+              (then unreachable))
+            (if (i32.ne (i32.load (i32.const 200)) (i32.const 2)) (then unreachable))
+            (if (i32.ne (i32.load (i32.const 208)) (i32.const 31)) (then unreachable))
+            ;; The duel ends: the tally says so.
+            (if (call $set (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0))
+              (then unreachable))
+            (if (call $tally (i32.const 2) (i32.const 200)) (then unreachable))
+            (if (call $seat (i32.const -1)) (then unreachable))))))"#;
+    let mut rt = Runtime::start(vec![start("duel", wat, spec(&[Group::Players], 16, 16))]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    assert_eq!(players::seat(), Some(2));
+    let (asks, _) = players::take();
+    assert!(
+        asks.iter().any(|a| matches!(a, players::Ask::Show { slot: 2, tick: 7, state } if state == b"seat-state")),
+        "slot 2 shown"
+    );
+    assert!(
+        matches!(asks.last(), Some(players::Ask::Hide { slot: 2 })),
+        "then hidden"
+    );
+    let (mask, rules) = duel::settings().expect("the duel is on");
+    assert_eq!((mask, rules.damage, rules.hit_cap), (0b100, 3., 40));
+    assert!(rules.defender_wins);
+    assert_eq!(duel::incoming(), [(2, b"blow".to_vec())]);
+    // What the field would say between the mod's ticks.
+    duel::set_out(2, Some(vec![1, 2, 9]));
+    duel::count(2, |t| {
+        t.landed = 2;
+        t.damage = 31;
+    });
+    rt.tick(&Arc::new(Snapshot::default()));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    assert!(duel::settings().is_none());
+    assert_eq!(players::seat(), None);
+}
+
+/// `world_find` (1.8): a world of the game by its file code, a made world
+/// by its own name, and none for a name no world has.
+#[test]
+fn world_find_by_code_and_made_name() {
+    let he = data::worlds::index("he").expect("the game's own world");
+    let made = data::worlds::register("api_find_world", "Found").expect("a made world");
+    let wat = format!(
+        r#"(module
+      (import "kh2" "world_find" (func $find (param i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "he")
+      (data (i32.const 16) "api_find_world")
+      (data (i32.const 48) "no_such_world")
+      (func (export "kh2_tick")
+        (if (i32.ne (call $find (i32.const 0) (i32.const 2)) (i32.const {he}))
+          (then unreachable))
+        (if (i32.ne (call $find (i32.const 16) (i32.const 14)) (i32.const {made}))
+          (then unreachable))
+        (if (i32.ne (call $find (i32.const 48) (i32.const 13)) (i32.const -2))
+          (then unreachable))
+        (if (i32.ne (call $find (i32.const 0) (i32.const 0)) (i32.const -2))
+          (then unreachable))))"#
+    );
+    assert!(made >= data::worlds::GAME_COUNT);
+    let mut rt = Runtime::start(vec![start("find", &wat, spec(&[Group::World], 16, 16))]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+}
+
+/// A picture's size is read from its header, so one over a texture's side
+/// is refused before anything is decoded: a small file can name a picture
+/// of hundreds of megabytes.
+#[test]
+fn a_picture_s_size_is_told_from_its_header() {
+    assert_eq!(api::picture_size(&tiny_png()), Some((2, 1)));
+    let mut big = tiny_png();
+    big[16..20].copy_from_slice(&8192u32.to_be_bytes());
+    big[20..24].copy_from_slice(&8192u32.to_be_bytes());
+    assert_eq!(api::picture_size(&big), Some((8192, 8192)));
+    let mut dds = b"DDS ".to_vec();
+    dds.extend_from_slice(&124u32.to_le_bytes());
+    dds.extend_from_slice(&0u32.to_le_bytes());
+    dds.extend_from_slice(&600u32.to_le_bytes());
+    dds.extend_from_slice(&800u32.to_le_bytes());
+    assert_eq!(api::picture_size(&dds), Some((800, 600)));
+    assert_eq!(api::picture_size(b"not a picture"), None);
+    // The module is handed the 8192 x 8192 header (its checksum is wrong:
+    // the size is refused first, with -3, where a decode would say -1).
+    let wat = r#"(module
+      (import "kh2" "texture_asset" (func $texture (param i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "images/big.png")
+      (func (export "kh2_tick")
+        (if (i32.ne (call $texture (i32.const 0) (i32.const 14) (i32.const 100)) (i32.const -3))
+          (then unreachable))))"#;
+    let folder = std::env::temp_dir().join(format!("kh2rw-mod-big-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let path = folder.join("big.png");
+    std::fs::write(&path, &big).expect("a file");
+    let mut mod_start = start("big", wat, spec(&[Group::Hud], 16, 16));
+    mod_start.assets = vec![(
+        "images/big.png".to_owned(),
+        data::mod_files::Source::File(path),
+    )];
+    let mut rt = Runtime::start(vec![mod_start]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
     let _ = std::fs::remove_dir_all(&folder);
 }

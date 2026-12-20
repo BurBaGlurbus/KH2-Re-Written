@@ -1871,9 +1871,14 @@ pub mod assets {
             Ok(n as usize)
         }
     }
-    /// The whole file.
+    /// The whole file. `Err(Limit)` for one past what a mod may read (64
+    /// MiB, or the mod's `limits.memory_mb` when that is less); the bytes
+    /// are held in the mod's own memory, so a file that leaves no room in
+    /// it turns the mod off as any allocation past the limit does.
     pub fn read(path: &str) -> Result<Vec<u8>, Error> {
         let len = size(path)? as usize;
+        // The game says "too big" here, before the room for it is taken.
+        read_at(path, 0, &mut [])?;
         let mut out = vec![0u8; len];
         let mut at = 0;
         while at < len {
@@ -3231,8 +3236,9 @@ pub mod players {
     }
 
     /// This game's seat in the party (0 the host), or None out of one: the
-    /// game draws each seat's own body on its players (Sora, Riku, Kairi,
-    /// Roxas).
+    /// game draws each seat's Sora in that seat's colours (the host's as
+    /// the game draws him; green, purple and orange clothes for seats 1 to
+    /// 3).
     pub fn set_seat(seat: Option<u8>) -> Result<(), Error> {
         done(crate::sys::players_seat(seat.map_or(-1, i32::from)))
     }

@@ -337,9 +337,12 @@ fn look(entry: &Entry, state: &State) -> Look {
         path.split_once('/')
             .is_some_and(|(first, _)| first.eq_ignore_ascii_case(super::ASSETS))
     };
-    let recipes = files
-        .iter()
-        .any(|(p, _)| p.to_ascii_lowercase().starts_with("create/"));
+    // An OpenKH mod's `mod.yml` may take its sources from a folder named
+    // `assets` too: its edits read them, so they stay table files.
+    let recipes = !m.edits.is_empty()
+        || files
+            .iter()
+            .any(|(p, _)| p.to_ascii_lowercase().starts_with("create/"));
     let parts: Vec<_> = state.parts_on(m).collect();
     let edits: Vec<_> = m.edits.iter().filter(|e| !made(&e.change)).collect();
     let mut t = Digest::new();
@@ -372,7 +375,19 @@ fn look(entry: &Entry, state: &State) -> Look {
             .iter()
             .find(|(p, _)| Some(p.as_str()) == code_path)
             .map(|(_, at)| at.clone());
-        let assets: Vec<_> = files.iter().filter(|(p, _)| asset(p)).collect();
+        // By the mod's own list, which holds them whatever folder the
+        // packed mod sits in.
+        let assets: Vec<_> = m
+            .assets
+            .iter()
+            .map(|(path, source)| {
+                let at = match source {
+                    data::mod_files::Source::File(file) => format!("{:?}", stamp(file)),
+                    other => format!("{other:?}"),
+                };
+                (path, at)
+            })
+            .collect();
         Digest::of(&(
             format!("{:?}", c.spec),
             module,
@@ -592,6 +607,10 @@ pub struct Notice {
     paint_failed: bool,
 }
 
+/// A test hook: the reload Shift+R does, that many real seconds after the
+/// program began (an unattended run takes no keys).
+pub const RELOAD_AT_ENV: &str = "KH2RW_MODS_RELOAD_AT";
+
 /// Shift+R, anywhere the game runs: the mods folder read again
 /// (`reload`). Not while a text field takes the letters (the debug menu's
 /// search), a key is being bound (Game Settings, a code mod's key option)
@@ -608,7 +627,15 @@ pub fn hotkey(
 ) {
     notice.left = (notice.left - time.delta_secs()).max(0.);
     let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
-    if !shift || !keys.just_pressed(KeyCode::KeyR) {
+    // A test run's reload with no key: `KH2RW_MODS_RELOAD_AT=<seconds>`
+    // (real time since the program began), once.
+    let scripted = visual::env::var(RELOAD_AT_ENV)
+        .and_then(|at| at.parse::<f32>().ok())
+        .is_some_and(|at| {
+            let now = time.elapsed_secs();
+            now >= at && now - time.delta_secs() < at
+        });
+    if !(shift && keys.just_pressed(KeyCode::KeyR)) && !scripted {
         return;
     }
     let typing = menu

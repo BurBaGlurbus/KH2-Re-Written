@@ -235,7 +235,7 @@ pub fn apply(
             f::EnemyOp::Move(OWN_SHADOW, at) => game
                 .enemy
                 .as_mut()
-                .filter(|rt| rt.enabled)
+                .filter(|rt| rt.enabled && rt.enemy.alive())
                 .map(|rt| rt.enemy.position = at)
                 .is_some(),
             f::EnemyOp::Remove(OWN_SHADOW) => false,
@@ -250,6 +250,7 @@ pub fn apply(
                 })
                 .is_some(),
             f::EnemyOp::Move(id, at) => brain_of(&mut gallery, id)
+                .filter(|b| b.alive())
                 .map(|b| b.mod_place(at))
                 .is_some(),
             f::EnemyOp::Remove(id) => gallery
@@ -260,6 +261,14 @@ pub fn apply(
                 .and_then(|serial| gallery.remove_serial(serial))
                 .is_some(),
         };
+        // A mod's own change to an enemy's HP is no blow of Sora's: the
+        // next tick's "hit dealt" compares against the HP it set. (A defeat
+        // is still told, as the enemy's death.)
+        if let (true, f::EnemyOp::SetHp(id, hp)) = (done, &op)
+            && let Some(seen) = hooks.enemies.get_mut(id)
+        {
+            seen.0 = seen.0.min((*hp).max(0));
+        }
         game.event(
             serde_json::json!({"event":"mod_enemy","tick":tick,"slot":slot,
             "change":format!("{op:?}"),"done":done}),

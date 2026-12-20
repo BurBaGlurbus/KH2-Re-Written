@@ -122,6 +122,10 @@ pub struct Host {
     /// This tick may be given `LATE_MS` more once; and whether it was.
     late_allowed: bool,
     went_late: bool,
+    /// When the call into the mod under way began, and the time it has:
+    /// the watchdog's count is checked against the clock (`out_of_time`).
+    call_started: Instant,
+    call_allowed: Duration,
     /// This mod among every mod started in the process (never 0, never
     /// used twice): whose a shared ask is (`session`, `players`).
     owner: u64,
@@ -261,6 +265,9 @@ pub struct ModStart {
     /// Its own packed files under `assets/` (host API 1.13), each by its
     /// path from there with `/` between the parts.
     pub assets: Vec<(String, data::mod_files::Source)>,
+    /// The game's text measure (`hud_text_size`), so a mod can lay its
+    /// texts out in `kh2_init`, before its first tick's snapshot.
+    pub measure: Option<frame::Measure>,
 }
 
 #[cfg(feature = "runtime")]
@@ -462,6 +469,7 @@ fn prepare(
         cache,
         needs,
         assets,
+        measure,
         ..
     } = start;
     if let Some(problem) = spec.problems.first() {
@@ -489,7 +497,10 @@ fn prepare(
     let host = Host {
         limits,
         name: name.clone(),
-        snapshot: Arc::new(Snapshot::default()),
+        snapshot: Arc::new(Snapshot {
+            measure,
+            ..Snapshot::default()
+        }),
         events: VecDeque::new(),
         req: Requests::default(),
         cache: cache::Cache::new(cache, spec.limits.cache_mb as u64 * (1 << 20)),
@@ -513,6 +524,8 @@ fn prepare(
         net: net::Sockets::default(),
         late_allowed: false,
         went_late: false,
+        call_started: Instant::now(),
+        call_allowed: Duration::from_secs(spec.limits.init_s as u64),
         owner: {
             static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
             NEXT.fetch_add(1, Ordering::Relaxed)
@@ -525,13 +538,25 @@ fn prepare(
     store.limiter(|h| &mut h.limits);
     store.epoch_deadline_callback(|mut s| {
         let h = s.data_mut();
+        // The watchdog counts the milliseconds it slept through in one
+        // burst, so a call that began just before a burst reaches its
+        // deadline at once: the clock says whether its time is really up.
+        let spent = h.call_started.elapsed();
+        if spent < h.call_allowed {
+            let left = (h.call_allowed - spent).as_millis() as u64;
+            return Ok(wasmtime::UpdateDeadline::Continue(
+                (left + 1) * EPOCHS_PER_MS,
+            ));
+        }
         Ok(if h.late_allowed && !h.went_late {
             h.went_late = true;
+            h.call_allowed += Duration::from_millis(LATE_MS);
             wasmtime::UpdateDeadline::Continue(LATE_MS * EPOCHS_PER_MS)
         } else {
             wasmtime::UpdateDeadline::Interrupt
         })
     });
+    store.data_mut().call_started = Instant::now();
     store.set_epoch_deadline(spec.limits.init_s as u64 * 1000 * EPOCHS_PER_MS);
     check_signatures(&linker, &mut store, &module)?;
     let instance = linker
@@ -624,6 +649,7 @@ pub fn check(wasm: &[u8], spec: &CodeSpec) -> Result<Checked, String> {
         needs: Vec::new(),
         settings_file: None,
         assets: Vec::new(),
+        measure: None,
     };
     let values = Arc::new(Mutex::new(settings::Values::new(spec.settings.clone())));
     let (mut store, instance, ..) =
@@ -800,10 +826,16 @@ impl Runtime {
             host.late_allowed = run.late.len() < LATE_STRIKES;
             host.went_late = false;
             let ms = host.next_budget.take().unwrap_or(run.tick_ms);
+            host.call_allowed = Duration::from_millis(ms as u64);
+            host.call_started = Instant::now();
             run.store.set_epoch_deadline(ms as u64 * EPOCHS_PER_MS + 1);
             let t = Instant::now();
             let result = run.tick.call(&mut run.store, ());
             let ms = t.elapsed().as_secs_f32() * 1000.;
+            // What `settings_set` changed this tick goes to its file once.
+            if let Ok(mut s) = run.store.data().settings.lock() {
+                s.keep();
+            }
             match result {
                 Ok(()) => {
                     if run.store.data().went_late {
@@ -930,6 +962,9 @@ impl Runtime {
             if let State::Running(run) = &mut slot.state
                 && let Some(stop) = run.stop.clone()
             {
+                let host = run.store.data_mut();
+                host.call_allowed = Duration::from_millis(STOP_MS);
+                host.call_started = Instant::now();
                 run.store.set_epoch_deadline(STOP_MS * EPOCHS_PER_MS);
                 if let Err(e) = stop.call(&mut run.store, ()) {
                     eprintln!("Code mod \"{}\": kh2_stop: {}", slot.name, describe(&e));

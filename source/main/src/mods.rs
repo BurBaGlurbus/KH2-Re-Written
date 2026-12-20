@@ -621,12 +621,13 @@ pub fn scan(dir: &Path) -> Vec<Entry> {
             let name = e.file_name().to_string_lossy().into_owned();
             let is_dir = e.file_type().ok()?.is_dir();
             // The folder's own notes, hidden files, the exports and code
-            // mods' caches (there when the data folder is the mods folder)
-            // are not mods.
+            // mods' caches and settings (there when the data folder is the
+            // mods folder) are not mods.
             let skip = name.starts_with('.')
                 || name.to_ascii_lowercase().starts_with("readme")
                 || (is_dir && name.eq_ignore_ascii_case(EXPORTED))
-                || (is_dir && name.eq_ignore_ascii_case(code::CACHE_FOLDER));
+                || (is_dir && name.eq_ignore_ascii_case(code::CACHE_FOLDER))
+                || (is_dir && name.eq_ignore_ascii_case(code::SETTINGS_FOLDER));
             (!skip).then(|| (name, e.path(), is_dir))
         })
         .collect();
@@ -1016,7 +1017,11 @@ fn assets_of(contents: &Contents) -> Vec<(String, Source)> {
         .filter_map(|(path, source)| {
             let (first, rest) = path.split_once('/')?;
             let name = rest.rsplit('/').next().unwrap_or(rest);
-            let note = name.to_ascii_lowercase().starts_with("readme");
+            // `README`, `README.md`: not `readme_background.png`.
+            let note = name
+                .split_once('.')
+                .map_or(name, |(stem, _)| stem)
+                .eq_ignore_ascii_case("readme");
             (first.eq_ignore_ascii_case(ASSETS) && !note).then(|| (rest.to_owned(), source.clone()))
         })
         .collect()

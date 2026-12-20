@@ -339,7 +339,9 @@ pub struct ModHooks {
     collision: Arc<Collision>,
     hp: Option<i32>,
     position: Option<[f32; 3]>,
-    enemies: HashMap<u32, (i32, bool)>,
+    /// Each enemy's HP and whether it lived last tick (what the hit and
+    /// defeat events compare against).
+    pub(super) enemies: HashMap<u32, (i32, bool)>,
     running: bool,
     /// A menu is over the field (the mods' HUD is not drawn).
     pub(super) menu: bool,

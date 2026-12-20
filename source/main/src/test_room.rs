@@ -34,6 +34,7 @@ pub mod mission_choice;
 pub mod mission_readout;
 pub mod mod_hooks;
 mod mod_state;
+pub(crate) use mod_state::measure as mod_text_measure;
 mod mod_travel;
 mod other_players;
 pub mod party_bodies;

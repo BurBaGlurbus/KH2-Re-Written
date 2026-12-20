@@ -287,6 +287,7 @@ fn launch(entries: &[Entry], state: &State) -> usize {
             needs,
             settings_file: Some(settings_file(&m.id)),
             assets: m.assets.clone(),
+            measure: Some(crate::test_room::mod_text_measure()),
         });
     }
     if starts.is_empty() {

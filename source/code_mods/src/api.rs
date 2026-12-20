@@ -2999,6 +2999,18 @@ fn texture_from(c: &mut C<'_>, bytes: &[u8], out: i32, what: &str) -> Result<i32
     if c.data().textures.len() >= TEXTURES {
         return Ok(ERR_LIMIT);
     }
+    // Its header's size first: a small file can name a picture of hundreds
+    // of megabytes, and decoding is the host's own work, which the mod's
+    // tick time does not stop.
+    if let Some((width, height)) = picture_size(bytes)
+        && (width > TEXTURE_SIDE || height > TEXTURE_SIDE)
+    {
+        eprintln!(
+            "[mod {}] {what}: the picture is {width} x {height}; a texture is at most {TEXTURE_SIDE} a side.",
+            c.data().name
+        );
+        return Ok(ERR_LIMIT);
+    }
     let picture = match data::hd_image::decode_hd_image(bytes, bytes.len()) {
         Ok(p) => p,
         Err(why) => {
@@ -3029,6 +3041,19 @@ fn texture_from(c: &mut C<'_>, bytes: &[u8], out: i32, what: &str) -> Result<i32
         rgba: Arc::new(picture.pixels_rgba),
     });
     Ok(id as i32)
+}
+
+/// The width and height a picture file's header names (a PNG's first
+/// chunk, a DDS's header), without decoding it; None for neither.
+pub fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    let word = |at: usize| -> Option<[u8; 4]> { bytes.get(at..at + 4)?.try_into().ok() };
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") && bytes.get(12..16) == Some(b"IHDR") {
+        Some((u32::from_be_bytes(word(16)?), u32::from_be_bytes(word(20)?)))
+    } else if bytes.starts_with(b"DDS ") {
+        Some((u32::from_le_bytes(word(16)?), u32::from_le_bytes(word(12)?)))
+    } else {
+        None
+    }
 }
 
 /// `effect_play`: the system effects are numbered below this.
@@ -3272,9 +3297,11 @@ fn added_1_13(linker: &mut Linker<Host>, m: &str) -> Result<()> {
     linker.func_wrap(m, "enemy_remove", |mut c: C<'_>, id: i32| {
         // Only an enemy a mod brought in: the area's own stay its own
         // (their rooms and missions count them).
-        let own = c
-            .data()
-            .snapshot
+        let s = &c.data().snapshot;
+        if s.field & frame::field::RUNNING == 0 {
+            return ERR_NONE;
+        }
+        let own = s
             .enemies
             .iter()
             .any(|e| e.id == id as u32 && e.flags & frame::enemy_flag::BROUGHT == 0);
@@ -3345,7 +3372,8 @@ fn added_1_13(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             let Some((page, option)) = s.find(&addr) else {
                 return Ok(ERR_ARG);
             };
-            s.set(page, option, value);
+            // Written to its file once, after the mod's tick.
+            s.set_later(page, option, value);
             Ok(0)
         },
     )?;
@@ -3406,7 +3434,7 @@ fn added_1_13(linker: &mut Linker<Host>, m: &str) -> Result<()> {
         m,
         "asset_size",
         |mut c: C<'_>, ptr: i32, len: i32| -> Result<i64> {
-            let path = read_text(&mut c, ptr, len, ASSET_PATH + 1, "asset_size")?;
+            let path = read_text(&mut c, ptr, len, ASSET_PATH + 4, "asset_size")?;
             let h = c.data();
             Ok(match h.asset_index(&path) {
                 Ok(index) => h.asset_len(index).map_or(ERR_IO as i64, |n| n as i64),
@@ -3418,7 +3446,7 @@ fn added_1_13(linker: &mut Linker<Host>, m: &str) -> Result<()> {
         m,
         "asset_read",
         |mut c: C<'_>, ptr: i32, len: i32, offset: i64, out: i32, out_len: i32| -> Result<i32> {
-            let path = read_text(&mut c, ptr, len, ASSET_PATH + 1, "asset_read")?;
+            let path = read_text(&mut c, ptr, len, ASSET_PATH + 4, "asset_read")?;
             if offset < 0 || out_len < 0 || out_len as usize > IO_CHUNK {
                 return Ok(ERR_ARG);
             }
@@ -3427,6 +3455,15 @@ fn added_1_13(linker: &mut Linker<Host>, m: &str) -> Result<()> {
                 Ok(i) => i,
                 Err(e) => return Ok(e),
             };
+            // The read that finds the end (a "read until 0" loop's last)
+            // needs no bytes: the file is not unpacked again for it.
+            let open = h.open_asset.as_ref().is_some_and(|(i, _)| *i == index);
+            if !open
+                && h.asset_len(index)
+                    .is_some_and(|n| n <= h.asset_limit && offset as u64 >= n)
+            {
+                return Ok(0);
+            }
             let bytes = match h.asset_bytes(index, ASSET_BYTES) {
                 Ok(b) => b,
                 Err(e) => return Ok(e),
@@ -3455,7 +3492,7 @@ fn added_1_13(linker: &mut Linker<Host>, m: &str) -> Result<()> {
         m,
         "texture_asset",
         |mut c: C<'_>, ptr: i32, len: i32, out: i32| -> Result<i32> {
-            let path = read_text(&mut c, ptr, len, ASSET_PATH + 1, "texture_asset")?;
+            let path = read_text(&mut c, ptr, len, ASSET_PATH + 4, "texture_asset")?;
             let h = c.data_mut();
             let bytes = match h
                 .asset_index(&path)
@@ -3477,7 +3514,7 @@ fn added_1_13(linker: &mut Linker<Host>, m: &str) -> Result<()> {
          loop_end: i32,
          info: i32|
          -> Result<i32> {
-            let path = read_text(&mut c, ptr, len, ASSET_PATH + 1, "sound_asset")?;
+            let path = read_text(&mut c, ptr, len, ASSET_PATH + 4, "sound_asset")?;
             let h = c.data_mut();
             let bytes = match h
                 .asset_index(&path)
