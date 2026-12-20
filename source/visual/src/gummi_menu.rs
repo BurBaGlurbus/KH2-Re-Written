@@ -1522,6 +1522,28 @@ impl GummiMenu {
                 for k in rows {
                     self.items.close(layout, k);
                 }
+                // Level 1 never cleared: straight to ship select (screen 2)
+                // for level 1, as mission select's decide goes on (below).
+                // [I] The layout's scenes from top to the ship screen are
+                // mission select's ("body"); the exe's were not traced.
+                if choice == TopChoice::ShipSelect {
+                    self.items.close(layout, self.banner);
+                    if self.any_ship() {
+                        out.push(MenuEvent::Screen("body"));
+                        self.play_transition(data, "top", "body");
+                        self.open_ship(layout, data, 1, false);
+                        return;
+                    }
+                    self.items.close(layout, self.help);
+                    let choice = Choice::Fly {
+                        level: 1,
+                        ex: false,
+                        ship: None,
+                    };
+                    self.chosen = Some(choice);
+                    out.push(MenuEvent::Chosen(choice));
+                    return;
+                }
                 if choice == TopChoice::Mission {
                     out.push(MenuEvent::Sound(rules::sound::MISSION));
                     out.push(MenuEvent::Sound(mission_sound::OPEN));
