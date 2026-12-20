@@ -186,6 +186,13 @@ pub fn fell() {
     *FELL.lock().unwrap_or_else(|e| e.into_inner()) = hop;
 }
 
+/// A new room part of the one-window host: its ticks and area loads start
+/// again, so the last part's room clock and tries are dropped.
+pub fn part_start() {
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    HOLD.store(false, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Whether the unattended stick is held centred (`HOLD`).
 pub fn hold() -> bool {
     enabled() && HOLD.load(std::sync::atomic::Ordering::Relaxed)

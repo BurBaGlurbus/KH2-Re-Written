@@ -2283,6 +2283,8 @@ fn prepare_room(
     };
     let (talk, npc_model) = talk_setup(&mut game, loaded.npc, loaded.area_talk, loaded.spawn);
     let (effects, effect_atlas) = effects_setup(&mut game, loaded.effects);
+    super::area_enemies::end_walk();
+    super::story_drive::part_start();
     if let Some(a) = &area_res {
         let setup = &a.current.state.setup;
         game.event(serde_json::json!({"event":"area_start","world":a.current.world,
