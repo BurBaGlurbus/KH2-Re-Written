@@ -1098,7 +1098,10 @@ pub fn main(args: Vec<PathBuf>, _interactive: bool) -> std::process::ExitCode {
 fn story_landing(src: &AreaSource) -> Option<u8> {
     let (walk, _) = src.story_walk(None)?;
     let progress = src.progress();
-    let hop = walk.hops.iter().find(|h| {
+    // Not before a step the story drive has passed (its floor): a step
+    // a chain started part-way left unflagged is behind it.
+    let floor = crate::test_room::story_drive::floor();
+    let hop = walk.hops.iter().skip(floor).find(|h| {
         h.flag
             .filter(|&f| f >= 0)
             .is_some_and(|f| !progress.test(f as u32))

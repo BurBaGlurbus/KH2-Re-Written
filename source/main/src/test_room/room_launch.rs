@@ -2066,6 +2066,7 @@ fn prepare_room(
         spell_fx::SpellFx::new(loaded.magic.as_ref().and_then(|m| m.texcommon.clone()));
     // The room's stock with every Keyblade, armor and accessory it owns.
     let owned_stock = gear::with_owned_equipment(room_stock(), &loaded.abilities.owned);
+    crate::save_files::keep_chain_room(&args[2]);
     let mut game = Game {
         tours: Tours {
             enemy: enemy_tour,

@@ -1003,6 +1003,55 @@ impl Question {
     }
 }
 
+/// [Test aid] How long the report stays up in a story chain test before
+/// `chain_reload`.
+const CHAIN_RELOAD_TICK: u32 = 300;
+
+/// [Test aid] A story chain test (`KH2RW_CHAIN` with `KH2RW_STORY_DRIVE`,
+/// no autoplay) does what Save and then the title's Continue would: the
+/// clear is kept and the field starts on it at its place, eh18 entrance 99,
+/// with the last room's config for its sources. True when that started.
+fn chain_reload(e: &mut Ending) -> bool {
+    if e.autoplay.is_some()
+        || e.left.is_some()
+        || !crate::save_files::chain_test()
+        || !visual::env::is_set("KH2RW_STORY_DRIVE")
+    {
+        return false;
+    }
+    let (world, area, entrance) = CLEAR_PLACE;
+    let config = crate::save_files::chain_room()
+        .zip(::area::progress::world_code(world))
+        .and_then(|(arena, code)| {
+            crate::launcher::landing_room_config(&arena, code, area, entrance, None, &[])
+                .map_err(|err| eprintln!("The cleared game could not start: {err}"))
+                .ok()
+        });
+    let Some(config) = config else {
+        return false;
+    };
+    if let Err(err) = crate::save_files::write_handoff(&e.image) {
+        eprintln!("Clear data could not be kept: {err}");
+        return false;
+    }
+    let [root, manifest] = e.source_args.clone();
+    let started = crate::save_files::start_part(crate::host::Request::Room(
+        crate::host::RoomKind::Room,
+        crate::test_room::RoomOptions::on_save(
+            [root, manifest, config],
+            crate::save_files::handoff_path(),
+        ),
+    ));
+    if started {
+        e.left = Some(true);
+        eprintln!(
+            "Ending: the clear is loaded again at tick {} (chain test).",
+            e.ticks
+        );
+    }
+    started
+}
+
 fn tick(
     mut ending: ResMut<Ending>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -1013,6 +1062,10 @@ fn tick(
     let e = &mut *ending;
     e.ticks += 1;
     if e.quit_at.is_some_and(|t| e.ticks >= t) {
+        exit.write(AppExit::Success);
+        return;
+    }
+    if e.ticks == CHAIN_RELOAD_TICK && chain_reload(e) {
         exit.write(AppExit::Success);
         return;
     }
