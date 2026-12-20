@@ -346,6 +346,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         drive.tried.clear();
         drive.defeated = false;
         drive.raised = false;
+        drive.flagged = false;
         drive.stuck = false;
         DEFEAT.store(false, std::sync::atomic::Ordering::Relaxed);
     }
