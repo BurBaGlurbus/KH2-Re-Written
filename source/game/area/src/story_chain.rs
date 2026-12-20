@@ -398,14 +398,15 @@ const CHECKED_ITEMS: [u16; 3] = [0x17, 0x20, 0x57];
 /// The checked items a hop gives: an event gift row (`trsr` kind 1) the
 /// fired entry names (FUN_1403a1a60), and every chest row (kind 0) of a
 /// world the walk has been to once its flag is set (0: always) [walk: the
-/// player opens it then]. Each row once.
+/// player opens it then]. Each row once. Returns the chest rows taken.
 fn take_treasures(
     progress: &mut Progress,
     treasures: &[Treasure],
     taken: &mut HashSet<u16>,
     gifts: &[u32],
     worlds_seen: &[u8],
-) {
+) -> Vec<u16> {
+    let mut chests = Vec::new();
     for t in treasures {
         if !CHECKED_ITEMS.contains(&t.item) || taken.contains(&t.id) {
             continue;
@@ -421,8 +422,12 @@ fn take_treasures(
         if now {
             taken.insert(t.id);
             progress.gain_item(t.item);
+            if t.kind == 0 {
+                chests.push(t.id);
+            }
         }
     }
+    chests
 }
 
 /// How the walk reached an entry.
@@ -463,6 +468,9 @@ pub struct Hop {
     pub jump: Option<[i16; 6]>,
     /// Missions the area's programs start (op 0x15).
     pub missions: Vec<(u32, String)>,
+    /// The chest rows (`trsr` kind 0) holding a checked item the walk opens
+    /// at this hop [walk: the player opens them then].
+    pub chests: Vec<u16>,
 }
 
 impl Hop {
@@ -1498,6 +1506,7 @@ fn walk_with(
                 event: None,
                 jump: None,
                 missions: Vec::new(),
+                chests: Vec::new(),
             };
             if until == Some(walk.hops.len()) {
                 walk.hops.push(hop);
@@ -1621,7 +1630,7 @@ fn walk_with(
         };
         spent.again = false;
         let e = pick.setup.events[pick.index].clone();
-        let hop = Hop {
+        let mut hop = Hop {
             world: pick.place.world,
             area: pick.place.area,
             entrance: pick.place.entrance,
@@ -1632,6 +1641,7 @@ fn walk_with(
             event: e.event,
             jump: e.jump,
             missions: pick.setup.missions.clone(),
+            chests: Vec::new(),
         };
         if until == Some(walk.hops.len()) {
             walk.hops.push(hop);
@@ -1678,7 +1688,7 @@ fn walk_with(
         if let Some(f) = e.e0c.filter(|&f| f >= 0) {
             progress.set_menu_flag(f as u32);
         }
-        take_treasures(
+        hop.chests = take_treasures(
             &mut progress,
             source.treasures(),
             &mut taken,

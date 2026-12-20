@@ -311,6 +311,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         HOLD.store(false, std::sync::atomic::Ordering::Relaxed);
         return;
     };
+    open_chests(game, area, &walk.hops[..index], tick);
     {
         let hop = &walk.hops[index];
         HOLD.store(
@@ -443,5 +444,40 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
             );
         }
         _ => {}
+    }
+}
+
+/// The chest rows the drive has opened (a row with no opened bit is kept
+/// here).
+static OPENED: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+
+/// [Test aid] The chests the walk opens at the steps already passed (the
+/// ones holding an item a flag check reads: a Torn Page, Atlantica's
+/// items), which the drive does not walk to: each row's item and opened
+/// bit as opening it gives them, logged as a stand-in. Without the Torn
+/// Page the 100 Acre Wood's page chapter (flag 0x2408) never opens.
+fn open_chests(game: &mut Game, area: &AreaRes, done: &[Hop], tick: u64) {
+    let mut opened = OPENED.lock().unwrap_or_else(|e| e.into_inner());
+    for (step, hop) in done.iter().enumerate() {
+        for &row in &hop.chests {
+            if opened.contains(&row) {
+                continue;
+            }
+            opened.push(row);
+            let Some(t) = area.source.treasure(row) else {
+                continue;
+            };
+            if t.opened != 0 {
+                let at = save::state::CHESTS + t.opened as usize / 8;
+                if game.save.base.u8_at(at) & 1 << (t.opened % 8) != 0 {
+                    continue;
+                }
+            }
+            super::story_events::give_gift(game, &t, "story_drive_chest");
+            game.event(serde_json::json!({"event":"story_drive","tick":tick,
+                "step":step + 1,"how":"chest","scripted":true,"row":row,"item":t.item,
+                "world":area.current.world,"area":area.current.area,
+                "to":[t.game_world,t.room]}));
+        }
     }
 }
