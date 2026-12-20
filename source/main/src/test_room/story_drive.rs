@@ -221,12 +221,19 @@ fn exit_to(area: &AreaRes, hop: &Hop, tried: &[u16]) -> Option<(u16, [f32; 3], f
     })
 }
 
-/// A zone point of this room that posts a signal, not yet walked into.
-fn zone(area: &AreaRes, tried: &[u16]) -> Option<(u16, [f32; 3])> {
+/// A zone point of this room that posts the step's signal, not yet walked into.
+fn zone(area: &AreaRes, tried: &[u16], signal: i32) -> Option<(u16, [f32; 3])> {
     area.current.state.objects.iter().find_map(|o| {
-        (o.point.kind == 3 && o.flags & 2 != 0 && o.flags & 1 == 0 && !tried.contains(&o.point.id))
-            .then(|| o.zones.first().map(|z| (o.point.id, z.center)))
-            .flatten()
+        // Only a zone that raises the step's own signal: another one
+        // fires a later step's event out of turn (hb10's zone 169 raised
+        // signal 0xa, event 203, before step 568's signal 9).
+        (o.point.kind == 3
+            && o.flags & 2 != 0
+            && o.flags & 1 == 0
+            && !tried.contains(&o.point.id)
+            && i64::from(o.point.header_word()) == i64::from(signal))
+        .then(|| o.zones.first().map(|z| (o.point.id, z.center)))
+        .flatten()
     })
 }
 
@@ -382,7 +389,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 drive.defeated = true;
                 DEFEAT.store(true, std::sync::atomic::Ordering::Relaxed);
                 log(game, "defeat", serde_json::json!({"after_fall":true}));
-            } else if let Some((id, [x, y, z])) = zone(area, &drive.tried) {
+            } else if let Some((id, [x, y, z])) = zone(area, &drive.tried, signal) {
                 drive.tried.push(id);
                 game.sora.player.position = on_floor(game, [x, -y, -z]);
                 log(game, "zone", serde_json::json!({"point":id}));
