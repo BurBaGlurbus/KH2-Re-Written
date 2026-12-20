@@ -177,6 +177,8 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("duel_take", Group::Players),
     ("duel_tally", Group::Players),
     ("duel_refill", Group::Players),
+    ("duel_speed", Group::Players),
+    ("duel_effect", Group::Players),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -442,6 +444,8 @@ pub const ADDED: &[(&str, u32)] = &[
     ("duel_take", 9),
     ("duel_tally", 9),
     ("duel_refill", 9),
+    ("duel_speed", 11),
+    ("duel_effect", 11),
 ];
 
 /// The game's own sounds a mod may play by name (`sound_game`): the system
@@ -2687,5 +2691,29 @@ fn duel(
         duel::ask_refill();
         0
     })?;
+    linker.func_wrap(m, "duel_speed", |_c: C<'_>, hundredths: i32| {
+        // 0 (the game's own) or 10 to 100.
+        if hundredths != 0 && !(10..=100).contains(&hundredths) {
+            return ERR_ARG;
+        }
+        duel::set_speed(hundredths as u16);
+        0
+    })?;
+    linker.func_wrap(
+        m,
+        "duel_effect",
+        |_c: C<'_>, id: i32, x: f32, y: f32, z: f32| {
+            // The system effects the field plays (a hit's flash, a
+            // level-up's sparkle): 0 to 63.
+            if !(0..64).contains(&id) || ![x, y, z].iter().all(|v| v.is_finite()) {
+                return ERR_ARG;
+            }
+            if duel::settings().is_none() {
+                return ERR_NONE;
+            }
+            duel::add_effect(id as u16, [x, y, z]);
+            0
+        },
+    )?;
     Ok(())
 }

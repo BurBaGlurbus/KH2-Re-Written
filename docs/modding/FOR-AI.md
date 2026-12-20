@@ -396,7 +396,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.10**. Functions added after 1.0 are marked with the version they
+This page is host API **1.11**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -1366,7 +1366,9 @@ SDK: `players::state()`, `players::show(slot, tick, &bytes)`, `players::hide(slo
 
 This game's Sora can fight the other players' Soras the mod names (as KH Connected's
 duels do). Each game judges its own Sora's blows (his Keyblade's and body's attack
-windows, his spells) against the others' bodies as it shows them, with their guards,
+windows, his spells, and since 1.11 every other attack of his side that strikes the room's
+enemies: a created move's, a code mod's `attack_sphere`, his party's, a summon's and a limit's
+volumes, Strike Raid's thrown Keyblade among them) against the others' bodies as it shows them, with their guards,
 their Reflect, the record that lets one attack hit a Sora only so often, and their
 flinches: a flinch (a light hit's hurt motion) has no invulnerable frames, a knock-down,
 its getting up and a dodge keep theirs. A Sora takes one blow a tick. A Magnet makes him
@@ -1385,6 +1387,8 @@ the debug menu's Invincible is turned off.
 | `duel_take(slot, ptr, len) -> i32` | slot `slot`'s blows on this Sora (`duel_hits`'s bytes from that player's game, about this game); they land on the next tick. 0, `-1` a bad slot or length |
 | `duel_tally(slot, out) -> i32` | 3 u32 in `out`: blows this Sora landed on slot `slot`'s, slot `slot`'s blows taken here and the HP they took, since the duel began. 1 while a duel is on, 0 not, `-1` a bad slot |
 | `duel_refill() -> i32` | this Sora back to full for a new round on the next tick: HP, MP, the Drive gauge, out of any form, up from a knock-out. 0 |
+| `duel_speed(hundredths) -> i32` | 1.11. The field's speed while the duel is on, in hundredths of its own (10 to 100; 0 or 100 its own again): the field (motions, effects, physics) steps that much less often, the mod and the network run on (KH Connected's knock-out slow motion is 33 for a second). The duel's end gives it back. 0, `-1` a bad number |
+| `duel_effect(id, x, y, z) -> i32` | 1.11. One of the field's system effects (0 to 63; 0 the flash an item gives its user, 16 the level-up sparkle) at a world place, while a duel is on (at most 16 a tick). 0, `-4` no duel, `-1` a bad number |
 
 The bytes are the game's own: send them as they are, to the same version. A mod keeps
 the match itself: its rounds, its clock and who won (from HP, `players_state`'s or the
@@ -1393,7 +1397,9 @@ other games'). The game event `Hit` comes for each blow this Sora takes, its att
 
 SDK: `duel::start(slots, Rules { damage, magic, hit_cap, defender_wins })`, `duel::stop()`,
 `duel::hits(slot)`, `duel::take(slot, &bytes)`, `duel::tally(slot) -> (Tally, bool)`,
-`duel::refill()`, `duel::HIT_BYTES`.
+`duel::refill()`, `duel::speed(k)` (1.11, `k` of the field's own speed), `duel::effect(id, at)`
+(1.11), `duel::HIT_BYTES`. Since 1.11 each `duel_set` that starts or restarts a duel (a
+rematch) counts the tallies from 0; 1.9 kept the counts of a duel already on.
 
 ---
 
@@ -2461,7 +2467,7 @@ For a change that does need one:
 ### Code mods: the host API version (`api`)
 
 The host API (the functions of module `kh2` a code mod imports) has a version
-`major.minor`. This game has **1.10** (1.1 added `settings_get`, `settings_text`, the
+`major.minor`. This game has **1.11** (1.1 added `settings_get`, `settings_text`, the
 `settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`; 1.2 added
 `mesh_create`, `mesh_update`, `mesh_delete` and `mesh_show`, a mod's own meshes; 1.3's
 additions are listed in [api-reference.md](api-reference.md), each marked "1.3"; 1.4
@@ -2475,7 +2481,8 @@ the player's own network only), the `session` group (`title_continue`, `travel`,
 `made/` folder; 1.9 added the duel, `duel_set`, `duel_hits`, `duel_take`, `duel_tally`
 and `duel_refill`, and six game sound names; 1.10 added `deck_party` (a mod's own command
 in the second deck's Party row, event 14) and `other_pose` (another player's Sora drawn in
-the mod's pose)). A mod says the version it was made for in `mod.json`:
+the mod's pose); 1.11 added `duel_speed` and `duel_effect`, and in a duel every other attack
+of a Sora's side strikes the others too and a restarted duel counts from 0). A mod says the version it was made for in `mod.json`:
 
 ```json
 "api": 1          // the same as "1.0"; what every code mod so far says
@@ -3115,9 +3122,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 10;
+pub const API_MINOR: u32 = 11;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.10";
+pub const API: &str = "1.11";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -5687,6 +5694,24 @@ pub mod duel {
     pub fn refill() {
         let _ = crate::sys::duel_refill();
     }
+
+    /// (1.11) The field's speed in the duel, `k` of the game's own (0.1 to
+    /// 1; KH: Connected's K.O. slow motion is 1/3 for a second). 1: the
+    /// game's own again; the duel's end gives it back too.
+    pub fn speed(k: f32) -> Result<(), Error> {
+        let hundredths = if k >= 1. {
+            0
+        } else {
+            (k * 100.).round() as i32
+        };
+        done(crate::sys::duel_speed(hundredths))
+    }
+
+    /// (1.11) One of the field's system effects at `at` in the duel (0: the
+    /// flash an item gives its user, 16: the level-up sparkle).
+    pub fn effect(id: u16, at: crate::Vec3) -> Result<(), Error> {
+        done(crate::sys::duel_effect(i32::from(id), at[0], at[1], at[2]))
+    }
 }
 
 pub mod prelude {
@@ -6025,6 +6050,8 @@ unsafe extern "C" {
     pub fn duel_take(slot: i32, bytes: *const u8, len: i32) -> i32;
     pub fn duel_tally(slot: i32, out: *mut u8) -> i32;
     pub safe fn duel_refill() -> i32;
+    pub safe fn duel_speed(hundredths: i32) -> i32;
+    pub safe fn duel_effect(id: i32, x: f32, y: f32, z: f32) -> i32;
     pub fn settings_get(id: *const u8, len: i32) -> i32;
     pub fn settings_text(id: *const u8, len: i32, out: *mut u8, cap: i32) -> i32;
 }

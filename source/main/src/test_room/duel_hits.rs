@@ -18,6 +18,7 @@
 //! duel's difficulty is Standard (x1). [rewrite design: the original has no
 //! multiplayer]
 
+use super::party_room;
 use super::rival::{Control, Rival};
 use super::room_state::Game;
 use super::{EffectRequest, HitContainer, ensure_attack_rows, magic_room, params_of};
@@ -310,6 +311,8 @@ pub struct DuelHits {
     /// The cups' bank: tried, and its reading.
     bank_tried: bool,
     bank_job: Option<std::thread::JoinHandle<Result<Vec<u8>, String>>>,
+    /// The field runs at the mod's speed (host API 1.11).
+    slowed: bool,
 }
 
 /// An attack window this tick: instance key, ATKP, sphere centres and
@@ -505,6 +508,65 @@ struct Found {
     guarded: bool,
     barrier: bool,
     guard_refact: u8,
+    /// A party member's (a summon's, a limit's partner's) own numbers.
+    stats: Option<combat::AttackerStats>,
+}
+
+/// Another attack volume of this Sora's side: a created move's, a code
+/// mod's, his party's (a summon's, a limit's), as the room's enemies are
+/// struck by them (`enemy_battle_hits::push_other_volumes`).
+struct OtherVolume {
+    key: u64,
+    atkp: u16,
+    sub: u8,
+    spheres: Vec<(Vec3, f32, f32, Option<Vec3>)>,
+    moving: Option<Vec3>,
+    stats: Option<combat::AttackerStats>,
+}
+
+/// This Sora's side's other attack volumes this tick (KHC's duel judged
+/// only Keyblade, body and spells; here every attack that strikes the
+/// room's enemies strikes the duel's Soras too). [Duel rule]
+fn other_volumes(game: &Game) -> Vec<OtherVolume> {
+    let mut out = Vec::new();
+    let mr = &game.move_runner;
+    for (key, atkp, spheres) in mr.volumes.iter().cloned() {
+        out.push(OtherVolume {
+            key,
+            atkp,
+            sub: 0,
+            spheres: spheres
+                .into_iter()
+                .map(|(c, r, h)| (c, r, h, None))
+                .collect(),
+            moving: mr.moving(key).map(Vec3::from_array),
+            stats: None,
+        });
+    }
+    for (key, atkp, spheres) in game.mod_attacks.iter().cloned() {
+        out.push(OtherVolume {
+            key,
+            atkp,
+            sub: 0,
+            spheres: spheres
+                .into_iter()
+                .map(|(c, r, h)| (c, r, h, None))
+                .collect(),
+            moving: None,
+            stats: None,
+        });
+    }
+    for pv in &game.party_state.party_volumes {
+        out.push(OtherVolume {
+            key: pv.key,
+            atkp: pv.atkp,
+            sub: pv.sub,
+            spheres: pv.spheres.clone(),
+            moving: pv.moving,
+            stats: (pv.member != party_room::SCENE_MEMBER).then_some(pv.stats),
+        });
+    }
+    out
 }
 
 /// The tick the field simulated (`simulate` has advanced the clock; the
@@ -541,6 +603,33 @@ pub fn tick(mut duel: ResMut<DuelHits>, mut game: ResMut<Game>) {
     if api::take_refill() {
         refill(game);
         game.event(serde_json::json!({"event":"duel_refill","tick":tick}));
+    }
+    // KHC `duel_match_room`'s K.O. slow motion (DAT_140717424, the field's
+    // speed): the mod asks, the field steps that much slower; given back
+    // when it stops asking or the duel ends.
+    match api::speed() {
+        Some(k) => {
+            if !duel.slowed {
+                game.event(serde_json::json!({"event":"duel_speed","tick":tick,"speed":k}));
+            }
+            duel.slowed = true;
+            game.battle_rules.game_speed = k;
+        }
+        None if duel.slowed => {
+            duel.slowed = false;
+            game.battle_rules.game_speed = 1.;
+            game.event(serde_json::json!({"event":"duel_speed","tick":tick,"speed":1.}));
+        }
+        None => {}
+    }
+    // The mod's system effects (KHC: the flash on both Soras at GO, the
+    // sparkle on the winner).
+    for (id, at) in api::effects() {
+        game.fx_state.effect_queue.push(EffectRequest::System {
+            id,
+            at: Vec3::from_array(at),
+        });
+        game.event(serde_json::json!({"event":"duel_effect","tick":tick,"id":id,"at":at}));
     }
     let Some((mask, rules)) = settings else {
         for slot in 1..code_mods::players::SLOTS as u8 {
@@ -603,6 +692,11 @@ fn strike(duel: &mut DuelHits, game: &mut Game, against: &dyn Fn(&Rival) -> bool
                     .collect()
             })
             .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let others = if alive {
+        other_volumes(game)
     } else {
         Vec::new()
     };
@@ -710,6 +804,7 @@ fn strike(duel: &mut DuelHits, game: &mut Game, against: &dyn Fn(&Rival) -> bool
                         guarded: true,
                         barrier: guard_hit.is_none(),
                         guard_refact: refact,
+                        stats: None,
                     });
                     break;
                 }
@@ -733,6 +828,7 @@ fn strike(duel: &mut DuelHits, game: &mut Game, against: &dyn Fn(&Rival) -> bool
                         guarded: false,
                         barrier: false,
                         guard_refact: 0,
+                        stats: None,
                     });
                     break;
                 }
@@ -786,6 +882,59 @@ fn strike(duel: &mut DuelHits, game: &mut Game, against: &dyn Fn(&Rival) -> bool
                 guarded,
                 barrier: guarded,
                 guard_refact: 0,
+                stats: None,
+            });
+        }
+    }
+    // The side's other volumes, as a spell's: a barrier first, then the
+    // HIT spheres, one landing a Sora a tick.
+    for o in &others {
+        if !ensure_attack_rows(rt, o.atkp, o.sub) || matches!(rt.rows[&o.atkp].kind, 2 | 3) {
+            continue;
+        }
+        rt.instance_seen.insert(o.key, simulated(tick));
+        for (v, victim) in victims.iter().enumerate() {
+            let Some(victim) = victim else { continue };
+            if found.iter().any(|f| f.victim == v)
+                || rt
+                    .instance_ids
+                    .get(&o.key)
+                    .is_some_and(|&(aid, _)| records[v].has(aid))
+            {
+                continue;
+            }
+            let hit = o.spheres.iter().find_map(|&(c, r, h, previous)| {
+                let points =
+                    combat::swept_volume(c.to_array(), previous.map(|p| p.to_array()), r, h);
+                if let Some(at) = guard_volume(&victim.barriers, &points, r) {
+                    return Some((at, true, true));
+                }
+                points.iter().find_map(|&p| {
+                    victim
+                        .bodies
+                        .iter()
+                        .find(|(b, br, _)| combat::volume_hits_sphere(p, r, h, b.to_array(), *br))
+                        .map(|&(b, _, high)| (b, high, false))
+                })
+            });
+            let Some((contact, high, guarded)) = hit else {
+                continue;
+            };
+            found.push(Found {
+                victim: v,
+                instance: o.key,
+                atkp: o.atkp,
+                sub: o.sub,
+                spell: None,
+                moving: o.moving,
+                centre: None,
+                high,
+                contact,
+                hand: 2,
+                guarded,
+                barrier: guarded,
+                guard_refact: 0,
+                stats: o.stats,
             });
         }
     }
@@ -841,7 +990,9 @@ fn land(duel: &mut DuelHits, game: &mut Game, f: Found, tick: u64) {
     });
     let away =
         (f.moving.unwrap_or(victim_at - attacker_at) * Vec3::new(1., 0., 1.)).normalize_or(Vec3::Z);
-    let attacker = {
+    let attacker = if let Some(stats) = f.stats {
+        stats
+    } else {
         let p = &game.sora.player;
         let ab = &p.abilities;
         let mut a = game.sora.vitals.attacker;

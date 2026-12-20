@@ -2427,8 +2427,35 @@ pub fn tick(game: &mut Game, abilities: Option<&[u16]>, battle: bool) {
             g.time = g.max_time;
         }
     }
-    // [Test] `--soak`: a form in turn, each held then reverted.
-    if game.unattended.soak {
+    // [Test] `--soak`: a form in turn, each held then reverted. In a duel
+    // `KH2RW_DUEL_FORM` holds that form instead, its Sora facing the other.
+    let duel_form = game
+        .versus
+        .then(|| visual::env::var("KH2RW_DUEL_FORM").and_then(|v| v.parse::<u8>().ok()))
+        .flatten();
+    if game.unattended.soak
+        && let Some(form) = duel_form
+    {
+        if !d.active && d.change.is_none() && game.tick.is_multiple_of(60) {
+            game.sora.player.drive.refill();
+            d.request = Some(form);
+        }
+        if let Some(r) = game.rivals.first() {
+            let (me, them) = (game.sora.player.position, r.fighter.player.position);
+            game.sora.player.yaw = (them[0] - me[0]).atan2(them[2] - me[2]);
+        }
+        if d.active {
+            let g = &mut game.sora.player.drive;
+            g.time = g.max_time;
+        }
+        // In Limit Form, Strike Raid every few seconds: the thrown
+        // Keyblade's hits on the other player.
+        if d.active && d.form == forms::LIMIT && game.tick % 240 == 120 {
+            game.sora.player.mp.cur = game.sora.player.mp.max;
+            d.limit_request = Some(player::limit_form::STRIKE_RAID);
+        }
+    }
+    if game.unattended.soak && duel_form.is_none() {
         if let Some(form) = super::soak_tour::form_request(game.tick) {
             if form != 0 {
                 game.sora.player.drive.refill();

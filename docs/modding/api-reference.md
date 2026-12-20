@@ -35,7 +35,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.10**. Functions added after 1.0 are marked with the version they
+This page is host API **1.11**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -1005,7 +1005,9 @@ SDK: `players::state()`, `players::show(slot, tick, &bytes)`, `players::hide(slo
 
 This game's Sora can fight the other players' Soras the mod names (as KH Connected's
 duels do). Each game judges its own Sora's blows (his Keyblade's and body's attack
-windows, his spells) against the others' bodies as it shows them, with their guards,
+windows, his spells, and since 1.11 every other attack of his side that strikes the room's
+enemies: a created move's, a code mod's `attack_sphere`, his party's, a summon's and a limit's
+volumes, Strike Raid's thrown Keyblade among them) against the others' bodies as it shows them, with their guards,
 their Reflect, the record that lets one attack hit a Sora only so often, and their
 flinches: a flinch (a light hit's hurt motion) has no invulnerable frames, a knock-down,
 its getting up and a dodge keep theirs. A Sora takes one blow a tick. A Magnet makes him
@@ -1024,6 +1026,8 @@ the debug menu's Invincible is turned off.
 | `duel_take(slot, ptr, len) -> i32` | slot `slot`'s blows on this Sora (`duel_hits`'s bytes from that player's game, about this game); they land on the next tick. 0, `-1` a bad slot or length |
 | `duel_tally(slot, out) -> i32` | 3 u32 in `out`: blows this Sora landed on slot `slot`'s, slot `slot`'s blows taken here and the HP they took, since the duel began. 1 while a duel is on, 0 not, `-1` a bad slot |
 | `duel_refill() -> i32` | this Sora back to full for a new round on the next tick: HP, MP, the Drive gauge, out of any form, up from a knock-out. 0 |
+| `duel_speed(hundredths) -> i32` | 1.11. The field's speed while the duel is on, in hundredths of its own (10 to 100; 0 or 100 its own again): the field (motions, effects, physics) steps that much less often, the mod and the network run on (KH Connected's knock-out slow motion is 33 for a second). The duel's end gives it back. 0, `-1` a bad number |
+| `duel_effect(id, x, y, z) -> i32` | 1.11. One of the field's system effects (0 to 63; 0 the flash an item gives its user, 16 the level-up sparkle) at a world place, while a duel is on (at most 16 a tick). 0, `-4` no duel, `-1` a bad number |
 
 The bytes are the game's own: send them as they are, to the same version. A mod keeps
 the match itself: its rounds, its clock and who won (from HP, `players_state`'s or the
@@ -1032,7 +1036,9 @@ other games'). The game event `Hit` comes for each blow this Sora takes, its att
 
 SDK: `duel::start(slots, Rules { damage, magic, hit_cap, defender_wins })`, `duel::stop()`,
 `duel::hits(slot)`, `duel::take(slot, &bytes)`, `duel::tally(slot) -> (Tally, bool)`,
-`duel::refill()`, `duel::HIT_BYTES`.
+`duel::refill()`, `duel::speed(k)` (1.11, `k` of the field's own speed), `duel::effect(id, at)`
+(1.11), `duel::HIT_BYTES`. Since 1.11 each `duel_set` that starts or restarts a duel (a
+rematch) counts the tallies from 0; 1.9 kept the counts of a duel already on.
 
 ---
 

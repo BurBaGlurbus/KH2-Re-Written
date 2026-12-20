@@ -113,9 +113,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 10;
+pub const API_MINOR: u32 = 11;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.10";
+pub const API: &str = "1.11";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -2684,6 +2684,24 @@ pub mod duel {
     /// gauge, out of any form, standing if he was knocked out.
     pub fn refill() {
         let _ = crate::sys::duel_refill();
+    }
+
+    /// (1.11) The field's speed in the duel, `k` of the game's own (0.1 to
+    /// 1; KH: Connected's K.O. slow motion is 1/3 for a second). 1: the
+    /// game's own again; the duel's end gives it back too.
+    pub fn speed(k: f32) -> Result<(), Error> {
+        let hundredths = if k >= 1. {
+            0
+        } else {
+            (k * 100.).round() as i32
+        };
+        done(crate::sys::duel_speed(hundredths))
+    }
+
+    /// (1.11) One of the field's system effects at `at` in the duel (0: the
+    /// flash an item gives its user, 16: the level-up sparkle).
+    pub fn effect(id: u16, at: crate::Vec3) -> Result<(), Error> {
+        done(crate::sys::duel_effect(i32::from(id), at[0], at[1], at[2]))
     }
 }
 

@@ -320,6 +320,8 @@ unsafe extern "C" {
     pub fn duel_take(slot: i32, bytes: *const u8, len: i32) -> i32;
     pub fn duel_tally(slot: i32, out: *mut u8) -> i32;
     pub safe fn duel_refill() -> i32;
+    pub safe fn duel_speed(hundredths: i32) -> i32;
+    pub safe fn duel_effect(id: i32, x: f32, y: f32, z: f32) -> i32;
     pub fn settings_get(id: *const u8, len: i32) -> i32;
     pub fn settings_text(id: *const u8, len: i32, out: *mut u8, cap: i32) -> i32;
 }

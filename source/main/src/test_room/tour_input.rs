@@ -120,6 +120,11 @@ pub fn field(game: &Game, deck: &DeckPress, tick: u64) -> Option<(Vec2, bool, bo
             Vec2::from_array(magic_tour::stick(tick, game.unattended.magic_shift)),
             magic_tour::jump(tick, game.unattended.magic_shift),
             magic_tour::attack(tick, game.unattended.magic_shift)
+                // [Test] A duel's soak in a held form (`KH2RW_DUEL_FORM`)
+                // attacks every 20 ticks: Wisdom Form's shots at the other.
+                || game.versus
+                    && tick.is_multiple_of(20)
+                    && visual::env::is_set("KH2RW_DUEL_FORM")
                 || game.tours.limit_form
                     && limit_form_tour::attack(
                         tick,

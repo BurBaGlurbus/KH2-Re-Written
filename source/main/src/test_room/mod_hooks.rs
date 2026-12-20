@@ -395,7 +395,8 @@ pub struct FieldMenus<'w> {
 
 impl FieldMenus<'_> {
     fn up(&self, game: &Game) -> bool {
-        !(game.battle_rules.field_step
+        // A duel's slowed field (host API 1.11) skips steps: no menu is up.
+        !((game.battle_rules.field_step || game.versus)
             && (game.versus
                 || self.camp.as_ref().is_none_or(|c| !c.menu_up())
                     && self.tutorial.as_ref().is_none_or(|p| !p.up())

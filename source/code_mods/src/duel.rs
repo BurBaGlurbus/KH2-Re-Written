@@ -113,6 +113,11 @@ struct State {
     /// The mod asked for this Sora back to full.
     refill: bool,
     tally: [Tally; SLOTS],
+    /// 1.11: the field's speed the mod asked for, in hundredths (0: the
+    /// game's own).
+    speed: u16,
+    /// 1.11: system effects the mod asked for, by number and place.
+    effects: Vec<(u16, [f32; 3])>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -125,6 +130,8 @@ static STATE: Mutex<State> = Mutex::new(State {
         taken: 0,
         damage: 0,
     }; SLOTS],
+    speed: 0,
+    effects: Vec::new(),
 });
 
 fn with<T>(f: impl FnOnce(&mut State) -> T) -> Option<T> {
@@ -132,19 +139,50 @@ fn with<T>(f: impl FnOnce(&mut State) -> T) -> Option<T> {
 }
 
 /// A mod turns the duel on against the slots in `mask` (bit n: slot n,
-/// 1 to 3) with `rules`, or off (None). A duel that starts counts from 0.
+/// 1 to 3) with `rules`, or off (None). Each start counts from 0 (a
+/// rematch's too: 1.9 kept the counts of a duel already on).
 pub fn set(on: Option<(u8, Rules)>) {
     with(|s| {
         if s.on.is_none() && on.is_some() {
-            s.tally = [Tally::default(); SLOTS];
             s.incoming.clear();
+        }
+        if on.is_some() {
+            s.tally = [Tally::default(); SLOTS];
         }
         if on.is_none() {
             s.out = [const { None }; SLOTS];
             s.incoming.clear();
+            s.speed = 0;
+            s.effects.clear();
         }
         s.on = on;
     });
+}
+
+/// 1.11: the field's speed in a duel, in hundredths (KH: Connected's
+/// K.O. slow motion; 0 or 100: the game's own).
+pub fn set_speed(hundredths: u16) {
+    with(|s| s.speed = hundredths);
+}
+
+/// The speed the mod asked for, while a duel is on.
+pub fn speed() -> Option<f32> {
+    with(|s| (s.on.is_some() && s.speed != 0 && s.speed != 100).then(|| f32::from(s.speed) / 100.))
+        .flatten()
+}
+
+/// 1.11: a system effect at a place, in a duel (KH: Connected's flash at
+/// GO and the winner's sparkle).
+pub fn add_effect(id: u16, at: [f32; 3]) {
+    with(|s| {
+        if s.on.is_some() && s.effects.len() < 16 {
+            s.effects.push((id, at));
+        }
+    });
+}
+
+pub fn effects() -> Vec<(u16, [f32; 3])> {
+    with(|s| std::mem::take(&mut s.effects)).unwrap_or_default()
 }
 
 /// The duel now: its opponents' mask and rules.
