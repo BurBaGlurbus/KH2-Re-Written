@@ -238,10 +238,31 @@ impl Grid {
             let (a, b) = (t[0].min(t[1]).min(t[2]), t[0].max(t[1]).max(t[2]));
             a.cmple(max).all() && b.cmpge(min).all()
         };
-        for x in cell_of(min.x)..=cell_of(max.x) {
-            for z in cell_of(min.z)..=cell_of(max.z) {
-                if let Some(list) = self.cells.get(&(x, z)) {
+        // A box from a chunk placed at scale 0 is not finite (its inverse
+        // place): nothing of the chunk is under it. A box wider than the
+        // grid's own cells walks those cells instead of every cell in it
+        // (Olympus's event 206 ran out of 2^32 cells and froze).
+        if !(min.is_finite() && max.is_finite()) {
+            return;
+        }
+        let (xs, zs) = (
+            cell_of(min.x)..=cell_of(max.x),
+            cell_of(min.z)..=cell_of(max.z),
+        );
+        let span = (i64::from(*xs.end()) - i64::from(*xs.start()) + 1)
+            * (i64::from(*zs.end()) - i64::from(*zs.start()) + 1);
+        if span > self.cells.len() as i64 {
+            for (cell, list) in &self.cells {
+                if xs.contains(&cell.0) && zs.contains(&cell.1) {
                     out.extend(list.iter().copied().filter(meets));
+                }
+            }
+        } else {
+            for x in xs {
+                for z in zs.clone() {
+                    if let Some(list) = self.cells.get(&(x, z)) {
+                        out.extend(list.iter().copied().filter(meets));
+                    }
                 }
             }
         }
