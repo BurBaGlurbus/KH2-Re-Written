@@ -479,4 +479,44 @@ unsafe extern "C" {
     pub safe fn hud_clip_clear();
     /// 1.14
     pub safe fn item_icon(id: i32) -> i32;
+    /// 1.14
+    pub safe fn magic_level(magic: i32) -> i32;
+    /// 1.14
+    pub safe fn magic_level_set(magic: i32, level: i32) -> i32;
+    /// 1.14
+    pub fn form_state(form: i32, out: *mut i32) -> i32;
+    /// 1.14
+    pub fn summon_state(out: *mut i32) -> i32;
+    /// 1.14
+    pub fn party_stats(index: i32, out: *mut i32) -> i32;
+    /// 1.14
+    pub safe fn party_set_hp(character: i32, hp: i32) -> i32;
+    /// 1.14
+    pub safe fn party_set_mp(character: i32, mp: i32) -> i32;
+    /// 1.14
+    pub safe fn npc_count() -> i32;
+    /// 1.14
+    pub fn npc_state(index: i32, out: *mut u8) -> i32;
+    /// 1.14
+    pub fn npc_name(index: i32, out: *mut u8, cap: i32) -> i32;
+    /// 1.14
+    pub safe fn chest_count() -> i32;
+    /// 1.14
+    pub fn chest_state(index: i32, out: *mut u8) -> i32;
+    /// 1.14
+    pub safe fn prize_count() -> i32;
+    /// 1.14
+    pub fn prize_state(index: i32, out: *mut u8) -> i32;
+    /// 1.14
+    pub safe fn prize_drop(kind: i32, x: f32, y: f32, z: f32) -> i32;
+    /// 1.14
+    pub safe fn sound_follow(voice: i32, gain: f32, kind: i32, id: i32) -> i32;
+    /// 1.14
+    pub safe fn sound_move(voice: i32, gain: f32, x: f32, y: f32, z: f32) -> i32;
+    /// 1.14
+    pub safe fn touch_count() -> i32;
+    /// 1.14
+    pub fn touch_state(index: i32, out: *mut u8) -> i32;
+    /// 1.14
+    pub safe fn players_version() -> i32;
 }

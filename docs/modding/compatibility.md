@@ -128,7 +128,15 @@ mod's on a model it shows (`model_texture`, `model_asset_texture`), music
 (`music_play`, `music_play_game`, `music_stop`, `music_pause`, `game_music_hold`), and
 on the HUD the game's own font (`hud_game_text`, `hud_game_text_size`), its icons
 (`hud_icon`, `hud_pad_icon`, `hud_pad_kind`, `item_icon`) and a clip rectangle
-(`hud_clip`, `hud_clip_clear`)). A mod says the version it was
+(`hud_clip`, `hud_clip_clear`), and of the game's state each spell's level and its
+setter, the Drive forms' and the summons' levels (`magic_level`, `magic_level_set`,
+`form_state`, `summon_state`), a party member's numbers, HP and MP (`party_stats`,
+`party_set_hp`, `party_set_mp`), the room's people, chests and prizes (`npc_count`,
+`npc_state`, `npc_name`, `chest_count`, `chest_state`, `prize_count`, `prize_state`), a
+dropped prize orb (`prize_drop`), a playing sound moved or following something
+(`sound_move`, `sound_follow`), the fingers on a touch screen (`touch_count`,
+`touch_state`), one version number for the bytes games exchange (`players_version`), and
+events 23 to 25 (a save made, a talk begun, a menu up or away)). A mod says the version it was
 made for in `mod.json`:
 
 ```json

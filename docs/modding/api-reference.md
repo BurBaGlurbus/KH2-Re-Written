@@ -108,6 +108,12 @@ version 1, so list the group the function is in:
 | `effect_play` (1.13) | `models` | `players`, where `duel_effect` is |
 | `text_typed`, `pad_state`, `pad_rumble` (1.13) | `input` | |
 | `asset_count`, `asset_name`, `asset_size`, `asset_read` (1.13) | core, no permission (they are the mod's own bytes) | `needs` or `cache` |
+| `magic_level`, `magic_level_set`, `form_state`, `summon_state` (1.14) | `save` | `player` |
+| `npc_count`, `npc_state`, `npc_name`, `chest_count`, `chest_state`, `prize_count`, `prize_state` (1.14) | `world`, with the rest of what the room is made of | `enemies` or a group of their own |
+| `prize_drop` (1.14) | `spawn` (it puts something in the room) | `world`, which only reads |
+| `party_stats`, `party_set_hp`, `party_set_mp` (1.14) | `party` | `control`, where `player_set_hp` is |
+| `touch_count`, `touch_state` (1.14) | `input` | |
+| `players_version` (1.14) | `players` | core |
 | `texture_load`, `texture_asset` (1.13) | `hud`, where `texture_create` is | |
 | `sound_asset` (1.13) | `sound`, where `sound_load` is | |
 
@@ -241,10 +247,23 @@ field makes them, so they come with field ticks (and kind 12 on the title).
 | 20 | an item Sora used took effect (1.13) | the game's item number | — |
 | 21 | Sora opened a chest (1.13) | the item it held, −1 for a chest with nothing listed | the chest's object number |
 | 22 | Sora took a reaction command (1.13) | the game's command number | — |
+| 23 | a save was written from the save screen (1.14) | a count that rises by one with each save of this run of the room | — |
+| 24 | a talk with one of the room's people began (1.14) | the talk's number, as `npc_state` gives it | world × 256 + area |
+| 25 | a menu came up, gave way to another or went away (1.14) | the menu now | the menu before |
+
+The menus of a kind-25 event: 0 none, 1 the camp menu, 2 the save and load screen, 3 a
+shop, 4 Jiminy's Journal, 5 one of the worlds' own screens (a reaction command or a talk
+opens it over the field), 6 the Game Settings overlay, 7 the debug menu, 8 another screen
+that holds the field (a tutorial, a mission's choice, the game over screen). A later
+version may add numbers: treat one you do not know as 8. SDK: `Event::SaveMade { count }`,
+`Event::TalkStarted { talk, world, area }`, `Event::Menu { now, before }` with
+`events::Menu`.
 
 Kinds 15 to 18 are worked out by comparing one field tick with the last, so two changes
-inside one tick are one event (or none, when they cancel). Kinds 19 to 22 come from the
-game's own code at the moment it happens. There is no event for a save being made.
+inside one tick are one event (or none, when they cancel), and kind 25 the same way.
+Kinds 19 to 24 come from the game's own code at the moment it happens. Kind 24 is for the
+people the room itself places (kind 13 is a made world's person ending a talk, kind 15
+any talk window or event); a talk a story event starts on its own gives only kind 15.
 
 Who, in a kind-7 event: an enemy's id (as `enemy_get` gives it), or −1 Sora, −2 − n
 party member n (−2 Donald, −3 Goofy, −4 a world's guest), −32 a code mod's own attack,
@@ -355,6 +374,16 @@ character) and returns the full length in bytes. No control characters: Enter, B
 arrows and the rest are keys (`key_pressed`). At most 64 characters a tick. The game's
 own screens still get the same keys, so take text only while the mod's box is open (and
 hold the game with `control_lock` or a held title). SDK: `input::typed() -> String`.
+
+### `touch_count() -> i32`, `touch_state(index, out) -> i32` — 1.14
+The fingers on a touch screen this tick (a phone or a tablet; a PC with a touch screen
+too). `touch_state` writes 16 bytes at `out`: the finger's id (`i32`, the same while it
+stays down), its phase (`i32`: 1 it came down this tick, 2 it is down, 3 it went up this
+tick) and where (`f32` x, y, in the HUD's coordinates as `pointer` gives the mouse); 1, or
+0 for an index past the last. At most 16 fingers. Read on every screen. On a PC with no
+touch screen the count is 0. The game's own touch controls still get the same fingers
+(as `text_typed`'s keys reach the game's screens), so draw a mod's touch buttons away
+from them. SDK: `input::touches() -> Vec<Touch>` (`id`, `phase: TouchPhase`, `x`, `y`).
 
 ### `title_release()` — 1.5
 Gives the title screen back after the mod's title row (below) was chosen. Takes effect
@@ -749,10 +778,31 @@ silence at the room's sound range (3550 units in a room that names none, or name
 560 or less), up to 18%
 quieter behind the camera, and panned to the side it is on. Returns the voice; `-1` as
 `sound_play`; `-2` off the field (there is no camera). The place is taken once, when the
-sound starts: the voice does not follow the camera or anything else afterwards, so a long
-sound that should move is stopped and started again by the mod. A sound out of range still
-returns a voice (it plays at no volume). SDK: `sound.play_at(gain, pitch, at) ->
-Option<Voice>`.
+sound starts: the voice does not follow the camera or anything else afterwards, unless
+the mod moves it or has it follow something (`sound_move`, `sound_follow`, 1.14). A sound
+out of range still returns a voice (it plays at no volume). SDK: `sound.play_at(gain,
+pitch, at) -> Option<Voice>`.
+
+### `sound_move(voice, gain: f32, x, y, z: f32) -> i32` — 1.14
+Places a playing voice at another place of the room: its volume and side are worked out
+again by `sound_play_at`'s rule, with `gain` (0 to 4) as its full volume. For a sound on
+something the mod itself moves (a model or a mesh it draws): call it each tick with the
+thing's place. It ends a `sound_follow` of the voice. 0; `-1` a voice that is not one
+(0 or less) or a number that is not finite; `-2` off the field. A voice that has ended is
+not an error: nothing is heard. SDK: `voice.move_to(gain, at)`.
+
+### `sound_follow(voice, gain: f32, kind, id) -> i32` — 1.14
+The voice follows something from now on: the game places it again every field tick, as
+`sound_move` would. `kind` 1 Sora (`id` unused), 2 an enemy by its id (as `enemy_get`
+gives it), 3 a party member by its index in `party_member`'s list; `kind` 0 ends the
+following and leaves the voice where it is heard now. When the thing is gone (the enemy
+defeated or out of the room, the member out of the party, the field left) the following
+ends and the voice plays on where it last was: stop it yourself if it should end
+(`sound_stop`, which also ends the following). 0; `-1` a bad voice, kind or gain; `-2`
+off the field; `-4` nothing with that id this tick (and any following of that voice has
+ended). A mod has at most 32 voices following: a 33rd takes the oldest one's place.
+`pitch` stays as the voice was started. SDK: `voice.follow(gain, Follow::Enemy(id))`
+(`Follow::Sora`, `Follow::Member(index)`), `voice.unfollow()`.
 
 ### `sound_stop(voice)`
 SDK: `voice.stop()`.
@@ -901,6 +951,43 @@ The first collision triangle on the segment; 1 and 7 f32 at `out` (hit point x, 
 normal x, y, z facing back along the ray; t 0..1 along the segment), or 0.
 SDK: `world::raycast(from, to) -> Option<Hit>`. Cost: the triangles in the 2 m cells the
 segment's box covers; keep rays short where you can.
+
+### The room's people, chests and prizes — 1.14
+
+Read only, as the room has them this tick. All of them answer `-2` where there is no
+area of the game (before the field, on the world map, in the test room's arena, which
+keeps no such lists). The lists are the room's as the story has it now: a person the
+story has not placed is not listed.
+
+### `npc_count() -> i32`, `npc_state(index, out) -> i32`, `npc_name(index, out, cap) -> i32` — 1.14
+The people the room places (townspeople, shopkeepers, story characters standing in the
+field; not enemies, not the party). `npc_state` writes 28 bytes: the object's number in
+the game's object list (`i32`), its talk number (`i32`, 0 for none; kind-24 events carry
+it), flags (`i32`: bit 0 it is in the room now, bit 1 Sora can talk to it), then `f32` x,
+y, z and yaw. 1, or 0 past the last. `npc_name` writes the object's name as the game's
+files have it (e.g. `N_EX690_TT_WOMAN_A_RTN`, up to `cap` bytes) and returns its length;
+`-4` past the last. SDK: `world::npcs() -> Option<Vec<Npc>>` (`name`, `object`, `talk`,
+`here`, `talks`, `position`, `yaw`).
+
+### `chest_count() -> i32`, `chest_state(index, out) -> i32` — 1.14
+The room's treasure chests. 28 bytes: the chest's object number (`i32`), the item it
+holds (`i32`, the game's item number, 0 when the game lists none), its state (`i32`: 0
+closed, 1 opening, 2 opened; a chest opened in an earlier visit reads 2), then `f32` x, y,
+z and yaw. 1, or 0 past the last. Kind-21 events say when Sora opens one. SDK:
+`world::chests() -> Option<Vec<Chest>>` (`object`, `item: Option<u16>`, `state:
+ChestState`, `position`, `yaw`).
+
+### `prize_count() -> i32`, `prize_state(index, out) -> i32` — 1.14
+The prizes lying in the room: orbs not yet flying into the one who gathers them, and
+item boxes. 20 bytes: the kind (`i32`), the item (`i32`, for kind 100, else 0), then
+`f32` x, y, z. The kinds: 0 small HP, 1 big HP, 2 big munny, 3 medium munny, 4 small
+munny, 5 small MP, 6 big MP, 7 small Drive, 8 big Drive, 100 an item's box. 1, or 0 past
+the last. The order changes as prizes are taken: read the whole list each tick you need
+it. SDK: `world::prizes() -> Option<Vec<Prize>>` (`kind: PrizeKind`, `position`).
+
+Placing or taking away a person or a chest is not offered: the room's script, the story's
+flags and the save's chest bits each hold a part of them, and no one call keeps the three
+in step. Prize orbs can be dropped (`prize_drop`, Spawn).
 
 ---
 
@@ -1467,6 +1554,16 @@ written to the log (`mod_enemy`, with whether it was done: an enemy gone between
 and its turn is left). They can break a fight the game scripted (a boss sent out of its
 arena, a mission's enemy defeated early): the mission still counts what happened.
 
+### `prize_drop(kind, x, y, z: f32) -> i32` — 1.14
+Drops one prize orb at a place of the room, as a defeated enemy drops them: it pops up,
+falls, lies a while and flies to Sora (or a party member) who comes near, and gives what
+the game's own orb of that kind gives. `kind` 0 to 8 as `prize_state` lists them (orbs
+only: an item's box is not dropped; give an item with `item_set`). 0; `-1` another kind
+or a number that is not finite; `-2` while the field does not run or the room has no area
+of the game; `-3` past 32 a tick. With 256 orbs lying in the room no more are added (the
+call still answers 0). Each is written to the log (`mod_prize`). A room started with no
+battle part keeps no prizes: nothing is dropped there. SDK: `spawn::drop_prize(PrizeKind::BigHp, at)`.
+
 SDK: `spawn::kinds() -> Vec<String>`, `spawn::enemy(kind, at, yaw)`,
 `spawn::dummy(kind, at, yaw)` (1.8), `spawn::set_hp(id, hp)`, `spawn::move_to(id, at)`,
 `spawn::remove(id)` (1.13).
@@ -1546,9 +1643,25 @@ of its HP). 0; `-1` no such member; `-2` while the field does not run.
 Sora calls the member by name: his call motion and the line, as in a party change. 0;
 `-1` no such member; `-2` while the field does not run.
 
+### `party_stats(index, out) -> i32` — 1.14
+A member's battle numbers, by its index in `party_member`'s list: 3 × `i32` at `out`,
+Strength, Magic and Defense as the game counts its blows with them (its level and what it
+wears counted in). 1; `-1` an index past the last member; `-2` off the field. Its HP and
+MP are in `party_member`. A member's level is not given: the rewrite keeps it only in
+the save's record, not on the member in the field.
+
+### `party_set_hp(character, hp) -> i32`, `party_set_mp(character, mp) -> i32` — 1.14
+Sets a member's HP (kept to 1 up to its maximum) or MP (0 up to its maximum), by its
+character number as `party_member` gives it. A member that is down stays down (its KO
+runs its own time; `party_out` with 0 brings one back), and HP cannot be set to 0: a
+mod does not knock a member out. 0; `-1` no such member in the party; `-2` while the
+field does not run; they count among the party's 16 changes a tick. Unlike the rest of
+`party`, they do not need `party_manage`. Written to the log (`party_mod_op`).
+
 The changes together: at most 16 a tick (`-3` past that).
 
-SDK: `party::manage(on)`, `party::members() -> Option<Vec<Member>>`, `party::row()`,
+SDK: `party::stats(index) -> Option<MemberStats>`, `party::set_hp(character, hp)`,
+`party::set_mp(character, mp)` (1.14), `party::manage(on)`, `party::members() -> Option<Vec<Member>>`, `party::row()`,
 `party::place(kind)`, `party::place_friends()`, `party::object_character(object)`,
 `party::join(object)`, `party::remove(character)`, `party::out(character, out)`,
 `party::call(character)`, `party::kind_of(character)`, `party::MAX`, `party::kind`.
@@ -1687,6 +1800,18 @@ the match itself: its rounds, its clock and who won (from HP: this Sora's from
 `player_hp`, the others' from what their games send). The game event `Hit` comes for each
 blow this Sora takes, its attacker `-33`.
 
+### `players_version() -> i32` — 1.14
+One number for the format of every block of bytes this group hands out for another game
+(`player_state`, `enemies_state`, `duel_hits`): `player_state`'s format × 65536 +
+`enemies_state`'s × 256 + `duel_hits`'s (this build: 6, 4 and 1, so `0x060401`). Two
+games can exchange those bytes only when their numbers are equal: send it in the mod's
+first packet and refuse a game whose number differs, saying so on the HUD, instead of
+handing `other_show` bytes of another layout (which it refuses with `-1`, one call at a
+time). The number changes only when a layout does; a game update that leaves the layouts
+alone keeps it. `-2` before the game has set it (never, once a mod runs). It says
+nothing about the mod's own packets: version those yourself.
+SDK: `players::version() -> Option<u32>`.
+
 SDK: `duel::start(slots, Rules { damage, magic, hit_cap, defender_wins })` (`slots` a list
 of slot numbers, which it turns into `mask`), `duel::stop()`,
 `duel::hits(slot)`, `duel::take(slot, &bytes)`, `duel::tally(slot) -> (Tally, bool)`,
@@ -1719,6 +1844,10 @@ off the field), applied after the mod's tick in the order asked, and written to 
 | `drive_gauge_fill(part, level) -> i32` | 1.13. The gauge's fill: `level` full bars (0 to its bars) and `part` of the next one (0..99). A full gauge shows its part as 100 whatever `part` says. `-1` out of range |
 | `player_stats(out, cap) -> i32` | 1.13. Writes up to `cap` × `i32`: level, EXP gathered in all (−1 in a room that keeps none), Strength, Magic, Defense, AP, HP maximum, MP maximum, Drive form (0 none, 1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final, 6 Antiform), with his equipment and abilities counted in, as the camp's Status page shows them. A room started with no battle part (a test room config with no `enemy` section) keeps none of the battle numbers: Strength, Magic, Defense and the HP maximum read 0 there and EXP reads −1. Returns how many there are (9; a later version may add more at the end), `-2` off the field |
 | `equipment(kind, out, cap) -> i32` | 1.13. Writes up to `cap` × `i32`, the item numbers Sora wears, one per slot (0 an empty slot): `kind` 0 his Keyblade (one), 1 armor, 2 accessories, 3 the battle items in his item slots. Returns how many slots, `-1` another kind, `-2` off the field. Read only: equipping is the camp menu's |
+| `magic_level(magic) -> i32` | 1.14. A spell's level: 0 not learned, 1 to 3 (Fire, Fira, Firaga). `magic` 0 Fire, 1 Blizzard, 2 Thunder, 3 Cure, 4 Magnet, 5 Reflect (kind-19 events' numbers). `-1` another number, `-2` off the field |
+| `magic_level_set(magic, level) -> i32` | 1.14. Sets it (0 to 3; 0 takes the spell away), as the debug menu's Magic page does: the Magic menu, the shortcuts and the cast follow at once. 0, `-1` out of range, `-2` off the field, `-3` past the group's 256 changes a tick |
+| `form_state(form, out) -> i32` | 1.14. A Drive form's own level: 3 × `i32` at `out`, its level (1 up), its EXP as the game keeps it, and 1 when Sora has the form, 0 when not. `form` 1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final, 6 Antiform (the game gives it no levels: it reads level 1). Returns 1, `-1` another form, `-2` off the field. Read only |
+| `summon_state(out) -> i32` | 1.14. The summons' level, which they share (1 up), and its EXP: 2 × `i32`. Returns 1, `-2` off the field. Read only |
 | `story_flag(flag) -> i32` | 1 set, 0 not, `-2` without an area |
 | `story_flag_set(flag, on) -> i32` | sets a story flag (its script runs, as when the game sets it) or clears it (nothing runs) |
 
@@ -1730,10 +1859,15 @@ SDK: `save::munny()`, `save::set_munny(n)`, `save::item_count(id)`, `save::set_i
 n)`, `save::ability_slots()`, `save::set_ability_slot(i, v)`, `save::EQUIPPED`,
 `save::drive_gauge()`, `save::set_drive_gauge(level, max)`, `save::story_flag(f)`,
 `save::set_story_flag(f, on)`, and from 1.13 `save::fill_drive_gauge(part, level)`,
-`save::stats() -> Option<Stats>`, `save::equipment(Worn::Armor) -> Option<Vec<u16>>`.
+`save::stats() -> Option<Stats>`, `save::equipment(Worn::Armor) -> Option<Vec<u16>>`, and
+from 1.14 `save::magic_level(Magic::Fire) -> Option<u8>`, `save::set_magic_level(magic,
+level)`, `save::form(form) -> Option<FormState>` (`level`, `exp`, `owned`),
+`save::summon_level() -> Option<(u8, i32)>`.
 
-Not read by any function yet: the level of each spell, the Drive forms' own levels and
-the party members' numbers.
+A Drive form's level and the summons' level can be read but not set: a level carries what
+the game gave with it (a form's movement ability and its growth, the gauge's length), and
+no one call of the rewrite sets a level with all of that. The party members' numbers are
+in Party (`party_stats`).
 
 ---
 
@@ -1809,6 +1943,9 @@ Counts, each for one mod unless said:
 | `effect_play` (1.13) | 16 a tick | `-3` |
 | `pad_rumble` (1.13) | 4 a tick, 600 ticks each | `-3`; `-1` |
 | `text_typed` (1.13) | 64 characters a tick | the rest of that tick's typing is lost |
+| `prize_drop` (1.14) | 32 a tick; 256 orbs lying in the room | `-3`; left out |
+| Voices following (`sound_follow`, 1.14) | 32 a mod | the oldest stops following |
+| Touches (1.14) | 16 fingers | the rest are not listed |
 | One of the mod's own files (`assets/`, 1.13) | 64 MiB, and no more than the mod's memory limit; a path of 260 bytes | `asset_read` returns `-3`; `-1` |
 | A picture file (`texture_load`, `texture_asset`, 1.13) | 16 MiB and 2048 a side | `-3` (`-1` from `texture_load` for a `len` over 16 MiB) |
 | One cache or needs call | 64 MiB | `-1` |
@@ -1829,38 +1966,34 @@ version (the marks on this page say what has come so far):
 - **Other programs, files and the clock.** No program is run, no file is read or written
   outside the mod's cache, the files chosen for its `needs` and its own `assets/` folder
   (read only, 1.13), and there is no wall clock (time is ticks).
-- **A model or a font of the mod's own, loaded by the game.** `assets/models/` and
-  `assets/fonts/` are places to keep them, and the mod can read their bytes
-  (`asset_read`), but no function makes a drawn model or a HUD font of such a file: a mod
-  builds a mesh itself (`mesh_create`) or draws its own letters as a texture. A made item,
-  character or enemy takes a model file through its `create/` recipe instead.
 - **Sora made to act.** A mod poses him (`player_set_pose`, with the game's own motions
   from `model_motion_bones`, 1.12), moves him and sets his HP and MP, but cannot start one
   of the game's own actions: an attack with its hit windows, a spell, an item, a Drive
   form, a reaction command.
-- **Other things in the room.** Objects other than enemies cannot be brought in, and party
+- **Other things in the room.** Of the game's own objects a mod brings in enemies and
+  prize orbs (`spawn`); people and chests are read only (`world`, 1.14), and party
   members' actions and AI are the game's (`party`, 1.4, decides who stands in the field).
-- **Models from the mod.** No model files: a mod builds its meshes in code, or decodes a
-  file it carries or `needs`, and hands `mesh_create` the triangles. A shown game model
-  plays one motion (`model_play`) or the pose the mod gives (`model_pose`, 1.6), so a mod
-  blends two motions itself from `model_motion_bones`. No shadows under a mod's meshes and
-  models, and a shown model's textures cannot be changed. (Hanging one on a bone: the SDK's
-  `player::bone_world`, 1.13.)
-- **More of the HUD.** No clipping rectangle (the HUD is drawn in one pass with no
-  scissor), and `hud_text` draws the system's fonts, not the game's own (the game's font
-  is a sprite sheet with its own letter codes, as the settings pages use it).
+- **More of the models.** A shown model plays one motion (`model_play`,
+  `model_asset_play`) or the pose the mod gives, so a mod blends two motions itself from
+  `model_motion_bones`. No shadows under a mod's meshes and models. (Hanging one on a
+  bone: the SDK's `player::bone_world`, 1.13.)
+- **More of the HUD.** Clip rectangles do not nest (one at a time, `hud_clip`, 1.14); the
+  game's font and icons are drawn in the field only; the command menu's own pictures have
+  no numbers a mod can name.
 - **More of the input.** `bind` has no rebinding screen; a key option on a settings page
   (1.3) is the key a player can change.
 - **More of the sound.** Formats other than .wav and .ogg (a mod decodes those itself and
-  hands `sound_create` or `stream_push` the samples), the game's music (it cannot be
-  stopped, changed or read), and a placed sound (`sound_play_at`, 1.13) that follows
-  something after it has started.
-- **More of the game's state.** Each spell's level, the Drive forms' levels, the party
-  members' numbers, and an event for a save being made.
+  hands `sound_create` or `stream_push` the samples); the game's music cannot be read
+  (it can be held and replaced, 1.14).
+- **More of the game's state.** Setting a Drive form's level or the summons' level, a
+  party member's level, placing or removing the room's people and chests.
 - **Menus and saves.** No menu or camp page of the mod's own beyond its settings pages
-  (`settings`) and its command in the Party row (`deck_party`, 1.10); no free-text option
-  on a settings page; save files themselves are out of reach (the progress in them is
-  `save`).
+  (`settings`) and its command in the Party row (`deck_party`, 1.10); save files
+  themselves are out of reach (the progress in them is `save`).
+- **A free-text option on a settings page.** Every setting is a whole number from the
+  file it is kept in to the camp page that changes it, the camp menu has no screen to type
+  on, and a player on a pad or a phone could not fill one in. A mod that wants text takes
+  it itself (`text_typed`, 1.13, in a box it draws) and keeps it in its cache folder.
 - **Off the field.** Models, meshes and control work in the field only, and nothing of a
   mod is drawn or played in cutscenes, the ending, the Gummi Ship and the launcher (the
   title screen and the world map draw a mod's HUD and play its sound).

@@ -608,6 +608,109 @@ for slot in save::ability_slots().unwrap_or_default() {
 A change is taken only while the field runs; in a menu it returns `Err`, so try again a
 later tick.
 
+## Spells, Drive forms and the party's numbers (`save`, `party`, `"api": "1.14"`)
+
+```rust
+use kh2mod::save::{self, Magic};
+use kh2mod::party;
+
+// Teach Fire if Sora has none, and raise Cure one level (3 is the top).
+if save::magic_level(Magic::Fire) == Some(0) {
+    let _ = save::set_magic_level(Magic::Fire, 1);
+}
+if let Some(cure) = save::magic_level(Magic::Cure) {
+    let _ = save::set_magic_level(Magic::Cure, (cure + 1).min(3));
+}
+
+// Valor Form is form 1: its own level, and whether Sora has it.
+if let Some(valor) = save::form(1) {
+    kh2mod::info!("Valor level {}, owned {}", valor.level, valor.owned);
+}
+
+// Heal every member that stands to half its HP at least.
+for (i, m) in party::members().unwrap_or_default().into_iter().enumerate() {
+    if !m.down && m.hp < m.max_hp / 2 {
+        let _ = party::set_hp(m.character, m.max_hp / 2);
+    }
+    if let Some(s) = party::stats(i) {
+        kh2mod::info!("member {}: Strength {}, Defense {}", m.character, s.strength, s.defense);
+    }
+}
+```
+
+A Drive form's level and the summons' level (`save::summon_level()`) are read only. A
+member that is down stays down: `party::out(character, false)` brings one back.
+
+## The room's people, chests and prizes (`world`, `spawn`, `"api": "1.14"`)
+
+```rust
+use kh2mod::world::{self, ChestState, PrizeKind};
+use kh2mod::spawn;
+
+// How many chests of this room are still closed, for a mod's own HUD line.
+let closed = world::chests()
+    .unwrap_or_default()
+    .iter()
+    .filter(|c| c.state == ChestState::Closed)
+    .count();
+
+// The nearest person Sora can talk to.
+let nearest = world::npcs().unwrap_or_default().into_iter().filter(|n| n.talks).min_by(|a, b| {
+    let d = |n: &world::Npc| (n.position[0] - at[0]).powi(2) + (n.position[2] - at[2]).powi(2);
+    d(a).total_cmp(&d(b))
+});
+
+// A reward: three big HP orbs above a place.
+for _ in 0..3 {
+    let _ = spawn::drop_prize(PrizeKind::BigHp, [at[0], at[1] + 60., at[2]]);
+}
+```
+
+`Event::TalkStarted { talk, .. }` says when Sora begins a talk; `talk` is the same number
+`Npc::talk` holds. In the test room's arena (no area of the game) the three lists are
+`None`.
+
+## A sound that follows something (`sound`, `enemies`, `"api": "1.14"`)
+
+```rust
+use kh2mod::sound::Follow;
+
+// A hum on an enemy for as long as it lives.
+if let Some(voice) = self.hum.play_at(0.8, 1.0, enemy.position) {
+    let _ = voice.follow(0.8, Follow::Enemy(enemy.id));
+    self.hums.push((enemy.id, voice));
+}
+// ... on Event::EnemyDefeated { enemy: defeated }: stop that voice
+self.hums.retain(|(id, voice)| {
+    if *id == defeated {
+        voice.stop();
+    }
+    *id != defeated
+});
+
+// A sound on a model the mod itself moves: place it each tick.
+let _ = self.engine_voice.move_to(1.0, self.car_position);
+```
+
+A clip is as long as its samples: for a sound that lasts, give `sound_create` a clip that
+loops well and start it again when it ends, or use the stream.
+
+## Touch (`input`, `"api": "1.14"`)
+
+```rust
+use kh2mod::input::{self, TouchPhase};
+
+for t in input::touches() {
+    // A button the mod draws at (40, 600), 120 by 80, in the HUD's coordinates.
+    let inside = (40.0..160.0).contains(&t.x) && (600.0..680.0).contains(&t.y);
+    if inside && t.phase == TouchPhase::Began {
+        self.pressed = true;
+    }
+}
+```
+
+The game's own touch controls get the same fingers: keep a mod's buttons clear of them.
+
 ## Who stands beside Sora (`party`)
 
 Needs `"api": "1.4"` or later. With `party::manage(true)` the game stops changing the

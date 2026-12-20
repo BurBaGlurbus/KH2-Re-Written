@@ -417,6 +417,24 @@ pub mod events {
         ReactionUsed {
             command: u16,
         },
+        /// The player saved the game from the save screen (host API 1.14):
+        /// how many saves this session has made.
+        SaveMade {
+            count: u32,
+        },
+        /// A talk with a person of the room began (host API 1.14): the
+        /// numbers are [`Event::TalkEnded`]'s.
+        TalkStarted {
+            talk: i32,
+            world: u8,
+            area: u8,
+        },
+        /// A menu came up over the field or went away (host API 1.14): the
+        /// one up now and the one before.
+        Menu {
+            now: Menu,
+            before: Menu,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -541,6 +559,18 @@ pub mod events {
                 object: bb as u32,
             },
             22 => Event::ReactionUsed { command: a as u16 },
+            23 => Event::SaveMade {
+                count: a.max(0) as u32,
+            },
+            24 => Event::TalkStarted {
+                talk: a,
+                world: (bb >> 8) as u8,
+                area: bb as u8,
+            },
+            25 => Event::Menu {
+                now: Menu::of(a),
+                before: Menu::of(bb),
+            },
             _ => Event::Other {
                 kind,
                 a,
@@ -549,6 +579,43 @@ pub mod events {
                 xyzw: [f(16), f(20), f(24), f(28)],
             },
         })
+    }
+
+    /// A menu over the field ([`Event::Menu`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Menu {
+        None,
+        /// The camp menu (Items, Abilities, Status, ...).
+        Camp,
+        /// The save and load screen.
+        Files,
+        Shop,
+        Journal,
+        /// One of the worlds' own screens.
+        World,
+        /// The Game Settings overlay.
+        Settings,
+        /// The debug menu.
+        Debug,
+        /// Another screen that holds the field (a tutorial, a mission's
+        /// choice, the game over screen), or one a newer game has.
+        Other,
+    }
+
+    impl Menu {
+        fn of(n: i32) -> Menu {
+            match n {
+                0 => Menu::None,
+                1 => Menu::Camp,
+                2 => Menu::Files,
+                3 => Menu::Shop,
+                4 => Menu::Journal,
+                5 => Menu::World,
+                6 => Menu::Settings,
+                7 => Menu::Debug,
+                _ => Menu::Other,
+            }
+        }
     }
 
     /// Every event waiting, oldest first.
@@ -732,6 +799,54 @@ pub mod input {
         let n = unsafe { crate::sys::text_typed(b.as_mut_ptr(), b.len() as i32) };
         let n = n.clamp(0, b.len() as i32) as usize;
         String::from_utf8_lossy(&b[..n]).into_owned()
+    }
+
+    /// A finger on the screen ([`touches`], host API 1.14).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Touch {
+        /// The same number while the finger stays down.
+        pub id: u32,
+        pub phase: TouchPhase,
+        /// Where, on the HUD's canvas ([`crate::hud::canvas`]).
+        pub x: f32,
+        pub y: f32,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum TouchPhase {
+        /// It came down this tick.
+        Began,
+        Held,
+        /// It went up this tick (its last place).
+        Ended,
+    }
+
+    /// The fingers on the screen this tick, up to 16 (host API 1.14): a
+    /// touch screen's, so a phone's or a tablet's; empty on a PC without
+    /// one. The game's own touch controls read the same fingers.
+    pub fn touches() -> Vec<Touch> {
+        let n = crate::sys::touch_count().max(0);
+        (0..n)
+            .filter_map(|i| {
+                let mut b = [0u8; 16];
+                // SAFETY: 16 writable bytes.
+                if unsafe { crate::sys::touch_state(i, b.as_mut_ptr()) } != 1 {
+                    return None;
+                }
+                let int = |k: usize| i32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+                let f = |k: usize| f32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+                Some(Touch {
+                    id: int(0) as u32,
+                    phase: match int(4) {
+                        1 => TouchPhase::Began,
+                        3 => TouchPhase::Ended,
+                        _ => TouchPhase::Held,
+                    },
+                    x: f(8),
+                    y: f(12),
+                })
+            })
+            .collect()
     }
 
     /// A named action on a key and/or a button (up to 64).
@@ -1661,9 +1776,54 @@ pub mod sound {
         }
     }
 
+    /// What a voice follows ([`Voice::follow`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Follow {
+        Sora,
+        /// An enemy by its id ([`crate::enemies::Enemy::id`]).
+        Enemy(u32),
+        /// A party member by its place in [`crate::party::members`].
+        Member(usize),
+    }
+
     impl Voice {
         pub fn stop(self) {
             crate::sys::sound_stop(self.0)
+        }
+
+        /// From now on the voice is heard from where `target` is, tick by
+        /// tick, as [`Sound::play_at`] places it once (host API 1.14).
+        /// `gain` is its loudness up close. It follows until the voice is
+        /// stopped, the target is gone (it plays on from its last place),
+        /// or [`Voice::unfollow`]. Up to 32 voices of a mod follow at a
+        /// time; one more takes the oldest's place. `Err(Missing)` for a
+        /// target that is not there, `Err(Unavailable)` off the field.
+        pub fn follow(self, gain: f32, target: Follow) -> Result<(), crate::Error> {
+            let (kind, id) = match target {
+                Follow::Sora => (1, 0),
+                Follow::Enemy(id) => (2, id as i32),
+                Follow::Member(i) => (3, i as i32),
+            };
+            match crate::sys::sound_follow(self.0, gain, kind, id) {
+                0 => Ok(()),
+                e => Err(crate::Error::of(e as i64)),
+            }
+        }
+
+        /// Ends [`Voice::follow`]: the voice stays where it is heard now.
+        pub fn unfollow(self) {
+            crate::sys::sound_follow(self.0, 1., 0, 0);
+        }
+
+        /// Moves the playing voice to `at` (field units), heard from there
+        /// as [`Sound::play_at`] would place it (host API 1.14): call it
+        /// each tick for a sound on something the mod itself moves (its
+        /// own model). `Err(Unavailable)` off the field.
+        pub fn move_to(self, gain: f32, at: crate::Vec3) -> Result<(), crate::Error> {
+            match crate::sys::sound_move(self.0, gain, at[0], at[1], at[2]) {
+                0 => Ok(()),
+                e => Err(crate::Error::of(e as i64)),
+            }
         }
     }
 
@@ -1858,6 +2018,186 @@ pub mod world {
             normal: [o[3], o[4], o[5]],
             t: o[6],
         })
+    }
+
+    /// One of the room's people ([`npcs`], host API 1.14).
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Npc {
+        /// Its model's name (`"N_HB550_BTL"`).
+        pub name: String,
+        /// Its object number in the game's object table.
+        pub object: u32,
+        /// Its talk's number (0: it has none), as
+        /// [`crate::events::Event::TalkEnded`] gives it.
+        pub talk: u16,
+        /// In the room now (a person a zone brings is away until then).
+        pub here: bool,
+        /// It is here and has a talk.
+        pub talks: bool,
+        pub position: Vec3,
+        pub yaw: f32,
+    }
+
+    /// The room's people, in the room's order (host API 1.14). None off
+    /// the field. Read-only: the game's scripts place and move them.
+    pub fn npcs() -> Option<Vec<Npc>> {
+        let n = crate::sys::npc_count();
+        if n < 0 {
+            return None;
+        }
+        let mut out = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let mut b = [0u8; 28];
+            // SAFETY: 28 writable bytes.
+            if unsafe { crate::sys::npc_state(i, b.as_mut_ptr()) } != 1 {
+                break;
+            }
+            let int = |k: usize| i32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            let f = |k: usize| f32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            let mut name = [0u8; 64];
+            // SAFETY: a writable buffer of its length.
+            let len = unsafe { crate::sys::npc_name(i, name.as_mut_ptr(), name.len() as i32) };
+            let len = len.clamp(0, name.len() as i32) as usize;
+            out.push(Npc {
+                name: String::from_utf8_lossy(&name[..len]).into_owned(),
+                object: int(0) as u32,
+                talk: int(4) as u16,
+                here: int(8) & 1 != 0,
+                talks: int(8) & 2 != 0,
+                position: [f(12), f(16), f(20)],
+                yaw: f(24),
+            });
+        }
+        Some(out)
+    }
+
+    /// One of the room's chests ([`chests`], host API 1.14).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Chest {
+        pub object: u32,
+        /// The item inside ([`crate::names::item`] names it); None when
+        /// the game has no row for the chest.
+        pub item: Option<u16>,
+        pub state: ChestState,
+        pub position: Vec3,
+        pub yaw: f32,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum ChestState {
+        Closed,
+        Opening,
+        Opened,
+    }
+
+    /// The room's chests (host API 1.14). None off the field. Read-only.
+    pub fn chests() -> Option<Vec<Chest>> {
+        let n = crate::sys::chest_count();
+        if n < 0 {
+            return None;
+        }
+        let mut out = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let mut b = [0u8; 28];
+            // SAFETY: 28 writable bytes.
+            if unsafe { crate::sys::chest_state(i, b.as_mut_ptr()) } != 1 {
+                break;
+            }
+            let int = |k: usize| i32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            let f = |k: usize| f32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            out.push(Chest {
+                object: int(0) as u32,
+                item: Some(int(4) as u16).filter(|i| *i != 0),
+                state: match int(8) {
+                    1 => ChestState::Opening,
+                    2 => ChestState::Opened,
+                    _ => ChestState::Closed,
+                },
+                position: [f(12), f(16), f(20)],
+                yaw: f(24),
+            });
+        }
+        Some(out)
+    }
+
+    /// What a prize is ([`prizes`], [`crate::spawn::drop_prize`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum PrizeKind {
+        SmallHp,
+        BigHp,
+        BigMunny,
+        MediumMunny,
+        SmallMunny,
+        SmallMp,
+        BigMp,
+        SmallDrive,
+        BigDrive,
+        /// An item's box: the item's number.
+        Item(u16),
+        /// A kind a newer game has.
+        Other(u8),
+    }
+
+    impl PrizeKind {
+        /// The game's number for an orb; None for a box.
+        pub fn number(self) -> Option<u8> {
+            Some(match self {
+                PrizeKind::SmallHp => 0,
+                PrizeKind::BigHp => 1,
+                PrizeKind::BigMunny => 2,
+                PrizeKind::MediumMunny => 3,
+                PrizeKind::SmallMunny => 4,
+                PrizeKind::SmallMp => 5,
+                PrizeKind::BigMp => 6,
+                PrizeKind::SmallDrive => 7,
+                PrizeKind::BigDrive => 8,
+                PrizeKind::Other(n) => n,
+                PrizeKind::Item(_) => return None,
+            })
+        }
+    }
+
+    /// A prize lying in the room ([`prizes`], host API 1.14).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Prize {
+        pub kind: PrizeKind,
+        pub position: Vec3,
+    }
+
+    /// The prizes lying in the room: the orbs not yet collected and the
+    /// item boxes (host API 1.14). None off the field.
+    pub fn prizes() -> Option<Vec<Prize>> {
+        let n = crate::sys::prize_count();
+        if n < 0 {
+            return None;
+        }
+        let mut out = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let mut b = [0u8; 20];
+            // SAFETY: 20 writable bytes.
+            if unsafe { crate::sys::prize_state(i, b.as_mut_ptr()) } != 1 {
+                break;
+            }
+            let int = |k: usize| i32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            let f = |k: usize| f32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            out.push(Prize {
+                kind: match int(0) {
+                    0 => PrizeKind::SmallHp,
+                    1 => PrizeKind::BigHp,
+                    2 => PrizeKind::BigMunny,
+                    3 => PrizeKind::MediumMunny,
+                    4 => PrizeKind::SmallMunny,
+                    5 => PrizeKind::SmallMp,
+                    6 => PrizeKind::BigMp,
+                    7 => PrizeKind::SmallDrive,
+                    8 => PrizeKind::BigDrive,
+                    100 => PrizeKind::Item(int(4) as u16),
+                    n => PrizeKind::Other(n as u8),
+                },
+                position: [f(8), f(12), f(16)],
+            });
+        }
+        Some(out)
     }
 }
 
@@ -3013,6 +3353,18 @@ pub mod spawn {
     pub fn remove(id: u32) -> Result<(), Error> {
         done(crate::sys::enemy_remove(id as i32))
     }
+
+    /// Drops one of the game's prize orbs at `at` (field units), as a
+    /// defeated enemy drops it: it hops, falls, and whoever walks into it
+    /// collects it (host API 1.14). Orbs only, not item boxes. Taken
+    /// while the field runs, up to 32 a tick; `Error::Argument` for a box
+    /// or a kind the game does not have.
+    pub fn drop_prize(kind: crate::world::PrizeKind, at: Vec3) -> Result<(), Error> {
+        let Some(kind) = kind.number() else {
+            return Err(Error::Argument);
+        };
+        done(crate::sys::prize_drop(i32::from(kind), at[0], at[1], at[2]))
+    }
 }
 
 /// The game's progress (permission `save`, host API 1.3): munny, the item
@@ -3148,6 +3500,66 @@ pub mod save {
                 .map(|x| *x as u16)
                 .collect()
         })
+    }
+
+    /// The spells, in the game's order ([`magic_level`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[repr(i32)]
+    pub enum Magic {
+        Fire = 0,
+        Blizzard = 1,
+        Thunder = 2,
+        Cure = 3,
+        Magnet = 4,
+        Reflect = 5,
+    }
+
+    /// A spell's level: 0 not learnt, 1 (Fire), 2 (Fira), 3 (Firaga).
+    /// Host API 1.14. None off the field or in a room with no magic.
+    pub fn magic_level(magic: Magic) -> Option<u8> {
+        let n = crate::sys::magic_level(magic as i32);
+        (n >= 0).then_some(n as u8)
+    }
+
+    /// Sets a spell's level (0 takes the spell away, 3 is the most), as
+    /// the game does when the story gives it: Sora's shortcuts follow.
+    /// Host API 1.14.
+    pub fn set_magic_level(magic: Magic, level: u8) -> Result<(), Error> {
+        done(crate::sys::magic_level_set(magic as i32, i32::from(level)))
+    }
+
+    /// A Drive form's progress ([`form`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct FormState {
+        pub level: u8,
+        /// Its EXP (Antiform's is the game's hidden Antiform counter).
+        pub exp: i32,
+        /// Sora has the form.
+        pub owned: bool,
+    }
+
+    /// A Drive form's level, EXP and whether Sora has it, by the game's
+    /// form number (1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final, 6
+    /// Antiform). Host API 1.14. None off the field or for another
+    /// number. Read-only.
+    pub fn form(form: u8) -> Option<FormState> {
+        let mut v = [0i32; 3];
+        // SAFETY: three writable i32.
+        let r = unsafe { crate::sys::form_state(i32::from(form), v.as_mut_ptr()) };
+        (r == 1).then_some(FormState {
+            level: v[0] as u8,
+            exp: v[1],
+            owned: v[2] != 0,
+        })
+    }
+
+    /// The summons' level (they share one) and EXP. Host API 1.14. None
+    /// off the field. Read-only.
+    pub fn summon_level() -> Option<(u8, i32)> {
+        let mut v = [0i32; 2];
+        // SAFETY: two writable i32.
+        let r = unsafe { crate::sys::summon_state(v.as_mut_ptr()) };
+        (r == 1).then_some((v[0] as u8, v[1]))
     }
 
     /// A story flag (the game's flag number); None without an area.
@@ -3325,6 +3737,40 @@ pub mod party {
     /// Sora calls the member by name: his call motion and line.
     pub fn call(character: u8) -> Result<(), Error> {
         done(crate::sys::party_call(i32::from(character)))
+    }
+
+    /// The numbers a member fights with ([`stats`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct MemberStats {
+        pub strength: i32,
+        pub magic: i32,
+        pub defense: i32,
+    }
+
+    /// The Strength, Magic and Defense of the member at `index` of
+    /// [`members`] (host API 1.14); its HP and MP are in [`Member`]. None
+    /// off the field or past the party.
+    pub fn stats(index: usize) -> Option<MemberStats> {
+        let mut v = [0i32; 3];
+        // SAFETY: three writable i32.
+        let r = unsafe { crate::sys::party_stats(index as i32, v.as_mut_ptr()) };
+        (r == 1).then_some(MemberStats {
+            strength: v[0],
+            magic: v[1],
+            defense: v[2],
+        })
+    }
+
+    /// Sets a member's HP, from 1 to its most (host API 1.14). A member
+    /// that is down stays down (its own timer brings it back), and this
+    /// cannot knock one down.
+    pub fn set_hp(character: u8, hp: i32) -> Result<(), Error> {
+        done(crate::sys::party_set_hp(i32::from(character), hp))
+    }
+
+    /// Sets a member's MP, from 0 to its most (host API 1.14).
+    pub fn set_mp(character: u8, mp: i32) -> Result<(), Error> {
+        done(crate::sys::party_set_mp(i32::from(character), mp))
     }
 }
 
@@ -3520,6 +3966,18 @@ pub mod players {
         } else {
             Ok(())
         }
+    }
+
+    /// The version of the bytes this game gives and takes for other
+    /// players: [`state`], the room's enemies and a duel's hits (host API
+    /// 1.14). Two games can exchange them only when this number is the
+    /// same in both: send it in your first packet and refuse (or warn) on
+    /// a difference, since a game given another version's bytes shows
+    /// nothing for them. It changes only when a newer game changes those
+    /// bytes. None on a game that does not say.
+    pub fn version() -> Option<u32> {
+        let v = crate::sys::players_version();
+        (v > 0).then_some(v as u32)
     }
 
     /// This game's Sora this tick, to send (None off the field).

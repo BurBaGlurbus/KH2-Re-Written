@@ -17,7 +17,9 @@
 
 use kh2mod::hud::{Button, Face, Font, PadKind, Texture};
 use kh2mod::prelude::*;
-use kh2mod::sound::{Sound, music};
+use kh2mod::save::Magic;
+use kh2mod::sound::{Follow, Sound, music};
+use kh2mod::world::PrizeKind;
 
 /// One of the game's music tracks (`bgm/music<NNN>`), for `music_play_game`.
 const GAME_TRACK: u32 = 52;
@@ -50,6 +52,10 @@ enum Later {
     Gone { id: u32 },
     Setting { want: i32, back: i32 },
     Drive { want: (u8, u8) },
+    Magic { want: u8, back: u8 },
+    MemberHp { character: u8, want: i32 },
+    Prizes { before: usize },
+    Stop { voice: kh2mod::sound::Voice },
 }
 
 struct Tour {
@@ -126,6 +132,22 @@ const NAMES: &[&str] = &[
     "hud_pad_icon",
     "item_icon",
     "hud_clip",
+    "magic_level",
+    "magic_level_set",
+    "form_state",
+    "summon_state",
+    "party_stats",
+    "party_set_hp",
+    "npcs",
+    "chests",
+    "prize_drop",
+    "sound_follow",
+    "sound_move",
+    "touches",
+    "players_version",
+    "event 23 save made",
+    "event 24 talk started",
+    "event 25 menu",
 ];
 
 impl Tour {
@@ -458,6 +480,139 @@ impl Tour {
         );
     }
 
+    /// Host API 1.14, the game's state, once the field has run a while:
+    /// spell, form and summon levels, the party's numbers, the room's
+    /// people, chests and prizes, and the players' state version.
+    fn state_1_14(&mut self, at: Vec3) {
+        let tick = self.field;
+        let spells = [
+            Magic::Fire,
+            Magic::Blizzard,
+            Magic::Thunder,
+            Magic::Cure,
+            Magic::Magnet,
+            Magic::Reflect,
+        ]
+        .map(save::magic_level);
+        self.judge(
+            "magic_level",
+            spells.iter().all(|l| l.is_some_and(|l| l <= 3)),
+            format!("Fire to Reflect {spells:?}"),
+        );
+        if let Some(back) = spells[0] {
+            // One level up (or down from the top), looked at two ticks on.
+            let want = if back < 3 { back + 1 } else { 2 };
+            let far = save::set_magic_level(Magic::Fire, 4);
+            match save::set_magic_level(Magic::Fire, want) {
+                Ok(()) if far == Err(kh2mod::Error::Argument) => {
+                    self.later.push((tick + 2, Later::Magic { want, back }));
+                }
+                r => self.judge("magic_level_set", false, format!("{r:?}, level 4 {far:?}")),
+            }
+        }
+        let forms = [1, 2, 3, 4, 5, 6].map(save::form);
+        self.judge(
+            "form_state",
+            forms.iter().all(|f| f.is_some_and(|f| f.level >= 1))
+                && save::form(0).is_none()
+                && save::form(7).is_none(),
+            format!(
+                "levels {:?}, owned {:?}",
+                forms.map(|f| f.map(|f| f.level)),
+                forms.map(|f| f.is_some_and(|f| f.owned))
+            ),
+        );
+        let summon = save::summon_level();
+        self.judge(
+            "summon_state",
+            summon.is_some_and(|(level, _)| level >= 1),
+            format!("level and EXP {summon:?}"),
+        );
+        let members = party::members().unwrap_or_default();
+        let stats = party::stats(0);
+        let past = party::stats(members.len());
+        self.judge(
+            "party_stats",
+            stats.is_some() == !members.is_empty() && past.is_none(),
+            format!("{} members; the first {stats:?}", members.len()),
+        );
+        match members.iter().find(|m| !m.down && !m.out && m.hp > 1) {
+            Some(m) => {
+                let want = m.hp - 1;
+                let hp = party::set_hp(m.character, want);
+                let mp = party::set_mp(m.character, m.mp);
+                let none = party::set_hp(200, 1);
+                if hp.is_ok() && mp.is_ok() && none == Err(kh2mod::Error::Argument) {
+                    let character = m.character;
+                    self.later
+                        .push((tick + 2, Later::MemberHp { character, want }));
+                } else {
+                    self.judge(
+                        "party_set_hp",
+                        false,
+                        format!("HP {hp:?}, MP {mp:?}, character 200 {none:?}"),
+                    );
+                }
+            }
+            None => self.note(
+                "party_set_hp",
+                Verdict::Seen,
+                "no member in the field to set".into(),
+            ),
+        }
+        // (The test room's arena is no area of the game: it keeps no lists.)
+        let npcs = world::npcs();
+        self.note(
+            "npcs",
+            if npcs.is_some() {
+                Verdict::Pass
+            } else {
+                Verdict::Seen
+            },
+            format!(
+                "{:?}",
+                npcs.map(|all| all
+                    .iter()
+                    .map(|n| (n.name.clone(), n.talk, n.talks))
+                    .collect::<Vec<_>>())
+            ),
+        );
+        let chests = world::chests();
+        self.note(
+            "chests",
+            if chests.is_some() {
+                Verdict::Pass
+            } else {
+                Verdict::Seen
+            },
+            format!(
+                "{:?}",
+                chests.map(|all| all.iter().map(|c| (c.item, c.state)).collect::<Vec<_>>())
+            ),
+        );
+        // Two orbs ahead of Sora; the room's list has them two ticks on.
+        let before = world::prizes().map_or(0, |p| p.len());
+        let ahead = [at[0], at[1] + 40., at[2] + 120.];
+        let big = spawn::drop_prize(PrizeKind::BigHp, ahead);
+        let small = spawn::drop_prize(PrizeKind::SmallMunny, ahead);
+        let item = spawn::drop_prize(PrizeKind::Item(1), ahead);
+        if big.is_ok() && small.is_ok() && item == Err(kh2mod::Error::Argument) {
+            self.later.push((tick + 2, Later::Prizes { before }));
+        } else {
+            self.judge(
+                "prize_drop",
+                false,
+                format!("{big:?}, {small:?}, an item box {item:?}"),
+            );
+        }
+        let version = players::version();
+        self.judge(
+            "players_version",
+            version.is_some(),
+            format!("{:#x?}", version.unwrap_or(0)),
+        );
+    }
+
     /// Read on every screen: the pads and what was typed.
     fn every_tick(&mut self) {
         let pads = input::pad_count();
@@ -479,6 +634,10 @@ impl Tour {
                 },
                 format!("none, with {pads} pads"),
             ),
+        }
+        let touches = input::touches();
+        if !touches.is_empty() || self.waiting("touches") {
+            self.note("touches", Verdict::Seen, format!("{touches:?}"));
         }
         let typed = input::typed();
         if !typed.is_empty() {
@@ -530,6 +689,21 @@ impl Tour {
                     "event 22 reaction used",
                     Verdict::Seen,
                     format!("command {command}"),
+                ),
+                Event::SaveMade { count } => self.note(
+                    "event 23 save made",
+                    Verdict::Seen,
+                    format!("save {count} of this session"),
+                ),
+                Event::TalkStarted { talk, world, area } => self.note(
+                    "event 24 talk started",
+                    Verdict::Seen,
+                    format!("talk {talk} in world {world}, area {area}"),
+                ),
+                Event::Menu { now, before } => self.note(
+                    "event 25 menu",
+                    Verdict::Seen,
+                    format!("{now:?} (was {before:?})"),
                 ),
                 _ => {}
             }
@@ -635,6 +809,30 @@ impl Tour {
                 format!("{refused:?}"),
             );
         }
+        // A hum that follows the enemy for two seconds, and a beep moved
+        // to Sora's place.
+        if let Some(voice) = self
+            .hum
+            .and_then(|hum| hum.play_at(0.6, 1.5, enemy.position))
+        {
+            let followed = voice.follow(0.6, Follow::Enemy(enemy.id));
+            let none = voice.follow(0.6, Follow::Enemy(0x7fff_fff0));
+            self.judge(
+                "sound_follow",
+                followed.is_ok() && none == Err(kh2mod::Error::Missing),
+                format!("{followed:?}, an enemy that is not there {none:?}"),
+            );
+            // (The second ask ended the following: ask again.)
+            let _ = voice.follow(0.6, Follow::Enemy(enemy.id));
+            self.later.push((tick + 120, Later::Stop { voice }));
+        }
+        if let Some(voice) = self
+            .beep
+            .and_then(|beep| beep.play_at(0.5, 1., enemy.position))
+        {
+            let moved = voice.move_to(0.5, at);
+            self.judge("sound_move", moved.is_ok(), format!("{moved:?}"));
+        }
         let want = [at[0] + 150., at[1], at[2]];
         match spawn::move_to(enemy.id, want) {
             Ok(()) => self
@@ -664,6 +862,35 @@ impl Tour {
                         format!("asked {want}, now {now:?}"),
                     );
                 }
+                Later::Magic { want, back } => {
+                    let now = save::magic_level(Magic::Fire);
+                    self.judge(
+                        "magic_level_set",
+                        now == Some(want),
+                        format!("Fire asked {want}, now {now:?}; put back to {back}"),
+                    );
+                    let _ = save::set_magic_level(Magic::Fire, back);
+                }
+                Later::MemberHp { character, want } => {
+                    let now = party::members()
+                        .and_then(|all| all.into_iter().find(|m| m.character == character))
+                        .map(|m| m.hp);
+                    // (A blow or a heal may land between the ask and the look.)
+                    self.judge(
+                        "party_set_hp",
+                        now.is_some_and(|hp| (hp - want).abs() <= 10),
+                        format!("character {character} asked {want}, now {now:?}"),
+                    );
+                }
+                Later::Prizes { before } => {
+                    let now = world::prizes();
+                    self.judge(
+                        "prize_drop",
+                        now.as_ref().is_some_and(|p| p.len() >= before + 2),
+                        format!("{before} before, now {:?}", now.map(|p| p.len())),
+                    );
+                }
+                Later::Stop { voice } => voice.stop(),
                 Later::EnemyAt { id, want } => {
                     let now = enemies::all()
                         .into_iter()
@@ -850,6 +1077,9 @@ impl Mod for Tour {
             if self.field >= 30 {
                 self.field_1_14(at);
                 self.game_hud();
+            }
+            if self.field == 45 {
+                self.state_1_14(at);
             }
             if self.field > 40 && !self.enemy_done {
                 self.with_enemy(at);

@@ -118,7 +118,7 @@ cd modding
 
 Put `examples\api-tour\out\api-tour.kh2mod` in the mods folder, turn it on, and play:
 walk into a room with enemies, lock on, cast a spell, use an item, open a chest, talk to
-someone, take a Drive form, gain a level. While it runs it changes one enemy's HP by one
+someone, take a Drive form, gain a level, open the menu, save. While it runs it changes one enemy's HP by one
 and its place a little, brings one Shadow in and takes it out again, and adds a little to
 the Drive gauge: it is a test, not a mod to keep on. For the 1.14 checks it draws a blue
 gem (its own `.glb`) turning on Sora's right and the game's skateboard on his left, puts
@@ -127,7 +127,12 @@ top right, and for about six seconds holds the field's music and plays its own h
 one of the game's tracks, then gives the field's music back. A box at the bottom of the
 screen shows a line in the game's own font running through it, a Potion's icon, four
 buttons as an Xbox pad, a PlayStation pad and any other pad show them, and a red bar, all
-cut to the box by a clip rectangle. The panel hides itself for
+cut to the box by a clip rectangle. For the game state checks it lowers Fire one level
+(or raises it) and puts it back, takes one HP from a party member, drops a big HP orb
+and a munny orb ahead of Sora, and plays a hum that follows an enemy for two seconds; it
+lists the room's people and chests in the log (walk a town for people, a room with
+chests for those). Open the camp menu, save, and talk to someone for events 23 to 25.
+The panel hides itself for
 two seconds, so the models can be seen. Its assets come from `make_assets.py` (a
 ring, a tone, a hum, a line of text, a gem and a dot font, all made from numbers).
 
