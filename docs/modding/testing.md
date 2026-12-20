@@ -6,8 +6,9 @@
    into the game's mods folder as a folder mod (`<mods>\my-mod\mod.json` +
    `mod.wasm`).
 2. Press **Shift+R** in the game (the title, the world map or the field): the mods
-   folder is read again and the code mods start again from the new build. A restart
-   is needed only when the notice says so.
+   folder is read again, the running code mods end (their `kh2_stop` runs) and every
+   enabled one starts again from the new build in a new sandbox, so a mod's own state
+   starts over. A restart is needed only when the notice says so.
 3. Open **MODS** on the title screen, select your mod and read its lines.
 4. Play, watch the log.
 
@@ -19,8 +20,10 @@
 | License / Source | As written in `mod.json` (shown for players; never checked). |
 | It may ... | The `permissions` you listed, in words. |
 | Limits: ... | Shown only when you raised them. |
-| Needs ...: the game asks for it when it starts | A `needs` file the player has not been asked for yet. |
-| Needs ...: skipped | The player skipped it when asked (Settings changes it). |
+| Needs ...: `<file name>` | A `needs` file that was found or chosen. |
+| Needs ...: the game asks for it when it starts | A `needs` file not found by its `"find"` and not asked for yet: the launcher asks at the next start (Locate or Skip). |
+| Needs ...: skipped | The player skipped it when asked (the launcher's Settings changes it: hold Shift as the game starts). |
+| It was made for host API 1.N, newer than this game's ... | A warning: the mod runs while the game has every function it uses. |
 | Runs from the next start | On, and will start at the next start. |
 | Starting... | Compiling, or in `kh2_init`. |
 | Running (0.4 ms a tick) | Running; the mean time of its last 60 ticks. |
@@ -31,22 +34,39 @@
 
 | Message | Fix |
 | --- | --- |
-| `"api" must say which host API ...` | Add `"api": 1`. |
-| `made for host API 2; this game has API 1` | The mod needs a newer game. |
+| `"api" must say which host API the mod was made for (this game has 1.13; write "api": "1.13").` | `mod.json` has no `"api"`. Add it: the minor version of the newest function the mod uses (`1` for a mod that uses only 1.0's). The numbers in these messages are the game's own host API. |
+| `"api" is ...; it must be a host API version like "1.13" or 1.` | `"api"` is not a version. Write `1` or text such as `"1.12"`. |
+| `"api" 0.N is not a host API version (this game has 1.13).` | There is no version 0. |
+| `"api" is best written as text, "1.1" (a number like 1.10 reads as 1.1).` | A warning: write `"1.10"` in quotes. |
+| `This mod needs a newer Kingdom Hearts II Re:Written: it was made for host API 2.0, and this build has 1.13. Update the game.` | The mod is for a newer major version than the game's. |
+| `This mod was made for host API 1.N, which this build no longer has (it has 2.M). Ask its author for a version built with the newer SDK.` | The mod is for an older major version than the game's (none exists yet: every game so far has major version 1). Rebuild it with the current SDK. |
+| `Its code was built with the SDK for host API 2.0. ...` | The same two, found in the module itself (`kh2_api`, which `export_mod!` adds) instead of `mod.json`. |
+| `It was made for host API 1.20, newer than this game's 1.13: it runs while every function it uses is here (updating the game is best).` | A warning, not a refusal. |
 | `Its code "mod.wasm" is not in the mod.` | The file named by `"code"` is missing; `pack.ps1` copies it. |
+| `"code" must name the mod's .wasm file.` | `"code"` is empty or not text. |
+| `Its code is not valid WebAssembly: ...` | The file is not a module (a wrong file, or cut short). |
 | `It imports "wasi_snapshot_preview1...."` / `"env...."` | Built for the wrong target, or a crate wants the OS. Build for `wasm32-unknown-unknown` (the kit does); drop crates that need files, threads or the clock. |
 | `... it called "__wbindgen_placeholder__...." (wasm-bindgen)` | A crate that links wasm-bindgen (Bevy does on wasm32) called into JavaScript. Such imports are accepted so these crates load, but they only trap: keep the code path that calls them out of the mod. |
 | `It uses "camera_set_look" of the "camera" group, which its mod.json "permissions" does not list.` | Add the group to `"permissions"`. |
-| `It uses "x", which host API 1 does not have.` | A function from a newer SDK, or a typo in your own bindings. |
-| `It has no "kh2_tick" function` | Forgot `export_mod!(YourType);`. |
-| `kh2_init said it cannot run (code 1)` | Your `init` returned `Err`; its text is in the log. |
-| `kh2_tick at tick N: it ran past its time` | One tick took longer than `limits.tick_ms` (16 ms) and the 250 ms more a late tick is given once (no more than 3 times in 600 ticks): an endless loop, or too much work. Move setup to `init`, spread work over ticks, or raise `tick_ms` (up to 50). `ran past its time at tick N ... given more this once` is a warning: the tick finished. |
+| `It uses the host function "x" (and 2 more: y, z), which this game's host API 1.13 does not have. The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the name is misspelt.` | A function from a newer SDK than the game, or a typo in your own bindings. Every missing function is named at once. |
+| `It uses the host function "x" as <its arguments and result>, but this game's host API 1.13 has it as <the game's>. Rebuild the mod with the SDK for host API 1.13.` | Your own `extern` declaration of a host function has other arguments or another result than the game's. |
+| `It has "settings" pages, so its "permissions" must list "settings".` | Add the group. |
+| `It has a "title_entry", whose menu takes the title's input, so its "permissions" must list "input".` | Add the group. |
+| `"permissions" has "x", which is not a group of this game; it was left out.` | A warning: a typo, or a group of a newer game. |
+| `It exports no "memory".` | The module was not built as the kit builds it (a `cdylib` for `wasm32-unknown-unknown`). |
+| `It has no "kh2_tick" function (taking and returning nothing).` | Forgot `export_mod!(YourType);`. |
+| `Its kh2_init said it cannot run (code 1).` | Your `init` returned `Err`; its text is in the log. |
+| `kh2_init: it ran past its time` | `init` took longer than `limits.init_s` (60 s; up to 300). |
+| `kh2_tick at tick N: it ran past its time` | One tick took longer than `limits.tick_ms` (16 ms) and the 250 ms more a late tick is given once (only while fewer than 3 of the mod's last 600 ticks needed it): an endless loop, or too much work. Move setup to `init`, spread work over ticks, ask for one long tick with `tick_budget`, or raise `tick_ms` (up to 50). `Code mod "..." ran past its time at tick N (... ms); it was given more this once.` is a warning: the tick finished. |
+| `... the text is not UTF-8` | Bytes that are not text were given as a name or a message (only when calling `kh2mod::sys` yourself). |
 | `... it stopped itself (a panic or abort in the mod)` | A Rust panic. The log has `panic: <message> at <file>:<line>` just before. |
 | `... outside the mod's memory` | A raw pointer bug (only when calling `kh2mod::sys` yourself). |
 | `... memory ... grow` / `unreachable` after an allocation | Out of memory: past `limits.memory_mb` (256). Raise it, or use less. |
 
 A mod turned off releases everything it held: Sora's control, the camera, the pose, the
-hidden HUD. Its HUD disappears. The rest of the game and the other mods go on.
+hidden HUD, the deck's Party row, the title, the debug menu's lock if it set it, and the
+other players and the duel if it was the one showing them. Its HUD disappears. Its
+`kh2_stop` is not called. The rest of the game and the other mods go on.
 
 ## The log
 
@@ -60,7 +80,9 @@ Code mod "My Mod" turned off: kh2_tick at tick 5120: it stopped itself (a panic 
 
 Where the log is: the console window when the game is started from a terminal
 (`KH2RW.exe` writes to standard error), or the launcher's log file next to its other
-files. Use `log::info`, `log::warn`, `kh2mod::info!` freely: 200 lines a second at most.
+files. Use `log::info`, `log::warn`, `kh2mod::info!` freely: 200 lines a second of
+ticks at most (60 ticks; the whole of `init` counts as one), each cut to 1000
+characters; past that the log says `(more lines this second left out)` once.
 
 ## Testing without the game
 

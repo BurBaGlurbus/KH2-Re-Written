@@ -20,8 +20,12 @@ up to modders and the sites they post on.
 
 ## Checklist before you post
 
-- [ ] `mod.json`: `name`, `author`, `version`, `description`, `api: 1`, `license`,
-      `source`, and only the `permissions` the mod uses.
+- [ ] `mod.json`: `name`, `author`, `version`, `description`, `license`, `source`, only
+      the `permissions` the mod uses, and `"api"`: the minor version of the newest host
+      function the mod uses, as text (`"1.12"`), or `1` when it uses only what 1.0 had.
+      The compatibility check
+      (`cargo run -p main --example mod_compat_check --locked -- <your mod>`, from the
+      game's repository) names any function newer than the `"api"` you wrote.
 - [ ] A `logo.png` (square, 256 × 256 is plenty).
 - [ ] The source is public at the `source` address, with a `LICENSE` file and a README
       that says how to build it (the kit's `pack.ps1`).
@@ -53,7 +57,9 @@ On each site, give:
   (the Mods screen shows them the same way),
 - if it has `needs`: which file the player must supply, that it must be their own
   legally obtained copy, and that the mod never shares it,
-- the game version it was made with (host API 1).
+- the host API version it needs (its `mod.json` `"api"`, e.g. "host API 1.12"), so
+  players with an older game know to update. The game says its own version in the same
+  words when it refuses a mod.
 
 Site notes: Nexus Mods and GameBanana both let a mod be marked free and link its
 source; put the terms' link in the description. On GitHub, attach the `.kh2mod` to a

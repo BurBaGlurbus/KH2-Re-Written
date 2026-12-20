@@ -14,12 +14,16 @@ screen's **MODS** screen. A code mod can carry replacement `files/` too.
 ## Code mods
 
 A code mod is a small program compiled to WebAssembly (`mod.wasm`) that the game runs
-in a sandbox, 60 times a second, while the field runs. It reads the pad, Sora, the
+in a sandbox, 60 times a second: on every screen for a mod made for host API 1.3 or
+later, and while the field is up for an older one. It reads the pad, Sora, the
 camera, the room's collision, the room's enemies and the game's events, and it can lock
 and move Sora, pose him, take the camera, strike enemies, draw its own HUD, show the
 game's models and its own meshes in the world, play its own sound and give the player
-settings pages in the camp menu. It cannot touch
-your files, the network or other programs: it only has what the game hands it.
+settings pages in the camp menu. With the permissions for them it can also change the
+save's progress, bring in enemies, decide who is in the party, put a row on the title
+screen, and show other players' Soras from packets sent between games on the player's
+own network. It cannot touch your files, the internet or other programs: it only has
+what the game hands it, and the Mods screen lists what each mod may do.
 
 **Every code mod must be open source and free.** Read the [terms](MOD-TERMS.md) before
 you publish one.
@@ -28,7 +32,7 @@ you publish one.
 | --- | --- |
 | [tutorial.md](tutorial.md) | Your first code mod, from installing Rust to the `.kh2mod` |
 | [api-reference.md](api-reference.md) | Every function, its arguments, units and limits |
-| [cookbook.md](cookbook.md) | Recipes: a meter, a key toggle, a custom camera, holding Sora, reading a disc image, ... |
+| [cookbook.md](cookbook.md) | Recipes: a meter, a key toggle, a custom camera, holding Sora, reading a disc image, the party, a title row, packets on the LAN, other players, ... |
 | [testing.md](testing.md) | Running, logging, reading why a mod was turned off |
 | [publishing.md](publishing.md) | Packing, the terms, where to post |
 | [MOD-TERMS.md](MOD-TERMS.md) | The rules: open source, always free, no game files |

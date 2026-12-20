@@ -33,16 +33,25 @@ template, two working examples and the build steps.
    open-source license, the mod is free, and it never contains files from any game. A
    mod that needs another game reads the player's own copy through `"needs"`.
 3. Target `wasm32-unknown-unknown` with the kit's workspace (`modding/`); no WASI, no
-   threads, no files, no clock, no network inside a mod. Pure-Rust crates that do not
-   need the operating system are fine.
+   threads, no files, no clock and no sockets of the operating system inside a mod (a
+   crate that opens one fails). The only network is the host API's `net` group: UDP
+   over IPv4 to and from the player's own network (LAN), never the internet. Pure-Rust
+   crates that do not need the operating system are fine.
 4. List in `mod.json` `"permissions"` every group whose functions the mod calls, and no
    others; the game refuses a module that imports a function of an unlisted group.
 5. Keep `tick` under the time limit (16 ms by default): heavy work goes in `init`.
 6. Draw the HUD every tick (each tick's list replaces the last). Sticky requests
-   (control lock, blocked buttons, hidden HUD, camera, pose) hold until changed.
+   (control lock, blocked buttons, hidden HUD, hidden weapon, held mouse, camera, pose,
+   `party_manage`, the deck's Party row, the debug menu's lock, a duel) hold until
+   changed.
 7. Units: field units with Y up (Sora about 171 tall), yaw radians with forward
    `(sin yaw, 0, cos yaw)`, column-major 4x4 matrices, HUD canvas 1280 x 720 y down,
    60 ticks a second, 48 kHz sound.
+8. Write `"api"` in `mod.json` as the minor version of the newest host function the mod
+   uses, as text (`"1.12"`); the reference marks each function added after 1.0. `1`
+   (which is 1.0) is right only for a mod that uses nothing newer. From `"1.3"` the mod
+   is ticked on every screen, so check `Screen::now()` or `Field::now().running()`
+   before using Sora, the camera or the room.
 
 ## How to deliver a mod
 
@@ -51,11 +60,13 @@ template, two working examples and the build steps.
    `src/lib.rs`), and add `"mods/<name>"` to `modding/Cargo.toml` members.
 2. Write `src/lib.rs`: one type implementing `kh2mod::Mod` and `export_mod!(Type);`.
 3. Fill `mod.json`: name, author, version, description, `"code": "mod.wasm"`,
-   `"api": 1`, `license`, `source`, `permissions`, and `needs`/`limits` if used.
+   `"api"` (rule 8), `license`, `source`, `permissions`, and `needs`/`limits`/
+   `settings`/`title_entry` if used.
 4. Build and pack: `.\\pack.ps1 mods\\<name>` (Windows) or `./pack.sh mods/<name>`;
    with `-Install <mods folder>` it is copied into the game as a folder mod.
-5. Tell the person how to test it (restart the game; the MODS screen shows its status)
-   and remind them of the terms before they publish.
+5. Tell the person how to test it (Shift+R in the game reads the mods again, or restart
+   it; the MODS screen shows its status) and remind them of the terms before they
+   publish.
 
 """
 

@@ -1,7 +1,8 @@
 # Code mods: design
 
-Status: design for host API v1, written with task T1064. What is built and what is
-not is listed at the end; the [API reference](api-reference.md) is the contract.
+Status: design for host API v1, written with task T1064 and kept up with each minor
+version since. What is not built is listed at the end; the
+[API reference](api-reference.md) is the contract.
 
 ## The three ways to mod
 
@@ -63,55 +64,82 @@ those crates load and a mod that actually calls one is turned off.
 | Field | Needed | Meaning |
 | --- | --- | --- |
 | `code` | for a code mod | Path inside the mod of the WebAssembly module. |
-| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"`. This game offers 1.5. A mod with another major version is not run, nor one that uses a function the game lacks (the Mods screen says so); see [compatibility.md](compatibility.md) for the rules. |
+| `api` | yes, with `code` | The host API version the mod was built for: `1` (the same as `"1.0"`) or `"MAJOR.MINOR"` as text, the minor being that of the newest function the mod uses (`"1.12"` for a mod that uses `sound_voice`; the reference marks each function's version). The game's own version is `HOST_API` in `source/code_mods/src/spec.rs`, and its messages name it. A mod with another major version is not run, nor one that uses a function the game lacks (the Mods screen says so). From `"1.3"` the mod is ticked on every screen, not only the field. See [compatibility.md](compatibility.md) for the rules. |
 | `license` | no (a rule of the [terms](MOD-TERMS.md), not checked) | SPDX id of the mod's open-source license, e.g. `MIT`, `Apache-2.0`, `GPL-3.0-only`. Shown on the Mods screen. |
 | `source` | no (a rule of the terms, not checked) | Where the mod's source code is published. Shown on the Mods screen. |
 | `permissions` | yes, with `code` | The host API groups the mod uses. Shown on the Mods screen. A module that imports a function of a group it does not list is not run, with the group named. |
-| `needs` | no | Files the player supplies (another game's disc image, say). The launcher asks for each as the game starts (Locate or Skip, before the code mods start; Settings changes it later) and hands it to the mod read-only. |
+| `needs` | no | Files the player supplies (another game's disc image, say), handed to the mod read-only. The game finds each by itself where a `find` says to look, and otherwise the launcher asks for it as the game starts ([below](#how-a-needed-file-is-chosen)). |
 | `limits` | no | Raises the default limits, up to the ceilings below. Shown on the Mods screen. |
-| `title_entry` | no (host API 1.5) | A row of the mod's own on the sandbox title screen, after LOAD, with this label (up to 40 characters, spelled with the title's row letters); needs the `input` permission. Choosing it sends the mod event 12 and hands it the title until `title_release`. See [api-reference.md](api-reference.md#title_release--15). |
+| `title_entry` | no (host API 1.5) | A row of the mod's own on the game's title screen, after LOAD, with this label, spelled with the title's own row letters: at most 14 characters of A to Y without F and J, and spaces (lower case reads as capitals); any other label shows no row, with a line in the log. Needs the `input` permission. Choosing it sends the mod event 12 and hands it the title until `title_release`. The row is on the title the launcher starts; once New Game has started the story, that run's title has none. The first mod in the Mods screen's order that is on and has a `title_entry` gets it. See [api-reference.md](api-reference.md#title_release--15). |
 | `settings` | no (host API 1.1) | The mod's settings pages, shown as rows of the camp menu's Abilities screen; needs the `settings` permission. The schema is in [api-reference.md](api-reference.md#settings-settings--11). |
 
 The owner's choice (2026-11-27): a missing `license` or `source` does not stop a mod
 loading and shows no warning. The open-source and free rule lives in the
 [terms](MOD-TERMS.md), the SDK README, the template and the publishing guide.
 
-`needs` entries: `id` (letters, digits, `-`, `_`; what the mod asks for), `title` (what
-the Mods screen shows), `kind` (`file` or `folder`), `why` (one line). The player picks
-the file with the Mods screen's **Choose file** row; the choice is kept in `mods.json`.
-The mod reads it by offset and length; it never learns the path.
+`needs` entries: `id` (letters, digits, `-`, `_`, up to 40; what the mod asks for),
+`title` (what the launcher and the Mods screen show), `kind` (`file` or `folder`), `why`
+(one line) and an optional `find`. The mod reads the file by offset and length; it never
+learns the path. A mod with `needs` has the `needs` permission whether or not it lists it.
 
-An optional `find` (`steam_app`, `path`, `has`) says where the game may find it by
-itself: the game looks for the Steam app's install in every Steam library (Steam's
-registry entries, the default folders and each library `libraryfolders.vdf` lists; for
-app 2552430 the game's own folder first) and takes `path` inside it when every file of
-`has` is there. It does so as it starts, on Shift+R, and when the mod's title row is
-chosen; only when nothing is found does it ask. A title row whose mod still misses a
-file opens File Explorer's picker before the mod's menu; the app's folder chosen in
-place of `path` is taken as `path`. A game older than this hint ignores it and asks.
+### How a needed file is chosen
+
+1. **Found by the game.** An optional `find` (`steam_app`, `path`, `has`) says where the
+   game may find the file or folder by itself: it looks for the Steam app's install in
+   every Steam library (Steam's registry entries, the default folders and each library
+   `libraryfolders.vdf` lists; for app 2552430, the collection, the game's own folder
+   first) and takes `path` inside it when every file of `has` is there. It looks as it
+   starts, on Shift+R, and when the mod's title row is chosen. A game older than this
+   hint ignores it and asks.
+2. **Asked for as the game starts.** For each need of an enabled code mod that was not
+   found, chosen or skipped, the launcher asks once, before the code mods start:
+   **Locate** or **Skip**. Locate opens File Explorer's picker on Windows; on Linux and
+   Android the launcher browses in its own window. The app's folder chosen in place of
+   `path` is taken as `path`.
+3. **Changed later** in the launcher's Settings (hold Shift as the game starts; a
+   phone's launcher opens on it), which has a row for each need.
+4. **From a title row.** Choosing a mod's title row when one of its files is still
+   missing opens File Explorer's picker before the mod's menu (Windows only); the choice
+   reaches the running mod at once.
+
+The Mods screen shows each need's state (the chosen file's name, "skipped", or that the
+game asks for it when it starts) and chooses nothing itself: turning on a mod whose files
+were not asked for yet offers a restart, and so does Shift+R. A mod started without a
+file gets `-4` from `need_size` and `need_read` until it is chosen. The choices are kept
+in `mods.json` in the game's data folder (`"needs": { "<mod>": { "<id>": "<path>" } }`),
+which can also be written by hand.
 
 ## Permission groups
 
 | Group | Functions |
 | --- | --- |
-| (always) | `api_version`, `log`, `tick_count`, `field_state`, `event_next`, `random_seed`, `tick_budget` |
-| `input` | keys, pad buttons and sticks, named bindings |
-| `player` | read Sora's position, facing, speed, HP, MP, action, bones, level |
-| `control` | lock Sora's control, block game buttons, set his position, facing and bone pose, set HP and MP |
+| (always, "core") | `api_version`, `log`, `tick_count`, `field_state`, `screen` (1.3), `event_next`, `random_seed`, `tick_budget`, and the game's item names: `item_name`, `item_find`, `item_kind` (1.3) |
+| `input` | keys, mouse buttons, motion, pointer and wheel, pad buttons and sticks, named bindings; `title_release` (1.5) |
+| `player` | read Sora's position, facing, speed, HP, MP, action, bones, level, the Keyblade in his hand |
+| `control` | lock Sora's control, block game buttons, hide his weapon, set his position, facing and bone pose, set HP and MP; the mod's own command in the deck's Party row (`deck_party`, 1.10) |
 | `camera` | read and override the camera |
 | `hud` | textures, textured quads and triangles, text, hiding the game's HUD |
-| `sound` | sound clips and a streamed output |
-| `world` | the area's id, its collision triangles and ray casts |
-| `enemies` | the room's enemies: position, HP, kind |
+| `sound` | sound clips, sound files (1.3), a streamed output, the game's own sounds by name (1.3) and by id, and Sora's voice lines (1.12) |
+| `world` | the area's id and name, its collision triangles and ray casts; a world's number by its name (`world_find`, 1.8) |
+| `enemies` | the room's enemies: position, HP, name |
 | `needs` | read the files the player chose |
 | `cache` | the mod's private cache folder |
 | `attack` | attack spheres that strike enemies as Sora's own hits (one hit per key) |
-| `models` | draw the game's own `obj/` models in the field, read their bounds; make and draw meshes of the mod's own (1.2) |
+| `models` | draw the game's own `obj/` models in the field, read their bounds, play their motions (1.3), pose them (1.6) and read a motion's bones (1.12); make and draw meshes of the mod's own (1.2) |
 | `settings` | read the values of its own settings pages (`mod.json` `"settings"`), which the player changes in the camp menu's Abilities screen (1.1) |
+| `save` | read and change the game's progress: munny, items, ability slots, the Drive gauge and story flags (1.3). The Mods screen warns about it |
+| `spawn` | bring the game's own enemies into the room, as fighters or as practice dummies (1.3, 1.8) |
 | `party` | read the party beside Sora and decide who stands in the field (1.4) |
-| `net` | UDP packets to and from games on the player's own network only; never the internet (1.6) |
-| `session` | start from the title, travel where another player went, lock the debug menu (1.6) |
-| `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7) |
+| `net` | UDP packets to and from games on the player's own network only; never the internet (1.6). The Mods screen warns about it |
+| `session` | start from the title, travel to an area or the world map, lock the debug menu, read the entrance the field came in by (1.6, 1.7) |
+| `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7), and duel them (1.9) |
+
+The Mods screen shows each listed group in words ("It may read the keyboard and
+controller, ..."). A few functions sit in a group their name does not suggest, and stay
+there within major version 1: `title_release` is `input` and `title_continue` is
+`session`; `area_id` is `world` and `area_entrance` is `session`; `enemy_get` is
+`enemies` and `enemy_spawn` is `spawn`; `deck_party` is `control`; `player_state` is
+`players`.
 
 ## Runtime choice: Wasmtime
 
@@ -158,7 +186,7 @@ results). A 60 FPS frame is 16.7 ms.
 | Cache folder (`cache_mb`) | 512 MiB | 8192 MiB |
 | Module size | 64 MiB | — |
 | HUD draws per tick | 20,000 vertices, 64 textures of up to 2048×2048 | — |
-| Log lines | 200 per second, 1000 characters each | — |
+| Log lines | 200 per second of ticks, 1000 characters each | — |
 
 A mod that traps (a crash, a Rust panic, an out-of-bounds access), runs past its time,
 or goes past its memory is **turned off for the session**: it gets no more calls, its
@@ -176,33 +204,71 @@ An endless loop still stops on its first tick. [rewrite design]
 2. **`kh2_init`.** Runs once on that worker thread, before the first tick, with the
    `init_s` limit. Here a mod binds keys, makes textures and sounds, and prepares data
    (reading a `needs` file, writing its cache). The game does not wait for it.
-3. **`kh2_tick`.** Once per field tick (60 a second) while the field runs, on the
-   game's thread, with the `tick_ms` limit. The mod reads the tick's snapshot and
-   events and says what it wants changed.
-4. **`kh2_stop`.** When the game closes normally, with a 100 ms limit. Not called after
-   a trap or overrun.
+3. **`kh2_tick`.** 60 times a second on the game's thread, with the `tick_ms` limit.
+   The mod reads the tick's snapshot and events and says what it wants changed. A mod
+   whose `mod.json` says `"api": "1.3"` or later is ticked on every screen (the title,
+   the world map, cutscenes, the Gummi Ship, loading; `screen` says which); a mod made
+   for an older version, `"api": 1` included, is ticked only on field ticks, menus over
+   the field included, as it always was.
+4. **`kh2_stop`.** When the game closes normally, and when Shift+R reads the mods again
+   (the running mods end and every enabled one starts afresh in a new sandbox), with a
+   100 ms limit. Not called after a trap or overrun.
 
-A mod's state lives for the whole session, across area changes; ticks pause while the
-field does not run (title, world map, movies, loading).
+A mod's state lives for the whole session, across area changes, until the game closes
+or Shift+R starts it again. Off the field a mod has input, the mouse, settings, the
+cache, needs, logging, the network and the session functions; the field's reads answer
+"nothing now", and what belongs to the field (Sora, the camera, models, attacks, the
+game's own sounds, `save`, `spawn`) is not done there. The title screen and the world
+map draw its HUD and play its sound; the other screens do neither.
 
 ## The tick
 
 Each tick, after the pad is read and before Sora moves:
 
 1. The game makes a **snapshot**: input, Sora, camera, area, enemies, events since the
-   last tick.
+   last tick. Every running mod gets every event, whatever its permissions: events are
+   part of the always-on group (a mod with no `enemies` permission still hears that an
+   enemy was defeated). Only a title row's event 12 goes to one mod alone. A mod keeps at
+   most 256 events it has not taken; the oldest go first.
 2. Each code mod's `kh2_tick` runs, in the Mods screen's order. Host functions read the
    snapshot and record **requests**.
 3. Requests are applied: control lock and blocked buttons go into this tick's input;
    position and facing are set after Sora's move (a mod has the last word); the pose,
    camera and HUD are applied to every frame until the mod changes them.
 
-Requests that hold until changed: control lock, blocked buttons, hidden HUD, camera
-override, bone pose. Requests that apply once: position, facing, HP, MP, damage, sounds.
-The HUD draw list is replaced by each tick's list.
+Requests that hold until the mod changes them (or stops): the control lock, blocked
+buttons, the hidden HUD, the hidden weapon, the held mouse, the camera override, Sora's
+bone pose, `party_manage`, and the deck's Party row (`deck_party`). Held for the whole
+game rather than one mod: the debug menu's lock (`debug_menu_allow`), this game's seat
+(`players_seat`), another player's Sora once shown (until `other_hide`) and his pose
+(`other_pose`), and a duel with its rules and speed (`duel_set`, `duel_speed`).
 
-With several code mods: locks, blocks and hiding add up; a camera, a pose or a position
-from a later mod in the list wins.
+Requests that apply once, on the tick they are made: position, facing, HP, MP, attack
+volumes, shown models and meshes, spawned enemies, changes to the save and the party,
+`title_release`, `travel` (the last ask waits until the game can go). Sounds, textures
+and meshes made are queued and taken by the game. The HUD draw list is replaced by each
+tick's list.
+
+### Several code mods at once
+
+Mods tick in the Mods screen's order.
+
+- **Add up:** control locks, blocked buttons, hidden HUD parts, the hidden weapon and the
+  held mouse (on if any mod asks), attack volumes, shown models and meshes, HUD draws
+  (a later mod draws over an earlier one), sounds.
+- **The later mod in the list wins:** the camera, Sora's pose, position, facing, HP and
+  MP.
+- **The first mod in the list wins:** the deck's Party row (`deck_party`) and the title
+  row (`title_entry`).
+- **Any mod:** `party_manage` is on while any mod asks for it.
+- **Shared by all mods, the last call wins:** `session` (`travel`, `title_continue`, the
+  debug menu's lock), `players` (the other players shown, the seat, the enemies shown)
+  and the duel. The debug menu's lock is cleared when the mod that last set it stops;
+  the other players and the duel are cleared when the mod that last changed them stops,
+  or when no running mod with the `players` permission is left. Two mods that both
+  drive other players or a duel are not meant to run together.
+- Each mod has its own textures, meshes, sounds, bindings, sockets, cache and settings;
+  there is no way for one mod to talk to another.
 
 ## Coordinates and units
 
@@ -222,23 +288,33 @@ from a later mod in the list wins.
 
 Named here so no one looks for them; each would be a later API version:
 
-- Blending a shown game model's motions or posing its bones one by one (`model_play`
-  plays one of its motions), shadows under a mod's meshes, playing the game's effects on
-  demand.
+- Blending two motions of a shown game model in the game (a mod blends the bones itself:
+  `model_motion_bones` reads a motion's bones and `model_pose` draws a pose, 1.6 and
+  1.12), and shadows under a mod's meshes.
+- Starting one of the game's own motions on Sora by name: a mod reads the motion's bones
+  (`model_motion_bones`) and poses him (`player_set_pose`); the game's own attacks,
+  Drive forms, magic and commands cannot be started by id.
+- The game's effects on demand outside a duel (`duel_effect`, 1.11, plays a system
+  effect while a duel is on).
 - Sound formats other than .wav and .ogg (`sound_load`): a mod decodes those itself
   and hands over samples.
 - Running other programs: a mod cannot start a tool (a converter, a decoder) on the
   player's PC.
 - Party members' actions and AI (the `party` group, 1.4, reads them and decides who
-  stands in the field); Drive forms, magic and
-  commands by id.
-- Menus and the camp; save files themselves (the progress in them is the `save` group,
+  stands in the field).
+- Menus and the camp, apart from a mod's own settings pages, its title row and the
+  deck's Party row; save files themselves (the progress in them is the `save` group,
   1.3).
-- Rebinding a mod's keys from a screen (bindings are fixed by the mod).
+- A screen that rebinds `bind`'s bindings: a key the player may change is a `key`
+  option of a settings page (1.3).
 - Models, meshes and control off the field, and drawing or sound in cutscenes, the
   ending and the Gummi Ship: mods are ticked there (1.3, `screen`); the title and the
   world map draw their HUD and play their sound.
-- Networking of any kind, and talking between mods: by design (burba, 2026-11-29),
-  not a gap.
-- A file picker on Linux and Android: there the `needs` path is written into
-  `mods.json` by hand (the docs say how).
+- The internet. The `net` group (1.6) is UDP over IPv4 to and from the player's own
+  network only: private ranges (10.x, 172.16 to 172.31, 192.168.x), link-local
+  (169.254.x), loopback and broadcast. A public address, a VPN's shared range
+  (100.64.0.0/10), TCP, IPv6 and names (DNS) are not reached, so a mod cannot reach a
+  server or report on the player. By design (burba), not a gap.
+- Talking between mods: by design (burba, 2026-11-29), not a gap.
+- File Explorer's picker on Linux and Android: there the launcher browses for a `needs`
+  file in its own window, and a title row does not ask.

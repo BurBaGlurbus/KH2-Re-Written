@@ -19,6 +19,19 @@ From the `modding` folder:
 The `.kh2mod` is written to `mods\my-mod\out\`. Steps from scratch:
 [docs/modding/tutorial.md](../../../docs/modding/tutorial.md).
 
+## mod.json
+
+- `"permissions"` lists the host API groups the code uses (here `input`, `player`,
+  `hud`). Add a group when you use one of its functions; the game will not run a mod
+  that uses a group it does not list.
+- `"api": 1` is right while the mod uses only what host API 1.0 had, as the template
+  does. When you use something newer, write the minor version it came in as text, for
+  example `"api": "1.12"` (the API reference marks each function's version;
+  `kh2mod::API` is the newest the SDK knows). From `"1.3"` the mod is ticked on every
+  screen, not only the field. A mod that names too low a version still runs where its
+  functions exist, but an older game then refuses it without saying the mod is newer
+  than the game.
+
 ## License
 
 Say yours here, and keep a `LICENSE` file beside this README.

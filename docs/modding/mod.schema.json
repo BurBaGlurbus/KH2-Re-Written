@@ -54,10 +54,11 @@
       ],
       "pattern": "^[0-9]+(\\.[0-9]+)?$",
       "minimum": 1,
-      "description": "The host API version the code was built for: 1 (the same as \"1.0\") or \"MAJOR.MINOR\" as text. This game offers 1.0; it runs a mod with the same major version and a minor no higher than its own (docs/modding/compatibility.md). Needed with \"code\".",
+      "description": "The host API version the code needs: 1 (the same as \"1.0\") or \"MAJOR.MINOR\" as text, the minor being that of the newest host function the mod uses (docs/modding/api-reference.md marks each). The game's own version is HOST_API in source/code_mods/src/spec.rs and is named in its messages. A game runs a mod with the same major version when it has every function the mod imports; a mod naming a newer minor runs with a warning. From \"1.3\" the mod is ticked on every screen, not only the field (docs/modding/compatibility.md). Needed with \"code\".",
       "examples": [
         1,
-        "1.0"
+        "1.3",
+        "1.12"
       ]
     },
     "license": {
@@ -78,7 +79,7 @@
     },
     "permissions": {
       "type": "array",
-      "description": "The host API groups the code uses. A module importing a function of an unlisted group is not run.",
+      "description": "The host API groups the code uses (docs/modding/code-mods-design.md, Permission groups). A module importing a function of an unlisted group is not run. A group this game does not know is left out with a warning. The Mods screen shows each in words and warns about \"save\" and \"net\".",
       "uniqueItems": true,
       "items": {
         "enum": [
@@ -99,13 +100,14 @@
           "spawn",
           "party",
           "net",
-          "session"
+          "session",
+          "players"
         ]
       }
     },
     "needs": {
       "type": "array",
-      "description": "Files the player supplies themselves (their own legally obtained copy). Chosen once on the Mods screen, read-only.",
+      "description": "Files the player supplies themselves (their own legally obtained copy), read-only. Each is found by the game where its \"find\" says, or asked for once by the launcher as the game starts (Locate or Skip) and changed later in the launcher's Settings; a title row's mod is asked when the row is chosen. The Mods screen shows which file each has. A mod with needs has the \"needs\" permission.",
       "items": {
         "type": "object",
         "required": [
@@ -195,7 +197,7 @@
     "title_entry": {
       "type": "string",
       "maxLength": 40,
-      "description": "Host API 1.5: the label of a row of the mod's own on the sandbox title screen, after LOAD. Needs the \"input\" permission. Choosing it sends event 12; the title is the mod's until it calls title_release."
+      "description": "Host API 1.5: the label of a row of the mod's own on the game's title screen (the title the launcher starts), after LOAD, spelled with the title's own letters: at most 14 characters of A to Y without F and J, and spaces (lower case reads as capitals); any other label shows no row. Needs the \"input\" permission. Choosing it sends event 12; the title is the mod's until it calls title_release. The first mod in the Mods screen's order that is on and has one gets the row."
     },
     "settings": {
       "type": "array",
@@ -306,28 +308,28 @@
       "items": {
         "type": "string"
       },
-      "description": "Mythril Studio's Share page: pictures inside the mod. Not read by the game."
+      "description": "Mythril Studio's Share page: pictures inside the mod, for the Studio and mod sites. The game does not read it (the Mods screen shows only the logo)."
     },
     "tags": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "Mythril Studio's Share page. Not read by the game."
+      "description": "Mythril Studio's Share page: words a mod site sorts by. The game does not read it."
     },
     "dependencies": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "Mythril Studio's Share page: other mods this one needs. Not read by the game."
+      "description": "Mythril Studio's Share page: other mods this one needs. The game does not read it: it neither checks that they are there nor fetches them."
     },
     "visibility": {
       "enum": [
         "public",
         "private"
       ],
-      "description": "Mythril Studio's Share page. Not read by the game."
+      "description": "Mythril Studio's Share page, for a mod site. The game does not read it: a private mod in the mods folder loads like any other."
     },
     "changelog": {
       "type": "array",
@@ -342,7 +344,7 @@
           }
         }
       },
-      "description": "Mythril Studio's change notes, newest first. Not read by the game."
+      "description": "Mythril Studio's change notes, newest first. The game does not read it (the Mods screen shows only \"version\")."
     }
   },
   "dependentRequired": {

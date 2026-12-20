@@ -7,7 +7,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.5"`) | **1.5** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.13** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -46,14 +46,29 @@ What the game does with it:
   written and what is expected.
 - **Keys the game does not know**: ignored. A mod made for a newer game whose format did
   not change, or one with notes of its own, loads. Mythril Studio keeps such keys when it
-  saves a `mod.json`. The Studio's own keys (`screenshots`, `tags`, `dependencies`,
-  `visibility`, `changelog`; `STUDIO_KEYS`) are of this kind: the game never reads them.
+  saves a `mod.json`. The Studio's own keys (below) are of this kind.
 
 Version 1 is `name`, `author`, `version`, `description`, `logo`, `enabled_by_default`, the
-code mod keys (`code`, `api`, `license`, `source`, `permissions`, `needs`, `limits`), the
+code mod keys (`code`, `api`, `license`, `source`, `permissions`, `needs`, `limits`,
+`settings`, `title_entry`), the
 `files/` layout (`files/<game path>`, `files/remastered/<game path>/<picture>`) and the
 `create/` recipes (`attacks`, `magic`, `items`, `text`, `enemies`, `characters`, tables).
 [mod.schema.json](mod.schema.json) lists every key.
+
+### Keys the game keeps but does not use
+
+Mythril Studio writes five keys for its Share page (`STUDIO_KEYS` in
+`source/data/src/mod_format.rs`). The game reads none of them: it shows nothing of them
+on the Mods screen, checks nothing and fetches nothing. They are for the Studio and for
+mod sites, and the Studio keeps them when it saves.
+
+| Key | What it holds | What the game does with it |
+| --- | --- | --- |
+| `screenshots` | Pictures inside the mod, by path | Nothing. The Mods screen shows only `logo`. |
+| `tags` | Words a mod site sorts by | Nothing. |
+| `dependencies` | Other mods this one needs, by name | Nothing: the game does not check that they are there or on, and fetches none. (An OpenKH mod's own `dependencies` in `mod.yml` are listed on the Mods screen, and not fetched.) |
+| `visibility` | `public` or `private`, for a mod site | Nothing: a private mod in the mods folder loads like any other. |
+| `changelog` | Change notes, newest first (`version`, `note`) | Nothing. The Mods screen shows only `version`. |
 
 ### When the format changes
 
@@ -74,7 +89,9 @@ For a change that does need one:
 ## Code mods: the host API version (`api`)
 
 The host API (the functions of module `kh2` a code mod imports) has a version
-`major.minor`. This game has **1.12** (1.1 added `settings_get`, `settings_text`, the
+`major.minor`. The game's own is `HOST_API` in `source/code_mods/src/spec.rs`; every
+message about a mod's version names it, and so does the log when a mod is refused. Each
+minor version only added (1.1 added `settings_get`, `settings_text`, the
 `settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`; 1.2 added
 `mesh_create`, `mesh_update`, `mesh_delete` and `mesh_show`, a mod's own meshes; 1.3's
 additions are listed in [api-reference.md](api-reference.md), each marked "1.3"; 1.4
@@ -92,12 +109,28 @@ the mod's pose); 1.11 added `duel_speed` and `duel_effect`, and in a duel every 
 of a Sora's side strikes the others too and a restarted duel counts from 0; 1.12 added
 `model_motion_ticks` and `model_motion_bones` (a model's motion by name, a slot or one of
 its event motions, as bones for `player_set_pose` and `other_pose`), `sound_game_id` and
-`sound_voice` (a game sound by id, one of Sora's battle voice lines). A mod says the version it was made for in `mod.json`:
+`sound_voice` (a game sound by id, one of Sora's battle voice lines); 1.13's additions
+are marked "1.13" in [api-reference.md](api-reference.md)). A mod says the version it was
+made for in `mod.json`:
 
 ```json
-"api": 1          // the same as "1.0"; what every code mod so far says
-"api": "1.2"      // a mod that uses something added in 1.2
+"api": 1          // the same as "1.0": a mod that uses only what 1.0 had
+"api": "1.12"     // a mod that uses something added in 1.12
 ```
+
+**Which number to write.** Write the minor version of the newest thing the mod uses: the
+[API reference](api-reference.md) marks each function, event and `mod.json` key added
+after 1.0 with its version, and `kh2mod::API` is the newest the SDK knows. `1` is right
+only for a mod that uses nothing newer than 1.0 (the template and the two examples are
+such mods). Naming too low a version does not stop a mod on this game, since the game runs
+any mod whose functions it has, but:
+
+- `mod_compat_check` (below) warns, naming each function newer than the `"api"` written;
+- a player on an older game sees no warning that the mod was made for a newer one: the
+  mod is refused only when it is linked, with the first missing function named, where
+  the right `"api"` would have said "made for host API 1.12, newer than this game's";
+- a mod that says less than `"1.3"` is ticked only on field ticks, so it never sees the
+  title screen, the world map or a loading screen, whatever functions it uses.
 
 Write a minor version as text (`"1.2"`); a number with a fraction (`1.2`) is read too, but
 `1.10` as a number is 1.1, so the game warns about it. The SDK (`modding/sdk`) has the
@@ -114,7 +147,8 @@ not run, and the Mods screen says why:
 
 - a function it uses that the game lacks (below).
 - made for a newer major version: *"This mod needs a newer Kingdom Hearts II
-  Re:Written: it was made for host API 2.0, and this build has 1.5. Update the game."*
+  Re:Written: it was made for host API 2.0, and this build has 1.13. Update the game."*
+  (the last number is the game's own)
 - made for an older major version: the mod must be rebuilt with the newer SDK.
 
 A newer minor's `mod.json` key that an older game does not know is left out with a
@@ -123,8 +157,9 @@ warning, as other unknown keys are.
 Before a module is started, every import is checked:
 
 - a function the game does not have is named: *"It uses the host function
-  "model_show" (and 2 more: ...), which this game's host API 1.0 does not have."* This is
-  never a WebAssembly link error.
+  "some_new_function" (and 2 more: ...), which this game's host API 1.13 does not have.
+  The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the
+  name is misspelt."* This is never a WebAssembly link error.
 - a function imported with other arguments or results than the game's is named, with both
   signatures written out.
 - a function of a permission group `mod.json` does not list is named, with its group.

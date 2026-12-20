@@ -56,6 +56,8 @@ Then:
 
 3. In `mods\my-mod\mod.json`, set your mod's `name`, `author`, `description`,
    `license` (an SPDX id, e.g. `MIT`) and `source` (where you will publish the code).
+   Leave `"api": 1` for now: the template uses only what host API 1.0 had. Section 6 says
+   when to raise it.
 
 The template's `src\lib.rs` is a complete mod: it shows Sora's HP while F7 is held.
 
@@ -94,10 +96,10 @@ Turn it on if it is off, leave the screen (the game offers to restart), start th
 and hold F7 in the field.
 
 After each new build, press **Shift+R** in the game: it reads the mods folder again,
-ends the running code mods and starts every enabled one again from its new `mod.wasm`
-(and `mod.json`, settings included). A notice at the bottom says what was applied. A mod
-whose files (`needs`) the game has not asked for yet still needs a restart; the notice
-says so.
+ends the running code mods (each gets its `stop`) and starts every enabled one again
+from its new `mod.wasm` (and `mod.json`, settings included), so the mod's own state
+starts over. A notice at the bottom says what was applied. A mod whose files (`needs`)
+the game has not asked for yet still needs a restart; the notice says so.
 
 ## 6. Change it
 
@@ -118,7 +120,8 @@ impl Mod for MyMod {
         Ok(MyMod { show })
     }
 
-    // 60 times a second while the field runs.
+    // 60 times a second: on field ticks (menus over the field included)
+    // with "api": 1; on every screen with "api": "1.3" or later.
     fn tick(&mut self) {
         if !Field::now().running() || !self.show.down() {
             return;
@@ -135,13 +138,30 @@ export_mod!(MyMod);
 Things to know:
 
 - **Draw every tick.** Each tick's HUD list replaces the last.
-- **Permissions.** Each SDK module says which `mod.json` permission it needs (`input`,
-  `player`, `control`, `camera`, `hud`, `sound`, `world`, `enemies`, `needs`, `cache`,
-  `attack`, `models`).
+- **Permissions.** Each SDK module says which `mod.json` permission it needs. There are
+  19: `input`, `player`, `control`, `camera`, `hud`, `sound`, `world`, `enemies`,
+  `needs`, `cache`, `attack`, `models`, `settings`, `save`, `spawn`, `party`, `net`,
+  `session` and `players` (what each allows:
+  [code-mods-design.md](code-mods-design.md#permission-groups)). Logging, the tick
+  count, the screen, events and item names need none.
   Use a function without listing its group and the game will not run the mod, and say
-  which function and group.
+  which function and group. List only what the mod uses: the Mods screen shows players
+  each group in words, and warns about `save` and `net`.
+- **The API version.** `"api"` in `mod.json` is the host API version the mod needs: the
+  minor version of the newest function it uses, as text. The
+  [API reference](api-reference.md) marks everything added after 1.0 with its version
+  ("1.3", "1.12"); a mod that calls `sound::voice` (1.12) writes `"api": "1.12"`. `1`
+  means 1.0. Write too low a number and the mod still runs on a game that has its
+  functions, but an older game refuses it only with "it uses the host function ..."
+  where it would have said the mod is newer than the game, and the compatibility check
+  warns ([compatibility.md](compatibility.md)).
+- **Every screen.** With `"api": "1.3"` or later the mod is ticked on the title screen,
+  the world map, in cutscenes and while loading too (`Screen::now()` says where); with
+  `"api": 1` only on field ticks. Off the field Sora, the camera and the room answer
+  nothing, so check `Screen::now().in_field()` or `Field::now().running()` first.
 - **Time.** A tick has 16 ms by default. Heavy setup goes in `init` (60 s).
-- **State** lives in your struct for the whole session, across areas.
+- **State** lives in your struct for the whole session, across areas, until the game
+  closes or Shift+R starts the mods again.
 - **Crashes** (a panic, an out-of-bounds access) turn the mod off for the session; the
   game goes on and the Mods screen says why. Panic messages go to the log.
 - Units: positions in field units, Y up, Sora about 171 tall; yaw in radians, forward
@@ -149,7 +169,8 @@ Things to know:
 
 Ideas to try next, each in the [cookbook](cookbook.md): a meter that drains, a key that
 toggles something, a camera of your own, freezing Sora in place, reading the room's
-floor with a ray.
+floor with a ray, a row of your own on the title screen, the party, packets between two
+games on one network.
 
 ## 7. Give it a logo, and publish
 
@@ -158,14 +179,29 @@ floor with a ray.
 - Pack it and post the `.kh2mod` with a link to the source. See
   [publishing.md](publishing.md).
 
-## Writing the path of a needed file by hand (Linux, Android)
+## A file the player supplies (`needs`)
 
-A mod that reads a file you own (a disc image) lists it in `"needs"`. The game asks for
-each one as it starts (Locate or Skip; turning such a mod on asks for a restart), and the
-launcher's Settings (hold Shift as the game starts) changes it later. Where no file
-picker opens, the launcher browses in its own window; you can also write the path into `mods.json` in the
-game's data folder (`~/.local/share/KH2FinalRewrite` on Linux,
-`Internal storage/KH2RW/KH2FinalRewrite` on Android):
+A mod that reads a file the player owns (a disc image) lists it in `"needs"`. How it is
+chosen:
+
+1. A need with a `"find"` block is looked for in the player's Steam libraries; found, it
+   is chosen without a question.
+2. Otherwise the launcher asks for it as the game starts: **Locate** or **Skip** (turning
+   such a mod on in the Mods screen offers a restart for this). Locate opens File
+   Explorer's picker on Windows; on Linux and Android the launcher browses in its own
+   window.
+3. The launcher's Settings (hold Shift as the game starts) changes it later.
+4. A mod with a title row whose file is still missing is asked for it when the row is
+   chosen (Windows).
+
+The Mods screen shows which file each need has. The full rules are in
+[code-mods-design.md](code-mods-design.md#how-a-needed-file-is-chosen).
+
+### Writing the path by hand
+
+The choices are kept in `mods.json` in the game's data folder
+(`~/.local/share/KH2FinalRewrite` on Linux, `Internal storage/KH2RW/KH2FinalRewrite` on
+Android), and can be written there:
 
 ```json
 {

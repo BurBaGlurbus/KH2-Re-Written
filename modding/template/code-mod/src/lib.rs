@@ -4,8 +4,8 @@
 //! open-source license, and give it away free: never sold, never
 //! paywalled. Post it anywhere. Never put another game's files in it.
 //!
-//! This one shows Sora's HP and the area's name while F7 is held, and logs
-//! each area he enters. Change it into yours: docs/modding/tutorial.md.
+//! This one shows Sora's HP while F7 (or Select) is held, and logs each
+//! area he enters. Change it into yours: docs/modding/tutorial.md.
 
 use kh2mod::prelude::*;
 

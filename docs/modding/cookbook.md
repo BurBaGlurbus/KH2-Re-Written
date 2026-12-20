@@ -4,6 +4,11 @@ Short recipes with the Rust SDK. Each names the `mod.json` permissions it needs.
 assume `use kh2mod::prelude::*;` and code inside `impl Mod for YourMod`. The full API is
 in [api-reference.md](api-reference.md).
 
+A recipe that says it needs `"api": "1.N"` uses something added in that version: write
+that number (or a later one) as `"api"` in `mod.json`. A recipe that says nothing works
+with `"api": 1`. With `"api": "1.3"` or later the mod is ticked on every screen, so
+guard what belongs to the field as "Do nothing in menus and loads" shows.
+
 ## A key that toggles something (`input`)
 
 ```rust
@@ -451,6 +456,293 @@ for slot in save::ability_slots().unwrap_or_default() {
 A change is taken only while the field runs; in a menu it returns `Err`, so try again a
 later tick.
 
+## Who stands beside Sora (`party`)
+
+Needs `"api": "1.4"` or later. With `party::manage(true)` the game stops changing the
+party by itself and asks the mod instead.
+
+```rust
+// in tick
+if !Field::now().running() {
+    return;
+}
+party::manage(true); // the mod decides who stands in the field; holds until changed
+for e in events::all() {
+    match e {
+        Event::AreaChanged { .. } => self.asked = false,
+        // The player chose a member in the deck's Party list. The game
+        // swaps no one now: send that member out, or bring him back.
+        Event::PartyCommand { character } => {
+            let out = party::members()
+                .and_then(|all| all.into_iter().find(|m| m.character == character))
+                .is_some_and(|m| m.out);
+            let _ = party::out(character, !out);
+        }
+        Event::PartyJoined { character, .. } => {
+            kh2mod::info!("character {character} joined");
+        }
+        _ => {}
+    }
+}
+// The place's guest (Mulan in the Land of Dragons) as a third member.
+if !self.asked
+    && let Some(members) = party::members()
+    && let Some(guest) = party::place(party::kind::GUEST)
+    && let Some(who) = party::object_character(guest)
+    && !members.iter().any(|m| m.character == who)
+{
+    self.asked = party::join(guest).is_ok();
+}
+```
+
+Changes are asked for now and done on the field's next ticks; `Event::PartyJoined` and
+`Event::PartyRemoved` say when. At most three members stand beside Sora (`party::MAX`).
+`party::manage(false)` gives the party back to the game at once (a third member leaves).
+
+## A row of your own on the title screen (`input`, `hud`, `session`)
+
+`mod.json` names the row; the label is spelled with the title's own letters (at most 14
+of A to Y without F and J, and spaces):
+
+```json
+"api": "1.6",
+"title_entry": "MY MOD",
+"permissions": ["input", "hud", "session"]
+```
+
+```rust
+// in tick
+let mut chosen = false;
+for e in events::all() {
+    if let Event::TitleEntry = e {
+        chosen = true; // from now on the title takes no input: it is the mod's
+    }
+}
+if chosen {
+    self.open = true;
+}
+if self.open {
+    hud::rect(380., 250., 520., 150., Color(0, 0, 0, 200));
+    hud::text(410., 280., 28., Color::WHITE, "My Mod");
+    hud::text(410., 330., 20., Color::WHITE, "Enter: play    Backspace: back");
+    if chosen {
+        // The press that chose the row is not one for this menu.
+    } else if input::key_pressed(Key::Enter) {
+        // As the title's own Continue: on to the world map. The title is
+        // given back by itself.
+        self.open = session::title_continue().is_err();
+    } else if input::key_pressed(Key::Backspace) {
+        kh2mod::title::release();
+        self.open = false;
+    }
+}
+```
+
+The row is on the title the launcher starts, after LOAD. Choosing it sends
+`Event::TitleEntry` to this mod only; until `title::release()` (or `title_continue`) the
+title ignores its own input, and the mod draws its own screen there. Only the first mod
+in the Mods screen's order with a `title_entry` gets a row. A mod with `"api"` below
+`"1.3"` is not ticked on the title at all, so it would never see the event.
+
+## Your own command in the deck's Party row (`control`)
+
+Needs `"api": "1.10"`. The second command deck's Party row shows the mod's label and
+opens the mod's list, drawn and sounded as the game's own:
+
+```rust
+// in tick
+if !self.deck_set {
+    self.deck_set = kh2mod::deck::replace_party("Cheer", &["Wave", "Jump", "Bow"]).is_ok();
+}
+for e in events::all() {
+    if let Event::DeckRow { row } = e {
+        kh2mod::info!("the player chose row {row}"); // 0 Wave, 1 Jump, 2 Bow
+    }
+}
+```
+
+The game does nothing with the chosen row but tell the mod. `kh2mod::deck::restore_party()`
+gives the game its Party row back; so does the mod stopping. A label or row is at most
+40 bytes, a list at most 128 rows. When two mods ask, the first in the Mods screen's
+order has the row.
+
+## Go to another room, world or the world map (`world`, `session`, `input`, `hud`)
+
+Needs `"api": "1.8"` (`world::find`; `session::travel` alone is 1.6).
+
+```rust
+// in init
+let go = Binding::new("Go to town", Some(Key::F6), None).ok_or("no binding")?;
+let back = Binding::new("World map", Some(Key::F7), None).ok_or("no binding")?;
+// in tick
+if self.go.pressed()
+    && let Some(tt) = world::find("tt")
+{
+    // Twilight Town's area 7 (tt07), by entrance 0.
+    if let Err(e) = session::travel(tt, 7, 0) {
+        log::warn(&format!("cannot go there: {e:?}"));
+    }
+}
+if self.back.pressed() {
+    let _ = session::travel_world_map();
+}
+if let Some((world, area, entrance)) = session::place() {
+    let here = format!("world {world}, area {area}, came in by {entrance}");
+    hud::text(40., 40., 18., Color::WHITE, &here);
+}
+```
+
+`world::find` takes a world's two-letter file code (`"tt"`, `"hb"`, `"he"`) or a made
+world's own name. A made world's number can change from one start to the next, so look
+it up each time. `travel` takes every world that exists: the game's own and every made
+one. It is taken when the game can go (no menu up, no area change under way), and the
+last ask of any mod wins. A room of the same world is reached as a warp, another world
+as through a door, and from the world map as a landing.
+
+## Packets between games on one network (`net`)
+
+Needs `"api": "1.6"`. A mod has UDP only, and only to and from addresses of the player's
+own network (LAN): a packet to anywhere else is refused, so there is no server on the
+internet to reach. The Mods screen tells the player the mod uses the network.
+
+```rust
+// in init
+let socket = net::Socket::open(PORT).map_err(|e| format!("no socket ({e:?})"))?;
+let me = kh2mod::random_seed() as u32; // tells this game's packets from the others'
+// in tick: once a second, tell every game on the network this one is here
+if kh2mod::tick().is_multiple_of(60) {
+    let mut hello = b"HI".to_vec();
+    hello.extend_from_slice(&self.me.to_le_bytes());
+    let _ = self.socket.send(net::Addr::broadcast(PORT), &hello);
+}
+// and read what came (it never waits)
+let mut buf = vec![0u8; net::PACKET];
+while let Some((len, from)) = self.socket.recv(&mut buf) {
+    let packet = &buf[..len];
+    if packet.len() == 6 && &packet[..2] == b"HI" {
+        if packet[2..] != self.me.to_le_bytes() {
+            self.peer = Some(from); // another game: send to it from now on
+        }
+        continue;
+    }
+    self.packet(packet); // the two recipes below
+}
+```
+
+`PORT` is any number from 1024 up that the mod picks (`const PORT: u16 = 47800;`);
+`self.packet` is the mod's own function for the other packets. A broadcast can come back
+to the game that sent it, which is what `me` is for. A packet is at most 8192 bytes
+(`net::PACKET`), a mod sends at most 64 a tick and holds at most 4 sockets. UDP promises
+nothing: a packet can be lost or come twice or out of order, so send what matters again.
+`net::Addr::parse("192.168.1.20", PORT)` makes an address the player typed. The sockets
+work on every screen (with `"api": "1.3"` or later the mod is ticked there), so a lobby
+can sit on the title.
+
+## Another player's Sora in the room (`players`, `net`, `world`, `hud`)
+
+Needs `"api": "1.7"`. The game gives this Sora's state as bytes; the mod sends them to
+the other game, whose mod hands them to `players::show`. With the socket, `peer` and
+receive loop of the recipe above:
+
+```rust
+// in tick: mine, to the other game, as the game gives it
+let now = kh2mod::tick();
+if let Some(peer) = self.peer
+    && let Some(state) = players::state()
+    && let Some((world, area)) = world::area()
+{
+    let mut packet = b"ST".to_vec();
+    packet.extend_from_slice(&(now as u32).to_le_bytes());
+    packet.extend_from_slice(&[world, area]);
+    packet.extend_from_slice(&state);
+    let _ = self.socket.send(peer, &packet);
+}
+```
+
+```rust
+// in the receive loop: theirs, into slot 1 while both are in one room
+if packet.len() > 8 && &packet[..2] == b"ST" {
+    let tick = u32::from_le_bytes([packet[2], packet[3], packet[4], packet[5]]);
+    let same_room = world::area() == Some((packet[6], packet[7]));
+    if same_room && players::show(1, tick, &packet[8..]).is_ok() {
+        self.heard = now;
+    }
+}
+```
+
+```rust
+// after the receive loop: nothing from him for a second, so he left the room
+if now - self.heard > 60 {
+    players::hide(1);
+}
+// A name over his head.
+if let Some(him) = players::at(1)
+    && let Some((x, y)) = him.screen
+{
+    hud::text_with(x, y - 24., 18., Color::WHITE, 0.5, hud::Face::Bold, "Player 2");
+}
+```
+
+Slots are 1 to 3; each game shows the others and moves only its own Sora. Stamp each
+state with the sender's tick and keep the stamps rising. The bytes are the game's own
+and change between game versions: send them as they are, between games of one version.
+A Sora shown stays, standing still, until `players::hide`. `players::set_seat` says
+which seat of the party this game has (each seat has its own look),
+`players::show_ship` shows the others' Gummi ships on the world map, and
+`players::enemies` / `show_enemies` let one game run the room's enemies for all.
+
+What a mod asks of `players`, the duel and `session` is the whole game's, shared by
+every mod: the last call wins. They are cleared when the mod that last changed them
+stops. Do not run two mods that show other players at once.
+
+## A duel between two players (`players`, `net`, `player`)
+
+Needs `"api": "1.9"`. With the other player's Sora shown in slot 1 on both games:
+
+```rust
+// in tick, on both games
+let Some(peer) = self.peer else { return };
+let here = players::at(1).is_some();
+if here && !self.fighting {
+    // KH Connected's rules: attacks x3, magic x1.5, no hit over 40 % of max HP.
+    self.fighting = duel::start(&[1], duel::Rules::default()).is_ok();
+} else if !here && self.fighting {
+    duel::stop(); // doors and pauses work again
+    self.fighting = false;
+}
+if !self.fighting {
+    return;
+}
+// My blows on him go to his game, which takes them on its own Sora.
+if let Some(hits) = duel::hits(1) {
+    let mut packet = b"HT".to_vec();
+    packet.extend_from_slice(&hits);
+    let _ = self.socket.send(peer, &packet);
+}
+// The mod keeps the match. Here a knock-out starts the next round.
+if player::hp() == 0 {
+    let (tally, _) = duel::tally(1);
+    kh2mod::info!("down: {} blows taken, {} landed", tally.taken, tally.landed);
+    duel::refill(); // full HP, MP and Drive gauge, and up again
+}
+```
+
+```rust
+// in the receive loop: his blows on this Sora, from his game
+if packet.len() > 2 && &packet[..2] == b"HT" {
+    let _ = duel::take(1, &packet[2..]);
+}
+```
+
+Each game judges its own Sora's blows on the others as it shows them, and sends what
+landed; the struck game takes them by its own Sora's defence and HP, with the duel's
+rules on top. The same blows are in `duel::hits` for a few ticks, so a lost packet does
+no harm (the other game takes each once). While a duel is on the room does not pause,
+no door leads out, and a knock-out is not a game over: the Sora lies down until
+`duel::refill`. The mod keeps the match itself: its rounds, its clock and who won.
+`duel::speed(0.33)` slows the field for a knock-out and `duel::effect(id, at)` plays one
+of the field's system effects (both 1.11).
+
 ## A loading step (no permission)
 
 Work that cannot be split across ticks (building a level when the player starts
@@ -485,5 +777,6 @@ The game waits for that tick, so the player sees a short pause.
 Any pure-Rust crate that builds for `wasm32-unknown-unknown` and does not need the
 operating system works (a vector maths crate, a JSON reader for settings kept in the
 cache, a picture decoder). Code that opens files, starts threads, reads the clock or
-the network fails inside the sandbox: there is none of those. C code needs a C compiler
+opens a socket of its own fails inside the sandbox: there is none of those (the only
+network is the `net` module's). C code needs a C compiler
 for WebAssembly (clang) to build at all.
