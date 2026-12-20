@@ -644,6 +644,20 @@ impl AreaSource {
                     .any(|(id, _)| minigame::start_for_mission(*id).is_some())
                     .then_some((Vec3::ZERO, 0.))
             })
+            // A room entered where its programs place no player but open
+            // with an arrival event (signal 0) that jumps on: Hollow
+            // Bastion's hb05 at [5, 0, 8], entrance 50, after Space
+            // Paranoids' event 117, whose event 401 moves Sora to the next
+            // programs. The event plays from here; Sora is not drawn
+            // before it. [U] Where the executable places him is not traced.
+            .or_else(|| {
+                state
+                    .setup
+                    .events
+                    .iter()
+                    .any(|e| e.signal == 0 && e.event.is_some() && e.jump.is_some())
+                    .then_some((Vec3::ZERO, 0.))
+            })
             .ok_or_else(|| format!("{name} has no player spawn for entrance {entrance}"))?;
         // The areas this one's exits lead to are decoded next, in the
         // background (`read_ahead`).

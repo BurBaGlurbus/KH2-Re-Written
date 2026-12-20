@@ -807,8 +807,15 @@ pub fn load(
             }
         }
     }
+    // An event's own banks can be long stream banks too (Hollow Bastion's
+    // event 417): they are read to the same limit as the ambient bed.
     for bank in bank_numbers {
-        banks.push(library.read(&format!("se/se{bank:03}.win32.scd"))?);
+        let path = format!("se/se{bank:03}.win32.scd");
+        banks.push(
+            library
+                .read_limited(&path, AMBIENT_BANK_LIMIT)
+                .map_err(|e| format!("{path}: {e}"))?,
+        );
     }
     let definition = if theater {
         THEATER_PAUSE_DEFINITION
@@ -1114,8 +1121,8 @@ pub(super) fn world_party(
     })
 }
 
-/// Largest ambient bank read whole (as `test_room::room_sound`'s
-/// SOUND_BANK_LIMIT).
+/// Largest sound bank an event reads whole, its ambient bed's or its own
+/// (as `test_room::room_sound`'s SOUND_BANK_LIMIT).
 const AMBIENT_BANK_LIMIT: u32 = 256 * 1024 * 1024;
 
 /// The ambient bed of `area` in `world`: its 12soundinfo row's bank and

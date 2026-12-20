@@ -394,6 +394,11 @@ impl AreaSource {
             .copied()
     }
 
+    /// 03system `trsr`'s row `id`, a chest's or an event gift's.
+    pub fn treasure(&self, id: u16) -> Option<data::journal_table::Treasure> {
+        self.treasures.iter().find(|t| t.id == id).copied()
+    }
+
     /// The story state the area programs come from.
     pub fn progress(&self) -> &Progress {
         &self.progress

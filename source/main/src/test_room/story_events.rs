@@ -171,7 +171,7 @@ pub fn request_treasure(row: u32) {
 /// FUN_1403a1b60 for one gift: the item into the stock (FUN_1403c3f00),
 /// the row's opened bit (save+0x23ac) and the notice ring
 /// ([`GIFT_NOTICES`]).
-fn give_gift(game: &mut Game, g: &data::journal_table::Treasure, cause: &str) {
+pub(super) fn give_gift(game: &mut Game, g: &data::journal_table::Treasure, cause: &str) {
     let tick = game.tick;
     note_gift(g.item);
     if let Some(items) = game.items.as_mut() {

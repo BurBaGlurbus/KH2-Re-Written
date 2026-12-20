@@ -110,6 +110,7 @@ struct Drive {
     defeated: bool,
     raised: bool,
     warped: bool,
+    flagged: bool,
     stuck: bool,
     /// When a mission's end was first seen.
     end_seen: Option<u64>,
@@ -137,10 +138,28 @@ pub fn defeating() -> bool {
 fn next(walk: &Walk, area: &AreaRes) -> Option<usize> {
     let progress = area.source.progress();
     let flagged = |h: &Hop| h.flag.filter(|&f| f >= 0);
+    // The first step whose flag is not set, never one before a step the
+    // drive has already passed: some flags switch each other off (Space
+    // Paranoids' TRON_IN clears TRON_OUT, steps 609 and 607), and the walk
+    // would go back to the older step for ever.
+    // A run started at `KH2RW_STORY_STEP=<n>` begins its floor at step
+    // n + 1.
+    static START: std::sync::Once = std::sync::Once::new();
+    START.call_once(|| {
+        if let Some(n) =
+            visual::env::var("KH2RW_STORY_STEP").and_then(|v| v.trim().parse::<usize>().ok())
+        {
+            FLOOR.store(n, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
+    let floor = FLOOR.load(std::sync::atomic::Ordering::Relaxed);
     let index = walk
         .hops
         .iter()
-        .position(|h| flagged(h).is_some_and(|f| !progress.test(f as u32)))?;
+        .skip(floor)
+        .position(|h| flagged(h).is_some_and(|f| !progress.test(f as u32)))?
+        + floor;
+    FLOOR.store(index, std::sync::atomic::Ordering::Relaxed);
     let from = walk.hops[..index]
         .iter()
         .rposition(|h| flagged(h).is_some())
@@ -161,6 +180,9 @@ fn next(walk: &Walk, area: &AreaRes) -> Option<usize> {
             .unwrap_or(index),
     )
 }
+
+/// The step `next` last found: the walk does not go back before it.
+static FLOOR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Steps without a flag the drive has raised: the room comes back to the
 /// same programs for the next of them (the three recaps' doors in tt27,
@@ -221,12 +243,19 @@ fn exit_to(area: &AreaRes, hop: &Hop, tried: &[u16]) -> Option<(u16, [f32; 3], f
     })
 }
 
-/// A zone point of this room that posts a signal, not yet walked into.
-fn zone(area: &AreaRes, tried: &[u16]) -> Option<(u16, [f32; 3])> {
+/// A zone point of this room that posts the step's signal, not yet walked into.
+fn zone(area: &AreaRes, tried: &[u16], signal: i32) -> Option<(u16, [f32; 3])> {
     area.current.state.objects.iter().find_map(|o| {
-        (o.point.kind == 3 && o.flags & 2 != 0 && o.flags & 1 == 0 && !tried.contains(&o.point.id))
-            .then(|| o.zones.first().map(|z| (o.point.id, z.center)))
-            .flatten()
+        // Only a zone that raises the step's own signal: another one
+        // fires a later step's event out of turn (hb10's zone 169 raised
+        // signal 0xa, event 203, before step 568's signal 9).
+        (o.point.kind == 3
+            && o.flags & 2 != 0
+            && o.flags & 1 == 0
+            && !tried.contains(&o.point.id)
+            && i64::from(o.point.header_word()) == i64::from(signal))
+        .then(|| o.zones.first().map(|z| (o.point.id, z.center)))
+        .flatten()
     })
 }
 
@@ -293,6 +322,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         HOLD.store(false, std::sync::atomic::Ordering::Relaxed);
         return;
     };
+    open_chests(game, area, &walk.hops[..index], tick);
     {
         let hop = &walk.hops[index];
         HOLD.store(
@@ -351,7 +381,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         game.event(
             serde_json::json!({"event":"story_drive","tick":tick,"step":index + 1,
             "world":here.0,"area":here.1,"to":[hop.world,hop.area],"how":how,
-            "scripted":matches!(how, "warp" | "defeat" | "raise" | "object"),"detail":detail}),
+            "scripted":matches!(how, "warp" | "defeat" | "raise" | "object" | "flag"),"detail":detail}),
         );
     };
     if (hop.world, hop.area) != here {
@@ -382,7 +412,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 drive.defeated = true;
                 DEFEAT.store(true, std::sync::atomic::Ordering::Relaxed);
                 log(game, "defeat", serde_json::json!({"after_fall":true}));
-            } else if let Some((id, [x, y, z])) = zone(area, &drive.tried) {
+            } else if let Some((id, [x, y, z])) = zone(area, &drive.tried, signal) {
                 drive.tried.push(id);
                 game.sora.player.position = on_floor(game, [x, -y, -z]);
                 log(game, "zone", serde_json::json!({"point":id}));
@@ -402,6 +432,23 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                     game,
                     "raise",
                     serde_json::json!({"signal":signal,"arg":arg.max(0)}),
+                );
+            } else if let Some(f) = hop.flag.filter(|&f| f >= 0)
+                && area.current.programs != hop.programs
+                && !drive.flagged
+            {
+                // The room runs other programs than the walk's step and its
+                // entry never comes (Port Royal's medallion hunt ended in
+                // success after three of the walk's five rooms, and the
+                // last two run [0, 21, 0], not [0, 22, 0]): the step's flag
+                // is set as its entry would set it, logged.
+                drive.flagged = true;
+                area.source.progress_mut().set(f as u32);
+                log(
+                    game,
+                    "flag",
+                    serde_json::json!({"flag":f,"programs":area.current.programs,
+                    "step_programs":hop.programs}),
                 );
             } else if !drive.stuck {
                 drive.stuck = true;
@@ -425,5 +472,40 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
             );
         }
         _ => {}
+    }
+}
+
+/// The chest rows the drive has opened (a row with no opened bit is kept
+/// here).
+static OPENED: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+
+/// [Test aid] The chests the walk opens at the steps already passed (the
+/// ones holding an item a flag check reads: a Torn Page, Atlantica's
+/// items), which the drive does not walk to: each row's item and opened
+/// bit as opening it gives them, logged as a stand-in. Without the Torn
+/// Page the 100 Acre Wood's page chapter (flag 0x2408) never opens.
+fn open_chests(game: &mut Game, area: &AreaRes, done: &[Hop], tick: u64) {
+    let mut opened = OPENED.lock().unwrap_or_else(|e| e.into_inner());
+    for (step, hop) in done.iter().enumerate() {
+        for &row in &hop.chests {
+            if opened.contains(&row) {
+                continue;
+            }
+            opened.push(row);
+            let Some(t) = area.source.treasure(row) else {
+                continue;
+            };
+            if t.opened != 0 {
+                let at = save::state::CHESTS + t.opened as usize / 8;
+                if game.save.base.u8_at(at) & 1 << (t.opened % 8) != 0 {
+                    continue;
+                }
+            }
+            super::story_events::give_gift(game, &t, "story_drive_chest");
+            game.event(serde_json::json!({"event":"story_drive","tick":tick,
+                "step":step + 1,"how":"chest","scripted":true,"row":row,"item":t.item,
+                "world":area.current.world,"area":area.current.area,
+                "to":[t.game_world,t.room]}));
+        }
     }
 }
