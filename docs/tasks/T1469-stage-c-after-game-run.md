@@ -104,3 +104,16 @@ without stand-ins. NOT RUN for an unbroken run to the end.
 - Steps without flags: tell from the room's state when each is done (mission results, event
   ends), so they count as played or stood in for.
 - Fights and minigames by play rather than stand-ins.
+
+## Stopped here (2026-12-20)
+
+The owner asked to stop. Where things stand:
+
+- The chained runs reached the walk's last step (1239). Nothing is running.
+- The unbroken run `ung8` (build with T1466-T1468) started from New Game at 06:03 local. It
+  stopped by itself at 08:52 in one process, at step 688: Timeless River tr09, event 210. The
+  cause was my private run script: it makes 10,000 numbered log folders ahead, and the room count
+  passed them ("Test room rejected: The system cannot find the file specified"). This is not a
+  game stop.
+- To resume: give the run script more log folders (or make them as rooms start), then run the
+  unbroken New Game run again. After that, the open items under Next and T1465's Uncertainty.
