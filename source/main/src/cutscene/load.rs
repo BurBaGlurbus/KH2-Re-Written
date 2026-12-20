@@ -491,7 +491,11 @@ pub(super) fn read_actor(
         });
     }
     let (index, ordinal, name_hash) = locator(library, &format!("obj/{model_name}.mdlx"))?;
-    let mut models = model_inspection::read_models(
+    // An archive with no model in it (Halloween Town's W_NM000, in event
+    // 103) is an actor with nothing to draw, as a crowd is: the event plays
+    // on without it instead of being refused. [U] Whether the executable
+    // draws anything for it is not traced.
+    let mut models = match model_inspection::read_models(
         source,
         &[ModelItem {
             index: index.into(),
@@ -499,8 +503,14 @@ pub(super) fn read_actor(
             name_hash,
         }],
         options,
-    )
-    .map_err(|e| format!("obj/{model_name}.mdlx: {e}"))?;
+    ) {
+        Ok(models) => models,
+        Err(e) if e.to_string() == "no admitted inspection models" => {
+            eprintln!("event actor obj/{model_name}.mdlx has no model; it draws nothing");
+            vec![InspectionModel::empty()]
+        }
+        Err(e) => return Err(format!("obj/{model_name}.mdlx: {e}").into()),
+    };
     let archive = library.read(&format!("obj/{model_name}.mdlx")).ok();
     let look = archive.as_deref().and_then(look_bone);
     let collision = archive.as_deref().and_then(object_collision);
