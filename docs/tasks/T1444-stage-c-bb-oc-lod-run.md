@@ -39,10 +39,11 @@ the result, its notices and the after-clear list (World Map).
   No route clear was stood in for.
 
 Per route the goal marks one world event (`DAT_1405c83f0`, route − 1, the held one while flag
-0x102b is set): route 1 the Land of Dragons (0x14), route 2 Beast's Castle (0x15), route 3
-Agrabah (0x17), route 4 Port Royal (0x1a), route 5 Olympus Coliseum (0x1b), route 6 Halloween
-Town (0x1c), route 7 Pride Lands (0x1d), route 8 Space Paranoids (0x1f), route 9 none (0x36
-when held). The rewrite never marked them, so no world opened after a clear (stop 16).
+0x102b is set). The world each opens, from the event's script (op 4, read by
+`story_census --world-events`; corrected in T1452, this list first named several wrongly): route
+1 the Land of Dragons (0x14), route 2 Beast's Castle (0x15), route 3 Halloween Town (0x17), route
+4 Agrabah (0x1a), route 5 Olympus Coliseum (0x1b), route 6 Pride Lands (0x1c), route 7 Atlantica
+(0x1d), route 8 Port Royal (0x1f), route 9 none (0x36 when held, which opens Twilight Town). The rewrite never marked them, so no world opened after a clear (stop 16).
 
 ## Steps: what did what
 
