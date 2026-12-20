@@ -93,6 +93,7 @@ use present::{
     present_widgets, refresh_clock, widget_faces,
 };
 mod setup;
+mod story_aid;
 use setup::{apply_draw_groups, apply_world_state, setup, setup_ui};
 mod world_landing;
 use world_landing::{
@@ -285,6 +286,8 @@ struct WorldMap {
     autoplay: Option<PathBuf>,
     /// Unattended runs decide the landing menu instead of cancelling it.
     autoplay_decide: bool,
+    /// [Test aid] A chained story run's way to its next world.
+    story: story_aid::StoryAid,
     /// Where the landing's field comes from (`--field`).
     field: Option<FieldHandoff>,
     /// The loaded save the Gummi result writes its record into.
@@ -722,6 +725,8 @@ fn tick(mut wm: ResMut<WorldMap>, ui: Res<UiRes>) {
                 0
             };
             ([0.; 3], advance)
+        } else if story_aid::on(&wm) {
+            ([0.; 3], story_aid::input(&mut wm))
         } else {
             let route = wm.landing.as_ref().is_some_and(|(l, ..)| l.route.is_some());
             let (mut stick, buttons) =
@@ -1686,7 +1691,7 @@ fn finish(
     let land = wm.autoplay.is_some()
         && crate::save_files::chain_test()
         && visual::env::is_set("KH2RW_WM_AUTOPLAY_LAND");
-    let jumped = wm.jump.is_some() && land
+    let jumped = (wm.jump.is_some() || wm.flight.is_some()) && land
         || (wm.jump.is_some() || wm.flight.is_some()) && wm.autoplay.is_none()
         || wm.reenter.is_some() && (wm.autoplay.is_none() || crate::save_files::chain_test());
     let done = jumped
@@ -1705,7 +1710,7 @@ fn finish(
         for line in wm.log.drain(..) {
             println!("{line}");
         }
-        if let Some((route, level, ex)) = wm.flight.filter(|_| wm.autoplay.is_none()) {
+        if let Some((route, level, ex)) = wm.flight.filter(|_| wm.autoplay.is_none() || land) {
             println!("{}", start_flight(&wm, camp.0.as_ref(), route, level, ex));
         }
         if let Some(route) = wm

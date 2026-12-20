@@ -346,11 +346,12 @@ pub fn prepare(options: WorldMapOptions) -> Result<crate::host::Part> {
     // [Test aid] A chained story run's landing (`KH2RW_WM_AUTOPLAY_LAND`
     // with `KH2RW_CHAIN=1`): the cursor starts beside the world the next
     // story step lands in, where a player would fly before landing.
-    if autoplay.is_some()
+    let story_world = (autoplay.is_some()
         && crate::save_files::chain_test()
-        && visual::env::is_set("KH2RW_WM_AUTOPLAY_LAND")
-        && let Some(world) = story_landing(&src)
-    {
+        && visual::env::is_set("KH2RW_WM_AUTOPLAY_LAND"))
+    .then(|| story_landing(&src))
+    .flatten();
+    if let Some(world) = story_world {
         eprintln!("Story landing aid: the cursor starts beside world {world} [scripted].");
         target = world_state::world_map_entry(world);
     }
@@ -588,6 +589,7 @@ pub fn prepare(options: WorldMapOptions) -> Result<crate::host::Part> {
         last_raw: 0,
         autoplay: autoplay.clone(),
         autoplay_decide: decide,
+        story: super::story_aid::StoryAid::new(story_world),
         program_areas: library
             .read("07localset.bin")
             .ok()

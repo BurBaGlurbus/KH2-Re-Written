@@ -1452,8 +1452,9 @@ fn finish(
     // script's destroyed count.
     // A destroyed ship hands back the place for its game-over list (the
     // last field, 1).
+    // (A chain test's unattended flight hands back too, as a person's.)
     if !window_closed
-        && flight.autoplay.is_none()
+        && (flight.autoplay.is_none() || crate::save_files::chain_test())
         && let Some(back) = &flight.back
     {
         let mut wm = back.clone();
