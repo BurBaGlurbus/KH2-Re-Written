@@ -122,6 +122,9 @@ pub struct Host {
     /// This tick may be given `LATE_MS` more once; and whether it was.
     late_allowed: bool,
     went_late: bool,
+    /// This mod among every mod started in the process (never 0, never
+    /// used twice): whose a shared ask is (`session`, `players`).
+    owner: u64,
 }
 
 #[cfg(feature = "runtime")]
@@ -447,6 +450,10 @@ fn prepare(
         net: net::Sockets::default(),
         late_allowed: false,
         went_late: false,
+        owner: {
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        },
     };
     let mut store = Store::new(engine, host);
     store.limiter(|h| &mut h.limits);
@@ -703,6 +710,9 @@ impl Runtime {
 
     fn tick_where(&mut self, snapshot: &Arc<Snapshot>, ticked: impl Fn(&Slot) -> bool) {
         self.poll();
+        // The mods this tick turned off: their `Host::owner`, and whether
+        // each could show other players.
+        let mut stopped: Vec<(u64, bool)> = Vec::new();
         for slot in &mut self.slots {
             if !ticked(slot) {
                 continue;
@@ -754,15 +764,30 @@ impl Runtime {
                 Err(e) => {
                     let why = format!("kh2_tick at tick {}: {}", snapshot.tick, describe(&e));
                     eprintln!("Code mod \"{}\" turned off: {why}", slot.name);
-                    // The other players it showed go with it.
-                    if run.players {
-                        players::reset();
-                        duel::reset();
-                    }
+                    stopped.push((run.store.data().owner, run.players));
                     slot.status = Status::Off(why);
                     slot.state = State::Off;
                 }
             }
+        }
+        for (owner, players) in stopped {
+            self.mod_stopped(owner, players);
+        }
+    }
+
+    /// What one mod asked of the whole game ends when it is turned off:
+    /// a debug menu it locked opens, and the other players and the duel go
+    /// when it was the last to change them or no running mod that may show
+    /// them is left. Another running mod's asks stay.
+    fn mod_stopped(&mut self, owner: u64, players: bool) {
+        session::stopped(owner);
+        let left = self
+            .slots
+            .iter()
+            .any(|s| matches!(&s.state, State::Running(r) if r.players));
+        if players && (players::owner() == owner || !left) {
+            players::reset();
+            duel::reset();
         }
     }
 

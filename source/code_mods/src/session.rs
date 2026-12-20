@@ -5,7 +5,7 @@
 //! [rewrite design: the original has no mods]
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// Where a mod asked the game to go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -19,6 +19,9 @@ pub enum Travel {
 
 static TITLE_CONTINUE: AtomicBool = AtomicBool::new(false);
 static DEBUG_MENU_LOCKED: AtomicBool = AtomicBool::new(false);
+/// The mod that locked the debug menu (its `Host::owner`; 0 none): the lock
+/// goes when that mod stops, so one that trapped does not leave it locked.
+static DEBUG_MENU_OWNER: AtomicU64 = AtomicU64::new(0);
 static TRAVEL: Mutex<Option<Travel>> = Mutex::new(None);
 /// The field's world, area and entrance (host API 1.7 `area_entrance`).
 static HERE: Mutex<Option<(u8, u8, u8)>> = Mutex::new(None);
@@ -45,9 +48,22 @@ pub fn take_title_continue() -> bool {
     TITLE_CONTINUE.swap(false, Ordering::Relaxed)
 }
 
-/// `debug_menu_allow`.
-pub fn allow_debug_menu(on: bool) {
+/// `debug_menu_allow`, from the mod `owner`: the last call of any mod
+/// wins, and a lock is its caller's.
+pub fn allow_debug_menu(owner: u64, on: bool) {
     DEBUG_MENU_LOCKED.store(!on, Ordering::Relaxed);
+    DEBUG_MENU_OWNER.store(if on { 0 } else { owner }, Ordering::Relaxed);
+}
+
+/// The mod `owner` stopped (a trap, its time, its memory): a debug menu it
+/// locked opens again. Other mods' asks stay.
+pub fn stopped(owner: u64) {
+    if DEBUG_MENU_OWNER
+        .compare_exchange(owner, 0, Ordering::Relaxed, Ordering::Relaxed)
+        .is_ok()
+    {
+        DEBUG_MENU_LOCKED.store(false, Ordering::Relaxed);
+    }
 }
 
 /// F3 opens the debug menu (no mod has locked it).
@@ -76,6 +92,7 @@ pub fn take_travel(can: impl FnOnce(&Travel) -> bool) -> Option<Travel> {
 pub fn reset() {
     TITLE_CONTINUE.store(false, Ordering::Relaxed);
     DEBUG_MENU_LOCKED.store(false, Ordering::Relaxed);
+    DEBUG_MENU_OWNER.store(0, Ordering::Relaxed);
     if let Ok(mut g) = TRAVEL.lock() {
         *g = None;
     }

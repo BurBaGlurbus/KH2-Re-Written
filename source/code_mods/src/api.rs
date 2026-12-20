@@ -672,6 +672,25 @@ fn read_str(c: &mut C<'_>, ptr: i32, len: i32, what: &str) -> Result<String> {
     }
 }
 
+/// Text of at most `most` bytes: a longer one is cut there, back to the
+/// end of a whole character, so a cut never lands inside one (a text cut
+/// by the host never traps; text that is not UTF-8 still does).
+#[cfg(feature = "runtime")]
+fn read_text(c: &mut C<'_>, ptr: i32, len: i32, most: usize, what: &str) -> Result<String> {
+    let cut = len > 0 && len as usize > most;
+    let mut bytes = read_bytes(c, ptr, len.min(most as i32), what)?;
+    if cut
+        && let Err(e) = std::str::from_utf8(&bytes)
+        && e.error_len().is_none()
+    {
+        bytes.truncate(e.valid_up_to());
+    }
+    match String::from_utf8(bytes) {
+        Ok(s) => Ok(s),
+        Err(_) => bail!("{what}: the text is not UTF-8"),
+    }
+}
+
 #[cfg(feature = "runtime")]
 fn write_bytes(c: &mut C<'_>, ptr: i32, bytes: &[u8], what: &str) -> Result<()> {
     let m = memory(c)?;
@@ -727,7 +746,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
         m,
         "log",
         |mut c: C<'_>, level: i32, ptr: i32, len: i32| -> Result<()> {
-            let text = read_str(&mut c, ptr, len.min(LOG_CHARS as i32 * 4), "log")?;
+            let text = read_text(&mut c, ptr, len, LOG_CHARS * 4, "log")?;
             c.data_mut().log(level, &text);
             Ok(())
         },
@@ -847,7 +866,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
         m,
         "bind",
         |mut c: C<'_>, ptr: i32, len: i32, key: i32, button: i32| -> Result<i32> {
-            let name = read_str(&mut c, ptr, len.min(256), "bind")?;
+            let name = read_text(&mut c, ptr, len, 256, "bind")?;
             let h = c.data_mut();
             if h.bindings.len() >= BINDINGS {
                 return Ok(ERR_LIMIT);
@@ -1294,7 +1313,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
             if ![x, y, size, align].iter().all(|v| v.is_finite()) || !(1. ..=400.).contains(&size) {
                 return Ok(ERR_ARG);
             }
-            let text: String = read_str(&mut c, ptr, len.min(TEXT_CHARS as i32 * 4), "hud_text")?
+            let text: String = read_text(&mut c, ptr, len, TEXT_CHARS * 4, "hud_text")?
                 .chars()
                 .filter(|ch| !ch.is_control())
                 .take(TEXT_CHARS)
@@ -1540,7 +1559,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
         m,
         "world_find",
         |mut c: C<'_>, ptr: i32, len: i32| -> Result<i32> {
-            let name = read_str(&mut c, ptr, len.min(64), "world_find")?;
+            let name = read_text(&mut c, ptr, len, 64, "world_find")?;
             Ok(data::worlds::index(&name).map_or(ERR_NONE, i32::from))
         },
     )?;
@@ -1633,7 +1652,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
         m,
         "need_size",
         |mut c: C<'_>, ptr: i32, len: i32| -> Result<i64> {
-            let id = read_str(&mut c, ptr, len.min(512), "need_size")?;
+            let id = read_text(&mut c, ptr, len, 512, "need_size")?;
             Ok(match c.data().need_path(&id) {
                 Ok(p) => std::fs::metadata(p)
                     .ok()
@@ -1647,7 +1666,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
         m,
         "need_read",
         |mut c: C<'_>, ptr: i32, len: i32, offset: i64, out: i32, out_len: i32| -> Result<i32> {
-            let id = read_str(&mut c, ptr, len.min(512), "need_read")?;
+            let id = read_text(&mut c, ptr, len, 512, "need_read")?;
             if offset < 0 || out_len < 0 || out_len as usize > IO_CHUNK {
                 return Ok(ERR_ARG);
             }
@@ -1690,7 +1709,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
         m,
         "cache_size",
         |mut c: C<'_>, ptr: i32, len: i32| -> Result<i64> {
-            let name = read_str(&mut c, ptr, len.min(512), "cache_size")?;
+            let name = read_text(&mut c, ptr, len, 512, "cache_size")?;
             Ok(c.data()
                 .cache
                 .size(&name)
@@ -1701,7 +1720,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
         m,
         "cache_read",
         |mut c: C<'_>, ptr: i32, len: i32, offset: i64, out: i32, out_len: i32| -> Result<i32> {
-            let name = read_str(&mut c, ptr, len.min(512), "cache_read")?;
+            let name = read_text(&mut c, ptr, len, 512, "cache_read")?;
             if offset < 0 || out_len < 0 || out_len as usize > IO_CHUNK {
                 return Ok(ERR_ARG);
             }
@@ -1719,7 +1738,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
         m,
         "cache_write",
         |mut c: C<'_>, ptr: i32, len: i32, data: i32, data_len: i32, append: i32| -> Result<i32> {
-            let name = read_str(&mut c, ptr, len.min(512), "cache_write")?;
+            let name = read_text(&mut c, ptr, len, 512, "cache_write")?;
             if data_len < 0 || data_len as usize > IO_CHUNK {
                 return Ok(ERR_ARG);
             }
@@ -1734,7 +1753,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
         m,
         "cache_delete",
         |mut c: C<'_>, ptr: i32, len: i32| -> Result<i32> {
-            let name = read_str(&mut c, ptr, len.min(512), "cache_delete")?;
+            let name = read_text(&mut c, ptr, len, 512, "cache_delete")?;
             Ok(match c.data_mut().cache.delete(&name) {
                 Ok(()) => 0,
                 Err(e) => e,
@@ -2498,7 +2517,10 @@ fn session_net(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             ) else {
                 return ERR_ARG;
             };
-            if world >= 0x20 || area == 0xff {
+            // The game's worlds and every made world there is (numbered
+            // from `GAME_COUNT` up, as `world_find` gives them). Numbers
+            // below 0x20 were always taken (1.6), so they still are.
+            if (world >= 0x20 && usize::from(world) >= data::worlds::count()) || area == 0xff {
                 return ERR_ARG;
             }
             session::ask_travel(Travel::Area {
@@ -2513,8 +2535,8 @@ fn session_net(linker: &mut Linker<Host>, m: &str) -> Result<()> {
         session::ask_travel(Travel::WorldMap);
         0
     })?;
-    linker.func_wrap(m, "debug_menu_allow", |_c: C<'_>, on: i32| {
-        session::allow_debug_menu(on != 0);
+    linker.func_wrap(m, "debug_menu_allow", |c: C<'_>, on: i32| {
+        session::allow_debug_menu(c.data().owner, on != 0);
     })?;
     Ok(())
 }
@@ -2545,6 +2567,7 @@ fn players(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             let Some(slot) = other(slot) else {
                 return Ok(ERR_ARG);
             };
+            players::touch(c.data().owner);
             if count <= 0 {
                 players::set_pose(slot, None);
                 return Ok(0);
@@ -2597,6 +2620,7 @@ fn players(linker: &mut Linker<Host>, m: &str) -> Result<()> {
                 return Ok(ERR_ARG);
             }
             let state = read_bytes(&mut c, ptr, len, "other_show")?;
+            players::touch(c.data().owner);
             players::ask(Ask::Show {
                 slot,
                 tick: tick as u32,
@@ -2605,10 +2629,11 @@ fn players(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             Ok(0)
         },
     )?;
-    linker.func_wrap(m, "other_hide", move |_c: C<'_>, slot: i32| {
+    linker.func_wrap(m, "other_hide", move |c: C<'_>, slot: i32| {
         let Some(slot) = other(slot) else {
             return ERR_ARG;
         };
+        players::touch(c.data().owner);
         players::ask(Ask::Hide { slot });
         0
     })?;
@@ -2665,6 +2690,7 @@ fn players(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             if at.iter().any(|v| !v.is_finite()) {
                 return Ok(ERR_ARG);
             }
+            players::touch(c.data().owner);
             players::ask(Ask::Ship {
                 slot,
                 tick: tick as u32,
@@ -2673,10 +2699,11 @@ fn players(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             Ok(0)
         },
     )?;
-    linker.func_wrap(m, "other_ship_hide", move |_c: C<'_>, slot: i32| {
+    linker.func_wrap(m, "other_ship_hide", move |c: C<'_>, slot: i32| {
         let Some(slot) = other(slot) else {
             return ERR_ARG;
         };
+        players::touch(c.data().owner);
         players::ask(Ask::HideShip { slot });
         0
     })?;
@@ -2702,6 +2729,7 @@ fn players(linker: &mut Linker<Host>, m: &str) -> Result<()> {
                 return Ok(ERR_ARG);
             }
             let bytes = read_bytes(&mut c, ptr, len, "enemies_show")?;
+            players::touch(c.data().owner);
             players::ask_enemies(EnemiesAsk::Show {
                 me: me as u8,
                 tick: tick as u32,
@@ -2710,14 +2738,16 @@ fn players(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             Ok(0)
         },
     )?;
-    linker.func_wrap(m, "enemies_hide", |_c: C<'_>| {
+    linker.func_wrap(m, "enemies_hide", |c: C<'_>| {
+        players::touch(c.data().owner);
         players::ask_enemies(EnemiesAsk::Hide);
         0
     })?;
-    linker.func_wrap(m, "players_seat", |_c: C<'_>, seat: i32| {
+    linker.func_wrap(m, "players_seat", |c: C<'_>, seat: i32| {
         if !(-1..SLOTS as i32).contains(&seat) {
             return ERR_ARG;
         }
+        players::touch(c.data().owner);
         players::set_seat(u8::try_from(seat).ok());
         0
     })?;
@@ -2753,11 +2783,12 @@ fn duel(
     linker.func_wrap(
         m,
         "duel_set",
-        |_c: C<'_>, mask: i32, damage: i32, magic: i32, hit_cap: i32, flags: i32| {
+        |c: C<'_>, mask: i32, damage: i32, magic: i32, hit_cap: i32, flags: i32| {
             // Slots 1 to 3 only.
             if mask & !0b1110 != 0 {
                 return ERR_ARG;
             }
+            crate::players::touch(c.data().owner);
             if mask == 0 {
                 duel::set(None);
                 return 0;
@@ -2797,6 +2828,7 @@ fn duel(
                 return Ok(ERR_ARG);
             }
             let bytes = read_bytes(&mut c, ptr, len, "duel_take")?;
+            crate::players::touch(c.data().owner);
             duel::take_in(slot, bytes);
             Ok(0)
         },
@@ -2817,22 +2849,24 @@ fn duel(
             Ok(flag(duel::settings().is_some()))
         },
     )?;
-    linker.func_wrap(m, "duel_refill", |_c: C<'_>| {
+    linker.func_wrap(m, "duel_refill", |c: C<'_>| {
+        crate::players::touch(c.data().owner);
         duel::ask_refill();
         0
     })?;
-    linker.func_wrap(m, "duel_speed", |_c: C<'_>, hundredths: i32| {
+    linker.func_wrap(m, "duel_speed", |c: C<'_>, hundredths: i32| {
         // 0 (the game's own) or 10 to 100.
         if hundredths != 0 && !(10..=100).contains(&hundredths) {
             return ERR_ARG;
         }
+        crate::players::touch(c.data().owner);
         duel::set_speed(hundredths as u16);
         0
     })?;
     linker.func_wrap(
         m,
         "duel_effect",
-        |_c: C<'_>, id: i32, x: f32, y: f32, z: f32| {
+        |c: C<'_>, id: i32, x: f32, y: f32, z: f32| {
             // The system effects the field plays (a hit's flash, a
             // level-up's sparkle): 0 to 63.
             if !(0..64).contains(&id) || ![x, y, z].iter().all(|v| v.is_finite()) {
@@ -2841,6 +2875,9 @@ fn duel(
             if duel::settings().is_none() {
                 return ERR_NONE;
             }
+            crate::players::touch(c.data().owner);
+            // At most 16 wait for the field; one past that is dropped and
+            // still answers 0 (1.11's answer, kept).
             duel::add_effect(id as u16, [x, y, z]);
             0
         },

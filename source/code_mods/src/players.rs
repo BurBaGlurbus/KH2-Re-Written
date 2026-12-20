@@ -100,6 +100,21 @@ static STATE: Mutex<State> = Mutex::new(State {
     poses: [const { None }; SLOTS],
 });
 
+/// The mod that last changed what is shown here or the duel (its
+/// `Host::owner`; 0 none). The state is one for every mod (the last call
+/// wins); when the mod that last changed it stops, it is cleared.
+static OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The mod `owner` changed the other players or the duel.
+pub fn touch(owner: u64) {
+    OWNER.store(owner, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The mod that last changed them (0: none since the last reset).
+pub fn owner() -> u64 {
+    OWNER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn with<T>(f: impl FnOnce(&mut State) -> T) -> Option<T> {
     STATE.lock().ok().map(|mut g| f(&mut g))
 }
@@ -233,6 +248,7 @@ pub fn pose(slot: u8) -> Option<Pose> {
 
 /// The mods stopped (or were reloaded).
 pub fn reset() {
+    touch(0);
     with(|s| {
         s.asks.clear();
         s.mine = None;

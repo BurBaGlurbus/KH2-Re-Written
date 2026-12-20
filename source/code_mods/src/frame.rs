@@ -354,6 +354,10 @@ pub struct Event {
     pub w: f32,
 }
 
+/// The motions read for the mods, by model name and motion name; None for
+/// a motion the model has not got.
+pub type Motions = HashMap<(String, String), Option<Arc<MotionFrames>>>;
+
 /// The tick as every code mod sees it.
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
@@ -380,7 +384,7 @@ pub struct Snapshot {
     /// `model_motion_length`, `model_motion_bones`), by model name and
     /// motion name ([`motion_name`]): its bones for each tick, or None when
     /// the model has no such motion. Not here yet: being read.
-    pub motions: Arc<HashMap<(String, String), Option<Arc<MotionFrames>>>>,
+    pub motions: Arc<Motions>,
     /// Sora's battle voice lines (`sound_voice`, host API 1.12), while a
     /// field's voice bank is loaded.
     pub voices: Option<Arc<SoraVoices>>,

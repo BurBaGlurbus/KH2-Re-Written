@@ -1659,3 +1659,112 @@ fn deck_party_rows_and_other_pose() {
     assert_eq!(r.deck_party, None);
     assert!(players::pose(3).is_none());
 }
+
+/// `travel` takes every world there is: a made world's number goes past 31
+/// when more than thirteen are made (they are numbered from 19 up, and
+/// 1.6 stopped at 31). A number no world has is still refused.
+#[test]
+fn travel_takes_a_made_world_past_31() {
+    let last = (0..14)
+        .filter_map(|k| data::worlds::register(&format!("api_test_world_{k:02}"), "Test"))
+        .max()
+        .expect("made worlds");
+    assert!(last >= 32, "fourteen made worlds reach number 32: {last}");
+    let none = data::worlds::count() + 40;
+    let wat = format!(
+        r#"(module
+      (import "kh2" "travel" (func $travel (param i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")
+        (if (i32.ne (call $travel (i32.const {none}) (i32.const 1) (i32.const 0)) (i32.const -1))
+          (then unreachable))
+        (if (call $travel (i32.const {last}) (i32.const 1) (i32.const 2))
+          (then unreachable))))"#
+    );
+    let mut rt = Runtime::start(vec![start("travel", &wat, spec(&[Group::Session], 16, 16))]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    assert_eq!(
+        session::take_travel(|_| true),
+        Some(session::Travel::Area {
+            world: last,
+            area: 1,
+            entrance: 2
+        })
+    );
+}
+
+/// A text longer than the host keeps is cut at the end of a whole
+/// character: a cut inside a multi-byte one must not turn the mod off.
+#[test]
+fn a_long_text_is_cut_at_a_whole_character() {
+    // "a" then 1500 two-byte letters: `hud_text` keeps 2000 bytes, which
+    // ends inside the thousandth letter; `world_find` keeps 64, inside the
+    // thirty-second.
+    let wat = r#"(module
+      (import "kh2" "hud_text" (func $text (param f32 f32 f32 i32 f32 i32 i32 i32) (result i32)))
+      (import "kh2" "world_find" (func $find (param i32 i32) (result i32)))
+      (import "kh2" "log" (func $log (param i32 i32 i32)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick") (local $i i32)
+        (i32.store8 (i32.const 0) (i32.const 97))
+        (loop $l
+          (i32.store16 (i32.add (i32.const 1) (i32.shl (local.get $i) (i32.const 1))) (i32.const 0xa9c3))
+          (local.set $i (i32.add (local.get $i) (i32.const 1)))
+          (br_if $l (i32.lt_u (local.get $i) (i32.const 3000))))
+        (if (call $text (f32.const 10) (f32.const 20) (f32.const 24)
+              (i32.const -1) (f32.const 0) (i32.const 0) (i32.const 0) (i32.const 3001))
+          (then unreachable))
+        (if (i32.ne (call $find (i32.const 0) (i32.const 3001)) (i32.const -2))
+          (then unreachable))
+        (call $log (i32.const 1) (i32.const 0) (i32.const 6001))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "cut",
+        wat,
+        spec(&[Group::Hud, Group::World], 16, 16),
+    )]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    let (_, r) = rt.requests().next().expect("running");
+    let frame::HudDraw::Text { text, .. } = &r.hud[0] else {
+        panic!("a text: {:?}", r.hud);
+    };
+    assert_eq!(text.chars().count(), api::TEXT_CHARS);
+    assert!(text.starts_with("a\u{e9}\u{e9}"));
+}
+
+/// A mod that locked the debug menu and then trapped leaves it open: the
+/// lock is its own, and goes when it is turned off.
+#[test]
+fn a_trapped_mod_s_debug_menu_lock_goes_with_it() {
+    let locker = r#"(module
+      (import "kh2" "debug_menu_allow" (func $allow (param i32)))
+      (memory (export "memory") 1)
+      (global $t (mut i32) (i32.const 0))
+      (func (export "kh2_tick")
+        (global.set $t (i32.add (global.get $t) (i32.const 1)))
+        (call $allow (i32.const 0))
+        (if (i32.eq (global.get $t) (i32.const 2)) (then unreachable))))"#;
+    let fine = r#"(module (memory (export "memory") 1) (func (export "kh2_tick")))"#;
+    let mut rt = Runtime::start(vec![
+        start("locker", locker, spec(&[Group::Session], 16, 16)),
+        start("fine", fine, spec(&[], 16, 16)),
+    ]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    assert!(!session::debug_menu_allowed(), "locked while it runs");
+    rt.tick(&Arc::new(Snapshot::default()));
+    assert!(matches!(rt.slots[0].status, Status::Off(_)));
+    assert!(session::debug_menu_allowed(), "open once its mod is off");
+    assert!(matches!(rt.slots[1].status, Status::Running { .. }));
+}
