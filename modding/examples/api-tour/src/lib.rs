@@ -1,0 +1,647 @@
+//! API tour: calls every host API 1.13 function and listens for every event
+//! that came with it, and says what each gave, one line a function, on the
+//! HUD and in the game's log (`tour: <function>: PASS | FAIL | SEEN | WAIT`).
+//! It is a check of the game, for mod makers and for the game's own tests.
+//!
+//! What it changes while it runs: one enemy's HP (down by one) and place
+//! (a little to the side), one enemy brought in and taken out again, the
+//! Drive gauge (one part of a bar more), and its own setting. F8 hides it.
+//!
+//! Its picture, sound and text are its own, in `assets/`, made by
+//! `make_assets.py`.
+//!
+//! Example code mod for Kingdom Hearts II Re:Written (Apache-2.0). Terms for every
+//! code mod: docs/modding/MOD-TERMS.md (open source, always free).
+
+use kh2mod::hud::{Face, Texture};
+use kh2mod::prelude::*;
+use kh2mod::sound::Sound;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    /// Not called yet, or its answer is still awaited.
+    Wait,
+    /// Called, and nothing says whether the answer is right (a pad that
+    /// may not be there, an event that came).
+    Seen,
+    Pass,
+    Fail,
+}
+
+struct Line {
+    name: &'static str,
+    verdict: Verdict,
+    text: String,
+}
+
+/// A change asked for, looked at again a few ticks later.
+enum Later {
+    EnemyHp { id: u32, want: i32 },
+    EnemyAt { id: u32, want: Vec3 },
+    Brought { since: u64 },
+    Gone { id: u32 },
+    Setting { want: i32, back: i32 },
+    Drive { want: (u8, u8) },
+}
+
+struct Tour {
+    toggle: Binding,
+    shown: bool,
+    lines: Vec<Line>,
+    ring: Option<(Texture, [u32; 2])>,
+    beep: Option<Sound>,
+    /// Ticks the field has run.
+    field: u64,
+    later: Vec<(u64, Later)>,
+    enemy_done: bool,
+    spawn_asked: bool,
+    typed: String,
+    summary_at: u64,
+}
+
+const NAMES: &[&str] = &[
+    "api_minor",
+    "game_version",
+    "asset_count",
+    "asset_name",
+    "asset_size",
+    "asset_read",
+    "asset path checks",
+    "texture_asset",
+    "texture_load",
+    "sound_asset",
+    "hud_text_size",
+    "pad_count",
+    "pad_state",
+    "pad_rumble",
+    "text_typed",
+    "field_state bit 4",
+    "player_stats",
+    "equipment",
+    "lock_target",
+    "sound_play_at",
+    "effect_play",
+    "settings_value",
+    "settings_set",
+    "enemy_state",
+    "enemy_set_hp",
+    "enemy_move",
+    "enemy_remove (area's own)",
+    "enemy_remove (brought)",
+    "drive_gauge_fill",
+    "event 15 scene",
+    "event 16 drive form",
+    "event 17 level up",
+    "event 18 lock-on",
+    "event 19 magic cast",
+    "event 20 item used",
+    "event 21 chest opened",
+    "event 22 reaction used",
+];
+
+impl Tour {
+    fn note(&mut self, name: &'static str, verdict: Verdict, text: String) {
+        let Some(line) = self.lines.iter_mut().find(|l| l.name == name) else {
+            log::warn(&format!("tour: no line named {name}"));
+            return;
+        };
+        // A failure stays; a pass is not taken back by a later "seen".
+        if line.verdict == Verdict::Fail || (line.verdict == verdict && line.text == text) {
+            return;
+        }
+        if line.verdict == Verdict::Pass && verdict != Verdict::Fail {
+            return;
+        }
+        line.verdict = verdict;
+        line.text = text;
+        let word = match verdict {
+            Verdict::Wait => "WAIT",
+            Verdict::Seen => "SEEN",
+            Verdict::Pass => "PASS",
+            Verdict::Fail => "FAIL",
+        };
+        log::info(&format!("tour: {name}: {word} {}", line.text));
+    }
+
+    fn judge(&mut self, name: &'static str, ok: bool, text: String) {
+        self.note(name, if ok { Verdict::Pass } else { Verdict::Fail }, text);
+    }
+
+    fn waiting(&self, name: &str) -> bool {
+        self.lines
+            .iter()
+            .any(|l| l.name == name && l.verdict == Verdict::Wait)
+    }
+
+    /// What needs no field: versions, the mod's own files, text sizes.
+    fn at_start(&mut self) {
+        let minor = kh2mod::api_minor();
+        self.judge("api_minor", minor >= 13, format!("{minor}"));
+        let version = kh2mod::game_version();
+        self.judge("game_version", version != (0, 0, 0), format!("{version:?}"));
+
+        let count = assets::count();
+        self.judge("asset_count", count == 3, format!("{count} (3 packed)"));
+        let names = assets::list();
+        let all = ["data/hello.txt", "images/ring.png", "sounds/beep.wav"]
+            .iter()
+            .all(|n| names.iter().any(|m| m.eq_ignore_ascii_case(n)));
+        self.judge("asset_name", all, format!("{names:?}"));
+        let size = assets::size("data/hello.txt");
+        self.judge("asset_size", size == Ok(17), format!("{size:?} (17 bytes)"));
+        let text = assets::text("data/hello.txt");
+        self.judge(
+            "asset_read",
+            text.as_deref() == Ok("hello from assets"),
+            format!("{text:?}"),
+        );
+        let outside = [
+            assets::size("../mod.json"),
+            assets::size("/data/hello.txt"),
+            assets::size("C:/data/hello.txt"),
+            assets::size("data/./hello.txt"),
+            assets::size(""),
+        ];
+        let missing = assets::size("data/none.txt");
+        self.judge(
+            "asset path checks",
+            outside.iter().all(|r| *r == Err(kh2mod::Error::Argument))
+                && missing == Err(kh2mod::Error::Missing),
+            format!("outside {outside:?}, missing {missing:?}"),
+        );
+
+        let ring = Texture::from_asset("images/ring.png");
+        self.judge(
+            "texture_asset",
+            matches!(ring, Ok((_, [8, 8]))),
+            format!("{ring:?} (8 x 8)"),
+        );
+        self.ring = ring.ok();
+        let again = assets::read("images/ring.png")
+            .map_err(|e| format!("{e}"))
+            .and_then(|bytes| Texture::load(&bytes).map_err(|e| format!("{e}")));
+        self.judge(
+            "texture_load",
+            matches!(again, Ok((_, [8, 8]))),
+            format!("{again:?}"),
+        );
+        if let Ok((texture, _)) = again {
+            texture.delete();
+        }
+        let beep = Sound::from_asset("sounds/beep.wav", None);
+        self.judge(
+            "sound_asset",
+            matches!(beep, Ok((_, 2205))),
+            format!("{beep:?} (2205 frames)"),
+        );
+        self.beep = beep.ok().map(|(sound, _)| sound);
+
+        let small = hud::text_size(20., Face::Body, "Hello");
+        let wide = hud::text_size(20., Face::Body, "Hello, hello");
+        let fits = match (small, wide) {
+            (Some(a), Some(b)) => {
+                a.width > 0. && b.width > a.width && a.height > 0. && a.ascent > 0.
+            }
+            _ => false,
+        };
+        self.judge("hud_text_size", fits, format!("{small:?}, longer {wide:?}"));
+    }
+
+    /// Read on every screen: the pads and what was typed.
+    fn every_tick(&mut self) {
+        let pads = input::pad_count();
+        self.note("pad_count", Verdict::Seen, format!("{pads}"));
+        match input::pad(0) {
+            Some(pad) => {
+                let text = format!("pad 0: buttons {:#x}, axes {:.2?}", pad.buttons, pad.axes);
+                // Only its first reading and a pressed button are worth a line.
+                if self.waiting("pad_state") || pad.buttons != 0 {
+                    self.note("pad_state", Verdict::Seen, text);
+                }
+            }
+            None => self.note(
+                "pad_state",
+                if pads == 0 {
+                    Verdict::Pass
+                } else {
+                    Verdict::Fail
+                },
+                format!("none, with {pads} pads"),
+            ),
+        }
+        let typed = input::typed();
+        if !typed.is_empty() {
+            self.typed.push_str(&typed);
+            let shown = self.typed.clone();
+            self.note("text_typed", Verdict::Seen, format!("{shown:?}"));
+        } else if self.waiting("text_typed") && kh2mod::tick() > 120 {
+            self.note("text_typed", Verdict::Seen, "nothing typed yet".into());
+        }
+    }
+
+    fn hear(&mut self) {
+        for e in events::all() {
+            match e {
+                Event::Scene { began, talk, event } => self.note(
+                    "event 15 scene",
+                    Verdict::Seen,
+                    format!("began {began}, talk {talk}, event {event}"),
+                ),
+                Event::DriveForm { form, before } => self.note(
+                    "event 16 drive form",
+                    Verdict::Seen,
+                    format!("form {form}, before {before}"),
+                ),
+                Event::LevelUp { level, before } => self.note(
+                    "event 17 level up",
+                    Verdict::Seen,
+                    format!("level {level}, before {before}"),
+                ),
+                Event::LockOn { target } => {
+                    self.note("event 18 lock-on", Verdict::Seen, format!("{target:?}"))
+                }
+                Event::MagicCast { magic, level } => self.note(
+                    "event 19 magic cast",
+                    Verdict::Seen,
+                    format!("magic {magic}, level {level}"),
+                ),
+                Event::ItemUsed { item, .. } => self.note(
+                    "event 20 item used",
+                    Verdict::Seen,
+                    format!("item {item} ({:?})", names::item(item)),
+                ),
+                Event::ChestOpened { item, object } => self.note(
+                    "event 21 chest opened",
+                    Verdict::Seen,
+                    format!("item {item:?}, object {object:#x}"),
+                ),
+                Event::ReactionUsed { command } => self.note(
+                    "event 22 reaction used",
+                    Verdict::Seen,
+                    format!("command {command}"),
+                ),
+                _ => {}
+            }
+        }
+    }
+
+    /// Once the field has run half a second: Sora's numbers, a sound and an
+    /// effect at his place, the mod's own setting, the Drive gauge.
+    fn in_field(&mut self, at: Vec3) {
+        let tick = self.field;
+        let stats = save::stats();
+        self.judge(
+            "player_stats",
+            stats.is_some_and(|s| s.level >= 1 && s.max_hp > 0),
+            format!("{stats:?}"),
+        );
+        let worn = [
+            save::Worn::Weapon,
+            save::Worn::Armor,
+            save::Worn::Accessories,
+            save::Worn::Items,
+        ]
+        .map(save::equipment);
+        self.judge(
+            "equipment",
+            worn.iter().all(Option::is_some) && worn[0].as_ref().is_some_and(|w| w.len() == 1),
+            format!("{worn:?}"),
+        );
+        let voice = self.beep.and_then(|beep| beep.play_at(1., 1., at));
+        self.judge("sound_play_at", voice.is_some(), format!("{voice:?}"));
+        let effect = model::effect(1, [at[0], at[1] + 60., at[2]]);
+        self.judge("effect_play", effect.is_ok(), format!("{effect:?}"));
+        let rumble = input::rumble(0, 0.6, 0.3, 20);
+        let pads = input::pad_count();
+        self.judge(
+            "pad_rumble",
+            rumble.is_ok() == (pads > 0),
+            format!("{rumble:?} with {pads} pads"),
+        );
+
+        let before = settings::value("tour.number");
+        self.judge(
+            "settings_value",
+            before.is_some() && settings::value("tour.none").is_none(),
+            format!("{before:?}"),
+        );
+        if let Some(back) = before {
+            let want = if back >= 5 { -5 } else { back + 1 };
+            let set = settings::set("tour.number", want);
+            if set {
+                self.later.push((tick + 2, Later::Setting { want, back }));
+            } else {
+                self.judge("settings_set", false, "refused".into());
+            }
+        }
+
+        match save::drive_gauge() {
+            Some((part, full, bars)) if bars > 0 => {
+                let want = if full >= bars {
+                    (0, bars - 1)
+                } else {
+                    ((part + 7) % 100, full)
+                };
+                match save::fill_drive_gauge(want.0, want.1) {
+                    Ok(()) => self.later.push((tick + 2, Later::Drive { want })),
+                    Err(e) => self.judge("drive_gauge_fill", false, format!("{e}")),
+                }
+            }
+            other => self.note(
+                "drive_gauge_fill",
+                Verdict::Seen,
+                format!("no gauge here: {other:?}"),
+            ),
+        }
+    }
+
+    /// With an enemy in the room: its state, then its HP and place changed.
+    fn with_enemy(&mut self, at: Vec3) {
+        let all = enemies::all();
+        let Some((index, enemy)) = all.iter().enumerate().find(|(_, e)| e.alive && e.hp > 1) else {
+            return;
+        };
+        self.enemy_done = true;
+        let tick = self.field;
+        let state = enemies::state(index);
+        self.judge(
+            "enemy_state",
+            state.is_some() && enemies::state(all.len()).is_none(),
+            format!("{:?}: {state:?}", enemy.name),
+        );
+        let want = enemy.hp - 1;
+        match spawn::set_hp(enemy.id, want) {
+            Ok(()) => self
+                .later
+                .push((tick + 2, Later::EnemyHp { id: enemy.id, want })),
+            Err(e) => self.judge("enemy_set_hp", false, format!("{e}")),
+        }
+        if !state.is_some_and(|s| s.brought) {
+            let refused = spawn::remove(enemy.id);
+            self.judge(
+                "enemy_remove (area's own)",
+                refused == Err(kh2mod::Error::Argument),
+                format!("{refused:?}"),
+            );
+        }
+        let want = [at[0] + 150., at[1], at[2]];
+        match spawn::move_to(enemy.id, want) {
+            Ok(()) => self
+                .later
+                .push((tick + 2, Later::EnemyAt { id: enemy.id, want })),
+            Err(e) => self.judge("enemy_move", false, format!("{e}")),
+        }
+    }
+
+    fn look_again(&mut self) {
+        let tick = self.field;
+        let (due, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.later)
+            .into_iter()
+            .partition(|(at, _)| *at <= tick);
+        self.later = rest;
+        for (_, what) in due {
+            match what {
+                Later::EnemyHp { id, want } => {
+                    let now = enemies::all()
+                        .into_iter()
+                        .find(|e| e.id == id)
+                        .map(|e| e.hp);
+                    // A blow may land between the ask and the look.
+                    self.judge(
+                        "enemy_set_hp",
+                        now.is_some_and(|hp| hp <= want),
+                        format!("asked {want}, now {now:?}"),
+                    );
+                }
+                Later::EnemyAt { id, want } => {
+                    let now = enemies::all()
+                        .into_iter()
+                        .find(|e| e.id == id)
+                        .map(|e| e.position);
+                    let near = now.is_some_and(|p| {
+                        ((p[0] - want[0]).powi(2) + (p[2] - want[2]).powi(2)).sqrt() < 120.
+                    });
+                    self.judge(
+                        "enemy_move",
+                        near,
+                        format!("asked {want:.0?}, now {now:.0?}"),
+                    );
+                }
+                Later::Brought { since } => {
+                    let all = enemies::all();
+                    let found = (0..all.len())
+                        .find(|i| enemies::state(*i).is_some_and(|s| s.brought))
+                        .map(|i| all[i].id);
+                    match found {
+                        Some(id) => match spawn::remove(id) {
+                            Ok(()) => self.later.push((tick + 3, Later::Gone { id })),
+                            Err(e) => self.judge("enemy_remove (brought)", false, format!("{e}")),
+                        },
+                        None if tick - since > 600 => self.judge(
+                            "enemy_remove (brought)",
+                            false,
+                            "the enemy asked for never came (a room of a world gives it its AI; \
+                             the test room's arena does not, and then it is not listed)"
+                                .into(),
+                        ),
+                        None => self.later.push((tick + 10, Later::Brought { since })),
+                    }
+                }
+                Later::Gone { id } => {
+                    let still = enemies::all().iter().any(|e| e.id == id);
+                    self.judge(
+                        "enemy_remove (brought)",
+                        !still,
+                        format!(
+                            "enemy {id} {}",
+                            if still { "is still there" } else { "is gone" }
+                        ),
+                    );
+                }
+                Later::Setting { want, back } => {
+                    let now = settings::value("tour.number");
+                    self.judge(
+                        "settings_set",
+                        now == Some(want),
+                        format!("asked {want}, now {now:?}"),
+                    );
+                    settings::set("tour.number", back);
+                }
+                Later::Drive { want } => {
+                    let now = save::drive_gauge();
+                    self.judge(
+                        "drive_gauge_fill",
+                        now.is_some_and(|(part, full, _)| (part, full) == want),
+                        format!("asked {want:?}, now {now:?}"),
+                    );
+                }
+            }
+        }
+    }
+
+    fn draw(&self) {
+        let [left, top, ..] = hud::canvas();
+        let (x, y, step) = (left + 16., top + 16., 15.);
+        let h = step * (self.lines.len() as f32 + 1.) + 14.;
+        hud::rect(x - 8., y - 8., 560., h, Color(0, 0, 0, 170));
+        if let Some((ring, [w, h])) = self.ring {
+            hud::image(
+                ring,
+                x + 510.,
+                y,
+                w as f32 * 4.,
+                h as f32 * 4.,
+                Color::WHITE,
+            );
+        }
+        let count = |v: Verdict| self.lines.iter().filter(|l| l.verdict == v).count();
+        hud::text(
+            x,
+            y,
+            14.,
+            Color::WHITE,
+            &format!(
+                "API tour: {} pass, {} fail, {} seen, {} waiting",
+                count(Verdict::Pass),
+                count(Verdict::Fail),
+                count(Verdict::Seen),
+                count(Verdict::Wait)
+            ),
+        );
+        for (i, line) in self.lines.iter().enumerate() {
+            let (word, color) = match line.verdict {
+                Verdict::Wait => ("....", Color::rgb(150, 150, 150)),
+                Verdict::Seen => ("seen", Color::rgb(150, 200, 255)),
+                Verdict::Pass => ("pass", Color::rgb(140, 230, 140)),
+                Verdict::Fail => ("FAIL", Color::rgb(255, 110, 110)),
+            };
+            let mut text: String = format!("{word}  {}  {}", line.name, line.text);
+            if text.len() > 84 {
+                let cut = (0..=84)
+                    .rev()
+                    .find(|n| text.is_char_boundary(*n))
+                    .unwrap_or(0);
+                text.truncate(cut);
+            }
+            hud::text(x, y + step * (i as f32 + 1.), 13., color, &text);
+        }
+    }
+}
+
+impl Mod for Tour {
+    fn init() -> Result<Self, String> {
+        let toggle = Binding::new("Show or hide the API tour", Some(Key::F8), None)
+            .ok_or("no binding left")?;
+        let mut tour = Tour {
+            toggle,
+            shown: true,
+            lines: NAMES
+                .iter()
+                .map(|name| Line {
+                    name,
+                    verdict: Verdict::Wait,
+                    text: String::new(),
+                })
+                .collect(),
+            ring: None,
+            beep: None,
+            field: 0,
+            later: Vec::new(),
+            enemy_done: false,
+            spawn_asked: false,
+            typed: String::new(),
+            summary_at: 0,
+        };
+        tour.at_start();
+        Ok(tour)
+    }
+
+    fn tick(&mut self) {
+        self.hear();
+        self.every_tick();
+        let now = Field::now();
+        if now.event() {
+            self.note(
+                "field_state bit 4",
+                Verdict::Seen,
+                "set (a talk or an event)".into(),
+            );
+        } else if now.running() && self.waiting("field_state bit 4") && self.field > 60 {
+            self.note("field_state bit 4", Verdict::Seen, "clear so far".into());
+        }
+        if now.running()
+            && !now.menu()
+            && !now.loading()
+            && let Some(at) = player::try_position()
+        {
+            self.field += 1;
+            if self.field == 30 {
+                self.in_field(at);
+            }
+            if self.field > 40 && !self.enemy_done {
+                self.with_enemy(at);
+            }
+            if self.field == 90 && !self.spawn_asked {
+                self.spawn_asked = true;
+                // A Shadow where the game has one, else its table's first kind.
+                let kinds = spawn::kinds();
+                let kind = kinds
+                    .iter()
+                    .find(|k| k.as_str() == "M_EX010")
+                    .or(kinds.first())
+                    .cloned();
+                let asked = kind
+                    .as_deref()
+                    .map(|k| spawn::enemy(k, [at[0], at[1], at[2] + 200.], 0.));
+                match asked {
+                    Some(Ok(())) => {
+                        let since = self.field;
+                        self.later.push((since + 10, Later::Brought { since }));
+                    }
+                    other => self.note(
+                        "enemy_remove (brought)",
+                        Verdict::Seen,
+                        format!("no enemy could be brought in: {kind:?} {other:?}"),
+                    ),
+                }
+            }
+            let lock = enemies::lock_target();
+            if lock.is_some() || self.waiting("lock_target") {
+                self.note("lock_target", Verdict::Seen, format!("{lock:?}"));
+            }
+            self.look_again();
+        }
+        let tick = kh2mod::tick();
+        if tick >= self.summary_at {
+            self.summary_at = tick + 600;
+            let count = |v: Verdict| self.lines.iter().filter(|l| l.verdict == v).count();
+            let failed: Vec<&str> = self
+                .lines
+                .iter()
+                .filter(|l| l.verdict == Verdict::Fail)
+                .map(|l| l.name)
+                .collect();
+            let waiting: Vec<&str> = self
+                .lines
+                .iter()
+                .filter(|l| l.verdict == Verdict::Wait)
+                .map(|l| l.name)
+                .collect();
+            log::info(&format!(
+                "tour summary at tick {tick}: {} pass, {} fail {failed:?}, {} seen, {} waiting {waiting:?}",
+                count(Verdict::Pass),
+                count(Verdict::Fail),
+                count(Verdict::Seen),
+                count(Verdict::Wait),
+            ));
+        }
+        if self.toggle.pressed() {
+            self.shown = !self.shown;
+        }
+        if self.shown {
+            self.draw();
+        }
+    }
+}
+
+export_mod!(Tour);

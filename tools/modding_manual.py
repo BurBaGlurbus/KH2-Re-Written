@@ -20,7 +20,7 @@ HEADER = """# Kingdom Hearts II Re:Written code mods: the whole manual, for AI a
 You are helping someone make a **code mod** for Kingdom Hearts II Re:Written (a
 rewrite of Kingdom Hearts II Final Mix that runs on the player's own installed copy).
 This file is everything you need: the rules, the host API, the Rust SDK's source, a
-template, two working examples and the build steps.
+template, three working examples and the build steps.
 
 ## Rules for you, the assistant
 
@@ -97,6 +97,8 @@ SOURCES = [
     ("Example hud-counter: src/lib.rs", KIT / "examples" / "hud-counter" / "src" / "lib.rs", "rust"),
     ("Example stamina: mod.json", KIT / "examples" / "stamina" / "mod.json", "json"),
     ("Example stamina: src/lib.rs", KIT / "examples" / "stamina" / "src" / "lib.rs", "rust"),
+    ("Example api-tour: mod.json", KIT / "examples" / "api-tour" / "mod.json", "json"),
+    ("Example api-tour: src/lib.rs", KIT / "examples" / "api-tour" / "src" / "lib.rs", "rust"),
     ("Kit: modding/pack.ps1", KIT / "pack.ps1", "powershell"),
 ]
 

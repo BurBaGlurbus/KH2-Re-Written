@@ -168,7 +168,7 @@ assets/fonts/title.ttf
 assets/data/levels.json
 ```
 
-The subfolder names are a habit, not a rule the game enforces: it lists every file under `assets`, up to 16 folders deep. A file named `README` and anything whose name starts with a dot is left out.
+The subfolder names are a habit, not a rule the game enforces: it lists every file under `assets`, up to 16 folders deep. A file named `README` (with any ending, such as `README.md`) and anything whose name starts with a dot is left out.
 
 Who reads them:
 

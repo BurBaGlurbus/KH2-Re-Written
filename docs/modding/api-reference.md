@@ -30,7 +30,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | `memory` | memory | Required (Rust makes it). |
 | `kh2_tick` | `() -> ()` | Required. Every field tick, within `limits.tick_ms`; for a mod whose `mod.json` says `"api": "1.3"` or later, 60 times a second on every screen (see `screen`). |
 | `kh2_init` | `() -> i32` | Optional. Once, before the first tick, on a worker thread, within `limits.init_s`. Return 0 to run; anything else keeps the mod off. |
-| `kh2_stop` | `() -> ()` | Optional. When the game closes normally, and when the mods are read again while it runs (Shift+R: the running copy is stopped, then every enabled mod starts afresh in a new sandbox, its `kh2_init` again); within 100 ms. Not called for a mod turned off by a trap or an overrun. |
+| `kh2_stop` | `() -> ()` | Optional. When the game closes normally, and when the mods are read again while it runs (Shift+R: the running copy is stopped, then every enabled mod starts afresh in a new sandbox, its `kh2_init` again); within 100 ms, and it may get the one 250 ms extension a late tick gets ([Limits](#limits)) when its last tick did not use it, so 350 ms at the very most. Past that it is cut off, and the game goes on closing or reloading. Not called for a mod turned off by a trap or an overrun. |
 | `kh2_api` | `() -> i32` | Optional. The host API version the module was built for, `major << 16 \| minor` (1.0 is `0x10000`). Checked as `mod.json`'s `"api"` is, before `kh2_init`. |
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
@@ -544,7 +544,8 @@ decodes: a `.png` (8 bits a channel; a 16-bit or animated one is refused) or a `
 (DXT1, DXT3, DXT5, or plain pixels of 8 to 32 bits; only its largest level is used). At
 most 16 MiB and 2048 a side. Writes 2 × `i32` at `out`: width, height. Returns the
 texture's id; `-1` for bytes that are no such picture (the log says why) or a `len` out of
-range; `-3` for a picture over 2048 a side or past the 64 textures. Decoding runs inside
+range; `-3` for a picture over 2048 a side (told from the file's header, before anything
+is decoded) or past the 64 textures. Decoding runs inside
 the call and counts against the mod's time: load pictures in `kh2_init`, or ask for a long
 tick with `tick_budget` first.
 SDK: `hud::Texture::load(&bytes) -> Result<(Texture, [width, height]), Error>`.
@@ -581,7 +582,7 @@ height (the step to a next line) and the ascent (from the text's top, the `y` gi
 `hud_text`, down to its baseline), in canvas units. The text is cut as `hud_text` cuts it
 (500 characters, control characters out), and a character the font lacks takes no room,
 as when drawn. 1; `-1` a size outside 1..400. It draws nothing and counts against no
-limit. SDK: `hud::text_size(size, face,
+limit, and it works from `kh2_init` on (a menu can be laid out before the first tick). SDK: `hud::text_size(size, face,
 "...") -> Option<TextSize>` (`width`, `height`, `ascent`).
 
 ### `hud_hide_game(on: i32)`
@@ -643,7 +644,8 @@ clip of the mod's, or a number that is not finite. SDK: `sound.play(gain, pitch,
 ### `sound_play_at(id, gain, pitch, x, y, z: f32) -> i32` — 1.13
 Starts a clip at a place of the room, heard from the camera by the rule the game uses for
 its own placed sounds: full volume within 560 units of the camera, falling in a line to
-silence at the room's sound range (3550 units in a room that names none), up to 18%
+silence at the room's sound range (3550 units in a room that names none, or names one of
+560 or less), up to 18%
 quieter behind the camera, and panned to the side it is on. Returns the voice; `-1` as
 `sound_play`; `-2` off the field (there is no camera). The place is taken once, when the
 sound starts: the voice does not follow the camera or anything else afterwards, so a long
@@ -818,8 +820,8 @@ my-mod.kh2mod
 
 The subfolders are a habit the kit, the templates and `mod_compat_check` follow; the game
 reads any file under `assets/`, however deep (16 folders), whatever its name. A file named
-`README` (any ending) is a note and is left out, as is a file or folder whose name starts
-with a dot.
+`README` (`README`, `README.md`, `readme.txt`; not `readme_art.png`) is a note and is left
+out, as is a file or folder whose name starts with a dot.
 
 The functions take a path **from below `assets/`**, with `/` between its parts:
 `images/icon.png` names `assets/images/icon.png`. `\` is read as `/`, and the letters'
@@ -856,7 +858,9 @@ the end). `-4` and `-1` as `asset_size`, also `-1` for a negative offset or more
 64 MiB asked; `-3` for a file over 64 MiB or over the mod's memory limit; `-5` when it
 cannot be read. A file inside a `.kh2mod` is unpacked whole on the first call and kept
 until its end has been read, so read a file from start to end rather than a little of
-many. SDK: `assets::read(path) -> Result<Vec<u8>, Error>`, `assets::text(path)`,
+many. The read that finds the end (an `offset` at or past the size) is answered without the
+file. The bytes land in the mod's own memory: a file that leaves no room there turns the
+mod off, as any allocation past `limits.memory_mb` does. SDK: `assets::read(path) -> Result<Vec<u8>, Error>`, `assets::text(path)`,
 `assets::read_at(path, offset, &mut buf)`.
 
 ---
@@ -1129,7 +1133,9 @@ Sets one of the mod's own options from code: a menu the mod draws itself can cha
 the camp page shows. The value is brought into the option's range (a toggle to 0 or 1, a
 choice to one of its choices, a number between `min` and `max`; a key that is no key
 becomes 0), is what the camp menu shows from then on, and is kept in the mod's settings
-file as the player's own changes are. 0; `-1` when the mod has no such option. A mod can
+file as the player's own changes are (the file is written once, after the tick, however
+many options the tick set). A number is not rounded to the option's `step`: the camp menu
+steps on from where the mod left it. 0; `-1` when the mod has no such option. A mod can
 set only its own options.
 
 ### `settings_text(id_ptr, id_len, out, cap) -> i32`
@@ -1219,10 +1225,13 @@ never runs out, and its attacks hurt no one. The same returns and limits.
 ### `enemy_set_hp(id, hp) -> i32` — 1.13
 Sets a living enemy's HP, by its id (as `enemy_get` gives it; any enemy of the room, the
 area's own too): at most its maximum, and 0 or less defeats it as a killing hit would, with
-its death, its prizes and what the room counts. Applied after the mod's tick.
+its death, its prizes and what the room counts. Applied after the mod's tick. An enemy
+that cannot be struck at that moment (`enemy_state` says not targetable: hidden, or in a
+scripted moment of its fight) is not defeated by 0; ask again once it can be. A mod's own
+change raises no "hit dealt" event (3); a defeat still raises "enemy defeated" (5).
 
 ### `enemy_move(id, x, y, z: f32) -> i32` — 1.13
-Stands an enemy at a place (field units), as if it had got there. The game does not check
+Stands a living enemy at a place (field units), as if it had got there. The game does not check
 the place: inside a wall or under the floor is the mod's to avoid (`raycast`).
 
 ### `enemy_remove(id) -> i32` — 1.13
@@ -1402,7 +1411,7 @@ The slots, the seat, the shown enemies and the duel are one state for all mods: 
 | `enemies_state(out, cap) -> i32` | this room's fighting enemies this tick (where each stands, its motion and frame) and their blows on the other players' Soras lately, in `out`; its length (at most 4096), `-2` off the field or while this game shows another's, `-3` `cap` too small |
 | `enemies_show(me, tick, ptr, len) -> i32` | another game's enemies (`enemies_state`'s bytes from its game), stamped with its tick: this game places none of its own and shows those where that game has them, in the same room (none in another). `me` is the slot that game shows this game's Sora in: its enemies' blows on him come with them, and this Sora takes each once, with this game's own defence, abilities and HP. 0, `-1` a bad slot or length |
 | `enemies_hide() -> i32` | this game runs its own enemies again; 0 |
-| `players_seat(seat) -> i32` | this game's seat in the party (0 the host, up to 3), or `-1` out of one: each seat's player shows his own body, Sora's at seat 0, Riku's, Kairi's and Roxas's at 1 to 3, moved by Sora's motions; his Sora's moves and attacks stay Sora's. The other players' bodies follow from their slots. 0, `-1` a bad seat |
+| `players_seat(seat) -> i32` | this game's seat in the party (0 the host, up to 3), or `-1` out of one: each seat's player is Sora in that seat's colours: seat 0 as the game draws him, seats 1 to 3 with his clothes recoloured (green with white trims, purple with pink, orange with slate), his Drive forms' models too; it is only a look, his moves and attacks stay his. The other players' colours follow from their slots. 0, `-1` a bad seat |
 | `players_face(seat, out, cap) -> i32` | 1.7: seat `seat`'s HUD face as the field draws it, for the mod's own screens: width and height (u16 each), its layout (0: in Sora's face sheet's places, his three faces; 1: one picture of the whole face), a zero, then straight RGBA. Set once the field has read the party's faces (in a party), and kept over a mod's restart. The byte count, `-2` none for that seat, `-3` `cap` too small, `-1` a bad seat |
 
 With other players' Soras in the room, the game whose enemies the others show sends each
@@ -1486,7 +1495,7 @@ off the field), applied after the mod's tick in the order asked, and written to 
 | `drive_gauge(out) -> i32` | writes 3 × `i32`: the part of a bar filled (0..100), full bars, bars; returns 1, `-2` off the field |
 | `drive_gauge_set(level, max) -> i32` | full bars and bars (`level` ≤ `max` ≤ 9; `-1` else). The part of a bar filled stays as it is |
 | `drive_gauge_fill(part, level) -> i32` | 1.13. The gauge's fill: `level` full bars (0 to its bars) and `part` of the next one (0..99). A full gauge shows its part as 100 whatever `part` says. `-1` out of range |
-| `player_stats(out, cap) -> i32` | 1.13. Writes up to `cap` × `i32`: level, EXP gathered in all (−1 in a room that keeps none), Strength, Magic, Defense, AP, HP maximum, MP maximum, Drive form (0 none, 1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final, 6 Antiform), with his equipment and abilities counted in, as the camp's Status page shows them. Returns how many there are (9; a later version may add more at the end), `-2` off the field |
+| `player_stats(out, cap) -> i32` | 1.13. Writes up to `cap` × `i32`: level, EXP gathered in all (−1 in a room that keeps none), Strength, Magic, Defense, AP, HP maximum, MP maximum, Drive form (0 none, 1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final, 6 Antiform), with his equipment and abilities counted in, as the camp's Status page shows them. A room started with no battle part (a test room config with no `enemy` section) keeps none of the battle numbers: Strength, Magic, Defense and the HP maximum read 0 there and EXP reads −1. Returns how many there are (9; a later version may add more at the end), `-2` off the field |
 | `equipment(kind, out, cap) -> i32` | 1.13. Writes up to `cap` × `i32`, the item numbers Sora wears, one per slot (0 an empty slot): `kind` 0 his Keyblade (one), 1 armor, 2 accessories, 3 the battle items in his item slots. Returns how many slots, `-1` another kind, `-2` off the field. Read only: equipping is the camp menu's |
 | `story_flag(flag) -> i32` | 1 set, 0 not, `-2` without an area |
 | `story_flag_set(flag, on) -> i32` | sets a story flag (its script runs, as when the game sets it) or clears it (nothing runs) |

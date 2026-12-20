@@ -132,8 +132,8 @@ made for in `mod.json`:
 **Which number to write.** Write the minor version of the newest thing the mod uses: the
 [API reference](api-reference.md) marks each function, event and `mod.json` key added
 after 1.0 with its version, and `kh2mod::API` is the newest the SDK knows. `1` is right
-only for a mod that uses nothing newer than 1.0 (the template and the two examples are
-such mods). Naming too low a version does not stop a mod on this game, since the game runs
+only for a mod that uses nothing newer than 1.0 (the template and the `hud-counter` and `stamina`
+examples are such mods; `api-tour` says `"1.13"`). Naming too low a version does not stop a mod on this game, since the game runs
 any mod whose functions it has, but:
 
 - `mod_compat_check` (below) warns, naming each function newer than the `"api"` written;

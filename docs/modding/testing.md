@@ -92,6 +92,39 @@ they ask for. To check your own mod's logic, keep it in plain functions you can 
 from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windows-msvc
 -p my-mod` with the host-API calls kept out of those functions).
 
+## The API tour
+
+`modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
+every function that came with host API 1.13, listens for every event that came with it, and
+reads a picture, a sound and a text from its own `assets/` folder. Each function gets one
+line, on the HUD (top left; F8 hides it) and in the log:
+
+```text
+[mod API Tour] info: tour: asset_read: PASS Ok("hello from assets")
+[mod API Tour] info: tour: enemy_set_hp: PASS asked 9, now Some(9)
+[mod API Tour] info: tour: event 20 item used: SEEN item 3 (Some("Ether"))
+```
+
+`PASS` and `FAIL` are for answers the mod can judge; `SEEN` is for a call or an event
+nothing can judge from inside (a controller that may not be there, an event that came);
+a line with no word yet is still waiting (its event has not happened). Every ten seconds
+the log has a summary line with the counts and the names still failing or waiting.
+
+```powershell
+cd modding
+.\pack.ps1 examples\api-tour
+```
+
+Put `examples\api-tour\out\api-tour.kh2mod` in the mods folder, turn it on, and play:
+walk into a room with enemies, lock on, cast a spell, use an item, open a chest, talk to
+someone, take a Drive form, gain a level. While it runs it changes one enemy's HP by one
+and its place a little, brings one Shadow in and takes it out again, and adds a little to
+the Drive gauge: it is a test, not a mod to keep on. Its assets come from
+`make_assets.py` (a ring, a tone and a line of text, made from numbers).
+
+Use it after a change to the game's side of the API, and as a worked example of the
+1.13 functions and of `assets/`.
+
 ## Scripted runs (for the game's own developers)
 
 Unattended field runs load no mods unless `KH2RW_MODS_DIR` names a mods folder. With it,
@@ -101,3 +134,16 @@ a run's log has the code mods' start, their log lines and any turn-off:
 $env:KH2RW_MODS_DIR = "C:\path\to\test-mods"
 target\release\KH2RW.exe room <steam root> <manifest> <config> --autoplay <empty dir> --frames 1800 --capture-at 400,1600 --log run.jsonl
 ```
+
+A room of a world gives a mod's spawned enemy its AI; the test room's own arena does not
+(`KH2RW_AREA_ENEMIES=1` does not change that), so there the enemy is drawn but is not in
+`enemy_count`. The scripted tours play the events the API tour waits for: `--autoplay`
+in an area's config (a spell, an item, a Drive form, a level), `--chest-tour`,
+`--npc-tour` (a talk), `--party-camp-tour` (the camp menu), `--limit-form-tour` (a
+reaction command). `KH2RW_MODS_RELOAD_AT=<seconds>` reads the mods folder again that long
+after the program began, as Shift+R does, for a run that takes no keys. A `travel` to
+another world starts the field again, and an unattended run stops there unless
+`KH2RW_CHAIN=1` is set; `KH2RW_CHAIN_ARGS_ROOM` then gives the next room its own
+options, split on `|`, with `{n}` counting the rooms started
+(`--autoplay|C:\runs\next{n}|--frames|600|--log|C:\runs\next{n}.jsonl`). Each run needs a
+capture folder and a log file that do not exist yet.

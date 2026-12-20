@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "api-tour"
+version = "1.0.0"
+dependencies = [
+ "kh2mod",
+]
+
+[[package]]
 name = "hud-counter"
 version = "1.0.0"
 dependencies = [

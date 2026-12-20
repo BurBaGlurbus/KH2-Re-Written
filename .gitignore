@@ -130,6 +130,10 @@
 !/modding/examples/*/Cargo.toml
 !/modding/examples/*/mod.json
 !/modding/examples/*/src/**/*.rs
+# The API tour's own assets: made from numbers by its make_assets.py (a ring,
+# a tone, a line of text), nothing of a game's.
+!/modding/examples/api-tour/make_assets.py
+!/modding/examples/api-tour/assets/**
 # The compatibility samples (docs/modding/compatibility.md): synthetic mods
 # written here, no game data; the modules come from make_wasm.py.
 !/modding/samples/make_wasm.py

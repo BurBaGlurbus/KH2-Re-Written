@@ -34,7 +34,7 @@ modding/
   pack.ps1, pack.sh     build + pack a mod into a .kh2mod
   sdk/                  the kh2mod crate
   template/code-mod/    a mod to start from
-  examples/             hud-counter, stamina
+  examples/             hud-counter, stamina, api-tour
 ```
 
 ## 3. Make your mod from the template

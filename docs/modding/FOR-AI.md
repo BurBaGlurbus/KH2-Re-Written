@@ -5,7 +5,7 @@
 You are helping someone make a **code mod** for Kingdom Hearts II Re:Written (a
 rewrite of Kingdom Hearts II Final Mix that runs on the player's own installed copy).
 This file is everything you need: the rules, the host API, the Rust SDK's source, a
-template, two working examples and the build steps.
+template, three working examples and the build steps.
 
 ## Rules for you, the assistant
 
@@ -105,9 +105,11 @@ you publish one.
 | [FOR-AI.md](FOR-AI.md) | The whole manual in one file, to hand to an AI assistant |
 | [mod.schema.json](mod.schema.json) | JSON Schema for `mod.json` |
 
-The SDK, a template and two working examples are in [`modding/`](../../modding/):
+The SDK, a template and three working examples are in [`modding/`](../../modding/):
 `modding/sdk` (the `kh2mod` Rust crate), `modding/template/code-mod`,
-`modding/examples/hud-counter` and `modding/examples/stamina`.
+`modding/examples/hud-counter`, `modding/examples/stamina` and
+`modding/examples/api-tour` (a check of the game: it calls every 1.13 function and says
+what each gave; see [testing.md](testing.md#the-api-tour)).
 
 #### Using an AI assistant
 
@@ -228,7 +230,7 @@ modding/
   pack.ps1, pack.sh     build + pack a mod into a .kh2mod
   sdk/                  the kh2mod crate
   template/code-mod/    a mod to start from
-  examples/             hud-counter, stamina
+  examples/             hud-counter, stamina, api-tour
 ```
 
 ### 3. Make your mod from the template
@@ -448,7 +450,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | `memory` | memory | Required (Rust makes it). |
 | `kh2_tick` | `() -> ()` | Required. Every field tick, within `limits.tick_ms`; for a mod whose `mod.json` says `"api": "1.3"` or later, 60 times a second on every screen (see `screen`). |
 | `kh2_init` | `() -> i32` | Optional. Once, before the first tick, on a worker thread, within `limits.init_s`. Return 0 to run; anything else keeps the mod off. |
-| `kh2_stop` | `() -> ()` | Optional. When the game closes normally, and when the mods are read again while it runs (Shift+R: the running copy is stopped, then every enabled mod starts afresh in a new sandbox, its `kh2_init` again); within 100 ms. Not called for a mod turned off by a trap or an overrun. |
+| `kh2_stop` | `() -> ()` | Optional. When the game closes normally, and when the mods are read again while it runs (Shift+R: the running copy is stopped, then every enabled mod starts afresh in a new sandbox, its `kh2_init` again); within 100 ms, and it may get the one 250 ms extension a late tick gets ([Limits](#limits)) when its last tick did not use it, so 350 ms at the very most. Past that it is cut off, and the game goes on closing or reloading. Not called for a mod turned off by a trap or an overrun. |
 | `kh2_api` | `() -> i32` | Optional. The host API version the module was built for, `major << 16 \| minor` (1.0 is `0x10000`). Checked as `mod.json`'s `"api"` is, before `kh2_init`. |
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
@@ -962,7 +964,8 @@ decodes: a `.png` (8 bits a channel; a 16-bit or animated one is refused) or a `
 (DXT1, DXT3, DXT5, or plain pixels of 8 to 32 bits; only its largest level is used). At
 most 16 MiB and 2048 a side. Writes 2 × `i32` at `out`: width, height. Returns the
 texture's id; `-1` for bytes that are no such picture (the log says why) or a `len` out of
-range; `-3` for a picture over 2048 a side or past the 64 textures. Decoding runs inside
+range; `-3` for a picture over 2048 a side (told from the file's header, before anything
+is decoded) or past the 64 textures. Decoding runs inside
 the call and counts against the mod's time: load pictures in `kh2_init`, or ask for a long
 tick with `tick_budget` first.
 SDK: `hud::Texture::load(&bytes) -> Result<(Texture, [width, height]), Error>`.
@@ -999,7 +1002,7 @@ height (the step to a next line) and the ascent (from the text's top, the `y` gi
 `hud_text`, down to its baseline), in canvas units. The text is cut as `hud_text` cuts it
 (500 characters, control characters out), and a character the font lacks takes no room,
 as when drawn. 1; `-1` a size outside 1..400. It draws nothing and counts against no
-limit. SDK: `hud::text_size(size, face,
+limit, and it works from `kh2_init` on (a menu can be laid out before the first tick). SDK: `hud::text_size(size, face,
 "...") -> Option<TextSize>` (`width`, `height`, `ascent`).
 
 #### `hud_hide_game(on: i32)`
@@ -1061,7 +1064,8 @@ clip of the mod's, or a number that is not finite. SDK: `sound.play(gain, pitch,
 #### `sound_play_at(id, gain, pitch, x, y, z: f32) -> i32` — 1.13
 Starts a clip at a place of the room, heard from the camera by the rule the game uses for
 its own placed sounds: full volume within 560 units of the camera, falling in a line to
-silence at the room's sound range (3550 units in a room that names none), up to 18%
+silence at the room's sound range (3550 units in a room that names none, or names one of
+560 or less), up to 18%
 quieter behind the camera, and panned to the side it is on. Returns the voice; `-1` as
 `sound_play`; `-2` off the field (there is no camera). The place is taken once, when the
 sound starts: the voice does not follow the camera or anything else afterwards, so a long
@@ -1236,8 +1240,8 @@ my-mod.kh2mod
 
 The subfolders are a habit the kit, the templates and `mod_compat_check` follow; the game
 reads any file under `assets/`, however deep (16 folders), whatever its name. A file named
-`README` (any ending) is a note and is left out, as is a file or folder whose name starts
-with a dot.
+`README` (`README`, `README.md`, `readme.txt`; not `readme_art.png`) is a note and is left
+out, as is a file or folder whose name starts with a dot.
 
 The functions take a path **from below `assets/`**, with `/` between its parts:
 `images/icon.png` names `assets/images/icon.png`. `\` is read as `/`, and the letters'
@@ -1274,7 +1278,9 @@ the end). `-4` and `-1` as `asset_size`, also `-1` for a negative offset or more
 64 MiB asked; `-3` for a file over 64 MiB or over the mod's memory limit; `-5` when it
 cannot be read. A file inside a `.kh2mod` is unpacked whole on the first call and kept
 until its end has been read, so read a file from start to end rather than a little of
-many. SDK: `assets::read(path) -> Result<Vec<u8>, Error>`, `assets::text(path)`,
+many. The read that finds the end (an `offset` at or past the size) is answered without the
+file. The bytes land in the mod's own memory: a file that leaves no room there turns the
+mod off, as any allocation past `limits.memory_mb` does. SDK: `assets::read(path) -> Result<Vec<u8>, Error>`, `assets::text(path)`,
 `assets::read_at(path, offset, &mut buf)`.
 
 ---
@@ -1547,7 +1553,9 @@ Sets one of the mod's own options from code: a menu the mod draws itself can cha
 the camp page shows. The value is brought into the option's range (a toggle to 0 or 1, a
 choice to one of its choices, a number between `min` and `max`; a key that is no key
 becomes 0), is what the camp menu shows from then on, and is kept in the mod's settings
-file as the player's own changes are. 0; `-1` when the mod has no such option. A mod can
+file as the player's own changes are (the file is written once, after the tick, however
+many options the tick set). A number is not rounded to the option's `step`: the camp menu
+steps on from where the mod left it. 0; `-1` when the mod has no such option. A mod can
 set only its own options.
 
 #### `settings_text(id_ptr, id_len, out, cap) -> i32`
@@ -1637,10 +1645,13 @@ never runs out, and its attacks hurt no one. The same returns and limits.
 #### `enemy_set_hp(id, hp) -> i32` — 1.13
 Sets a living enemy's HP, by its id (as `enemy_get` gives it; any enemy of the room, the
 area's own too): at most its maximum, and 0 or less defeats it as a killing hit would, with
-its death, its prizes and what the room counts. Applied after the mod's tick.
+its death, its prizes and what the room counts. Applied after the mod's tick. An enemy
+that cannot be struck at that moment (`enemy_state` says not targetable: hidden, or in a
+scripted moment of its fight) is not defeated by 0; ask again once it can be. A mod's own
+change raises no "hit dealt" event (3); a defeat still raises "enemy defeated" (5).
 
 #### `enemy_move(id, x, y, z: f32) -> i32` — 1.13
-Stands an enemy at a place (field units), as if it had got there. The game does not check
+Stands a living enemy at a place (field units), as if it had got there. The game does not check
 the place: inside a wall or under the floor is the mod's to avoid (`raycast`).
 
 #### `enemy_remove(id) -> i32` — 1.13
@@ -1820,7 +1831,7 @@ The slots, the seat, the shown enemies and the duel are one state for all mods: 
 | `enemies_state(out, cap) -> i32` | this room's fighting enemies this tick (where each stands, its motion and frame) and their blows on the other players' Soras lately, in `out`; its length (at most 4096), `-2` off the field or while this game shows another's, `-3` `cap` too small |
 | `enemies_show(me, tick, ptr, len) -> i32` | another game's enemies (`enemies_state`'s bytes from its game), stamped with its tick: this game places none of its own and shows those where that game has them, in the same room (none in another). `me` is the slot that game shows this game's Sora in: its enemies' blows on him come with them, and this Sora takes each once, with this game's own defence, abilities and HP. 0, `-1` a bad slot or length |
 | `enemies_hide() -> i32` | this game runs its own enemies again; 0 |
-| `players_seat(seat) -> i32` | this game's seat in the party (0 the host, up to 3), or `-1` out of one: each seat's player shows his own body, Sora's at seat 0, Riku's, Kairi's and Roxas's at 1 to 3, moved by Sora's motions; his Sora's moves and attacks stay Sora's. The other players' bodies follow from their slots. 0, `-1` a bad seat |
+| `players_seat(seat) -> i32` | this game's seat in the party (0 the host, up to 3), or `-1` out of one: each seat's player is Sora in that seat's colours: seat 0 as the game draws him, seats 1 to 3 with his clothes recoloured (green with white trims, purple with pink, orange with slate), his Drive forms' models too; it is only a look, his moves and attacks stay his. The other players' colours follow from their slots. 0, `-1` a bad seat |
 | `players_face(seat, out, cap) -> i32` | 1.7: seat `seat`'s HUD face as the field draws it, for the mod's own screens: width and height (u16 each), its layout (0: in Sora's face sheet's places, his three faces; 1: one picture of the whole face), a zero, then straight RGBA. Set once the field has read the party's faces (in a party), and kept over a mod's restart. The byte count, `-2` none for that seat, `-3` `cap` too small, `-1` a bad seat |
 
 With other players' Soras in the room, the game whose enemies the others show sends each
@@ -1904,7 +1915,7 @@ off the field), applied after the mod's tick in the order asked, and written to 
 | `drive_gauge(out) -> i32` | writes 3 × `i32`: the part of a bar filled (0..100), full bars, bars; returns 1, `-2` off the field |
 | `drive_gauge_set(level, max) -> i32` | full bars and bars (`level` ≤ `max` ≤ 9; `-1` else). The part of a bar filled stays as it is |
 | `drive_gauge_fill(part, level) -> i32` | 1.13. The gauge's fill: `level` full bars (0 to its bars) and `part` of the next one (0..99). A full gauge shows its part as 100 whatever `part` says. `-1` out of range |
-| `player_stats(out, cap) -> i32` | 1.13. Writes up to `cap` × `i32`: level, EXP gathered in all (−1 in a room that keeps none), Strength, Magic, Defense, AP, HP maximum, MP maximum, Drive form (0 none, 1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final, 6 Antiform), with his equipment and abilities counted in, as the camp's Status page shows them. Returns how many there are (9; a later version may add more at the end), `-2` off the field |
+| `player_stats(out, cap) -> i32` | 1.13. Writes up to `cap` × `i32`: level, EXP gathered in all (−1 in a room that keeps none), Strength, Magic, Defense, AP, HP maximum, MP maximum, Drive form (0 none, 1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final, 6 Antiform), with his equipment and abilities counted in, as the camp's Status page shows them. A room started with no battle part (a test room config with no `enemy` section) keeps none of the battle numbers: Strength, Magic, Defense and the HP maximum read 0 there and EXP reads −1. Returns how many there are (9; a later version may add more at the end), `-2` off the field |
 | `equipment(kind, out, cap) -> i32` | 1.13. Writes up to `cap` × `i32`, the item numbers Sora wears, one per slot (0 an empty slot): `kind` 0 his Keyblade (one), 1 armor, 2 accessories, 3 the battle items in his item slots. Returns how many slots, `-1` another kind, `-2` off the field. Read only: equipping is the camp menu's |
 | `story_flag(flag) -> i32` | 1 set, 0 not, `-2` without an area |
 | `story_flag_set(flag, on) -> i32` | sets a story flag (its script runs, as when the game sets it) or clears it (nothing runs) |
@@ -2989,6 +3000,39 @@ they ask for. To check your own mod's logic, keep it in plain functions you can 
 from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windows-msvc
 -p my-mod` with the host-API calls kept out of those functions).
 
+### The API tour
+
+`modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
+every function that came with host API 1.13, listens for every event that came with it, and
+reads a picture, a sound and a text from its own `assets/` folder. Each function gets one
+line, on the HUD (top left; F8 hides it) and in the log:
+
+```text
+[mod API Tour] info: tour: asset_read: PASS Ok("hello from assets")
+[mod API Tour] info: tour: enemy_set_hp: PASS asked 9, now Some(9)
+[mod API Tour] info: tour: event 20 item used: SEEN item 3 (Some("Ether"))
+```
+
+`PASS` and `FAIL` are for answers the mod can judge; `SEEN` is for a call or an event
+nothing can judge from inside (a controller that may not be there, an event that came);
+a line with no word yet is still waiting (its event has not happened). Every ten seconds
+the log has a summary line with the counts and the names still failing or waiting.
+
+```powershell
+cd modding
+.\pack.ps1 examples\api-tour
+```
+
+Put `examples\api-tour\out\api-tour.kh2mod` in the mods folder, turn it on, and play:
+walk into a room with enemies, lock on, cast a spell, use an item, open a chest, talk to
+someone, take a Drive form, gain a level. While it runs it changes one enemy's HP by one
+and its place a little, brings one Shadow in and takes it out again, and adds a little to
+the Drive gauge: it is a test, not a mod to keep on. Its assets come from
+`make_assets.py` (a ring, a tone and a line of text, made from numbers).
+
+Use it after a change to the game's side of the API, and as a worked example of the
+1.13 functions and of `assets/`.
+
 ### Scripted runs (for the game's own developers)
 
 Unattended field runs load no mods unless `KH2RW_MODS_DIR` names a mods folder. With it,
@@ -2998,6 +3042,19 @@ a run's log has the code mods' start, their log lines and any turn-off:
 $env:KH2RW_MODS_DIR = "C:\path\to\test-mods"
 target\release\KH2RW.exe room <steam root> <manifest> <config> --autoplay <empty dir> --frames 1800 --capture-at 400,1600 --log run.jsonl
 ```
+
+A room of a world gives a mod's spawned enemy its AI; the test room's own arena does not
+(`KH2RW_AREA_ENEMIES=1` does not change that), so there the enemy is drawn but is not in
+`enemy_count`. The scripted tours play the events the API tour waits for: `--autoplay`
+in an area's config (a spell, an item, a Drive form, a level), `--chest-tour`,
+`--npc-tour` (a talk), `--party-camp-tour` (the camp menu), `--limit-form-tour` (a
+reaction command). `KH2RW_MODS_RELOAD_AT=<seconds>` reads the mods folder again that long
+after the program began, as Shift+R does, for a run that takes no keys. A `travel` to
+another world starts the field again, and an unattended run stops there unless
+`KH2RW_CHAIN=1` is set; `KH2RW_CHAIN_ARGS_ROOM` then gives the next room its own
+options, split on `|`, with `{n}` counting the rooms started
+(`--autoplay|C:\runs\next{n}|--frames|600|--log|C:\runs\next{n}.jsonl`). Each run needs a
+capture folder and a log file that do not exist yet.
 
 ---
 
@@ -3547,8 +3604,8 @@ made for in `mod.json`:
 **Which number to write.** Write the minor version of the newest thing the mod uses: the
 [API reference](api-reference.md) marks each function, event and `mod.json` key added
 after 1.0 with its version, and `kh2mod::API` is the newest the SDK knows. `1` is right
-only for a mod that uses nothing newer than 1.0 (the template and the two examples are
-such mods). Naming too low a version does not stop a mod on this game, since the game runs
+only for a mod that uses nothing newer than 1.0 (the template and the `hud-counter` and `stamina`
+examples are such mods; `api-tour` says `"1.13"`). Naming too low a version does not stop a mod on this game, since the game runs
 any mod whose functions it has, but:
 
 - `mod_compat_check` (below) warns, naming each function newer than the `"api"` written;
@@ -5953,9 +6010,14 @@ pub mod assets {
             Ok(n as usize)
         }
     }
-    /// The whole file.
+    /// The whole file. `Err(Limit)` for one past what a mod may read (64
+    /// MiB, or the mod's `limits.memory_mb` when that is less); the bytes
+    /// are held in the mod's own memory, so a file that leaves no room in
+    /// it turns the mod off as any allocation past the limit does.
     pub fn read(path: &str) -> Result<Vec<u8>, Error> {
         let len = size(path)? as usize;
+        // The game says "too big" here, before the room for it is taken.
+        read_at(path, 0, &mut [])?;
         let mut out = vec![0u8; len];
         let mut at = 0;
         while at < len {
@@ -7313,8 +7375,9 @@ pub mod players {
     }
 
     /// This game's seat in the party (0 the host), or None out of one: the
-    /// game draws each seat's own body on its players (Sora, Riku, Kairi,
-    /// Roxas).
+    /// game draws each seat's Sora in that seat's colours (the host's as
+    /// the game draws him; green, purple and orange clothes for seats 1 to
+    /// 3).
     pub fn set_seat(seat: Option<u8>) -> Result<(), Error> {
         done(crate::sys::players_seat(seat.map_or(-1, i32::from)))
     }
@@ -8253,6 +8316,684 @@ impl Stamina {
 }
 
 export_mod!(Stamina);
+```
+
+## Example api-tour: mod.json
+
+```json
+{
+  "name": "API Tour",
+  "author": "KH2 Re:Written examples",
+  "version": "1.0",
+  "description": "Calls every host API 1.13 function and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, and fills the Drive gauge. F8 hides it.",
+  "code": "mod.wasm",
+  "api": "1.13",
+  "license": "Apache-2.0",
+  "source": "modding/examples/api-tour in the Kingdom Hearts II Re:Written repository",
+  "permissions": ["input", "player", "hud", "sound", "enemies", "spawn", "save", "settings", "models"],
+  "settings": [
+    {
+      "id": "tour",
+      "title": "API Tour",
+      "help": "The tour sets Number itself to check settings_set.",
+      "options": [
+        { "id": "number", "title": "Number", "kind": "number", "min": -5, "max": 5, "step": 1, "default": 0 }
+      ]
+    }
+  ]
+}
+```
+
+## Example api-tour: src/lib.rs
+
+```rust
+//! API tour: calls every host API 1.13 function and listens for every event
+//! that came with it, and says what each gave, one line a function, on the
+//! HUD and in the game's log (`tour: <function>: PASS | FAIL | SEEN | WAIT`).
+//! It is a check of the game, for mod makers and for the game's own tests.
+//!
+//! What it changes while it runs: one enemy's HP (down by one) and place
+//! (a little to the side), one enemy brought in and taken out again, the
+//! Drive gauge (one part of a bar more), and its own setting. F8 hides it.
+//!
+//! Its picture, sound and text are its own, in `assets/`, made by
+//! `make_assets.py`.
+//!
+//! Example code mod for Kingdom Hearts II Re:Written (Apache-2.0). Terms for every
+//! code mod: docs/modding/MOD-TERMS.md (open source, always free).
+
+use kh2mod::hud::{Face, Texture};
+use kh2mod::prelude::*;
+use kh2mod::sound::Sound;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    /// Not called yet, or its answer is still awaited.
+    Wait,
+    /// Called, and nothing says whether the answer is right (a pad that
+    /// may not be there, an event that came).
+    Seen,
+    Pass,
+    Fail,
+}
+
+struct Line {
+    name: &'static str,
+    verdict: Verdict,
+    text: String,
+}
+
+/// A change asked for, looked at again a few ticks later.
+enum Later {
+    EnemyHp { id: u32, want: i32 },
+    EnemyAt { id: u32, want: Vec3 },
+    Brought { since: u64 },
+    Gone { id: u32 },
+    Setting { want: i32, back: i32 },
+    Drive { want: (u8, u8) },
+}
+
+struct Tour {
+    toggle: Binding,
+    shown: bool,
+    lines: Vec<Line>,
+    ring: Option<(Texture, [u32; 2])>,
+    beep: Option<Sound>,
+    /// Ticks the field has run.
+    field: u64,
+    later: Vec<(u64, Later)>,
+    enemy_done: bool,
+    spawn_asked: bool,
+    typed: String,
+    summary_at: u64,
+}
+
+const NAMES: &[&str] = &[
+    "api_minor",
+    "game_version",
+    "asset_count",
+    "asset_name",
+    "asset_size",
+    "asset_read",
+    "asset path checks",
+    "texture_asset",
+    "texture_load",
+    "sound_asset",
+    "hud_text_size",
+    "pad_count",
+    "pad_state",
+    "pad_rumble",
+    "text_typed",
+    "field_state bit 4",
+    "player_stats",
+    "equipment",
+    "lock_target",
+    "sound_play_at",
+    "effect_play",
+    "settings_value",
+    "settings_set",
+    "enemy_state",
+    "enemy_set_hp",
+    "enemy_move",
+    "enemy_remove (area's own)",
+    "enemy_remove (brought)",
+    "drive_gauge_fill",
+    "event 15 scene",
+    "event 16 drive form",
+    "event 17 level up",
+    "event 18 lock-on",
+    "event 19 magic cast",
+    "event 20 item used",
+    "event 21 chest opened",
+    "event 22 reaction used",
+];
+
+impl Tour {
+    fn note(&mut self, name: &'static str, verdict: Verdict, text: String) {
+        let Some(line) = self.lines.iter_mut().find(|l| l.name == name) else {
+            log::warn(&format!("tour: no line named {name}"));
+            return;
+        };
+        // A failure stays; a pass is not taken back by a later "seen".
+        if line.verdict == Verdict::Fail || (line.verdict == verdict && line.text == text) {
+            return;
+        }
+        if line.verdict == Verdict::Pass && verdict != Verdict::Fail {
+            return;
+        }
+        line.verdict = verdict;
+        line.text = text;
+        let word = match verdict {
+            Verdict::Wait => "WAIT",
+            Verdict::Seen => "SEEN",
+            Verdict::Pass => "PASS",
+            Verdict::Fail => "FAIL",
+        };
+        log::info(&format!("tour: {name}: {word} {}", line.text));
+    }
+
+    fn judge(&mut self, name: &'static str, ok: bool, text: String) {
+        self.note(name, if ok { Verdict::Pass } else { Verdict::Fail }, text);
+    }
+
+    fn waiting(&self, name: &str) -> bool {
+        self.lines
+            .iter()
+            .any(|l| l.name == name && l.verdict == Verdict::Wait)
+    }
+
+    /// What needs no field: versions, the mod's own files, text sizes.
+    fn at_start(&mut self) {
+        let minor = kh2mod::api_minor();
+        self.judge("api_minor", minor >= 13, format!("{minor}"));
+        let version = kh2mod::game_version();
+        self.judge("game_version", version != (0, 0, 0), format!("{version:?}"));
+
+        let count = assets::count();
+        self.judge("asset_count", count == 3, format!("{count} (3 packed)"));
+        let names = assets::list();
+        let all = ["data/hello.txt", "images/ring.png", "sounds/beep.wav"]
+            .iter()
+            .all(|n| names.iter().any(|m| m.eq_ignore_ascii_case(n)));
+        self.judge("asset_name", all, format!("{names:?}"));
+        let size = assets::size("data/hello.txt");
+        self.judge("asset_size", size == Ok(17), format!("{size:?} (17 bytes)"));
+        let text = assets::text("data/hello.txt");
+        self.judge(
+            "asset_read",
+            text.as_deref() == Ok("hello from assets"),
+            format!("{text:?}"),
+        );
+        let outside = [
+            assets::size("../mod.json"),
+            assets::size("/data/hello.txt"),
+            assets::size("C:/data/hello.txt"),
+            assets::size("data/./hello.txt"),
+            assets::size(""),
+        ];
+        let missing = assets::size("data/none.txt");
+        self.judge(
+            "asset path checks",
+            outside.iter().all(|r| *r == Err(kh2mod::Error::Argument))
+                && missing == Err(kh2mod::Error::Missing),
+            format!("outside {outside:?}, missing {missing:?}"),
+        );
+
+        let ring = Texture::from_asset("images/ring.png");
+        self.judge(
+            "texture_asset",
+            matches!(ring, Ok((_, [8, 8]))),
+            format!("{ring:?} (8 x 8)"),
+        );
+        self.ring = ring.ok();
+        let again = assets::read("images/ring.png")
+            .map_err(|e| format!("{e}"))
+            .and_then(|bytes| Texture::load(&bytes).map_err(|e| format!("{e}")));
+        self.judge(
+            "texture_load",
+            matches!(again, Ok((_, [8, 8]))),
+            format!("{again:?}"),
+        );
+        if let Ok((texture, _)) = again {
+            texture.delete();
+        }
+        let beep = Sound::from_asset("sounds/beep.wav", None);
+        self.judge(
+            "sound_asset",
+            matches!(beep, Ok((_, 2205))),
+            format!("{beep:?} (2205 frames)"),
+        );
+        self.beep = beep.ok().map(|(sound, _)| sound);
+
+        let small = hud::text_size(20., Face::Body, "Hello");
+        let wide = hud::text_size(20., Face::Body, "Hello, hello");
+        let fits = match (small, wide) {
+            (Some(a), Some(b)) => {
+                a.width > 0. && b.width > a.width && a.height > 0. && a.ascent > 0.
+            }
+            _ => false,
+        };
+        self.judge("hud_text_size", fits, format!("{small:?}, longer {wide:?}"));
+    }
+
+    /// Read on every screen: the pads and what was typed.
+    fn every_tick(&mut self) {
+        let pads = input::pad_count();
+        self.note("pad_count", Verdict::Seen, format!("{pads}"));
+        match input::pad(0) {
+            Some(pad) => {
+                let text = format!("pad 0: buttons {:#x}, axes {:.2?}", pad.buttons, pad.axes);
+                // Only its first reading and a pressed button are worth a line.
+                if self.waiting("pad_state") || pad.buttons != 0 {
+                    self.note("pad_state", Verdict::Seen, text);
+                }
+            }
+            None => self.note(
+                "pad_state",
+                if pads == 0 {
+                    Verdict::Pass
+                } else {
+                    Verdict::Fail
+                },
+                format!("none, with {pads} pads"),
+            ),
+        }
+        let typed = input::typed();
+        if !typed.is_empty() {
+            self.typed.push_str(&typed);
+            let shown = self.typed.clone();
+            self.note("text_typed", Verdict::Seen, format!("{shown:?}"));
+        } else if self.waiting("text_typed") && kh2mod::tick() > 120 {
+            self.note("text_typed", Verdict::Seen, "nothing typed yet".into());
+        }
+    }
+
+    fn hear(&mut self) {
+        for e in events::all() {
+            match e {
+                Event::Scene { began, talk, event } => self.note(
+                    "event 15 scene",
+                    Verdict::Seen,
+                    format!("began {began}, talk {talk}, event {event}"),
+                ),
+                Event::DriveForm { form, before } => self.note(
+                    "event 16 drive form",
+                    Verdict::Seen,
+                    format!("form {form}, before {before}"),
+                ),
+                Event::LevelUp { level, before } => self.note(
+                    "event 17 level up",
+                    Verdict::Seen,
+                    format!("level {level}, before {before}"),
+                ),
+                Event::LockOn { target } => {
+                    self.note("event 18 lock-on", Verdict::Seen, format!("{target:?}"))
+                }
+                Event::MagicCast { magic, level } => self.note(
+                    "event 19 magic cast",
+                    Verdict::Seen,
+                    format!("magic {magic}, level {level}"),
+                ),
+                Event::ItemUsed { item, .. } => self.note(
+                    "event 20 item used",
+                    Verdict::Seen,
+                    format!("item {item} ({:?})", names::item(item)),
+                ),
+                Event::ChestOpened { item, object } => self.note(
+                    "event 21 chest opened",
+                    Verdict::Seen,
+                    format!("item {item:?}, object {object:#x}"),
+                ),
+                Event::ReactionUsed { command } => self.note(
+                    "event 22 reaction used",
+                    Verdict::Seen,
+                    format!("command {command}"),
+                ),
+                _ => {}
+            }
+        }
+    }
+
+    /// Once the field has run half a second: Sora's numbers, a sound and an
+    /// effect at his place, the mod's own setting, the Drive gauge.
+    fn in_field(&mut self, at: Vec3) {
+        let tick = self.field;
+        let stats = save::stats();
+        self.judge(
+            "player_stats",
+            stats.is_some_and(|s| s.level >= 1 && s.max_hp > 0),
+            format!("{stats:?}"),
+        );
+        let worn = [
+            save::Worn::Weapon,
+            save::Worn::Armor,
+            save::Worn::Accessories,
+            save::Worn::Items,
+        ]
+        .map(save::equipment);
+        self.judge(
+            "equipment",
+            worn.iter().all(Option::is_some) && worn[0].as_ref().is_some_and(|w| w.len() == 1),
+            format!("{worn:?}"),
+        );
+        let voice = self.beep.and_then(|beep| beep.play_at(1., 1., at));
+        self.judge("sound_play_at", voice.is_some(), format!("{voice:?}"));
+        let effect = model::effect(1, [at[0], at[1] + 60., at[2]]);
+        self.judge("effect_play", effect.is_ok(), format!("{effect:?}"));
+        let rumble = input::rumble(0, 0.6, 0.3, 20);
+        let pads = input::pad_count();
+        self.judge(
+            "pad_rumble",
+            rumble.is_ok() == (pads > 0),
+            format!("{rumble:?} with {pads} pads"),
+        );
+
+        let before = settings::value("tour.number");
+        self.judge(
+            "settings_value",
+            before.is_some() && settings::value("tour.none").is_none(),
+            format!("{before:?}"),
+        );
+        if let Some(back) = before {
+            let want = if back >= 5 { -5 } else { back + 1 };
+            let set = settings::set("tour.number", want);
+            if set {
+                self.later.push((tick + 2, Later::Setting { want, back }));
+            } else {
+                self.judge("settings_set", false, "refused".into());
+            }
+        }
+
+        match save::drive_gauge() {
+            Some((part, full, bars)) if bars > 0 => {
+                let want = if full >= bars {
+                    (0, bars - 1)
+                } else {
+                    ((part + 7) % 100, full)
+                };
+                match save::fill_drive_gauge(want.0, want.1) {
+                    Ok(()) => self.later.push((tick + 2, Later::Drive { want })),
+                    Err(e) => self.judge("drive_gauge_fill", false, format!("{e}")),
+                }
+            }
+            other => self.note(
+                "drive_gauge_fill",
+                Verdict::Seen,
+                format!("no gauge here: {other:?}"),
+            ),
+        }
+    }
+
+    /// With an enemy in the room: its state, then its HP and place changed.
+    fn with_enemy(&mut self, at: Vec3) {
+        let all = enemies::all();
+        let Some((index, enemy)) = all.iter().enumerate().find(|(_, e)| e.alive && e.hp > 1) else {
+            return;
+        };
+        self.enemy_done = true;
+        let tick = self.field;
+        let state = enemies::state(index);
+        self.judge(
+            "enemy_state",
+            state.is_some() && enemies::state(all.len()).is_none(),
+            format!("{:?}: {state:?}", enemy.name),
+        );
+        let want = enemy.hp - 1;
+        match spawn::set_hp(enemy.id, want) {
+            Ok(()) => self
+                .later
+                .push((tick + 2, Later::EnemyHp { id: enemy.id, want })),
+            Err(e) => self.judge("enemy_set_hp", false, format!("{e}")),
+        }
+        if !state.is_some_and(|s| s.brought) {
+            let refused = spawn::remove(enemy.id);
+            self.judge(
+                "enemy_remove (area's own)",
+                refused == Err(kh2mod::Error::Argument),
+                format!("{refused:?}"),
+            );
+        }
+        let want = [at[0] + 150., at[1], at[2]];
+        match spawn::move_to(enemy.id, want) {
+            Ok(()) => self
+                .later
+                .push((tick + 2, Later::EnemyAt { id: enemy.id, want })),
+            Err(e) => self.judge("enemy_move", false, format!("{e}")),
+        }
+    }
+
+    fn look_again(&mut self) {
+        let tick = self.field;
+        let (due, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.later)
+            .into_iter()
+            .partition(|(at, _)| *at <= tick);
+        self.later = rest;
+        for (_, what) in due {
+            match what {
+                Later::EnemyHp { id, want } => {
+                    let now = enemies::all()
+                        .into_iter()
+                        .find(|e| e.id == id)
+                        .map(|e| e.hp);
+                    // A blow may land between the ask and the look.
+                    self.judge(
+                        "enemy_set_hp",
+                        now.is_some_and(|hp| hp <= want),
+                        format!("asked {want}, now {now:?}"),
+                    );
+                }
+                Later::EnemyAt { id, want } => {
+                    let now = enemies::all()
+                        .into_iter()
+                        .find(|e| e.id == id)
+                        .map(|e| e.position);
+                    let near = now.is_some_and(|p| {
+                        ((p[0] - want[0]).powi(2) + (p[2] - want[2]).powi(2)).sqrt() < 120.
+                    });
+                    self.judge(
+                        "enemy_move",
+                        near,
+                        format!("asked {want:.0?}, now {now:.0?}"),
+                    );
+                }
+                Later::Brought { since } => {
+                    let all = enemies::all();
+                    let found = (0..all.len())
+                        .find(|i| enemies::state(*i).is_some_and(|s| s.brought))
+                        .map(|i| all[i].id);
+                    match found {
+                        Some(id) => match spawn::remove(id) {
+                            Ok(()) => self.later.push((tick + 3, Later::Gone { id })),
+                            Err(e) => self.judge("enemy_remove (brought)", false, format!("{e}")),
+                        },
+                        None if tick - since > 600 => self.judge(
+                            "enemy_remove (brought)",
+                            false,
+                            "the enemy asked for never came (a room of a world gives it its AI; \
+                             the test room's arena does not, and then it is not listed)"
+                                .into(),
+                        ),
+                        None => self.later.push((tick + 10, Later::Brought { since })),
+                    }
+                }
+                Later::Gone { id } => {
+                    let still = enemies::all().iter().any(|e| e.id == id);
+                    self.judge(
+                        "enemy_remove (brought)",
+                        !still,
+                        format!(
+                            "enemy {id} {}",
+                            if still { "is still there" } else { "is gone" }
+                        ),
+                    );
+                }
+                Later::Setting { want, back } => {
+                    let now = settings::value("tour.number");
+                    self.judge(
+                        "settings_set",
+                        now == Some(want),
+                        format!("asked {want}, now {now:?}"),
+                    );
+                    settings::set("tour.number", back);
+                }
+                Later::Drive { want } => {
+                    let now = save::drive_gauge();
+                    self.judge(
+                        "drive_gauge_fill",
+                        now.is_some_and(|(part, full, _)| (part, full) == want),
+                        format!("asked {want:?}, now {now:?}"),
+                    );
+                }
+            }
+        }
+    }
+
+    fn draw(&self) {
+        let [left, top, ..] = hud::canvas();
+        let (x, y, step) = (left + 16., top + 16., 15.);
+        let h = step * (self.lines.len() as f32 + 1.) + 14.;
+        hud::rect(x - 8., y - 8., 560., h, Color(0, 0, 0, 170));
+        if let Some((ring, [w, h])) = self.ring {
+            hud::image(
+                ring,
+                x + 510.,
+                y,
+                w as f32 * 4.,
+                h as f32 * 4.,
+                Color::WHITE,
+            );
+        }
+        let count = |v: Verdict| self.lines.iter().filter(|l| l.verdict == v).count();
+        hud::text(
+            x,
+            y,
+            14.,
+            Color::WHITE,
+            &format!(
+                "API tour: {} pass, {} fail, {} seen, {} waiting",
+                count(Verdict::Pass),
+                count(Verdict::Fail),
+                count(Verdict::Seen),
+                count(Verdict::Wait)
+            ),
+        );
+        for (i, line) in self.lines.iter().enumerate() {
+            let (word, color) = match line.verdict {
+                Verdict::Wait => ("....", Color::rgb(150, 150, 150)),
+                Verdict::Seen => ("seen", Color::rgb(150, 200, 255)),
+                Verdict::Pass => ("pass", Color::rgb(140, 230, 140)),
+                Verdict::Fail => ("FAIL", Color::rgb(255, 110, 110)),
+            };
+            let mut text: String = format!("{word}  {}  {}", line.name, line.text);
+            if text.len() > 84 {
+                let cut = (0..=84)
+                    .rev()
+                    .find(|n| text.is_char_boundary(*n))
+                    .unwrap_or(0);
+                text.truncate(cut);
+            }
+            hud::text(x, y + step * (i as f32 + 1.), 13., color, &text);
+        }
+    }
+}
+
+impl Mod for Tour {
+    fn init() -> Result<Self, String> {
+        let toggle = Binding::new("Show or hide the API tour", Some(Key::F8), None)
+            .ok_or("no binding left")?;
+        let mut tour = Tour {
+            toggle,
+            shown: true,
+            lines: NAMES
+                .iter()
+                .map(|name| Line {
+                    name,
+                    verdict: Verdict::Wait,
+                    text: String::new(),
+                })
+                .collect(),
+            ring: None,
+            beep: None,
+            field: 0,
+            later: Vec::new(),
+            enemy_done: false,
+            spawn_asked: false,
+            typed: String::new(),
+            summary_at: 0,
+        };
+        tour.at_start();
+        Ok(tour)
+    }
+
+    fn tick(&mut self) {
+        self.hear();
+        self.every_tick();
+        let now = Field::now();
+        if now.event() {
+            self.note(
+                "field_state bit 4",
+                Verdict::Seen,
+                "set (a talk or an event)".into(),
+            );
+        } else if now.running() && self.waiting("field_state bit 4") && self.field > 60 {
+            self.note("field_state bit 4", Verdict::Seen, "clear so far".into());
+        }
+        if now.running()
+            && !now.menu()
+            && !now.loading()
+            && let Some(at) = player::try_position()
+        {
+            self.field += 1;
+            if self.field == 30 {
+                self.in_field(at);
+            }
+            if self.field > 40 && !self.enemy_done {
+                self.with_enemy(at);
+            }
+            if self.field == 90 && !self.spawn_asked {
+                self.spawn_asked = true;
+                // A Shadow where the game has one, else its table's first kind.
+                let kinds = spawn::kinds();
+                let kind = kinds
+                    .iter()
+                    .find(|k| k.as_str() == "M_EX010")
+                    .or(kinds.first())
+                    .cloned();
+                let asked = kind
+                    .as_deref()
+                    .map(|k| spawn::enemy(k, [at[0], at[1], at[2] + 200.], 0.));
+                match asked {
+                    Some(Ok(())) => {
+                        let since = self.field;
+                        self.later.push((since + 10, Later::Brought { since }));
+                    }
+                    other => self.note(
+                        "enemy_remove (brought)",
+                        Verdict::Seen,
+                        format!("no enemy could be brought in: {kind:?} {other:?}"),
+                    ),
+                }
+            }
+            let lock = enemies::lock_target();
+            if lock.is_some() || self.waiting("lock_target") {
+                self.note("lock_target", Verdict::Seen, format!("{lock:?}"));
+            }
+            self.look_again();
+        }
+        let tick = kh2mod::tick();
+        if tick >= self.summary_at {
+            self.summary_at = tick + 600;
+            let count = |v: Verdict| self.lines.iter().filter(|l| l.verdict == v).count();
+            let failed: Vec<&str> = self
+                .lines
+                .iter()
+                .filter(|l| l.verdict == Verdict::Fail)
+                .map(|l| l.name)
+                .collect();
+            let waiting: Vec<&str> = self
+                .lines
+                .iter()
+                .filter(|l| l.verdict == Verdict::Wait)
+                .map(|l| l.name)
+                .collect();
+            log::info(&format!(
+                "tour summary at tick {tick}: {} pass, {} fail {failed:?}, {} seen, {} waiting {waiting:?}",
+                count(Verdict::Pass),
+                count(Verdict::Fail),
+                count(Verdict::Seen),
+                count(Verdict::Wait),
+            ));
+        }
+        if self.toggle.pressed() {
+            self.shown = !self.shown;
+        }
+        if self.shown {
+            self.draw();
+        }
+    }
+}
+
+export_mod!(Tour);
 ```
 
 ## Kit: modding/pack.ps1
