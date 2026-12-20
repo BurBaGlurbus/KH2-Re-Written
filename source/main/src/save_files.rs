@@ -59,6 +59,25 @@ pub fn chain_test() -> bool {
     visual::env::is_set("KH2RW_CHAIN")
 }
 
+/// [Test aid] The room config the last room of a chain test was started
+/// on, for a part that starts a room without one of its own (the ending's
+/// clear loaded again, `crate::ending`).
+static CHAIN_ROOM: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Keeps `config` as the chain test's room config (`chain_room`).
+pub fn keep_chain_room(config: &Path) {
+    if chain_test()
+        && let Ok(mut kept) = CHAIN_ROOM.lock()
+    {
+        *kept = Some(config.to_path_buf());
+    }
+}
+
+/// The room config `keep_chain_room` kept.
+pub fn chain_room() -> Option<PathBuf> {
+    CHAIN_ROOM.lock().ok().and_then(|kept| kept.clone())
+}
+
 /// What such a test adds to the next run of `program`
 /// (`KH2RW_CHAIN_ARGS_<PROGRAM>`, split on `|`). `{n}` in them is how many
 /// runs of that program came before in this process, so a room a mod's
