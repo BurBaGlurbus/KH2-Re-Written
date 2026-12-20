@@ -74,7 +74,7 @@ For a change that does need one:
 ## Code mods: the host API version (`api`)
 
 The host API (the functions of module `kh2` a code mod imports) has a version
-`major.minor`. This game has **1.11** (1.1 added `settings_get`, `settings_text`, the
+`major.minor`. This game has **1.12** (1.1 added `settings_get`, `settings_text`, the
 `settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`; 1.2 added
 `mesh_create`, `mesh_update`, `mesh_delete` and `mesh_show`, a mod's own meshes; 1.3's
 additions are listed in [api-reference.md](api-reference.md), each marked "1.3"; 1.4
@@ -89,7 +89,10 @@ the player's own network only), the `session` group (`title_continue`, `travel`,
 and `duel_refill`, and six game sound names; 1.10 added `deck_party` (a mod's own command
 in the second deck's Party row, event 14) and `other_pose` (another player's Sora drawn in
 the mod's pose); 1.11 added `duel_speed` and `duel_effect`, and in a duel every other attack
-of a Sora's side strikes the others too and a restarted duel counts from 0). A mod says the version it was made for in `mod.json`:
+of a Sora's side strikes the others too and a restarted duel counts from 0; 1.12 added
+`model_motion_ticks` and `model_motion_bones` (a model's motion by name, a slot or one of
+its event motions, as bones for `player_set_pose` and `other_pose`), `sound_game_id` and
+`sound_voice` (a game sound by id, one of Sora's battle voice lines). A mod says the version it was made for in `mod.json`:
 
 ```json
 "api": 1          // the same as "1.0"; what every code mod so far says

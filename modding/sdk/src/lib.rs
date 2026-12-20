@@ -113,9 +113,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 11;
+pub const API_MINOR: u32 = 12;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.11";
+pub const API: &str = "1.12";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -1105,6 +1105,28 @@ pub mod sound {
         (v > 0).then_some(Voice(v))
     }
 
+    /// Host API 1.12: one of the game's sounds by its id, bank x 1000 +
+    /// sound, from the banks the field has loaded (the system bank se000
+    /// is 0, se999 is 999; the field's other banks are numbered as it
+    /// loads them). None while the game is not in a field or `id` is past
+    /// any bank; a sound the banks lack plays nothing.
+    pub fn play_id(id: u32, gain: f32, pitch: f32, pan: f32) -> Option<Voice> {
+        let id = i32::try_from(id).ok()?;
+        let v = crate::sys::sound_game_id(id, gain, pitch, pan);
+        (v > 0).then_some(Voice(v))
+    }
+
+    /// Host API 1.12: one of Sora's own battle voice lines, as his motions
+    /// call them (00battle's `vtbl`: `kind` 8 is his Drive and summon call,
+    /// 3 his item use, 4 to 7 his attack and recovery shouts, 29 and 30 his
+    /// hurt cries), `line` 0 to 4 the row's sounds in order (pick the same
+    /// line in every game so all hear the same one). None where the row has
+    /// no such line or no field has loaded his voices.
+    pub fn voice(kind: u8, line: u8, gain: f32, pitch: f32, pan: f32) -> Option<Voice> {
+        let v = crate::sys::sound_voice(i32::from(kind), i32::from(line), gain, pitch, pan);
+        (v > 0).then_some(Voice(v))
+    }
+
     /// The names [`play_game`] takes, in the game's order.
     pub fn game_names() -> Vec<String> {
         let mut names = Vec::new();
@@ -1744,6 +1766,73 @@ pub mod model {
             0 => Ok(None),
             n if n > 0 => Ok(Some(n as u32)),
             e => Err(Error::of(e as i64)),
+        }
+    }
+
+    /// Host API 1.12: how long `name`'s motion `motion` is, in ticks, by
+    /// its name: a slot of `obj/<name>.mset` in decimal (`"550"`), or one
+    /// of the model's event motions as the event scripts name them, a
+    /// folder and a file (`"ex/EEX00010E"`, the game's
+    /// `anm/<language>/ex/<name>/EEX00010E.anb`). `Ok(None)` while it is
+    /// being read (asking starts the read); `Err(Error::Missing)` when the
+    /// model has no such motion.
+    pub fn motion_ticks(name: &str, motion: &str) -> Result<Option<u32>, Error> {
+        // SAFETY: both names' bytes are readable.
+        let r = unsafe {
+            crate::sys::model_motion_ticks(
+                name.as_ptr(),
+                name.len() as i32,
+                motion.as_ptr(),
+                motion.len() as i32,
+            )
+        };
+        match r {
+            0 => Ok(None),
+            n if n > 0 => Ok(Some(n as u32)),
+            e => Err(Error::of(e as i64)),
+        }
+    }
+
+    /// Host API 1.12: `name`'s bones in its motion `motion` (named as
+    /// [`motion_ticks`] names it) `time` ticks in, each in the model's root
+    /// space with the root's own move taken out, as
+    /// [`crate::player::bones`] gives Sora's: what
+    /// [`crate::control::set_pose`] and [`crate::players::pose`] take, so
+    /// Sora (in any Drive form: they share his skeleton) or another
+    /// player's Sora plays one of the game's own motions. `flags`
+    /// [`LOOP`]: past its end it goes round from its loop frame, else it
+    /// holds the last. `Ok(None)` while it is being read.
+    pub fn motion_bones(
+        name: &str,
+        motion: &str,
+        time: f32,
+        flags: i32,
+    ) -> Result<Option<Vec<Mat4>>, Error> {
+        let mut bones: Vec<Mat4> = vec![[0.; 16]; 256];
+        loop {
+            // SAFETY: both names' bytes are readable; `bones` holds
+            // bones.len() * 16 writable floats.
+            let r = unsafe {
+                crate::sys::model_motion_bones(
+                    name.as_ptr(),
+                    name.len() as i32,
+                    motion.as_ptr(),
+                    motion.len() as i32,
+                    time,
+                    flags & LOOP,
+                    bones.as_mut_ptr() as *mut f32,
+                    bones.len() as i32,
+                )
+            };
+            match r {
+                0 => return Ok(None),
+                n if n < 0 => return Err(Error::of(n as i64)),
+                n if n as usize > bones.len() => bones.resize(n as usize, [0.; 16]),
+                n => {
+                    bones.truncate(n as usize);
+                    return Ok(Some(bones));
+                }
+            }
         }
     }
 

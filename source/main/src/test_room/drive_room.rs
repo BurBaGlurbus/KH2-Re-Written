@@ -440,6 +440,14 @@ impl FormSources {
         (body && u32::from(object) != base).then_some(u32::from(object))
     }
 
+    /// The model kit `form` (0 base Sora) wears, as its object entry names
+    /// it; None for a form the tables lack.
+    pub fn kit_model(&self, form: u8) -> Option<String> {
+        let name = &self.object(form).ok()?.model_name;
+        let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+        (end > 0).then(|| String::from_utf8_lossy(&name[..end]).into_owned())
+    }
+
     /// Base Sora's model name.
     pub fn base_model(&self) -> &str {
         &self.base_object
@@ -3266,6 +3274,19 @@ impl Voices {
     /// sound picked by its caller, as FUN_1403d7ec0 does).
     pub fn line(&self, index: i8) -> u32 {
         u32::from(self.bank) * 1000 + index as u32
+    }
+
+    /// The bank and `character`'s rows: each row's kind and its five sound
+    /// numbers (negative: none, a partner's -3 among them), for the code
+    /// mods' `sound_voice`.
+    pub fn rows_of(&self, character: u8) -> (u16, Vec<(u8, [i8; 5])>) {
+        let rows = self
+            .rows
+            .iter()
+            .filter(|r| r[0] == character)
+            .map(|r| (r[1], std::array::from_fn(|k| r[4 + k * 2] as i8)))
+            .collect();
+        (self.bank, rows)
     }
 
     /// voice_pick(char, n): a weighted roll over the row's sounds (0..99),

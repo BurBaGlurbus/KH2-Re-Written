@@ -608,14 +608,13 @@ pub fn scan(dir: &Path) -> Vec<Entry> {
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             let is_dir = e.file_type().ok()?.is_dir();
-            // The folder's own notes, hidden files, the exports, code
+            // The folder's own notes, hidden files, the exports and code
             // mods' caches (there when the data folder is the mods folder)
-            // and the party's own face pictures are not mods.
+            // are not mods.
             let skip = name.starts_with('.')
                 || name.to_ascii_lowercase().starts_with("readme")
                 || (is_dir && name.eq_ignore_ascii_case(EXPORTED))
-                || (is_dir && name.eq_ignore_ascii_case(code::CACHE_FOLDER))
-                || (is_dir && name.eq_ignore_ascii_case(crate::test_room::party_bodies::OWN_FACES));
+                || (is_dir && name.eq_ignore_ascii_case(code::CACHE_FOLDER));
             (!skip).then(|| (name, e.path(), is_dir))
         })
         .collect();

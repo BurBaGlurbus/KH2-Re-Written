@@ -983,16 +983,128 @@ fn model_play_and_motion_length() {
             })
         )
     );
-    assert_eq!(r.motion_loads, [("P_EX100".to_owned(), 3)]);
-    let motions = [(("P_EX100".to_owned(), 3), Some(90))]
-        .into_iter()
-        .collect();
+    assert_eq!(r.motion_loads, [("P_EX100".to_owned(), "3".to_owned())]);
+    let frames = frame::MotionFrames {
+        frames: vec![vec![[0.; 16]]; 90],
+        loop_start: 0,
+    };
+    let motions = [(
+        ("P_EX100".to_owned(), "3".to_owned()),
+        Some(Arc::new(frames)),
+    )]
+    .into_iter()
+    .collect();
     rt.tick(&Arc::new(Snapshot {
         tick: 1,
         motions: Arc::new(motions),
         ..Default::default()
     }));
     assert_eq!(rt.requests().next().expect("running").1.mp, Some(1090));
+}
+
+/// Motion names: a slot in decimal or an event motion's folder and file.
+#[test]
+fn motion_names() {
+    assert_eq!(frame::motion_name(b"550").as_deref(), Some("550"));
+    assert_eq!(frame::motion_name(b"0550").as_deref(), Some("550"));
+    assert_eq!(frame::motion_name(b"1024"), None);
+    assert_eq!(
+        frame::motion_name(b"ex/EEX00010E").as_deref(),
+        Some("ex/EEX00010E")
+    );
+    for bad in [
+        &b""[..],
+        b"ex/",
+        b"/EEX",
+        b"ex/a/b",
+        b"../x",
+        b"ex/EEX.anb",
+        b"ex\\x",
+    ] {
+        assert_eq!(frame::motion_name(bad), None, "{bad:?}");
+    }
+    // Past the end: round from the loop frame, or the last held.
+    let f = frame::MotionFrames {
+        frames: (0..10).map(|i| vec![[i as f32; 16]]).collect(),
+        loop_start: 4,
+    };
+    let at = |t: f32, l: bool| f.at(t, l).unwrap()[0][0];
+    assert_eq!(
+        (at(3., true), at(9.5, true), at(10., true), at(15., true)),
+        (3., 9., 4., 9.)
+    );
+    assert_eq!((at(10., false), at(-2., false)), (9., 0.));
+}
+
+/// `model_motion_ticks` / `model_motion_bones` by an event motion's name:
+/// read asked for, then its length and that tick's bones; `sound_voice`
+/// plays Sora's line by kind as bank x 1000 + sound, `sound_game_id` any id.
+#[test]
+fn motion_bones_and_voice() {
+    let wat = r#"(module
+      (import "kh2" "model_motion_ticks" (func $ticks (param i32 i32 i32 i32) (result i32)))
+      (import "kh2" "model_motion_bones" (func $bones (param i32 i32 i32 i32 f32 i32 i32 i32) (result i32)))
+      (import "kh2" "sound_voice" (func $voice (param i32 i32 f32 f32 f32) (result i32)))
+      (import "kh2" "sound_game_id" (func $id (param i32 f32 f32 f32) (result i32)))
+      (import "kh2" "player_set_hp" (func $hp (param i32)))
+      (import "kh2" "player_set_mp" (func $mp (param i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "P_EX100")
+      (data (i32.const 16) "ex/EEX00010E")
+      (func (export "kh2_tick")
+        (call $hp (i32.add (i32.mul (call $ticks (i32.const 0) (i32.const 7) (i32.const 16) (i32.const 12)) (i32.const 1000))
+          (call $bones (i32.const 0) (i32.const 7) (i32.const 16) (i32.const 12) (f32.const 7) (i32.const 1) (i32.const 256) (i32.const 4))))
+        (call $mp (i32.add (i32.mul (call $voice (i32.const 8) (i32.const 1) (f32.const 1) (f32.const 1) (f32.const 0)) (i32.const 0))
+          (i32.add (i32.add (i32.const 100) (call $voice (i32.const 8) (i32.const 3) (f32.const 1) (f32.const 1) (f32.const 0)))
+            (i32.mul (call $id (i32.const 999019) (f32.const 1) (f32.const 1) (f32.const 0.5)) (i32.const 0)))))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "emote",
+        wat,
+        spec(&[Group::Models, Group::Control, Group::Sound], 16, 16),
+    )]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    let (_, r) = rt.requests().next().expect("running");
+    // Not read yet: 0 and 0; no voices loaded: ERR_NONE (-2).
+    assert_eq!(r.hp, Some(0));
+    assert_eq!(
+        r.motion_loads,
+        [("P_EX100".to_owned(), "ex/EEX00010E".to_owned())]
+    );
+    let frames = frame::MotionFrames {
+        frames: (0..5).map(|i| vec![[i as f32; 16]; 2]).collect(),
+        loop_start: 2,
+    };
+    let motions = [(
+        ("P_EX100".to_owned(), "ex/EEX00010E".to_owned()),
+        Some(Arc::new(frames)),
+    )]
+    .into_iter()
+    .collect();
+    let voices = frame::SoraVoices {
+        bank: 12,
+        rows: vec![(8, [25, 32, 33, -1, -1])],
+    };
+    rt.tick(&Arc::new(Snapshot {
+        tick: 1,
+        motions: Arc::new(motions),
+        voices: Some(Arc::new(voices)),
+        ..Default::default()
+    }));
+    let (_, r) = rt.requests().next().expect("running");
+    // 5 ticks long, 2 bones; line 3 of kind 8 is none (ERR_MISSING).
+    assert_eq!(r.hp, Some(5002));
+    assert_eq!(r.mp, Some(100 + crate::ERR_MISSING));
+    let sounds: Vec<u32> = r
+        .sounds
+        .iter()
+        .filter_map(|s| match s {
+            frame::SoundOp::Game { sound, .. } => Some(*sound),
+            _ => None,
+        })
+        .collect();
+    // The first tick's id (no voices then) is still queued before them.
+    assert_eq!(sounds, [999_019, 12_032, 999_019]);
 }
 
 /// A synthetic RIFF WAVE: `tag`, channels, rate, bits and the data bytes.

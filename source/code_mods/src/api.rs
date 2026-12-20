@@ -91,6 +91,8 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("sound_stop", Group::Sound),
     ("sound_game", Group::Sound),
     ("sound_game_name", Group::Sound),
+    ("sound_game_id", Group::Sound),
+    ("sound_voice", Group::Sound),
     ("stream_push", Group::Sound),
     ("stream_queued", Group::Sound),
     ("area_id", Group::World),
@@ -115,6 +117,8 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("model_bounds", Group::Models),
     ("model_play", Group::Models),
     ("model_motion_length", Group::Models),
+    ("model_motion_ticks", Group::Models),
+    ("model_motion_bones", Group::Models),
     ("mesh_create", Group::Models),
     ("mesh_delete", Group::Models),
     ("mesh_update", Group::Models),
@@ -380,6 +384,10 @@ pub const ADDED: &[(&str, u32)] = &[
     ("mouse_wheel", 3),
     ("model_play", 3),
     ("model_motion_length", 3),
+    ("model_motion_ticks", 12),
+    ("model_motion_bones", 12),
+    ("sound_game_id", 12),
+    ("sound_voice", 12),
     ("sound_load", 3),
     ("screen", 3),
     ("title_release", 5),
@@ -447,6 +455,63 @@ pub const ADDED: &[(&str, u32)] = &[
     ("duel_speed", 11),
     ("duel_effect", 11),
 ];
+
+/// `sound_game_id`: ids past this are no sound (the banks are numbered
+/// below 1000, each with fewer than 1000 sounds).
+pub const GAME_SOUND_IDS: u32 = 1_000_000;
+
+/// A game sound for this mod's voice list; ERR_ARG for a gain, pitch or
+/// pan that is not a number.
+#[cfg(feature = "runtime")]
+fn play_game_sound(c: &mut C<'_>, sound: u32, gain: f32, pitch: f32, pan: f32) -> i32 {
+    if ![gain, pitch, pan].iter().all(|v| v.is_finite()) {
+        return ERR_ARG;
+    }
+    let h = c.data_mut();
+    h.next_voice = h.next_voice.wrapping_add(1).max(1);
+    let voice = h.next_voice;
+    h.req.sounds.push(SoundOp::Game {
+        sound,
+        voice,
+        gain: gain.clamp(0., 4.),
+        pitch: pitch.clamp(0.125, 8.),
+        pan: pan.clamp(-1., 1.),
+    });
+    voice as i32
+}
+
+/// A motion's length for `model_motion_length` / `model_motion_ticks`:
+/// ticks, 0 while it is read (asked for), ERR_MISSING for none.
+#[cfg(feature = "runtime")]
+fn motion_ticks(c: &mut C<'_>, key: (String, String)) -> i32 {
+    match c.data().snapshot.motions.get(&key) {
+        Some(Some(f)) => f.frames.len().min(i32::MAX as usize) as i32,
+        Some(None) => ERR_MISSING,
+        None => {
+            want_motion(c, key);
+            0
+        }
+    }
+}
+
+#[cfg(feature = "runtime")]
+fn want_motion(c: &mut C<'_>, key: (String, String)) {
+    let req = &mut c.data_mut().req;
+    if req.motion_loads.len() < MODELS && !req.motion_loads.contains(&key) {
+        req.motion_loads.push(key);
+    }
+}
+
+/// A motion name a mod gives (`frame::motion_name`); None when it is not
+/// one.
+#[cfg(feature = "runtime")]
+fn read_motion_name(c: &mut C<'_>, ptr: i32, len: i32, what: &str) -> Result<Option<String>> {
+    if !(1..=frame::MOTION_NAME as i32).contains(&len) {
+        return Ok(None);
+    }
+    let bytes = read_bytes(c, ptr, len, what)?;
+    Ok(frame::motion_name(&bytes))
+}
 
 /// The game's own sounds a mod may play by name (`sound_game`): the system
 /// bank's (se000) sounds the field and its menus play, by their se000
@@ -521,7 +586,7 @@ pub const ATTACK_SIZE: f32 = 5000.;
 /// area's light (1.3). The highest motion slot a set may hold.
 pub const MODEL_LOOP: i32 = 1;
 pub const MODEL_LIT: i32 = 2;
-pub const MOTION_SLOTS: i32 = 1024;
+pub const MOTION_SLOTS: i32 = frame::MOTION_SLOT_LIMIT as i32;
 /// Models one mod may show in one tick, and the longest name.
 pub const MODELS: usize = 4;
 pub const MODEL_NAME: usize = 32;
@@ -1382,20 +1447,35 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
             let Some(&(_, sound)) = GAME_SOUNDS.iter().find(|(n, _)| n.as_bytes() == name) else {
                 return Ok(ERR_MISSING);
             };
-            if ![gain, pitch, pan].iter().all(|v| v.is_finite()) {
-                return Ok(ERR_ARG);
+            Ok(play_game_sound(&mut c, sound, gain, pitch, pan))
+        },
+    )?;
+    // Host API 1.12: one of the game's sounds by its id (bank x 1000 +
+    // sound) in the field's banks, and Sora's battle voice lines.
+    linker.func_wrap(
+        m,
+        "sound_game_id",
+        |mut c: C<'_>, id: i32, gain: f32, pitch: f32, pan: f32| -> i32 {
+            match u32::try_from(id) {
+                Ok(id) if id < GAME_SOUND_IDS => play_game_sound(&mut c, id, gain, pitch, pan),
+                _ => ERR_ARG,
             }
-            let h = c.data_mut();
-            h.next_voice = h.next_voice.wrapping_add(1).max(1);
-            let voice = h.next_voice;
-            h.req.sounds.push(SoundOp::Game {
-                sound,
-                voice,
-                gain: gain.clamp(0., 4.),
-                pitch: pitch.clamp(0.125, 8.),
-                pan: pan.clamp(-1., 1.),
-            });
-            Ok(voice as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "sound_voice",
+        |mut c: C<'_>, kind: i32, line: i32, gain: f32, pitch: f32, pan: f32| -> i32 {
+            let (Ok(kind), Ok(line)) = (u8::try_from(kind), usize::try_from(line)) else {
+                return ERR_ARG;
+            };
+            let Some(voices) = c.data().snapshot.voices.clone() else {
+                return ERR_NONE;
+            };
+            match voices.line(kind, line) {
+                Some(id) => play_game_sound(&mut c, id, gain, pitch, pan),
+                None => ERR_MISSING,
+            }
         },
     )?;
     linker.func_wrap(
@@ -1780,18 +1860,68 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
             if !(0..MOTION_SLOTS).contains(&slot) {
                 return Ok(ERR_ARG);
             }
-            let key = (name, slot as u32);
-            match c.data().snapshot.motions.get(&key).copied() {
-                Some(Some(ticks)) => Ok(ticks.min(i32::MAX as u32) as i32),
-                Some(None) => Ok(ERR_MISSING),
-                None => {
-                    let req = &mut c.data_mut().req;
-                    if req.motion_loads.len() < MODELS && !req.motion_loads.contains(&key) {
-                        req.motion_loads.push(key);
-                    }
-                    Ok(0)
-                }
+            Ok(motion_ticks(&mut c, (name, slot.to_string())))
+        },
+    )?;
+    // Host API 1.12: a model's motion by name (a slot or an event motion),
+    // its length and its bones.
+    linker.func_wrap(
+        m,
+        "model_motion_ticks",
+        |mut c: C<'_>, ptr: i32, len: i32, motion: i32, motion_len: i32| -> Result<i32> {
+            let Some(name) = read_model_name(&mut c, ptr, len, "model_motion_ticks")? else {
+                return Ok(ERR_ARG);
+            };
+            let Some(motion) = read_motion_name(&mut c, motion, motion_len, "model_motion_ticks")?
+            else {
+                return Ok(ERR_ARG);
+            };
+            Ok(motion_ticks(&mut c, (name, motion)))
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "model_motion_bones",
+        |mut c: C<'_>,
+         ptr: i32,
+         len: i32,
+         motion: i32,
+         motion_len: i32,
+         time: f32,
+         flags: i32,
+         out: i32,
+         cap: i32|
+         -> Result<i32> {
+            let Some(name) = read_model_name(&mut c, ptr, len, "model_motion_bones")? else {
+                return Ok(ERR_ARG);
+            };
+            let Some(motion) = read_motion_name(&mut c, motion, motion_len, "model_motion_bones")?
+            else {
+                return Ok(ERR_ARG);
+            };
+            if !time.is_finite() || flags & !MODEL_LOOP != 0 || cap < 0 {
+                return Ok(ERR_ARG);
             }
+            let key = (name, motion);
+            let frames = match c.data().snapshot.motions.get(&key) {
+                Some(Some(f)) => f.clone(),
+                Some(None) => return Ok(ERR_MISSING),
+                None => {
+                    want_motion(&mut c, key);
+                    return Ok(0);
+                }
+            };
+            let Some(bones) = frames.at(time, flags & MODEL_LOOP != 0) else {
+                return Ok(ERR_MISSING);
+            };
+            let n = bones.len().min(cap as usize);
+            let bytes: Vec<u8> = bones[..n]
+                .iter()
+                .flatten()
+                .flat_map(|v| v.to_le_bytes())
+                .collect();
+            write_bytes(&mut c, out, &bytes, "model_motion_bones")?;
+            Ok(bones.len() as i32)
         },
     )?;
     // A mod's own meshes.

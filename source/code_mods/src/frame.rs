@@ -377,9 +377,13 @@ pub struct Snapshot {
     /// or None when the game has no such model. Not here yet: being read.
     pub models: Arc<HashMap<String, Option<[f32; 6]>>>,
     /// The game models' motions mods have asked for (`model_play`,
-    /// `model_motion_length`), by name and slot: its length in ticks, or
-    /// None when the model has no such motion. Not here yet: being read.
-    pub motions: Arc<HashMap<(String, u32), Option<u32>>>,
+    /// `model_motion_length`, `model_motion_bones`), by model name and
+    /// motion name ([`motion_name`]): its bones for each tick, or None when
+    /// the model has no such motion. Not here yet: being read.
+    pub motions: Arc<HashMap<(String, String), Option<Arc<MotionFrames>>>>,
+    /// Sora's battle voice lines (`sound_voice`, host API 1.12), while a
+    /// field's voice bank is loaded.
+    pub voices: Option<Arc<SoraVoices>>,
     /// The mouse's motion since the last tick, in window pixels (x right,
     /// y down).
     pub mouse: [f32; 2],
@@ -687,6 +691,78 @@ pub struct ModelDraw {
     pub bones: Option<Arc<Vec<[f32; 16]>>>,
 }
 
+/// One of a game model's motions as the game reads it for the mods: each
+/// tick's bone matrices (each in the model's root space, its root's own
+/// move taken out, as `player_bones` gives Sora's), and the tick a loop
+/// goes back to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MotionFrames {
+    pub frames: Vec<Vec<[f32; 16]>>,
+    pub loop_start: usize,
+}
+
+impl MotionFrames {
+    /// The frame `time` ticks in: past the end it goes round from the loop
+    /// frame when `looped`, else holds the last. None when empty.
+    pub fn at(&self, time: f32, looped: bool) -> Option<&[[f32; 16]]> {
+        let last = self.frames.len().checked_sub(1)?;
+        let t = time.max(0.) as usize;
+        let i = if t <= last {
+            t
+        } else if looped {
+            let start = self.loop_start.min(last);
+            start + (t - start) % (last + 1 - start)
+        } else {
+            last
+        };
+        self.frames.get(i).map(Vec::as_slice)
+    }
+}
+
+/// The longest motion name a mod may give.
+pub const MOTION_NAME: usize = 48;
+
+/// A motion's name as the game keys it: a slot of the model's
+/// `obj/<model>.mset` in decimal (`"550"`), or one of its event motions as
+/// the event scripts name it, a folder and a file (`"ex/EEX00010E"`: the
+/// game's `anm/<language>/ex/<model>/EEX00010E.anb`). None for anything
+/// else.
+pub fn motion_name(name: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(name).ok()?;
+    if text.is_empty() || text.len() > MOTION_NAME {
+        return None;
+    }
+    if text.bytes().all(|b| b.is_ascii_digit()) {
+        let slot: u32 = text.parse().ok()?;
+        return (slot < MOTION_SLOT_LIMIT).then(|| slot.to_string());
+    }
+    let (dir, file) = text.split_once('/')?;
+    let part = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    (part(dir) && part(file)).then(|| text.to_owned())
+}
+
+/// The highest motion slot a set may hold (`api::MOTION_SLOTS`).
+pub const MOTION_SLOT_LIMIT: u32 = 1024;
+
+/// Sora's battle voice lines (00battle `vtbl`'s rows for him): each row's
+/// kind and its five sound numbers in the bank (negative: none), and the
+/// bank's number in the field's sound banks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SoraVoices {
+    pub bank: u16,
+    pub rows: Vec<(u8, [i8; 5])>,
+}
+
+impl SoraVoices {
+    /// The sound id (bank x 1000 + sound) of line `line` (0..5) of kind
+    /// `kind`, when the row has one there.
+    pub fn line(&self, kind: u8, line: usize) -> Option<u32> {
+        let (_, sounds) = self.rows.iter().find(|(k, _)| *k == kind)?;
+        let sound = u32::try_from(*sounds.get(line)?).ok()?;
+        Some(u32::from(self.bank) * 1000 + sound)
+    }
+}
+
 /// A game model's motion a mod plays (`model_play`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModelMotion {
@@ -787,9 +863,9 @@ pub struct Requests {
     pub models: Vec<ModelDraw>,
     /// Models `model_bounds` asked about that the game has not read yet.
     pub model_loads: Vec<String>,
-    /// Motions `model_motion_length` asked about that are not read yet:
-    /// model name and slot.
-    pub motion_loads: Vec<(String, u32)>,
+    /// Motions `model_motion_length` / `model_motion_bones` asked about
+    /// that are not read yet: model name and motion name.
+    pub motion_loads: Vec<(String, String)>,
     pub mesh_draws: Vec<MeshDraw>,
 
     pub hud: Vec<HudDraw>,

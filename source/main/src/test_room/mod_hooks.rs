@@ -82,15 +82,11 @@ struct ReadModel {
     bind: Vec<Mat4>,
 }
 
-/// One of a game model's motions a mod plays (`model_play`): its bone
-/// matrices for each tick (its root's move taken out, as the field's
-/// townspeople are), and the tick a loop goes back to.
-struct ModMotion {
-    frames: Vec<Vec<Mat4>>,
-    loop_start: usize,
-}
-
-type MotionRead = Option<Arc<ModMotion>>;
+/// One of a game model's motions a mod plays (`model_play`) or poses Sora
+/// in (`model_motion_bones`): its bone matrices for each tick (its root's
+/// move taken out, as the field's townspeople are), and the tick a loop
+/// goes back to.
+type MotionRead = Option<Arc<f::MotionFrames>>;
 
 /// The most motions code mods may have read in one session, and the most
 /// ticks of one kept.
@@ -104,16 +100,37 @@ struct ModModels {
     /// What the snapshot tells the mods, and how many reads it counts.
     info: Arc<HashMap<String, Option<[f32; 6]>>>,
     counted: usize,
-    /// The motions read for `model_play`, by model and slot, and what the
-    /// snapshot tells of them.
-    motions: HashMap<(String, u32), Arc<std::sync::OnceLock<MotionRead>>>,
-    motion_info: Arc<HashMap<(String, u32), Option<u32>>>,
+    /// The motions read for `model_play` and `model_motion_bones`, by
+    /// model and motion name (`f::motion_name`), and what the snapshot
+    /// tells of them.
+    motions: HashMap<(String, String), Arc<std::sync::OnceLock<MotionRead>>>,
+    motion_info: Arc<HashMap<(String, String), MotionRead>>,
     motions_counted: usize,
     /// This tick's draws, by slot.
     draws: Vec<(usize, f::ModelDraw)>,
     /// The drawn models: by slot, name, which of that name, and whether
     /// it is skinned (a `model_play` draw).
     holders: HashMap<(usize, String, usize, bool), Entity>,
+}
+
+/// Sora's battle voice lines for the mods (`sound_voice`), made again only
+/// when the field's voice bank changes.
+fn sora_voices(
+    kept: &mut Option<Arc<f::SoraVoices>>,
+    voices: Option<&super::drive_room::Voices>,
+) -> Option<Arc<f::SoraVoices>> {
+    let Some(v) = voices else {
+        *kept = None;
+        return None;
+    };
+    let (bank, rows) = v.rows_of(1);
+    if kept
+        .as_ref()
+        .is_none_or(|k| k.bank != bank || k.rows != rows)
+    {
+        *kept = Some(Arc::new(f::SoraVoices { bank, rows }));
+    }
+    kept.clone()
 }
 
 /// `obj/<name>.mdlx` from the game's files, in its bind pose.
@@ -157,22 +174,33 @@ fn read_model(source: &data::probe_source::ProbeSource, name: &str) -> ModelRead
     }))
 }
 
-/// Motion `slot` of `obj/<name>.mset`, for the model `obj/<name>.mdlx`:
-/// its bone matrices for each tick (as the field's townspeople's,
+/// Motion `motion` (`f::motion_name`) of the model `obj/<name>.mdlx`: a
+/// slot of `obj/<name>.mset`, or an event motion
+/// `anm/us/<folder>/<name in lower case>/<file>.anb` (the event scripts'
+/// `anm_<folder>/<file>`, `cutscene::load::motion_path`): its bone
+/// matrices for each tick (as the field's townspeople's,
 /// `field_npcs::load_npc`).
-fn read_motion(source: &data::probe_source::ProbeSource, name: &str, slot: u32) -> MotionRead {
+fn read_motion(source: &data::probe_source::ProbeSource, name: &str, motion: &str) -> MotionRead {
     let model = read_model(source, name)?;
-    let library = data::path_lookup::Library::open(source).ok()?;
-    let found = library.find(&format!("obj/{name}.mset"))?;
-    let selected = data::motion::read_slots(
-        source,
-        found.index,
-        found.ordinal,
-        found.name_hash,
-        &[slot as usize],
-    )
-    .ok()?;
-    let sel = selected.first()?;
+    let mut library = data::path_lookup::Library::open(source).ok()?;
+    let sel = match motion.parse::<usize>() {
+        Ok(slot) => {
+            let found = library.find(&format!("obj/{name}.mset"))?;
+            data::motion::read_slots(source, found.index, found.ordinal, found.name_hash, &[slot])
+                .ok()?
+                .into_iter()
+                .next()?
+        }
+        Err(_) => {
+            let (dir, file) = motion.split_once('/')?;
+            let path = format!("anm/us/{dir}/{}/{file}.anb", name.to_ascii_lowercase());
+            let anb = library.read(&path).ok()?;
+            let mut sel = data::motion::read_anb(&anb, 0).ok()?;
+            sel.triggers = data::motion_trigger::inspect_anb(&anb).unwrap_or_default();
+            sel
+        }
+    };
+    let sel = &sel;
     let (clip, key_start) = super::clip_poses::clip_for(sel).ok()?;
     let mut frames = Vec::new();
     for offset in 0..=clip.end.min(MOTION_TICKS) {
@@ -189,12 +217,12 @@ fn read_motion(source: &data::probe_source::ProbeSource, name: &str, slot: u32) 
                 .map(|m| {
                     let mut m = Mat4::from_cols_array(&m.map(f32::from_bits));
                     m.w_axis -= r;
-                    m
+                    m.to_cols_array()
                 })
                 .collect(),
         );
     }
-    Some(Arc::new(ModMotion {
+    Some(Arc::new(f::MotionFrames {
         loop_start: (clip.loop_start as usize).min(frames.len().saturating_sub(1)),
         frames,
     }))
@@ -232,30 +260,30 @@ impl ModModels {
         }
     }
 
-    /// Starts reading motion `slot` of `name` once.
+    /// Starts reading motion `motion` of `name` once.
     fn want_motion(
         &mut self,
         source: &Arc<data::probe_source::ProbeSource>,
         name: &str,
-        slot: u32,
+        motion: &str,
     ) {
-        let key = (name.to_owned(), slot);
+        let key = (name.to_owned(), motion.to_owned());
         if self.motions.contains_key(&key) || self.motions.len() >= MOTIONS {
             return;
         }
         let cell = Arc::new(std::sync::OnceLock::new());
         self.motions.insert(key.clone(), cell.clone());
-        let (source, owned) = (source.clone(), name.to_owned());
+        let (source, owned, motion) = (source.clone(), name.to_owned(), motion.to_owned());
         let spawned = std::thread::Builder::new()
-            .name(format!("mod motion {name} {slot}"))
+            .name(format!("mod motion {name} {motion}"))
             .spawn(move || {
-                let read = read_motion(&source, &owned, slot);
+                let read = read_motion(&source, &owned, &motion);
                 match &read {
                     Some(m) => eprintln!(
-                        "Code mods: motion {slot} of obj/{owned}.mset read ({} ticks).",
+                        "Code mods: motion {motion} of {owned} read ({} ticks).",
                         m.frames.len()
                     ),
-                    None => eprintln!("Code mods: obj/{owned}.mset has no motion {slot}."),
+                    None => eprintln!("Code mods: {owned} has no motion {motion}."),
                 }
                 let _ = cell.set(read);
             });
@@ -267,16 +295,14 @@ impl ModModels {
     }
 
     /// The snapshot's motion list, rebuilt when a read has ended.
-    fn motion_info(&mut self) -> Arc<HashMap<(String, u32), Option<u32>>> {
+    fn motion_info(&mut self) -> Arc<HashMap<(String, String), MotionRead>> {
         let done = self.motions.values().filter(|c| c.get().is_some()).count();
         if done != self.motions_counted {
             self.motions_counted = done;
             self.motion_info = Arc::new(
                 self.motions
                     .iter()
-                    .filter_map(|(k, c)| {
-                        Some((k.clone(), c.get()?.as_ref().map(|m| m.frames.len() as u32)))
-                    })
+                    .filter_map(|(k, c)| Some((k.clone(), c.get()?.clone())))
                     .collect(),
             );
         }
@@ -303,6 +329,8 @@ impl ModModels {
 /// ticks to make the next snapshot.
 #[derive(Resource, Default)]
 pub struct ModHooks {
+    /// Sora's voice lines as last given to the mods (`sound_voice`).
+    voices: Option<Arc<f::SoraVoices>>,
     keys: u128,
     pad: u32,
     /// The area the collision was made for (None: not made yet; the test
@@ -891,6 +919,7 @@ pub fn tick(
         canvas: [640. - 640. * widen, 0., 640. + 640. * widen, 720.],
         models: h.models.info(),
         motions: h.models.motion_info(),
+        voices: sora_voices(&mut h.voices, game.voices.as_ref()),
         mouse: std::mem::take(&mut h.mouse),
         pointer: h.pointer,
         wheel: std::mem::take(&mut h.wheel),
@@ -927,7 +956,7 @@ pub fn tick(
             wanted_motions.extend(
                 r.models
                     .iter()
-                    .filter_map(|m| Some((m.name.clone(), m.motion?.slot))),
+                    .filter_map(|m| Some((m.name.clone(), m.motion?.slot.to_string()))),
             );
             wanted_motions.extend(r.motion_loads.iter().cloned());
             mesh_draws.extend(r.mesh_draws.iter().map(|d| (slot, *d)));
@@ -964,6 +993,22 @@ pub fn tick(
             );
             for s in &r.sounds {
                 outside.know_sound(slot, s);
+                // [Test] The run log's record of a mod's game sounds and
+                // stops (an emote's sound heard here, and its end).
+                let tick = game.tick;
+                match *s {
+                    f::SoundOp::Game {
+                        sound,
+                        voice,
+                        gain,
+                        pan,
+                        ..
+                    } => game.event(serde_json::json!({"event":"mod_sound","tick":tick,
+                        "slot":slot,"sound":sound,"voice":voice,"gain":gain,"pan":pan})),
+                    f::SoundOp::Stop(voice) => game.event(serde_json::json!({
+                        "event":"mod_sound_stop","tick":tick,"slot":slot,"voice":voice})),
+                    _ => {}
+                }
             }
             h.sounds
                 .extend(std::mem::take(&mut r.sounds).into_iter().map(|s| (slot, s)));
@@ -982,8 +1027,8 @@ pub fn tick(
     for name in &wanted {
         h.models.want(&gallery.source, name);
     }
-    for (name, slot) in &wanted_motions {
-        h.models.want_motion(&gallery.source, name, *slot);
+    for (name, motion) in &wanted_motions {
+        h.models.want_motion(&gallery.source, name, motion);
     }
     // The enemies mods bring in, made as an area's spawn points' are
     // (`area_enemies` gives each its AI once it is made).
@@ -1622,24 +1667,19 @@ pub fn models(
         {
             let played = m
                 .motions
-                .get(&(name.clone(), motion.slot))
+                .get(&(name.clone(), motion.slot.to_string()))
                 .and_then(|c| c.get())
                 .and_then(|r| r.clone());
-            let frame = match &played {
-                Some(p) if !p.frames.is_empty() => {
-                    let last = p.frames.len() - 1;
-                    let t = motion.time as usize;
-                    let i = if t <= last {
-                        t
-                    } else if motion.looped {
-                        let span = last + 1 - p.loop_start;
-                        p.loop_start + (t - p.loop_start) % span.max(1)
-                    } else {
-                        last
-                    };
-                    &p.frames[i]
+            let posed: Vec<Mat4>;
+            let frame = match played
+                .as_ref()
+                .and_then(|p| p.at(motion.time, motion.looped))
+            {
+                Some(bones) => {
+                    posed = bones.iter().map(Mat4::from_cols_array).collect();
+                    &posed
                 }
-                _ => &read.bind,
+                None => &read.bind,
             };
             if skin.matrices.len() == frame.len() && skin.matrices != *frame {
                 skin.matrices.clone_from(frame);

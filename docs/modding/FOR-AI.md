@@ -396,7 +396,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.11**. Functions added after 1.0 are marked with the version they
+This page is host API **1.12**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -869,6 +869,24 @@ Other sounds of the game (a Keyblade's hits, a world's sounds) are not offered.
 
 ### World (`world`)
 
+#### `sound_game_id(id, gain, pitch, pan) -> i32` — 1.12
+Plays one of the game's sounds by its id, bank × 1000 + sound, from the sound banks the
+field has loaded (the system bank se000 is bank 0, se999 bank 999; the field's other banks
+are numbered as it loads them). `gain`, `pitch` and `pan` as `sound_play`. Returns its voice
+(`sound_stop` stops it); a sound the banks lack plays nothing. `-1` an id past 999 999 or a
+number that is not finite.
+
+#### `sound_voice(kind, line, gain, pitch, pan) -> i32` — 1.12
+Plays one of Sora's own battle voice lines, as his motions call them: 00battle's `vtbl` row
+of kind `kind` for him (8 is his Drive and summon call, 3 his item use, 4 to 7 his attack and
+recovery shouts, 29 and 30 his hurt cries) and `line` 0 to 4, the row's sounds in order, from
+the voice bank the field has loaded for the world. A mod that plays a line in several games
+picks the same `line` in each so all hear the same one. Returns its voice; `-4` where the
+row has no such line, `-2` while no field has loaded his voices, `-1` a bad kind or line.
+
+SDK: `sound::play_id(id, gain, pitch, pan) -> Option<Voice>`,
+`sound::voice(kind, line, gain, pitch, pan) -> Option<Voice>` (1.12).
+
 #### `area_id() -> i32`
 `world << 8 | area`, or `-2` before the field. SDK: `world::area() -> Option<(u8, u8)>`.
 
@@ -1031,6 +1049,28 @@ he does on his own screen. Skinned on the GPU; drawn in its bind pose when `coun
 the model's bone count or GPU skinning is off. `flags` 2 lights it as `model_play` does. It
 counts toward the 4 models a tick. 0, `-1` (a bad name, `count` not 1..512, a matrix not
 finite, other flags), `-3` past 4 models.
+
+#### `model_motion_ticks(name_ptr, name_len, motion_ptr, motion_len) -> i32` — 1.12
+How many ticks a motion of the model lasts, the motion named by text (1 to 48 bytes): a slot
+of `obj/<name>.mset` in decimal (`"550"`), or one of the model's event motions as the event
+scripts name them, a folder and a file (`"ex/EEX00010E"`: the game's
+`anm/us/ex/<name in lower case>/EEX00010E.anb`; letters, digits and `_` on each side of one
+`/`). 0 while it is being read (asking starts the read), `-4` when the model has no such
+motion, `-1` a bad model or motion name.
+
+#### `model_motion_bones(name_ptr, name_len, motion_ptr, motion_len, time, flags, out_ptr, cap) -> i32` — 1.12
+The model's bones in that motion `time` ticks in: each a column-major matrix (16 × `f32`)
+in the model's root space with its root's own move taken out, the space `player_bones`
+gives Sora's, so they go straight to `player_set_pose` (Sora plays one of the game's own
+motions, in any Drive form: they share his skeleton) or `other_pose` (another player's
+Sora). `flags` 1 loops it (past its end it goes round from its loop frame; else it holds
+its last frame). Writes up to `cap` bones at `out_ptr` and returns how many the model has
+(more than `cap`: call again with room for them all); 0 while the motion is being read,
+`-4` when the model has no such motion, `-1` a bad name, time or flag. Motions are read
+whole once (up to 3600 ticks each, 64 in a session) and kept.
+
+SDK: `model::motion_ticks(name, motion) -> Result<Option<u32>>` and
+`model::motion_bones(name, motion, time, flags) -> Result<Option<Vec<Mat4>>>` (1.12).
 
 SDK: `model::show(name, &matrix)`, `model::bounds(name) -> Result<Option<(min, max)>>`,
 `model::place(position, yaw, scale) -> Mat4`, `model::play(name, &matrix, motion, time,
@@ -2467,7 +2507,7 @@ For a change that does need one:
 ### Code mods: the host API version (`api`)
 
 The host API (the functions of module `kh2` a code mod imports) has a version
-`major.minor`. This game has **1.11** (1.1 added `settings_get`, `settings_text`, the
+`major.minor`. This game has **1.12** (1.1 added `settings_get`, `settings_text`, the
 `settings` group, `mod.json` `"settings"`, `mouse_delta` and `mouse_capture`; 1.2 added
 `mesh_create`, `mesh_update`, `mesh_delete` and `mesh_show`, a mod's own meshes; 1.3's
 additions are listed in [api-reference.md](api-reference.md), each marked "1.3"; 1.4
@@ -2482,7 +2522,10 @@ the player's own network only), the `session` group (`title_continue`, `travel`,
 and `duel_refill`, and six game sound names; 1.10 added `deck_party` (a mod's own command
 in the second deck's Party row, event 14) and `other_pose` (another player's Sora drawn in
 the mod's pose); 1.11 added `duel_speed` and `duel_effect`, and in a duel every other attack
-of a Sora's side strikes the others too and a restarted duel counts from 0). A mod says the version it was made for in `mod.json`:
+of a Sora's side strikes the others too and a restarted duel counts from 0; 1.12 added
+`model_motion_ticks` and `model_motion_bones` (a model's motion by name, a slot or one of
+its event motions, as bones for `player_set_pose` and `other_pose`), `sound_game_id` and
+`sound_voice` (a game sound by id, one of Sora's battle voice lines). A mod says the version it was made for in `mod.json`:
 
 ```json
 "api": 1          // the same as "1.0"; what every code mod so far says
@@ -3122,9 +3165,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 11;
+pub const API_MINOR: u32 = 12;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.11";
+pub const API: &str = "1.12";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -4114,6 +4157,28 @@ pub mod sound {
         (v > 0).then_some(Voice(v))
     }
 
+    /// Host API 1.12: one of the game's sounds by its id, bank x 1000 +
+    /// sound, from the banks the field has loaded (the system bank se000
+    /// is 0, se999 is 999; the field's other banks are numbered as it
+    /// loads them). None while the game is not in a field or `id` is past
+    /// any bank; a sound the banks lack plays nothing.
+    pub fn play_id(id: u32, gain: f32, pitch: f32, pan: f32) -> Option<Voice> {
+        let id = i32::try_from(id).ok()?;
+        let v = crate::sys::sound_game_id(id, gain, pitch, pan);
+        (v > 0).then_some(Voice(v))
+    }
+
+    /// Host API 1.12: one of Sora's own battle voice lines, as his motions
+    /// call them (00battle's `vtbl`: `kind` 8 is his Drive and summon call,
+    /// 3 his item use, 4 to 7 his attack and recovery shouts, 29 and 30 his
+    /// hurt cries), `line` 0 to 4 the row's sounds in order (pick the same
+    /// line in every game so all hear the same one). None where the row has
+    /// no such line or no field has loaded his voices.
+    pub fn voice(kind: u8, line: u8, gain: f32, pitch: f32, pan: f32) -> Option<Voice> {
+        let v = crate::sys::sound_voice(i32::from(kind), i32::from(line), gain, pitch, pan);
+        (v > 0).then_some(Voice(v))
+    }
+
     /// The names [`play_game`] takes, in the game's order.
     pub fn game_names() -> Vec<String> {
         let mut names = Vec::new();
@@ -4753,6 +4818,73 @@ pub mod model {
             0 => Ok(None),
             n if n > 0 => Ok(Some(n as u32)),
             e => Err(Error::of(e as i64)),
+        }
+    }
+
+    /// Host API 1.12: how long `name`'s motion `motion` is, in ticks, by
+    /// its name: a slot of `obj/<name>.mset` in decimal (`"550"`), or one
+    /// of the model's event motions as the event scripts name them, a
+    /// folder and a file (`"ex/EEX00010E"`, the game's
+    /// `anm/<language>/ex/<name>/EEX00010E.anb`). `Ok(None)` while it is
+    /// being read (asking starts the read); `Err(Error::Missing)` when the
+    /// model has no such motion.
+    pub fn motion_ticks(name: &str, motion: &str) -> Result<Option<u32>, Error> {
+        // SAFETY: both names' bytes are readable.
+        let r = unsafe {
+            crate::sys::model_motion_ticks(
+                name.as_ptr(),
+                name.len() as i32,
+                motion.as_ptr(),
+                motion.len() as i32,
+            )
+        };
+        match r {
+            0 => Ok(None),
+            n if n > 0 => Ok(Some(n as u32)),
+            e => Err(Error::of(e as i64)),
+        }
+    }
+
+    /// Host API 1.12: `name`'s bones in its motion `motion` (named as
+    /// [`motion_ticks`] names it) `time` ticks in, each in the model's root
+    /// space with the root's own move taken out, as
+    /// [`crate::player::bones`] gives Sora's: what
+    /// [`crate::control::set_pose`] and [`crate::players::pose`] take, so
+    /// Sora (in any Drive form: they share his skeleton) or another
+    /// player's Sora plays one of the game's own motions. `flags`
+    /// [`LOOP`]: past its end it goes round from its loop frame, else it
+    /// holds the last. `Ok(None)` while it is being read.
+    pub fn motion_bones(
+        name: &str,
+        motion: &str,
+        time: f32,
+        flags: i32,
+    ) -> Result<Option<Vec<Mat4>>, Error> {
+        let mut bones: Vec<Mat4> = vec![[0.; 16]; 256];
+        loop {
+            // SAFETY: both names' bytes are readable; `bones` holds
+            // bones.len() * 16 writable floats.
+            let r = unsafe {
+                crate::sys::model_motion_bones(
+                    name.as_ptr(),
+                    name.len() as i32,
+                    motion.as_ptr(),
+                    motion.len() as i32,
+                    time,
+                    flags & LOOP,
+                    bones.as_mut_ptr() as *mut f32,
+                    bones.len() as i32,
+                )
+            };
+            match r {
+                0 => return Ok(None),
+                n if n < 0 => return Err(Error::of(n as i64)),
+                n if n as usize > bones.len() => bones.resize(n as usize, [0.; 16]),
+                n => {
+                    bones.truncate(n as usize);
+                    return Ok(Some(bones));
+                }
+            }
         }
     }
 
@@ -5864,6 +5996,8 @@ unsafe extern "C" {
     pub fn sound_game(name: *const u8, name_len: i32, gain: f32, pitch: f32, pan: f32) -> i32;
     /// 1.3
     pub fn sound_game_name(index: i32, out: *mut u8, cap: i32) -> i32;
+    pub safe fn sound_game_id(id: i32, gain: f32, pitch: f32, pan: f32) -> i32;
+    pub safe fn sound_voice(kind: i32, line: i32, gain: f32, pitch: f32, pan: f32) -> i32;
     pub fn stream_push(samples: *const f32, frames: i32) -> i32;
     pub safe fn stream_queued() -> i32;
 
@@ -5923,6 +6057,22 @@ unsafe extern "C" {
     ) -> i32;
     /// 1.3
     pub fn model_motion_length(name: *const u8, name_len: i32, motion: i32) -> i32;
+    pub fn model_motion_ticks(
+        name: *const u8,
+        name_len: i32,
+        motion: *const u8,
+        motion_len: i32,
+    ) -> i32;
+    pub fn model_motion_bones(
+        name: *const u8,
+        name_len: i32,
+        motion: *const u8,
+        motion_len: i32,
+        time: f32,
+        flags: i32,
+        out: *mut f32,
+        cap: i32,
+    ) -> i32;
     pub fn model_bounds(name: *const u8, len: i32, out: *mut f32) -> i32;
     pub fn mesh_create(
         vertices: *const u8,

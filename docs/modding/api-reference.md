@@ -35,7 +35,7 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 
 The SDK's `export_mod!(Type)` makes all four from `impl Mod for Type`.
 
-This page is host API **1.11**. Functions added after 1.0 are marked with the version they
+This page is host API **1.12**. Functions added after 1.0 are marked with the version they
 came in; one with no mark has been there since 1.0. Within a major version no function is
 removed or changed: [compatibility.md](compatibility.md) has the rules and what the game
 does with a mod made for another version.
@@ -508,6 +508,24 @@ Other sounds of the game (a Keyblade's hits, a world's sounds) are not offered.
 
 ## World (`world`)
 
+### `sound_game_id(id, gain, pitch, pan) -> i32` — 1.12
+Plays one of the game's sounds by its id, bank × 1000 + sound, from the sound banks the
+field has loaded (the system bank se000 is bank 0, se999 bank 999; the field's other banks
+are numbered as it loads them). `gain`, `pitch` and `pan` as `sound_play`. Returns its voice
+(`sound_stop` stops it); a sound the banks lack plays nothing. `-1` an id past 999 999 or a
+number that is not finite.
+
+### `sound_voice(kind, line, gain, pitch, pan) -> i32` — 1.12
+Plays one of Sora's own battle voice lines, as his motions call them: 00battle's `vtbl` row
+of kind `kind` for him (8 is his Drive and summon call, 3 his item use, 4 to 7 his attack and
+recovery shouts, 29 and 30 his hurt cries) and `line` 0 to 4, the row's sounds in order, from
+the voice bank the field has loaded for the world. A mod that plays a line in several games
+picks the same `line` in each so all hear the same one. Returns its voice; `-4` where the
+row has no such line, `-2` while no field has loaded his voices, `-1` a bad kind or line.
+
+SDK: `sound::play_id(id, gain, pitch, pan) -> Option<Voice>`,
+`sound::voice(kind, line, gain, pitch, pan) -> Option<Voice>` (1.12).
+
 ### `area_id() -> i32`
 `world << 8 | area`, or `-2` before the field. SDK: `world::area() -> Option<(u8, u8)>`.
 
@@ -670,6 +688,28 @@ he does on his own screen. Skinned on the GPU; drawn in its bind pose when `coun
 the model's bone count or GPU skinning is off. `flags` 2 lights it as `model_play` does. It
 counts toward the 4 models a tick. 0, `-1` (a bad name, `count` not 1..512, a matrix not
 finite, other flags), `-3` past 4 models.
+
+### `model_motion_ticks(name_ptr, name_len, motion_ptr, motion_len) -> i32` — 1.12
+How many ticks a motion of the model lasts, the motion named by text (1 to 48 bytes): a slot
+of `obj/<name>.mset` in decimal (`"550"`), or one of the model's event motions as the event
+scripts name them, a folder and a file (`"ex/EEX00010E"`: the game's
+`anm/us/ex/<name in lower case>/EEX00010E.anb`; letters, digits and `_` on each side of one
+`/`). 0 while it is being read (asking starts the read), `-4` when the model has no such
+motion, `-1` a bad model or motion name.
+
+### `model_motion_bones(name_ptr, name_len, motion_ptr, motion_len, time, flags, out_ptr, cap) -> i32` — 1.12
+The model's bones in that motion `time` ticks in: each a column-major matrix (16 × `f32`)
+in the model's root space with its root's own move taken out, the space `player_bones`
+gives Sora's, so they go straight to `player_set_pose` (Sora plays one of the game's own
+motions, in any Drive form: they share his skeleton) or `other_pose` (another player's
+Sora). `flags` 1 loops it (past its end it goes round from its loop frame; else it holds
+its last frame). Writes up to `cap` bones at `out_ptr` and returns how many the model has
+(more than `cap`: call again with room for them all); 0 while the motion is being read,
+`-4` when the model has no such motion, `-1` a bad name, time or flag. Motions are read
+whole once (up to 3600 ticks each, 64 in a session) and kept.
+
+SDK: `model::motion_ticks(name, motion) -> Result<Option<u32>>` and
+`model::motion_bones(name, motion, time, flags) -> Result<Option<Vec<Mat4>>>` (1.12).
 
 SDK: `model::show(name, &matrix)`, `model::bounds(name) -> Result<Option<(min, max)>>`,
 `model::place(position, yaw, scale) -> Mat4`, `model::play(name, &matrix, motion, time,

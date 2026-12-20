@@ -53,7 +53,6 @@ pub mod model_geometry;
 pub mod model_inspection;
 pub mod model_inspection_textures;
 pub mod model_packets;
-pub mod model_portrait;
 pub mod model_pose;
 pub mod model_shadow;
 pub mod model_skeleton;
