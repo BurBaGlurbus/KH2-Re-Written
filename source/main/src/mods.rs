@@ -52,6 +52,10 @@ pub const PROJECT_EXTENSION: &str = "mspproj";
 pub const MANIFEST: &str = "mod.json";
 /// A mod's replacement files.
 pub const FILES: &str = "files";
+/// The folder of a mod's own new files (pictures, sounds, models and the
+/// like), in subfolders by kind: `assets/images`, `assets/sounds`,
+/// `assets/models`, `assets/fonts`, `assets/data`. [rewrite design]
+pub const ASSETS: &str = "assets";
 /// Where the Mods screen writes the `.kh2mod` of a folder mod, in the mods
 /// folder (not read as a mod).
 pub const EXPORTED: &str = "exported";
@@ -78,6 +82,10 @@ const README: &str = "Mods for Kingdom Hearts II Re:Written\r\n\
 Put .kh2mod files in this folder, then choose MODS on the title screen\r\n\
 to turn each one on or off. A mod shows up in the list as soon as it is\r\n\
 here; a change takes effect when the game restarts.\r\n\
+\r\n\
+Inside a mod: mod.json (its name and description), logo.png, a \"files\"\r\n\
+folder for files that replace the game's, and an \"assets\" folder for new\r\n\
+files of its own (assets/images, assets/sounds and so on).\r\n\
 \r\n\
 A mod kept as a plain folder (with a mod.json in it) works here too, and\r\n\
 so do OpenKH mods (with a mod.yml) and .kh2pcpatch patches.\r\n\
@@ -137,6 +145,10 @@ pub struct Mod {
     pub models: Vec<ItemModel>,
     /// Its program, when it is a code mod (`code`).
     pub code: Option<Box<code::CodeMod>>,
+    /// Its own new files (`assets/`), each by its path from there: what
+    /// its code reads (host API 1.13). Its recipes and `mod.json` name
+    /// them by their whole path in the mod, as they name any of its files.
+    pub assets: Vec<(String, Source)>,
     /// The parts the player may add on the Mods screen (an OpenKH asset's
     /// `collectionOptional`), off until chosen (`State::options`).
     pub optional: Vec<OptionalPart>,
@@ -967,6 +979,7 @@ fn read_mod(
     let enemies = creator::read_enemies(&name, contents, &mut warnings);
     let models = creator::read_models(&name, contents, &mut warnings);
     let code = code::read(map, contents, &mut warnings);
+    let assets = assets_of(contents);
     Entry::Mod(Box::new(Mod {
         id,
         place,
@@ -987,11 +1000,73 @@ fn read_mod(
         enemies,
         models,
         code,
+        assets,
         optional: Vec::new(),
         required: Vec::new(),
         never_run: 0,
         warnings,
     }))
+}
+
+/// The files of `contents` under `assets/`, each by its path from there. A
+/// note (a file named `README`, whatever its ending) is left out.
+fn assets_of(contents: &Contents) -> Vec<(String, Source)> {
+    contents
+        .iter()
+        .filter_map(|(path, source)| {
+            let (first, rest) = path.split_once('/')?;
+            let name = rest.rsplit('/').next().unwrap_or(rest);
+            let note = name.to_ascii_lowercase().starts_with("readme");
+            (first.eq_ignore_ascii_case(ASSETS) && !note).then(|| (rest.to_owned(), source.clone()))
+        })
+        .collect()
+}
+
+/// What a mod's `assets/` folder holds, for a check of the mod
+/// (`mod_compat_check`): one line that counts its files by kind, then a
+/// note for each file the game's readers would refuse where it stands (a
+/// picture `texture_asset` cannot decode, a sound `sound_asset` cannot).
+pub fn assets_report(m: &Mod) -> Option<(String, Vec<String>)> {
+    if m.assets.is_empty() {
+        return None;
+    }
+    let kinds = ["images", "sounds", "models", "fonts", "data"];
+    let mut counts = [0usize; 6];
+    let mut notes = Vec::new();
+    for (path, _) in &m.assets {
+        let lower = path.to_ascii_lowercase();
+        let kind = lower.split_once('/').map_or("", |(k, _)| k);
+        let at = kinds.iter().position(|k| *k == kind).unwrap_or(5);
+        counts[at] += 1;
+        let ends = |exts: &[&str]| exts.iter().any(|e| lower.ends_with(e));
+        match kind {
+            "images" if !ends(&[".png", ".dds"]) => notes.push(format!(
+                "{ASSETS}/{path}: the game makes a texture of a .png or .dds picture only"
+            )),
+            "sounds" if !ends(&[".wav", ".ogg"]) => notes.push(format!(
+                "{ASSETS}/{path}: the game makes a sound of a .wav or .ogg file only"
+            )),
+            _ => {}
+        }
+    }
+    let mut parts: Vec<String> = kinds
+        .iter()
+        .zip(counts)
+        .filter(|(_, n)| *n > 0)
+        .map(|(k, n)| format!("{n} in {k}"))
+        .collect();
+    if counts[5] > 0 {
+        parts.push(format!("{} elsewhere", counts[5]));
+    }
+    let n = m.assets.len();
+    Some((
+        format!(
+            "{ASSETS}: {n} file{} ({})",
+            if n == 1 { "" } else { "s" },
+            parts.join(", ")
+        ),
+        notes,
+    ))
 }
 
 /// Packs the folder mod at `folder` into `<name>.kh2mod` in `out_dir`,

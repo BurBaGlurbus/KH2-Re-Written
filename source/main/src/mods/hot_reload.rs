@@ -12,9 +12,10 @@
 //!   shows the change after the next part change or a restart;
 //! - mods turned on or off (on the Mods screen, or by `mods.json`), new
 //!   mods dropped in and mods taken out, for the same parts;
-//! - code mods: when any code mod's `mod.wasm` or `mod.json` changed, or
-//!   one was turned on or off, the running ones end (`kh2_stop`) and every
-//!   enabled one starts again in a new sandbox, its settings read again.
+//! - code mods: when any code mod's `mod.wasm`, `mod.json` or a file of
+//!   its `assets/` folder changed, or one was turned on or off, the running
+//!   ones end (`kh2_stop`) and every enabled one starts again in a new
+//!   sandbox, its settings and its assets read again.
 //!
 //! What waits for a restart, said on screen and in the log: what the game
 //! builds once as it starts from the Creator Kit (created attacks and
@@ -328,11 +329,25 @@ fn look(entry: &Entry, state: &State) -> Look {
     let on = state.on(m);
     let files = files_of(m);
     let code_path = m.code.as_ref().map(|c| c.spec.code.as_str());
+    // Its own new files (`assets/`). A mod with recipes may name them
+    // there, so they stay part of what its files are; with none, only its
+    // code reads them, and a changed one starts the code again without the
+    // room being entered again.
+    let asset = |path: &str| {
+        path.split_once('/')
+            .is_some_and(|(first, _)| first.eq_ignore_ascii_case(super::ASSETS))
+    };
+    let recipes = files
+        .iter()
+        .any(|(p, _)| p.to_ascii_lowercase().starts_with("create/"));
     let parts: Vec<_> = state.parts_on(m).collect();
     let edits: Vec<_> = m.edits.iter().filter(|e| !made(&e.change)).collect();
     let mut t = Digest::new();
     let _ = write!(t, "{:?}{edits:?}{:?}{parts:?}", m.files, m.required);
-    for (path, at) in files.iter().filter(|(p, _)| table_file(p, code_path)) {
+    for (path, at) in files
+        .iter()
+        .filter(|(p, _)| table_file(p, code_path) && (recipes || !asset(p)))
+    {
         let _ = write!(t, "{path}{at}");
     }
     let made_edits: Vec<_> = m.edits.iter().filter(|e| made(&e.change)).collect();
@@ -357,7 +372,13 @@ fn look(entry: &Entry, state: &State) -> Look {
             .iter()
             .find(|(p, _)| Some(p.as_str()) == code_path)
             .map(|(_, at)| at.clone());
-        Digest::of(&(format!("{:?}", c.spec), module, format!("{:?}", c.module)))
+        let assets: Vec<_> = files.iter().filter(|(p, _)| asset(p)).collect();
+        Digest::of(&(
+            format!("{:?}", c.spec),
+            module,
+            format!("{:?}", c.module),
+            format!("{assets:?}"),
+        ))
     });
     Look {
         id: m.id.clone(),

@@ -286,6 +286,7 @@ fn launch(entries: &[Entry], state: &State) -> usize {
             cache: cache_root().join(folder_name(&m.id)),
             needs,
             settings_file: Some(settings_file(&m.id)),
+            assets: m.assets.clone(),
         });
     }
     if starts.is_empty() {

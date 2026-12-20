@@ -69,7 +69,8 @@ The template's `src\lib.rs` is a complete mod: it shows Sora's HP while F7 is he
 
 This builds `mods\my-mod` for WebAssembly in release mode and writes:
 
-- `mods\my-mod\out\my-mod\` — a folder mod (mod.json, mod.wasm, your logo and files),
+- `mods\my-mod\out\my-mod\` — a folder mod (mod.json, mod.wasm, your logo, and your
+  `assets`, `files` and `create` folders when the mod has them),
 - `mods\my-mod\out\my-mod.kh2mod` — the same packed for players.
 
 On Linux or macOS: `./pack.sh mods/my-mod` (needs `zip`).
@@ -175,6 +176,9 @@ games on one network.
 ## 7. Give it a logo, and publish
 
 - Put a `logo.png` (256 × 256 is plenty) beside `mod.json`; `pack.ps1` includes it.
+- Pictures and sounds of your own go in `assets\images` and `assets\sounds` beside
+  `mod.json` (the template has both folders); `pack.ps1` includes the whole `assets`
+  folder. The [cookbook](cookbook.md) shows how to load them.
 - Publish the source (a GitHub repository, say) under the license you named.
 - Pack it and post the `.kh2mod` with a link to the source. See
   [publishing.md](publishing.md).

@@ -4,7 +4,8 @@
 #   .\pack.ps1 mods\my-mod -Install <mods dir>  -> also copies it there as a folder mod
 #
 # The .kh2mod holds mod.json, mod.wasm, logo.png (when there is one) and the
-# files\ folder (when there is one). Terms for every code mod:
+# assets\ (the mod's own pictures, sounds and other new files), files\ and
+# create\ folders (when there are any). Terms for every code mod:
 # docs\modding\MOD-TERMS.md (open source, always free).
 param(
     [Parameter(Mandatory = $true)][string]$Mod,
@@ -35,7 +36,7 @@ if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force $out | Out-Null
 Copy-Item (Join-Path $dir 'mod.json') $out
 Copy-Item $wasm (Join-Path $out 'mod.wasm')
-foreach ($extra in 'logo.png', 'files') {
+foreach ($extra in 'logo.png', 'files', 'assets', 'create') {
     $p = Join-Path $dir $extra
     if (Test-Path $p) { Copy-Item -Recurse $p $out }
 }

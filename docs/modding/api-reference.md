@@ -74,6 +74,7 @@ Text that is not UTF-8:
 | `item_find` | read with each bad byte as the replacement character (it then finds nothing: `-4`) |
 | `settings_get`, `settings_text`, `settings_set`, `settings_value` | `-1` |
 | `hud_text_size` | the call **traps**, as `hud_text` does |
+| the asset paths (`asset_size`, `asset_read`, `texture_asset`, `sound_asset`) | the call **traps** |
 | model and motion names (`model_show`, `enemy_spawn`, `model_motion_ticks`, ...) | `-1` (they take letters, digits and `_` only) |
 | `sound_game` | `-4` (no sound has that name) |
 
@@ -106,6 +107,9 @@ version 1, so list the group the function is in:
 | `player_stats`, `equipment`, `drive_gauge_fill` (1.13) | `save` | `player` |
 | `effect_play` (1.13) | `models` | `players`, where `duel_effect` is |
 | `text_typed`, `pad_state`, `pad_rumble` (1.13) | `input` | |
+| `asset_count`, `asset_name`, `asset_size`, `asset_read` (1.13) | core, no permission (they are the mod's own bytes) | `needs` or `cache` |
+| `texture_load`, `texture_asset` (1.13) | `hud`, where `texture_create` is | |
+| `sound_asset` (1.13) | `sound`, where `sound_load` is | |
 
 Two pairs with names alike: `model_motion_length` takes a motion's **slot number**,
 `model_motion_ticks` (1.12) its **name** as text (a slot in decimal or an event motion); both
@@ -534,6 +538,25 @@ texture updated every tick costs an upload every tick; keep it small.
 ### `texture_delete(id) -> i32`
 0, `-4` a texture the mod does not have. SDK: `texture.delete()`.
 
+### `texture_load(file_ptr, len, out) -> i32` — 1.13
+The same as `texture_create` for a picture file the mod hands over, which the game
+decodes: a `.png` (8 bits a channel; a 16-bit or animated one is refused) or a `.dds`
+(DXT1, DXT3, DXT5, or plain pixels of 8 to 32 bits; only its largest level is used). At
+most 16 MiB and 2048 a side. Writes 2 × `i32` at `out`: width, height. Returns the
+texture's id; `-1` for bytes that are no such picture (the log says why) or a `len` out of
+range; `-3` for a picture over 2048 a side or past the 64 textures. Decoding runs inside
+the call and counts against the mod's time: load pictures in `kh2_init`, or ask for a long
+tick with `tick_budget` first.
+SDK: `hud::Texture::load(&bytes) -> Result<(Texture, [width, height]), Error>`.
+
+### `texture_asset(path_ptr, len, out) -> i32` — 1.13
+The same for one of the mod's own files, by its path under `assets/`
+(`images/icon.png`): the game reads the file and decodes it, so the bytes never pass
+through the mod's memory. Returns as `texture_load`, and `-4` for a file the mod does not
+have, `-1` for a path that is not a plain one, `-3` also for a file over 16 MiB, `-5` when
+the file cannot be read. See [The mod's own files](#the-mods-own-files-assets-no-permission--113).
+SDK: `hud::Texture::from_asset("images/icon.png")`.
+
 ### `hud_triangles(texture, vertices_ptr, count, blend) -> i32`
 Draws `count` vertices (a multiple of 3) as triangles with texture `texture` (0 = plain
 white). Each vertex is 20 bytes: x, y (canvas), u, v (0..1 across the texture), f32 each,
@@ -599,8 +622,17 @@ frames, as `sound_create`'s. Returns the clip's id, `-1` for a file the game can
 (the log says why), `-3` past the clip limits. Decoding runs inside the call and counts
 against the mod's time: a few milliseconds for each second of Vorbis, so load sounds in
 `kh2_init`, or ask for a long tick with `tick_budget` first. The file can be part of the
-module (`include_bytes!`), the mod's cache, or a `need`.
+module (`include_bytes!`), the mod's cache, or a `need`; for a file in the mod's `assets/`
+folder use `sound_asset`.
 SDK: `sound::Sound::load(&bytes, loop) -> Option<(Sound, frames)>`.
+
+### `sound_asset(path_ptr, len, loop_start, loop_end, info_out) -> i32` — 1.13
+The same as `sound_load` for one of the mod's own files, by its path under `assets/`
+(`sounds/jump.ogg`): the game reads the file and decodes it, so the bytes never pass
+through the mod's memory. Returns as `sound_load`, and `-4` for a file the mod does not
+have, `-1` for a path that is not a plain one, `-3` also for a file over 64 MiB, `-5` when
+the file cannot be read. See [The mod's own files](#the-mods-own-files-assets-no-permission--113).
+SDK: `sound::Sound::from_asset("sounds/jump.ogg", loop) -> Result<(Sound, frames), Error>`.
 
 ### `sound_play(id, gain, pitch, pan: f32) -> i32`
 Starts it; returns the voice. `gain` 1 as recorded (0..4), `pitch` 1 as recorded
@@ -761,6 +793,71 @@ lock (0 when the game picked the target itself, as it does for the nearest enemy
 an enemy or 1 another player's Sora (in a duel). 1, or 0 with no target (and off the
 field). Event 18 comes when it changes. SDK: `enemies::lock_target() ->
 Option<LockTarget>` (`id`, `held`, `player`).
+
+---
+
+## The mod's own files (`assets/`, no permission) — 1.13
+
+A mod keeps the new files it brings (pictures, sounds, models, fonts, data) in an
+`assets` folder at the top of the mod, beside `mod.json`, in subfolders by kind:
+
+```
+my-mod.kh2mod
+  mod.json
+  mod.wasm
+  logo.png
+  assets/
+    images/     pictures (.png, .dds)
+    sounds/     sounds (.wav, .ogg)
+    models/     models
+    fonts/      fonts
+    data/       anything else the mod reads (text, tables, levels)
+  files/        replacements of the game's own files
+  create/       recipes for made content
+```
+
+The subfolders are a habit the kit, the templates and `mod_compat_check` follow; the game
+reads any file under `assets/`, however deep (16 folders), whatever its name. A file named
+`README` (any ending) is a note and is left out, as is a file or folder whose name starts
+with a dot.
+
+The functions take a path **from below `assets/`**, with `/` between its parts:
+`images/icon.png` names `assets/images/icon.png`. `\` is read as `/`, and the letters'
+case does not have to match (a path that matches exactly wins). The game only looks the
+path up among the files it listed in the mod's own `assets/` folder as it read the mod, so
+nothing else can be named: an empty path, one over 260 bytes, one with a `:`, one that
+starts with `/`, and one with a `.` or `..` part are all `-1`.
+
+They are read-only and need no permission and no `"needs"` entry: they are bytes the mod
+brought, the same as bytes compiled into its module. They work on every screen, from
+`kh2_init` on. A mod kept as a folder is read from the folder, a `.kh2mod` from inside the
+ZIP. Shift+R starts the mod again when one of its assets changed.
+
+Why use them instead of `include_bytes!`: the module stays small and quick to compile, a
+picture or sound can be swapped without building, and `texture_asset` and `sound_asset`
+decode the file in the game without a copy through the mod's memory.
+
+### `asset_count() -> i32`
+How many files the mod has under `assets/`. SDK: `assets::count()`.
+
+### `asset_name(index, out, cap) -> i32`
+The path of file `index` (0 to count − 1) from below `assets/`, written as text; returns
+its full length. `-2` past the end. The order is the order the mod holds them in (by name
+in a folder, the archive's own order in a `.kh2mod`). SDK: `assets::name(index)`,
+`assets::list()`.
+
+### `asset_size(path_ptr, len) -> i64`
+The file's size in bytes. `-4` a file the mod does not have, `-1` a path that is not a
+plain one, `-5` when the size cannot be told. SDK: `assets::size(path) -> Result<u64, Error>`.
+
+### `asset_read(path_ptr, len, offset: i64, out, out_len) -> i32`
+Reads up to `out_len` bytes (64 MiB at most a call) from `offset`; how many were read (0 at
+the end). `-4` and `-1` as `asset_size`, also `-1` for a negative offset or more than
+64 MiB asked; `-3` for a file over 64 MiB or over the mod's memory limit; `-5` when it
+cannot be read. A file inside a `.kh2mod` is unpacked whole on the first call and kept
+until its end has been read, so read a file from start to end rather than a little of
+many. SDK: `assets::read(path) -> Result<Vec<u8>, Error>`, `assets::text(path)`,
+`assets::read_at(path, offset, &mut buf)`.
 
 ---
 
@@ -1481,6 +1578,8 @@ Counts, each for one mod unless said:
 | `effect_play` (1.13) | 16 a tick | `-3` |
 | `pad_rumble` (1.13) | 4 a tick, 600 ticks each | `-3`; `-1` |
 | `text_typed` (1.13) | 64 characters a tick | the rest of that tick's typing is lost |
+| One of the mod's own files (`assets/`, 1.13) | 64 MiB, and no more than the mod's memory limit; a path of 260 bytes | `asset_read` returns `-3`; `-1` |
+| A picture file (`texture_load`, `texture_asset`, 1.13) | 16 MiB and 2048 a side | `-3` (`-1` from `texture_load` for a `len` over 16 MiB) |
 | One cache or needs call | 64 MiB | `-1` |
 
 ---
@@ -1497,8 +1596,13 @@ version (the marks on this page say what has come so far):
 - **Talk between mods.** A mod reaches no other mod, by design. (They do share the game:
   see Several mods at once.)
 - **Other programs, files and the clock.** No program is run, no file is read or written
-  outside the mod's cache and the files chosen for its `needs`, and there is no wall clock
-  (time is ticks).
+  outside the mod's cache, the files chosen for its `needs` and its own `assets/` folder
+  (read only, 1.13), and there is no wall clock (time is ticks).
+- **A model or a font of the mod's own, loaded by the game.** `assets/models/` and
+  `assets/fonts/` are places to keep them, and the mod can read their bytes
+  (`asset_read`), but no function makes a drawn model or a HUD font of such a file: a mod
+  builds a mesh itself (`mesh_create`) or draws its own letters as a texture. A made item,
+  character or enemy takes a model file through its `create/` recipe instead.
 - **Sora made to act.** A mod poses him (`player_set_pose`, with the game's own motions
   from `model_motion_bones`, 1.12), moves him and sets his HP and MP, but cannot start one
   of the game's own actions: an attack with its hit windows, a spell, an item, a Drive

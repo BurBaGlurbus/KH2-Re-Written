@@ -51,6 +51,13 @@ fn judge(entry: &Entry) -> (Verdict, Vec<String>) {
         Verdict::Warn
     };
     lines.extend(m.warnings.iter().map(|w| format!("note: {w}")));
+    if let Some((counted, notes)) = mods::assets_report(m) {
+        lines.push(counted);
+        if !notes.is_empty() {
+            verdict = Verdict::Warn;
+        }
+        lines.extend(notes.into_iter().map(|n| format!("note: {n}")));
+    }
     if let Some(code) = &m.code {
         lines.push(format!("host API asked: {}", code.spec.api));
         if let Some(problem) = code.spec.problems.first() {

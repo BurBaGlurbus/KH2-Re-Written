@@ -45,7 +45,7 @@ Applied at once:
 
 - A mod's replacement files and changes to the game's files (its `files` folder, an OpenKH mod's assets, a `.kh2pcpatch`, the Creator Kit's maps, text and table recipes), changed, added or removed. In the field the room is entered again (at its first entrance) so it reads them. What the game read once and keeps, such as Sora's and the party's models, the HUD and the menus, shows the change after you leave for the world map or the title, or after a restart.
 - Mods turned On or Off on the Mods screen, mods dropped into the folder and mods taken out, for those same parts.
-- Code mods: when a `mod.wasm` or a code mod's `mod.json` changed, or one was turned on or off, the running code mods stop and every enabled one starts again with its new code and settings.
+- Code mods: when a `mod.wasm`, a code mod's `mod.json` or a file in its `assets` folder changed, or one was turned on or off, the running code mods stop and every enabled one starts again with its new code, settings and assets.
 
 Waits for a restart (the notice says "Restart the game to load: ..." and why):
 
@@ -69,7 +69,7 @@ Your installed copy of Kingdom Hearts is never changed. The game reads a mod's f
 You build a mod as a plain folder, try it, then export it as a `.kh2mod` to share.
 
 1. Copy [`docs/mod-template`](mod-template/) into the `mods` folder and rename the copy. A folder with a `mod.json` in it is a mod already, and the game lists it.
-2. Edit `mod.json`, replace `logo.png`, and put your replacement files in `files`.
+2. Edit `mod.json`, replace `logo.png`, and put your replacement files in `files`. New pictures, sounds and other files of your own go in `assets`.
 3. Open **MODS** on the title screen. Anything wrong with the mod is written there in orange.
 4. When it works, select it on the Mods screen and press **Insert** (Start on a gamepad). The game writes `<folder name>.kh2mod` into the mods folder's `exported` folder and opens that folder. That file is what you give to players.
 
@@ -77,8 +77,16 @@ You build a mod as a plain folder, try it, then export it as a `.kh2mod` to shar
 my-mod/
   mod.json        what the Mods screen shows
   logo.png        the mod's picture
-  files/          the replacement files
+  files/          the replacement files (each at the game's own path)
+  assets/         the mod's own new files, in a subfolder for each kind
+    images/       pictures
+    sounds/       sounds
+    models/       models
+    fonts/        fonts
+    data/         anything else
 ```
+
+Only `mod.json` has to be there. A mod made in Mythril Studio also has a `create` folder (its recipes), and a code mod a `mod.wasm`.
 
 Nothing in `exported` is loaded, so your folder and its export never count as two mods.
 
@@ -147,6 +155,27 @@ To list a file's HD picture names, from a checkout of this repository:
 ```powershell
 cargo run -p data --release --example replacement_names --locked -- "<game folder>" "<source manifest>" menu/us/title.2ld
 ```
+
+### assets
+
+`files` is for files that take the place of the game's, at the game's own paths. Everything new that a mod brings goes in `assets`, at the top of the mod beside `mod.json`, sorted into subfolders by kind:
+
+```
+assets/images/icon.png
+assets/sounds/jump.ogg
+assets/models/sword.glb
+assets/fonts/title.ttf
+assets/data/levels.json
+```
+
+The subfolder names are a habit, not a rule the game enforces: it lists every file under `assets`, up to 16 folders deep. A file named `README` and anything whose name starts with a dot is left out.
+
+Who reads them:
+
+- A code mod reads its own assets, and makes textures and sounds of them, through the host API (1.13): see [the API reference](modding/api-reference.md#the-mods-own-files-assets-no-permission--113). It can read nothing else of the mod and nothing outside it.
+- `mod.json` and the `create` recipes name a file of the mod by its path from the mod's top, so a recipe's model is `"file": "assets/models/sword.glb"` and a logo kept there is `"logo": "assets/images/logo.png"`.
+
+Nothing in `assets` replaces a game file, so the game shows no "matches nothing" note for it. Mods made before the folder existed keep working as they are: a file a recipe names at another path (`models/sword.glb`) is still found there.
 
 ### What a mod can and cannot change
 

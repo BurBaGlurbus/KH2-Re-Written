@@ -125,6 +125,12 @@ pub struct Host {
     /// This mod among every mod started in the process (never 0, never
     /// used twice): whose a shared ask is (`session`, `players`).
     owner: u64,
+    /// Its own packed files (`ModStart::assets`), the most bytes one may
+    /// hold to be read, and the one read last, kept whole (a packed file
+    /// is unpacked once, not once a part).
+    assets: Vec<(String, data::mod_files::Source)>,
+    asset_limit: u64,
+    open_asset: Option<(usize, Arc<Vec<u8>>)>,
 }
 
 #[cfg(feature = "runtime")]
@@ -171,6 +177,59 @@ impl Host {
             _ => Err(ERR_ARG),
         }
     }
+
+    /// The mod's own file at `written`, a path under its `assets/` folder:
+    /// its place in `assets`. The path is only looked up among the files
+    /// the game listed there as it read the mod, so no file outside the
+    /// folder can be named. -1 for a path that is not a plain one, -4 for a
+    /// file the mod does not have.
+    fn asset_index(&self, written: &str) -> Result<usize, i32> {
+        let path = api::asset_path(written).ok_or(ERR_ARG)?;
+        let at = |same: &dyn Fn(&str) -> bool| self.assets.iter().position(|(p, _)| same(p));
+        at(&|p| p == path)
+            .or_else(|| at(&|p| p.eq_ignore_ascii_case(&path)))
+            .ok_or(ERR_MISSING)
+    }
+
+    /// How many bytes its asset `index` holds (None: it cannot be told).
+    fn asset_len(&self, index: usize) -> Option<u64> {
+        use data::mod_files::Source;
+        match &self.assets.get(index)?.1 {
+            Source::File(file) => std::fs::metadata(file)
+                .ok()
+                .filter(|m| m.is_file())
+                .map(|m| m.len()),
+            Source::Packed { entry, .. } => Some(entry.size),
+            Source::Made { bytes, .. } => Some(bytes.len() as u64),
+            Source::Installed(_) => None,
+        }
+    }
+
+    /// The bytes of its asset `index` when it holds at most `limit` (and at
+    /// most the mod's own asset limit): -3 when it holds more, -5 when it
+    /// cannot be read.
+    fn asset_bytes(&mut self, index: usize, limit: u64) -> Result<Arc<Vec<u8>>, i32> {
+        let limit = limit.min(self.asset_limit);
+        if let Some((open, bytes)) = &self.open_asset
+            && *open == index
+        {
+            return if bytes.len() as u64 > limit {
+                Err(ERR_LIMIT)
+            } else {
+                Ok(bytes.clone())
+            };
+        }
+        match self.asset_len(index) {
+            Some(len) if len > limit => return Err(ERR_LIMIT),
+            Some(_) => {}
+            None => return Err(ERR_IO),
+        }
+        self.assets[index]
+            .1
+            .read(limit)
+            .map(Arc::new)
+            .map_err(|_| ERR_IO)
+    }
 }
 
 /// Where a mod is.
@@ -199,6 +258,9 @@ pub struct ModStart {
     pub needs: Vec<(Need, Option<PathBuf>)>,
     /// The file its settings' values are kept in (None: not kept).
     pub settings_file: Option<PathBuf>,
+    /// Its own packed files under `assets/` (host API 1.13), each by its
+    /// path from there with `/` between the parts.
+    pub assets: Vec<(String, data::mod_files::Source)>,
 }
 
 #[cfg(feature = "runtime")]
@@ -399,6 +461,7 @@ fn prepare(
         spec,
         cache,
         needs,
+        assets,
         ..
     } = start;
     if let Some(problem) = spec.problems.first() {
@@ -454,6 +517,9 @@ fn prepare(
             static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
             NEXT.fetch_add(1, Ordering::Relaxed)
         },
+        assets,
+        asset_limit: api::ASSET_BYTES.min(spec.limits.memory_mb as u64 * (1 << 20)),
+        open_asset: None,
     };
     let mut store = Store::new(engine, host);
     store.limiter(|h| &mut h.limits);
@@ -557,6 +623,7 @@ pub fn check(wasm: &[u8], spec: &CodeSpec) -> Result<Checked, String> {
         cache: std::env::temp_dir().join("kh2rw-mod-check-cache"),
         needs: Vec::new(),
         settings_file: None,
+        assets: Vec::new(),
     };
     let values = Arc::new(Mutex::new(settings::Values::new(spec.settings.clone())));
     let (mut store, instance, ..) =

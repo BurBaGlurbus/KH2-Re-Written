@@ -6,7 +6,7 @@ the game (and Mythril Studio) keep so that holds.
 
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
-| Mod format: `mod.json` with `files/`, `create/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
+| Mod format: `mod.json` with `files/`, `create/`, `assets/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
 | Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.13** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
@@ -14,7 +14,8 @@ the game (and Mythril Studio) keep so that holds.
 ## The mod format (`format_version`)
 
 A mod of this game is one folder: `mod.json`, the `files/` it puts in place of the game's,
-the `create/` recipes Mythril Studio writes, and a code mod's `.wasm`. Handed out it is a
+the `create/` recipes Mythril Studio writes, the `assets/` folder of its own new files, and
+a code mod's `.wasm`. Handed out it is a
 `.kh2mod` (a ZIP of that folder); in Mythril Studio it is a `.mspproj` (the same ZIP, with
 the Studio's save points kept under a dot name, which exports leave out). All three are one
 format with one version, written in `mod.json`:
@@ -51,8 +52,18 @@ What the game does with it:
 Version 1 is `name`, `author`, `version`, `description`, `logo`, `enabled_by_default`, the
 code mod keys (`code`, `api`, `license`, `source`, `permissions`, `needs`, `limits`,
 `settings`, `title_entry`), the
-`files/` layout (`files/<game path>`, `files/remastered/<game path>/<picture>`) and the
-`create/` recipes (`attacks`, `magic`, `items`, `text`, `enemies`, `characters`, tables).
+`files/` layout (`files/<game path>`, `files/remastered/<game path>/<picture>`), the
+`create/` recipes (`attacks`, `magic`, `items`, `text`, `enemies`, `characters`, tables)
+and the `assets/` folder (`assets/images`, `assets/sounds`, `assets/models`,
+`assets/fonts`, `assets/data`).
+
+`assets/` came later than the rest and is an addition to format 1, not a new format: a mod
+without the folder loads as before, and a game from before it leaves the folder alone.
+Nothing has to move into it. `mod.json` and the `create/` recipes name a mod's own files
+by their path from the top of the mod, so a file kept elsewhere (`models/sword.glb`,
+`logo.png`) goes on working, and one kept under `assets/` is named with that in front
+(`assets/models/sword.glb`). Only a code mod that reads its assets through the host API
+needs a newer game: it asks for `"api": "1.13"`.
 [mod.schema.json](mod.schema.json) lists every key.
 
 ### Keys the game keeps but does not use

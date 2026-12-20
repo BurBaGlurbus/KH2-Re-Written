@@ -192,8 +192,33 @@ let tex = hud::Texture::new(2, 2, &rgba).ok_or("no texture")?;
 hud::image(self.tex, 100., 100., 64., 64., Color::WHITE);
 ```
 
-To ship a PNG, put its bytes in your module with `include_bytes!` and decode it in
-`init` with a pure-Rust decoder crate (check that it builds for
+A PNG of your own (`"api": "1.13"`): put it in the mod's `assets/images/` folder and the
+game decodes it.
+
+```
+mods/my-mod/
+  mod.json
+  src/lib.rs
+  assets/
+    images/icon.png
+    sounds/jump.ogg
+    data/levels.json
+```
+
+```rust
+// in init: the path starts below assets/
+let (icon, [w, h]) = hud::Texture::from_asset("images/icon.png")
+    .map_err(|e| format!("images/icon.png: {e}"))?;
+// in tick
+hud::image(self.icon, 100., 100., w as f32, h as f32, Color::WHITE);
+```
+
+`pack.ps1` and `pack.sh` put the `assets` folder into the `.kh2mod`. Load in `init`:
+decoding takes longer than a tick has for a large picture. A PNG must be 8 bits a channel;
+a `.dds` works too. Up to 2048 a side.
+
+For a game older than 1.13, put the bytes in your module with `include_bytes!` and decode
+them in `init` with a pure-Rust decoder crate (check that it builds for
 `wasm32-unknown-unknown`).
 
 ## A sound (`sound`)
@@ -221,17 +246,40 @@ if self.toggle.pressed() {
 
 `sound::game_names()` lists the names (`cursor`, `cannot`, `chest_open`, ...).
 
-A sound file of your own (`"api": "1.3"`), decoded by the game:
+A sound file of your own, decoded by the game. From `assets/sounds/` (`"api": "1.13"`):
 
 ```rust
-// in init: a .ogg or .wav that is part of the mod
-static JUMP: &[u8] = include_bytes!("../sounds/jump.ogg");
-let (jump, _frames) = Sound::load(JUMP, None).ok_or("jump.ogg did not load")?;
+// in init: assets/sounds/jump.ogg (a .ogg or a .wav)
+let (jump, _frames) = Sound::from_asset("sounds/jump.ogg", None)
+    .map_err(|e| format!("sounds/jump.ogg: {e}"))?;
 // in tick
 jump.play(1.0, 1.0, 0.0);
 ```
 
+Or compiled into the module (`"api": "1.3"`):
+
+```rust
+static JUMP: &[u8] = include_bytes!("../assets/sounds/jump.ogg");
+let (jump, _frames) = Sound::load(JUMP, None).ok_or("jump.ogg did not load")?;
+```
+
 Load in `init`: decoding a long file takes longer than a tick has.
+
+## A data file of your own (no permission, `"api": "1.13"`)
+
+Any other file the mod brings goes under `assets/` too, and is read back whole:
+
+```rust
+// in init: assets/data/levels.json
+let text = assets::text("data/levels.json").map_err(|e| format!("levels.json: {e}"))?;
+// every file the mod has, by its path below assets/
+for path in assets::list() {
+    log::info(&path);
+}
+```
+
+Only the mod's own `assets/` folder can be read this way, and nothing can be written
+there. For something the mod writes and keeps, use the cache.
 
 For generated audio, push about 800 stereo frames a tick with `sound::stream_push`, and
 keep `sound::stream_queued()` between one and three ticks' worth.

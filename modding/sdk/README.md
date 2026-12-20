@@ -31,14 +31,15 @@ export_mod!(Hello);
 | --- | --- | --- |
 | (root), `log`, `events` | none | `api_version`, `tick`, `random_seed`, `tick_budget`, `Field`, `Screen` (1.3), logging, the game's events (every mod gets every event) |
 | `names` | none | the game's item and ability names (host API 1.3) |
+| `assets` | none | the mod's own files under `assets/` (pictures, sounds, data), read only (host API 1.13) |
 | `input` | `input` | keys, mouse buttons, motion, pointer and wheel, holding the mouse, the pad, `Binding` |
 | `title` | `input` | giving the title back after the mod's title row (`mod.json` `"title_entry"`, host API 1.5) |
 | `player` | `player` | Sora's position, facing, speed, HP, MP, level, action, bones |
 | `control` | `control` | lock control, block buttons, hide the weapon, set position, facing, pose, HP, MP |
 | `deck` | `control` | the mod's own command in the second command deck's Party row (host API 1.10) |
 | `camera` | `camera` | read and override the camera |
-| `hud` | `hud` | textures, triangles, rectangles, images, text, hiding the game's HUD |
-| `sound` | `sound` | PCM clips, .ogg and .wav files (1.3), a streamed output, the game's own sounds by name (1.3) and id, Sora's voice lines (1.12) |
+| `hud` | `hud` | textures, triangles, rectangles, images, text, hiding the game's HUD; a text's size, a texture of a .png or .dds file or asset (1.13) |
+| `sound` | `sound` | PCM clips, .ogg and .wav files (1.3), a streamed output, the game's own sounds by name (1.3) and id, Sora's voice lines (1.12); a clip of an asset, a clip played at a place (1.13) |
 | `world` | `world` | the area, its collision triangles, ray casts, a world's number by name (1.8) |
 | `enemies` | `enemies` | the room's enemies (read-only) |
 | `needs` | `needs` | files the player chose (read-only, also as `std::io::Read + Seek`) |

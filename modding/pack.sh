@@ -20,6 +20,9 @@ cp "$dir/mod.json" "$out/"
 cp "$here/target/wasm32-unknown-unknown/release/$wasm" "$out/mod.wasm"
 [ -e "$dir/logo.png" ] && cp "$dir/logo.png" "$out/"
 [ -d "$dir/files" ] && cp -r "$dir/files" "$out/"
+# The mod's own new files (pictures, sounds, ...) and its recipes.
+[ -d "$dir/assets" ] && cp -r "$dir/assets" "$out/"
+[ -d "$dir/create" ] && cp -r "$dir/create" "$out/"
 package="$dir/out/$crate.kh2mod"
 rm -f "$package"
 (cd "$out" && zip -qr "$package" .)

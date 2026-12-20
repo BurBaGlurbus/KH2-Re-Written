@@ -32,6 +32,7 @@ fn start(name: &str, wat: &str, spec: CodeSpec) -> ModStart {
         cache: std::env::temp_dir().join(format!("kh2rw-code-mods-{}-{name}", std::process::id())),
         needs: Vec::new(),
         settings_file: None,
+        assets: Vec::new(),
     }
 }
 
@@ -1829,4 +1830,129 @@ fn enemy_state_and_changes() {
         r.enemy_ops,
         vec![frame::EnemyOp::SetHp(5, 40), frame::EnemyOp::Remove(6)]
     );
+}
+
+/// A 2 by 1 PNG (red, then half-clear blue), written here: stored, not
+/// packed, with its checksums.
+fn tiny_png() -> Vec<u8> {
+    fn crc(bytes: &[u8]) -> u32 {
+        let mut c = !0u32;
+        for b in bytes {
+            c ^= *b as u32;
+            for _ in 0..8 {
+                c = (c >> 1) ^ (0xedb8_8320 & (!(c & 1)).wrapping_add(1));
+            }
+        }
+        !c
+    }
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
+        out.extend((body.len() as u32).to_be_bytes());
+        let from = out.len();
+        out.extend(kind);
+        out.extend(body);
+        let sum = crc(&out[from..]);
+        out.extend(sum.to_be_bytes());
+    }
+    let row = [0u8, 255, 0, 0, 255, 0, 0, 255, 128];
+    let (mut a, mut b) = (1u32, 0u32);
+    for v in row {
+        a = (a + v as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    let mut packed = vec![0x78, 0x01, 0x01, 9, 0, !9, 0xff];
+    packed.extend(row);
+    packed.extend(((b << 16) | a).to_be_bytes());
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    chunk(&mut out, b"IHDR", &[0, 0, 0, 2, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
+    chunk(&mut out, b"IDAT", &packed);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+/// A mod reads its own files under `assets/` by their path from there and
+/// no other file: a path with `..`, a drive or a root is refused, a file it
+/// does not have is missing. A picture of its own becomes a texture.
+#[test]
+fn a_mod_reads_its_own_assets() {
+    let wat = r#"(module
+      (import "kh2" "asset_count" (func $count (result i32)))
+      (import "kh2" "asset_name" (func $name (param i32 i32 i32) (result i32)))
+      (import "kh2" "asset_size" (func $size (param i32 i32) (result i64)))
+      (import "kh2" "asset_read" (func $read (param i32 i32 i64 i32 i32) (result i32)))
+      (import "kh2" "texture_asset" (func $texture (param i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "data/note.txt")
+      (data (i32.const 32) "../secret.txt")
+      (data (i32.const 64) "images/dot.png")
+      (data (i32.const 96) "C:/secret.txt")
+      (data (i32.const 128) "/data/note.txt")
+      (data (i32.const 160) "data/none.txt")
+      (data (i32.const 192) "DATA\\NOTE.TXT")
+      (func (export "kh2_tick")
+        (if (i32.ne (call $count) (i32.const 2)) (then unreachable))
+        (if (i32.ne (call $name (i32.const 0) (i32.const 512) (i32.const 64)) (i32.const 13))
+          (then unreachable))
+        (if (i32.ne (call $name (i32.const 2) (i32.const 512) (i32.const 64)) (i32.const -2))
+          (then unreachable))
+        (if (i64.ne (call $size (i32.const 0) (i32.const 13)) (i64.const 5)) (then unreachable))
+        (if (i64.ne (call $size (i32.const 192) (i32.const 13)) (i64.const 5)) (then unreachable))
+        (if (i64.ne (call $size (i32.const 32) (i32.const 13)) (i64.const -1)) (then unreachable))
+        (if (i64.ne (call $size (i32.const 96) (i32.const 13)) (i64.const -1)) (then unreachable))
+        (if (i64.ne (call $size (i32.const 128) (i32.const 14)) (i64.const -1)) (then unreachable))
+        (if (i64.ne (call $size (i32.const 160) (i32.const 13)) (i64.const -4)) (then unreachable))
+        ;; Read in two parts: "hel", then "lo", then the end.
+        (if (i32.ne (call $read (i32.const 0) (i32.const 13) (i64.const 0) (i32.const 600) (i32.const 3))
+          (i32.const 3)) (then unreachable))
+        (if (i32.ne (call $read (i32.const 0) (i32.const 13) (i64.const 3) (i32.const 603) (i32.const 8))
+          (i32.const 2)) (then unreachable))
+        (if (i32.ne (i32.load8_u (i32.const 604)) (i32.const 111)) (then unreachable))
+        (if (call $read (i32.const 0) (i32.const 13) (i64.const 5) (i32.const 600) (i32.const 8))
+          (then unreachable))
+        (if (i32.ne (call $read (i32.const 32) (i32.const 13) (i64.const 0) (i32.const 600) (i32.const 8))
+          (i32.const -1)) (then unreachable))
+        ;; Its picture: texture 1, 2 by 1. A text file is no picture.
+        (if (i32.ne (call $texture (i32.const 64) (i32.const 14) (i32.const 700)) (i32.const 1))
+          (then unreachable))
+        (if (i32.ne (i32.load (i32.const 700)) (i32.const 2)) (then unreachable))
+        (if (i32.ne (i32.load (i32.const 704)) (i32.const 1)) (then unreachable))
+        (if (i32.ne (call $texture (i32.const 0) (i32.const 13) (i32.const 700)) (i32.const -1))
+          (then unreachable))
+        (if (i32.ne (call $texture (i32.const 160) (i32.const 13) (i32.const 700)) (i32.const -4))
+          (then unreachable))))"#;
+    let folder = std::env::temp_dir().join(format!("kh2rw-mod-assets-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let file = |name: &str, bytes: &[u8]| {
+        let path = folder.join(name);
+        std::fs::write(&path, bytes).expect("a file");
+        data::mod_files::Source::File(path)
+    };
+    let mut mod_start = start("assets", wat, spec(&[Group::Hud], 16, 16));
+    mod_start.assets = vec![
+        ("data/note.txt".to_owned(), file("note.txt", b"hello")),
+        ("images/dot.png".to_owned(), file("dot.png", &tiny_png())),
+    ];
+    let mut rt = Runtime::start(vec![mod_start]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    let (_, r) = rt.requests().next().expect("running");
+    match r.textures.as_slice() {
+        [
+            frame::TextureOp::Put {
+                id: 1,
+                width: 2,
+                height: 1,
+                rgba,
+            },
+        ] => {
+            assert_eq!(rgba.as_slice(), [255, 0, 0, 255, 0, 0, 255, 128]);
+        }
+        other => panic!("one texture, not {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&folder);
 }

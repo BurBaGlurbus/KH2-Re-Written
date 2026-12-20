@@ -34,7 +34,7 @@
     },
     "logo": {
       "type": "string",
-      "description": "A PNG inside the mod; logo.png when left out."
+      "description": "A PNG inside the mod, by its path from the mod's top (logo.png, or assets/images/logo.png); logo.png when left out."
     },
     "enabled_by_default": {
       "type": "boolean",

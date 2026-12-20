@@ -535,6 +535,7 @@ pub(super) fn read(
         enemies: Vec::new(),
         models: Vec::new(),
         code: None,
+        assets: Vec::new(),
         optional,
         required,
         never_run,

@@ -382,4 +382,24 @@ unsafe extern "C" {
     pub fn settings_value(id: *const u8, len: i32, out: *mut i32) -> i32;
     /// 1.13
     pub safe fn effect_play(id: i32, x: f32, y: f32, z: f32) -> i32;
+    /// 1.13
+    pub safe fn asset_count() -> i32;
+    /// 1.13
+    pub fn asset_name(index: i32, out: *mut u8, cap: i32) -> i32;
+    /// 1.13
+    pub fn asset_size(path: *const u8, len: i32) -> i64;
+    /// 1.13
+    pub fn asset_read(path: *const u8, len: i32, offset: i64, out: *mut u8, out_len: i32) -> i32;
+    /// 1.13
+    pub fn texture_load(file: *const u8, len: i32, out: *mut i32) -> i32;
+    /// 1.13
+    pub fn texture_asset(path: *const u8, len: i32, out: *mut i32) -> i32;
+    /// 1.13
+    pub fn sound_asset(
+        path: *const u8,
+        len: i32,
+        loop_start: i32,
+        loop_end: i32,
+        info: *mut i32,
+    ) -> i32;
 }

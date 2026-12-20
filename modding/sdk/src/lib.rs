@@ -1157,6 +1157,42 @@ pub mod hud {
             };
             (id > 0).then_some(Texture(id))
         }
+        /// A picture file's bytes made a texture by the game (host API
+        /// 1.13): a `.png` (8 bits a channel, not animated) or a `.dds`
+        /// (DXT1, DXT3, DXT5 or plain pixels), at most 16 MiB and 2048 a
+        /// side. Returns the texture and its width and height. Decoding
+        /// takes time: load in `init`, or ask for a long tick first
+        /// (`tick_budget`). `Err(Argument)` for bytes that are no such
+        /// picture (the log says why), `Err(Limit)` for one too large or
+        /// past the 64 textures.
+        pub fn load(file: &[u8]) -> Result<(Texture, [u32; 2]), crate::Error> {
+            let mut size = [0i32; 2];
+            // SAFETY: the file's bytes are readable; two writable i32.
+            let id = unsafe {
+                crate::sys::texture_load(file.as_ptr(), file.len() as i32, size.as_mut_ptr())
+            };
+            Self::made(id, size)
+        }
+        /// One of the mod's own pictures, by its path under the mod's
+        /// `assets/` folder (`"images/icon.png"`), made a texture by the
+        /// game (host API 1.13): the same kinds and limits as
+        /// [`Texture::load`], with no copy of the file through the mod's
+        /// memory. `Err(Missing)` for a file the mod does not have.
+        pub fn from_asset(path: &str) -> Result<(Texture, [u32; 2]), crate::Error> {
+            let mut size = [0i32; 2];
+            // SAFETY: a valid UTF-8 slice; two writable i32.
+            let id = unsafe {
+                crate::sys::texture_asset(path.as_ptr(), path.len() as i32, size.as_mut_ptr())
+            };
+            Self::made(id, size)
+        }
+        fn made(id: i32, size: [i32; 2]) -> Result<(Texture, [u32; 2]), crate::Error> {
+            if id > 0 {
+                Ok((Texture(id), size.map(|v| v.max(0) as u32)))
+            } else {
+                Err(crate::Error::of(id as i64))
+            }
+        }
         pub fn update(self, rgba: &[u8]) -> bool {
             // SAFETY: a readable slice.
             unsafe { crate::sys::texture_update(self.0, rgba.as_ptr(), rgba.len() as i32) == 0 }
@@ -1361,6 +1397,30 @@ pub mod sound {
                 crate::sys::sound_load(file.as_ptr(), file.len() as i32, a, b, info.as_mut_ptr())
             };
             (id > 0).then_some((Sound(id), info[2].max(0) as u32))
+        }
+
+        /// One of the mod's own sounds, by its path under the mod's
+        /// `assets/` folder (`"sounds/jump.ogg"`), decoded by the game
+        /// (host API 1.13): the same kinds and limits as [`Sound::load`],
+        /// with no copy of the file through the mod's memory. Returns the
+        /// clip and its length in frames. `Err(Missing)` for a file the mod
+        /// does not have, `Err(Argument)` for one the game cannot decode
+        /// (the log says why), `Err(Limit)` past the clip limits.
+        pub fn from_asset(
+            path: &str,
+            looped: Option<(u32, u32)>,
+        ) -> Result<(Sound, u32), crate::Error> {
+            let (a, b) = looped.map_or((-1, -1), |(a, b)| (a as i32, b as i32));
+            let mut info = [0i32; 3];
+            // SAFETY: a valid UTF-8 slice; three writable i32.
+            let id = unsafe {
+                crate::sys::sound_asset(path.as_ptr(), path.len() as i32, a, b, info.as_mut_ptr())
+            };
+            if id > 0 {
+                Ok((Sound(id), info[2].max(0) as u32))
+            } else {
+                Err(crate::Error::of(id as i64))
+            }
         }
 
         /// `gain` 1 as recorded; `pitch` 1 as recorded; `pan` -1 left .. 1 right.
@@ -1748,6 +1808,87 @@ pub mod needs {
             self.at = to as u64;
             Ok(self.at)
         }
+    }
+}
+
+/// The mod's own new files (host API 1.13): what it packs under `assets/`
+/// at the top of the mod, in subfolders by kind (`assets/images`,
+/// `assets/sounds`, `assets/models`, `assets/fonts`, `assets/data`). A path
+/// here starts below `assets/` and has `/` between its parts
+/// (`"data/levels.json"`); the game finds it whatever the case of its
+/// letters. Only the mod's own `assets/` can be read: a path with `..`, a
+/// drive letter or a leading `/` is `Err(Argument)`. Read-only, and no
+/// permission is asked: they are the mod's own bytes. One file is at most
+/// 64 MiB (and no more than the mod's memory limit). Shift+R starts the mod
+/// again when one of them changed.
+///
+/// A picture or a sound needs no reading here: `hud::Texture::from_asset`
+/// and `sound::Sound::from_asset` make them of the file in one step.
+pub mod assets {
+    use crate::Error;
+
+    /// How many files the mod has under `assets/`.
+    pub fn count() -> usize {
+        crate::sys::asset_count().max(0) as usize
+    }
+    /// The path of file `index` (0 to `count() - 1`), from below `assets/`.
+    pub fn name(index: usize) -> Option<String> {
+        let mut buf = [0u8; 260];
+        // SAFETY: a writable buffer of its length.
+        let n = unsafe { crate::sys::asset_name(index as i32, buf.as_mut_ptr(), buf.len() as i32) };
+        (n >= 0).then(|| String::from_utf8_lossy(&buf[..(n as usize).min(buf.len())]).into_owned())
+    }
+    /// Every file's path, in the order the mod holds them.
+    pub fn list() -> Vec<String> {
+        (0..count()).filter_map(name).collect()
+    }
+    /// The file's size in bytes. `Err(Missing)`: the mod has no such file.
+    pub fn size(path: &str) -> Result<u64, Error> {
+        // SAFETY: a valid UTF-8 slice.
+        let n = unsafe { crate::sys::asset_size(path.as_ptr(), path.len() as i32) };
+        if n < 0 {
+            Err(Error::of(n))
+        } else {
+            Ok(n as u64)
+        }
+    }
+    /// Up to `out.len()` bytes from `offset`; how many were read (0 at the
+    /// end of the file).
+    pub fn read_at(path: &str, offset: u64, out: &mut [u8]) -> Result<usize, Error> {
+        // SAFETY: valid slices.
+        let n = unsafe {
+            crate::sys::asset_read(
+                path.as_ptr(),
+                path.len() as i32,
+                offset as i64,
+                out.as_mut_ptr(),
+                out.len() as i32,
+            )
+        };
+        if n < 0 {
+            Err(Error::of(n as i64))
+        } else {
+            Ok(n as usize)
+        }
+    }
+    /// The whole file.
+    pub fn read(path: &str) -> Result<Vec<u8>, Error> {
+        let len = size(path)? as usize;
+        let mut out = vec![0u8; len];
+        let mut at = 0;
+        while at < len {
+            let n = read_at(path, at as u64, &mut out[at..])?;
+            if n == 0 {
+                break;
+            }
+            at += n;
+        }
+        out.truncate(at);
+        Ok(out)
+    }
+    /// The whole file as text (`Err(Argument)` when it is not UTF-8).
+    pub fn text(path: &str) -> Result<String, Error> {
+        String::from_utf8(read(path)?).map_err(|_| Error::Argument)
     }
 }
 
@@ -3283,8 +3424,8 @@ pub mod prelude {
     pub use crate::events::{self, Event, Who};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
-        Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, deck, duel, enemies,
-        export_mod, hud, log, mesh, model, names, needs, net, party, player, players, save,
-        session, settings, sound, spawn, title, world,
+        Color, Field, Mat4, Mod, Screen, Vec3, assets, attack, cache, camera, control, deck, duel,
+        enemies, export_mod, hud, log, mesh, model, names, needs, net, party, player, players,
+        save, session, settings, sound, spawn, title, world,
     };
 }

@@ -16,6 +16,10 @@ From the `modding` folder:
 .\pack.ps1 mods\my-mod
 ```
 
+Pictures and sounds of your own go in `assets\images` and `assets\sounds`; `pack.ps1`
+puts the whole `assets` folder in the `.kh2mod`, and the code loads them by their path
+below `assets` (`hud::Texture::from_asset("images/icon.png")`, host API 1.13).
+
 The `.kh2mod` is written to `mods\my-mod\out\`. Steps from scratch:
 [docs/modding/tutorial.md](../../../docs/modding/tutorial.md).
 

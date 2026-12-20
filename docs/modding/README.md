@@ -9,7 +9,9 @@ There are three ways to change the game. Pick the one that fits what you want to
 | **3. Code mods** | Experienced modders | Programs that change how the game plays: new mechanics, meters and HUD, a camera of your own, another game's riding on Sora | This folder |
 
 All three end up as a `.kh2mod` in the `mods` folder, turned on and off on the title
-screen's **MODS** screen. A code mod can carry replacement `files/` too.
+screen's **MODS** screen. A code mod can carry replacement `files/` too. Any mod keeps
+the new files it brings (pictures, sounds, models) in an `assets/` folder, in subfolders
+by kind (`assets/images`, `assets/sounds`, ...): see [mods.md](../mods.md#assets).
 
 ## Code mods
 

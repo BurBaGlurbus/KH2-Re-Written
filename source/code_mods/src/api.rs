@@ -202,6 +202,13 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("settings_set", Group::Settings),
     ("settings_value", Group::Settings),
     ("effect_play", Group::Models),
+    ("asset_count", Group::Core),
+    ("asset_name", Group::Core),
+    ("asset_size", Group::Core),
+    ("asset_read", Group::Core),
+    ("texture_load", Group::Hud),
+    ("texture_asset", Group::Hud),
+    ("sound_asset", Group::Sound),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -498,6 +505,13 @@ pub const ADDED: &[(&str, u32)] = &[
     ("settings_set", 13),
     ("settings_value", 13),
     ("effect_play", 13),
+    ("asset_count", 13),
+    ("asset_name", 13),
+    ("asset_size", 13),
+    ("asset_read", 13),
+    ("texture_load", 13),
+    ("texture_asset", 13),
+    ("sound_asset", 13),
 ];
 
 /// `sound_game_id`: ids past this are no sound (the banks are numbered
@@ -1438,40 +1452,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                 return Ok(ERR_ARG);
             }
             let bytes = read_bytes(&mut c, ptr, len, "sound_load")?;
-            let decoded = match crate::decode::decode(&bytes) {
-                Ok(d) => d,
-                Err(why) => {
-                    let name = c.data().name.clone();
-                    eprintln!("[mod {name}] sound_load: {why}.");
-                    return Ok(ERR_ARG);
-                }
-            };
-            let channels = decoded.channels as usize;
-            let frames = decoded.samples.len() / channels;
-            let h = c.data();
-            if h.sounds >= SOUNDS as u32 || h.sound_samples + decoded.samples.len() > SOUND_SAMPLES
-            {
-                return Ok(ERR_LIMIT);
-            }
-            let mut out = [0u8; 12];
-            out[..4].copy_from_slice(&(channels as i32).to_le_bytes());
-            out[4..8].copy_from_slice(&(decoded.rate as i32).to_le_bytes());
-            out[8..].copy_from_slice(&(frames as i32).to_le_bytes());
-            write_bytes(&mut c, info, &out, "sound_load")?;
-            let looped = (loop_start >= 0 && loop_end > loop_start && loop_end as usize <= frames)
-                .then_some((loop_start as u32, loop_end as u32));
-            let h = c.data_mut();
-            h.sounds += 1;
-            h.sound_samples += decoded.samples.len();
-            let id = h.sounds;
-            h.req.sounds.push(SoundOp::Create {
-                id,
-                channels: decoded.channels,
-                rate: decoded.rate,
-                samples: decoded.samples.into(),
-                looped,
-            });
-            Ok(id as i32)
+            sound_from(&mut c, &bytes, (loop_start, loop_end), info, "sound_load")
         },
     )?;
     linker.func_wrap(
@@ -2939,6 +2920,117 @@ pub const ENEMY_OPS: usize = 16;
 pub const EFFECTS: usize = 16;
 pub const RUMBLES: usize = 4;
 pub const RUMBLE_TICKS: i32 = 600;
+/// The most bytes one of a mod's own files (`assets/`) may hold to be read
+/// with `asset_read`; never more than the mod's memory limit.
+pub const ASSET_BYTES: u64 = 64 << 20;
+/// The most bytes of a picture file `texture_load` and `texture_asset`
+/// take.
+pub const TEXTURE_FILE: usize = 16 << 20;
+/// The longest path of an asset, bytes.
+pub const ASSET_PATH: usize = 260;
+
+/// A mod's path of one of its own files, under its `assets/` folder, as the
+/// game lists them (`/` between the parts): None for a path that is empty,
+/// too long, names a drive, starts at a root, or has a `.` or `..` part.
+pub fn asset_path(written: &str) -> Option<String> {
+    let path = written.replace('\\', "/");
+    let plain = !path.is_empty()
+        && path.len() <= ASSET_PATH
+        && !path.contains(':')
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..");
+    plain.then_some(path)
+}
+
+/// A clip made of a `.wav` or `.ogg` file's bytes (`sound_load`,
+/// `sound_asset`): its id, with its channels, rate and frames written to
+/// `info`. -1 for a file that cannot be decoded (the log says why), -3 past
+/// the mod's clips.
+#[cfg(feature = "runtime")]
+fn sound_from(
+    c: &mut C<'_>,
+    bytes: &[u8],
+    (loop_start, loop_end): (i32, i32),
+    info: i32,
+    what: &str,
+) -> Result<i32> {
+    let decoded = match crate::decode::decode(bytes) {
+        Ok(d) => d,
+        Err(why) => {
+            eprintln!("[mod {}] {what}: {why}.", c.data().name);
+            return Ok(ERR_ARG);
+        }
+    };
+    let channels = decoded.channels as usize;
+    let frames = decoded.samples.len() / channels;
+    let h = c.data();
+    if h.sounds >= SOUNDS as u32 || h.sound_samples + decoded.samples.len() > SOUND_SAMPLES {
+        return Ok(ERR_LIMIT);
+    }
+    let mut out = [0u8; 12];
+    out[..4].copy_from_slice(&(channels as i32).to_le_bytes());
+    out[4..8].copy_from_slice(&(decoded.rate as i32).to_le_bytes());
+    out[8..].copy_from_slice(&(frames as i32).to_le_bytes());
+    write_bytes(c, info, &out, what)?;
+    let looped = (loop_start >= 0 && loop_end > loop_start && loop_end as usize <= frames)
+        .then_some((loop_start as u32, loop_end as u32));
+    let h = c.data_mut();
+    h.sounds += 1;
+    h.sound_samples += decoded.samples.len();
+    let id = h.sounds;
+    h.req.sounds.push(SoundOp::Create {
+        id,
+        channels: decoded.channels,
+        rate: decoded.rate,
+        samples: decoded.samples.into(),
+        looped,
+    });
+    Ok(id as i32)
+}
+
+/// A texture made of a picture file's bytes (`texture_load`,
+/// `texture_asset`): a PNG, or a DDS of the kinds the game's own pictures
+/// and mods' pictures are (`data::hd_image`). Its id, with its width and
+/// height written to `out`. -1 for bytes that are no such picture (the log
+/// says why), -3 past the mod's textures or over `TEXTURE_SIDE` a side.
+#[cfg(feature = "runtime")]
+fn texture_from(c: &mut C<'_>, bytes: &[u8], out: i32, what: &str) -> Result<i32> {
+    if c.data().textures.len() >= TEXTURES {
+        return Ok(ERR_LIMIT);
+    }
+    let picture = match data::hd_image::decode_hd_image(bytes, bytes.len()) {
+        Ok(p) => p,
+        Err(why) => {
+            eprintln!("[mod {}] {what}: {why}.", c.data().name);
+            return Ok(ERR_ARG);
+        }
+    };
+    let (width, height) = (picture.width, picture.height);
+    if width > TEXTURE_SIDE || height > TEXTURE_SIDE {
+        eprintln!(
+            "[mod {}] {what}: the picture is {width} x {height}; a texture is at most {TEXTURE_SIDE} a side.",
+            c.data().name
+        );
+        return Ok(ERR_LIMIT);
+    }
+    let mut size = [0u8; 8];
+    size[..4].copy_from_slice(&(width as i32).to_le_bytes());
+    size[4..].copy_from_slice(&(height as i32).to_le_bytes());
+    write_bytes(c, out, &size, what)?;
+    let h = c.data_mut();
+    let id = h.next_texture;
+    h.next_texture += 1;
+    h.textures.insert(id, (width, height));
+    h.req.textures.push(TextureOp::Put {
+        id,
+        width,
+        height,
+        rgba: Arc::new(picture.pixels_rgba),
+    });
+    Ok(id as i32)
+}
+
 /// `effect_play`: the system effects are numbered below this.
 pub const SYSTEM_EFFECTS: i32 = 64;
 /// `sound_play_at`: the room's sounds are at their full volume within this
@@ -3290,6 +3382,111 @@ fn added_1_13(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             }
             h.req.effects.push((id as u16, [x, y, z]));
             0
+        },
+    )?;
+    // The mod's own files, under its `assets/` folder.
+    linker.func_wrap(m, "asset_count", |c: C<'_>| c.data().assets.len() as i32)?;
+    linker.func_wrap(
+        m,
+        "asset_name",
+        |mut c: C<'_>, index: i32, out: i32, cap: i32| -> Result<i32> {
+            let Some(name) = usize::try_from(index)
+                .ok()
+                .and_then(|i| c.data().assets.get(i))
+                .map(|(path, _)| path.clone())
+            else {
+                return Ok(ERR_NONE);
+            };
+            let n = name.len().min(cap.max(0) as usize);
+            write_bytes(&mut c, out, &name.as_bytes()[..n], "asset_name")?;
+            Ok(name.len() as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "asset_size",
+        |mut c: C<'_>, ptr: i32, len: i32| -> Result<i64> {
+            let path = read_text(&mut c, ptr, len, ASSET_PATH + 1, "asset_size")?;
+            let h = c.data();
+            Ok(match h.asset_index(&path) {
+                Ok(index) => h.asset_len(index).map_or(ERR_IO as i64, |n| n as i64),
+                Err(e) => e as i64,
+            })
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "asset_read",
+        |mut c: C<'_>, ptr: i32, len: i32, offset: i64, out: i32, out_len: i32| -> Result<i32> {
+            let path = read_text(&mut c, ptr, len, ASSET_PATH + 1, "asset_read")?;
+            if offset < 0 || out_len < 0 || out_len as usize > IO_CHUNK {
+                return Ok(ERR_ARG);
+            }
+            let h = c.data_mut();
+            let index = match h.asset_index(&path) {
+                Ok(i) => i,
+                Err(e) => return Ok(e),
+            };
+            let bytes = match h.asset_bytes(index, ASSET_BYTES) {
+                Ok(b) => b,
+                Err(e) => return Ok(e),
+            };
+            let from = (offset as u64).min(bytes.len() as u64) as usize;
+            let to = from.saturating_add(out_len as usize).min(bytes.len());
+            // Kept whole until its end is read, so a packed file read in
+            // parts is unpacked once.
+            h.open_asset = (to < bytes.len()).then(|| (index, bytes.clone()));
+            write_bytes(&mut c, out, &bytes[from..to], "asset_read")?;
+            Ok((to - from) as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "texture_load",
+        |mut c: C<'_>, ptr: i32, len: i32, out: i32| -> Result<i32> {
+            if !(1..=TEXTURE_FILE as i32).contains(&len) {
+                return Ok(ERR_ARG);
+            }
+            let bytes = read_bytes(&mut c, ptr, len, "texture_load")?;
+            texture_from(&mut c, &bytes, out, "texture_load")
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "texture_asset",
+        |mut c: C<'_>, ptr: i32, len: i32, out: i32| -> Result<i32> {
+            let path = read_text(&mut c, ptr, len, ASSET_PATH + 1, "texture_asset")?;
+            let h = c.data_mut();
+            let bytes = match h
+                .asset_index(&path)
+                .and_then(|i| h.asset_bytes(i, TEXTURE_FILE as u64))
+            {
+                Ok(b) => b,
+                Err(e) => return Ok(e),
+            };
+            texture_from(&mut c, &bytes, out, "texture_asset")
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "sound_asset",
+        |mut c: C<'_>,
+         ptr: i32,
+         len: i32,
+         loop_start: i32,
+         loop_end: i32,
+         info: i32|
+         -> Result<i32> {
+            let path = read_text(&mut c, ptr, len, ASSET_PATH + 1, "sound_asset")?;
+            let h = c.data_mut();
+            let bytes = match h
+                .asset_index(&path)
+                .and_then(|i| h.asset_bytes(i, SOUND_FILE as u64))
+            {
+                Ok(b) => b,
+                Err(e) => return Ok(e),
+            };
+            sound_from(&mut c, &bytes, (loop_start, loop_end), info, "sound_asset")
         },
     )?;
     Ok(())

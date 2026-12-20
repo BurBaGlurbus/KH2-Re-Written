@@ -42,7 +42,8 @@ up to modders and the sites they post on.
 ```
 
 gives `mods\my-mod\out\my-mod.kh2mod`: a ZIP of `mod.json`, `mod.wasm`, `logo.png`
-and `files\`. That one file is what players download. They drop it into their mods
+and the `assets\`, `files\` and `create\` folders the mod has. That one file is what
+players download. They drop it into their mods
 folder; nothing to unpack. (A mod kept as a folder in the game's mods folder can also be
 packed with **Insert** on the Mods screen.)
 
