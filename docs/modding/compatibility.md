@@ -7,7 +7,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/`, `assets/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.13** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.14** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -63,7 +63,7 @@ Nothing has to move into it. `mod.json` and the `create/` recipes name a mod's o
 by their path from the top of the mod, so a file kept elsewhere (`models/sword.glb`,
 `logo.png`) goes on working, and one kept under `assets/` is named with that in front
 (`assets/models/sword.glb`). Only a code mod that reads its assets through the host API
-needs a newer game: it asks for `"api": "1.13"`.
+needs a newer game: it asks for `"api": "1.14"`.
 [mod.schema.json](mod.schema.json) lists every key.
 
 ### Keys the game keeps but does not use
@@ -121,7 +121,11 @@ of a Sora's side strikes the others too and a restarted duel counts from 0; 1.12
 `model_motion_ticks` and `model_motion_bones` (a model's motion by name, a slot or one of
 its event motions, as bones for `player_set_pose` and `other_pose`), `sound_game_id` and
 `sound_voice` (a game sound by id, one of Sora's battle voice lines); 1.13's additions
-are marked "1.13" in [api-reference.md](api-reference.md)). A mod says the version it was
+are marked "1.13" in [api-reference.md](api-reference.md); 1.14 added the mod's own
+models (`model_asset` and its draws: a `.glb`, or the game's `.mdlx` with its `.mset`),
+its own fonts (`font_asset`, `hud_text_font`, `hud_text_font_size`), a texture of the
+mod's on a model it shows (`model_texture`, `model_asset_texture`), and music
+(`music_play`, `music_play_game`, `music_stop`, `music_pause`, `game_music_hold`)). A mod says the version it was
 made for in `mod.json`:
 
 ```json
@@ -133,7 +137,7 @@ made for in `mod.json`:
 [API reference](api-reference.md) marks each function, event and `mod.json` key added
 after 1.0 with its version, and `kh2mod::API` is the newest the SDK knows. `1` is right
 only for a mod that uses nothing newer than 1.0 (the template and the `hud-counter` and `stamina`
-examples are such mods; `api-tour` says `"1.13"`). Naming too low a version does not stop a mod on this game, since the game runs
+examples are such mods; `api-tour` says `"1.14"`). Naming too low a version does not stop a mod on this game, since the game runs
 any mod whose functions it has, but:
 
 - `mod_compat_check` (below) warns, naming each function newer than the `"api"` written;
@@ -158,7 +162,7 @@ not run, and the Mods screen says why:
 
 - a function it uses that the game lacks (below).
 - made for a newer major version: *"This mod needs a newer Kingdom Hearts II
-  Re:Written: it was made for host API 2.0, and this build has 1.13. Update the game."*
+  Re:Written: it was made for host API 2.0, and this build has 1.14. Update the game."*
   (the last number is the game's own)
 - made for an older major version: the mod must be rebuilt with the newer SDK.
 
@@ -168,7 +172,7 @@ warning, as other unknown keys are.
 Before a module is started, every import is checked:
 
 - a function the game does not have is named: *"It uses the host function
-  "some_new_function" (and 2 more: ...), which this game's host API 1.13 does not have.
+  "some_new_function" (and 2 more: ...), which this game's host API 1.14 does not have.
   The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the
   name is misspelt."* This is never a WebAssembly link error.
 - a function imported with other arguments or results than the game's is named, with both

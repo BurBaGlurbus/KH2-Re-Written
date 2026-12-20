@@ -34,22 +34,22 @@
 
 | Message | Fix |
 | --- | --- |
-| `"api" must say which host API the mod was made for (this game has 1.13; write "api": "1.13").` | `mod.json` has no `"api"`. Add it: the minor version of the newest function the mod uses (`1` for a mod that uses only 1.0's). The numbers in these messages are the game's own host API. |
-| `"api" is ...; it must be a host API version like "1.13" or 1.` | `"api"` is not a version. Write `1` or text such as `"1.12"`. |
-| `"api" 0.N is not a host API version (this game has 1.13).` | There is no version 0. |
+| `"api" must say which host API the mod was made for (this game has 1.14; write "api": "1.14").` | `mod.json` has no `"api"`. Add it: the minor version of the newest function the mod uses (`1` for a mod that uses only 1.0's). The numbers in these messages are the game's own host API. |
+| `"api" is ...; it must be a host API version like "1.14" or 1.` | `"api"` is not a version. Write `1` or text such as `"1.12"`. |
+| `"api" 0.N is not a host API version (this game has 1.14).` | There is no version 0. |
 | `"api" is best written as text, "1.1" (a number like 1.10 reads as 1.1).` | A warning: write `"1.10"` in quotes. |
-| `This mod needs a newer Kingdom Hearts II Re:Written: it was made for host API 2.0, and this build has 1.13. Update the game.` | The mod is for a newer major version than the game's. |
+| `This mod needs a newer Kingdom Hearts II Re:Written: it was made for host API 2.0, and this build has 1.14. Update the game.` | The mod is for a newer major version than the game's. |
 | `This mod was made for host API 1.N, which this build no longer has (it has 2.M). Ask its author for a version built with the newer SDK.` | The mod is for an older major version than the game's (none exists yet: every game so far has major version 1). Rebuild it with the current SDK. |
 | `Its code was built with the SDK for host API 2.0. ...` | The same two, found in the module itself (`kh2_api`, which `export_mod!` adds) instead of `mod.json`. |
-| `It was made for host API 1.20, newer than this game's 1.13: it runs while every function it uses is here (updating the game is best).` | A warning, not a refusal. |
+| `It was made for host API 1.20, newer than this game's 1.14: it runs while every function it uses is here (updating the game is best).` | A warning, not a refusal. |
 | `Its code "mod.wasm" is not in the mod.` | The file named by `"code"` is missing; `pack.ps1` copies it. |
 | `"code" must name the mod's .wasm file.` | `"code"` is empty or not text. |
 | `Its code is not valid WebAssembly: ...` | The file is not a module (a wrong file, or cut short). |
 | `It imports "wasi_snapshot_preview1...."` / `"env...."` | Built for the wrong target, or a crate wants the OS. Build for `wasm32-unknown-unknown` (the kit does); drop crates that need files, threads or the clock. |
 | `... it called "__wbindgen_placeholder__...." (wasm-bindgen)` | A crate that links wasm-bindgen (Bevy does on wasm32) called into JavaScript. Such imports are accepted so these crates load, but they only trap: keep the code path that calls them out of the mod. |
 | `It uses "camera_set_look" of the "camera" group, which its mod.json "permissions" does not list.` | Add the group to `"permissions"`. |
-| `It uses the host function "x" (and 2 more: y, z), which this game's host API 1.13 does not have. The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the name is misspelt.` | A function from a newer SDK than the game, or a typo in your own bindings. Every missing function is named at once. |
-| `It uses the host function "x" as <its arguments and result>, but this game's host API 1.13 has it as <the game's>. Rebuild the mod with the SDK for host API 1.13.` | Your own `extern` declaration of a host function has other arguments or another result than the game's. |
+| `It uses the host function "x" (and 2 more: y, z), which this game's host API 1.14 does not have. The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the name is misspelt.` | A function from a newer SDK than the game, or a typo in your own bindings. Every missing function is named at once. |
+| `It uses the host function "x" as <its arguments and result>, but this game's host API 1.14 has it as <the game's>. Rebuild the mod with the SDK for host API 1.14.` | Your own `extern` declaration of a host function has other arguments or another result than the game's. |
 | `It has "settings" pages, so its "permissions" must list "settings".` | Add the group. |
 | `It has a "title_entry", whose menu takes the title's input, so its "permissions" must list "input".` | Add the group. |
 | `"permissions" has "x", which is not a group of this game; it was left out.` | A warning: a typo, or a group of a newer game. |
@@ -95,8 +95,9 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ## The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13, listens for every event that came with it, and
-reads a picture, a sound and a text from its own `assets/` folder. Each function gets one
+every function that came with host API 1.13 and 1.14, listens for every event that came
+with them, and reads a picture, two sounds, a text, a model and a font from its own
+`assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
 
 ```text
@@ -119,11 +120,16 @@ Put `examples\api-tour\out\api-tour.kh2mod` in the mods folder, turn it on, and 
 walk into a room with enemies, lock on, cast a spell, use an item, open a chest, talk to
 someone, take a Drive form, gain a level. While it runs it changes one enemy's HP by one
 and its place a little, brings one Shadow in and takes it out again, and adds a little to
-the Drive gauge: it is a test, not a mod to keep on. Its assets come from
-`make_assets.py` (a ring, a tone and a line of text, made from numbers).
+the Drive gauge: it is a test, not a mod to keep on. For the 1.14 checks it draws a blue
+gem (its own `.glb`) turning on Sora's right and the game's skateboard on his left, puts
+its ring picture on both for a few seconds, writes a line in its own font at the panel's
+top right, and for about six seconds holds the field's music and plays its own hum, then
+one of the game's tracks, then gives the field's music back. The panel hides itself for
+two seconds then, so the models can be seen. Its assets come from `make_assets.py` (a
+ring, a tone, a hum, a line of text, a gem and a dot font, all made from numbers).
 
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13 functions and of `assets/`.
+1.13 and 1.14 functions and of `assets/`.
 
 ## Scripted runs (for the game's own developers)
 

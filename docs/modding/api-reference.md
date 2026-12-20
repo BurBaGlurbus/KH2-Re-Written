@@ -585,6 +585,31 @@ as when drawn. 1; `-1` a size outside 1..400. It draws nothing and counts agains
 limit, and it works from `kh2_init` on (a menu can be laid out before the first tick). SDK: `hud::text_size(size, face,
 "...") -> Option<TextSize>` (`width`, `height`, `ascent`).
 
+### `font_asset(path_ptr, len) -> i32` — 1.14
+One of the mod's own fonts: a `.ttf` or `.otf` under the mod's `assets/` folder, by its
+path from below it (`fonts/title.ttf`), up to 8 MiB, up to 4 a mod. Returns the font's
+number (from 1); the same path again gives the same number. `-1` a name that does not end
+in `.ttf` or `.otf`, a bad path, or a file that is not a font the game can read (the log
+says so); `-4` a file the mod does not have; `-3` past 4 fonts or over 8 MiB; `-5` when
+the file cannot be read; `-2` in a program that draws no text (`mod_compat_check`). It
+works on every screen, from `kh2_init` on. A collection file (`.ttc`) gives its first face.
+
+### `hud_text_font(font, x, y, size, rgba, align, ptr, len) -> i32` — 1.14
+`hud_text` in one of the mod's own fonts (`font` from `font_asset`) in place of a face of
+the game's: the same position, size (1..400), colour, alignment, cut (500 characters) and
+limit (256 texts a tick, shared with `hud_text`). A character the font lacks is not drawn
+and takes no room. 0; `-1` a font the mod has not loaded, a size out of range or a number
+that is not finite; `-3` past the texts.
+
+### `hud_text_font_size(font, size: f32, ptr, len, out) -> i32` — 1.14
+`hud_text_size` for one of the mod's own fonts: 3 × `f32` at `out`, the text's width, one
+line's height and the ascent. 1; `-1` a font the mod has not loaded or a size outside
+1..400.
+
+SDK: `hud::Font::from_asset("fonts/title.ttf") -> Result<Font>`, then
+`font.text(x, y, size, color, align, "...")` and `font.text_size(size, "...") ->
+Option<TextSize>`.
+
 ### `hud_hide_game(on: i32)`
 Sticky. Hides the game's own HUD (gauges, command menu, lock-on, mission widgets); the
 debug menu still shows. The same as `hud_hide(7)` (on) or `hud_hide(0)` (off).
@@ -718,8 +743,55 @@ SDK: `sound::play_id(id, gain, pitch, pan) -> Option<Voice>`,
 `sound::voice(kind, line, gain, pitch, pan) -> Option<Voice>` (1.12).
 
 The game's other sounds (a Keyblade's hits, a world's sounds) have no names: `sound_game_id`
-plays them by number, from the banks the field has loaded. The game's music cannot be
-started or stopped.
+plays them by number, from the banks the field has loaded.
+
+### Music — 1.14
+
+A mod has one music voice of its own, apart from its 32 sound voices. It plays on the
+game's music volume (the Music setting) and goes round a clip's loop points. It can be
+started on any screen, but it does not carry over between the field and the screens
+outside it (the title screen, the world map), which have their own sound output: start it
+again after `screen()` changes between them. It ends when the mod is turned off, reloaded
+or trapped, and when the mods stop.
+The game keeps a whole clip decoded in memory, as it does its own music (it does not read
+music from the disk as it plays), so a long track counts against the mod's 32 MiB of
+samples: a 3 minute stereo track at 44,100 Hz is about 30 MiB. Use mono or 22,050 Hz for
+long music.
+
+### `music_play(sound, gain: f32, fade) -> i32` — 1.14
+Plays clip `sound` (from `sound_create`, `sound_load` or `sound_asset`; give it loop points
+there for music that goes round) as the mod's music, in place of what the mod's music
+voice played, faded in over `fade` ticks (0..600). `gain` 0..4. 0; `-1` a clip the mod has
+not made, a gain that is not finite or a fade out of range.
+
+### `music_play_game(track, gain: f32, fade) -> i32` — 1.14
+Plays one of the game's own music tracks as the mod's music: `track` is the number in the
+name of the game's `bgm/music<NNN>` file (0..999), read from the player's install while
+the game runs, with the track's own loop. It starts a moment later (the track is read and
+decoded on a worker thread, about a second), at the game's level for the track times
+`gain`. 0 once asked; a number the game has no track for plays nothing and the log says
+so. `-1` a track, gain or fade out of range; `-2` while no field runs (the game's files
+are read there). The game has no table of names for its tracks.
+
+### `music_stop(fade) -> i32` — 1.14
+Fades the mod's music out over `fade` ticks (0..600) and ends it. 0; `-1` a fade out of
+range.
+
+### `music_pause(on: i32)` — 1.14
+Stops the mod's music where it is (1) or lets it go on from there (0).
+
+### `game_music_hold(hold: i32, fade) -> i32` — 1.14
+Holds the field's own music silent (`hold` 1: its field track and its battle track fade
+out over `fade` ticks and wait where they were, and the game's switching between them
+stands still) or gives it back (`hold` 0: the track of the state the game is in fades in
+from where it waited). It is held until the mod gives it back, and the game gives it back
+itself when the mod is turned off, reloaded or trapped, and when the mods stop. While one
+mod holds it, it stays held. It is the field's music only: a cutscene's, a menu's and the
+title screen's music are not held, and a room entered while it is held starts its own
+music when the hold ends. 0; `-1` a fade outside 0..600.
+
+SDK: `sound::music::play(sound, gain, fade)`, `music::play_game(track, gain, fade)`,
+`music::stop(fade)`, `music::pause(on)`, `music::hold_game(hold, fade)`.
 
 ---
 
@@ -810,9 +882,9 @@ my-mod.kh2mod
   logo.png
   assets/
     images/     pictures (.png, .dds)
-    sounds/     sounds (.wav, .ogg)
-    models/     models
-    fonts/      fonts
+    sounds/     sounds and music (.wav, .ogg)
+    models/     models (.glb, .gltf; the game's .mdlx with its .mset) - 1.14
+    fonts/      fonts (.ttf, .otf) - 1.14
     data/       anything else the mod reads (text, tables, levels)
   files/        replacements of the game's own files
   create/       recipes for made content
@@ -838,6 +910,19 @@ ZIP. Shift+R starts the mod again when one of its assets changed.
 Why use them instead of `include_bytes!`: the module stays small and quick to compile, a
 picture or sound can be swapped without building, and `texture_asset` and `sound_asset`
 decode the file in the game without a copy through the mod's memory.
+
+What the game makes of each kind, and what one mod may have of it:
+
+| Kind | Function | Limits |
+| --- | --- | --- |
+| Picture | `texture_asset` (`hud`) | 64 textures, 2048 a side |
+| Sound, music | `sound_asset`, then `sound_play` or `music_play` (`sound`) | 64 clips, 32 MiB of samples |
+| Model (1.14) | `model_asset` (`models`) | 8 models, 16 MiB a file, a glTF 200,000 triangles |
+| Font (1.14) | `font_asset` (`hud`) | 4 fonts, 8 MiB a file |
+| Anything | `asset_read` | the mod's own memory |
+
+These live in the game's memory, not the mod's: they do not count against `memory_mb`,
+which is why each has a fixed limit of its own.
 
 ### `asset_count() -> i32`
 How many files the mod has under `assets/`. SDK: `assets::count()`.
@@ -1045,6 +1130,67 @@ SDK: `model::show(name, &matrix)`, `model::bounds(name) -> Result<Option<(min, m
 `model::place(position, yaw, scale) -> Mat4`, `model::play(name, &matrix, motion, time,
 model::LOOP | model::LIT)` (1.3), `model::motion_length(name, motion) -> Result<Option<u32>>`
 (1.3), `model::pose(name, &matrix, &bones, model::LIT)` (1.6).
+
+### The mod's own models — 1.14
+
+A mod draws models it brings in its `assets/` folder with the calls it draws the game's
+with. Two kinds are read, told by the file name's ending:
+
+- **`.glb`** (or a `.gltf` with everything inside it, no second file): read as made
+  content's models are. It is drawn as it is, in its own pictures and colours, one glTF
+  unit 100 of the game's (a metre is a metre), with the area's fog and without the area's
+  light. At most 200,000 triangles. It does not move by itself: its animations and its
+  skin are not played, and `model_asset_play` and `model_asset_pose` draw it as
+  `model_asset_show` does. Move it with the matrix.
+- **`.mdlx`**, the game's own model format, as mod makers' tools write it: drawn as the
+  game's models are, with `LIT` and with a pose. A `.mset` of the same name beside it
+  (`models/robot.mdlx`, `models/robot.mset`) gives its motions, by slot.
+
+A mod's models share the 4 model draws a tick with the game's models it shows.
+
+### `model_asset(path_ptr, len) -> i32` — 1.14
+One of the mod's own models, by its path from below `assets/` (`models/statue.glb`), up
+to 16 MiB (and 16 MiB for an `.mdlx`'s `.mset`), up to 8 a mod. Returns the model's number
+(from 1); the same path again gives the same number. The file is read on a worker thread,
+so the model appears a few frames after it is first shown. `-1` a name that does not end
+in `.glb`, `.gltf` or `.mdlx`, or a bad path; `-4` a file the mod does not have; `-3` past
+8 models or over 16 MiB; `-5` when the file cannot be read. A file that turns out not to
+be a readable model still gets a number: `model_asset_bounds` then says `-4` and the log
+says why. It can be called on any screen; the model is read once a field runs.
+
+### `model_asset_bounds(id, out) -> i32` — 1.14
+`model_bounds` for one of the mod's models: 6 × `f32` at `out`, its smallest and largest
+corner as `model_asset_show` with the identity draws it. 1; 0 while it is being read;
+`-4` when the file is not a model the game can read; `-1` a number `model_asset` did not
+give.
+
+### `model_asset_show(id, matrix_ptr, flags) -> i32` — 1.14
+### `model_asset_play(id, matrix_ptr, motion, time: f32, flags) -> i32` — 1.14
+### `model_asset_pose(id, matrix_ptr, bones_ptr, count, flags) -> i32` — 1.14
+### `model_asset_motion_ticks(id, motion) -> i32` — 1.14
+`model_show`, `model_play`, `model_pose` and `model_motion_length` for one of the mod's
+models, with the same matrices, flags (1 loops, 2 lit), limits and answers; `motion` is a
+slot of the `.mset` beside an `.mdlx`. `-1` also for a number `model_asset` did not give.
+
+### `model_texture(name_ptr, name_len, place, texture) -> i32` — 1.14
+### `model_asset_texture(id, place, texture) -> i32` — 1.14
+Puts one of the mod's textures (`texture_create`, `texture_load`, `texture_asset`) on a
+model the mod is showing: one of the game's by its name, or one of the mod's own by its
+number. Every copy of that model **this mod draws** shows the texture in place of the
+model's own texture number `place`: 0 is the first texture the model's parts use, 1 the
+next, in the model's order (0..63; a part with no texture of its own has no place, and a
+place the model does not have changes nothing). It stays until taken off with `texture`
+0; deleting the texture, turning the mod off or reloading it takes it off too, and the
+model's own texture comes back. Nothing else changes: not another mod's copy, and not the
+game's own copies of that model (to change those, replace the model's file in `files/`).
+The texture is drawn with the model's own texture coordinates, so a picture laid out like
+the one it replaces fits. 0; `-1` a bad name or number, a place outside 0..63 or a texture
+the mod does not have; `-3` past 32 textures on models.
+
+SDK: `model::Asset::load("models/statue.glb") -> Result<Asset>`, then `asset.show(&matrix,
+flags)`, `asset.play(&matrix, motion, time, flags)`, `asset.pose(&matrix, &bones, flags)`,
+`asset.bounds()`, `asset.motion_length(motion)`, `asset.texture(place, Some(texture))`;
+`model::texture(name, place, Some(texture))` for one of the game's.
 
 ### `mesh_create(vertices, vertex_count, indices, index_count, width, height, rgba) -> i32` — 1.2
 A mesh of the mod's own: `vertex_count` vertices of 36 bytes each (position x, y, z,

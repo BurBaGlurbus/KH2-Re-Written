@@ -284,6 +284,51 @@ there. For something the mod writes and keeps, use the cache.
 For generated audio, push about 800 stereo frames a tick with `sound::stream_push`, and
 keep `sound::stream_queued()` between one and three ticks' worth.
 
+## Your own music (`sound`, `"api": "1.14"`)
+
+```rust
+use kh2mod::sound::{Sound, music};
+// in init: assets/sounds/theme.ogg, 30 s at 44,100 Hz, going round from second 2 to its end
+let (theme, _) = Sound::from_asset("sounds/theme.ogg", Some((88_200, 1_323_000)))
+    .map_err(|e| format!("theme.ogg: {e}"))?;
+
+// when the mod's part of the game starts: the field's music out, the mod's in
+let _ = music::hold_game(true, 30);
+let _ = music::play(theme, 1.0, 30);
+
+// when it ends: the mod's out, the field's back from where it waited
+let _ = music::stop(30);
+let _ = music::hold_game(false, 60);
+```
+
+The loop's two numbers are frames; its end must not be past the clip's last frame (the
+length `from_asset` returns), or the clip plays once and stops.
+
+`music::play_game(track, gain, fade)` plays one of the game's own tracks instead (the
+number in its `bgm/music<NNN>` file name), read from the player's install. The game gives
+the field's music back by itself when the mod is turned off. A long track is kept decoded
+in memory (it counts against the mod's 32 MiB of samples): keep music mono or at 22,050 Hz
+when it is long.
+
+## Your own font (`hud`, `"api": "1.14"`)
+
+```rust
+use kh2mod::hud::Font;
+// in init: assets/fonts/title.ttf
+let title = Font::from_asset("fonts/title.ttf").map_err(|e| format!("title.ttf: {e}"))?;
+
+// each tick: centred at the top, sized to fit 600 units
+let text = "ROUND ONE";
+let mut size = 64.;
+if let Some(s) = title.text_size(size, text) {
+    size *= (600. / s.width).min(1.);
+}
+title.text(640., 40., size, Color::WHITE, 0.5, text);
+```
+
+Ship only fonts whose licence lets you (many free fonts do; the fonts on your PC mostly
+do not).
+
 ## Read a file the player owns (`needs`, `cache`)
 
 `mod.json`:
@@ -356,6 +401,35 @@ The first `show` reads the model, so it appears a few frames later.
 `model::bounds(name)` gives its size once read (to sit it on the floor, or to scale
 it). `player::weapon_model()` names the Keyblade in his hand, to draw a copy of it
 elsewhere (with `control::hide_weapon(true)` to hide the one in his hand).
+
+## A model of your own (`models`, `"api": "1.14"`)
+
+```rust
+use kh2mod::model;
+// in init: assets/models/statue.glb, exported from Blender as one .glb
+let statue = model::Asset::load("models/statue.glb").map_err(|e| format!("statue.glb: {e}"))?;
+
+// each tick it should be seen: three metres in front of where Sora started
+let _ = statue.show(&model::place(self.spot, 0., 1.0), 0);
+```
+
+A `.glb` is drawn as it is, a metre a metre; scale it with the last number of `place`. It
+does not animate: move it with the matrix, or bring a model in the game's own format
+(`.mdlx`, with a `.mset` beside it for motions) and use `statue.play(&m, 0, t, model::LOOP)`.
+`statue.bounds()` gives its size once it is read.
+
+To put a picture of the mod's on a model it shows (one of its own, or one of the game's):
+
+```rust
+let (paint, _) = hud::Texture::from_asset("images/board_paint.png").map_err(|e| format!("{e}"))?;
+// the skateboard this mod draws, its first texture replaced
+let _ = model::texture("F_TT010", 0, Some(paint));
+// later: its own texture back
+let _ = model::texture("F_TT010", 0, None);
+```
+
+Only the copies this mod draws change. The picture is drawn with the model's own texture
+coordinates, so lay it out like the texture it replaces.
 
 ## A mesh of your own (`models`)
 

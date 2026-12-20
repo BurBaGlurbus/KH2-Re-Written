@@ -172,7 +172,7 @@ The subfolder names are a habit, not a rule the game enforces: it lists every fi
 
 Who reads them:
 
-- A code mod reads its own assets, and makes textures and sounds of them, through the host API (1.13): see [the API reference](modding/api-reference.md#the-mods-own-files-assets-no-permission--113). It can read nothing else of the mod and nothing outside it.
+- A code mod reads its own assets, and makes textures and sounds of them (host API 1.13), and models, fonts and music (1.14), through the host API: see [the API reference](modding/api-reference.md#the-mods-own-files-assets-no-permission--113). It can read nothing else of the mod and nothing outside it.
 - `mod.json` and the `create` recipes name a file of the mod by its path from the mod's top, so a recipe's model is `"file": "assets/models/sword.glb"` and a logo kept there is `"logo": "assets/images/logo.png"`.
 
 Nothing in `assets` replaces a game file, so the game shows no "matches nothing" note for it. Mods made before the folder existed keep working as they are: a file a recipe names at another path (`models/sword.glb`) is still found there.

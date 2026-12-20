@@ -1,21 +1,29 @@
-//! API tour: calls every host API 1.13 function and listens for every event
-//! that came with it, and says what each gave, one line a function, on the
+//! API tour: calls every function host API 1.13 and 1.14 added and listens
+//! for every event that came with them, and says what each gave, one line a
+//! function, on the
 //! HUD and in the game's log (`tour: <function>: PASS | FAIL | SEEN | WAIT`).
 //! It is a check of the game, for mod makers and for the game's own tests.
 //!
 //! What it changes while it runs: one enemy's HP (down by one) and place
 //! (a little to the side), one enemy brought in and taken out again, the
-//! Drive gauge (one part of a bar more), and its own setting. F8 hides it.
+//! Drive gauge (one part of a bar more), and its own setting; for a few
+//! seconds the field's music is held and the tour's own plays. F8 hides it.
 //!
-//! Its picture, sound and text are its own, in `assets/`, made by
-//! `make_assets.py`.
+//! Its picture, sounds, text, model and font are its own, in `assets/`,
+//! made by `make_assets.py`.
 //!
 //! Example code mod for Kingdom Hearts II Re:Written (Apache-2.0). Terms for every
 //! code mod: docs/modding/MOD-TERMS.md (open source, always free).
 
-use kh2mod::hud::{Face, Texture};
+use kh2mod::hud::{Face, Font, Texture};
 use kh2mod::prelude::*;
-use kh2mod::sound::Sound;
+use kh2mod::sound::{Sound, music};
+
+/// One of the game's music tracks (`bgm/music<NNN>`), for `music_play_game`.
+const GAME_TRACK: u32 = 52;
+/// One of the game's models, for `model_texture`: Twilight Town's
+/// skateboard.
+const GAME_MODEL: &str = "F_TT010";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Verdict {
@@ -50,6 +58,9 @@ struct Tour {
     lines: Vec<Line>,
     ring: Option<(Texture, [u32; 2])>,
     beep: Option<Sound>,
+    hum: Option<Sound>,
+    font: Option<Font>,
+    gem: Option<model::Asset>,
     /// Ticks the field has run.
     field: u64,
     later: Vec<(u64, Later)>,
@@ -97,6 +108,18 @@ const NAMES: &[&str] = &[
     "event 20 item used",
     "event 21 chest opened",
     "event 22 reaction used",
+    "font_asset",
+    "hud_text_font_size",
+    "model_asset",
+    "model_asset_bounds",
+    "model_asset_show",
+    "model_asset_texture",
+    "model_texture",
+    "music_play",
+    "music_pause",
+    "music_play_game",
+    "music_stop",
+    "game_music_hold",
 ];
 
 impl Tour {
@@ -141,11 +164,18 @@ impl Tour {
         self.judge("game_version", version != (0, 0, 0), format!("{version:?}"));
 
         let count = assets::count();
-        self.judge("asset_count", count == 3, format!("{count} (3 packed)"));
+        self.judge("asset_count", count == 6, format!("{count} (6 packed)"));
         let names = assets::list();
-        let all = ["data/hello.txt", "images/ring.png", "sounds/beep.wav"]
-            .iter()
-            .all(|n| names.iter().any(|m| m.eq_ignore_ascii_case(n)));
+        let all = [
+            "data/hello.txt",
+            "fonts/dots.ttf",
+            "images/ring.png",
+            "models/gem.glb",
+            "sounds/beep.wav",
+            "sounds/hum.wav",
+        ]
+        .iter()
+        .all(|n| names.iter().any(|m| m.eq_ignore_ascii_case(n)));
         self.judge("asset_name", all, format!("{names:?}"));
         let size = assets::size("data/hello.txt");
         self.judge("asset_size", size == Ok(17), format!("{size:?} (17 bytes)"));
@@ -205,6 +235,143 @@ impl Tour {
             _ => false,
         };
         self.judge("hud_text_size", fits, format!("{small:?}, longer {wide:?}"));
+        self.assets_1_14();
+    }
+
+    /// Host API 1.14: the mod's own font, model and music, by their paths.
+    fn assets_1_14(&mut self) {
+        let font = Font::from_asset("fonts/dots.ttf");
+        let again = Font::from_asset("fonts/dots.ttf");
+        let other = Font::from_asset("data/hello.txt");
+        self.judge(
+            "font_asset",
+            font.is_ok() && font == again && other == Err(kh2mod::Error::Argument),
+            format!("{font:?}, again {again:?}, a text file {other:?}"),
+        );
+        self.font = font.ok();
+        if let Some(font) = self.font {
+            // Every letter of this font is 0.75 of the size wide.
+            let size = font.text_size(40., "TOUR");
+            self.judge(
+                "hud_text_font_size",
+                size.is_some_and(|s| (s.width - 120.).abs() < 0.5 && s.height > 0.),
+                format!("{size:?} (120 wide)"),
+            );
+        }
+        let gem = model::Asset::load("models/gem.glb");
+        let again = model::Asset::load("models/gem.glb");
+        let other = model::Asset::load("data/hello.txt");
+        let none = model::Asset::load("models/none.glb");
+        self.judge(
+            "model_asset",
+            gem.is_ok()
+                && gem == again
+                && other == Err(kh2mod::Error::Argument)
+                && none == Err(kh2mod::Error::Missing),
+            format!("{gem:?}, again {again:?}, a text file {other:?}, no file {none:?}"),
+        );
+        self.gem = gem.ok();
+        // A second of sound that goes round: the tour's music.
+        self.hum = Sound::from_asset("sounds/hum.wav", Some((0, 22050)))
+            .ok()
+            .map(|(sound, _)| sound);
+    }
+
+    /// Host API 1.14 in the field: the gem turning beside Sora and one of
+    /// the game's models on his other side, each wearing the tour's
+    /// picture for a while; the field's music held while the tour's own
+    /// plays, then one of the game's tracks, then the field's again.
+    fn field_1_14(&mut self, at: Vec3) {
+        let tick = self.field;
+        let ring = self.ring.map(|(texture, _)| texture);
+        if let Some(gem) = self.gem {
+            let turn = tick as f32 * 0.03;
+            let shown = gem.show(&model::place([at[0] + 150., at[1], at[2]], turn, 1.), 0);
+            if self.waiting("model_asset_show") || shown.is_err() {
+                self.judge("model_asset_show", shown.is_ok(), format!("{shown:?}"));
+            }
+            if self.waiting("model_asset_bounds") {
+                match gem.bounds() {
+                    // 0.6 m wide and 0.8 m tall, a metre 100 of the game's.
+                    Ok(Some((lo, hi))) => self.judge(
+                        "model_asset_bounds",
+                        (hi[0] - lo[0] - 60.).abs() < 1. && (hi[1] - lo[1] - 80.).abs() < 1.,
+                        format!("{lo:.0?} to {hi:.0?} (60 wide, 80 tall)"),
+                    ),
+                    Ok(None) => {}
+                    Err(e) => self.judge("model_asset_bounds", false, format!("{e}")),
+                }
+            }
+            if tick == 60 {
+                let put = gem.texture(0, ring);
+                let far = gem.texture(64, ring);
+                self.judge(
+                    "model_asset_texture",
+                    put.is_ok() && far == Err(kh2mod::Error::Argument),
+                    format!("{put:?}, place 64 {far:?}"),
+                );
+            }
+            if tick == 340 {
+                let _ = gem.texture(0, None);
+            }
+        }
+        let _ = model::show(
+            GAME_MODEL,
+            &model::place([at[0] - 150., at[1], at[2]], 0., 1.),
+        );
+        if tick == 60 {
+            let put = model::texture(GAME_MODEL, 0, ring);
+            self.judge("model_texture", put.is_ok(), format!("{put:?}"));
+        }
+        if tick == 340 {
+            let _ = model::texture(GAME_MODEL, 0, None);
+        }
+        match tick {
+            100 => {
+                let held = music::hold_game(true, 30);
+                let played = self.hum.map(|hum| music::play(hum, 0.5, 30));
+                self.judge("music_play", played == Some(Ok(())), format!("{played:?}"));
+                self.note(
+                    "game_music_hold",
+                    if held.is_ok() {
+                        Verdict::Wait
+                    } else {
+                        Verdict::Fail
+                    },
+                    format!("held {held:?}"),
+                );
+            }
+            200 => music::pause(true),
+            230 => {
+                music::pause(false);
+                self.note("music_pause", Verdict::Seen, "held half a second".into());
+            }
+            260 => {
+                let played = music::play_game(GAME_TRACK, 0.8, 30);
+                let far = music::play_game(1000, 1., 0);
+                self.judge(
+                    "music_play_game",
+                    played.is_ok() && far == Err(kh2mod::Error::Argument),
+                    format!("track {GAME_TRACK} {played:?}, track 1000 {far:?}"),
+                );
+            }
+            480 => {
+                let stopped = music::stop(30);
+                let far = music::stop(601);
+                self.judge(
+                    "music_stop",
+                    stopped.is_ok() && far == Err(kh2mod::Error::Argument),
+                    format!("{stopped:?}, a fade of 601 {far:?}"),
+                );
+                let back = music::hold_game(false, 60);
+                self.judge(
+                    "game_music_hold",
+                    back.is_ok(),
+                    format!("given back {back:?}"),
+                );
+            }
+            _ => {}
+        }
     }
 
     /// Read on every screen: the pads and what was typed.
@@ -482,12 +649,25 @@ impl Tour {
     fn draw(&self) {
         let [left, top, ..] = hud::canvas();
         let (x, y, step) = (left + 16., top + 16., 15.);
-        let h = step * (self.lines.len() as f32 + 1.) + 14.;
-        hud::rect(x - 8., y - 8., 560., h, Color(0, 0, 0, 170));
+        // Two columns of lines.
+        let rows = self.lines.len().div_ceil(2);
+        let h = step * (rows as f32 + 1.) + 14.;
+        hud::rect(x - 8., y - 8., 1140., h, Color(0, 0, 0, 170));
+        if let Some(font) = self.font {
+            // Drawn in the tour's own font (`hud_text_font`).
+            font.text(
+                x + 1120.,
+                y,
+                14.,
+                Color::rgb(255, 210, 90),
+                1.,
+                "DOTS.TTF 0123",
+            );
+        }
         if let Some((ring, [w, h])) = self.ring {
             hud::image(
                 ring,
-                x + 510.,
+                x + 880.,
                 y,
                 w as f32 * 4.,
                 h as f32 * 4.,
@@ -523,7 +703,9 @@ impl Tour {
                     .unwrap_or(0);
                 text.truncate(cut);
             }
-            hud::text(x, y + step * (i as f32 + 1.), 13., color, &text);
+            let column = (i / rows) as f32 * 570.;
+            let row = (i % rows) as f32 + 1.;
+            hud::text(x + column, y + step * row, 13., color, &text);
         }
     }
 }
@@ -545,6 +727,9 @@ impl Mod for Tour {
                 .collect(),
             ring: None,
             beep: None,
+            hum: None,
+            font: None,
+            gem: None,
             field: 0,
             later: Vec::new(),
             enemy_done: false,
@@ -577,6 +762,9 @@ impl Mod for Tour {
             self.field += 1;
             if self.field == 30 {
                 self.in_field(at);
+            }
+            if self.field >= 30 {
+                self.field_1_14(at);
             }
             if self.field > 40 && !self.enemy_done {
                 self.with_enemy(at);
@@ -638,7 +826,8 @@ impl Mod for Tour {
         if self.toggle.pressed() {
             self.shown = !self.shown;
         }
-        if self.shown {
+        // (Out of the way for two seconds, so its models can be seen.)
+        if self.shown && !(280..400).contains(&self.field) {
             self.draw();
         }
     }
