@@ -629,6 +629,42 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         names,
         objects: Default::default(),
     };
+    // --world-events: every world event (id, kind, priority, trigger flag,
+    // map event, script ops) and every link whose result is a world event.
+    if args.iter().any(|a| a == "--world-events") {
+        for e in &tables.events {
+            let ops: Vec<String> = e
+                .script
+                .iter()
+                .map(|o| format!("{}{:?}", o.op, o.args))
+                .collect();
+            println!(
+                "event {:#04x} kind {} prio {} trigger {:#06x} map {} script {}",
+                e.id,
+                e.kind,
+                e.priority,
+                e.trigger,
+                e.event,
+                ops.join(" ")
+            );
+        }
+        for l in &tables.links {
+            let c: Vec<String> = l
+                .conditions
+                .iter()
+                .filter(|c| c.kind != 0)
+                .map(|c| format!("{}:{:#x}", c.kind, c.id))
+                .collect();
+            println!(
+                "link {}:{:#x} need {} of {}",
+                l.result.kind,
+                l.result.id,
+                l.need,
+                c.join(" ")
+            );
+        }
+        return Ok(());
+    }
     if let Some(i) = args.iter().position(|a| a == "--entries") {
         // Every program's entries of one area ("tt10"), its own op 0x19 flags
         // and missions, as each program alone gives them.

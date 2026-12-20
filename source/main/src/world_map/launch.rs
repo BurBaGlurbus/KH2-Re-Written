@@ -367,6 +367,13 @@ pub fn prepare(options: WorldMapOptions) -> Result<crate::host::Part> {
     // FUN_14038cf20 → FUN_14038de90(0) → FUN_14038dc60: the queued world
     // events' scripts run on arrival; their world map events (#89) are
     // listed, not played.
+    // FUN_1401e1ba0 state 0x10: a flight that reached its goal (result end
+    // 0) marked its route's world event before the map came back.
+    if let Some(r) = gummi_return.filter(|r| r[8] == 0)
+        && let Ok(route) = u8::try_from(r[0])
+    {
+        src.progress_mut().mark_route_clear(route);
+    }
     let before_world = src.progress().world.clone();
     let (mut events_queued, set) = src.progress_mut().play_queued_world_events();
     events_queued.extend(extra_events.iter().copied());

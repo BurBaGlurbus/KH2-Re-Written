@@ -450,6 +450,28 @@ impl WorldState {
     }
 }
 
+/// `DAT_1405c83f0`: per Gummi route (index route − 1) the world event its
+/// goal marks, and the one marked instead while the hold flag is set
+/// (-1: none).
+const ROUTE_EVENTS: [(i16, i16); 9] = [
+    (0x14, 0x23),
+    (0x15, 0x24),
+    (0x17, 0x2a),
+    (0x1a, 0x25),
+    (0x1b, 0x26),
+    (0x1c, 0x2d),
+    (0x1d, 0x2e),
+    (0x1f, 0x31),
+    (-1, 0x36),
+];
+
+/// The world event a Gummi route's goal marks while the hold flag is off
+/// (`ROUTE_EVENTS`), for routes 1..=9.
+pub fn route_event(route: u8) -> Option<u8> {
+    let i = (route as usize).checked_sub(1)?;
+    ROUTE_EVENTS.get(i).and_then(|&(n, _)| u8::try_from(n).ok())
+}
+
 /// FUN_1403df1b0 / FUN_1403df2e0: events 0x25, 0x2a, 0x2d and 0x2e are not
 /// marked once events 0x73, 0x56, 0x54 and 0x72 have been (bit tests on
 /// `DAT_1409ad8f4 >> 0x13`, `DAT_1409ad8f0 >> 0x16`, `>> 0x14`,
@@ -773,6 +795,27 @@ impl Progress {
     pub fn set_world_event(&mut self, id: u8) {
         if let Some(tables) = self.world_tables.clone() {
             let hold = self.test(HOLD_FLAG);
+            self.world.mark_event(&tables, id, hold);
+        }
+    }
+
+    /// FUN_1403dead0 (the Gummi flight's goal, FUN_1401e1ba0 state 0x10,
+    /// with the route index FUN_1403946f0 set: route − 1): the route's world
+    /// event, the held one (`DAT_1405c83f2`) while the hold flag is set, is
+    /// marked unless its bit is already. The link table does not run.
+    pub fn mark_route_clear(&mut self, route: u8) {
+        let Some(&(normal, held)) = (route as usize)
+            .checked_sub(1)
+            .and_then(|i| ROUTE_EVENTS.get(i))
+        else {
+            return;
+        };
+        let hold = self.test(HOLD_FLAG);
+        let id = if hold { held } else { normal };
+        if let Some(tables) = self.world_tables.clone()
+            && let Ok(id) = u8::try_from(id)
+            && !self.world.event_seen(u32::from(id))
+        {
             self.world.mark_event(&tables, id, hold);
         }
     }
