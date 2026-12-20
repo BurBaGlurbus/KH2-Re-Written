@@ -151,8 +151,12 @@ fn next(walk: &Walk, area: &AreaRes) -> Option<usize> {
         (from..index)
             .find(|&i| {
                 let h = &walk.hops[i];
+                // An unflagged arrival in this room at these programs has
+                // played already: its event is what brought the room here
+                // (Atlantica's lm02 event 900 before its second song).
                 (h.world, h.area, h.programs) == (c.world, c.area, c.programs)
                     && !taken.contains(&i)
+                    && !matches!(h.reach, Reach::Arrival(0))
             })
             .unwrap_or(index),
     )
@@ -184,6 +188,13 @@ pub fn fell() {
         .as_ref()
         .and_then(|d| d.hop);
     *FELL.lock().unwrap_or_else(|e| e.into_inner()) = hop;
+}
+
+/// A new room part of the one-window host: its ticks and area loads start
+/// again, so the last part's room clock and tries are dropped.
+pub fn part_start() {
+    *STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    HOLD.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Whether the unattended stick is held centred (`HOLD`).

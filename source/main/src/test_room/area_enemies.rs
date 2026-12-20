@@ -1416,6 +1416,13 @@ pub fn walk_in(until: u64, way: [f32; 2]) {
     *TOUR_WALK.lock().unwrap_or_else(|e| e.into_inner()) = Some((until, way));
 }
 
+/// The walk in ends with the area it walked into: a new area, or a new
+/// part of the one-window host whose ticks start again, must not take the
+/// last area's walk on (Timeless River's wi07 was left at tick 32 by it).
+pub fn end_walk() {
+    *TOUR_WALK.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// The way `KH2RW_TOUR_GOTO` has Sora walk at `tick`, if any [Tour aid].
 pub fn tour_walk(tick: u64) -> Option<[f32; 2]> {
     TOUR_WALK

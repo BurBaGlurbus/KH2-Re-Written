@@ -950,6 +950,7 @@ pub fn area_transition(params: AreaTransitionParams) {
         "spawn_room_ms":ms(room_spawned - decoded),
         "main_total_ms":ms(started.elapsed())}),
     );
+    super::area_enemies::end_walk();
     game.event(serde_json::json!({"event":"area_enter","world":world,"area":number,
         "entrance":entrance,"programs":next.programs,
         "jump_name":crate::dev_names::jump(world, number, next.programs[2]),"bg_mask":format!("{:#x}", next.state.setup.bg_mask),
