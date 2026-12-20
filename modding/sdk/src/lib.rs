@@ -1386,6 +1386,165 @@ pub mod hud {
         }
     }
 
+    /// Draws `text` in the game's own font, the one its menus and windows
+    /// use (host API 1.14): `y` is the line's top, `align` 0 puts the text
+    /// right of x, 0.5 centres it, 1 left of x. The font is read from the
+    /// player's game, so it has the letters the game's language has; any
+    /// other letter is a space. `Err(Unavailable)` where the font is not
+    /// loaded (outside a field), `Err(Limit)` past 200 texts a tick.
+    pub fn game_text(
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Color,
+        align: f32,
+        text: &str,
+    ) -> Result<(), crate::Error> {
+        // SAFETY: a valid UTF-8 slice.
+        let r = unsafe {
+            crate::sys::hud_game_text(
+                x,
+                y,
+                size,
+                color.packed() as i32,
+                align,
+                text.as_ptr(),
+                text.len() as i32,
+            )
+        };
+        if r == 0 {
+            Ok(())
+        } else {
+            Err(crate::Error::of(r as i64))
+        }
+    }
+
+    /// How much room `text` takes drawn by [`game_text`] at `size` (host
+    /// API 1.14). `None` outside a field or for a size outside 1 to 400.
+    pub fn game_text_size(size: f32, text: &str) -> Option<TextSize> {
+        let mut out = [0f32; 3];
+        // SAFETY: a valid UTF-8 slice; three writable floats.
+        let r = unsafe {
+            crate::sys::hud_game_text_size(size, text.as_ptr(), text.len() as i32, out.as_mut_ptr())
+        };
+        (r == 1).then_some(TextSize {
+            width: out[0],
+            height: out[1],
+            ascent: out[2],
+        })
+    }
+
+    /// The game's own icons by number ([`icon`]): the ones its menus put
+    /// before an item's name. [`crate::names::icon`] gives an item's own,
+    /// [`button_icon`] a button's.
+    pub mod icons {
+        pub const CONSUMABLE: u8 = 0;
+        pub const MENU_ITEM: u8 = 1;
+        pub const DOCUMENT: u8 = 2;
+        pub const ABILITY: u8 = 3;
+        pub const KEYBLADE: u8 = 4;
+        pub const STAFF: u8 = 5;
+        pub const SHIELD: u8 = 6;
+        pub const ARMOR: u8 = 7;
+        pub const MAGIC: u8 = 8;
+        pub const MATERIAL: u8 = 9;
+        pub const EXCLAMATION: u8 = 10;
+        pub const QUESTION: u8 = 11;
+        pub const ACCESSORY: u8 = 17;
+        pub const PARTY: u8 = 19;
+        pub const FORM: u8 = 25;
+        pub const SUMMON: u8 = 29;
+    }
+
+    /// Draws one of the game's own icons (host API 1.14) as a square of
+    /// `size` with its top left at x, y, tinted by `color` (white draws it
+    /// as the game does). The pictures come from the player's game.
+    /// `Err(Unavailable)` outside a field, `Err(Limit)` past 256 a tick.
+    pub fn icon(icon: u8, x: f32, y: f32, size: f32, color: Color) -> Result<(), crate::Error> {
+        let r = crate::sys::hud_icon(icon as i32, x, y, size, color.packed() as i32);
+        if r == 0 {
+            Ok(())
+        } else {
+            Err(crate::Error::of(r as i64))
+        }
+    }
+
+    /// The game's buttons, by their PlayStation names as its texts have
+    /// them ([`button_icon`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[repr(i32)]
+    pub enum Button {
+        Circle = 0,
+        Cross = 1,
+        Square = 2,
+        Triangle = 3,
+        L1 = 4,
+        R1 = 5,
+        L2 = 6,
+        R2 = 7,
+        Select = 8,
+        Start = 9,
+        DPad = 10,
+    }
+
+    /// Whose button pictures the game shows now (host API 1.14).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[repr(i32)]
+    pub enum PadKind {
+        /// The keyboard or mouse was used last: the game shows key names.
+        Keyboard = 0,
+        Xbox = 1,
+        PlayStation = 2,
+        /// Another pad: plain numbered buttons.
+        Generic = 3,
+    }
+
+    /// The pad whose pictures the game shows now ([`PadKind`]).
+    pub fn pad_kind() -> PadKind {
+        match crate::sys::hud_pad_kind() {
+            1 => PadKind::Xbox,
+            2 => PadKind::PlayStation,
+            3 => PadKind::Generic,
+            _ => PadKind::Keyboard,
+        }
+    }
+
+    /// The icon of `button` as a pad of `kind` shows it, for [`icon`].
+    /// `None` for [`PadKind::Keyboard`]: a key has no picture.
+    pub fn pad_icon(button: Button, kind: PadKind) -> Option<u8> {
+        let n = crate::sys::hud_pad_icon(button as i32, kind as i32);
+        (n >= 0).then_some(n as u8)
+    }
+
+    /// The icon of `button` for the pad in use; an Xbox pad's while the
+    /// keyboard is.
+    pub fn button_icon(button: Button) -> u8 {
+        let kind = match pad_kind() {
+            PadKind::Keyboard => PadKind::Xbox,
+            kind => kind,
+        };
+        pad_icon(button, kind).unwrap_or(0)
+    }
+
+    /// Cuts everything this mod draws after it, to the end of the tick or
+    /// the next [`clip`] or [`clip_clear`], to a rectangle of the canvas
+    /// (host API 1.14): a scrolling list draws its rows and lets the
+    /// rectangle cut the ones that stick out. Triangles, text and icons
+    /// are all cut. `Err(Limit)` past 256 a tick.
+    pub fn clip(x: f32, y: f32, width: f32, height: f32) -> Result<(), crate::Error> {
+        let r = crate::sys::hud_clip(x, y, width, height);
+        if r == 0 {
+            Ok(())
+        } else {
+            Err(crate::Error::of(r as i64))
+        }
+    }
+
+    /// Ends [`clip`]: what is drawn next is drawn whole.
+    pub fn clip_clear() {
+        crate::sys::hud_clip_clear();
+    }
+
     /// Parts of the game's HUD for [`hide`].
     /// The command menu (Attack, Magic, Items, Drive) and its submenus.
     pub const COMMAND_MENU: u32 = 1;
@@ -2747,6 +2906,13 @@ pub mod names {
     /// Item `id`'s category (0 consumable, ..., [`ABILITY`]).
     pub fn kind(id: u16) -> Option<u8> {
         let n = crate::sys::item_kind(id as i32);
+        (n >= 0).then_some(n as u8)
+    }
+
+    /// Item `id`'s icon, the one the menus draw before its name
+    /// ([`crate::hud::icon`], host API 1.14).
+    pub fn icon(id: u16) -> Option<u8> {
+        let n = crate::sys::item_icon(id as i32);
         (n >= 0).then_some(n as u8)
     }
 

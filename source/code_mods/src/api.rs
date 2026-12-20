@@ -225,6 +225,14 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("music_stop", Group::Sound),
     ("music_pause", Group::Sound),
     ("game_music_hold", Group::Sound),
+    ("hud_game_text", Group::Hud),
+    ("hud_game_text_size", Group::Hud),
+    ("hud_icon", Group::Hud),
+    ("hud_pad_icon", Group::Hud),
+    ("hud_pad_kind", Group::Hud),
+    ("hud_clip", Group::Hud),
+    ("hud_clip_clear", Group::Hud),
+    ("item_icon", Group::Core),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -544,6 +552,14 @@ pub const ADDED: &[(&str, u32)] = &[
     ("music_stop", 14),
     ("music_pause", 14),
     ("game_music_hold", 14),
+    ("hud_game_text", 14),
+    ("hud_game_text_size", 14),
+    ("hud_icon", 14),
+    ("hud_pad_icon", 14),
+    ("hud_pad_kind", 14),
+    ("hud_clip", 14),
+    ("hud_clip_clear", 14),
+    ("item_icon", 14),
 ];
 
 /// `sound_game_id`: ids past this are no sound (the banks are numbered
@@ -1341,7 +1357,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                 .iter()
                 .map(|d| match d {
                     HudDraw::Triangles { vertices, .. } => vertices.len(),
-                    HudDraw::Text { .. } => 0,
+                    _ => 0,
                 })
                 .sum();
             if used + count as usize > HUD_VERTICES {
@@ -1390,14 +1406,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
          ptr: i32,
          len: i32|
          -> Result<i32> {
-            let texts = c
-                .data()
-                .req
-                .hud
-                .iter()
-                .filter(|d| matches!(d, HudDraw::Text { .. }))
-                .count();
-            if texts >= HUD_TEXTS {
+            if hud_texts(c.data()) >= HUD_TEXTS {
                 return Ok(ERR_LIMIT);
             }
             if ![x, y, size, align].iter().all(|v| v.is_finite()) || !(1. ..=400.).contains(&size) {
@@ -3910,13 +3919,7 @@ fn added_1_14(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             {
                 return Ok(ERR_ARG);
             }
-            let texts = h
-                .req
-                .hud
-                .iter()
-                .filter(|d| matches!(d, HudDraw::Text { .. }))
-                .count();
-            if texts >= HUD_TEXTS {
+            if hud_texts(h) >= HUD_TEXTS {
                 return Ok(ERR_LIMIT);
             }
             let text = read_hud_text(&mut c, ptr, len, "hud_text_font")?;
@@ -4023,5 +4026,176 @@ fn added_1_14(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             0
         },
     )?;
+    // The HUD: the game's own font and icons, and a clip rectangle.
+    linker.func_wrap(
+        m,
+        "hud_game_text",
+        |mut c: C<'_>,
+         x: f32,
+         y: f32,
+         size: f32,
+         rgba: i32,
+         align: f32,
+         ptr: i32,
+         len: i32|
+         -> Result<i32> {
+            let h = c.data();
+            if ![x, y, size, align].iter().all(|v| v.is_finite()) || !(1. ..=400.).contains(&size) {
+                return Ok(ERR_ARG);
+            }
+            if h.snapshot.game_text.is_none() {
+                return Ok(ERR_NONE);
+            }
+            if hud_texts(h) >= HUD_TEXTS {
+                return Ok(ERR_LIMIT);
+            }
+            let text = read_hud_text(&mut c, ptr, len, "hud_game_text")?;
+            c.data_mut().req.hud.push(HudDraw::GameText {
+                x,
+                y,
+                size,
+                rgba: rgba as u32,
+                align: align.clamp(0., 1.),
+                text,
+            });
+            Ok(0)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "hud_game_text_size",
+        |mut c: C<'_>, size: f32, ptr: i32, len: i32, out: i32| -> Result<i32> {
+            if !(1. ..=400.).contains(&size) {
+                return Ok(ERR_ARG);
+            }
+            let Some(measure) = c.data().snapshot.game_text.clone() else {
+                return Ok(ERR_NONE);
+            };
+            let text = read_hud_text(&mut c, ptr, len, "hud_game_text_size")?;
+            let size = (measure.0)(size, &text);
+            write_f32s(&mut c, out, &size, "hud_game_text_size")?;
+            Ok(1)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "hud_icon",
+        |mut c: C<'_>, icon: i32, x: f32, y: f32, size: f32, rgba: i32| -> i32 {
+            let h = c.data_mut();
+            if !(0..=255).contains(&icon)
+                || ![x, y, size].iter().all(|v| v.is_finite())
+                || !(1. ..=400.).contains(&size)
+            {
+                return ERR_ARG;
+            }
+            if h.snapshot.game_text.is_none() {
+                return ERR_NONE;
+            }
+            let icons = h
+                .req
+                .hud
+                .iter()
+                .filter(|d| matches!(d, HudDraw::Icon { .. }))
+                .count();
+            if icons >= HUD_ICONS {
+                return ERR_LIMIT;
+            }
+            h.req.hud.push(HudDraw::Icon {
+                icon: icon as u8,
+                x,
+                y,
+                size,
+                rgba: rgba as u32,
+            });
+            0
+        },
+    )?;
+    linker.func_wrap(m, "hud_pad_icon", |_: C<'_>, button: i32, kind: i32| {
+        pad_icon(button, kind).map_or(ERR_ARG, i32::from)
+    })?;
+    linker.func_wrap(m, "hud_pad_kind", |c: C<'_>| {
+        i32::from(c.data().snapshot.pad_kind.min(3))
+    })?;
+    linker.func_wrap(
+        m,
+        "hud_clip",
+        |mut c: C<'_>, x: f32, y: f32, w: f32, hh: f32| -> i32 {
+            let h = c.data_mut();
+            if ![x, y, w, hh].iter().all(|v| v.is_finite()) || w < 0. || hh < 0. {
+                return ERR_ARG;
+            }
+            let clips = h
+                .req
+                .hud
+                .iter()
+                .filter(|d| matches!(d, HudDraw::Clip(_)))
+                .count();
+            if clips >= HUD_CLIPS {
+                return ERR_LIMIT;
+            }
+            h.req.hud.push(HudDraw::Clip(Some([x, y, w, hh])));
+            0
+        },
+    )?;
+    linker.func_wrap(m, "hud_clip_clear", |mut c: C<'_>| {
+        let h = c.data_mut();
+        // (Only a clip that was set is ended, so these stay as few.)
+        let set = h.req.hud.iter().rev().find_map(|d| match d {
+            HudDraw::Clip(clip) => Some(clip.is_some()),
+            _ => None,
+        });
+        if set == Some(true) {
+            h.req.hud.push(HudDraw::Clip(None));
+        }
+    })?;
+    linker.func_wrap(m, "item_icon", |c: C<'_>, id: i32| {
+        let names = &c.data().snapshot.item_names;
+        if names.is_empty() {
+            return ERR_NONE;
+        }
+        u16::try_from(id)
+            .ok()
+            .and_then(|id| names.iter().find(|i| i.id == id))
+            .map_or(ERR_MISSING, |i| i32::from(i.icon))
+    })?;
     Ok(())
+}
+
+/// The game's icons and clip rectangles one mod may draw a tick.
+pub const HUD_ICONS: usize = 256;
+pub const HUD_CLIPS: usize = 256;
+
+/// How many texts the mod has drawn this tick, in any font.
+#[cfg(feature = "runtime")]
+fn hud_texts(h: &Host) -> usize {
+    h.req
+        .hud
+        .iter()
+        .filter(|d| matches!(d, HudDraw::Text { .. } | HudDraw::GameText { .. }))
+        .count()
+}
+
+/// `hud_pad_icon`: the game's icon for one of its buttons as a pad of
+/// `kind` shows it (1 Xbox, 2 PlayStation, 3 another pad), from the exe's
+/// prompt table (0x1405c4d40, the rows the text codes `09 dc`.. draw).
+/// The buttons, by their PlayStation names as the game's texts have them:
+/// 0 circle, 1 cross, 2 square, 3 triangle, 4 L1, 5 R1, 6 L2, 7 R2, 8
+/// SELECT, 9 START, 10 the D-pad.
+pub fn pad_icon(button: i32, kind: i32) -> Option<u8> {
+    const ICONS: [[u8; 3]; 11] = [
+        [37, 70, 92],
+        [35, 68, 90],
+        [36, 69, 91],
+        [34, 67, 89],
+        [32, 73, 95],
+        [30, 71, 93],
+        [33, 74, 96],
+        [31, 72, 94],
+        [20, 79, 97],
+        [21, 80, 98],
+        [22, 81, 22],
+    ];
+    let row = ICONS.get(usize::try_from(button).ok()?)?;
+    row.get(usize::try_from(kind).ok()?.checked_sub(1)?)
+        .copied()
 }

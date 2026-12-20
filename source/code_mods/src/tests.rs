@@ -1394,11 +1394,13 @@ fn item_names_and_find() {
             id: 1,
             kind: 0,
             name: "Potion".into(),
+            icon: 0,
         },
         frame::ItemName {
             id: 0x188,
             kind: 0x13,
             name: "Combo Plus".into(),
+            icon: 3,
         },
     ];
     rt.tick(&Arc::new(Snapshot {
@@ -2334,4 +2336,99 @@ fn the_assets_folder_gives_models_fonts_and_music() {
     ));
     assert_eq!(r.music_hold, Some(45));
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// Host API 1.14: the game's own font and icons and the clip rectangle
+/// reach the game as draws in the mod's order; without the game's font
+/// (outside a field) the text and the icons answer -2.
+#[test]
+fn the_game_font_icons_and_clip_are_drawn_in_order() {
+    let wat = r#"(module
+      (import "kh2" "hud_game_text"
+        (func $text (param f32 f32 f32 i32 f32 i32 i32) (result i32)))
+      (import "kh2" "hud_game_text_size" (func $size (param f32 i32 i32 i32) (result i32)))
+      (import "kh2" "hud_icon" (func $icon (param i32 f32 f32 f32 i32) (result i32)))
+      (import "kh2" "hud_pad_icon" (func $pad (param i32 i32) (result i32)))
+      (import "kh2" "hud_pad_kind" (func $kind (result i32)))
+      (import "kh2" "hud_clip" (func $clip (param f32 f32 f32 f32) (result i32)))
+      (import "kh2" "hud_clip_clear" (func $clear))
+      (import "kh2" "item_icon" (func $item (param i32) (result i32)))
+      (import "kh2" "tick_count" (func $tick (result i64)))
+      (memory (export "memory") 1)
+      (data (i32.const 80) "hello")
+      (func $is (param i32 i32) (if (i32.ne (local.get 0) (local.get 1)) (then unreachable)))
+      (func (export "kh2_tick")
+        ;; Cross on a PlayStation pad, the D-pad on an Xbox one; a key has none.
+        (call $is (call $pad (i32.const 1) (i32.const 2)) (i32.const 68))
+        (call $is (call $pad (i32.const 10) (i32.const 1)) (i32.const 22))
+        (call $is (call $pad (i32.const 1) (i32.const 0)) (i32.const -1))
+        (call $is (call $pad (i32.const 11) (i32.const 1)) (i32.const -1))
+        (call $clear)
+        (call $is (call $clip (f32.const 10) (f32.const 20) (f32.const -1) (f32.const 5))
+          (i32.const -1))
+        (if (i64.eqz (call $tick))
+          (then
+            (call $is (call $text (f32.const 1) (f32.const 2) (f32.const 18) (i32.const -1)
+              (f32.const 0) (i32.const 80) (i32.const 5)) (i32.const -2))
+            (call $is (call $size (f32.const 18) (i32.const 80) (i32.const 5) (i32.const 400))
+              (i32.const -2))
+            (call $is (call $icon (i32.const 3) (f32.const 0) (f32.const 0) (f32.const 24)
+              (i32.const -1)) (i32.const -2))
+            (call $is (call $item (i32.const 1)) (i32.const -2))
+            (return)))
+        (call $is (call $kind) (i32.const 2))
+        (call $is (call $clip (f32.const 10) (f32.const 20) (f32.const 300) (f32.const 50))
+          (i32.const 0))
+        (call $is (call $text (f32.const 1) (f32.const 2) (f32.const 18) (i32.const -1)
+          (f32.const 0) (i32.const 80) (i32.const 5)) (i32.const 0))
+        (call $is (call $text (f32.const 1) (f32.const 2) (f32.const 500) (i32.const -1)
+          (f32.const 0) (i32.const 80) (i32.const 5)) (i32.const -1))
+        (call $is (call $size (f32.const 18) (i32.const 80) (i32.const 5) (i32.const 400))
+          (i32.const 1))
+        (if (f32.ne (f32.load (i32.const 400)) (f32.const 90)) (then unreachable))
+        (call $is (call $icon (call $item (i32.const 0x188)) (f32.const 5) (f32.const 6)
+          (f32.const 24) (i32.const -1)) (i32.const 0))
+        (call $is (call $icon (i32.const 256) (f32.const 5) (f32.const 6) (f32.const 24)
+          (i32.const -1)) (i32.const -1))
+        (call $is (call $item (i32.const 7)) (i32.const -4))
+        (call $clear)
+        (call $clear)))"#;
+    let mut rt = Runtime::start(vec![start("gamehud", wat, spec(&[Group::Hud], 16, 16))]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    let (_, r) = rt.requests().next().expect("the mod's requests");
+    assert!(r.hud.is_empty(), "{:?}", r.hud);
+    let measure: Arc<frame::FontMeasureFn> =
+        Arc::new(|size: f32, text: &str| [size * text.chars().count() as f32, size, size]);
+    rt.tick(&Arc::new(Snapshot {
+        tick: 1,
+        game_text: Some(frame::GameText(measure)),
+        pad_kind: 2,
+        item_names: Arc::new(vec![frame::ItemName {
+            id: 0x188,
+            kind: 0x13,
+            name: "Combo Plus".into(),
+            icon: 3,
+        }]),
+        ..Default::default()
+    }));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    let (_, r) = rt.requests().next().expect("the mod's requests");
+    assert!(
+        matches!(
+            r.hud.as_slice(),
+            [
+                frame::HudDraw::Clip(Some([10., 20., 300., 50.])),
+                frame::HudDraw::GameText { text, .. },
+                frame::HudDraw::Icon { icon: 3, .. },
+                frame::HudDraw::Clip(None),
+            ] if text == "hello"
+        ),
+        "{:?}",
+        r.hud
+    );
 }

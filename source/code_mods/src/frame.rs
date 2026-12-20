@@ -386,6 +386,17 @@ impl std::fmt::Debug for Measure {
     }
 }
 
+/// The measure of a text in the game's own font (`hud_game_text_size`,
+/// host API 1.14): a size and a text to its width, line height and ascent.
+#[derive(Clone)]
+pub struct GameText(pub Arc<FontMeasureFn>);
+
+impl std::fmt::Debug for GameText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GameText")
+    }
+}
+
 /// `event_next` kinds: the numbers are part of API v1.
 pub mod event {
     /// a = world, b = area.
@@ -549,6 +560,14 @@ pub struct Snapshot {
     /// Host API 1.13: the game's text measure (`hud_text_size`); None where
     /// the game cannot draw a mod's text.
     pub measure: Option<Measure>,
+    /// Host API 1.14 (`hud_game_text_size`): the measure of a text in the
+    /// game's own font; None where that font is not loaded (outside a
+    /// field), where `hud_game_text` and `hud_icon` draw nothing.
+    pub game_text: Option<GameText>,
+    /// Host API 1.14 (`hud_pad_kind`): whose button pictures the game
+    /// shows now: 0 the keyboard's and mouse's (used last), 1 Xbox, 2
+    /// PlayStation, 3 another pad's.
+    pub pad_kind: u8,
     /// Host API 1.13: the text typed since the last tick (`text_typed`).
     pub typed: String,
     /// Host API 1.13 (`sound_play_at`): the distance at which the room's
@@ -632,6 +651,8 @@ pub struct ItemName {
     /// Its category (0 consumable, ..., 0x13 ability).
     pub kind: u8,
     pub name: String,
+    /// Host API 1.14 (`item_icon`): its icon in the menus (`hud_icon`).
+    pub icon: u8,
 }
 
 /// One of the game's enemies a mod brings into the room (`enemy_spawn`).
@@ -772,6 +793,28 @@ pub enum HudDraw {
         font: u32,
         text: String,
     },
+    /// Host API 1.14 (`hud_game_text`): a text in the game's own font.
+    GameText {
+        x: f32,
+        y: f32,
+        size: f32,
+        rgba: u32,
+        align: f32,
+        text: String,
+    },
+    /// Host API 1.14 (`hud_icon`): one of the game's own icons, a square
+    /// of `size` with its top left at x, y.
+    Icon {
+        icon: u8,
+        x: f32,
+        y: f32,
+        size: f32,
+        rgba: u32,
+    },
+    /// Host API 1.14 (`hud_clip`): the mod's draws after this one, to the
+    /// end of the tick or the next of these, are cut to the rectangle (x,
+    /// y, width, height); None draws them whole again.
+    Clip(Option<[f32; 4]>),
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -455,4 +455,28 @@ unsafe extern "C" {
     pub safe fn music_pause(on: i32);
     /// 1.14
     pub safe fn game_music_hold(hold: i32, fade: i32) -> i32;
+    /// 1.14
+    pub fn hud_game_text(
+        x: f32,
+        y: f32,
+        size: f32,
+        rgba: i32,
+        align: f32,
+        text: *const u8,
+        len: i32,
+    ) -> i32;
+    /// 1.14
+    pub fn hud_game_text_size(size: f32, text: *const u8, len: i32, out: *mut f32) -> i32;
+    /// 1.14
+    pub safe fn hud_icon(icon: i32, x: f32, y: f32, size: f32, rgba: i32) -> i32;
+    /// 1.14
+    pub safe fn hud_pad_icon(button: i32, kind: i32) -> i32;
+    /// 1.14
+    pub safe fn hud_pad_kind() -> i32;
+    /// 1.14
+    pub safe fn hud_clip(x: f32, y: f32, w: f32, h: f32) -> i32;
+    /// 1.14
+    pub safe fn hud_clip_clear();
+    /// 1.14
+    pub safe fn item_icon(id: i32) -> i32;
 }

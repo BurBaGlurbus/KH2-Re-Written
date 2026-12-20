@@ -462,6 +462,92 @@ pub struct ModHooks {
     ran: bool,
     silence: bool,
     restarts: u32,
+    /// Host API 1.14 (`hud_game_text`): the game's font as the camp menu
+    /// loaded it, by the place of its width table (a language change
+    /// loads another): the widths and the measure made of them.
+    game_font: Option<(usize, Arc<Vec<u8>>, f::GameText)>,
+}
+
+/// The game's own font's line height and cell at size 18, as
+/// `field_command_menu` draws it.
+const GAME_FONT_CELL: [f32; 2] = [18., 24.];
+
+/// A text of a mod's in the game's own font: its bytes and its width at
+/// `size`.
+fn game_text(widths: &[u8], size: f32, text: &str) -> (Vec<u8>, f32) {
+    let bytes = super::second_deck::mod_text(text);
+    let font = visual::field_command_menu::Font { widths, pad: 1 };
+    let width = visual::field_command_menu::text_width(&bytes, &font, size);
+    (bytes, width)
+}
+
+/// The game's font and icon sheets for the mods' HUD (`hud_game_text`,
+/// `hud_icon`): each sheet's image, size in texels and texel scale, and
+/// the font's widths.
+struct GameSheets {
+    font: (Handle<Image>, [u32; 2], f32),
+    icons: (Handle<Image>, [u32; 2], f32),
+    widths: Arc<Vec<u8>>,
+}
+
+/// `corners` (triangles, in the 2D layer's space) cut to the rectangle
+/// `[left, bottom, right, top]`: each triangle's part inside it, as
+/// triangles.
+fn clip_corners(corners: &[Corner], rect: [f32; 4]) -> Vec<Corner> {
+    let [left, bottom, right, top] = rect;
+    let mut out = Vec::with_capacity(corners.len());
+    let (triangles, _) = corners.as_chunks::<3>();
+    for tri in triangles {
+        let inside = tri
+            .iter()
+            .all(|c| c.0[0] >= left && c.0[0] <= right && c.0[1] >= bottom && c.0[1] <= top);
+        if inside {
+            out.extend_from_slice(tri);
+            continue;
+        }
+        // Sutherland-Hodgman against the four edges.
+        let mut piece: Vec<Corner> = tri.to_vec();
+        for (axis, limit, keep_above) in [
+            (0, left, true),
+            (0, right, false),
+            (1, bottom, true),
+            (1, top, false),
+        ] {
+            let within = |c: &Corner| {
+                if keep_above {
+                    c.0[axis] >= limit
+                } else {
+                    c.0[axis] <= limit
+                }
+            };
+            let mut next = Vec::with_capacity(piece.len() + 2);
+            for i in 0..piece.len() {
+                let (a, b) = (piece[i], piece[(i + 1) % piece.len()]);
+                let (ain, bin) = (within(&a), within(&b));
+                if ain {
+                    next.push(a);
+                }
+                if ain != bin {
+                    let t = (limit - a.0[axis]) / (b.0[axis] - a.0[axis]);
+                    let mix = |p: f32, q: f32| p + (q - p) * t;
+                    next.push((
+                        [mix(a.0[0], b.0[0]), mix(a.0[1], b.0[1])],
+                        [mix(a.1[0], b.1[0]), mix(a.1[1], b.1[1])],
+                        std::array::from_fn(|k| mix(a.2[k], b.2[k])),
+                    ));
+                }
+            }
+            piece = next;
+            if piece.len() < 3 {
+                break;
+            }
+        }
+        // The piece as a fan.
+        for i in 1..piece.len().saturating_sub(1) {
+            out.extend([piece[0], piece[i], piece[i + 1]]);
+        }
+    }
+    out
 }
 
 /// One of the game's music tracks a mod asked to play as its own music:
@@ -1088,9 +1174,25 @@ pub fn tick(
         stats: Some(stats),
         equipment: super::mod_state::equipment(&mut h.equipment, &game),
     });
+    // The game's own font for the mods, once the camp menu has loaded it.
+    if let Some(c) = camp.as_deref() {
+        let at = c.source.font.widths.as_ptr() as usize;
+        if !c.source.font.widths.is_empty() && h.game_font.as_ref().is_none_or(|f| f.0 != at) {
+            let widths = Arc::new(c.source.font.widths.clone());
+            let table = widths.clone();
+            let measure: Arc<f::FontMeasureFn> = Arc::new(move |size: f32, text: &str| {
+                let scale = size / GAME_FONT_CELL[0];
+                let height = GAME_FONT_CELL[1] * scale;
+                [game_text(&table, size, text).1, height, height - 2.]
+            });
+            h.game_font = Some((at, widths, f::GameText(measure)));
+        }
+    }
     let snapshot = Arc::new(Snapshot {
         pads: read_pads(&devices),
         lock,
+        game_text: h.game_font.as_ref().map(|f| f.2.clone()),
+        pad_kind: camp.as_deref().map_or(0, |c| c.glyph.min(3) as u8),
         measure: Some(super::mod_state::measure()),
         typed: read_typed(&mut devices),
         sound_range: game.sound_state.sound_range,
@@ -1589,6 +1691,7 @@ fn read_item_names(source: Arc<data::probe_source::ProbeSource>) {
                             id: i.id,
                             kind: i.kind,
                             name: name.to_owned(),
+                            icon: i.icon,
                         })
                     })
                     .collect())
@@ -2381,6 +2484,8 @@ struct Presented<'a> {
     fonts: Vec<ModFont>,
     game_music: Vec<(usize, audio::Clip, f32, u16)>,
     silence: bool,
+    /// The game's font and icons (None off the field).
+    game: Option<GameSheets>,
 }
 
 /// The 2D layer and the asset stores a presentation draws with.
@@ -2403,8 +2508,20 @@ pub fn present(
     draws: HudDraws,
     mut audio: Option<ResMut<Audio>>,
     outside: Option<Res<OutsideMods>>,
+    camp: Option<Res<CampRes>>,
 ) {
     let h = &mut *hooks;
+    let game = camp.as_deref().and_then(|c| {
+        let sheet = |i: usize| {
+            let s = draws.frame.sheets.get(i)?;
+            Some((s.image.clone(), s.size, s.texel_scale))
+        };
+        Some(GameSheets {
+            font: sheet(c.font_sheet)?,
+            icons: sheet(c.icon_sheet)?,
+            widths: h.game_font.as_ref()?.1.clone(),
+        })
+    });
     // Every texture the mods hold that this presentation has not got: one
     // made off the field, at the mod's start or on a long tick reaches only
     // the store of all of them (`OutsideMods::know`), and a mod's menu drew
@@ -2464,6 +2581,7 @@ pub fn present(
             .unwrap_or_default(),
         game_music,
         silence: std::mem::take(&mut h.silence),
+        game,
     };
     present_mods(input, &mut state, draws, mixer, game_sounds);
     // The mods' textures for the models they are put on (`model_texture`).
@@ -2567,6 +2685,7 @@ pub fn present_outside(
         fonts: new_fonts(&st.fonts, &out.hud),
         game_music: Vec::new(),
         silence: std::mem::replace(&mut out.restarts, code::restarts()) != code::restarts(),
+        game: None,
     };
     present_mods(input, &mut out.hud, draws, mixer, Vec::new());
 }
@@ -2847,9 +2966,112 @@ fn present_mods(
         .filter(|_| !hidden)
         .map(|(slot, draws)| (slot, draws.as_slice()))
         .chain(std::iter::once((&usize::MAX, panel.as_slice())));
+    // Each text's clip, by its run (its glyphs are added after the loop).
+    let mut text_clips: HashMap<usize, [f32; 4]> = HashMap::new();
+    // A quad of a sheet (texels `uv`, as [u0, v0, u1, v1]) as two
+    // triangles: its corners in canvas units, top left first.
+    let quad = |at: [[f32; 2]; 4], uv: [f32; 4], colors: [[f32; 4]; 4]| -> [Corner; 6] {
+        let corner = |k: usize| -> Corner {
+            (
+                [(at[k][0] - 640.) * sx, (360. - at[k][1]) * sy],
+                [
+                    if k.is_multiple_of(2) { uv[0] } else { uv[2] },
+                    if k < 2 { uv[1] } else { uv[3] },
+                ],
+                colors[k],
+            )
+        };
+        [0, 1, 2, 1, 3, 2].map(corner)
+    };
     for (slot, draws) in lists {
+        // The mod's clip rectangle (`hud_clip`), in the 2D layer's space
+        // as [left, bottom, right, top]: its own, and gone with the tick.
+        let mut clip: Option<[f32; 4]> = None;
         for d in draws {
             match d {
+                HudDraw::Clip(rect) => {
+                    clip = rect.map(|[x, y, w, hh]| {
+                        [
+                            (x - 640.) * sx,
+                            (360. - (y + hh)) * sy,
+                            (x + w - 640.) * sx,
+                            (360. - y) * sy,
+                        ]
+                    });
+                }
+                HudDraw::GameText {
+                    x,
+                    y,
+                    size,
+                    rgba: c,
+                    align,
+                    text,
+                } => {
+                    let Some(game) = input.game.as_ref() else {
+                        continue;
+                    };
+                    let (bytes, width) = game_text(&game.widths, *size, text);
+                    let font = visual::field_command_menu::Font {
+                        widths: &game.widths,
+                        pad: 1,
+                    };
+                    // The font's texels are at half their brightness: the
+                    // game's white is twice a plain one, and so is a mod's.
+                    let [r, g, b, a] = rgba(*c);
+                    let bright = 255. / 128.;
+                    let quads = visual::field_command_menu::text_quads_sized(
+                        &bytes,
+                        [x - width * align, *y],
+                        [r * bright, g * bright, b * bright, a],
+                        &font,
+                        *size,
+                    );
+                    let (image, [w, h], scale) = &game.font;
+                    let (w, h) = (*w as f32 / scale, *h as f32 / scale);
+                    let mut corners = Vec::with_capacity(quads.len() * 6);
+                    for q in &quads {
+                        let [u0, v0, u1, v1] = q.uv.map(|v| v as f32);
+                        corners.extend(quad(q.corners, [u0 / w, v0 / h, u1 / w, v1 / h], q.colors));
+                    }
+                    if let Some(rect) = clip {
+                        corners = clip_corners(&corners, rect);
+                    }
+                    push(&mut runs, image.clone(), 0, &corners);
+                }
+                HudDraw::Icon {
+                    icon,
+                    x,
+                    y,
+                    size,
+                    rgba: c,
+                } => {
+                    let Some(game) = input.game.as_ref() else {
+                        continue;
+                    };
+                    // The icon sheet's cells: 21 a row, 24 texels square.
+                    let (image, [w, h], scale) = &game.icons;
+                    let (w, h) = (*w as f32 / scale, *h as f32 / scale);
+                    let (u, v) = (f32::from(icon % 21) * 24., f32::from(icon / 21) * 24.);
+                    if v + 24. > h {
+                        continue;
+                    }
+                    let at = [
+                        [*x, *y],
+                        [x + size, *y],
+                        [*x, y + size],
+                        [x + size, y + size],
+                    ];
+                    let mut corners = quad(
+                        at,
+                        [u / w, v / h, (u + 24.) / w, (v + 24.) / h],
+                        [rgba(*c); 4],
+                    )
+                    .to_vec();
+                    if let Some(rect) = clip {
+                        corners = clip_corners(&corners, rect);
+                    }
+                    push(&mut runs, image.clone(), 0, &corners);
+                }
                 HudDraw::Triangles {
                     texture,
                     blend,
@@ -2873,6 +3095,10 @@ fn present_mods(
                             )
                         })
                         .collect();
+                    let corners = match clip {
+                        Some(rect) => clip_corners(&corners, rect),
+                        None => corners,
+                    };
                     push(&mut runs, image, *blend, &corners);
                 }
                 HudDraw::Text {
@@ -2918,6 +3144,9 @@ fn present_mods(
                     // An empty run keeps the text's place in the order.
                     runs.push((Handle::default(), 0, Vec::new()));
                     let at = runs.len() - 1;
+                    if let Some(rect) = clip {
+                        text_clips.insert(at, rect);
+                    }
                     for (_, quads) in frame.draws.drain(start..) {
                         glyphs.extend(quads.into_iter().map(|q| (at, q)));
                     }
@@ -2945,7 +3174,11 @@ fn present_mods(
                 };
                 let run = &mut runs[at];
                 run.0 = sheet.image.clone();
-                run.2.extend([0, 1, 2, 1, 3, 2].map(corner));
+                let corners = [0, 1, 2, 1, 3, 2].map(corner);
+                match text_clips.get(&at) {
+                    Some(rect) => run.2.extend(clip_corners(&corners, *rect)),
+                    None => run.2.extend(corners),
+                }
             }
         }
     }
