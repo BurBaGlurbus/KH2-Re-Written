@@ -1066,6 +1066,7 @@ fn tick(
         return;
     }
     if e.ticks == CHAIN_RELOAD_TICK && chain_reload(e) {
+        exit.write(AppExit::Success);
         return;
     }
     // The stream starts once (FUN_140537420(.., 0x3fff, ..)).
