@@ -110,6 +110,7 @@ struct Drive {
     defeated: bool,
     raised: bool,
     warped: bool,
+    flagged: bool,
     stuck: bool,
     /// When a mission's end was first seen.
     end_seen: Option<u64>,
@@ -380,7 +381,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         game.event(
             serde_json::json!({"event":"story_drive","tick":tick,"step":index + 1,
             "world":here.0,"area":here.1,"to":[hop.world,hop.area],"how":how,
-            "scripted":matches!(how, "warp" | "defeat" | "raise" | "object"),"detail":detail}),
+            "scripted":matches!(how, "warp" | "defeat" | "raise" | "object" | "flag"),"detail":detail}),
         );
     };
     if (hop.world, hop.area) != here {
@@ -431,6 +432,23 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                     game,
                     "raise",
                     serde_json::json!({"signal":signal,"arg":arg.max(0)}),
+                );
+            } else if let Some(f) = hop.flag.filter(|&f| f >= 0)
+                && area.current.programs != hop.programs
+                && !drive.flagged
+            {
+                // The room runs other programs than the walk's step and its
+                // entry never comes (Port Royal's medallion hunt ended in
+                // success after three of the walk's five rooms, and the
+                // last two run [0, 21, 0], not [0, 22, 0]): the step's flag
+                // is set as its entry would set it, logged.
+                drive.flagged = true;
+                area.source.progress_mut().set(f as u32);
+                log(
+                    game,
+                    "flag",
+                    serde_json::json!({"flag":f,"programs":area.current.programs,
+                    "step_programs":hop.programs}),
                 );
             } else if !drive.stuck {
                 drive.stuck = true;
