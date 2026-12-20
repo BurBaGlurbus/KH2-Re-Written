@@ -108,7 +108,7 @@ you publish one.
 The SDK, a template and three working examples are in [`modding/`](../../modding/):
 `modding/sdk` (the `kh2mod` Rust crate), `modding/template/code-mod`,
 `modding/examples/hud-counter`, `modding/examples/stamina` and
-`modding/examples/api-tour` (a check of the game: it calls every 1.13 function and says
+`modding/examples/api-tour` (a check of the game: it calls every 1.13 and 1.14 function and says
 what each gave; see [testing.md](testing.md#the-api-tour)).
 
 #### Using an AI assistant
@@ -522,12 +522,18 @@ version 1, so list the group the function is in:
 | `player_set_position`, `player_set_yaw`, `player_set_pose`, `player_set_hp`, `player_set_mp`, `player_hide_weapon` | `control` | `player`, which only reads |
 | `duel_set` and the other `duel_` functions | `players` | (there is no `duel` group) |
 | `drive_gauge`, `drive_gauge_set` | `save` | `player` |
-| `item_name`, `item_find`, `item_kind`, `screen` | core, no permission | `save` |
+| `item_name`, `item_find`, `item_kind`, `item_icon` (1.14), `screen` | core, no permission | `save` |
 | `enemy_set_hp`, `enemy_move`, `enemy_remove` (1.13) | `spawn` (the group that changes the room's enemies) | `enemies`, which only reads (`enemy_state` and `lock_target` are there) |
 | `player_stats`, `equipment`, `drive_gauge_fill` (1.13) | `save` | `player` |
 | `effect_play` (1.13) | `models` | `players`, where `duel_effect` is |
 | `text_typed`, `pad_state`, `pad_rumble` (1.13) | `input` | |
 | `asset_count`, `asset_name`, `asset_size`, `asset_read` (1.13) | core, no permission (they are the mod's own bytes) | `needs` or `cache` |
+| `magic_level`, `magic_level_set`, `form_state`, `summon_state` (1.14) | `save` | `player` |
+| `npc_count`, `npc_state`, `npc_name`, `chest_count`, `chest_state`, `prize_count`, `prize_state` (1.14) | `world`, with the rest of what the room is made of | `enemies` or a group of their own |
+| `prize_drop` (1.14) | `spawn` (it puts something in the room) | `world`, which only reads |
+| `party_stats`, `party_set_hp`, `party_set_mp` (1.14) | `party` | `control`, where `player_set_hp` is |
+| `touch_count`, `touch_state` (1.14) | `input` | |
+| `players_version` (1.14) | `players` | core |
 | `texture_load`, `texture_asset` (1.13) | `hud`, where `texture_create` is | |
 | `sound_asset` (1.13) | `sound`, where `sound_load` is | |
 
@@ -616,6 +622,10 @@ its bad bytes replaced (no trap).
 SDK: `names::item(id)`, `names::find("Potion")`, `names::kind(id)`, `names::ABILITY`,
 `names::ability(slot_value)`.
 
+#### `item_icon(id) -> i32` — 1.14
+Item `id`'s icon, the one the game's menus draw before its name: a number for `hud_icon`.
+`-2` before the names are read, `-4` an item with no name. SDK: `names::icon(id)`.
+
 Story flags have no names in the game's data (they are numbers its scripts test), so the
 API names none.
 
@@ -657,10 +667,23 @@ field makes them, so they come with field ticks (and kind 12 on the title).
 | 20 | an item Sora used took effect (1.13) | the game's item number | — |
 | 21 | Sora opened a chest (1.13) | the item it held, −1 for a chest with nothing listed | the chest's object number |
 | 22 | Sora took a reaction command (1.13) | the game's command number | — |
+| 23 | a save was written from the save screen (1.14) | a count that rises by one with each save of this run of the room | — |
+| 24 | a talk with one of the room's people began (1.14) | the talk's number, as `npc_state` gives it | world × 256 + area |
+| 25 | a menu came up, gave way to another or went away (1.14) | the menu now | the menu before |
+
+The menus of a kind-25 event: 0 none, 1 the camp menu, 2 the save and load screen, 3 a
+shop, 4 Jiminy's Journal, 5 one of the worlds' own screens (a reaction command or a talk
+opens it over the field), 6 the Game Settings overlay, 7 the debug menu, 8 another screen
+that holds the field (a tutorial, a mission's choice, the game over screen). A later
+version may add numbers: treat one you do not know as 8. SDK: `Event::SaveMade { count }`,
+`Event::TalkStarted { talk, world, area }`, `Event::Menu { now, before }` with
+`events::Menu`.
 
 Kinds 15 to 18 are worked out by comparing one field tick with the last, so two changes
-inside one tick are one event (or none, when they cancel). Kinds 19 to 22 come from the
-game's own code at the moment it happens. There is no event for a save being made.
+inside one tick are one event (or none, when they cancel), and kind 25 the same way.
+Kinds 19 to 24 come from the game's own code at the moment it happens. Kind 24 is for the
+people the room itself places (kind 13 is a made world's person ending a talk, kind 15
+any talk window or event); a talk a story event starts on its own gives only kind 15.
 
 Who, in a kind-7 event: an enemy's id (as `enemy_get` gives it), or −1 Sora, −2 − n
 party member n (−2 Donald, −3 Goofy, −4 a world's guest), −32 a code mod's own attack,
@@ -771,6 +794,16 @@ character) and returns the full length in bytes. No control characters: Enter, B
 arrows and the rest are keys (`key_pressed`). At most 64 characters a tick. The game's
 own screens still get the same keys, so take text only while the mod's box is open (and
 hold the game with `control_lock` or a held title). SDK: `input::typed() -> String`.
+
+#### `touch_count() -> i32`, `touch_state(index, out) -> i32` — 1.14
+The fingers on a touch screen this tick (a phone or a tablet; a PC with a touch screen
+too). `touch_state` writes 16 bytes at `out`: the finger's id (`i32`, the same while it
+stays down), its phase (`i32`: 1 it came down this tick, 2 it is down, 3 it went up this
+tick) and where (`f32` x, y, in the HUD's coordinates as `pointer` gives the mouse); 1, or
+0 for an index past the last. At most 16 fingers. Read on every screen. On a PC with no
+touch screen the count is 0. The game's own touch controls still get the same fingers
+(as `text_typed`'s keys reach the game's screens), so draw a mod's touch buttons away
+from them. SDK: `input::touches() -> Vec<Touch>` (`id`, `phase: TouchPhase`, `x`, `y`).
 
 #### `title_release()` — 1.5
 Gives the title screen back after the mod's title row (below) was chosen. Takes effect
@@ -1005,6 +1038,103 @@ as when drawn. 1; `-1` a size outside 1..400. It draws nothing and counts agains
 limit, and it works from `kh2_init` on (a menu can be laid out before the first tick). SDK: `hud::text_size(size, face,
 "...") -> Option<TextSize>` (`width`, `height`, `ascent`).
 
+#### `font_asset(path_ptr, len) -> i32` — 1.14
+One of the mod's own fonts: a `.ttf` or `.otf` under the mod's `assets/` folder, by its
+path from below it (`fonts/title.ttf`), up to 8 MiB, up to 4 a mod. Returns the font's
+number (from 1); the same path again gives the same number. `-1` a name that does not end
+in `.ttf` or `.otf`, a bad path, or a file that is not a font the game can read (the log
+says so); `-4` a file the mod does not have; `-3` past 4 fonts or over 8 MiB; `-5` when
+the file cannot be read; `-2` in a program that draws no text (`mod_compat_check`). It
+works on every screen, from `kh2_init` on. A collection file (`.ttc`) gives its first face.
+
+#### `hud_text_font(font, x, y, size, rgba, align, ptr, len) -> i32` — 1.14
+`hud_text` in one of the mod's own fonts (`font` from `font_asset`) in place of a face of
+the game's: the same position, size (1..400), colour, alignment, cut (500 characters) and
+limit (200 texts a tick, shared with `hud_text`). A character the font lacks is not drawn
+and takes no room. 0; `-1` a font the mod has not loaded, a size out of range or a number
+that is not finite; `-3` past the texts.
+
+#### `hud_text_font_size(font, size: f32, ptr, len, out) -> i32` — 1.14
+`hud_text_size` for one of the mod's own fonts: 3 × `f32` at `out`, the text's width, one
+line's height and the ascent. 1; `-1` a font the mod has not loaded or a size outside
+1..400.
+
+SDK: `hud::Font::from_asset("fonts/title.ttf") -> Result<Font>`, then
+`font.text(x, y, size, color, align, "...")` and `font.text_size(size, "...") ->
+Option<TextSize>`.
+
+#### The game's own font and icons — 1.14
+The font the game's menus and windows use and the small pictures it puts before an
+item's name or shows for a button. Both are read from the player's own game when a field
+loads, so nothing of the game ships in a mod, and both are there only in a field: on the
+title screen, the world map and the other screens these functions answer `-2` and draw
+nothing (use `hud_text` or the mod's own font and pictures there).
+
+#### `hud_game_text(x, y, size, rgba, align, ptr, len) -> i32` — 1.14
+A text in the game's own font, in the mod's draw order. `y` is the line's top and `align`
+is `hud_text`'s. At size 18 the font is as the game's menus draw it (a line 24 units
+tall); other sizes scale it. White (`0xFFFFFFFF`) is the game's own white. The font has
+the letters of the game's language: a letter it lacks, and `{` or `}`, is a space. 0;
+`-1` a number that is not finite or a size outside 1..400; `-2` outside a field; `-3`
+past 200 texts a tick (`hud_text` and `hud_text_font` count with it). Text that is not
+UTF-8 traps.
+
+#### `hud_game_text_size(size: f32, ptr, len, out) -> i32` — 1.14
+3 × `f32` at `out`: the width of the text drawn by `hud_game_text` at `size`, one line's
+height and the ascent. 1; `-1` a size outside 1..400; `-2` outside a field.
+
+SDK: `hud::game_text(x, y, size, color, align, "...") -> Result<()>`,
+`hud::game_text_size(size, "...") -> Option<TextSize>`.
+
+#### `hud_icon(icon, x, y, size: f32, rgba) -> i32` — 1.14
+One of the game's icons as a square of `size` with its top left at `x`, `y`, in the mod's
+draw order; white draws it as the game does. The icons, by number:
+
+| Number | Icon |
+|---|---|
+| 0, 1 | a consumable item (one that goes in a battle slot; one used from the menu) |
+| 2 | a document (maps, recipes, reports, key items) |
+| 3, 13 | an ability; an equipped ability |
+| 4, 5, 6 | a Keyblade, a staff, a shield (14, 15, 16: the same with sparkles) |
+| 7, 17 | armor, an accessory |
+| 8, 18 | magic; magic that is blocked |
+| 9 | a synthesis material (38 to 54: each kind and rank of material) |
+| 10, 11 | an exclamation mark, a question mark |
+| 12 | a consumable that refills itself |
+| 19, 25, 29 | the party, a Drive form, a summon |
+| 26, 27, 28 | the party's AI settings: often, sometimes, rarely |
+| 55 to 59 | Gummi: paint, ability, ship, block, upgrade |
+
+A button's number comes from `hud_pad_icon`, an item's from `item_icon`. A number with no
+picture draws nothing. 0; `-1` a number outside 0..255, a number that is not finite or a
+size outside 1..400; `-2` outside a field; `-3` past 256 icons a tick.
+
+#### `hud_pad_icon(button, kind) -> i32`, `hud_pad_kind() -> i32` — 1.14
+`hud_pad_icon` gives the icon number of one of the game's buttons as a pad of `kind`
+shows it (1 Xbox, 2 PlayStation, 3 another pad: plain buttons with one lit). The buttons,
+by their PlayStation names as the game's own texts have them: 0 circle, 1 cross, 2
+square, 3 triangle, 4 L1, 5 R1, 6 L2, 7 R2, 8 SELECT, 9 START, 10 the D-pad. `-1` for a
+button or a kind outside those (a key has no picture: kind 0 gives `-1`). No permission
+is checked beyond `hud`, and it answers on every screen.
+
+`hud_pad_kind` says whose pictures the game shows now: 0 the keyboard and mouse were used
+last (the game shows key names), 1 an Xbox pad, 2 a PlayStation pad, 3 another pad. 0
+outside a field.
+
+SDK: `hud::icon(icon, x, y, size, color) -> Result<()>`, the numbers in `hud::icons`
+(`icons::KEYBLADE`, ...), `hud::pad_icon(Button::Cross, PadKind::PlayStation) ->
+Option<u8>`, `hud::pad_kind() -> PadKind`, `hud::button_icon(Button::Triangle) -> u8`
+(for the pad in use; an Xbox pad's while the keyboard is).
+
+#### `hud_clip(x, y, width, height: f32) -> i32`, `hud_clip_clear()` — 1.14
+A clip rectangle: everything this mod draws after `hud_clip` (triangles, every kind of
+text, icons) is cut to the rectangle, until the next `hud_clip`, `hud_clip_clear` or the
+end of the tick. A scrolling list draws all its rows and lets the rectangle cut the ones
+that stick out. One rectangle holds at a time (a second `hud_clip` replaces the first,
+it does not narrow it), and each mod has its own. 0; `-1` a number that is not finite or
+a negative width or height; `-3` past 256 rectangles a tick. It works on every screen.
+SDK: `hud::clip(x, y, w, h) -> Result<()>`, `hud::clip_clear()`.
+
 #### `hud_hide_game(on: i32)`
 Sticky. Hides the game's own HUD (gauges, command menu, lock-on, mission widgets); the
 debug menu still shows. The same as `hud_hide(7)` (on) or `hud_hide(0)` (off).
@@ -1068,10 +1198,31 @@ silence at the room's sound range (3550 units in a room that names none, or name
 560 or less), up to 18%
 quieter behind the camera, and panned to the side it is on. Returns the voice; `-1` as
 `sound_play`; `-2` off the field (there is no camera). The place is taken once, when the
-sound starts: the voice does not follow the camera or anything else afterwards, so a long
-sound that should move is stopped and started again by the mod. A sound out of range still
-returns a voice (it plays at no volume). SDK: `sound.play_at(gain, pitch, at) ->
-Option<Voice>`.
+sound starts: the voice does not follow the camera or anything else afterwards, unless
+the mod moves it or has it follow something (`sound_move`, `sound_follow`, 1.14). A sound
+out of range still returns a voice (it plays at no volume). SDK: `sound.play_at(gain,
+pitch, at) -> Option<Voice>`.
+
+#### `sound_move(voice, gain: f32, x, y, z: f32) -> i32` — 1.14
+Places a playing voice at another place of the room: its volume and side are worked out
+again by `sound_play_at`'s rule, with `gain` (0 to 4) as its full volume. For a sound on
+something the mod itself moves (a model or a mesh it draws): call it each tick with the
+thing's place. It ends a `sound_follow` of the voice. 0; `-1` a voice that is not one
+(0 or less) or a number that is not finite; `-2` off the field. A voice that has ended is
+not an error: nothing is heard. SDK: `voice.move_to(gain, at)`.
+
+#### `sound_follow(voice, gain: f32, kind, id) -> i32` — 1.14
+The voice follows something from now on: the game places it again every field tick, as
+`sound_move` would. `kind` 1 Sora (`id` unused), 2 an enemy by its id (as `enemy_get`
+gives it), 3 a party member by its index in `party_member`'s list; `kind` 0 ends the
+following and leaves the voice where it is heard now. When the thing is gone (the enemy
+defeated or out of the room, the member out of the party, the field left) the following
+ends and the voice plays on where it last was: stop it yourself if it should end
+(`sound_stop`, which also ends the following). 0; `-1` a bad voice, kind or gain; `-2`
+off the field; `-4` nothing with that id this tick (and any following of that voice has
+ended). A mod has at most 32 voices following: a 33rd takes the oldest one's place.
+`pitch` stays as the voice was started. SDK: `voice.follow(gain, Follow::Enemy(id))`
+(`Follow::Sora`, `Follow::Member(index)`), `voice.unfollow()`.
 
 #### `sound_stop(voice)`
 SDK: `voice.stop()`.
@@ -1138,8 +1289,55 @@ SDK: `sound::play_id(id, gain, pitch, pan) -> Option<Voice>`,
 `sound::voice(kind, line, gain, pitch, pan) -> Option<Voice>` (1.12).
 
 The game's other sounds (a Keyblade's hits, a world's sounds) have no names: `sound_game_id`
-plays them by number, from the banks the field has loaded. The game's music cannot be
-started or stopped.
+plays them by number, from the banks the field has loaded.
+
+#### Music — 1.14
+
+A mod has one music voice of its own, apart from its 32 sound voices. It plays on the
+game's music volume (the Music setting) and goes round a clip's loop points. It can be
+started on any screen, but it does not carry over between the field and the screens
+outside it (the title screen, the world map), which have their own sound output: start it
+again after `screen()` changes between them. It ends when the mod is turned off, reloaded
+or trapped, and when the mods stop.
+The game keeps a whole clip decoded in memory, as it does its own music (it does not read
+music from the disk as it plays), so a long track counts against the mod's 32 MiB of
+samples: a 3 minute stereo track at 44,100 Hz is about 30 MiB. Use mono or 22,050 Hz for
+long music.
+
+#### `music_play(sound, gain: f32, fade) -> i32` — 1.14
+Plays clip `sound` (from `sound_create`, `sound_load` or `sound_asset`; give it loop points
+there for music that goes round) as the mod's music, in place of what the mod's music
+voice played, faded in over `fade` ticks (0..600). `gain` 0..4. 0; `-1` a clip the mod has
+not made, a gain that is not finite or a fade out of range.
+
+#### `music_play_game(track, gain: f32, fade) -> i32` — 1.14
+Plays one of the game's own music tracks as the mod's music: `track` is the number in the
+name of the game's `bgm/music<NNN>` file (0..999), read from the player's install while
+the game runs, with the track's own loop. It starts a moment later (the track is read and
+decoded on a worker thread, about a second), at the game's level for the track times
+`gain`. 0 once asked; a number the game has no track for plays nothing and the log says
+so. `-1` a track, gain or fade out of range; `-2` while no field runs (the game's files
+are read there). The game has no table of names for its tracks.
+
+#### `music_stop(fade) -> i32` — 1.14
+Fades the mod's music out over `fade` ticks (0..600) and ends it. 0; `-1` a fade out of
+range.
+
+#### `music_pause(on: i32)` — 1.14
+Stops the mod's music where it is (1) or lets it go on from there (0).
+
+#### `game_music_hold(hold: i32, fade) -> i32` — 1.14
+Holds the field's own music silent (`hold` 1: its field track and its battle track fade
+out over `fade` ticks and wait where they were, and the game's switching between them
+stands still) or gives it back (`hold` 0: the track of the state the game is in fades in
+from where it waited). It is held until the mod gives it back, and the game gives it back
+itself when the mod is turned off, reloaded or trapped, and when the mods stop. While one
+mod holds it, it stays held. It is the field's music only: a cutscene's, a menu's and the
+title screen's music are not held, and a room entered while it is held starts its own
+music when the hold ends. 0; `-1` a fade outside 0..600.
+
+SDK: `sound::music::play(sound, gain, fade)`, `music::play_game(track, gain, fade)`,
+`music::stop(fade)`, `music::pause(on)`, `music::hold_game(hold, fade)`.
 
 ---
 
@@ -1173,6 +1371,43 @@ The first collision triangle on the segment; 1 and 7 f32 at `out` (hit point x, 
 normal x, y, z facing back along the ray; t 0..1 along the segment), or 0.
 SDK: `world::raycast(from, to) -> Option<Hit>`. Cost: the triangles in the 2 m cells the
 segment's box covers; keep rays short where you can.
+
+#### The room's people, chests and prizes — 1.14
+
+Read only, as the room has them this tick. All of them answer `-2` where there is no
+area of the game (before the field, on the world map, in the test room's arena, which
+keeps no such lists). The lists are the room's as the story has it now: a person the
+story has not placed is not listed.
+
+#### `npc_count() -> i32`, `npc_state(index, out) -> i32`, `npc_name(index, out, cap) -> i32` — 1.14
+The people the room places (townspeople, shopkeepers, story characters standing in the
+field; not enemies, not the party). `npc_state` writes 28 bytes: the object's number in
+the game's object list (`i32`), its talk number (`i32`, 0 for none; kind-24 events carry
+it), flags (`i32`: bit 0 it is in the room now, bit 1 Sora can talk to it), then `f32` x,
+y, z and yaw. 1, or 0 past the last. `npc_name` writes the object's name as the game's
+files have it (e.g. `N_EX690_TT_WOMAN_A_RTN`, up to `cap` bytes) and returns its length;
+`-4` past the last. SDK: `world::npcs() -> Option<Vec<Npc>>` (`name`, `object`, `talk`,
+`here`, `talks`, `position`, `yaw`).
+
+#### `chest_count() -> i32`, `chest_state(index, out) -> i32` — 1.14
+The room's treasure chests. 28 bytes: the chest's object number (`i32`), the item it
+holds (`i32`, the game's item number, 0 when the game lists none), its state (`i32`: 0
+closed, 1 opening, 2 opened; a chest opened in an earlier visit reads 2), then `f32` x, y,
+z and yaw. 1, or 0 past the last. Kind-21 events say when Sora opens one. SDK:
+`world::chests() -> Option<Vec<Chest>>` (`object`, `item: Option<u16>`, `state:
+ChestState`, `position`, `yaw`).
+
+#### `prize_count() -> i32`, `prize_state(index, out) -> i32` — 1.14
+The prizes lying in the room: orbs not yet flying into the one who gathers them, and
+item boxes. 20 bytes: the kind (`i32`), the item (`i32`, for kind 100, else 0), then
+`f32` x, y, z. The kinds: 0 small HP, 1 big HP, 2 big munny, 3 medium munny, 4 small
+munny, 5 small MP, 6 big MP, 7 small Drive, 8 big Drive, 100 an item's box. 1, or 0 past
+the last. The order changes as prizes are taken: read the whole list each tick you need
+it. SDK: `world::prizes() -> Option<Vec<Prize>>` (`kind: PrizeKind`, `position`).
+
+Placing or taking away a person or a chest is not offered: the room's script, the story's
+flags and the save's chest bits each hold a part of them, and no one call keeps the three
+in step. Prize orbs can be dropped (`prize_drop`, Spawn).
 
 ---
 
@@ -1230,9 +1465,9 @@ my-mod.kh2mod
   logo.png
   assets/
     images/     pictures (.png, .dds)
-    sounds/     sounds (.wav, .ogg)
-    models/     models
-    fonts/      fonts
+    sounds/     sounds and music (.wav, .ogg)
+    models/     models (.glb, .gltf; the game's .mdlx with its .mset) - 1.14
+    fonts/      fonts (.ttf, .otf) - 1.14
     data/       anything else the mod reads (text, tables, levels)
   files/        replacements of the game's own files
   create/       recipes for made content
@@ -1258,6 +1493,19 @@ ZIP. Shift+R starts the mod again when one of its assets changed.
 Why use them instead of `include_bytes!`: the module stays small and quick to compile, a
 picture or sound can be swapped without building, and `texture_asset` and `sound_asset`
 decode the file in the game without a copy through the mod's memory.
+
+What the game makes of each kind, and what one mod may have of it:
+
+| Kind | Function | Limits |
+| --- | --- | --- |
+| Picture | `texture_asset` (`hud`) | 64 textures, 2048 a side |
+| Sound, music | `sound_asset`, then `sound_play` or `music_play` (`sound`) | 64 clips, 32 MiB of samples |
+| Model (1.14) | `model_asset` (`models`) | 8 models, 16 MiB a file, a glTF 200,000 triangles |
+| Font (1.14) | `font_asset` (`hud`) | 4 fonts, 8 MiB a file |
+| Anything | `asset_read` | the mod's own memory |
+
+These live in the game's memory, not the mod's: they do not count against `memory_mb`,
+which is why each has a fixed limit of its own.
 
 #### `asset_count() -> i32`
 How many files the mod has under `assets/`. SDK: `assets::count()`.
@@ -1466,6 +1714,67 @@ SDK: `model::show(name, &matrix)`, `model::bounds(name) -> Result<Option<(min, m
 model::LOOP | model::LIT)` (1.3), `model::motion_length(name, motion) -> Result<Option<u32>>`
 (1.3), `model::pose(name, &matrix, &bones, model::LIT)` (1.6).
 
+#### The mod's own models — 1.14
+
+A mod draws models it brings in its `assets/` folder with the calls it draws the game's
+with. Two kinds are read, told by the file name's ending:
+
+- **`.glb`** (or a `.gltf` with everything inside it, no second file): read as made
+  content's models are. It is drawn as it is, in its own pictures and colours, one glTF
+  unit 100 of the game's (a metre is a metre), with the area's fog and without the area's
+  light. At most 200,000 triangles. It does not move by itself: its animations and its
+  skin are not played, and `model_asset_play` and `model_asset_pose` draw it as
+  `model_asset_show` does. Move it with the matrix.
+- **`.mdlx`**, the game's own model format, as mod makers' tools write it: drawn as the
+  game's models are, with `LIT` and with a pose. A `.mset` of the same name beside it
+  (`models/robot.mdlx`, `models/robot.mset`) gives its motions, by slot.
+
+A mod's models share the 4 model draws a tick with the game's models it shows.
+
+#### `model_asset(path_ptr, len) -> i32` — 1.14
+One of the mod's own models, by its path from below `assets/` (`models/statue.glb`), up
+to 16 MiB (and 16 MiB for an `.mdlx`'s `.mset`), up to 8 a mod. Returns the model's number
+(from 1); the same path again gives the same number. The file is read on a worker thread,
+so the model appears a few frames after it is first shown. `-1` a name that does not end
+in `.glb`, `.gltf` or `.mdlx`, or a bad path; `-4` a file the mod does not have; `-3` past
+8 models or over 16 MiB; `-5` when the file cannot be read. A file that turns out not to
+be a readable model still gets a number: `model_asset_bounds` then says `-4` and the log
+says why. It can be called on any screen; the model is read once a field runs.
+
+#### `model_asset_bounds(id, out) -> i32` — 1.14
+`model_bounds` for one of the mod's models: 6 × `f32` at `out`, its smallest and largest
+corner as `model_asset_show` with the identity draws it. 1; 0 while it is being read;
+`-4` when the file is not a model the game can read; `-1` a number `model_asset` did not
+give.
+
+#### `model_asset_show(id, matrix_ptr, flags) -> i32` — 1.14
+#### `model_asset_play(id, matrix_ptr, motion, time: f32, flags) -> i32` — 1.14
+#### `model_asset_pose(id, matrix_ptr, bones_ptr, count, flags) -> i32` — 1.14
+#### `model_asset_motion_ticks(id, motion) -> i32` — 1.14
+`model_show`, `model_play`, `model_pose` and `model_motion_length` for one of the mod's
+models, with the same matrices, flags (1 loops, 2 lit), limits and answers; `motion` is a
+slot of the `.mset` beside an `.mdlx`. `-1` also for a number `model_asset` did not give.
+
+#### `model_texture(name_ptr, name_len, place, texture) -> i32` — 1.14
+#### `model_asset_texture(id, place, texture) -> i32` — 1.14
+Puts one of the mod's textures (`texture_create`, `texture_load`, `texture_asset`) on a
+model the mod is showing: one of the game's by its name, or one of the mod's own by its
+number. Every copy of that model **this mod draws** shows the texture in place of the
+model's own texture number `place`: 0 is the first texture the model's parts use, 1 the
+next, in the model's order (0..63; a part with no texture of its own has no place, and a
+place the model does not have changes nothing). It stays until taken off with `texture`
+0; deleting the texture, turning the mod off or reloading it takes it off too, and the
+model's own texture comes back. Nothing else changes: not another mod's copy, and not the
+game's own copies of that model (to change those, replace the model's file in `files/`).
+The texture is drawn with the model's own texture coordinates, so a picture laid out like
+the one it replaces fits. 0; `-1` a bad name or number, a place outside 0..63 or a texture
+the mod does not have; `-3` past 32 textures on models.
+
+SDK: `model::Asset::load("models/statue.glb") -> Result<Asset>`, then `asset.show(&matrix,
+flags)`, `asset.play(&matrix, motion, time, flags)`, `asset.pose(&matrix, &bones, flags)`,
+`asset.bounds()`, `asset.motion_length(motion)`, `asset.texture(place, Some(texture))`;
+`model::texture(name, place, Some(texture))` for one of the game's.
+
 #### `mesh_create(vertices, vertex_count, indices, index_count, width, height, rgba) -> i32` — 1.2
 A mesh of the mod's own: `vertex_count` vertices of 36 bytes each (position x, y, z,
 normal x, y, z, texture u, v as 8 × `f32`, then the colour as a `u32` 0xRRGGBBAA),
@@ -1665,6 +1974,16 @@ written to the log (`mod_enemy`, with whether it was done: an enemy gone between
 and its turn is left). They can break a fight the game scripted (a boss sent out of its
 arena, a mission's enemy defeated early): the mission still counts what happened.
 
+#### `prize_drop(kind, x, y, z: f32) -> i32` — 1.14
+Drops one prize orb at a place of the room, as a defeated enemy drops them: it pops up,
+falls, lies a while and flies to Sora (or a party member) who comes near, and gives what
+the game's own orb of that kind gives. `kind` 0 to 8 as `prize_state` lists them (orbs
+only: an item's box is not dropped; give an item with `item_set`). 0; `-1` another kind
+or a number that is not finite; `-2` while the field does not run or the room has no area
+of the game; `-3` past 32 a tick. With 256 orbs lying in the room no more are added (the
+call still answers 0). Each is written to the log (`mod_prize`). A room started with no
+battle part keeps no prizes: nothing is dropped there. SDK: `spawn::drop_prize(PrizeKind::BigHp, at)`.
+
 SDK: `spawn::kinds() -> Vec<String>`, `spawn::enemy(kind, at, yaw)`,
 `spawn::dummy(kind, at, yaw)` (1.8), `spawn::set_hp(id, hp)`, `spawn::move_to(id, at)`,
 `spawn::remove(id)` (1.13).
@@ -1744,9 +2063,25 @@ of its HP). 0; `-1` no such member; `-2` while the field does not run.
 Sora calls the member by name: his call motion and the line, as in a party change. 0;
 `-1` no such member; `-2` while the field does not run.
 
+#### `party_stats(index, out) -> i32` — 1.14
+A member's battle numbers, by its index in `party_member`'s list: 3 × `i32` at `out`,
+Strength, Magic and Defense as the game counts its blows with them (its level and what it
+wears counted in). 1; `-1` an index past the last member; `-2` off the field. Its HP and
+MP are in `party_member`. A member's level is not given: the rewrite keeps it only in
+the save's record, not on the member in the field.
+
+#### `party_set_hp(character, hp) -> i32`, `party_set_mp(character, mp) -> i32` — 1.14
+Sets a member's HP (kept to 1 up to its maximum) or MP (0 up to its maximum), by its
+character number as `party_member` gives it. A member that is down stays down (its KO
+runs its own time; `party_out` with 0 brings one back), and HP cannot be set to 0: a
+mod does not knock a member out. 0; `-1` no such member in the party; `-2` while the
+field does not run; they count among the party's 16 changes a tick. Unlike the rest of
+`party`, they do not need `party_manage`. Written to the log (`party_mod_op`).
+
 The changes together: at most 16 a tick (`-3` past that).
 
-SDK: `party::manage(on)`, `party::members() -> Option<Vec<Member>>`, `party::row()`,
+SDK: `party::stats(index) -> Option<MemberStats>`, `party::set_hp(character, hp)`,
+`party::set_mp(character, mp)` (1.14), `party::manage(on)`, `party::members() -> Option<Vec<Member>>`, `party::row()`,
 `party::place(kind)`, `party::place_friends()`, `party::object_character(object)`,
 `party::join(object)`, `party::remove(character)`, `party::out(character, out)`,
 `party::call(character)`, `party::kind_of(character)`, `party::MAX`, `party::kind`.
@@ -1885,6 +2220,18 @@ the match itself: its rounds, its clock and who won (from HP: this Sora's from
 `player_hp`, the others' from what their games send). The game event `Hit` comes for each
 blow this Sora takes, its attacker `-33`.
 
+#### `players_version() -> i32` — 1.14
+One number for the format of every block of bytes this group hands out for another game
+(`player_state`, `enemies_state`, `duel_hits`): `player_state`'s format × 65536 +
+`enemies_state`'s × 256 + `duel_hits`'s (this build: 6, 4 and 1, so `0x060401`). Two
+games can exchange those bytes only when their numbers are equal: send it in the mod's
+first packet and refuse a game whose number differs, saying so on the HUD, instead of
+handing `other_show` bytes of another layout (which it refuses with `-1`, one call at a
+time). The number changes only when a layout does; a game update that leaves the layouts
+alone keeps it. `-2` before the game has set it (never, once a mod runs). It says
+nothing about the mod's own packets: version those yourself.
+SDK: `players::version() -> Option<u32>`.
+
 SDK: `duel::start(slots, Rules { damage, magic, hit_cap, defender_wins })` (`slots` a list
 of slot numbers, which it turns into `mask`), `duel::stop()`,
 `duel::hits(slot)`, `duel::take(slot, &bytes)`, `duel::tally(slot) -> (Tally, bool)`,
@@ -1917,6 +2264,10 @@ off the field), applied after the mod's tick in the order asked, and written to 
 | `drive_gauge_fill(part, level) -> i32` | 1.13. The gauge's fill: `level` full bars (0 to its bars) and `part` of the next one (0..99). A full gauge shows its part as 100 whatever `part` says. `-1` out of range |
 | `player_stats(out, cap) -> i32` | 1.13. Writes up to `cap` × `i32`: level, EXP gathered in all (−1 in a room that keeps none), Strength, Magic, Defense, AP, HP maximum, MP maximum, Drive form (0 none, 1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final, 6 Antiform), with his equipment and abilities counted in, as the camp's Status page shows them. A room started with no battle part (a test room config with no `enemy` section) keeps none of the battle numbers: Strength, Magic, Defense and the HP maximum read 0 there and EXP reads −1. Returns how many there are (9; a later version may add more at the end), `-2` off the field |
 | `equipment(kind, out, cap) -> i32` | 1.13. Writes up to `cap` × `i32`, the item numbers Sora wears, one per slot (0 an empty slot): `kind` 0 his Keyblade (one), 1 armor, 2 accessories, 3 the battle items in his item slots. Returns how many slots, `-1` another kind, `-2` off the field. Read only: equipping is the camp menu's |
+| `magic_level(magic) -> i32` | 1.14. A spell's level: 0 not learned, 1 to 3 (Fire, Fira, Firaga). `magic` 0 Fire, 1 Blizzard, 2 Thunder, 3 Cure, 4 Magnet, 5 Reflect (kind-19 events' numbers). `-1` another number, `-2` off the field |
+| `magic_level_set(magic, level) -> i32` | 1.14. Sets it (0 to 3; 0 takes the spell away), as the debug menu's Magic page does: the Magic menu, the shortcuts and the cast follow at once. 0, `-1` out of range, `-2` off the field, `-3` past the group's 256 changes a tick |
+| `form_state(form, out) -> i32` | 1.14. A Drive form's own level: 3 × `i32` at `out`, its level (1 up), its EXP as the game keeps it, and 1 when Sora has the form, 0 when not. `form` 1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final, 6 Antiform (the game gives it no levels: it reads level 1). Returns 1, `-1` another form, `-2` off the field. Read only |
+| `summon_state(out) -> i32` | 1.14. The summons' level, which they share (1 up), and its EXP: 2 × `i32`. Returns 1, `-2` off the field. Read only |
 | `story_flag(flag) -> i32` | 1 set, 0 not, `-2` without an area |
 | `story_flag_set(flag, on) -> i32` | sets a story flag (its script runs, as when the game sets it) or clears it (nothing runs) |
 
@@ -1928,10 +2279,15 @@ SDK: `save::munny()`, `save::set_munny(n)`, `save::item_count(id)`, `save::set_i
 n)`, `save::ability_slots()`, `save::set_ability_slot(i, v)`, `save::EQUIPPED`,
 `save::drive_gauge()`, `save::set_drive_gauge(level, max)`, `save::story_flag(f)`,
 `save::set_story_flag(f, on)`, and from 1.13 `save::fill_drive_gauge(part, level)`,
-`save::stats() -> Option<Stats>`, `save::equipment(Worn::Armor) -> Option<Vec<u16>>`.
+`save::stats() -> Option<Stats>`, `save::equipment(Worn::Armor) -> Option<Vec<u16>>`, and
+from 1.14 `save::magic_level(Magic::Fire) -> Option<u8>`, `save::set_magic_level(magic,
+level)`, `save::form(form) -> Option<FormState>` (`level`, `exp`, `owned`),
+`save::summon_level() -> Option<(u8, i32)>`.
 
-Not read by any function yet: the level of each spell, the Drive forms' own levels and
-the party members' numbers.
+A Drive form's level and the summons' level can be read but not set: a level carries what
+the game gave with it (a form's movement ability and its growth, the gauge's length), and
+no one call of the rewrite sets a level with all of that. The party members' numbers are
+in Party (`party_stats`).
 
 ---
 
@@ -1989,7 +2345,7 @@ Counts, each for one mod unless said:
 | Log lines | 200 in 60 ticks, 1000 characters each | left out, with one note |
 | Events waiting | 256 | the oldest are dropped |
 | Bindings | 64 | `-3` |
-| HUD | 20,000 vertices and 200 texts (500 characters each) a tick | `-3` |
+| HUD | 20,000 vertices and 200 texts (500 characters each, all the text functions together) a tick; 256 of the game's icons and 256 clip rectangles a tick (1.14) | `-3` |
 | Textures | 64 (a side over 2048 is `-1`) | `-3` |
 | Sound clips | 256 and 64 M samples (a file over 64 MiB for `sound_load` is `-1`) | `-3` |
 | Stream | one second queued (48,000 frames) | `stream_push` takes what fits |
@@ -2007,6 +2363,9 @@ Counts, each for one mod unless said:
 | `effect_play` (1.13) | 16 a tick | `-3` |
 | `pad_rumble` (1.13) | 4 a tick, 600 ticks each | `-3`; `-1` |
 | `text_typed` (1.13) | 64 characters a tick | the rest of that tick's typing is lost |
+| `prize_drop` (1.14) | 32 a tick; 256 orbs lying in the room | `-3`; left out |
+| Voices following (`sound_follow`, 1.14) | 32 a mod | the oldest stops following |
+| Touches (1.14) | 16 fingers | the rest are not listed |
 | One of the mod's own files (`assets/`, 1.13) | 64 MiB, and no more than the mod's memory limit; a path of 260 bytes | `asset_read` returns `-3`; `-1` |
 | A picture file (`texture_load`, `texture_asset`, 1.13) | 16 MiB and 2048 a side | `-3` (`-1` from `texture_load` for a `len` over 16 MiB) |
 | One cache or needs call | 64 MiB | `-1` |
@@ -2027,38 +2386,34 @@ version (the marks on this page say what has come so far):
 - **Other programs, files and the clock.** No program is run, no file is read or written
   outside the mod's cache, the files chosen for its `needs` and its own `assets/` folder
   (read only, 1.13), and there is no wall clock (time is ticks).
-- **A model or a font of the mod's own, loaded by the game.** `assets/models/` and
-  `assets/fonts/` are places to keep them, and the mod can read their bytes
-  (`asset_read`), but no function makes a drawn model or a HUD font of such a file: a mod
-  builds a mesh itself (`mesh_create`) or draws its own letters as a texture. A made item,
-  character or enemy takes a model file through its `create/` recipe instead.
 - **Sora made to act.** A mod poses him (`player_set_pose`, with the game's own motions
   from `model_motion_bones`, 1.12), moves him and sets his HP and MP, but cannot start one
   of the game's own actions: an attack with its hit windows, a spell, an item, a Drive
   form, a reaction command.
-- **Other things in the room.** Objects other than enemies cannot be brought in, and party
+- **Other things in the room.** Of the game's own objects a mod brings in enemies and
+  prize orbs (`spawn`); people and chests are read only (`world`, 1.14), and party
   members' actions and AI are the game's (`party`, 1.4, decides who stands in the field).
-- **Models from the mod.** No model files: a mod builds its meshes in code, or decodes a
-  file it carries or `needs`, and hands `mesh_create` the triangles. A shown game model
-  plays one motion (`model_play`) or the pose the mod gives (`model_pose`, 1.6), so a mod
-  blends two motions itself from `model_motion_bones`. No shadows under a mod's meshes and
-  models, and a shown model's textures cannot be changed. (Hanging one on a bone: the SDK's
-  `player::bone_world`, 1.13.)
-- **More of the HUD.** No clipping rectangle (the HUD is drawn in one pass with no
-  scissor), and `hud_text` draws the system's fonts, not the game's own (the game's font
-  is a sprite sheet with its own letter codes, as the settings pages use it).
+- **More of the models.** A shown model plays one motion (`model_play`,
+  `model_asset_play`) or the pose the mod gives, so a mod blends two motions itself from
+  `model_motion_bones`. No shadows under a mod's meshes and models. (Hanging one on a
+  bone: the SDK's `player::bone_world`, 1.13.)
+- **More of the HUD.** Clip rectangles do not nest (one at a time, `hud_clip`, 1.14); the
+  game's font and icons are drawn in the field only; the command menu's own pictures have
+  no numbers a mod can name.
 - **More of the input.** `bind` has no rebinding screen; a key option on a settings page
   (1.3) is the key a player can change.
 - **More of the sound.** Formats other than .wav and .ogg (a mod decodes those itself and
-  hands `sound_create` or `stream_push` the samples), the game's music (it cannot be
-  stopped, changed or read), and a placed sound (`sound_play_at`, 1.13) that follows
-  something after it has started.
-- **More of the game's state.** Each spell's level, the Drive forms' levels, the party
-  members' numbers, and an event for a save being made.
+  hands `sound_create` or `stream_push` the samples); the game's music cannot be read
+  (it can be held and replaced, 1.14).
+- **More of the game's state.** Setting a Drive form's level or the summons' level, a
+  party member's level, placing or removing the room's people and chests.
 - **Menus and saves.** No menu or camp page of the mod's own beyond its settings pages
-  (`settings`) and its command in the Party row (`deck_party`, 1.10); no free-text option
-  on a settings page; save files themselves are out of reach (the progress in them is
-  `save`).
+  (`settings`) and its command in the Party row (`deck_party`, 1.10); save files
+  themselves are out of reach (the progress in them is `save`).
+- **A free-text option on a settings page.** Every setting is a whole number from the
+  file it is kept in to the camp page that changes it, the camp menu has no screen to type
+  on, and a player on a pad or a phone could not fill one in. A mod that wants text takes
+  it itself (`text_typed`, 1.13, in a box it draws) and keeps it in its cache folder.
 - **Off the field.** Models, meshes and control work in the field only, and nothing of a
   mod is drawn or played in cutscenes, the ending, the Gummi Ship and the launcher (the
   title screen and the world map draw a mod's HUD and play its sound).
@@ -2355,6 +2710,81 @@ there. For something the mod writes and keeps, use the cache.
 For generated audio, push about 800 stereo frames a tick with `sound::stream_push`, and
 keep `sound::stream_queued()` between one and three ticks' worth.
 
+### Your own music (`sound`, `"api": "1.14"`)
+
+```rust
+use kh2mod::sound::{Sound, music};
+// in init: assets/sounds/theme.ogg, 30 s at 44,100 Hz, going round from second 2 to its end
+let (theme, _) = Sound::from_asset("sounds/theme.ogg", Some((88_200, 1_323_000)))
+    .map_err(|e| format!("theme.ogg: {e}"))?;
+
+// when the mod's part of the game starts: the field's music out, the mod's in
+let _ = music::hold_game(true, 30);
+let _ = music::play(theme, 1.0, 30);
+
+// when it ends: the mod's out, the field's back from where it waited
+let _ = music::stop(30);
+let _ = music::hold_game(false, 60);
+```
+
+The loop's two numbers are frames; its end must not be past the clip's last frame (the
+length `from_asset` returns), or the clip plays once and stops.
+
+`music::play_game(track, gain, fade)` plays one of the game's own tracks instead (the
+number in its `bgm/music<NNN>` file name), read from the player's install. The game gives
+the field's music back by itself when the mod is turned off. A long track is kept decoded
+in memory (it counts against the mod's 32 MiB of samples): keep music mono or at 22,050 Hz
+when it is long.
+
+### Your own font (`hud`, `"api": "1.14"`)
+
+```rust
+use kh2mod::hud::Font;
+// in init: assets/fonts/title.ttf
+let title = Font::from_asset("fonts/title.ttf").map_err(|e| format!("title.ttf: {e}"))?;
+
+// each tick: centred at the top, sized to fit 600 units
+let text = "ROUND ONE";
+let mut size = 64.;
+if let Some(s) = title.text_size(size, text) {
+    size *= (600. / s.width).min(1.);
+}
+title.text(640., 40., size, Color::WHITE, 0.5, text);
+```
+
+Ship only fonts whose licence lets you (many free fonts do; the fonts on your PC mostly
+do not).
+
+### The game's own font, icons and a scrolling list (`hud`, `"api": "1.14"`)
+
+The game's font and icons are read from the player's game, so they work only in a field
+(`Err(Unavailable)` elsewhere), and your mod ships none of them.
+
+```rust
+use kh2mod::hud::{self, Button};
+
+// A button prompt: the picture of Triangle for the pad in use, then a line.
+let _ = hud::icon(hud::button_icon(Button::Triangle), 40., 600., 28., Color::WHITE);
+let _ = hud::game_text(74., 602., 18., Color::WHITE, 0., "Open the shop");
+
+// A list taller than its box: draw every row, let the clip cut them.
+let (x, y, w, h) = (900., 200., 300., 240.);
+hud::rect(x, y, w, h, Color(0, 0, 0, 170));
+let _ = hud::clip(x, y, w, h);
+for (i, item) in self.stock.iter().enumerate() {
+    let row = y + 4. + i as f32 * 26. - self.scroll;
+    if let Some(icon) = names::icon(*item) {
+        let _ = hud::icon(icon, x + 6., row, 24., Color::WHITE);
+    }
+    let name = names::item(*item).unwrap_or_default();
+    let _ = hud::game_text(x + 36., row, 18., Color::WHITE, 0., &name);
+}
+hud::clip_clear();
+```
+
+`hud::game_text_size(18., "...")` gives a line's width for centring it or fitting it to a
+box.
+
 ### Read a file the player owns (`needs`, `cache`)
 
 `mod.json`:
@@ -2427,6 +2857,35 @@ The first `show` reads the model, so it appears a few frames later.
 `model::bounds(name)` gives its size once read (to sit it on the floor, or to scale
 it). `player::weapon_model()` names the Keyblade in his hand, to draw a copy of it
 elsewhere (with `control::hide_weapon(true)` to hide the one in his hand).
+
+### A model of your own (`models`, `"api": "1.14"`)
+
+```rust
+use kh2mod::model;
+// in init: assets/models/statue.glb, exported from Blender as one .glb
+let statue = model::Asset::load("models/statue.glb").map_err(|e| format!("statue.glb: {e}"))?;
+
+// each tick it should be seen: three metres in front of where Sora started
+let _ = statue.show(&model::place(self.spot, 0., 1.0), 0);
+```
+
+A `.glb` is drawn as it is, a metre a metre; scale it with the last number of `place`. It
+does not animate: move it with the matrix, or bring a model in the game's own format
+(`.mdlx`, with a `.mset` beside it for motions) and use `statue.play(&m, 0, t, model::LOOP)`.
+`statue.bounds()` gives its size once it is read.
+
+To put a picture of the mod's on a model it shows (one of its own, or one of the game's):
+
+```rust
+let (paint, _) = hud::Texture::from_asset("images/board_paint.png").map_err(|e| format!("{e}"))?;
+// the skateboard this mod draws, its first texture replaced
+let _ = model::texture("F_TT010", 0, Some(paint));
+// later: its own texture back
+let _ = model::texture("F_TT010", 0, None);
+```
+
+Only the copies this mod draws change. The picture is drawn with the model's own texture
+coordinates, so lay it out like the texture it replaces.
 
 ### A mesh of your own (`models`)
 
@@ -2574,6 +3033,109 @@ for slot in save::ability_slots().unwrap_or_default() {
 
 A change is taken only while the field runs; in a menu it returns `Err`, so try again a
 later tick.
+
+### Spells, Drive forms and the party's numbers (`save`, `party`, `"api": "1.14"`)
+
+```rust
+use kh2mod::save::{self, Magic};
+use kh2mod::party;
+
+// Teach Fire if Sora has none, and raise Cure one level (3 is the top).
+if save::magic_level(Magic::Fire) == Some(0) {
+    let _ = save::set_magic_level(Magic::Fire, 1);
+}
+if let Some(cure) = save::magic_level(Magic::Cure) {
+    let _ = save::set_magic_level(Magic::Cure, (cure + 1).min(3));
+}
+
+// Valor Form is form 1: its own level, and whether Sora has it.
+if let Some(valor) = save::form(1) {
+    kh2mod::info!("Valor level {}, owned {}", valor.level, valor.owned);
+}
+
+// Heal every member that stands to half its HP at least.
+for (i, m) in party::members().unwrap_or_default().into_iter().enumerate() {
+    if !m.down && m.hp < m.max_hp / 2 {
+        let _ = party::set_hp(m.character, m.max_hp / 2);
+    }
+    if let Some(s) = party::stats(i) {
+        kh2mod::info!("member {}: Strength {}, Defense {}", m.character, s.strength, s.defense);
+    }
+}
+```
+
+A Drive form's level and the summons' level (`save::summon_level()`) are read only. A
+member that is down stays down: `party::out(character, false)` brings one back.
+
+### The room's people, chests and prizes (`world`, `spawn`, `"api": "1.14"`)
+
+```rust
+use kh2mod::world::{self, ChestState, PrizeKind};
+use kh2mod::spawn;
+
+// How many chests of this room are still closed, for a mod's own HUD line.
+let closed = world::chests()
+    .unwrap_or_default()
+    .iter()
+    .filter(|c| c.state == ChestState::Closed)
+    .count();
+
+// The nearest person Sora can talk to.
+let nearest = world::npcs().unwrap_or_default().into_iter().filter(|n| n.talks).min_by(|a, b| {
+    let d = |n: &world::Npc| (n.position[0] - at[0]).powi(2) + (n.position[2] - at[2]).powi(2);
+    d(a).total_cmp(&d(b))
+});
+
+// A reward: three big HP orbs above a place.
+for _ in 0..3 {
+    let _ = spawn::drop_prize(PrizeKind::BigHp, [at[0], at[1] + 60., at[2]]);
+}
+```
+
+`Event::TalkStarted { talk, .. }` says when Sora begins a talk; `talk` is the same number
+`Npc::talk` holds. In the test room's arena (no area of the game) the three lists are
+`None`.
+
+### A sound that follows something (`sound`, `enemies`, `"api": "1.14"`)
+
+```rust
+use kh2mod::sound::Follow;
+
+// A hum on an enemy for as long as it lives.
+if let Some(voice) = self.hum.play_at(0.8, 1.0, enemy.position) {
+    let _ = voice.follow(0.8, Follow::Enemy(enemy.id));
+    self.hums.push((enemy.id, voice));
+}
+// ... on Event::EnemyDefeated { enemy: defeated }: stop that voice
+self.hums.retain(|(id, voice)| {
+    if *id == defeated {
+        voice.stop();
+    }
+    *id != defeated
+});
+
+// A sound on a model the mod itself moves: place it each tick.
+let _ = self.engine_voice.move_to(1.0, self.car_position);
+```
+
+A clip is as long as its samples: for a sound that lasts, give `sound_create` a clip that
+loops well and start it again when it ends, or use the stream.
+
+### Touch (`input`, `"api": "1.14"`)
+
+```rust
+use kh2mod::input::{self, TouchPhase};
+
+for t in input::touches() {
+    // A button the mod draws at (40, 600), 120 by 80, in the HUD's coordinates.
+    let inside = (40.0..160.0).contains(&t.x) && (600.0..680.0).contains(&t.y);
+    if inside && t.phase == TouchPhase::Began {
+        self.pressed = true;
+    }
+}
+```
+
+The game's own touch controls get the same fingers: keep a mod's buttons clear of them.
 
 ### Who stands beside Sora (`party`)
 
@@ -2942,22 +3504,22 @@ for WebAssembly (clang) to build at all.
 
 | Message | Fix |
 | --- | --- |
-| `"api" must say which host API the mod was made for (this game has 1.13; write "api": "1.13").` | `mod.json` has no `"api"`. Add it: the minor version of the newest function the mod uses (`1` for a mod that uses only 1.0's). The numbers in these messages are the game's own host API. |
-| `"api" is ...; it must be a host API version like "1.13" or 1.` | `"api"` is not a version. Write `1` or text such as `"1.12"`. |
-| `"api" 0.N is not a host API version (this game has 1.13).` | There is no version 0. |
+| `"api" must say which host API the mod was made for (this game has 1.14; write "api": "1.14").` | `mod.json` has no `"api"`. Add it: the minor version of the newest function the mod uses (`1` for a mod that uses only 1.0's). The numbers in these messages are the game's own host API. |
+| `"api" is ...; it must be a host API version like "1.14" or 1.` | `"api"` is not a version. Write `1` or text such as `"1.12"`. |
+| `"api" 0.N is not a host API version (this game has 1.14).` | There is no version 0. |
 | `"api" is best written as text, "1.1" (a number like 1.10 reads as 1.1).` | A warning: write `"1.10"` in quotes. |
-| `This mod needs a newer Kingdom Hearts II Re:Written: it was made for host API 2.0, and this build has 1.13. Update the game.` | The mod is for a newer major version than the game's. |
+| `This mod needs a newer Kingdom Hearts II Re:Written: it was made for host API 2.0, and this build has 1.14. Update the game.` | The mod is for a newer major version than the game's. |
 | `This mod was made for host API 1.N, which this build no longer has (it has 2.M). Ask its author for a version built with the newer SDK.` | The mod is for an older major version than the game's (none exists yet: every game so far has major version 1). Rebuild it with the current SDK. |
 | `Its code was built with the SDK for host API 2.0. ...` | The same two, found in the module itself (`kh2_api`, which `export_mod!` adds) instead of `mod.json`. |
-| `It was made for host API 1.20, newer than this game's 1.13: it runs while every function it uses is here (updating the game is best).` | A warning, not a refusal. |
+| `It was made for host API 1.20, newer than this game's 1.14: it runs while every function it uses is here (updating the game is best).` | A warning, not a refusal. |
 | `Its code "mod.wasm" is not in the mod.` | The file named by `"code"` is missing; `pack.ps1` copies it. |
 | `"code" must name the mod's .wasm file.` | `"code"` is empty or not text. |
 | `Its code is not valid WebAssembly: ...` | The file is not a module (a wrong file, or cut short). |
 | `It imports "wasi_snapshot_preview1...."` / `"env...."` | Built for the wrong target, or a crate wants the OS. Build for `wasm32-unknown-unknown` (the kit does); drop crates that need files, threads or the clock. |
 | `... it called "__wbindgen_placeholder__...." (wasm-bindgen)` | A crate that links wasm-bindgen (Bevy does on wasm32) called into JavaScript. Such imports are accepted so these crates load, but they only trap: keep the code path that calls them out of the mod. |
 | `It uses "camera_set_look" of the "camera" group, which its mod.json "permissions" does not list.` | Add the group to `"permissions"`. |
-| `It uses the host function "x" (and 2 more: y, z), which this game's host API 1.13 does not have. The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the name is misspelt.` | A function from a newer SDK than the game, or a typo in your own bindings. Every missing function is named at once. |
-| `It uses the host function "x" as <its arguments and result>, but this game's host API 1.13 has it as <the game's>. Rebuild the mod with the SDK for host API 1.13.` | Your own `extern` declaration of a host function has other arguments or another result than the game's. |
+| `It uses the host function "x" (and 2 more: y, z), which this game's host API 1.14 does not have. The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the name is misspelt.` | A function from a newer SDK than the game, or a typo in your own bindings. Every missing function is named at once. |
+| `It uses the host function "x" as <its arguments and result>, but this game's host API 1.14 has it as <the game's>. Rebuild the mod with the SDK for host API 1.14.` | Your own `extern` declaration of a host function has other arguments or another result than the game's. |
 | `It has "settings" pages, so its "permissions" must list "settings".` | Add the group. |
 | `It has a "title_entry", whose menu takes the title's input, so its "permissions" must list "input".` | Add the group. |
 | `"permissions" has "x", which is not a group of this game; it was left out.` | A warning: a typo, or a group of a newer game. |
@@ -3003,8 +3565,9 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ### The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13, listens for every event that came with it, and
-reads a picture, a sound and a text from its own `assets/` folder. Each function gets one
+every function that came with host API 1.13 and 1.14, listens for every event that came
+with them, and reads a picture, two sounds, a text, a model and a font from its own
+`assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
 
 ```text
@@ -3025,13 +3588,26 @@ cd modding
 
 Put `examples\api-tour\out\api-tour.kh2mod` in the mods folder, turn it on, and play:
 walk into a room with enemies, lock on, cast a spell, use an item, open a chest, talk to
-someone, take a Drive form, gain a level. While it runs it changes one enemy's HP by one
+someone, take a Drive form, gain a level, open the menu, save. While it runs it changes one enemy's HP by one
 and its place a little, brings one Shadow in and takes it out again, and adds a little to
-the Drive gauge: it is a test, not a mod to keep on. Its assets come from
-`make_assets.py` (a ring, a tone and a line of text, made from numbers).
+the Drive gauge: it is a test, not a mod to keep on. For the 1.14 checks it draws a blue
+gem (its own `.glb`) turning on Sora's right and the game's skateboard on his left, puts
+its ring picture on both for a few seconds, writes a line in its own font at the panel's
+top right, and for about six seconds holds the field's music and plays its own hum, then
+one of the game's tracks, then gives the field's music back. A box at the bottom of the
+screen shows a line in the game's own font running through it, a Potion's icon, four
+buttons as an Xbox pad, a PlayStation pad and any other pad show them, and a red bar, all
+cut to the box by a clip rectangle. For the game state checks it lowers Fire one level
+(or raises it) and puts it back, takes one HP from a party member, drops a big HP orb
+and a munny orb ahead of Sora, and plays a hum that follows an enemy for two seconds; it
+lists the room's people and chests in the log (walk a town for people, a room with
+chests for those). Open the camp menu, save, and talk to someone for events 23 to 25.
+The panel hides itself for
+two seconds, so the models can be seen. Its assets come from `make_assets.py` (a
+ring, a tone, a hum, a line of text, a gem and a dot font, all made from numbers).
 
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13 functions and of `assets/`.
+1.13 and 1.14 functions and of `assets/`.
 
 ### Scripted runs (for the game's own developers)
 
@@ -3259,25 +3835,25 @@ which can also be written by hand.
 | Group | Functions |
 | --- | --- |
 | (always, "core") | `api_version`, `log`, `tick_count`, `field_state`, `screen` (1.3), `event_next`, `random_seed`, `tick_budget`, and the game's item names: `item_name`, `item_find`, `item_kind` (1.3); `api_minor`, `game_version` and the mod's own files under `assets/`, read only (1.13) |
-| `input` | keys, mouse buttons, motion, pointer and wheel, pad buttons and sticks, named bindings; `title_release` (1.5); each gamepad on its own, rumble and typed text (1.13) |
+| `input` | keys, mouse buttons, motion, pointer and wheel, pad buttons and sticks, named bindings; `title_release` (1.5); each gamepad on its own, rumble and typed text (1.13); the fingers on a touch screen (1.14) |
 | `player` | read Sora's position, facing, speed, HP, MP, action, bones, level, the Keyblade in his hand |
 | `control` | lock Sora's control, block game buttons, hide his weapon, set his position, facing and bone pose, set HP and MP; the mod's own command in the deck's Party row (`deck_party`, 1.10) |
 | `camera` | read and override the camera |
-| `hud` | textures, textured quads and triangles, text, hiding the game's HUD; a text's size before it is drawn, and a texture of a picture file (1.13) |
-| `sound` | sound clips, sound files (1.3), a streamed output, the game's own sounds by name (1.3) and by id, and Sora's voice lines (1.12); a clip played at a place in the room (1.13) |
-| `world` | the area's id and name, its collision triangles and ray casts; a world's number by its name (`world_find`, 1.8) |
+| `hud` | textures, textured quads and triangles, text, hiding the game's HUD; a text's size before it is drawn, and a texture of a picture file (1.13); the mod's own fonts, the game's font and icons, a clip rectangle (1.14) |
+| `sound` | sound clips, sound files (1.3), a streamed output, the game's own sounds by name (1.3) and by id, and Sora's voice lines (1.12); a clip played at a place in the room (1.13); music of its own or the game's in place of the field's, a playing sound moved or following Sora, an enemy or a party member (1.14) |
+| `world` | the area's id and name, its collision triangles and ray casts; a world's number by its name (`world_find`, 1.8); the room's people, chests and prizes, read only (1.14) |
 | `enemies` | the room's enemies: position, HP, name; each one's motion and state, and the lock-on target (1.13) |
 | `needs` | read the files the player chose |
 | `cache` | the mod's private cache folder |
 | `attack` | attack spheres that strike enemies as Sora's own hits (one hit per key) |
-| `models` | draw the game's own `obj/` models in the field, read their bounds, play their motions (1.3), pose them (1.6) and read a motion's bones (1.12); make and draw meshes of the mod's own (1.2); play one of the game's system effects at a place (1.13) |
+| `models` | draw the game's own `obj/` models in the field, read their bounds, play their motions (1.3), pose them (1.6) and read a motion's bones (1.12); make and draw meshes of the mod's own (1.2); play one of the game's system effects at a place (1.13); show the mod's own model files and put its textures on a model (1.14) |
 | `settings` | read the values of its own settings pages (`mod.json` `"settings"`), which the player changes in the camp menu's Abilities screen (1.1); set one of them itself (1.13) |
-| `save` | read and change the game's progress: munny, items, ability slots, the Drive gauge and story flags (1.3); read Sora's numbers and what he wears, fill the Drive gauge (1.13). The Mods screen warns about it |
-| `spawn` | bring the game's own enemies into the room, as fighters or as practice dummies (1.3, 1.8); set an enemy's HP, move it, take out one a mod brought (1.13) |
-| `party` | read the party beside Sora and decide who stands in the field (1.4) |
+| `save` | read and change the game's progress: munny, items, ability slots, the Drive gauge and story flags (1.3); read Sora's numbers and what he wears, fill the Drive gauge (1.13); read each spell's level, the Drive forms' and the summons' levels, set a spell's level (1.14). The Mods screen warns about it |
+| `spawn` | bring the game's own enemies into the room, as fighters or as practice dummies (1.3, 1.8); set an enemy's HP, move it, take out one a mod brought (1.13); drop prize orbs (1.14) |
+| `party` | read the party beside Sora and decide who stands in the field (1.4); read a member's Strength, Magic and Defense, set its HP and MP (1.14) |
 | `net` | UDP packets to and from games on the player's own network only; never the internet (1.6). The Mods screen warns about it |
 | `session` | start from the title, travel to an area or the world map, lock the debug menu, read the entrance the field came in by (1.6, 1.7) |
-| `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7), and duel them (1.9) |
+| `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7), and duel them (1.9); one version number for the bytes games exchange (`players_version`, 1.14) |
 
 The Mods screen shows each listed group in words ("It may read the keyboard and
 controller, ..."). A few functions sit in a group their name does not suggest, and stay
@@ -3479,7 +4055,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/`, `assets/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.13** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.14** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -3535,7 +4111,7 @@ Nothing has to move into it. `mod.json` and the `create/` recipes name a mod's o
 by their path from the top of the mod, so a file kept elsewhere (`models/sword.glb`,
 `logo.png`) goes on working, and one kept under `assets/` is named with that in front
 (`assets/models/sword.glb`). Only a code mod that reads its assets through the host API
-needs a newer game: it asks for `"api": "1.13"`.
+needs a newer game: it asks for `"api": "1.14"`.
 [mod.schema.json](mod.schema.json) lists every key.
 
 #### Keys the game keeps but does not use
@@ -3593,7 +4169,22 @@ of a Sora's side strikes the others too and a restarted duel counts from 0; 1.12
 `model_motion_ticks` and `model_motion_bones` (a model's motion by name, a slot or one of
 its event motions, as bones for `player_set_pose` and `other_pose`), `sound_game_id` and
 `sound_voice` (a game sound by id, one of Sora's battle voice lines); 1.13's additions
-are marked "1.13" in [api-reference.md](api-reference.md)). A mod says the version it was
+are marked "1.13" in [api-reference.md](api-reference.md); 1.14 added the mod's own
+models (`model_asset` and its draws: a `.glb`, or the game's `.mdlx` with its `.mset`),
+its own fonts (`font_asset`, `hud_text_font`, `hud_text_font_size`), a texture of the
+mod's on a model it shows (`model_texture`, `model_asset_texture`), music
+(`music_play`, `music_play_game`, `music_stop`, `music_pause`, `game_music_hold`), and
+on the HUD the game's own font (`hud_game_text`, `hud_game_text_size`), its icons
+(`hud_icon`, `hud_pad_icon`, `hud_pad_kind`, `item_icon`) and a clip rectangle
+(`hud_clip`, `hud_clip_clear`), and of the game's state each spell's level and its
+setter, the Drive forms' and the summons' levels (`magic_level`, `magic_level_set`,
+`form_state`, `summon_state`), a party member's numbers, HP and MP (`party_stats`,
+`party_set_hp`, `party_set_mp`), the room's people, chests and prizes (`npc_count`,
+`npc_state`, `npc_name`, `chest_count`, `chest_state`, `prize_count`, `prize_state`), a
+dropped prize orb (`prize_drop`), a playing sound moved or following something
+(`sound_move`, `sound_follow`), the fingers on a touch screen (`touch_count`,
+`touch_state`), one version number for the bytes games exchange (`players_version`), and
+events 23 to 25 (a save made, a talk begun, a menu up or away)). A mod says the version it was
 made for in `mod.json`:
 
 ```json
@@ -3605,7 +4196,7 @@ made for in `mod.json`:
 [API reference](api-reference.md) marks each function, event and `mod.json` key added
 after 1.0 with its version, and `kh2mod::API` is the newest the SDK knows. `1` is right
 only for a mod that uses nothing newer than 1.0 (the template and the `hud-counter` and `stamina`
-examples are such mods; `api-tour` says `"1.13"`). Naming too low a version does not stop a mod on this game, since the game runs
+examples are such mods; `api-tour` says `"1.14"`). Naming too low a version does not stop a mod on this game, since the game runs
 any mod whose functions it has, but:
 
 - `mod_compat_check` (below) warns, naming each function newer than the `"api"` written;
@@ -3630,7 +4221,7 @@ not run, and the Mods screen says why:
 
 - a function it uses that the game lacks (below).
 - made for a newer major version: *"This mod needs a newer Kingdom Hearts II
-  Re:Written: it was made for host API 2.0, and this build has 1.13. Update the game."*
+  Re:Written: it was made for host API 2.0, and this build has 1.14. Update the game."*
   (the last number is the game's own)
 - made for an older major version: the mod must be rebuilt with the newer SDK.
 
@@ -3640,7 +4231,7 @@ warning, as other unknown keys are.
 Before a module is started, every import is checked:
 
 - a function the game does not have is named: *"It uses the host function
-  "some_new_function" (and 2 more: ...), which this game's host API 1.13 does not have.
+  "some_new_function" (and 2 more: ...), which this game's host API 1.14 does not have.
   The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the
   name is misspelt."* This is never a WebAssembly link error.
 - a function imported with other arguments or results than the game's is named, with both
@@ -4258,9 +4849,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 13;
+pub const API_MINOR: u32 = 14;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.13";
+pub const API: &str = "1.14";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -4556,6 +5147,24 @@ pub mod events {
         ReactionUsed {
             command: u16,
         },
+        /// The player saved the game from the save screen (host API 1.14):
+        /// how many saves this session has made.
+        SaveMade {
+            count: u32,
+        },
+        /// A talk with a person of the room began (host API 1.14): the
+        /// numbers are [`Event::TalkEnded`]'s.
+        TalkStarted {
+            talk: i32,
+            world: u8,
+            area: u8,
+        },
+        /// A menu came up over the field or went away (host API 1.14): the
+        /// one up now and the one before.
+        Menu {
+            now: Menu,
+            before: Menu,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -4680,6 +5289,18 @@ pub mod events {
                 object: bb as u32,
             },
             22 => Event::ReactionUsed { command: a as u16 },
+            23 => Event::SaveMade {
+                count: a.max(0) as u32,
+            },
+            24 => Event::TalkStarted {
+                talk: a,
+                world: (bb >> 8) as u8,
+                area: bb as u8,
+            },
+            25 => Event::Menu {
+                now: Menu::of(a),
+                before: Menu::of(bb),
+            },
             _ => Event::Other {
                 kind,
                 a,
@@ -4688,6 +5309,43 @@ pub mod events {
                 xyzw: [f(16), f(20), f(24), f(28)],
             },
         })
+    }
+
+    /// A menu over the field ([`Event::Menu`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Menu {
+        None,
+        /// The camp menu (Items, Abilities, Status, ...).
+        Camp,
+        /// The save and load screen.
+        Files,
+        Shop,
+        Journal,
+        /// One of the worlds' own screens.
+        World,
+        /// The Game Settings overlay.
+        Settings,
+        /// The debug menu.
+        Debug,
+        /// Another screen that holds the field (a tutorial, a mission's
+        /// choice, the game over screen), or one a newer game has.
+        Other,
+    }
+
+    impl Menu {
+        fn of(n: i32) -> Menu {
+            match n {
+                0 => Menu::None,
+                1 => Menu::Camp,
+                2 => Menu::Files,
+                3 => Menu::Shop,
+                4 => Menu::Journal,
+                5 => Menu::World,
+                6 => Menu::Settings,
+                7 => Menu::Debug,
+                _ => Menu::Other,
+            }
+        }
     }
 
     /// Every event waiting, oldest first.
@@ -4871,6 +5529,54 @@ pub mod input {
         let n = unsafe { crate::sys::text_typed(b.as_mut_ptr(), b.len() as i32) };
         let n = n.clamp(0, b.len() as i32) as usize;
         String::from_utf8_lossy(&b[..n]).into_owned()
+    }
+
+    /// A finger on the screen ([`touches`], host API 1.14).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Touch {
+        /// The same number while the finger stays down.
+        pub id: u32,
+        pub phase: TouchPhase,
+        /// Where, on the HUD's canvas ([`crate::hud::canvas`]).
+        pub x: f32,
+        pub y: f32,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum TouchPhase {
+        /// It came down this tick.
+        Began,
+        Held,
+        /// It went up this tick (its last place).
+        Ended,
+    }
+
+    /// The fingers on the screen this tick, up to 16 (host API 1.14): a
+    /// touch screen's, so a phone's or a tablet's; empty on a PC without
+    /// one. The game's own touch controls read the same fingers.
+    pub fn touches() -> Vec<Touch> {
+        let n = crate::sys::touch_count().max(0);
+        (0..n)
+            .filter_map(|i| {
+                let mut b = [0u8; 16];
+                // SAFETY: 16 writable bytes.
+                if unsafe { crate::sys::touch_state(i, b.as_mut_ptr()) } != 1 {
+                    return None;
+                }
+                let int = |k: usize| i32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+                let f = |k: usize| f32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+                Some(Touch {
+                    id: int(0) as u32,
+                    phase: match int(4) {
+                        1 => TouchPhase::Began,
+                        3 => TouchPhase::Ended,
+                        _ => TouchPhase::Held,
+                    },
+                    x: f(8),
+                    y: f(12),
+                })
+            })
+            .collect()
     }
 
     /// A named action on a key and/or a button (up to 64).
@@ -5464,6 +6170,226 @@ pub mod hud {
         })
     }
 
+    /// One of the mod's own fonts ([`Font::from_asset`], host API 1.14).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Font(i32);
+
+    impl Font {
+        /// A font file of the mod's `assets/` folder (`"fonts/title.ttf"`:
+        /// a `.ttf` or `.otf`, up to 8 MiB; up to 4 a mod). Asking for the
+        /// same path again gives the same font. `Err(Missing)` for a file
+        /// the mod does not have, `Err(Argument)` for one that is not a
+        /// font the game can read, `Err(Limit)` past the limits.
+        pub fn from_asset(path: &str) -> Result<Font, crate::Error> {
+            // SAFETY: a valid UTF-8 slice.
+            let id = unsafe { crate::sys::font_asset(path.as_ptr(), path.len() as i32) };
+            if id > 0 {
+                Ok(Font(id))
+            } else {
+                Err(crate::Error::of(id as i64))
+            }
+        }
+
+        /// Draws `text` in this font, as [`text_with`] does in the game's
+        /// faces: `align` 0 puts it right of x, 0.5 centres it, 1 left of
+        /// x. A character the font lacks is not drawn.
+        pub fn text(self, x: f32, y: f32, size: f32, color: Color, align: f32, text: &str) {
+            // SAFETY: a valid UTF-8 slice.
+            unsafe {
+                crate::sys::hud_text_font(
+                    self.0,
+                    x,
+                    y,
+                    size,
+                    color.packed() as i32,
+                    align,
+                    text.as_ptr(),
+                    text.len() as i32,
+                )
+            };
+        }
+
+        /// How much room `text` takes drawn by [`Font::text`] at `size`.
+        /// `None` for a size outside 1 to 400.
+        pub fn text_size(self, size: f32, text: &str) -> Option<TextSize> {
+            let mut out = [0f32; 3];
+            // SAFETY: a valid UTF-8 slice; three writable floats.
+            let r = unsafe {
+                crate::sys::hud_text_font_size(
+                    self.0,
+                    size,
+                    text.as_ptr(),
+                    text.len() as i32,
+                    out.as_mut_ptr(),
+                )
+            };
+            (r == 1).then_some(TextSize {
+                width: out[0],
+                height: out[1],
+                ascent: out[2],
+            })
+        }
+    }
+
+    /// Draws `text` in the game's own font, the one its menus and windows
+    /// use (host API 1.14): `y` is the line's top, `align` 0 puts the text
+    /// right of x, 0.5 centres it, 1 left of x. The font is read from the
+    /// player's game, so it has the letters the game's language has; any
+    /// other letter is a space. `Err(Unavailable)` where the font is not
+    /// loaded (outside a field), `Err(Limit)` past 200 texts a tick.
+    pub fn game_text(
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Color,
+        align: f32,
+        text: &str,
+    ) -> Result<(), crate::Error> {
+        // SAFETY: a valid UTF-8 slice.
+        let r = unsafe {
+            crate::sys::hud_game_text(
+                x,
+                y,
+                size,
+                color.packed() as i32,
+                align,
+                text.as_ptr(),
+                text.len() as i32,
+            )
+        };
+        if r == 0 {
+            Ok(())
+        } else {
+            Err(crate::Error::of(r as i64))
+        }
+    }
+
+    /// How much room `text` takes drawn by [`game_text`] at `size` (host
+    /// API 1.14). `None` outside a field or for a size outside 1 to 400.
+    pub fn game_text_size(size: f32, text: &str) -> Option<TextSize> {
+        let mut out = [0f32; 3];
+        // SAFETY: a valid UTF-8 slice; three writable floats.
+        let r = unsafe {
+            crate::sys::hud_game_text_size(size, text.as_ptr(), text.len() as i32, out.as_mut_ptr())
+        };
+        (r == 1).then_some(TextSize {
+            width: out[0],
+            height: out[1],
+            ascent: out[2],
+        })
+    }
+
+    /// The game's own icons by number ([`icon`]): the ones its menus put
+    /// before an item's name. [`crate::names::icon`] gives an item's own,
+    /// [`button_icon`] a button's.
+    pub mod icons {
+        pub const CONSUMABLE: u8 = 0;
+        pub const MENU_ITEM: u8 = 1;
+        pub const DOCUMENT: u8 = 2;
+        pub const ABILITY: u8 = 3;
+        pub const KEYBLADE: u8 = 4;
+        pub const STAFF: u8 = 5;
+        pub const SHIELD: u8 = 6;
+        pub const ARMOR: u8 = 7;
+        pub const MAGIC: u8 = 8;
+        pub const MATERIAL: u8 = 9;
+        pub const EXCLAMATION: u8 = 10;
+        pub const QUESTION: u8 = 11;
+        pub const ACCESSORY: u8 = 17;
+        pub const PARTY: u8 = 19;
+        pub const FORM: u8 = 25;
+        pub const SUMMON: u8 = 29;
+    }
+
+    /// Draws one of the game's own icons (host API 1.14) as a square of
+    /// `size` with its top left at x, y, tinted by `color` (white draws it
+    /// as the game does). The pictures come from the player's game.
+    /// `Err(Unavailable)` outside a field, `Err(Limit)` past 256 a tick.
+    pub fn icon(icon: u8, x: f32, y: f32, size: f32, color: Color) -> Result<(), crate::Error> {
+        let r = crate::sys::hud_icon(icon as i32, x, y, size, color.packed() as i32);
+        if r == 0 {
+            Ok(())
+        } else {
+            Err(crate::Error::of(r as i64))
+        }
+    }
+
+    /// The game's buttons, by their PlayStation names as its texts have
+    /// them ([`button_icon`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[repr(i32)]
+    pub enum Button {
+        Circle = 0,
+        Cross = 1,
+        Square = 2,
+        Triangle = 3,
+        L1 = 4,
+        R1 = 5,
+        L2 = 6,
+        R2 = 7,
+        Select = 8,
+        Start = 9,
+        DPad = 10,
+    }
+
+    /// Whose button pictures the game shows now (host API 1.14).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[repr(i32)]
+    pub enum PadKind {
+        /// The keyboard or mouse was used last: the game shows key names.
+        Keyboard = 0,
+        Xbox = 1,
+        PlayStation = 2,
+        /// Another pad: plain numbered buttons.
+        Generic = 3,
+    }
+
+    /// The pad whose pictures the game shows now ([`PadKind`]).
+    pub fn pad_kind() -> PadKind {
+        match crate::sys::hud_pad_kind() {
+            1 => PadKind::Xbox,
+            2 => PadKind::PlayStation,
+            3 => PadKind::Generic,
+            _ => PadKind::Keyboard,
+        }
+    }
+
+    /// The icon of `button` as a pad of `kind` shows it, for [`icon`].
+    /// `None` for [`PadKind::Keyboard`]: a key has no picture.
+    pub fn pad_icon(button: Button, kind: PadKind) -> Option<u8> {
+        let n = crate::sys::hud_pad_icon(button as i32, kind as i32);
+        (n >= 0).then_some(n as u8)
+    }
+
+    /// The icon of `button` for the pad in use; an Xbox pad's while the
+    /// keyboard is.
+    pub fn button_icon(button: Button) -> u8 {
+        let kind = match pad_kind() {
+            PadKind::Keyboard => PadKind::Xbox,
+            kind => kind,
+        };
+        pad_icon(button, kind).unwrap_or(0)
+    }
+
+    /// Cuts everything this mod draws after it, to the end of the tick or
+    /// the next [`clip`] or [`clip_clear`], to a rectangle of the canvas
+    /// (host API 1.14): a scrolling list draws its rows and lets the
+    /// rectangle cut the ones that stick out. Triangles, text and icons
+    /// are all cut. `Err(Limit)` past 256 a tick.
+    pub fn clip(x: f32, y: f32, width: f32, height: f32) -> Result<(), crate::Error> {
+        let r = crate::sys::hud_clip(x, y, width, height);
+        if r == 0 {
+            Ok(())
+        } else {
+            Err(crate::Error::of(r as i64))
+        }
+    }
+
+    /// Ends [`clip`]: what is drawn next is drawn whole.
+    pub fn clip_clear() {
+        crate::sys::hud_clip_clear();
+    }
+
     /// Parts of the game's HUD for [`hide`].
     /// The command menu (Attack, Magic, Items, Drive) and its submenus.
     pub const COMMAND_MENU: u32 = 1;
@@ -5580,9 +6506,54 @@ pub mod sound {
         }
     }
 
+    /// What a voice follows ([`Voice::follow`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Follow {
+        Sora,
+        /// An enemy by its id ([`crate::enemies::Enemy::id`]).
+        Enemy(u32),
+        /// A party member by its place in [`crate::party::members`].
+        Member(usize),
+    }
+
     impl Voice {
         pub fn stop(self) {
             crate::sys::sound_stop(self.0)
+        }
+
+        /// From now on the voice is heard from where `target` is, tick by
+        /// tick, as [`Sound::play_at`] places it once (host API 1.14).
+        /// `gain` is its loudness up close. It follows until the voice is
+        /// stopped, the target is gone (it plays on from its last place),
+        /// or [`Voice::unfollow`]. Up to 32 voices of a mod follow at a
+        /// time; one more takes the oldest's place. `Err(Missing)` for a
+        /// target that is not there, `Err(Unavailable)` off the field.
+        pub fn follow(self, gain: f32, target: Follow) -> Result<(), crate::Error> {
+            let (kind, id) = match target {
+                Follow::Sora => (1, 0),
+                Follow::Enemy(id) => (2, id as i32),
+                Follow::Member(i) => (3, i as i32),
+            };
+            match crate::sys::sound_follow(self.0, gain, kind, id) {
+                0 => Ok(()),
+                e => Err(crate::Error::of(e as i64)),
+            }
+        }
+
+        /// Ends [`Voice::follow`]: the voice stays where it is heard now.
+        pub fn unfollow(self) {
+            crate::sys::sound_follow(self.0, 1., 0, 0);
+        }
+
+        /// Moves the playing voice to `at` (field units), heard from there
+        /// as [`Sound::play_at`] would place it (host API 1.14): call it
+        /// each tick for a sound on something the mod itself moves (its
+        /// own model). `Err(Unavailable)` off the field.
+        pub fn move_to(self, gain: f32, at: crate::Vec3) -> Result<(), crate::Error> {
+            match crate::sys::sound_move(self.0, gain, at[0], at[1], at[2]) {
+                0 => Ok(()),
+                e => Err(crate::Error::of(e as i64)),
+            }
         }
     }
 
@@ -5617,6 +6588,68 @@ pub mod sound {
     pub fn voice(kind: u8, line: u8, gain: f32, pitch: f32, pan: f32) -> Option<Voice> {
         let v = crate::sys::sound_voice(i32::from(kind), i32::from(line), gain, pitch, pan);
         (v > 0).then_some(Voice(v))
+    }
+
+    /// Music of the mod's own (host API 1.14): one voice a mod, on the
+    /// game's music volume (the Music slider), apart from the 32 voices of
+    /// [`Sound::play`]. It can be started on any screen but does not carry
+    /// over between the field and the screens outside it (start it again
+    /// there), and it stops when the mod is turned off or reloaded or the
+    /// mods stop.
+    pub mod music {
+        use super::Sound;
+        use crate::Error;
+
+        fn done(r: i32) -> Result<(), Error> {
+            if r < 0 {
+                Err(Error::of(r as i64))
+            } else {
+                Ok(())
+            }
+        }
+
+        /// Plays `sound` as the mod's music in place of what it played
+        /// before, faded in over `fade` ticks (0 to 600; 60 a second). A
+        /// clip made with loop points ([`Sound::from_asset`]) goes round
+        /// them; one without plays once. `gain` 0 to 4, 1 as recorded.
+        pub fn play(sound: Sound, gain: f32, fade: u32) -> Result<(), Error> {
+            done(crate::sys::music_play(sound.0, gain, fade as i32))
+        }
+
+        /// Plays one of the game's own music tracks as the mod's music:
+        /// `track` is the number in the game's `bgm/music<NNN>` file names
+        /// (0 to 999), read from the player's install while the game runs.
+        /// It starts a moment later (the track is read on a worker
+        /// thread); a number the game has no track for plays nothing and
+        /// the log says so. Only while a field runs (`Err(None)` else).
+        pub fn play_game(track: u32, gain: f32, fade: u32) -> Result<(), Error> {
+            done(crate::sys::music_play_game(
+                i32::try_from(track).unwrap_or(-1),
+                gain,
+                fade as i32,
+            ))
+        }
+
+        /// Fades the mod's music out over `fade` ticks and ends it.
+        pub fn stop(fade: u32) -> Result<(), Error> {
+            done(crate::sys::music_stop(fade as i32))
+        }
+
+        /// Stops the mod's music where it is (`true`) or lets it go on
+        /// from there (`false`).
+        pub fn pause(on: bool) {
+            crate::sys::music_pause(i32::from(on))
+        }
+
+        /// Holds the field's own music silent (`true`: both its field and
+        /// battle track fade out over `fade` ticks and wait where they
+        /// were) or gives it back (`false`: it fades in from there). Held
+        /// until given back; the game gives it back itself when the mod is
+        /// turned off, traps or the mods stop. The field's music only: a
+        /// cutscene's or a menu's own is not held.
+        pub fn hold_game(hold: bool, fade: u32) -> Result<(), Error> {
+            done(crate::sys::game_music_hold(i32::from(hold), fade as i32))
+        }
     }
 
     /// The names [`play_game`] takes, in the game's order.
@@ -5715,6 +6748,186 @@ pub mod world {
             normal: [o[3], o[4], o[5]],
             t: o[6],
         })
+    }
+
+    /// One of the room's people ([`npcs`], host API 1.14).
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Npc {
+        /// Its model's name (`"N_HB550_BTL"`).
+        pub name: String,
+        /// Its object number in the game's object table.
+        pub object: u32,
+        /// Its talk's number (0: it has none), as
+        /// [`crate::events::Event::TalkEnded`] gives it.
+        pub talk: u16,
+        /// In the room now (a person a zone brings is away until then).
+        pub here: bool,
+        /// It is here and has a talk.
+        pub talks: bool,
+        pub position: Vec3,
+        pub yaw: f32,
+    }
+
+    /// The room's people, in the room's order (host API 1.14). None off
+    /// the field. Read-only: the game's scripts place and move them.
+    pub fn npcs() -> Option<Vec<Npc>> {
+        let n = crate::sys::npc_count();
+        if n < 0 {
+            return None;
+        }
+        let mut out = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let mut b = [0u8; 28];
+            // SAFETY: 28 writable bytes.
+            if unsafe { crate::sys::npc_state(i, b.as_mut_ptr()) } != 1 {
+                break;
+            }
+            let int = |k: usize| i32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            let f = |k: usize| f32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            let mut name = [0u8; 64];
+            // SAFETY: a writable buffer of its length.
+            let len = unsafe { crate::sys::npc_name(i, name.as_mut_ptr(), name.len() as i32) };
+            let len = len.clamp(0, name.len() as i32) as usize;
+            out.push(Npc {
+                name: String::from_utf8_lossy(&name[..len]).into_owned(),
+                object: int(0) as u32,
+                talk: int(4) as u16,
+                here: int(8) & 1 != 0,
+                talks: int(8) & 2 != 0,
+                position: [f(12), f(16), f(20)],
+                yaw: f(24),
+            });
+        }
+        Some(out)
+    }
+
+    /// One of the room's chests ([`chests`], host API 1.14).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Chest {
+        pub object: u32,
+        /// The item inside ([`crate::names::item`] names it); None when
+        /// the game has no row for the chest.
+        pub item: Option<u16>,
+        pub state: ChestState,
+        pub position: Vec3,
+        pub yaw: f32,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum ChestState {
+        Closed,
+        Opening,
+        Opened,
+    }
+
+    /// The room's chests (host API 1.14). None off the field. Read-only.
+    pub fn chests() -> Option<Vec<Chest>> {
+        let n = crate::sys::chest_count();
+        if n < 0 {
+            return None;
+        }
+        let mut out = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let mut b = [0u8; 28];
+            // SAFETY: 28 writable bytes.
+            if unsafe { crate::sys::chest_state(i, b.as_mut_ptr()) } != 1 {
+                break;
+            }
+            let int = |k: usize| i32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            let f = |k: usize| f32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            out.push(Chest {
+                object: int(0) as u32,
+                item: Some(int(4) as u16).filter(|i| *i != 0),
+                state: match int(8) {
+                    1 => ChestState::Opening,
+                    2 => ChestState::Opened,
+                    _ => ChestState::Closed,
+                },
+                position: [f(12), f(16), f(20)],
+                yaw: f(24),
+            });
+        }
+        Some(out)
+    }
+
+    /// What a prize is ([`prizes`], [`crate::spawn::drop_prize`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum PrizeKind {
+        SmallHp,
+        BigHp,
+        BigMunny,
+        MediumMunny,
+        SmallMunny,
+        SmallMp,
+        BigMp,
+        SmallDrive,
+        BigDrive,
+        /// An item's box: the item's number.
+        Item(u16),
+        /// A kind a newer game has.
+        Other(u8),
+    }
+
+    impl PrizeKind {
+        /// The game's number for an orb; None for a box.
+        pub fn number(self) -> Option<u8> {
+            Some(match self {
+                PrizeKind::SmallHp => 0,
+                PrizeKind::BigHp => 1,
+                PrizeKind::BigMunny => 2,
+                PrizeKind::MediumMunny => 3,
+                PrizeKind::SmallMunny => 4,
+                PrizeKind::SmallMp => 5,
+                PrizeKind::BigMp => 6,
+                PrizeKind::SmallDrive => 7,
+                PrizeKind::BigDrive => 8,
+                PrizeKind::Other(n) => n,
+                PrizeKind::Item(_) => return None,
+            })
+        }
+    }
+
+    /// A prize lying in the room ([`prizes`], host API 1.14).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Prize {
+        pub kind: PrizeKind,
+        pub position: Vec3,
+    }
+
+    /// The prizes lying in the room: the orbs not yet collected and the
+    /// item boxes (host API 1.14). None off the field.
+    pub fn prizes() -> Option<Vec<Prize>> {
+        let n = crate::sys::prize_count();
+        if n < 0 {
+            return None;
+        }
+        let mut out = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let mut b = [0u8; 20];
+            // SAFETY: 20 writable bytes.
+            if unsafe { crate::sys::prize_state(i, b.as_mut_ptr()) } != 1 {
+                break;
+            }
+            let int = |k: usize| i32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            let f = |k: usize| f32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            out.push(Prize {
+                kind: match int(0) {
+                    0 => PrizeKind::SmallHp,
+                    1 => PrizeKind::BigHp,
+                    2 => PrizeKind::BigMunny,
+                    3 => PrizeKind::MediumMunny,
+                    4 => PrizeKind::SmallMunny,
+                    5 => PrizeKind::SmallMp,
+                    6 => PrizeKind::BigMp,
+                    7 => PrizeKind::SmallDrive,
+                    8 => PrizeKind::BigDrive,
+                    100 => PrizeKind::Item(int(4) as u16),
+                    n => PrizeKind::Other(n as u8),
+                },
+                position: [f(8), f(12), f(16)],
+            });
+        }
+        Some(out)
     }
 }
 
@@ -6507,6 +7720,149 @@ pub mod model {
             1.,
         ]
     }
+
+    fn done(r: i32) -> Result<(), Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Puts one of the mod's textures ([`crate::hud::Texture`]) on a model
+    /// of the game's the mod is showing (host API 1.14): every copy of
+    /// `name` this mod draws shows `texture` in place of the model's own
+    /// texture number `place` (0 is the first its parts use, in the
+    /// model's order; up to 64). It stays until taken off with `None`;
+    /// deleting the texture or turning the mod off takes it off too. No
+    /// other model changes, and not the game's own copies of that model.
+    /// Up to 32 a mod.
+    pub fn texture(
+        name: &str,
+        place: u32,
+        texture: Option<crate::hud::Texture>,
+    ) -> Result<(), Error> {
+        // SAFETY: the name's bytes are readable.
+        done(unsafe {
+            crate::sys::model_texture(
+                name.as_ptr(),
+                name.len() as i32,
+                place as i32,
+                texture.map_or(0, |t| t.0),
+            )
+        })
+    }
+
+    /// One of the mod's own models ([`Asset::load`], host API 1.14).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Asset(i32);
+
+    impl Asset {
+        /// A model file of the mod's `assets/` folder
+        /// (`"models/statue.glb"`), up to 16 MiB; up to 8 a mod. Asking
+        /// for the same path again gives the same model. It is read on a
+        /// worker thread, so it appears a few frames later.
+        ///
+        /// `.glb` (or a `.gltf` with everything inside it): drawn as it is
+        /// in its own colours and pictures, one glTF unit 100 of the
+        /// game's (a metre a metre), not lit by the area, at most 200,000
+        /// triangles. It does not move: [`Asset::play`] and
+        /// [`Asset::pose`] draw it as [`Asset::show`] does.
+        ///
+        /// `.mdlx` (the game's own model format, as mod makers' tools
+        /// write it): drawn as the game's models are. A `.mset` of the
+        /// same name beside it gives its motions.
+        ///
+        /// `Err(Missing)` for a file the mod does not have,
+        /// `Err(Argument)` for another kind of file, `Err(Limit)` past the
+        /// limits. A file that turns out not to be a readable model gives
+        /// `Err(Missing)` from [`Asset::bounds`], and the log says why.
+        pub fn load(path: &str) -> Result<Asset, Error> {
+            // SAFETY: a valid UTF-8 slice.
+            let id = unsafe { crate::sys::model_asset(path.as_ptr(), path.len() as i32) };
+            if id > 0 {
+                Ok(Asset(id))
+            } else {
+                Err(Error::of(id as i64))
+            }
+        }
+
+        /// The model's bounds as [`Asset::show`] with the identity draws
+        /// it: `Ok(Some((min, max)))`; `Ok(None)` while it is being read;
+        /// `Err(Missing)` when the file is not a model the game can read.
+        pub fn bounds(self) -> Result<Option<(Vec3, Vec3)>, Error> {
+            let mut o = [0f32; 6];
+            // SAFETY: 6 writable floats.
+            let r = unsafe { crate::sys::model_asset_bounds(self.0, o.as_mut_ptr()) };
+            match r {
+                1 => Ok(Some(([o[0], o[1], o[2]], [o[3], o[4], o[5]]))),
+                0 => Ok(None),
+                e => Err(Error::of(e as i64)),
+            }
+        }
+
+        /// Draws it this tick at `transform`, as [`show`] draws one of the
+        /// game's (they share the 4 draws a tick). `flags`: [`LIT`] (the
+        /// game's format only).
+        pub fn show(self, transform: &Mat4, flags: i32) -> Result<(), Error> {
+            // SAFETY: 16 readable floats.
+            done(unsafe { crate::sys::model_asset_show(self.0, transform.as_ptr(), flags) })
+        }
+
+        /// Draws it this tick in motion `motion` of the `.mset` beside it,
+        /// `time` ticks in, as [`play`] does one of the game's. `flags`:
+        /// [`LOOP`] and/or [`LIT`].
+        pub fn play(
+            self,
+            transform: &Mat4,
+            motion: u32,
+            time: f32,
+            flags: i32,
+        ) -> Result<(), Error> {
+            // SAFETY: 16 readable floats.
+            done(unsafe {
+                crate::sys::model_asset_play(self.0, transform.as_ptr(), motion as i32, time, flags)
+            })
+        }
+
+        /// Draws it this tick in a pose the mod gives, as [`pose`] does one
+        /// of the game's.
+        pub fn pose(self, transform: &Mat4, bones: &[Mat4], flags: i32) -> Result<(), Error> {
+            // SAFETY: 16 readable floats and 16 per bone.
+            done(unsafe {
+                crate::sys::model_asset_pose(
+                    self.0,
+                    transform.as_ptr(),
+                    bones.as_ptr().cast(),
+                    bones.len() as i32,
+                    flags,
+                )
+            })
+        }
+
+        /// How long motion `motion` is, in ticks, as [`motion_length`].
+        pub fn motion_length(self, motion: u32) -> Result<Option<u32>, Error> {
+            match crate::sys::model_asset_motion_ticks(self.0, motion as i32) {
+                0 => Ok(None),
+                n if n > 0 => Ok(Some(n as u32)),
+                e => Err(Error::of(e as i64)),
+            }
+        }
+
+        /// Puts one of the mod's textures on every copy of this model the
+        /// mod draws, as [`texture`] does on one of the game's.
+        pub fn texture(
+            self,
+            place: u32,
+            texture: Option<crate::hud::Texture>,
+        ) -> Result<(), Error> {
+            done(crate::sys::model_asset_texture(
+                self.0,
+                place as i32,
+                texture.map_or(0, |t| t.0),
+            ))
+        }
+    }
 }
 
 /// The mod's settings pages (`mod.json` `"settings"`; needs the
@@ -6623,6 +7979,13 @@ pub mod names {
         (n >= 0).then_some(n as u8)
     }
 
+    /// Item `id`'s icon, the one the menus draw before its name
+    /// ([`crate::hud::icon`], host API 1.14).
+    pub fn icon(id: u16) -> Option<u8> {
+        let n = crate::sys::item_icon(id as i32);
+        (n >= 0).then_some(n as u8)
+    }
+
     /// The ability's name for an ability slot's value (equipped or not).
     pub fn ability(slot_value: u16) -> Option<String> {
         item(slot_value & 0x7fff)
@@ -6719,6 +8082,18 @@ pub mod spawn {
     /// defeat those with [`set_hp`] 0.
     pub fn remove(id: u32) -> Result<(), Error> {
         done(crate::sys::enemy_remove(id as i32))
+    }
+
+    /// Drops one of the game's prize orbs at `at` (field units), as a
+    /// defeated enemy drops it: it hops, falls, and whoever walks into it
+    /// collects it (host API 1.14). Orbs only, not item boxes. Taken
+    /// while the field runs, up to 32 a tick; `Error::Argument` for a box
+    /// or a kind the game does not have.
+    pub fn drop_prize(kind: crate::world::PrizeKind, at: Vec3) -> Result<(), Error> {
+        let Some(kind) = kind.number() else {
+            return Err(Error::Argument);
+        };
+        done(crate::sys::prize_drop(i32::from(kind), at[0], at[1], at[2]))
     }
 }
 
@@ -6855,6 +8230,66 @@ pub mod save {
                 .map(|x| *x as u16)
                 .collect()
         })
+    }
+
+    /// The spells, in the game's order ([`magic_level`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[repr(i32)]
+    pub enum Magic {
+        Fire = 0,
+        Blizzard = 1,
+        Thunder = 2,
+        Cure = 3,
+        Magnet = 4,
+        Reflect = 5,
+    }
+
+    /// A spell's level: 0 not learnt, 1 (Fire), 2 (Fira), 3 (Firaga).
+    /// Host API 1.14. None off the field or in a room with no magic.
+    pub fn magic_level(magic: Magic) -> Option<u8> {
+        let n = crate::sys::magic_level(magic as i32);
+        (n >= 0).then_some(n as u8)
+    }
+
+    /// Sets a spell's level (0 takes the spell away, 3 is the most), as
+    /// the game does when the story gives it: Sora's shortcuts follow.
+    /// Host API 1.14.
+    pub fn set_magic_level(magic: Magic, level: u8) -> Result<(), Error> {
+        done(crate::sys::magic_level_set(magic as i32, i32::from(level)))
+    }
+
+    /// A Drive form's progress ([`form`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct FormState {
+        pub level: u8,
+        /// Its EXP (Antiform's is the game's hidden Antiform counter).
+        pub exp: i32,
+        /// Sora has the form.
+        pub owned: bool,
+    }
+
+    /// A Drive form's level, EXP and whether Sora has it, by the game's
+    /// form number (1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final, 6
+    /// Antiform). Host API 1.14. None off the field or for another
+    /// number. Read-only.
+    pub fn form(form: u8) -> Option<FormState> {
+        let mut v = [0i32; 3];
+        // SAFETY: three writable i32.
+        let r = unsafe { crate::sys::form_state(i32::from(form), v.as_mut_ptr()) };
+        (r == 1).then_some(FormState {
+            level: v[0] as u8,
+            exp: v[1],
+            owned: v[2] != 0,
+        })
+    }
+
+    /// The summons' level (they share one) and EXP. Host API 1.14. None
+    /// off the field. Read-only.
+    pub fn summon_level() -> Option<(u8, i32)> {
+        let mut v = [0i32; 2];
+        // SAFETY: two writable i32.
+        let r = unsafe { crate::sys::summon_state(v.as_mut_ptr()) };
+        (r == 1).then_some((v[0] as u8, v[1]))
     }
 
     /// A story flag (the game's flag number); None without an area.
@@ -7032,6 +8467,40 @@ pub mod party {
     /// Sora calls the member by name: his call motion and line.
     pub fn call(character: u8) -> Result<(), Error> {
         done(crate::sys::party_call(i32::from(character)))
+    }
+
+    /// The numbers a member fights with ([`stats`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct MemberStats {
+        pub strength: i32,
+        pub magic: i32,
+        pub defense: i32,
+    }
+
+    /// The Strength, Magic and Defense of the member at `index` of
+    /// [`members`] (host API 1.14); its HP and MP are in [`Member`]. None
+    /// off the field or past the party.
+    pub fn stats(index: usize) -> Option<MemberStats> {
+        let mut v = [0i32; 3];
+        // SAFETY: three writable i32.
+        let r = unsafe { crate::sys::party_stats(index as i32, v.as_mut_ptr()) };
+        (r == 1).then_some(MemberStats {
+            strength: v[0],
+            magic: v[1],
+            defense: v[2],
+        })
+    }
+
+    /// Sets a member's HP, from 1 to its most (host API 1.14). A member
+    /// that is down stays down (its own timer brings it back), and this
+    /// cannot knock one down.
+    pub fn set_hp(character: u8, hp: i32) -> Result<(), Error> {
+        done(crate::sys::party_set_hp(i32::from(character), hp))
+    }
+
+    /// Sets a member's MP, from 0 to its most (host API 1.14).
+    pub fn set_mp(character: u8, mp: i32) -> Result<(), Error> {
+        done(crate::sys::party_set_mp(i32::from(character), mp))
     }
 }
 
@@ -7227,6 +8696,18 @@ pub mod players {
         } else {
             Ok(())
         }
+    }
+
+    /// The version of the bytes this game gives and takes for other
+    /// players: [`state`], the room's enemies and a duel's hits (host API
+    /// 1.14). Two games can exchange them only when this number is the
+    /// same in both: send it in your first packet and refuse (or warn) on
+    /// a difference, since a game given another version's bytes shows
+    /// nothing for them. It changes only when a newer game changes those
+    /// bytes. None on a game that does not say.
+    pub fn version() -> Option<u32> {
+        let v = crate::sys::players_version();
+        (v > 0).then_some(v as u32)
     }
 
     /// This game's Sora this tick, to send (None off the field).
@@ -7983,6 +9464,123 @@ unsafe extern "C" {
         loop_end: i32,
         info: *mut i32,
     ) -> i32;
+    /// 1.14
+    pub fn model_asset(path: *const u8, len: i32) -> i32;
+    /// 1.14
+    pub fn model_asset_bounds(id: i32, out: *mut f32) -> i32;
+    /// 1.14
+    pub fn model_asset_show(id: i32, matrix: *const f32, flags: i32) -> i32;
+    /// 1.14
+    pub fn model_asset_play(id: i32, matrix: *const f32, slot: i32, time: f32, flags: i32) -> i32;
+    /// 1.14
+    pub fn model_asset_pose(
+        id: i32,
+        matrix: *const f32,
+        bones: *const f32,
+        count: i32,
+        flags: i32,
+    ) -> i32;
+    /// 1.14
+    pub safe fn model_asset_motion_ticks(id: i32, slot: i32) -> i32;
+    /// 1.14
+    pub fn model_texture(name: *const u8, len: i32, index: i32, texture: i32) -> i32;
+    /// 1.14
+    pub safe fn model_asset_texture(id: i32, index: i32, texture: i32) -> i32;
+    /// 1.14
+    pub fn font_asset(path: *const u8, len: i32) -> i32;
+    /// 1.14
+    pub fn hud_text_font(
+        font: i32,
+        x: f32,
+        y: f32,
+        size: f32,
+        rgba: i32,
+        align: f32,
+        text: *const u8,
+        len: i32,
+    ) -> i32;
+    /// 1.14
+    pub fn hud_text_font_size(
+        font: i32,
+        size: f32,
+        text: *const u8,
+        len: i32,
+        out: *mut f32,
+    ) -> i32;
+    /// 1.14
+    pub safe fn music_play(sound: i32, gain: f32, fade: i32) -> i32;
+    /// 1.14
+    pub safe fn music_play_game(track: i32, gain: f32, fade: i32) -> i32;
+    /// 1.14
+    pub safe fn music_stop(fade: i32) -> i32;
+    /// 1.14
+    pub safe fn music_pause(on: i32);
+    /// 1.14
+    pub safe fn game_music_hold(hold: i32, fade: i32) -> i32;
+    /// 1.14
+    pub fn hud_game_text(
+        x: f32,
+        y: f32,
+        size: f32,
+        rgba: i32,
+        align: f32,
+        text: *const u8,
+        len: i32,
+    ) -> i32;
+    /// 1.14
+    pub fn hud_game_text_size(size: f32, text: *const u8, len: i32, out: *mut f32) -> i32;
+    /// 1.14
+    pub safe fn hud_icon(icon: i32, x: f32, y: f32, size: f32, rgba: i32) -> i32;
+    /// 1.14
+    pub safe fn hud_pad_icon(button: i32, kind: i32) -> i32;
+    /// 1.14
+    pub safe fn hud_pad_kind() -> i32;
+    /// 1.14
+    pub safe fn hud_clip(x: f32, y: f32, w: f32, h: f32) -> i32;
+    /// 1.14
+    pub safe fn hud_clip_clear();
+    /// 1.14
+    pub safe fn item_icon(id: i32) -> i32;
+    /// 1.14
+    pub safe fn magic_level(magic: i32) -> i32;
+    /// 1.14
+    pub safe fn magic_level_set(magic: i32, level: i32) -> i32;
+    /// 1.14
+    pub fn form_state(form: i32, out: *mut i32) -> i32;
+    /// 1.14
+    pub fn summon_state(out: *mut i32) -> i32;
+    /// 1.14
+    pub fn party_stats(index: i32, out: *mut i32) -> i32;
+    /// 1.14
+    pub safe fn party_set_hp(character: i32, hp: i32) -> i32;
+    /// 1.14
+    pub safe fn party_set_mp(character: i32, mp: i32) -> i32;
+    /// 1.14
+    pub safe fn npc_count() -> i32;
+    /// 1.14
+    pub fn npc_state(index: i32, out: *mut u8) -> i32;
+    /// 1.14
+    pub fn npc_name(index: i32, out: *mut u8, cap: i32) -> i32;
+    /// 1.14
+    pub safe fn chest_count() -> i32;
+    /// 1.14
+    pub fn chest_state(index: i32, out: *mut u8) -> i32;
+    /// 1.14
+    pub safe fn prize_count() -> i32;
+    /// 1.14
+    pub fn prize_state(index: i32, out: *mut u8) -> i32;
+    /// 1.14
+    pub safe fn prize_drop(kind: i32, x: f32, y: f32, z: f32) -> i32;
+    /// 1.14
+    pub safe fn sound_follow(voice: i32, gain: f32, kind: i32, id: i32) -> i32;
+    /// 1.14
+    pub safe fn sound_move(voice: i32, gain: f32, x: f32, y: f32, z: f32) -> i32;
+    /// 1.14
+    pub safe fn touch_count() -> i32;
+    /// 1.14
+    pub fn touch_state(index: i32, out: *mut u8) -> i32;
+    /// 1.14
+    pub safe fn players_version() -> i32;
 }
 ```
 
@@ -8325,12 +9923,12 @@ export_mod!(Stamina);
   "name": "API Tour",
   "author": "KH2 Re:Written examples",
   "version": "1.0",
-  "description": "Calls every host API 1.13 function and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, and fills the Drive gauge. F8 hides it.",
+  "description": "Calls every function host API 1.13 and 1.14 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. F8 hides it.",
   "code": "mod.wasm",
-  "api": "1.13",
+  "api": "1.14",
   "license": "Apache-2.0",
   "source": "modding/examples/api-tour in the Kingdom Hearts II Re:Written repository",
-  "permissions": ["input", "player", "hud", "sound", "enemies", "spawn", "save", "settings", "models"],
+  "permissions": ["input", "player", "hud", "sound", "enemies", "spawn", "save", "settings", "models", "party", "world", "players"],
   "settings": [
     {
       "id": "tour",
@@ -8347,24 +9945,34 @@ export_mod!(Stamina);
 ## Example api-tour: src/lib.rs
 
 ```rust
-//! API tour: calls every host API 1.13 function and listens for every event
-//! that came with it, and says what each gave, one line a function, on the
+//! API tour: calls every function host API 1.13 and 1.14 added and listens
+//! for every event that came with them, and says what each gave, one line a
+//! function, on the
 //! HUD and in the game's log (`tour: <function>: PASS | FAIL | SEEN | WAIT`).
 //! It is a check of the game, for mod makers and for the game's own tests.
 //!
 //! What it changes while it runs: one enemy's HP (down by one) and place
 //! (a little to the side), one enemy brought in and taken out again, the
-//! Drive gauge (one part of a bar more), and its own setting. F8 hides it.
+//! Drive gauge (one part of a bar more), and its own setting; for a few
+//! seconds the field's music is held and the tour's own plays. F8 hides it.
 //!
-//! Its picture, sound and text are its own, in `assets/`, made by
-//! `make_assets.py`.
+//! Its picture, sounds, text, model and font are its own, in `assets/`,
+//! made by `make_assets.py`.
 //!
 //! Example code mod for Kingdom Hearts II Re:Written (Apache-2.0). Terms for every
 //! code mod: docs/modding/MOD-TERMS.md (open source, always free).
 
-use kh2mod::hud::{Face, Texture};
+use kh2mod::hud::{Button, Face, Font, PadKind, Texture};
 use kh2mod::prelude::*;
-use kh2mod::sound::Sound;
+use kh2mod::save::Magic;
+use kh2mod::sound::{Follow, Sound, music};
+use kh2mod::world::PrizeKind;
+
+/// One of the game's music tracks (`bgm/music<NNN>`), for `music_play_game`.
+const GAME_TRACK: u32 = 52;
+/// One of the game's models, for `model_texture`: Twilight Town's
+/// skateboard.
+const GAME_MODEL: &str = "F_TT010";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Verdict {
@@ -8391,6 +9999,10 @@ enum Later {
     Gone { id: u32 },
     Setting { want: i32, back: i32 },
     Drive { want: (u8, u8) },
+    Magic { want: u8, back: u8 },
+    MemberHp { character: u8, want: i32 },
+    Prizes { before: usize },
+    Stop { voice: kh2mod::sound::Voice },
 }
 
 struct Tour {
@@ -8399,6 +10011,9 @@ struct Tour {
     lines: Vec<Line>,
     ring: Option<(Texture, [u32; 2])>,
     beep: Option<Sound>,
+    hum: Option<Sound>,
+    font: Option<Font>,
+    gem: Option<model::Asset>,
     /// Ticks the field has run.
     field: u64,
     later: Vec<(u64, Later)>,
@@ -8446,6 +10061,40 @@ const NAMES: &[&str] = &[
     "event 20 item used",
     "event 21 chest opened",
     "event 22 reaction used",
+    "font_asset",
+    "hud_text_font_size",
+    "model_asset",
+    "model_asset_bounds",
+    "model_asset_show",
+    "model_asset_texture",
+    "model_texture",
+    "music_play",
+    "music_pause",
+    "music_play_game",
+    "music_stop",
+    "game_music_hold",
+    "hud_game_text",
+    "hud_game_text_size",
+    "hud_icon",
+    "hud_pad_icon",
+    "item_icon",
+    "hud_clip",
+    "magic_level",
+    "magic_level_set",
+    "form_state",
+    "summon_state",
+    "party_stats",
+    "party_set_hp",
+    "npcs",
+    "chests",
+    "prize_drop",
+    "sound_follow",
+    "sound_move",
+    "touches",
+    "players_version",
+    "event 23 save made",
+    "event 24 talk started",
+    "event 25 menu",
 ];
 
 impl Tour {
@@ -8490,11 +10139,18 @@ impl Tour {
         self.judge("game_version", version != (0, 0, 0), format!("{version:?}"));
 
         let count = assets::count();
-        self.judge("asset_count", count == 3, format!("{count} (3 packed)"));
+        self.judge("asset_count", count == 6, format!("{count} (6 packed)"));
         let names = assets::list();
-        let all = ["data/hello.txt", "images/ring.png", "sounds/beep.wav"]
-            .iter()
-            .all(|n| names.iter().any(|m| m.eq_ignore_ascii_case(n)));
+        let all = [
+            "data/hello.txt",
+            "fonts/dots.ttf",
+            "images/ring.png",
+            "models/gem.glb",
+            "sounds/beep.wav",
+            "sounds/hum.wav",
+        ]
+        .iter()
+        .all(|n| names.iter().any(|m| m.eq_ignore_ascii_case(n)));
         self.judge("asset_name", all, format!("{names:?}"));
         let size = assets::size("data/hello.txt");
         self.judge("asset_size", size == Ok(17), format!("{size:?} (17 bytes)"));
@@ -8554,6 +10210,354 @@ impl Tour {
             _ => false,
         };
         self.judge("hud_text_size", fits, format!("{small:?}, longer {wide:?}"));
+        self.assets_1_14();
+    }
+
+    /// Host API 1.14: the mod's own font, model and music, by their paths.
+    fn assets_1_14(&mut self) {
+        let font = Font::from_asset("fonts/dots.ttf");
+        let again = Font::from_asset("fonts/dots.ttf");
+        let other = Font::from_asset("data/hello.txt");
+        self.judge(
+            "font_asset",
+            font.is_ok() && font == again && other == Err(kh2mod::Error::Argument),
+            format!("{font:?}, again {again:?}, a text file {other:?}"),
+        );
+        self.font = font.ok();
+        if let Some(font) = self.font {
+            // Every letter of this font is 0.75 of the size wide.
+            let size = font.text_size(40., "TOUR");
+            self.judge(
+                "hud_text_font_size",
+                size.is_some_and(|s| (s.width - 120.).abs() < 0.5 && s.height > 0.),
+                format!("{size:?} (120 wide)"),
+            );
+        }
+        let gem = model::Asset::load("models/gem.glb");
+        let again = model::Asset::load("models/gem.glb");
+        let other = model::Asset::load("data/hello.txt");
+        let none = model::Asset::load("models/none.glb");
+        self.judge(
+            "model_asset",
+            gem.is_ok()
+                && gem == again
+                && other == Err(kh2mod::Error::Argument)
+                && none == Err(kh2mod::Error::Missing),
+            format!("{gem:?}, again {again:?}, a text file {other:?}, no file {none:?}"),
+        );
+        self.gem = gem.ok();
+        // A second of sound that goes round: the tour's music.
+        self.hum = Sound::from_asset("sounds/hum.wav", Some((0, 22050)))
+            .ok()
+            .map(|(sound, _)| sound);
+    }
+
+    /// Host API 1.14 in the field: the gem turning beside Sora and one of
+    /// the game's models on his other side, each wearing the tour's
+    /// picture for a while; the field's music held while the tour's own
+    /// plays, then one of the game's tracks, then the field's again.
+    fn field_1_14(&mut self, at: Vec3) {
+        let tick = self.field;
+        let ring = self.ring.map(|(texture, _)| texture);
+        if let Some(gem) = self.gem {
+            let turn = tick as f32 * 0.03;
+            let shown = gem.show(&model::place([at[0] + 150., at[1], at[2]], turn, 1.), 0);
+            if self.waiting("model_asset_show") || shown.is_err() {
+                self.judge("model_asset_show", shown.is_ok(), format!("{shown:?}"));
+            }
+            if self.waiting("model_asset_bounds") {
+                match gem.bounds() {
+                    // 0.6 m wide and 0.8 m tall, a metre 100 of the game's.
+                    Ok(Some((lo, hi))) => self.judge(
+                        "model_asset_bounds",
+                        (hi[0] - lo[0] - 60.).abs() < 1. && (hi[1] - lo[1] - 80.).abs() < 1.,
+                        format!("{lo:.0?} to {hi:.0?} (60 wide, 80 tall)"),
+                    ),
+                    Ok(None) => {}
+                    Err(e) => self.judge("model_asset_bounds", false, format!("{e}")),
+                }
+            }
+            if tick == 60 {
+                let put = gem.texture(0, ring);
+                let far = gem.texture(64, ring);
+                self.judge(
+                    "model_asset_texture",
+                    put.is_ok() && far == Err(kh2mod::Error::Argument),
+                    format!("{put:?}, place 64 {far:?}"),
+                );
+            }
+            if tick == 340 {
+                let _ = gem.texture(0, None);
+            }
+        }
+        let _ = model::show(
+            GAME_MODEL,
+            &model::place([at[0] - 150., at[1], at[2]], 0., 1.),
+        );
+        if tick == 60 {
+            let put = model::texture(GAME_MODEL, 0, ring);
+            self.judge("model_texture", put.is_ok(), format!("{put:?}"));
+        }
+        if tick == 340 {
+            let _ = model::texture(GAME_MODEL, 0, None);
+        }
+        match tick {
+            100 => {
+                let held = music::hold_game(true, 30);
+                let played = self.hum.map(|hum| music::play(hum, 0.5, 30));
+                self.judge("music_play", played == Some(Ok(())), format!("{played:?}"));
+                self.note(
+                    "game_music_hold",
+                    if held.is_ok() {
+                        Verdict::Wait
+                    } else {
+                        Verdict::Fail
+                    },
+                    format!("held {held:?}"),
+                );
+            }
+            200 => music::pause(true),
+            230 => {
+                music::pause(false);
+                self.note("music_pause", Verdict::Seen, "held half a second".into());
+            }
+            260 => {
+                let played = music::play_game(GAME_TRACK, 0.8, 30);
+                let far = music::play_game(1000, 1., 0);
+                self.judge(
+                    "music_play_game",
+                    played.is_ok() && far == Err(kh2mod::Error::Argument),
+                    format!("track {GAME_TRACK} {played:?}, track 1000 {far:?}"),
+                );
+            }
+            480 => {
+                let stopped = music::stop(30);
+                let far = music::stop(601);
+                self.judge(
+                    "music_stop",
+                    stopped.is_ok() && far == Err(kh2mod::Error::Argument),
+                    format!("{stopped:?}, a fade of 601 {far:?}"),
+                );
+                let back = music::hold_game(false, 60);
+                self.judge(
+                    "game_music_hold",
+                    back.is_ok(),
+                    format!("given back {back:?}"),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// Host API 1.14 in the field: a box at the bottom of the screen with a
+    /// line in the game's own font running through it, the game's icons
+    /// (an item's, and four buttons as each kind of pad shows them) and a
+    /// red bar, all cut to the box by a clip rectangle.
+    fn game_hud(&mut self) {
+        let first = self.waiting("hud_clip");
+        let (x, y, w, h) = (440., 626., 400., 70.);
+        hud::rect(x - 4., y - 4., w + 8., h + 8., Color(0, 0, 0, 170));
+        let clipped = hud::clip(x, y, w, h);
+        // The line runs right to left through the box.
+        let line = "Kingdom Hearts II in the game's own font";
+        let wide = hud::game_text_size(18., line).map_or(0., |s| s.width);
+        let run = (self.field as f32 * 2.) % (w + wide);
+        let drawn = hud::game_text(x + w - run, y + 4., 18., Color::WHITE, 0., line);
+        // An item's icon, then the buttons of each kind of pad.
+        let potion = names::find("Potion");
+        let item = potion.and_then(names::icon);
+        let mut icon = hud::icon(item.unwrap_or(0), x + 6., y + 36., 28., Color::WHITE);
+        let buttons = [
+            Button::Cross,
+            Button::Circle,
+            Button::Square,
+            Button::Triangle,
+        ];
+        let kinds = [PadKind::Xbox, PadKind::PlayStation, PadKind::Generic];
+        for (k, kind) in kinds.into_iter().enumerate() {
+            for (b, button) in buttons.into_iter().enumerate() {
+                if let Some(n) = hud::pad_icon(button, kind) {
+                    let at = x + 50. + (k * 4 + b) as f32 * 28.;
+                    icon = icon.and(hud::icon(n, at, y + 36., 28., Color::WHITE));
+                }
+            }
+        }
+        // A bar that sticks out of the box on the right and below.
+        hud::rect(x + w - 30., y + h - 16., 90., 40., Color::rgb(230, 40, 40));
+        hud::clip_clear();
+        if !first {
+            return;
+        }
+        let small = hud::game_text_size(18., "Potion");
+        let big = hud::game_text_size(36., "Potion");
+        self.judge(
+            "hud_game_text_size",
+            matches!((small, big), (Some(s), Some(b))
+                if s.width > 0. && (b.width - s.width * 2.).abs() < 6. && s.height == 24.),
+            format!("{small:?}, twice the size {big:?}"),
+        );
+        let huge = hud::game_text(0., 0., 500., Color::WHITE, 0., "x");
+        self.judge(
+            "hud_game_text",
+            drawn.is_ok() && huge == Err(kh2mod::Error::Argument),
+            format!("{drawn:?}, size 500 {huge:?}"),
+        );
+        self.judge("hud_icon", icon.is_ok(), format!("{icon:?}"));
+        let cross = hud::pad_icon(Button::Cross, PadKind::PlayStation);
+        let key = hud::pad_icon(Button::Cross, PadKind::Keyboard);
+        self.judge(
+            "hud_pad_icon",
+            cross == Some(68) && key.is_none(),
+            format!(
+                "PlayStation cross {cross:?}, a key {key:?}; in use {:?}",
+                hud::pad_kind()
+            ),
+        );
+        let none = names::icon(0xffff);
+        self.judge(
+            "item_icon",
+            item.is_some() && none.is_none(),
+            format!("Potion ({potion:?}) {item:?}, item 65535 {none:?}"),
+        );
+        let bad = hud::clip(0., 0., -1., 1.);
+        self.judge(
+            "hud_clip",
+            clipped.is_ok() && bad == Err(kh2mod::Error::Argument),
+            format!("{clipped:?}, a width of -1 {bad:?}"),
+        );
+    }
+
+    /// Host API 1.14, the game's state, once the field has run a while:
+    /// spell, form and summon levels, the party's numbers, the room's
+    /// people, chests and prizes, and the players' state version.
+    fn state_1_14(&mut self, at: Vec3) {
+        let tick = self.field;
+        let spells = [
+            Magic::Fire,
+            Magic::Blizzard,
+            Magic::Thunder,
+            Magic::Cure,
+            Magic::Magnet,
+            Magic::Reflect,
+        ]
+        .map(save::magic_level);
+        self.judge(
+            "magic_level",
+            spells.iter().all(|l| l.is_some_and(|l| l <= 3)),
+            format!("Fire to Reflect {spells:?}"),
+        );
+        if let Some(back) = spells[0] {
+            // One level up (or down from the top), looked at two ticks on.
+            let want = if back < 3 { back + 1 } else { 2 };
+            let far = save::set_magic_level(Magic::Fire, 4);
+            match save::set_magic_level(Magic::Fire, want) {
+                Ok(()) if far == Err(kh2mod::Error::Argument) => {
+                    self.later.push((tick + 2, Later::Magic { want, back }));
+                }
+                r => self.judge("magic_level_set", false, format!("{r:?}, level 4 {far:?}")),
+            }
+        }
+        let forms = [1, 2, 3, 4, 5, 6].map(save::form);
+        self.judge(
+            "form_state",
+            forms.iter().all(|f| f.is_some_and(|f| f.level >= 1))
+                && save::form(0).is_none()
+                && save::form(7).is_none(),
+            format!(
+                "levels {:?}, owned {:?}",
+                forms.map(|f| f.map(|f| f.level)),
+                forms.map(|f| f.is_some_and(|f| f.owned))
+            ),
+        );
+        let summon = save::summon_level();
+        self.judge(
+            "summon_state",
+            summon.is_some_and(|(level, _)| level >= 1),
+            format!("level and EXP {summon:?}"),
+        );
+        let members = party::members().unwrap_or_default();
+        let stats = party::stats(0);
+        let past = party::stats(members.len());
+        self.judge(
+            "party_stats",
+            stats.is_some() == !members.is_empty() && past.is_none(),
+            format!("{} members; the first {stats:?}", members.len()),
+        );
+        match members.iter().find(|m| !m.down && !m.out && m.hp > 1) {
+            Some(m) => {
+                let want = m.hp - 1;
+                let hp = party::set_hp(m.character, want);
+                let mp = party::set_mp(m.character, m.mp);
+                let none = party::set_hp(200, 1);
+                if hp.is_ok() && mp.is_ok() && none == Err(kh2mod::Error::Argument) {
+                    let character = m.character;
+                    self.later
+                        .push((tick + 2, Later::MemberHp { character, want }));
+                } else {
+                    self.judge(
+                        "party_set_hp",
+                        false,
+                        format!("HP {hp:?}, MP {mp:?}, character 200 {none:?}"),
+                    );
+                }
+            }
+            None => self.note(
+                "party_set_hp",
+                Verdict::Seen,
+                "no member in the field to set".into(),
+            ),
+        }
+        // (The test room's arena is no area of the game: it keeps no lists.)
+        let npcs = world::npcs();
+        self.note(
+            "npcs",
+            if npcs.is_some() {
+                Verdict::Pass
+            } else {
+                Verdict::Seen
+            },
+            format!(
+                "{:?}",
+                npcs.map(|all| all
+                    .iter()
+                    .map(|n| (n.name.clone(), n.talk, n.talks))
+                    .collect::<Vec<_>>())
+            ),
+        );
+        let chests = world::chests();
+        self.note(
+            "chests",
+            if chests.is_some() {
+                Verdict::Pass
+            } else {
+                Verdict::Seen
+            },
+            format!(
+                "{:?}",
+                chests.map(|all| all.iter().map(|c| (c.item, c.state)).collect::<Vec<_>>())
+            ),
+        );
+        // Two orbs ahead of Sora; the room's list has them two ticks on.
+        let before = world::prizes().map_or(0, |p| p.len());
+        let ahead = [at[0], at[1] + 40., at[2] + 120.];
+        let big = spawn::drop_prize(PrizeKind::BigHp, ahead);
+        let small = spawn::drop_prize(PrizeKind::SmallMunny, ahead);
+        let item = spawn::drop_prize(PrizeKind::Item(1), ahead);
+        if big.is_ok() && small.is_ok() && item == Err(kh2mod::Error::Argument) {
+            self.later.push((tick + 2, Later::Prizes { before }));
+        } else {
+            self.judge(
+                "prize_drop",
+                false,
+                format!("{big:?}, {small:?}, an item box {item:?}"),
+            );
+        }
+        let version = players::version();
+        self.judge(
+            "players_version",
+            version.is_some(),
+            format!("{:#x?}", version.unwrap_or(0)),
+        );
     }
 
     /// Read on every screen: the pads and what was typed.
@@ -8577,6 +10581,10 @@ impl Tour {
                 },
                 format!("none, with {pads} pads"),
             ),
+        }
+        let touches = input::touches();
+        if !touches.is_empty() || self.waiting("touches") {
+            self.note("touches", Verdict::Seen, format!("{touches:?}"));
         }
         let typed = input::typed();
         if !typed.is_empty() {
@@ -8628,6 +10636,21 @@ impl Tour {
                     "event 22 reaction used",
                     Verdict::Seen,
                     format!("command {command}"),
+                ),
+                Event::SaveMade { count } => self.note(
+                    "event 23 save made",
+                    Verdict::Seen,
+                    format!("save {count} of this session"),
+                ),
+                Event::TalkStarted { talk, world, area } => self.note(
+                    "event 24 talk started",
+                    Verdict::Seen,
+                    format!("talk {talk} in world {world}, area {area}"),
+                ),
+                Event::Menu { now, before } => self.note(
+                    "event 25 menu",
+                    Verdict::Seen,
+                    format!("{now:?} (was {before:?})"),
                 ),
                 _ => {}
             }
@@ -8733,6 +10756,30 @@ impl Tour {
                 format!("{refused:?}"),
             );
         }
+        // A hum that follows the enemy for two seconds, and a beep moved
+        // to Sora's place.
+        if let Some(voice) = self
+            .hum
+            .and_then(|hum| hum.play_at(0.6, 1.5, enemy.position))
+        {
+            let followed = voice.follow(0.6, Follow::Enemy(enemy.id));
+            let none = voice.follow(0.6, Follow::Enemy(0x7fff_fff0));
+            self.judge(
+                "sound_follow",
+                followed.is_ok() && none == Err(kh2mod::Error::Missing),
+                format!("{followed:?}, an enemy that is not there {none:?}"),
+            );
+            // (The second ask ended the following: ask again.)
+            let _ = voice.follow(0.6, Follow::Enemy(enemy.id));
+            self.later.push((tick + 120, Later::Stop { voice }));
+        }
+        if let Some(voice) = self
+            .beep
+            .and_then(|beep| beep.play_at(0.5, 1., enemy.position))
+        {
+            let moved = voice.move_to(0.5, at);
+            self.judge("sound_move", moved.is_ok(), format!("{moved:?}"));
+        }
         let want = [at[0] + 150., at[1], at[2]];
         match spawn::move_to(enemy.id, want) {
             Ok(()) => self
@@ -8762,6 +10809,35 @@ impl Tour {
                         format!("asked {want}, now {now:?}"),
                     );
                 }
+                Later::Magic { want, back } => {
+                    let now = save::magic_level(Magic::Fire);
+                    self.judge(
+                        "magic_level_set",
+                        now == Some(want),
+                        format!("Fire asked {want}, now {now:?}; put back to {back}"),
+                    );
+                    let _ = save::set_magic_level(Magic::Fire, back);
+                }
+                Later::MemberHp { character, want } => {
+                    let now = party::members()
+                        .and_then(|all| all.into_iter().find(|m| m.character == character))
+                        .map(|m| m.hp);
+                    // (A blow or a heal may land between the ask and the look.)
+                    self.judge(
+                        "party_set_hp",
+                        now.is_some_and(|hp| (hp - want).abs() <= 10),
+                        format!("character {character} asked {want}, now {now:?}"),
+                    );
+                }
+                Later::Prizes { before } => {
+                    let now = world::prizes();
+                    self.judge(
+                        "prize_drop",
+                        now.as_ref().is_some_and(|p| p.len() >= before + 2),
+                        format!("{before} before, now {:?}", now.map(|p| p.len())),
+                    );
+                }
+                Later::Stop { voice } => voice.stop(),
                 Later::EnemyAt { id, want } => {
                     let now = enemies::all()
                         .into_iter()
@@ -8831,12 +10907,25 @@ impl Tour {
     fn draw(&self) {
         let [left, top, ..] = hud::canvas();
         let (x, y, step) = (left + 16., top + 16., 15.);
-        let h = step * (self.lines.len() as f32 + 1.) + 14.;
-        hud::rect(x - 8., y - 8., 560., h, Color(0, 0, 0, 170));
+        // Two columns of lines.
+        let rows = self.lines.len().div_ceil(2);
+        let h = step * (rows as f32 + 1.) + 14.;
+        hud::rect(x - 8., y - 8., 1140., h, Color(0, 0, 0, 170));
+        if let Some(font) = self.font {
+            // Drawn in the tour's own font (`hud_text_font`).
+            font.text(
+                x + 1120.,
+                y,
+                14.,
+                Color::rgb(255, 210, 90),
+                1.,
+                "DOTS.TTF 0123",
+            );
+        }
         if let Some((ring, [w, h])) = self.ring {
             hud::image(
                 ring,
-                x + 510.,
+                x + 880.,
                 y,
                 w as f32 * 4.,
                 h as f32 * 4.,
@@ -8872,7 +10961,9 @@ impl Tour {
                     .unwrap_or(0);
                 text.truncate(cut);
             }
-            hud::text(x, y + step * (i as f32 + 1.), 13., color, &text);
+            let column = (i / rows) as f32 * 570.;
+            let row = (i % rows) as f32 + 1.;
+            hud::text(x + column, y + step * row, 13., color, &text);
         }
     }
 }
@@ -8894,6 +10985,9 @@ impl Mod for Tour {
                 .collect(),
             ring: None,
             beep: None,
+            hum: None,
+            font: None,
+            gem: None,
             field: 0,
             later: Vec::new(),
             enemy_done: false,
@@ -8926,6 +11020,13 @@ impl Mod for Tour {
             self.field += 1;
             if self.field == 30 {
                 self.in_field(at);
+            }
+            if self.field >= 30 {
+                self.field_1_14(at);
+                self.game_hud();
+            }
+            if self.field == 45 {
+                self.state_1_14(at);
             }
             if self.field > 40 && !self.enemy_done {
                 self.with_enemy(at);
@@ -8987,7 +11088,8 @@ impl Mod for Tour {
         if self.toggle.pressed() {
             self.shown = !self.shown;
         }
-        if self.shown {
+        // (Out of the way for two seconds, so its models can be seen.)
+        if self.shown && !(280..400).contains(&self.field) {
             self.draw();
         }
     }

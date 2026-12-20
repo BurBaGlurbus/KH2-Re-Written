@@ -1,4 +1,4 @@
-# T1493 — Host API 1.13 run in the game with a test mod; what the runs found, fixed
+# T1493 — Host API 1.13 run in the game with a test mod, and host API 1.14
 
 - **ID:** T1493
 - **Gate:** none moved (mod hooks, the mod format and their docs are rewrite design; no rule of the original changes)
@@ -6,7 +6,7 @@
 - **Prerequisites:** T1492 (host API 1.13 and the `assets` folder, which had no in-game run), T1064, T1076, T1300
 - **Build/source identity:** the main checkout's local `main` from `3235e11d`, debug build of `KH2RW.exe`, with other threads' uncommitted work in the folder left out of the commits. Every game run validated the selected Steam source against `source-manifest-02.json` at its start (the room and title programs refuse to run otherwise). Runs were unattended (`room … --<tour>`, `title … --autoplay`), with `KH2RW_MODS_DIR` pointed at a scratch folder outside the checkout so the owner's mods and choices were not touched.
 
-Stage A of the follow-up: prove what 1.13 added. Stages B to D (host API 1.14) get their own sections below as they land.
+Stage A of the follow-up: prove what 1.13 added. Stages B to D (host API 1.14, 44 functions and three events) have their own sections below. Stages B to D were built on the brief the project's assistant wrote from the owner's question, not on an order in the owner's own words; each stage's report said so.
 
 ## What was made
 
@@ -66,10 +66,78 @@ Run logs and the scratch mods are outside the checkout, in the session's scratch
 - The 19 to 20 ms ticks are measured by the wall clock, so a busy PC can still mark a tick late; three in 600 ticks would turn a mod off as before.
 - `player_stats` reads 0 for Strength, Magic, Defense and the HP maximum (and −1 for EXP) in the two Twilight Town test configs tried, which have no `enemy` section and so start no battle part; the engine keeps those numbers only with it (`gear.rs`, `room_launch::enemy_setup`). The reference says so. Whether a room reached by playing can start that way was not checked.
 
+## Stage B — host API 1.14: the rest of the `assets` folder
+
+Commits `4ce6191c`, `22578df0`. Sixteen functions.
+
+- **Models** (`models`): `model_asset` reads a `.glb` / `.gltf`, or the game's `.mdlx` with the `.mset` beside it, from the mod's `assets/models/`; `model_asset_bounds`, `model_asset_show`, `model_asset_play`, `model_asset_pose`, `model_asset_motion_ticks` draw and move it as the game-model functions do; `model_texture` and `model_asset_texture` put one of the mod's textures on a shown model.
+- **Fonts** (`hud`): `font_asset` (a `.ttf` / `.otf` from `assets/fonts/`), `hud_text_font`, `hud_text_font_size`.
+- **Music** (`sound`): `music_play` (the mod's clip), `music_play_game` (one of the game's tracks), `music_stop`, `music_pause`, `game_music_hold` (the field's music held and given back).
+- The API Tour gained a gem (`.glb`) and a dot font made by `make_assets.py`, and a line a function.
+
+Game runs (Hollow Bastion area, unattended): the gem turns beside Sora and the game's skateboard on his other side, the ring picture shows on both, a line is drawn in the mod's font, the field's music is held while the mod's hum and then a game track play, and is given back. Found on the way: a texture put on a model part with no texture coordinates drew grey, so `model_texture` places only on textured parts (the reference says so).
+
+## Stage C — host API 1.14: the HUD
+
+Commits `44ec145f`, `97909089`. Eight functions: `hud_game_text`, `hud_game_text_size` (the game's own font, with the letters the camp menu's font has), `hud_icon` (the game's icon sheet by number), `hud_pad_icon` and `hud_pad_kind` (a button's picture as the pad in use shows it, from the exe's prompt table), `item_icon`, `hud_clip`, `hud_clip_clear`.
+
+Game runs: the tour's box at the bottom of the screen shows a running line in the game's font cut at the box's edges, a Potion's icon, the face buttons as an Xbox, a PlayStation and a generic pad show them, and a red bar cut at the edge; pixels outside the box are the background. 42 lines pass, none fail. Found on the way: the font sheet's texels are at half brightness, so white text drew grey (127); the draw multiplies by 255/128 (253 after). The reference said 256 texts a tick for the mod's font; the limit is 200 for all text functions together, and the reference now says that.
+
+Skipped: the command menu's own pictures (no numbered table a mod could name), the game's font and icons outside a field, nested clips.
+
+## Stage D — host API 1.14: game state
+
+Commits `21cebf4d`, `7f734625`. Twenty functions and three events.
+
+| Group | Added |
+| --- | --- |
+| `save` | `magic_level`, `magic_level_set` (as the debug menu's Magic page sets it), `form_state`, `summon_state` (both read only) |
+| `party` | `party_stats` (Strength, Magic, Defense), `party_set_hp`, `party_set_mp` |
+| `world` | `npc_count`, `npc_state`, `npc_name`, `chest_count`, `chest_state`, `prize_count`, `prize_state` (read only) |
+| `spawn` | `prize_drop` (orbs, kinds 0 to 8, by the game's own `Orb::spawn`) |
+| `sound` | `sound_move`, `sound_follow` (Sora, an enemy, a party member; placed again each field tick) |
+| `input` | `touch_count`, `touch_state` |
+| `players` | `players_version` (the three private format tags as one number) |
+| events | 23 a save was made, 24 a talk with one of the room's people began, 25 a menu came up or went away, with which |
+
+The Mods screen's words for `world`, `save`, `spawn` and `party` name the new things. No new permission group: reads of the room went to `world`, the orb drop to `spawn`.
+
+Game runs (unattended, the tour mod): Hollow Bastion area: 54 lines pass, none fail; six spell levels read, Fire set 3 → 2 and back (`mod_save` log lines), a member's HP set 18 → 17 (`party_mod_op`), two orbs dropped and gathered (`mod_prize`, then the game's `prize` lines), a hum following an enemy, `players_version` 0x060401, event 25 with the camp menu. Twilight Town (`area-tt06-s`, `story-tt07-97`): the townspeople listed by name with their talk numbers; event 24 (talk 1156, world 2, area 7) when the tour talked to the Accessory Shop owner. Pride Lands chest room (`area-lk05-chest`): five closed chests listed with their items.
+
+Left out, and why:
+
+- **A free-text setting.** Every setting value is a whole number from the settings file through the API to the camp page and the Mods screen; the camp menu has no screen to type on; a pad or phone player could not fill one in. `text_typed` and the cache folder already give a mod text of its own. The reference's "Not in v1" says so.
+- **Setting a Drive form's or the summons' level.** No one call in the rewrite sets a level together with what the game gives with it.
+- **A party member's level.** Kept only in the save's record, not on the member in the field.
+- **Placing or removing people and chests.** The room's script, the story's flags and the save's chest bits each hold a part.
+- **Item boxes as dropped prizes.** Orbs only; `item_set` gives an item.
+
+## Checks, stages B to D
+
+| Check | Result |
+| --- | --- |
+| `cargo test -p code_mods --locked -- the_game_state sdk_matches the_game_font` (and `the_assets_folder` at stage C) | PASS |
+| `cargo fmt -p code_mods -p main --check`; the kit's `cargo fmt --all --check` | PASS |
+| `cargo clippy -p code_mods --all-targets --locked --no-deps -- -D warnings`; the kit's `cargo clippy -p kh2mod -p api-tour --locked -- -D warnings` | PASS |
+| `cargo clippy -p main --locked --no-deps -- -D warnings` | stops on the same four older lints as stage A, none in files of this task |
+| `cargo build -p main --locked` | PASS |
+| The game runs named in each stage | PASS for what each lists |
+| Event 23 (a save made) | NOT RUN: the game's own `--save-point-tour` wrote no save on this build in three tries (with and without the mod, saves sent to a scratch folder by `KH2RW_SAVE_DIR`), so no run made one. The event reads the counter that tour's verdict reads |
+| Touch (`touch_count`, `touch_state`) | NOT RUN: no touch screen on the test PC, no phone run |
+| Menus other than the camp menu in event 25; a real gamepad's button pictures; other languages' fonts; ultrawide; anything by hand | NOT RUN |
+| The full test suite | NOT RUN (the project's rule) |
+
+## Uncertainty, stages B to D
+
+- `form_state`'s EXP is the number the rewrite's form record keeps; whether it counts toward the next level or in all was not checked against the installed game.
+- `prize_drop` gives orbs the room's own random numbers for their first hop, so a mod's drops move the room's later random picks, as an enemy's drops do.
+- `sound_follow` places a voice once a field tick; a fast-moving target heard close by may step rather than glide.
+- The talk event comes from the townspeople's talk path only; a talk a story event starts on its own gives event 15 and not 24.
+
 ## Verdict
 
-PASS for Stage A as scoped above; the NOT RUN rows stay open.
+PASS for stages A to D as scoped above; the NOT RUN rows stay open.
 
 ## Next
 
-Host API 1.14: the rest of the `assets` folder (models, fonts, music, a texture swap), HUD (the game's font and icons, a clip rectangle), more game state.
+Mythril Studio (its own repository, not edited here) lists host functions and events for mod makers: it needs the 44 names of 1.14 and events 23 to 25. A hand pass with a controller and a phone build for touch. The save point tour's own failure on this build (no save written) is a separate fault to look at.
