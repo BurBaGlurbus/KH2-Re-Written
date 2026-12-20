@@ -581,7 +581,7 @@ fn settings_problems() {
             "1 to 32",
         ),
         (
-            r#"[{"id": "a", "options": [{"id": "n", "kind": "number", "min": -1, "max": 3}]}]"#,
+            r#"[{"id": "a", "options": [{"id": "n", "kind": "number", "min": 5, "max": 3}]}]"#,
             "min",
         ),
         (
@@ -1767,4 +1767,66 @@ fn a_trapped_mod_s_debug_menu_lock_goes_with_it() {
     assert!(matches!(rt.slots[0].status, Status::Off(_)));
     assert!(session::debug_menu_allowed(), "open once its mod is off");
     assert!(matches!(rt.slots[1].status, Status::Running { .. }));
+}
+
+/// Host API 1.13: an enemy's state is read by its place in the list, its HP
+/// is changed by its id, and only an enemy a mod brought in can be taken
+/// out of the room.
+#[test]
+fn enemy_state_and_changes() {
+    let wat = r#"(module
+      (import "kh2" "api_minor" (func $minor (result i32)))
+      (import "kh2" "enemy_state" (func $state (param i32 i32) (result i32)))
+      (import "kh2" "enemy_set_hp" (func $hp (param i32 i32) (result i32)))
+      (import "kh2" "enemy_remove" (func $remove (param i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "kh2_tick")
+        (if (i32.lt_s (call $minor) (i32.const 13)) (then unreachable))
+        (if (i32.ne (call $state (i32.const 0) (i32.const 0)) (i32.const 1)) (then unreachable))
+        (if (i32.ne (i32.load (i32.const 0)) (i32.const 7)) (then unreachable))
+        (if (i32.ne (i32.load (i32.const 4)) (i32.const -1)) (then unreachable))
+        (if (i32.ne (i32.load (i32.const 8)) (i32.const 3)) (then unreachable))
+        (if (i32.ne (i32.load (i32.const 12)) (i32.const 1)) (then unreachable))
+        (if (call $state (i32.const 2) (i32.const 0)) (then unreachable))
+        (if (call $hp (i32.const 5) (i32.const 40)) (then unreachable))
+        (if (i32.ne (call $hp (i32.const 99) (i32.const 40)) (i32.const -4)) (then unreachable))
+        (if (i32.ne (call $remove (i32.const 5)) (i32.const -1)) (then unreachable))
+        (if (call $remove (i32.const 6)) (then unreachable))))"#;
+    let mut rt = Runtime::start(vec![start(
+        "enemies",
+        wat,
+        spec(&[Group::Enemies, Group::Spawn], 16, 16),
+    )]);
+    started(&mut rt);
+    let enemy = |id, flags| frame::Enemy {
+        id,
+        alive: true,
+        hp: 100,
+        max_hp: 100,
+        position: [0.; 3],
+        yaw: 0.,
+        name: String::new(),
+        motion: 7,
+        act: -1,
+        elapsed: 3,
+        flags,
+    };
+    rt.tick(&Arc::new(Snapshot {
+        field: frame::field::RUNNING,
+        enemies: vec![
+            enemy(5, frame::enemy_flag::TARGETABLE),
+            enemy(6, frame::enemy_flag::BROUGHT),
+        ],
+        ..Default::default()
+    }));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    let (_, r) = rt.requests().next().expect("running");
+    assert_eq!(
+        r.enemy_ops,
+        vec![frame::EnemyOp::SetHp(5, 40), frame::EnemyOp::Remove(6)]
+    );
 }

@@ -1165,6 +1165,12 @@ pub fn tick(
             game.event(serde_json::json!({"event":"reaction_taken","tick":tick,
                 "command":command,"command_name":crate::dev_names::command(command),
                 "source":format!("{:?}", c.source),"owner":c.target.owner}));
+            // For code mods (host API 1.13): a reaction command taken.
+            game.party_state.mod_events.push((
+                code_mods::frame::event::REACTION_USED,
+                i32::from(command),
+                0,
+            ));
             carry_out(
                 &mut game,
                 actors,

@@ -1279,9 +1279,13 @@ fn tick(
         return;
     }
     // A code mod holding the title starts the sandbox's Continue (the world
-    // map; host API 1.6 `title_continue`), as the row does.
-    if crate::mods::code::title_held()
-        && code_mods::session::take_title_continue()
+    // map; host API 1.6 `title_continue`), as the row does. The ask is
+    // taken every tick, so one made by a mod that does not hold the title
+    // is dropped here and cannot fire later, when another mod's row is
+    // chosen.
+    let asked = code_mods::session::take_title_continue();
+    if asked
+        && crate::mods::code::title_held()
         && crate::sandbox::on()
         && s.handoff.is_none()
         && let Some(t) = s.title.as_mut()

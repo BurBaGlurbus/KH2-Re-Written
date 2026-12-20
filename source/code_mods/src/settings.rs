@@ -443,10 +443,12 @@ fn read_kind(at: &str, o: &Map<String, Value>, problems: &mut Vec<String>) -> Op
                 None | Some(Value::Null) => Some(1),
                 s => whole(s),
             };
-            if min < 0 || max < min || step.is_none_or(|s| s < 1) {
+            // A "min" below 0 is allowed from host API 1.13: such a
+            // value is read with `settings_value` (`settings_get` answers
+            // -1 for "no such setting", so it cannot tell that value apart).
+            if max < min || step.is_none_or(|s| s < 1) {
                 problems.push(format!(
-                    "The number \"{at}\" needs 0 <= \"min\" <= \"max\" and a \"step\" of 1 or more \
-                     (a value below 0 would read as \"no such setting\")."
+                    "The number \"{at}\" needs \"min\" <= \"max\" and a \"step\" of 1 or more."
                 ));
                 return None;
             }

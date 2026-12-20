@@ -233,6 +233,29 @@ impl Brain {
             a.set_hp(hp);
         }
     }
+    /// [Rewrite] A code mod sets a living enemy's HP (host API 1.13
+    /// `enemy_set_hp`; 0 goes through `defeat`): at most its maximum.
+    pub fn mod_set_hp(&mut self, hp: i32) {
+        match self {
+            Self::Script(a) => {
+                let max = a.pool(0).map_or(hp, |p| p.1);
+                a.set_hp(hp.min(max.max(1)));
+            }
+            Self::Shadow(a) => a.hp = hp.min(a.stats.max_hp),
+            Self::Dusk(a) => a.hp = hp.min(a.stats.max_hp),
+            Self::Soldier(a) => a.hp = hp.min(a.stats.max_hp),
+        }
+    }
+    /// [Rewrite] A code mod stands an enemy at a place (host API 1.13
+    /// `enemy_move`), as if it had got there.
+    pub fn mod_place(&mut self, at: [f32; 3]) {
+        match self {
+            Self::Script(a) => a.tour_place(at),
+            Self::Shadow(a) => a.position = at,
+            Self::Dusk(a) => a.position = at,
+            Self::Soldier(a) => a.position = at,
+        }
+    }
     /// The script engine's boss state for logs (null for the hand ports).
     pub fn boss_state(&self) -> serde_json::Value {
         match self {

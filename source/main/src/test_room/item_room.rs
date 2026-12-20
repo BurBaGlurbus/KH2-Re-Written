@@ -254,10 +254,12 @@ pub fn tick(game: &mut Game, tick: u64) {
             true
         }
     });
+    let mut used = Vec::new();
     for id in due {
         let Some(info) = rt.src.items.get(&id).copied() else {
             continue;
         };
+        used.push(id);
         // Thirty updates later the item's own element (101..104) starts
         // bound to the target; its PAX bone is 0x4009 (the kind-9 centre,
         // 105 above Sora's origin) and flag 4 keeps only the position.
@@ -340,5 +342,11 @@ pub fn tick(game: &mut Game, tick: u64) {
     // The battle state drops once the enemy cannot be hit.
     if enemy.as_ref().is_some_and(|e| !e.enemy.targetable()) {
         rt.reload();
+    }
+    // For code mods (host API 1.13): each item as it takes effect.
+    for id in used {
+        game.party_state
+            .mod_events
+            .push((code_mods::frame::event::ITEM_USED, i32::from(id), 0));
     }
 }

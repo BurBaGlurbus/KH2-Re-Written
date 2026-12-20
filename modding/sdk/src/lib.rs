@@ -9,8 +9,9 @@
 //!
 //! A code mod is a Rust library compiled to `wasm32-unknown-unknown`, put in a
 //! `.kh2mod` with a `mod.json`. The game calls it once at start
-//! ([`Mod::init`]) and 60 times a second while the field runs
-//! ([`Mod::tick`]). Everything it can see or change goes through this crate's
+//! ([`Mod::init`]) and 60 times a second ([`Mod::tick`]): on every screen
+//! for a mod whose `mod.json` says `"api": "1.3"` or later, only while a
+//! room is shown for one that says less. Everything it can see or change goes through this crate's
 //! functions, which wrap host API v1 (module `kh2`, see [`sys`]).
 //!
 //! ```ignore
@@ -52,10 +53,15 @@ pub trait Mod: Sized + 'static {
     /// functions return nothing. An `Err` keeps the mod off, with the text
     /// on the Mods screen.
     fn init() -> Result<Self, String>;
-    /// Every field tick (60 a second), within `limits.tick_ms` (default
-    /// 16 ms).
+    /// Every tick (60 a second), within `limits.tick_ms` (default 16 ms).
+    /// A mod whose `mod.json` says `"api": "1.3"` or later is ticked on
+    /// every screen ([`Screen::now`] says which); one that says less only
+    /// while a room is shown. In a room the tick also comes while a menu
+    /// is open or the area loads ([`Field::now`]).
     fn tick(&mut self);
-    /// When the game closes normally (100 ms). Not called after a crash.
+    /// When the game closes normally, when the player turns the mod off,
+    /// and before a Shift+R reload starts it again (100 ms). Not called
+    /// after a crash, a trap or a tick that ran past its time.
     fn stop(&mut self) {}
 }
 
@@ -113,9 +119,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 12;
+pub const API_MINOR: u32 = 13;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.12";
+pub const API: &str = "1.13";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -170,11 +176,37 @@ pub fn __panic_to_log() {
     std::panic::set_hook(Box::new(|info| log::error(&format!("panic: {info}"))));
 }
 
-/// The host API's major version the game offers (1). The minor version is
-/// not given at run time: a function the game lacks keeps the mod from
-/// starting, with its name on the Mods screen.
+/// `a` times `b` (column-major, as every matrix here): `b`'s space put
+/// into `a`'s, e.g. a model's root times one of its bones.
+pub fn mat4_mul(a: &Mat4, b: &Mat4) -> Mat4 {
+    let mut out = [0f32; 16];
+    for col in 0..4 {
+        for row in 0..4 {
+            out[col * 4 + row] = (0..4).map(|k| a[k * 4 + row] * b[col * 4 + k]).sum();
+        }
+    }
+    out
+}
+
+/// The host API's major version the game offers (1). A function the game
+/// lacks keeps the mod from starting, with its name on the Mods screen.
 pub fn api_version() -> i32 {
     sys::api_version()
+}
+
+/// The host API's minor version the game offers (host API 1.13): 13 on
+/// the first game that has this function. A mod that calls it does not
+/// start on an older game, so it tells games from 1.13 on apart, not
+/// older ones.
+pub fn api_minor() -> u32 {
+    sys::api_minor().max(0) as u32
+}
+
+/// The game's own version, (major, minor, patch), e.g. (1, 1, 0) (host
+/// API 1.13).
+pub fn game_version() -> (u8, u8, u8) {
+    let v = sys::game_version();
+    ((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
 /// Ticks since the game started (60 a second). Counts on while menus are
@@ -217,9 +249,19 @@ impl Field {
     pub fn loading(self) -> bool {
         self.0 & 8 != 0
     }
+    /// A talk window is up or an event holds the field (a chest's or a
+    /// summon's camera, a mission's opening, an event's own): the field
+    /// still runs under it, so [`Field::running`] stays true, but Sora is
+    /// not the player's to move. Host API 1.13; a game from before it never
+    /// says so. [`events::Event::Scene`] tells when it begins and ends.
+    pub fn event(self) -> bool {
+        self.0 & 4 != 0
+    }
 }
 
-/// Writing to the game's log (and its console). 200 lines a second at most.
+/// Writing to the game's log (and its console). 200 lines every 60 ticks
+/// at most (all of `init` counts as one such second), each up to 1000
+/// characters; more are dropped.
 pub mod log {
     fn write(level: i32, text: &str) {
         // SAFETY: a valid UTF-8 slice of this module's memory.
@@ -296,7 +338,8 @@ pub mod events {
             character: u8,
         },
         /// A `party::join` ended: the member joined at `index`, or `None`
-        /// when it could not load.
+        /// when it could not load. `character` is [`NO_CHARACTER`] when
+        /// the game could not tell which character the join was for.
         PartyJoined {
             character: u8,
             index: Option<u8>,
@@ -326,6 +369,54 @@ pub mod events {
         DeckRow {
             row: usize,
         },
+        /// A talk window or an event took hold of the field (`began`) or
+        /// let it go (host API 1.13): which of the two was up, as
+        /// [`crate::Field::event`] says while it lasts.
+        Scene {
+            began: bool,
+            talk: bool,
+            event: bool,
+        },
+        /// Sora changed Drive form (host API 1.13): the game's form numbers
+        /// (0 none, 1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final,
+        /// 6 Antiform).
+        DriveForm {
+            form: u8,
+            before: u8,
+        },
+        /// Sora's level rose (host API 1.13).
+        LevelUp {
+            level: i32,
+            before: i32,
+        },
+        /// The lock-on took another target or let go (host API 1.13):
+        /// what [`crate::enemies::lock_target`] gives now.
+        LockOn {
+            target: Option<crate::enemies::LockTarget>,
+        },
+        /// Sora cast a spell (host API 1.13): the game's magic number
+        /// (0 Fire, 1 Blizzard, 2 Thunder, 3 Cure, 4 Magnet, 5 Reflect) and
+        /// the spell's level (1 to 3).
+        MagicCast {
+            magic: i32,
+            level: i32,
+        },
+        /// An item Sora used took effect (host API 1.13): the game's item
+        /// number.
+        ItemUsed {
+            item: u16,
+        },
+        /// Sora opened a chest (host API 1.13): the item it held (`None`
+        /// for a chest with nothing listed) and the chest's object number.
+        ChestOpened {
+            item: Option<u16>,
+            object: u32,
+        },
+        /// Sora took a reaction command (host API 1.13): the game's
+        /// command number.
+        ReactionUsed {
+            command: u16,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -335,6 +426,10 @@ pub mod events {
             xyzw: [f32; 4],
         },
     }
+
+    /// [`Event::PartyJoined`]'s `character` when the game could not tell
+    /// which character the join was for.
+    pub const NO_CHARACTER: u8 = 255;
 
     /// Who struck or was struck in an [`Event::Hit`].
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -416,6 +511,36 @@ pub mod events {
             14 => Event::DeckRow {
                 row: a.max(0) as usize,
             },
+            15 => Event::Scene {
+                began: a != 0,
+                talk: bb & 1 != 0,
+                event: bb & 2 != 0,
+            },
+            16 => Event::DriveForm {
+                form: a as u8,
+                before: bb as u8,
+            },
+            17 => Event::LevelUp {
+                level: a,
+                before: bb,
+            },
+            18 => Event::LockOn {
+                target: (a != -1).then_some(crate::enemies::LockTarget {
+                    id: a as u32,
+                    held: bb != 0,
+                    player: c == 1,
+                }),
+            },
+            19 => Event::MagicCast {
+                magic: a,
+                level: bb,
+            },
+            20 => Event::ItemUsed { item: a as u16 },
+            21 => Event::ChestOpened {
+                item: u16::try_from(a).ok(),
+                object: bb as u32,
+            },
+            22 => Event::ReactionUsed { command: a as u16 },
             _ => Event::Other {
                 kind,
                 a,
@@ -432,7 +557,6 @@ pub mod events {
     }
 }
 
-/// Keyboard, mouse buttons and the controller. Permission `input`.
 /// The mod's row on the title screen (host API 1.5; `mod.json`
 /// `"title_entry"` and the `input` permission).
 pub mod title {
@@ -443,6 +567,7 @@ pub mod title {
     }
 }
 
+/// Keyboard, mouse buttons and the controller. Permission `input`.
 pub mod input {
     /// Key codes (the API's numbers).
     #[rustfmt::skip]
@@ -541,6 +666,74 @@ pub mod input {
         crate::sys::pad_axis(a as i32)
     }
 
+    /// How many pads are connected (host API 1.13). The functions above
+    /// read pad 0.
+    pub fn pad_count() -> usize {
+        crate::sys::pad_count().max(0) as usize
+    }
+
+    /// One pad's buttons and axes this tick ([`pad`], host API 1.13).
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct PadState {
+        /// One bit per [`Button`] held (`1 << button as u32`).
+        pub buttons: u32,
+        /// The six [`Axis`] values, in the enum's order.
+        pub axes: [f32; 6],
+    }
+
+    impl PadState {
+        pub fn down(&self, b: Button) -> bool {
+            self.buttons & (1 << b as u32) != 0
+        }
+        pub fn axis(&self, a: Axis) -> f32 {
+            self.axes[a as usize]
+        }
+    }
+
+    /// Pad `index`'s state (0 to [`pad_count`] - 1), for a second player's
+    /// pad; `None` past the last. Presses and releases are the mod's to
+    /// work out from one tick's buttons to the next. Host API 1.13.
+    pub fn pad(index: usize) -> Option<PadState> {
+        let mut b = [0u8; 28];
+        // SAFETY: 28 writable bytes.
+        if unsafe { crate::sys::pad_state(index.min(255) as i32, b.as_mut_ptr()) } != 1 {
+            return None;
+        }
+        let w = |k: usize| [b[k], b[k + 1], b[k + 2], b[k + 3]];
+        let mut axes = [0f32; 6];
+        for (i, a) in axes.iter_mut().enumerate() {
+            *a = f32::from_le_bytes(w(4 + i * 4));
+        }
+        Some(PadState {
+            buttons: u32::from_le_bytes(w(0)),
+            axes,
+        })
+    }
+
+    /// Runs pad `index`'s motors for `ticks` (1 to 600): `strong` the low,
+    /// heavy motor and `weak` the high, light one, each 0 to 1. Up to 4 a
+    /// tick. `Error::Missing` for no such pad. Host API 1.13.
+    pub fn rumble(index: usize, strong: f32, weak: f32, ticks: u32) -> Result<(), crate::Error> {
+        let r = crate::sys::pad_rumble(index.min(255) as i32, strong, weak, ticks.min(601) as i32);
+        if r < 0 {
+            Err(crate::Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// What the player typed since the last tick, as text (the keyboard's
+    /// layout and Shift applied; no Enter, Backspace or other control
+    /// keys: read those as [`Key`]s). At most 64 characters a tick. For a
+    /// mod's own text box. Host API 1.13.
+    pub fn typed() -> String {
+        let mut b = [0u8; 256];
+        // SAFETY: a writable buffer of its length.
+        let n = unsafe { crate::sys::text_typed(b.as_mut_ptr(), b.len() as i32) };
+        let n = n.clamp(0, b.len() as i32) as usize;
+        String::from_utf8_lossy(&b[..n]).into_owned()
+    }
+
     /// A named action on a key and/or a button (up to 64).
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Binding(i32);
@@ -563,6 +756,12 @@ pub mod input {
 }
 
 /// Sora, as he was at the start of this tick. Permission `player`.
+///
+/// With no Sora (off the field, during `init`) the plain reads do not
+/// fail: the whole numbers ([`hp`], [`max_hp`], [`mp`], [`max_mp`],
+/// [`level`]) give -2, [`position`], [`velocity`] and [`root`] give
+/// zeroes, [`yaw`] 0, and the lists come back empty. Check [`present`]
+/// first, or use the `try_` forms, which give `None` instead.
 pub mod player {
     use crate::{Mat4, Vec3};
 
@@ -640,6 +839,43 @@ pub mod player {
     }
     pub fn level() -> i32 {
         crate::sys::player_level()
+    }
+    /// [`position`], or `None` with no Sora.
+    pub fn try_position() -> Option<Vec3> {
+        present().then(position)
+    }
+    /// [`hp`], or `None` with no Sora.
+    pub fn try_hp() -> Option<i32> {
+        present().then(hp)
+    }
+    /// [`max_hp`], or `None` with no Sora.
+    pub fn try_max_hp() -> Option<i32> {
+        present().then(max_hp)
+    }
+    /// [`mp`], or `None` with no Sora.
+    pub fn try_mp() -> Option<i32> {
+        present().then(mp)
+    }
+    /// [`max_mp`], or `None` with no Sora.
+    pub fn try_max_mp() -> Option<i32> {
+        present().then(max_mp)
+    }
+    /// [`level`], or `None` with no Sora.
+    pub fn try_level() -> Option<i32> {
+        present().then(level)
+    }
+    /// Bone `index` of Sora in the world (his root times the bone, as last
+    /// drawn): draw a model or a mesh with it to hold something at that
+    /// bone, or use its last column as the bone's place. `None` with no
+    /// Sora or no such bone.
+    pub fn bone_world(index: usize) -> Option<Mat4> {
+        let mut bone = [0f32; 16];
+        let index = i32::try_from(index).ok()?;
+        // SAFETY: sixteen writable floats for one bone.
+        if unsafe { crate::sys::player_bones(bone.as_mut_ptr(), index, 1) } != 1 {
+            return None;
+        }
+        Some(crate::mat4_mul(&root(), &bone))
     }
     pub fn action() -> Action {
         let d = crate::sys::player_action_detail();
@@ -753,10 +989,22 @@ pub mod control {
     pub fn hide_weapon(on: bool) {
         crate::sys::player_hide_weapon(on as i32)
     }
-    /// Puts Sora here after his move this tick.
+    /// Puts Sora here after his move this tick. A place that is not a
+    /// number (NaN, infinite) is dropped without a word:
+    /// [`try_set_position`] says so.
     pub fn set_position(p: Vec3) {
         crate::sys::player_set_position(p[0], p[1], p[2]);
     }
+    /// [`set_position`], with `Error::Argument` for a place that is not a
+    /// number.
+    pub fn try_set_position(p: Vec3) -> Result<(), crate::Error> {
+        match crate::sys::player_set_position(p[0], p[1], p[2]) {
+            r if r < 0 => Err(crate::Error::of(r as i64)),
+            _ => Ok(()),
+        }
+    }
+    /// Turns Sora after his move this tick (a NaN or infinite angle is
+    /// dropped).
     pub fn set_yaw(yaw: f32) {
         crate::sys::player_set_yaw(yaw);
     }
@@ -1008,6 +1256,39 @@ pub mod hud {
         };
     }
 
+    /// A text's size on the canvas ([`text_size`]).
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct TextSize {
+        pub width: f32,
+        /// One line's height (the step to the next line).
+        pub height: f32,
+        /// From the text's top (the `y` given to [`text`]) down to its
+        /// baseline.
+        pub ascent: f32,
+    }
+
+    /// How much room `text` takes drawn by [`text_with`] at `size` in
+    /// `face`, for laying out a menu or wrapping lines (host API 1.13).
+    /// `None` for a size outside 1 to 400.
+    pub fn text_size(size: f32, face: Face, text: &str) -> Option<TextSize> {
+        let mut out = [0f32; 3];
+        // SAFETY: a valid UTF-8 slice; three writable floats.
+        let r = unsafe {
+            crate::sys::hud_text_size(
+                size,
+                face as i32,
+                text.as_ptr(),
+                text.len() as i32,
+                out.as_mut_ptr(),
+            )
+        };
+        (r == 1).then_some(TextSize {
+            width: out[0],
+            height: out[1],
+            ascent: out[2],
+        })
+    }
+
     /// Parts of the game's HUD for [`hide`].
     /// The command menu (Attack, Magic, Items, Drive) and its submenus.
     pub const COMMAND_MENU: u32 = 1;
@@ -1085,6 +1366,18 @@ pub mod sound {
         /// `gain` 1 as recorded; `pitch` 1 as recorded; `pan` -1 left .. 1 right.
         pub fn play(self, gain: f32, pitch: f32, pan: f32) -> Voice {
             Voice(crate::sys::sound_play(self.0, gain, pitch, pan))
+        }
+
+        /// Plays the clip at a place of the room (field units), heard from
+        /// the camera as the game's own placed sounds are (host API 1.13):
+        /// full within 560 units, fading in a line to nothing at the room's
+        /// sound range, a little quieter behind the camera, panned to its
+        /// side. The place is taken once, at the start: a sound that
+        /// follows something is stopped and started, or panned by the mod.
+        /// `None` off the field or for a clip the mod does not have.
+        pub fn play_at(self, gain: f32, pitch: f32, at: crate::Vec3) -> Option<Voice> {
+            let v = crate::sys::sound_play_at(self.0, gain, pitch, at[0], at[1], at[2]);
+            (v > 0).then_some(Voice(v))
         }
     }
 
@@ -1271,6 +1564,64 @@ pub mod enemies {
                 })
             })
             .collect()
+    }
+
+    /// What an enemy is doing ([`state`], host API 1.13).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct State {
+        /// The motion slot it plays.
+        pub motion: u32,
+        /// The running act's place in its script's act table; `None` for
+        /// the few enemies with no script (the test room's Shadow).
+        pub act: Option<u32>,
+        /// Ticks into the motion.
+        pub elapsed: u32,
+        /// The lock-on can take it.
+        pub targetable: bool,
+        /// A code mod brought it in ([`crate::spawn`]).
+        pub brought: bool,
+    }
+
+    /// The state of the enemy at `index` in [`all`]'s order (host API
+    /// 1.13); `None` past the last.
+    pub fn state(index: usize) -> Option<State> {
+        let mut b = [0i32; 4];
+        let index = index.min(i32::MAX as usize) as i32;
+        // SAFETY: four writable i32.
+        if unsafe { crate::sys::enemy_state(index, b.as_mut_ptr()) } != 1 {
+            return None;
+        }
+        Some(State {
+            motion: b[0].max(0) as u32,
+            act: u32::try_from(b[1]).ok(),
+            elapsed: b[2].max(0) as u32,
+            targetable: b[3] & 1 != 0,
+            brought: b[3] & 2 != 0,
+        })
+    }
+
+    /// What the lock-on is on ([`lock_target`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct LockTarget {
+        /// An enemy's id (as [`Enemy::id`]); another player's slot when
+        /// `player`.
+        pub id: u32,
+        /// The player holds the lock (else the game picked the target
+        /// itself, as it does for the nearest enemy).
+        pub held: bool,
+        /// The target is another player's Sora (`players`), not an enemy.
+        pub player: bool,
+    }
+
+    /// The lock-on's target now (host API 1.13); `None` with none.
+    pub fn lock_target() -> Option<LockTarget> {
+        let mut b = [0i32; 3];
+        // SAFETY: three writable i32.
+        (unsafe { crate::sys::lock_target(b.as_mut_ptr()) } == 1).then_some(LockTarget {
+            id: b[0] as u32,
+            held: b[1] != 0,
+            player: b[2] == 1,
+        })
     }
 }
 
@@ -1663,6 +2014,18 @@ pub mod attack {
 pub mod model {
     use crate::{Error, Mat4, Vec3};
 
+    /// Plays one of the field's system effects at a place of the room
+    /// (host API 1.13): 0 to 63, e.g. 0 the flash an item gives its user,
+    /// 16 the level-up sparkle. Up to 16 a tick, while the field runs.
+    pub fn effect(id: u16, at: Vec3) -> Result<(), Error> {
+        let r = crate::sys::effect_play(i32::from(id), at[0], at[1], at[2]);
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
     /// Draws `name` this tick at `transform` (column-major, world space:
     /// the space of the player's position; scale allowed).
     pub fn show(name: &str, transform: &Mat4) -> Result<(), Error> {
@@ -1879,6 +2242,24 @@ pub mod settings {
         get(id).is_some_and(|v| v != 0)
     }
 
+    /// The value, also of a number option whose `"min"` is below 0 (which
+    /// [`get`] cannot tell from "no such option"). Host API 1.13.
+    pub fn value(id: &str) -> Option<i32> {
+        let mut v = 0i32;
+        // SAFETY: a valid UTF-8 slice; one writable i32.
+        (unsafe { crate::sys::settings_value(id.as_ptr(), id.len() as i32, &mut v) } == 1)
+            .then_some(v)
+    }
+
+    /// Sets an option from code (host API 1.13): the value is brought into
+    /// the option's range, shows in the camp menu's Mods page and is kept
+    /// as the player's own changes are. False when the mod has no such
+    /// option.
+    pub fn set(id: &str, value: i32) -> bool {
+        // SAFETY: a valid UTF-8 slice.
+        unsafe { crate::sys::settings_set(id.as_ptr(), id.len() as i32, value) == 0 }
+    }
+
     /// A `"key"` option's pad buttons are `PAD` + the button's number
     /// (`input::Button as i32`); keys and mouse buttons are their
     /// `input::Key` codes; 0 is none. Host API 1.3.
@@ -1925,9 +2306,6 @@ pub mod settings {
     }
 }
 
-/// Everything a mod usually needs: `use kh2mod::prelude::*;`. Every
-/// module of the API is here by name (`camera::look_at(..)`,
-/// `mesh::Mesh::new(..)`), so a mod rarely needs another `use kh2mod::..`.
 /// The game's item and ability names (no permission, host API 1.3), as the
 /// player's own install has them (its English text): a mod names a
 /// "Potion" or "Combo Plus" instead of keeping the game's numbers. The
@@ -2025,6 +2403,38 @@ pub mod spawn {
             Ok(())
         }
     }
+
+    fn done(r: i32) -> Result<(), Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Sets a living enemy's HP (host API 1.13): at most its maximum; 0
+    /// defeats it as a killing hit would (its death, its prizes). Any
+    /// enemy of the room, by its id ([`crate::enemies::Enemy::id`]).
+    /// Taken while the field runs, up to 16 changes to enemies a tick;
+    /// `Error::Missing` for no such enemy.
+    pub fn set_hp(id: u32, hp: i32) -> Result<(), Error> {
+        done(crate::sys::enemy_set_hp(id as i32, hp))
+    }
+
+    /// Stands an enemy at `at` (field units), as if it had got there
+    /// (host API 1.13). The game does not check the place: one inside a
+    /// wall or under the floor is the mod's to avoid.
+    pub fn move_to(id: u32, at: Vec3) -> Result<(), Error> {
+        done(crate::sys::enemy_move(id as i32, at[0], at[1], at[2]))
+    }
+
+    /// Takes an enemy a mod brought in out of the room at once: no death,
+    /// no prizes (host API 1.13). `Error::Argument` for one of the area's
+    /// own enemies, which stay (their rooms and missions count them):
+    /// defeat those with [`set_hp`] 0.
+    pub fn remove(id: u32) -> Result<(), Error> {
+        done(crate::sys::enemy_remove(id as i32))
+    }
 }
 
 /// The game's progress (permission `save`, host API 1.3): munny, the item
@@ -2091,6 +2501,77 @@ pub mod save {
     pub fn set_drive_gauge(level: u8, max: u8) -> Result<(), Error> {
         done(crate::sys::drive_gauge_set(level as i32, max as i32))
     }
+    /// Sets the gauge's fill (host API 1.13): `level` full bars (at most
+    /// the gauge's bars) and `part` of the next one, 0 to 99.
+    pub fn fill_drive_gauge(part: u8, level: u8) -> Result<(), Error> {
+        done(crate::sys::drive_gauge_fill(part as i32, level as i32))
+    }
+
+    /// Sora's numbers ([`stats`], host API 1.13).
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Stats {
+        pub level: i32,
+        /// EXP gathered in all; -1 in a room that keeps none.
+        pub exp: i32,
+        pub strength: i32,
+        pub magic: i32,
+        pub defense: i32,
+        /// AP his level and equipment give.
+        pub ap: i32,
+        pub max_hp: i32,
+        pub max_mp: i32,
+        /// The Drive form he is in: 0 none, 1 Valor, 2 Wisdom, 3 Limit,
+        /// 4 Master, 5 Final, 6 Antiform.
+        pub form: i32,
+    }
+
+    /// Sora's level, EXP, Strength, Magic, Defense, AP, HP and MP maxima
+    /// and Drive form, with his equipment and abilities counted in (host
+    /// API 1.13). None off the field.
+    pub fn stats() -> Option<Stats> {
+        let mut v = [0i32; 9];
+        // SAFETY: nine writable i32.
+        let n = unsafe { crate::sys::player_stats(v.as_mut_ptr(), v.len() as i32) };
+        (n >= 9).then_some(Stats {
+            level: v[0],
+            exp: v[1],
+            strength: v[2],
+            magic: v[3],
+            defense: v[4],
+            ap: v[5],
+            max_hp: v[6],
+            max_mp: v[7],
+            form: v[8],
+        })
+    }
+
+    /// A part of what Sora wears, for [`equipment`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[repr(i32)]
+    pub enum Worn {
+        /// His Keyblade (one item).
+        Weapon = 0,
+        Armor = 1,
+        Accessories = 2,
+        /// The battle items in his item slots.
+        Items = 3,
+    }
+
+    /// The items Sora wears in `part`, by the game's item numbers, one per
+    /// slot (0 for an empty slot); [`crate::names::item`] names them. Host
+    /// API 1.13. None off the field.
+    pub fn equipment(part: Worn) -> Option<Vec<u16>> {
+        let mut v = [0i32; 16];
+        // SAFETY: sixteen writable i32.
+        let n = unsafe { crate::sys::equipment(part as i32, v.as_mut_ptr(), v.len() as i32) };
+        (n >= 0).then(|| {
+            v[..(n as usize).min(16)]
+                .iter()
+                .map(|x| *x as u16)
+                .collect()
+        })
+    }
+
     /// A story flag (the game's flag number); None without an area.
     pub fn story_flag(flag: u32) -> Option<bool> {
         match crate::sys::story_flag(flag as i32) {
@@ -2436,7 +2917,7 @@ pub mod session {
     /// together (1.7); `None` off the field.
     pub fn place() -> Option<(u8, u8, u8)> {
         let n = crate::sys::area_entrance();
-        (n >= 0).then(|| ((n >> 16) as u8, (n >> 8) as u8, n as u8))
+        (n >= 0).then_some(((n >> 16) as u8, (n >> 8) as u8, n as u8))
     }
 }
 
@@ -2444,8 +2925,9 @@ pub mod session {
 /// (host API 1.7, permission `players`). The game gives this Sora's state as
 /// bytes ([`players::state`]); the mod sends them to the other games, whose
 /// mods hand them to [`players::show`], and each game shows the others as
-/// Soras of the room: their own motions, Keyblades and Drive forms, a
-/// target for the lock-on. Slots 1 to 3 (0 is this game's own Sora).
+/// Soras of the room: their own motions, Keyblades and Drive forms. In a
+/// duel ([`crate::duel`]) they are targets for the lock-on; outside one
+/// they are not. Slots 1 to 3 (0 is this game's own Sora).
 pub mod players {
     use crate::{Error, Vec3};
 
@@ -2794,12 +3276,15 @@ pub mod duel {
     }
 }
 
+/// Everything a mod usually needs: `use kh2mod::prelude::*;`. Every
+/// module of the API is here by name (`camera::look_at(..)`,
+/// `mesh::Mesh::new(..)`), so a mod rarely needs another `use kh2mod::..`.
 pub mod prelude {
     pub use crate::events::{self, Event, Who};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
-        Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, duel, enemies,
+        Color, Field, Mat4, Mod, Screen, Vec3, attack, cache, camera, control, deck, duel, enemies,
         export_mod, hud, log, mesh, model, names, needs, net, party, player, players, save,
-        session, settings, sound, spawn, world,
+        session, settings, sound, spawn, title, world,
     };
 }

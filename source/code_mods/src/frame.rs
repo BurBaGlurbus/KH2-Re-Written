@@ -35,7 +35,12 @@ pub mod field {
     pub const RUNNING: u32 = 1;
     /// A menu is open over it (the camp, a shop, game over, settings).
     pub const MENU: u32 = 2;
-    // 4 is kept for "a cutscene or talk has the field", not reported in v1.
+    /// Host API 1.13: an event of the room (a cutscene played in it, a
+    /// chest's, a limit's or a summon's camera, a mission's start or end) or
+    /// a talk with a person has the field: the player does not move Sora.
+    /// `RUNNING` stays set through it (the field still steps). Games before
+    /// 1.13 never set it.
+    pub const EVENT: u32 = 4;
     /// The area is changing or loading.
     pub const LOADING: u32 = 8;
 }
@@ -279,6 +284,106 @@ pub struct Enemy {
     pub position: [f32; 3],
     pub yaw: f32,
     pub name: String,
+    /// Host API 1.13 (`enemy_state`): the motion slot it plays, the act of
+    /// its script it is in (-1: none, or a hand-made enemy), the ticks it
+    /// has been in that motion, and `enemy_flag` bits.
+    pub motion: i32,
+    pub act: i32,
+    pub elapsed: i32,
+    pub flags: u32,
+}
+
+/// `Enemy::flags` (`enemy_state`, host API 1.13).
+pub mod enemy_flag {
+    /// The lock-on can take it.
+    pub const TARGETABLE: u32 = 1;
+    /// A code mod brought it in (`enemy_spawn`, `enemy_spawn_dummy`).
+    pub const BROUGHT: u32 = 2;
+}
+
+/// What the lock-on is on (`lock_target`, host API 1.13).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LockTarget {
+    /// An enemy's id (as `enemy_get` gives it), or another player's slot.
+    pub id: u32,
+    /// The player holds the lock (else the game chose the target itself).
+    pub held: bool,
+    /// 0 an enemy, 1 another player's Sora.
+    pub kind: u8,
+}
+
+/// Sora's numbers for the `save` group (`player_stats`, host API 1.13), in
+/// the order the function writes them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    pub level: i32,
+    /// EXP gathered in all (-1: the room keeps none).
+    pub exp: i32,
+    pub strength: i32,
+    pub magic: i32,
+    pub defense: i32,
+    /// AP his level and equipment give.
+    pub ap: i32,
+    pub max_hp: i32,
+    pub max_mp: i32,
+    /// The Drive form he is in (0 none; the game's form numbers: 1 Valor,
+    /// 2 Wisdom, 3 Limit, 4 Master, 5 Final, 6 Antiform).
+    pub form: i32,
+}
+
+impl Stats {
+    pub const COUNT: usize = 9;
+    pub fn values(&self) -> [i32; Stats::COUNT] {
+        [
+            self.level,
+            self.exp,
+            self.strength,
+            self.magic,
+            self.defense,
+            self.ap,
+            self.max_hp,
+            self.max_mp,
+            self.form,
+        ]
+    }
+}
+
+/// A change to one of the room's enemies a mod asks for (`spawn` group,
+/// host API 1.13), by the enemy's id.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EnemyOp {
+    /// Its HP (0 defeats it, as a hit would).
+    SetHp(u32, i32),
+    /// Put where the mod says.
+    Move(u32, [f32; 3]),
+    /// Taken out of the room at once, with no prize.
+    Remove(u32),
+}
+
+/// A controller's motors (`pad_rumble`, host API 1.13).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rumble {
+    /// The controller's place among the connected ones (`pad_state`).
+    pub pad: u8,
+    /// The strong (low) and the weak (high) motor, 0 to 1.
+    pub strong: f32,
+    pub weak: f32,
+    pub ticks: u16,
+}
+
+/// How wide and tall the game draws a text (`hud_text_size`, host API
+/// 1.13): the face (as `hud_text`'s), the size and the text give the width,
+/// the line's height and its ascent, in canvas units.
+#[derive(Clone)]
+pub struct Measure(pub Arc<MeasureFn>);
+
+/// A face, a size and a text to the text's width, line height and ascent.
+pub type MeasureFn = dyn Fn(u8, f32, &str) -> [f32; 3] + Send + Sync;
+
+impl std::fmt::Debug for Measure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Measure")
+    }
 }
 
 /// `event_next` kinds: the numbers are part of API v1.
@@ -325,6 +430,32 @@ pub mod event {
     /// Host API 1.10: a row of the mod's own command in the Party row's
     /// place (`deck_party`) was chosen: a = the row, b = the rows it had.
     pub const DECK_ROW: u32 = 14;
+    /// Host API 1.13: an event of the room or a talk took the field (a = 1)
+    /// or gave it back (a = 0), as `field_state`'s `EVENT` bit turns: b = 1
+    /// a talk, 2 an event, 3 both.
+    pub const SCENE: u32 = 15;
+    /// Host API 1.13: Sora's Drive form changed: a = the form now (0 none),
+    /// b = the one before.
+    pub const DRIVE_FORM: u32 = 16;
+    /// Host API 1.13: Sora's level rose: a = the level now, b = before.
+    pub const LEVEL_UP: u32 = 17;
+    /// Host API 1.13: the lock-on's target changed: a = its id (an enemy's,
+    /// or another player's slot; -1 with none), b = 1 when the player holds
+    /// the lock, c = 0 an enemy, 1 another player's Sora.
+    pub const LOCK_ON: u32 = 18;
+    /// Host API 1.13: Sora began a spell: a = the magic's type (the game's
+    /// number: 0 Fire, 1 Blizzard, 2 Thunder, 3 Cure, 4 Magnet, 5 Reflect),
+    /// b = its level.
+    pub const MAGIC_CAST: u32 = 19;
+    /// Host API 1.13: an item from the command menu took effect: a = the
+    /// item's number.
+    pub const ITEM_USED: u32 = 20;
+    /// Host API 1.13: Sora opened a chest: a = the item it held (-1: the
+    /// game has no row for the chest), b = the chest's object number.
+    pub const CHEST_OPENED: u32 = 21;
+    /// Host API 1.13: a reaction command was taken: a = the command's
+    /// number.
+    pub const REACTION_USED: u32 = 22;
 
     /// Who struck or was struck in a `HIT` event: an enemy is its id (as
     /// `enemy_get` gives it); these are the others.
@@ -409,6 +540,20 @@ pub struct Snapshot {
     /// The party and the world's party row (the `party` group, host API
     /// 1.4); None off the field.
     pub party: Option<Arc<PartyView>>,
+    /// Host API 1.13: every connected controller, in an order that holds
+    /// while they stay connected (`pad_count`, `pad_state`; `pad` above is
+    /// all of them together, as before).
+    pub pads: Vec<Pad>,
+    /// Host API 1.13: what the lock-on is on (`lock_target`).
+    pub lock: Option<LockTarget>,
+    /// Host API 1.13: the game's text measure (`hud_text_size`); None where
+    /// the game cannot draw a mod's text.
+    pub measure: Option<Measure>,
+    /// Host API 1.13: the text typed since the last tick (`text_typed`).
+    pub typed: String,
+    /// Host API 1.13 (`sound_play_at`): the distance at which the room's
+    /// sounds fall silent (0: the game's default room's).
+    pub sound_range: f32,
 }
 
 /// The most members in the party beside Sora (`party_join`): the game's
@@ -514,6 +659,12 @@ pub struct SaveView {
     pub drive: [u8; 3],
     /// The story flags' words (`story_flag`), None without an area.
     pub story: Option<Arc<Vec<u32>>>,
+    /// Host API 1.13 (`player_stats`): Sora's numbers.
+    pub stats: Option<Stats>,
+    /// Host API 1.13 (`equipment`): what Sora wears, as item numbers: his
+    /// weapon (one), armor, accessories and the items in his battle slots
+    /// (0: an empty slot).
+    pub equipment: Arc<[Vec<u16>; 4]>,
 }
 
 impl SaveView {
@@ -545,6 +696,9 @@ pub enum SaveOp {
     /// A story flag set (its script runs, as when the game sets it) or
     /// cleared.
     StoryFlag(u32, bool),
+    /// Host API 1.13 (`drive_gauge_fill`): the part of a bar filled (0 to
+    /// 99) and the full bars (no more than the gauge has).
+    DriveFill(u8, u8),
 }
 
 impl Snapshot {
@@ -887,6 +1041,13 @@ pub struct Requests {
     pub title_release: bool,
     /// Changes to the party, in the order asked (taken each field tick).
     pub party: Vec<PartyOp>,
+    /// Host API 1.13: changes to the room's enemies, in the order asked.
+    pub enemy_ops: Vec<EnemyOp>,
+    /// Host API 1.13 (`effect_play`): system effects to play this tick, by
+    /// number and place.
+    pub effects: Vec<(u16, [f32; 3])>,
+    /// Host API 1.13 (`pad_rumble`): this tick's asks.
+    pub rumble: Vec<Rumble>,
 }
 
 impl Requests {
@@ -960,5 +1121,8 @@ impl Requests {
         self.mesh_draws.clear();
         self.hud.clear();
         self.title_release = false;
+        self.enemy_ops.clear();
+        self.effects.clear();
+        self.rumble.clear();
     }
 }

@@ -183,6 +183,25 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("duel_refill", Group::Players),
     ("duel_speed", Group::Players),
     ("duel_effect", Group::Players),
+    ("api_minor", Group::Core),
+    ("game_version", Group::Core),
+    ("pad_count", Group::Input),
+    ("pad_state", Group::Input),
+    ("pad_rumble", Group::Input),
+    ("text_typed", Group::Input),
+    ("hud_text_size", Group::Hud),
+    ("sound_play_at", Group::Sound),
+    ("enemy_state", Group::Enemies),
+    ("lock_target", Group::Enemies),
+    ("enemy_set_hp", Group::Spawn),
+    ("enemy_move", Group::Spawn),
+    ("enemy_remove", Group::Spawn),
+    ("player_stats", Group::Save),
+    ("equipment", Group::Save),
+    ("drive_gauge_fill", Group::Save),
+    ("settings_set", Group::Settings),
+    ("settings_value", Group::Settings),
+    ("effect_play", Group::Models),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -370,6 +389,12 @@ pub fn group_of(name: &str) -> Option<Group> {
 /// other arguments within a major version: a change is a new function
 /// under a new name.
 pub const ADDED: &[(&str, u32)] = &[
+    ("attack_sphere", 1),
+    ("model_show", 1),
+    ("model_bounds", 1),
+    ("player_weapon_model", 1),
+    ("player_hide_weapon", 1),
+    ("hud_hide", 1),
     ("settings_get", 1),
     ("settings_text", 1),
     ("mouse_delta", 1),
@@ -454,6 +479,25 @@ pub const ADDED: &[(&str, u32)] = &[
     ("duel_refill", 9),
     ("duel_speed", 11),
     ("duel_effect", 11),
+    ("api_minor", 13),
+    ("game_version", 13),
+    ("pad_count", 13),
+    ("pad_state", 13),
+    ("pad_rumble", 13),
+    ("text_typed", 13),
+    ("hud_text_size", 13),
+    ("sound_play_at", 13),
+    ("enemy_state", 13),
+    ("lock_target", 13),
+    ("enemy_set_hp", 13),
+    ("enemy_move", 13),
+    ("enemy_remove", 13),
+    ("player_stats", 13),
+    ("equipment", 13),
+    ("drive_gauge_fill", 13),
+    ("settings_set", 13),
+    ("settings_value", 13),
+    ("effect_play", 13),
 ];
 
 /// `sound_game_id`: ids past this are no sound (the banks are numbered
@@ -2175,6 +2219,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     party(linker, m)?;
     session_net(linker, m)?;
     players(linker, m)?;
+    added_1_13(linker, m)?;
     // Settings: the values the player chose in the camp menu (the shared
     // values, so a change shows on the mod's next tick).
     linker.func_wrap(
@@ -2879,6 +2924,371 @@ fn duel(
             // At most 16 wait for the field; one past that is dropped and
             // still answers 0 (1.11's answer, kept).
             duel::add_effect(id as u16, [x, y, z]);
+            0
+        },
+    )?;
+    Ok(())
+}
+
+/// `pad_state`'s bytes: the buttons held (u32, one bit per button code) and
+/// the six axes (f32 each).
+pub const PAD_STATE_BYTES: usize = 28;
+/// Changes to the room's enemies, system effects and rumbles one mod may
+/// ask for in a tick; the longest rumble, in ticks.
+pub const ENEMY_OPS: usize = 16;
+pub const EFFECTS: usize = 16;
+pub const RUMBLES: usize = 4;
+pub const RUMBLE_TICKS: i32 = 600;
+/// `effect_play`: the system effects are numbered below this.
+pub const SYSTEM_EFFECTS: i32 = 64;
+/// `sound_play_at`: the room's sounds are at their full volume within this
+/// distance of the camera (the game's own rule, `audio::spatial`), a sound
+/// behind the camera loses up to this share, and the range of a room that
+/// names none.
+pub const SOUND_FULL_RANGE: f32 = 560.;
+pub const SOUND_REAR_CUT: f32 = 0.18;
+pub const SOUND_RANGE: f32 = 3550.;
+
+/// This game's version as one number: major << 16 | minor << 8 | patch.
+pub fn game_version() -> i32 {
+    let mut parts = env!("CARGO_PKG_VERSION")
+        .split('.')
+        .map(|p| p.parse::<i32>().unwrap_or(0).clamp(0, 255));
+    let mut next = || parts.next().unwrap_or(0);
+    next() << 16 | next() << 8 | next()
+}
+
+/// A sound at `at` as the camera hears it (`sound_play_at`): the volume's
+/// share and the pan. The game's rule for its own placed sounds
+/// (`audio::spatial::Listener::place`): full within `SOUND_FULL_RANGE`,
+/// then falling in a line to none at `range`; up to `SOUND_REAR_CUT` less
+/// behind the camera; the pan is its side.
+pub fn heard(camera: &[f32; 16], at: [f32; 3], range: f32) -> (f32, f32) {
+    let o = [at[0] - camera[12], at[1] - camera[13], at[2] - camera[14]];
+    let axis = |k: usize| o[0] * camera[k] + o[1] * camera[k + 1] + o[2] * camera[k + 2];
+    // The camera's space: +X right, +Y up, -Z forward.
+    let rel = [axis(0), axis(4), axis(8)];
+    let d = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
+    let range = if range > SOUND_FULL_RANGE {
+        range
+    } else {
+        SOUND_RANGE
+    };
+    if d >= range {
+        return (0., 0.);
+    }
+    let mut v = if d >= SOUND_FULL_RANGE {
+        1. - (d - SOUND_FULL_RANGE) / (range - SOUND_FULL_RANGE)
+    } else {
+        1.
+    };
+    use std::f32::consts::{FRAC_PI_2, PI};
+    let mut a = rel[2].atan2(rel[0]) + FRAC_PI_2;
+    if a >= PI {
+        a -= 2. * PI;
+    }
+    let mut s = (a.abs() - FRAC_PI_2).sin();
+    if s >= 0. {
+        let e = rel[1].atan2(rel[2]);
+        let f = 2. * (1. - e / FRAC_PI_2);
+        if f <= 1. {
+            s *= f;
+        }
+        v *= (1. - SOUND_REAR_CUT * s).max(0.);
+    }
+    (v, if d > 1e-6 { rel[0] / d } else { 0. })
+}
+
+/// Host API 1.13: the host's minor version and the game's, an event's hold
+/// on the field in `field_state`, every controller and its motors, typed
+/// text, a text's size, a sound at a place, an enemy's state and the
+/// lock-on's target, changes to enemies, Sora's numbers and equipment, a
+/// setting written from code, and a system effect outside a duel.
+/// [rewrite design: the original has no mods]
+#[cfg(feature = "runtime")]
+fn added_1_13(linker: &mut Linker<Host>, m: &str) -> Result<()> {
+    linker.func_wrap(m, "api_minor", |_: C<'_>| crate::HOST_API.minor as i32)?;
+    linker.func_wrap(m, "game_version", |_: C<'_>| game_version())?;
+    // Input.
+    linker.func_wrap(m, "pad_count", |c: C<'_>| {
+        c.data().snapshot.pads.len() as i32
+    })?;
+    linker.func_wrap(
+        m,
+        "pad_state",
+        |mut c: C<'_>, index: i32, out: i32| -> Result<i32> {
+            let Some(pad) = usize::try_from(index)
+                .ok()
+                .and_then(|i| c.data().snapshot.pads.get(i).copied())
+            else {
+                return Ok(0);
+            };
+            let mut b = Vec::with_capacity(PAD_STATE_BYTES);
+            b.extend(pad.down.to_le_bytes());
+            b.extend(f32s(&pad.axes));
+            write_bytes(&mut c, out, &b, "pad_state")?;
+            Ok(1)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "pad_rumble",
+        |mut c: C<'_>, index: i32, strong: f32, weak: f32, ticks: i32| -> i32 {
+            if !strong.is_finite() || !weak.is_finite() || !(1..=RUMBLE_TICKS).contains(&ticks) {
+                return ERR_ARG;
+            }
+            let h = c.data_mut();
+            let Some(pad) = u8::try_from(index)
+                .ok()
+                .filter(|i| usize::from(*i) < h.snapshot.pads.len())
+            else {
+                return ERR_MISSING;
+            };
+            if h.req.rumble.len() >= RUMBLES {
+                return ERR_LIMIT;
+            }
+            h.req.rumble.push(frame::Rumble {
+                pad,
+                strong: strong.clamp(0., 1.),
+                weak: weak.clamp(0., 1.),
+                ticks: ticks as u16,
+            });
+            0
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "text_typed",
+        |mut c: C<'_>, out: i32, cap: i32| -> Result<i32> {
+            let typed = c.data().snapshot.typed.clone();
+            // What fits, to the end of a whole character.
+            let mut n = typed.len().min(cap.max(0) as usize);
+            while !typed.is_char_boundary(n) {
+                n -= 1;
+            }
+            write_bytes(&mut c, out, &typed.as_bytes()[..n], "text_typed")?;
+            Ok(typed.len() as i32)
+        },
+    )?;
+    // HUD.
+    linker.func_wrap(
+        m,
+        "hud_text_size",
+        |mut c: C<'_>, size: f32, face: i32, ptr: i32, len: i32, out: i32| -> Result<i32> {
+            if !(1. ..=400.).contains(&size) {
+                return Ok(ERR_ARG);
+            }
+            // As `hud_text` draws it: no control characters, `TEXT_CHARS`.
+            let text: String = read_text(&mut c, ptr, len, TEXT_CHARS * 4, "hud_text_size")?
+                .chars()
+                .filter(|ch| !ch.is_control())
+                .take(TEXT_CHARS)
+                .collect();
+            let Some(measure) = c.data().snapshot.measure.clone() else {
+                return Ok(ERR_NONE);
+            };
+            let size = (measure.0)(face.clamp(0, 4) as u8, size, &text);
+            write_f32s(&mut c, out, &size, "hud_text_size")?;
+            Ok(1)
+        },
+    )?;
+    // Sound.
+    linker.func_wrap(
+        m,
+        "sound_play_at",
+        |mut c: C<'_>, id: i32, gain: f32, pitch: f32, x: f32, y: f32, z: f32| -> i32 {
+            let h = c.data_mut();
+            if !(1..=h.sounds as i32).contains(&id)
+                || ![gain, pitch, x, y, z].iter().all(|v| v.is_finite())
+            {
+                return ERR_ARG;
+            }
+            let Some(camera) = h.snapshot.camera else {
+                return ERR_NONE;
+            };
+            let (share, pan) = heard(&camera.matrix, [x, y, z], h.snapshot.sound_range);
+            h.next_voice = h.next_voice.wrapping_add(1).max(1);
+            let voice = h.next_voice;
+            h.req.sounds.push(SoundOp::Play {
+                id: id as u32,
+                voice,
+                gain: gain.clamp(0., 4.) * share,
+                pitch: pitch.clamp(0.125, 8.),
+                pan: pan.clamp(-1., 1.),
+            });
+            voice as i32
+        },
+    )?;
+    // Enemies.
+    linker.func_wrap(
+        m,
+        "enemy_state",
+        |mut c: C<'_>, index: i32, out: i32| -> Result<i32> {
+            let Some(e) = usize::try_from(index)
+                .ok()
+                .and_then(|i| c.data().snapshot.enemies.get(i).cloned())
+            else {
+                return Ok(0);
+            };
+            let b: Vec<u8> = [e.motion, e.act, e.elapsed, e.flags as i32]
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect();
+            write_bytes(&mut c, out, &b, "enemy_state")?;
+            Ok(1)
+        },
+    )?;
+    linker.func_wrap(m, "lock_target", |mut c: C<'_>, out: i32| -> Result<i32> {
+        let Some(t) = c.data().snapshot.lock else {
+            return Ok(0);
+        };
+        let b: Vec<u8> = [t.id as i32, t.held as i32, i32::from(t.kind)]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        write_bytes(&mut c, out, &b, "lock_target")?;
+        Ok(1)
+    })?;
+    // Changes to the room's enemies (`spawn`), while the field runs.
+    fn enemy_op(c: &mut C<'_>, id: i32, op: impl FnOnce(u32) -> frame::EnemyOp) -> i32 {
+        let h = c.data_mut();
+        if h.snapshot.field & frame::field::RUNNING == 0 {
+            return ERR_NONE;
+        }
+        if !h.snapshot.enemies.iter().any(|e| e.id == id as u32) {
+            return ERR_MISSING;
+        }
+        if h.req.enemy_ops.len() >= ENEMY_OPS {
+            return ERR_LIMIT;
+        }
+        h.req.enemy_ops.push(op(id as u32));
+        0
+    }
+    linker.func_wrap(m, "enemy_set_hp", |mut c: C<'_>, id: i32, hp: i32| {
+        enemy_op(&mut c, id, |id| frame::EnemyOp::SetHp(id, hp.max(0)))
+    })?;
+    linker.func_wrap(
+        m,
+        "enemy_move",
+        |mut c: C<'_>, id: i32, x: f32, y: f32, z: f32| {
+            if ![x, y, z].iter().all(|v| v.is_finite()) {
+                return ERR_ARG;
+            }
+            enemy_op(&mut c, id, |id| frame::EnemyOp::Move(id, [x, y, z]))
+        },
+    )?;
+    linker.func_wrap(m, "enemy_remove", |mut c: C<'_>, id: i32| {
+        // Only an enemy a mod brought in: the area's own stay its own
+        // (their rooms and missions count them).
+        let own = c
+            .data()
+            .snapshot
+            .enemies
+            .iter()
+            .any(|e| e.id == id as u32 && e.flags & frame::enemy_flag::BROUGHT == 0);
+        if own {
+            return ERR_ARG;
+        }
+        enemy_op(&mut c, id, frame::EnemyOp::Remove)
+    })?;
+    // Sora's numbers and equipment, and the Drive gauge's part (`save`).
+    linker.func_wrap(
+        m,
+        "player_stats",
+        |mut c: C<'_>, out: i32, cap: i32| -> Result<i32> {
+            let Some(stats) = c.data().snapshot.save.as_ref().and_then(|s| s.stats) else {
+                return Ok(ERR_NONE);
+            };
+            let values = stats.values();
+            let n = values.len().min(cap.max(0) as usize);
+            let b: Vec<u8> = values[..n].iter().flat_map(|v| v.to_le_bytes()).collect();
+            write_bytes(&mut c, out, &b, "player_stats")?;
+            Ok(values.len() as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "equipment",
+        |mut c: C<'_>, kind: i32, out: i32, cap: i32| -> Result<i32> {
+            let Some(worn) = c.data().snapshot.save.as_ref().map(|s| s.equipment.clone()) else {
+                return Ok(ERR_NONE);
+            };
+            let Some(list) = usize::try_from(kind).ok().and_then(|k| worn.get(k)) else {
+                return Ok(ERR_ARG);
+            };
+            let n = list.len().min(cap.max(0) as usize);
+            let b: Vec<u8> = list[..n]
+                .iter()
+                .flat_map(|v| i32::from(*v).to_le_bytes())
+                .collect();
+            write_bytes(&mut c, out, &b, "equipment")?;
+            Ok(list.len() as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "drive_gauge_fill",
+        |mut c: C<'_>, part: i32, level: i32| {
+            let Some(max) = c.data().snapshot.save.as_ref().map(|s| s.drive[2]) else {
+                return ERR_NONE;
+            };
+            if !(0..100).contains(&part) || !(0..=i32::from(max)).contains(&level) {
+                return ERR_ARG;
+            }
+            save_op(&mut c, frame::SaveOp::DriveFill(part as u8, level as u8))
+        },
+    )?;
+    // Settings written from code: brought into the option's range, shown in
+    // the camp menu and kept as the player's own changes are.
+    linker.func_wrap(
+        m,
+        "settings_set",
+        |mut c: C<'_>, ptr: i32, len: i32, value: i32| -> Result<i32> {
+            let Some(addr) = read_setting_addr(&mut c, ptr, len)? else {
+                return Ok(ERR_ARG);
+            };
+            let Ok(mut s) = c.data().settings.lock() else {
+                return Ok(ERR_ARG);
+            };
+            let Some((page, option)) = s.find(&addr) else {
+                return Ok(ERR_ARG);
+            };
+            s.set(page, option, value);
+            Ok(0)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "settings_value",
+        |mut c: C<'_>, ptr: i32, len: i32, out: i32| -> Result<i32> {
+            let Some(addr) = read_setting_addr(&mut c, ptr, len)? else {
+                return Ok(ERR_ARG);
+            };
+            let v = c.data().settings.lock().ok().and_then(|s| s.get(&addr));
+            let Some(v) = v else {
+                return Ok(ERR_ARG);
+            };
+            write_bytes(&mut c, out, &v.to_le_bytes(), "settings_value")?;
+            Ok(1)
+        },
+    )?;
+    // One of the field's system effects at a place (as `duel_effect`, with
+    // no duel needed).
+    linker.func_wrap(
+        m,
+        "effect_play",
+        |mut c: C<'_>, id: i32, x: f32, y: f32, z: f32| {
+            if !(0..SYSTEM_EFFECTS).contains(&id) || ![x, y, z].iter().all(|v| v.is_finite()) {
+                return ERR_ARG;
+            }
+            let h = c.data_mut();
+            if h.snapshot.field & frame::field::RUNNING == 0 {
+                return ERR_NONE;
+            }
+            if h.req.effects.len() >= EFFECTS {
+                return ERR_LIMIT;
+            }
+            h.req.effects.push((id as u16, [x, y, z]));
             0
         },
     )?;

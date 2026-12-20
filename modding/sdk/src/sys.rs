@@ -342,4 +342,44 @@ unsafe extern "C" {
     pub safe fn duel_effect(id: i32, x: f32, y: f32, z: f32) -> i32;
     pub fn settings_get(id: *const u8, len: i32) -> i32;
     pub fn settings_text(id: *const u8, len: i32, out: *mut u8, cap: i32) -> i32;
+
+    // added in 1.13
+    /// 1.13
+    pub safe fn api_minor() -> i32;
+    /// 1.13
+    pub safe fn game_version() -> i32;
+    /// 1.13
+    pub safe fn pad_count() -> i32;
+    /// 1.13
+    pub fn pad_state(index: i32, out: *mut u8) -> i32;
+    /// 1.13
+    pub safe fn pad_rumble(index: i32, strong: f32, weak: f32, ticks: i32) -> i32;
+    /// 1.13
+    pub fn text_typed(out: *mut u8, cap: i32) -> i32;
+    /// 1.13
+    pub fn hud_text_size(size: f32, face: i32, text: *const u8, len: i32, out: *mut f32) -> i32;
+    /// 1.13
+    pub safe fn sound_play_at(id: i32, gain: f32, pitch: f32, x: f32, y: f32, z: f32) -> i32;
+    /// 1.13
+    pub fn enemy_state(index: i32, out: *mut i32) -> i32;
+    /// 1.13
+    pub fn lock_target(out: *mut i32) -> i32;
+    /// 1.13
+    pub safe fn enemy_set_hp(id: i32, hp: i32) -> i32;
+    /// 1.13
+    pub safe fn enemy_move(id: i32, x: f32, y: f32, z: f32) -> i32;
+    /// 1.13
+    pub safe fn enemy_remove(id: i32) -> i32;
+    /// 1.13
+    pub fn player_stats(out: *mut i32, cap: i32) -> i32;
+    /// 1.13
+    pub fn equipment(kind: i32, out: *mut i32, cap: i32) -> i32;
+    /// 1.13
+    pub safe fn drive_gauge_fill(part: i32, level: i32) -> i32;
+    /// 1.13
+    pub fn settings_set(id: *const u8, len: i32, value: i32) -> i32;
+    /// 1.13
+    pub fn settings_value(id: *const u8, len: i32, out: *mut i32) -> i32;
+    /// 1.13
+    pub safe fn effect_play(id: i32, x: f32, y: f32, z: f32) -> i32;
 }

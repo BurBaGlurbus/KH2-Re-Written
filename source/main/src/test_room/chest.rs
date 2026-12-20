@@ -356,6 +356,11 @@ fn open(game: &mut Game, chest: &mut Chest, camp: Option<&mut CampRes>) {
             serde_json::json!({"event":"chest_open","tick":tick,"object":chest.object,
             "row":false,"capture":played}),
         );
+        game.party_state.mod_events.push((
+            code_mods::frame::event::CHEST_OPENED,
+            -1,
+            chest.object as i32,
+        ));
         return;
     };
     // FUN_1403c3f00, into the stock; a full stock loses the item while the bit
@@ -407,6 +412,12 @@ fn open(game: &mut Game, chest: &mut Chest, camp: Option<&mut CampRes>) {
         "item":item,"bit":chest.bit,"big":big,"capture":played,
         "slots":game.items.as_ref().map(|i| i.slots.clone())}),
     );
+    // For code mods (host API 1.13): a chest opened and what it held.
+    game.party_state.mod_events.push((
+        code_mods::frame::event::CHEST_OPENED,
+        item as i32,
+        chest.object as i32,
+    ));
 }
 
 /// The tour's placement, in front of the first closed chest.

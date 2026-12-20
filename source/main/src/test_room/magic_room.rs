@@ -551,6 +551,12 @@ pub fn request(game: &mut Game, magic_type: u8, tick: u64) -> bool {
         "timeline":own_timeline});
     game.hit_state.action_started = tick;
     game.event(record);
+    // For code mods (host API 1.13): a spell cast.
+    game.party_state.mod_events.push((
+        code_mods::frame::event::MAGIC_CAST,
+        magic_type as i32,
+        rec.level as i32,
+    ));
     if own_timeline {
         super::move_runner::cast(game, magic_type);
     }

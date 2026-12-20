@@ -379,6 +379,13 @@ pub struct ModHooks {
     /// and model name, made once per catalog; and how many mods brought.
     kinds: Option<(usize, Vec<usize>, Arc<Vec<String>>)>,
     spawned: u16,
+    /// Host API 1.13 (`mod_state`): what the last tick saw, Sora's
+    /// equipment as last given, and the mods' changes to enemies and
+    /// their system effects, with the slot that asked.
+    seen: super::mod_state::Seen,
+    equipment: Arc<[Vec<u16>; 4]>,
+    pub(super) enemy_ops: Vec<(usize, f::EnemyOp)>,
+    pub(super) effects: Vec<(usize, u16, [f32; 3])>,
 }
 
 /// Spawn serials of the enemies code mods bring in (above an area's own,
@@ -386,7 +393,7 @@ pub struct ModHooks {
 /// enemies' 0xe000 and a script summoner's 0xf000). They had shared 0xe000
 /// with the drawn enemies (T1381), which are never armed, so no mod's enemy
 /// got its AI. (T1383)
-const MOD_SPAWN_SERIAL: u16 = 0xb000;
+pub(super) const MOD_SPAWN_SERIAL: u16 = 0xb000;
 /// The most enemies mods may have in the room at once.
 const MOD_SPAWN_LIVE: usize = 24;
 
@@ -439,7 +446,9 @@ impl FieldMenus<'_> {
 pub struct Devices<'w, 's> {
     keys: Res<'w, ButtonInput<KeyCode>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
-    pads: Query<'w, 's, &'static Gamepad>,
+    pads: Query<'w, 's, (Entity, &'static Gamepad)>,
+    typed: MessageReader<'w, 's, bevy::input::keyboard::KeyboardInput>,
+    rumble: MessageWriter<'w, bevy::input::gamepad::GamepadRumbleRequest>,
 }
 
 fn key_codes() -> [(KeyCode, u8); 90] {
@@ -529,9 +538,50 @@ fn read_keys(d: &Devices) -> u128 {
 }
 
 fn read_pad(d: &Devices) -> f::Pad {
-    let Some(pad) = d.pads.iter().next() else {
-        return f::Pad::default();
-    };
+    d.pads
+        .iter()
+        .next()
+        .map_or_else(f::Pad::default, |(_, pad)| pad_state(pad))
+}
+
+/// Every pad connected, in the order `pad_state` numbers them (0 is the
+/// one the `pad_*` functions read).
+fn read_pads(d: &Devices) -> Vec<f::Pad> {
+    d.pads.iter().map(|(_, pad)| pad_state(pad)).collect()
+}
+
+/// What was typed since the last tick (`text_typed`): the characters of
+/// the keys pressed, with no control characters, at most 64.
+fn read_typed(d: &mut Devices) -> String {
+    d.typed
+        .read()
+        .filter(|e| e.state.is_pressed())
+        .filter_map(|e| e.text.as_ref())
+        .flat_map(|t| t.chars())
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect()
+}
+
+/// The mods' rumbles (`pad_rumble`): each pad's motors for the ticks asked.
+fn send_rumble(d: &mut Devices, rumble: &[f::Rumble]) {
+    for r in rumble {
+        let Some((gamepad, _)) = d.pads.iter().nth(usize::from(r.pad)) else {
+            continue;
+        };
+        d.rumble
+            .write(bevy::input::gamepad::GamepadRumbleRequest::Add {
+                gamepad,
+                duration: std::time::Duration::from_secs_f32(f32::from(r.ticks) / 60.),
+                intensity: bevy::input::gamepad::GamepadRumbleIntensity {
+                    strong_motor: r.strong,
+                    weak_motor: r.weak,
+                },
+            });
+    }
+}
+
+fn pad_state(pad: &Gamepad) -> f::Pad {
     use GamepadButton::*;
     let buttons = [
         South,
@@ -620,8 +670,12 @@ pub fn tick(
     rig: Option<Res<SoraRig>>,
     frame: Res<Ui2dFrame>,
     mut outside: ResMut<OutsideMods>,
+    targeting: Option<Res<super::enemy_target::Targeting>>,
 ) {
+    let mut devices = devices;
     if code::with(|_| ()).is_none() {
+        // (No mod to tell: what the field noted for them is let go.)
+        game.party_state.mod_events.clear();
         return;
     }
     let h = &mut *hooks;
@@ -644,9 +698,13 @@ pub fn tick(
     let loading = area.as_ref().is_some_and(|a| a.transition.is_some());
     let menu = menus.up(&game);
     let running = !menu && !loading;
+    // A talk window or an event holding the field (host API 1.13): the
+    // field still runs under it.
+    let scene = super::mod_state::scene(&game);
     let state = (if running { field::RUNNING } else { 0 })
         | (if menu { field::MENU } else { 0 })
-        | (if loading { field::LOADING } else { 0 });
+        | (if loading { field::LOADING } else { 0 })
+        | (if scene != 0 { field::EVENT } else { 0 });
     h.menu = menu;
     if running != h.running {
         h.running = running;
@@ -776,6 +834,16 @@ pub fn tick(
             e.position,
             e.yaw,
             "Shadow".to_owned(),
+            (
+                e.motion as i32,
+                -1,
+                e.motion_tick as i32,
+                if e.targetable() {
+                    f::enemy_flag::TARGETABLE
+                } else {
+                    0
+                },
+            ),
         )
     });
     let area_enemies = gallery.actors.iter().filter_map(|a| {
@@ -793,9 +861,10 @@ pub fn tick(
                 .get(a.entry)
                 .map(|e| e.name.clone())
                 .unwrap_or_default(),
+            super::mod_state::enemy_state(&b.brain, a.spawn_serial),
         ))
     });
-    for (id, hp, alive, max_hp, position, yaw, name) in own.into_iter().chain(area_enemies) {
+    for (id, hp, alive, max_hp, position, yaw, name, more) in own.into_iter().chain(area_enemies) {
         if let Some(&(before, was_alive)) = h.enemies.get(&id) {
             if hp < before {
                 events.push(f::Event {
@@ -822,6 +891,10 @@ pub fn tick(
             position,
             yaw,
             name,
+            motion: more.0,
+            act: more.1,
+            elapsed: more.2,
+            flags: more.3,
         });
     }
     if h.enemies.len() > enemies.len() * 2 + 64 {
@@ -881,6 +954,11 @@ pub fn tick(
     if code::ask_item_names() {
         read_item_names(gallery.source.clone());
     }
+    // Sora's numbers and the lock-on's target, and the events their
+    // changes make (host API 1.13).
+    let stats = super::mod_state::stats(&game);
+    let lock = super::mod_state::lock_target(targeting.as_deref(), &game);
+    super::mod_state::changes(&mut h.seen, scene, &stats, lock, &mut events);
     // The game's progress for the `save` group (host API 1.3).
     let save = Some(f::SaveView {
         munny: game.enemy.as_ref().map(|rt| rt.munny),
@@ -899,8 +977,15 @@ pub fn tick(
         story: area
             .as_ref()
             .map(|a| Arc::new(a.source.progress().words().to_vec())),
+        stats: Some(stats),
+        equipment: super::mod_state::equipment(&mut h.equipment, &game),
     });
     let snapshot = Arc::new(Snapshot {
+        pads: read_pads(&devices),
+        lock,
+        measure: Some(super::mod_state::measure()),
+        typed: read_typed(&mut devices),
+        sound_range: game.sound_state.sound_range,
         tick: game.tick,
         field: state,
         screen,
@@ -1015,6 +1100,17 @@ pub fn tick(
             h.save_ops
                 .extend(std::mem::take(&mut r.save).into_iter().map(|s| (slot, s)));
             spawns.extend(std::mem::take(&mut r.spawns).into_iter().map(|s| (slot, s)));
+            h.enemy_ops.extend(
+                std::mem::take(&mut r.enemy_ops)
+                    .into_iter()
+                    .map(|op| (slot, op)),
+            );
+            h.effects.extend(
+                std::mem::take(&mut r.effects)
+                    .into_iter()
+                    .map(|(id, at)| (slot, id, at)),
+            );
+            merged.rumble.append(&mut r.rumble);
         }
         for (i, s) in rt.slots.iter().enumerate() {
             if !rt.running(i) && matches!(s.status, code_mods::Status::Off(_)) {
@@ -1070,6 +1166,11 @@ pub fn tick(
     }
     h.models.draws = draws;
     h.mesh_draws = mesh_draws;
+    send_rumble(&mut devices, &merged.rumble);
+    if !running {
+        h.enemy_ops.clear();
+        h.effects.clear();
+    }
     // The mods' attacks strike while the field runs (enemy_battle_hits,
     // room_enemy); a key left out this tick ends its attack.
     game.mod_attacks = if running { attacks } else { Vec::new() };
@@ -1173,6 +1274,12 @@ pub fn apply_save(
                 let d = &mut game.sora.player.drive;
                 d.max = max;
                 d.level = level.min(max);
+            }
+            f::SaveOp::DriveFill(part, level) => {
+                let d = &mut game.sora.player.drive;
+                d.level = level.min(d.max);
+                // (The bar's part reads 100 only when the gauge is full.)
+                d.partial = if d.level == d.max { 100 } else { part.min(99) };
             }
             f::SaveOp::StoryFlag(flag, on) => {
                 if let Some(a) = area.as_mut() {
@@ -1386,6 +1493,7 @@ pub fn outside_tick(
     devices: Devices,
     frame: Option<Res<Ui2dFrame>>,
 ) {
+    let mut devices = devices;
     if code::with(|_| ()).is_none() {
         // No mods running: nothing of theirs stays drawn.
         st.hud.clear();
@@ -1415,13 +1523,18 @@ pub fn outside_tick(
         pointer: st.pointer,
         wheel: std::mem::take(&mut st.wheel),
         item_names: code::item_names(),
+        pads: read_pads(&devices),
+        measure: Some(super::mod_state::measure()),
+        typed: read_typed(&mut devices),
         ..Default::default()
     });
     let (mut hud, mut textures, mut sounds) = (Vec::new(), Vec::new(), Vec::new());
     let mut released = Vec::new();
+    let mut rumble = Vec::new();
     let slots = code::with(|rt| {
         rt.tick_off_field(&snapshot);
         for (slot, r) in rt.requests() {
+            rumble.append(&mut r.rumble);
             if r.title_release {
                 released.push(slot);
             }
@@ -1434,6 +1547,7 @@ pub fn outside_tick(
     })
     .unwrap_or(0);
     code::title_after_tick(&released);
+    send_rumble(&mut devices, &rumble);
     st.hud = hud;
     for (slot, t) in &textures {
         st.know(*slot, t);
@@ -2545,6 +2659,9 @@ pub fn add(app: &mut crate::host::PartApp) {
             (
                 tick.after(RoomSet::ReadPad).before(RoomSet::CampTick),
                 apply_save.after(tick).before(RoomSet::CampTick),
+                super::mod_state::apply
+                    .after(tick)
+                    .before(RoomSet::CampTick),
                 super::mod_travel::travel
                     .after(apply_save)
                     .before(RoomSet::CampTick),
