@@ -703,9 +703,18 @@ pub fn load(
     }
     let mut music = HashMap::new();
     music_ids.extend(id.field_bgm);
+    // A track the installed packages do not hold (Olympus's event 106 names
+    // music 163) is left out, as the field's music change leaves it
+    // (`places.rs`), instead of refusing the whole event. [U] What the
+    // executable plays for it is not traced.
     for id in music_ids {
         if let std::collections::hash_map::Entry::Vacant(e) = music.entry(id) {
-            e.insert(library.read(&format!("bgm/music{id:03}.win32.scd"))?);
+            match library.read(&format!("bgm/music{id:03}.win32.scd")) {
+                Ok(bytes) => {
+                    e.insert(bytes);
+                }
+                Err(err) => eprintln!("event music {id} left out: {err}"),
+            }
         }
     }
 
