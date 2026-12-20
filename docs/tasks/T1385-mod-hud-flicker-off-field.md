@@ -15,7 +15,7 @@ Now the presentation draws a copy of the last tick's list, which stays until the
 
 ## Evidence (private, outside the checkout)
 
-`C:\kh2-codemods-scratch\arena\runs\f1\title` (before: the title's MULTIPLAYER menu captured every 4 frames, 3 of 26 frames show the bare title) and `...\f2\title` (after: every 2 frames, 0 of 101 frames without the menu; counted by mean brightness, the bare title being ~213 and the menu ~15).
+`%SystemDrive%\kh2-codemods-scratch\arena\runs\f1\title` (before: the title's MULTIPLAYER menu captured every 4 frames, 3 of 26 frames show the bare title) and `...\f2\title` (after: every 2 frames, 0 of 101 frames without the menu; counted by mean brightness, the bare title being ~213 and the menu ~15).
 
 ## Checks
 

@@ -138,13 +138,13 @@ shared, so single numbers carry noise of that order.
 - `cargo clippy --workspace --features main/skate3 --all-targets --locked -- -D warnings` (no
   warnings; all 7 Skate 3 crates checked) and `cargo test --workspace --features main/skate3
   --locked` (1013 passed, 1 ignored): PASS.
-- The four build scripts, run in turn in the worktree's own `target/` (inside OneDrive): all exit
+- The four build scripts, run in turn in the worktree's own `target/` (inside a synced folder): all exit
   0. `build-release` 756 s clean, then `build-release-skate3` 949 s, `build-debug` 394 s clean,
   then `build-debug-skate3` 290 s. The default scripts compile only `skate_source`; the `-skate3`
   ones compile all 7 Skate 3 crates. Each leaves `KH2RW Launcher.exe`, `model_inspector.exe` and
   `image_inspector.exe` and no `KH2RW.exe`; the release launcher is 66,716,672 bytes without
   `skate3` and 74,358,272 bytes with it. These four times are slower than the clean runs outside
-  OneDrive above and the second release run was slower than a clean one, so they are not used to
+  the synced folder above and the second release run was slower than a clean one, so they are not used to
   compare.
 - `python tools/progress.py`: NOT RUN (no coverage change).
 

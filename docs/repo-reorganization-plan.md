@@ -80,7 +80,7 @@ KH2FinalRewrite/
     (about 50 entries: Verify-*, Build-*, Invoke-*, Inspect-*, native/managed readers, C++ references)
   .local/                     ignored; development outputs only
     test-room/                launch*.json only (double-click bundles; they point outside)
-  %USERPROFILE%/KH2FinalRewrite-private/   private, outside the checkout and OneDrive
+  %USERPROFILE%/KH2FinalRewrite-private/   private, outside the checkout and any synced folder
     research/                 research outputs
     research/requested-repos/ pinned reference snapshots
     research/tools/openkh/    OpenKH clone

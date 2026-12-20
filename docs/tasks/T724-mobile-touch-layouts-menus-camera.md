@@ -87,7 +87,7 @@ Per the project's instruction, the full suite was not run; two small tests were 
 | `cargo clippy -p android -p main --lib --target aarch64-linux-android --release --locked -- -D warnings` | PASS |
 | `cargo test --release --locked -p visual --lib touch_settings` (an old file reads with defaults; settings round-trip; clamping) | PASS (1 test) |
 | `cargo test --release --locked -p main --lib touch_controls` (both layouts at every size and every set fit a 2340x1080 phone at 2.625x, keep apart, and hit their own buttons) | PASS (1 test) |
-| `tools/Build-Android.ps1` | PASS: `target\android\KH2RW-debug.apk`, 75.0 MiB, copied to the OneDrive desktop |
+| `tools/Build-Android.ps1` | PASS: `target\android\KH2RW-debug.apk`, 75.0 MiB, copied to the desktop |
 | Desktop preview, `--autoplay` field captures at 2560x1080 (`KH2RW_SETTINGS_FILE` window size 3), Easy and Emulator, tap zones drawn | PASS: both layouts draw; the deck's zones cover its four rows after calibration (first run: half a row high) |
 | Desktop preview, `--badge-tour` camp | PASS: only Menu, Back and OK over the camp |
 | Desktop preview, `--party-camp-tour` with `KH2RW_TOUR_KEYS` to Settings > Controls | PASS: the ten phone rows show with their values and help; row anchors of rows scrolled away are dropped |

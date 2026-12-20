@@ -47,7 +47,7 @@ The full suite was not run, per the project's instruction.
 | `cargo clippy -p main --tests --locked -- -D warnings` | PASS |
 | `tools/Build-Android.ps1 -Clippy` (Android target) | PASS |
 | `cargo test -p main --locked --lib app_storage` (the T726 folder test, unchanged) | PASS (1 test) |
-| `build-mobile.bat` | PASS in 137 s (cached build): `KH2RW-Android.apk` 75.1 MiB holds `classes.dex` (`Prompt`, `Prompt$1`, `Prompt$2`) and `hasCode=true`; copied to the OneDrive Desktop, old `KH2RW-debug.apk` deleted |
+| `build-mobile.bat` | PASS in 137 s (cached build): `KH2RW-Android.apk` 75.1 MiB holds `classes.dex` (`Prompt`, `Prompt$1`, `Prompt$2`) and `hasCode=true`; copied to the desktop, old `KH2RW-debug.apk` deleted |
 | The popup on the phone, its buttons, the class loading through JNI, Allow → Settings → back | NOT RUN: needs the phone |
 
 ## Uncertainty

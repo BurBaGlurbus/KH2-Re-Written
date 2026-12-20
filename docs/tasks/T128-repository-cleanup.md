@@ -73,7 +73,7 @@ is regenerated using the established script.
 
 Removing the full compiler cache trades disk space for a cold next build; the
 T126 build profile/linker improvements and T127 allocation reuse remain. File
-sizes are logical bytes, not measured physical OneDrive allocation. NOT RUN:
+sizes are logical bytes, not measured physical on-disk allocation. NOT RUN:
 post-clean cold rebuild or installed gameplay. No functional source change,
 installed-source read/write, coverage ledger change, commit, push, publication
 or final game acceptance is inferred.

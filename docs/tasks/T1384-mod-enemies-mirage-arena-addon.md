@@ -17,7 +17,7 @@ Installed objects take the same paths as before: all three relaxations are of co
 
 ## Evidence (private, outside the checkout)
 
-Scratch runs under `C:\kh2-codemods-scratch\arena\runs\`: `t3` (before: Meow Wow and Noheart refused), `t4` (after the first two: Behemoth refused), `t5` (after all three: Behemoth, Hareraiser, Wild Bruiser, Axe Flapper armed), `t6` and `t8` (the mod's Unversed and Boss practices from its menu: Flood, Scrapper and Twilight Thorn armed and fighting). Logs `room2.jsonl` (`enemy_battle_enabled`, `enemy_battle_rejected`), captures beside them.
+Scratch runs under `%SystemDrive%\kh2-codemods-scratch\arena\runs\`: `t3` (before: Meow Wow and Noheart refused), `t4` (after the first two: Behemoth refused), `t5` (after all three: Behemoth, Hareraiser, Wild Bruiser, Axe Flapper armed), `t6` and `t8` (the mod's Unversed and Boss practices from its menu: Flood, Scrapper and Twilight Thorn armed and fighting). Logs `room2.jsonl` (`enemy_battle_enabled`, `enemy_battle_rejected`), captures beside them.
 
 ## Checks
 

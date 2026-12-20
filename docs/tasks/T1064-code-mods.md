@@ -10,7 +10,7 @@ Gate: none (a rewrite addition; the original has no mods). No gameplay gate move
 Prerequisites: the mods system (T729–T752). Build: local `main`, Rust 1.99.0, release.
 Source: the selected Steam KH2FM install, validated at each game run; only read.
 Scratch work (Skate 3 export, benchmarks, prepared Skate 3 data) in
-`C:\kh2-codemods-scratch\`, outside the checkout and OneDrive; the owner's Skate 3 ISO
+`%SystemDrive%\kh2-codemods-scratch\`, outside the checkout and any synced folder; the owner's Skate 3 ISO
 was only read.
 
 Design: [docs/modding/code-mods-design.md](../modding/code-mods-design.md).
@@ -25,7 +25,7 @@ tick order, coordinates, what v1 leaves out, and the runtime choice with numbers
 
 Exported from `2ba200ee^` (the commit before Skate 3's removal): `skate-sim`,
 `skate-disc` (GPL-3.0-only, SK8-ENGINE/skate-3-rust-engine `2e16697`) and the
-rewrite's own `skate_source` disc reader, into `C:\kh2-codemods-scratch\skate\`.
+rewrite's own `skate_source` disc reader, into `%SystemDrive%\kh2-codemods-scratch\skate\`.
 
 - `skate-sim` (Bevy 0.19.1, default features off) compiles for `wasm32-unknown-unknown`
   and `wasm32-wasip1` with no source change. Two C dependencies need a C compiler for

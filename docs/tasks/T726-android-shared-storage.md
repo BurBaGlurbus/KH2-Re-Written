@@ -65,7 +65,7 @@ Per the project's instruction, the full suite was not run; one small test was ad
 | `cargo clippy -p main --tests --locked -- -D warnings` | PASS |
 | `tools/Build-Android.ps1 -Clippy` (`cargo clippy -p main -p android --lib --target aarch64-linux-android --locked -- -D warnings`) | PASS |
 | `cargo test -p main --locked --lib app_storage` (synthetic folders: no permission keeps the old folders and asks; with it the old game folder is renamed, data copied, `launcher.json` repointed; with both present the shared ones win and the old ones are untouched; a move never replaces a folder) | PASS (1 test) |
-| `tools/Build-Android.ps1` | PASS: `target\android\KH2RW-debug.apk`, 75.0 MiB, version 0.1.2 code 102; `aapt2 dump` shows `MANAGE_EXTERNAL_STORAGE` and `hasFragileUserData=true`; copied to the OneDrive desktop |
+| `tools/Build-Android.ps1` | PASS: `target\android\KH2RW-debug.apk`, 75.0 MiB, version 0.1.2 code 102; `aapt2 dump` shows `MANAGE_EXTERNAL_STORAGE` and `hasFragileUserData=true`; copied to the desktop |
 | The permission check, the Settings page, the rename between `Android/data` and `KH2RW`, the copy from internal storage, the notice on screen | NOT RUN: needs the phone |
 | `cargo test --locked` (full), `cargo build --locked`, smoke run | NOT RUN by the project's instruction |
 

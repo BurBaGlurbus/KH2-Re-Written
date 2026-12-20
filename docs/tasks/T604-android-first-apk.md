@@ -7,7 +7,7 @@ package 0.1.2, Rust 1.99.0 with the `aarch64-linux-android` target. Source: none
 no install was opened.
 
 Private evidence (outside the checkout): `.local\android-port\report.md` (ignored), the build output
-`target\android\` (ignored). Android tools in `%USERPROFILE%\Android\Sdk` (outside the checkout and OneDrive): NDK
+`target\android\` (ignored). Android tools in `%USERPROFILE%\Android\Sdk` (outside the checkout and any synced folder): NDK
 r28c (28.2.13676358), build-tools 36.0.0 and platform 35 from Google's SDK repository, SHA-1s checked against its
 index; JDK 26 already installed.
 

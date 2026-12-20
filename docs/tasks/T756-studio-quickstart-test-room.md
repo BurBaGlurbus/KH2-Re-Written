@@ -81,7 +81,7 @@ such); the top bar is kept.
 | Studio script from an empty folder: Next on the game step shows "Preloading the game's files 4%" on the card and "Reading them ahead" beside Browse; the step went on by itself when the preload ended ("Preloaded 15.15 GiB in 32.8 s"); Home; a blank project; Add shows Items, Abilities, Magic; Items shows the six kinds | PASS (pictures `p0`..`p2`, `i0`, `i1`, `a0`, `a1`) |
 | One of each item kind made from the list (New Item from Potion, New Keyblade from Kingdom Key, New Staff, New Shield, New Armor, New Accessory), then `kh2create check` on the project | PASS ("The mod is good") |
 | The game's growth tour (debug build) with and without `KH2RW_ENDLESS_SHADOW` | PASS: without it the Shadow's HP reaches 0, act Dead, 2 kills counted; with it HP goes 10, 5, 2 and back to 10, no Dead act, no kill |
-| The Documents default seen on the quickstart's card (a run with the Studio's real settings folder would rewrite the owner's saved window place) | NOT RUN; the shell's line on this PC was read by hand and gives `...\OneDrive\Documents` |
+| The Documents default seen on the quickstart's card (a run with the Studio's real settings folder would rewrite the owner's saved window place) | NOT RUN; the shell's line on this PC was read by hand |
 | A new staff, shield, armor or accessory worn in the game; the endless Shadow hit by a person | NOT RUN |
 
 ## Uncertainty

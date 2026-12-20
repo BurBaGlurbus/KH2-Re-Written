@@ -111,7 +111,7 @@ outputs, `target/debug` contains 9,640,611,689 logical bytes (8.98 GiB), includi
 CLI harness executables/PDBs are absent. Compared with T126's checked final
 10,658,485,459 bytes, this is another 0.95 GiB reduction; compared with the
 original 38,849,351,123 bytes, the total reduction is approximately 75.2%.
-This is logical file size, not a claim about physical OneDrive allocation.
+This is logical file size, not a claim about physical on-disk allocation.
 
 PASS `git diff --check`, unchanged `Cargo.lock`, `python tools/progress.py --check`
 and all nine synthetic progress tests. Reviewed the presentation replacements
