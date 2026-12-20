@@ -141,6 +141,16 @@ fn next(walk: &Walk, area: &AreaRes) -> Option<usize> {
     // drive has already passed: some flags switch each other off (Space
     // Paranoids' TRON_IN clears TRON_OUT, steps 609 and 607), and the walk
     // would go back to the older step for ever.
+    // A run started at `KH2RW_STORY_STEP=<n>` begins its floor at step
+    // n + 1.
+    static START: std::sync::Once = std::sync::Once::new();
+    START.call_once(|| {
+        if let Some(n) =
+            visual::env::var("KH2RW_STORY_STEP").and_then(|v| v.trim().parse::<usize>().ok())
+        {
+            FLOOR.store(n, std::sync::atomic::Ordering::Relaxed);
+        }
+    });
     let floor = FLOOR.load(std::sync::atomic::Ordering::Relaxed);
     let index = walk
         .hops
