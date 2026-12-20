@@ -17,6 +17,11 @@ it runs `powershell -NoProfile -File tools/Build-Launcher.ps1`, and `-Debug`
 uses the faster development profile. This builds one binary instead
 of every research probe. The helper prints the launcher path;
 add `-Timings` to write a Cargo report under `target/cargo-timings/`.
+In a console window the build shows a progress bar for each crate being
+compiled and one for the whole build. A crate's bar is its time so far against
+the time it took in the last build (kept under `.local/build-progress/`), so a
+crate compiled for the first time shows a moving marker instead. `-NoProgress`
+gives Cargo's own output.
 Cargo cannot give a binary a name with a space, so the helper renames Cargo's
 `KH2RW.exe` to `KH2RW Launcher.exe`. The game and the model/image viewers run
 inside it. The game's parts (launcher, title, world map, field, event) share one

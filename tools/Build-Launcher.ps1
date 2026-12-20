@@ -5,7 +5,11 @@
 # restarts itself with a program name). Other executables that earlier Cargo
 # builds left in the output folder are removed; `cargo build`/`cargo run`
 # writes them again from its cache when asked for them.
-param([switch]$Debug, [switch]$Timings)
+#
+# In a console window the build shows a progress bar for each crate being
+# compiled and one for the whole build (Cargo-Progress.ps1). -NoProgress, or
+# output that is redirected, gives Cargo's own plain output instead.
+param([switch]$Debug, [switch]$Timings, [switch]$NoProgress)
 
 $ErrorActionPreference = 'Stop'
 $env:PATH = (Join-Path $env:USERPROFILE '.cargo/bin') + [IO.Path]::PathSeparator + $env:PATH
@@ -34,8 +38,23 @@ try {
     if ($Timings) {
         $launcherTargets += '--timings'
     }
-    $launcherBuildOutput = & cargo build -p main @launcherTargets --profile $launcherProfile --locked --message-format=json-render-diagnostics
-    if ($LASTEXITCODE -ne 0) { throw 'Launcher build failed.' }
+    $cargoArguments = @('build', '-p', 'main') + $launcherTargets +
+        @('--profile', $launcherProfile, '--locked', '--message-format=json-render-diagnostics')
+    $progress = $null
+    if (-not $NoProgress) {
+        . (Join-Path $PSScriptRoot 'Cargo-Progress.ps1')
+        # Times of the last build, for the bars; .local is not in Git.
+        $historyPath = Join-Path (Get-Location).ProviderPath ".local\build-progress\launcher-$launcherProfile.json"
+        $progress = Invoke-CargoWithProgress -Arguments $cargoArguments -HistoryPath $historyPath
+    }
+    if ($progress) {
+        $launcherBuildOutput = $progress.Lines
+        $cargoExitCode = $progress.ExitCode
+    } else {
+        $launcherBuildOutput = & cargo @cargoArguments
+        $cargoExitCode = $LASTEXITCODE
+    }
+    if ($cargoExitCode -ne 0) { throw 'Launcher build failed.' }
     $launcherArtifact = $launcherBuildOutput | ForEach-Object { $_ | ConvertFrom-Json } |
         Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'KH2RW' -and $_.executable } |
         Select-Object -Last 1
