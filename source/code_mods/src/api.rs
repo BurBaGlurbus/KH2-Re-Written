@@ -209,6 +209,22 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("texture_load", Group::Hud),
     ("texture_asset", Group::Hud),
     ("sound_asset", Group::Sound),
+    ("model_asset", Group::Models),
+    ("model_asset_bounds", Group::Models),
+    ("model_asset_show", Group::Models),
+    ("model_asset_play", Group::Models),
+    ("model_asset_pose", Group::Models),
+    ("model_asset_motion_ticks", Group::Models),
+    ("model_texture", Group::Models),
+    ("model_asset_texture", Group::Models),
+    ("font_asset", Group::Hud),
+    ("hud_text_font", Group::Hud),
+    ("hud_text_font_size", Group::Hud),
+    ("music_play", Group::Sound),
+    ("music_play_game", Group::Sound),
+    ("music_stop", Group::Sound),
+    ("music_pause", Group::Sound),
+    ("game_music_hold", Group::Sound),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -512,6 +528,22 @@ pub const ADDED: &[(&str, u32)] = &[
     ("texture_load", 13),
     ("texture_asset", 13),
     ("sound_asset", 13),
+    ("model_asset", 14),
+    ("model_asset_bounds", 14),
+    ("model_asset_show", 14),
+    ("model_asset_play", 14),
+    ("model_asset_pose", 14),
+    ("model_asset_motion_ticks", 14),
+    ("model_texture", 14),
+    ("model_asset_texture", 14),
+    ("font_asset", 14),
+    ("hud_text_font", 14),
+    ("hud_text_font_size", 14),
+    ("music_play", 14),
+    ("music_play_game", 14),
+    ("music_stop", 14),
+    ("music_pause", 14),
+    ("game_music_hold", 14),
 ];
 
 /// `sound_game_id`: ids past this are no sound (the banks are numbered
@@ -1383,6 +1415,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                 rgba: rgba as u32,
                 align: align.clamp(0., 1.),
                 face: face.clamp(0, 4) as u8,
+                font: 0,
                 text,
             });
             Ok(0)
@@ -2201,6 +2234,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     session_net(linker, m)?;
     players(linker, m)?;
     added_1_13(linker, m)?;
+    added_1_14(linker, m)?;
     // Settings: the values the player chose in the camp menu (the shared
     // values, so a change shows on the mod's next tick).
     linker.func_wrap(
@@ -3524,6 +3558,469 @@ fn added_1_13(linker: &mut Linker<Host>, m: &str) -> Result<()> {
                 Err(e) => return Ok(e),
             };
             sound_from(&mut c, &bytes, (loop_start, loop_end), info, "sound_asset")
+        },
+    )?;
+    Ok(())
+}
+
+/// Host API 1.14: a mod's own models and fonts from its `assets/` folder,
+/// a texture of the mod's on a model it shows, and music.
+pub const MODEL_ASSETS: usize = 8;
+/// The largest model file (and motion set) `model_asset` reads (16 MiB).
+pub const MODEL_FILE: usize = 16 << 20;
+/// The textures one mod may have put on models, and the highest place
+/// among a model's textures one may name.
+pub const MODEL_TEXTURES: usize = 32;
+pub const MODEL_TEXTURE_PLACES: i32 = 64;
+/// A mod's own fonts, and the largest font file (8 MiB).
+pub const FONTS: usize = 4;
+pub const FONT_FILE: usize = 8 << 20;
+/// The longest fade a music call takes, in ticks (10 s).
+pub const MUSIC_FADE: i32 = 600;
+/// The game's music tracks a mod may play are `bgm/music000` to `music999`.
+pub const GAME_MUSIC: i32 = 1000;
+
+/// What a model file of a mod's is, by its name's ending.
+pub fn model_kind(path: &str) -> Option<frame::ModelKind> {
+    let lower = path.to_ascii_lowercase();
+    if lower.ends_with(".glb") || lower.ends_with(".gltf") {
+        Some(frame::ModelKind::Gltf)
+    } else if lower.ends_with(".mdlx") {
+        Some(frame::ModelKind::Mdlx)
+    } else {
+        None
+    }
+}
+
+/// The name the draws of the mod's own model `id` carry; None for a
+/// number `model_asset` did not give.
+#[cfg(feature = "runtime")]
+fn asset_model(h: &Host, id: i32) -> Option<String> {
+    let id = u32::try_from(id).ok().filter(|i| *i >= 1)?;
+    (id as usize <= h.model_assets.len()).then(|| frame::asset_model_key(h.owner, id))
+}
+
+/// One draw of a model this tick: 0, or -3 past `MODELS`.
+#[cfg(feature = "runtime")]
+fn draw_model(h: &mut Host, draw: frame::ModelDraw) -> i32 {
+    if h.req.models.len() >= MODELS {
+        return ERR_LIMIT;
+    }
+    h.req.models.push(draw);
+    0
+}
+
+/// Puts the mod's texture `texture` in place `index` of the textures of
+/// the model `name` wherever the mod shows it (0 takes it off again).
+#[cfg(feature = "runtime")]
+fn set_model_texture(h: &mut Host, name: String, index: i32, texture: i32) -> i32 {
+    if !(0..MODEL_TEXTURE_PLACES).contains(&index)
+        || texture < 0
+        || (texture != 0 && !h.textures.contains_key(&(texture as u32)))
+    {
+        return ERR_ARG;
+    }
+    let (index, texture) = (index as u32, texture as u32);
+    let list = &mut h.req.model_textures;
+    let at = list.iter().position(|(n, i, _)| *n == name && *i == index);
+    match (at, texture) {
+        (Some(at), 0) => {
+            list.remove(at);
+        }
+        (Some(at), t) => list[at].2 = t,
+        (None, 0) => {}
+        (None, t) => {
+            if list.len() >= MODEL_TEXTURES {
+                return ERR_LIMIT;
+            }
+            list.push((name, index, t));
+        }
+    }
+    0
+}
+
+/// A text as `hud_text` draws it: no control characters, `TEXT_CHARS`.
+#[cfg(feature = "runtime")]
+fn read_hud_text(c: &mut C<'_>, ptr: i32, len: i32, what: &str) -> Result<String> {
+    Ok(read_text(c, ptr, len, TEXT_CHARS * 4, what)?
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(TEXT_CHARS)
+        .collect())
+}
+
+#[cfg(feature = "runtime")]
+fn read_matrix(c: &mut C<'_>, ptr: i32, what: &str) -> Result<Option<[f32; 16]>> {
+    let b = read_bytes(c, ptr, 64, what)?;
+    let matrix: [f32; 16] = std::array::from_fn(|i| f32_at(&b, i * 4));
+    Ok(matrix.iter().all(|v| v.is_finite()).then_some(matrix))
+}
+
+#[cfg(feature = "runtime")]
+fn added_1_14(linker: &mut Linker<Host>, m: &str) -> Result<()> {
+    // The mod's own models (`assets/models`).
+    linker.func_wrap(
+        m,
+        "model_asset",
+        |mut c: C<'_>, ptr: i32, len: i32| -> Result<i32> {
+            let path = read_text(&mut c, ptr, len, ASSET_PATH + 4, "model_asset")?;
+            let h = c.data_mut();
+            let Some(kind) = model_kind(&path) else {
+                return Ok(ERR_ARG);
+            };
+            let index = match h.asset_index(&path) {
+                Ok(i) => i,
+                Err(e) => return Ok(e),
+            };
+            let listed = h.assets[index].0.clone();
+            if let Some(at) = h.model_assets.iter().position(|p| *p == listed) {
+                return Ok(at as i32 + 1);
+            }
+            if h.model_assets.len() >= MODEL_ASSETS {
+                return Ok(ERR_LIMIT);
+            }
+            let bytes = match h.asset_bytes(index, MODEL_FILE as u64) {
+                Ok(b) => b,
+                Err(e) => return Ok(e),
+            };
+            // An `.mdlx`'s motions: the `.mset` of the same name beside it.
+            let motions = match kind {
+                frame::ModelKind::Mdlx => {
+                    let beside = format!("{}.mset", &listed[..listed.len() - 5]);
+                    h.asset_index(&beside)
+                        .ok()
+                        .and_then(|i| h.asset_bytes(i, MODEL_FILE as u64).ok())
+                }
+                frame::ModelKind::Gltf => None,
+            };
+            h.model_assets.push(listed);
+            let id = h.model_assets.len() as u32;
+            h.req.model_assets.push(frame::ModelAsset {
+                key: frame::asset_model_key(h.owner, id),
+                kind,
+                bytes,
+                motions,
+            });
+            Ok(id as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "model_asset_bounds",
+        |mut c: C<'_>, id: i32, out: i32| -> Result<i32> {
+            let Some(name) = asset_model(c.data(), id) else {
+                return Ok(ERR_ARG);
+            };
+            let known = c.data().snapshot.models.get(&name).copied();
+            match known {
+                Some(Some(bounds)) => {
+                    write_f32s(&mut c, out, &bounds, "model_asset_bounds")?;
+                    Ok(1)
+                }
+                Some(None) => Ok(ERR_MISSING),
+                None => Ok(0),
+            }
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "model_asset_show",
+        |mut c: C<'_>, id: i32, matrix: i32, flags: i32| -> Result<i32> {
+            let Some(name) = asset_model(c.data(), id) else {
+                return Ok(ERR_ARG);
+            };
+            let Some(matrix) = read_matrix(&mut c, matrix, "model_asset_show")? else {
+                return Ok(ERR_ARG);
+            };
+            if flags & !MODEL_LIT != 0 {
+                return Ok(ERR_ARG);
+            }
+            Ok(draw_model(
+                c.data_mut(),
+                frame::ModelDraw {
+                    name,
+                    matrix,
+                    motion: None,
+                    lit: flags & MODEL_LIT != 0,
+                    bones: None,
+                },
+            ))
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "model_asset_play",
+        |mut c: C<'_>, id: i32, matrix: i32, slot: i32, time: f32, flags: i32| -> Result<i32> {
+            let Some(name) = asset_model(c.data(), id) else {
+                return Ok(ERR_ARG);
+            };
+            let Some(matrix) = read_matrix(&mut c, matrix, "model_asset_play")? else {
+                return Ok(ERR_ARG);
+            };
+            if !(0..MOTION_SLOTS).contains(&slot)
+                || !time.is_finite()
+                || flags & !(MODEL_LOOP | MODEL_LIT) != 0
+            {
+                return Ok(ERR_ARG);
+            }
+            Ok(draw_model(
+                c.data_mut(),
+                frame::ModelDraw {
+                    name,
+                    matrix,
+                    motion: Some(frame::ModelMotion {
+                        slot: slot as u32,
+                        time: time.max(0.),
+                        looped: flags & MODEL_LOOP != 0,
+                    }),
+                    lit: flags & MODEL_LIT != 0,
+                    bones: None,
+                },
+            ))
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "model_asset_pose",
+        |mut c: C<'_>, id: i32, matrix: i32, bones: i32, count: i32, flags: i32| -> Result<i32> {
+            let Some(name) = asset_model(c.data(), id) else {
+                return Ok(ERR_ARG);
+            };
+            let Some(matrix) = read_matrix(&mut c, matrix, "model_asset_pose")? else {
+                return Ok(ERR_ARG);
+            };
+            let Some(n) = usize::try_from(count)
+                .ok()
+                .filter(|n| (1..=POSE_BONES).contains(n))
+            else {
+                return Ok(ERR_ARG);
+            };
+            let b = read_bytes(&mut c, bones, (n * 64) as i32, "model_asset_pose")?;
+            let pose: Vec<[f32; 16]> = (0..n)
+                .map(|k| std::array::from_fn(|i| f32_at(&b, k * 64 + i * 4)))
+                .collect();
+            if pose.iter().flatten().any(|v| !v.is_finite()) || flags & !MODEL_LIT != 0 {
+                return Ok(ERR_ARG);
+            }
+            Ok(draw_model(
+                c.data_mut(),
+                frame::ModelDraw {
+                    name,
+                    matrix,
+                    motion: None,
+                    lit: flags & MODEL_LIT != 0,
+                    bones: Some(Arc::new(pose)),
+                },
+            ))
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "model_asset_motion_ticks",
+        |mut c: C<'_>, id: i32, slot: i32| -> i32 {
+            let Some(name) = asset_model(c.data(), id) else {
+                return ERR_ARG;
+            };
+            if !(0..MOTION_SLOTS).contains(&slot) {
+                return ERR_ARG;
+            }
+            motion_ticks(&mut c, (name, slot.to_string()))
+        },
+    )?;
+    // One of the mod's textures on a model it shows.
+    linker.func_wrap(
+        m,
+        "model_texture",
+        |mut c: C<'_>, ptr: i32, len: i32, index: i32, texture: i32| -> Result<i32> {
+            let Some(name) = read_model_name(&mut c, ptr, len, "model_texture")? else {
+                return Ok(ERR_ARG);
+            };
+            Ok(set_model_texture(c.data_mut(), name, index, texture))
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "model_asset_texture",
+        |mut c: C<'_>, id: i32, index: i32, texture: i32| -> i32 {
+            let Some(name) = asset_model(c.data(), id) else {
+                return ERR_ARG;
+            };
+            set_model_texture(c.data_mut(), name, index, texture)
+        },
+    )?;
+    // The mod's own fonts (`assets/fonts`).
+    linker.func_wrap(
+        m,
+        "font_asset",
+        |mut c: C<'_>, ptr: i32, len: i32| -> Result<i32> {
+            let path = read_text(&mut c, ptr, len, ASSET_PATH + 4, "font_asset")?;
+            let lower = path.to_ascii_lowercase();
+            if !(lower.ends_with(".ttf") || lower.ends_with(".otf")) {
+                return Ok(ERR_ARG);
+            }
+            let h = c.data_mut();
+            let index = match h.asset_index(&path) {
+                Ok(i) => i,
+                Err(e) => return Ok(e),
+            };
+            let listed = h.assets[index].0.clone();
+            if let Some(at) = h.fonts.iter().position(|(p, _)| *p == listed) {
+                return Ok(at as i32 + 1);
+            }
+            let Some(load) = h.font_load.clone() else {
+                return Ok(ERR_NONE);
+            };
+            if h.fonts.len() >= FONTS {
+                return Ok(ERR_LIMIT);
+            }
+            let bytes = match h.asset_bytes(index, FONT_FILE as u64) {
+                Ok(b) => b,
+                Err(e) => return Ok(e),
+            };
+            let Some(measure) = (load.0)(&bytes) else {
+                eprintln!(
+                    "[mod {}] font_asset: {listed} is not a font the game can read.",
+                    h.name
+                );
+                return Ok(ERR_ARG);
+            };
+            h.fonts.push((listed, measure));
+            let id = h.fonts.len() as u32;
+            h.req.fonts.push((id, bytes));
+            Ok(id as i32)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "hud_text_font",
+        |mut c: C<'_>,
+         font: i32,
+         x: f32,
+         y: f32,
+         size: f32,
+         rgba: i32,
+         align: f32,
+         ptr: i32,
+         len: i32|
+         -> Result<i32> {
+            let h = c.data();
+            if !(1..=h.fonts.len() as i32).contains(&font)
+                || ![x, y, size, align].iter().all(|v| v.is_finite())
+                || !(1. ..=400.).contains(&size)
+            {
+                return Ok(ERR_ARG);
+            }
+            let texts = h
+                .req
+                .hud
+                .iter()
+                .filter(|d| matches!(d, HudDraw::Text { .. }))
+                .count();
+            if texts >= HUD_TEXTS {
+                return Ok(ERR_LIMIT);
+            }
+            let text = read_hud_text(&mut c, ptr, len, "hud_text_font")?;
+            c.data_mut().req.hud.push(HudDraw::Text {
+                x,
+                y,
+                size,
+                rgba: rgba as u32,
+                align: align.clamp(0., 1.),
+                face: 0,
+                font: font as u32,
+                text,
+            });
+            Ok(0)
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "hud_text_font_size",
+        |mut c: C<'_>, font: i32, size: f32, ptr: i32, len: i32, out: i32| -> Result<i32> {
+            if !(1..=c.data().fonts.len() as i32).contains(&font) || !(1. ..=400.).contains(&size) {
+                return Ok(ERR_ARG);
+            }
+            let text = read_hud_text(&mut c, ptr, len, "hud_text_font_size")?;
+            let measure = c.data().fonts[font as usize - 1].1.clone();
+            let size = measure(size, &text);
+            write_f32s(&mut c, out, &size, "hud_text_font_size")?;
+            Ok(1)
+        },
+    )?;
+    // Music: one of the mod's clips, or one of the game's tracks, as the
+    // mod's music; and the field's own music held silent meanwhile.
+    linker.func_wrap(
+        m,
+        "music_play",
+        |mut c: C<'_>, id: i32, gain: f32, fade: i32| -> i32 {
+            let h = c.data_mut();
+            if !(1..=h.sounds as i32).contains(&id)
+                || !gain.is_finite()
+                || !(0..=MUSIC_FADE).contains(&fade)
+            {
+                return ERR_ARG;
+            }
+            h.req.sounds.push(SoundOp::Music {
+                id: id as u32,
+                gain: gain.clamp(0., 4.),
+                fade: fade as u16,
+            });
+            0
+        },
+    )?;
+    linker.func_wrap(
+        m,
+        "music_play_game",
+        |mut c: C<'_>, track: i32, gain: f32, fade: i32| -> i32 {
+            let h = c.data_mut();
+            if !(0..GAME_MUSIC).contains(&track)
+                || !gain.is_finite()
+                || !(0..=MUSIC_FADE).contains(&fade)
+            {
+                return ERR_ARG;
+            }
+            // The game's files are read in the field.
+            if !matches!(
+                h.snapshot.screen,
+                frame::screen::FIELD | frame::screen::MINIGAME
+            ) {
+                return ERR_NONE;
+            }
+            h.req.sounds.push(SoundOp::MusicGame {
+                track: track as u16,
+                gain: gain.clamp(0., 4.),
+                fade: fade as u16,
+            });
+            0
+        },
+    )?;
+    linker.func_wrap(m, "music_stop", |mut c: C<'_>, fade: i32| -> i32 {
+        if !(0..=MUSIC_FADE).contains(&fade) {
+            return ERR_ARG;
+        }
+        c.data_mut()
+            .req
+            .sounds
+            .push(SoundOp::MusicStop(fade as u16));
+        0
+    })?;
+    linker.func_wrap(m, "music_pause", |mut c: C<'_>, on: i32| {
+        c.data_mut().req.sounds.push(SoundOp::MusicPause(on != 0));
+    })?;
+    linker.func_wrap(
+        m,
+        "game_music_hold",
+        |mut c: C<'_>, hold: i32, fade: i32| -> i32 {
+            if !(0..=MUSIC_FADE).contains(&fade) {
+                return ERR_ARG;
+            }
+            let req = &mut c.data_mut().req;
+            (req.music_hold, req.music_release) = if hold != 0 {
+                (Some(fade as u16), None)
+            } else {
+                (None, Some(fade as u16))
+            };
+            0
         },
     )?;
     Ok(())

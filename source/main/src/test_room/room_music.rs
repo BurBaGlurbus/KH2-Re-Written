@@ -254,3 +254,46 @@ pub fn music_tick(
         m.counter = 0;
     }
 }
+
+/// A code mod holds the field's music silent (`game_music_hold`, host API
+/// 1.14): both tracks fade out and wait where they were while the manager
+/// above stands still; when the mod lets go, turns off or the mods stop,
+/// the track of the state the manager was in comes back from there.
+/// [rewrite design: the original has no mods]
+pub fn mod_hold(
+    hooks: Res<super::mod_hooks::ModHooks>,
+    music: Option<Res<MusicRes>>,
+    mut game: ResMut<Game>,
+    audio: Res<Audio>,
+) {
+    let want = hooks.music_hold;
+    if want.is_some() == game.menu_asks.music_held {
+        return;
+    }
+    let Some(output) = &audio.output else { return };
+    let Ok(mut mixer) = output.mixer.lock() else {
+        return;
+    };
+    match want {
+        Some(fade) => {
+            let seconds = (f32::from(fade) / 60.).max(1. / 60.);
+            for key in MUSIC_KEYS {
+                mixer.fade(key, 0., seconds, audio::FadeEnd::Pause);
+            }
+            game.menu_asks.music_held = true;
+        }
+        None => {
+            game.menu_asks.music_held = false;
+            let seconds = (f32::from(hooks.music_release) / 60.).max(1. / 60.);
+            if let Some(m) = music.as_deref().filter(|m| m.started) {
+                let k = usize::from(m.battle);
+                if let Some(track) = &m.clips[k] {
+                    mixer.resume(MUSIC_KEYS[k], BGM_LEVEL * track.volume, seconds);
+                }
+                if !m.battle {
+                    mixer.stop(MUSIC_KEYS[1]);
+                }
+            }
+        }
+    }
+}

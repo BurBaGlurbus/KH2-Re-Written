@@ -59,6 +59,9 @@ pub enum Face {
     Bold,
     /// Raw data and code: Consolas. Falls back to `Body`.
     Mono,
+    /// One of a code mod's own fonts (`font_asset`, host API 1.14), given
+    /// with `Paint::add_font`. Falls back to `Body` when it was not.
+    Mod(u16),
 }
 
 /// The Windows names first, then the usual Linux packages' closest faces.
@@ -307,6 +310,13 @@ impl Paint {
         self.shelf = [1, 1, 0];
         self.pixels.fill(0);
         self.dirty = true;
+    }
+
+    /// A face read from a file's bytes rather than the system's fonts (a
+    /// code mod's own font).
+    pub fn add_font(&mut self, face: Face, font: fontdue::Font) {
+        self.glyphs.retain(|(f, ..), _| *f != face);
+        self.fonts.insert(face, font);
     }
 
     /// An optional face is read the first time it is drawn with (the

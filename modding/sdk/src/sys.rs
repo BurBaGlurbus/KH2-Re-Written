@@ -402,4 +402,57 @@ unsafe extern "C" {
         loop_end: i32,
         info: *mut i32,
     ) -> i32;
+    /// 1.14
+    pub fn model_asset(path: *const u8, len: i32) -> i32;
+    /// 1.14
+    pub fn model_asset_bounds(id: i32, out: *mut f32) -> i32;
+    /// 1.14
+    pub fn model_asset_show(id: i32, matrix: *const f32, flags: i32) -> i32;
+    /// 1.14
+    pub fn model_asset_play(id: i32, matrix: *const f32, slot: i32, time: f32, flags: i32) -> i32;
+    /// 1.14
+    pub fn model_asset_pose(
+        id: i32,
+        matrix: *const f32,
+        bones: *const f32,
+        count: i32,
+        flags: i32,
+    ) -> i32;
+    /// 1.14
+    pub safe fn model_asset_motion_ticks(id: i32, slot: i32) -> i32;
+    /// 1.14
+    pub fn model_texture(name: *const u8, len: i32, index: i32, texture: i32) -> i32;
+    /// 1.14
+    pub safe fn model_asset_texture(id: i32, index: i32, texture: i32) -> i32;
+    /// 1.14
+    pub fn font_asset(path: *const u8, len: i32) -> i32;
+    /// 1.14
+    pub fn hud_text_font(
+        font: i32,
+        x: f32,
+        y: f32,
+        size: f32,
+        rgba: i32,
+        align: f32,
+        text: *const u8,
+        len: i32,
+    ) -> i32;
+    /// 1.14
+    pub fn hud_text_font_size(
+        font: i32,
+        size: f32,
+        text: *const u8,
+        len: i32,
+        out: *mut f32,
+    ) -> i32;
+    /// 1.14
+    pub safe fn music_play(sound: i32, gain: f32, fade: i32) -> i32;
+    /// 1.14
+    pub safe fn music_play_game(track: i32, gain: f32, fade: i32) -> i32;
+    /// 1.14
+    pub safe fn music_stop(fade: i32) -> i32;
+    /// 1.14
+    pub safe fn music_pause(on: i32);
+    /// 1.14
+    pub safe fn game_music_hold(hold: i32, fade: i32) -> i32;
 }

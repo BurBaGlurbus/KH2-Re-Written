@@ -38,6 +38,13 @@ pub fn read(
 }
 
 static RUNTIME: Mutex<Option<Runtime>> = Mutex::new(None);
+/// How many times the mods were started again (`restart`): what still
+/// sounds of the mods from before then is ended by the presentation.
+static RESTARTS: AtomicU32 = AtomicU32::new(0);
+
+pub fn restarts() -> u32 {
+    RESTARTS.load(Ordering::Relaxed)
+}
 static STARTED: OnceLock<()> = OnceLock::new();
 
 /// The folder code mods keep their caches in, in the data folder.
@@ -243,6 +250,7 @@ pub fn start(entries: &[Entry], state: &State) {
 /// [rewrite design]
 pub fn restart(entries: &[Entry], state: &State) -> usize {
     let _ = STARTED.set(());
+    RESTARTS.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut rt) = RUNTIME.lock()
         && let Some(mut old) = rt.take()
     {
@@ -288,6 +296,7 @@ fn launch(entries: &[Entry], state: &State) -> usize {
             settings_file: Some(settings_file(&m.id)),
             assets: m.assets.clone(),
             measure: Some(crate::test_room::mod_text_measure()),
+            font_load: Some(crate::test_room::mod_font_load()),
         });
     }
     if starts.is_empty() {

@@ -119,9 +119,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 13;
+pub const API_MINOR: u32 = 14;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.13";
+pub const API: &str = "1.14";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -1325,6 +1325,67 @@ pub mod hud {
         })
     }
 
+    /// One of the mod's own fonts ([`Font::from_asset`], host API 1.14).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Font(i32);
+
+    impl Font {
+        /// A font file of the mod's `assets/` folder (`"fonts/title.ttf"`:
+        /// a `.ttf` or `.otf`, up to 8 MiB; up to 4 a mod). Asking for the
+        /// same path again gives the same font. `Err(Missing)` for a file
+        /// the mod does not have, `Err(Argument)` for one that is not a
+        /// font the game can read, `Err(Limit)` past the limits.
+        pub fn from_asset(path: &str) -> Result<Font, crate::Error> {
+            // SAFETY: a valid UTF-8 slice.
+            let id = unsafe { crate::sys::font_asset(path.as_ptr(), path.len() as i32) };
+            if id > 0 {
+                Ok(Font(id))
+            } else {
+                Err(crate::Error::of(id as i64))
+            }
+        }
+
+        /// Draws `text` in this font, as [`text_with`] does in the game's
+        /// faces: `align` 0 puts it right of x, 0.5 centres it, 1 left of
+        /// x. A character the font lacks is not drawn.
+        pub fn text(self, x: f32, y: f32, size: f32, color: Color, align: f32, text: &str) {
+            // SAFETY: a valid UTF-8 slice.
+            unsafe {
+                crate::sys::hud_text_font(
+                    self.0,
+                    x,
+                    y,
+                    size,
+                    color.packed() as i32,
+                    align,
+                    text.as_ptr(),
+                    text.len() as i32,
+                )
+            };
+        }
+
+        /// How much room `text` takes drawn by [`Font::text`] at `size`.
+        /// `None` for a size outside 1 to 400.
+        pub fn text_size(self, size: f32, text: &str) -> Option<TextSize> {
+            let mut out = [0f32; 3];
+            // SAFETY: a valid UTF-8 slice; three writable floats.
+            let r = unsafe {
+                crate::sys::hud_text_font_size(
+                    self.0,
+                    size,
+                    text.as_ptr(),
+                    text.len() as i32,
+                    out.as_mut_ptr(),
+                )
+            };
+            (r == 1).then_some(TextSize {
+                width: out[0],
+                height: out[1],
+                ascent: out[2],
+            })
+        }
+    }
+
     /// Parts of the game's HUD for [`hide`].
     /// The command menu (Attack, Magic, Items, Drive) and its submenus.
     pub const COMMAND_MENU: u32 = 1;
@@ -1478,6 +1539,68 @@ pub mod sound {
     pub fn voice(kind: u8, line: u8, gain: f32, pitch: f32, pan: f32) -> Option<Voice> {
         let v = crate::sys::sound_voice(i32::from(kind), i32::from(line), gain, pitch, pan);
         (v > 0).then_some(Voice(v))
+    }
+
+    /// Music of the mod's own (host API 1.14): one voice a mod, on the
+    /// game's music volume (the Music slider), apart from the 32 voices of
+    /// [`Sound::play`]. It can be started on any screen but does not carry
+    /// over between the field and the screens outside it (start it again
+    /// there), and it stops when the mod is turned off or reloaded or the
+    /// mods stop.
+    pub mod music {
+        use super::Sound;
+        use crate::Error;
+
+        fn done(r: i32) -> Result<(), Error> {
+            if r < 0 {
+                Err(Error::of(r as i64))
+            } else {
+                Ok(())
+            }
+        }
+
+        /// Plays `sound` as the mod's music in place of what it played
+        /// before, faded in over `fade` ticks (0 to 600; 60 a second). A
+        /// clip made with loop points ([`Sound::from_asset`]) goes round
+        /// them; one without plays once. `gain` 0 to 4, 1 as recorded.
+        pub fn play(sound: Sound, gain: f32, fade: u32) -> Result<(), Error> {
+            done(crate::sys::music_play(sound.0, gain, fade as i32))
+        }
+
+        /// Plays one of the game's own music tracks as the mod's music:
+        /// `track` is the number in the game's `bgm/music<NNN>` file names
+        /// (0 to 999), read from the player's install while the game runs.
+        /// It starts a moment later (the track is read on a worker
+        /// thread); a number the game has no track for plays nothing and
+        /// the log says so. Only while a field runs (`Err(None)` else).
+        pub fn play_game(track: u32, gain: f32, fade: u32) -> Result<(), Error> {
+            done(crate::sys::music_play_game(
+                i32::try_from(track).unwrap_or(-1),
+                gain,
+                fade as i32,
+            ))
+        }
+
+        /// Fades the mod's music out over `fade` ticks and ends it.
+        pub fn stop(fade: u32) -> Result<(), Error> {
+            done(crate::sys::music_stop(fade as i32))
+        }
+
+        /// Stops the mod's music where it is (`true`) or lets it go on
+        /// from there (`false`).
+        pub fn pause(on: bool) {
+            crate::sys::music_pause(i32::from(on))
+        }
+
+        /// Holds the field's own music silent (`true`: both its field and
+        /// battle track fade out over `fade` ticks and wait where they
+        /// were) or gives it back (`false`: it fades in from there). Held
+        /// until given back; the game gives it back itself when the mod is
+        /// turned off, traps or the mods stop. The field's music only: a
+        /// cutscene's or a menu's own is not held.
+        pub fn hold_game(hold: bool, fade: u32) -> Result<(), Error> {
+            done(crate::sys::game_music_hold(i32::from(hold), fade as i32))
+        }
     }
 
     /// The names [`play_game`] takes, in the game's order.
@@ -2367,6 +2490,149 @@ pub mod model {
             position[2],
             1.,
         ]
+    }
+
+    fn done(r: i32) -> Result<(), Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Puts one of the mod's textures ([`crate::hud::Texture`]) on a model
+    /// of the game's the mod is showing (host API 1.14): every copy of
+    /// `name` this mod draws shows `texture` in place of the model's own
+    /// texture number `place` (0 is the first its parts use, in the
+    /// model's order; up to 64). It stays until taken off with `None`;
+    /// deleting the texture or turning the mod off takes it off too. No
+    /// other model changes, and not the game's own copies of that model.
+    /// Up to 32 a mod.
+    pub fn texture(
+        name: &str,
+        place: u32,
+        texture: Option<crate::hud::Texture>,
+    ) -> Result<(), Error> {
+        // SAFETY: the name's bytes are readable.
+        done(unsafe {
+            crate::sys::model_texture(
+                name.as_ptr(),
+                name.len() as i32,
+                place as i32,
+                texture.map_or(0, |t| t.0),
+            )
+        })
+    }
+
+    /// One of the mod's own models ([`Asset::load`], host API 1.14).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Asset(i32);
+
+    impl Asset {
+        /// A model file of the mod's `assets/` folder
+        /// (`"models/statue.glb"`), up to 16 MiB; up to 8 a mod. Asking
+        /// for the same path again gives the same model. It is read on a
+        /// worker thread, so it appears a few frames later.
+        ///
+        /// `.glb` (or a `.gltf` with everything inside it): drawn as it is
+        /// in its own colours and pictures, one glTF unit 100 of the
+        /// game's (a metre a metre), not lit by the area, at most 200,000
+        /// triangles. It does not move: [`Asset::play`] and
+        /// [`Asset::pose`] draw it as [`Asset::show`] does.
+        ///
+        /// `.mdlx` (the game's own model format, as mod makers' tools
+        /// write it): drawn as the game's models are. A `.mset` of the
+        /// same name beside it gives its motions.
+        ///
+        /// `Err(Missing)` for a file the mod does not have,
+        /// `Err(Argument)` for another kind of file, `Err(Limit)` past the
+        /// limits. A file that turns out not to be a readable model gives
+        /// `Err(Missing)` from [`Asset::bounds`], and the log says why.
+        pub fn load(path: &str) -> Result<Asset, Error> {
+            // SAFETY: a valid UTF-8 slice.
+            let id = unsafe { crate::sys::model_asset(path.as_ptr(), path.len() as i32) };
+            if id > 0 {
+                Ok(Asset(id))
+            } else {
+                Err(Error::of(id as i64))
+            }
+        }
+
+        /// The model's bounds as [`Asset::show`] with the identity draws
+        /// it: `Ok(Some((min, max)))`; `Ok(None)` while it is being read;
+        /// `Err(Missing)` when the file is not a model the game can read.
+        pub fn bounds(self) -> Result<Option<(Vec3, Vec3)>, Error> {
+            let mut o = [0f32; 6];
+            // SAFETY: 6 writable floats.
+            let r = unsafe { crate::sys::model_asset_bounds(self.0, o.as_mut_ptr()) };
+            match r {
+                1 => Ok(Some(([o[0], o[1], o[2]], [o[3], o[4], o[5]]))),
+                0 => Ok(None),
+                e => Err(Error::of(e as i64)),
+            }
+        }
+
+        /// Draws it this tick at `transform`, as [`show`] draws one of the
+        /// game's (they share the 4 draws a tick). `flags`: [`LIT`] (the
+        /// game's format only).
+        pub fn show(self, transform: &Mat4, flags: i32) -> Result<(), Error> {
+            // SAFETY: 16 readable floats.
+            done(unsafe { crate::sys::model_asset_show(self.0, transform.as_ptr(), flags) })
+        }
+
+        /// Draws it this tick in motion `motion` of the `.mset` beside it,
+        /// `time` ticks in, as [`play`] does one of the game's. `flags`:
+        /// [`LOOP`] and/or [`LIT`].
+        pub fn play(
+            self,
+            transform: &Mat4,
+            motion: u32,
+            time: f32,
+            flags: i32,
+        ) -> Result<(), Error> {
+            // SAFETY: 16 readable floats.
+            done(unsafe {
+                crate::sys::model_asset_play(self.0, transform.as_ptr(), motion as i32, time, flags)
+            })
+        }
+
+        /// Draws it this tick in a pose the mod gives, as [`pose`] does one
+        /// of the game's.
+        pub fn pose(self, transform: &Mat4, bones: &[Mat4], flags: i32) -> Result<(), Error> {
+            // SAFETY: 16 readable floats and 16 per bone.
+            done(unsafe {
+                crate::sys::model_asset_pose(
+                    self.0,
+                    transform.as_ptr(),
+                    bones.as_ptr().cast(),
+                    bones.len() as i32,
+                    flags,
+                )
+            })
+        }
+
+        /// How long motion `motion` is, in ticks, as [`motion_length`].
+        pub fn motion_length(self, motion: u32) -> Result<Option<u32>, Error> {
+            match crate::sys::model_asset_motion_ticks(self.0, motion as i32) {
+                0 => Ok(None),
+                n if n > 0 => Ok(Some(n as u32)),
+                e => Err(Error::of(e as i64)),
+            }
+        }
+
+        /// Puts one of the mod's textures on every copy of this model the
+        /// mod draws, as [`texture`] does on one of the game's.
+        pub fn texture(
+            self,
+            place: u32,
+            texture: Option<crate::hud::Texture>,
+        ) -> Result<(), Error> {
+            done(crate::sys::model_asset_texture(
+                self.0,
+                place as i32,
+                texture.map_or(0, |t| t.0),
+            ))
+        }
     }
 }
 

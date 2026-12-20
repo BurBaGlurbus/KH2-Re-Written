@@ -34,6 +34,7 @@ fn start(name: &str, wat: &str, spec: CodeSpec) -> ModStart {
         settings_file: None,
         assets: Vec::new(),
         measure: None,
+        font_load: None,
     }
 }
 
@@ -115,6 +116,7 @@ fn api_reads_snapshot_and_records_requests() {
             rgba: u32::MAX,
             align: 0.,
             face: 0,
+            font: 0,
             text: "hello".into()
         }]
     );
@@ -2226,5 +2228,110 @@ fn a_picture_s_size_is_told_from_its_header() {
         "{:?}",
         rt.slots[0].status
     );
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// Host API 1.14: a mod's own models, fonts and music by their paths under
+/// `assets/`. Each is taken by its file's ending, the same path twice is
+/// one thing, and the draws, the text and the music reach the game as
+/// requests; a texture the mod has not made is refused on a model.
+#[test]
+fn the_assets_folder_gives_models_fonts_and_music() {
+    let wat = r#"(module
+      (import "kh2" "model_asset" (func $model (param i32 i32) (result i32)))
+      (import "kh2" "model_asset_show" (func $show (param i32 i32 i32) (result i32)))
+      (import "kh2" "model_asset_texture" (func $skin (param i32 i32 i32) (result i32)))
+      (import "kh2" "font_asset" (func $font (param i32 i32) (result i32)))
+      (import "kh2" "hud_text_font"
+        (func $text (param i32 f32 f32 f32 i32 f32 i32 i32) (result i32)))
+      (import "kh2" "hud_text_font_size" (func $size (param i32 f32 i32 i32 i32) (result i32)))
+      (import "kh2" "music_play" (func $music (param i32 f32 i32) (result i32)))
+      (import "kh2" "music_play_game" (func $track (param i32 f32 i32) (result i32)))
+      (import "kh2" "music_stop" (func $stop (param i32) (result i32)))
+      (import "kh2" "game_music_hold" (func $hold (param i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 0) "models/a.glb")
+      (data (i32.const 20) "models/a.txt")
+      (data (i32.const 40) "models/b.glb")
+      (data (i32.const 60) "fonts/f.ttf")
+      (data (i32.const 80) "hello")
+      ;; The identity matrix at 200.
+      (data (i32.const 200) "\00\00\80\3f") (data (i32.const 220) "\00\00\80\3f")
+      (data (i32.const 240) "\00\00\80\3f") (data (i32.const 260) "\00\00\80\3f")
+      (func $is (param i32 i32) (if (i32.ne (local.get 0) (local.get 1)) (then unreachable)))
+      (func (export "kh2_tick")
+        (call $is (call $model (i32.const 0) (i32.const 12)) (i32.const 1))
+        (call $is (call $model (i32.const 0) (i32.const 12)) (i32.const 1))
+        (call $is (call $model (i32.const 20) (i32.const 12)) (i32.const -1))
+        (call $is (call $model (i32.const 40) (i32.const 12)) (i32.const -4))
+        (call $is (call $show (i32.const 1) (i32.const 200) (i32.const 0)) (i32.const 0))
+        (call $is (call $show (i32.const 2) (i32.const 200) (i32.const 0)) (i32.const -1))
+        (call $is (call $skin (i32.const 1) (i32.const 0) (i32.const 5)) (i32.const -1))
+        (call $is (call $font (i32.const 60) (i32.const 11)) (i32.const 1))
+        (call $is (call $font (i32.const 60) (i32.const 11)) (i32.const 1))
+        (call $is (call $font (i32.const 0) (i32.const 12)) (i32.const -1))
+        (call $is (call $text (i32.const 1) (f32.const 10) (f32.const 20) (f32.const 30)
+          (i32.const -1) (f32.const 0) (i32.const 80) (i32.const 5)) (i32.const 0))
+        (call $is (call $text (i32.const 2) (f32.const 10) (f32.const 20) (f32.const 30)
+          (i32.const -1) (f32.const 0) (i32.const 80) (i32.const 5)) (i32.const -1))
+        (call $is (call $size (i32.const 1) (f32.const 30) (i32.const 80) (i32.const 5)
+          (i32.const 400)) (i32.const 1))
+        (if (f32.ne (f32.load (i32.const 400)) (f32.const 150)) (then unreachable))
+        (call $is (call $music (i32.const 1) (f32.const 1) (i32.const 0)) (i32.const -1))
+        (call $is (call $track (i32.const 1000) (f32.const 1) (i32.const 0)) (i32.const -1))
+        (call $is (call $track (i32.const 51) (f32.const 1) (i32.const 0)) (i32.const -2))
+        (call $is (call $stop (i32.const 601)) (i32.const -1))
+        (call $is (call $stop (i32.const 30)) (i32.const 0))
+        (call $is (call $hold (i32.const 1) (i32.const 45)) (i32.const 0))))"#;
+    let folder = std::env::temp_dir().join(format!("kh2rw-mod-114-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("a folder");
+    for name in ["a.glb", "a.txt", "f.ttf"] {
+        std::fs::write(folder.join(name), b"bytes").expect("a file");
+    }
+    let file = |name: &str| data::mod_files::Source::File(folder.join(name));
+    let mut mod_start = start(
+        "assets114",
+        wat,
+        spec(&[Group::Models, Group::Hud, Group::Sound], 16, 16),
+    );
+    mod_start.assets = vec![
+        ("models/a.glb".to_owned(), file("a.glb")),
+        ("models/a.txt".to_owned(), file("a.txt")),
+        ("fonts/f.ttf".to_owned(), file("f.ttf")),
+    ];
+    // A font reader that takes any file: each character is as wide as the
+    // size.
+    mod_start.font_load = Some(frame::FontLoad(Arc::new(|_: &[u8]| {
+        let measure: Arc<frame::FontMeasureFn> =
+            Arc::new(|size: f32, text: &str| [size * text.chars().count() as f32, size, size]);
+        Some(measure)
+    })));
+    let mut rt = Runtime::start(vec![mod_start]);
+    started(&mut rt);
+    rt.tick(&Arc::new(Snapshot::default()));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    let (_, r) = rt.requests().next().expect("the mod's requests");
+    assert_eq!(r.model_assets.len(), 1);
+    let key = r.model_assets[0].key.clone();
+    assert!(frame::is_asset_model(&key) && key.ends_with("/1"), "{key}");
+    assert_eq!(r.model_assets[0].kind, frame::ModelKind::Gltf);
+    assert_eq!(r.models.len(), 1);
+    assert_eq!(r.models[0].name, key);
+    assert!(r.model_textures.is_empty());
+    assert_eq!(r.fonts.len(), 1);
+    assert!(r.hud.iter().any(|d| matches!(
+        d,
+        frame::HudDraw::Text { font: 1, text, .. } if text == "hello"
+    )));
+    assert!(matches!(
+        r.sounds.as_slice(),
+        [frame::SoundOp::MusicStop(30)]
+    ));
+    assert_eq!(r.music_hold, Some(45));
     let _ = std::fs::remove_dir_all(&folder);
 }

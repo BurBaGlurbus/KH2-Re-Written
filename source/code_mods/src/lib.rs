@@ -135,6 +135,12 @@ pub struct Host {
     assets: Vec<(String, data::mod_files::Source)>,
     asset_limit: u64,
     open_asset: Option<(usize, Arc<Vec<u8>>)>,
+    /// Host API 1.14: the paths of the models it loaded from its assets
+    /// (`model_asset`; a model's number is its place here plus one), and
+    /// of its fonts with each one's measure (`font_asset`).
+    model_assets: Vec<String>,
+    fonts: Vec<(String, Arc<frame::FontMeasureFn>)>,
+    font_load: Option<frame::FontLoad>,
 }
 
 #[cfg(feature = "runtime")]
@@ -268,6 +274,9 @@ pub struct ModStart {
     /// The game's text measure (`hud_text_size`), so a mod can lay its
     /// texts out in `kh2_init`, before its first tick's snapshot.
     pub measure: Option<frame::Measure>,
+    /// The game's font reader (`font_asset`, host API 1.14); None where
+    /// the game cannot draw a mod's text.
+    pub font_load: Option<frame::FontLoad>,
 }
 
 #[cfg(feature = "runtime")]
@@ -470,6 +479,7 @@ fn prepare(
         needs,
         assets,
         measure,
+        font_load,
         ..
     } = start;
     if let Some(problem) = spec.problems.first() {
@@ -533,6 +543,9 @@ fn prepare(
         assets,
         asset_limit: api::ASSET_BYTES.min(spec.limits.memory_mb as u64 * (1 << 20)),
         open_asset: None,
+        model_assets: Vec::new(),
+        fonts: Vec::new(),
+        font_load,
     };
     let mut store = Store::new(engine, host);
     store.limiter(|h| &mut h.limits);
@@ -650,6 +663,7 @@ pub fn check(wasm: &[u8], spec: &CodeSpec) -> Result<Checked, String> {
         settings_file: None,
         assets: Vec::new(),
         measure: None,
+        font_load: None,
     };
     let values = Arc::new(Mutex::new(settings::Values::new(spec.settings.clone())));
     let (mut store, instance, ..) =

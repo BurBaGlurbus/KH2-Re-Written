@@ -767,6 +767,9 @@ pub enum HudDraw {
         /// 0 left of x, 0.5 centred, 1 right.
         align: f32,
         face: u8,
+        /// Host API 1.14 (`hud_text_font`): 0 for one of the game's faces
+        /// (`face`), else one of the mod's own fonts (`font_asset`).
+        font: u32,
         text: String,
     },
 }
@@ -809,6 +812,72 @@ pub enum SoundOp {
         pan: f32,
     },
     Stop(u32),
+    /// Host API 1.14 (`music_play`): one of the mod's clips as its music,
+    /// in place of what it played before, faded in over `fade` ticks.
+    Music {
+        id: u32,
+        gain: f32,
+        fade: u16,
+    },
+    /// Host API 1.14 (`music_play_game`): one of the game's own tracks
+    /// (`bgm/music<track>`) as the mod's music.
+    MusicGame {
+        track: u16,
+        gain: f32,
+        fade: u16,
+    },
+    /// Host API 1.14 (`music_stop`): the mod's music fades out over this
+    /// many ticks and ends.
+    MusicStop(u16),
+    /// Host API 1.14 (`music_pause`): the mod's music held or let go on.
+    MusicPause(bool),
+}
+
+/// Host API 1.14: what a mod's own model file is (`model_asset`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelKind {
+    /// A `.glb` or self-contained `.gltf`, drawn as made content's models
+    /// are.
+    Gltf,
+    /// The game's own model format, an `.mdlx`.
+    Mdlx,
+}
+
+/// Host API 1.14: one of a mod's own models for the game to read
+/// (`model_asset`). Its draws name it by `key`, a name no model of the
+/// game has and no mod can write (`asset_model_key`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelAsset {
+    pub key: String,
+    pub kind: ModelKind,
+    pub bytes: Arc<Vec<u8>>,
+    /// An `.mdlx`'s motions: the `.mset` of the same name beside it.
+    pub motions: Option<Arc<Vec<u8>>>,
+}
+
+/// The name the draws of mod `owner`'s model `id` carry.
+pub fn asset_model_key(owner: u64, id: u32) -> String {
+    format!("@{owner}/{id}")
+}
+
+/// Whether a drawn model's name is one of a mod's own models.
+pub fn is_asset_model(name: &str) -> bool {
+    name.starts_with('@')
+}
+
+/// Host API 1.14 (`font_asset`): the game's reader of a font file. It
+/// gives the font's measure (a size and a text to the text's width, line
+/// height and ascent, in canvas units), or None for bytes that are no font.
+#[derive(Clone)]
+pub struct FontLoad(pub Arc<FontLoadFn>);
+
+pub type FontMeasureFn = dyn Fn(f32, &str) -> [f32; 3] + Send + Sync;
+pub type FontLoadFn = dyn Fn(&[u8]) -> Option<Arc<FontMeasureFn>> + Send + Sync;
+
+impl std::fmt::Debug for FontLoad {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("FontLoad")
+    }
 }
 
 /// An attack volume a mod puts in the field for one tick (`attack_sphere`).
@@ -1048,6 +1117,23 @@ pub struct Requests {
     pub effects: Vec<(u16, [f32; 3])>,
     /// Host API 1.13 (`pad_rumble`): this tick's asks.
     pub rumble: Vec<Rumble>,
+    /// Host API 1.14 (`model_asset`): the mod's own models to read, kept
+    /// until the field takes them.
+    pub model_assets: Vec<ModelAsset>,
+    /// Host API 1.14 (`model_texture`, `model_asset_texture`): the
+    /// textures the mod put on models it shows, each a model name, the
+    /// place among the model's textures and the mod's texture. They stay
+    /// until the mod takes them off.
+    pub model_textures: Vec<(String, u32, u32)>,
+    /// Host API 1.14 (`font_asset`): the mod's own fonts for the text
+    /// painter, each its number and its file's bytes, kept until taken.
+    pub fonts: Vec<(u32, Arc<Vec<u8>>)>,
+    /// Host API 1.14 (`game_music_hold`): the mod holds the field's own
+    /// music silent (the ticks its fade took), until it lets go or stops.
+    pub music_hold: Option<u16>,
+    /// The fade its last giving back asked for, in ticks (None: it has
+    /// not given the music back).
+    pub music_release: Option<u16>,
 }
 
 impl Requests {

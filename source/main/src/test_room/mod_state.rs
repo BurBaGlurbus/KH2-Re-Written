@@ -185,18 +185,35 @@ pub fn measure() -> f::Measure {
                 let Some(font) = font_of(face.min(4)).or_else(|| font_of(0)) else {
                     return [0.; 3];
                 };
-                let width = text
-                    .chars()
-                    .filter(|c| *c == ' ' || font.lookup_glyph_index(*c) != 0)
-                    .map(|c| font.metrics(c, size).advance_width)
-                    .sum();
-                let (height, ascent) = font
-                    .horizontal_line_metrics(size)
-                    .map_or((size * 1.2, size * 0.8), |m| (m.new_line_size, m.ascent));
-                [width, height, ascent]
+                text_size(&font, size, text)
             }))
         })
         .clone()
+}
+
+/// A text's width, its line's height and the ascent in `font` at `size`,
+/// as the painter sums them (a character the font lacks takes no room).
+fn text_size(font: &fontdue::Font, size: f32, text: &str) -> [f32; 3] {
+    let width = text
+        .chars()
+        .filter(|c| *c == ' ' || font.lookup_glyph_index(*c) != 0)
+        .map(|c| font.metrics(c, size).advance_width)
+        .sum();
+    let (height, ascent) = font
+        .horizontal_line_metrics(size)
+        .map_or((size * 1.2, size * 0.8), |m| (m.new_line_size, m.ascent));
+    [width, height, ascent]
+}
+
+/// `font_asset` (host API 1.14): a font file's bytes read as the painter
+/// reads them, for its measure (`hud_text_font_size`).
+pub fn font_load() -> f::FontLoad {
+    f::FontLoad(Arc::new(|bytes: &[u8]| {
+        let font = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok()?;
+        let measure: Arc<f::FontMeasureFn> =
+            Arc::new(move |size: f32, text: &str| text_size(&font, size, text));
+        Some(measure)
+    }))
 }
 
 /// The mods' changes to the room's enemies and their system effects, after

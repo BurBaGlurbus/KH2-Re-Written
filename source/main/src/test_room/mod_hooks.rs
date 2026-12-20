@@ -32,6 +32,9 @@ use std::sync::Arc;
 use visual::area_fog::{AddFogged, FogMaterial};
 use visual::overlay::{HEIGHT, LayoutMaterial, Ui2dFrame, WIDE_WIDTH};
 
+mod asset_models;
+pub use asset_models::model_textures;
+
 /// World letters by number, for an area's short name.
 const WORLDS: [&str; 19] = [
     "zz", "es", "tt", "di", "hb", "bb", "he", "al", "mu", "po", "lk", "lm", "dc", "wi", "nm", "wm",
@@ -111,6 +114,13 @@ struct ModModels {
     /// The drawn models: by slot, name, which of that name, and whether
     /// it is skinned (a `model_play` draw).
     holders: HashMap<(usize, String, usize, bool), Entity>,
+    /// Host API 1.14 (`model_asset`): the mods' own models by the name
+    /// their draws carry, each with its mod's slot; the glTF ones as read
+    /// (the game's format reads into `reads`); and the names let go, whose
+    /// drawn copies are to be taken out.
+    assets: HashMap<String, (usize, f::ModelAsset)>,
+    gltf: HashMap<String, Arc<std::sync::OnceLock<Option<Arc<asset_models::GltfRead>>>>>,
+    gone: Vec<String>,
 }
 
 /// Sora's battle voice lines for the mods (`sound_voice`), made again only
@@ -145,6 +155,11 @@ fn read_model(source: &data::probe_source::ProbeSource, name: &str) -> ModelRead
     }
     let mut model = models.remove(0);
     model.merge_parts_by_texture();
+    posed(model)
+}
+
+/// A read model in its bind pose, with its bounds.
+fn posed(model: data::model_inspection::InspectionModel) -> ModelRead {
     let bind_pose = model
         .skinning
         .bind_pose(data::model_pose::PoseProfile::Legacy)
@@ -200,7 +215,12 @@ fn read_motion(source: &data::probe_source::ProbeSource, name: &str, motion: &st
             sel
         }
     };
-    let sel = &sel;
+    motion_frames(&model, &sel)
+}
+
+/// A motion on a read model: its bone matrices for each tick, its root's
+/// own move taken out.
+fn motion_frames(model: &ReadModel, sel: &data::motion::SelectedMotion) -> MotionRead {
     let (clip, key_start) = super::clip_poses::clip_for(sel).ok()?;
     let mut frames = Vec::new();
     for offset in 0..=clip.end.min(MOTION_TICKS) {
@@ -228,10 +248,39 @@ fn read_motion(source: &data::probe_source::ProbeSource, name: &str, motion: &st
     }))
 }
 
+/// `bgm/music<track>` of the game's files, decoded on a worker thread as
+/// the field's own music is (`music_play_game`, host API 1.14).
+fn read_game_music(
+    source: &Arc<data::probe_source::ProbeSource>,
+    track: u16,
+) -> Arc<std::sync::OnceLock<Option<visual::sound::Music>>> {
+    let cell = Arc::new(std::sync::OnceLock::new());
+    let (source, done) = (source.clone(), cell.clone());
+    let spawned = std::thread::Builder::new()
+        .name(format!("mod music {track}"))
+        .spawn(move || {
+            let path = format!("bgm/music{track:03}.win32.scd");
+            let read = data::path_lookup::Library::open(&source)
+                .ok()
+                .and_then(|mut library| library.read(&path).ok())
+                .and_then(|bytes| visual::sound::decode_music(bytes).ok());
+            if read.is_none() {
+                eprintln!("Code mods: {path} is not a music track in the game's files.");
+            }
+            let _ = done.set(read);
+        });
+    if spawned.is_err() {
+        let _ = cell.set(None);
+    }
+    cell
+}
+
 impl ModModels {
     /// Starts reading `name` once.
     fn want(&mut self, source: &Arc<data::probe_source::ProbeSource>, name: &str) {
-        if self.reads.contains_key(name) || self.reads.len() >= MODEL_NAMES {
+        // (A mod's own model is read when the mod loads it, `add_asset`.)
+        let game_names = self.reads.len().saturating_sub(self.assets.len());
+        if f::is_asset_model(name) || self.reads.contains_key(name) || game_names >= MODEL_NAMES {
             return;
         }
         let cell = Arc::new(std::sync::OnceLock::new());
@@ -267,6 +316,9 @@ impl ModModels {
         name: &str,
         motion: &str,
     ) {
+        if f::is_asset_model(name) {
+            return self.want_asset_motion(name, motion);
+        }
         let key = (name.to_owned(), motion.to_owned());
         if self.motions.contains_key(&key) || self.motions.len() >= MOTIONS {
             return;
@@ -311,15 +363,19 @@ impl ModModels {
 
     /// The snapshot's model list, rebuilt when a read has ended.
     fn info(&mut self) -> Arc<HashMap<String, Option<[f32; 6]>>> {
-        let done = self.reads.values().filter(|c| c.get().is_some()).count();
+        let done = self.reads.values().filter(|c| c.get().is_some()).count()
+            + self.gltf.values().filter(|c| c.get().is_some()).count();
         if done != self.counted {
             self.counted = done;
-            self.info = Arc::new(
-                self.reads
-                    .iter()
-                    .filter_map(|(n, c)| Some((n.clone(), c.get()?.as_ref().map(|r| r.bounds))))
-                    .collect(),
-            );
+            let game = self
+                .reads
+                .iter()
+                .filter_map(|(n, c)| Some((n.clone(), c.get()?.as_ref().map(|r| r.bounds))));
+            let gltf = self
+                .gltf
+                .iter()
+                .filter_map(|(n, c)| Some((n.clone(), c.get()?.as_ref().map(|r| r.bounds))));
+            self.info = Arc::new(game.chain(gltf).collect());
         }
         self.info.clone()
     }
@@ -388,7 +444,42 @@ pub struct ModHooks {
     equipment: Arc<[Vec<u16>; 4]>,
     pub(super) enemy_ops: Vec<(usize, f::EnemyOp)>,
     pub(super) effects: Vec<(usize, u16, [f32; 3])>,
+    /// Host API 1.14 (`game_music_hold`): a mod holds the field's music
+    /// silent (its fade, in ticks), and the fade its giving back takes.
+    pub(super) music_hold: Option<u16>,
+    pub(super) music_release: u16,
+    /// Host API 1.14 (`music_play_game`): the game's tracks being read for
+    /// the mods, each with its mod's slot, gain and fade.
+    music_reads: Vec<GameMusic>,
+    /// Host API 1.14 (`model_texture`): each texture a mod put on a model
+    /// it shows (slot, model name, place, texture), and the mods' textures
+    /// as the presentation holds them.
+    model_textures: Vec<(usize, String, u32, u32)>,
+    texture_handles: HashMap<(usize, u32), Handle<Image>>,
+    /// The mods ran last tick (when they stop, their sound stops), and
+    /// how many times they had been started again (`code::restarts`: a
+    /// reload ends the sound of the mods from before it).
+    ran: bool,
+    silence: bool,
+    restarts: u32,
 }
+
+/// One of the game's music tracks a mod asked to play as its own music:
+/// the slot, the gain and fade it asked, and the track as read (None: the
+/// game has no such track).
+type GameMusic = (
+    usize,
+    f32,
+    u16,
+    Arc<std::sync::OnceLock<Option<visual::sound::Music>>>,
+);
+
+/// The mixer key of a mod's music (`music_play`): one voice a mod.
+const MUSIC_VOICE: u32 = 0xC0DF_0000;
+
+/// The fade the field's music comes back over when a mod that held it
+/// stops without saying (ticks).
+const MUSIC_RELEASE: u16 = 30;
 
 /// Spawn serials of the enemies code mods bring in (above an area's own,
 /// below the crowds' 0xc000, KHC's halves' 0xd000, the party's drawn
@@ -678,7 +769,22 @@ pub fn tick(
     if code::with(|_| ()).is_none() {
         // (No mod to tell: what the field noted for them is let go.)
         game.party_state.mod_events.clear();
+        if std::mem::take(&mut hooks.ran) {
+            // The mods stopped: the field's music is given back and their
+            // own sound ends.
+            hooks.music_hold = None;
+            hooks.music_release = MUSIC_RELEASE;
+            hooks.music_reads.clear();
+            hooks.model_textures.clear();
+            hooks.silence = true;
+        }
         return;
+    }
+    hooks.ran = true;
+    if hooks.restarts != code::restarts() {
+        hooks.restarts = code::restarts();
+        hooks.music_reads.clear();
+        hooks.silence = true;
     }
     let h = &mut *hooks;
     let mut events = Vec::new();
@@ -1022,6 +1128,8 @@ pub fn tick(
     let mut wanted_motions = Vec::new();
     let mut spawns = Vec::new();
     let mut party_ops = Vec::new();
+    let mut model_textures = Vec::new();
+    let mut release = None;
     code::with(|rt| {
         rt.tick(&snapshot);
         slots = rt.slots.len();
@@ -1046,6 +1154,23 @@ pub fn tick(
                     .filter_map(|m| Some((m.name.clone(), m.motion?.slot.to_string()))),
             );
             wanted_motions.extend(r.motion_loads.iter().cloned());
+            for asset in std::mem::take(&mut r.model_assets) {
+                h.models.add_asset(slot, asset);
+            }
+            for (id, bytes) in std::mem::take(&mut r.fonts) {
+                outside.fonts.insert((slot, id), bytes);
+            }
+            model_textures.extend(
+                r.model_textures
+                    .iter()
+                    .map(|(name, place, texture)| (slot, name.clone(), *place, *texture)),
+            );
+            if merged.music_hold.is_none() {
+                merged.music_hold = r.music_hold;
+            }
+            if let Some(fade) = r.music_release {
+                release = Some(fade);
+            }
             mesh_draws.extend(r.mesh_draws.iter().map(|d| (slot, *d)));
             h.meshes
                 .extend(std::mem::take(&mut r.meshes).into_iter().map(|m| (slot, m)));
@@ -1094,6 +1219,30 @@ pub fn tick(
                         "slot":slot,"sound":sound,"voice":voice,"gain":gain,"pan":pan})),
                     f::SoundOp::Stop(voice) => game.event(serde_json::json!({
                         "event":"mod_sound_stop","tick":tick,"slot":slot,"voice":voice})),
+                    // The mod's music: one of the game's tracks is read
+                    // on a worker thread; any other music ask ends a read
+                    // under way.
+                    f::SoundOp::MusicGame { track, gain, fade } => {
+                        h.music_reads.retain(|r| r.0 != slot);
+                        h.music_reads.push((
+                            slot,
+                            gain,
+                            fade,
+                            read_game_music(&gallery.source, track),
+                        ));
+                        game.event(serde_json::json!({"event":"mod_music","tick":tick,
+                            "slot":slot,"game_track":track,"gain":gain,"fade":fade}));
+                    }
+                    f::SoundOp::Music { id, gain, fade } => {
+                        h.music_reads.retain(|r| r.0 != slot);
+                        game.event(serde_json::json!({"event":"mod_music","tick":tick,
+                            "slot":slot,"sound":id,"gain":gain,"fade":fade}));
+                    }
+                    f::SoundOp::MusicStop(fade) => {
+                        h.music_reads.retain(|r| r.0 != slot);
+                        game.event(serde_json::json!({"event":"mod_music_stop","tick":tick,
+                            "slot":slot,"fade":fade}));
+                    }
                     _ => {}
                 }
             }
@@ -1122,6 +1271,14 @@ pub fn tick(
     });
     h.slots = slots;
     h.hud = hud;
+    h.model_textures = model_textures;
+    if h.music_hold.is_some() != merged.music_hold.is_some() {
+        let tick = game.tick;
+        game.event(serde_json::json!({"event":"mod_music_hold","tick":tick,
+            "held":merged.music_hold.is_some(),"fade":merged.music_hold.or(release)}));
+    }
+    h.music_hold = merged.music_hold;
+    h.music_release = release.unwrap_or(MUSIC_RELEASE);
     for name in &wanted {
         h.models.want(&gallery.source, name);
     }
@@ -1369,6 +1526,9 @@ pub struct OutsideMods {
     sounds: Vec<(usize, SoundOp)>,
     /// Every clip the mods have made, wherever they made it.
     clips: HashMap<(usize, u32), SoundOp>,
+    /// Every font the mods have loaded (`font_asset`, host API 1.14),
+    /// wherever they loaded it, by slot and number: its file's bytes.
+    fonts: HashMap<(usize, u32), Arc<Vec<u8>>>,
     slots: usize,
     tick: u64,
     keys: u128,
@@ -1531,6 +1691,7 @@ pub fn outside_tick(
         ..Default::default()
     });
     let (mut hud, mut textures, mut sounds) = (Vec::new(), Vec::new(), Vec::new());
+    let mut fonts = Vec::new();
     let mut released = Vec::new();
     let mut rumble = Vec::new();
     let slots = code::with(|rt| {
@@ -1543,6 +1704,11 @@ pub fn outside_tick(
             hud.push((slot, r.hud.clone()));
             textures.extend(r.textures.iter().map(|t| (slot, t.clone())));
             sounds.extend(r.sounds.iter().map(|s| (slot, s.clone())));
+            fonts.extend(
+                std::mem::take(&mut r.fonts)
+                    .into_iter()
+                    .map(|(id, bytes)| ((slot, id), bytes)),
+            );
             r.keep_for_field();
         }
         rt.slots.len()
@@ -1551,6 +1717,7 @@ pub fn outside_tick(
     code::title_after_tick(&released);
     send_rumble(&mut devices, &rumble);
     st.hud = hud;
+    st.fonts.extend(fonts);
     for (slot, t) in &textures {
         st.know(*slot, t);
     }
@@ -1693,7 +1860,19 @@ pub fn models(
     mut skins: Query<&mut visual::skin::SkinPose, With<ModModel>>,
     lit: Query<(), (With<ModModel>, With<visual::actor_light::LitActor>)>,
 ) {
+    // Mods turned off: their own models go.
+    for slot in hooks.dropped.clone() {
+        hooks.models.drop_assets(slot);
+    }
     let m = &mut hooks.models;
+    for name in std::mem::take(&mut m.gone) {
+        m.holders.retain(|key, e| {
+            if key.1 == name {
+                commands.entity(*e).despawn();
+            }
+            key.1 != name
+        });
+    }
     if m.draws.is_empty() && m.holders.is_empty() {
         return;
     }
@@ -1703,6 +1882,51 @@ pub fn models(
     let mut nth: HashMap<(usize, &str, bool), usize> = HashMap::new();
     for (slot, draw) in &m.draws {
         let name = &draw.name;
+        // A mod's own glTF model (`model_asset`, host API 1.14): drawn as
+        // made content's models are, in its own colours, one glTF unit
+        // 100 of the game's.
+        if let Some(cell) = m.gltf.get(name) {
+            let Some(Some(read)) = cell.get() else {
+                continue;
+            };
+            let n = nth.entry((*slot, name.as_str(), false)).or_default();
+            let id = (*slot, name.clone(), *n, false);
+            *n += 1;
+            let transform = Transform::from_matrix(Mat4::from_cols_array(&draw.matrix));
+            let entity = match m.holders.get(&id) {
+                Some(&e) => {
+                    if let Ok((mut t, mut v)) = holders.get_mut(e) {
+                        *t = transform;
+                        v.set_if_neq(Visibility::Visible);
+                    }
+                    e
+                }
+                None => {
+                    let Some(root) = root.as_ref() else { continue };
+                    let holder = commands
+                        .spawn((ModModel, ChildOf(root.0), transform, Visibility::Visible))
+                        .id();
+                    crate::imported_model::spawn(
+                        &mut commands,
+                        &read.model,
+                        &crate::imported_model::Placement {
+                            scale: asset_models::GLTF_SCALE,
+                            rotate: [0.; 3],
+                            offset: [0.; 3],
+                        },
+                        holder,
+                        None,
+                        &mut meshes,
+                        &mut materials,
+                        &mut images,
+                    );
+                    m.holders.insert(id, holder);
+                    holder
+                }
+            };
+            used.insert(entity);
+            continue;
+        }
         let Some(Some(read)) = m.reads.get(name).and_then(|c| c.get()) else {
             continue;
         };
@@ -2097,6 +2321,27 @@ pub struct HudState {
     clips: HashMap<(usize, u32), audio::Clip>,
     stream_set: bool,
     panel: crate::mods::preload_panel::PanelState,
+    /// The mods' own fonts as the painter has them (`font_asset`, host API
+    /// 1.14), by slot and number: the place of the bytes each was read
+    /// from and its face in the painter; and how many faces were given.
+    fonts: HashMap<(usize, u32), (usize, u16)>,
+    font_faces: u16,
+}
+
+/// One of a mod's own fonts: its slot and number, and its file's bytes.
+type ModFont = ((usize, u32), Arc<Vec<u8>>);
+
+/// The mods' fonts this presentation has not got (or has from other
+/// bytes: a mod started again in the slot).
+fn new_fonts(all: &HashMap<(usize, u32), Arc<Vec<u8>>>, st: &HudState) -> Vec<ModFont> {
+    all.iter()
+        .filter(|(key, bytes)| {
+            st.fonts
+                .get(*key)
+                .is_none_or(|(at, _)| *at != Arc::as_ptr(*bytes) as usize)
+        })
+        .map(|(key, bytes)| (*key, bytes.clone()))
+        .collect()
 }
 
 fn rgba(c: u32) -> [f32; 4] {
@@ -2130,6 +2375,12 @@ struct Presented<'a> {
     hidden: bool,
     slots: usize,
     panel: bool,
+    /// Host API 1.14: the mods' fonts to give the painter; the game's
+    /// tracks read for the mods' music (slot, clip, gain, fade); and
+    /// whether every mod's sound is to end (the mods stopped).
+    fonts: Vec<ModFont>,
+    game_music: Vec<(usize, audio::Clip, f32, u16)>,
+    silence: bool,
 }
 
 /// The 2D layer and the asset stores a presentation draws with.
@@ -2185,6 +2436,20 @@ pub fn present(
         .as_ref()
         .and_then(|a| a.output.as_ref())
         .map(|o| o.mixer.clone());
+    // The game's tracks read for the mods' music, as each read ends (at
+    // the game's own level for the track times the gain asked).
+    let mut game_music = Vec::new();
+    h.music_reads.retain(|(slot, gain, fade, read)| {
+        let Some(read) = read.get() else {
+            return true;
+        };
+        if let Some(music) = read {
+            let level = super::room_music::BGM_LEVEL * music.volume * gain;
+            game_music.push((*slot, music.clip.clone(), level, *fade));
+        }
+        false
+    });
+    let changed = !textures.is_empty() || !h.dropped.is_empty();
     let input = Presented {
         hud: &h.hud,
         textures,
@@ -2193,8 +2458,18 @@ pub fn present(
         hidden: h.menu,
         slots: h.slots,
         panel: true,
+        fonts: outside
+            .as_deref()
+            .map(|o| new_fonts(&o.fonts, &state))
+            .unwrap_or_default(),
+        game_music,
+        silence: std::mem::take(&mut h.silence),
     };
     present_mods(input, &mut state, draws, mixer, game_sounds);
+    // The mods' textures for the models they are put on (`model_texture`).
+    if changed || h.texture_handles.len() != state.textures.len() {
+        h.texture_handles = state.textures.clone();
+    }
 }
 
 /// [Rewrite] The mods' HUD and sound off the field (host API 1.3): on the
@@ -2289,6 +2564,9 @@ pub fn present_outside(
         hidden,
         slots: st.slots,
         panel: false,
+        fonts: new_fonts(&st.fonts, &out.hud),
+        game_music: Vec::new(),
+        silence: std::mem::replace(&mut out.restarts, code::restarts()) != code::restarts(),
     };
     present_mods(input, &mut out.hud, draws, mixer, Vec::new());
 }
@@ -2304,6 +2582,23 @@ pub struct OutsidePresent {
     clips: std::collections::HashSet<(usize, u32)>,
     output: Option<audio::Output>,
     failed: bool,
+    /// `code::restarts` as last seen.
+    restarts: u32,
+}
+
+/// A mod's music (`music_play`, host API 1.14): `clip` in place of what
+/// the mod played before, on the music bus (the Music volume is its
+/// volume), faded in over `fade` ticks.
+fn play_music(m: &mut audio::Mixer, slot: usize, mut clip: audio::Clip, gain: f32, fade: u16) {
+    let key = MUSIC_VOICE | (slot as u32 & 0xf);
+    clip.bus = audio::MUSIC_BUS;
+    m.stop(key);
+    if fade == 0 {
+        m.play(clip, key, gain, 1.);
+    } else {
+        m.play(clip, key, 0., 1.);
+        m.fade(key, gain, f32::from(fade) / 60., audio::FadeEnd::Hold);
+    }
 }
 
 /// One presentation of the mods' HUD and sound (`present`,
@@ -2331,10 +2626,54 @@ fn present_mods(
             meshes.remove(&handle);
         }
     }
-    // Mods turned off: their textures and sounds go.
+    // Mods turned off: their textures and sounds go, and what of theirs
+    // still plays (their music, a looping voice) ends.
+    if let Some(mixer) = mixer.as_ref()
+        && (!input.dropped.is_empty() || input.silence)
+        && let Ok(mut m) = mixer.lock()
+    {
+        let off = |slot: u32| input.silence || input.dropped.contains(&(slot as usize));
+        for slot in 0..16 {
+            if off(slot) {
+                m.stop(MUSIC_VOICE | slot);
+            }
+        }
+        m.stop_loops(0.1, |key| {
+            key & 0xffff_0000 != VOICE_BASE || !off(key >> 12 & 0xf)
+        });
+    }
     for slot in input.dropped {
         st.textures.retain(|(s, _), _| *s != slot);
         st.clips.retain(|(s, _), _| *s != slot);
+    }
+    // The mods' own fonts, given to the painter once each.
+    for ((slot, id), bytes) in input.fonts {
+        if st.paint.is_none() && !st.paint_failed {
+            match Paint::new(&mut images, &mut frame) {
+                Ok(p) => st.paint = Some(p),
+                Err(e) => {
+                    eprintln!("Code mods' text cannot be drawn: {e}");
+                    st.paint_failed = true;
+                }
+            }
+        }
+        let Some(paint) = st.paint.as_mut() else {
+            break;
+        };
+        let at = Arc::as_ptr(&bytes) as usize;
+        match fontdue::Font::from_bytes(bytes.as_slice(), fontdue::FontSettings::default()) {
+            Ok(font) => {
+                st.font_faces = st.font_faces.wrapping_add(1);
+                paint.add_font(Face::Mod(st.font_faces), font);
+                st.fonts.insert((slot, id), (at, st.font_faces));
+            }
+            Err(e) => {
+                eprintln!("Code mods: a mod's font cannot be read: {e}");
+                // (Kept so it is not tried again each frame; face 0 draws
+                // nothing.)
+                st.fonts.insert((slot, id), (at, 0));
+            }
+        }
     }
     for (slot, op) in input.textures {
         match op {
@@ -2408,7 +2747,26 @@ fn present_mods(
                 SoundOp::Stop(voice) => {
                     m.stop(VOICE_BASE | (slot as u32 & 0xf) << 12 | (voice & 0xfff));
                 }
+                SoundOp::Music { id, gain, fade } => {
+                    if let Some(clip) = st.clips.get(&(slot, id)) {
+                        play_music(&mut m, slot, clip.clone(), gain, fade);
+                    }
+                }
+                // (Read by the field's tick; played below when read.)
+                SoundOp::MusicGame { .. } => {}
+                SoundOp::MusicStop(fade) => {
+                    let key = MUSIC_VOICE | (slot as u32 & 0xf);
+                    if fade == 0 {
+                        m.stop(key);
+                    } else {
+                        m.fade(key, 0., f32::from(fade) / 60., audio::FadeEnd::Stop);
+                    }
+                }
+                SoundOp::MusicPause(on) => m.hold(MUSIC_VOICE | (slot as u32 & 0xf), on),
             }
+        }
+        for (slot, clip, gain, fade) in input.game_music {
+            play_music(&mut m, slot, clip, gain, fade);
         }
         // The mods' streams, mixed over the room's voices while nothing
         // else (a cutscene's sound) holds the stream.
@@ -2478,6 +2836,7 @@ fn present_mods(
                 rgba,
                 align: 0.,
                 face: 0,
+                font: 0,
                 text,
             },
         })
@@ -2523,6 +2882,7 @@ fn present_mods(
                     rgba: c,
                     align,
                     face,
+                    font,
                     text,
                 } => {
                     // Text through the painter the launcher and settings
@@ -2540,12 +2900,17 @@ fn present_mods(
                     let Some(paint) = st.paint.as_mut() else {
                         continue;
                     };
-                    let face = match face {
-                        1 => Face::Heading,
-                        2 => Face::Plain,
-                        3 => Face::Bold,
-                        4 => Face::Mono,
-                        _ => Face::Body,
+                    let face = match (font, face) {
+                        (0, 1) => Face::Heading,
+                        (0, 2) => Face::Plain,
+                        (0, 3) => Face::Bold,
+                        (0, 4) => Face::Mono,
+                        (0, _) => Face::Body,
+                        // One of the mod's own fonts (`hud_text_font`).
+                        (font, _) => match st.fonts.get(&(*slot, *font)) {
+                            Some((_, face)) if *face != 0 => Face::Mod(*face),
+                            _ => continue,
+                        },
                     };
                     let c = rgba(*c);
                     let start = frame.draws.len();
@@ -2670,12 +3035,14 @@ pub fn add(app: &mut crate::host::PartApp) {
                 after_move
                     .after(RoomSet::SoraMove)
                     .before(RoomSet::SummonTick),
+                super::room_music::mod_hold.after(tick),
             ),
         )
         .add_systems(
             Update,
             (
                 models.in_set(RoomSet::ObjectPresent),
+                model_textures.after(models).in_set(RoomSet::ObjectPresent),
                 mod_meshes.in_set(RoomSet::ObjectPresent),
                 mouse,
                 camera.after(RoomSet::AreaUpdate).before(RoomSet::Draw),
