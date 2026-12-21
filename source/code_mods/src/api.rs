@@ -22,10 +22,55 @@ mod v1_16;
 #[cfg(feature = "runtime")]
 mod v1_17;
 mod v1_18;
+#[cfg(feature = "runtime")]
+mod v1_19;
 pub use v1_15_limits::*;
 pub use v1_16_limits::*;
 pub use v1_17_limits::*;
 pub use v1_18_limits::*;
+#[cfg(feature = "runtime")]
+pub(crate) use v1_19::{State19, begin_1_19};
+pub use v1_19_limits::*;
+
+/// Host API 1.19's limits.
+mod v1_19_limits {
+    /// The effect files one mod may have asked for, the most bytes of a
+    /// game file's name and of a mod's own effect file (16 MiB).
+    pub const EFFECT_FILES: usize = 16;
+    pub const EFFECT_NAME: usize = 64;
+    pub const EFFECT_FILE: usize = 16 << 20;
+    /// The effects one mod may have running, the starts and the changes
+    /// it may ask in a tick, and the ticks an effect just started counts
+    /// as running before the game has made it.
+    pub const EFFECTS_RUNNING: usize = 32;
+    pub const EFFECT_STARTS: usize = 16;
+    pub const EFFECT_OPS: usize = 256;
+    pub const EFFECT_GRACE: u64 = 4;
+    /// The highest bone number `effect_start_on` takes, and the least and
+    /// the most of a scale.
+    pub const EFFECT_BONE: i32 = 0x7fff;
+    pub const EFFECT_SCALE: (f32, f32) = (0.01, 100.);
+    /// The longest a cover's fade, a flash and an effect's fade-out take,
+    /// in ticks (ten seconds).
+    pub const COVER_TICKS: i32 = 600;
+    /// `camera_shake`: the most strength (field units) and ticks.
+    pub const SHAKE_STRENGTH: f32 = 100.;
+    pub const SHAKE_TICKS: i32 = 600;
+    /// `hud_clip_push`: how deep the rectangles nest.
+    pub const CLIP_DEPTH: usize = 16;
+    /// `map_marker`: the marks one mod may hold.
+    pub const MARKERS: usize = 32;
+    /// The videos one mod may have open, the largest file of its own (64
+    /// MiB) and the most bytes of a game movie's name.
+    pub const VIDEOS: usize = 2;
+    pub const VIDEO_FILE: usize = 64 << 20;
+    pub const VIDEO_NAME: usize = 32;
+    /// The ticks a voice just asked for counts as sounding before the
+    /// mixer has it.
+    pub const VOICE_GRACE: usize = 8;
+    /// The clips of a glTF model `model_asset_clip` can name.
+    pub const GLTF_CLIPS: i32 = 256;
+}
 
 /// Host API 1.18's limits.
 mod v1_18_limits {
@@ -424,6 +469,43 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("room_light_set", Group::Room),
     ("npc_hide", Group::Room),
     ("chest_hide", Group::Room),
+    // Host API 1.19.
+    ("language", Group::Core),
+    ("volume_get", Group::Sound),
+    ("sound_playing", Group::Sound),
+    ("sound_voice_of", Group::Sound),
+    ("music_stream", Group::Sound),
+    ("screen_fade", Group::Hud),
+    ("screen_flash", Group::Hud),
+    ("camera_shake", Group::Camera),
+    ("hud_clip_push", Group::Hud),
+    ("hud_clip_pop", Group::Hud),
+    ("hud_layer", Group::Hud),
+    ("hud_screens", Group::Hud),
+    ("hud_part_rect", Group::Hud),
+    ("map_marker", Group::Hud),
+    ("map_marker_clear", Group::Hud),
+    ("model_shadows", Group::Models),
+    ("model_asset_clip_count", Group::Models),
+    ("model_asset_clip_ticks", Group::Models),
+    ("model_asset_clip", Group::Models),
+    ("effect_file", Group::Models),
+    ("effect_asset", Group::Models),
+    ("effect_file_state", Group::Models),
+    ("effect_element", Group::Models),
+    ("effect_start", Group::Models),
+    ("effect_start_on", Group::Models),
+    ("effect_move", Group::Models),
+    ("effect_face", Group::Models),
+    ("effect_scale", Group::Models),
+    ("effect_colour", Group::Models),
+    ("effect_stop", Group::Models),
+    ("effect_alive", Group::Models),
+    ("video_open", Group::Hud),
+    ("video_open_game", Group::Hud),
+    ("video_texture", Group::Hud),
+    ("video_state", Group::Hud),
+    ("video_close", Group::Hud),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -843,6 +925,42 @@ pub const ADDED: &[(&str, u32)] = &[
     ("room_light_set", 18),
     ("npc_hide", 18),
     ("chest_hide", 18),
+    ("language", 19),
+    ("volume_get", 19),
+    ("sound_playing", 19),
+    ("sound_voice_of", 19),
+    ("music_stream", 19),
+    ("screen_fade", 19),
+    ("screen_flash", 19),
+    ("camera_shake", 19),
+    ("hud_clip_push", 19),
+    ("hud_clip_pop", 19),
+    ("hud_layer", 19),
+    ("hud_screens", 19),
+    ("hud_part_rect", 19),
+    ("map_marker", 19),
+    ("map_marker_clear", 19),
+    ("model_shadows", 19),
+    ("model_asset_clip_count", 19),
+    ("model_asset_clip_ticks", 19),
+    ("model_asset_clip", 19),
+    ("effect_file", 19),
+    ("effect_asset", 19),
+    ("effect_file_state", 19),
+    ("effect_element", 19),
+    ("effect_start", 19),
+    ("effect_start_on", 19),
+    ("effect_move", 19),
+    ("effect_face", 19),
+    ("effect_scale", 19),
+    ("effect_colour", 19),
+    ("effect_stop", 19),
+    ("effect_alive", 19),
+    ("video_open", 19),
+    ("video_open_game", 19),
+    ("video_texture", 19),
+    ("video_state", 19),
+    ("video_close", 19),
 ];
 
 /// `sound_game_id`: ids past this are no sound (the banks are numbered
@@ -2176,6 +2294,8 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                 motion: None,
                 lit: false,
                 bones: None,
+                shadow: false,
+                clip: None,
             });
             Ok(0)
         },
@@ -2217,6 +2337,8 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
                 }),
                 lit: flags & MODEL_LIT != 0,
                 bones: None,
+                shadow: false,
+                clip: None,
             });
             Ok(0)
         },
@@ -2533,6 +2655,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     v1_16::link(linker, m)?;
     v1_17::link(linker, m)?;
     v1_18::link(linker, m)?;
+    v1_19::link(linker, m)?;
     // Settings: the values the player chose in the camp menu (the shared
     // values, so a change shows on the mod's next tick).
     linker.func_wrap(
@@ -2781,6 +2904,8 @@ fn session_net(linker: &mut Linker<Host>, m: &str) -> Result<()> {
                 motion: None,
                 lit: flags & MODEL_LIT != 0,
                 bones: Some(Arc::new(pose)),
+                shadow: false,
+                clip: None,
             });
             Ok(0)
         },
@@ -4041,6 +4166,8 @@ fn added_1_14(linker: &mut Linker<Host>, m: &str) -> Result<()> {
                     motion: None,
                     lit: flags & MODEL_LIT != 0,
                     bones: None,
+                    shadow: false,
+                    clip: None,
                 },
             ))
         },
@@ -4073,6 +4200,8 @@ fn added_1_14(linker: &mut Linker<Host>, m: &str) -> Result<()> {
                     }),
                     lit: flags & MODEL_LIT != 0,
                     bones: None,
+                    shadow: false,
+                    clip: None,
                 },
             ))
         },
@@ -4108,6 +4237,8 @@ fn added_1_14(linker: &mut Linker<Host>, m: &str) -> Result<()> {
                     motion: None,
                     lit: flags & MODEL_LIT != 0,
                     bones: Some(Arc::new(pose)),
+                    shadow: false,
+                    clip: None,
                 },
             ))
         },
@@ -4252,6 +4383,7 @@ fn added_1_14(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             {
                 return ERR_ARG;
             }
+            v1_19::music_ends(h, fade as u16);
             h.req.sounds.push(SoundOp::Music {
                 id: id as u32,
                 gain: gain.clamp(0., 4.),
@@ -4278,6 +4410,7 @@ fn added_1_14(linker: &mut Linker<Host>, m: &str) -> Result<()> {
             ) {
                 return ERR_NONE;
             }
+            v1_19::music_ends(h, fade as u16);
             h.req.sounds.push(SoundOp::MusicGame {
                 track: track as u16,
                 gain: gain.clamp(0., 4.),
@@ -4290,14 +4423,15 @@ fn added_1_14(linker: &mut Linker<Host>, m: &str) -> Result<()> {
         if !(0..=MUSIC_FADE).contains(&fade) {
             return ERR_ARG;
         }
-        c.data_mut()
-            .req
-            .sounds
-            .push(SoundOp::MusicStop(fade as u16));
+        let h = c.data_mut();
+        v1_19::music_ends(h, fade as u16);
+        h.req.sounds.push(SoundOp::MusicStop(fade as u16));
         0
     })?;
     linker.func_wrap(m, "music_pause", |mut c: C<'_>, on: i32| {
-        c.data_mut().req.sounds.push(SoundOp::MusicPause(on != 0));
+        let h = c.data_mut();
+        v1_19::music_held(h, on != 0);
+        h.req.sounds.push(SoundOp::MusicPause(on != 0));
     })?;
     linker.func_wrap(
         m,

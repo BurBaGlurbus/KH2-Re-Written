@@ -162,6 +162,9 @@ pub struct Radar {
     player: Option<([f32; 3], f32)>,
     /// `radar.tm2`'s alpha, for the destination alpha its pieces write.
     frame: Option<FrameAlpha>,
+    /// [Rewrite] Marks a code mod put on the map (`map_marker`): each its
+    /// place in the game's world space and its colour (0..1).
+    pub marks: Vec<([f32; 3], [f32; 4])>,
 }
 
 /// `radar.tm2`'s alpha plane (0..1, 0x80 = 1) and its texels per 1/16
@@ -274,7 +277,48 @@ impl Radar {
             whole: y,
             player: None,
             frame: None,
+            marks: Vec::new(),
         }
+    }
+
+    /// [Rewrite] The mods' marks as squares of a plain white sheet (any
+    /// texel of it), each where its place is on the picture; one outside
+    /// the square is left out. Nothing while the radar is hidden.
+    pub fn mark_quads(&self) -> Vec<Quad> {
+        let Some((p, _)) = self.player else {
+            return Vec::new();
+        };
+        if self.marks.is_empty() {
+            return Vec::new();
+        }
+        let (x, y) = (self.origin, (self.whole + TOP) as f32);
+        // The cursor stands at the square's centre plus `shift` for the
+        // player's place; a mark stands by its place's difference from his,
+        // in the picture's pixels (as `layout` places the picture).
+        let (_, shift) = layout(&self.picture, p);
+        let upp = self.picture.units_per_pixel();
+        let centre = [x + 448. + shift[0], y + 48. + shift[1]];
+        let square = [x + 404., y + 4., x + 492., y + 92.];
+        self.marks
+            .iter()
+            .filter_map(|&(q, colour)| {
+                let at = [
+                    centre[0] + (q[0] - p[0]) / upp,
+                    centre[1] + (p[2] - q[2]) / upp,
+                ];
+                let inside = (square[0]..=square[2]).contains(&at[0])
+                    && (square[1]..=square[3]).contains(&at[1]);
+                inside.then(|| {
+                    let (l, t, r, b) = (at[0] - 2.5, at[1] - 2.5, at[0] + 2.5, at[1] + 2.5);
+                    Quad {
+                        corners: [[l, t], [r, t], [l, b], [r, b]],
+                        uv: [0, 0, 1, 1],
+                        colors: [colour; 4],
+                        blend: 0,
+                    }
+                })
+            })
+            .collect()
     }
 
     /// `radar.tm2` (`rgba` of `size`, `texel_scale` texels per 1/16

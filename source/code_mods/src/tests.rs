@@ -1508,6 +1508,7 @@ fn party_reads_and_changes() {
         place: vec![0, 0x10, 0x11, 0x5a],
         friends: vec![0x10, 0x5a],
         characters: vec![(0x10, 2), (0x11, 3), (0x5a, 10)],
+        voices: Vec::new(),
     });
     let mut rt = Runtime::start(vec![start("party", wat, spec(&[Group::Party], 16, 16))]);
     started(&mut rt);
@@ -3020,6 +3021,293 @@ fn the_asks_of_1_18_reach_the_game() {
         r.room_left();
         assert!(r.solids.is_empty() && r.npcs_hidden.is_empty());
     }
+}
+
+/// Host API 1.19: the language, volumes, HUD parts and effect files read;
+/// the clip stack, a layer, the other screens, a mark, a shake, a cover,
+/// an effect file, effects and a video as the game gets them; an effect
+/// forgotten once the game says it ended; a music file streamed.
+#[test]
+fn the_asks_of_1_19_reach_the_game() {
+    let wat = r#"(module
+      (import "kh2" "tick_count" (func $tick (result i64)))
+      (import "kh2" "language" (func $language (param i32 i32) (result i32)))
+      (import "kh2" "volume_get" (func $volume (param i32) (result i32)))
+      (import "kh2" "sound_voice_of"
+        (func $voice_of (param i32 i32 i32 f32 f32 f32) (result i32)))
+      (import "kh2" "sound_playing" (func $playing (param i32) (result i32)))
+      (import "kh2" "screen_fade" (func $fade (param i32 i32) (result i32)))
+      (import "kh2" "camera_shake" (func $shake (param f32 i32) (result i32)))
+      (import "kh2" "hud_clip_push" (func $push (param f32 f32 f32 f32) (result i32)))
+      (import "kh2" "hud_clip_pop" (func $pop (result i32)))
+      (import "kh2" "hud_layer" (func $layer (param i32) (result i32)))
+      (import "kh2" "hud_screens" (func $screens (param i32) (result i32)))
+      (import "kh2" "hud_part_rect" (func $part (param i32 i32) (result i32)))
+      (import "kh2" "map_marker" (func $mark (param i32 f32 f32 f32 i32) (result i32)))
+      (import "kh2" "map_marker_clear" (func $unmark (param i32) (result i32)))
+      (import "kh2" "model_shadows" (func $shadows (param i32)))
+      (import "kh2" "effect_file" (func $file (param i32 i32) (result i32)))
+      (import "kh2" "effect_file_state" (func $file_state (param i32 i32) (result i32)))
+      (import "kh2" "effect_element" (func $element (param i32 i32) (result i32)))
+      (import "kh2" "effect_start"
+        (func $start (param i32 i32 f32 f32 f32 f32) (result i32)))
+      (import "kh2" "effect_start_on" (func $start_on (param i32 i32 i32 i32 i32) (result i32)))
+      (import "kh2" "effect_colour" (func $colour (param i32 i32) (result i32)))
+      (import "kh2" "effect_stop" (func $stop (param i32 i32) (result i32)))
+      (import "kh2" "effect_alive" (func $alive (param i32) (result i32)))
+      (import "kh2" "video_open_game" (func $movie (param i32 i32 f32) (result i32)))
+      (import "kh2" "video_texture" (func $movie_texture (param i32) (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 16) "magic/FIRE_1.mag")
+      (data (i32.const 64) "opn")
+      (func $is (param i32 i32) (if (i32.ne (local.get 0) (local.get 1)) (then unreachable)))
+      (func (export "kh2_tick")
+        (if (i64.eq (call $tick) (i64.const 1)) (then
+          (call $is (call $language (i32.const 300) (i32.const 8)) (i32.const 2))
+          (call $is (i32.load8_u (i32.const 300)) (i32.const 102))
+          (call $is (call $volume (i32.const 1)) (i32.const 8))
+          (call $is (call $volume (i32.const 4)) (i32.const -1))
+          ;; The first member's voice row has one line; Sora's are not loaded.
+          (call $is (call $voice_of (i32.const 1) (i32.const 8) (i32.const 0)
+                      (f32.const 1) (f32.const 1) (f32.const 0))
+                    (i32.const 1))
+          (call $is (call $playing (i32.const 1)) (i32.const 1))
+          (call $is (call $voice_of (i32.const 1) (i32.const 8) (i32.const 1)
+                      (f32.const 1) (f32.const 1) (f32.const 0))
+                    (i32.const -4))
+          (call $is (call $voice_of (i32.const 2) (i32.const 8) (i32.const 0)
+                      (f32.const 1) (f32.const 1) (f32.const 0))
+                    (i32.const -4))
+          (call $is (call $voice_of (i32.const 0) (i32.const 8) (i32.const 0)
+                      (f32.const 1) (f32.const 1) (f32.const 0))
+                    (i32.const -2))
+          ;; A rectangle inside another is cut to it; a pop goes back.
+          (call $is (call $push (f32.const 10) (f32.const 10) (f32.const 100) (f32.const 100))
+                    (i32.const 0))
+          (call $is (call $push (f32.const 50) (f32.const 50) (f32.const 100) (f32.const 100))
+                    (i32.const 0))
+          (call $is (call $pop) (i32.const 0))
+          (call $is (call $pop) (i32.const 0))
+          (call $is (call $pop) (i32.const -2))
+          (call $is (call $layer (i32.const 1)) (i32.const 0))
+          (call $is (call $layer (i32.const 3)) (i32.const -1))
+          (call $is (call $screens (i32.const 5)) (i32.const 0))
+          (call $is (call $screens (i32.const 8)) (i32.const -1))
+          (call $is (call $part (i32.const 0) (i32.const 400)) (i32.const 1))
+          (call $is (i32.trunc_f32_s (f32.load (i32.const 408))) (i32.const 3))
+          (call $is (call $part (i32.const 1) (i32.const 400)) (i32.const 0))
+          (call $is (call $part (i32.const 7) (i32.const 400)) (i32.const -1))
+          ;; One key is one mark.
+          (call $is (call $mark (i32.const 1) (f32.const 1) (f32.const 2) (f32.const 3)
+                      (i32.const 255))
+                    (i32.const 0))
+          (call $is (call $mark (i32.const 1) (f32.const 4) (f32.const 2) (f32.const 3)
+                      (i32.const 255))
+                    (i32.const 0))
+          (call $is (call $mark (i32.const 2) (f32.const 0) (f32.const 0) (f32.const 0)
+                      (i32.const 255))
+                    (i32.const 0))
+          (call $is (call $unmark (i32.const 2)) (i32.const 0))
+          (call $is (call $unmark (i32.const 2)) (i32.const -2))
+          (call $is (call $shake (f32.const 8) (i32.const 30)) (i32.const 0))
+          (call $is (call $shake (f32.const 101) (i32.const 30)) (i32.const -1))
+          (call $is (call $fade (i32.const 255) (i32.const 2)) (i32.const 0))
+          (call $is (call $fade (i32.const 255) (i32.const 601)) (i32.const -1))
+          (call $shadows (i32.const 1))
+          ;; The file is asked for once and is not read yet.
+          (call $is (call $file (i32.const 16) (i32.const 16)) (i32.const 1))
+          (call $is (call $file (i32.const 16) (i32.const 16)) (i32.const 1))
+          (call $is (call $file_state (i32.const 1) (i32.const 500)) (i32.const 0))
+          (call $is (call $start (i32.const 1) (i32.const 7)
+                      (f32.const 1) (f32.const 2) (f32.const 3) (f32.const 0.5))
+                    (i32.const -2))
+          (call $is (call $movie (i32.const 64) (i32.const 3) (f32.const 1)) (i32.const 1))
+          (if (i32.le_s (call $movie_texture (i32.const 1)) (i32.const 0)) (then unreachable))
+          (call $is (call $movie_texture (i32.const 2)) (i32.const -4))))
+        (if (i64.eq (call $tick) (i64.const 2)) (then
+          ;; The file is read: elements 7 and 9.
+          (call $is (call $file_state (i32.const 1) (i32.const 500)) (i32.const 1))
+          (call $is (i32.load (i32.const 500)) (i32.const 2))
+          (call $is (call $element (i32.const 1) (i32.const 1)) (i32.const 9))
+          (call $is (call $element (i32.const 1) (i32.const 2)) (i32.const -1))
+          (call $is (call $start (i32.const 1) (i32.const 7)
+                      (f32.const 1) (f32.const 2) (f32.const 3) (f32.const 0.5))
+                    (i32.const 1))
+          (call $is (call $start (i32.const 1) (i32.const 8)
+                      (f32.const 1) (f32.const 2) (f32.const 3) (f32.const 0))
+                    (i32.const -4))
+          ;; On enemy 5; no enemy 6; on the first member's bone 4.
+          (call $is (call $start_on (i32.const 1) (i32.const 9) (i32.const 2) (i32.const 5)
+                      (i32.const -1))
+                    (i32.const 2))
+          (call $is (call $start_on (i32.const 1) (i32.const 9) (i32.const 2) (i32.const 6)
+                      (i32.const -1))
+                    (i32.const -4))
+          (call $is (call $start_on (i32.const 1) (i32.const 9) (i32.const 1) (i32.const 1)
+                      (i32.const 4))
+                    (i32.const 3))
+          (call $is (call $colour (i32.const 1) (i32.const 0x80ffffff)) (i32.const 0))
+          (call $is (call $stop (i32.const 2) (i32.const -1)) (i32.const 0))
+          (call $is (call $colour (i32.const 9) (i32.const 0)) (i32.const -4))
+          (call $is (call $alive (i32.const 2)) (i32.const 1))))
+        (if (i64.eq (call $tick) (i64.const 12)) (then
+          ;; The game says only effect 1 still runs; the voice is long over.
+          (call $is (call $alive (i32.const 1)) (i32.const 1))
+          (call $is (call $alive (i32.const 2)) (i32.const 0))
+          (call $is (call $stop (i32.const 3) (i32.const 0)) (i32.const -4))
+          (call $is (call $playing (i32.const 1)) (i32.const 0))))))"#;
+    let groups = [Group::Hud, Group::Sound, Group::Camera, Group::Models];
+    let mut rt = Runtime::start(vec![start("asks119", wat, spec(&groups, 18, 18))]);
+    started(&mut rt);
+    let voices = Arc::new(frame::SoraVoices {
+        bank: 3,
+        rows: vec![(8, [5, -1, -1, -1, -1])],
+    });
+    let snapshot = |tick: u64| {
+        let mut hud_parts = [None; frame::hud_part::COUNT];
+        hud_parts[frame::hud_part::GAUGE] = Some([1., 2., 3., 4.]);
+        Arc::new(Snapshot {
+            tick,
+            screen: frame::screen::FIELD,
+            field: frame::field::RUNNING,
+            canvas: [0., 0., 1280., 720.],
+            area: Some(Default::default()),
+            player: Some(Default::default()),
+            language: Arc::from("fr"),
+            volumes: [10, 8, 6, 4],
+            hud_parts,
+            enemies: vec![frame::Enemy {
+                id: 5,
+                alive: true,
+                hp: 10,
+                ..Default::default()
+            }],
+            party: Some(Arc::new(frame::PartyView {
+                members: vec![frame::PartyMember {
+                    hp: 10,
+                    ..Default::default()
+                }],
+                voices: vec![Some(voices.clone())],
+                ..Default::default()
+            })),
+            effects: Arc::new(frame::EffectsView {
+                files: if tick >= 2 {
+                    vec![(0, 1, 1, Arc::new(vec![7, 9]))]
+                } else {
+                    Vec::new()
+                },
+                alive: if tick >= 3 { vec![(0, 1)] } else { Vec::new() },
+            }),
+            ..Default::default()
+        })
+    };
+    let running = |rt: &Runtime| {
+        assert!(
+            matches!(rt.slots[0].status, Status::Running { .. }),
+            "{:?}",
+            rt.slots[0].status
+        );
+    };
+    rt.tick(&snapshot(1));
+    running(&rt);
+    {
+        let (_, r) = rt.requests().next().expect("the mod's requests");
+        let clips: Vec<_> = r
+            .hud
+            .iter()
+            .filter_map(|d| match d {
+                frame::HudDraw::Clip(c) => Some(*c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            clips,
+            [
+                Some([10., 10., 100., 100.]),
+                Some([50., 50., 60., 60.]),
+                Some([10., 10., 100., 100.]),
+                None
+            ]
+        );
+        assert!(r.hud.contains(&frame::HudDraw::Layer(1)));
+        assert_eq!(r.hud_screens, 5);
+        assert_eq!(r.markers.len(), 1, "one key is one mark");
+        assert_eq!((r.markers[0].key, r.markers[0].at), (1, [4., 2., 3.]));
+        assert_eq!(r.shake, Some((8., 30)));
+        assert!(r.shadows);
+        assert!(matches!(
+            &r.effect_files[..],
+            [frame::EffectFile { file: 1, source: frame::FileSource::Game(name) }]
+                if name == "magic/FIRE_1.mag"
+        ));
+        assert!(matches!(
+            &r.videos[..],
+            [frame::VideoOp::Open { id: 1, source: frame::FileSource::Game(name), .. }]
+                if name == "opn"
+        ));
+    }
+    rt.tick(&snapshot(2));
+    running(&rt);
+    {
+        let (_, r) = rt.requests().next().expect("the mod's requests");
+        // The cover, half-way in, under what the mod draws.
+        assert!(matches!(
+            r.hud.first(),
+            Some(frame::HudDraw::Triangles { vertices, .. })
+                if vertices.len() == 6 && vertices[0].rgba == 128
+        ));
+        assert_eq!(
+            r.effect_ops,
+            [
+                frame::EffectOp::Start {
+                    handle: 1,
+                    file: 1,
+                    element: 7,
+                    anchor: frame::EffectAnchor::At([1., 2., 3.], 0.5),
+                },
+                frame::EffectOp::Start {
+                    handle: 2,
+                    file: 1,
+                    element: 9,
+                    anchor: frame::EffectAnchor::Enemy(5, -1),
+                },
+                frame::EffectOp::Start {
+                    handle: 3,
+                    file: 1,
+                    element: 9,
+                    anchor: frame::EffectAnchor::Member(1, 4),
+                },
+                frame::EffectOp::Colour(1, [128. / 255., 1., 1., 1.]),
+                frame::EffectOp::Stop(2, -1),
+            ]
+        );
+        assert_eq!(r.shake, None, "a shake is asked for once");
+        assert_eq!(r.markers.len(), 1, "a mark stays");
+    }
+    for tick in 3..=12 {
+        rt.tick(&snapshot(tick));
+    }
+    running(&rt);
+
+    // A music file is decoded a little ahead, to its end.
+    let ogg = include_bytes!("../../../modding/examples/api-tour/assets/sounds/tune.ogg");
+    let mut music = crate::music_stream::MusicStream::open(Arc::new(ogg.to_vec()), 1., 0, false)
+        .expect("an Ogg Vorbis file");
+    let mut queue = std::collections::VecDeque::new();
+    music.fill(&mut queue);
+    assert_eq!(queue.len(), 2 * crate::music_stream::AHEAD);
+    assert!(queue.iter().any(|v| v.abs() > 0.05), "it sounds");
+    let mut frames = queue.len() / 2;
+    while !music.over() {
+        queue.clear();
+        music.fill(&mut queue);
+        frames += queue.len() / 2;
+    }
+    // Two seconds at the mixer's 48,000 a second.
+    assert!((94_000..=98_000).contains(&frames), "{frames} frames");
+    assert!(
+        crate::music_stream::MusicStream::open(Arc::new(b"hello".to_vec()), 1., 0, false).is_err()
+    );
 }
 
 /// Host API 1.17: the mission and the shops read, and the asks for a

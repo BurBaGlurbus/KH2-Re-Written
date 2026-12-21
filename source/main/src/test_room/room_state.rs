@@ -521,6 +521,10 @@ pub struct FxState {
     /// Effect keys started with no anchor whose script's own object still
     /// owns them for the end rule (`BrainFx::owners`).
     pub fx_owners: Vec<(u64, player::magic::Anchor)>,
+    /// Effect keys a code mod starts on a bone (host API 1.19,
+    /// `effect_start_on`): the element follows its object's bone whatever
+    /// its own flags say, the bone given or (None) its own.
+    pub fx_binds: Vec<(u64, Option<i16>)>,
     pub fx_live: HashMap<u64, magic::FxLive>,
     pub effect_queue: Vec<EffectRequest>,
     /// Elements to start next tick at a place other than Sora's own.

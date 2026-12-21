@@ -512,6 +512,7 @@ impl SpellFx {
 pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>) {
     let calls = std::mem::take(&mut game.fx_state.fx_calls);
     let owners = std::mem::take(&mut game.fx_state.fx_owners);
+    let binds = std::mem::take(&mut game.fx_state.fx_binds);
     let tick = game.tick;
     // The bound objects' poses, read only by effects: none to start and none
     // running (the calls below are what start them) needs no snapshot.
@@ -559,6 +560,14 @@ pub fn tick(mut game: ResMut<Game>, rig: Res<CameraRig>, mut fx: ResMut<SpellFx>
                 // A bound element waits one extra tick (DAT_1406239f8, 0.1).
                 let wait = element.start_wait + if element.flags & 1 != 0 { 0.1 } else { 0. };
                 let local = (element.translation, element.rotation, element.scale);
+                // A code mod's start on a bone: bound whatever the element's
+                // own flags say, to the bone it names.
+                let bind = binds.iter().find(|b| b.0 == key).map(|b| b.1);
+                let mut element = element;
+                if let Some(bone) = bind {
+                    element.flags |= 1;
+                    element.bone = bone.unwrap_or(element.bone);
+                }
                 let mut r = Running {
                     key,
                     instance: match Instance::new(

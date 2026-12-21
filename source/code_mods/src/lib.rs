@@ -23,6 +23,8 @@ mod decode;
 pub mod duel;
 pub mod frame;
 #[cfg(feature = "runtime")]
+mod music_stream;
+#[cfg(feature = "runtime")]
 pub mod net;
 pub mod players;
 pub mod save_data;
@@ -62,6 +64,10 @@ pub const ERR_IO: i32 = -5;
 #[derive(Default)]
 pub struct Stream {
     samples: VecDeque<f32>,
+    /// Host API 1.19 (`music_stream`): the mod's streamed music, decoded a
+    /// little ahead, and whether it is held (`music_pause`).
+    music: VecDeque<f32>,
+    music_held: bool,
 }
 
 impl Stream {
@@ -81,6 +87,19 @@ impl Stream {
     pub fn mix_into(&mut self, out: &mut [f32]) {
         for o in out.iter_mut() {
             match self.samples.pop_front() {
+                Some(s) => *o += s,
+                None => break,
+            }
+        }
+    }
+    /// Adds the streamed music queued to `out` (interleaved stereo), for
+    /// the mixer's music level; nothing while it is held.
+    pub fn mix_music_into(&mut self, out: &mut [f32]) {
+        if self.music_held {
+            return;
+        }
+        for o in out.iter_mut() {
+            match self.music.pop_front() {
                 Some(s) => *o += s,
                 None => break,
             }
@@ -154,6 +173,10 @@ pub struct Host {
     next_info: u32,
     next_scene: u32,
     talk_open: u32,
+    /// Host API 1.19: its place among the mods (the game's slot), and what
+    /// the 1.19 functions keep (`api::State19`).
+    slot: usize,
+    v19: api::State19,
 }
 
 #[cfg(feature = "runtime")]
@@ -566,6 +589,8 @@ fn prepare(
         next_info: 1,
         next_scene: 1,
         talk_open: 0,
+        slot: 0,
+        v19: Default::default(),
     };
     let mut store = Store::new(engine, host);
     store.limiter(|h| &mut h.limits);
@@ -840,7 +865,7 @@ impl Runtime {
         // The mods this tick turned off: their `Host::owner`, and whether
         // each could show other players.
         let mut stopped: Vec<(u64, bool)> = Vec::new();
-        for slot in &mut self.slots {
+        for (index, slot) in self.slots.iter_mut().enumerate() {
             if !ticked(slot) {
                 continue;
             }
@@ -848,12 +873,14 @@ impl Runtime {
                 continue;
             };
             let host = run.store.data_mut();
+            host.slot = index;
             host.snapshot = snapshot.clone();
             host.events.extend(snapshot.events.iter().copied());
             while host.events.len() > 256 {
                 host.events.pop_front();
             }
             host.req.begin_tick();
+            api::begin_1_19(host);
             api::follow_sounds(host);
             host.net.begin_tick();
             let count = run.total.0;

@@ -114,7 +114,7 @@ pub struct Runner {
     /// What the hits that landed start, taken by `land`; and the camera
     /// shakes they started (the tick, strength, ticks).
     landings: Vec<Landing>,
-    shakes: Vec<(u64, f32, u16)>,
+    pub(super) shakes: Vec<(u64, f32, u16)>,
 }
 
 /// A Last hit pull asked for this tick of enemy `who`: toward its anchor's

@@ -33,6 +33,7 @@ pub mod mickey_deck;
 pub mod mission_choice;
 pub mod mission_readout;
 mod mod_acts;
+mod mod_fx;
 pub mod mod_hooks;
 mod mod_progress;
 mod mod_room;

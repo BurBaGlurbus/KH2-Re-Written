@@ -1185,6 +1185,7 @@ fn start_fx_state() -> super::room_state::FxState {
     super::room_state::FxState {
         fx_calls: Vec::new(),
         fx_owners: Vec::new(),
+        fx_binds: Vec::new(),
         fx_live: HashMap::new(),
         effect_queue: Vec::new(),
         fx_queue: Vec::new(),

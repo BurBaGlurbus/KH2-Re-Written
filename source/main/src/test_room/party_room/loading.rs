@@ -1938,6 +1938,16 @@ pub fn mod_view(
         place: members.objects.clone(),
         friends: members.friends.clone(),
         characters,
+        voices: game
+            .party
+            .iter()
+            .map(|m| {
+                m.kind.voices.as_ref().map(|v| {
+                    let (bank, rows) = v.rows_of(m.kind.character);
+                    Arc::new(code_mods::frame::SoraVoices { bank, rows })
+                })
+            })
+            .collect(),
     }
 }
 

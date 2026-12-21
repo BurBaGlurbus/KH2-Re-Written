@@ -148,6 +148,8 @@ pub type Stream = Box<dyn FnMut(&mut [f32]) + Send>;
 pub struct Mixer {
     voices: Vec<Voice>,
     stream: Option<Stream>,
+    /// A stream that takes the music volume (the mods' streamed music).
+    music_stream: Option<Stream>,
     gains: Gains,
     /// `mix`'s buffers, kept so the output callback does not allocate.
     sum: Vec<f32>,
@@ -417,6 +419,16 @@ impl Mixer {
         self.stream.is_some()
     }
 
+    /// Adds (or with None removes) a stream mixed over the voices at the
+    /// music volume.
+    pub fn set_music_stream(&mut self, stream: Option<Stream>) {
+        self.music_stream = stream;
+    }
+
+    pub fn has_music_stream(&self) -> bool {
+        self.music_stream.is_some()
+    }
+
     /// Sets the output volumes (see `Gains`); they apply from the next
     /// buffer.
     pub fn set_gains(&mut self, music: f32, effects: f32, voices: f32, music_keys: &[u32]) {
@@ -460,6 +472,15 @@ impl Mixer {
             stream(rendered);
             for (s, r) in sum.iter_mut().zip(rendered.iter()) {
                 *s += r * 32767. * gains.effects;
+            }
+        }
+        if let Some(stream) = self.music_stream.as_mut() {
+            let rendered = &mut self.rendered;
+            rendered.clear();
+            rendered.resize(out.len(), 0.);
+            stream(rendered);
+            for (s, r) in sum.iter_mut().zip(rendered.iter()) {
+                *s += r * 32767. * gains.music;
             }
         }
         self.voices.retain_mut(|v| {

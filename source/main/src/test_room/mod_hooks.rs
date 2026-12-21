@@ -50,12 +50,17 @@ const VOICE_BASE: u32 = 0xC0DE_0000;
 /// A HUD vertex in the 2D layer: position (centred layout units), texture
 /// position (0..1), colour.
 type Corner = ([f32; 2], [f32; 2], [f32; 4]);
-/// Draws sharing a texture and blend, in order.
-type Run = (Handle<Image>, u8, Vec<Corner>);
+/// Draws sharing a texture, blend and layer (`f::hud_layer`), in order.
+type Run = (Handle<Image>, u8, Vec<Corner>, u8);
 /// The layout's centre x (`visual::overlay`'s CENTRE_X).
 const LAYOUT_CENTRE_X: f32 = 256.;
-/// The mods' HUD lies over the whole 2D layer.
+/// The mods' HUD lies over the whole 2D layer; its draws under the game's
+/// HUD (`hud_layer` 1) lie between the layer's first draw (the scene's
+/// picture, z 0) and its second (z 0.01: `visual::overlay`), and the ones
+/// over everything (2) over the menus too.
 const MOD_HUD_Z: f32 = 500.;
+const MOD_HUD_UNDER_Z: f32 = 0.001;
+const MOD_HUD_TOP_Z: f32 = 700.;
 /// Sora's bind pose and bone parents, for the bone count they were made for.
 type Rest = (usize, Arc<Vec<[f32; 16]>>, Arc<Vec<i32>>);
 
@@ -121,6 +126,14 @@ struct ModModels {
     assets: HashMap<String, (usize, f::ModelAsset)>,
     gltf: HashMap<String, Arc<std::sync::OnceLock<Option<Arc<asset_models::GltfRead>>>>>,
     gone: Vec<String>,
+    /// Host API 1.19 (`model_asset_clip`): the glTF models' own clips, each
+    /// its length in ticks, for the snapshot, and how many reads it counts;
+    /// and each posed copy's part meshes with what they last showed.
+    clip_info: Arc<HashMap<String, Vec<u32>>>,
+    clips_counted: usize,
+    posed: HashMap<Entity, (Vec<Entity>, (u32, u32))>,
+    /// The models whose shadow (`model_shadows`) the log has told of.
+    shadow_said: std::collections::HashSet<String>,
 }
 
 /// Sora's battle voice lines for the mods (`sound_voice`), made again only
@@ -378,6 +391,22 @@ impl ModModels {
             self.info = Arc::new(game.chain(gltf).collect());
         }
         self.info.clone()
+    }
+
+    /// The snapshot's list of the glTF models' clips, rebuilt when a read
+    /// has ended.
+    fn clips(&mut self) -> Arc<HashMap<String, Vec<u32>>> {
+        let done = self.gltf.values().filter(|c| c.get().is_some()).count();
+        if done != self.clips_counted {
+            self.clips_counted = done;
+            self.clip_info = Arc::new(
+                self.gltf
+                    .iter()
+                    .filter_map(|(n, c)| Some((n.clone(), c.get()?.as_ref()?.clip_ticks())))
+                    .collect(),
+            );
+        }
+        self.clip_info.clone()
     }
 }
 
@@ -948,6 +977,8 @@ pub fn tick(
             super::mod_acts::stopped(&mut game);
             super::mod_progress::stopped(&mut game);
             game.mod_ui.room.clear();
+            super::mod_fx::stop(&mut game, None);
+            crate::mods::video::drop_mods(None);
         }
         return;
     }
@@ -1389,10 +1420,18 @@ pub fn tick(
         } else {
             0
         };
+    let (language, volumes) = code::player_settings();
     let snapshot = Arc::new(Snapshot {
         can,
         exits,
         look: game.mod_ui.room.look(),
+        language,
+        volumes,
+        playing: code::playing(),
+        effects: game.mod_ui.fx.view(),
+        videos: crate::mods::video::tick(),
+        hud_parts: code::hud_parts(),
+        clips: h.models.clips(),
         reaction: game
             .reaction
             .shown()
@@ -1449,6 +1488,10 @@ pub fn tick(
     let mut model_textures = Vec::new();
     let mut release = None;
     let mut prompts_kept = std::collections::HashSet::new();
+    let mut video_ops = Vec::new();
+    if area_changed {
+        game.mod_ui.fx.room_left();
+    }
     code::with(|rt| {
         // A prompt stands in the room it was placed in: another room
         // starts with none.
@@ -1475,7 +1518,13 @@ pub fn tick(
                     None => attacks.push((key, atkp, vec![sphere])),
                 }
             }
-            draws.extend(r.models.iter().map(|m| (slot, m.clone())));
+            // (Its models cast shadows when it asked: `model_shadows`.)
+            draws.extend(r.models.iter().map(|m| {
+                let mut m = m.clone();
+                m.shadow = r.shadows;
+                (slot, m)
+            }));
+            video_ops.extend(r.videos.drain(..).map(|v| (slot, v)));
             wanted.extend(r.models.iter().map(|m| m.name.clone()));
             wanted.extend(r.model_loads.iter().cloned());
             wanted_motions.extend(
@@ -1605,6 +1654,14 @@ pub fn tick(
     super::mod_acts::end(&mut game, &deck, running);
     super::mod_progress::end(&mut game);
     game.mod_ui.room.end(running);
+    // Effects, a shake and map marks; videos (host API 1.19).
+    game.mod_ui.fx.end();
+    if !h.dropped.is_empty() {
+        super::mod_fx::stop(&mut game, Some(&h.dropped));
+        crate::mods::video::drop_mods(Some(&h.dropped));
+    }
+    super::mod_fx::apply(&mut game, &gallery.source, running);
+    crate::mods::video::ops(Some(&gallery.source), video_ops);
     super::mod_ui::obtained(&mut game);
     h.slots = slots;
     h.hud = hud;
@@ -1971,6 +2028,9 @@ pub struct OutsideMods {
     /// Every font the mods have loaded (`font_asset`, host API 1.14),
     /// wherever they loaded it, by slot and number: its file's bytes.
     fonts: HashMap<(usize, u32), Arc<Vec<u8>>>,
+    /// Host API 1.19 (`hud_screens`): the other screens each mod asked to
+    /// draw and sound on (`f::hud_screen` bits), by slot.
+    screens: HashMap<usize, u32>,
     slots: usize,
     tick: u64,
     keys: u128,
@@ -2117,7 +2177,12 @@ pub fn outside_tick(
     st.pad = pad.down;
     st.tick += 1;
     let widen = frame.map_or(1., |f| f.widen.max(1.));
+    let (language, volumes) = code::player_settings();
     let snapshot = Arc::new(Snapshot {
+        language,
+        volumes,
+        playing: code::playing(),
+        videos: crate::mods::video::tick(),
         tick: st.tick,
         field: 0,
         screen: screen_of(view.as_deref()),
@@ -2139,9 +2204,15 @@ pub fn outside_tick(
     let mut released = Vec::new();
     let mut rumble = Vec::new();
     let mut talks_lost = Vec::new();
+    let mut video_ops = Vec::new();
+    let mut screens = HashMap::new();
     let slots = code::with(|rt| {
         rt.tick_off_field(&snapshot);
         for (slot, r) in rt.requests() {
+            video_ops.extend(r.videos.drain(..).map(|v| (slot, v)));
+            if r.hud_screens != 0 {
+                screens.insert(slot, r.hud_screens);
+            }
             // A talk window asked for as the field ended never opened.
             talks_lost.extend(r.talk.take().map(|t| (slot, t.id)));
             r.talk_close = false;
@@ -2165,6 +2236,8 @@ pub fn outside_tick(
     .unwrap_or(0);
     code::title_after_tick(&released);
     send_rumble(&mut devices, &rumble);
+    crate::mods::video::ops(None, video_ops);
+    st.screens = screens;
     st.hud = hud;
     st.fonts.extend(fonts);
     for (slot, t) in &textures {
@@ -2311,6 +2384,8 @@ pub fn models(
     mut holders: Query<(&mut Transform, &mut Visibility), With<ModModel>>,
     mut skins: Query<&mut visual::skin::SkinPose, With<ModModel>>,
     lit: Query<(), (With<ModModel>, With<visual::actor_light::LitActor>)>,
+    shadowed: Query<(), (With<ModModel>, With<visual::actor_shadow::ShadowCaster>)>,
+    part_meshes: Query<&Mesh3d>,
 ) {
     // Mods turned off: their own models go.
     for slot in hooks.dropped.clone() {
@@ -2330,6 +2405,7 @@ pub fn models(
     }
     // Holders gone with a room's reload are made again.
     m.holders.retain(|_, e| holders.contains(*e));
+    m.posed.retain(|e, _| holders.contains(*e));
     let mut used = std::collections::HashSet::new();
     let mut nth: HashMap<(usize, &str, bool), usize> = HashMap::new();
     for (slot, draw) in &m.draws {
@@ -2341,8 +2417,13 @@ pub fn models(
             let Some(Some(read)) = cell.get() else {
                 continue;
             };
-            let n = nth.entry((*slot, name.as_str(), false)).or_default();
-            let id = (*slot, name.clone(), *n, false);
+            // One of its own animations (`model_asset_clip`, host API
+            // 1.19): a copy whose vertices are written as the clip plays.
+            let pose = draw.clip.and_then(|c| read.posed(c));
+            let n = nth
+                .entry((*slot, name.as_str(), pose.is_some()))
+                .or_default();
+            let id = (*slot, name.clone(), *n, pose.is_some());
             *n += 1;
             let transform = Transform::from_matrix(Mat4::from_cols_array(&draw.matrix));
             let entity = match m.holders.get(&id) {
@@ -2351,6 +2432,27 @@ pub fn models(
                         *t = transform;
                         v.set_if_neq(Visibility::Visible);
                     }
+                    if let (Some((sign, posed)), Some((parts, shown))) = (pose, m.posed.get_mut(&e))
+                        && *shown != sign
+                    {
+                        let mut written = true;
+                        for (part, verts) in parts.iter().zip(posed) {
+                            match part_meshes
+                                .get(*part)
+                                .ok()
+                                .and_then(|p| meshes.get_mut(&p.0))
+                            {
+                                Some(mut mesh) => {
+                                    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, verts);
+                                }
+                                // (Made this frame: written from the next.)
+                                None => written = false,
+                            }
+                        }
+                        if written {
+                            *shown = sign;
+                        }
+                    }
                     e
                 }
                 None => {
@@ -2358,6 +2460,22 @@ pub fn models(
                     let holder = commands
                         .spawn((ModModel, ChildOf(root.0), transform, Visibility::Visible))
                         .id();
+                    if let Some((sign, posed)) = pose {
+                        let parts = crate::imported_model::spawn_posable(
+                            &mut commands,
+                            &read.model,
+                            &posed,
+                            holder,
+                            None,
+                            &mut meshes,
+                            &mut materials,
+                            &mut images,
+                        );
+                        m.posed.insert(holder, (parts, sign));
+                        m.holders.insert(id, holder);
+                        used.insert(holder);
+                        continue;
+                    }
                     crate::imported_model::spawn(
                         &mut commands,
                         &read.model,
@@ -2435,6 +2553,38 @@ pub fn models(
                 holder
             }
         };
+        // Its shadow on the ground (`model_shadows`, host API 1.19): the
+        // model's own shadow model, as the game's characters cast theirs.
+        match (draw.shadow, shadowed.contains(entity)) {
+            (true, false) => {
+                let shadow = read.posed.model.skinning.shadow.as_ref();
+                if m.shadow_said.insert(draw.name.clone()) {
+                    eprintln!(
+                        "Code mods: model {} {}.",
+                        draw.name,
+                        if shadow.is_some() {
+                            "casts its shadow"
+                        } else {
+                            "has no shadow model: it casts none"
+                        }
+                    );
+                }
+                if let Some(shadow) = shadow {
+                    let mut caster = visual::actor_shadow::ShadowCaster::new(shadow.clone());
+                    // (A skinned copy's bones come from its pose.)
+                    if !skinned {
+                        caster.matrices.clone_from(&read.bind);
+                    }
+                    commands.entity(entity).insert(caster);
+                }
+            }
+            (false, true) => {
+                commands
+                    .entity(entity)
+                    .remove::<visual::actor_shadow::ShadowCaster>();
+            }
+            _ => {}
+        }
         // Lit by the area's light (`model_play` flag 2), as the game's
         // characters are; the others keep their own colours.
         if draw.lit && !lit.contains(entity) {
@@ -2778,6 +2928,12 @@ pub struct HudState {
     /// from and its face in the painter; and how many faces were given.
     fonts: HashMap<(usize, u32), (usize, u16)>,
     font_faces: u16,
+    /// Host API 1.19: the mods' voices asked to play and not yet seen
+    /// ended (slot, the voice's low 12 bits); the mods' videos on their
+    /// textures (size and the picture's number shown); and whether the
+    /// mixer has the mods' streamed music.
+    voices: Vec<(usize, u16)>,
+    videos: HashMap<(usize, u32), ([u32; 2], u64)>,
 }
 
 /// One of a mod's own fonts: its slot and number, and its file's bytes.
@@ -2849,6 +3005,20 @@ pub struct HudDraws<'w, 's> {
     time: Res<'w, Time>,
 }
 
+/// The player's language and volumes, for the mods' next tick
+/// (`language`, `volume_get`).
+fn tell_settings(s: &visual::settings::Settings) {
+    code::set_player_settings(
+        &s.language,
+        [
+            s.master_volume,
+            s.music_volume,
+            s.effects_volume,
+            s.voice_volume,
+        ],
+    );
+}
+
 /// The mods' HUD (their triangles on the 2D layer, under its menus; their
 /// text over those) and their sounds, in the field.
 pub fn present(
@@ -2858,8 +3028,12 @@ pub fn present(
     mut audio: Option<ResMut<Audio>>,
     outside: Option<Res<OutsideMods>>,
     camp: Option<Res<CampRes>>,
+    settings: Option<Res<super::settings_room::SettingsRes>>,
 ) {
     let h = &mut *hooks;
+    if let Some(s) = settings.as_deref() {
+        tell_settings(&s.current);
+    }
     let game = camp.as_deref().and_then(|c| {
         let sheet = |i: usize| {
             let s = draws.frame.sheets.get(i)?;
@@ -2964,8 +3138,23 @@ pub fn present_outside(
         st.sounds.clear();
         return;
     }
+    if let Some(s) = settings.as_deref() {
+        tell_settings(&s.current);
+    }
     let screen = screen_of(view.as_deref());
-    let draws_here = matches!(screen, f::screen::TITLE | f::screen::WORLD_MAP);
+    // A cutscene, the ending and the Gummi Ship draw and sound the mods
+    // that asked for them (`hud_screens`, host API 1.19).
+    let asked = match screen {
+        f::screen::CUTSCENE => f::hud_screen::CUTSCENE,
+        f::screen::ENDING => f::hud_screen::ENDING,
+        f::screen::GUMMI_SHIP => f::hud_screen::GUMMI_SHIP,
+        _ => 0,
+    };
+    let screens = st.screens.clone();
+    let draws_here = matches!(screen, f::screen::TITLE | f::screen::WORLD_MAP)
+        || screens.values().any(|m| m & asked != 0);
+    let allowed =
+        move |slot: usize| asked == 0 || screens.get(&slot).is_some_and(|m| m & asked != 0);
     let hidden = !draws_here || overlay.as_ref().is_some_and(|g| g.up());
     // What the outside tick left: draws, every texture the mods hold
     // (uploaded here when new or changed, by the pixels' place; dropped
@@ -2993,10 +3182,11 @@ pub fn present_outside(
         .filter(|(k, _)| out.clips.insert(**k))
         .map(|(&(slot, _), op)| (slot, op.clone()))
         .collect();
+    let waiting = std::mem::take(&mut st.sounds);
     sounds.extend(
-        std::mem::take(&mut st.sounds)
+        waiting
             .into_iter()
-            .filter(|(_, s)| !matches!(s, SoundOp::Create { .. })),
+            .filter(|(slot, s)| !matches!(s, SoundOp::Create { .. }) && allowed(*slot)),
     );
     if draws_here && out.output.is_none() && !out.failed && st.slots > 0 {
         match audio::Output::open() {
@@ -3022,7 +3212,12 @@ pub fn present_outside(
     // ticks are fixed at 60 a second and frames come at their own rate, so
     // a frame with no tick before it drew nothing and the mods' menus
     // flickered on the title. (T1385)
-    let hud = st.hud.clone();
+    let hud: Vec<(usize, Vec<HudDraw>)> = st
+        .hud
+        .iter()
+        .filter(|(slot, _)| allowed(*slot))
+        .cloned()
+        .collect();
     let input = Presented {
         hud: &hud,
         textures,
@@ -3156,8 +3351,26 @@ fn present_mods(
             }
             TextureOp::Delete(id) => {
                 st.textures.remove(&(slot, id));
+                st.videos.remove(&(slot, id));
             }
         }
+    }
+    // The mods' videos: each one's newest picture on its texture.
+    for p in crate::mods::video::pictures() {
+        let key = (p.slot, p.texture);
+        let shown = st.videos.get(&key).copied();
+        if shown.is_none_or(|(size, _)| size != p.size) || !st.textures.contains_key(&key) {
+            // (Kept in the main world: its bytes change as the video plays.)
+            let mut picture = image(p.size[0], p.size[1], (*p.bgra).clone());
+            picture.texture_descriptor.format = TextureFormat::Bgra8Unorm;
+            picture.asset_usage = RenderAssetUsages::default();
+            st.textures.insert(key, images.add(picture));
+        } else if shown.is_some_and(|(_, serial)| serial != p.serial)
+            && let Some(mut picture) = st.textures.get(&key).and_then(|h| images.get_mut(h))
+        {
+            picture.data = Some((*p.bgra).clone());
+        }
+        st.videos.insert(key, (p.size, p.serial));
     }
     // Sounds.
     if let Some(mixer) = mixer.as_ref()
@@ -3194,6 +3407,7 @@ fn present_mods(
                         let key = VOICE_BASE | (slot as u32 & 0xf) << 12 | (voice & 0xfff);
                         let pan = [(1. - pan).min(1.), (1. + pan).min(1.)];
                         m.play_panned(clip.clone(), key, gain, pitch, pan);
+                        st.voices.push((slot, (voice & 0xfff) as u16));
                     }
                 }
                 SoundOp::Game {
@@ -3210,6 +3424,7 @@ fn present_mods(
                         for layer in r.layers {
                             m.play_panned(layer, key, r.volume * gain, pitch, pan);
                         }
+                        st.voices.push((slot, (voice & 0xfff) as u16));
                     }
                 }
                 SoundOp::Stop(voice) => {
@@ -3240,6 +3455,14 @@ fn present_mods(
         for (slot, clip, gain, fade) in input.game_music {
             play_music(&mut m, slot, clip, gain, fade);
         }
+        // The voices still sounding, for the mods' next tick
+        // (`sound_playing`).
+        st.voices.sort_unstable();
+        st.voices.dedup();
+        st.voices.retain(|&(slot, voice)| {
+            m.playing(VOICE_BASE | (slot as u32 & 0xf) << 12 | u32::from(voice))
+        });
+        code::set_playing(&st.voices);
         // The mods' streams, mixed over the room's voices while nothing
         // else (a cutscene's sound) holds the stream.
         if input.slots > 0 && (!st.stream_set || !m.has_stream()) && !m.has_stream() {
@@ -3250,10 +3473,22 @@ fn present_mods(
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
+            let music = streams.clone();
+            let mut scratch = Vec::new();
             m.set_stream(Some(Box::new(move |out: &mut [f32]| {
                 for s in &streams {
                     if let Ok(mut s) = s.lock() {
                         s.mix_into(out);
+                    }
+                }
+                // The mods' videos sound with their streams.
+                crate::mods::video::mix(out, &mut scratch);
+            })));
+            // Their streamed music (`music_stream`), at the music volume.
+            m.set_music_stream(Some(Box::new(move |out: &mut [f32]| {
+                for s in &music {
+                    if let Ok(mut s) = s.lock() {
+                        s.mix_music_into(out);
                     }
                 }
             })));
@@ -3269,12 +3504,13 @@ fn present_mods(
         .clone();
     let (sx, sy) = (WIDE_WIDTH / 1280., HEIGHT / 720.);
     let mut runs: Vec<Run> = Vec::new();
-    let push = |runs: &mut Vec<Run>, image: Handle<Image>, blend: u8, v: &[Corner]| match runs
-        .last_mut()
-    {
-        Some(r) if r.0 == image && r.1 == blend => r.2.extend_from_slice(v),
-        _ => runs.push((image, blend, v.to_vec())),
-    };
+    let push =
+        |runs: &mut Vec<Run>, image: Handle<Image>, blend: u8, v: &[Corner], layer: u8| match runs
+            .last_mut()
+        {
+            Some(r) if r.0 == image && r.1 == blend && r.3 == layer => r.2.extend_from_slice(v),
+            _ => runs.push((image, blend, v.to_vec(), layer)),
+        };
     let mut glyphs: Vec<(usize, data::sprite_sequence::Quad)> = Vec::new();
     // Code mods still starting: the preload panel, over the mods' HUD.
     let right = 640. + 640. * frame.widen.max(1.);
@@ -3316,7 +3552,6 @@ fn present_mods(
     let lists = input
         .hud
         .iter()
-        .filter(|_| !hidden)
         .map(|(slot, draws)| (slot, draws.as_slice()))
         .chain(std::iter::once((&usize::MAX, panel.as_slice())));
     // Each text's clip, by its run (its glyphs are added after the loop).
@@ -3340,8 +3575,24 @@ fn present_mods(
         // The mod's clip rectangle (`hud_clip`), in the 2D layer's space
         // as [left, bottom, right, top]: its own, and gone with the tick.
         let mut clip: Option<[f32; 4]> = None;
+        // Its layer (`hud_layer`): 0 at the tick's start. While a menu is
+        // over the field only the draws over everything are made (the
+        // preload panel's are the game's own).
+        let mut layer = f::hud_layer::OVER;
         for d in draws {
+            if let HudDraw::Layer(l) = d {
+                layer = *l;
+                continue;
+            }
+            if hidden && layer != f::hud_layer::TOP && *slot != usize::MAX {
+                // (A clip set on a hidden layer still holds for later
+                // draws: it is the mod's, not the layer's.)
+                if !matches!(d, HudDraw::Clip(_)) {
+                    continue;
+                }
+            }
             match d {
+                HudDraw::Layer(_) => {}
                 HudDraw::Clip(rect) => {
                     clip = rect.map(|[x, y, w, hh]| {
                         [
@@ -3389,7 +3640,7 @@ fn present_mods(
                     if let Some(rect) = clip {
                         corners = clip_corners(&corners, rect);
                     }
-                    push(&mut runs, image.clone(), 0, &corners);
+                    push(&mut runs, image.clone(), 0, &corners, layer);
                 }
                 HudDraw::Icon {
                     icon,
@@ -3423,7 +3674,7 @@ fn present_mods(
                     if let Some(rect) = clip {
                         corners = clip_corners(&corners, rect);
                     }
-                    push(&mut runs, image.clone(), 0, &corners);
+                    push(&mut runs, image.clone(), 0, &corners, layer);
                 }
                 HudDraw::Triangles {
                     texture,
@@ -3452,7 +3703,7 @@ fn present_mods(
                         Some(rect) => clip_corners(&corners, rect),
                         None => corners,
                     };
-                    push(&mut runs, image, *blend, &corners);
+                    push(&mut runs, image, *blend, &corners, layer);
                 }
                 HudDraw::Text {
                     x,
@@ -3495,7 +3746,7 @@ fn present_mods(
                     let start = frame.draws.len();
                     paint.text(&mut frame, face, *size, [*x, *y], *align, text, [c, c], 0.);
                     // An empty run keeps the text's place in the order.
-                    runs.push((Handle::default(), 0, Vec::new()));
+                    runs.push((Handle::default(), 0, Vec::new(), layer));
                     let at = runs.len() - 1;
                     if let Some(rect) = clip {
                         text_clips.insert(at, rect);
@@ -3536,7 +3787,7 @@ fn present_mods(
         }
     }
     runs.retain(|r| !r.2.is_empty());
-    for (i, (texture, blend, corners)) in runs.iter().enumerate() {
+    for (i, (texture, blend, corners, layer)) in runs.iter().enumerate() {
         let positions: Vec<[f32; 3]> = corners.iter().map(|c| [c.0[0], c.0[1], 0.]).collect();
         let uvs: Vec<[f32; 2]> = corners.iter().map(|c| c.1).collect();
         let colors: Vec<[f32; 4]> = corners.iter().map(|c| c.2).collect();
@@ -3560,8 +3811,13 @@ fn present_mods(
                 })
             })
             .clone();
-        // Over the whole 2D layer (its own draws stack upward from z 0).
-        let z = MOD_HUD_Z + i as f32 * 0.001;
+        // Over the whole 2D layer (its own draws stack upward from z 0),
+        // or under it, or over its menus too.
+        let z = match *layer {
+            f::hud_layer::UNDER => MOD_HUD_UNDER_Z + i.min(800) as f32 * 0.00001,
+            f::hud_layer::TOP => MOD_HUD_TOP_Z + i as f32 * 0.001,
+            _ => MOD_HUD_Z + i as f32 * 0.001,
+        };
         match st.meshes.get(i) {
             Some((entity, handle)) => {
                 if let Some(mut m) = meshes.get_mut(handle) {

@@ -12,11 +12,52 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use visual::area_fog::FogMaterial;
 
+/// A posed glTF model: what tells the pose from another (clip, tick) and
+/// each part's vertices.
+pub(super) type Posed = ((u32, u32), Vec<Vec<[f32; 3]>>);
+
 /// A mod's glTF model as read, and its bounds as drawn with the identity
 /// transform (game units).
 pub(super) struct GltfRead {
     pub model: creator::import::Imported,
     pub bounds: [f32; 6],
+    /// Host API 1.19 (`model_asset_clip`): the file's own animations, for
+    /// a file that has any.
+    pub actor: Option<creator::scene::glb::GlbActor>,
+}
+
+impl GltfRead {
+    /// Each of its clips' length in ticks (60 a second).
+    pub fn clip_ticks(&self) -> Vec<u32> {
+        let Some(actor) = self.actor.as_ref() else {
+            return Vec::new();
+        };
+        (0..)
+            .map_while(|i| actor.length(i))
+            .map(|t| t.max(1.) as u32)
+            .collect()
+    }
+
+    /// The parts' vertices (game units) with clip `motion.slot` at its
+    /// time, and what tells this pose from another (clip, tick); the rest
+    /// pose for a clip the file has not.
+    pub fn posed(&self, motion: f::ModelMotion) -> Option<Posed> {
+        let actor = self.actor.as_ref()?;
+        let clip = motion.slot as usize;
+        let (sign, layers) = match actor.length(clip) {
+            Some(length) => {
+                let tick = if motion.looped {
+                    motion.time.rem_euclid(length.max(1.))
+                } else {
+                    motion.time.clamp(0., length)
+                }
+                .round();
+                ((motion.slot, tick as u32), vec![(clip, tick, 1.)])
+            }
+            None => ((u32::MAX, 0), Vec::new()),
+        };
+        Some((sign, actor.posed(&actor.bones(&layers))))
+    }
 }
 
 /// One glTF unit (a metre) in game units, as made content's models are
@@ -39,7 +80,9 @@ fn read_gltf(bytes: &[u8]) -> Result<GltfRead, String> {
     }
     let (lo, hi) = model.bounds();
     let s = GLTF_SCALE;
+    let actor = (!model.clips.is_empty()).then(|| creator::scene::glb::GlbActor::of(model.clone()));
     Ok(GltfRead {
+        actor,
         model,
         bounds: [
             lo[0] * s,

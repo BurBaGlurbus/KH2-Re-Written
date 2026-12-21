@@ -80,6 +80,8 @@ pub struct ModUi {
     pub progress: super::mod_progress::ModProgress,
     /// What the mods hold in the room (host API 1.18).
     pub room: super::mod_room::ModRoom,
+    /// The mods' effects, shakes and map marks (host API 1.19).
+    pub fx: super::mod_fx::ModFx,
 }
 
 impl ModUi {
@@ -104,6 +106,7 @@ impl ModUi {
         self.acts.take(slot, r);
         self.progress.take(slot, r);
         self.room.take(slot, r);
+        self.fx.take(slot, r);
         if let Some(t) = r.talk.take() {
             self.talk_asks.push((slot, t));
         }

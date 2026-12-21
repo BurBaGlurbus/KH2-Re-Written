@@ -433,6 +433,68 @@ pub fn hides_weapon() -> bool {
     HIDE_WEAPON.load(Ordering::Relaxed)
 }
 
+/// Host API 1.19: what the presentations and the field's HUD know that the
+/// mods' ticks read: the player's language and volumes (master, music,
+/// sound effects, voices; each 0 to 10), the mods' voices still sounding
+/// (slot, the voice's low 12 bits), and where the game's HUD parts are
+/// drawn (`code_mods::frame::hud_part`).
+type PlayerSettings = (Arc<str>, [u8; 4]);
+static PLAYER_SETTINGS: Mutex<Option<PlayerSettings>> = Mutex::new(None);
+/// The mods' voices that still sound: each its mod and voice number.
+type Playing = Arc<Vec<(usize, u16)>>;
+static PLAYING: Mutex<Option<Playing>> = Mutex::new(None);
+type HudParts = [Option<[f32; 4]>; code_mods::frame::hud_part::COUNT];
+static HUD_PARTS: Mutex<HudParts> = Mutex::new([None; code_mods::frame::hud_part::COUNT]);
+
+pub fn set_player_settings(language: &str, volumes: [u8; 4]) {
+    if let Ok(mut s) = PLAYER_SETTINGS.lock()
+        && s.as_ref()
+            .is_none_or(|(l, v)| &**l != language || *v != volumes)
+    {
+        *s = Some((language.into(), volumes));
+    }
+}
+
+/// The language is empty until a presentation has seen the settings.
+pub fn player_settings() -> (Arc<str>, [u8; 4]) {
+    PLAYER_SETTINGS
+        .lock()
+        .ok()
+        .and_then(|s| s.clone())
+        .unwrap_or_else(|| ("".into(), [0; 4]))
+}
+
+pub fn set_playing(voices: &[(usize, u16)]) {
+    if let Ok(mut p) = PLAYING.lock()
+        && p.as_ref().is_none_or(|had| had.as_slice() != voices)
+    {
+        *p = Some(Arc::new(voices.to_vec()));
+    }
+}
+
+pub fn playing() -> Arc<Vec<(usize, u16)>> {
+    PLAYING
+        .lock()
+        .ok()
+        .and_then(|p| p.clone())
+        .unwrap_or_default()
+}
+
+/// Whether code mods run (the field's HUD measures its parts only then).
+pub fn running() -> bool {
+    RUNNING.load(Ordering::Relaxed)
+}
+
+pub fn set_hud_parts(parts: HudParts) {
+    if let Ok(mut p) = HUD_PARTS.lock() {
+        *p = parts;
+    }
+}
+
+pub fn hud_parts() -> HudParts {
+    HUD_PARTS.lock().map_or([None; 7], |p| *p)
+}
+
 /// A code mod decides who stands in the field (`party_manage`, host API
 /// 1.4). [rewrite design: the original has no mods]
 static PARTY_MANAGED: AtomicBool = AtomicBool::new(false);

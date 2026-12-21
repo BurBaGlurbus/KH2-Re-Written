@@ -563,6 +563,17 @@ pub fn hud_tick(
     let Hud { radar, slots, .. } = &mut *hud;
     if let Some((r, _, _)) = radar.as_mut() {
         r.update(slots, player);
+        // The mods' marks on it (`map_marker`, host API 1.19).
+        let marks = game.mod_ui.fx.marks();
+        if !marks.is_empty() || !r.marks.is_empty() {
+            r.marks = marks
+                .iter()
+                .map(|m| {
+                    let c = |s: u32| ((m.rgba >> s) & 0xff) as f32 / 255.;
+                    (to_world(m.at), [c(24), c(16), c(8), c(0)])
+                })
+                .collect();
+        }
     }
     // A party limit's gauge and combo counter (FUN_1403d96d0 shows them,
     // FUN_1403d8f40 hides them).
@@ -912,6 +923,11 @@ pub fn hud_present(
     // (7000).
     let mut draws: Vec<Draw> = Vec::new();
     let mut menu_font = None;
+    // Where the parts are drawn, for the mods (`hud_part_rect`, host API
+    // 1.19): measured only while mods run.
+    let measured = crate::mods::code::running();
+    let mut parts = [None; code_mods::frame::hud_part::COUNT];
+    let mut white = None;
     if let Some(m) = menu {
         // (The reaction slot is the command menu's own drawing: it is put
         // aside for the draw.)
@@ -952,6 +968,9 @@ pub fn hud_present(
         if hidden(mod_hud::COMMAND_MENU) || off(hud_part::COMMANDS) {
             draws.clear();
         }
+        if measured {
+            parts[code_mods::frame::hud_part::COMMAND_MENU] = part_rect(&draws);
+        }
     }
     // The EXP popups (3800), the reticle (4000), NEXT_EXP (4500) and
     // GET_MUNNY (4600) draw before the command menu.
@@ -968,7 +987,29 @@ pub fn hud_present(
     if let (Some((r, _, _)), Some(at)) = (radar.as_ref(), radar_sheets)
         && !off(hud_part::MINIMAP)
     {
-        early.extend(r.draw(at, at + 1));
+        let map = r.draw(at, at + 1);
+        if measured && !hidden(mod_hud::OTHER) {
+            // (The picture is clipped to the square; the square is the
+            // part.)
+            parts[code_mods::frame::hud_part::MAP] = part_rect(&map[..map.len().min(1)]);
+        }
+        early.extend(map);
+        let marks = r.mark_quads();
+        if !marks.is_empty() {
+            let w = *white.get_or_insert_with(|| {
+                textures.push(Texture {
+                    rgba: &debug_menu::WHITE,
+                    size: [1, 1],
+                    texel_scale: 1.,
+                });
+                textures.len() - 1
+            });
+            early.push(Draw::Quads {
+                quads: marks,
+                z: 0,
+                sheet: w,
+            });
+        }
     }
     if hidden(mod_hud::OTHER) {
         early.clear();
@@ -985,19 +1026,36 @@ pub fn hud_present(
             code_mods::players::set_gauge(slot, gauge_point(&faces));
         }
         if !off(hud_part::FACES) {
+            if measured && i < 2 {
+                parts[code_mods::frame::hud_part::MEMBER_1 + i] = part_rect(&faces);
+            }
             draws.extend(faces);
         }
     }
     let own = gauge.draw(&seqs);
     if !off(hud_part::GAUGES) {
+        if measured {
+            parts[code_mods::frame::hud_part::GAUGE] = part_rect(&own);
+        }
         draws.extend(own);
     }
     let enemy_hp = enemy_gauge.draw(&sheets[0].sequence, 0);
     if !off(hud_part::ENEMY_HP) {
+        if measured {
+            parts[code_mods::frame::hud_part::TARGET] = part_rect(&enemy_hp);
+        }
         draws.extend(enemy_hp);
     }
     if hidden(mod_hud::GAUGES) {
         draws.truncate(gauges_from);
+        for part in [
+            code_mods::frame::hud_part::GAUGE,
+            code_mods::frame::hud_part::TARGET,
+            code_mods::frame::hud_part::MEMBER_1,
+            code_mods::frame::hud_part::MEMBER_2,
+        ] {
+            parts[part] = None;
+        }
     }
     let other_from = draws.len();
     // A party limit's gauge and combo counter (MISSION_GAUGE, COUNTER).
@@ -1093,6 +1151,9 @@ pub fn hud_present(
         // The information bar (8000) before the level-up panels (9000).
         let bar = info_bar.draw(&sheets[0].sequence, &font, 0, *font_sheet);
         if !off(hud_part::PICKUPS) {
+            if measured && !hidden(mod_hud::OTHER) {
+                parts[code_mods::frame::hud_part::INFO] = part_rect(&bar);
+            }
             draws.extend(bar);
         }
         draws.extend(panels.draw(&sheets[0].sequence, &font, 0, *font_sheet));
@@ -1297,7 +1358,6 @@ pub fn hud_present(
     // [Rewrite debug] The debug menu's views over the field: hitboxes,
     // trigger zones, damage numbers, enemy HP and the frame-time graph,
     // placed through the room's own camera.
-    let mut white = None;
     if !debug.marks.is_empty()
         && let Some((sheet, widths)) = menu_font.as_ref()
     {
@@ -1341,10 +1401,51 @@ pub fn hud_present(
             draws.extend(debug_menu::draws(view, w, *sheet, widths));
         }
     }
+    if measured {
+        // (Hidden with the rest by the debug menu's Hide the HUD.)
+        if debug.hide_hud {
+            parts = Default::default();
+        }
+        crate::mods::code::set_hud_parts(parts);
+    }
     canvas.draw(image.id(), *scale, &draws, &textures);
     if let Some(c) = compare {
         c.frame(&draws, &textures, image, &mut commands);
     }
+}
+
+/// A HUD part's place on the mods' HUD canvas (x, y, width, height; 720
+/// high, as `gauge_point`): the bounds of its drawn quads. None for one
+/// that draws nothing.
+fn part_rect(draws: &[Draw]) -> Option<[f32; 4]> {
+    use visual::gauge::{CANVAS_HEIGHT, CANVAS_PAD, CANVAS_WIDTH};
+    let mut low = [f32::MAX; 2];
+    let mut high = [f32::MIN; 2];
+    for d in draws {
+        let Draw::Quads { quads, .. } = d else {
+            continue;
+        };
+        for q in quads {
+            // (A fully clear quad is a part's art not shown now.)
+            if q.colors.iter().all(|c| c[3] <= 0.) {
+                continue;
+            }
+            for [x, y] in q.corners {
+                low = [low[0].min(x), low[1].min(y)];
+                high = [high[0].max(x), high[1].max(y)];
+            }
+        }
+    }
+    (low[0] <= high[0]).then(|| {
+        let kx = 1280. / CANVAS_WIDTH;
+        let ky = 720. / CANVAS_HEIGHT;
+        [
+            (low[0] + CANVAS_PAD) * kx,
+            low[1] * ky,
+            (high[0] - low[0]) * kx,
+            (high[1] - low[1]) * ky,
+        ]
+    })
 }
 
 /// The centre and radius of a party gauge's ring art (its gauge-sheet

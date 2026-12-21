@@ -40,6 +40,7 @@ pub mod pcpatch;
 pub mod preload_panel;
 pub mod scenes;
 pub mod screen;
+pub mod video;
 
 /// The folder mods go in, beside the game's executable.
 pub const FOLDER: &str = "mods";

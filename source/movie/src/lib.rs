@@ -134,6 +134,9 @@ pub struct Movie {
     pub format: Format,
     /// The clock when there is no sound: seconds of wall time.
     started: std::time::Instant,
+    /// When the sound was first seen played out with pictures still to
+    /// show: they go by wall time from here.
+    sound_over: std::sync::Mutex<Option<std::time::Instant>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -154,15 +157,32 @@ impl Movie {
             shared,
             format,
             started: std::time::Instant::now(),
+            sound_over: std::sync::Mutex::new(None),
             thread: Some(thread),
         })
     }
 
     /// Seconds into the movie: the sound played so far, or wall time for a
-    /// movie with no sound.
+    /// movie with no sound. A movie whose sound is shorter than its
+    /// pictures goes on by wall time once the sound is played out (the
+    /// sound's clock stands still from there, and the pictures left would
+    /// never come due).
     pub fn clock(&self) -> f64 {
         if self.shared.has_sound.load(Ordering::Relaxed) {
-            self.shared.played.load(Ordering::Relaxed) as f64 / f64::from(RATE)
+            let played = self.shared.played.load(Ordering::Relaxed) as f64 / f64::from(RATE);
+            let sound_done = self.shared.sound_ended.load(Ordering::Relaxed)
+                && self.shared.sound.lock().map_or(true, |s| s.is_empty());
+            if !sound_done {
+                return played;
+            }
+            let Ok(mut over) = self.sound_over.lock() else {
+                return played;
+            };
+            played
+                + over
+                    .get_or_insert_with(std::time::Instant::now)
+                    .elapsed()
+                    .as_secs_f64()
         } else {
             self.started.elapsed().as_secs_f64()
         }

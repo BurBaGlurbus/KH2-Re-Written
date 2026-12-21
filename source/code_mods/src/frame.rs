@@ -721,6 +721,22 @@ pub struct Snapshot {
     /// until the room is drawn).
     pub exits: Arc<Vec<Exit>>,
     pub look: Option<RoomLook>,
+    /// Host API 1.19: the player's text language (`us`, `fr`, `gr`, `it`,
+    /// `sp`, `jp`; empty until the settings are read).
+    pub language: Arc<str>,
+    /// The player's volume settings, each 0 to 10: master, music, sound
+    /// effects, voices.
+    pub volumes: [u8; 4],
+    /// The mods' voices still sounding: (slot, the voice's low 12 bits).
+    pub playing: Arc<Vec<(usize, u16)>>,
+    pub effects: Arc<EffectsView>,
+    pub videos: Arc<Vec<VideoView>>,
+    /// Where the game's HUD parts are drawn (`hud_part`), on the mods'
+    /// canvas as x, y, width, height; None for one not drawn now.
+    pub hud_parts: [Option<[f32; 4]>; hud_part::COUNT],
+    /// The clips of the mods' own glTF models, by the model's key: each
+    /// clip's length in ticks.
+    pub clips: Arc<HashMap<String, Vec<u32>>>,
 }
 
 /// Host API 1.17 (`mission_state`, `mission_name`): the mission the room
@@ -1000,6 +1016,9 @@ pub struct PartyView {
     pub friends: Vec<u16>,
     /// The character of each of the place's party objects.
     pub characters: Vec<(u16, u8)>,
+    /// Host API 1.19 (`sound_voice_of`): each member's battle voice lines,
+    /// in `members`' order (None for one with no voice bank here).
+    pub voices: Vec<Option<Arc<SoraVoices>>>,
 }
 
 /// One member of the party (`party_member`).
@@ -1348,6 +1367,142 @@ pub enum HudDraw {
     /// end of the tick or the next of these, are cut to the rectangle (x,
     /// y, width, height); None draws them whole again.
     Clip(Option<[f32; 4]>),
+    /// Host API 1.19 (`hud_layer`): the mod's draws after this one, to the
+    /// end of the tick or the next of these, go on this layer (`hud_layer`).
+    Layer(u8),
+}
+
+/// Host API 1.19: where a mod's HUD draws go (`hud_layer`).
+pub mod hud_layer {
+    /// Over the game's HUD, not drawn while a menu is up (as before 1.19).
+    pub const OVER: u8 = 0;
+    /// Under the game's HUD, over the scene.
+    pub const UNDER: u8 = 1;
+    /// Over everything, drawn while a menu is up too.
+    pub const TOP: u8 = 2;
+}
+
+/// Host API 1.19: the screens besides the field, the title and the world
+/// map a mod asks to draw and sound on (`hud_screens`).
+pub mod hud_screen {
+    pub const CUTSCENE: u32 = 1;
+    pub const ENDING: u32 = 2;
+    pub const GUMMI_SHIP: u32 = 4;
+    pub const ALL: u32 = 7;
+}
+
+/// Host API 1.19: the game's HUD parts a mod can ask the place of
+/// (`hud_part_rect`).
+pub mod hud_part {
+    /// Sora's gauges (HP, MP, Drive) with his face.
+    pub const GAUGE: usize = 0;
+    pub const COMMAND_MENU: usize = 1;
+    /// The navigation map.
+    pub const MAP: usize = 2;
+    /// The information bar's line.
+    pub const INFO: usize = 3;
+    /// The locked enemy's HP bar.
+    pub const TARGET: usize = 4;
+    /// The first and the second party member's gauge.
+    pub const MEMBER_1: usize = 5;
+    pub const MEMBER_2: usize = 6;
+    pub const COUNT: usize = 7;
+}
+
+/// Host API 1.19: where an effect file comes from (`effect_file`,
+/// `effect_asset`) and a video (`video_open`, `video_open_game`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum FileSource {
+    /// One of the game's files, by its path in the install or a movie's
+    /// name.
+    Game(String),
+    /// One of the mod's own files, read whole.
+    Asset(Arc<Vec<u8>>),
+}
+
+/// Host API 1.19 (`effect_file`, `effect_asset`): an effect file a mod
+/// asks for, under the number it will name it by.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectFile {
+    pub file: u32,
+    pub source: FileSource,
+}
+
+/// Host API 1.19: what a started effect is tied to. A bone of -1 is the
+/// one the file gives the element.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EffectAnchor {
+    /// A place of the room; the facing (radians about the up axis).
+    At([f32; 3], f32),
+    Sora(i32),
+    /// A party member by its place (1 the first).
+    Member(u8, i32),
+    /// An enemy by its id.
+    Enemy(u32, i32),
+}
+
+/// Host API 1.19: a mod's change to its effects.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum EffectOp {
+    Start {
+        handle: u32,
+        file: u32,
+        element: u16,
+        anchor: EffectAnchor,
+    },
+    Move(u32, [f32; 3]),
+    Face(u32, [f32; 3]),
+    Scale(u32, [f32; 3]),
+    /// Red, green, blue, alpha, 1 a lane's full value.
+    Colour(u32, [f32; 4]),
+    /// 0 and up: faded out over that many ticks (0 at once); below 0: a
+    /// looping effect plays out its end.
+    Stop(u32, i16),
+}
+
+/// Host API 1.19: the mods' effect files and running effects, each with
+/// the mod's slot.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EffectsView {
+    /// (slot, file, state, the ids of its elements): state 1 read, -4 not
+    /// a file the game can read. A file still being read is not listed.
+    pub files: Vec<(usize, u32, i8, Arc<Vec<u16>>)>,
+    /// (slot, handle) of each effect still running.
+    pub alive: Vec<(usize, u32)>,
+}
+
+/// Host API 1.19: a mod's change to its videos.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VideoOp {
+    Open {
+        id: u32,
+        /// The mod's texture its pictures go to.
+        texture: u32,
+        source: FileSource,
+        gain: f32,
+    },
+    Close(u32),
+}
+
+/// Host API 1.19 (`video_state`): one of the mods' videos.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct VideoView {
+    pub slot: usize,
+    pub id: u32,
+    /// 1 playing, 2 ended, -4 could not be opened or decoded.
+    pub state: i8,
+    pub width: u32,
+    pub height: u32,
+    /// Milliseconds played.
+    pub ms: u32,
+}
+
+/// Host API 1.19 (`map_marker`): a mark of a mod's on the navigation map.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Marker {
+    pub key: u32,
+    pub at: [f32; 3],
+    pub rgba: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1499,6 +1654,11 @@ pub struct ModelDraw {
     /// `player_bones` gives Sora's (`model_pose`, host API 1.6). Drawn
     /// only when the count is the model's.
     pub bones: Option<Arc<Vec<[f32; 16]>>>,
+    /// Host API 1.19 (`model_shadows`): it casts a shadow on the ground.
+    pub shadow: bool,
+    /// Host API 1.19 (`model_asset_clip`): one of a glTF model's own
+    /// animations, by its place in the file (`slot`).
+    pub clip: Option<ModelMotion>,
 }
 
 /// One of a game model's motions as the game reads it for the mods: each
@@ -1787,6 +1947,19 @@ pub struct Requests {
     pub lights: Vec<(u8, [u8; 4])>,
     pub npcs_hidden: Vec<u16>,
     pub chests_hidden: Vec<u16>,
+    /// Host API 1.19. One tick: effect files asked for, changes to the
+    /// mod's effects and videos, a camera shake (strength in field units,
+    /// ticks).
+    pub effect_files: Vec<EffectFile>,
+    pub effect_ops: Vec<EffectOp>,
+    pub videos: Vec<VideoOp>,
+    pub shake: Option<(f32, u16)>,
+    /// Held: the other screens its HUD and sound go to (`hud_screen`), its
+    /// marks on the navigation map (until the room is left), and whether
+    /// the models it shows cast shadows.
+    pub hud_screens: u32,
+    pub markers: Vec<Marker>,
+    pub shadows: bool,
 }
 
 impl Requests {
@@ -1874,6 +2047,10 @@ impl Requests {
         self.mission_stop = false;
         self.shop_open = None;
         self.enemy_freeze.clear();
+        self.effect_files.clear();
+        self.effect_ops.clear();
+        self.videos.clear();
+        self.shake = None;
     }
 
     /// The room was left: what a mod asked of that room is over (host API
@@ -1888,5 +2065,6 @@ impl Requests {
         self.lights.clear();
         self.npcs_hidden.clear();
         self.chests_hidden.clear();
+        self.markers.clear();
     }
 }
