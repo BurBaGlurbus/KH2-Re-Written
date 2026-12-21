@@ -114,12 +114,12 @@ which can also be written by hand.
 
 | Group | Functions |
 | --- | --- |
-| (always, "core") | `api_version`, `log`, `tick_count`, `field_state`, `screen` (1.3), `event_next`, `random_seed`, `tick_budget`, and the game's item names: `item_name`, `item_find`, `item_kind` (1.3); `api_minor`, `game_version` and the mod's own files under `assets/`, read only (1.13) |
-| `input` | keys, mouse buttons, motion, pointer and wheel, pad buttons and sticks, named bindings; `title_release` (1.5); each gamepad on its own, rumble and typed text (1.13); the fingers on a touch screen (1.14) |
+| (always, "core") | `api_version`, `log`, `tick_count`, `field_state`, `screen` (1.3), `event_next`, `random_seed`, `tick_budget`, and the game's item names: `item_name`, `item_find`, `item_kind` (1.3); `api_minor`, `game_version` and the mod's own files under `assets/`, read only (1.13); the wall clock (`clock_now`, 1.20) |
+| `input` | keys, mouse buttons, motion, pointer and wheel, pad buttons and sticks, named bindings; `title_release` (1.5); each gamepad on its own, rumble and typed text (1.13); the fingers on a touch screen (1.14); the game's own actions and sticks through the player's bindings, and a binding's inputs as the player changed them on its Controls page (1.20) |
 | `player` | read Sora's position, facing, speed, HP, MP, action, bones, level, the Keyblade in his hand |
 | `control` | lock Sora's control, block game buttons, hide his weapon, set his position, facing and bone pose, set HP and MP; the mod's own command in the deck's Party row (`deck_party`, 1.10) |
 | `camera` | read and override the camera; shake it (1.19) |
-| `hud` | textures, textured quads and triangles, text, hiding the game's HUD; a text's size before it is drawn, and a texture of a picture file (1.13); the mod's own fonts, the game's font and icons, a clip rectangle (1.14); layers under the game's HUD and over its menus, a clip stack, a cover over the screen, the mod's HUD on cutscenes, the ending and the Gummi Ship, where the game's HUD parts are, marks on the navigation map, and video on a texture (1.19) |
+| `hud` | textures, textured quads and triangles, text, hiding the game's HUD; a text's size before it is drawn, and a texture of a picture file (1.13); the mod's own fonts, the game's font and icons, a clip rectangle (1.14); layers under the game's HUD and over its menus, a clip stack, a cover over the screen, the mod's HUD on cutscenes, the ending and the Gummi Ship, where the game's HUD parts are, marks on the navigation map, and video on a texture (1.19); an entry in the camp menu with a page the mod draws (1.20) |
 | `sound` | sound clips, sound files (1.3), a streamed output, the game's own sounds by name (1.3) and by id, and Sora's voice lines (1.12); a clip played at a place in the room (1.13); music of its own or the game's in place of the field's, a playing sound moved or following Sora, an enemy or a party member (1.14); the player's volumes, whether a voice still sounds, the party's voice lines, and music streamed from a file (1.19) |
 | `world` | the area's id and name, its collision triangles and ray casts; a world's number by its name (`world_find`, 1.8); the room's people, chests and prizes, read only (1.14); the room's mission and the shops (1.17); its exits, fog and light table (1.18) |
 | `enemies` | the room's enemies: position, HP, name; each one's motion and state, and the lock-on target (1.13); the names of its script's acts (1.18) |
@@ -133,7 +133,7 @@ which can also be written by hand.
 | `party` | read the party beside Sora and decide who stands in the field (1.4); read a member's Strength, Magic and Defense, set its HP and MP (1.14) |
 | `net` | UDP packets to and from games on the player's own network only; never the internet (1.6). The Mods screen warns about it |
 | `session` | start from the title, travel to an area or the world map, lock the debug menu, read the entrance the field came in by (1.6, 1.7) |
-| `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7), and duel them (1.9); one version number for the bytes games exchange (`players_version`, 1.14) |
+| `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7), and duel them (1.9); one version number for the bytes games exchange (`players_version`, 1.14); another player's body left undrawn for the mod's own (`other_body`, 1.20) |
 | `room` | change the room Sora is in for the visit: solid boxes of the mod's own, exits shut, people and chests hidden, the fog, the tint and the light on the characters (1.18) |
 
 The Mods screen shows each listed group in words ("It may read the keyboard and
@@ -253,7 +253,8 @@ tick's list.
 
 ### Several code mods at once
 
-Mods tick in the Mods screen's order.
+Mods start and tick in the Mods screen's order: by file name, with each mod after the mods
+it needs (`dependencies` in `mod.json`; see [mods.md](../mods.md#mods-that-need-other-mods)).
 
 - **Add up:** control locks, blocked buttons, hidden HUD parts, the hidden weapon and the
   held mouse (on if any mod asks), attack volumes, shown models and meshes, HUD draws

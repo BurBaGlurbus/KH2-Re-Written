@@ -17,10 +17,10 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | Matrices | 16 `f32`, column-major (glam / Bevy layout): elements 12, 13, 14 are the translation. |
 | HUD canvas | 1280 × 720 for the 16:9 picture, (0, 0) top-left, y down. A wider window widens it around x 640 (`hud_canvas`). |
 | Colours | `u32` `0xRRGGBBAA`, straight alpha, gamma space (as authored). |
-| Time | Ticks, 60 a second. No wall clock. |
+| Time | Ticks, 60 a second. The player's real time is `clock_now` (1.20): it differs from one player to the next, so nothing of a shared game is decided by it. |
 | Sound | 48,000 Hz out. Streams are stereo interleaved `f32` −1..1. |
-| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`), and from 1.18, until the room changes, the party member an enemy is turned on (`enemy_target`) and everything of the `room` group (`solid_box`, `exit_block`, `room_fog_set`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide`)., and from 1.19 the other screens its HUD and sound go to (`hud_screens`), whether its models cast shadows (`model_shadows`), its marks on the navigation map (`map_marker`, until the room changes) and its streamed music (`music_stream`, until it ends or is stopped). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
-| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. From 1.17: `mission_start`, `mission_stop`, `shop_open` and the `save` group's new changes (`world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set`). From 1.18: `enemy_act`, `enemy_motion`, and, asked once and running for its own number of ticks, `enemy_freeze`. From 1.19: `camera_shake`, the changes to a running effect (`effect_move`, `effect_face`, `effect_scale`, `effect_colour`, `effect_stop`), and, asked once and running on their own, the screen's cover (`screen_fade`, `screen_flash`), an effect (`effect_start`, `effect_start_on`) and a video (`video_open`, `video_open_game`). The clip stack and the layer (`hud_clip_push`, `hud_layer`) start again each tick. |
+| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`), and from 1.18, until the room changes, the party member an enemy is turned on (`enemy_target`) and everything of the `room` group (`solid_box`, `exit_block`, `room_fog_set`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide`)., and from 1.19 the other screens its HUD and sound go to (`hud_screens`), whether its models cast shadows (`model_shadows`), its marks on the navigation map (`map_marker`, until the room changes) and its streamed music (`music_stream`, until it ends or is stopped), and from 1.20 its entry in the camp menu (`camp_entry`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), whether the game draws his body (`other_body`, 1.20), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
+| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. From 1.17: `mission_start`, `mission_stop`, `shop_open` and the `save` group's new changes (`world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set`). From 1.18: `enemy_act`, `enemy_motion`, and, asked once and running for its own number of ticks, `enemy_freeze`. From 1.19: `camera_shake`, the changes to a running effect (`effect_move`, `effect_face`, `effect_scale`, `effect_colour`, `effect_stop`), and, asked once and running on their own, the screen's cover (`screen_fade`, `screen_flash`), an effect (`effect_start`, `effect_start_on`) and a video (`video_open`, `video_open_game`). The clip stack and the layer (`hud_clip_push`, `hud_layer`) start again each tick. From 1.20: `camp_page_close`. |
 | HUD list | Replaced by each tick's draws: draw every tick. |
 
 ## What the mod exports
@@ -139,6 +139,10 @@ version 1, so list the group the function is in:
 | `camera_shake` (1.19) | `camera` | `control` |
 | `model_shadows`, `model_asset_clip_count`, `model_asset_clip_ticks`, `model_asset_clip` (1.19) | `models` | |
 | `effect_file`, `effect_asset`, `effect_file_state`, `effect_element`, `effect_start`, `effect_start_on`, `effect_move`, `effect_face`, `effect_scale`, `effect_colour`, `effect_stop`, `effect_alive` (1.19) | `models`, where `effect_play` is (an effect is drawn in the room and hits nothing) | `attack`; a group of its own |
+| `action_state`, `action_sticks`, `binding_inputs` (1.20) | `input` | `control`, which changes what Sora does with a press |
+| `clock_now` (1.20) | core, no permission | `session` |
+| `camp_entry`, `camp_page_state`, `camp_page_close` (1.20) | `hud` (the page is drawn by the mod on the screen; reading the player on it is `input`) | `settings`, which is the game's own pages for a mod; `control` |
+| `other_body` (1.20) | `players`, where `other_show` and `other_pose` are | `models`, which is what the mod then draws him with |
 | `texture_load`, `texture_asset` (1.13) | `hud`, where `texture_create` is | |
 | `sound_asset` (1.13) | `sound`, where `sound_load` is | |
 
@@ -295,6 +299,7 @@ field makes them, so they come with field ticks (and kind 12 on the title).
 | 43 | an item was obtained (1.17) | the item | how: 0 a chest, 1 a prize's box picked up, 2 the story's gift, 3 bought or made in a shop |
 | 44 | the room's mission started, was cleared or failed, or the mission a mod asked for does not exist (1.17) | 0 started, 1 cleared, 2 failed, 3 not found (to the asking mod alone) | its number in the room's setup, 0 for one a mod started; c = the end's code when cleared |
 | 45 | Sora stands at an exit a mod keeps shut (1.18, `exit_block`); told once a second while he stays | the world it leads to | the area |
+| 46 | the mod's own camp page opened or closed (1.20, `camp_entry`); told to that mod alone | 1 the player chose its entry and the page is open, 0 it closed | — |
 
 The menus of a kind-25 event: 0 none, 1 the camp menu, 2 the save and load screen, 3 a
 shop, 4 Jiminy's Journal, 5 one of the worlds' own screens (a reaction command or a talk
@@ -383,6 +388,23 @@ note; `\n` in a text is a new line. `texts.get("greeting")` gives the line (the 
 itself when no file has it), `texts.with("found", &[("item", name)])` puts `name` in
 place of `{item}`.
 
+### `clock_now(out) -> i32` — 1.20
+The wall clock at this tick. Writes 12 bytes to `out`: an `i64`, the milliseconds since
+1970-01-01 00:00 UTC, then an `i32`, how many minutes the player's local time is ahead of
+UTC (behind when below 0). Returns 1 when the local offset is known and 0 when the game
+cannot tell it (the `i32` is 0 then, and the time is UTC alone). The game knows it on
+Windows; it reads it again every ten seconds, so a clock change or summer time's start is
+followed. Every call in a tick gives the same time; in `kh2_init` it is the time then.
+
+It is the player's PC's clock: it can be wrong, it can jump, and two players' clocks
+differ. Time what must be exact or the same in every game with ticks (`tick_count`), and
+use the clock for what the hour or the day is for: a mod that greets by the time of day,
+changes with the date, or says how long ago something happened across sessions.
+
+SDK: `clock::now() -> Clock { unix_ms, offset_minutes: Option<i32> }`, `.utc()` and
+`.local() -> Option<DateTime>` (`year`, `month`, `day`, `hour`, `minute`, `second`,
+`weekday` with 0 Sunday), and `clock::date_time(seconds)` for any time.
+
 ## Input (`input`)
 
 The keyboard, mouse buttons and the first controller, as they were at the start of this
@@ -424,13 +446,66 @@ y, 4 L2 (0..1), 5 R2 (0..1). No dead zone is applied. SDK: `input::axis(Axis::Le
 ### `bind(name_ptr, name_len, key, button) -> i32`
 A named action on a key (0 = none) and/or a pad button (−1 = none); returns its handle
 (0, 1, ...) or `-3` past 64. A key or button number out of range counts as none. The name
-is for the player (and later versions' rebinding); its first 40 characters are kept. v1 has
-no rebinding screen for it: a key the player can change is a `"key"` option on a settings
-page (1.3, `settings`).
+is for the player; its first 40 characters are kept.
 SDK: `Binding::new("Ride", Some(Key::J), Some(Button::L3))`.
+
+From 1.20 the player can change every binding. The game puts each one on a page named
+**Controls** among the mod's settings pages in the camp menu (the Abilities screen's
+list, where a mod's own pages are), as two rows: the action's name (about 14 characters
+of it fit on the row) and, under it, a row named "or". Each row holds one input, a key, a mouse button or a pad button, and
+starts as what `bind` was given (the key first, the button second; a binding given one
+of them has an empty second row). The player picks a row and presses the new input, as
+for a `"key"` option (Escape leaves the row as it was; a row cannot be emptied). What they chose is kept in the mod's settings file under the
+action's name, so it stays when the mod adds or reorders its actions, and it is what
+`binding_down` and `binding_pressed` read from then on. A page holds 16 actions; more go
+on "Controls 2", and so on. A mod needs neither the `settings` permission nor a line in
+`mod.json` for it. On a game older than 1.20 the binding is the key and button given.
 
 ### `binding_down(handle) -> i32`, `binding_pressed(handle) -> i32`
 Either of its inputs is held / went down this tick. SDK: `binding.down()`, `.pressed()`.
+
+### `binding_inputs(handle, out) -> i32` — 1.20
+The binding's two inputs as the player has them now, to show the right key or button in
+a prompt. Writes two `i32` to `out`: each 0 for none, 1 to 93 a key or mouse button (the
+key numbers above), or 100 + a pad button's number. Returns 1, or `-1` for a handle that
+is not a binding. SDK: `binding.inputs() -> [Bound; 2]` (`Bound::None`, `Bound::Key(n)`,
+`Bound::Pad(n)`).
+
+### `action_state(out) -> i32` — 1.20
+The game's own actions this tick, whichever device and bindings the player uses: the pad
+the game itself makes of the keyboard, the mouse and the controller through the player's
+own key and button choices (and their confirm/cancel layout). Read this, not keys, when
+the mod means "the player pressed Jump". Writes three `i32` masks to `out`: held, went
+down this tick, let go this tick. Returns 1.
+
+| Bit | Action | Bit | Action |
+| --- | --- | --- | --- |
+| 0x1 | Confirm in a menu, Attack in the field (one button) | 0x100 | Up (the command menu's cursor) |
+| 0x2 | Cancel in a menu, Jump in the field (one button) | 0x200 | Down |
+| 0x4 | Guard and the other Square abilities | 0x400 | Left |
+| 0x8 | The reaction command (Triangle's) | 0x800 | Right |
+| 0x10 | Lock-on (R1's) | 0x1000 | The camp menu (Start's) |
+| 0x20 | The shortcut menu (L1's) | 0x2000 | The first-person view (Select's) |
+| 0x40 | L2's | 0x4000 | L3's |
+| 0x80 | R2's | 0x8000 | R3's |
+
+The masks say what the player's devices give, whatever the game does with it: they are
+still read while a mod holds Sora (`control_lock`), blocks a button (`control_block`),
+or has its camp page open, and on every screen. Reading them takes nothing from the
+game. In a run of the game that nobody plays (its unattended test runs) they are all 0:
+those runs press nothing on a device.
+
+SDK: `input::actions() -> Actions { held, pressed, released }` with
+`.held(action::JUMP)`, `.pressed(..)`, `.released(..)`; the bits are `input::action::`
+`CONFIRM` (= `ATTACK`), `CANCEL` (= `JUMP`), `GUARD`, `REACTION`, `LOCK_ON`, `SHORTCUTS`,
+`L2`, `R2`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `PAUSE`, `VIEW`, `L3`, `R3`.
+
+### `action_sticks(out) -> i32` — 1.20
+The move stick and the camera stick as the game reads them: four `f32` to `out`, move x
+and y, then camera x and y. Right is +x; forward (the move stick) and up (the camera
+stick) are +y. Each is −1 to 1 and 0 inside the game's own dead zone; the keyboard's
+move keys count as the move stick. Returns 1. Unlike `pad_axis`, this is the stick after
+the player's devices and bindings. SDK: `input::action_sticks() -> ([f32; 2], [f32; 2])`.
 
 ### `pad_count() -> i32` — 1.13
 How many controllers are connected. The `pad_` functions above read pad 0.
@@ -1138,6 +1213,36 @@ is not an open video of the mod's. A video ends with the mod.
 SDK: `video::Video::open(path, gain)`, `Video::open_game(name, gain)`, `.texture()`,
 `.state() -> video::State` (`Opening`, `Playing { width, height, ms }`,
 `Ended { width, height }`, `Failed`), `.close()`.
+
+### A camp menu entry and a page of the mod's own — 1.20
+
+A mod can have a row of its own on the camp menu's first screen, after the game's own
+(Items, Abilities, ... Settings). When the player chooses it the game hands the screen to
+the mod: the camp menu stays up behind and takes no presses, the game stays paused as in
+any menu, and the mod draws its page each tick on layer 2 (`hud_layer`, over everything)
+and reads the player with `action_state` (which needs `input`). The page is the mod's
+whole design: its cursor, its rows, its sounds. It ends when the mod calls
+`camp_page_close`, when the camp menu is closed, or when the mod stops.
+
+### `camp_entry(label_ptr, len, help_ptr, help_len) -> i32` — 1.20
+Puts the mod's entry in the camp menu, or changes its words: `label` is the row's text
+(up to 12 characters, what the row holds), `help` the one line shown at the bottom while
+the cursor is on it (up to 48). It holds until changed; an empty label takes the entry out. The camp menu reads
+the entries as it opens, so a change shows the next time it is opened. A mod has one
+entry. 0, or `-1` for a text too long or with a control character in it. Both are drawn
+in the game's menu font, which has letters, digits and common punctuation: a character it
+lacks is left out.
+
+### `camp_page_state() -> i32`, `camp_page_close() -> i32` — 1.20
+`camp_page_state` is 1 while the mod's page is open (the player chose its entry and it
+has not closed), else 0: draw the page on the ticks it is 1. `camp_page_close` closes it:
+the camp menu takes the presses again, from the next tick, with its cursor still on the
+mod's entry. 0, or `-2` when the page is not open. Close it on Cancel
+(`action_state`'s bit 0x2), as every page of the game's does. Event 46 tells the mod
+when its page opens and closes.
+
+SDK: `hud::camp::entry(label, help)`, `hud::camp::remove()`, `hud::camp::page_open()`,
+`hud::camp::close()`, and `Event::CampPage { open }`.
 
 ## Sound (`sound`)
 
@@ -2510,6 +2615,7 @@ The slots, the seat, the shown enemies and the duel are one state for all mods: 
 | `other_show(slot, tick, ptr, len) -> i32` | another player's state (`player_state`'s bytes from his game), stamped with his game's tick (keep them rising): his Sora comes into the room if not there. 0, `-1` a bad slot or length (bytes that do not read are dropped) |
 | `other_hide(slot) -> i32` | his Sora leaves the room; 0 |
 | `other_pose(slot, ptr, count, flags) -> i32` | 1.10, sticky: his Sora is drawn in this pose (as `player_set_pose` takes one: `count` matrices of 16 f32, each bone in his root's space, for the body the other players wear on Sora's skeleton) instead of his motion, blended in and out over 8 frames; flags bit 0 puts his Keyblade away. `count` 0 gives him his motion back. A pose that does not hold every bone of the body shown is not drawn. 0, `-1` a bad slot or a number that is not finite, `-3` more than 1024 bones |
+| `other_body(slot, shown) -> i32` | 1.20, held until changed: with `shown` 0 the game does not draw his body and Keyblade. He is in the room as before (his place, his blows and the hits he takes, his gauge, `other_at`), so a mod can show him as another character: it draws one of the game's models by name (`model_show`, `model_play`) or a model of its own (`model_asset_show`) at `other_at`'s place and facing each tick, in the motion it picks from what his state says he is doing. `shown` 1 draws his Sora again. 0, `-1` a bad slot |
 | `other_at(slot, out) -> i32` | where the field shows his Sora, or the world map his ship: 7 floats (x, y, z, yaw, the height over his head, then x and y on the HUD canvas); 1 with a canvas point, 0 off the screen (the seven floats are still written, the canvas point as 0, 0), `-4` not shown, `-1` a bad slot |
 | `other_gauge(slot, out) -> i32` | where the field's party gauge showing him stands (other players fill the party gauges after the members, with Sora's face): 3 floats (x and y of the ring's centre on the HUD canvas, its radius); **0** when written (not 1), `-4` while no gauge shows him, `-1` a bad slot |
 | `ship_state(out) -> i32` | this game's Gummi ship on the world map: 4 floats (x, y, z, yaw); **0** when written (not 1), `-2` off the map |
@@ -2794,8 +2900,11 @@ two ask for the same thing:
 | `effect_start`, `effect_start_on` and the changes (1.19) | Each mod has its own files, effects and handles; a mod cannot change another's |
 | `video_open` (1.19) | Each mod has its own two videos; their sounds mix |
 | `music_stream` (1.19) | As `music_play`: each mod has its own music voice, and they mix |
+| `camp_entry` (1.20) | Each mod has its own entry; the camp menu shows the entries of the first **four** mods that have one, in the mods' order, and the rest are not shown. One page is open at a time, and only its mod is told (event 46) |
+| `bind`'s Controls page (1.20) | Each mod's own page, in its own settings file. Two mods (or a mod and the game) can be given the same key: both read it |
+| `action_state`, `action_sticks`, `clock_now` (1.20) | Reads: every mod gets the same |
 | `session`: `travel`, `travel_world_map`, `title_continue`, `debug_menu_allow` | One state for all mods; the last call wins. The debug menu's lock is cleared when the mod that last set it stops |
-| `players` and its duels: the slots (`other_show`, `other_ship`, `other_pose`), `enemies_show`, `players_seat`, `duel_set`, `duel_speed`, `duel_take`, `duel_refill`, `duel_effect` | One state for all mods; the last call wins, and every mod reads the same (`other_at`, `duel_hits`, `duel_tally`). It is cleared when the mod that last changed it stops, or when no running mod with the `players` permission is left |
+| `players` and its duels: the slots (`other_show`, `other_ship`, `other_pose`, and `other_body` from 1.20), `enemies_show`, `players_seat`, `duel_set`, `duel_speed`, `duel_take`, `duel_refill`, `duel_effect` | One state for all mods; the last call wins, and every mod reads the same (`other_at`, `duel_hits`, `duel_tally`). It is cleared when the mod that last changed it stops, or when no running mod with the `players` permission is left |
 
 A mod that stops (a trap, an overrun, a reload) gives back everything of its own at the
 next tick: its locks, hidden parts, camera, pose, row and draws go.
@@ -2890,6 +2999,8 @@ Counts, each for one mod unless said:
 | `video_open`, `video_open_game` (1.19) | 2 videos a mod; a file of 64 MiB; a game movie's name 32 bytes | `-3`; `-5`; `-1` |
 | `music_stream` (1.19) | a file of 64 MiB; a fade of 600 ticks | `-5`; `-1` |
 | `model_asset_clip` (1.19) | clips 0 to 255 | `-1` |
+| `camp_entry` (1.20) | one entry a mod; a label of 12 characters, a help line of 48; four mods' entries shown | `-1`; the rest are not shown |
+| `bind`'s Controls pages (1.20) | 16 actions a page: the 64 bindings make at most four pages, beside the mod's own 8 settings pages | (`bind` gives `-3` past 64) |
 | One of the mod's own files (`assets/`, 1.13) | 64 MiB, and no more than the mod's memory limit; a path of 260 bytes | `asset_read` returns `-3`; `-1` |
 | A picture file (`texture_load`, `texture_asset`, 1.13) | 16 MiB and 2048 a side | `-3` (`-1` from `texture_load` for a `len` over 16 MiB) |
 | One cache or needs call | 64 MiB | `-1` |
@@ -2909,7 +3020,8 @@ version (the marks on this page say what has come so far):
   see Several mods at once.)
 - **Other programs, files and the clock.** No program is run, no file is read or written
   outside the mod's cache, the files chosen for its `needs` and its own `assets/` folder
-  (read only, 1.13), and there is no wall clock (time is ticks).
+  (read only, 1.13). (The wall clock came with 1.20, `clock_now`; there is no timer or
+  alarm: a mod counts ticks.)
 - **Sora made to act.** A mod poses him (`player_set_pose`, with the game's own motions
   from `model_motion_bones`, 1.12), moves him and sets his HP and MP, but cannot start one
   of the game's own actions: an attack with its hit windows, a spell, an item, a Drive
@@ -2924,15 +3036,17 @@ version (the marks on this page say what has come so far):
 - **More of the HUD.** Clip rectangles do not nest (one at a time, `hud_clip`, 1.14); the
   game's font and icons are drawn in the field only; the command menu's own pictures have
   no numbers a mod can name.
-- **More of the input.** `bind` has no rebinding screen; a key option on a settings page
-  (1.3) is the key a player can change.
+- **More of the input.** (Before 1.20 `bind` had no rebinding screen; from 1.20 it has
+  the Controls page.) The game's own bindings cannot be read or changed by a mod:
+  `action_state` says what was pressed, not which key it was on.
 - **More of the sound.** Formats other than .wav and .ogg (a mod decodes those itself and
   hands `sound_create` or `stream_push` the samples); the game's music cannot be read
   (it can be held and replaced, 1.14).
 - **More of the game's state.** Setting a Drive form's level or the summons' level, a
   party member's level, placing or removing the room's people and chests.
-- **Menus and saves.** No menu or camp page of the mod's own beyond its settings pages
-  (`settings`) and its command in the Party row (`deck_party`, 1.10); save files
+- **Menus and saves.** Before 1.20, no menu or camp page of the mod's own beyond its
+  settings pages (`settings`) and its command in the Party row (`deck_party`, 1.10);
+  from 1.20 a mod has one entry in the camp menu with a page it draws (`camp_entry`). Save files
   themselves are out of reach (the progress in them is `save`).
 - **A free-text option on a settings page.** Every setting is a whole number from the
   file it is kept in to the camp page that changes it, the camp menu has no screen to type
@@ -3012,6 +3126,18 @@ version (the marks on this page say what has come so far):
   the screens outside the field. Streamed music is Ogg Vorbis only (no MP3, no loop
   points inside the file: it loops whole). A mod cannot move or hide single pieces of
   the game's HUD beyond `hud_hide`'s parts; `hud_part_rect` only says where they are.
+- **More of 1.20.** A mod's camp page is drawn by the mod: the game gives it none of the
+  camp menu's own windows, cursor or sounds as pieces to draw with, and a mod cannot add
+  rows to the game's own pages (Items, Status, Config) or a second entry. The entry is on
+  the camp menu only: not the title's (that is `title_entry`), the save screen's or a
+  shop's. `action_state` has the pad's sixteen buttons as the game means them; it does
+  not say which of the game's menus would take a press, and has no "any key". The clock
+  has no time zone name and no summer-time rule, only the offset now. **Another player
+  as another character** is `other_body` and the mod's own drawing: the game has no
+  playable kit (motions for every action, hit shapes, effects) for anyone but Sora and
+  his forms, so it cannot swap the character itself; his blows, the shapes that hit him
+  and his sounds stay Sora's whatever is drawn. A mod written in another language than
+  Rust gets declarations only (`modding/c/kh2mod.h`): no wrappers, no checks.
 - **Off the field.** Models, meshes and control work in the field only, and nothing of a
   mod is drawn or played in cutscenes, the ending, the Gummi Ship and the launcher (the
   title screen and the world map draw a mod's HUD and play its sound).

@@ -293,6 +293,69 @@ Two things found along the way. A video's picture was created so that only its f
 | What the "Not seen" paragraph lists | NOT RUN |
 | The full test suite | NOT RUN (the project's rule) |
 
+## Stage 6 — host API 1.20: input, the mod system and data mods
+
+Eight functions, one event (46) and no new permission group; and three things that are not functions: `dependencies` in `mod.json`, a C header for mods not written in Rust, and five more kinds of `create/` recipe.
+
+| Group | Added |
+| --- | --- |
+| `input` | `action_state`, `action_sticks` (the game's own actions, whatever the device and the player's bindings); `binding_inputs` (what the player set a `bind` to) |
+| core | `clock_now` (the wall clock, with the local offset where the game knows it) |
+| `hud` | `camp_entry`, `camp_page_state`, `camp_page_close` (a row of the mod's own in the camp menu and a page it draws), event 46 |
+| `players` | `other_body` (the game stops drawing another player's Sora, so a mod can draw another character there) |
+
+How each is carried out (the host's side is `code_mods/src/api/v1_20.rs` and `settings.rs`; the game's `test_room/mod_hooks.rs`, `mod_ui.rs`, `camp_menu.rs`, `other_players.rs` and `visual/src/pause_menu`):
+
+- **Actions.** Each tick the mods' snapshot gets the pad the game itself makes of the player's keyboard, mouse and controller through their bindings (the same reader the field's input uses), as sixteen bits and the two sticks; pressed and released are worked out from the tick before.
+- **The clock** is the system's, taken once a tick; the offset from UTC is asked of Windows when the mods start and every ten seconds. In `kh2_init`, before any tick, the host reads the system's clock itself.
+- **Rebinding.** Every `bind` now also makes two key rows on a settings page the host adds for the mod, "Controls" (16 actions a page). The rows go through the camp menu's existing mod settings pages and key capture, are kept in the mod's settings file under the action's name, and are what `binding_down` and `binding_pressed` read. No enum of the settings changed, so Mythril Studio's reading of settings pages is untouched.
+- **The camp page.** The mods' entries are added after the camp menu's own when it opens normally (ids above the ones a caller's own screen uses). Choosing one sets a pick the game takes: the camp gets no presses while that mod's page is open, the mod is told (event 46) and draws on the top layer; the page closes on the mod's call, with the camp, or when the mod stops.
+- **Another player's body.** A flag a slot; the drawing of that player's Sora and Keyblade is hidden while it is set. He stays in the room as before.
+- **`dependencies`.** `mod.json` may name the mods a mod needs, each a name or `{id, version}`. The mods' one order (file-name order) now puts a mod after what it needs, everywhere the order is used: the Mods screen's list, the code mods' starts and ticks, what the mods create, Shift+R. A mod's replacement files and edits stand over those of the mods it needs (without that, the patch listed after its base would lose every file they share). The Mods screen lists what a mod needs and says which is not installed, turned off, too old or unreadable; nothing is fetched and no mod is turned on or off. An OpenKH mod's `dependencies` go through the same check by repository name. (`main/src/mods/dependencies.rs`.)
+- **The C header.** `tools/modding_c_header.py` writes `modding/c/kh2mod.h` from the SDK's `sys.rs` (every host function, the return codes, the API version, the exports' signatures); `--check` says when it is stale and `--wasm` checks a built module's imports and exports against it. `modding/examples/c-hello` is a mod in C with its build script; `docs/modding/other-languages.md` states the ABI. A host test holds the header to the host's function list.
+- **Recipes.** `create/synthesis` (recipes by id, the collection lists and levels by row), `create/puzzles` (a piece's name, world, room, set and flag), `create/journal` (the numeric fields of nine of Jiminy's tables, by row), `create/gummi` (a block's cost and attack, a part's HP and attacks) and `create/scripts` (an enemy's or object's whole script from a bdscript text of the mod's). Each is read when the mod is, turned into an edit of the game's file made when the game reads it, and tested from recipe to the game's own reader on synthetic bytes. (`creator/src/game_rows.rs`, `creator/src/script.rs`, `data/src/table_rows.rs`; `docs/modding/recipes.md`.)
+
+Left out, and said so in the reference's "Not in v1" or the recipes page:
+
+- **Another player as another character, done by the game.** The game has a playable kit (a motion for every action, hit shapes, effects) for Sora and his forms only, so it cannot swap the character itself. What was built is the piece a mod needs to do it: the game's drawing hidden, the mod drawing any model there in motions it picks. His blows, the shapes that hit him and his sounds stay Sora's.
+- **Windows, cursor and sounds of the camp menu as pieces for a mod's page**, rows added to the game's own pages, a second entry, an entry on other menus.
+- **Which key a game action is on.** `action_state` says what was pressed, not the player's bindings.
+- **Recipes:** changing part of a script (its branches are absolute addresses, so a changed size would break them: whole scripts only), Gummi stages (rails, waves) and ability blocks, the Journal's page layouts and text fields, adding Journal rows, a 33rd synthesis recipe (the save keeps two bits a recipe in one number). Journal recipes change the English file only, as the older text and item recipes do.
+- **Kept off by the owner's design and not built:** internet play and talk between mods. Whether `net` should let the VPN range 100.64.0.0/10 through is a question left for the owner.
+
+Mythril Studio is a separate repository and was not edited. What it needs to follow this: the function and event names of 1.15 to 1.20 for its API lists, the `room` permission (1.18), the SDK's new modules (`effect`, `video`, `text`, `clock`, `hud::camp`, `input::action`), the "Controls" settings page a mod now has without asking (page ids starting `~controls`), the five new recipe folders and the `Change::ModelScript` edit, `dependencies` as a key the game now reads (the Studio already writes it, by name), and the API Tour's `camera` permission.
+
+## What the game runs showed (stage 6)
+
+Unattended `--autoplay` runs of the API Tour mod in a Twilight Town room, with captures looked at. A test hook added for these runs, `KH2RW_TOUR_CAMP_KEYS`, gives an unattended run its own camp presses.
+
+| Function | Seen |
+| --- | --- |
+| `clock_now` | the date and time of the run read in `kh2_init`, with the PC's offset from UTC; the SDK's date arithmetic gives a known date for a known second |
+| `action_state`, `action_sticks` | answered (all zero: an unattended run presses nothing on a device) |
+| `bind`'s Controls page, `binding_inputs` | the tour's binding reads as F8 and none; the capture shows a "Controls" page in the camp menu's Abilities list with the rows "Hide the tour: F8" and "or: None", and "Press a key" after the row is chosen |
+| `camp_entry` | the capture shows "API Tour" as the ninth row of the camp menu with its help line; a label of 13 characters refused |
+| `camp_page_state`, `camp_page_close`, event 46 | the row chosen by the hook's presses: the tour is told, its page is in the capture over the camp menu, it closes itself after 90 ticks and is told again; closing a page that is not open refused |
+| `other_body` | answers read (slot 1 taken both ways, slot 0 refused); the host test reads the flag |
+
+Not seen in any run: a real press read as an action (a key, a pad, a rebound key); a key changed on the Controls page and the binding following it in the game (the host test does this without the game); the page closed by Cancel; four mods' entries, or a fifth left out; another player in the room with his body hidden and a mod's model drawn there (no second player in an unattended run); the clock off Windows; the Mods screen's dependency lines on the screen (the tests read the lines); the C example loaded by the game (it was built with clang and run with stand-in functions outside the game); any of the new recipes in the game; two mods at once; anything by hand.
+
+Found along the way: the stage 5 video clock could still stand still when a video's sound is shorter than its pictures (it waited for the decoder to end, and the decoder waited for a picture to be shown). The clock now goes by wall time whenever the sound is played out and the decoder cannot bring more. One run failed the tour's video line before this, and passes after.
+
+## Checks (stage 6)
+
+| Check | Result |
+| --- | --- |
+| `cargo test -p code_mods --locked -- sdk_matches_host_api the_asks_of_1_20 c_header_matches_host_api` | PASS (3) |
+| `cargo test -p main --locked --lib -- a_mod_comes_after_what_it_needs unmet_needs_are_said` | PASS (2) |
+| `cargo test -p creator --locked --lib -- game_rows::tests script::tests` | PASS (5) |
+| `cargo build -p main --locked`; `cargo fmt --all --check` names only `summon.rs`, which this change does not touch | PASS |
+| `cargo clippy -p code_mods -p main -p data -p creator -p movie --all-targets --locked --no-deps` | no lint in the files this stage adds or changes; with `-D warnings` it stops on older ones: the same four of `main` as before, two in `data/src/worlds.rs` and two in `creator` (`area.rs`, `map.rs`) |
+| The kit: `cargo clippy --all-targets --locked -- -D warnings` in `modding/`, `pack.ps1 examples/api-tour`; `python tools/modding_c_header.py --check` | PASS |
+| The game runs in the table above (the Twilight Town run: 159 lines pass, none fail, 36 seen, 15 waiting on events no unattended run reaches; the camp page's two lines pass in the run made with the hook) | PASS for what the table lists |
+| What the "Not seen" paragraph lists | NOT RUN |
+| The full test suite | NOT RUN (the project's rule) |
+
 ## Evidence
 
 Run logs and the scratch mods are outside the checkout, in the session's scratch folder (not kept). The tour's lines can be made again with the recipe in `docs/modding/testing.md` ("The API tour").
@@ -324,6 +387,13 @@ Run logs and the scratch mods are outside the checkout, in the session's scratch
 - Stage 5: the streamed music's resampling is linear; fine for music at 44.1 or 48 kHz, audibly dull for a file at a low rate.
 - Stage 5: the change to the movie clock also reaches the game's own cutscene movies. Their sound runs as long as their pictures, so nothing should differ, but no cutscene movie was run again after it.
 
+- Stage 6: the actions are read from the devices by the mods' own call of the game's reader, beside the field's. On a tick where the field's reader and this one see a device differently (a press that lands between them) a mod could see a press one tick apart from the game; not measured.
+- Stage 6: a mod's entry makes the camp menu's first screen nine rows or more. Nine were seen to fit; twelve (four mods) were not looked at.
+- Stage 6: a mod's page is drawn over the camp menu, which stays lit behind it with its cursor on the mod's row. Whether that reads well with a see-through page is the mod's to judge; nothing dims the menu.
+- Stage 6: the order rule for `dependencies` moves only a mod that needs one further down. World numbers given to mods' new worlds are handed out as each mod is read, before the reorder, so they still follow file-name order.
+- Stage 6: the Journal's tables other than the two with their own test were written from the readers' offsets and share the tested path; each field's use by the Journal's pages was not checked one by one.
+- Stage 6: the movie clock's wall-time stretch now also starts for one of the game's own cutscene movies if its sound ever runs dry with six pictures waiting. Before, that state would have stopped the movie for good, so it should only help, but no cutscene movie was run again.
+
 ## Verdict
 
 Stage 1: **PASS** at the level of the checks above (functions answer, the game carries each out in an unattended run); not looked at by a person.
@@ -336,6 +406,8 @@ Stage 4: **PASS** at the same level. Left out and said so in the reference: plac
 
 Stage 5: **PASS** at the same level. Left out and said so in the reference: shadows for glTF models and meshes, glTF node and morph animation, the game's font and icons off the field, video off Windows, other characters' voice lines, names for effect elements, effects off the field, music that is not Ogg Vorbis.
 
+Stage 6: **PASS** at the same level. Left out and said so in the reference and the recipes page: the game swapping another player's character by itself (it hides his Sora and the mod draws), the camp menu's own pieces for a mod's page, the player's game bindings, partial script edits, Gummi stages, Journal page layouts and new rows.
+
 ## Next
 
-Stage 6: the game's own actions read whatever the device, a wall clock, a screen to rebind a mod's `bind` names, a camp menu page of a mod's own, `dependencies` in `mod.json`, other players as characters other than Sora, a C header for mods not written in Rust, and data-mod recipes for the tables that have readers.
+The six stages are done. Left for a person: play each stage's "Not seen" list by hand (a real press, a rebound key, a second player, the sounds), and the owner's answer on the VPN range for `net`. For Mythril Studio (its own repository): the list in the stage 6 section. For the kit: a `/// 1.N` mark on the 27 older functions of `sys.rs` that lack one, so the C header carries every version.

@@ -1142,6 +1142,77 @@ sound::music::stream("music/theme.ogg", 1.0, 60, true)?;
 sound::music::hold_game(true, 60)?;              // the field's own music waits
 ```
 
+## The player pressed Jump, on any device (`input`, `"api": "1.20"`)
+
+```rust
+use kh2mod::input::action;
+
+// in tick: the game's own actions, through the player's own bindings
+let a = input::actions();
+if a.pressed(action::JUMP) {
+    self.jumps += 1;
+}
+let (walk, _camera) = input::action_sticks(); // -1..1, forward is +y
+```
+
+A key of the mod's own that the player can change is still a binding; the game lists it
+on the mod's Controls page, and the prompt can name what the player chose:
+
+```rust
+// in init
+let ride = Binding::new("Ride", Some(Key::J), Some(Button::L3)).ok_or("no binding left")?;
+// in tick
+if ride.pressed() { /* ... */ }
+let [first, _second] = ride.inputs(); // Bound::Key(n), Bound::Pad(n) or Bound::None
+```
+
+## A page of your own in the camp menu (`hud`, `input`, `"api": "1.20"`)
+
+```rust
+// in init: the row and its help line (12 and 48 characters at most)
+hud::camp::entry("Arena", "Choose the next round.").map_err(|e| format!("{e:?}"))?;
+
+// in tick
+if hud::camp::page_open() {
+    let a = input::actions();
+    if a.pressed(action::DOWN) { self.row = (self.row + 1) % 3; }
+    if a.pressed(action::UP) { self.row = (self.row + 2) % 3; }
+    let _ = hud::layer(hud::Layer::Top);         // over the camp menu
+    hud::rect(340., 180., 600., 360., Color(12, 20, 60, 235));
+    for (i, name) in ["Easy", "Normal", "Hard"].iter().enumerate() {
+        let colour = if i == self.row { Color::WHITE } else { Color(160, 160, 160, 255) };
+        hud::text(380., 220. + 40. * i as f32, 24., colour, name);
+    }
+    if a.pressed(action::CONFIRM) { self.round = self.row; }
+    if a.pressed(action::CANCEL) || a.pressed(action::CONFIRM) {
+        let _ = hud::camp::close();              // the camp menu takes over again
+    }
+}
+```
+
+## The hour on the player's clock (no permission, `"api": "1.20"`)
+
+```rust
+let now = clock::now();
+let t = now.local().unwrap_or(now.utc());        // local time where the game knows it
+let greeting = if t.hour < 12 { "Good morning" } else { "Good evening" };
+```
+
+## Another player as another character (`players`, `models`, `"api": "1.20"`)
+
+```rust
+// The game stops drawing his Sora; he is still there (his place, his hits).
+players::body(1, false)?;
+// in tick: draw the character you want where he stands, in a motion you pick
+if let Some(shown) = players::at(1) {
+    let (s, c) = shown.yaw.sin_cos();
+    let [x, y, z] = shown.position;
+    // Column-major: turned by his yaw, standing at his place.
+    let matrix = [c, 0., -s, 0., 0., 1., 0., 0., s, 0., c, 0., x, y, z, 1.];
+    let _ = model::play("P_EX020", &matrix, 0, self.ticks as f32, model::LOOP);
+}
+```
+
 ## Who stands beside Sora (`party`)
 
 Needs `"api": "1.4"` or later. With `party::manage(true)` the game stops changing the

@@ -20,6 +20,8 @@
 | License / Source | As written in `mod.json` (shown for players; never checked). |
 | It may ... | The `permissions` you listed, in words. |
 | Limits: ... | Shown only when you raised them. |
+| Needs other mods: "..." | The mods your `dependencies` name, each by its own name when it is installed. |
+| Needs "...", which is not installed / is turned off; Needs "..." 1.2 or later; 1.0 is installed (orange) | A mod your `dependencies` name is missing, off or older than asked for. Your mod still loads. |
 | Needs ...: `<file name>` | A `needs` file that was found or chosen. |
 | Needs ...: the game asks for it when it starts | A `needs` file not found by its `"find"` and not asked for yet: the launcher asks at the next start (Locate or Skip). |
 | Needs ...: skipped | The player skipped it when asked (the launcher's Settings changes it: hold Shift as the game starts). |
@@ -95,7 +97,7 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ## The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13 to 1.19, listens for every event that came
+every function that came with host API 1.13 to 1.20, listens for every event that came
 with them, and reads a picture, two sounds, a text, a model, a font, two language
 files, an animated model, a music file and a video from its own `assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
@@ -201,8 +203,17 @@ party member's that the room has loaded; and changes its music to the streamed f
 Look for the box under the gauge, the two videos, the marks and the fire; the lines in
 the log say what the game answered.
 
+The 1.20 checks are mostly for the player's hands. At the start the tour reads the
+clock, its own binding and the answers for another player's body, and puts its entry,
+**API Tour**, in the camp menu. Its F8 is on a **Controls** page in the camp menu's
+Abilities list: change it there and the tour hides on the new key. Press any of the
+game's buttons and the `action_state` line shows the bits. Open the camp menu and choose
+API Tour: its page opens over the menu, counts its ticks and shows the move stick, and
+Cancel (or a second and a half, for a run nobody plays) closes it; the lines for
+`camp_page_state`, `camp_page_close` and event 46 pass then.
+
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13 to 1.19 functions and of `assets/`.
+1.13 to 1.20 functions and of `assets/`.
 
 ## Scripted runs (for the game's own developers)
 
@@ -226,3 +237,9 @@ another world starts the field again, and an unattended run stops there unless
 options, split on `|`, with `{n}` counting the rooms started
 (`--autoplay|C:\runs\next{n}|--frames|600|--log|C:\runs\next{n}.jsonl`). Each run needs a
 capture folder and a log file that do not exist yet.
+
+`KH2RW_TOUR_CAMP_KEYS` gives an `--autoplay` run its own camp menu presses in place of the
+built-in ones: `tick:bits` pairs split by commas, the bits in hex (2 Start, which opens
+and closes the menu; 10 up, 20 down, 4 decide, 8 cancel). `700:2,760:10,800:4` opens the
+camp menu, goes up to its last row (a mod's entry, when one mod has one) and chooses it:
+the way the API tour's camp page was checked.

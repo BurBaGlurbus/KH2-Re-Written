@@ -13,6 +13,11 @@ screen's **MODS** screen. A code mod can carry replacement `files/` too. Any mod
 the new files it brings (pictures, sounds, models) in an `assets/` folder, in subfolders
 by kind (`assets/images`, `assets/sounds`, ...): see [mods.md](../mods.md#assets).
 
+Any mod can also carry `create/` recipes, small JSON files that change the game's tables
+by name. Mythril Studio writes most kinds; five are small enough to write by hand
+(synthesis, puzzle pieces, the Journal, Gummi parts and AI scripts): see
+[recipes.md](recipes.md).
+
 ## Code mods
 
 A code mod is a small program compiled to WebAssembly (`mod.wasm`) that the game runs
@@ -40,14 +45,16 @@ you publish one.
 | [MOD-TERMS.md](MOD-TERMS.md) | The rules: open source, always free, no game files |
 | [code-mods-design.md](code-mods-design.md) | How it works inside the game, and why |
 | [compatibility.md](compatibility.md) | Format and API versions, what keeps a mod loading, the stability rules, the compatibility check |
+| [other-languages.md](other-languages.md) | Code mods in C and other languages: what a module has to be, the C header (`modding/c/kh2mod.h`), a C example |
 | [FOR-AI.md](FOR-AI.md) | The whole manual in one file, to hand to an AI assistant |
 | [mod.schema.json](mod.schema.json) | JSON Schema for `mod.json` |
 
-The SDK, a template and three working examples are in [`modding/`](../../modding/):
+The SDK, a template and four working examples are in [`modding/`](../../modding/):
 `modding/sdk` (the `kh2mod` Rust crate), `modding/template/code-mod`,
 `modding/examples/hud-counter`, `modding/examples/stamina` and
-`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.19 function and says
-what each gave; see [testing.md](testing.md#the-api-tour)).
+`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.20 function and says
+what each gave; see [testing.md](testing.md#the-api-tour)). `modding/examples/c-hello` is a
+mod written in C against `modding/c/kh2mod.h` ([other-languages.md](other-languages.md)).
 
 ### Using an AI assistant
 

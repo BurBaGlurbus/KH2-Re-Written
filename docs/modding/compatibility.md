@@ -7,7 +7,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/`, `assets/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.19** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.20** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -53,7 +53,10 @@ Version 1 is `name`, `author`, `version`, `description`, `logo`, `enabled_by_def
 code mod keys (`code`, `api`, `license`, `source`, `permissions`, `needs`, `limits`,
 `settings`, `title_entry`), the
 `files/` layout (`files/<game path>`, `files/remastered/<game path>/<picture>`), the
-`create/` recipes (`attacks`, `magic`, `items`, `text`, `enemies`, `characters`, tables)
+`create/` recipes (`attacks`, `magic`, `items`, `text`, `enemies`, `characters`, tables;
+and, added to format 1 with host API 1.20's game, `synthesis`, `puzzles`, `journal`,
+`gummi` and `scripts`, see [recipes.md](recipes.md): an older game leaves those folders
+alone, so their changes do not happen there)
 and the `assets/` folder (`assets/images`, `assets/sounds`, `assets/models`,
 `assets/fonts`, `assets/data`).
 
@@ -69,15 +72,16 @@ needs a newer game: it asks for `"api": "1.14"`.
 ### Keys the game keeps but does not use
 
 Mythril Studio writes five keys for its Share page (`STUDIO_KEYS` in
-`source/data/src/mod_format.rs`). The game reads none of them: it shows nothing of them
-on the Mods screen, checks nothing and fetches nothing. They are for the Studio and for
-mod sites, and the Studio keeps them when it saves.
+`source/data/src/mod_format.rs`). The game reads one of them, `dependencies` (from host
+API 1.20's game on); of the other four it shows nothing on the Mods screen and checks
+nothing. It fetches nothing for any of them. They are for the Studio and for mod sites,
+and the Studio keeps them when it saves.
 
 | Key | What it holds | What the game does with it |
 | --- | --- | --- |
 | `screenshots` | Pictures inside the mod, by path | Nothing. The Mods screen shows only `logo`. |
 | `tags` | Words a mod site sorts by | Nothing. |
-| `dependencies` | Other mods this one needs, by name | Nothing: the game does not check that they are there or on, and fetches none. (An OpenKH mod's own `dependencies` in `mod.yml` are listed on the Mods screen, and not fetched.) |
+| `dependencies` | Other mods this one needs: each a name as text, or `{"id": ..., "version": ...}` with the lowest version that will do | The mod is put after the mods it needs in the mods' order (its code starts after theirs, and its files and edits stand over theirs), and the Mods screen lists them and says which is not installed, is turned off or is older than asked for. Nothing is fetched and no mod is turned on or off for it: a mod whose needs are not met loads as before. A name is the other mod's file or folder name, with or without `.kh2mod`, or the name its own `mod.json` gives it; capitals do not count. An entry that is neither form is left out with a warning. It is an optional key of format 1: a game from before it ignores it. See [mods.md](../mods.md#mods-that-need-other-mods). |
 | `visibility` | `public` or `private`, for a mod site | Nothing: a private mod in the mods folder loads like any other. |
 | `changelog` | Change notes, newest first (`version`, `note`) | Nothing. The Mods screen shows only `version`. |
 
@@ -180,7 +184,13 @@ models a mod shows and the clips inside its glTF models (`model_shadows`,
 `model_asset_clip_count`, `model_asset_clip_ticks`, `model_asset_clip`), and effects
 started from the game's effect files or the mod's own (`effect_file`, `effect_asset`,
 `effect_file_state`, `effect_element`, `effect_start`, `effect_start_on`, `effect_move`,
-`effect_face`, `effect_scale`, `effect_colour`, `effect_stop`, `effect_alive`)).
+`effect_face`, `effect_scale`, `effect_colour`, `effect_stop`, `effect_alive`);
+1.20 added the game's own actions whatever the device and bindings (`action_state`,
+`action_sticks`), the wall clock (`clock_now`), a Controls page in the camp menu for
+every `bind` with the inputs the player chose (`binding_inputs`), an entry of the mod's
+own in the camp menu with a page it draws (`camp_entry`, `camp_page_state`,
+`camp_page_close`, and event 46), and another player's body left for the mod to draw
+(`other_body`)).
 A mod says the version it was
 made for in `mod.json`:
 
@@ -193,7 +203,7 @@ made for in `mod.json`:
 [API reference](api-reference.md) marks each function, event and `mod.json` key added
 after 1.0 with its version, and `kh2mod::API` is the newest the SDK knows. `1` is right
 only for a mod that uses nothing newer than 1.0 (the template and the `hud-counter` and `stamina`
-examples are such mods; `api-tour` says `"1.19"`). Naming too low a version does not stop a mod on this game, since the game runs
+examples are such mods; `api-tour` says `"1.20"`). Naming too low a version does not stop a mod on this game, since the game runs
 any mod whose functions it has, but:
 
 - `mod_compat_check` (below) warns, naming each function newer than the `"api"` written;
@@ -218,7 +228,7 @@ not run, and the Mods screen says why:
 
 - a function it uses that the game lacks (below).
 - made for a newer major version: *"This mod needs a newer Kingdom Hearts II
-  Re:Written: it was made for host API 2.0, and this build has 1.19. Update the game."*
+  Re:Written: it was made for host API 2.0, and this build has 1.20. Update the game."*
   (the last number is the game's own)
 - made for an older major version: the mod must be rebuilt with the newer SDK.
 
@@ -228,7 +238,7 @@ warning, as other unknown keys are.
 Before a module is started, every import is checked:
 
 - a function the game does not have is named: *"It uses the host function
-  "some_new_function" (and 2 more: ...), which this game's host API 1.19 does not have.
+  "some_new_function" (and 2 more: ...), which this game's host API 1.20 does not have.
   The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the
   name is misspelt."* This is never a WebAssembly link error.
 - a function imported with other arguments or results than the game's is named, with both
@@ -285,7 +295,7 @@ mod. Only a `mod.yml` that cannot be read at all, or a mod for another game, is 
 | a method the patcher does not know | applied as `copy`, as OpenKH does |
 | `platform: ps2` assets, assets for another `game` | skipped, as OpenKH skips them on PC |
 | `collectionOptional` assets | off (collection options are not offered) |
-| `dependencies` | listed on the Mods screen; not fetched |
+| `dependencies` | looked for in the mods folder by the last part of the repository's name (`author/repo`: a file or folder named `repo`, `repo-main` or `repo-master`); the mod is put after one that is found, and the Mods screen says when it is turned off or was not found; not fetched |
 | Japanese and Turkish message text | refused when its file is read (an install without Japanese never reads it) |
 | `bbsarc`, `kh1ardresource` (other games' methods) | left out, with a note |
 | `raw/` files | left out, with a note |

@@ -75,6 +75,11 @@ screen's **MODS** screen. A code mod can carry replacement `files/` too. Any mod
 the new files it brings (pictures, sounds, models) in an `assets/` folder, in subfolders
 by kind (`assets/images`, `assets/sounds`, ...): see [mods.md](../mods.md#assets).
 
+Any mod can also carry `create/` recipes, small JSON files that change the game's tables
+by name. Mythril Studio writes most kinds; five are small enough to write by hand
+(synthesis, puzzle pieces, the Journal, Gummi parts and AI scripts): see
+[recipes.md](recipes.md).
+
 ### Code mods
 
 A code mod is a small program compiled to WebAssembly (`mod.wasm`) that the game runs
@@ -102,14 +107,16 @@ you publish one.
 | [MOD-TERMS.md](MOD-TERMS.md) | The rules: open source, always free, no game files |
 | [code-mods-design.md](code-mods-design.md) | How it works inside the game, and why |
 | [compatibility.md](compatibility.md) | Format and API versions, what keeps a mod loading, the stability rules, the compatibility check |
+| [other-languages.md](other-languages.md) | Code mods in C and other languages: what a module has to be, the C header (`modding/c/kh2mod.h`), a C example |
 | [FOR-AI.md](FOR-AI.md) | The whole manual in one file, to hand to an AI assistant |
 | [mod.schema.json](mod.schema.json) | JSON Schema for `mod.json` |
 
-The SDK, a template and three working examples are in [`modding/`](../../modding/):
+The SDK, a template and four working examples are in [`modding/`](../../modding/):
 `modding/sdk` (the `kh2mod` Rust crate), `modding/template/code-mod`,
 `modding/examples/hud-counter`, `modding/examples/stamina` and
-`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.19 function and says
-what each gave; see [testing.md](testing.md#the-api-tour)).
+`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.20 function and says
+what each gave; see [testing.md](testing.md#the-api-tour)). `modding/examples/c-hello` is a
+mod written in C against `modding/c/kh2mod.h` ([other-languages.md](other-languages.md)).
 
 #### Using an AI assistant
 
@@ -437,10 +444,10 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | Matrices | 16 `f32`, column-major (glam / Bevy layout): elements 12, 13, 14 are the translation. |
 | HUD canvas | 1280 × 720 for the 16:9 picture, (0, 0) top-left, y down. A wider window widens it around x 640 (`hud_canvas`). |
 | Colours | `u32` `0xRRGGBBAA`, straight alpha, gamma space (as authored). |
-| Time | Ticks, 60 a second. No wall clock. |
+| Time | Ticks, 60 a second. The player's real time is `clock_now` (1.20): it differs from one player to the next, so nothing of a shared game is decided by it. |
 | Sound | 48,000 Hz out. Streams are stereo interleaved `f32` −1..1. |
-| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`), and from 1.18, until the room changes, the party member an enemy is turned on (`enemy_target`) and everything of the `room` group (`solid_box`, `exit_block`, `room_fog_set`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide`)., and from 1.19 the other screens its HUD and sound go to (`hud_screens`), whether its models cast shadows (`model_shadows`), its marks on the navigation map (`map_marker`, until the room changes) and its streamed music (`music_stream`, until it ends or is stopped). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
-| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. From 1.17: `mission_start`, `mission_stop`, `shop_open` and the `save` group's new changes (`world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set`). From 1.18: `enemy_act`, `enemy_motion`, and, asked once and running for its own number of ticks, `enemy_freeze`. From 1.19: `camera_shake`, the changes to a running effect (`effect_move`, `effect_face`, `effect_scale`, `effect_colour`, `effect_stop`), and, asked once and running on their own, the screen's cover (`screen_fade`, `screen_flash`), an effect (`effect_start`, `effect_start_on`) and a video (`video_open`, `video_open_game`). The clip stack and the layer (`hud_clip_push`, `hud_layer`) start again each tick. |
+| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`), and from 1.18, until the room changes, the party member an enemy is turned on (`enemy_target`) and everything of the `room` group (`solid_box`, `exit_block`, `room_fog_set`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide`)., and from 1.19 the other screens its HUD and sound go to (`hud_screens`), whether its models cast shadows (`model_shadows`), its marks on the navigation map (`map_marker`, until the room changes) and its streamed music (`music_stream`, until it ends or is stopped), and from 1.20 its entry in the camp menu (`camp_entry`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), whether the game draws his body (`other_body`, 1.20), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
+| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. From 1.17: `mission_start`, `mission_stop`, `shop_open` and the `save` group's new changes (`world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set`). From 1.18: `enemy_act`, `enemy_motion`, and, asked once and running for its own number of ticks, `enemy_freeze`. From 1.19: `camera_shake`, the changes to a running effect (`effect_move`, `effect_face`, `effect_scale`, `effect_colour`, `effect_stop`), and, asked once and running on their own, the screen's cover (`screen_fade`, `screen_flash`), an effect (`effect_start`, `effect_start_on`) and a video (`video_open`, `video_open_game`). The clip stack and the layer (`hud_clip_push`, `hud_layer`) start again each tick. From 1.20: `camp_page_close`. |
 | HUD list | Replaced by each tick's draws: draw every tick. |
 
 ### What the mod exports
@@ -559,6 +566,10 @@ version 1, so list the group the function is in:
 | `camera_shake` (1.19) | `camera` | `control` |
 | `model_shadows`, `model_asset_clip_count`, `model_asset_clip_ticks`, `model_asset_clip` (1.19) | `models` | |
 | `effect_file`, `effect_asset`, `effect_file_state`, `effect_element`, `effect_start`, `effect_start_on`, `effect_move`, `effect_face`, `effect_scale`, `effect_colour`, `effect_stop`, `effect_alive` (1.19) | `models`, where `effect_play` is (an effect is drawn in the room and hits nothing) | `attack`; a group of its own |
+| `action_state`, `action_sticks`, `binding_inputs` (1.20) | `input` | `control`, which changes what Sora does with a press |
+| `clock_now` (1.20) | core, no permission | `session` |
+| `camp_entry`, `camp_page_state`, `camp_page_close` (1.20) | `hud` (the page is drawn by the mod on the screen; reading the player on it is `input`) | `settings`, which is the game's own pages for a mod; `control` |
+| `other_body` (1.20) | `players`, where `other_show` and `other_pose` are | `models`, which is what the mod then draws him with |
 | `texture_load`, `texture_asset` (1.13) | `hud`, where `texture_create` is | |
 | `sound_asset` (1.13) | `sound`, where `sound_load` is | |
 
@@ -715,6 +726,7 @@ field makes them, so they come with field ticks (and kind 12 on the title).
 | 43 | an item was obtained (1.17) | the item | how: 0 a chest, 1 a prize's box picked up, 2 the story's gift, 3 bought or made in a shop |
 | 44 | the room's mission started, was cleared or failed, or the mission a mod asked for does not exist (1.17) | 0 started, 1 cleared, 2 failed, 3 not found (to the asking mod alone) | its number in the room's setup, 0 for one a mod started; c = the end's code when cleared |
 | 45 | Sora stands at an exit a mod keeps shut (1.18, `exit_block`); told once a second while he stays | the world it leads to | the area |
+| 46 | the mod's own camp page opened or closed (1.20, `camp_entry`); told to that mod alone | 1 the player chose its entry and the page is open, 0 it closed | — |
 
 The menus of a kind-25 event: 0 none, 1 the camp menu, 2 the save and load screen, 3 a
 shop, 4 Jiminy's Journal, 5 one of the worlds' own screens (a reaction command or a talk
@@ -803,6 +815,23 @@ note; `\n` in a text is a new line. `texts.get("greeting")` gives the line (the 
 itself when no file has it), `texts.with("found", &[("item", name)])` puts `name` in
 place of `{item}`.
 
+#### `clock_now(out) -> i32` — 1.20
+The wall clock at this tick. Writes 12 bytes to `out`: an `i64`, the milliseconds since
+1970-01-01 00:00 UTC, then an `i32`, how many minutes the player's local time is ahead of
+UTC (behind when below 0). Returns 1 when the local offset is known and 0 when the game
+cannot tell it (the `i32` is 0 then, and the time is UTC alone). The game knows it on
+Windows; it reads it again every ten seconds, so a clock change or summer time's start is
+followed. Every call in a tick gives the same time; in `kh2_init` it is the time then.
+
+It is the player's PC's clock: it can be wrong, it can jump, and two players' clocks
+differ. Time what must be exact or the same in every game with ticks (`tick_count`), and
+use the clock for what the hour or the day is for: a mod that greets by the time of day,
+changes with the date, or says how long ago something happened across sessions.
+
+SDK: `clock::now() -> Clock { unix_ms, offset_minutes: Option<i32> }`, `.utc()` and
+`.local() -> Option<DateTime>` (`year`, `month`, `day`, `hour`, `minute`, `second`,
+`weekday` with 0 Sunday), and `clock::date_time(seconds)` for any time.
+
 ### Input (`input`)
 
 The keyboard, mouse buttons and the first controller, as they were at the start of this
@@ -844,13 +873,66 @@ y, 4 L2 (0..1), 5 R2 (0..1). No dead zone is applied. SDK: `input::axis(Axis::Le
 #### `bind(name_ptr, name_len, key, button) -> i32`
 A named action on a key (0 = none) and/or a pad button (−1 = none); returns its handle
 (0, 1, ...) or `-3` past 64. A key or button number out of range counts as none. The name
-is for the player (and later versions' rebinding); its first 40 characters are kept. v1 has
-no rebinding screen for it: a key the player can change is a `"key"` option on a settings
-page (1.3, `settings`).
+is for the player; its first 40 characters are kept.
 SDK: `Binding::new("Ride", Some(Key::J), Some(Button::L3))`.
+
+From 1.20 the player can change every binding. The game puts each one on a page named
+**Controls** among the mod's settings pages in the camp menu (the Abilities screen's
+list, where a mod's own pages are), as two rows: the action's name (about 14 characters
+of it fit on the row) and, under it, a row named "or". Each row holds one input, a key, a mouse button or a pad button, and
+starts as what `bind` was given (the key first, the button second; a binding given one
+of them has an empty second row). The player picks a row and presses the new input, as
+for a `"key"` option (Escape leaves the row as it was; a row cannot be emptied). What they chose is kept in the mod's settings file under the
+action's name, so it stays when the mod adds or reorders its actions, and it is what
+`binding_down` and `binding_pressed` read from then on. A page holds 16 actions; more go
+on "Controls 2", and so on. A mod needs neither the `settings` permission nor a line in
+`mod.json` for it. On a game older than 1.20 the binding is the key and button given.
 
 #### `binding_down(handle) -> i32`, `binding_pressed(handle) -> i32`
 Either of its inputs is held / went down this tick. SDK: `binding.down()`, `.pressed()`.
+
+#### `binding_inputs(handle, out) -> i32` — 1.20
+The binding's two inputs as the player has them now, to show the right key or button in
+a prompt. Writes two `i32` to `out`: each 0 for none, 1 to 93 a key or mouse button (the
+key numbers above), or 100 + a pad button's number. Returns 1, or `-1` for a handle that
+is not a binding. SDK: `binding.inputs() -> [Bound; 2]` (`Bound::None`, `Bound::Key(n)`,
+`Bound::Pad(n)`).
+
+#### `action_state(out) -> i32` — 1.20
+The game's own actions this tick, whichever device and bindings the player uses: the pad
+the game itself makes of the keyboard, the mouse and the controller through the player's
+own key and button choices (and their confirm/cancel layout). Read this, not keys, when
+the mod means "the player pressed Jump". Writes three `i32` masks to `out`: held, went
+down this tick, let go this tick. Returns 1.
+
+| Bit | Action | Bit | Action |
+| --- | --- | --- | --- |
+| 0x1 | Confirm in a menu, Attack in the field (one button) | 0x100 | Up (the command menu's cursor) |
+| 0x2 | Cancel in a menu, Jump in the field (one button) | 0x200 | Down |
+| 0x4 | Guard and the other Square abilities | 0x400 | Left |
+| 0x8 | The reaction command (Triangle's) | 0x800 | Right |
+| 0x10 | Lock-on (R1's) | 0x1000 | The camp menu (Start's) |
+| 0x20 | The shortcut menu (L1's) | 0x2000 | The first-person view (Select's) |
+| 0x40 | L2's | 0x4000 | L3's |
+| 0x80 | R2's | 0x8000 | R3's |
+
+The masks say what the player's devices give, whatever the game does with it: they are
+still read while a mod holds Sora (`control_lock`), blocks a button (`control_block`),
+or has its camp page open, and on every screen. Reading them takes nothing from the
+game. In a run of the game that nobody plays (its unattended test runs) they are all 0:
+those runs press nothing on a device.
+
+SDK: `input::actions() -> Actions { held, pressed, released }` with
+`.held(action::JUMP)`, `.pressed(..)`, `.released(..)`; the bits are `input::action::`
+`CONFIRM` (= `ATTACK`), `CANCEL` (= `JUMP`), `GUARD`, `REACTION`, `LOCK_ON`, `SHORTCUTS`,
+`L2`, `R2`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `PAUSE`, `VIEW`, `L3`, `R3`.
+
+#### `action_sticks(out) -> i32` — 1.20
+The move stick and the camera stick as the game reads them: four `f32` to `out`, move x
+and y, then camera x and y. Right is +x; forward (the move stick) and up (the camera
+stick) are +y. Each is −1 to 1 and 0 inside the game's own dead zone; the keyboard's
+move keys count as the move stick. Returns 1. Unlike `pad_axis`, this is the stick after
+the player's devices and bindings. SDK: `input::action_sticks() -> ([f32; 2], [f32; 2])`.
 
 #### `pad_count() -> i32` — 1.13
 How many controllers are connected. The `pad_` functions above read pad 0.
@@ -1558,6 +1640,36 @@ is not an open video of the mod's. A video ends with the mod.
 SDK: `video::Video::open(path, gain)`, `Video::open_game(name, gain)`, `.texture()`,
 `.state() -> video::State` (`Opening`, `Playing { width, height, ms }`,
 `Ended { width, height }`, `Failed`), `.close()`.
+
+#### A camp menu entry and a page of the mod's own — 1.20
+
+A mod can have a row of its own on the camp menu's first screen, after the game's own
+(Items, Abilities, ... Settings). When the player chooses it the game hands the screen to
+the mod: the camp menu stays up behind and takes no presses, the game stays paused as in
+any menu, and the mod draws its page each tick on layer 2 (`hud_layer`, over everything)
+and reads the player with `action_state` (which needs `input`). The page is the mod's
+whole design: its cursor, its rows, its sounds. It ends when the mod calls
+`camp_page_close`, when the camp menu is closed, or when the mod stops.
+
+#### `camp_entry(label_ptr, len, help_ptr, help_len) -> i32` — 1.20
+Puts the mod's entry in the camp menu, or changes its words: `label` is the row's text
+(up to 12 characters, what the row holds), `help` the one line shown at the bottom while
+the cursor is on it (up to 48). It holds until changed; an empty label takes the entry out. The camp menu reads
+the entries as it opens, so a change shows the next time it is opened. A mod has one
+entry. 0, or `-1` for a text too long or with a control character in it. Both are drawn
+in the game's menu font, which has letters, digits and common punctuation: a character it
+lacks is left out.
+
+#### `camp_page_state() -> i32`, `camp_page_close() -> i32` — 1.20
+`camp_page_state` is 1 while the mod's page is open (the player chose its entry and it
+has not closed), else 0: draw the page on the ticks it is 1. `camp_page_close` closes it:
+the camp menu takes the presses again, from the next tick, with its cursor still on the
+mod's entry. 0, or `-2` when the page is not open. Close it on Cancel
+(`action_state`'s bit 0x2), as every page of the game's does. Event 46 tells the mod
+when its page opens and closes.
+
+SDK: `hud::camp::entry(label, help)`, `hud::camp::remove()`, `hud::camp::page_open()`,
+`hud::camp::close()`, and `Event::CampPage { open }`.
 
 ### Sound (`sound`)
 
@@ -2930,6 +3042,7 @@ The slots, the seat, the shown enemies and the duel are one state for all mods: 
 | `other_show(slot, tick, ptr, len) -> i32` | another player's state (`player_state`'s bytes from his game), stamped with his game's tick (keep them rising): his Sora comes into the room if not there. 0, `-1` a bad slot or length (bytes that do not read are dropped) |
 | `other_hide(slot) -> i32` | his Sora leaves the room; 0 |
 | `other_pose(slot, ptr, count, flags) -> i32` | 1.10, sticky: his Sora is drawn in this pose (as `player_set_pose` takes one: `count` matrices of 16 f32, each bone in his root's space, for the body the other players wear on Sora's skeleton) instead of his motion, blended in and out over 8 frames; flags bit 0 puts his Keyblade away. `count` 0 gives him his motion back. A pose that does not hold every bone of the body shown is not drawn. 0, `-1` a bad slot or a number that is not finite, `-3` more than 1024 bones |
+| `other_body(slot, shown) -> i32` | 1.20, held until changed: with `shown` 0 the game does not draw his body and Keyblade. He is in the room as before (his place, his blows and the hits he takes, his gauge, `other_at`), so a mod can show him as another character: it draws one of the game's models by name (`model_show`, `model_play`) or a model of its own (`model_asset_show`) at `other_at`'s place and facing each tick, in the motion it picks from what his state says he is doing. `shown` 1 draws his Sora again. 0, `-1` a bad slot |
 | `other_at(slot, out) -> i32` | where the field shows his Sora, or the world map his ship: 7 floats (x, y, z, yaw, the height over his head, then x and y on the HUD canvas); 1 with a canvas point, 0 off the screen (the seven floats are still written, the canvas point as 0, 0), `-4` not shown, `-1` a bad slot |
 | `other_gauge(slot, out) -> i32` | where the field's party gauge showing him stands (other players fill the party gauges after the members, with Sora's face): 3 floats (x and y of the ring's centre on the HUD canvas, its radius); **0** when written (not 1), `-4` while no gauge shows him, `-1` a bad slot |
 | `ship_state(out) -> i32` | this game's Gummi ship on the world map: 4 floats (x, y, z, yaw); **0** when written (not 1), `-2` off the map |
@@ -3214,8 +3327,11 @@ two ask for the same thing:
 | `effect_start`, `effect_start_on` and the changes (1.19) | Each mod has its own files, effects and handles; a mod cannot change another's |
 | `video_open` (1.19) | Each mod has its own two videos; their sounds mix |
 | `music_stream` (1.19) | As `music_play`: each mod has its own music voice, and they mix |
+| `camp_entry` (1.20) | Each mod has its own entry; the camp menu shows the entries of the first **four** mods that have one, in the mods' order, and the rest are not shown. One page is open at a time, and only its mod is told (event 46) |
+| `bind`'s Controls page (1.20) | Each mod's own page, in its own settings file. Two mods (or a mod and the game) can be given the same key: both read it |
+| `action_state`, `action_sticks`, `clock_now` (1.20) | Reads: every mod gets the same |
 | `session`: `travel`, `travel_world_map`, `title_continue`, `debug_menu_allow` | One state for all mods; the last call wins. The debug menu's lock is cleared when the mod that last set it stops |
-| `players` and its duels: the slots (`other_show`, `other_ship`, `other_pose`), `enemies_show`, `players_seat`, `duel_set`, `duel_speed`, `duel_take`, `duel_refill`, `duel_effect` | One state for all mods; the last call wins, and every mod reads the same (`other_at`, `duel_hits`, `duel_tally`). It is cleared when the mod that last changed it stops, or when no running mod with the `players` permission is left |
+| `players` and its duels: the slots (`other_show`, `other_ship`, `other_pose`, and `other_body` from 1.20), `enemies_show`, `players_seat`, `duel_set`, `duel_speed`, `duel_take`, `duel_refill`, `duel_effect` | One state for all mods; the last call wins, and every mod reads the same (`other_at`, `duel_hits`, `duel_tally`). It is cleared when the mod that last changed it stops, or when no running mod with the `players` permission is left |
 
 A mod that stops (a trap, an overrun, a reload) gives back everything of its own at the
 next tick: its locks, hidden parts, camera, pose, row and draws go.
@@ -3310,6 +3426,8 @@ Counts, each for one mod unless said:
 | `video_open`, `video_open_game` (1.19) | 2 videos a mod; a file of 64 MiB; a game movie's name 32 bytes | `-3`; `-5`; `-1` |
 | `music_stream` (1.19) | a file of 64 MiB; a fade of 600 ticks | `-5`; `-1` |
 | `model_asset_clip` (1.19) | clips 0 to 255 | `-1` |
+| `camp_entry` (1.20) | one entry a mod; a label of 12 characters, a help line of 48; four mods' entries shown | `-1`; the rest are not shown |
+| `bind`'s Controls pages (1.20) | 16 actions a page: the 64 bindings make at most four pages, beside the mod's own 8 settings pages | (`bind` gives `-3` past 64) |
 | One of the mod's own files (`assets/`, 1.13) | 64 MiB, and no more than the mod's memory limit; a path of 260 bytes | `asset_read` returns `-3`; `-1` |
 | A picture file (`texture_load`, `texture_asset`, 1.13) | 16 MiB and 2048 a side | `-3` (`-1` from `texture_load` for a `len` over 16 MiB) |
 | One cache or needs call | 64 MiB | `-1` |
@@ -3329,7 +3447,8 @@ version (the marks on this page say what has come so far):
   see Several mods at once.)
 - **Other programs, files and the clock.** No program is run, no file is read or written
   outside the mod's cache, the files chosen for its `needs` and its own `assets/` folder
-  (read only, 1.13), and there is no wall clock (time is ticks).
+  (read only, 1.13). (The wall clock came with 1.20, `clock_now`; there is no timer or
+  alarm: a mod counts ticks.)
 - **Sora made to act.** A mod poses him (`player_set_pose`, with the game's own motions
   from `model_motion_bones`, 1.12), moves him and sets his HP and MP, but cannot start one
   of the game's own actions: an attack with its hit windows, a spell, an item, a Drive
@@ -3344,15 +3463,17 @@ version (the marks on this page say what has come so far):
 - **More of the HUD.** Clip rectangles do not nest (one at a time, `hud_clip`, 1.14); the
   game's font and icons are drawn in the field only; the command menu's own pictures have
   no numbers a mod can name.
-- **More of the input.** `bind` has no rebinding screen; a key option on a settings page
-  (1.3) is the key a player can change.
+- **More of the input.** (Before 1.20 `bind` had no rebinding screen; from 1.20 it has
+  the Controls page.) The game's own bindings cannot be read or changed by a mod:
+  `action_state` says what was pressed, not which key it was on.
 - **More of the sound.** Formats other than .wav and .ogg (a mod decodes those itself and
   hands `sound_create` or `stream_push` the samples); the game's music cannot be read
   (it can be held and replaced, 1.14).
 - **More of the game's state.** Setting a Drive form's level or the summons' level, a
   party member's level, placing or removing the room's people and chests.
-- **Menus and saves.** No menu or camp page of the mod's own beyond its settings pages
-  (`settings`) and its command in the Party row (`deck_party`, 1.10); save files
+- **Menus and saves.** Before 1.20, no menu or camp page of the mod's own beyond its
+  settings pages (`settings`) and its command in the Party row (`deck_party`, 1.10);
+  from 1.20 a mod has one entry in the camp menu with a page it draws (`camp_entry`). Save files
   themselves are out of reach (the progress in them is `save`).
 - **A free-text option on a settings page.** Every setting is a whole number from the
   file it is kept in to the camp page that changes it, the camp menu has no screen to type
@@ -3432,6 +3553,18 @@ version (the marks on this page say what has come so far):
   the screens outside the field. Streamed music is Ogg Vorbis only (no MP3, no loop
   points inside the file: it loops whole). A mod cannot move or hide single pieces of
   the game's HUD beyond `hud_hide`'s parts; `hud_part_rect` only says where they are.
+- **More of 1.20.** A mod's camp page is drawn by the mod: the game gives it none of the
+  camp menu's own windows, cursor or sounds as pieces to draw with, and a mod cannot add
+  rows to the game's own pages (Items, Status, Config) or a second entry. The entry is on
+  the camp menu only: not the title's (that is `title_entry`), the save screen's or a
+  shop's. `action_state` has the pad's sixteen buttons as the game means them; it does
+  not say which of the game's menus would take a press, and has no "any key". The clock
+  has no time zone name and no summer-time rule, only the offset now. **Another player
+  as another character** is `other_body` and the mod's own drawing: the game has no
+  playable kit (motions for every action, hit shapes, effects) for anyone but Sora and
+  his forms, so it cannot swap the character itself; his blows, the shapes that hit him
+  and his sounds stay Sora's whatever is drawn. A mod written in another language than
+  Rust gets declarations only (`modding/c/kh2mod.h`): no wrappers, no checks.
 - **Off the field.** Models, meshes and control work in the field only, and nothing of a
   mod is drawn or played in cutscenes, the ending, the Gummi Ship and the launcher (the
   title screen and the world map draw a mod's HUD and play its sound).
@@ -4586,6 +4719,77 @@ sound::music::stream("music/theme.ogg", 1.0, 60, true)?;
 sound::music::hold_game(true, 60)?;              // the field's own music waits
 ```
 
+### The player pressed Jump, on any device (`input`, `"api": "1.20"`)
+
+```rust
+use kh2mod::input::action;
+
+// in tick: the game's own actions, through the player's own bindings
+let a = input::actions();
+if a.pressed(action::JUMP) {
+    self.jumps += 1;
+}
+let (walk, _camera) = input::action_sticks(); // -1..1, forward is +y
+```
+
+A key of the mod's own that the player can change is still a binding; the game lists it
+on the mod's Controls page, and the prompt can name what the player chose:
+
+```rust
+// in init
+let ride = Binding::new("Ride", Some(Key::J), Some(Button::L3)).ok_or("no binding left")?;
+// in tick
+if ride.pressed() { /* ... */ }
+let [first, _second] = ride.inputs(); // Bound::Key(n), Bound::Pad(n) or Bound::None
+```
+
+### A page of your own in the camp menu (`hud`, `input`, `"api": "1.20"`)
+
+```rust
+// in init: the row and its help line (12 and 48 characters at most)
+hud::camp::entry("Arena", "Choose the next round.").map_err(|e| format!("{e:?}"))?;
+
+// in tick
+if hud::camp::page_open() {
+    let a = input::actions();
+    if a.pressed(action::DOWN) { self.row = (self.row + 1) % 3; }
+    if a.pressed(action::UP) { self.row = (self.row + 2) % 3; }
+    let _ = hud::layer(hud::Layer::Top);         // over the camp menu
+    hud::rect(340., 180., 600., 360., Color(12, 20, 60, 235));
+    for (i, name) in ["Easy", "Normal", "Hard"].iter().enumerate() {
+        let colour = if i == self.row { Color::WHITE } else { Color(160, 160, 160, 255) };
+        hud::text(380., 220. + 40. * i as f32, 24., colour, name);
+    }
+    if a.pressed(action::CONFIRM) { self.round = self.row; }
+    if a.pressed(action::CANCEL) || a.pressed(action::CONFIRM) {
+        let _ = hud::camp::close();              // the camp menu takes over again
+    }
+}
+```
+
+### The hour on the player's clock (no permission, `"api": "1.20"`)
+
+```rust
+let now = clock::now();
+let t = now.local().unwrap_or(now.utc());        // local time where the game knows it
+let greeting = if t.hour < 12 { "Good morning" } else { "Good evening" };
+```
+
+### Another player as another character (`players`, `models`, `"api": "1.20"`)
+
+```rust
+// The game stops drawing his Sora; he is still there (his place, his hits).
+players::body(1, false)?;
+// in tick: draw the character you want where he stands, in a motion you pick
+if let Some(shown) = players::at(1) {
+    let (s, c) = shown.yaw.sin_cos();
+    let [x, y, z] = shown.position;
+    // Column-major: turned by his yaw, standing at his place.
+    let matrix = [c, 0., -s, 0., 0., 1., 0., 0., s, 0., c, 0., x, y, z, 1.];
+    let _ = model::play("P_EX020", &matrix, 0, self.ticks as f32, model::LOOP);
+}
+```
+
 ### Who stands beside Sora (`party`)
 
 Needs `"api": "1.4"` or later. With `party::manage(true)` the game stops changing the
@@ -4939,6 +5143,8 @@ for WebAssembly (clang) to build at all.
 | License / Source | As written in `mod.json` (shown for players; never checked). |
 | It may ... | The `permissions` you listed, in words. |
 | Limits: ... | Shown only when you raised them. |
+| Needs other mods: "..." | The mods your `dependencies` name, each by its own name when it is installed. |
+| Needs "...", which is not installed / is turned off; Needs "..." 1.2 or later; 1.0 is installed (orange) | A mod your `dependencies` name is missing, off or older than asked for. Your mod still loads. |
 | Needs ...: `<file name>` | A `needs` file that was found or chosen. |
 | Needs ...: the game asks for it when it starts | A `needs` file not found by its `"find"` and not asked for yet: the launcher asks at the next start (Locate or Skip). |
 | Needs ...: skipped | The player skipped it when asked (the launcher's Settings changes it: hold Shift as the game starts). |
@@ -5014,7 +5220,7 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ### The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13 to 1.19, listens for every event that came
+every function that came with host API 1.13 to 1.20, listens for every event that came
 with them, and reads a picture, two sounds, a text, a model, a font, two language
 files, an animated model, a music file and a video from its own `assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
@@ -5120,8 +5326,17 @@ party member's that the room has loaded; and changes its music to the streamed f
 Look for the box under the gauge, the two videos, the marks and the fire; the lines in
 the log say what the game answered.
 
+The 1.20 checks are mostly for the player's hands. At the start the tour reads the
+clock, its own binding and the answers for another player's body, and puts its entry,
+**API Tour**, in the camp menu. Its F8 is on a **Controls** page in the camp menu's
+Abilities list: change it there and the tour hides on the new key. Press any of the
+game's buttons and the `action_state` line shows the bits. Open the camp menu and choose
+API Tour: its page opens over the menu, counts its ticks and shows the move stick, and
+Cancel (or a second and a half, for a run nobody plays) closes it; the lines for
+`camp_page_state`, `camp_page_close` and event 46 pass then.
+
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13 to 1.19 functions and of `assets/`.
+1.13 to 1.20 functions and of `assets/`.
 
 ### Scripted runs (for the game's own developers)
 
@@ -5145,6 +5360,12 @@ another world starts the field again, and an unattended run stops there unless
 options, split on `|`, with `{n}` counting the rooms started
 (`--autoplay|C:\runs\next{n}|--frames|600|--log|C:\runs\next{n}.jsonl`). Each run needs a
 capture folder and a log file that do not exist yet.
+
+`KH2RW_TOUR_CAMP_KEYS` gives an `--autoplay` run its own camp menu presses in place of the
+built-in ones: `tick:bits` pairs split by commas, the bits in hex (2 Start, which opens
+and closes the menu; 10 up, 20 down, 4 decide, 8 cancel). `700:2,760:10,800:4` opens the
+camp menu, goes up to its last row (a mod's entry, when one mod has one) and chooses it:
+the way the API tour's camp page was checked.
 
 ---
 
@@ -5348,12 +5569,12 @@ which can also be written by hand.
 
 | Group | Functions |
 | --- | --- |
-| (always, "core") | `api_version`, `log`, `tick_count`, `field_state`, `screen` (1.3), `event_next`, `random_seed`, `tick_budget`, and the game's item names: `item_name`, `item_find`, `item_kind` (1.3); `api_minor`, `game_version` and the mod's own files under `assets/`, read only (1.13) |
-| `input` | keys, mouse buttons, motion, pointer and wheel, pad buttons and sticks, named bindings; `title_release` (1.5); each gamepad on its own, rumble and typed text (1.13); the fingers on a touch screen (1.14) |
+| (always, "core") | `api_version`, `log`, `tick_count`, `field_state`, `screen` (1.3), `event_next`, `random_seed`, `tick_budget`, and the game's item names: `item_name`, `item_find`, `item_kind` (1.3); `api_minor`, `game_version` and the mod's own files under `assets/`, read only (1.13); the wall clock (`clock_now`, 1.20) |
+| `input` | keys, mouse buttons, motion, pointer and wheel, pad buttons and sticks, named bindings; `title_release` (1.5); each gamepad on its own, rumble and typed text (1.13); the fingers on a touch screen (1.14); the game's own actions and sticks through the player's bindings, and a binding's inputs as the player changed them on its Controls page (1.20) |
 | `player` | read Sora's position, facing, speed, HP, MP, action, bones, level, the Keyblade in his hand |
 | `control` | lock Sora's control, block game buttons, hide his weapon, set his position, facing and bone pose, set HP and MP; the mod's own command in the deck's Party row (`deck_party`, 1.10) |
 | `camera` | read and override the camera; shake it (1.19) |
-| `hud` | textures, textured quads and triangles, text, hiding the game's HUD; a text's size before it is drawn, and a texture of a picture file (1.13); the mod's own fonts, the game's font and icons, a clip rectangle (1.14); layers under the game's HUD and over its menus, a clip stack, a cover over the screen, the mod's HUD on cutscenes, the ending and the Gummi Ship, where the game's HUD parts are, marks on the navigation map, and video on a texture (1.19) |
+| `hud` | textures, textured quads and triangles, text, hiding the game's HUD; a text's size before it is drawn, and a texture of a picture file (1.13); the mod's own fonts, the game's font and icons, a clip rectangle (1.14); layers under the game's HUD and over its menus, a clip stack, a cover over the screen, the mod's HUD on cutscenes, the ending and the Gummi Ship, where the game's HUD parts are, marks on the navigation map, and video on a texture (1.19); an entry in the camp menu with a page the mod draws (1.20) |
 | `sound` | sound clips, sound files (1.3), a streamed output, the game's own sounds by name (1.3) and by id, and Sora's voice lines (1.12); a clip played at a place in the room (1.13); music of its own or the game's in place of the field's, a playing sound moved or following Sora, an enemy or a party member (1.14); the player's volumes, whether a voice still sounds, the party's voice lines, and music streamed from a file (1.19) |
 | `world` | the area's id and name, its collision triangles and ray casts; a world's number by its name (`world_find`, 1.8); the room's people, chests and prizes, read only (1.14); the room's mission and the shops (1.17); its exits, fog and light table (1.18) |
 | `enemies` | the room's enemies: position, HP, name; each one's motion and state, and the lock-on target (1.13); the names of its script's acts (1.18) |
@@ -5367,7 +5588,7 @@ which can also be written by hand.
 | `party` | read the party beside Sora and decide who stands in the field (1.4); read a member's Strength, Magic and Defense, set its HP and MP (1.14) |
 | `net` | UDP packets to and from games on the player's own network only; never the internet (1.6). The Mods screen warns about it |
 | `session` | start from the title, travel to an area or the world map, lock the debug menu, read the entrance the field came in by (1.6, 1.7) |
-| `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7), and duel them (1.9); one version number for the bytes games exchange (`players_version`, 1.14) |
+| `players` | show other players' Soras in the room and their Gummi ships on the world map (1.7), and duel them (1.9); one version number for the bytes games exchange (`players_version`, 1.14); another player's body left undrawn for the mod's own (`other_body`, 1.20) |
 | `room` | change the room Sora is in for the visit: solid boxes of the mod's own, exits shut, people and chests hidden, the fog, the tint and the light on the characters (1.18) |
 
 The Mods screen shows each listed group in words ("It may read the keyboard and
@@ -5487,7 +5708,8 @@ tick's list.
 
 #### Several code mods at once
 
-Mods tick in the Mods screen's order.
+Mods start and tick in the Mods screen's order: by file name, with each mod after the mods
+it needs (`dependencies` in `mod.json`; see [mods.md](../mods.md#mods-that-need-other-mods)).
 
 - **Add up:** control locks, blocked buttons, hidden HUD parts, the hidden weapon and the
   held mouse (on if any mod asks), attack volumes, shown models and meshes, HUD draws
@@ -5570,7 +5792,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/`, `assets/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.19** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.20** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -5616,7 +5838,10 @@ Version 1 is `name`, `author`, `version`, `description`, `logo`, `enabled_by_def
 code mod keys (`code`, `api`, `license`, `source`, `permissions`, `needs`, `limits`,
 `settings`, `title_entry`), the
 `files/` layout (`files/<game path>`, `files/remastered/<game path>/<picture>`), the
-`create/` recipes (`attacks`, `magic`, `items`, `text`, `enemies`, `characters`, tables)
+`create/` recipes (`attacks`, `magic`, `items`, `text`, `enemies`, `characters`, tables;
+and, added to format 1 with host API 1.20's game, `synthesis`, `puzzles`, `journal`,
+`gummi` and `scripts`, see [recipes.md](recipes.md): an older game leaves those folders
+alone, so their changes do not happen there)
 and the `assets/` folder (`assets/images`, `assets/sounds`, `assets/models`,
 `assets/fonts`, `assets/data`).
 
@@ -5632,15 +5857,16 @@ needs a newer game: it asks for `"api": "1.14"`.
 #### Keys the game keeps but does not use
 
 Mythril Studio writes five keys for its Share page (`STUDIO_KEYS` in
-`source/data/src/mod_format.rs`). The game reads none of them: it shows nothing of them
-on the Mods screen, checks nothing and fetches nothing. They are for the Studio and for
-mod sites, and the Studio keeps them when it saves.
+`source/data/src/mod_format.rs`). The game reads one of them, `dependencies` (from host
+API 1.20's game on); of the other four it shows nothing on the Mods screen and checks
+nothing. It fetches nothing for any of them. They are for the Studio and for mod sites,
+and the Studio keeps them when it saves.
 
 | Key | What it holds | What the game does with it |
 | --- | --- | --- |
 | `screenshots` | Pictures inside the mod, by path | Nothing. The Mods screen shows only `logo`. |
 | `tags` | Words a mod site sorts by | Nothing. |
-| `dependencies` | Other mods this one needs, by name | Nothing: the game does not check that they are there or on, and fetches none. (An OpenKH mod's own `dependencies` in `mod.yml` are listed on the Mods screen, and not fetched.) |
+| `dependencies` | Other mods this one needs: each a name as text, or `{"id": ..., "version": ...}` with the lowest version that will do | The mod is put after the mods it needs in the mods' order (its code starts after theirs, and its files and edits stand over theirs), and the Mods screen lists them and says which is not installed, is turned off or is older than asked for. Nothing is fetched and no mod is turned on or off for it: a mod whose needs are not met loads as before. A name is the other mod's file or folder name, with or without `.kh2mod`, or the name its own `mod.json` gives it; capitals do not count. An entry that is neither form is left out with a warning. It is an optional key of format 1: a game from before it ignores it. See [mods.md](../mods.md#mods-that-need-other-mods). |
 | `visibility` | `public` or `private`, for a mod site | Nothing: a private mod in the mods folder loads like any other. |
 | `changelog` | Change notes, newest first (`version`, `note`) | Nothing. The Mods screen shows only `version`. |
 
@@ -5743,7 +5969,13 @@ models a mod shows and the clips inside its glTF models (`model_shadows`,
 `model_asset_clip_count`, `model_asset_clip_ticks`, `model_asset_clip`), and effects
 started from the game's effect files or the mod's own (`effect_file`, `effect_asset`,
 `effect_file_state`, `effect_element`, `effect_start`, `effect_start_on`, `effect_move`,
-`effect_face`, `effect_scale`, `effect_colour`, `effect_stop`, `effect_alive`)).
+`effect_face`, `effect_scale`, `effect_colour`, `effect_stop`, `effect_alive`);
+1.20 added the game's own actions whatever the device and bindings (`action_state`,
+`action_sticks`), the wall clock (`clock_now`), a Controls page in the camp menu for
+every `bind` with the inputs the player chose (`binding_inputs`), an entry of the mod's
+own in the camp menu with a page it draws (`camp_entry`, `camp_page_state`,
+`camp_page_close`, and event 46), and another player's body left for the mod to draw
+(`other_body`)).
 A mod says the version it was
 made for in `mod.json`:
 
@@ -5756,7 +5988,7 @@ made for in `mod.json`:
 [API reference](api-reference.md) marks each function, event and `mod.json` key added
 after 1.0 with its version, and `kh2mod::API` is the newest the SDK knows. `1` is right
 only for a mod that uses nothing newer than 1.0 (the template and the `hud-counter` and `stamina`
-examples are such mods; `api-tour` says `"1.19"`). Naming too low a version does not stop a mod on this game, since the game runs
+examples are such mods; `api-tour` says `"1.20"`). Naming too low a version does not stop a mod on this game, since the game runs
 any mod whose functions it has, but:
 
 - `mod_compat_check` (below) warns, naming each function newer than the `"api"` written;
@@ -5781,7 +6013,7 @@ not run, and the Mods screen says why:
 
 - a function it uses that the game lacks (below).
 - made for a newer major version: *"This mod needs a newer Kingdom Hearts II
-  Re:Written: it was made for host API 2.0, and this build has 1.19. Update the game."*
+  Re:Written: it was made for host API 2.0, and this build has 1.20. Update the game."*
   (the last number is the game's own)
 - made for an older major version: the mod must be rebuilt with the newer SDK.
 
@@ -5791,7 +6023,7 @@ warning, as other unknown keys are.
 Before a module is started, every import is checked:
 
 - a function the game does not have is named: *"It uses the host function
-  "some_new_function" (and 2 more: ...), which this game's host API 1.19 does not have.
+  "some_new_function" (and 2 more: ...), which this game's host API 1.20 does not have.
   The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the
   name is misspelt."* This is never a WebAssembly link error.
 - a function imported with other arguments or results than the game's is named, with both
@@ -5848,7 +6080,7 @@ mod. Only a `mod.yml` that cannot be read at all, or a mod for another game, is 
 | a method the patcher does not know | applied as `copy`, as OpenKH does |
 | `platform: ps2` assets, assets for another `game` | skipped, as OpenKH skips them on PC |
 | `collectionOptional` assets | off (collection options are not offered) |
-| `dependencies` | listed on the Mods screen; not fetched |
+| `dependencies` | looked for in the mods folder by the last part of the repository's name (`author/repo`: a file or folder named `repo`, `repo-main` or `repo-master`); the mod is put after one that is found, and the Mods screen says when it is turned off or was not found; not fetched |
 | Japanese and Turkish message text | refused when its file is read (an install without Japanese never reads it) |
 | `bbsarc`, `kh1ardresource` (other games' methods) | left out, with a note |
 | `raw/` files | left out, with a note |
@@ -5906,6 +6138,498 @@ bytes written by `modding/samples/make_wasm.py` (their text form is in its comme
   order events arrive in a tick) may act differently after the game's simulation is made
   closer to the original.
 - **Mods that rely on a bug** of the rewrite stop working when the bug is fixed.
+
+---
+
+# Code mods in C and other languages
+
+<!-- docs/modding/other-languages.md -->
+
+## Code mods in C and other languages
+
+A code mod is a WebAssembly module. The game does not care what language made it: it
+looks at what the module imports and exports, and nothing else. This page says what a
+module has to be, gives a C header for the whole host API, and builds a small mod in C.
+
+**The Rust SDK is still the supported, safe way to write a code mod**
+([tutorial.md](tutorial.md)). It checks arguments, owns the buffers and turns the game's
+blocks of bytes into types. The C header is raw: declarations and a few constants, no
+wrappers and no checks. Use it when you want another language enough to do that work
+yourself. The [terms](MOD-TERMS.md) are the same in every language: open source, always
+free, no game files.
+
+### What a module has to be (the ABI)
+
+| Thing | Rule |
+| --- | --- |
+| Target | 32-bit WebAssembly with nothing under it: `wasm32-unknown-unknown` (Zig calls it `wasm32-freestanding`). No WASI, no Emscripten, no threads. |
+| Imports | Functions of module `kh2` only, by the names and types of [api-reference.md](api-reference.md). A module that imports anything else (`env`, `wasi_snapshot_preview1`, ...) is not run. Only the functions a module really calls should be imported: each one's group must be in `mod.json` `"permissions"`. |
+| Types | `i32`, `i64` and `f32` only. A pointer is an `i32`, a boolean an `i32` 0 or 1, a colour an `i32` holding `0xRRGGBBAA`. A function imported with other types than the game's is refused, with its name. |
+| Memory | The module's own linear memory, exported as `memory`. One memory of its own, not imported. It may grow up to `limits.memory_mb` (256 MiB unless `mod.json` asks for more). |
+| Pointers | Offsets into that memory. A pointer and length that reach outside it **trap**: the mod is turned off for the session. |
+| Byte order | Little-endian, as WebAssembly's memory is. The blocks the reference lays out by offset (`event_next`'s 32 bytes, `enemy_get`'s, ...) are read and written that way. |
+| Text in | UTF-8 bytes as a pointer and a length. No 0 at the end is needed or looked for. |
+| Text and lists out | The mod gives a buffer and its size (`out`, `cap`). The function writes no more than `cap` and returns the full length, so a result above `cap` means "call again with a bigger buffer". |
+| Fixed blocks out | The mod gives a pointer to room for the whole block (3 `f32` for a position, 16 for a matrix, 32 bytes for an event, as the reference says for each function). |
+| Who allocates | Always the mod. The game never allocates in the mod's memory and calls no allocator of the mod's; it only reads and writes where the mod points. |
+| Return codes | 0, a count or an id on success. `-1` bad argument, `-2` not available now, `-3` past a limit, `-4` not there, `-5` input/output failed. The reference's [Return values](api-reference.md#return-values) says which reads give 1 and which 0. |
+
+What the module exports, each by exactly this name:
+
+| Export | Type | |
+| --- | --- | --- |
+| `memory` | memory | Required. |
+| `kh2_tick` | `() -> ()` | Required. Called 60 times a second. |
+| `kh2_init` | `() -> i32` | Optional. Once before the first tick. Return 0 to run. |
+| `kh2_stop` | `() -> ()` | Optional. When the game closes or reads the mods again. |
+| `kh2_api` | `() -> i32` | Optional. The host API the module was built for, `major << 16 \| minor` (1.19 is `0x10013`). |
+
+When each is called, and the time each has, is in
+[What the mod exports](api-reference.md#what-the-mod-exports). The game calls nothing
+else. If the module has a WebAssembly start function it runs as the game loads the
+module, before `kh2_api` and `kh2_init` and inside `kh2_init`'s time; anything else a
+language needs run first has to be called from `kh2_init`. An optional export with the
+wrong type is treated as missing: a `kh2_init` that returns nothing is never called.
+
+A module is never entered twice at once: an export is not called while another is
+running, so a mod's state can be plain globals.
+
+### The C header
+
+[`modding/c/kh2mod.h`](../../modding/c/kh2mod.h) declares every host function for C and
+C++, grouped as the SDK's `sys.rs` groups them. It needs clang (the import and export
+attributes are clang's) and nothing but `<stdint.h>`.
+
+- A function `name` of the reference is `kh2_name` in C, because C's own library
+  already has a `log` and a `bind`. The name the game sees is the plain one.
+- `KH2_API_MAJOR`, `KH2_API_MINOR` and `KH2_API_PACKED` (what `kh2_api` returns).
+- `KH2_ERR_ARG`, `KH2_ERR_NONE`, `KH2_ERR_LIMIT`, `KH2_ERR_MISSING`, `KH2_ERR_IO`: the
+  return codes -1 to -5.
+- `KH2_EXPORT(name)`: put it before a function the game calls.
+- A `/* 1.N */` above a function is the host API it came in, carried over from
+  `sys.rs`. The reference marks every function added after 1.0 and is what to go by for
+  `mod.json`'s `"api"`.
+
+The header is written by a script from `modding/sdk/src/sys.rs`, so it has what the Rust
+SDK has. Do not edit it. After `sys.rs` changes:
+
+```powershell
+python tools/modding_c_header.py            # writes modding/c/kh2mod.h
+python tools/modding_c_header.py --check    # exit 1 when the header is out of date
+```
+
+The script stops with the file and line when `sys.rs` has something it does not
+understand, and writes nothing.
+
+### Build the C example
+
+[`modding/examples/c-hello`](../../modding/examples/c-hello) logs a line when it starts
+and draws one line of text each tick: `hello.c`, `mod.json` and `build.ps1`.
+
+You need clang with the WebAssembly target and its linker `wasm-ld` (LLVM's own releases
+have both). No C library is used.
+
+```powershell
+cd modding\examples\c-hello
+.\build.ps1                                  # out\c-hello\ and out\c-hello.kh2mod
+.\build.ps1 -Install "<game mods folder>"    # also copies it there as a folder mod
+```
+
+The build is one command, the same on Linux and macOS:
+
+```
+clang --target=wasm32-unknown-unknown -O2 -nostdlib -I ../../c -Wl,--no-entry -o mod.wasm hello.c
+```
+
+| Part | Why |
+| --- | --- |
+| `--target=wasm32-unknown-unknown` | WebAssembly with no system under it. |
+| `-nostdlib` | No C library and no start files: this target has none. |
+| `-Wl,--no-entry` | A mod has no `main`; the game calls its exports. |
+| `KH2_EXPORT(kh2_tick)` in the source | What exports each function the game calls. The linker exports the memory as `memory` by itself. |
+
+Do not pass `--allow-undefined`. With it a function the linker cannot find becomes an
+import from `env`, and the game refuses the module. Without it the linker names the
+function, which is what you want to know.
+
+A mod is a folder (or a `.kh2mod`, which is that folder as a ZIP) holding `mod.json` and
+the module under the name `mod.json`'s `"code"` gives, here `mod.wasm`, with `logo.png`
+and the `assets\`, `files\` and `create\` folders when the mod has them. `pack.ps1`
+builds with cargo, so it cannot build a C mod; `build.ps1` lays the same folder out
+itself. Test it as any code mod ([testing.md](testing.md)): Shift+R in the game reads the
+mods again, and the Mods screen says whether it runs.
+
+To look at a built module:
+
+```powershell
+python tools/modding_c_header.py --wasm modding\examples\c-hello\out\c-hello\mod.wasm
+```
+
+lists its imports and exports, and says what the game would refuse: an import that is
+not a host function, one with other types than the header's, a missing `memory` or
+`kh2_tick`. `build.ps1` runs it when Python is there. The game's own check of a whole mod
+is `mod_compat_check` ([compatibility.md](compatibility.md)).
+
+#### With no C library
+
+- There is no `malloc`, `printf`, `strlen` or `memcpy`. Keep state in statics and fixed
+  arrays, or write the few functions you need. A compiler may itself call `memcpy` or
+  `memset` for a large copy or a cleared array; the linker then asks for it, and you
+  supply it.
+- Text for the game is bytes and a count. `hello.c` has a macro that turns a literal
+  into both arguments; a `char *` has to be cast to `const uint8_t *`.
+- The stack is small by default (the linker's choice, 64 KiB with `wasm-ld`); ask the
+  linker for more before putting big arrays on it.
+- For more memory than the module starts with, grow it (`memory.grow`; clang has
+  `__builtin_wasm_memory_grow`) and manage it yourself, under `limits.memory_mb`.
+- A crash has no message of its own. A trap turns the mod off and the game's log says
+  where; log what you need with `kh2_log` before it.
+
+### Other languages
+
+Nothing in this section has been built and run with the game. It is what the rules above
+ask of each language; check a first build with `--wasm` as above.
+
+**C++.** The header has `extern "C"` guards. `KH2_EXPORT` gives a function its export
+name whatever its C++ name is. Build as for C, without exceptions and run-time type
+information (`-fno-exceptions -fno-rtti`), and without the C++ standard library: it
+needs a C library and a system, and a module that imports either is not run. The game
+runs no constructors for you beyond the module's start function, so see what your
+toolchain does with global objects before relying on them.
+
+**Zig.** Target `wasm32-freestanding`. Declare what you use as imports from `kh2` (Zig's
+`extern "kh2" fn`), with the reference's types: `i32`, `i64`, `f32`, and a pointer for
+each pointer. Export `kh2_tick` and the others with `export fn`. Build a module with no
+entry point that keeps those exports; the flags for that have changed between Zig
+versions, so look them up for yours. Zig slices are a pointer and a length already,
+which is what the game takes for text.
+
+**AssemblyScript.** Declare imports with `@external("kh2", "name")` and export the four
+functions by name. Three things follow from the rules above. Its strings are UTF-16:
+encode to UTF-8 and pass the bytes' pointer and length. It imports `env.abort` unless
+told otherwise, and the game refuses that import, so replace `abort`. And pass pointers
+into the module's memory that stay valid for the call (a managed object can move or be
+freed; the game only reads and writes during the call).
+
+**Anything else** that can produce a `wasm32` module with no system imports works the
+same way: import from `kh2`, export `memory` and `kh2_tick`. A language whose runtime
+insists on WASI, on JavaScript glue or on threads does not fit.
+
+Whatever the language, `mod.json` is the same: `"code"`, `"api"`, `"permissions"`,
+`"license"` and `"source"` ([compatibility.md](compatibility.md), and
+[mod.schema.json](mod.schema.json)).
+
+---
+
+# Data mod recipes for the game's tables
+
+<!-- docs/modding/recipes.md -->
+
+## Recipes you can write by hand: synthesis, puzzle pieces, the Journal, Gummi parts and scripts
+
+A mod's `create` folder holds **recipes**: small JSON files that say what to change. The
+game reads them when it loads the mod and makes the change to its own tables as it reads
+them from your installed copy. A recipe never holds a game file, and nothing on disk is
+changed: turn the mod Off and the game is as it was.
+
+Most recipe kinds (`create/attacks`, `magic`, `items`, `text`, `enemies`, `characters`,
+`drives`, `limits`, `summons`, `feel`, `progression`, `maps`, `worlds`, `missions`,
+`cutscenes`) are written by Mythril Studio, and its `docs/creator-kit.md` describes them.
+The five kinds on this page are small enough to write in a text editor:
+
+| Folder | What it changes |
+| --- | --- |
+| [`create/synthesis/`](#synthesis-createsynthesis) | The Moogle shop's recipes, collection lists and levels |
+| [`create/puzzles/`](#puzzle-pieces-createpuzzles) | Where the Journal's puzzle pieces lie |
+| [`create/journal/`](#the-journal-createjournal) | Rows of the Journal's tables: reports, characters, story, album, ... |
+| [`create/gummi/`](#gummi-parts-creategummi) | Gummi blocks' cost and their parts' numbers |
+| [`create/scripts/`](#scripts-createscripts) | The AI script of an enemy or another object |
+
+### How a recipe is read
+
+- A recipe is one `.json` file in its kind's folder: `create/synthesis/cheap-key.json`.
+  The file's name is yours to choose. Files are read in name order.
+- `"name"` is optional: it names the recipe in the game's messages.
+- The four table kinds share one shape: `"table"` picks the table and `"rows"` is a list
+  of rows. A row first says **which row** (its id, or `"row"`: its place in the table,
+  counting from 0) and then the numbers to change. **Every number you leave out stays as
+  the game has it.**
+- Numbers are plain whole numbers (`12`, not `"12"` or `0x0c`); the tables below give the
+  range of each. The two scales of a Journal character are decimals (`1.5`).
+- A recipe with a mistake (a name the table does not have, a number out of range, a row
+  that changes nothing) is left out, and the **MODS** screen says which file and why. A
+  recipe that is read but cannot be made on your installed game (a row the table does not
+  have) is skipped when the table is read, with a line in the game's log.
+- Two mods can change different rows, or different numbers of one row, of the same
+  table. When two change the same number, the mod higher in the list wins.
+- One recipe changes up to 256 rows; a recipe file is at most 256 KB.
+
+The ids these tables use (items, texts, story flags, objects) are the game's own numbers,
+the ones Mythril Studio and OpenKH's tools show. A text of your own is made with a
+`create/text` recipe.
+
+These recipes change the tables of the English game files (`menu/us/...`), as the text
+and item recipes do. The synthesis, puzzle piece and Gummi tables are the same in every
+language, so that covers them; the Journal reads its tables from the language the menus
+are in, so a Journal recipe shows only when the game's language is English.
+
+### Synthesis (`create/synthesis/`)
+
+Three tables: `"recipes"`, `"lists"` (the collection lists that give rewards) and
+`"levels"` (the Moogle's levels).
+
+```json
+{
+  "name": "Easier key",
+  "table": "recipes",
+  "rows": [
+    { "id": 900, "rank": 1, "materials": [[901, 2], [902, 1]] }
+  ]
+}
+```
+
+(The numbers in this page's examples are made up. Use the ids of your own game.)
+
+#### `"table": "recipes"`
+
+A row is found by `id`. An `id` the table does not have yet is **added** as a new recipe,
+with every number you leave out at 0.
+
+| Field | Range | What it is |
+| --- | --- | --- |
+| `id` | 0 to 65535 | The recipe item that teaches it. A Free Development recipe has an item of its own here too, which the player never holds |
+| `unlock` | 0 to 3 | 0: taught by handing the recipe item to the Moogle. 1, 2, 3: comes with Free Development 1, 2, 3 |
+| `rank` | 0 to 3 | C, B, A, S |
+| `item` | 0 to 65535 | The item it makes |
+| `upgraded` | 0 to 65535 | The item it makes with a Serenity material added; 0 for none |
+| `materials` | up to 6 pairs | `[[item, count], ...]`: each material and how many. Giving `materials` replaces the whole list |
+
+Limits:
+
+- The save keeps what the player knows of **32 recipes**. A recipe that would be the
+  33rd is not added, and the whole recipe file is skipped. Changing the game's own
+  recipes always works.
+- A material is an item from 1 to 32767 and a count from 1 to 65535.
+- A new recipe needs every field: a recipe with no `item` or no `materials` makes
+  nothing.
+
+#### `"table": "lists"`
+
+A row is found by `"row"`, its place in the table from 0. Rows cannot be added: the save
+keeps one bit for each list the game has.
+
+| Field | Range | What it is |
+| --- | --- | --- |
+| `text` | 0 to 65535 | The list's text |
+| `reward` | 0 to 65535 | For an item reward, the item. For an unlock: 0 Free Development 1, 1 Free Development 2, any other the synthesis flag it sets |
+| `kind` | 0 to 255 | 0 an item reward, 1 an unlock |
+| `material_type` | 0 to 255 | Which materials count: 0 to 14 one type, 15 or 16 any, 17 every type but 9 to 11, 18 types 9 to 11 |
+| `material_rank` | 0 to 255 | 0 to 3 one rank (C, B, A, S), 4 or 5 any |
+| `count_kinds` | 0 to 255 | 0 counts how many were ever handed over; anything else, how many different kinds |
+| `count` | -32768 to 32767 | How many it takes |
+| `flag` | -32768 to 32767 | The progress flag a shop unlock sets |
+
+#### `"table": "levels"`
+
+A row is found by `"row"`: 0 is the level the Moogle starts at. Rows cannot be added.
+
+```json
+{ "table": "levels", "rows": [ { "row": 1, "exp": 40 } ] }
+```
+
+| Field | Range | What it is |
+| --- | --- | --- |
+| `name` | 0 to 65535 | The level's name text |
+| `description` | 0 to 65535 | Its description text |
+| `bit` | whole number | The synthesis flag reaching it sets |
+| `exp` | 0 to 4294967295 | The EXP it takes. The Moogle's EXP stops at 99999 |
+
+Not possible: the EXP each material rank gives and the Bright material factor (the
+fourth list of the file) have no recipe.
+
+### Puzzle pieces (`create/puzzles/`)
+
+One table, so `"table"` is left out. Each row is one piece of one of the Journal's
+puzzles, found by `puzzle` and `piece` together.
+
+```json
+{
+  "name": "Piece by the fountain",
+  "rows": [
+    { "puzzle": 1, "piece": 5, "world": 2, "room": 12, "set": 4 }
+  ]
+}
+```
+
+| Field | Range | What it is |
+| --- | --- | --- |
+| `puzzle` | 0 to 255 | Which puzzle (the game's first is 0) |
+| `piece` | 0 to 255 | Which tile of the finished picture: row x columns + column |
+| `name` | 0 to 65535 | The piece's name text, as the table holds it: a system text's number plus 32768 |
+| `world` | 0 to 255 | The world it lies in |
+| `room` | 0 to 255 | The room |
+| `set` | 0 to 255 | The first parameter of the piece object in that room's spawn set: this is how a piece in the room finds its row |
+| `flag` | 0 to 65535 | The story flag from which the Journal lists it; 0 for always |
+
+Limits:
+
+- Only pieces the game has can be changed. A `puzzle` and `piece` the table does not
+  hold is refused: the save has no place for a new piece.
+- A recipe moves the **row**, not the object. For the piece to be picked up in another
+  room, that room's spawn set needs a puzzle piece object whose first parameter is `set`
+  (an OpenKH `spawnpoint` asset can put one there).
+- Where the game has two rows for one piece, the first is the one changed.
+- The puzzles themselves (their pictures, names and prizes) are rows of the Journal's
+  `"puzzles"` table, below. A new puzzle cannot be added.
+
+### The Journal (`create/journal/`)
+
+Rows of the tables Jiminy's Journal is built from. Every row is found by `"row"`, its
+place in its table from 0, and **rows cannot be added or removed**: the save keeps bits
+and counters for the rows the game has.
+
+```json
+{
+  "name": "Report 3 retitled",
+  "table": "reports",
+  "rows": [
+    { "row": 2, "title": 700, "text": 701 }
+  ]
+}
+```
+
+A name, title, text, caption, summary or the like holds a text's number, in the message
+files the Journal reads; a "flag" is a story flag; "world" is the Journal's own world
+number, not the game's.
+
+| `"table"` | What a row is | Fields |
+| --- | --- | --- |
+| `reports` | An Ansem Report | `item` (the report item that shows it), `title`, `text` |
+| `characters` | A character, Heartless or Nobody entry | `world`, `image` (the face picture's place in its file), `frame` (portrait frame 0 to 5), `bit` (its seen bit), `name`, `description`, `origin` (0 for none), `object` (the model shown), `motion`, `flags`, `small_x`, `small_y`, `small_turn` (degrees), `big_x`, `big_y`, `small_scale`, `big_scale` |
+| `story` | One step of a world's story | `world`, `summary`, `objective`, `entry` (the Story page's text), `flag` (the story flag that reaches the step) |
+| `album` | An Album photo | `world`, `flag` (unlocks it), `title`, `caption` |
+| `missions` | A Missions row | `world`, `heading` (its category's heading), `text`, `flags` (bits: how it is checked), `available` (the flag that lists it), `record` (the minigame record it reads), `threshold` (the time or score to reach), `done` (the flag that completes it) |
+| `minigames` | A Minigames row | `world`, `name`, `label` (the value's label), `record` (the minigame record shown) |
+| `limits` | A Limit's row | `id` (its command), `name`, `description` |
+| `puzzles` | A puzzle | `name`, `reward` (the item it gives) |
+| `worlds` | A Journal world | `world`, `name`, `name_2`, `unlock` (the story flag that lists it), `alt_name`, `alt_name_2`, `alt_flag` (the story flag that switches to the other names) |
+
+Ranges: `world` in `characters`, `story`, `album` and `worlds` is -128 to 127; `image`
+and `frame` 0 to 255; the `small_` and `big_` places and the turn -32768 to 32767; the two
+scales are decimals (`1.5`); every other field is 0 to 65535.
+
+Limits and what is not possible:
+
+- English only, as said above.
+- The pages' layouts (which characters stand where on a world's page), a photo's picture
+  file, a puzzle's picture file and shape, and a world's page file are not numbers of a
+  row, and have no recipe. Replace the files themselves under `files/` for those.
+- The game checks nothing about what a number means: a `text` that names no message
+  shows an empty line, and an `object` the game does not have shows no model.
+
+### Gummi parts (`create/gummi/`)
+
+Two tables: `"blocks"` (every block a Gummi ship can be built from) and `"parts"` (the
+numbers a kind of block brings to the ship).
+
+```json
+{
+  "name": "Cheap armor",
+  "table": "blocks",
+  "rows": [ { "id": 40, "cost": 15 } ]
+}
+```
+
+```json
+{
+  "table": "parts",
+  "rows": [ { "kind": 300, "hp": 250, "flight_attack": 20 } ]
+}
+```
+
+`"blocks"` rows are found by the block's `id`:
+
+| Field | Range | What it is |
+| --- | --- | --- |
+| `cost` | -32768 to 32767 | What the block costs of a ship's cost limit |
+| `attack` | -32768 to 32767 | The attack it adds in ship select when it is one of a ship's parts (the blocks after the plain ones) |
+
+`"parts"` rows are found by the block's `kind`:
+
+| Field | Range | What it is |
+| --- | --- | --- |
+| `hp` | -32768 to 32767 | The HP it adds to the ship |
+| `attack` | -32768 to 32767 | The attack a plain block of this kind adds in ship select |
+| `flight_attack` | -32768 to 32767 | What it adds to the ship's attack in flight: a shot's damage is multiplied by 1 + the ship's total / 100, kept between 0.1 and 10 |
+
+Limits and what is not possible:
+
+- Only blocks and kinds the game has: a row whose `id` or `kind` is not in the table is
+  refused, and nothing is added. A block's other numbers (its kind, its stock item, its
+  icon) are left alone because other tables point at them.
+- No recipe for ability blocks' numbers, enemy ships, shots, routes, ranks, treasures or
+  blueprints.
+
+### Scripts (`create/scripts/`)
+
+Enemies, bosses and many other objects act by an AI script kept in their model file. A
+script recipe replaces one object's script, whole, with one you wrote as text.
+
+```json
+{
+  "name": "Patient Shadow",
+  "model": "M_EX010",
+  "file": "assets/data/shadow.bdscript"
+}
+```
+
+| Field | Needed | What it is |
+| --- | --- | --- |
+| `model` | yes | The object's model: the file `obj/<model>.mdlx` whose script is replaced |
+| `file` | yes | A text file of your mod, by its path from the mod's top (keep it under `assets/data/`), holding the script |
+
+The text is OpenKH's bdscript form, the same an OpenKH mod's `bdscript` asset uses: a
+header between two `---` lines, then the code.
+
+```
+---
+Name: made
+WorkSize: 8
+Triggers:
+- Key: 3
+  Addr: start
+---
+section .text
+start:
+ push 5
+ drop
+ exit
+```
+
+The game assembles the text when it reads the recipe. A text that does not assemble, or
+that assembles to a script whose header the game cannot read, leaves the recipe out and
+the Mods screen says why.
+
+Limits and what is not possible:
+
+- **The whole script is replaced.** There is no recipe that changes a few lines of the
+  game's script and keeps the rest. To change how one of the game's enemies attacks
+  without writing its whole script, use an enemy recipe's attack pattern (Mythril
+  Studio).
+- The script text must be your own work. Do not put a script taken out of the game's
+  files into a mod ([MOD-TERMS](MOD-TERMS.md), rule 4).
+- The model must have a script already: for a model with none the change is skipped, with
+  a line in the game's log.
+- Every object that uses the model gets the script.
+- The text file is at most 1 MB. `%include` is not read.
+- The game checks that the script assembles, not that it makes sense: a script that calls
+  what the object does not have does nothing or stops.
+
+### Not there yet
+
+- Gummi routes and enemy waves: the game reads them, but nothing writes them back.
+- Journal page layouts, and adding rows to any Journal table.
+- Changing part of a script in place.
 
 ---
 
@@ -6237,9 +6961,33 @@ bytes written by `modding/samples/make_wasm.py` (their text form is in its comme
     "dependencies": {
       "type": "array",
       "items": {
-        "type": "string"
+        "oneOf": [
+          {
+            "type": "string",
+            "description": "The other mod: its file or folder name in the mods folder, with or without .kh2mod (or .zip, .kh2pcpatch), or the name its own mod.json gives it. Capitals do not count."
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The other mod, as for the text form."
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "The lowest version of the other mod that will do, compared with its \"version\" by the numbers each starts with (1.10 is later than 1.9; 1.2 is the same as 1.2.0). Write it as text: as a number, 1.10 reads as 1.1. Left out: any version."
+              }
+            }
+          }
+        ]
       },
-      "description": "Mythril Studio's Share page: other mods this one needs. The game does not read it: it neither checks that they are there nor fetches them."
+      "description": "Other mods this one needs (Mythril Studio's Share page writes it too). The game fetches none and turns none on or off: it puts this mod after them in the mods' order (its code starts after theirs, and its files stand over theirs), and the Mods screen says which of them is not installed, is turned off or is older than asked for. An entry that is neither form is left out with a warning; mods that need each other in a circle keep their order, with a warning. docs/mods.md, \"Mods that need other mods\"."
     },
     "visibility": {
       "enum": [
@@ -6410,9 +7158,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 19;
+pub const API_MINOR: u32 = 20;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.19";
+pub const API: &str = "1.20";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -6850,6 +7598,12 @@ pub mod events {
             world: u8,
             area: u8,
         },
+        /// The player chose this mod's entry in the camp menu and its page
+        /// is open (`true`), or the page was closed ([`crate::hud::camp`],
+        /// host API 1.20).
+        CampPage {
+            open: bool,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -7140,6 +7894,7 @@ pub mod events {
                 world: a as u8,
                 area: bb as u8,
             },
+            46 => Event::CampPage { open: a != 0 },
             _ => Event::Other {
                 kind,
                 a,
@@ -7435,6 +8190,201 @@ pub mod input {
         }
         pub fn pressed(self) -> bool {
             crate::sys::binding_pressed(self.0) != 0
+        }
+        /// The action's two inputs as the player has them now (host API
+        /// 1.20): the game puts every binding on a "Controls" page of the
+        /// mod's settings in the camp menu (its name, of which about 14
+        /// characters fit, and a row "or" under it), where the player can
+        /// change both, and keeps what was chosen. Use it to show the right key
+        /// in a prompt.
+        pub fn inputs(self) -> [Bound; 2] {
+            let mut v = [0i32; 2];
+            // SAFETY: two writable numbers.
+            unsafe { crate::sys::binding_inputs(self.0, v.as_mut_ptr()) };
+            v.map(|v| match v {
+                1..=93 => Bound::Key(v as u8),
+                100..=115 => Bound::Pad((v - 100) as u8),
+                _ => Bound::None,
+            })
+        }
+    }
+
+    /// One input of a [`Binding`]: a key or mouse button by the API's key
+    /// number (a [`Key`] as a number), or a pad button by its number (a
+    /// [`Button`] as a number).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Bound {
+        None,
+        Key(u8),
+        Pad(u8),
+    }
+
+    /// The game's own actions (host API 1.20): what the player pressed as
+    /// the game itself reads it, through their bindings, on a keyboard,
+    /// a mouse or any pad. Read these instead of keys when the mod means
+    /// "the player pressed Jump".
+    ///
+    /// The game has one button for Attack and Confirm and one for Jump
+    /// and Cancel, so they are one bit each under two names.
+    pub mod action {
+        /// The decide button: Attack in the field, Confirm in a menu.
+        pub const CONFIRM: u32 = 1;
+        pub const ATTACK: u32 = CONFIRM;
+        /// The back button: Jump in the field, Cancel in a menu.
+        pub const CANCEL: u32 = 2;
+        pub const JUMP: u32 = CANCEL;
+        /// Square's: Guard and the other Square abilities.
+        pub const GUARD: u32 = 4;
+        /// Triangle's: the reaction command.
+        pub const REACTION: u32 = 8;
+        /// R1's.
+        pub const LOCK_ON: u32 = 0x10;
+        /// L1's: the shortcut menu.
+        pub const SHORTCUTS: u32 = 0x20;
+        pub const L2: u32 = 0x40;
+        pub const R2: u32 = 0x80;
+        /// The command menu's cursor.
+        pub const UP: u32 = 0x100;
+        pub const DOWN: u32 = 0x200;
+        pub const LEFT: u32 = 0x400;
+        pub const RIGHT: u32 = 0x800;
+        /// Start's: the camp menu.
+        pub const PAUSE: u32 = 0x1000;
+        /// Select's: the first-person view.
+        pub const VIEW: u32 = 0x2000;
+        pub const L3: u32 = 0x4000;
+        pub const R3: u32 = 0x8000;
+    }
+
+    /// The actions this tick: masks of [`action`] bits.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Actions {
+        pub held: u32,
+        pub pressed: u32,
+        pub released: u32,
+    }
+
+    impl Actions {
+        pub fn held(self, action: u32) -> bool {
+            self.held & action != 0
+        }
+        pub fn pressed(self, action: u32) -> bool {
+            self.pressed & action != 0
+        }
+        pub fn released(self, action: u32) -> bool {
+            self.released & action != 0
+        }
+    }
+
+    /// The game's own actions this tick (host API 1.20). They are what
+    /// the player's devices give whatever the game does with them: a mod
+    /// that holds Sora (`control::lock`) or has a page open still reads
+    /// them. All zero in a run nobody plays (the game's unattended
+    /// tests press nothing on a device).
+    pub fn actions() -> Actions {
+        let mut v = [0u32; 3];
+        // SAFETY: three writable numbers.
+        unsafe { crate::sys::action_state(v.as_mut_ptr()) };
+        Actions {
+            held: v[0],
+            pressed: v[1],
+            released: v[2],
+        }
+    }
+
+    /// The move stick and the camera stick as the game reads them (host
+    /// API 1.20): x right and y forward or up, each -1 to 1 past the
+    /// game's own dead zone. The keyboard's move keys count as the move
+    /// stick.
+    pub fn action_sticks() -> ([f32; 2], [f32; 2]) {
+        let mut v = [0f32; 4];
+        // SAFETY: four writable floats.
+        unsafe { crate::sys::action_sticks(v.as_mut_ptr()) };
+        ([v[0], v[1]], [v[2], v[3]])
+    }
+}
+
+/// The wall clock (host API 1.20). No permission.
+///
+/// The game's time for anything that must be the same in every game is
+/// the tick; this is the player's real time, for a mod that shows the
+/// hour, changes with the day, or times something across sessions. Two
+/// players' clocks differ: never decide anything of a shared game by it.
+pub mod clock {
+    /// The time at this tick.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Clock {
+        /// Milliseconds since 1970-01-01 00:00 UTC.
+        pub unix_ms: i64,
+        /// How many minutes the player's local time is ahead of UTC;
+        /// None where the game cannot tell (it can on Windows).
+        pub offset_minutes: Option<i32>,
+    }
+
+    /// A date and a time of day.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct DateTime {
+        pub year: i32,
+        /// 1 to 12.
+        pub month: u8,
+        /// 1 to 31.
+        pub day: u8,
+        pub hour: u8,
+        pub minute: u8,
+        pub second: u8,
+        /// 0 Sunday to 6 Saturday.
+        pub weekday: u8,
+    }
+
+    /// The clock at this tick (every call in a tick gives the same).
+    pub fn now() -> Clock {
+        let mut b = [0u8; 12];
+        // SAFETY: twelve writable bytes.
+        let local = unsafe { crate::sys::clock_now(b.as_mut_ptr()) } == 1;
+        let unix_ms = i64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
+        let offset = i32::from_le_bytes([b[8], b[9], b[10], b[11]]);
+        Clock {
+            unix_ms,
+            offset_minutes: local.then_some(offset),
+        }
+    }
+
+    impl Clock {
+        /// The date and time in UTC.
+        pub fn utc(self) -> DateTime {
+            date_time(self.unix_ms.div_euclid(1000))
+        }
+
+        /// The player's local date and time; None where the game cannot
+        /// tell the local time.
+        pub fn local(self) -> Option<DateTime> {
+            let offset = i64::from(self.offset_minutes?) * 60;
+            Some(date_time(self.unix_ms.div_euclid(1000) + offset))
+        }
+    }
+
+    /// Seconds since 1970 as a date (the proleptic Gregorian calendar).
+    pub fn date_time(seconds: i64) -> DateTime {
+        let days = seconds.div_euclid(86_400);
+        let s = seconds.rem_euclid(86_400);
+        // Days to a civil date (era of 400 years, year starting in March).
+        let z = days + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = (doy - (153 * mp + 2) / 5 + 1) as u8;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 } as u8;
+        let year = (yoe + era * 400 + i64::from(month <= 2)) as i32;
+        DateTime {
+            year,
+            month,
+            day,
+            hour: (s / 3600) as u8,
+            minute: (s % 3600 / 60) as u8,
+            second: (s % 60) as u8,
+            weekday: (days + 4).rem_euclid(7) as u8,
         }
     }
 }
@@ -8683,6 +9633,53 @@ pub mod hud {
     /// Takes a mark off the map. `Err(Unavailable)`: no such mark.
     pub fn map_marker_clear(key: u32) -> Result<(), crate::Error> {
         done(crate::sys::map_marker_clear(key as i32))
+    }
+
+    /// An entry of the mod's own in the camp menu, and the page behind it
+    /// (host API 1.20).
+    ///
+    /// The entry is a row after the camp menu's own (Items, Abilities...).
+    /// When the player chooses it the game hands the screen to the mod:
+    /// the camp menu stays up behind and takes no presses, the game stays
+    /// paused, and the mod draws its page on [`Layer::Top`] every tick and
+    /// reads the player with [`crate::input::actions`] until it calls
+    /// [`close`] (do that on [`crate::input::action::CANCEL`]). The mod
+    /// hears [`crate::events::Event::CampPage`] when its page opens and
+    /// closes.
+    pub mod camp {
+        /// Puts the mod's entry in the camp menu, or changes its words:
+        /// `label` up to 12 characters, `help` (the one line shown while
+        /// the cursor is on it) up to 48. It holds until [`remove`]. The camp
+        /// menu shows the entries of at most four mods, and reads them
+        /// when it opens.
+        pub fn entry(label: &str, help: &str) -> Result<(), crate::Error> {
+            // SAFETY: two valid UTF-8 slices.
+            super::done(unsafe {
+                crate::sys::camp_entry(
+                    label.as_ptr(),
+                    label.len() as i32,
+                    help.as_ptr(),
+                    help.len() as i32,
+                )
+            })
+        }
+
+        /// Takes the mod's entry out of the camp menu.
+        pub fn remove() {
+            // SAFETY: empty slices.
+            unsafe { crate::sys::camp_entry(core::ptr::null(), 0, core::ptr::null(), 0) };
+        }
+
+        /// The mod's page is open: draw it this tick.
+        pub fn page_open() -> bool {
+            crate::sys::camp_page_state() == 1
+        }
+
+        /// Closes the mod's page: the camp menu takes the presses again.
+        /// `Err(Unavailable)` when the page is not open.
+        pub fn close() -> Result<(), crate::Error> {
+            super::done(crate::sys::camp_page_close())
+        }
     }
 }
 
@@ -12448,6 +13445,17 @@ pub mod players {
         pub screen: Option<(f32, f32)>,
     }
 
+    /// Whether the game draws another player's body and Keyblade (host
+    /// API 1.20). With `false` he is still in the room as before (his
+    /// place, his blows, his gauge, [`at`]), but nothing of him is drawn:
+    /// draw the character the mod wants there itself, every tick, with
+    /// [`crate::model`] (one of the game's models by name, or a model of
+    /// the mod's own) at [`at`]'s place and facing, in the motion the mod
+    /// picks. It holds for that slot until changed.
+    pub fn body(slot: u8, shown: bool) -> Result<(), Error> {
+        done(crate::sys::other_body(i32::from(slot), i32::from(shown)))
+    }
+
     /// Where the field shows another player's Sora, or the world map his
     /// ship (None: not shown).
     pub fn at(slot: u8) -> Option<Shown> {
@@ -12721,9 +13729,9 @@ pub mod duel {
 /// `mesh::Mesh::new(..)`), so a mod rarely needs another `use kh2mod::..`.
 pub mod prelude {
     pub use crate::events::{self, Event, Who};
-    pub use crate::input::{self, Axis, Binding, Button, Key};
+    pub use crate::input::{self, Axis, Binding, Button, Key, action};
     pub use crate::{
-        Color, Field, Mat4, Mod, Screen, Vec3, act, assets, attack, cache, camera, control,
+        Color, Field, Mat4, Mod, Screen, Vec3, act, assets, attack, cache, camera, clock, control,
         cutscene, deck, duel, effect, enemies, export_mod, hud, log, mesh, model, names, needs,
         net, party, player, players, prompt, room, save, save_data, session, settings, sound,
         spawn, talk, text, title, video, world,
@@ -13513,6 +14521,22 @@ unsafe extern "C" {
     pub fn video_state(id: i32, out: *mut i32) -> i32;
     /// 1.19
     pub safe fn video_close(id: i32) -> i32;
+    /// 1.20
+    pub fn action_state(out: *mut u32) -> i32;
+    /// 1.20
+    pub fn action_sticks(out: *mut f32) -> i32;
+    /// 1.20
+    pub fn binding_inputs(handle: i32, out: *mut i32) -> i32;
+    /// 1.20
+    pub fn clock_now(out: *mut u8) -> i32;
+    /// 1.20
+    pub fn camp_entry(label: *const u8, label_len: i32, help: *const u8, help_len: i32) -> i32;
+    /// 1.20
+    pub safe fn camp_page_state() -> i32;
+    /// 1.20
+    pub safe fn camp_page_close() -> i32;
+    /// 1.20
+    pub safe fn other_body(slot: i32, shown: i32) -> i32;
 }
 ```
 
@@ -13525,6 +14549,8 @@ unsafe extern "C" {
 [workspace]
 # Add your own mods here, e.g. "mods/my-mod" (copied from template/code-mod).
 members = ["sdk", "template/code-mod", "examples/*"]
+# The C example is built with clang, not cargo (its build.ps1).
+exclude = ["examples/c-hello"]
 resolver = "3"
 
 # Small, fast modules: a mod is loaded by the game at every start.
@@ -13855,9 +14881,9 @@ export_mod!(Stamina);
   "name": "API Tour",
   "author": "KH2 Re:Written examples",
   "version": "1.0",
-  "description": "Calls every function host API 1.13 to 1.19 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. With 1.16 it strikes Sora twice more, holds his speed and an ability for two seconds, slows and stops the field for a moment, wears an accessory and takes it off, puts its own rows in the command menu for three seconds and has Sora cast Fire, use an item, swing an attack and change into Valor Form and back. With 1.17 it turns a menu flag, a chest bit, a puzzle piece, this world's state on the world map and a material in the workshop over and puts each back, adds one item to a shop for a moment, and gives Sora one EXP. With its options it starts a mission, opens a shop, or raises Valor Form and the summons a level. With 1.18 it shuts the room's first exit for a moment and stands Sora in it, turns the fog red and the scene cold for three seconds, hides the first person and chest, drops Sora on a solid box of its own, and holds one enemy still, then starts one of its acts and a motion. With 1.19 it plays one of the game's spell effects beside Sora and on him, shakes the camera, flashes and dims the screen, puts two marks on the map, plays a two-second video of its own and its own music file, and stands a swaying strip beside him. F8 hides it.",
+  "description": "Calls every function host API 1.13 to 1.20 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. With 1.16 it strikes Sora twice more, holds his speed and an ability for two seconds, slows and stops the field for a moment, wears an accessory and takes it off, puts its own rows in the command menu for three seconds and has Sora cast Fire, use an item, swing an attack and change into Valor Form and back. With 1.17 it turns a menu flag, a chest bit, a puzzle piece, this world's state on the world map and a material in the workshop over and puts each back, adds one item to a shop for a moment, and gives Sora one EXP. With its options it starts a mission, opens a shop, or raises Valor Form and the summons a level. With 1.18 it shuts the room's first exit for a moment and stands Sora in it, turns the fog red and the scene cold for three seconds, hides the first person and chest, drops Sora on a solid box of its own, and holds one enemy still, then starts one of its acts and a motion. With 1.19 it plays one of the game's spell effects beside Sora and on him, shakes the camera, flashes and dims the screen, puts two marks on the map, plays a two-second video of its own and its own music file, and stands a swaying strip beside him. With 1.20 it reads the game's own actions and the clock, lets its F8 be changed on a Controls page, and puts an entry of its own in the camp menu with a page behind it. F8 hides it.",
   "code": "mod.wasm",
-  "api": "1.19",
+  "api": "1.20",
   "license": "Apache-2.0",
   "source": "modding/examples/api-tour in the Kingdom Hearts II Re:Written repository",
   "limits": { "tick_ms": 50 },
@@ -14053,6 +15079,10 @@ struct Shows {
     game_video: Option<video::Video>,
     beep: Option<sound::Voice>,
     layers: bool,
+    /// Host API 1.20: how many ticks the tour's camp page has been open,
+    /// and whether the game said it opened.
+    page_ticks: u32,
+    page_heard: bool,
 }
 
 /// When the 1.19 checks begin, in field ticks.
@@ -14341,6 +15371,16 @@ const NAMES: &[&str] = &[
     "enemy_act",
     "enemy_motion",
     "event 45 exit shut",
+    // Host API 1.20.
+    "action_state",
+    "action_sticks",
+    "binding_inputs",
+    "clock_now",
+    "camp_entry",
+    "camp_page_state",
+    "camp_page_close",
+    "event 46 camp page",
+    "other_body",
 ];
 
 impl Tour {
@@ -16017,6 +17057,143 @@ impl Tour {
         );
     }
 
+    /// Host API 1.20, on any screen: the clock, the tour's own binding as
+    /// the player has it, and its entry in the camp menu.
+    fn start_1_20(&mut self) {
+        use kh2mod::Error::{Argument, Unavailable};
+        use kh2mod::input::Bound;
+        let now = clock::now();
+        let utc = now.utc();
+        // (2023-11-14 22:13:20 UTC was a Tuesday.)
+        let known = clock::date_time(1_700_000_000);
+        let known_ok = (known.year, known.month, known.day) == (2023, 11, 14)
+            && (known.hour, known.minute, known.second, known.weekday) == (22, 13, 20, 2);
+        self.judge(
+            "clock_now",
+            utc.year >= 2025 && known_ok && now.offset_minutes.is_none_or(|m| m.abs() <= 16 * 60),
+            format!(
+                "{:04}-{:02}-{:02} {:02}:{:02} UTC, local {:?} min ahead",
+                utc.year, utc.month, utc.day, utc.hour, utc.minute, now.offset_minutes
+            ),
+        );
+        let inputs = self.toggle.inputs();
+        let mut far = [7i32; 2];
+        // SAFETY: two writable numbers.
+        let none = unsafe { kh2mod::sys::binding_inputs(99, far.as_mut_ptr()) };
+        self.judge(
+            "binding_inputs",
+            matches!(inputs[0], Bound::Key(_) | Bound::Pad(_)) && none == -1,
+            format!("{inputs:?} (F8 unless the player changed it), binding 99 {none}"),
+        );
+        let long = hud::camp::entry("A long label!", "");
+        let made = hud::camp::entry("API Tour", "The tour's own page, from host API 1.20.");
+        self.judge(
+            "camp_entry",
+            long == Err(Argument) && made.is_ok(),
+            format!("made {made:?}, 13 characters {long:?}"),
+        );
+        // No other player is in the tour's game: the answers alone.
+        let body = [players::body(1, false), players::body(1, true)];
+        let far = players::body(0, false);
+        self.judge(
+            "other_body",
+            body.iter().all(Result::is_ok) && far == Err(Argument),
+            format!("slot 1 {body:?}, slot 0 (this game's own Sora) {far:?}"),
+        );
+        let closed = hud::camp::close();
+        self.judge(
+            "camp_page_state",
+            !hud::camp::page_open() && closed == Err(Unavailable),
+            format!("shut at the start, closing it {closed:?}"),
+        );
+    }
+
+    /// Host API 1.20's event: the tour's camp page opened, then closed.
+    fn hear_1_20(&mut self, e: &Event) {
+        let Event::CampPage { open } = *e else { return };
+        if open {
+            self.shows.page_heard = true;
+            self.note("event 46 camp page", Verdict::Seen, "opened".into());
+        } else {
+            self.judge(
+                "event 46 camp page",
+                self.shows.page_heard && !hud::camp::page_open(),
+                format!("opened {}, then closed", self.shows.page_heard),
+            );
+        }
+    }
+
+    /// Host API 1.20, every tick: the game's actions, and the tour's camp
+    /// page while the player has it open (Cancel, or a second and a half
+    /// in a run nobody plays, closes it).
+    fn every_tick_1_20(&mut self) {
+        let a = input::actions();
+        let (walk, look) = input::action_sticks();
+        if !self.done("action_state") {
+            self.judge(
+                "action_state",
+                a.pressed & !a.held == 0 && a.released & a.held == 0 && a.held >> 16 == 0,
+                format!(
+                    "held {:#x} pressed {:#x} released {:#x}",
+                    a.held, a.pressed, a.released
+                ),
+            );
+            let in_range = walk.iter().chain(&look).all(|v| (-1. ..=1.).contains(v));
+            self.judge(
+                "action_sticks",
+                in_range,
+                format!("move {walk:?} camera {look:?}"),
+            );
+        }
+        if a.pressed != 0 {
+            self.note(
+                "action_state",
+                Verdict::Seen,
+                format!("pressed {:#x} (held {:#x})", a.pressed, a.held),
+            );
+        }
+        if !hud::camp::page_open() {
+            self.shows.page_ticks = 0;
+            return;
+        }
+        self.shows.page_ticks += 1;
+        if self.shows.page_ticks == 1 {
+            self.judge(
+                "camp_page_state",
+                true,
+                "open: the player chose the entry".into(),
+            );
+        }
+        let _ = hud::layer(hud::Layer::Top);
+        hud::rect(340., 180., 600., 360., Color(12, 20, 60, 235));
+        hud::rect(340., 180., 600., 4., Color(120, 170, 255, 255));
+        hud::text(372., 204., 30., Color::WHITE, "API Tour");
+        hud::text(
+            372.,
+            260.,
+            18.,
+            Color::WHITE,
+            "A page of the mod's own, behind its entry in the camp menu.",
+        );
+        hud::text(
+            372.,
+            292.,
+            18.,
+            Color::WHITE,
+            &format!("Open for {} ticks. Move {walk:?}.", self.shows.page_ticks),
+        );
+        hud::text(372., 492., 18., Color::WHITE, "Cancel: back to the menu");
+        let _ = hud::layer(hud::Layer::Over);
+        if a.pressed(action::CANCEL) || self.shows.page_ticks >= 90 {
+            let closed = hud::camp::close();
+            self.judge(
+                "camp_page_close",
+                closed.is_ok(),
+                format!("{closed:?} after {} ticks", self.shows.page_ticks),
+            );
+        }
+    }
+
     /// Host API 1.19, every tick: the player's language and volumes once
     /// the game has them, the video in its corner, and a box under the
     /// game's gauge with a word over everything.
@@ -17246,6 +18423,7 @@ impl Tour {
             self.hear_1_15(&e);
             self.hear_1_16(&e);
             self.hear_1_17(&e);
+            self.hear_1_20(&e);
             if let Event::ExitShut { world, area } = e {
                 self.room.shut_heard = true;
                 self.note(
@@ -17679,8 +18857,7 @@ impl Tour {
 
 impl Mod for Tour {
     fn init() -> Result<Self, String> {
-        let toggle = Binding::new("Show or hide the API tour", Some(Key::F8), None)
-            .ok_or("no binding left")?;
+        let toggle = Binding::new("Hide the tour", Some(Key::F8), None).ok_or("no binding left")?;
         let mut tour = Tour {
             toggle,
             shown: true,
@@ -17718,6 +18895,7 @@ impl Mod for Tour {
         };
         tour.at_start();
         tour.start_1_19();
+        tour.start_1_20();
         Ok(tour)
     }
 
@@ -17725,6 +18903,7 @@ impl Mod for Tour {
         self.hear();
         self.every_tick();
         self.every_tick_1_19();
+        self.every_tick_1_20();
         let now = Field::now();
         if now.event() {
             self.note(
