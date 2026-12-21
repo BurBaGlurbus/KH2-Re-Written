@@ -390,6 +390,42 @@ fn start_job(prepare: Prepare, request: Request) -> JoinHandle<Prepared> {
         .expect("part load thread")
 }
 
+/// [Rewrite: engine fault] The engine links a window to the entity of the
+/// monitor it is on (`OnMonitor`) and despawns the entity of a monitor
+/// Windows no longer lists. The link is a linked spawn, so the window was
+/// despawned with it: the game closed with no error whenever a display
+/// switched off, went to sleep or was unplugged. Nothing reads the link, so
+/// it comes off as the engine puts it on (`KH2RW_TEST_MONITOR_LINK` keeps
+/// it, to show the fault).
+fn unlink_window_monitor(link: On<Insert, bevy::window::OnMonitor>, mut commands: Commands) {
+    if visual::env::is_set("KH2RW_TEST_MONITOR_LINK") {
+        return;
+    }
+    commands
+        .entity(link.entity)
+        .remove::<bevy::window::OnMonitor>();
+}
+
+/// [Test aid] `KH2RW_TEST_DROP_MONITOR=<seconds>`: every monitor's entity
+/// is despawned once after that long, as the engine does for a display
+/// that went away (`unlink_window_monitor`).
+fn drop_monitors_test(
+    mut commands: Commands,
+    monitors: Query<Entity, With<Monitor>>,
+    time: Res<Time<Real>>,
+    mut done: Local<bool>,
+) {
+    let at = visual::env::var("KH2RW_TEST_DROP_MONITOR").and_then(|v| v.parse::<f32>().ok());
+    if *done || at.is_none_or(|at| time.elapsed_secs() < at) {
+        return;
+    }
+    *done = true;
+    for monitor in &monitors {
+        eprintln!("Test: monitor {monitor} despawned.");
+        commands.entity(monitor).despawn();
+    }
+}
+
 /// The player's saved settings for the window, put on it once it is up
 /// (`boot_window`).
 #[derive(Resource)]
@@ -487,6 +523,11 @@ fn app(boot: &Boot, saved: Option<visual::settings::Settings>) -> App {
             visual::frame_limit::ORIGINAL_FPS,
         ))
         .add_plugins(crate::early_renderer::MinimizedSwapchainPlugin)
+        .add_observer(unlink_window_monitor)
+        .add_systems(
+            Update,
+            drop_monitors_test.run_if(|| visual::env::is_set("KH2RW_TEST_DROP_MONITOR")),
+        )
         .add_plugins(visual::frame_limit::FrameLimitPlugin)
         .add_plugins(visual::gpu_passes::GpuPassesPlugin)
         .add_plugins(visual::low_cost::LowCostPlugin)
