@@ -915,6 +915,7 @@ pub fn tick(
     frame: Res<Ui2dFrame>,
     mut outside: ResMut<OutsideMods>,
     targeting: Option<Res<super::enemy_target::Targeting>>,
+    talk: Option<Res<super::field_npcs::Talk>>,
 ) {
     let mut devices = devices;
     if code::with(|_| ()).is_none() {
@@ -932,6 +933,7 @@ pub fn tick(
         return;
     }
     hooks.ran = true;
+    game.mod_ui.begin();
     if hooks.restarts != code::restarts() {
         hooks.restarts = code::restarts();
         hooks.music_reads.clear();
@@ -1008,8 +1010,10 @@ pub fn tick(
         }
     });
     let key = area_view.as_ref().map(|a| (a.world, a.area));
+    let mut area_changed = false;
     if h.area != Some(key) && !loading {
         h.area = Some(key);
+        area_changed = true;
         let triangles = game
             .world
             .mod_triangles()
@@ -1281,7 +1285,17 @@ pub fn tick(
             h.game_font = Some((at, widths, f::GameText(measure)));
         }
     }
+    // What the room can do for the mods' 1.15 asks.
+    let can = super::mod_ui::can(
+        &game,
+        talk.is_some(),
+        game.mod_ui.bar,
+        super::mod_ui::scenes_possible(&game, area.is_some(), camp.is_some()),
+        running,
+        scene,
+    );
     let snapshot = Arc::new(Snapshot {
+        can,
         pads: read_pads(&devices),
         lock,
         game_text: h.game_font.as_ref().map(|f| f.2.clone()),
@@ -1328,10 +1342,22 @@ pub fn tick(
     let mut party_ops = Vec::new();
     let mut model_textures = Vec::new();
     let mut release = None;
+    let mut prompts_kept = std::collections::HashSet::new();
     code::with(|rt| {
+        // A prompt stands in the room it was placed in: another room
+        // starts with none.
+        if area_changed {
+            for (_, r) in rt.requests() {
+                r.prompts.clear();
+            }
+        }
         rt.tick(&snapshot);
         slots = rt.slots.len();
         for (slot, r) in rt.requests() {
+            // Talk windows, information lines, prompts, enemy-side
+            // volumes and cutscenes (host API 1.15, `mod_ui`).
+            game.mod_ui.take(slot, r, running);
+            prompts_kept.extend(r.prompts.iter().map(|p| (slot, p.key)));
             // Attack spheres of one key are one attack (one hit an enemy).
             for a in &r.attacks {
                 let key = attack_key(slot, a.key);
@@ -1468,6 +1494,9 @@ pub fn tick(
             }
         }
     });
+    game.mod_ui
+        .end(|slot, key| prompts_kept.contains(&(slot, key)));
+    super::mod_ui::obtained(&mut game);
     h.slots = slots;
     h.hud = hud;
     h.model_textures = model_textures;
@@ -1924,9 +1953,14 @@ pub fn outside_tick(
     let mut fonts = Vec::new();
     let mut released = Vec::new();
     let mut rumble = Vec::new();
+    let mut talks_lost = Vec::new();
     let slots = code::with(|rt| {
         rt.tick_off_field(&snapshot);
         for (slot, r) in rt.requests() {
+            // A talk window asked for as the field ended never opened.
+            talks_lost.extend(r.talk.take().map(|t| (slot, t.id)));
+            r.talk_close = false;
+            r.infos.clear();
             rumble.append(&mut r.rumble);
             if r.title_release {
                 released.push(slot);
@@ -1961,6 +1995,9 @@ pub fn outside_tick(
         st.sounds.clear();
     }
     st.slots = slots;
+    for (slot, id) in talks_lost {
+        code::tell(slot, f::event::TALK_CLOSED, id as i32, -2, 0);
+    }
 }
 
 /// The outside tick runs while no field part does.
@@ -3395,6 +3432,9 @@ pub fn add(app: &mut crate::host::PartApp) {
                     .before(RoomSet::CampTick),
                 super::mod_travel::travel
                     .after(apply_save)
+                    .before(RoomSet::CampTick),
+                super::mod_ui::cutscene
+                    .after(super::mod_travel::travel)
                     .before(RoomSet::CampTick),
                 after_move
                     .after(RoomSet::SoraMove)

@@ -866,7 +866,7 @@ fn jump_mode(word: i16) -> (Leave, Option<u8>) {
 
 /// The event player's `--event` for `event` (`<world>:<area>:<name>`),
 /// with the field track that plays as it starts (`@<bgm>`).
-fn with_field_track(event: &str, a: &AreaRes) -> String {
+pub(super) fn with_field_track(event: &str, a: &AreaRes) -> String {
     let mut parts = event.split(':');
     let world = parts
         .next()
@@ -1015,6 +1015,8 @@ fn start_event(
     if started {
         game.limits.limit = Some(tick);
         hand_gifts_over();
+        // For code mods (host API 1.15): a cutscene of the game's began.
+        crate::mods::code::scene_began(None, crate::mods::code::SceneName::of_spec(event));
     }
     game.event(
         serde_json::json!({"event":"story_event","tick":tick,"name":event,

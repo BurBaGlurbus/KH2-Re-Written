@@ -132,6 +132,8 @@ pub fn tick(
             note_played(&scene.key);
         }
         game.limits.limit = Some(tick);
+        // For code mods (host API 1.15): a made scene began.
+        crate::mods::code::scene_began(None, crate::mods::code::SceneName::MADE);
     }
     game.event(serde_json::json!({"event":"made_scene_enter","tick":tick,
         "scene":scene.key,"world":world,"area":number,"started":started,

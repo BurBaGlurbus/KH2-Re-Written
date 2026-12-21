@@ -2648,3 +2648,138 @@ fn the_game_state_of_1_14_is_read_and_asked() {
     let (_, r) = rt.requests().next().expect("the mod's requests");
     assert!(places(&r.sounds).is_empty(), "{:?}", r.sounds);
 }
+
+/// Host API 1.15: a talk window, a line, a prompt, an enemy-side volume and
+/// a cutscene reach the game as asks while the room can carry them out and
+/// are refused when it cannot; the mod's own bytes are kept for the save.
+#[test]
+fn the_asks_of_1_15_reach_the_game() {
+    let wat = r#"(module
+      (import "kh2" "tick_count" (func $tick (result i64)))
+      (import "kh2" "event_next" (func $event (param i32) (result i32)))
+      (import "kh2" "talk_show" (func $talk (param i32 i32) (result i32)))
+      (import "kh2" "talk_choice" (func $choice (param i32 i32 i32 i32) (result i32)))
+      (import "kh2" "talk_close" (func $close (result i32)))
+      (import "kh2" "info_show" (func $info (param i32 i32 i32 i32) (result i32)))
+      (import "kh2" "prompt_set"
+        (func $prompt (param i32 i32 i32 f32 f32 f32 f32 f32) (result i32)))
+      (import "kh2" "prompt_clear" (func $clear (param i32) (result i32)))
+      (import "kh2" "enemy_attack_sphere"
+        (func $claw (param i32 i32 f32 f32 f32 f32 f32 i32) (result i32)))
+      (import "kh2" "save_data_size" (func $size (result i32)))
+      (import "kh2" "save_data_read" (func $read (param i32 i32 i32) (result i32)))
+      (import "kh2" "save_data_write" (func $write (param i32 i32) (result i32)))
+      (import "kh2" "cutscene_play" (func $scene (param i32 i32 i32 i32) (result i32)))
+      (import "kh2" "cutscene_play_made" (func $made (param i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 100) "Hi")
+      (data (i32.const 110) "206")
+      (data (i32.const 120) "a.b")
+      (data (i32.const 130) "Yes\nNo")
+      (func $is (param i32 i32) (if (i32.ne (local.get 0) (local.get 1)) (then unreachable)))
+      (func $room (result i32)
+        (call $prompt (i32.const 5) (i32.const 100) (i32.const 2)
+          (f32.const 1) (f32.const 2) (f32.const 3) (f32.const 100) (f32.const 0)))
+      (func $swipe (param i32) (result i32)
+        (call $claw (i32.const 1) (i32.const 0)
+          (f32.const 0) (f32.const 0) (f32.const 0) (f32.const 50) (f32.const 0) (local.get 0)))
+      (func (export "kh2_tick")
+        (if (i64.eq (call $tick) (i64.const 1)) (then
+          (call $is (call $close) (i32.const -2))
+          (call $is (call $choice (i32.const 100) (i32.const 2) (i32.const 130) (i32.const 6))
+            (i32.const 1))
+          (call $is (call $talk (i32.const 100) (i32.const 2)) (i32.const -3))
+          (call $is (call $info (i32.const 0) (i32.const 0) (i32.const 100) (i32.const 2))
+            (i32.const 1))
+          (call $is (call $info (i32.const 2) (i32.const 0) (i32.const 100) (i32.const 2))
+            (i32.const -1))
+          (call $is (call $room) (i32.const 0))
+          (call $is (call $room) (i32.const 0))
+          (call $is (call $clear (i32.const 6)) (i32.const -2))
+          (call $is (call $swipe (i32.const 10)) (i32.const 0))
+          (call $is (call $swipe (i32.const 1000)) (i32.const -1))
+          (call $is (call $write (i32.const 100) (i32.const 2)) (i32.const 0))
+          (call $is (call $write (i32.const 0) (i32.const 65537)) (i32.const -3))
+          (call $is (call $size) (i32.const 2))
+          (call $is (call $read (i32.const 1) (i32.const 300) (i32.const 8)) (i32.const 1))
+          (call $is (i32.load8_u (i32.const 300)) (i32.const 105))
+          (call $is (call $scene (i32.const 2) (i32.const 6) (i32.const 110) (i32.const 3))
+            (i32.const 1))
+          (call $is (call $scene (i32.const 2) (i32.const 6) (i32.const 110) (i32.const 3))
+            (i32.const -3))
+          (call $is (call $made (i32.const 120) (i32.const 3)) (i32.const -1))))
+        (if (i64.eq (call $tick) (i64.const 2)) (then
+          ;; The window closed (its event came); the room can do none of it now.
+          (call $is (call $event (i32.const 400)) (i32.const 1))
+          (call $is (i32.load (i32.const 400)) (i32.const 26))
+          (call $is (i32.load (i32.const 404)) (i32.const 1))
+          (call $is (call $talk (i32.const 100) (i32.const 2)) (i32.const -2))
+          (call $is (call $info (i32.const 1) (i32.const 0) (i32.const 100) (i32.const 2))
+            (i32.const -2))
+          (call $is (call $swipe (i32.const 0)) (i32.const -2))
+          (call $is (call $scene (i32.const 2) (i32.const 6) (i32.const 110) (i32.const 3))
+            (i32.const -2))
+          (call $is (call $clear (i32.const 5)) (i32.const 0))))))"#;
+    let groups = [
+        Group::Control,
+        Group::Hud,
+        Group::Attack,
+        Group::Cache,
+        Group::Session,
+    ];
+    let mut rt = Runtime::start(vec![start("asks115", wat, spec(&groups, 16, 16))]);
+    started(&mut rt);
+    let snapshot = |tick: u64, can: u32| {
+        Arc::new(Snapshot {
+            tick,
+            field: frame::field::RUNNING,
+            can,
+            ..Default::default()
+        })
+    };
+    rt.tick(&snapshot(1, u32::MAX));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    {
+        let (_, r) = rt.requests().next().expect("the mod's requests");
+        let talk = r.talk.take().expect("the window asked for");
+        assert_eq!((talk.id, talk.text.as_str()), (1, "Hi"));
+        assert_eq!(talk.rows, ["Yes", "No"]);
+        assert_eq!(r.infos.len(), 1);
+        assert_eq!(r.prompts.len(), 1, "the same key twice is one prompt");
+        assert_eq!((r.prompts[0].key, r.prompts[0].radius), (5, 100.));
+        assert_eq!(r.enemy_attacks.len(), 1);
+        assert_eq!(r.enemy_attacks[0].power, 10);
+        assert_eq!(
+            r.cutscene,
+            Some(frame::CutsceneAsk::Game {
+                id: 1,
+                world: 2,
+                area: 6,
+                event: "206".into()
+            })
+        );
+    }
+    assert_eq!(crate::save_data::read("asks115", 0, 16), b"Hi");
+    rt.send_event(
+        0,
+        frame::Event {
+            kind: frame::event::TALK_CLOSED,
+            a: 1,
+            b: 0,
+            ..Default::default()
+        },
+    );
+    rt.tick(&snapshot(2, 0));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    let (_, r) = rt.requests().next().expect("the mod's requests");
+    assert!(r.prompts.is_empty(), "{:?}", r.prompts);
+    assert!(r.enemy_attacks.is_empty(), "a volume lasts one tick");
+}

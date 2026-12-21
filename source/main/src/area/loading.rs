@@ -341,6 +341,34 @@ impl AreaSource {
         })
     }
 
+    /// [Rewrite] The names of the events a room's script archive holds
+    /// (its type-22 entries), for a code mod's `cutscene_play`: the event
+    /// player is started only with an event that is there.
+    pub fn event_names(&mut self, world: u8, area: u8) -> Vec<String> {
+        let Some(code) = progress::world_code(world) else {
+            return Vec::new();
+        };
+        let Ok(ard) = self
+            .library
+            .read(&format!("ard/{}/{code}{area:02}.ard", self.language))
+        else {
+            return Vec::new();
+        };
+        let Ok(table) = bar::read_bar(&ard) else {
+            return Vec::new();
+        };
+        table
+            .entries
+            .iter()
+            .filter(|e| e.entry_type == 22 && e.offset > 0)
+            .map(|e| {
+                String::from_utf8_lossy(&e.name_bytes)
+                    .trim_end_matches('\0')
+                    .to_owned()
+            })
+            .collect()
+    }
+
     /// [Rewrite] The objects an area's scripts place under the save table's
     /// programs for the story state now: its spawns and its points'
     /// entities, read from the scripts alone (no map, no models). Used to

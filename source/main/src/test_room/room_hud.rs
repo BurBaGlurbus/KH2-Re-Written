@@ -471,6 +471,8 @@ pub fn hud_tick(
         )
     });
     let infos = std::mem::take(&mut game.unattended.info_texts);
+    // Code mods' lines for the bar (`info_show`, host API 1.15).
+    let mod_infos = std::mem::take(&mut game.mod_ui.infos);
     let Hud {
         sheets,
         field,
@@ -504,8 +506,28 @@ pub fn hud_tick(
                 game.sound_requests.sound_queue.push((se, "info_bar"));
             }
         }
+        for (slot, ask) in mod_infos {
+            let text = super::second_deck::mod_text(&ask.text);
+            if let Some(se) = info_bar.show(&sheets[0].sequence, slots, &font, text.clone()) {
+                game.sound_requests.sound_queue.push((se, "info_bar"));
+            }
+            super::mod_ui::info_shown(&mut game, slot, ask.id, text);
+        }
+    } else {
+        // No bar to show them on: each mod is told its line is gone.
+        for (slot, ask) in mod_infos {
+            crate::mods::code::tell(
+                slot,
+                code_mods::frame::event::INFO_CLOSED,
+                ask.id as i32,
+                0,
+                0,
+            );
+        }
     }
     info_bar.update(&sheets[0].sequence, slots);
+    game.mod_ui.bar = menu.is_some();
+    super::mod_ui::info_after(&mut game, info_bar.text());
     // dk::Radar (FUN_14017a470): made for the area and the picture its
     // script's op 0x0e names; the files load on a thread of their own.
     if let Some(a) = area.as_ref() {
@@ -1147,7 +1169,9 @@ pub fn hud_present(
             size: t.font.size.map(|v| v as usize),
             texel_scale: t.font.texel_scale as f32,
         });
-        for w in t.closing.iter().chain(&t.current) {
+        // (A code mod's own window among them, host API 1.15.)
+        let mods = t.mod_window.as_ref().map(|m| &m.window);
+        for w in t.closing.iter().chain(&t.current).chain(mods) {
             draws.extend(w.draw(first, first + 1));
         }
     }

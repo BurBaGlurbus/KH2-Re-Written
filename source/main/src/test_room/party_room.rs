@@ -479,6 +479,8 @@ pub struct ClawSample {
 /// tours' fixed target's [`FIXED_KEY`].
 pub const SHADOW_KEY: u64 = 0;
 pub const FIXED_KEY: u64 = u64::MAX;
+/// A code mod's enemy-side volume: no enemy's key (host API 1.15).
+pub const MOD_CLAW_KEY: u64 = u64::MAX - 1;
 
 /// The enemy whose TARGET point is Sora's selection (within a unit).
 fn key_at(enemies: &[GalleryTarget], at: Option<[f32; 3]>) -> Option<u64> {
@@ -1919,6 +1921,21 @@ fn member_claws_and_windows(
         };
         if let Some(r) = reflect {
             rt.enemy.reflect(r.motion as usize, r.hit_back as f32);
+        }
+        // Code mods' enemy-side volumes (`enemy_attack_sphere`, host API
+        // 1.15), each with its own numbers; nothing is there to turn away
+        // when the member guards one.
+        for (sample, stats) in &rt.mod_claws {
+            let src = Source {
+                samples: std::slice::from_ref(sample),
+                attacker: stats,
+                difficulty: rt.difficulty,
+                from: sample.centre,
+                object: 0,
+                key: MOD_CLAW_KEY,
+            };
+            let row = |id: u16| rt.steps.get(&(id, 0)).map(|v| v[0]);
+            let _ = receive(&src, &row, m, index, world, tick, effect_queue, log);
         }
     }
     // The weapon's attack windows, offered to the gallery enemies.

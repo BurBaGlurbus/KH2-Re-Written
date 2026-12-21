@@ -145,6 +145,10 @@ pub struct Game {
     /// Code mods' attack volumes this tick (`mod_hooks`, `attack_sphere`):
     /// instance key, ATKP row, spheres; struck as Sora's own.
     pub mod_attacks: Vec<super::screen_compose::ActiveVolume>,
+    /// What code mods asked of the field with host API 1.15: talk windows,
+    /// information lines, Triangle prompts, enemy-side attack volumes and
+    /// cutscenes (`mod_ui`).
+    pub mod_ui: super::mod_ui::ModUi,
     /// The battle actors' poses, bones and centres as last shown.
     pub actor_state: ActorState,
     /// Field talk: control locked, and this tick's reaction / advance

@@ -88,7 +88,7 @@ impl ApiVersion {
 /// function its version in `api::ADDED`); raise `major` only for a change
 /// that breaks a mod made before, which the stability rules forbid unless
 /// nothing else can be done.
-pub const HOST_API: ApiVersion = ApiVersion::new(1, 14);
+pub const HOST_API: ApiVersion = ApiVersion::new(1, 15);
 
 /// The host API's major version (what `api_version` gives a mod; older code
 /// names it so).
@@ -188,15 +188,17 @@ impl Group {
             Group::Core => "log and hear the game's events",
             Group::Input => "read the keyboard and controller",
             Group::Player => "read Sora's position, health and pose",
-            Group::Control => "take over Sora's control, move and pose him",
+            Group::Control => {
+                "take over Sora's control, move and pose him, open talk windows and place Triangle prompts"
+            }
             Group::Camera => "move the camera",
             Group::Hud => "draw on the screen and hide the game's HUD",
             Group::Sound => "play its own sounds",
             Group::World => "read the room's walls and floors, its people, chests and prizes",
             Group::Enemies => "read the room's enemies",
             Group::Needs => "read the files you choose for it",
-            Group::Cache => "keep files in its own cache folder",
-            Group::Attack => "hit the room's enemies with its own attacks",
+            Group::Cache => "keep files in its own cache folder and its own data in your saves",
+            Group::Attack => "hit the room's enemies, Sora and the party with its own attacks",
             Group::Models => "show the game's own models in the field",
             Group::Settings => "keep its own settings, which you change in the camp menu",
             Group::Save => {
@@ -208,7 +210,7 @@ impl Group {
             }
             Group::Net => "send and receive packets on your own network (LAN only)",
             Group::Session => {
-                "start the game from the title, take you where another player went, and lock the debug menu"
+                "start the game from the title, take you where another player went, play cutscenes, and lock the debug menu"
             }
             Group::Players => {
                 "show other players' Soras in the room and their Gummi ships on the world map, and duel them"

@@ -422,6 +422,147 @@ pub fn deck_party() -> Option<Arc<code_mods::frame::DeckParty>> {
     DECK_PARTY.lock().ok().and_then(|d| d.clone())
 }
 
+/// Host API 1.15: something told to one mod alone, taken with its next
+/// tick's events wherever the game is (the field or another screen).
+pub fn tell(slot: usize, kind: u32, a: i32, b: i32, c: i32) {
+    with(|rt| {
+        rt.send_event(
+            slot,
+            code_mods::frame::Event {
+                kind,
+                a,
+                b,
+                c,
+                ..Default::default()
+            },
+        )
+    });
+}
+
+/// The same told to every mod.
+pub fn tell_all(kind: u32, a: i32, b: i32, c: i32) {
+    with(|rt| {
+        for slot in 0..rt.slots.len() {
+            rt.send_event(
+                slot,
+                code_mods::frame::Event {
+                    kind,
+                    a,
+                    b,
+                    c,
+                    ..Default::default()
+                },
+            );
+        }
+    });
+}
+
+/// The talk window a mod has up (`talk_show`): its slot and the window's
+/// number. Kept here and not with the room, so a room that ends under the
+/// window still tells the mod it is gone (`talk_lost`).
+static TALK_OPEN: Mutex<Option<(usize, u32)>> = Mutex::new(None);
+
+pub fn set_talk_open(open: Option<(usize, u32)>) {
+    if let Ok(mut t) = TALK_OPEN.lock() {
+        *t = open;
+    }
+}
+
+/// A room starts: the window a mod had up in the room before went with
+/// it, and the mod is told so (`TALK_CLOSED`, dropped).
+pub fn talk_lost() {
+    let lost = TALK_OPEN.lock().ok().and_then(|mut t| t.take());
+    if let Some((slot, id)) = lost {
+        tell(slot, code_mods::frame::event::TALK_CLOSED, id as i32, -2, 0);
+    }
+}
+
+/// One of the game's own scenes as the `CUTSCENE` event names it: its
+/// world, area and event name (none: a mod's made scene).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SceneName(Option<(u8, u8, [u8; 4])>);
+
+impl SceneName {
+    /// A mod's made scene.
+    pub const MADE: SceneName = SceneName(None);
+
+    /// The game's event `event` (`206`, `261a`) of a room.
+    pub fn game(world: u8, area: u8, event: &str) -> Self {
+        let mut name = [0; 4];
+        for (n, b) in name.iter_mut().zip(event.bytes()) {
+            *n = b;
+        }
+        Self(Some((world, area, name)))
+    }
+
+    /// `<world code>:<area>:<name>`, as the story's own starts name an
+    /// event (a field track after `@` left aside).
+    pub fn of_spec(event: &str) -> Self {
+        let mut parts = event.split('@').next().unwrap_or(event).split(':');
+        let world = parts
+            .next()
+            .and_then(|code| ::area::progress::WORLDS.iter().position(|w| *w == code));
+        let area = parts.next().and_then(|n| n.parse::<u8>().ok());
+        match (world, area, parts.next()) {
+            (Some(w), Some(a), Some(name)) => Self::game(w as u8, a, name),
+            _ => Self::MADE,
+        }
+    }
+
+    fn event(self, state: i32, ask: i32) -> code_mods::frame::Event {
+        let (world, area, name) = self.0.unwrap_or_default();
+        code_mods::frame::Event {
+            kind: code_mods::frame::event::CUTSCENE,
+            a: state,
+            b: ask,
+            c: i32::from_le_bytes(name),
+            x: f32::from(world),
+            y: f32::from(area),
+            ..Default::default()
+        }
+    }
+}
+
+/// The cutscene playing: the mod that asked for it with its ask's number
+/// (none: the game's own or a made scene's own start), and the scene.
+type ScenePlaying = (Option<(usize, u32)>, SceneName);
+
+static SCENE: Mutex<Option<ScenePlaying>> = Mutex::new(None);
+
+fn tell_scene(state: i32, (asker, scene): ScenePlaying) {
+    with(|rt| {
+        for slot in 0..rt.slots.len() {
+            let ask = asker.filter(|a| a.0 == slot).map_or(0, |a| a.1 as i32);
+            rt.send_event(slot, scene.event(state, ask));
+        }
+    });
+}
+
+/// A cutscene takes the game from the field: every mod is told.
+pub fn scene_began(asker: Option<(usize, u32)>, scene: SceneName) {
+    if !RUNNING.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Ok(mut s) = SCENE.lock() {
+        *s = Some((asker, scene));
+    }
+    tell_scene(1, (asker, scene));
+}
+
+/// The field is back (a room's first tick): the cutscene that played,
+/// if one did, has ended.
+pub fn scene_ended() {
+    let played = SCENE.lock().ok().and_then(|mut s| s.take());
+    if let Some(played) = played {
+        tell_scene(0, played);
+    }
+}
+
+/// A mod's cutscene could not start: it alone is told.
+pub fn scene_refused(slot: usize, id: u32, scene: SceneName) {
+    with(|rt| rt.send_event(slot, scene.event(2, id as i32)));
+}
+
 /// The game is closing: each running mod's `kh2_stop`.
 pub fn stop() {
     with(|rt| rt.stop());

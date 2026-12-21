@@ -34,6 +34,7 @@ pub mod mission_choice;
 pub mod mission_readout;
 pub mod mod_hooks;
 mod mod_state;
+mod mod_ui;
 pub(crate) use mod_state::{font_load as mod_font_load, measure as mod_text_measure};
 
 /// The formats of the bytes games exchange through code mods (a Sora's

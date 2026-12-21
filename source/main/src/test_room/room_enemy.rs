@@ -128,6 +128,10 @@ pub struct EnemyRuntime {
     /// The claw spheres of this tick, for the party members' hit tests
     /// (party_room): the Shadow's attack windows swept from last tick.
     pub claws_now: Vec<party_room::ClawSample>,
+    /// Code mods' enemy-side volumes of this tick, for the party members
+    /// (`enemy_attack_sphere`, host API 1.15), each with its attacker's
+    /// numbers. [rewrite design: the original has no mods]
+    pub mod_claws: Vec<(party_room::ClawSample, combat::AttackerStats)>,
     /// The last player-side attacker of the Shadow (obj+0xd40,
     /// FUN_140411300): the revenge target.
     pub last_attacker: party_room::Attacker,
@@ -594,6 +598,23 @@ type WeaponHit = (
 type SoraHit = (u64, u16, bool, (Vec3, Vec3, f32));
 /// A Shadow claw against one of Sora's guards.
 type Clash = (u64, u16, u16, Vec3, Vec3, f32, Option<u64>);
+
+/// Whose attack reached Sora: the room's Shadow, or a code mod's volume
+/// (`enemy_attack_sphere`, host API 1.15).
+#[derive(Clone, Copy)]
+struct ClawOwner {
+    /// Where the attack comes from: the hit throws Sora away from it.
+    at: Vec3,
+    stats: combat::AttackerStats,
+    /// The attacker as the mods' hit events name it.
+    who: i32,
+    /// The Shadow itself: a guarded claw turns it away.
+    shadow: bool,
+}
+
+/// Instance keys of the mods' enemy-side volumes: this tag, the mod's
+/// slot, then the mod's own key.
+const MOD_CLAW: u64 = 3 << 62;
 
 /// The attack windows this frame (both Keyblade slots, Sora's own shapes,
 /// a created move's volumes) against the Shadow's HIT spheres. Gives the
@@ -1144,6 +1165,188 @@ fn claws_on_sora(
     (sora_hit, clash, from_shadow)
 }
 
+/// What the mods' volumes of a tick did: the one that reached Sora and the
+/// one a guard met, each with its attacker.
+type ModVolumeHits = (Option<(SoraHit, ClawOwner)>, Option<(Clash, ClawOwner)>);
+
+/// Code mods' enemy-side volumes (`enemy_attack_sphere`, host API 1.15)
+/// against Sora's HIT spheres and guards, tested as the Shadow's claws
+/// are, and their spheres for the party members.
+/// [rewrite design: the original has no mods]
+fn mod_volumes_on_sora(
+    view: &CombatView<'_>,
+    rt: &mut EnemyRuntime,
+    player: &player::Player,
+    vitals: &super::fighter::Vitals,
+    guards: &[Guard],
+    volumes: &[(usize, code_mods::frame::EnemyAttack)],
+) -> ModVolumeHits {
+    use player::body_push::{CYLINDER, SPHERE, Shape, overlap};
+    rt.mod_claws.clear();
+    if volumes.is_empty() {
+        return (None, None);
+    }
+    let CombatView {
+        tick,
+        sora_at,
+        sora_turn,
+        frame,
+        cp,
+        ..
+    } = *view;
+    // Row 0 is the room's own enemy's claw: the first row its motions use.
+    let default = rt
+        .clips
+        .0
+        .values()
+        .flat_map(|c| c.windows.iter().map(|w| w.2))
+        .min()
+        .unwrap_or(0);
+    let mut sora_spheres: Vec<(Vec3, f32, bool)> = cp
+        .body
+        .get(frame.min(cp.body.len().saturating_sub(1)))
+        .map(|bones| {
+            rt.sora_body
+                .iter()
+                .filter_map(|&(b, offset, r, high)| {
+                    let m = bones.get(&b)?;
+                    Some((sora_at + sora_turn * m.transform_point3(offset), r, high))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if sora_spheres.is_empty() {
+        // (A pose with no HIT sphere: his push shape stands in.)
+        let [radius, _, up] = super::field_npcs::SORA_OBJ;
+        sora_spheres.push((sora_at + Vec3::Y * up, radius, false));
+    }
+    let sora_facing = Vec3::new(player.yaw.sin(), 0., player.yaw.cos());
+    let (mut sora_hit, mut clash) = (None, None);
+    let mut spheres_of: HashMap<u64, usize> = HashMap::new();
+    for (slot, a) in volumes {
+        let atkp = if a.atkp == 0 { default } else { a.atkp };
+        if atkp == 0 || !ensure_attack_rows(rt, atkp, 0) {
+            continue;
+        }
+        let instance = MOD_CLAW | (*slot as u64 & 0xffff) << 32 | u64::from(a.key);
+        rt.instance_seen.insert(instance, tick);
+        let (aid, group_id) = *rt.instance_ids.entry(instance).or_insert_with(|| {
+            let combo = rt
+                .steps
+                .get(&(atkp, 0))
+                .map_or(0, |r| r[0].combo_group as i32);
+            let group = if combo != 0 {
+                combo
+            } else {
+                combat::allocate_group(&mut rt.next_group)
+            };
+            (rt.ids.allocate(), group)
+        });
+        let n = spheres_of.entry(instance).or_insert(0);
+        let index = *n;
+        *n += 1;
+        let centre = Vec3::from_array(a.centre);
+        let previous = rt.claw_previous.insert((instance, index), centre);
+        let points = combat::swept(centre.to_array(), previous.map(|p| p.to_array()), a.radius);
+        // Its numbers: the power it names, else the room's enemy level.
+        let stats = if a.power > 0 {
+            combat::AttackerStats {
+                strength: i32::from(a.power),
+                magic: i32::from(a.power),
+                max: 99999,
+                min: 1,
+                ..combat::AttackerStats::default()
+            }
+        } else {
+            rt.shadow_attacker
+        };
+        let owner = ClawOwner {
+            at: centre,
+            stats,
+            who: code_mods::frame::event::who::MOD,
+            shadow: false,
+        };
+        if let Some(rows) = rt.steps.get(&(atkp, 0)) {
+            rt.mod_claws.push((
+                party_room::ClawSample {
+                    instance,
+                    object: 0,
+                    atkp,
+                    aid,
+                    group: group_id,
+                    radius: a.radius,
+                    centre,
+                    points: points.clone(),
+                    rows: rows.clone(),
+                    only: None,
+                    strike: None,
+                },
+                stats,
+            ));
+        }
+        if vitals.record.has(aid) {
+            continue;
+        }
+        // A sphere, or an upright cylinder of its height.
+        let shape = |c: [f32; 3]| Shape {
+            kind: if a.height > 0. { CYLINDER } else { SPHERE },
+            centre: c,
+            radius: a.radius,
+            height: a.height,
+        };
+        let ball = |c: Vec3, r: f32| Shape {
+            kind: SPHERE,
+            centre: c.to_array(),
+            radius: r,
+            height: r,
+        };
+        let from = ((sora_at - centre) * Vec3::new(1., 0., 1.)).normalize_or_zero();
+        // DAT_1405c5e98's clash pairs and the guard's own cone
+        // (FUN_1403d1f40), as `claws_on_sora` tests them; the volume has
+        // no facing of its own.
+        let clashes = |guard: u16| {
+            let (Some(g), Some(c)) = (rt.rows.get(&guard), rt.rows.get(&atkp)) else {
+                return false;
+            };
+            let pair = (g.kind.min(c.kind), g.kind.max(c.kind));
+            let cone = g.reflect_range == 0 || {
+                let turn = Quat::from_rotation_y((g.reflect_angle as f32 * 2.).to_radians());
+                from.dot(turn * sora_facing) < -(g.reflect_range as f32).to_radians().cos()
+            };
+            matches!(pair, (0, 0) | (0, 2) | (0, 3) | (1, 3)) && cone
+        };
+        for c in points {
+            if clash.is_none()
+                && let Some(&(g, gr, guard, gkey)) = guards
+                    .iter()
+                    .find(|(g, gr, guard, _)| overlap(&shape(c), &ball(*g, *gr)) && clashes(*guard))
+            {
+                clash = Some((
+                    (instance, atkp, guard, Vec3::from_array(c), g, gr, gkey),
+                    owner,
+                ));
+            }
+            if sora_hit.is_none()
+                && clash.as_ref().is_none_or(|(k, _)| k.0 != instance)
+                && let Some(&(body, body_radius, high)) = sora_spheres
+                    .iter()
+                    .find(|(b, r, _)| overlap(&shape(c), &ball(*b, *r)))
+            {
+                sora_hit = Some((
+                    (
+                        instance,
+                        atkp,
+                        high,
+                        (Vec3::from_array(c), body, body_radius),
+                    ),
+                    owner,
+                ));
+            }
+        }
+    }
+    (sora_hit, clash)
+}
+
 /// A guarded claw: FUN_1403d2140 both ways, Sora's FUN_1403d61d0 and the
 /// Shadow's FUN_140411060.
 #[allow(clippy::too_many_arguments)]
@@ -1151,6 +1354,7 @@ fn clash_lands(
     tick: u64,
     clash: Option<Clash>,
     from_shadow: Vec3,
+    owner: &ClawOwner,
     rt: &mut EnemyRuntime,
     magic: &mut Option<super::magic_room::MagicRt>,
     vitals: &mut super::fighter::Vitals,
@@ -1222,7 +1426,7 @@ fn clash_lands(
             }
             "bounce"
         };
-        if claw_row.refact_self != 2 && claw_row.reflect_motion != 0 {
+        if owner.shadow && claw_row.refact_self != 2 && claw_row.reflect_motion != 0 {
             rt.enemy.reflect(
                 claw_row.reflect_motion as usize,
                 claw_row.reflect_hit_back as f32,
@@ -1231,7 +1435,7 @@ fn clash_lands(
         crate::mods::code::note_hit(crate::mods::code::HitNote {
             damage: 0,
             target: code_mods::frame::event::who::SORA,
-            attacker: super::mod_hooks::OWN_SHADOW as i32,
+            attacker: owner.who,
             at: contact.to_array(),
             guarded: true,
         });
@@ -1251,6 +1455,7 @@ fn clash_lands(
 fn sora_takes_claw(
     view: &CombatView<'_>,
     sora_hit: Option<SoraHit>,
+    owner: &ClawOwner,
     in_damage_motion: bool,
     vitals: &mut super::fighter::Vitals,
     rt: &mut EnemyRuntime,
@@ -1262,12 +1467,8 @@ fn sora_takes_claw(
     action_started: &mut u64,
     log: &mut Option<std::fs::File>,
 ) {
-    let CombatView {
-        tick,
-        sora_at,
-        enemy_at,
-        ..
-    } = *view;
+    let CombatView { tick, sora_at, .. } = *view;
+    let enemy_at = owner.at;
     if let Some((instance, atkp, _, _)) = sora_hit
         && vitals.invulnerable > 0.
     {
@@ -1336,7 +1537,7 @@ fn sora_takes_claw(
             *hero_hit_tick = Some(tick);
         }
         let damage = if counted {
-            let d = combat::damage_with(&rt.shadow_attacker, &attack, &vitals.target, &state);
+            let d = combat::damage_with(&owner.stats, &attack, &vitals.target, &state);
             player::debug_config::scale(d, &player::debug_config::ENEMY_DAMAGE)
         } else {
             0
@@ -1398,7 +1599,7 @@ fn sora_takes_claw(
             crate::mods::code::note_hit(crate::mods::code::HitNote {
                 damage,
                 target: code_mods::frame::event::who::SORA,
-                attacker: super::mod_hooks::OWN_SHADOW as i32,
+                attacker: owner.who,
                 at: claw_at.to_array(),
                 guarded: false,
             });
@@ -1478,6 +1679,11 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
         versus,
         move_runner,
         mod_attacks,
+        mod_ui:
+            super::mod_ui::ModUi {
+                enemy_attacks: mod_enemy_attacks,
+                ..
+            },
         ..
     } = game;
     let Some(rt) = enemy.as_mut() else { return };
@@ -1582,10 +1788,17 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
     );
     let _ = params;
     let (sora_hit, clash, from_shadow) = claws_on_sora(&view, rt, player, vitals, &guards);
+    let shadow = ClawOwner {
+        at: enemy_at,
+        stats: rt.shadow_attacker,
+        who: super::mod_hooks::OWN_SHADOW as i32,
+        shadow: true,
+    };
     clash_lands(
         tick,
         clash,
         from_shadow,
+        &shadow,
         rt,
         magic,
         vitals,
@@ -1595,6 +1808,26 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
         action_started,
         log,
     );
+    // The mods' enemy-side volumes, guarded and taken as a claw is.
+    let (mod_hit, mod_clash) =
+        mod_volumes_on_sora(&view, rt, player, vitals, &guards, mod_enemy_attacks);
+    if let Some((clash, owner)) = mod_clash {
+        let from = ((sora_at - owner.at) * Vec3::new(1., 0., 1.)).normalize_or_zero();
+        clash_lands(
+            tick,
+            Some(clash),
+            from,
+            &owner,
+            rt,
+            magic,
+            vitals,
+            player,
+            clips,
+            effect_queue,
+            action_started,
+            log,
+        );
+    }
     vitals.invulnerable = (vitals.invulnerable - 1.).max(0.);
     if debug_blow && vitals.hp > 0 {
         // Reaction 4 with KB1 and KB2 both 0 (the SSTM blow), away from
@@ -1626,6 +1859,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
     sora_takes_claw(
         &view,
         sora_hit,
+        &shadow,
         in_damage_motion,
         vitals,
         rt,
@@ -1637,6 +1871,23 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
         action_started,
         log,
     );
+    if let Some((hit, owner)) = mod_hit {
+        sora_takes_claw(
+            &view,
+            Some(hit),
+            &owner,
+            in_damage_motion,
+            vitals,
+            rt,
+            player,
+            clips,
+            sound_at,
+            effect_queue,
+            hero_hit_tick,
+            action_started,
+            log,
+        );
+    }
     if vitals.hp == 0 {
         vitals.ko_ticks += 1;
         if vitals.ko_ticks >= 120 {

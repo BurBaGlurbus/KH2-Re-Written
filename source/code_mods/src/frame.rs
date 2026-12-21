@@ -476,6 +476,38 @@ pub mod event {
     /// Host API 1.14: a menu came up over the field or went away: a = the
     /// menu now up (`menu::*`, 0 none), b = the one before.
     pub const MENU: u32 = 25;
+    /// Host API 1.15: a talk window the mod opened (`talk_show`,
+    /// `talk_choice`) is gone: a = the window's number, b = the row the
+    /// player chose (0 the first), -1 for a window with no rows read to its
+    /// end, -2 for one that never showed or was closed early (`talk_close`,
+    /// the room ending). Sent to the mod that opened it alone.
+    pub const TALK_CLOSED: u32 = 26;
+    /// Host API 1.15: a line the mod put on the information bar
+    /// (`info_show` kind 0) left the screen: a = the line's number, b = 0
+    /// when it scrolled away by itself, 1 when another line took its place.
+    /// Sent to the mod that showed it alone.
+    pub const INFO_CLOSED: u32 = 27;
+    /// Host API 1.15: the player took one of the mod's Triangle prompts
+    /// (`prompt_set`): a = the prompt's key. Sent to the mod that placed
+    /// it alone.
+    pub const PROMPT_TAKEN: u32 = 28;
+    /// Host API 1.15: a save was loaded (a = its slot; told as the load is
+    /// chosen, before its first room starts): the mod's own data kept with
+    /// that save is what `save_data_read` gives now.
+    pub const SAVE_LOADED: u32 = 29;
+    /// Host API 1.15: a new game was started (told as it is chosen on the
+    /// title): the mod's own save data is empty.
+    pub const NEW_GAME: u32 = 30;
+    /// Host API 1.15: a cutscene that takes the room away began (a = 1,
+    /// as the room is left) or ended (a = 0, in the first tick of the room
+    /// that follows): b = the number `cutscene_play` or
+    /// `cutscene_play_made` gave the mod that asked for it (0 for every
+    /// other mod, and for a scene the game started itself). For one of
+    /// the game's own scenes c = its event's name (up to four ASCII
+    /// bytes, the first lowest), x = its world and y = its area; c = 0
+    /// for a mod's made scene. a = 2, to the asking mod alone: the scene
+    /// could not start (the game has no such scene).
+    pub const CUTSCENE: u32 = 31;
 
     /// The menus of a `MENU` event.
     pub mod menu {
@@ -608,6 +640,95 @@ pub struct Snapshot {
     /// Host API 1.13 (`sound_play_at`): the distance at which the room's
     /// sounds fall silent (0: the game's default room's).
     pub sound_range: f32,
+    /// Host API 1.15: what the room can do for a mod now (`can::*`).
+    pub can: u32,
+}
+
+/// Host API 1.15 (`Snapshot::can`): what of the game's own windows and
+/// rules the room has for the mods now. A function whose bit is clear
+/// answers -2.
+pub mod can {
+    /// The room has the talk window's pictures (`talk_show`).
+    pub const TALK: u32 = 1;
+    /// The information bar and the prize lines (`info_show`).
+    pub const INFO: u32 = 2;
+    /// Reaction commands (`prompt_set`).
+    pub const PROMPT: u32 = 4;
+    /// The room has the battle's tables (`enemy_attack_sphere`).
+    pub const ENEMY_ATTACK: u32 = 8;
+    /// The room can hand over to a cutscene and come back
+    /// (`cutscene_play`).
+    pub const CUTSCENE: u32 = 16;
+}
+
+/// Host API 1.15 (`talk_show`, `talk_choice`): a talk window with a mod's
+/// own text. `rows` empty: a plain window; else its choice rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TalkAsk {
+    /// The mod's own number for it (`TALK_CLOSED`).
+    pub id: u32,
+    /// Its text: a line feed starts a new line, a form feed a new page.
+    pub text: String,
+    pub rows: Vec<String>,
+}
+
+/// Host API 1.15 (`info_show`): a line for the information bar (kind 0) or
+/// the prize lines at the left (kind 1, with one of the game's icons).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InfoAsk {
+    pub id: u32,
+    pub kind: u8,
+    pub icon: u8,
+    pub text: String,
+}
+
+/// Host API 1.15 (`prompt_set`): a Triangle prompt at a place of the mod's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prompt {
+    pub key: u32,
+    pub label: String,
+    pub centre: [f32; 3],
+    pub radius: f32,
+    /// 0: a sphere; else an upright cylinder of this height.
+    pub height: f32,
+}
+
+/// Host API 1.15 (`enemy_attack_sphere`): an attack volume that strikes
+/// Sora and the party for one tick, as an enemy's does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnemyAttack {
+    /// The mod's own key: the same key on consecutive ticks is one attack,
+    /// which strikes each of them once.
+    pub key: u32,
+    /// The ATKP row its damage and reaction come from; 0 is the game's
+    /// default (`DEFAULT_ENEMY_ATKP`).
+    pub atkp: u16,
+    pub centre: [f32; 3],
+    pub radius: f32,
+    pub height: f32,
+    /// The Strength and Magic the attack strikes with (0: the room's
+    /// battle level's, as a common enemy's there).
+    pub power: u16,
+}
+
+/// The ATKP row an enemy-side attack of row 0 takes: a Shadow's claw
+/// swipe, the room Shadow's own (`player::enemy::CLAW_ATTACK`).
+pub const DEFAULT_ENEMY_ATKP: u16 = 0;
+
+/// Host API 1.15 (`cutscene_play`, `cutscene_play_made`): a scene to play
+/// in place of the room, which comes back when it ends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CutsceneAsk {
+    /// One of the game's own: its world, area and event name (the entry's
+    /// name in the room's script archive: `206`, `261a`).
+    Game {
+        id: u32,
+        world: u8,
+        area: u8,
+        event: String,
+    },
+    /// One of the mod's own made scenes, by its file's name.
+    Made { id: u32, name: String },
 }
 
 /// The most members in the party beside Sora (`party_join`): the game's
@@ -1322,6 +1443,21 @@ pub struct Requests {
     /// The fade its last giving back asked for, in ticks (None: it has
     /// not given the music back).
     pub music_release: Option<u16>,
+    /// Host API 1.15 (`prompt_set`): the mod's Triangle prompts; they stay
+    /// until the mod clears them.
+    pub prompts: Vec<Prompt>,
+    /// Host API 1.15 (`enemy_attack_sphere`): this tick's volumes that
+    /// strike Sora and the party.
+    pub enemy_attacks: Vec<EnemyAttack>,
+    /// Host API 1.15 (`talk_show`, `talk_choice`): a talk window asked
+    /// for, kept until the field takes it; and `talk_close`.
+    pub talk: Option<TalkAsk>,
+    pub talk_close: bool,
+    /// Host API 1.15 (`info_show`): lines for the information bar and the
+    /// prize lines, kept until the field takes them.
+    pub infos: Vec<InfoAsk>,
+    /// Host API 1.15 (`cutscene_play`): a scene asked for this tick.
+    pub cutscene: Option<CutsceneAsk>,
 }
 
 impl Requests {
@@ -1399,5 +1535,7 @@ impl Requests {
         self.enemy_ops.clear();
         self.effects.clear();
         self.rumble.clear();
+        self.enemy_attacks.clear();
+        self.cutscene = None;
     }
 }

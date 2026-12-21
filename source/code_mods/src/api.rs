@@ -15,6 +15,36 @@ use std::sync::Arc;
 #[cfg(feature = "runtime")]
 use wasmtime::{Caller, Linker, Memory, Result, bail};
 
+#[cfg(feature = "runtime")]
+mod v1_15;
+pub use v1_15_limits::*;
+
+/// Host API 1.15's limits.
+mod v1_15_limits {
+    /// `talk_show`, `talk_choice`: the most bytes of a window's text, the
+    /// most rows of a choice and the most bytes of one row.
+    pub const TALK_TEXT: usize = 1024;
+    pub const TALK_ROWS: usize = 4;
+    pub const TALK_ROW: usize = 64;
+    /// `info_show`: the most bytes of a line, and the lines a mod may have
+    /// waiting for the field.
+    pub const INFO_TEXT: usize = 120;
+    pub const INFOS: usize = 4;
+    /// `prompt_set`: the prompts one mod may have, the most bytes of a
+    /// label and the largest radius or height.
+    pub const PROMPTS: usize = 16;
+    pub const PROMPT_LABEL: usize = 40;
+    pub const PROMPT_SIZE: f32 = 5000.;
+    /// `enemy_attack_sphere`: volumes one mod may put in a tick, and the
+    /// most power.
+    pub const ENEMY_ATTACKS: usize = 16;
+    pub const ENEMY_POWER: i32 = 999;
+    /// `save_data_write`: the most bytes a mod keeps with a save.
+    pub const SAVE_DATA: usize = crate::save_data::LIMIT;
+    /// `cutscene_play_made`: the most bytes of a scene's name.
+    pub const SCENE_NAME: usize = 64;
+}
+
 /// Every function and the group it belongs to.
 pub const FUNCTIONS: &[(&str, Group)] = &[
     ("api_version", Group::Core),
@@ -253,6 +283,18 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("touch_count", Group::Input),
     ("touch_state", Group::Input),
     ("players_version", Group::Players),
+    ("talk_show", Group::Control),
+    ("talk_choice", Group::Control),
+    ("talk_close", Group::Control),
+    ("info_show", Group::Hud),
+    ("prompt_set", Group::Control),
+    ("prompt_clear", Group::Control),
+    ("enemy_attack_sphere", Group::Attack),
+    ("save_data_size", Group::Cache),
+    ("save_data_read", Group::Cache),
+    ("save_data_write", Group::Cache),
+    ("cutscene_play", Group::Session),
+    ("cutscene_play_made", Group::Session),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -600,6 +642,18 @@ pub const ADDED: &[(&str, u32)] = &[
     ("touch_count", 14),
     ("touch_state", 14),
     ("players_version", 14),
+    ("talk_show", 15),
+    ("talk_choice", 15),
+    ("talk_close", 15),
+    ("info_show", 15),
+    ("prompt_set", 15),
+    ("prompt_clear", 15),
+    ("enemy_attack_sphere", 15),
+    ("save_data_size", 15),
+    ("save_data_read", 15),
+    ("save_data_write", 15),
+    ("cutscene_play", 15),
+    ("cutscene_play_made", 15),
 ];
 
 /// `sound_game_id`: ids past this are no sound (the banks are numbered
@@ -2286,6 +2340,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     players(linker, m)?;
     added_1_13(linker, m)?;
     added_1_14(linker, m)?;
+    v1_15::link(linker, m)?;
     // Settings: the values the player chose in the camp menu (the shared
     // values, so a change shows on the mod's next tick).
     linker.func_wrap(

@@ -114,7 +114,7 @@ fn shop_tour_tick() -> Option<u64> {
 }
 
 /// The townspeople's and the test NPC's reaction (cmd 31 "Talk").
-const TALK_COMMAND: u16 = 0x1f;
+pub const TALK_COMMAND: u16 = 0x1f;
 
 /// An auto ability's `item` record (03system, 0x18-byte rows): its kind
 /// (+2), its status bit (+4) and its command (+0x10).
@@ -1142,46 +1142,61 @@ pub fn tick(
             {
                 m.menu.burst();
             }
-            // FUN_1403a89a0: the taken command is held unless its record's
-            // flag bit 9 says not to.
-            if let Some(row) = row {
-                state.hold = rc::hold_after(&row, true).map(|cmd| (cmd, c.target));
-            }
-            // [I] FUN_1404025c0 puts the chest's command on its kill list
-            // (FUN_14040a500), so nothing is left to hold.
-            if (CHEST..CHEST + 0x100).contains(&c.target.owner) {
-                state.hold = None;
-            }
-            // FUN_1403a89a0 raises signal 0x1f with the command's id.
-            if command != 0 {
-                game.world_signals
-                    .mission_signals
-                    .push((COMMAND_TAKEN, i32::from(command)));
-            }
-            // FUN_1403a8b10: the command's use count.
-            if let Some(&counter) = commands.counters.get(&command) {
-                game.hit_state.command_presses.push(counter);
-            }
-            game.event(serde_json::json!({"event":"reaction_taken","tick":tick,
+            // A code mod's prompt (host API 1.15): its mod alone is told,
+            // and the command does none of its own work.
+            let prompt = game.mod_ui.prompt(c.target.owner).map(|m| (m.slot, m.key));
+            if let Some((slot, key)) = prompt {
+                crate::mods::code::tell(
+                    slot,
+                    code_mods::frame::event::PROMPT_TAKEN,
+                    key as i32,
+                    0,
+                    0,
+                );
+                game.event(serde_json::json!({"event":"mod_prompt_taken","tick":tick,
+                    "slot":slot,"key":key}));
+            } else {
+                // FUN_1403a89a0: the taken command is held unless its record's
+                // flag bit 9 says not to.
+                if let Some(row) = row {
+                    state.hold = rc::hold_after(&row, true).map(|cmd| (cmd, c.target));
+                }
+                // [I] FUN_1404025c0 puts the chest's command on its kill list
+                // (FUN_14040a500), so nothing is left to hold.
+                if (CHEST..CHEST + 0x100).contains(&c.target.owner) {
+                    state.hold = None;
+                }
+                // FUN_1403a89a0 raises signal 0x1f with the command's id.
+                if command != 0 {
+                    game.world_signals
+                        .mission_signals
+                        .push((COMMAND_TAKEN, i32::from(command)));
+                }
+                // FUN_1403a8b10: the command's use count.
+                if let Some(&counter) = commands.counters.get(&command) {
+                    game.hit_state.command_presses.push(counter);
+                }
+                game.event(serde_json::json!({"event":"reaction_taken","tick":tick,
                 "command":command,"command_name":crate::dev_names::command(command),
                 "source":format!("{:?}", c.source),"owner":c.target.owner}));
-            // For code mods (host API 1.13): a reaction command taken.
-            game.party_state.mod_events.push((
-                code_mods::frame::event::REACTION_USED,
-                i32::from(command),
-                0,
-            ));
-            carry_out(
-                &mut game,
-                actors,
-                c,
-                row,
-                tick,
-                &mut boards,
-                &mut pooh,
-                &mut minigames,
-                held,
-            );
+                // For code mods (host API 1.13): a reaction command taken.
+                game.party_state.mod_events.push((
+                    code_mods::frame::event::REACTION_USED,
+                    i32::from(command),
+                    0,
+                ));
+                carry_out(
+                    &mut game,
+                    actors,
+                    c,
+                    row,
+                    tick,
+                    &mut boards,
+                    &mut pooh,
+                    &mut minigames,
+                    held,
+                );
+            }
         }
         Some(rc::Press::Refused) => {
             game.sound_requests.sound_queue.push((5, "menu_denied"));
@@ -1429,6 +1444,25 @@ fn inputs(
         shapes.extend(shape);
     }
     let p = Vec3::from_array(game.sora.player.position);
+    // Code mods' prompts (`prompt_set`, host API 1.15): each a shape of
+    // Talk's command (its row's distance and facing rules) under the mod's
+    // own label, turned to Sora as a townsperson he talks to is.
+    // [rewrite design: the original has no mods]
+    if !game.talking {
+        shapes.extend(game.mod_ui.prompts.iter().map(|m| {
+            let to_sora = p - m.centre;
+            rc::Shape {
+                owner: m.owner,
+                group: 0,
+                command: TALK_COMMAND,
+                centre: m.centre.to_array(),
+                radius: m.radius,
+                height: m.height,
+                owner_yaw: to_sora.x.atan2(to_sora.z),
+                attack: None,
+            }
+        }));
+    }
     let drive = game.drive.as_ref();
     let battle = game.enemy.is_some() || second_deck::battle(game);
     let sora = rc::Sora {
@@ -2083,9 +2117,12 @@ pub fn menu_reaction(game: &Game) -> Option<field_command_menu::Reaction> {
     let row = commands.rows.get(&c.command)?;
     Some(field_command_menu::Reaction {
         command: c.command,
-        label: commands
-            .names
-            .get(&c.command)
+        // (A code mod's prompt shows the mod's own label.)
+        label: game
+            .mod_ui
+            .prompt(c.target.owner)
+            .map(|m| &m.label)
+            .or(commands.names.get(&c.command))
             .or((c.target.owner == TALK).then_some(&game.reaction.talk_label))
             .cloned()
             .unwrap_or_default(),

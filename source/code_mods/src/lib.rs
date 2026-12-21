@@ -25,6 +25,7 @@ pub mod frame;
 #[cfg(feature = "runtime")]
 pub mod net;
 pub mod players;
+pub mod save_data;
 pub mod session;
 pub mod settings;
 mod spec;
@@ -144,6 +145,15 @@ pub struct Host {
     model_assets: Vec<String>,
     fonts: Vec<(String, Arc<frame::FontMeasureFn>)>,
     font_load: Option<frame::FontLoad>,
+    /// The mod's id (`mod.json`): whose its save data is (host API 1.15).
+    id: String,
+    /// Host API 1.15: the numbers its next talk window, information line
+    /// and cutscene take, and the talk window it has waiting or open (0:
+    /// none; `TALK_CLOSED` ends it).
+    next_talk: u32,
+    next_info: u32,
+    next_scene: u32,
+    talk_open: u32,
 }
 
 #[cfg(feature = "runtime")]
@@ -475,6 +485,7 @@ fn prepare(
     settings: Arc<Mutex<settings::Values>>,
 ) -> Result<Prepared, String> {
     let ModStart {
+        id,
         name,
         wasm,
         spec,
@@ -550,6 +561,11 @@ fn prepare(
         model_assets: Vec::new(),
         fonts: Vec::new(),
         font_load,
+        id,
+        next_talk: 1,
+        next_info: 1,
+        next_scene: 1,
+        talk_open: 0,
     };
     let mut store = Store::new(engine, host);
     store.limiter(|h| &mut h.limits);
@@ -913,7 +929,12 @@ impl Runtime {
     /// its next tick's.
     pub fn send_event(&mut self, slot: usize, event: frame::Event) {
         if let Some(State::Running(run)) = self.slots.get_mut(slot).map(|s| &mut s.state) {
-            let events = &mut run.store.data_mut().events;
+            let host = run.store.data_mut();
+            // Its talk window is gone: it may open another.
+            if event.kind == frame::event::TALK_CLOSED && event.a as u32 == host.talk_open {
+                host.talk_open = 0;
+            }
+            let events = &mut host.events;
             events.push_back(event);
             while events.len() > 256 {
                 events.pop_front();

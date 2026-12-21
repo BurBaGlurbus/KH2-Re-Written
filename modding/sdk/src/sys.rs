@@ -519,4 +519,46 @@ unsafe extern "C" {
     pub fn touch_state(index: i32, out: *mut u8) -> i32;
     /// 1.14
     pub safe fn players_version() -> i32;
+    /// 1.15
+    pub fn talk_show(text: *const u8, len: i32) -> i32;
+    /// 1.15
+    pub fn talk_choice(text: *const u8, len: i32, rows: *const u8, rows_len: i32) -> i32;
+    /// 1.15
+    pub safe fn talk_close() -> i32;
+    /// 1.15
+    pub fn info_show(kind: i32, icon: i32, text: *const u8, len: i32) -> i32;
+    /// 1.15
+    pub fn prompt_set(
+        key: i32,
+        label: *const u8,
+        len: i32,
+        x: f32,
+        y: f32,
+        z: f32,
+        radius: f32,
+        height: f32,
+    ) -> i32;
+    /// 1.15
+    pub safe fn prompt_clear(key: i32) -> i32;
+    /// 1.15
+    pub safe fn enemy_attack_sphere(
+        key: i32,
+        atkp: i32,
+        x: f32,
+        y: f32,
+        z: f32,
+        radius: f32,
+        height: f32,
+        power: i32,
+    ) -> i32;
+    /// 1.15
+    pub safe fn save_data_size() -> i32;
+    /// 1.15
+    pub fn save_data_read(offset: i32, out: *mut u8, cap: i32) -> i32;
+    /// 1.15
+    pub fn save_data_write(bytes: *const u8, len: i32) -> i32;
+    /// 1.15
+    pub fn cutscene_play(world: i32, area: i32, event: *const u8, len: i32) -> i32;
+    /// 1.15
+    pub fn cutscene_play_made(name: *const u8, len: i32) -> i32;
 }

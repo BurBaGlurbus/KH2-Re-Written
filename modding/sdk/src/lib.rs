@@ -119,9 +119,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 14;
+pub const API_MINOR: u32 = 15;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.14";
+pub const API: &str = "1.15";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -435,6 +435,44 @@ pub mod events {
             now: Menu,
             before: Menu,
         },
+        /// A talk window this mod opened ([`crate::talk`], host API 1.15)
+        /// is gone: its number and how it ended. Only the mod that opened
+        /// it hears this.
+        TalkClosed {
+            window: u32,
+            answer: Answer,
+        },
+        /// A line this mod put on the information bar
+        /// ([`crate::hud::info_bar`], host API 1.15) left the screen:
+        /// `replaced` when another line took its place before it had
+        /// scrolled away.
+        InfoClosed {
+            line: u32,
+            replaced: bool,
+        },
+        /// The player took one of this mod's Triangle prompts
+        /// ([`crate::prompt`], host API 1.15).
+        PromptTaken {
+            key: u32,
+        },
+        /// A save was loaded (host API 1.15; told as the load is chosen,
+        /// before its first room starts): [`crate::save_data`] now holds
+        /// what the mod kept with that save.
+        SaveLoaded,
+        /// A new game was started on the title (host API 1.15):
+        /// [`crate::save_data`] is empty.
+        NewGame,
+        /// A cutscene that takes the room away (host API 1.15): it began
+        /// as the room was left, ended in the first tick of the room that
+        /// followed, or was refused (no such scene). `ask` is the number
+        /// [`crate::cutscene`] gave this mod for it (`None` for another
+        /// mod's or the game's own); `scene` names one of the game's own
+        /// (`None` for a made scene).
+        Cutscene {
+            state: SceneState,
+            ask: Option<u32>,
+            scene: Option<GameScene>,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -448,6 +486,45 @@ pub mod events {
     /// [`Event::PartyJoined`]'s `character` when the game could not tell
     /// which character the join was for.
     pub const NO_CHARACTER: u8 = 255;
+
+    /// One of the game's own cutscenes ([`Event::Cutscene`]): the world
+    /// and area of its room, and its event's name there.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct GameScene {
+        pub world: u8,
+        pub area: u8,
+        event: [u8; 4],
+    }
+
+    impl GameScene {
+        /// The event's name, as [`crate::cutscene::play`] takes it
+        /// (`"206"`, `"261a"`).
+        pub fn event(&self) -> &str {
+            let n = self.event.iter().position(|b| *b == 0).unwrap_or(4);
+            core::str::from_utf8(&self.event[..n]).unwrap_or("")
+        }
+    }
+
+    /// How a talk window of the mod's ended ([`Event::TalkClosed`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Answer {
+        /// The player chose this row of a choice (0 the first).
+        Row(u8),
+        /// A window with no rows was read to its end.
+        Read,
+        /// It never showed, or was closed early (`talk::close`, the room
+        /// ending).
+        Dropped,
+    }
+
+    /// Where a cutscene is ([`Event::Cutscene`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum SceneState {
+        Began,
+        Ended,
+        /// It could not play: the game has no such scene.
+        Refused,
+    }
 
     /// Who struck or was struck in an [`Event::Hit`].
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -570,6 +647,34 @@ pub mod events {
             25 => Event::Menu {
                 now: Menu::of(a),
                 before: Menu::of(bb),
+            },
+            26 => Event::TalkClosed {
+                window: a as u32,
+                answer: match bb {
+                    -1 => Answer::Read,
+                    n if n >= 0 => Answer::Row(n as u8),
+                    _ => Answer::Dropped,
+                },
+            },
+            27 => Event::InfoClosed {
+                line: a as u32,
+                replaced: bb != 0,
+            },
+            28 => Event::PromptTaken { key: a as u32 },
+            29 => Event::SaveLoaded,
+            30 => Event::NewGame,
+            31 => Event::Cutscene {
+                state: match a {
+                    1 => SceneState::Began,
+                    0 => SceneState::Ended,
+                    _ => SceneState::Refused,
+                },
+                ask: (bb > 0).then_some(bb as u32),
+                scene: (c != 0).then_some(GameScene {
+                    world: f(16) as u8,
+                    area: f(20) as u8,
+                    event: c.to_le_bytes(),
+                }),
             },
             _ => Event::Other {
                 kind,
@@ -1169,7 +1274,11 @@ pub mod deck {
                 joined.len() as i32,
             )
         };
-        if r < 0 { Err(Error::of(r as i64)) } else { Ok(()) }
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
     }
 
     /// The game's own Party row again.
@@ -1672,6 +1781,35 @@ pub mod hud {
 
     /// Hides the game's own HUD (gauges, command menu) until `hide_game(false)`.
     /// The same as `hide(ALL)` / `hide(0)`.
+    /// A line on the game's information bar at the top of the screen, in
+    /// the game's own font (host API 1.15): it scrolls by and leaves by
+    /// itself, and [`crate::events::Event::InfoClosed`] says when it has.
+    /// Characters the game's font has not got are shown as spaces. At most
+    /// 120 bytes; 4 lines may wait for the field. The line's number.
+    pub fn info_bar(text: &str) -> Result<u32, crate::Error> {
+        info(0, 0, text)
+    }
+
+    /// A line among the "Obtained" lines at the left of the screen, with
+    /// one of the game's icons before it ([`icon`]'s numbers; host API
+    /// 1.15), as the game shows a prize picked up. It gives nothing: it is
+    /// only the line. No event follows it.
+    pub fn obtained(icon: u8, text: &str) -> Result<u32, crate::Error> {
+        info(1, icon, text)
+    }
+
+    fn info(kind: i32, icon: u8, text: &str) -> Result<u32, crate::Error> {
+        // SAFETY: the pointer and length are the text's.
+        let r = unsafe {
+            crate::sys::info_show(kind, i32::from(icon), text.as_ptr(), text.len() as i32)
+        };
+        if r < 0 {
+            Err(crate::Error::of(r as i64))
+        } else {
+            Ok(r as u32)
+        }
+    }
+
     pub fn hide_game(on: bool) {
         crate::sys::hud_hide_game(on as i32)
     }
@@ -2763,6 +2901,54 @@ pub mod attack {
             centre[2],
             radius,
             height,
+        );
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Row 0 of an enemy-side attack: the game's default, a Shadow's claw
+    /// swipe.
+    pub const ENEMY_DEFAULT: u16 = 0;
+
+    /// A sphere that strikes Sora and the party, as an enemy's attack does
+    /// (host API 1.15): the damage, the reaction and the guard rules of
+    /// ATKP row `atkp` (0 for [`ENEMY_DEFAULT`]), struck with `power` as
+    /// the attacker's Strength and Magic (0: those of a common enemy at the
+    /// room's battle level). Sora can guard it and Reflect stops it; the
+    /// game's own rules decide the rest (Second Chance, his invulnerable
+    /// frames, the difficulty). Keys work as [`sphere`]'s, apart from them.
+    /// At most 16 a tick; only in a room with a battle.
+    pub fn enemy_sphere(
+        key: u32,
+        atkp: u16,
+        centre: Vec3,
+        radius: f32,
+        power: u16,
+    ) -> Result<(), Error> {
+        enemy_cylinder(key, atkp, centre, radius, 0., power)
+    }
+
+    /// [`enemy_sphere`] as an upright cylinder of `radius` and `height`.
+    pub fn enemy_cylinder(
+        key: u32,
+        atkp: u16,
+        centre: Vec3,
+        radius: f32,
+        height: f32,
+        power: u16,
+    ) -> Result<(), Error> {
+        let r = crate::sys::enemy_attack_sphere(
+            key as i32,
+            i32::from(atkp),
+            centre[0],
+            centre[1],
+            centre[2],
+            radius,
+            height,
+            i32::from(power),
         );
         if r < 0 {
             Err(Error::of(r as i64))
@@ -3945,6 +4131,198 @@ pub mod session {
     }
 }
 
+/// The game's talk window with the mod's own text (host API 1.15,
+/// permission `control`). A window holds the field as a talk with a person
+/// does: Sora stands, the player reads with Confirm, and a choice's rows
+/// are picked with Up, Down and Confirm. A mod has one window at a time; it
+/// shows when the field is free (no menu, no event, no other talk), and
+/// [`crate::events::Event::TalkClosed`] says how it ended.
+///
+/// In the text a line feed (`\n`) starts a new line and a form feed
+/// (`\x0c`) a new page. Characters the game's font has not got are shown
+/// as spaces. Only in a room that has the talk window's pictures (a room
+/// of a world, not the test arena): elsewhere [`Error::Unavailable`].
+pub mod talk {
+    use crate::Error;
+
+    fn done(r: i32) -> Result<u32, Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(r as u32)
+        }
+    }
+
+    /// A window with `text` (at most 1024 bytes). Gives the window's
+    /// number; [`Error::Limit`] while another of the mod's waits or shows.
+    pub fn show(text: &str) -> Result<u32, Error> {
+        // SAFETY: the pointer and length are the text's.
+        done(unsafe { crate::sys::talk_show(text.as_ptr(), text.len() as i32) })
+    }
+
+    /// A window with `text` and a choice of `rows` (1 to 4, each at most
+    /// 64 bytes, no line feeds) under it.
+    pub fn choice(text: &str, rows: &[&str]) -> Result<u32, Error> {
+        if rows.is_empty() || rows.iter().any(|r| r.is_empty() || r.contains('\n')) {
+            return Err(Error::Argument);
+        }
+        let all = rows.join("\n");
+        // SAFETY: the pointers and lengths are the texts'.
+        done(unsafe {
+            crate::sys::talk_choice(
+                text.as_ptr(),
+                text.len() as i32,
+                all.as_ptr(),
+                all.len() as i32,
+            )
+        })
+    }
+
+    /// Closes the mod's window, waiting or open: its `TalkClosed` says
+    /// `Dropped`. False when it has none.
+    pub fn close() -> bool {
+        crate::sys::talk_close() == 0
+    }
+}
+
+/// Triangle prompts at places of the mod's own (host API 1.15, permission
+/// `control`): the reaction command shows the label while Sora stands in
+/// the prompt's shape, with its marker over the place, and taking it sends
+/// [`crate::events::Event::PromptTaken`]. A prompt stays until it is
+/// cleared, in the room it was set in (the game drops it when the room
+/// changes). At most 16. The game offers no reaction command in a room's
+/// first seconds or while a menu, an event or a talk holds the field.
+pub mod prompt {
+    use crate::{Error, Vec3};
+
+    /// A prompt of `key` (the mod's own number for it; setting a key again
+    /// moves or renames it) with `label` (at most 40 bytes), in a sphere of
+    /// `radius` around `centre`.
+    pub fn set(key: u32, label: &str, centre: Vec3, radius: f32) -> Result<(), Error> {
+        set_tall(key, label, centre, radius, 0.)
+    }
+
+    /// [`set`] with a shape taller or flatter than it is wide: `radius`
+    /// across and `height` up and down from `centre` (`height` 0 is the
+    /// sphere).
+    pub fn set_tall(
+        key: u32,
+        label: &str,
+        centre: Vec3,
+        radius: f32,
+        height: f32,
+    ) -> Result<(), Error> {
+        // SAFETY: the pointer and length are the label's.
+        let r = unsafe {
+            crate::sys::prompt_set(
+                key as i32,
+                label.as_ptr(),
+                label.len() as i32,
+                centre[0],
+                centre[1],
+                centre[2],
+                radius,
+                height,
+            )
+        };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Takes the prompt of `key` away. False when there was none.
+    pub fn clear(key: u32) -> bool {
+        crate::sys::prompt_clear(key as i32) == 0
+    }
+}
+
+/// The mod's own data kept with the player's save (host API 1.15,
+/// permission `cache`): up to 64 KiB of bytes that belong to the game in
+/// progress. Saving the game writes them with the save, loading a save
+/// brings that save's back ([`crate::events::Event::SaveLoaded`]) and a new
+/// game starts with none ([`crate::events::Event::NewGame`]). A save made
+/// while the mod is off keeps what the mod stored before. The game's own
+/// save file is not changed: the bytes live beside it.
+pub mod save_data {
+    use crate::Error;
+
+    /// The most bytes a mod may keep.
+    pub const LIMIT: usize = 64 << 10;
+
+    /// How many bytes the mod keeps now (0: none).
+    pub fn size() -> usize {
+        crate::sys::save_data_size().max(0) as usize
+    }
+
+    /// All of the mod's bytes (empty: none).
+    pub fn read() -> Vec<u8> {
+        let mut out = vec![0u8; size()];
+        // SAFETY: `out` holds that many writable bytes.
+        let n = unsafe { crate::sys::save_data_read(0, out.as_mut_ptr(), out.len() as i32) };
+        out.truncate(n.max(0) as usize);
+        out
+    }
+
+    /// Replaces the mod's bytes (none: the entry goes).
+    /// [`Error::Limit`] past [`LIMIT`].
+    pub fn write(bytes: &[u8]) -> Result<(), Error> {
+        // SAFETY: the pointer and length are the bytes'.
+        let r = unsafe { crate::sys::save_data_write(bytes.as_ptr(), bytes.len() as i32) };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Cutscenes played from code (host API 1.15, permission `session`). A
+/// scene takes the room away: the game keeps Sora's place, plays the scene
+/// on its own screen ([`crate::Screen`] is `Cutscene` meanwhile) and gives
+/// the room back when it ends, Sora where he stood; the room starts again
+/// as it does after one of the game's own scenes (its enemies are new).
+/// [`crate::events::Event::Cutscene`] tells every mod when one begins and
+/// ends. Asked while the field is free (no menu, no event, no talk).
+pub mod cutscene {
+    use crate::Error;
+
+    fn done(r: i32) -> Result<u32, Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(r as u32)
+        }
+    }
+
+    /// One of the game's own scenes: the world and area its room belongs
+    /// to (the numbers `world::area()` gives) and the event's name there,
+    /// one to four letters and digits (`"206"`, `"261a"`). Gives the ask's
+    /// number; a scene the game has not got comes back as
+    /// `Cutscene { state: Refused, .. }`, and the game's log then lists the
+    /// events that room has.
+    pub fn play(world: u8, area: u8, event: &str) -> Result<u32, Error> {
+        // SAFETY: the pointer and length are the name's.
+        done(unsafe {
+            crate::sys::cutscene_play(
+                i32::from(world),
+                i32::from(area),
+                event.as_ptr(),
+                event.len() as i32,
+            )
+        })
+    }
+
+    /// One of the mod's own made scenes (`create/cutscenes/<name>.json`
+    /// in the mod's files), by its file's name without `.json` (letters,
+    /// digits, `_` and `-`).
+    pub fn play_made(name: &str) -> Result<u32, Error> {
+        // SAFETY: the pointer and length are the name's.
+        done(unsafe { crate::sys::cutscene_play_made(name.as_ptr(), name.len() as i32) })
+    }
+}
+
 /// Other players' Soras in the room and their Gummi ships on the world map
 /// (host API 1.7, permission `players`). The game gives this Sora's state as
 /// bytes ([`players::state`]); the mod sends them to the other games, whose
@@ -4320,8 +4698,8 @@ pub mod prelude {
     pub use crate::events::{self, Event, Who};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
-        Color, Field, Mat4, Mod, Screen, Vec3, assets, attack, cache, camera, control, deck, duel,
-        enemies, export_mod, hud, log, mesh, model, names, needs, net, party, player, players,
-        save, session, settings, sound, spawn, title, world,
+        Color, Field, Mat4, Mod, Screen, Vec3, assets, attack, cache, camera, control, cutscene,
+        deck, duel, enemies, export_mod, hud, log, mesh, model, names, needs, net, party, player,
+        players, prompt, save, save_data, session, settings, sound, spawn, talk, title, world,
     };
 }

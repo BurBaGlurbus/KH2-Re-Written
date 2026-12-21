@@ -2155,6 +2155,7 @@ fn prepare_room(
         outfit_tour,
         move_runner: move_runner::Runner::new(source.clone()),
         mod_attacks: Vec::new(),
+        mod_ui: super::mod_ui::ModUi::default(),
         talking: false,
         save: game_save::SaveState {
             items: std::mem::take(&mut loaded.item_rows),
@@ -2655,6 +2656,7 @@ fn enemy_setup(
         sora_body: e.sora_body,
         target_reach: e.target_reach,
         claws_now: Vec::new(),
+        mod_claws: Vec::new(),
         last_attacker: party_room::Attacker::Sora,
         hits_landed: 0,
         obj_shapes: e.obj_shapes,
@@ -2744,6 +2746,7 @@ fn talk_setup(
                     dissolve: 0,
                     snapshot: false,
                     fade_in: false,
+                    mod_window: None,
                 }),
                 Some(n.model),
             )
@@ -2785,6 +2788,7 @@ fn talk_setup(
                 dissolve: 0,
                 snapshot: false,
                 fade_in: false,
+                mod_window: None,
             }),
             None,
         ),

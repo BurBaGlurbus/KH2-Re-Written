@@ -704,6 +704,9 @@ pub struct Talk {
     /// The talk ended last tick: the party fades back in now
     /// (FUN_140400f90 yields one frame before it).
     pub fade_in: bool,
+    /// A code mod's own talk window (`talk_show`, host API 1.15), with
+    /// this room's window art. [rewrite design: the original has no mods]
+    pub mod_window: Option<super::mod_ui::ModWindow>,
 }
 
 impl Talk {
@@ -922,7 +925,9 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
     let pages = game.tours.npc || autoplay && visual::env::is_set("KH2RW_TALK_PRESS");
     let advance = std::mem::take(&mut game.input_queues.advance_queued)
         || (autoplay && AUTOPLAY_ADVANCE.contains(&tick))
-        || (pages && tick > AUTOPLAY_ADVANCE[0] && tick.is_multiple_of(60));
+        || (pages && tick > AUTOPLAY_ADVANCE[0] && tick.is_multiple_of(60))
+        // [Test] An unattended run reads a code mod's window on.
+        || (autoplay && talk.mod_window.is_some() && tick.is_multiple_of(40));
     // The talk motion (0x32) is absent from Axel's set, so he keeps idling.
     talk.tick += 1;
     // FUN_1403c6740: the clock wraps on reaching the motion's length.
@@ -1061,6 +1066,9 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
         }
     }
     let mut sounds = Vec::new();
+    // A code mod's own window (host API 1.15), up only while no talk of
+    // the room's runs: the same presses read it.
+    super::mod_ui::talk_step(&mut game, &mut talk, advance, choice_presses, &mut sounds);
     if let Some(w) = talk.current.as_mut() {
         // A page's choice rows (FUN_1403bce30 mode 2) take Up, Down and
         // Decide; the row decided raises its signal (FUN_1403aabe0(s, 0)),
