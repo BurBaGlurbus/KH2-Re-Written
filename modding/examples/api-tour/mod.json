@@ -2,11 +2,12 @@
   "name": "API Tour",
   "author": "KH2 Re:Written examples",
   "version": "1.0",
-  "description": "Calls every function host API 1.13, 1.14 and 1.15 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. F8 hides it.",
+  "description": "Calls every function host API 1.13 to 1.16 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. With 1.16 it strikes Sora twice more, holds his speed and an ability for two seconds, slows and stops the field for a moment, wears an accessory and takes it off, puts its own rows in the command menu for three seconds and has Sora cast Fire, use an item, swing an attack and change into Valor Form and back. F8 hides it.",
   "code": "mod.wasm",
-  "api": "1.15",
+  "api": "1.16",
   "license": "Apache-2.0",
   "source": "modding/examples/api-tour in the Kingdom Hearts II Re:Written repository",
+  "limits": { "tick_ms": 50 },
   "permissions": ["input", "player", "control", "hud", "sound", "enemies", "spawn", "save", "settings", "models", "party", "world", "players", "attack", "cache", "session"],
   "settings": [
     {

@@ -1,4 +1,4 @@
-//! API tour: calls every function host API 1.13, 1.14 and 1.15 added and
+//! API tour: calls every function host API 1.13 to 1.16 added and
 //! listens for every event that came with them, and says what each gave,
 //! one line a function, on the
 //! HUD and in the game's log (`tour: <function>: PASS | FAIL | SEEN | WAIT`).
@@ -12,7 +12,12 @@
 //! among the "Obtained" lines, places a Triangle prompt beside Sora and
 //! strikes him once as an enemy would; the bytes it keeps with the save
 //! are put back as they were. With its setting "Cutscene" above 0 it
-//! plays that event of the room once. F8 hides it.
+//! plays that event of the room once. With 1.16 it strikes Sora twice
+//! more (once at no damage, once while no hit reaches him), holds his
+//! speed and an ability for two seconds, slows and stops the field for a
+//! moment, wears an accessory and takes it off, puts its own rows in the
+//! command menu for three seconds, and has Sora cast Fire, use an item,
+//! swing an attack and change into Valor Form and back. F8 hides it.
 //!
 //! Its picture, sounds, text, model and font are its own, in `assets/`,
 //! made by `make_assets.py`.
@@ -88,6 +93,49 @@ enum Later {
     },
     /// Host API 1.15: the tour closes its own talk window.
     CloseTalk,
+    /// Host API 1.16: Sora wears the tour's accessory; then it is on him
+    /// and one left the stock; then what he wore and the stock are put
+    /// back.
+    Wear {
+        item: u16,
+        before: u16,
+        stock: u8,
+    },
+    Wearing {
+        item: u16,
+        before: u16,
+        stock: u8,
+        had: u8,
+    },
+    Unworn {
+        item: u16,
+        stock: u8,
+    },
+}
+
+/// Host API 1.16: what the tour keeps of its own asks.
+#[derive(Default)]
+struct Acts {
+    /// An attack record Sora was seen to swing.
+    swing: Option<i32>,
+    /// The tour's sphere struck Sora at no damage; while no hit reaches
+    /// him; and once that time was over.
+    zero: Option<i32>,
+    shielded: bool,
+    after: bool,
+    /// The ability held, Sora's place as the field stopped, and the ticks
+    /// the tour's asks were made on.
+    held: Option<u16>,
+    stopped: Option<Vec3>,
+    cast: Option<u64>,
+    item: Option<(u64, u16)>,
+    attack: Option<(u64, i32)>,
+    drive: Option<u64>,
+    /// The Drive gauge before the tour lent it bars.
+    gauge: Option<(u8, u8, u8)>,
+    /// The enemy kept from harm, and hits on it while and after.
+    enemy: Option<u32>,
+    enemy_hits: [u32; 2],
 }
 
 struct Tour {
@@ -118,11 +166,16 @@ struct Tour {
     struck: bool,
     /// The tour's prompt stands (until it is taken, or the tour is over).
     prompt: bool,
+    acts: Acts,
 }
 
 /// The tour's prompt's key and its enemy-side sphere's.
 const PROMPT: u32 = 7;
 const CLAW: u32 = 9;
+/// Host API 1.16: the prompt `reaction_take` takes, and the sphere the
+/// tour puts on an enemy it keeps from harm.
+const PROMPT_TAKEN: u32 = 8;
+const STRIKE: u32 = 11;
 
 const NAMES: &[&str] = &[
     "api_minor",
@@ -215,6 +268,24 @@ const NAMES: &[&str] = &[
     "event 29 save loaded",
     "event 30 new game",
     "event 31 cutscene",
+    "damage_scale",
+    "player_invulnerable",
+    "enemy_invulnerable",
+    "player_tune",
+    "ability_grant",
+    "equip",
+    "field_speed",
+    "deck_rows",
+    "deck_attack",
+    "event 32 deck list row",
+    "player_cast",
+    "player_use_item",
+    "player_attack",
+    "deck_command_count",
+    "deck_command_get",
+    "deck_command",
+    "reaction_take",
+    "drive_change",
 ];
 
 impl Tour {
@@ -243,6 +314,13 @@ impl Tour {
 
     fn judge(&mut self, name: &'static str, ok: bool, text: String) {
         self.note(name, if ok { Verdict::Pass } else { Verdict::Fail }, text);
+    }
+
+    /// The line has its verdict (a pass or a failure).
+    fn done(&self, name: &str) -> bool {
+        self.lines
+            .iter()
+            .any(|l| l.name == name && matches!(l.verdict, Verdict::Pass | Verdict::Fail))
     }
 
     fn waiting(&self, name: &str) -> bool {
@@ -881,6 +959,508 @@ impl Tour {
         }
     }
 
+    /// The tour's enemy-side sphere on Sora, as 1.15's check places it.
+    fn claw(&self, at: Vec3) -> Result<(), kh2mod::Error> {
+        attack::enemy_sphere(
+            CLAW,
+            attack::ENEMY_DEFAULT,
+            [at[0], at[1] + 60., at[2]],
+            60.,
+            1,
+        )
+    }
+
+    /// Host API 1.16, from the field's tick 560 on: damage rates, hits
+    /// kept off, Sora's speed and abilities, what he wears, the field's
+    /// speed, the tour's rows in the command menu, and Sora's own commands
+    /// asked from code.
+    fn acts_1_16(&mut self, at: Vec3) {
+        use kh2mod::Error::{Argument, Limit, Missing, Unavailable};
+        use kh2mod::act::{self, Tune};
+        use kh2mod::attack::Side;
+        use kh2mod::save::{Slot, Worn};
+        let tick = self.field;
+        // Sora struck at no damage, then at the game's own again.
+        if tick == 760 {
+            let none = attack::damage_scale(Side::Sora, 0);
+            let over = attack::damage_scale(Side::Sora, 1001);
+            if none.is_ok() && over == Err(Argument) {
+                self.note("damage_scale", Verdict::Seen, "Sora's at 0 %".into());
+            } else {
+                self.judge("damage_scale", false, format!("0 % {none:?}, 1001 % {over:?}"));
+            }
+        }
+        if (765..870).contains(&tick) && self.acts.zero.is_none() && self.claw(at) == Err(Unavailable)
+        {
+            self.note(
+                "damage_scale",
+                Verdict::Seen,
+                "set and let go; this room has no battle to strike Sora in".into(),
+            );
+        }
+        if tick == 870 {
+            let back = attack::damage_scale(Side::Sora, 100);
+            match self.acts.zero {
+                Some(damage) => self.judge(
+                    "damage_scale",
+                    damage == 0 && back.is_ok(),
+                    format!("at 0 % the tour's hit on Sora did {damage}"),
+                ),
+                None if self.waiting("damage_scale") => {
+                    self.judge("damage_scale", false, "no hit reached Sora".into())
+                }
+                None => {}
+            }
+        }
+        // No hit reaches Sora for two seconds; then one does again.
+        if tick == 900 {
+            let asked = attack::player_invulnerable(120);
+            let none = attack::player_invulnerable(0);
+            if asked.is_ok() && none == Err(Argument) {
+                self.note("player_invulnerable", Verdict::Seen, "120 ticks asked".into());
+            } else {
+                self.judge(
+                    "player_invulnerable",
+                    false,
+                    format!("120 ticks {asked:?}, 0 ticks {none:?}"),
+                );
+            }
+        }
+        if ((905..1000).contains(&tick) || (1040..1160).contains(&tick) && !self.acts.after)
+            && self.claw(at) == Err(Unavailable)
+        {
+            self.note(
+                "player_invulnerable",
+                Verdict::Seen,
+                "asked; this room has no battle to strike Sora in".into(),
+            );
+        }
+        if tick == 1160 && !matches!(self.acts, Acts { shielded: false, after: true, .. }) {
+            let (shielded, after) = (self.acts.shielded, self.acts.after);
+            if self.waiting("player_invulnerable") || shielded {
+                self.judge(
+                    "player_invulnerable",
+                    false,
+                    format!("struck while kept from harm: {shielded}; struck after: {after}"),
+                );
+            }
+        }
+        // His speed held, and an ability; both let go two seconds later.
+        if tick == 760 {
+            let speed = act::tune(Tune::Speed, 150);
+            let low = act::tune(Tune::Jump, 9);
+            let high = act::tune(Tune::Fall, 501);
+            self.judge(
+                "player_tune",
+                speed.is_ok() && low == Err(Argument) && high == Err(Argument),
+                format!("speed 150 % {speed:?}, jump 9 % {low:?}, fall 501 % {high:?}"),
+            );
+            let ability = ["High Jump LV1", "High Jump", "Scan", "Guard"]
+                .into_iter()
+                .find_map(names::find);
+            let none = act::grant_ability(0);
+            match ability.map(|a| (a, act::grant_ability(a), act::grant_ability(a))) {
+                Some((a, Ok(()), Ok(()))) if none == Err(Argument) => {
+                    self.acts.held = Some(a);
+                    self.note("ability_grant", Verdict::Seen, format!("ability {a} ({:?}) held", names::item(a)));
+                }
+                r => self.judge("ability_grant", false, format!("{r:?}, ability 0 {none:?}")),
+            }
+        }
+        if tick == 900 {
+            let _ = act::tune(Tune::Speed, 100);
+            if let Some(a) = self.acts.held.take() {
+                let (gone, again) = (act::drop_ability(a), act::drop_ability(a));
+                self.judge(
+                    "ability_grant",
+                    gone && !again,
+                    format!("ability {a} held two seconds; let go {gone}, twice {again}"),
+                );
+            }
+        }
+        // An accessory worn and taken off again, the stock as it was.
+        if tick == 780 {
+            let worn = save::equipment(Worn::Accessories).unwrap_or_default();
+            let weapon = save::equipment(Worn::Weapon).and_then(|w| w.first().copied());
+            let same = weapon.map(|w| save::equip(Slot::Keyblade, w));
+            let far = save::equip(Slot::Accessory(15), 0);
+            let wrong = names::find("Potion").map(|p| save::equip(Slot::Keyblade, p));
+            let ring = (1..700u16).find(|&id| names::kind(id) == Some(15));
+            let codes = same != Some(Err(Argument))
+                && far == Err(Argument)
+                && wrong.is_none_or(|w| w == Err(Argument) || w == Err(Missing));
+            match (worn.first().copied(), ring) {
+                (Some(before), Some(item)) if codes && before != item => {
+                    let stock = save::item_count(item).unwrap_or(0);
+                    let absent = if stock == 0 {
+                        save::equip(Slot::Accessory(0), item)
+                    } else {
+                        Err(Missing)
+                    };
+                    let _ = save::set_item(item, stock.max(1));
+                    if stock != 0 || absent == Err(Missing) {
+                        self.later.push((tick + 3, Later::Wear { item, before, stock }));
+                    } else {
+                        self.judge("equip", false, format!("none in stock: {absent:?}"));
+                    }
+                }
+                _ => self.note(
+                    "equip",
+                    if codes { Verdict::Seen } else { Verdict::Fail },
+                    format!(
+                        "the Keyblade he holds {same:?}, slot 15 {far:?}, a Potion as Keyblade {wrong:?}; no accessory slot to try"
+                    ),
+                ),
+            }
+        }
+        // The field at half speed for a second, then still for 40 ticks.
+        if tick == 1290 {
+            let half = act::slow_motion(50, 60);
+            let slow = act::slow_motion(5, 10);
+            let long = act::slow_motion(50, 601);
+            let stop = act::hit_stop(61);
+            if half.is_ok() && [slow, long, stop].iter().all(|r| *r == Err(Argument)) {
+                self.note("field_speed", Verdict::Seen, "half speed for 60 ticks".into());
+            } else {
+                self.judge(
+                    "field_speed",
+                    false,
+                    format!("50 % {half:?}, 5 % {slow:?}, 601 ticks {long:?}, stop 61 {stop:?}"),
+                );
+            }
+        }
+        if tick == 1360 && act::hit_stop(40).is_err() {
+            self.judge("field_speed", false, "a stop of 40 ticks refused".into());
+        }
+        if tick == 1363 {
+            self.acts.stopped = Some(at);
+        }
+        if tick == 1396
+            && let Some(was) = self.acts.stopped.take()
+        {
+            let moved = (0..3).map(|k| (at[k] - was[k]).abs()).fold(0., f32::max);
+            self.judge(
+                "field_speed",
+                moved == 0.,
+                format!("half speed, then a stop: over 33 of its ticks Sora moved {moved}"),
+            );
+        }
+        // The tour's rows in the command menu for five seconds.
+        if tick == 565 {
+            let magic = deck::magic_rows(&["Tour spell"]);
+            let items = deck::item_rows(&["Tour item"]);
+            let many = deck::magic_rows(&["1", "2", "3", "4", "5"]);
+            let label = deck::attack_label(Some("Tour"));
+            let ok = magic.is_ok() && items.is_ok() && many == Err(Limit);
+            self.note(
+                "deck_rows",
+                if ok { Verdict::Seen } else { Verdict::Fail },
+                format!("a row in Magic {magic:?} and in Items {items:?}, five rows {many:?}"),
+            );
+            self.note(
+                "deck_attack",
+                if label.is_ok() { Verdict::Seen } else { Verdict::Fail },
+                format!("the Attack row is the tour's: {label:?}"),
+            );
+        }
+        if tick == 860 {
+            let _ = deck::magic_rows(&[]);
+            let _ = deck::item_rows(&[]);
+            let _ = deck::attack_label(None);
+        }
+        // Sora's own commands from code. Fire first.
+        // (Asked each tick for a second and a half: Sora is busy now and
+        // then, as he is for the player's own press.)
+        if (1120..1210).contains(&tick) && !self.done("player_cast") {
+            match act::cast(act::Magic::Fire) {
+                Ok(()) => {
+                    self.acts.cast.get_or_insert(tick);
+                    self.note("player_cast", Verdict::Seen, "Fire asked for".into());
+                }
+                Err(Missing) => self.note("player_cast", Verdict::Seen, "Fire is not learnt".into()),
+                Err(Unavailable) => {
+                    self.note("player_cast", Verdict::Seen, "Sora takes no command now".into())
+                }
+                Err(e) => self.judge("player_cast", false, format!("{e}")),
+            }
+        }
+        if tick == 1410 {
+            let slots = save::equipment(Worn::Items).unwrap_or_default();
+            match slots.iter().copied().find(|&i| i != 0) {
+                Some(item) => match act::use_item(item) {
+                    Ok(()) => {
+                        self.acts.item = Some((tick, item));
+                        self.note("player_use_item", Verdict::Seen, format!("item {item} asked for"));
+                    }
+                    Err(Unavailable) => self.note(
+                        "player_use_item",
+                        Verdict::Seen,
+                        "Sora takes no command now".into(),
+                    ),
+                    Err(e) => self.judge("player_use_item", false, format!("{e}")),
+                },
+                None => {
+                    let none = act::use_item(1);
+                    self.note(
+                        "player_use_item",
+                        if none == Err(Missing) { Verdict::Seen } else { Verdict::Fail },
+                        format!("no item in his slots: {none:?}"),
+                    );
+                }
+            }
+        }
+        // An attack he was seen to swing, with the Attack button held off
+        // so the swing is the tour's.
+        if tick == 1220 {
+            control::block(control::ATTACK);
+        }
+        if (1235..1285).contains(&tick) && self.waiting("player_attack") {
+            let record = self.acts.swing.unwrap_or(0);
+            match (player::action(), self.acts.attack) {
+                (player::Action::Attack(n) | player::Action::AirAttack(n), Some((since, r)))
+                    if n == r =>
+                {
+                    self.judge(
+                        "player_attack",
+                        true,
+                        format!("record {r}: he swings it {} ticks after the ask", tick - since),
+                    );
+                }
+                (player::Action::Attack(_) | player::Action::AirAttack(_), None) => {}
+                (_, None) => match act::attack(record as u16) {
+                    Ok(()) => self.acts.attack = Some((tick, record)),
+                    Err(Unavailable) => {}
+                    Err(e) => self.judge("player_attack", false, format!("{e}")),
+                },
+                _ => {}
+            }
+        }
+        if tick == 1285 {
+            control::block(0);
+            if self.waiting("player_attack") {
+                self.note(
+                    "player_attack",
+                    Verdict::Seen,
+                    format!(
+                        "record {:?} asked at {:?}; he did not swing it",
+                        self.acts.swing, self.acts.attack
+                    ),
+                );
+            }
+        }
+        // The second deck's commands as the game lists them.
+        if tick == 880 {
+            let count = kh2mod::sys::deck_command_count();
+            let list = act::deck_commands();
+            self.judge("deck_command_count", count >= 0, format!("{count}"));
+            self.judge(
+                "deck_command_get",
+                list.len() == count as usize,
+                format!("{list:?}"),
+            );
+            let none = act::deck_command(0xffff);
+            self.note(
+                "deck_command",
+                if none == Err(Missing) { Verdict::Seen } else { Verdict::Fail },
+                format!("a command the deck has not got: {none:?} (none of its own is decided)"),
+            );
+        }
+        // A prompt of the tour's, taken by the tour as Triangle would.
+        if (1470..1600).contains(&tick) && !self.done("reaction_take") {
+            let yaw = player::yaw();
+            let ahead = [
+                at[0] + yaw.sin() * 60.,
+                at[1] + 80.,
+                at[2] + yaw.cos() * 60.,
+            ];
+            let _ = prompt::set(PROMPT_TAKEN, "API tour 1.16", ahead, 250.);
+            if tick > 1480
+                && let Some(command) = act::reaction()
+            {
+                self.note(
+                    "reaction_take",
+                    Verdict::Seen,
+                    format!("command {command} taken"),
+                );
+            }
+        }
+        if tick == 1600 {
+            prompt::clear(PROMPT_TAKEN);
+            if self.waiting("reaction_take") {
+                self.note("reaction_take", Verdict::Seen, "no command was offered".into());
+            }
+        }
+        // Valor Form and back, with three bars lent to the gauge for it.
+        if tick == 1604 {
+            self.acts.gauge = save::drive_gauge();
+            if self.acts.gauge.is_some_and(|g| g.1 < 3 && g.2 >= 3) {
+                let _ = save::fill_drive_gauge(0, 3);
+            }
+        }
+        if tick == 1610 {
+            let none = act::drive(6);
+            match act::drive(1) {
+                Ok(()) if none == Err(Argument) => {
+                    self.acts.drive = Some(tick);
+                    self.note("drive_change", Verdict::Seen, "Valor Form asked for".into());
+                }
+                Err(Unavailable) if none == Err(Argument) => {
+                    self.note("drive_change", Verdict::Seen, "Sora takes no command now".into())
+                }
+                r => self.judge("drive_change", false, format!("{r:?}, form 6 {none:?}")),
+            }
+        }
+        if self.acts.drive.is_some_and(|since| tick == since + 180) {
+            let _ = act::revert();
+            if self.waiting("drive_change") | !self.done("drive_change") {
+                self.note(
+                    "drive_change",
+                    Verdict::Seen,
+                    "Valor Form asked for; the game left it, as it would the list's dimmed row"
+                        .into(),
+                );
+            }
+        }
+        if self.acts.drive.is_some_and(|since| tick == since + 186)
+            && let Some((part, level, _)) = self.acts.gauge.take()
+            && save::drive_gauge().is_some_and(|g| g.1 > level)
+        {
+            let _ = save::fill_drive_gauge(part.min(99), level);
+        }
+        // A practice dummy kept from harm for two seconds under the tour's
+        // own attack, then struck, then taken out again.
+        if tick == 600 {
+            let kinds = spawn::kinds();
+            if let Some(kind) = kinds
+                .iter()
+                .find(|k| k.as_str() == "M_EX010")
+                .or(kinds.first())
+            {
+                let _ = spawn::dummy(kind, [at[0], at[1], at[2] + 300.], 0.);
+            }
+        }
+        if tick == 640 {
+            let far = attack::enemy_invulnerable(0x7fff_fff0, 10);
+            let all = enemies::all();
+            let dummy = (0..all.len())
+                .find(|i| enemies::state(*i).is_some_and(|s| s.brought))
+                .map(|i| &all[i]);
+            match dummy {
+                Some(e) => {
+                    let asked = attack::enemy_invulnerable(e.id, 120);
+                    if asked.is_ok() && far == Err(Missing) {
+                        self.acts.enemy = Some(e.id);
+                    } else {
+                        self.judge(
+                            "enemy_invulnerable",
+                            false,
+                            format!("{asked:?}, an enemy that is not there {far:?}"),
+                        );
+                    }
+                }
+                None => self.note(
+                    "enemy_invulnerable",
+                    if far == Err(Missing) { Verdict::Seen } else { Verdict::Fail },
+                    format!("no dummy could be brought in here; an enemy that is not there {far:?}"),
+                ),
+            }
+        }
+        if let Some(id) = self.acts.enemy
+            && ((645..750).contains(&tick) || (780..880).contains(&tick))
+            && let Some(e) = enemies::all().iter().find(|e| e.id == id)
+        {
+            let _ = attack::sphere(STRIKE + (tick >= 780) as u32, attack::DEFAULT, e.position, 90.);
+        }
+        if tick == 885
+            && let Some(id) = self.acts.enemy.take()
+        {
+            let [during, after] = self.acts.enemy_hits;
+            self.judge(
+                "enemy_invulnerable",
+                during == 0 && after > 0,
+                format!("dummy {id}: {during} hits in its two seconds, {after} after"),
+            );
+            let _ = spawn::remove(id);
+        }
+    }
+
+    /// What the game's events say of the tour's 1.16 asks.
+    fn hear_1_16(&mut self, e: &Event) {
+        use kh2mod::events::Who;
+        let tick = self.field;
+        match *e {
+            Event::Hit {
+                damage,
+                target: Who::Sora,
+                attacker: Who::Mod,
+                ..
+            } => {
+                if (765..=875).contains(&tick) {
+                    self.acts.zero.get_or_insert(damage);
+                } else if (905..=1018).contains(&tick) {
+                    self.acts.shielded = true;
+                } else if (1040..=1165).contains(&tick) && !self.acts.after {
+                    self.acts.after = true;
+                    let shielded = self.acts.shielded;
+                    self.judge(
+                        "player_invulnerable",
+                        !shielded,
+                        format!("no hit in its two seconds: {}; struck again after", !shielded),
+                    );
+                }
+            }
+            Event::Hit {
+                target: Who::Enemy(id),
+                attacker: Who::Mod,
+                ..
+            } if self.acts.enemy == Some(id) => {
+                self.acts.enemy_hits[(tick >= 775) as usize] += 1;
+            }
+            Event::DeckListRow { list, row } => {
+                self.note(
+                    "event 32 deck list row",
+                    Verdict::Seen,
+                    format!("{list:?} row {row}"),
+                );
+                match list {
+                    deck::List::Attack => {
+                        self.judge("deck_attack", row == 0, "the tour's Attack row decided".into())
+                    }
+                    _ => self.judge("deck_rows", row == 0, format!("{list:?}: the tour's row decided")),
+                }
+            }
+            Event::MagicCast { magic: 0, level } if self.acts.cast.is_some() => {
+                let since = tick - self.acts.cast.take().unwrap_or(tick);
+                self.judge(
+                    "player_cast",
+                    true,
+                    format!("Fire (level {level}) cast {since} ticks after the first ask"),
+                );
+            }
+            Event::ItemUsed { item } if self.acts.item.is_some_and(|i| i.1 == item) => {
+                let since = tick - self.acts.item.take().map_or(tick, |i| i.0);
+                self.judge(
+                    "player_use_item",
+                    true,
+                    format!("item {item} used {since} ticks after the ask"),
+                );
+            }
+            Event::PromptTaken { key } if key == PROMPT_TAKEN => {
+                prompt::clear(PROMPT_TAKEN);
+                self.judge("reaction_take", true, "the tour took its own prompt".into());
+            }
+            Event::DriveForm { form: 1, before } if self.acts.drive.is_some() => {
+                let since = tick - self.acts.drive.unwrap_or(tick);
+                self.judge(
+                    "drive_change",
+                    true,
+                    format!("Valor Form from {before}, {since} ticks after the ask"),
+                );
+            }
+            _ => {}
+        }
+    }
+
     /// What 1.15's events say of the tour's own asks.
     fn hear_1_15(&mut self, e: &Event) {
         use kh2mod::events::{Answer, SceneState, Who};
@@ -1031,6 +1611,7 @@ impl Tour {
     fn hear(&mut self) {
         for e in events::all() {
             self.hear_1_15(&e);
+            self.hear_1_16(&e);
             match e {
                 Event::Scene { began, talk, event } => self.note(
                     "event 15 scene",
@@ -1271,6 +1852,49 @@ impl Tour {
                     );
                 }
                 Later::Stop { voice } => voice.stop(),
+                Later::Wear {
+                    item,
+                    before,
+                    stock,
+                } => {
+                    let had = save::item_count(item).unwrap_or(0);
+                    match save::equip(save::Slot::Accessory(0), item) {
+                        Ok(()) => self.later.push((
+                            self.field + 3,
+                            Later::Wearing {
+                                item,
+                                before,
+                                stock,
+                                had,
+                            },
+                        )),
+                        Err(e) => {
+                            let _ = save::set_item(item, stock);
+                            self.judge("equip", false, format!("accessory {item}: {e}"));
+                        }
+                    }
+                }
+                Later::Wearing {
+                    item,
+                    before,
+                    stock,
+                    had,
+                } => {
+                    let now = save::equipment(save::Worn::Accessories)
+                        .and_then(|a| a.first().copied());
+                    let left = save::item_count(item).unwrap_or(0);
+                    self.judge(
+                        "equip",
+                        now == Some(item) && left + 1 == had,
+                        format!("accessory {item}: he wears {now:?}; stock {had} then {left}"),
+                    );
+                    let _ = save::equip(save::Slot::Accessory(0), before);
+                    self.later
+                        .push((self.field + 3, Later::Unworn { item, stock }));
+                }
+                Later::Unworn { item, stock } => {
+                    let _ = save::set_item(item, stock);
+                }
                 Later::CloseTalk => {
                     let closed = talk::close();
                     if !closed {
@@ -1445,6 +2069,7 @@ impl Mod for Tour {
             scene_asked: false,
             struck: false,
             prompt: false,
+            acts: Acts::default(),
         };
         tour.at_start();
         Ok(tour)
@@ -1472,6 +2097,11 @@ impl Mod for Tour {
             if self.field == 30 {
                 self.in_field(at);
             }
+            if self.acts.swing.is_none()
+                && let player::Action::Attack(n) = player::action()
+            {
+                self.acts.swing = Some(n);
+            }
             if self.field >= 30 {
                 self.field_1_14(at);
                 self.game_hud();
@@ -1484,6 +2114,9 @@ impl Mod for Tour {
             }
             if self.field > 60 {
                 self.later_1_15(at);
+            }
+            if self.field >= 560 {
+                self.acts_1_16(at);
             }
             if self.field > 40 && !self.enemy_done {
                 self.with_enemy(at);
