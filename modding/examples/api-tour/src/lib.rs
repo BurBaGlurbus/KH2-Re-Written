@@ -130,6 +130,29 @@ struct Progress {
     mission: Option<u64>,
 }
 
+/// Host API 1.18: what the tour keeps of its changes to the room.
+#[derive(Default)]
+struct Room {
+    /// The room's own light table as first read.
+    lights: Option<[[u8; 4]; 16]>,
+    /// Where Sora stood before the tour stood him at an exit, the exit
+    /// and the place it leads to.
+    exit: Option<(Vec3, usize, (u8, u8))>,
+    /// The exit told of itself (event 45).
+    shut_heard: bool,
+    /// Where the box's top is, and where Sora stood before it.
+    box_top: Option<(f32, Vec3)>,
+    /// The enemy the tour holds, where it stood and how far into its
+    /// motion it was.
+    held: Option<(u32, Vec3, u32)>,
+    /// The act and the motion asked of it.
+    act: Option<usize>,
+}
+
+/// When the 1.18 checks begin, in field ticks, and the box's key.
+const ROOM_AT: u64 = 150;
+const BOX: u32 = 7;
+
 /// A menu flag, a chest bit and a puzzle piece the tour turns over and
 /// back.
 const FLAG: u32 = 200;
@@ -191,6 +214,7 @@ struct Tour {
     prompt: bool,
     acts: Acts,
     progress: Progress,
+    room: Room,
 }
 
 /// The tour's prompt's key and its enemy-side sphere's.
@@ -346,6 +370,26 @@ const NAMES: &[&str] = &[
     "event 42 ability learned",
     "event 43 item obtained",
     "event 44 mission",
+    "exit_count",
+    "exit_state",
+    "exit_block",
+    "room_fog_get",
+    "room_fog_set",
+    "room_fog_reset",
+    "room_light_get",
+    "room_light_set",
+    "room_tint",
+    "npc_hide",
+    "chest_hide",
+    "solid_box",
+    "solid_clear",
+    "enemy_act_count",
+    "enemy_act_name",
+    "enemy_freeze",
+    "enemy_target",
+    "enemy_act",
+    "enemy_motion",
+    "event 45 exit shut",
 ];
 
 impl Tour {
@@ -1934,6 +1978,420 @@ impl Tour {
     }
 
     /// The events host API 1.17 added.
+    /// Host API 1.18: the room's exits read and one shut, its fog, tint
+    /// and lights changed and put back, a person and a chest hidden, a
+    /// solid box Sora is stood on, and an enemy frozen, turned on a party
+    /// member and made to start an act and a motion.
+    fn room_1_18(&mut self, at: Vec3) {
+        use kh2mod::Error::{Argument, Missing, Unavailable};
+        let tick = self.field - ROOM_AT;
+        if tick == 0 {
+            // The exits, and the first one shut.
+            let exits = world::exits();
+            self.judge(
+                "exit_count",
+                exits.is_some(),
+                format!("{:?} exits", exits.as_ref().map(Vec::len)),
+            );
+            // The first exit with a zone to stand in.
+            let with_zone = exits
+                .as_ref()
+                .and_then(|e| e.iter().position(|e| e.open && e.half != [0.; 3]));
+            match with_zone.map(|i| (i, exits.as_ref().unwrap()[i])) {
+                Some((i, e)) => {
+                    self.note("exit_state", Verdict::Seen, format!("exit {i}: {e:?}"));
+                    let shut = room::block_exit(i, true);
+                    let none = room::block_exit(9999, true);
+                    if shut.is_ok() && none == Err(Argument) {
+                        self.room.exit = Some((at, i, (e.world, e.area)));
+                    } else {
+                        self.judge("exit_block", false, format!("{shut:?}, exit 9999 {none:?}"));
+                    }
+                }
+                None => {
+                    for name in ["exit_state", "exit_block"] {
+                        self.note(
+                            name,
+                            Verdict::Seen,
+                            "this room has no exit with a zone".into(),
+                        );
+                    }
+                }
+            }
+            // The fog made red, the tint cold, one light row changed.
+            let fog = world::room_fog();
+            self.judge("room_fog_get", fog.is_ok(), format!("{fog:?}"));
+            let neutral = room::set_fog(world::Fog {
+                colour: [128; 3],
+                near: 100.,
+                far: 5000.,
+                min: 0.,
+                max: 255.,
+            });
+            match fog {
+                Ok(Some(own)) => {
+                    let set = room::set_fog(world::Fog {
+                        colour: [220, 40, 40],
+                        max: own.max.max(160.),
+                        ..own
+                    });
+                    self.judge(
+                        "room_fog_set",
+                        set.is_ok() && neutral == Err(Argument),
+                        format!("red {set:?}; the game's \"no fog\" setting {neutral:?}"),
+                    );
+                }
+                _ => self.note(
+                    "room_fog_set",
+                    Verdict::Seen,
+                    format!("this room has no fog of its own ({neutral:?})"),
+                ),
+            }
+            let tint = room::tint([96, 96, 176]);
+            self.judge("room_tint", tint.is_ok(), format!("a cold tint {tint:?}"));
+            self.room.lights = world::room_lights();
+            self.judge(
+                "room_light_get",
+                self.room.lights.is_some(),
+                format!("row 0 {:?}", self.room.lights.map(|l| l[0])),
+            );
+            let lit = room::set_light(0, [255, 64, 64, 128]);
+            let past = room::set_light(16, [0; 4]);
+            if lit.is_err() || past != Err(Argument) {
+                self.judge("room_light_set", false, format!("{lit:?}, row 16 {past:?}"));
+            }
+            // The room's first person and first chest hidden.
+            let people = world::npcs().map_or(0, |n| n.len());
+            let hid = room::hide_npc(0, true);
+            if people == 0 {
+                self.judge(
+                    "npc_hide",
+                    hid == Err(Argument),
+                    format!("no people here: {hid:?}"),
+                );
+            } else if hid.is_err() {
+                self.judge("npc_hide", false, format!("{hid:?}"));
+            }
+            let chests = world::chests().map_or(0, |c| c.len());
+            let hid = room::hide_chest(0, true);
+            let past = room::hide_chest(chests, true);
+            self.judge(
+                "chest_hide",
+                (chests == 0 && hid == Err(Argument) || chests > 0 && hid.is_ok())
+                    && past == Err(Argument),
+                format!("{chests} chests: the first {hid:?}, one past the last {past:?}"),
+            );
+        }
+        if tick == 3 {
+            // What the game shows of them a tick later.
+            if let Some((_, i, _)) = self.room.exit {
+                let shut = world::exits().and_then(|e| e.get(i).map(|e| e.mod_shut));
+                if shut != Some(true) {
+                    self.judge("exit_block", false, format!("shut, but read back {shut:?}"));
+                    self.room.exit = None;
+                }
+            }
+            if self.waiting("room_light_set") {
+                let own = world::room_lights();
+                self.judge(
+                    "room_light_set",
+                    own == self.room.lights,
+                    "row 0 set; the room's own table still reads as its own".into(),
+                );
+            }
+            if self.waiting("npc_hide") {
+                let hidden = world::npcs().and_then(|n| n.first().map(|n| n.hidden));
+                self.judge(
+                    "npc_hide",
+                    hidden == Some(true),
+                    format!("the first person reads hidden: {hidden:?}"),
+                );
+            }
+        }
+        // Sora stood in the shut exit for a few ticks, then back.
+        if tick == 5
+            && let Some((_, i, _)) = self.room.exit
+            && let Some(e) = world::exits().and_then(|e| e.get(i).copied())
+        {
+            control::set_position(e.centre);
+        }
+        if tick == 12
+            && let Some((back, _, to)) = self.room.exit
+        {
+            let here = world::area();
+            control::set_position(back);
+            self.judge(
+                "exit_block",
+                self.room.shut_heard,
+                format!(
+                    "Sora stood in the exit to {to:?} and is still in {here:?}; event 45 {}",
+                    if self.room.shut_heard {
+                        "came"
+                    } else {
+                        "did not come (the exit's zone may ask for a facing)"
+                    }
+                ),
+            );
+        }
+        if tick == 16
+            && let Some((_, i, _)) = self.room.exit.take()
+        {
+            let _ = room::block_exit(i, false);
+        }
+        // A box above Sora, and Sora dropped on it.
+        if tick == 20 {
+            let centre = [at[0], at[1] + 300., at[2]];
+            let put = room::solid_box(BOX, centre, [120., 20., 120.], 0.);
+            let thin = room::solid_box(BOX + 1, centre, [0.5, 20., 20.], 0.);
+            match put {
+                Ok(()) if thin == Err(Argument) => {
+                    self.room.box_top = Some((centre[1] + 20., at));
+                }
+                Err(Unavailable) => {
+                    for name in ["solid_box", "solid_clear"] {
+                        self.note(
+                            name,
+                            Verdict::Seen,
+                            "this room's collision takes no shapes".into(),
+                        );
+                    }
+                }
+                _ => self.judge(
+                    "solid_box",
+                    false,
+                    format!("{put:?}, a half size of 0.5 {thin:?}"),
+                ),
+            }
+        }
+        if tick == 22
+            && let Some((top, back)) = self.room.box_top
+        {
+            control::set_position([back[0], top + 60., back[2]]);
+        }
+        if tick == 70
+            && let Some((top, _)) = self.room.box_top
+        {
+            self.judge(
+                "solid_box",
+                (at[1] - top).abs() < 15.,
+                format!("the box's top is at {top:.0}; Sora stands at {:.0}", at[1]),
+            );
+            let cleared = room::solid_clear(BOX);
+            let again = room::solid_clear(BOX);
+            if !cleared || again {
+                self.judge(
+                    "solid_clear",
+                    false,
+                    format!("the first {cleared}, the second {again}"),
+                );
+            }
+        }
+        if tick == 130
+            && let Some((top, back)) = self.room.box_top.take()
+            && self.waiting("solid_clear")
+        {
+            self.judge(
+                "solid_clear",
+                at[1] < top - 100.,
+                format!(
+                    "the box gone, Sora fell from {top:.0} to {:.0} (he stood at {:.0} before)",
+                    at[1], back[1]
+                ),
+            );
+        }
+        // An enemy with a script, brought in for this: its acts read, then
+        // held still.
+        if tick == 24 {
+            let kinds = spawn::kinds();
+            if let Some(kind) = kinds
+                .iter()
+                .find(|k| k.as_str() == "M_EX010")
+                .or(kinds.first())
+            {
+                let _ = spawn::enemy(kind, [at[0], at[1], at[2] + 250.], 0.);
+            }
+        }
+        if tick == 40 {
+            let found = enemies::all()
+                .into_iter()
+                .filter(|e| e.alive)
+                .find_map(|e| {
+                    let acts = enemies::acts(e.id);
+                    (!acts.is_empty()).then_some((e, acts))
+                });
+            match found {
+                Some((e, acts)) => {
+                    self.judge(
+                        "enemy_act_count",
+                        enemies::acts(0x7fff_fff0).is_empty(),
+                        format!("{:?} has {} acts", e.name, acts.len()),
+                    );
+                    self.note("enemy_act_name", Verdict::Seen, format!("{acts:?}"));
+                    log::info(&format!("api-tour: the acts of {:?}: {acts:?}", e.name));
+                    let hold = spawn::freeze(e.id, 60);
+                    let long = spawn::freeze(e.id, 601);
+                    let none = spawn::freeze(0x7fff_fff0, 10);
+                    if hold.is_ok() && long == Err(Argument) && none == Err(Missing) {
+                        // (Held from harm too: a blow would change its act.)
+                        let _ = attack::enemy_invulnerable(e.id, 80);
+                        self.room.held = Some((e.id, e.position, 0));
+                    } else {
+                        self.judge(
+                            "enemy_freeze",
+                            false,
+                            format!("{hold:?}, 601 ticks {long:?}, no such enemy {none:?}"),
+                        );
+                    }
+                    // Turned on the first party member, where there is one.
+                    let party = party::members().map_or(0, |m| m.len());
+                    let aimed = spawn::target(e.id, Some(0));
+                    let past = spawn::target(e.id, Some(3));
+                    self.judge(
+                        "enemy_target",
+                        (aimed.is_ok() || aimed == Err(Missing)) && past == Err(Argument),
+                        format!("{party} members: the first {aimed:?}, a fourth {past:?}"),
+                    );
+                }
+                None => {
+                    for name in [
+                        "enemy_act_count",
+                        "enemy_act_name",
+                        "enemy_freeze",
+                        "enemy_target",
+                        "enemy_act",
+                        "enemy_motion",
+                    ] {
+                        self.note(
+                            name,
+                            Verdict::Seen,
+                            "no enemy with a script is in the room".into(),
+                        );
+                    }
+                }
+            }
+        }
+        let state_of = |id: u32| {
+            let all = enemies::all();
+            let i = all.iter().position(|e| e.id == id)?;
+            Some((all[i].position, enemies::state(i)?))
+        };
+        if tick == 44
+            && let Some((id, _, _)) = self.room.held
+            && let Some((place, state)) = state_of(id)
+        {
+            self.room.held = Some((id, place, state.elapsed));
+            if !state.frozen {
+                self.judge("enemy_freeze", false, format!("held, but reads {state:?}"));
+            }
+        }
+        if tick == 90
+            && let Some((id, place, elapsed)) = self.room.held
+        {
+            match state_of(id) {
+                Some((now, state)) if self.waiting("enemy_freeze") => {
+                    let moved = (0..3).map(|k| (now[k] - place[k]).abs()).fold(0., f32::max);
+                    self.judge(
+                        "enemy_freeze",
+                        moved < 0.5 && state.elapsed == elapsed,
+                        format!(
+                            "46 ticks held (and kept from harm): moved {moved:.1}, its motion at {} then {}",
+                            elapsed, state.elapsed
+                        ),
+                    );
+                }
+                _ => {}
+            }
+        }
+        // Let go (the hold ran out at 100): one of its acts, then a motion.
+        if tick == 110
+            && let Some((id, _, _)) = self.room.held
+        {
+            let _ = spawn::target(id, None);
+            let acts = enemies::acts(id);
+            let now = state_of(id).and_then(|s| s.1.act);
+            // Not an act that ends it or waits on the room's events.
+            let unsafe_name = |n: &str| {
+                let n = n.to_ascii_lowercase();
+                [
+                    "dead", "die", "leave", "freeze", "event", "appear", "end", "kill",
+                ]
+                .iter()
+                .any(|w| n.contains(w))
+            };
+            let pick = (0..acts.len()).find(|&i| Some(i as u32) != now && !unsafe_name(&acts[i]));
+            match pick {
+                Some(i) => match spawn::act(id, i) {
+                    Ok(()) if spawn::act(id, acts.len()) == Err(Argument) => {
+                        self.room.act = Some(i);
+                    }
+                    other => self.judge("enemy_act", false, format!("act {i}: {other:?}")),
+                },
+                None => self.note(
+                    "enemy_act",
+                    Verdict::Seen,
+                    format!("no other act to start among {acts:?}"),
+                ),
+            }
+        }
+        if tick == 112
+            && let Some((id, _, _)) = self.room.held
+            && let Some(i) = self.room.act
+        {
+            let now = state_of(id).and_then(|s| s.1.act);
+            let name = enemies::acts(id).get(i).cloned().unwrap_or_default();
+            if now == Some(i as u32) {
+                self.judge("enemy_act", true, format!("act {i} {name:?} runs"));
+            } else {
+                self.note(
+                    "enemy_act",
+                    Verdict::Seen,
+                    format!("act {i} {name:?} asked; two ticks on its script is in {now:?}"),
+                );
+            }
+        }
+        if tick == 150
+            && let Some((id, _, _)) = self.room.held
+        {
+            let before = state_of(id).map(|s| s.1.motion);
+            let slot = if before == Some(0) { 1 } else { 0 };
+            let played = spawn::motion(id, slot);
+            self.note(
+                "enemy_motion",
+                if played.is_ok() {
+                    Verdict::Seen
+                } else {
+                    Verdict::Fail
+                },
+                format!("slot {slot} asked ({played:?}); it played {before:?}"),
+            );
+        }
+        if tick == 151
+            && let Some((id, _, _)) = self.room.held.take()
+        {
+            let now = state_of(id).map(|s| s.1.motion);
+            log::info(&format!(
+                "api-tour: after enemy_motion the enemy plays {now:?}"
+            ));
+            // (The tour's own enemy leaves.)
+            if state_of(id).is_some_and(|s| s.1.brought) {
+                let _ = spawn::remove(id);
+            }
+        }
+        // Everything put back.
+        if tick == 180 {
+            room::reset_fog();
+            self.note(
+                "room_fog_reset",
+                Verdict::Seen,
+                "the room's own fog asked back".into(),
+            );
+            let _ = room::tint([128; 3]);
+            let _ = room::reset_light(0);
+            let _ = room::hide_npc(0, false);
+            let _ = room::hide_chest(0, false);
+        }
+    }
+
     fn hear_1_17(&mut self, e: &Event) {
         use kh2mod::events::MissionEvent;
         match *e {
@@ -2252,6 +2710,14 @@ impl Tour {
             self.hear_1_15(&e);
             self.hear_1_16(&e);
             self.hear_1_17(&e);
+            if let Event::ExitShut { world, area } = e {
+                self.room.shut_heard = true;
+                self.note(
+                    "event 45 exit shut",
+                    Verdict::Seen,
+                    format!("the exit to world {world} area {area}"),
+                );
+            }
             match e {
                 Event::Scene { began, talk, event } => self.note(
                     "event 15 scene",
@@ -2711,6 +3177,7 @@ impl Mod for Tour {
             prompt: false,
             acts: Acts::default(),
             progress: Progress::default(),
+            room: Room::default(),
         };
         tour.at_start();
         Ok(tour)
@@ -2761,6 +3228,9 @@ impl Mod for Tour {
             }
             if (430..=520).contains(&self.field) || self.progress.mission.is_some() {
                 self.progress_1_17();
+            }
+            if (ROOM_AT..=ROOM_AT + 200).contains(&self.field) {
+                self.room_1_18(at);
             }
             if self.field > 40 && !self.enemy_done {
                 self.with_enemy(at);
