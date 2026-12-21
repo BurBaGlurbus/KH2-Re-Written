@@ -113,6 +113,29 @@ enum Later {
     },
 }
 
+/// Host API 1.17: what the tour changed of the game's progress, to put it
+/// back.
+#[derive(Default)]
+struct Progress {
+    world: Option<(u8, u8)>,
+    flag: Option<bool>,
+    chest: Option<bool>,
+    piece: Option<bool>,
+    material: Option<(u16, u16)>,
+    shop: Option<(i16, u16)>,
+    slot: Option<(u8, u16)>,
+    exp: Option<i32>,
+    munny: Option<u32>,
+    /// A mission the tour started, and when.
+    mission: Option<u64>,
+}
+
+/// A menu flag, a chest bit and a puzzle piece the tour turns over and
+/// back.
+const FLAG: u32 = 200;
+const CHEST: u16 = 500;
+const PIECE: (u8, u8) = (9, 40);
+
 /// Host API 1.16: what the tour keeps of its own asks.
 #[derive(Default)]
 struct Acts {
@@ -167,6 +190,7 @@ struct Tour {
     /// The tour's prompt stands (until it is taken, or the tour is over).
     prompt: bool,
     acts: Acts,
+    progress: Progress,
 }
 
 /// The tour's prompt's key and its enemy-side sphere's.
@@ -286,6 +310,42 @@ const NAMES: &[&str] = &[
     "deck_command",
     "reaction_take",
     "drive_change",
+    "world_state",
+    "world_state_set",
+    "menu_flag",
+    "menu_flag_set",
+    "chest_bit",
+    "chest_opened",
+    "chest_opened_set",
+    "puzzle_piece",
+    "puzzle_piece_set",
+    "synthesis_state",
+    "synthesis_stock",
+    "synthesis_stock_set",
+    "shop_count",
+    "shop_signal",
+    "shop_goods",
+    "shop_stock",
+    "shop_open",
+    "mission_state",
+    "mission_name",
+    "mission_start",
+    "mission_stop",
+    "player_exp_add",
+    "form_level_set",
+    "summon_level_set",
+    "event 33 enemy appeared",
+    "event 34 prize taken",
+    "event 35 exp gained",
+    "event 36 munny changed",
+    "event 37 party down",
+    "event 38 game over",
+    "event 39 door",
+    "event 40 summon",
+    "event 41 limit",
+    "event 42 ability learned",
+    "event 43 item obtained",
+    "event 44 mission",
 ];
 
 impl Tour {
@@ -987,10 +1047,16 @@ impl Tour {
             if none.is_ok() && over == Err(Argument) {
                 self.note("damage_scale", Verdict::Seen, "Sora's at 0 %".into());
             } else {
-                self.judge("damage_scale", false, format!("0 % {none:?}, 1001 % {over:?}"));
+                self.judge(
+                    "damage_scale",
+                    false,
+                    format!("0 % {none:?}, 1001 % {over:?}"),
+                );
             }
         }
-        if (765..870).contains(&tick) && self.acts.zero.is_none() && self.claw(at) == Err(Unavailable)
+        if (765..870).contains(&tick)
+            && self.acts.zero.is_none()
+            && self.claw(at) == Err(Unavailable)
         {
             self.note(
                 "damage_scale",
@@ -1017,7 +1083,11 @@ impl Tour {
             let asked = attack::player_invulnerable(120);
             let none = attack::player_invulnerable(0);
             if asked.is_ok() && none == Err(Argument) {
-                self.note("player_invulnerable", Verdict::Seen, "120 ticks asked".into());
+                self.note(
+                    "player_invulnerable",
+                    Verdict::Seen,
+                    "120 ticks asked".into(),
+                );
             } else {
                 self.judge(
                     "player_invulnerable",
@@ -1035,7 +1105,16 @@ impl Tour {
                 "asked; this room has no battle to strike Sora in".into(),
             );
         }
-        if tick == 1160 && !matches!(self.acts, Acts { shielded: false, after: true, .. }) {
+        if tick == 1160
+            && !matches!(
+                self.acts,
+                Acts {
+                    shielded: false,
+                    after: true,
+                    ..
+                }
+            )
+        {
             let (shielded, after) = (self.acts.shielded, self.acts.after);
             if self.waiting("player_invulnerable") || shielded {
                 self.judge(
@@ -1062,7 +1141,11 @@ impl Tour {
             match ability.map(|a| (a, act::grant_ability(a), act::grant_ability(a))) {
                 Some((a, Ok(()), Ok(()))) if none == Err(Argument) => {
                     self.acts.held = Some(a);
-                    self.note("ability_grant", Verdict::Seen, format!("ability {a} ({:?}) held", names::item(a)));
+                    self.note(
+                        "ability_grant",
+                        Verdict::Seen,
+                        format!("ability {a} ({:?}) held", names::item(a)),
+                    );
                 }
                 r => self.judge("ability_grant", false, format!("{r:?}, ability 0 {none:?}")),
             }
@@ -1120,7 +1203,11 @@ impl Tour {
             let long = act::slow_motion(50, 601);
             let stop = act::hit_stop(61);
             if half.is_ok() && [slow, long, stop].iter().all(|r| *r == Err(Argument)) {
-                self.note("field_speed", Verdict::Seen, "half speed for 60 ticks".into());
+                self.note(
+                    "field_speed",
+                    Verdict::Seen,
+                    "half speed for 60 ticks".into(),
+                );
             } else {
                 self.judge(
                     "field_speed",
@@ -1159,7 +1246,11 @@ impl Tour {
             );
             self.note(
                 "deck_attack",
-                if label.is_ok() { Verdict::Seen } else { Verdict::Fail },
+                if label.is_ok() {
+                    Verdict::Seen
+                } else {
+                    Verdict::Fail
+                },
                 format!("the Attack row is the tour's: {label:?}"),
             );
         }
@@ -1177,10 +1268,14 @@ impl Tour {
                     self.acts.cast.get_or_insert(tick);
                     self.note("player_cast", Verdict::Seen, "Fire asked for".into());
                 }
-                Err(Missing) => self.note("player_cast", Verdict::Seen, "Fire is not learnt".into()),
-                Err(Unavailable) => {
-                    self.note("player_cast", Verdict::Seen, "Sora takes no command now".into())
+                Err(Missing) => {
+                    self.note("player_cast", Verdict::Seen, "Fire is not learnt".into())
                 }
+                Err(Unavailable) => self.note(
+                    "player_cast",
+                    Verdict::Seen,
+                    "Sora takes no command now".into(),
+                ),
                 Err(e) => self.judge("player_cast", false, format!("{e}")),
             }
         }
@@ -1190,7 +1285,11 @@ impl Tour {
                 Some(item) => match act::use_item(item) {
                     Ok(()) => {
                         self.acts.item = Some((tick, item));
-                        self.note("player_use_item", Verdict::Seen, format!("item {item} asked for"));
+                        self.note(
+                            "player_use_item",
+                            Verdict::Seen,
+                            format!("item {item} asked for"),
+                        );
                     }
                     Err(Unavailable) => self.note(
                         "player_use_item",
@@ -1203,7 +1302,11 @@ impl Tour {
                     let none = act::use_item(1);
                     self.note(
                         "player_use_item",
-                        if none == Err(Missing) { Verdict::Seen } else { Verdict::Fail },
+                        if none == Err(Missing) {
+                            Verdict::Seen
+                        } else {
+                            Verdict::Fail
+                        },
                         format!("no item in his slots: {none:?}"),
                     );
                 }
@@ -1223,7 +1326,10 @@ impl Tour {
                     self.judge(
                         "player_attack",
                         true,
-                        format!("record {r}: he swings it {} ticks after the ask", tick - since),
+                        format!(
+                            "record {r}: he swings it {} ticks after the ask",
+                            tick - since
+                        ),
                     );
                 }
                 (player::Action::Attack(_) | player::Action::AirAttack(_), None) => {}
@@ -1261,7 +1367,11 @@ impl Tour {
             let none = act::deck_command(0xffff);
             self.note(
                 "deck_command",
-                if none == Err(Missing) { Verdict::Seen } else { Verdict::Fail },
+                if none == Err(Missing) {
+                    Verdict::Seen
+                } else {
+                    Verdict::Fail
+                },
                 format!("a command the deck has not got: {none:?} (none of its own is decided)"),
             );
         }
@@ -1287,7 +1397,11 @@ impl Tour {
         if tick == 1600 {
             prompt::clear(PROMPT_TAKEN);
             if self.waiting("reaction_take") {
-                self.note("reaction_take", Verdict::Seen, "no command was offered".into());
+                self.note(
+                    "reaction_take",
+                    Verdict::Seen,
+                    "no command was offered".into(),
+                );
             }
         }
         // Valor Form and back, with three bars lent to the gauge for it.
@@ -1304,9 +1418,11 @@ impl Tour {
                     self.acts.drive = Some(tick);
                     self.note("drive_change", Verdict::Seen, "Valor Form asked for".into());
                 }
-                Err(Unavailable) if none == Err(Argument) => {
-                    self.note("drive_change", Verdict::Seen, "Sora takes no command now".into())
-                }
+                Err(Unavailable) if none == Err(Argument) => self.note(
+                    "drive_change",
+                    Verdict::Seen,
+                    "Sora takes no command now".into(),
+                ),
                 r => self.judge("drive_change", false, format!("{r:?}, form 6 {none:?}")),
             }
         }
@@ -1360,8 +1476,14 @@ impl Tour {
                 }
                 None => self.note(
                     "enemy_invulnerable",
-                    if far == Err(Missing) { Verdict::Seen } else { Verdict::Fail },
-                    format!("no dummy could be brought in here; an enemy that is not there {far:?}"),
+                    if far == Err(Missing) {
+                        Verdict::Seen
+                    } else {
+                        Verdict::Fail
+                    },
+                    format!(
+                        "no dummy could be brought in here; an enemy that is not there {far:?}"
+                    ),
                 ),
             }
         }
@@ -1369,7 +1491,12 @@ impl Tour {
             && ((645..750).contains(&tick) || (780..880).contains(&tick))
             && let Some(e) = enemies::all().iter().find(|e| e.id == id)
         {
-            let _ = attack::sphere(STRIKE + (tick >= 780) as u32, attack::DEFAULT, e.position, 90.);
+            let _ = attack::sphere(
+                STRIKE + (tick >= 780) as u32,
+                attack::DEFAULT,
+                e.position,
+                90.,
+            );
         }
         if tick == 885
             && let Some(id) = self.acts.enemy.take()
@@ -1381,6 +1508,509 @@ impl Tour {
                 format!("dummy {id}: {during} hits in its two seconds, {after} after"),
             );
             let _ = spawn::remove(id);
+        }
+    }
+
+    /// Host API 1.17: the game's progress read, changed and put back.
+    fn progress_1_17(&mut self) {
+        use kh2mod::Error::{Argument, Limit, Missing, Unavailable};
+        let tick = self.field;
+        let world = world::area().map_or(0, |a| a.0);
+        if tick == 430 {
+            // The world map's record of this world: shown closed, then back.
+            let before = save::world_state(world);
+            let none = save::world_state(200);
+            self.judge(
+                "world_state",
+                before.is_some() && none.is_none(),
+                format!("world {world}: {before:?}; world 200 {none:?}"),
+            );
+            if let Some(b) = before {
+                let to = if b == 1 { 2 } else { 1 };
+                let set = save::set_world_state(world, to);
+                let bad = save::set_world_state(world, 3);
+                if set.is_ok() && bad == Err(Argument) {
+                    self.progress.world = Some((b, to));
+                } else {
+                    self.judge(
+                        "world_state_set",
+                        false,
+                        format!("{set:?}, state 3 {bad:?}"),
+                    );
+                }
+            }
+            // A menu flag, a chest's bit and a puzzle piece turned over.
+            let flag = save::menu_flag(FLAG);
+            self.judge(
+                "menu_flag",
+                flag.is_some() && save::menu_flag(100_000).is_none(),
+                format!("flag {FLAG}: {flag:?}"),
+            );
+            if let Some(on) = flag
+                && save::set_menu_flag(FLAG, !on).is_ok()
+            {
+                self.progress.flag = Some(on);
+            }
+            let bits = world::chest_bits();
+            self.judge(
+                "chest_bit",
+                world::chests().is_some_and(|c| c.len() == bits.len()),
+                format!("the room's chests: {bits:?}"),
+            );
+            let chest = save::chest_opened(CHEST);
+            self.judge(
+                "chest_opened",
+                chest.is_some() && save::chest_opened(0).is_none(),
+                format!("bit {CHEST}: {chest:?}; bit 0 is no chest"),
+            );
+            if let Some(on) = chest
+                && save::set_chest_opened(CHEST, !on).is_ok()
+            {
+                self.progress.chest = Some(on);
+            }
+            let piece = save::puzzle_piece(PIECE.0, PIECE.1);
+            match piece {
+                Some(on) => {
+                    self.note("puzzle_piece", Verdict::Seen, format!("{PIECE:?}: {on}"));
+                    if save::set_puzzle_piece(PIECE.0, PIECE.1, !on).is_ok() {
+                        self.progress.piece = Some(on);
+                    }
+                }
+                None => {
+                    let text = "this room has no camp menu to keep pieces".to_string();
+                    self.note("puzzle_piece", Verdict::Seen, text.clone());
+                    self.note("puzzle_piece_set", Verdict::Seen, text);
+                }
+            }
+            // The workshop: its numbers, and three more of one material.
+            let state = save::synthesis();
+            self.judge("synthesis_state", state.is_some(), format!("{state:?}"));
+            let material = (1..700u16).find(|&i| names::kind(i) == Some(0x10));
+            let held = material.and_then(save::synthesis_stock);
+            self.judge(
+                "synthesis_stock",
+                held.is_some() && save::synthesis_stock(1).is_none(),
+                format!("material {material:?}: the Moogle holds {held:?}; item 1 is no material"),
+            );
+            if let (Some(m), Some(n)) = (material, held) {
+                let set = save::set_synthesis_stock(m, n + 3);
+                let over = save::set_synthesis_stock(m, 1000);
+                let not = save::set_synthesis_stock(1, 1);
+                if set.is_ok() && over == Err(Argument) && not == Err(Missing) {
+                    self.progress.material = Some((m, n));
+                } else {
+                    self.judge(
+                        "synthesis_stock_set",
+                        false,
+                        format!("{set:?}, 1000 {over:?}, no material {not:?}"),
+                    );
+                }
+            }
+            // The shops: what the first sells, and one item more.
+            let shops = world::shops();
+            self.judge("shop_count", true, format!("{} shops", shops.len()));
+            match shops.first().copied() {
+                Some(shop) => {
+                    self.judge(
+                        "shop_signal",
+                        true,
+                        format!("the first opens on signal {shop}"),
+                    );
+                    let goods = world::shop_goods(shop).unwrap_or_default();
+                    let extra =
+                        (1..700u16).find(|i| names::kind(*i) == Some(0) && !goods.contains(i));
+                    self.note(
+                        "shop_goods",
+                        Verdict::Seen,
+                        format!("shop {shop} sells {} items", goods.len()),
+                    );
+                    if let Some(item) = extra {
+                        let add = save::shop_add(shop, item);
+                        let not = save::shop_add(shop, 60_000);
+                        if add.is_ok() && not == Err(Missing) {
+                            self.progress.shop = Some((shop, item));
+                        } else {
+                            self.judge("shop_stock", false, format!("{add:?}, no item {not:?}"));
+                        }
+                    }
+                }
+                None => {
+                    let text = "the room has no shop table (no camp menu)".to_string();
+                    for name in ["shop_signal", "shop_goods", "shop_stock", "shop_open"] {
+                        self.note(name, Verdict::Seen, text.clone());
+                    }
+                }
+            }
+            // An ability Sora has not, in an empty slot; one EXP; one munny.
+            if let Some(slots) = save::ability_slots() {
+                let free = slots.iter().position(|&s| s == 0);
+                let new = (1..700u16).find(|&i| {
+                    names::kind(i) == Some(names::ABILITY) && !slots.iter().any(|s| s & 0x7fff == i)
+                });
+                if let (Some(k), Some(a)) = (free, new)
+                    && save::set_ability_slot(k as u8, a).is_ok()
+                {
+                    self.progress.slot = Some((k as u8, a));
+                }
+            }
+            let exp = save::stats().map(|s| s.exp);
+            let add = save::add_exp(1);
+            let none = save::add_exp(0);
+            match (add, exp) {
+                (Ok(()), Some(e)) if none == Err(Argument) => self.progress.exp = Some(e),
+                (Err(Unavailable), _) => self.note(
+                    "player_exp_add",
+                    Verdict::Seen,
+                    "this room keeps no EXP".into(),
+                ),
+                _ => self.judge("player_exp_add", false, format!("{add:?}, 0 EXP {none:?}")),
+            }
+            if let Some(m) = save::munny()
+                && save::set_munny(m + 1).is_ok()
+            {
+                self.progress.munny = Some(m);
+            }
+            // The mission: none here, and one the game has not got.
+            let mission = world::mission();
+            self.judge(
+                "mission_state",
+                true,
+                match &mission {
+                    Some(m) => format!("{:?}, timer {:?}, counts {:?}", m.state, m.timer, m.counts),
+                    None => "the room runs no mission".into(),
+                },
+            );
+            self.judge(
+                "mission_name",
+                mission.as_ref().is_none_or(|m| !m.name.is_empty()),
+                format!("{:?}", mission.as_ref().map(|m| m.name.as_str())),
+            );
+            let bad = session::mission_start("no mission!");
+            let ask = session::mission_start("NO_SUCH_MISSION");
+            let twice = session::mission_start("NO_SUCH_MISSION");
+            match (mission.is_some(), ask) {
+                (true, Err(Unavailable)) => self.note(
+                    "mission_start",
+                    Verdict::Seen,
+                    "refused while the room's own mission runs".into(),
+                ),
+                (false, Ok(())) if bad == Err(Argument) && twice == Err(Limit) => self.note(
+                    "mission_start",
+                    Verdict::Seen,
+                    "a mission the game has not got asked for".into(),
+                ),
+                _ => self.judge(
+                    "mission_start",
+                    false,
+                    format!("{ask:?}, a bad name {bad:?}, twice {twice:?}"),
+                ),
+            }
+            self.judge(
+                "mission_stop",
+                !session::mission_stop(),
+                "no mod's mission to drop".into(),
+            );
+            // Levels only go up: the level a form has is taken, one below
+            // it and one past the top are not.
+            let form = save::form(1);
+            let (same, top) = (
+                form.map(|f| save::set_form_level(1, f.level)),
+                save::set_form_level(1, 8),
+            );
+            let fair = match (form, same) {
+                (Some(f), Some(r)) if f.owned => r.is_ok(),
+                (Some(_), Some(r)) => r == Err(Missing),
+                _ => true,
+            };
+            let raise = settings::value("tour.levels").unwrap_or(0) > 0;
+            let raised = form
+                .filter(|f| raise && f.owned)
+                .map(|f| save::set_form_level(1, f.level + 1));
+            self.judge(
+                "form_level_set",
+                fair && top == Err(Argument),
+                format!(
+                    "Valor {form:?}: its own level {same:?}, level 8 {top:?}, one more {raised:?}"
+                ),
+            );
+            let summon = save::summon_level();
+            let (same, top) = (
+                summon.map(|s| save::set_summon_level(s.0)),
+                save::set_summon_level(0),
+            );
+            let raised = summon
+                .filter(|_| raise)
+                .map(|s| save::set_summon_level(s.0 + 1));
+            self.judge(
+                "summon_level_set",
+                same.is_none_or(|r| r.is_ok()) && top == Err(Argument),
+                format!("the summons {summon:?}: their own level {same:?}, level 0 {top:?}, one more {raised:?}"),
+            );
+        }
+        // With the option, one of the game's missions started here.
+        if tick == 432 {
+            let number = settings::value("tour.mission").unwrap_or(0);
+            if number > 0 && world::mission().is_none() {
+                let prefix: String = world::area_name().chars().take(2).collect();
+                let name = format!(
+                    "{}{:02}_MS{}",
+                    prefix.to_uppercase(),
+                    number / 1000,
+                    number % 1000
+                );
+                let r = session::mission_start(&name);
+                if r.is_ok() {
+                    self.progress.mission = Some(tick);
+                }
+                self.note(
+                    "mission_start",
+                    Verdict::Seen,
+                    format!("{name} asked for: {r:?}"),
+                );
+            }
+        }
+        if tick == 434 {
+            let p = std::mem::take(&mut self.progress);
+            if let Some((before, to)) = p.world {
+                let now = save::world_state(world);
+                let back = save::set_world_state(world, before);
+                self.judge(
+                    "world_state_set",
+                    now == Some(to) && back.is_ok(),
+                    format!("world {world} from {before} to {to}: now {now:?}; put back"),
+                );
+            }
+            if let Some(was) = p.flag {
+                let now = save::menu_flag(FLAG);
+                let back = save::set_menu_flag(FLAG, was);
+                self.judge(
+                    "menu_flag_set",
+                    now == Some(!was) && back.is_ok(),
+                    format!("flag {FLAG} from {was} to {now:?}; put back"),
+                );
+            }
+            if let Some(was) = p.chest {
+                let now = save::chest_opened(CHEST);
+                let back = save::set_chest_opened(CHEST, was);
+                self.judge(
+                    "chest_opened_set",
+                    now == Some(!was) && back.is_ok(),
+                    format!("bit {CHEST} from {was} to {now:?}; put back"),
+                );
+            }
+            if let Some(was) = p.piece {
+                let now = save::puzzle_piece(PIECE.0, PIECE.1);
+                let back = save::set_puzzle_piece(PIECE.0, PIECE.1, was);
+                self.judge(
+                    "puzzle_piece",
+                    now == Some(!was),
+                    format!("{PIECE:?} was {was}, now {now:?}"),
+                );
+                self.judge(
+                    "puzzle_piece_set",
+                    now == Some(!was) && back.is_ok(),
+                    "turned over and put back".into(),
+                );
+            }
+            if let Some((m, n)) = p.material {
+                let now = save::synthesis_stock(m);
+                let back = save::set_synthesis_stock(m, n);
+                self.judge(
+                    "synthesis_stock_set",
+                    now == Some(n + 3) && back.is_ok(),
+                    format!("material {m} from {n} to {now:?}; put back"),
+                );
+            }
+            if let Some((shop, item)) = p.shop {
+                let goods = world::shop_goods(shop).unwrap_or_default();
+                let last = goods.last().copied();
+                let out = save::shop_remove(shop, item);
+                self.note(
+                    "shop_goods",
+                    if last == Some(item) {
+                        Verdict::Pass
+                    } else {
+                        Verdict::Fail
+                    },
+                    format!(
+                        "shop {shop} sells {} items, the tour's item {item} last: {last:?}",
+                        goods.len()
+                    ),
+                );
+                self.progress.shop = Some((shop, item));
+                if out.is_err() {
+                    self.judge("shop_stock", false, format!("taking it out {out:?}"));
+                }
+            }
+            if let Some((k, _)) = p.slot {
+                let _ = save::set_ability_slot(k, 0);
+            }
+            if let Some(before) = p.exp {
+                let now = save::stats().map(|s| s.exp);
+                self.judge(
+                    "player_exp_add",
+                    now == Some(before + 1),
+                    format!("EXP {before}, one added: {now:?}"),
+                );
+            }
+            if let Some(m) = p.munny {
+                let _ = save::set_munny(m);
+            }
+            self.progress.mission = p.mission;
+        }
+        if tick == 500 && settings::value("tour.levels").unwrap_or(0) > 0 {
+            log::info(&format!(
+                "tour: levels after the raise: Valor {:?}, the summons {:?}",
+                save::form(1),
+                save::summon_level()
+            ));
+        }
+        if tick == 436
+            && let Some((shop, item)) = self.progress.shop.take()
+        {
+            let gone = world::shop_goods(shop).is_some_and(|g| !g.contains(&item));
+            let back = save::shop_reset(shop, item);
+            self.judge(
+                "shop_stock",
+                gone && back.is_ok(),
+                format!(
+                    "item {item} added to shop {shop}, then taken out: gone {gone}; let go {back:?}"
+                ),
+            );
+            // With the option, the shop's screen (it holds the field: the
+            // tour's later checks wait until it is closed).
+            if settings::value("tour.shop").unwrap_or(0) > 0 {
+                let r = control::shop_open(shop);
+                self.judge("shop_open", r.is_ok(), format!("shop {shop}: {r:?}"));
+            } else {
+                let none = control::shop_open(-5);
+                self.note(
+                    "shop_open",
+                    if none == Err(Missing) {
+                        Verdict::Seen
+                    } else {
+                        Verdict::Fail
+                    },
+                    format!(
+                        "a shop that is none {none:?}; set the tour's Shop option to see one open"
+                    ),
+                );
+            }
+        }
+        // A mission the tour started: read for three seconds, then dropped.
+        if let Some(since) = self.progress.mission {
+            if tick == since + 60 {
+                let m = world::mission();
+                log::info(&format!("tour: the mission the tour started: {m:?}"));
+                self.note(
+                    "mission_state",
+                    if m.is_some() {
+                        Verdict::Pass
+                    } else {
+                        Verdict::Fail
+                    },
+                    format!("{m:?}"),
+                );
+            }
+            if tick == since + 180 {
+                let stopped = session::mission_stop();
+                log::info(&format!("tour: the tour's mission dropped: {stopped}"));
+                self.judge(
+                    "mission_stop",
+                    stopped,
+                    format!("the tour's mission dropped: {stopped}"),
+                );
+            }
+            if tick >= since + 184 {
+                let gone = world::mission().is_none();
+                self.judge(
+                    "mission_start",
+                    gone,
+                    format!("started, read and dropped; gone {gone}"),
+                );
+                self.progress.mission = None;
+            }
+        }
+    }
+
+    /// The events host API 1.17 added.
+    fn hear_1_17(&mut self, e: &Event) {
+        use kh2mod::events::MissionEvent;
+        match *e {
+            Event::EnemyAppeared { enemy, at } => self.note(
+                "event 33 enemy appeared",
+                Verdict::Seen,
+                format!("enemy {enemy} at {:.0?}", at),
+            ),
+            Event::PrizeTaken { kind, by } => self.note(
+                "event 34 prize taken",
+                Verdict::Seen,
+                format!("kind {kind} by {by}"),
+            ),
+            Event::ExpGained { gained, total } => self.note(
+                "event 35 exp gained",
+                Verdict::Seen,
+                format!("{gained} more, {total} in all"),
+            ),
+            Event::MunnyChanged { change, now } => self.note(
+                "event 36 munny changed",
+                Verdict::Seen,
+                format!("{change:+}, now {now}"),
+            ),
+            Event::PartyDown { character, down } => self.note(
+                "event 37 party down",
+                Verdict::Seen,
+                format!("character {character} down {down}"),
+            ),
+            Event::GameOver { retry } => self.note(
+                "event 38 game over",
+                Verdict::Seen,
+                format!("retry {retry}"),
+            ),
+            Event::Door {
+                world,
+                area,
+                entrance,
+            } => self.note(
+                "event 39 door",
+                Verdict::Seen,
+                format!("to world {world} area {area} entrance {entrance}"),
+            ),
+            Event::Summon { began, command } => self.note(
+                "event 40 summon",
+                Verdict::Seen,
+                format!("command {command} began {began}"),
+            ),
+            Event::Limit { began, command } => self.note(
+                "event 41 limit",
+                Verdict::Seen,
+                format!("command {command} began {began}"),
+            ),
+            Event::AbilityLearned { ability } => self.note(
+                "event 42 ability learned",
+                Verdict::Seen,
+                format!("{ability} ({:?})", names::item(ability)),
+            ),
+            Event::ItemObtained { item, from } => self.note(
+                "event 43 item obtained",
+                Verdict::Seen,
+                format!("{item} ({:?}) from {from:?}", names::item(item)),
+            ),
+            Event::Mission { state, id, code } => {
+                self.note(
+                    "event 44 mission",
+                    Verdict::Seen,
+                    format!("{state:?}, id {id}, code {code}"),
+                );
+                if state == MissionEvent::NotFound {
+                    self.judge(
+                        "mission_start",
+                        true,
+                        "the game has no such mission: told so".into(),
+                    );
+                }
+            }
+            _ => {}
         }
     }
 
@@ -1405,7 +2035,10 @@ impl Tour {
                     self.judge(
                         "player_invulnerable",
                         !shielded,
-                        format!("no hit in its two seconds: {}; struck again after", !shielded),
+                        format!(
+                            "no hit in its two seconds: {}; struck again after",
+                            !shielded
+                        ),
                     );
                 }
             }
@@ -1423,10 +2056,16 @@ impl Tour {
                     format!("{list:?} row {row}"),
                 );
                 match list {
-                    deck::List::Attack => {
-                        self.judge("deck_attack", row == 0, "the tour's Attack row decided".into())
-                    }
-                    _ => self.judge("deck_rows", row == 0, format!("{list:?}: the tour's row decided")),
+                    deck::List::Attack => self.judge(
+                        "deck_attack",
+                        row == 0,
+                        "the tour's Attack row decided".into(),
+                    ),
+                    _ => self.judge(
+                        "deck_rows",
+                        row == 0,
+                        format!("{list:?}: the tour's row decided"),
+                    ),
                 }
             }
             Event::MagicCast { magic: 0, level } if self.acts.cast.is_some() => {
@@ -1612,6 +2251,7 @@ impl Tour {
         for e in events::all() {
             self.hear_1_15(&e);
             self.hear_1_16(&e);
+            self.hear_1_17(&e);
             match e {
                 Event::Scene { began, talk, event } => self.note(
                     "event 15 scene",
@@ -1880,8 +2520,8 @@ impl Tour {
                     stock,
                     had,
                 } => {
-                    let now = save::equipment(save::Worn::Accessories)
-                        .and_then(|a| a.first().copied());
+                    let now =
+                        save::equipment(save::Worn::Accessories).and_then(|a| a.first().copied());
                     let left = save::item_count(item).unwrap_or(0);
                     self.judge(
                         "equip",
@@ -2070,6 +2710,7 @@ impl Mod for Tour {
             struck: false,
             prompt: false,
             acts: Acts::default(),
+            progress: Progress::default(),
         };
         tour.at_start();
         Ok(tour)
@@ -2117,6 +2758,9 @@ impl Mod for Tour {
             }
             if self.field >= 560 {
                 self.acts_1_16(at);
+            }
+            if (430..=520).contains(&self.field) || self.progress.mission.is_some() {
+                self.progress_1_17();
             }
             if self.field > 40 && !self.enemy_done {
                 self.with_enemy(at);
