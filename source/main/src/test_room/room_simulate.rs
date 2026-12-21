@@ -1694,6 +1694,12 @@ fn field_presses(
         Some(way) => (Vec2::from_array(way), Vec2::Y),
         None => (direction, stick),
     };
+    // [Test aid] A fight the story drive plays: he runs at the nearest
+    // fighter (`story_drive::chase`).
+    let (direction, stick) = match super::story_drive::chase() {
+        Some(way) => (Vec2::from_array(way), Vec2::Y),
+        None => (direction, stick),
+    };
     // The decide button executes the command under the cursor; Attack
     // (icon 1) is the only command this room implements.
     let back =

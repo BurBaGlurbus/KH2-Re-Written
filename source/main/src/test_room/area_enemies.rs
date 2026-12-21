@@ -1197,6 +1197,27 @@ pub fn tick(
                 "point":area.current.state.objects[object].point.id,"wave":wave,"enemies":placed}));
         }
     }
+    // [Test aid] The story drive plays a room's fight before it stands in
+    // for it: the fighters standing (the ones the stand-in below would put
+    // down) and how the nearest lies from Sora.
+    if super::story_drive::enabled() && tick.is_multiple_of(5) {
+        let sora = Vec3::from_array(game.sora.player.position);
+        let catalog = &gallery.catalog;
+        let standing: Vec<(u64, Vec3)> = gallery
+            .actors
+            .iter()
+            .filter(|a| matches!(catalog.entries[a.entry].object_type, 3 | 4 | 12 | 0x15))
+            .filter_map(|a| {
+                let b = a.battle.as_ref().filter(|b| b.brain.alive())?;
+                Some((a.id, Vec3::from_array(b.brain.position()) - sora))
+            })
+            .collect();
+        let nearest = standing
+            .iter()
+            .map(|&(_, d)| [d.x, d.z])
+            .min_by(|a, b| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1])));
+        super::story_drive::foes(standing.iter().map(|&(id, _)| id).collect(), nearest);
+    }
     // `KH2RW_TOUR_DEFEAT=<tick>[:<every>]` [Tour aid]: an unattended story run
     // gets past a fight it can't win. Sora takes no damage (F3's
     // Invincible), and from that tick, every `every` ticks (60), each

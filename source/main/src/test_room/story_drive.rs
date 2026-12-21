@@ -119,6 +119,10 @@ struct Drive {
     window_waits: u8,
     /// The periods a running fight was left to the defeat stand-in.
     fight_waits: u8,
+    /// The periods the drive played a fight itself, and those among the
+    /// last in which no fighter went down.
+    play_waits: u8,
+    play_idle: u8,
     /// The doors walked into for an entry any door answers.
     doors: u8,
     defeated: bool,
@@ -304,6 +308,8 @@ pub fn part_start() {
     WANT.store(-1, std::sync::atomic::Ordering::Relaxed);
     ROW.store(-1, std::sync::atomic::Ordering::Relaxed);
     HOLD.store(false, std::sync::atomic::Ordering::Relaxed);
+    PLAY.store(false, std::sync::atomic::Ordering::Relaxed);
+    *FOES.lock().unwrap_or_else(|e| e.into_inner()) = (Vec::new(), None);
 }
 
 /// Whether the unattended stick is held centred (`HOLD`).
@@ -371,6 +377,49 @@ fn taking(tick: u64) -> bool {
 /// The most periods a running fight is left to the defeat stand-in before
 /// the step's signal is raised for it.
 const FIGHT_WAITS: u8 = 4;
+
+/// The most periods the drive plays a fight itself before the defeat
+/// stand-in, and the periods with no fighter down after which it gives the
+/// fight up (a boss's health is beyond a minute of blows).
+const PLAY_WAITS: u8 = 12;
+const PLAY_IDLE: u8 = 2;
+/// How near (scene units, on the ground) Sora runs to a fighter before he
+/// stands and strikes, and how near he strikes from.
+const REACH: f32 = 110.;
+const STRIKE: f32 = 260.;
+
+/// The drive is playing the room's fight: Sora runs at the nearest fighter
+/// and strikes it (`chase`, `attack`).
+static PLAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The fighters that went down while the drive played, since it last looked.
+static PLAY_DOWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// The fighters standing in the room (their actor ids) and how the nearest
+/// lies from Sora (scene x, z), as `area_enemies` last saw them.
+type Foes = (Vec<u64>, Option<[f32; 2]>);
+static FOES: std::sync::Mutex<Foes> = std::sync::Mutex::new((Vec::new(), None));
+
+/// The fighters standing now and the nearest one's offset from Sora
+/// (`area_enemies`, every few ticks). One that stood at the last look and
+/// is gone went down; it is counted while the drive plays.
+pub fn foes(standing: Vec<u64>, nearest: Option<[f32; 2]>) {
+    let mut foes = FOES.lock().unwrap_or_else(|e| e.into_inner());
+    if PLAY.load(std::sync::atomic::Ordering::Relaxed) {
+        let down = foes.0.iter().filter(|id| !standing.contains(id)).count();
+        PLAY_DOWN.fetch_add(down as u32, std::sync::atomic::Ordering::Relaxed);
+    }
+    *foes = (standing, nearest);
+}
+
+/// The way (scene x, z) Sora runs while the drive plays a fight: at the
+/// nearest fighter, until he is within reach of it.
+pub fn chase() -> Option<[f32; 2]> {
+    if !PLAY.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    let [x, z] = FOES.lock().unwrap_or_else(|e| e.into_inner()).1?;
+    let far = x.hypot(z);
+    (far > REACH).then(|| [x / far, z / far])
+}
 
 /// The enemies the defeat stand-in put down since the drive last looked.
 static DOWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -576,10 +625,41 @@ fn exit_to(area: &AreaRes, hop: &Hop, tried: &[u16]) -> Option<(u16, [f32; 3], f
     exit_to_room(area, (hop.world, hop.area), tried)
 }
 
+/// The zone of an exit point that takes Sora out (option 0, FUN_1403ffb40).
+/// Its other zones only show where the door leads, and one of those may be
+/// the point's first: Sora walked into bb12's and tt30's and stood there.
+fn jump_zone(o: &::area::SpawnObject) -> Option<&::area::zone::Zone> {
+    o.zones.iter().find(|z| z.option == 0)
+}
+
+/// An exit point's direction argument and zones, for the log: an exit that
+/// did not take Sora out is read from them.
+fn zones_of(area: &AreaRes, id: u16) -> serde_json::Value {
+    let point = area
+        .current
+        .state
+        .objects
+        .iter()
+        .find(|o| o.point.kind == 1 && o.point.id == id);
+    point.map_or(serde_json::Value::Null, |o| {
+        let zones: Vec<_> = o
+            .zones
+            .iter()
+            .map(|z| {
+                serde_json::json!({"option":z.option,"shape":format!("{:?}", z.shape),
+                    "center":z.center,"half":z.half,"rot_y":z.rot_y})
+            })
+            .collect();
+        serde_json::json!({"direction":o.point.exit_zone_arg(),"zones":zones})
+    })
+}
+
 /// The exit points of this room, the open ones or all of them: each one's
-/// id, the room it leads to and its zone.
+/// id, the room it leads to and its zone. An open one's room is not shut
+/// by the story (`Progress::blocked`: the exit answers with the reason).
 fn exits(area: &AreaRes, open: bool) -> impl Iterator<Item = (u16, (u8, u8), [f32; 3], f32)> + '_ {
     let world = area.current.world;
+    let shut = area.source.blocked_destinations();
     area.current.state.objects.iter().filter_map(move |o| {
         if o.point.kind != 1 || open && (o.flags & 2 == 0 || o.flags & 1 != 0) {
             return None;
@@ -589,7 +669,10 @@ fn exits(area: &AreaRes, open: bool) -> impl Iterator<Item = (u16, (u8, u8), [f3
             101 => (2, 40),
             a => (world, a),
         };
-        o.zones.first().map(|z| (o.point.id, to, z.center, z.rot_y))
+        if open && shut.contains(&to) {
+            return None;
+        }
+        jump_zone(o).map(|z| (o.point.id, to, z.center, z.rot_y))
     })
 }
 
@@ -598,6 +681,27 @@ fn exit_to_room(area: &AreaRes, room: (u8, u8), tried: &[u16]) -> Option<(u16, [
     exits(area, true)
         .find(|&(id, to, ..)| to == room && !tried.contains(&id))
         .map(|(id, _, at, rot_y)| (id, at, rot_y))
+}
+
+/// Sora is stood `BACK` before exit `id` (its zone's centre and heading,
+/// engine axes) and walks in, as `KH2RW_TOUR_GOTO` with a `back`. Returns
+/// the place.
+fn walk_into(
+    game: &mut Game,
+    drive: &mut Drive,
+    tick: u64,
+    id: u16,
+    [x, y, z]: [f32; 3],
+    rot_y: f32,
+) -> [f32; 3] {
+    drive.tried.push(id);
+    // The way in (`direction_ok`'s heading, z flipped to the scene's).
+    let way = ::area::forward(-rot_y - std::f32::consts::FRAC_PI_2);
+    let to = on_floor(game, [x - way[0] * BACK, -y, -z + way[2] * BACK]);
+    game.sora.player.position = to;
+    game.sora.player.yaw = way[0].atan2(-way[2]);
+    super::area_enemies::walk_in(tick + 90, [way[0], -way[2]]);
+    to
 }
 
 /// The most rooms walked through toward one step before the warp.
@@ -624,6 +728,7 @@ fn route(area: &mut AreaRes, here: (u8, u8), to: (u8, u8)) -> Option<(u8, u8)> {
         return None;
     }
     let world = here.0;
+    let shut = area.source.blocked_destinations();
     let from_here: Vec<u8> = exits(area, true)
         .filter(|&(_, room, ..)| room.0 == world)
         .map(|(_, room, ..)| room.1)
@@ -646,7 +751,7 @@ fn route(area: &mut AreaRes, here: (u8, u8), to: (u8, u8)) -> Option<(u8, u8)> {
             area.source.area_exits(world, room).unwrap_or_default()
         };
         for n in next {
-            if n < 100 && !seen.contains(&n) {
+            if n < 100 && !seen.contains(&n) && !shut.contains(&(world, n)) {
                 seen.push(n);
                 queue.push_back((n, first.or(Some(n)), far + 1));
             }
@@ -694,7 +799,7 @@ fn door(
             } else {
                 i32::from(o.point.id) == point
             })
-        .then(|| o.zones.first().map(|z| (o.point.id, z.center, z.rot_y)))
+        .then(|| jump_zone(o).map(|z| (o.point.id, z.center, z.rot_y)))
         .flatten()
     })
 }
@@ -734,6 +839,16 @@ pub fn attack(game: &Game, tick: u64) -> bool {
         .filter(|&n| n > 0)
     {
         Some(n) => tick.is_multiple_of(n),
+        // In a fight the drive plays he strikes once a fighter is near
+        // (a swing at nothing stops his run at it).
+        None if PLAY.load(std::sync::atomic::Ordering::Relaxed) => {
+            tick.is_multiple_of(20)
+                && FOES
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .1
+                    .is_some_and(|[x, z]| x.hypot(z) < STRIKE)
+        }
         None => game.mission.is_some() && tick.is_multiple_of(20),
     }
 }
@@ -845,6 +960,10 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         drive.stand = None;
         drive.window_waits = 0;
         drive.fight_waits = 0;
+        drive.play_waits = 0;
+        drive.play_idle = 0;
+        PLAY.store(false, std::sync::atomic::Ordering::Relaxed);
+        PLAY_DOWN.store(0, std::sync::atomic::Ordering::Relaxed);
         drive.doors = 0;
         DOWN_LATELY.store(false, std::sync::atomic::Ordering::Relaxed);
         DOWN.store(0, std::sync::atomic::Ordering::Relaxed);
@@ -901,19 +1020,17 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
     take(None);
     WANT.store(-1, std::sync::atomic::Ordering::Relaxed);
     if (hop.world, hop.area) != here {
-        if let Some((id, [x, y, z], rot_y)) = exit_to(area, hop, &drive.tried) {
-            drive.tried.push(id);
-            // The way in (`direction_ok`'s heading, engine axes, z flipped
-            // to the scene's), as `KH2RW_TOUR_GOTO` with a `back`.
-            let way = ::area::forward(-rot_y - std::f32::consts::FRAC_PI_2);
-            let to = on_floor(game, [x - way[0] * BACK, -y, -z + way[2] * BACK]);
-            game.sora.player.position = to;
-            game.sora.player.yaw = way[0].atan2(-way[2]);
-            super::area_enemies::walk_in(tick + 90, [way[0], -way[2]]);
-            log(game, "exit", serde_json::json!({"point":id,"to":to}));
+        if let Some((id, at, rot_y)) = exit_to(area, hop, &drive.tried) {
+            let to = walk_into(game, drive, tick, id, at, rot_y);
+            let zones = zones_of(area, id);
+            log(
+                game,
+                "exit",
+                serde_json::json!({"point":id,"to":to,"zones":zones}),
+            );
         } else if hop.request == [-1; 3]
             && let Some(via) = route(area, here, (hop.world, hop.area))
-            && let Some((id, [x, y, z], rot_y)) = exit_to_room(area, via, &drive.tried)
+            && let Some((id, at, rot_y)) = exit_to_room(area, via, &drive.tried)
             && {
                 let mut routed = ROUTED.lock().unwrap_or_else(|e| e.into_inner());
                 if routed.0 != index {
@@ -926,16 +1043,12 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
             // The step's room is not next door: Sora walks toward it room
             // by room, through rooms the run has been in, as a player
             // walks back through a world.
-            drive.tried.push(id);
-            let way = ::area::forward(-rot_y - std::f32::consts::FRAC_PI_2);
-            let to = on_floor(game, [x - way[0] * BACK, -y, -z + way[2] * BACK]);
-            game.sora.player.position = to;
-            game.sora.player.yaw = way[0].atan2(-way[2]);
-            super::area_enemies::walk_in(tick + 90, [way[0], -way[2]]);
+            let to = walk_into(game, drive, tick, id, at, rot_y);
+            let zones = zones_of(area, id);
             log(
                 game,
                 "exit",
-                serde_json::json!({"point":id,"to":to,"via":[via.0, via.1]}),
+                serde_json::json!({"point":id,"to":to,"via":[via.0, via.1],"zones":zones}),
             );
         } else if !drive.warped {
             drive.warped = true;
@@ -952,6 +1065,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         Reach::Raised(signal, arg) => {
             if fell && !drive.defeated {
                 drive.defeated = true;
+                PLAY.store(false, std::sync::atomic::Ordering::Relaxed);
                 DEFEAT.store(true, std::sync::atomic::Ordering::Relaxed);
                 log(game, "defeat", serde_json::json!({"after_fall":true}));
             } else if game.talking
@@ -1037,8 +1151,40 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 drive.locked = true;
                 game.input_queues.lock_queued = true;
                 log(game, "lock", serde_json::Value::Null);
+            } else if !drive.defeated
+                && drive.play_waits < PLAY_WAITS
+                && drive.play_idle < PLAY_IDLE
+                && let (standing, near) = {
+                    let foes = FOES.lock().unwrap_or_else(|e| e.into_inner());
+                    (foes.0.len(), foes.1.map(|[x, z]| x.hypot(z)))
+                }
+                && standing > 0
+            {
+                // The room's fight is played first: Sora runs at the
+                // nearest fighter and strikes it, with no cheat on, for as
+                // long as fighters go down. A fight won this way ends as a
+                // player's does (the unit's count, the mission's script).
+                let down = PLAY_DOWN.swap(0, std::sync::atomic::Ordering::Relaxed);
+                if !PLAY.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    game.unattended.cheats.invincible = false;
+                    if !drive.locked {
+                        drive.locked = true;
+                        game.input_queues.lock_queued = true;
+                    }
+                } else if down == 0 {
+                    drive.play_idle += 1;
+                } else {
+                    drive.play_idle = 0;
+                }
+                drive.play_waits += 1;
+                log(
+                    game,
+                    "play",
+                    serde_json::json!({"standing":standing,"down":down,"near":near}),
+                );
             } else if !drive.defeated {
                 drive.defeated = true;
+                PLAY.store(false, std::sync::atomic::Ordering::Relaxed);
                 DEFEAT.store(true, std::sync::atomic::Ordering::Relaxed);
                 // A talk or gate refused because enemies were about is
                 // tried once more now that they are down (the fight is the
