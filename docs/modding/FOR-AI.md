@@ -108,7 +108,7 @@ you publish one.
 The SDK, a template and three working examples are in [`modding/`](../../modding/):
 `modding/sdk` (the `kh2mod` Rust crate), `modding/template/code-mod`,
 `modding/examples/hud-counter`, `modding/examples/stamina` and
-`modding/examples/api-tour` (a check of the game: it calls every 1.13 and 1.14 function and says
+`modding/examples/api-tour` (a check of the game: it calls every 1.13, 1.14 and 1.15 function and says
 what each gave; see [testing.md](testing.md#the-api-tour)).
 
 #### Using an AI assistant
@@ -439,8 +439,8 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | Colours | `u32` `0xRRGGBBAA`, straight alpha, gamma space (as authored). |
 | Time | Ticks, 60 a second. No wall clock. |
 | Sound | 48,000 Hz out. Streams are stereo interleaved `f32` −1..1. |
-| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
-| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`. |
+| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
+| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`). |
 | HUD list | Replaced by each tick's draws: draw every tick. |
 
 ### What the mod exports
@@ -534,6 +534,11 @@ version 1, so list the group the function is in:
 | `party_stats`, `party_set_hp`, `party_set_mp` (1.14) | `party` | `control`, where `player_set_hp` is |
 | `touch_count`, `touch_state` (1.14) | `input` | |
 | `players_version` (1.14) | `players` | core |
+| `talk_show`, `talk_choice`, `talk_close`, `prompt_set`, `prompt_clear` (1.15) | `control` (a talk window holds the field as `control_lock` does, and a prompt takes Triangle) | `hud`, which only draws |
+| `info_show` (1.15) | `hud` | |
+| `enemy_attack_sphere` (1.15) | `attack`, where `attack_sphere` is | `enemies` or `spawn` |
+| `save_data_size`, `save_data_read`, `save_data_write` (1.15) | `cache` (the mod's own bytes, kept for it) | `save`, which is the game's progress |
+| `cutscene_play`, `cutscene_play_made` (1.15) | `session` (they take the game from the room, as `travel` does) | `world` |
 | `texture_load`, `texture_asset` (1.13) | `hud`, where `texture_create` is | |
 | `sound_asset` (1.13) | `sound`, where `sound_load` is | |
 
@@ -640,8 +645,8 @@ field makes them, so they come with field ticks (and kind 12 on the title).
 | 0 | i32 | kind |
 | 4 | i32 | a |
 | 8 | i32 | b |
-| 12 | i32 | c (kind 7: who struck; kind 18: 0 an enemy, 1 another player's Sora; else 0) |
-| 16..32 | 4 × f32 | x, y, z, w (kind 7: where, guarded; else 0) |
+| 12 | i32 | c (kind 7: who struck; kind 18: 0 an enemy, 1 another player's Sora; kind 31: the event's name; else 0) |
+| 16..32 | 4 × f32 | x, y, z, w (kind 7: where, guarded; kind 31: x the world, y the area; else 0) |
 
 | Kind | Name | a | b |
 | --- | --- | --- | --- |
@@ -670,6 +675,12 @@ field makes them, so they come with field ticks (and kind 12 on the title).
 | 23 | a save was written from the save screen (1.14) | a count that rises by one with each save of this run of the room | — |
 | 24 | a talk with one of the room's people began (1.14) | the talk's number, as `npc_state` gives it | world × 256 + area |
 | 25 | a menu came up, gave way to another or went away (1.14) | the menu now | the menu before |
+| 26 | a talk window of the mod's own closed (1.15; to that mod alone) | the window's number, as `talk_show` or `talk_choice` gave it | the row decided, counted from 0; −1 a window with no rows read to its end; −2 it never came up, was closed by `talk_close`, or went with its room |
+| 27 | the mod's line left the information bar (1.15; to that mod alone) | the line's number, as `info_show` gave it | 0 it scrolled away, 1 another line took its place |
+| 28 | Triangle took one of the mod's prompts (1.15; to that mod alone) | the prompt's key | — |
+| 29 | a save was loaded (1.15) | the slot | — |
+| 30 | a new game was started on the title (1.15) | — | — |
+| 31 | a cutscene that takes the room away began, ended or was refused (1.15) | 1 began, 0 ended, 2 refused (to the asking mod alone) | the number `cutscene_play` or `cutscene_play_made` gave the mod that asked for it; 0 for every other mod and for a scene the game started itself. For one of the game's own scenes c = its event's name (up to four ASCII bytes, the first in the lowest byte), x = its world, y = its area; c = 0 for a mod's made scene |
 
 The menus of a kind-25 event: 0 none, 1 the camp menu, 2 the save and load screen, 3 a
 shop, 4 Jiminy's Journal, 5 one of the worlds' own screens (a reaction command or a talk
@@ -678,6 +689,16 @@ that holds the field (a tutorial, a mission's choice, the game over screen). A l
 version may add numbers: treat one you do not know as 8. SDK: `Event::SaveMade { count }`,
 `Event::TalkStarted { talk, world, area }`, `Event::Menu { now, before }` with
 `events::Menu`.
+
+Kinds 26 to 28 and a kind-31 refusal go to one mod, the one whose window, line, prompt or
+ask it was; kinds 29 and 30 and a cutscene's start and end go to every mod. Kinds 29 and
+30 are told on the title, as the load or New Game is chosen (before the first room
+starts), and kind 31 as the room is left and in the first tick of the room that follows:
+a mod hears them in whichever of its ticks comes next, on any screen. SDK (1.15):
+`Event::TalkClosed { window, answer }` with `events::Answer::{Row(n), Read, Dropped}`,
+`InfoClosed { line, replaced }`, `PromptTaken { key }`, `SaveLoaded`, `NewGame`,
+`Cutscene { state, ask, scene }` with `events::SceneState::{Began, Ended, Refused}` and
+`events::GameScene { world, area }` (`.event()` gives the name).
 
 Kinds 15 to 18 are worked out by comparing one field tick with the last, so two changes
 inside one tick are one event (or none, when they cancel), and kind 25 the same way.
@@ -938,6 +959,80 @@ mods' order has the row. 0; `-3` (not `-1`) a label or row over 40 bytes, more t
 rows, or rows of more than 5248 bytes together. Text that is not UTF-8 traps. SDK:
 `deck::replace_party(label, &rows)`, `deck::restore_party()`.
 
+#### Talk windows — 1.15
+
+The game's own talk window (the one the room's people speak in) with the mod's text: the
+room's window art and font, the game's opening and closing, its page arrow and its choice
+rows. While it is up the field is held as in a talk: `field_state` bit 4 is set, event 15
+comes and goes, Sora cannot be moved and the game's own talks and reaction commands wait.
+The player reads it with the game's own buttons (Confirm for the next page and to decide a
+row, up and down to choose).
+
+A window needs a room with the talk window's art (every room of a world has it; the title,
+the world map and the bare test arena do not) and a free field: no menu, no event, no talk
+of the game's, no duel. One window a mod at a time, and one mod's window on the screen at a
+time.
+
+#### `talk_show(text_ptr, len) -> i32` — 1.15
+Opens a window with `text` (up to 1024 bytes). A line feed starts a new line, a form feed
+(`\x0c`) a new page; a line too wide for the window is not wrapped, so break lines
+yourself (about 40 letters a line reads well). Characters the game's font lacks are left
+out. Returns the window's number (1 and up, a new one each time), which event 26 carries
+when the window has closed: b = −1 when the player read it to its end.
+
+`-1` no text or a text too long, `-2` the room cannot show one now, `-3` the mod already
+has a window up (wait for its event 26). A window asked for in the same tick as another
+mod's, or in the tick a talk of the game's began, never comes up: event 26 with b = −2.
+
+#### `talk_choice(text_ptr, len, rows_ptr, rows_len) -> i32` — 1.15
+The same window with choice rows under the text: `rows` is one to four rows, one a line
+(a line feed between them), each up to 64 bytes and not empty. The player chooses with up
+and down and decides with Confirm; event 26's b is the row decided, counted from 0. Put the
+question on the text's last page: the rows show on the page they follow. Returns as
+`talk_show`; `-1` also for more than four rows or an empty or too long row.
+
+#### `talk_close() -> i32` — 1.15
+Closes the mod's own window without waiting for the player (it closes as soon as it has
+opened; event 26 comes with b = −2). 0, or `-2` when the mod has no window up.
+
+SDK: `talk::show(text) -> Result<u32, Error>`, `talk::choice(text, &["Yes", "No"])`,
+`talk::close() -> bool`; the answer comes as `Event::TalkClosed { window, answer }`.
+
+#### Triangle prompts — 1.15
+
+A point of the mod's own that offers a reaction command, as a person of the room offers
+Talk: while Sora stands inside it and is turned toward its centre, the command menu shows
+the prompt's label on Triangle with the game's own marker over the point, and a press of
+Triangle gives the mod event 28 with the prompt's key. Nothing else happens on the press:
+what the prompt does is the mod's to carry out (open a talk window, play a cutscene, hand
+over an item).
+
+The game's own rules for Talk apply, since the prompt is offered through the same row of
+the game's reaction table: it is not offered in a talk or an event or in a room's first
+seconds, and it shows dimmed (and cannot be taken) while Sora cannot act or once a battle
+is won; when an enemy's or a person's command is offered too, the game's own scoring picks
+one (the nearer and better faced). A game without the reaction commands' table gives
+`-2`.
+
+#### `prompt_set(key, label_ptr, len, x, y, z, radius, height: f32) -> i32` — 1.15
+Places the mod's prompt `key` (the mod's own number), or moves and relabels the one it
+already has: a sphere of `radius` at `x, y, z`, or with `height` > 0 an ellipsoid of that
+radius and half-height. `label` is one line of up to 40 bytes, shown in the command menu's
+own font. A prompt **stands until the mod clears it or the room changes** (an area change
+clears every prompt: place them again after event 1). Centre it at about Sora's chest
+height (80 units over the floor), not on the floor.
+
+0; `-1` no label, a label with a line feed or too long, a centre not finite, a radius not
+in 0 < r ≤ 5000 or a height not in 0..5000; `-2` the room has no reaction commands; `-3`
+past 16 prompts.
+
+#### `prompt_clear(key) -> i32` — 1.15
+Takes the prompt away. 0, or `-2` when the mod has no prompt of that key.
+
+SDK: `prompt::set(key, label, centre, radius) -> Result<(), Error>`,
+`prompt::set_tall(key, label, centre, radius, height)`, `prompt::clear(key) -> bool`;
+`Event::PromptTaken { key }`.
+
 #### `player_set_hp(hp: i32)`, `player_set_mp(mp: i32)`
 Sets HP / MP this tick, before Sora moves (kept to 0..max). At 0 HP the game's own
 knock-out rules take it from there. SDK: `control::set_hp(n)`, `control::set_mp(n)`.
@@ -1134,6 +1229,28 @@ that stick out. One rectangle holds at a time (a second `hud_clip` replaces the 
 it does not narrow it), and each mod has its own. 0; `-1` a number that is not finite or
 a negative width or height; `-3` past 256 rectangles a tick. It works on every screen.
 SDK: `hud::clip(x, y, w, h) -> Result<()>`, `hud::clip_clear()`.
+
+#### `info_show(kind, icon, text_ptr, len) -> i32` — 1.15
+A line of the mod's own in one of the game's two message places, drawn by the game with
+its own art and timing. `text` is one line of up to 120 bytes (characters the game's font
+lacks are left out).
+
+- `kind` 0, **the information bar**: the strip across the top of the field that scrolls a
+  line of text in, holds it and scrolls it away. `icon` is not used (0). The bar shows one
+  line: a new one (a mod's or the game's) replaces the line showing. Event 27 tells the mod
+  when its line has gone.
+- `kind` 1, **the "Obtained" window**: the lines at the left of the field that name what a
+  chest or a prize gave. `icon` 0 shows the text alone; 1 to 255 puts that picture of the
+  game's font before it (the numbers `item_icon` gives for an item's own). The lines queue
+  behind the game's own and each shows for the game's time; no event comes for them. The
+  line is the mod's text as given: write the whole of it ("Obtained the Old Key").
+
+Returns the line's number (1 and up); `-1` a kind not 0 or 1, an icon past 255, no text or
+a text too long; `-2` the field HUD is not up (a room started without one, any screen
+off the field); `-3` past 4 lines a tick.
+
+SDK: `hud::info_bar(text) -> Result<u32, Error>`, `hud::obtained(icon, text)`;
+`Event::InfoClosed { line, replaced }`.
 
 #### `hud_hide_game(on: i32)`
 Sticky. Hides the game's own HUD (gauges, command menu, lock-on, mission widgets); the
@@ -1597,6 +1714,33 @@ game reads mods as it starts, so files made during `kh2_init` are seen from the 
 a made world (`made/create/worlds/<id>.json`) is on the world map from then on. This is how
 a mod builds content from the player's own install (`needs`) without shipping any of it.
 
+#### The mod's own data in the save — 1.15
+
+Up to 64 KiB of the mod's own bytes that **belong to the game being played**, not to the
+PC: they are written with the player's save when the save screen writes a slot, come back
+when that slot is loaded, and are empty in a new game. Use it for what the mod must
+remember about this playthrough (a quest's state, what was unlocked, a counter); what
+belongs to the player whatever the save (a high score list, downloaded files) goes in the
+cache folder above.
+
+The bytes are one block, read and replaced as a whole. They are held in memory while the
+game runs: a write is in the next save the player makes and is lost with the game when the
+player quits without saving, exactly as the game's own progress is. The game keeps them in
+a file of its own beside the save slots, never inside the slot files (which stay the
+original game's format), so a slot copied by hand to another PC arrives without them.
+
+| Function | Does |
+| --- | --- |
+| `save_data_size() -> i32` | how many bytes the mod has in the game being played (0 for none) |
+| `save_data_read(offset, out, cap) -> i32` | copies up to `cap` bytes from `offset` to `out`; returns how many (0 past the end); `-1` a negative offset or cap |
+| `save_data_write(ptr, len) -> i32` | replaces the block with these bytes (`len` 0 empties it); 0, `-1` a negative length, `-3` more than 65,536 bytes (nothing is changed) |
+
+Event 29 says a save was loaded (read the block again then) and event 30 that a new game
+began (the block is empty). The functions answer on every screen.
+
+SDK: `save_data::read() -> Vec<u8>`, `save_data::write(&bytes) -> Result<(), Error>`,
+`save_data::size()`, `save_data::LIMIT`; `Event::SaveLoaded`, `Event::NewGame`.
+
 ---
 
 ### Attack (`attack`) — 1.1
@@ -1626,6 +1770,34 @@ height not in 0..5000), `-3` past 16 volumes this tick.
 
 SDK: `attack::sphere(key, atkp, centre, radius)`, `attack::cylinder(key, atkp, centre,
 radius, height)`, `attack::DEFAULT` (0).
+
+#### `enemy_attack_sphere(key, atkp, x, y, z, radius, height: f32, power) -> i32` — 1.15
+The other side's counterpart of `attack_sphere`: a volume that strikes **Sora and the
+party members in the field** as an enemy's attack does. The game's own code lands it: the
+ATKP row's damage, element and reaction (a flinch, a blow away, a launch), Sora's guard
+and his invulnerable moments (a dodge roll, a hurt motion already playing), the hit spark
+and sounds, and a kind-7 event with who struck = −32 (`Who::Mod`) and, for Sora, kind 2.
+An attack Sora guards is a guard (kind 7 with w = 1) and does no damage.
+
+The volume is in the field for **this tick only**, shaped as `attack_sphere`'s (a sphere,
+or with `height` > 0 an upright cylinder). The same `key` on consecutive ticks is one
+attack, which strikes Sora once and each member once; leave the key out for a tick and the
+next one can strike again.
+
+`atkp` is the ATKP row (1..65535). **0 is the default: a Shadow's claw swipe** (the first
+attack row of the enemy the game keeps for its battle tables). Use rows of the enemies'
+side; rows the game lacks strike nothing. `power` is the attacker's strength the row's
+damage is worked out from, 1 to 999; **0 takes that Shadow's own strength**.
+
+The room needs the battle's tables: every room the game itself starts has them; a room
+started without them and the screens off the field do not (`-2`).
+
+0; `-1` a row past 65535, a power not in 0..999, a centre not finite, a radius not in
+0 < r ≤ 5000 or a height not in 0..5000; `-2` this room has no battle; `-3` past 16
+volumes this tick.
+
+SDK: `attack::enemy_sphere(key, atkp, centre, radius, power)`, `attack::enemy_cylinder(key,
+atkp, centre, radius, height, power)`, `attack::ENEMY_DEFAULT` (0).
 
 ---
 
@@ -2136,6 +2308,45 @@ What a mod that plays with others asks of the game as a whole.
 SDK: `session::title_continue()`, `session::travel(world, area, entrance)`,
 `session::travel_world_map()`, `session::allow_debug_menu(on)`, `session::entrance()`, `session::place()` (world, area, entrance).
 
+#### Cutscenes — 1.15
+
+A mod can play a cutscene in place of the room: one of the game's own event scenes, or one
+the mod made (a scene recipe, `create/cutscenes/<name>.json` in the mod's files or its
+made files). The game does what it does for a scene of its own story: it keeps Sora's
+place, leaves the room, plays the scene on the cutscene screen (`screen` is 5 meanwhile;
+the player can pause and skip it as any scene) and then starts the room again with Sora
+where he stood. The room starts as it does after any scene: its enemies are new, and
+anything of the mod's that lives a tick (prompts, shown models) is to be placed again.
+
+Event 31 tells **every** mod when a scene that takes the room away begins (a = 1, as the
+room is left) and when it has ended (a = 0, in the first tick of the room that follows),
+for the game's own story scenes too; b is the asking mod's ask number, so a mod knows its
+own. The scenes a room plays inside itself without leaving (a chest's camera, a mission's
+opening) are event 15's, not this one's.
+
+Asked while the field is free (no menu, no event, no talk, no duel); `-2` otherwise, and
+on a game that cannot hand over to the cutscene screen.
+
+#### `cutscene_play(world, area, event_ptr, len) -> i32` — 1.15
+One of the game's own scenes: the world and area numbers of the room it belongs to (as
+`area_id` gives them) and the event's name in that room's script file, one to four ASCII
+letters and digits (`206`, `261a`). Most are numbers; the names are the game's own, and
+the same number in another room is another scene. Returns the ask's number (1 and up).
+
+A scene the game has not got is refused: event 31 with a = 2 and the ask's number, and
+the game's log then lists the events that room has, which is how to find the names.
+
+`-1` a world or area past 255, a name not of 1 to 4 letters and digits; `-2` not now;
+`-3` the mod already asked for a scene this tick.
+
+#### `cutscene_play_made(name_ptr, len) -> i32` — 1.15
+One of the mod's own made scenes by its file's name without `.json` (letters, digits, `_`
+and `-`, up to 64). Returns as `cutscene_play`; a name the mod has no scene for is
+refused by event 31 (a = 2). In event 31 a made scene has c = 0.
+
+SDK: `cutscene::play(world, area, "206") -> Result<u32, Error>`,
+`cutscene::play_made("intro")`; `Event::Cutscene { state, ask, scene }`.
+
 ---
 
 ### Players (`players`) — 1.7
@@ -2306,6 +2517,12 @@ two ask for the same thing:
 | Events | Every mod gets its own copy of every event |
 | Changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`, 1.13), `effect_play`, `pad_rumble` | All are carried out, in the mods' order: two mods that set one enemy's HP leave the later mod's value. Rumbles add up on the pad |
 | `settings_set` (1.13) | A mod's own options only |
+| Talk windows (`talk_show`, `talk_choice`, 1.15) | One window on the screen: the **first** mod in the order that asks has it, and a mod that asks while another's window (or a talk of the game's) is up gets event 26 with b = −2. Each mod closes only its own |
+| The information bar (`info_show` kind 0, 1.15) | One line shows: a later line replaces the one showing, a mod's or the game's, and the mod whose line went is told (event 27, b = 1). "Obtained" lines (kind 1) queue, all are shown |
+| Prompts (`prompt_set`, 1.15) | Each mod's own, keys never clash; where two overlap the game's scoring offers one (the nearer and better faced) and only its mod hears the press |
+| `enemy_attack_sphere` (1.15) | Each mod's own, all are carried out; a key is the mod's own, so two mods' volumes are two attacks |
+| The save's own data (`save_data_*`, 1.15) | Each mod's own block; no mod reads another's |
+| `cutscene_play`, `cutscene_play_made` (1.15) | One scene at a time: the **first** mod in the order that asks in a tick has it, the others' asks are refused (event 31, a = 2). Every mod hears the start and the end |
 | `session`: `travel`, `travel_world_map`, `title_continue`, `debug_menu_allow` | One state for all mods; the last call wins. The debug menu's lock is cleared when the mod that last set it stops |
 | `players` and its duels: the slots (`other_show`, `other_ship`, `other_pose`), `enemies_show`, `players_seat`, `duel_set`, `duel_speed`, `duel_take`, `duel_refill`, `duel_effect` | One state for all mods; the last call wins, and every mod reads the same (`other_at`, `duel_hits`, `duel_tally`). It is cleared when the mod that last changed it stops, or when no running mod with the `players` permission is left |
 
@@ -2366,6 +2583,12 @@ Counts, each for one mod unless said:
 | `prize_drop` (1.14) | 32 a tick; 256 orbs lying in the room | `-3`; left out |
 | Voices following (`sound_follow`, 1.14) | 32 a mod | the oldest stops following |
 | Touches (1.14) | 16 fingers | the rest are not listed |
+| Talk windows (1.15) | one a mod; 1024 bytes of text, 4 rows of 64 bytes | `-3`; `-1` |
+| `info_show` (1.15) | 4 lines a tick, 120 bytes each | `-3`; `-1` |
+| Prompts (1.15) | 16 standing, a label of 40 bytes, a size of 5000 units | `-3`; `-1` |
+| `enemy_attack_sphere` (1.15) | 16 volumes a tick (a size over 5000 units, a power over 999: `-1`) | `-3` |
+| The save's own data (1.15) | 65,536 bytes a mod | `save_data_write` returns `-3` |
+| Cutscenes (1.15) | one ask a tick | `-3` |
 | One of the mod's own files (`assets/`, 1.13) | 64 MiB, and no more than the mod's memory limit; a path of 260 bytes | `asset_read` returns `-3`; `-1` |
 | A picture file (`texture_load`, `texture_asset`, 1.13) | 16 MiB and 2048 a side | `-3` (`-1` from `texture_load` for a `len` over 16 MiB) |
 | One cache or needs call | 64 MiB | `-1` |
@@ -2414,6 +2637,17 @@ version (the marks on this page say what has come so far):
   file it is kept in to the camp page that changes it, the camp menu has no screen to type
   on, and a player on a pad or a phone could not fill one in. A mod that wants text takes
   it itself (`text_typed`, 1.13, in a box it draws) and keeps it in its cache folder.
+- **More of the talk window and the prompts (1.15).** A mod's talk window is the plain
+  one: no speaker's name plate, no portrait, no voice with a line, no window at a person's
+  head. A prompt's command is always the mod's label on Triangle; it does not start one of
+  the game's own reaction commands. `enemy_attack_sphere`'s volume has no attacker for a
+  reflected hit to turn on: Sora's Reflect and a guard stop it but send nothing back.
+- **The mod's data inside the slot file (1.15).** `save_data` is kept beside the slots,
+  not in them; one block of 64 KiB a mod, no second block and no per-slot reads of a save
+  that is not loaded.
+- **More of the cutscenes (1.15).** A scene is played whole on the cutscene screen and the
+  room comes back after it: a mod cannot run one over the live room, step it, or change
+  it as it plays, and nothing of a mod is drawn over it.
 - **Off the field.** Models, meshes and control work in the field only, and nothing of a
   mod is drawn or played in cutscenes, the ending, the Gummi Ship and the launcher (the
   title screen and the world map draw a mod's HUD and play its sound).
@@ -3137,6 +3371,89 @@ for t in input::touches() {
 
 The game's own touch controls get the same fingers: keep a mod's buttons clear of them.
 
+### A place to talk at, with a question (`control`, `"api": "1.15"`)
+
+A prompt on Triangle at a place, the game's talk window with two rows when it is taken,
+and the answer kept with the save:
+
+```rust
+use kh2mod::events::{Answer, Event};
+use kh2mod::{prompt, save_data, talk};
+
+const DOOR: u32 = 1;
+
+// Once the room is up (and again after Event::AreaChanged: prompts go with the room).
+// The point is at chest height, 80 units over the floor the door stands on.
+prompt::set(DOOR, "Knock", [120., 80., -340.], 150.)?;
+
+for e in kh2mod::events::all() {
+    match e {
+        Event::PromptTaken { key: DOOR } => {
+            // One window a mod at a time: keep the number to know the answer.
+            self.asked = talk::choice("Nobody answers.\nTry the handle?", &["Yes", "No"]).ok();
+        }
+        Event::TalkClosed { window, answer } if Some(window) == self.asked => {
+            if answer == Answer::Row(0) {
+                save_data::write(&[1])?; // this playthrough has opened the door
+            }
+        }
+        // The bytes follow the save: read them again when one is loaded.
+        Event::SaveLoaded | Event::NewGame => self.opened = save_data::read() == [1],
+        _ => {}
+    }
+}
+```
+
+`talk::show(text)` is the same window with no rows (the answer is `Answer::Read`); a form
+feed (`\x0c`) in the text starts a new page. `hud::info_bar("...")` scrolls a line across
+the top of the field and `hud::obtained(0, "Obtained the Old Key")` adds a line where the
+game names what a chest gave.
+
+### A cutscene from code (`session`, `"api": "1.15"`)
+
+```rust
+use kh2mod::events::{Event, SceneState};
+use kh2mod::{cutscene, world};
+
+// One of the game's own scenes, by its room and its event name there...
+if let Some((world, area)) = world::area() {
+    self.scene = cutscene::play(world, area, "206").ok();
+}
+// ...or one the mod made: create/cutscenes/intro.json.
+self.scene = cutscene::play_made("intro").ok();
+
+for e in kh2mod::events::all() {
+    if let Event::Cutscene { state, ask, .. } = e {
+        if ask.is_some() && ask == self.scene {
+            match state {
+                SceneState::Began => {}   // the room is left; the mod still ticks
+                SceneState::Ended => {}   // the room is back, Sora where he stood
+                SceneState::Refused => {} // the game has no such scene (see the log)
+            }
+        }
+    }
+}
+```
+
+The room starts again after the scene, as after one of the story's own: place the mod's
+prompts again. A name the room has not got is refused, and the game's log then lists the
+names it has.
+
+### Strike Sora as an enemy does (`attack`, `"api": "1.15"`)
+
+```rust
+use kh2mod::attack;
+
+// A trap: while it is sprung, a sphere at its place, every tick. One key is one
+// attack, which strikes Sora (and each party member) once; a tick without it ends it.
+if self.sprung {
+    attack::enemy_sphere(1, attack::ENEMY_DEFAULT, self.trap_at, 90., 0)?;
+}
+```
+
+The game lands it as an enemy's hit: Sora can guard it, his reaction is the row's, and
+`Event::Hit { target: Who::Sora, attacker: Who::Mod, .. }` says it landed.
+
 ### Who stands beside Sora (`party`)
 
 Needs `"api": "1.4"` or later. With `party::manage(true)` the game stops changing the
@@ -3565,7 +3882,7 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ### The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13 and 1.14, listens for every event that came
+every function that came with host API 1.13, 1.14 and 1.15, listens for every event that came
 with them, and reads a picture, two sounds, a text, a model and a font from its own
 `assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
@@ -3606,8 +3923,20 @@ The panel hides itself for
 two seconds, so the models can be seen. Its assets come from `make_assets.py` (a
 ring, a tone, a hum, a line of text, a gem and a dot font, all made from numbers).
 
+For the 1.15 checks it writes five bytes to its save data and puts back what was there,
+scrolls a line across the information bar and adds "API tour" to the "Obtained" lines,
+and keeps a prompt labelled "API tour" a step ahead of Sora for its first twelve seconds:
+press Triangle to take it (event 28). Two seconds in it opens a talk window with two rows
+(decide either), then a second window that it closes itself. From second eight to second
+ten it holds an enemy-side sphere on Sora until it strikes him once (1 damage with the
+default row; guard it and the line still passes). It asks for two cutscenes the game has
+not got, to see them refused. Set its option **Cutscene** (camp menu, Settings, the mod's
+page) to an event number of the room you stand in and it plays that scene once, twelve
+seconds in: the room comes back after it, and the log has the scene's start and end.
+Loading a save and starting a new game with the mod on give events 29 and 30.
+
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13 and 1.14 functions and of `assets/`.
+1.13, 1.14 and 1.15 functions and of `assets/`.
 
 ### Scripted runs (for the game's own developers)
 
@@ -4055,7 +4384,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/`, `assets/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.14** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.15** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -4184,7 +4513,14 @@ setter, the Drive forms' and the summons' levels (`magic_level`, `magic_level_se
 dropped prize orb (`prize_drop`), a playing sound moved or following something
 (`sound_move`, `sound_follow`), the fingers on a touch screen (`touch_count`,
 `touch_state`), one version number for the bytes games exchange (`players_version`), and
-events 23 to 25 (a save made, a talk begun, a menu up or away)). A mod says the version it was
+events 23 to 25 (a save made, a talk begun, a menu up or away); 1.15 added the game's talk
+window and choice rows with a mod's text (`talk_show`, `talk_choice`, `talk_close`), a line
+on the information bar or among the "Obtained" lines (`info_show`), Triangle prompts at
+places of the mod's (`prompt_set`, `prompt_clear`), volumes that strike Sora and the party
+as an enemy's do (`enemy_attack_sphere`), bytes of the mod's own kept with the save
+(`save_data_size`, `save_data_read`, `save_data_write`), cutscenes played from code
+(`cutscene_play`, `cutscene_play_made`), and events 26 to 31 (a talk window closed, a
+line gone, a prompt taken, a save loaded, a new game, a cutscene begun or ended)). A mod says the version it was
 made for in `mod.json`:
 
 ```json
@@ -4196,7 +4532,7 @@ made for in `mod.json`:
 [API reference](api-reference.md) marks each function, event and `mod.json` key added
 after 1.0 with its version, and `kh2mod::API` is the newest the SDK knows. `1` is right
 only for a mod that uses nothing newer than 1.0 (the template and the `hud-counter` and `stamina`
-examples are such mods; `api-tour` says `"1.14"`). Naming too low a version does not stop a mod on this game, since the game runs
+examples are such mods; `api-tour` says `"1.15"`). Naming too low a version does not stop a mod on this game, since the game runs
 any mod whose functions it has, but:
 
 - `mod_compat_check` (below) warns, naming each function newer than the `"api"` written;
@@ -4221,7 +4557,7 @@ not run, and the Mods screen says why:
 
 - a function it uses that the game lacks (below).
 - made for a newer major version: *"This mod needs a newer Kingdom Hearts II
-  Re:Written: it was made for host API 2.0, and this build has 1.14. Update the game."*
+  Re:Written: it was made for host API 2.0, and this build has 1.15. Update the game."*
   (the last number is the game's own)
 - made for an older major version: the mod must be rebuilt with the newer SDK.
 
@@ -4231,7 +4567,7 @@ warning, as other unknown keys are.
 Before a module is started, every import is checked:
 
 - a function the game does not have is named: *"It uses the host function
-  "some_new_function" (and 2 more: ...), which this game's host API 1.14 does not have.
+  "some_new_function" (and 2 more: ...), which this game's host API 1.15 does not have.
   The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the
   name is misspelt."* This is never a WebAssembly link error.
 - a function imported with other arguments or results than the game's is named, with both
@@ -4849,9 +5185,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 14;
+pub const API_MINOR: u32 = 15;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.14";
+pub const API: &str = "1.15";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -5165,6 +5501,44 @@ pub mod events {
             now: Menu,
             before: Menu,
         },
+        /// A talk window this mod opened ([`crate::talk`], host API 1.15)
+        /// is gone: its number and how it ended. Only the mod that opened
+        /// it hears this.
+        TalkClosed {
+            window: u32,
+            answer: Answer,
+        },
+        /// A line this mod put on the information bar
+        /// ([`crate::hud::info_bar`], host API 1.15) left the screen:
+        /// `replaced` when another line took its place before it had
+        /// scrolled away.
+        InfoClosed {
+            line: u32,
+            replaced: bool,
+        },
+        /// The player took one of this mod's Triangle prompts
+        /// ([`crate::prompt`], host API 1.15).
+        PromptTaken {
+            key: u32,
+        },
+        /// A save was loaded (host API 1.15; told as the load is chosen,
+        /// before its first room starts): [`crate::save_data`] now holds
+        /// what the mod kept with that save.
+        SaveLoaded,
+        /// A new game was started on the title (host API 1.15):
+        /// [`crate::save_data`] is empty.
+        NewGame,
+        /// A cutscene that takes the room away (host API 1.15): it began
+        /// as the room was left, ended in the first tick of the room that
+        /// followed, or was refused (no such scene). `ask` is the number
+        /// [`crate::cutscene`] gave this mod for it (`None` for another
+        /// mod's or the game's own); `scene` names one of the game's own
+        /// (`None` for a made scene).
+        Cutscene {
+            state: SceneState,
+            ask: Option<u32>,
+            scene: Option<GameScene>,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -5178,6 +5552,45 @@ pub mod events {
     /// [`Event::PartyJoined`]'s `character` when the game could not tell
     /// which character the join was for.
     pub const NO_CHARACTER: u8 = 255;
+
+    /// One of the game's own cutscenes ([`Event::Cutscene`]): the world
+    /// and area of its room, and its event's name there.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct GameScene {
+        pub world: u8,
+        pub area: u8,
+        event: [u8; 4],
+    }
+
+    impl GameScene {
+        /// The event's name, as [`crate::cutscene::play`] takes it
+        /// (`"206"`, `"261a"`).
+        pub fn event(&self) -> &str {
+            let n = self.event.iter().position(|b| *b == 0).unwrap_or(4);
+            core::str::from_utf8(&self.event[..n]).unwrap_or("")
+        }
+    }
+
+    /// How a talk window of the mod's ended ([`Event::TalkClosed`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Answer {
+        /// The player chose this row of a choice (0 the first).
+        Row(u8),
+        /// A window with no rows was read to its end.
+        Read,
+        /// It never showed, or was closed early (`talk::close`, the room
+        /// ending).
+        Dropped,
+    }
+
+    /// Where a cutscene is ([`Event::Cutscene`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum SceneState {
+        Began,
+        Ended,
+        /// It could not play: the game has no such scene.
+        Refused,
+    }
 
     /// Who struck or was struck in an [`Event::Hit`].
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -5300,6 +5713,34 @@ pub mod events {
             25 => Event::Menu {
                 now: Menu::of(a),
                 before: Menu::of(bb),
+            },
+            26 => Event::TalkClosed {
+                window: a as u32,
+                answer: match bb {
+                    -1 => Answer::Read,
+                    n if n >= 0 => Answer::Row(n as u8),
+                    _ => Answer::Dropped,
+                },
+            },
+            27 => Event::InfoClosed {
+                line: a as u32,
+                replaced: bb != 0,
+            },
+            28 => Event::PromptTaken { key: a as u32 },
+            29 => Event::SaveLoaded,
+            30 => Event::NewGame,
+            31 => Event::Cutscene {
+                state: match a {
+                    1 => SceneState::Began,
+                    0 => SceneState::Ended,
+                    _ => SceneState::Refused,
+                },
+                ask: (bb > 0).then_some(bb as u32),
+                scene: (c != 0).then_some(GameScene {
+                    world: f(16) as u8,
+                    area: f(20) as u8,
+                    event: c.to_le_bytes(),
+                }),
             },
             _ => Event::Other {
                 kind,
@@ -5899,7 +6340,11 @@ pub mod deck {
                 joined.len() as i32,
             )
         };
-        if r < 0 { Err(Error::of(r as i64)) } else { Ok(()) }
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
     }
 
     /// The game's own Party row again.
@@ -6402,6 +6847,35 @@ pub mod hud {
 
     /// Hides the game's own HUD (gauges, command menu) until `hide_game(false)`.
     /// The same as `hide(ALL)` / `hide(0)`.
+    /// A line on the game's information bar at the top of the screen, in
+    /// the game's own font (host API 1.15): it scrolls by and leaves by
+    /// itself, and [`crate::events::Event::InfoClosed`] says when it has.
+    /// Characters the game's font has not got are shown as spaces. At most
+    /// 120 bytes; 4 lines may wait for the field. The line's number.
+    pub fn info_bar(text: &str) -> Result<u32, crate::Error> {
+        info(0, 0, text)
+    }
+
+    /// A line among the "Obtained" lines at the left of the screen, with
+    /// one of the game's icons before it ([`icon`]'s numbers; host API
+    /// 1.15), as the game shows a prize picked up. It gives nothing: it is
+    /// only the line. No event follows it.
+    pub fn obtained(icon: u8, text: &str) -> Result<u32, crate::Error> {
+        info(1, icon, text)
+    }
+
+    fn info(kind: i32, icon: u8, text: &str) -> Result<u32, crate::Error> {
+        // SAFETY: the pointer and length are the text's.
+        let r = unsafe {
+            crate::sys::info_show(kind, i32::from(icon), text.as_ptr(), text.len() as i32)
+        };
+        if r < 0 {
+            Err(crate::Error::of(r as i64))
+        } else {
+            Ok(r as u32)
+        }
+    }
+
     pub fn hide_game(on: bool) {
         crate::sys::hud_hide_game(on as i32)
     }
@@ -7493,6 +7967,54 @@ pub mod attack {
             centre[2],
             radius,
             height,
+        );
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Row 0 of an enemy-side attack: the game's default, a Shadow's claw
+    /// swipe.
+    pub const ENEMY_DEFAULT: u16 = 0;
+
+    /// A sphere that strikes Sora and the party, as an enemy's attack does
+    /// (host API 1.15): the damage, the reaction and the guard rules of
+    /// ATKP row `atkp` (0 for [`ENEMY_DEFAULT`]), struck with `power` as
+    /// the attacker's Strength and Magic (0: those of a common enemy at the
+    /// room's battle level). Sora can guard it and Reflect stops it; the
+    /// game's own rules decide the rest (Second Chance, his invulnerable
+    /// frames, the difficulty). Keys work as [`sphere`]'s, apart from them.
+    /// At most 16 a tick; only in a room with a battle.
+    pub fn enemy_sphere(
+        key: u32,
+        atkp: u16,
+        centre: Vec3,
+        radius: f32,
+        power: u16,
+    ) -> Result<(), Error> {
+        enemy_cylinder(key, atkp, centre, radius, 0., power)
+    }
+
+    /// [`enemy_sphere`] as an upright cylinder of `radius` and `height`.
+    pub fn enemy_cylinder(
+        key: u32,
+        atkp: u16,
+        centre: Vec3,
+        radius: f32,
+        height: f32,
+        power: u16,
+    ) -> Result<(), Error> {
+        let r = crate::sys::enemy_attack_sphere(
+            key as i32,
+            i32::from(atkp),
+            centre[0],
+            centre[1],
+            centre[2],
+            radius,
+            height,
+            i32::from(power),
         );
         if r < 0 {
             Err(Error::of(r as i64))
@@ -8675,6 +9197,198 @@ pub mod session {
     }
 }
 
+/// The game's talk window with the mod's own text (host API 1.15,
+/// permission `control`). A window holds the field as a talk with a person
+/// does: Sora stands, the player reads with Confirm, and a choice's rows
+/// are picked with Up, Down and Confirm. A mod has one window at a time; it
+/// shows when the field is free (no menu, no event, no other talk), and
+/// [`crate::events::Event::TalkClosed`] says how it ended.
+///
+/// In the text a line feed (`\n`) starts a new line and a form feed
+/// (`\x0c`) a new page. Characters the game's font has not got are shown
+/// as spaces. Only in a room that has the talk window's pictures (a room
+/// of a world, not the test arena): elsewhere [`Error::Unavailable`].
+pub mod talk {
+    use crate::Error;
+
+    fn done(r: i32) -> Result<u32, Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(r as u32)
+        }
+    }
+
+    /// A window with `text` (at most 1024 bytes). Gives the window's
+    /// number; [`Error::Limit`] while another of the mod's waits or shows.
+    pub fn show(text: &str) -> Result<u32, Error> {
+        // SAFETY: the pointer and length are the text's.
+        done(unsafe { crate::sys::talk_show(text.as_ptr(), text.len() as i32) })
+    }
+
+    /// A window with `text` and a choice of `rows` (1 to 4, each at most
+    /// 64 bytes, no line feeds) under it.
+    pub fn choice(text: &str, rows: &[&str]) -> Result<u32, Error> {
+        if rows.is_empty() || rows.iter().any(|r| r.is_empty() || r.contains('\n')) {
+            return Err(Error::Argument);
+        }
+        let all = rows.join("\n");
+        // SAFETY: the pointers and lengths are the texts'.
+        done(unsafe {
+            crate::sys::talk_choice(
+                text.as_ptr(),
+                text.len() as i32,
+                all.as_ptr(),
+                all.len() as i32,
+            )
+        })
+    }
+
+    /// Closes the mod's window, waiting or open: its `TalkClosed` says
+    /// `Dropped`. False when it has none.
+    pub fn close() -> bool {
+        crate::sys::talk_close() == 0
+    }
+}
+
+/// Triangle prompts at places of the mod's own (host API 1.15, permission
+/// `control`): the reaction command shows the label while Sora stands in
+/// the prompt's shape, with its marker over the place, and taking it sends
+/// [`crate::events::Event::PromptTaken`]. A prompt stays until it is
+/// cleared, in the room it was set in (the game drops it when the room
+/// changes). At most 16. The game offers no reaction command in a room's
+/// first seconds or while a menu, an event or a talk holds the field.
+pub mod prompt {
+    use crate::{Error, Vec3};
+
+    /// A prompt of `key` (the mod's own number for it; setting a key again
+    /// moves or renames it) with `label` (at most 40 bytes), in a sphere of
+    /// `radius` around `centre`.
+    pub fn set(key: u32, label: &str, centre: Vec3, radius: f32) -> Result<(), Error> {
+        set_tall(key, label, centre, radius, 0.)
+    }
+
+    /// [`set`] with a shape taller or flatter than it is wide: `radius`
+    /// across and `height` up and down from `centre` (`height` 0 is the
+    /// sphere).
+    pub fn set_tall(
+        key: u32,
+        label: &str,
+        centre: Vec3,
+        radius: f32,
+        height: f32,
+    ) -> Result<(), Error> {
+        // SAFETY: the pointer and length are the label's.
+        let r = unsafe {
+            crate::sys::prompt_set(
+                key as i32,
+                label.as_ptr(),
+                label.len() as i32,
+                centre[0],
+                centre[1],
+                centre[2],
+                radius,
+                height,
+            )
+        };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Takes the prompt of `key` away. False when there was none.
+    pub fn clear(key: u32) -> bool {
+        crate::sys::prompt_clear(key as i32) == 0
+    }
+}
+
+/// The mod's own data kept with the player's save (host API 1.15,
+/// permission `cache`): up to 64 KiB of bytes that belong to the game in
+/// progress. Saving the game writes them with the save, loading a save
+/// brings that save's back ([`crate::events::Event::SaveLoaded`]) and a new
+/// game starts with none ([`crate::events::Event::NewGame`]). A save made
+/// while the mod is off keeps what the mod stored before. The game's own
+/// save file is not changed: the bytes live beside it.
+pub mod save_data {
+    use crate::Error;
+
+    /// The most bytes a mod may keep.
+    pub const LIMIT: usize = 64 << 10;
+
+    /// How many bytes the mod keeps now (0: none).
+    pub fn size() -> usize {
+        crate::sys::save_data_size().max(0) as usize
+    }
+
+    /// All of the mod's bytes (empty: none).
+    pub fn read() -> Vec<u8> {
+        let mut out = vec![0u8; size()];
+        // SAFETY: `out` holds that many writable bytes.
+        let n = unsafe { crate::sys::save_data_read(0, out.as_mut_ptr(), out.len() as i32) };
+        out.truncate(n.max(0) as usize);
+        out
+    }
+
+    /// Replaces the mod's bytes (none: the entry goes).
+    /// [`Error::Limit`] past [`LIMIT`].
+    pub fn write(bytes: &[u8]) -> Result<(), Error> {
+        // SAFETY: the pointer and length are the bytes'.
+        let r = unsafe { crate::sys::save_data_write(bytes.as_ptr(), bytes.len() as i32) };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Cutscenes played from code (host API 1.15, permission `session`). A
+/// scene takes the room away: the game keeps Sora's place, plays the scene
+/// on its own screen ([`crate::Screen`] is `Cutscene` meanwhile) and gives
+/// the room back when it ends, Sora where he stood; the room starts again
+/// as it does after one of the game's own scenes (its enemies are new).
+/// [`crate::events::Event::Cutscene`] tells every mod when one begins and
+/// ends. Asked while the field is free (no menu, no event, no talk).
+pub mod cutscene {
+    use crate::Error;
+
+    fn done(r: i32) -> Result<u32, Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(r as u32)
+        }
+    }
+
+    /// One of the game's own scenes: the world and area its room belongs
+    /// to (the numbers `world::area()` gives) and the event's name there,
+    /// one to four letters and digits (`"206"`, `"261a"`). Gives the ask's
+    /// number; a scene the game has not got comes back as
+    /// `Cutscene { state: Refused, .. }`, and the game's log then lists the
+    /// events that room has.
+    pub fn play(world: u8, area: u8, event: &str) -> Result<u32, Error> {
+        // SAFETY: the pointer and length are the name's.
+        done(unsafe {
+            crate::sys::cutscene_play(
+                i32::from(world),
+                i32::from(area),
+                event.as_ptr(),
+                event.len() as i32,
+            )
+        })
+    }
+
+    /// One of the mod's own made scenes (`create/cutscenes/<name>.json`
+    /// in the mod's files), by its file's name without `.json` (letters,
+    /// digits, `_` and `-`).
+    pub fn play_made(name: &str) -> Result<u32, Error> {
+        // SAFETY: the pointer and length are the name's.
+        done(unsafe { crate::sys::cutscene_play_made(name.as_ptr(), name.len() as i32) })
+    }
+}
+
 /// Other players' Soras in the room and their Gummi ships on the world map
 /// (host API 1.7, permission `players`). The game gives this Sora's state as
 /// bytes ([`players::state`]); the mod sends them to the other games, whose
@@ -9050,9 +9764,9 @@ pub mod prelude {
     pub use crate::events::{self, Event, Who};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
-        Color, Field, Mat4, Mod, Screen, Vec3, assets, attack, cache, camera, control, deck, duel,
-        enemies, export_mod, hud, log, mesh, model, names, needs, net, party, player, players,
-        save, session, settings, sound, spawn, title, world,
+        Color, Field, Mat4, Mod, Screen, Vec3, assets, attack, cache, camera, control, cutscene,
+        deck, duel, enemies, export_mod, hud, log, mesh, model, names, needs, net, party, player,
+        players, prompt, save, save_data, session, settings, sound, spawn, talk, title, world,
     };
 }
 ```
@@ -9581,6 +10295,48 @@ unsafe extern "C" {
     pub fn touch_state(index: i32, out: *mut u8) -> i32;
     /// 1.14
     pub safe fn players_version() -> i32;
+    /// 1.15
+    pub fn talk_show(text: *const u8, len: i32) -> i32;
+    /// 1.15
+    pub fn talk_choice(text: *const u8, len: i32, rows: *const u8, rows_len: i32) -> i32;
+    /// 1.15
+    pub safe fn talk_close() -> i32;
+    /// 1.15
+    pub fn info_show(kind: i32, icon: i32, text: *const u8, len: i32) -> i32;
+    /// 1.15
+    pub fn prompt_set(
+        key: i32,
+        label: *const u8,
+        len: i32,
+        x: f32,
+        y: f32,
+        z: f32,
+        radius: f32,
+        height: f32,
+    ) -> i32;
+    /// 1.15
+    pub safe fn prompt_clear(key: i32) -> i32;
+    /// 1.15
+    pub safe fn enemy_attack_sphere(
+        key: i32,
+        atkp: i32,
+        x: f32,
+        y: f32,
+        z: f32,
+        radius: f32,
+        height: f32,
+        power: i32,
+    ) -> i32;
+    /// 1.15
+    pub safe fn save_data_size() -> i32;
+    /// 1.15
+    pub fn save_data_read(offset: i32, out: *mut u8, cap: i32) -> i32;
+    /// 1.15
+    pub fn save_data_write(bytes: *const u8, len: i32) -> i32;
+    /// 1.15
+    pub fn cutscene_play(world: i32, area: i32, event: *const u8, len: i32) -> i32;
+    /// 1.15
+    pub fn cutscene_play_made(name: *const u8, len: i32) -> i32;
 }
 ```
 
@@ -9923,19 +10679,20 @@ export_mod!(Stamina);
   "name": "API Tour",
   "author": "KH2 Re:Written examples",
   "version": "1.0",
-  "description": "Calls every function host API 1.13 and 1.14 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. F8 hides it.",
+  "description": "Calls every function host API 1.13, 1.14 and 1.15 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. F8 hides it.",
   "code": "mod.wasm",
-  "api": "1.14",
+  "api": "1.15",
   "license": "Apache-2.0",
   "source": "modding/examples/api-tour in the Kingdom Hearts II Re:Written repository",
-  "permissions": ["input", "player", "hud", "sound", "enemies", "spawn", "save", "settings", "models", "party", "world", "players"],
+  "permissions": ["input", "player", "control", "hud", "sound", "enemies", "spawn", "save", "settings", "models", "party", "world", "players", "attack", "cache", "session"],
   "settings": [
     {
       "id": "tour",
       "title": "API Tour",
       "help": "The tour sets Number itself to check settings_set.",
       "options": [
-        { "id": "number", "title": "Number", "kind": "number", "min": -5, "max": 5, "step": 1, "default": 0 }
+        { "id": "number", "title": "Number", "kind": "number", "min": -5, "max": 5, "step": 1, "default": 0 },
+        { "id": "scene", "title": "Cutscene", "help": "Above 0: the tour plays that event of the room once, twelve seconds in, and the room comes back after it.", "kind": "number", "min": 0, "max": 999, "step": 1, "default": 0 }
       ]
     }
   ]
@@ -9945,16 +10702,21 @@ export_mod!(Stamina);
 ## Example api-tour: src/lib.rs
 
 ```rust
-//! API tour: calls every function host API 1.13 and 1.14 added and listens
-//! for every event that came with them, and says what each gave, one line a
-//! function, on the
+//! API tour: calls every function host API 1.13, 1.14 and 1.15 added and
+//! listens for every event that came with them, and says what each gave,
+//! one line a function, on the
 //! HUD and in the game's log (`tour: <function>: PASS | FAIL | SEEN | WAIT`).
 //! It is a check of the game, for mod makers and for the game's own tests.
 //!
 //! What it changes while it runs: one enemy's HP (down by one) and place
 //! (a little to the side), one enemy brought in and taken out again, the
 //! Drive gauge (one part of a bar more), and its own setting; for a few
-//! seconds the field's music is held and the tour's own plays. F8 hides it.
+//! seconds the field's music is held and the tour's own plays. With 1.15
+//! it opens two talk windows, puts a line on the information bar and one
+//! among the "Obtained" lines, places a Triangle prompt beside Sora and
+//! strikes him once as an enemy would; the bytes it keeps with the save
+//! are put back as they were. With its setting "Cutscene" above 0 it
+//! plays that event of the room once. F8 hides it.
 //!
 //! Its picture, sounds, text, model and font are its own, in `assets/`,
 //! made by `make_assets.py`.
@@ -9993,16 +10755,43 @@ struct Line {
 
 /// A change asked for, looked at again a few ticks later.
 enum Later {
-    EnemyHp { id: u32, want: i32 },
-    EnemyAt { id: u32, want: Vec3 },
-    Brought { since: u64 },
-    Gone { id: u32 },
-    Setting { want: i32, back: i32 },
-    Drive { want: (u8, u8) },
-    Magic { want: u8, back: u8 },
-    MemberHp { character: u8, want: i32 },
-    Prizes { before: usize },
-    Stop { voice: kh2mod::sound::Voice },
+    EnemyHp {
+        id: u32,
+        want: i32,
+    },
+    EnemyAt {
+        id: u32,
+        want: Vec3,
+    },
+    Brought {
+        since: u64,
+    },
+    Gone {
+        id: u32,
+    },
+    Setting {
+        want: i32,
+        back: i32,
+    },
+    Drive {
+        want: (u8, u8),
+    },
+    Magic {
+        want: u8,
+        back: u8,
+    },
+    MemberHp {
+        character: u8,
+        want: i32,
+    },
+    Prizes {
+        before: usize,
+    },
+    Stop {
+        voice: kh2mod::sound::Voice,
+    },
+    /// Host API 1.15: the tour closes its own talk window.
+    CloseTalk,
 }
 
 struct Tour {
@@ -10021,7 +10810,23 @@ struct Tour {
     spawn_asked: bool,
     typed: String,
     summary_at: u64,
+    /// Host API 1.15: the talk windows, the bar's line and the cutscene
+    /// asked for, by the numbers the game gave them.
+    choice: Option<u32>,
+    window: Option<u32>,
+    line: Option<u32>,
+    refused: [Option<u32>; 2],
+    scene: Option<u32>,
+    scene_asked: bool,
+    /// Sora was struck by the tour's own enemy-side sphere.
+    struck: bool,
+    /// The tour's prompt stands (until it is taken, or the tour is over).
+    prompt: bool,
 }
+
+/// The tour's prompt's key and its enemy-side sphere's.
+const PROMPT: u32 = 7;
+const CLAW: u32 = 9;
 
 const NAMES: &[&str] = &[
     "api_minor",
@@ -10095,6 +10900,25 @@ const NAMES: &[&str] = &[
     "event 23 save made",
     "event 24 talk started",
     "event 25 menu",
+    "save_data_size",
+    "save_data_write",
+    "save_data_read",
+    "info_show",
+    "info_show (obtained)",
+    "prompt_set",
+    "prompt_clear",
+    "talk_choice",
+    "talk_show",
+    "talk_close",
+    "enemy_attack_sphere",
+    "cutscene_play",
+    "cutscene_play_made",
+    "event 26 talk closed",
+    "event 27 info closed",
+    "event 28 prompt taken",
+    "event 29 save loaded",
+    "event 30 new game",
+    "event 31 cutscene",
 ];
 
 impl Tour {
@@ -10560,6 +11384,318 @@ impl Tour {
         );
     }
 
+    /// Host API 1.15, once the field has run a second: the mod's own bytes
+    /// in the save, a line on the information bar and one among the
+    /// "Obtained" lines, a Triangle prompt beside Sora, and two cutscenes
+    /// the game has not got, which it must refuse.
+    fn start_1_15(&mut self, at: Vec3) {
+        // The bytes kept with the save: written, read back, put back.
+        let before = save_data::read();
+        let wrote = save_data::write(&[1, 2, 3, 4, 5]);
+        let (size, now) = (save_data::size(), save_data::read());
+        let big = save_data::write(&vec![0; save_data::LIMIT + 1]);
+        self.judge(
+            "save_data_write",
+            wrote.is_ok() && big == Err(kh2mod::Error::Limit),
+            format!("5 bytes {wrote:?}, one past the limit {big:?}"),
+        );
+        self.judge("save_data_size", size == 5, format!("{size} (5 written)"));
+        self.judge(
+            "save_data_read",
+            now == [1, 2, 3, 4, 5],
+            format!("{now:?}; {} bytes were there before", before.len()),
+        );
+        let _ = save_data::write(&before);
+
+        // A line on the bar; `InfoClosed` passes it when it has gone.
+        let empty = hud::info_bar("");
+        match hud::info_bar("API tour: a line on the information bar") {
+            Ok(line) if empty == Err(kh2mod::Error::Argument) => {
+                self.line = Some(line);
+                self.note("info_show", Verdict::Seen, format!("line {line} asked for"));
+            }
+            Err(kh2mod::Error::Unavailable) => self.note(
+                "info_show",
+                Verdict::Seen,
+                "this room has no information bar".into(),
+            ),
+            r => self.judge("info_show", false, format!("{r:?}, no text {empty:?}")),
+        }
+        let obtained = hud::obtained(0, "API tour");
+        match obtained {
+            Err(kh2mod::Error::Unavailable) => self.note(
+                "info_show (obtained)",
+                Verdict::Seen,
+                "this room has no HUD for it".into(),
+            ),
+            r => self.judge("info_show (obtained)", r.is_ok(), format!("{r:?}")),
+        }
+
+        // A prompt on Sora, and one more set and taken away again.
+        let on_sora = [at[0], at[1] + 80., at[2]];
+        let set = prompt::set(PROMPT, "API tour", on_sora, 250.);
+        let none = prompt::set(PROMPT + 1, "", on_sora, 250.);
+        match set {
+            Err(kh2mod::Error::Unavailable) => self.note(
+                "prompt_set",
+                Verdict::Seen,
+                "this room has no reaction commands".into(),
+            ),
+            r => {
+                self.prompt = r.is_ok();
+                self.judge(
+                    "prompt_set",
+                    r.is_ok() && none == Err(kh2mod::Error::Argument),
+                    format!("{r:?}, no label {none:?}"),
+                );
+            }
+        }
+        if self.prompt {
+            let other = prompt::set(PROMPT + 1, "Other", on_sora, 100.);
+            let (gone, again) = (prompt::clear(PROMPT + 1), prompt::clear(PROMPT + 1));
+            self.judge(
+                "prompt_clear",
+                other.is_ok() && gone && !again,
+                format!("set {other:?}, cleared {gone}, cleared again {again}"),
+            );
+        } else {
+            self.note("prompt_clear", Verdict::Seen, "no prompt to clear".into());
+        }
+
+        // Two scenes the game has not got: each must come back refused.
+        let (world, area) = world::area().unwrap_or((2, 0));
+        let bad = cutscene::play(world, area, "none");
+        let long = cutscene::play(world, area, "12345");
+        let made = cutscene::play_made("no_such_scene");
+        let odd = cutscene::play_made("../odd");
+        match bad {
+            Ok(ask) => self.refused[0] = Some(ask),
+            Err(kh2mod::Error::Unavailable) => self.note(
+                "cutscene_play",
+                Verdict::Seen,
+                "this run cannot leave the room for a cutscene".into(),
+            ),
+            Err(e) => self.judge("cutscene_play", false, format!("{e}")),
+        }
+        if long != Err(kh2mod::Error::Argument) {
+            self.judge("cutscene_play", false, format!("a name of five: {long:?}"));
+        }
+        // (One ask a tick: the second waits for `later_1_15`.)
+        let second = matches!(made, Err(kh2mod::Error::Limit)) || made.is_ok();
+        if let Ok(ask) = made {
+            self.refused[1] = Some(ask);
+        }
+        if odd != Err(kh2mod::Error::Argument) || !(second || bad.is_err()) {
+            self.judge(
+                "cutscene_play_made",
+                false,
+                format!("{made:?}, a name with dots {odd:?}"),
+            );
+        }
+    }
+
+    /// Host API 1.15 as the field goes on: the windows, the sphere that
+    /// strikes Sora, the made scene asked for again and the room's own
+    /// cutscene, when the tour's setting names one.
+    fn later_1_15(&mut self, at: Vec3) {
+        let tick = self.field;
+        if tick == 62 && self.refused[1].is_none() && self.waiting("cutscene_play_made") {
+            match cutscene::play_made("no_such_scene") {
+                Ok(ask) => self.refused[1] = Some(ask),
+                Err(kh2mod::Error::Unavailable) => self.note(
+                    "cutscene_play_made",
+                    Verdict::Seen,
+                    "this run cannot leave the room for a cutscene".into(),
+                ),
+                Err(e) => self.judge("cutscene_play_made", false, format!("{e}")),
+            }
+        }
+        // A window with two rows; a second one is refused while it is up.
+        if tick == 120 {
+            match talk::choice("API tour:\nis the talk window up?", &["Yes", "No"]) {
+                Ok(window) => {
+                    let second = talk::show("A second window");
+                    self.choice = Some(window);
+                    if second == Err(kh2mod::Error::Limit) {
+                        self.note("talk_choice", Verdict::Seen, format!("window {window} up"));
+                    } else {
+                        self.judge("talk_choice", false, format!("a second window: {second:?}"));
+                    }
+                }
+                Err(kh2mod::Error::Unavailable) => {
+                    for name in ["talk_choice", "talk_show", "talk_close"] {
+                        self.note(name, Verdict::Seen, "this room has no talk window".into());
+                    }
+                }
+                Err(e) => self.judge("talk_choice", false, format!("{e}")),
+            }
+        }
+        // The sphere on Sora for two seconds, until it has struck him.
+        if (500..620).contains(&tick) && !self.struck {
+            let r = attack::enemy_sphere(
+                CLAW,
+                attack::ENEMY_DEFAULT,
+                [at[0], at[1] + 60., at[2]],
+                60.,
+                1,
+            );
+            match r {
+                Ok(()) => {}
+                Err(kh2mod::Error::Unavailable) => self.note(
+                    "enemy_attack_sphere",
+                    Verdict::Seen,
+                    "this room has no battle".into(),
+                ),
+                Err(e) => self.judge("enemy_attack_sphere", false, format!("{e}")),
+            }
+        }
+        if tick == 620 && !self.struck && self.waiting("enemy_attack_sphere") {
+            self.judge(
+                "enemy_attack_sphere",
+                false,
+                "two seconds on Sora and no hit of the mod's reached him".into(),
+            );
+        }
+        // The prompt keeps a step ahead of Sora until it is taken (or the
+        // tour's twelve seconds are over), so Triangle can take it.
+        if self.prompt {
+            if tick >= 700 {
+                self.prompt = !prompt::clear(PROMPT);
+            } else {
+                let yaw = player::yaw();
+                let ahead = [
+                    at[0] + yaw.sin() * 60.,
+                    at[1] + 80.,
+                    at[2] + yaw.cos() * 60.,
+                ];
+                let _ = prompt::set(PROMPT, "API tour", ahead, 250.);
+            }
+        }
+        // The room's own cutscene, once, when the setting names one.
+        let event = settings::value("tour.scene").unwrap_or(0);
+        if tick >= 720 && event > 0 && !self.scene_asked {
+            self.scene_asked = true;
+            if let Some((world, area)) = world::area() {
+                let r = cutscene::play(world, area, &event.to_string());
+                self.scene = r.ok();
+                log::info(&format!(
+                    "tour: cutscene {event} of this room asked for: {r:?}"
+                ));
+            }
+        }
+    }
+
+    /// What 1.15's events say of the tour's own asks.
+    fn hear_1_15(&mut self, e: &Event) {
+        use kh2mod::events::{Answer, SceneState, Who};
+        match *e {
+            Event::TalkClosed { window, answer } => {
+                self.note(
+                    "event 26 talk closed",
+                    Verdict::Seen,
+                    format!("window {window}: {answer:?}"),
+                );
+                if self.choice == Some(window) {
+                    self.choice = None;
+                    self.judge(
+                        "talk_choice",
+                        matches!(answer, Answer::Row(0 | 1)),
+                        format!("window {window}: {answer:?}"),
+                    );
+                    // Then a plain window, closed by the tour itself.
+                    match talk::show("API tour: this window closes itself.") {
+                        Ok(w) => {
+                            self.window = Some(w);
+                            self.later.push((self.field + 20, Later::CloseTalk));
+                            self.judge("talk_show", true, format!("window {w} up"));
+                        }
+                        Err(e) => self.judge("talk_show", false, format!("{e}")),
+                    }
+                } else if self.window == Some(window) {
+                    self.window = None;
+                    self.judge(
+                        "talk_close",
+                        answer == Answer::Dropped,
+                        format!("window {window}: {answer:?}"),
+                    );
+                }
+            }
+            Event::InfoClosed { line, replaced } => {
+                self.note(
+                    "event 27 info closed",
+                    Verdict::Seen,
+                    format!("line {line}, replaced {replaced}"),
+                );
+                if self.line == Some(line) {
+                    self.judge("info_show", true, format!("line {line} shown and gone"));
+                }
+            }
+            Event::PromptTaken { key } => {
+                self.note("event 28 prompt taken", Verdict::Seen, format!("key {key}"));
+                if key == PROMPT {
+                    self.prompt = !prompt::clear(PROMPT);
+                }
+            }
+            Event::SaveLoaded => self.note(
+                "event 29 save loaded",
+                Verdict::Seen,
+                format!("{} bytes of the tour's in it", save_data::size()),
+            ),
+            Event::NewGame => self.note(
+                "event 30 new game",
+                Verdict::Seen,
+                format!("{} bytes of the tour's", save_data::size()),
+            ),
+            Event::Cutscene { state, ask, scene } => {
+                self.note(
+                    "event 31 cutscene",
+                    Verdict::Seen,
+                    format!(
+                        "{state:?}, ask {ask:?}, scene {:?}",
+                        scene.map(|s| (s.world, s.area, s.event().to_owned()))
+                    ),
+                );
+                let refused = state == SceneState::Refused;
+                if ask.is_some() && ask == self.refused[0] {
+                    self.judge(
+                        "cutscene_play",
+                        refused && scene.is_some_and(|s| s.event() == "none"),
+                        format!(
+                            "an event this room has not got: {state:?} {:?}",
+                            scene.map(|s| (s.world, s.area, s.event().to_owned()))
+                        ),
+                    );
+                } else if ask.is_some() && ask == self.refused[1] {
+                    self.judge(
+                        "cutscene_play_made",
+                        refused && scene.is_none(),
+                        format!("a scene the tour has not got: {state:?}"),
+                    );
+                } else if ask.is_some() && ask == self.scene {
+                    log::info(&format!(
+                        "tour: the room's cutscene: {state:?} {:?}",
+                        scene.map(|s| s.event().to_owned())
+                    ));
+                }
+            }
+            Event::Hit {
+                damage,
+                target: Who::Sora,
+                attacker: Who::Mod,
+                guarded,
+                ..
+            } if (500..=620).contains(&self.field) => {
+                self.struck = true;
+                self.judge(
+                    "enemy_attack_sphere",
+                    true,
+                    format!("struck Sora for {damage}, guarded {guarded}"),
+                );
+            }
+            _ => {}
+        }
+    }
+
     /// Read on every screen: the pads and what was typed.
     fn every_tick(&mut self) {
         let pads = input::pad_count();
@@ -10598,6 +11734,7 @@ impl Tour {
 
     fn hear(&mut self) {
         for e in events::all() {
+            self.hear_1_15(&e);
             match e {
                 Event::Scene { began, talk, event } => self.note(
                     "event 15 scene",
@@ -10838,6 +11975,16 @@ impl Tour {
                     );
                 }
                 Later::Stop { voice } => voice.stop(),
+                Later::CloseTalk => {
+                    let closed = talk::close();
+                    if !closed {
+                        self.judge(
+                            "talk_close",
+                            false,
+                            "no window of the tour's to close".into(),
+                        );
+                    }
+                }
                 Later::EnemyAt { id, want } => {
                     let now = enemies::all()
                         .into_iter()
@@ -10994,6 +12141,14 @@ impl Mod for Tour {
             spawn_asked: false,
             typed: String::new(),
             summary_at: 0,
+            choice: None,
+            window: None,
+            line: None,
+            refused: [None; 2],
+            scene: None,
+            scene_asked: false,
+            struck: false,
+            prompt: false,
         };
         tour.at_start();
         Ok(tour)
@@ -11027,6 +12182,12 @@ impl Mod for Tour {
             }
             if self.field == 45 {
                 self.state_1_14(at);
+            }
+            if self.field == 60 {
+                self.start_1_15(at);
+            }
+            if self.field > 60 {
+                self.later_1_15(at);
             }
             if self.field > 40 && !self.enemy_done {
                 self.with_enemy(at);

@@ -711,6 +711,89 @@ for t in input::touches() {
 
 The game's own touch controls get the same fingers: keep a mod's buttons clear of them.
 
+## A place to talk at, with a question (`control`, `"api": "1.15"`)
+
+A prompt on Triangle at a place, the game's talk window with two rows when it is taken,
+and the answer kept with the save:
+
+```rust
+use kh2mod::events::{Answer, Event};
+use kh2mod::{prompt, save_data, talk};
+
+const DOOR: u32 = 1;
+
+// Once the room is up (and again after Event::AreaChanged: prompts go with the room).
+// The point is at chest height, 80 units over the floor the door stands on.
+prompt::set(DOOR, "Knock", [120., 80., -340.], 150.)?;
+
+for e in kh2mod::events::all() {
+    match e {
+        Event::PromptTaken { key: DOOR } => {
+            // One window a mod at a time: keep the number to know the answer.
+            self.asked = talk::choice("Nobody answers.\nTry the handle?", &["Yes", "No"]).ok();
+        }
+        Event::TalkClosed { window, answer } if Some(window) == self.asked => {
+            if answer == Answer::Row(0) {
+                save_data::write(&[1])?; // this playthrough has opened the door
+            }
+        }
+        // The bytes follow the save: read them again when one is loaded.
+        Event::SaveLoaded | Event::NewGame => self.opened = save_data::read() == [1],
+        _ => {}
+    }
+}
+```
+
+`talk::show(text)` is the same window with no rows (the answer is `Answer::Read`); a form
+feed (`\x0c`) in the text starts a new page. `hud::info_bar("...")` scrolls a line across
+the top of the field and `hud::obtained(0, "Obtained the Old Key")` adds a line where the
+game names what a chest gave.
+
+## A cutscene from code (`session`, `"api": "1.15"`)
+
+```rust
+use kh2mod::events::{Event, SceneState};
+use kh2mod::{cutscene, world};
+
+// One of the game's own scenes, by its room and its event name there...
+if let Some((world, area)) = world::area() {
+    self.scene = cutscene::play(world, area, "206").ok();
+}
+// ...or one the mod made: create/cutscenes/intro.json.
+self.scene = cutscene::play_made("intro").ok();
+
+for e in kh2mod::events::all() {
+    if let Event::Cutscene { state, ask, .. } = e {
+        if ask.is_some() && ask == self.scene {
+            match state {
+                SceneState::Began => {}   // the room is left; the mod still ticks
+                SceneState::Ended => {}   // the room is back, Sora where he stood
+                SceneState::Refused => {} // the game has no such scene (see the log)
+            }
+        }
+    }
+}
+```
+
+The room starts again after the scene, as after one of the story's own: place the mod's
+prompts again. A name the room has not got is refused, and the game's log then lists the
+names it has.
+
+## Strike Sora as an enemy does (`attack`, `"api": "1.15"`)
+
+```rust
+use kh2mod::attack;
+
+// A trap: while it is sprung, a sphere at its place, every tick. One key is one
+// attack, which strikes Sora (and each party member) once; a tick without it ends it.
+if self.sprung {
+    attack::enemy_sphere(1, attack::ENEMY_DEFAULT, self.trap_at, 90., 0)?;
+}
+```
+
+The game lands it as an enemy's hit: Sora can guard it, his reaction is the row's, and
+`Event::Hit { target: Who::Sora, attacker: Who::Mod, .. }` says it landed.
+
 ## Who stands beside Sora (`party`)
 
 Needs `"api": "1.4"` or later. With `party::manage(true)` the game stops changing the

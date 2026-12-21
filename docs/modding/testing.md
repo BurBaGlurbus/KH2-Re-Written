@@ -95,7 +95,7 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ## The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13 and 1.14, listens for every event that came
+every function that came with host API 1.13, 1.14 and 1.15, listens for every event that came
 with them, and reads a picture, two sounds, a text, a model and a font from its own
 `assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
@@ -136,8 +136,20 @@ The panel hides itself for
 two seconds, so the models can be seen. Its assets come from `make_assets.py` (a
 ring, a tone, a hum, a line of text, a gem and a dot font, all made from numbers).
 
+For the 1.15 checks it writes five bytes to its save data and puts back what was there,
+scrolls a line across the information bar and adds "API tour" to the "Obtained" lines,
+and keeps a prompt labelled "API tour" a step ahead of Sora for its first twelve seconds:
+press Triangle to take it (event 28). Two seconds in it opens a talk window with two rows
+(decide either), then a second window that it closes itself. From second eight to second
+ten it holds an enemy-side sphere on Sora until it strikes him once (1 damage with the
+default row; guard it and the line still passes). It asks for two cutscenes the game has
+not got, to see them refused. Set its option **Cutscene** (camp menu, Settings, the mod's
+page) to an event number of the room you stand in and it plays that scene once, twelve
+seconds in: the room comes back after it, and the log has the scene's start and end.
+Loading a save and starting a new game with the mod on give events 29 and 30.
+
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13 and 1.14 functions and of `assets/`.
+1.13, 1.14 and 1.15 functions and of `assets/`.
 
 ## Scripted runs (for the game's own developers)
 
