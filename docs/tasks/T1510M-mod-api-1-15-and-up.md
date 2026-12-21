@@ -1,6 +1,6 @@
-# T1510 — Host API 1.15 and up: what else a code mod can ask of the game
+# T1510M — Host API 1.15 and up: what else a code mod can ask of the game
 
-- **ID:** T1510
+- **ID:** T1510M (the work's commits and the changelog's first lines say T1510: another task on `main` took that number the same day, `T1510-drive-walks-round-talks.md`, so this record took the letter when the two met)
 - **Gate:** none moved (mod hooks, the mod format and their docs are rewrite design; no rule of the original changes)
 - **Owner:** Claude (project thread; the owner asked "what other things can be put into the api" and answered the list with "okay do all that", 2026-12-21; the six stages and their rules are the brief the project's assistant wrote from that list)
 - **Prerequisites:** T1493 (host API 1.14 and the API Tour mod), T1492, T1064, T1076
@@ -321,7 +321,7 @@ Left out, and said so in the reference's "Not in v1" or the recipes page:
 - **Windows, cursor and sounds of the camp menu as pieces for a mod's page**, rows added to the game's own pages, a second entry, an entry on other menus.
 - **Which key a game action is on.** `action_state` says what was pressed, not the player's bindings.
 - **Recipes:** changing part of a script (its branches are absolute addresses, so a changed size would break them: whole scripts only), Gummi stages (rails, waves) and ability blocks, the Journal's page layouts and text fields, adding Journal rows, a 33rd synthesis recipe (the save keeps two bits a recipe in one number). Journal recipes change the English file only, as the older text and item recipes do.
-- **Kept off by the owner's design and not built:** internet play and talk between mods. Whether `net` should let the VPN range 100.64.0.0/10 through is a question left for the owner.
+- **Kept off by the owner's design and not built:** internet play and talk between mods. The owner was asked whether `net` should let the VPN range 100.64.0.0/10 through and answered no (2026-12-21): `net` stays on the player's own network only.
 
 Mythril Studio is a separate repository and was not edited. What it needs to follow this: the function and event names of 1.15 to 1.20 for its API lists, the `room` permission (1.18), the SDK's new modules (`effect`, `video`, `text`, `clock`, `hud::camp`, `input::action`), the "Controls" settings page a mod now has without asking (page ids starting `~controls`), the five new recipe folders and the `Change::ModelScript` edit, `dependencies` as a key the game now reads (the Studio already writes it, by name), and the API Tour's `camera` permission.
 
@@ -410,4 +410,4 @@ Stage 6: **PASS** at the same level. Left out and said so in the reference and t
 
 ## Next
 
-The six stages are done. Left for a person: play each stage's "Not seen" list by hand (a real press, a rebound key, a second player, the sounds), and the owner's answer on the VPN range for `net`. For Mythril Studio (its own repository): the list in the stage 6 section. For the kit: a `/// 1.N` mark on the 27 older functions of `sys.rs` that lack one, so the C header carries every version.
+The six stages are done. Left for a person: play each stage's "Not seen" list by hand (a real press, a rebound key, a second player, the sounds). For Mythril Studio (its own repository): the list in the stage 6 section. For the kit: a `/// 1.N` mark on the 27 older functions of `sys.rs` that lack one, so the C header carries every version.

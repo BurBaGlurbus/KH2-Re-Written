@@ -9,7 +9,7 @@ use ::area::{
     script::{self, EventEntry, Location, ScriptRandom},
     world_state::{self, WorldTables},
 };
-use bevy::prelude::Vec3;
+use bevy::prelude::{Quat, Vec3};
 use collision::{Body, Query};
 use data::{
     ard::{self, tag},
@@ -178,6 +178,24 @@ pub struct TalkPoint {
     pub command: u16,
     /// Libretto (talk) id.
     pub talk: u16,
+}
+
+impl TalkPoint {
+    /// The centre of its REACTION shape, as the command search builds it
+    /// (`reaction_command`'s talk shape): the entry's offset turned by the
+    /// object's heading, raised by its height offset. A notice on a wall
+    /// stands well above the ground its shape lies on.
+    pub fn centre(&self) -> Vec3 {
+        let e = &self.shape;
+        self.position
+            + Quat::from_rotation_y(self.yaw)
+                * Vec3::new(
+                    f32::from(e.position[0]),
+                    -f32::from(e.position[1]),
+                    f32::from(e.position[2]),
+                )
+            + Vec3::Y * f32::from(e.position_height)
+    }
 }
 
 /// Where a signal's area entry sends the game (FUN_1403f60d0 → FUN_1403a46e0).

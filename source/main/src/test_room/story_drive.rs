@@ -109,6 +109,13 @@ struct Drive {
     /// taken for it.
     hop: Option<usize>,
     tried: Vec<u16>,
+    /// The talks and gates among `tried`.
+    reactions: Vec<u16>,
+    /// The other places round the talk or gate Sora was stood at, nearest
+    /// its height last, and the tick he moves to the next.
+    stand: Option<Places>,
+    /// The periods waited for a window the room opened by itself.
+    window_waits: u8,
     defeated: bool,
     raised: bool,
     warped: bool,
@@ -125,6 +132,33 @@ static WALK: std::sync::OnceLock<Option<Walk>> = std::sync::OnceLock::new();
 static STATE: std::sync::Mutex<Option<Drive>> = std::sync::Mutex::new(None);
 /// Set while the drive has the room's counted enemies go down.
 static DEFEAT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set when the command the drive asked for was refused because of the
+/// battle flag (`reaction_command`): enemies are about, and a player would
+/// fight before he talks or opens the gate.
+static IN_BATTLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Set once a command is taken (`reaction_command`): Sora stays where he is.
+static TOOK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A reaction command was taken.
+pub fn took() {
+    if enabled() {
+        TOOK.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// How long Sora stands at one place by a talk or gate before the next
+/// (the offer follows him within a tick, the press comes every 10), and
+/// how many places: together inside the two periods a command is asked for.
+const SIDE: u64 = 30;
+const SIDES: usize = 18;
+
+/// The command the drive asked for was refused in battle.
+pub fn refused_in_battle() {
+    if enabled() {
+        IN_BATTLE.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
 
 pub fn enabled() -> bool {
     visual::env::is_set("KH2RW_STORY_DRIVE") && super::story_events::enabled()
@@ -205,6 +239,13 @@ static TAKEN: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 /// for.
 static WAITING: std::sync::Mutex<Option<(usize, i32)>> = std::sync::Mutex::new(None);
 
+/// The signal the drive's step without a flag waits for (the mission end
+/// list's row, `mission_choice`).
+pub fn waits_for() -> Option<i32> {
+    let waiting = *WAITING.lock().unwrap_or_else(|e| e.into_inner());
+    waiting.filter(|_| enabled()).map(|(_, signal)| signal)
+}
+
 /// An entry of the room answered `signal` (`story_events`): a step without
 /// a flag that waited for it is taken, whoever raised the signal. The
 /// drive's own raise marks it too; a talk, a gate, a door or a screen's
@@ -274,7 +315,15 @@ static WANT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1
 
 fn take(owner: Option<(u32, u64)>) {
     *TAKE.lock().unwrap_or_else(|e| e.into_inner()) = owner;
+    if owner.is_none() {
+        *TALKER.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
+
+/// Where the talker the drive wants stands. The room offers one talk at a
+/// time, the nearest one's, and every talk has the same owner key: the
+/// press is for this one only (tt27's seated boy and the book beside him).
+static TALKER: std::sync::Mutex<Option<[f32; 3]>> = std::sync::Mutex::new(None);
 
 /// Whether the drive presses Triangle at `tick` on the command `owner`
 /// offers (`reaction_command::tour_press`): the one it stood Sora at for the
@@ -313,13 +362,37 @@ fn taking(tick: u64) -> bool {
         .is_some_and(|(_, until)| tick < until)
 }
 
-pub fn takes(owner: u32, tick: u64) -> bool {
+/// Whether the drive is asking for a talk now (the search's log of it).
+pub fn wants_talk(tick: u64) -> bool {
+    enabled()
+        && TAKE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some_and(|(o, until)| o == super::reaction_command::TALK && tick < until)
+}
+
+pub fn takes(owner: u32, tick: u64, talker: Option<[f32; 3]>, field: bool) -> bool {
+    use super::reaction_command::{GATE, SORA};
     enabled()
         && tick.is_multiple_of(10)
         && TAKE
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .is_some_and(|(o, until)| o == owner && tick < until)
+            .is_some_and(|(o, until)| {
+                // (A gate's command may be offered by the object that
+                // stands on it, Space Paranoids' tournament terminal: in
+                // the field, with no fight on, that one is taken too.)
+                tick < until
+                    && (o == owner || field && owner < SORA && (GATE..GATE + 0x100).contains(&o))
+            })
+        && (owner != super::reaction_command::TALK
+            || match (*TALKER.lock().unwrap_or_else(|e| e.into_inner()), talker) {
+                (Some(want), Some(now)) => {
+                    bevy::math::Vec3::from_array(want).distance(bevy::math::Vec3::from_array(now))
+                        < 5.
+                }
+                _ => true,
+            })
 }
 
 /// Whether a field talk's windows page on by themselves, as a player reads
@@ -335,6 +408,18 @@ pub fn choice_row(rows: &[i32]) -> Option<usize> {
     (enabled() && want >= 0)
         .then(|| rows.iter().position(|&s| s == want))
         .flatten()
+}
+
+/// Where the talker of try `id` stands (`reaction_for`'s ids), as the room
+/// keeps its talker's place.
+fn talker_of(area: &AreaRes, id: u16) -> Option<[f32; 3]> {
+    let c = &area.current;
+    let k = usize::from(id & 0xfff);
+    match id & 0xf000 {
+        0x8000 => c.npcs.get(k).map(|n| n.position.to_array()),
+        0x9000 => c.talk_points.get(k).map(|p| p.position.to_array()),
+        _ => None,
+    }
 }
 
 /// What in the room raises `signal` when its reaction command is taken, not
@@ -372,7 +457,7 @@ fn reaction_for(
             let id = 0x9000 | k as u16;
             (fresh(id) && raises(p.talk)).then(|| {
                 let out = (f32::from(p.shape.radius) * 0.5).clamp(10., 60.);
-                (id, "talk", TALK, p.position, out)
+                (id, "talk", TALK, p.centre(), out)
             })
         })
     };
@@ -388,16 +473,78 @@ fn reaction_for(
     person.or_else(point).or_else(gate)
 }
 
-/// Stands Sora `out` from `at` on the side he is on, on the floor and
-/// facing it, as a player walks up to it.
-fn stand_at(game: &mut Game, at: bevy::math::Vec3, out: f32) -> [f32; 3] {
+/// The places left to try by a talk or gate (each with the heading that
+/// faces it) and the tick of the next move.
+type Places = (Vec<([f32; 3], f32)>, u64);
+
+/// Stands Sora by `at`, on the floor and facing it, as a player walks up to
+/// it. A command is dimmed from the wrong side (the row's cones,
+/// `reaction_command::score`; a seated person's shape lies before him, so
+/// too near is the wrong side as well), and the floor a player talks from
+/// may be a stage or a step: the places are 8 sides at `out` and farther
+/// out, on the floor under the thing and on the one above it. The first is
+/// the one nearest its height, his own side first among equals; the others
+/// are kept in `rest` for `tick`'s walk round it.
+fn stand_at(
+    game: &mut Game,
+    rest: &mut Option<Places>,
+    at: bevy::math::Vec3,
+    out: f32,
+    tick: u64,
+) -> [f32; 3] {
     let sora = bevy::math::Vec3::from_array(game.sora.player.position);
     let mut away = sora - at;
     away.y = 0.;
     let away = away.try_normalize().unwrap_or(bevy::math::Vec3::X);
-    let to = on_floor(game, (at + away * out).to_array());
+    let swims = game.sora.player.merman_tuning.is_some();
+    let mut places: Vec<(f32, usize, [f32; 3], f32)> = Vec::new();
+    for (ring, far) in [out, out + 60.].into_iter().enumerate() {
+        for k in 0..8usize {
+            // 0, 45, -45, 90, -90 ... degrees from his own side.
+            let turn = k.div_ceil(2) as f32 * std::f32::consts::FRAC_PI_4;
+            let turn = if k % 2 == 0 { -turn } else { turn };
+            let dir = bevy::math::Quat::from_rotation_y(turn) * away;
+            let p = at + dir * far;
+            for above in [60., 400.] {
+                let floor = player::World::floor(&game.world, p.x, p.z, p.y + above);
+                // A swimmer comes up to it in the water (Atlantica's
+                // people float well above the sea bed).
+                let floor = if swims {
+                    Some(floor.map_or(p.y, |y| y.max(p.y)))
+                } else {
+                    floor
+                };
+                let Some(y) = floor else {
+                    continue;
+                };
+                if places
+                    .iter()
+                    .any(|q| q.2[0] == p.x && q.2[2] == p.z && q.2[1] == y)
+                {
+                    continue;
+                }
+                // (Heights within 20 of each other count as one level.)
+                let level = ((y - at.y).abs() / 20.).floor();
+                places.push((level, ring * 8 + k, [p.x, y, p.z], (-dir.x).atan2(-dir.z)));
+            }
+        }
+    }
+    places.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    places.truncate(SIDES);
+    let (to, yaw) = match places.first() {
+        Some(&(_, _, to, yaw)) => (to, yaw),
+        None => (
+            on_floor(game, (at + away * out).to_array()),
+            (-away.x).atan2(-away.z),
+        ),
+    };
     game.sora.player.position = to;
-    game.sora.player.yaw = (-away.x).atan2(-away.z);
+    game.sora.player.yaw = yaw;
+    TOOK.store(false, std::sync::atomic::Ordering::Relaxed);
+    *rest = Some((
+        places.iter().skip(1).rev().map(|p| (p.2, p.3)).collect(),
+        tick + SIDE,
+    ));
     to
 }
 
@@ -505,6 +652,8 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
             ..Drive::default()
         };
         DEFEAT.store(false, std::sync::atomic::Ordering::Relaxed);
+        IN_BATTLE.store(false, std::sync::atomic::Ordering::Relaxed);
+        TOOK.store(false, std::sync::atomic::Ordering::Relaxed);
         take(None);
         WANT.store(-1, std::sync::atomic::Ordering::Relaxed);
         ROW.store(-1, std::sync::atomic::Ordering::Relaxed);
@@ -517,7 +666,10 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
     // the room opens by itself is not waited for: the unattended run walks
     // on meanwhile, and a step that needs the room's programs would be
     // reached by a door instead.
-    if game.talking && WANT.load(std::sync::atomic::Ordering::Relaxed) >= 0 {
+    if game.talking
+        && WANT.load(std::sync::atomic::Ordering::Relaxed) >= 0
+        && TOOK.load(std::sync::atomic::Ordering::Relaxed)
+    {
         take(None);
         let seen = *drive.talk_seen.get_or_insert(tick);
         if tick < seen + 3600 {
@@ -526,6 +678,20 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         }
     } else {
         drive.talk_seen = None;
+    }
+    // While the command the drive stood Sora at is asked for and not taken,
+    // he goes round it, one side every `SIDE` ticks.
+    if let Some((places, at)) = drive.stand.as_mut() {
+        if !taking(tick) || TOOK.load(std::sync::atomic::Ordering::Relaxed) {
+            drive.stand = None;
+        } else if tick >= *at
+            && let Some((to, yaw)) = places.pop()
+        {
+            *at = tick + SIDE;
+            game.sora.player.position = to;
+            game.sora.player.yaw = yaw;
+            game.event(serde_json::json!({"event":"story_drive_side","tick":tick,"to":to}));
+        }
     }
     let Some(index) = next(walk, area) else {
         HOLD.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -557,12 +723,17 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         drive.hop = Some(index);
         drive.since = tick;
         drive.tried.clear();
+        drive.reactions.clear();
+        drive.stand = None;
+        drive.window_waits = 0;
         drive.defeated = false;
         drive.raised = false;
         drive.flagged = false;
         drive.stuck = false;
         drive.locked = false;
         DEFEAT.store(false, std::sync::atomic::Ordering::Relaxed);
+        IN_BATTLE.store(false, std::sync::atomic::Ordering::Relaxed);
+        TOOK.store(false, std::sync::atomic::Ordering::Relaxed);
         take(None);
         // The wanted row lasts for its step: the screen may still be up
         // when the step's next period comes.
@@ -633,6 +804,19 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 drive.defeated = true;
                 DEFEAT.store(true, std::sync::atomic::Ordering::Relaxed);
                 log(game, "defeat", serde_json::json!({"after_fall":true}));
+            } else if game.talking
+                && drive.window_waits < 8
+                && (reaction_for(area, &drive.tried, signal).is_some()
+                    || screens_for(area, signal)
+                        .any(|open| reaction_for(area, &drive.tried, open).is_some()))
+            {
+                // A window the room opened by itself is up (a notice at
+                // the arrival): no command is taken under it, so the talk
+                // or gate is left for the next period, and the window pages
+                // on as a player reads on (`pages`). Bambi's glade's gate
+                // was asked for under one and lost.
+                drive.window_waits += 1;
+                WANT.store(signal, std::sync::atomic::Ordering::Relaxed);
             } else if signal == 1
                 && let Some((id, [x, y, z], rot_y)) = door(area, &drive.tried, arg)
             {
@@ -660,8 +844,10 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 // gate that opens the screen is taken, and the screen's
                 // presses choose the row (`world_menu_room::drive_keys`).
                 drive.tried.push(id);
-                let to = stand_at(game, at, out);
+                drive.reactions.push(id);
+                let to = stand_at(game, &mut drive.stand, at, out, tick);
                 take(Some((owner, tick + 2 * EVERY - 20)));
+                *TALKER.lock().unwrap_or_else(|e| e.into_inner()) = talker_of(area, id);
                 WANT.store(open, std::sync::atomic::Ordering::Relaxed);
                 ROW.store(signal, std::sync::atomic::Ordering::Relaxed);
                 log(
@@ -674,10 +860,12 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 // Its reaction command, taken while it is offered until the
                 // next step is due.
                 drive.tried.push(id);
-                let to = stand_at(game, at, out);
+                drive.reactions.push(id);
+                let to = stand_at(game, &mut drive.stand, at, out, tick);
                 // (Two periods: a command is refused while Sora is still in
                 // his battle stance, which lasts some seconds after a blow.)
                 take(Some((owner, tick + 2 * EVERY - 20)));
+                *TALKER.lock().unwrap_or_else(|e| e.into_inner()) = talker_of(area, id);
                 WANT.store(signal, std::sync::atomic::Ordering::Relaxed);
                 log(
                     game,
@@ -693,7 +881,25 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
             } else if !drive.defeated {
                 drive.defeated = true;
                 DEFEAT.store(true, std::sync::atomic::Ordering::Relaxed);
-                log(game, "defeat", serde_json::Value::Null);
+                // A talk or gate refused because enemies were about is
+                // tried once more now that they are down (the fight is the
+                // stand-in; the command after it is played). Without this
+                // the step's signal was raised for it.
+                let again = IN_BATTLE.swap(false, std::sync::atomic::Ordering::Relaxed)
+                    && !drive.reactions.is_empty();
+                if again {
+                    let reactions = std::mem::take(&mut drive.reactions);
+                    drive.tried.retain(|id| !reactions.contains(id));
+                }
+                log(
+                    game,
+                    "defeat",
+                    if again {
+                        serde_json::json!({"then":"command again"})
+                    } else {
+                        serde_json::Value::Null
+                    },
+                );
             } else if !drive.raised {
                 drive.raised = true;
                 if hop.flag.is_none_or(|f| f < 0) {

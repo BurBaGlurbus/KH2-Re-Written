@@ -226,8 +226,12 @@ pub fn field_npc_tick(
                 point_command(&game, p.command) && current.scripts.contains_key(&p.talk)
             })
             .filter_map(|(k, p)| {
-                let centre = p.position + Vec3::Y * f32::from(p.shape.position_height);
-                let d = centre - (sora + Vec3::Y * SORA_OBJ[2]);
+                // The shape the command search offers it by: the two must
+                // agree, or the point is the talker where no command shows
+                // and shows nowhere it can be reached (the Sandlot's
+                // notices hang 200 up the walls, their shapes on the
+                // ground below).
+                let d = p.centre() - (sora + Vec3::Y * SORA_OBJ[2]);
                 let (r, h) = (
                     f32::from(p.shape.radius) + SORA_OBJ[0],
                     f32::from(p.shape.height) + SORA_OBJ[1],
@@ -268,7 +272,9 @@ pub fn field_npc_tick(
                 *talk_point = Some(here);
                 let tick = game.tick;
                 game.event(serde_json::json!({"event":"talk_point","tick":tick,
-                    "talk":p.talk,"command":p.command,"position":p.position.to_array()}));
+                    "talk":p.talk,"command":p.command,"position":p.position.to_array(),
+                    "centre":p.centre().to_array(),"radius":p.shape.radius,
+                    "height":p.shape.height}));
             }
             *talk_npc = None;
         } else {

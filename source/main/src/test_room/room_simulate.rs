@@ -1214,6 +1214,20 @@ fn field_after_step(
             let k = game.world_signals.gate_wanted.take()?;
             let gate = area.as_deref()?.current.gates.get(k).copied()?;
             Some((gate.signal, gate.command, false))
+        })
+        .or_else(|| {
+            // The gate that is this object: the one with its command
+            // nearest where it stands.
+            let (command, at) = game.world_signals.gate_object_wanted.take()?;
+            let gate = area
+                .as_deref()?
+                .current
+                .gates
+                .iter()
+                .filter(|g| g.command == command && g.position.distance(at) < 100.)
+                .min_by(|a, b| a.position.distance(at).total_cmp(&b.position.distance(at)))
+                .copied()?;
+            Some((gate.signal, gate.command, false))
         });
     if let (Some(a), Some((signal, command, answer))) = (area, raised)
         && a.transition.is_none()
@@ -1227,13 +1241,19 @@ fn field_after_step(
             game.world_signals.world_menu_wanted = Some(signal);
             None
         } else if story_events::enabled()
-            && ::area::script::find_entry(&a.current.state.setup.events, signal, -1).is_some()
+            && ::area::script::find_entry(&a.current.state.setup.events, signal, 0).is_some()
         {
             // FUN_1403aabe0 in the story: the area's entry answers the
             // signal with its event and flag before its jump
             // (`story_events::tick`; the Pit Cell's 9 plays event 105, SP's
             // terminal's 0x3c event 107).
-            game.world_signals.story_signals.push((signal, -1));
+            // The gate's reaction (FUN_1403a8b10 case 0x7f) and a world
+            // screen's answer (FUN_1402f5e50) both raise it with arg 0, so
+            // of two entries for the signal the last answers
+            // (FUN_1403f60d0). With -1 the first did: the I/O Tower's gate
+            // in tr10 left for the fight's programs without event 207 or
+            // its flag, and the room came back to the gate for ever.
+            game.world_signals.story_signals.push((signal, 0));
             None
         } else {
             a.source.signal_jump(&a.current.state.setup.events, signal)

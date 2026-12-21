@@ -1351,6 +1351,7 @@ fn start_world_signals(
 ) -> super::room_state::WorldSignals {
     super::room_state::WorldSignals {
         gate_wanted: None,
+        gate_object_wanted: None,
         world_menu_wanted: None,
         answer_signal: None,
         answer_jump: None,
