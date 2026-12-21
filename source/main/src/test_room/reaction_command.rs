@@ -1741,6 +1741,10 @@ fn rc_shape_commands() -> Option<Vec<u16>> {
 /// The tours' Triangle presses, each on its own source's offer as before.
 fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
     let Some(c) = shown else { return false };
+    // The story drive takes the talk or gate it stood Sora at.
+    if super::story_drive::takes(c.target.owner, tick) {
+        return true;
+    }
     // The crowd tour's sweep aid takes the crowd's enemies' commands.
     if game.tours.crowd
         && super::crowd::sweep_aid()

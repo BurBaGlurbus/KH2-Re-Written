@@ -617,6 +617,8 @@ fn run_entry(
         "flag_name":flag.and_then(|f| crate::dev_names::progress(f as u16 as u32)),"story_event":name,"skipped":skip,
         "jump":format!("{jump:?}")}),
     );
+    // [Test aid] The story drive's step that waited for this signal.
+    super::story_drive::answered(signal);
     // FUN_1403ac750 state 9 with kind 0: an event with no jump gives the
     // field back in place.
     if jump.is_none()

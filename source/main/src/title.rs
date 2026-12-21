@@ -201,6 +201,16 @@ const FILES_PRESSES: &[(u64, u64)] = &[
 const FILES_CAPTURES: &[u64] = &[700, 880, 940, 1040, 1075, 1200];
 const FILES_END: u64 = 1250;
 
+/// Unattended plan for loading a file (`--autoplay-load`, a story chain
+/// test's title after the ending's Save): down to Load, open it, load the
+/// slot under the cursor (the one written last); the presses go by what
+/// the title shows (`Session::load_press`). The run goes on in the loaded
+/// file's room.
+const LOAD_CAPTURES: &[u64] = &[690, 1100];
+const LOAD_END: u64 = 3000;
+/// The Load row of the title's rows.
+const LOAD_ROW: usize = 1;
+
 /// Unattended plan for the save point menu (`--autoplay-savepoint`): the menu
 /// opens at tick 720 as at a world point; down to World Map and its question,
 /// back, Save, the list, the overwrite question, back out to the rows.
@@ -267,6 +277,8 @@ struct Session {
     files: Option<save_files::Files>,
     files_plan: bool,
     savepoint_plan: bool,
+    /// `--autoplay-load`: the Load list, the last file loaded.
+    load_plan: bool,
     loaded_slot: Option<usize>,
     /// The chosen slot's image, for the room the launcher starts next.
     loaded_image: Option<Box<save::data::SaveData>>,
@@ -323,10 +335,35 @@ impl Session {
             THEATER_PRESSES
         } else if self.savepoint_plan {
             SAVEPOINT_PRESSES
+        } else if self.load_plan {
+            &[]
         } else if self.files_plan {
             FILES_PRESSES
         } else {
             AUTOPLAY_PRESSES
+        }
+    }
+
+    /// `--autoplay-load`'s press at `tick`: one every 40 ticks from 600, by
+    /// what shows (the rows come up once the music is decoded, not at a set
+    /// tick). On the rows, Down until the cursor is on Load, then Decide;
+    /// on the file list, Decide on the slot under the cursor.
+    fn load_press(&self, tick: u64) -> u64 {
+        if !self.load_plan || tick < 600 || !tick.is_multiple_of(40) {
+            return 0;
+        }
+        if self.files.as_ref().is_some_and(|f| f.ui.is_some()) {
+            return pad_bits::DECIDE;
+        }
+        match self.title.as_ref() {
+            Some(t) if t.state == visual::title::State::Menu && !t.leaving => {
+                if t.cursor == LOAD_ROW {
+                    pad_bits::DECIDE
+                } else {
+                    pad_bits::DOWN
+                }
+            }
+            _ => 0,
         }
     }
 
@@ -341,6 +378,8 @@ impl Session {
             THEATER_CAPTURES
         } else if self.savepoint_plan {
             SAVEPOINT_CAPTURES
+        } else if self.load_plan {
+            LOAD_CAPTURES
         } else if self.files_plan {
             FILES_CAPTURES
         } else {
@@ -357,6 +396,8 @@ impl Session {
             THEATER_END
         } else if self.savepoint_plan {
             SAVEPOINT_END
+        } else if self.load_plan {
+            LOAD_END
         } else if self.files_plan {
             FILES_END
         } else {
@@ -527,7 +568,8 @@ fn read_input(
             .presses()
             .iter()
             .filter(|(at, _)| *at == tick)
-            .fold(0, |acc, (_, b)| acc | b);
+            .fold(0, |acc, (_, b)| acc | b)
+            | s.load_press(tick);
     }
     s.pad.update(logical, 1.);
     let file_open = s.files.as_ref().is_some_and(|f| f.ui.is_some());
@@ -1694,6 +1736,8 @@ pub enum TitlePlan {
     Files,
     /// `--autoplay-savepoint`: the file menu from a save point.
     SavePoint,
+    /// `--autoplay-load`: the file menu, the last file loaded.
+    Load,
     /// `--autoplay-settings`: the Game Settings overlay.
     Settings,
     /// `--autoplay-look`: the title's look.
@@ -1759,6 +1803,7 @@ impl TitleOptions {
                 Some("--autoplay-theater-play") => Some(TitlePlan::TheaterPlay),
                 Some("--autoplay-theater") => Some(TitlePlan::Theater),
                 Some("--autoplay-files") => Some(TitlePlan::Files),
+                Some("--autoplay-load") => Some(TitlePlan::Load),
                 _ => None,
             };
             match option.to_str() {
@@ -1840,6 +1885,7 @@ pub fn prepare(options: TitleOptions) -> Result<crate::host::Part, Box<dyn std::
     let plan = autoplay.as_ref().map(|(plan, _)| *plan);
     let files_plan = matches!(plan, Some(TitlePlan::Files | TitlePlan::SavePoint));
     let savepoint_plan = plan == Some(TitlePlan::SavePoint);
+    let load_plan = plan == Some(TitlePlan::Load);
     let theater_plan = matches!(plan, Some(TitlePlan::Theater | TitlePlan::TheaterPlay));
     let theater_play = plan == Some(TitlePlan::TheaterPlay);
     let look_plan = plan == Some(TitlePlan::Look);
@@ -2039,6 +2085,7 @@ pub fn prepare(options: TitleOptions) -> Result<crate::host::Part, Box<dyn std::
         files,
         files_plan,
         savepoint_plan,
+        load_plan,
         loaded_slot: None,
         loaded_image: None,
         theater,

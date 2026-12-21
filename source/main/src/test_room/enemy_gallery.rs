@@ -1202,22 +1202,28 @@ fn summon(
         }
     }
     let joints = joint_origins(&kind.model.poses[0], Vec3::ZERO);
-    commands.spawn((
-        GallerySkeleton {
-            actor: id,
-            revision: u64::MAX,
-        },
-        ChildOf(root),
-        Mesh3d(meshes.add(skeleton_mesh(&bone_links(&kind), &joints))),
-        MeshMaterial3d(materials.add_plain(StandardMaterial {
-            base_color: Color::WHITE,
-            unlit: true,
-            cull_mode: None,
-            ..default()
-        })),
-        Transform::default(),
-        Visibility::Hidden,
-    ));
+    // A model of one bone has no bone lines, and gets no line mesh: the
+    // engine's mesh allocator stores nothing for a mesh without vertices
+    // and logs "Use-after-free" each time it is asked to copy one.
+    let lines = skeleton_mesh(&bone_links(&kind), &joints);
+    if lines.count_vertices() > 0 {
+        commands.spawn((
+            GallerySkeleton {
+                actor: id,
+                revision: u64::MAX,
+            },
+            ChildOf(root),
+            Mesh3d(meshes.add(lines)),
+            MeshMaterial3d(materials.add_plain(StandardMaterial {
+                base_color: Color::WHITE,
+                unlit: true,
+                cull_mode: None,
+                ..default()
+            })),
+            Transform::default(),
+            Visibility::Hidden,
+        ));
+    }
     gallery.actors.push(GalleryActor {
         battle: None,
         id,

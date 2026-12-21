@@ -8,9 +8,11 @@
 //!   (`exit`); a room no exit of this one reaches is warped to (`warp`,
 //!   scripted);
 //! - the next step waits on a signal: Sora walks into each zone of the room
-//!   that posts one (`zone`); then the room's counted enemies go down
-//!   (`defeat`, scripted); then the signal itself is raised (`raise`,
-//!   scripted).
+//!   that posts one (`zone`); he takes the reaction command of what raises
+//!   it, a townsperson's or an examine point's talk (`talk`) or a gate
+//!   (`gate`), with Triangle as a player does; in a mission he locks on
+//!   once (`lock`); then the room's counted enemies go down (`defeat`,
+//!   scripted); then the signal itself is raised (`raise`, scripted).
 //!
 //! While one of Twilight Town's jobs runs, the aid switches on the tour aids
 //! that play it (`JOB_AIDS`, the recipes of T1390-T1394 and T1425-T1426)
@@ -112,8 +114,11 @@ struct Drive {
     warped: bool,
     flagged: bool,
     stuck: bool,
+    locked: bool,
     /// When a mission's end was first seen.
     end_seen: Option<u64>,
+    /// When a talk was first seen running.
+    talk_seen: Option<u64>,
 }
 
 static WALK: std::sync::OnceLock<Option<Walk>> = std::sync::OnceLock::new();
@@ -143,12 +148,14 @@ fn next(walk: &Walk, area: &AreaRes) -> Option<usize> {
     // Paranoids' TRON_IN clears TRON_OUT, steps 609 and 607), and the walk
     // would go back to the older step for ever.
     let floor = floor();
-    let index = walk
-        .hops
-        .iter()
-        .skip(floor)
-        .position(|h| flagged(h).is_some_and(|f| !progress.test(f as u32)))?
-        + floor;
+    // A clear save has the ending behind it: the secret movies' flags stay
+    // unset when they were not earned (steps 977 and 979), and the walk
+    // does not go back to the ending's world for them.
+    let cleared = crate::ending::CLEAR_FLAGS.iter().all(|&f| progress.test(f));
+    let index = walk.hops.iter().skip(floor).position(|h| {
+        flagged(h).is_some_and(|f| !progress.test(f as u32))
+            && !(cleared && h.world == crate::ending::CHAIN_START.0)
+    })? + floor;
     FLOOR.store(index, std::sync::atomic::Ordering::Relaxed);
     let from = walk.hops[..index]
         .iter()
@@ -194,6 +201,31 @@ pub fn floor() -> usize {
 /// signals 10, 0xb and 0xc).
 static TAKEN: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 
+/// The step without a flag the drive works toward, and the signal it waits
+/// for.
+static WAITING: std::sync::Mutex<Option<(usize, i32)>> = std::sync::Mutex::new(None);
+
+/// An entry of the room answered `signal` (`story_events`): a step without
+/// a flag that waited for it is taken, whoever raised the signal. The
+/// drive's own raise marks it too; a talk, a gate, a door or a screen's
+/// row the drive played raises it from the game's side, and without this
+/// the room came back to the same step for ever (tt27's first recap,
+/// step 193, was asked for seventy times).
+pub fn answered(signal: i32) {
+    if !enabled() {
+        return;
+    }
+    let waiting = *WAITING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((index, want)) = waiting
+        && want == signal
+    {
+        let mut taken = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
+        if !taken.contains(&index) {
+            taken.push(index);
+        }
+    }
+}
+
 /// Sora is in the room of a step that is raised there: the unattended
 /// stick stays centred, so its wandering does not walk him out through
 /// another exit before the step is reached (`hold`).
@@ -221,12 +253,152 @@ pub fn fell() {
 /// again, so the last part's room clock and tries are dropped.
 pub fn part_start() {
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    take(None);
+    WANT.store(-1, std::sync::atomic::Ordering::Relaxed);
+    ROW.store(-1, std::sync::atomic::Ordering::Relaxed);
     HOLD.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Whether the unattended stick is held centred (`HOLD`).
 pub fn hold() -> bool {
     enabled() && HOLD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The reaction command the drive takes with Triangle: its owner
+/// (`reaction_command::TALK`, a gate's) and the tick it stops trying at.
+static TAKE: std::sync::Mutex<Option<(u32, u64)>> = std::sync::Mutex::new(None);
+
+/// The signal the drive's talk is after (its choice row); -1 before the
+/// drive's first talk in the room.
+static WANT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+fn take(owner: Option<(u32, u64)>) {
+    *TAKE.lock().unwrap_or_else(|e| e.into_inner()) = owner;
+}
+
+/// Whether the drive presses Triangle at `tick` on the command `owner`
+/// offers (`reaction_command::tour_press`): the one it stood Sora at for the
+/// step's signal, every 10 ticks.
+/// The answer signal the drive wants from the world screen it opened (a
+/// job board's row, a terminal's), or -1.
+static ROW: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// The row answer the drive wants on the open world screen
+/// (`world_menu_room`'s presses), if any.
+pub fn row() -> Option<i32> {
+    let row = ROW.load(std::sync::atomic::Ordering::Relaxed);
+    (enabled() && row >= 0).then_some(row)
+}
+
+/// The signals that open a row screen one of whose rows answers with
+/// `signal` in this room (the job board's rows follow the area). Several
+/// screens answer with the same numbers; the room holds one of them.
+fn screens_for(area: &AreaRes, signal: i32) -> impl Iterator<Item = i32> + '_ {
+    [0x4f, 0x57, 0x58, 0x46, 0x59, 0x16, 0x62, 0x64]
+        .into_iter()
+        .filter(move |&open| {
+            let Some(visual::world_menu::Kind::Rows(name)) = visual::world_menu::for_signal(open)
+            else {
+                return false;
+            };
+            super::world_menu_room::row_spec(name, Some(area))
+                .is_some_and(|spec| spec.answers().contains(&signal))
+        })
+}
+
+/// Whether a reaction command is still being asked for.
+fn taking(tick: u64) -> bool {
+    TAKE.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some_and(|(_, until)| tick < until)
+}
+
+pub fn takes(owner: u32, tick: u64) -> bool {
+    enabled()
+        && tick.is_multiple_of(10)
+        && TAKE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some_and(|(o, until)| o == owner && tick < until)
+}
+
+/// Whether a field talk's windows page on by themselves, as a player reads
+/// on: once the drive has started a talk in this room.
+pub fn pages() -> bool {
+    enabled() && WANT.load(std::sync::atomic::Ordering::Relaxed) >= 0
+}
+
+/// The choice row the drive decides among `rows` (their signals): the one
+/// that raises the step's signal.
+pub fn choice_row(rows: &[i32]) -> Option<usize> {
+    let want = WANT.load(std::sync::atomic::Ordering::Relaxed);
+    (enabled() && want >= 0)
+        .then(|| rows.iter().position(|&s| s == want))
+        .flatten()
+}
+
+/// What in the room raises `signal` when its reaction command is taken, not
+/// yet tried: a townsperson or a talk point whose script raises it (an op-3
+/// signal or a choice row), or a gate. The try's id, how it is logged, the
+/// command's owner, its place and how far from it Sora stands.
+fn reaction_for(
+    area: &AreaRes,
+    tried: &[u16],
+    signal: i32,
+) -> Option<(u16, &'static str, u32, bevy::math::Vec3, f32)> {
+    use super::reaction_command::{GATE, TALK};
+    use visual::dialogue::Op;
+    let c = &area.current;
+    let raises = |talk: u16| {
+        c.scripts.get(&talk).is_some_and(|ops| {
+            ops.iter().any(|op| match op {
+                Op::Signal(n) => i64::from(*n) == i64::from(signal),
+                Op::Message(id) => c
+                    .lines
+                    .get(id)
+                    .is_some_and(|t| visual::dialogue::message_choices(t).contains(&signal)),
+                _ => false,
+            })
+        })
+    };
+    let fresh = |id: u16| !tried.contains(&id);
+    let person = c.npcs.iter().enumerate().find_map(|(i, n)| {
+        let id = 0x8000 | i as u16;
+        (n.alive && n.talk != 0 && fresh(id) && raises(n.talk))
+            .then_some((id, "talk", TALK, n.position, 40.))
+    });
+    let point = || {
+        c.talk_points.iter().enumerate().find_map(|(k, p)| {
+            let id = 0x9000 | k as u16;
+            (fresh(id) && raises(p.talk)).then(|| {
+                let out = (f32::from(p.shape.radius) * 0.5).clamp(10., 60.);
+                (id, "talk", TALK, p.position, out)
+            })
+        })
+    };
+    let gate = || {
+        c.gates.iter().enumerate().find_map(|(k, g)| {
+            let id = 0xa000 | k as u16;
+            (fresh(id) && g.signal == signal).then(|| {
+                let out = (f32::from(g.shape.radius) * 0.5).clamp(10., 60.);
+                (id, "gate", GATE + k as u32, g.position, out)
+            })
+        })
+    };
+    person.or_else(point).or_else(gate)
+}
+
+/// Stands Sora `out` from `at` on the side he is on, on the floor and
+/// facing it, as a player walks up to it.
+fn stand_at(game: &mut Game, at: bevy::math::Vec3, out: f32) -> [f32; 3] {
+    let sora = bevy::math::Vec3::from_array(game.sora.player.position);
+    let mut away = sora - at;
+    away.y = 0.;
+    let away = away.try_normalize().unwrap_or(bevy::math::Vec3::X);
+    let to = on_floor(game, (at + away * out).to_array());
+    game.sora.player.position = to;
+    game.sora.player.yaw = (-away.x).atan2(-away.z);
+    to
 }
 
 /// The exit point of this room that leads to `hop`'s room.
@@ -243,6 +415,20 @@ fn exit_to(area: &AreaRes, hop: &Hop, tried: &[u16]) -> Option<(u16, [f32; 3], f
             a => (world, a),
         };
         (to == (hop.world, hop.area))
+            .then(|| o.zones.first().map(|z| (o.point.id, z.center, z.rot_y)))
+            .flatten()
+    })
+}
+
+/// The door of this room with point id `point` (a door raises signal 1 with
+/// its point id, FUN_1403ffb40), not yet walked into.
+fn door(area: &AreaRes, tried: &[u16], point: i32) -> Option<(u16, [f32; 3], f32)> {
+    area.current.state.objects.iter().find_map(|o| {
+        (o.point.kind == 1
+            && o.flags & 2 != 0
+            && o.flags & 1 == 0
+            && !tried.contains(&o.point.id)
+            && i32::from(o.point.id) == point)
             .then(|| o.zones.first().map(|z| (o.point.id, z.center, z.rot_y)))
             .flatten()
     })
@@ -319,9 +505,27 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
             ..Drive::default()
         };
         DEFEAT.store(false, std::sync::atomic::Ordering::Relaxed);
+        take(None);
+        WANT.store(-1, std::sync::atomic::Ordering::Relaxed);
+        ROW.store(-1, std::sync::atomic::Ordering::Relaxed);
     }
     if area.pending.is_some() || area.transition.is_some() {
         return;
+    }
+    // A talk the drive asked for runs to its end before the next step (for
+    // a minute at most: a talk that never ends is stood in for). A window
+    // the room opens by itself is not waited for: the unattended run walks
+    // on meanwhile, and a step that needs the room's programs would be
+    // reached by a door instead.
+    if game.talking && WANT.load(std::sync::atomic::Ordering::Relaxed) >= 0 {
+        take(None);
+        let seen = *drive.talk_seen.get_or_insert(tick);
+        if tick < seen + 3600 {
+            drive.since = tick;
+            return;
+        }
+    } else {
+        drive.talk_seen = None;
     }
     let Some(index) = next(walk, area) else {
         HOLD.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -330,6 +534,10 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
     open_chests(game, area, &walk.hops[..index], tick);
     {
         let hop = &walk.hops[index];
+        *WAITING.lock().unwrap_or_else(|e| e.into_inner()) = match hop.reach {
+            Reach::Raised(signal, _) if hop.flag.is_none_or(|f| f < 0) => Some((index, signal)),
+            _ => None,
+        };
         HOLD.store(
             (hop.world, hop.area) == (area.current.world, area.current.area)
                 && matches!(hop.reach, Reach::Raised(..)),
@@ -353,7 +561,12 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         drive.raised = false;
         drive.flagged = false;
         drive.stuck = false;
+        drive.locked = false;
         DEFEAT.store(false, std::sync::atomic::Ordering::Relaxed);
+        take(None);
+        // The wanted row lasts for its step: the screen may still be up
+        // when the step's next period comes.
+        ROW.store(-1, std::sync::atomic::Ordering::Relaxed);
     }
     let job = game
         .mission
@@ -378,7 +591,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         FIRST
     };
     let idle = tick.saturating_sub(drive.since);
-    if idle < first || !(idle - first).is_multiple_of(EVERY) {
+    if idle < first || !(idle - first).is_multiple_of(EVERY) || taking(tick) {
         return;
     }
     let hop = &walk.hops[index];
@@ -390,6 +603,8 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
             "scripted":matches!(how, "warp" | "defeat" | "raise" | "object" | "flag"),"detail":detail}),
         );
     };
+    take(None);
+    WANT.store(-1, std::sync::atomic::Ordering::Relaxed);
     if (hop.world, hop.area) != here {
         if let Some((id, [x, y, z], rot_y)) = exit_to(area, hop, &drive.tried) {
             drive.tried.push(id);
@@ -418,10 +633,63 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 drive.defeated = true;
                 DEFEAT.store(true, std::sync::atomic::Ordering::Relaxed);
                 log(game, "defeat", serde_json::json!({"after_fall":true}));
+            } else if signal == 1
+                && let Some((id, [x, y, z], rot_y)) = door(area, &drive.tried, arg)
+            {
+                // A door's own signal: Sora walks through that door, as he
+                // does to reach another room.
+                drive.tried.push(id);
+                let way = ::area::forward(-rot_y - std::f32::consts::FRAC_PI_2);
+                let to = on_floor(game, [x - way[0] * BACK, -y, -z + way[2] * BACK]);
+                game.sora.player.position = to;
+                game.sora.player.yaw = way[0].atan2(-way[2]);
+                super::area_enemies::walk_in(tick + 90, [way[0], -way[2]]);
+                log(
+                    game,
+                    "exit",
+                    serde_json::json!({"point":id,"to":to,"door":true}),
+                );
             } else if let Some((id, [x, y, z])) = zone(area, &drive.tried, signal) {
                 drive.tried.push(id);
                 game.sora.player.position = on_floor(game, [x, -y, -z]);
                 log(game, "zone", serde_json::json!({"point":id}));
+            } else if let Some((open, (id, how, owner, at, out))) = screens_for(area, signal)
+                .find_map(|open| reaction_for(area, &drive.tried, open).map(|r| (open, r)))
+            {
+                // A world screen's row answers with the signal: the talk or
+                // gate that opens the screen is taken, and the screen's
+                // presses choose the row (`world_menu_room::drive_keys`).
+                drive.tried.push(id);
+                let to = stand_at(game, at, out);
+                take(Some((owner, tick + 2 * EVERY - 20)));
+                WANT.store(open, std::sync::atomic::Ordering::Relaxed);
+                ROW.store(signal, std::sync::atomic::Ordering::Relaxed);
+                log(
+                    game,
+                    how,
+                    serde_json::json!({"try":id,"at":at.to_array(),"to":to,"screen":open}),
+                );
+            } else if let Some((id, how, owner, at, out)) = reaction_for(area, &drive.tried, signal)
+            {
+                // Its reaction command, taken while it is offered until the
+                // next step is due.
+                drive.tried.push(id);
+                let to = stand_at(game, at, out);
+                // (Two periods: a command is refused while Sora is still in
+                // his battle stance, which lasts some seconds after a blow.)
+                take(Some((owner, tick + 2 * EVERY - 20)));
+                WANT.store(signal, std::sync::atomic::Ordering::Relaxed);
+                log(
+                    game,
+                    how,
+                    serde_json::json!({"try":id,"at":at.to_array(),"to":to}),
+                );
+            } else if game.mission.is_some() && !drive.locked {
+                // A player locks on in a fight (Day 1's TT07_MS105 waits
+                // for it: signal 0x9e).
+                drive.locked = true;
+                game.input_queues.lock_queued = true;
+                log(game, "lock", serde_json::Value::Null);
             } else if !drive.defeated {
                 drive.defeated = true;
                 DEFEAT.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -429,7 +697,10 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
             } else if !drive.raised {
                 drive.raised = true;
                 if hop.flag.is_none_or(|f| f < 0) {
-                    TAKEN.lock().unwrap_or_else(|e| e.into_inner()).push(index);
+                    let mut taken = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
+                    if !taken.contains(&index) {
+                        taken.push(index);
+                    }
                 }
                 game.world_signals
                     .mission_signals
@@ -468,6 +739,19 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
             drive.raised = true;
             area.source.progress_mut().set(flag);
             log(game, "object", serde_json::json!({"flag":flag}));
+        }
+        // The room was come into by a door, and the step's event belongs
+        // to programs only a jump asks for: the place is loaded with them.
+        Reach::Arrival(_)
+            if area.current.programs != hop.programs && hop.request != [-1; 3] && !drive.warped =>
+        {
+            drive.warped = true;
+            super::debug_menu::warp_with(area, (hop.world, hop.area, hop.entrance), hop.request);
+            log(
+                game,
+                "warp",
+                serde_json::json!({"entrance":hop.entrance,"programs":hop.request,"here":true}),
+            );
         }
         _ if !drive.stuck => {
             drive.stuck = true;

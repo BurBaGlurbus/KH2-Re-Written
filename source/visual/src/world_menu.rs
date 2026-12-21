@@ -741,7 +741,35 @@ pub struct RowMenu {
     model_alpha: f32,
 }
 
+impl Spec {
+    /// The signals the screen's rows answer with (the alternative row's
+    /// too), for an unattended run that looks for the screen of a signal.
+    pub fn answers(&self) -> Vec<i32> {
+        self.answers
+            .iter()
+            .copied()
+            .chain(self.alt.map(|(_, _, a)| a))
+            .filter(|&a| a != 0)
+            .collect()
+    }
+}
+
 impl RowMenu {
+    /// [Test aid] The press that goes on toward choosing the row that
+    /// answers with `answer` and saying Yes: Up or Down to the row, Decide,
+    /// Left to Yes, Decide. None when no row that can be chosen answers so.
+    pub fn press_toward(&self, answer: i32) -> Option<u64> {
+        if self.page != 0 {
+            let at_yes = self.confirm.as_ref().is_none_or(|(_, c)| *c == 0);
+            return Some(if at_yes { DECIDE } else { LEFT });
+        }
+        let row = self.rows.iter().position(|r| r.3 == answer && !r.2)?;
+        Some(match self.cursor.cmp(&row) {
+            std::cmp::Ordering::Equal => DECIDE,
+            std::cmp::Ordering::Less => DOWN,
+            std::cmp::Ordering::Greater => UP,
+        })
+    }
     /// FUN_14030cbc0: a cup's start can be picked once it was cleared, or
     /// the Hades Paradox Cup's past round 10. (count, step).
     fn selector(&self, k: usize) -> Option<(u32, u32)> {
