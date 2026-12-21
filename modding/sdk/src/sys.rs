@@ -698,4 +698,83 @@ unsafe extern "C" {
     pub safe fn npc_hide(index: i32, on: i32) -> i32;
     /// 1.18
     pub safe fn chest_hide(index: i32, on: i32) -> i32;
+    /// 1.19
+    pub fn language(out: *mut u8, cap: i32) -> i32;
+    /// 1.19
+    pub safe fn volume_get(which: i32) -> i32;
+    /// 1.19
+    pub safe fn sound_playing(voice: i32) -> i32;
+    /// 1.19
+    pub safe fn sound_voice_of(
+        member: i32,
+        kind: i32,
+        line: i32,
+        gain: f32,
+        pitch: f32,
+        pan: f32,
+    ) -> i32;
+    /// 1.19
+    pub fn music_stream(path: *const u8, len: i32, gain: f32, fade: i32, looped: i32) -> i32;
+    /// 1.19
+    pub safe fn screen_fade(rgba: i32, ticks: i32) -> i32;
+    /// 1.19
+    pub safe fn screen_flash(rgba: i32, ticks: i32) -> i32;
+    /// 1.19
+    pub safe fn camera_shake(strength: f32, ticks: i32) -> i32;
+    /// 1.19
+    pub safe fn hud_clip_push(x: f32, y: f32, w: f32, h: f32) -> i32;
+    /// 1.19
+    pub safe fn hud_clip_pop() -> i32;
+    /// 1.19
+    pub safe fn hud_layer(layer: i32) -> i32;
+    /// 1.19
+    pub safe fn hud_screens(mask: i32) -> i32;
+    /// 1.19
+    pub fn hud_part_rect(part: i32, out: *mut f32) -> i32;
+    /// 1.19
+    pub safe fn map_marker(key: i32, x: f32, y: f32, z: f32, rgba: i32) -> i32;
+    /// 1.19
+    pub safe fn map_marker_clear(key: i32) -> i32;
+    /// 1.19
+    pub safe fn model_shadows(on: i32);
+    /// 1.19
+    pub safe fn model_asset_clip_count(id: i32) -> i32;
+    /// 1.19
+    pub safe fn model_asset_clip_ticks(id: i32, clip: i32) -> i32;
+    /// 1.19
+    pub fn model_asset_clip(id: i32, matrix: *const f32, clip: i32, time: f32, flags: i32) -> i32;
+    /// 1.19
+    pub fn effect_file(name: *const u8, len: i32) -> i32;
+    /// 1.19
+    pub fn effect_asset(path: *const u8, len: i32) -> i32;
+    /// 1.19
+    pub fn effect_file_state(file: i32, out: *mut i32) -> i32;
+    /// 1.19
+    pub safe fn effect_element(file: i32, index: i32) -> i32;
+    /// 1.19
+    pub safe fn effect_start(file: i32, element: i32, x: f32, y: f32, z: f32, yaw: f32) -> i32;
+    /// 1.19
+    pub safe fn effect_start_on(file: i32, element: i32, who: i32, id: i32, bone: i32) -> i32;
+    /// 1.19
+    pub safe fn effect_move(handle: i32, x: f32, y: f32, z: f32) -> i32;
+    /// 1.19
+    pub safe fn effect_face(handle: i32, x: f32, y: f32, z: f32) -> i32;
+    /// 1.19
+    pub safe fn effect_scale(handle: i32, x: f32, y: f32, z: f32) -> i32;
+    /// 1.19
+    pub safe fn effect_colour(handle: i32, rgba: i32) -> i32;
+    /// 1.19
+    pub safe fn effect_stop(handle: i32, how: i32) -> i32;
+    /// 1.19
+    pub safe fn effect_alive(handle: i32) -> i32;
+    /// 1.19
+    pub fn video_open(path: *const u8, len: i32, gain: f32) -> i32;
+    /// 1.19
+    pub fn video_open_game(name: *const u8, len: i32, gain: f32) -> i32;
+    /// 1.19
+    pub safe fn video_texture(id: i32) -> i32;
+    /// 1.19
+    pub fn video_state(id: i32, out: *mut i32) -> i32;
+    /// 1.19
+    pub safe fn video_close(id: i32) -> i32;
 }

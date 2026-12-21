@@ -1,8 +1,11 @@
-"""Writes the tour's own assets: a picture, two sounds, a text, a model and a font.
+"""Writes the tour's own assets: a picture, two sounds, a text, two models, a font,
+two languages' text, a music file and a video.
 
     python make_assets.py
 
-Everything is made here from numbers; nothing comes from a game.
+Everything is made here from numbers; nothing comes from a game. The music file
+(Ogg Vorbis) and the video (MP4) are packed by ffmpeg from numbers made here; with
+no ffmpeg on the PATH those two files are left as they are.
 """
 
 import math
@@ -269,7 +272,149 @@ def font() -> bytes:
     return out[:where] + struct.pack(">I", fix) + out[where + 4 :]
 
 
+def flag() -> bytes:
+    """A .glb with a skin and one animation: a red strip 1 m tall on two bones, whose tip sways once a second."""
+    import json
+
+    rows = [0.0, 0.5, 1.0]
+    positions = [(x, y, 0.0) for y in rows for x in (-0.1, 0.1)]
+    normals = [(0.0, 0.0, 1.0)] * 6
+    indices = [0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4]
+    # Bone 0 holds the foot, bone 1 the top, the middle is shared.
+    weights = [(1.0, 0.0, 0.0, 0.0)] * 2 + [(0.5, 0.5, 0.0, 0.0)] * 2 + [(0.0, 1.0, 0.0, 0.0)] * 2
+    binds = [
+        (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1),
+        (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -0.5, 0, 1),
+    ]
+    times = [0.0, 0.5, 1.0]
+    places = [(0.0, 0.5, 0.0), (0.4, 0.5, 0.0), (0.0, 0.5, 0.0)]
+    blocks = [
+        b"".join(struct.pack("<3f", *p) for p in positions),
+        b"".join(struct.pack("<3f", *n) for n in normals),
+        b"".join(struct.pack("<H", i) for i in indices),
+        b"".join(struct.pack("<4H", 0, 1, 0, 0) for _ in positions),
+        b"".join(struct.pack("<4f", *w) for w in weights),
+        b"".join(struct.pack("<16f", *m) for m in binds),
+        b"".join(struct.pack("<f", t) for t in times),
+        b"".join(struct.pack("<3f", *p) for p in places),
+    ]
+    data, views = b"", []
+    for block in blocks:
+        data += b"\x00" * (-len(data) % 4)
+        views.append({"buffer": 0, "byteOffset": len(data), "byteLength": len(block)})
+        data += block
+    data += b"\x00" * (-len(data) % 4)
+    doc = {
+        "asset": {"version": "2.0", "generator": "api-tour make_assets.py"},
+        "scene": 0,
+        "scenes": [{"nodes": [0, 1]}],
+        "nodes": [
+            {"name": "flag", "mesh": 0, "skin": 0},
+            {"name": "base", "children": [2]},
+            {"name": "tip", "translation": [0.0, 0.5, 0.0]},
+        ],
+        "skins": [{"joints": [1, 2], "inverseBindMatrices": 5, "skeleton": 1}],
+        "meshes": [
+            {
+                "name": "flag",
+                "primitives": [
+                    {
+                        "attributes": {"POSITION": 0, "NORMAL": 1, "JOINTS_0": 3, "WEIGHTS_0": 4},
+                        "indices": 2,
+                        "material": 0,
+                    }
+                ],
+            }
+        ],
+        "materials": [{"name": "flag", "doubleSided": True, "pbrMetallicRoughness": {"baseColorFactor": [0.9, 0.2, 0.2, 1.0]}}],
+        "animations": [
+            {
+                "name": "sway",
+                "samplers": [{"input": 6, "output": 7, "interpolation": "LINEAR"}],
+                "channels": [{"sampler": 0, "target": {"node": 2, "path": "translation"}}],
+            }
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 6, "type": "VEC3", "min": [-0.1, 0.0, 0.0], "max": [0.1, 1.0, 0.0]},
+            {"bufferView": 1, "componentType": 5126, "count": 6, "type": "VEC3"},
+            {"bufferView": 2, "componentType": 5123, "count": 12, "type": "SCALAR"},
+            {"bufferView": 3, "componentType": 5123, "count": 6, "type": "VEC4"},
+            {"bufferView": 4, "componentType": 5126, "count": 6, "type": "VEC4"},
+            {"bufferView": 5, "componentType": 5126, "count": 2, "type": "MAT4"},
+            {"bufferView": 6, "componentType": 5126, "count": 3, "type": "SCALAR", "min": [0.0], "max": [1.0]},
+            {"bufferView": 7, "componentType": 5126, "count": 3, "type": "VEC3"},
+        ],
+        "bufferViews": views,
+        "buffers": [{"byteLength": len(data)}],
+    }
+    text = json.dumps(doc, separators=(",", ":")).encode()
+    text += b" " * (-len(text) % 4)
+    body = struct.pack("<II", len(text), 0x4E4F534A) + text + struct.pack("<II", len(data), 0x004E4942) + data
+    return b"glTF" + struct.pack("<II", 2, 12 + len(body)) + body
+
+
+def tones(seconds: float, rate: int, left: float, right: float) -> bytes:
+    """A stereo WAV of one tone a side that fades in and out."""
+    frames = int(seconds * rate)
+    pcm = b""
+    for i in range(frames):
+        edge = min(1.0, i / 2000, (frames - i) / 2000)
+        pcm += struct.pack(
+            "<hh",
+            int(7000 * edge * math.sin(i * left * math.tau / rate)),
+            int(7000 * edge * math.sin(i * right * math.tau / rate)),
+        )
+    fmt = struct.pack("<HHIIHH", 1, 2, rate, rate * 4, 4, 16)
+    body = b"WAVE" + b"fmt " + struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<I", len(pcm)) + pcm
+    return b"RIFF" + struct.pack("<I", len(body)) + body
+
+
+def packed(inputs: list[tuple[list[str], bytes]], options: list[str], ending: str) -> bytes | None:
+    """What ffmpeg makes of `inputs` (each its options and its bytes); None with no ffmpeg."""
+    import shutil
+    import subprocess
+    import tempfile
+
+    if not shutil.which("ffmpeg"):
+        return None
+    with tempfile.TemporaryDirectory() as folder:
+        command = ["ffmpeg", "-v", "error", "-y"]
+        for n, (before, content) in enumerate(inputs):
+            source = Path(folder) / f"in{n}"
+            source.write_bytes(content)
+            command += [*before, "-i", str(source)]
+        out = Path(folder) / f"out{ending}"
+        subprocess.run([*command, *options, "-map_metadata", "-1", "-bitexact", str(out)], check=True)
+        return out.read_bytes()
+
+
+def tune() -> bytes | None:
+    """Two seconds of two tones, 44,100 Hz stereo, as Ogg Vorbis: the tour's streamed music."""
+    return packed([([], tones(2.0, 44100, 262.0, 392.0))], ["-c:a", "libvorbis", "-q:a", "1"], ".ogg")
+
+
+def bars() -> bytes | None:
+    """Two seconds of a bar crossing a 128 x 72 picture with a tone, as MP4 (H.264 and AAC): the tour's video."""
+    width, height, rate, count = 128, 72, 30, 60
+    frames = b""
+    for n in range(count):
+        at = n * width // count
+        row = b"".join(
+            bytes([250, 210, 90]) if at <= x < at + 12 else bytes([20, 40 + x, 120]) for x in range(width)
+        )
+        frames += row * height
+    video = (["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", str(rate)], frames)
+    sound = ([], tones(2.0, 48000, 440.0, 440.0))
+    options = ["-c:v", "libx264", "-profile:v", "main", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "64k"]
+    return packed([video, sound], [*options, "-movflags", "+faststart"], ".mp4")
+
+
 FILES = {
+    "text/us.txt": b"# The tour's own words (host API 1.19).\ntitle = API Tour\nround = Round {n} of {total}\nonly_english = English only\n",
+    "text/fr.txt": "title = Visite de l'API\nround = Manche {n} sur {total}\n".encode(),
+    "models/flag.glb": flag(),
+    "sounds/tune.ogg": tune(),
+    "videos/bars.mp4": bars(),
     "images/ring.png": picture(),
     "sounds/beep.wav": sound(),
     "sounds/hum.wav": hum(),
@@ -278,6 +423,9 @@ FILES = {
     "fonts/dots.ttf": font(),
 }
 for name, content in FILES.items():
+    if content is None:
+        print("no ffmpeg: left as it is:", name)
+        continue
     path = HERE / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content)

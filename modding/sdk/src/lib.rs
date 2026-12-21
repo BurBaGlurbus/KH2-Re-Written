@@ -119,9 +119,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 18;
+pub const API_MINOR: u32 = 19;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.18";
+pub const API: &str = "1.19";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -1738,6 +1738,19 @@ pub mod camera {
     pub fn release() {
         crate::sys::camera_release()
     }
+
+    /// Shakes the game's camera as a heavy hit does (host API 1.19):
+    /// `strength` in the field's units (a strong hit is about 10; 0 to
+    /// 100), dying away over `ticks` (1 to 600). The strongest shake asked
+    /// in a tick is the one started; shakes add up. `Err(Unavailable)`
+    /// while the field does not run. A camera the mod holds
+    /// ([`look_at`], [`set_matrix`]) is not shaken.
+    pub fn shake(strength: f32, ticks: u32) -> Result<(), crate::Error> {
+        match crate::sys::camera_shake(strength, ticks.min(i32::MAX as u32) as i32) {
+            0 => Ok(()),
+            e => Err(crate::Error::of(e as i64)),
+        }
+    }
 }
 
 /// A colour, 0..255 a channel, straight alpha.
@@ -2238,6 +2251,521 @@ pub mod hud {
     pub fn hide(parts: u32) {
         crate::sys::hud_hide(parts as i32)
     }
+
+    fn done(r: i32) -> Result<(), crate::Error> {
+        if r < 0 {
+            Err(crate::Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// A clip rectangle inside the one before it (host API 1.19): what
+    /// this mod draws next is cut to `x, y, width, height` and to every
+    /// rectangle pushed and not yet popped, so a list inside a window
+    /// inside a panel needs no arithmetic. [`clip_pop`] goes back to the
+    /// one before. They nest 16 deep (`Err(Limit)` past that, and past the
+    /// 256 clips of a tick); the stack is empty again at each tick's
+    /// start. Do not mix with [`clip`] and [`clip_clear`] in one tick:
+    /// those set and end one rectangle and know nothing of the stack.
+    pub fn clip_push(x: f32, y: f32, width: f32, height: f32) -> Result<(), crate::Error> {
+        done(crate::sys::hud_clip_push(x, y, width, height))
+    }
+
+    /// Ends the last [`clip_push`]. `Err(Unavailable)` with none pushed.
+    pub fn clip_pop() -> Result<(), crate::Error> {
+        done(crate::sys::hud_clip_pop())
+    }
+
+    /// Where the mod's draws go (host API 1.19), for [`layer`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Layer {
+        /// Over the game's HUD; not drawn while a menu is up. Where every
+        /// tick starts.
+        Over = 0,
+        /// Under the game's HUD (its gauges and command menu draw over
+        /// it), over the scene.
+        Under = 1,
+        /// Over everything, and drawn while a menu is up too (the camp
+        /// menu, a shop, the Game Settings).
+        Top = 2,
+    }
+
+    /// What this mod draws next, to the end of the tick or the next call,
+    /// goes on `layer` (host API 1.19). Within a layer draws keep the
+    /// order they were made in. `Err(Limit)` past 256 changes a tick.
+    pub fn layer(layer: Layer) -> Result<(), crate::Error> {
+        done(crate::sys::hud_layer(layer as i32))
+    }
+
+    /// Screens for [`screens`]: a cutscene played on its own, the ending,
+    /// the Gummi Ship.
+    pub const ON_CUTSCENE: u32 = 1;
+    pub const ON_ENDING: u32 = 2;
+    pub const ON_GUMMI_SHIP: u32 = 4;
+
+    /// Asks for the mod's HUD and sound on screens that show none of the
+    /// mods by themselves (host API 1.19): any of [`ON_CUTSCENE`],
+    /// [`ON_ENDING`] and [`ON_GUMMI_SHIP`], added together; 0 (as it
+    /// starts) for none. Held until changed. The mod's own text and
+    /// textures draw there; the game's font and icons ([`game_text`],
+    /// [`icon`]) are the field's and draw nothing. A cutscene the field
+    /// itself plays is the field: the mod's HUD is there already.
+    pub fn screens(mask: u32) -> Result<(), crate::Error> {
+        done(crate::sys::hud_screens(mask as i32))
+    }
+
+    /// Covers the screen in `color` over `ticks` (host API 1.19; 0 at
+    /// once, up to 600): a fade to black is `fade(Color::BLACK, 30)`, and
+    /// back in `fade(Color::BLACK.with_alpha(0), 30)`. It stays until
+    /// faded to a colour with no alpha. The cover is the mod's own and
+    /// lies under what the mod draws, on [`Layer::Over`]: over the scene
+    /// and the game's HUD, not over a menu, and the game's own fades know
+    /// nothing of it. It works on every screen the mod draws on.
+    pub fn fade(color: Color, ticks: u32) -> Result<(), crate::Error> {
+        done(crate::sys::screen_fade(
+            color.packed() as i32,
+            ticks.min(i32::MAX as u32) as i32,
+        ))
+    }
+
+    /// Flashes the screen `color` and lets it clear over `ticks` (host API
+    /// 1.19): a hit's white flash is `flash(Color::WHITE.with_alpha(160),
+    /// 12)`. It replaces the mod's [`fade`] cover.
+    pub fn flash(color: Color, ticks: u32) -> Result<(), crate::Error> {
+        done(crate::sys::screen_flash(
+            color.packed() as i32,
+            ticks.min(i32::MAX as u32) as i32,
+        ))
+    }
+
+    /// The game's HUD parts [`part_rect`] measures (host API 1.19).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Part {
+        /// Sora's gauges (HP, MP, Drive) with his face.
+        Gauge = 0,
+        CommandMenu = 1,
+        /// The navigation map's square.
+        Map = 2,
+        /// The information bar's line.
+        Info = 3,
+        /// The locked enemy's HP bar.
+        Target = 4,
+        /// The first and the second party member's gauge.
+        Member1 = 5,
+        Member2 = 6,
+    }
+
+    /// Where the game draws one of its HUD parts now, on the mod's canvas
+    /// as `[x, y, width, height]` (host API 1.19), so a mod's own readout
+    /// can sit beside it at any window shape. `Ok(None)` for a part not
+    /// drawn now (hidden, or none: no target, no member);
+    /// `Err(Unavailable)` off the field. It is the bounds of what the part
+    /// drew on the last frame, so it follows the part's slide-in and is a
+    /// frame behind.
+    pub fn part_rect(part: Part) -> Result<Option<[f32; 4]>, crate::Error> {
+        let mut r = [0f32; 4];
+        // SAFETY: four writable floats.
+        match unsafe { crate::sys::hud_part_rect(part as i32, r.as_mut_ptr()) } {
+            1 => Ok(Some(r)),
+            0 => Ok(None),
+            e => Err(crate::Error::of(e as i64)),
+        }
+    }
+
+    /// Puts a mark on the navigation map at a place of the room (host API
+    /// 1.19): a small square of `color` where `at` is on the map's
+    /// picture, kept until [`map_marker_clear`] or the room is left. `key`
+    /// names it: the same key again moves or recolours it. Up to 32 a mod.
+    /// A mark off the map's square is not drawn; rooms with no map draw
+    /// none. `Err(Unavailable)` off the field.
+    pub fn map_marker(key: u32, at: crate::Vec3, color: Color) -> Result<(), crate::Error> {
+        done(crate::sys::map_marker(
+            key as i32,
+            at[0],
+            at[1],
+            at[2],
+            color.packed() as i32,
+        ))
+    }
+
+    /// Takes a mark off the map. `Err(Unavailable)`: no such mark.
+    pub fn map_marker_clear(key: u32) -> Result<(), crate::Error> {
+        done(crate::sys::map_marker_clear(key as i32))
+    }
+}
+
+/// Videos of the mod's own and the game's movies, on a texture the mod
+/// draws like any other (host API 1.19). Permission `hud`.
+///
+/// A video is decoded by the game on a thread of its own and plays at its
+/// own rate from the moment it opens; its sound plays at the Sound Effects
+/// volume times `gain` (0 to 4). Draw [`Video::texture`] with
+/// [`crate::hud::triangles`] wherever it should show: full screen, in a
+/// window, on a panel. Up to 2 a mod.
+///
+/// Files: MP4 with H.264 video (and AAC sound), which is what the game's
+/// own movies are, decoded by Windows; other formats and other systems
+/// give [`State::Failed`]. A file of the mod's may be up to 64 MiB.
+pub mod video {
+    use crate::Error;
+
+    /// A video the mod opened.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Video(i32);
+
+    /// How a video stands.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum State {
+        /// Being opened: nothing to draw yet.
+        Opening,
+        /// Playing: its size in pixels and the milliseconds played.
+        Playing { width: u32, height: u32, ms: u32 },
+        /// Played to its end; its last picture stays on the texture.
+        Ended { width: u32, height: u32 },
+        /// Not a video the game can play here.
+        Failed,
+    }
+
+    fn opened(id: i32) -> Result<Video, Error> {
+        if id > 0 {
+            Ok(Video(id))
+        } else {
+            Err(Error::of(id as i64))
+        }
+    }
+
+    impl Video {
+        /// Opens a video of the mod's `assets/` folder
+        /// (`"videos/intro.mp4"`). It works on every screen.
+        /// `Err(Missing)`: no such file; `Err(Io)`: not an MP4;
+        /// `Err(Limit)`: two are open, or the mod's 64 textures are used.
+        pub fn open(path: &str, gain: f32) -> Result<Video, Error> {
+            // SAFETY: a valid UTF-8 slice.
+            opened(unsafe { crate::sys::video_open(path.as_ptr(), path.len() as i32, gain) })
+        }
+
+        /// Opens one of the game's own movies by its name in the install
+        /// (the file names under the game's movie folder without the
+        /// ending, letters, digits and `_`), read from the player's
+        /// install as the game reads it. Only in the field
+        /// (`Err(Unavailable)` elsewhere). A name the game has no movie
+        /// for gives [`State::Failed`] a moment later.
+        pub fn open_game(name: &str, gain: f32) -> Result<Video, Error> {
+            // SAFETY: a valid UTF-8 slice.
+            opened(unsafe { crate::sys::video_open_game(name.as_ptr(), name.len() as i32, gain) })
+        }
+
+        /// The texture its pictures are put on: draw it as any texture.
+        /// It draws nothing until the first picture. It is the video's:
+        /// [`crate::hud::Texture::update`] on it fails, and it goes with
+        /// [`Video::close`].
+        pub fn texture(self) -> crate::hud::Texture {
+            crate::hud::Texture(crate::sys::video_texture(self.0))
+        }
+
+        pub fn state(self) -> State {
+            let mut v = [0i32; 4];
+            // SAFETY: four writable i32.
+            if unsafe { crate::sys::video_state(self.0, v.as_mut_ptr()) } != 1 {
+                return State::Failed;
+            }
+            let (width, height) = (v[1] as u32, v[2] as u32);
+            match v[0] {
+                0 => State::Opening,
+                1 => State::Playing {
+                    width,
+                    height,
+                    ms: v[3] as u32,
+                },
+                2 => State::Ended { width, height },
+                _ => State::Failed,
+            }
+        }
+
+        /// Ends it and frees its texture.
+        pub fn close(self) {
+            crate::sys::video_close(self.0);
+        }
+    }
+}
+
+/// The player's language, and text of the mod's own in several languages
+/// (host API 1.19). No permission.
+pub mod text {
+    use std::collections::HashMap;
+
+    /// The language the player set for the game's text: `us` (English),
+    /// `fr`, `gr` (German), `it`, `sp` or `jp`; the codes of the game's
+    /// own text folders. None until the game has read its settings (the
+    /// very first ticks).
+    pub fn language() -> Option<String> {
+        let mut buf = [0u8; 8];
+        // SAFETY: a writable buffer of its length.
+        let n = unsafe { crate::sys::language(buf.as_mut_ptr(), buf.len() as i32) };
+        (n > 0).then(|| String::from_utf8_lossy(&buf[..(n as usize).min(buf.len())]).into_owned())
+    }
+
+    /// A mod's text in the player's language: `assets/text/<code>.txt`
+    /// files of `key = value` lines.
+    ///
+    /// ```text
+    /// # assets/text/us.txt
+    /// title = Boss Rush
+    /// round = Round {n} of {total}
+    /// ```
+    ///
+    /// Lines that are empty or start with `#` are skipped; `\n` in a value
+    /// is a line break. [`Text::load`] reads the player's language over
+    /// English (`us`), so a key a translation lacks shows in English, and
+    /// one no file has shows as the key itself.
+    #[derive(Clone, Debug, Default)]
+    pub struct Text {
+        language: String,
+        lines: HashMap<String, String>,
+    }
+
+    fn parse(into: &mut HashMap<String, String>, file: &str) {
+        for line in file.lines() {
+            let line = line.trim_start_matches('\u{feff}').trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some((key, value)) = line.split_once('=') {
+                into.insert(key.trim().to_owned(), value.trim().replace("\\n", "\n"));
+            }
+        }
+    }
+
+    impl Text {
+        /// Reads `assets/text/us.txt` and, over it, the player's
+        /// language's file when the mod has one. Call it again when
+        /// [`language`] changes (the player can change it in the menu).
+        pub fn load() -> Text {
+            Text::load_from("text", &language().unwrap_or_else(|| "us".into()))
+        }
+
+        /// As [`Text::load`], from another folder of `assets/` and for a
+        /// language the mod chooses.
+        pub fn load_from(folder: &str, language: &str) -> Text {
+            let mut lines = HashMap::new();
+            for code in ["us", language] {
+                if let Ok(file) = crate::assets::text(&format!("{folder}/{code}.txt")) {
+                    parse(&mut lines, &file);
+                }
+            }
+            Text {
+                language: language.to_owned(),
+                lines,
+            }
+        }
+
+        /// The language it was loaded for.
+        pub fn language(&self) -> &str {
+            &self.language
+        }
+
+        /// The text of `key`; the key itself when no file has it.
+        pub fn get<'a>(&'a self, key: &'a str) -> &'a str {
+            self.lines.get(key).map_or(key, String::as_str)
+        }
+
+        /// The text of `key` with each `{name}` replaced by its value:
+        /// `t.with("round", &[("n", "2"), ("total", "5")])`.
+        pub fn with(&self, key: &str, values: &[(&str, &str)]) -> String {
+            let mut out = self.get(key).to_owned();
+            for (name, value) in values {
+                out = out.replace(&format!("{{{name}}}"), value);
+            }
+            out
+        }
+    }
+}
+
+/// The game's effect files and a mod's own, played by name (host API
+/// 1.19). Permission `models`.
+///
+/// An effect file holds numbered elements (a spell's burst, its trail, a
+/// hit spark); [`File::elements`] lists the numbers and [`File::start`]
+/// plays one. The game plays them with its own effect code, so they look
+/// as they do in the game. Only in the field.
+pub mod effect {
+    use crate::{Color, Error, Vec3};
+
+    /// An effect file the mod asked for.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct File(i32);
+
+    /// A running effect.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Effect(i32);
+
+    /// Who an effect is started on ([`File::start_on`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum On {
+        Sora,
+        /// A party member by its place in [`crate::party::members`] (0 the
+        /// first).
+        Member(u8),
+        /// An enemy by its id ([`crate::enemies::Enemy::id`]).
+        Enemy(u32),
+    }
+
+    fn done(r: i32) -> Result<(), Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    impl File {
+        /// One of the game's own files by its path in the install, as the
+        /// game names it, capitals and all: a spell's
+        /// (`"magic/FIRE_1.mag"`), an object's effects
+        /// (`"obj/P_EX100.a.us"`, a model's `.mdlx`), an effect file of
+        /// its own (`"event/effect/<name>.pax"`). Read from the player's
+        /// install on a worker thread; [`File::elements`] says when it is
+        /// there. Asking again gives the same file. Up to 16 files a mod.
+        /// Letters, digits, `_ - . /`, at most 64 bytes.
+        /// `Err(Unavailable)` off the field.
+        pub fn game(name: &str) -> Result<File, Error> {
+            // SAFETY: a valid UTF-8 slice.
+            let id = unsafe { crate::sys::effect_file(name.as_ptr(), name.len() as i32) };
+            if id > 0 {
+                Ok(File(id))
+            } else {
+                Err(Error::of(id as i64))
+            }
+        }
+
+        /// An effect file of the mod's `assets/` folder
+        /// (`"effects/burst.pax"`): the game's own effect container, or an
+        /// archive that holds one (as mod makers' tools write them), up to
+        /// 16 MiB. `Err(Missing)`: no such file; `Err(Io)`: not such a
+        /// file; `Err(Unavailable)` off the field.
+        pub fn asset(path: &str) -> Result<File, Error> {
+            // SAFETY: a valid UTF-8 slice.
+            let id = unsafe { crate::sys::effect_asset(path.as_ptr(), path.len() as i32) };
+            if id > 0 {
+                Ok(File(id))
+            } else {
+                Err(Error::of(id as i64))
+            }
+        }
+
+        /// The numbers of its elements, in the file's order: `Ok(None)`
+        /// while it is being read; `Err(Missing)` when it is not an effect
+        /// file the game can read (the log says so).
+        pub fn elements(self) -> Result<Option<Vec<u16>>, Error> {
+            let mut n = 0i32;
+            // SAFETY: one writable i32.
+            match unsafe { crate::sys::effect_file_state(self.0, &mut n) } {
+                1 => Ok(Some(
+                    (0..n)
+                        .map(|i| crate::sys::effect_element(self.0, i))
+                        .filter(|e| *e >= 0)
+                        .map(|e| e as u16)
+                        .collect(),
+                )),
+                0 => Ok(None),
+                e => Err(Error::of(e as i64)),
+            }
+        }
+
+        /// Plays element `element` at a place of the room, facing `yaw`
+        /// (radians about the up axis). Up to 32 running and 16 starts a
+        /// tick a mod. `Err(Unavailable)` while the file is being read or
+        /// the field does not run; `Err(Missing)` for an element the file
+        /// has not.
+        pub fn start(self, element: u16, at: Vec3, yaw: f32) -> Result<Effect, Error> {
+            let h = crate::sys::effect_start(self.0, i32::from(element), at[0], at[1], at[2], yaw);
+            if h > 0 {
+                Ok(Effect(h))
+            } else {
+                Err(Error::of(h as i64))
+            }
+        }
+
+        /// Plays element `element` on a character, following one of its
+        /// bones: `bone` is the bone's number in its model, or None for
+        /// the bone the file gives the element (the game's own choice: a
+        /// hand for a spell's charge, the body for an aura). It ends as
+        /// the game ends an effect bound to an object, and with the
+        /// character. `Err(Missing)`: no such member or enemy in the
+        /// field now.
+        pub fn start_on(self, element: u16, on: On, bone: Option<u16>) -> Result<Effect, Error> {
+            let (who, id) = match on {
+                On::Sora => (0, 0),
+                On::Member(index) => (1, i32::from(index) + 1),
+                On::Enemy(id) => (2, id as i32),
+            };
+            let h = crate::sys::effect_start_on(
+                self.0,
+                i32::from(element),
+                who,
+                id,
+                bone.map_or(-1, i32::from),
+            );
+            if h > 0 {
+                Ok(Effect(h))
+            } else {
+                Err(Error::of(h as i64))
+            }
+        }
+    }
+
+    impl Effect {
+        /// Moves it (one started at a place; one on a bone follows its
+        /// bone). `Err(Missing)` once it has ended, as the rest do.
+        pub fn move_to(self, at: Vec3) -> Result<(), Error> {
+            done(crate::sys::effect_move(self.0, at[0], at[1], at[2]))
+        }
+
+        /// Turns it to face along `direction` (any length but 0).
+        pub fn face(self, direction: Vec3) -> Result<(), Error> {
+            done(crate::sys::effect_face(
+                self.0,
+                direction[0],
+                direction[1],
+                direction[2],
+            ))
+        }
+
+        /// Its size on each axis, 1 as made (0.01 to 100).
+        pub fn scale(self, scale: Vec3) -> Result<(), Error> {
+            done(crate::sys::effect_scale(
+                self.0, scale[0], scale[1], scale[2],
+            ))
+        }
+
+        /// Tints it: each of `color`'s channels scales the effect's own
+        /// (white leaves it as made; alpha fades it).
+        pub fn color(self, color: Color) -> Result<(), Error> {
+            done(crate::sys::effect_colour(self.0, color.packed() as i32))
+        }
+
+        /// Ends it at once.
+        pub fn stop(self) -> Result<(), Error> {
+            done(crate::sys::effect_stop(self.0, 0))
+        }
+
+        /// Fades it out over `ticks` (up to 600) and ends it.
+        pub fn fade_out(self, ticks: u32) -> Result<(), Error> {
+            done(crate::sys::effect_stop(self.0, ticks.min(600) as i32))
+        }
+
+        /// Lets a looping effect play out its end as the game does when a
+        /// spell is over (one that does not loop just plays on).
+        pub fn finish(self) -> Result<(), Error> {
+            done(crate::sys::effect_stop(self.0, -1))
+        }
+
+        /// It still runs. An effect that plays once ends by itself.
+        pub fn alive(self) -> bool {
+            crate::sys::effect_alive(self.0) == 1
+        }
+    }
 }
 
 /// Sounds the mod brings. Permission `sound`. 48 kHz output.
@@ -2477,6 +3005,31 @@ pub mod sound {
         pub fn hold_game(hold: bool, fade: u32) -> Result<(), Error> {
             done(crate::sys::game_music_hold(i32::from(hold), fade as i32))
         }
+
+        /// Plays an Ogg Vorbis file of the mod's `assets/` folder as its
+        /// music without decoding it whole first (host API 1.19): the file
+        /// stays packed and is decoded a quarter second ahead, so a long
+        /// track costs its file's size in memory and not its samples'
+        /// (a 3 minute track about 3 MiB, not 60). In place of what the
+        /// mod played before, faded in over `fade` ticks, at the Music
+        /// volume; `looped` starts it again from the beginning at its end
+        /// (loop points need [`play`]). [`stop`] and [`pause`] work on it
+        /// as on [`play`]'s. Mono or stereo, 8 to 96 kHz, up to 64 MiB.
+        /// It goes on across the field and the screens outside it.
+        /// `Err(Missing)`: no such file; `Err(Io)`: not an Ogg Vorbis file
+        /// (the log says why).
+        pub fn stream(path: &str, gain: f32, fade: u32, looped: bool) -> Result<(), Error> {
+            // SAFETY: a valid UTF-8 slice.
+            done(unsafe {
+                crate::sys::music_stream(
+                    path.as_ptr(),
+                    path.len() as i32,
+                    gain,
+                    fade as i32,
+                    i32::from(looped),
+                )
+            })
+        }
     }
 
     /// The names [`play_game`] takes, in the game's order.
@@ -2505,6 +3058,71 @@ pub mod sound {
     /// Frames waiting to play.
     pub fn stream_queued() -> usize {
         crate::sys::stream_queued().max(0) as usize
+    }
+
+    impl Voice {
+        /// It still sounds (host API 1.19): true from the call that played
+        /// it until the mixer has played it out or it was stopped. A voice
+        /// number is reused after 4096 more of the mod's plays, so ask of
+        /// a recent one. Always false where the mod's sound does not play
+        /// (a screen it has no sound on).
+        pub fn playing(self) -> bool {
+            crate::sys::sound_playing(self.0) == 1
+        }
+    }
+
+    /// Whose battle voice [`voice_of`] plays.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Speaker {
+        Sora,
+        /// A party member by its place in [`crate::party::members`] (0 the
+        /// first): Donald, Goofy or the world's guest.
+        Member(u8),
+    }
+
+    /// Host API 1.19: one of a party member's own battle voice lines, as
+    /// [`voice`] plays Sora's: the same `kind` numbers (the game's voice
+    /// table has a row a kind for each character) and `line` 0 to 4. None
+    /// where the member has no such line, is not in the party or no field
+    /// has loaded its voices.
+    pub fn voice_of(
+        who: Speaker,
+        kind: u8,
+        line: u8,
+        gain: f32,
+        pitch: f32,
+        pan: f32,
+    ) -> Option<Voice> {
+        let member = match who {
+            Speaker::Sora => 0,
+            Speaker::Member(index) => i32::from(index) + 1,
+        };
+        let v =
+            crate::sys::sound_voice_of(member, i32::from(kind), i32::from(line), gain, pitch, pan);
+        (v > 0).then_some(Voice(v))
+    }
+
+    /// The player's volume settings (host API 1.19), each 0 to 10.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Volumes {
+        pub master: u8,
+        pub music: u8,
+        pub effects: u8,
+        pub voices: u8,
+    }
+
+    /// The player's volume settings. The game already plays the mod's
+    /// sounds at them (clips at Sound Effects, music at Music), so this is
+    /// for a mod that shows them or mixes its own stream. None until the
+    /// game has read its settings.
+    pub fn volumes() -> Option<Volumes> {
+        let v: [i32; 4] = std::array::from_fn(|i| crate::sys::volume_get(i as i32));
+        v.iter().all(|x| (0..=10).contains(x)).then(|| Volumes {
+            master: v[0] as u8,
+            music: v[1] as u8,
+            effects: v[2] as u8,
+            voices: v[3] as u8,
+        })
     }
 }
 
@@ -3907,6 +4525,15 @@ pub mod model {
         })
     }
 
+    /// With `true` the models this mod shows cast a shadow on the ground
+    /// as the game's characters do (host API 1.19), until `false`. The
+    /// game's shadow is the model's own shadow model seen from above, so
+    /// only models in the game's format that have one cast it (the game's
+    /// characters do): a `.glb` and a mesh ([`crate::mesh`]) cast none.
+    pub fn shadows(on: bool) {
+        crate::sys::model_shadows(i32::from(on))
+    }
+
     /// One of the mod's own models ([`Asset::load`], host API 1.14).
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Asset(i32);
@@ -3991,6 +4618,45 @@ pub mod model {
                     bones.len() as i32,
                     flags,
                 )
+            })
+        }
+
+        /// The animations a `.glb` holds, each its length in ticks (host
+        /// API 1.19), in the file's order: `Ok(None)` while it is being
+        /// read; an empty list for a file with none (and for the game's
+        /// format, whose motions are [`Asset::play`]'s).
+        pub fn clips(self) -> Result<Option<Vec<u32>>, Error> {
+            if self.bounds()?.is_none() {
+                return Ok(None);
+            }
+            let n = crate::sys::model_asset_clip_count(self.0);
+            if n < 0 {
+                return Err(Error::of(n as i64));
+            }
+            Ok(Some(
+                (0..n)
+                    .map(|i| crate::sys::model_asset_clip_ticks(self.0, i).max(0) as u32)
+                    .collect(),
+            ))
+        }
+
+        /// Draws a `.glb` this tick in one of its own animations (host API
+        /// 1.19): `clip` is its place in [`Asset::clips`], `time` ticks in
+        /// (60 a second); with [`LOOP`] it goes round, else it holds its
+        /// last frame. The file's skin (its armature) is what moves: an
+        /// animation that only moves nodes of a file with no skin draws
+        /// the rest pose, as a clip the file has not and a model with no
+        /// clips do. One of the 4 model draws of a tick.
+        pub fn animate(
+            self,
+            transform: &Mat4,
+            clip: u32,
+            time: f32,
+            flags: i32,
+        ) -> Result<(), Error> {
+            // SAFETY: 16 readable floats.
+            done(unsafe {
+                crate::sys::model_asset_clip(self.0, transform.as_ptr(), clip as i32, time, flags)
             })
         }
 
@@ -5767,8 +6433,8 @@ pub mod prelude {
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, act, assets, attack, cache, camera, control,
-        cutscene, deck, duel, enemies, export_mod, hud, log, mesh, model, names, needs, net, party,
-        player, players, prompt, room, save, save_data, session, settings, sound, spawn, talk,
-        title, world,
+        cutscene, deck, duel, effect, enemies, export_mod, hud, log, mesh, model, names, needs,
+        net, party, player, players, prompt, room, save, save_data, session, settings, sound,
+        spawn, talk, text, title, video, world,
     };
 }

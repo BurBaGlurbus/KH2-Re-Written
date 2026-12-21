@@ -19,8 +19,14 @@
 //! command menu for three seconds, and has Sora cast Fire, use an item,
 //! swing an attack and change into Valor Form and back. F8 hides it.
 //!
-//! Its picture, sounds, text, model and font are its own, in `assets/`,
-//! made by `make_assets.py`.
+//! With 1.19 it plays one of the game's spell effects beside Sora and on
+//! him, shakes the camera, flashes and dims the screen, puts two marks on
+//! the map, plays a two-second video of its own in a corner and its own
+//! music from an Ogg file, and stands a swaying strip (a `.glb` with an
+//! animation) beside him.
+//!
+//! Its picture, sounds, text, models, font, music and video are its own,
+//! in `assets/`, made by `make_assets.py`.
 //!
 //! Example code mod for Kingdom Hearts II Re:Written (Apache-2.0). Terms for every
 //! code mod: docs/modding/MOD-TERMS.md (open source, always free).
@@ -149,6 +155,29 @@ struct Room {
     act: Option<usize>,
 }
 
+/// Host API 1.19: what the tour keeps of its asks.
+#[derive(Default)]
+struct Shows {
+    flag: Option<model::Asset>,
+    clips_read: bool,
+    file: Option<effect::File>,
+    elements: Option<Vec<u16>>,
+    /// The effects started (at a place, on Sora) and the tick they were.
+    effects: Option<(effect::Effect, effect::Effect, u64)>,
+    video: Option<video::Video>,
+    played: bool,
+    game_video: Option<video::Video>,
+    beep: Option<sound::Voice>,
+    layers: bool,
+}
+
+/// When the 1.19 checks begin, in field ticks.
+const SHOW_AT: u64 = 360;
+/// One of the game's spell files and one of its movies, by the names the
+/// game gives them.
+const GAME_EFFECTS: &str = "magic/FIRE_1.mag";
+const GAME_MOVIE: &str = "opn";
+
 /// When the 1.18 checks begin, in field ticks, and the box's key.
 const ROOM_AT: u64 = 150;
 const BOX: u32 = 7;
@@ -215,6 +244,7 @@ struct Tour {
     acts: Acts,
     progress: Progress,
     room: Room,
+    shows: Shows,
 }
 
 /// The tour's prompt's key and its enemy-side sphere's.
@@ -381,6 +411,43 @@ const NAMES: &[&str] = &[
     "room_tint",
     "npc_hide",
     "chest_hide",
+    "language",
+    "text files",
+    "volume_get",
+    "sound_playing",
+    "sound_voice_of",
+    "music_stream",
+    "screen_fade",
+    "screen_flash",
+    "camera_shake",
+    "hud_clip_push",
+    "hud_clip_pop",
+    "hud_layer",
+    "hud_screens",
+    "hud_part_rect",
+    "map_marker",
+    "map_marker_clear",
+    "video_open",
+    "video_open_game",
+    "video_texture",
+    "video_state",
+    "video_close",
+    "model_shadows",
+    "model_asset_clip_count",
+    "model_asset_clip_ticks",
+    "model_asset_clip",
+    "effect_file",
+    "effect_asset",
+    "effect_file_state",
+    "effect_element",
+    "effect_start",
+    "effect_start_on",
+    "effect_move",
+    "effect_face",
+    "effect_scale",
+    "effect_colour",
+    "effect_stop",
+    "effect_alive",
     "solid_box",
     "solid_clear",
     "enemy_act_count",
@@ -441,7 +508,7 @@ impl Tour {
         self.judge("game_version", version != (0, 0, 0), format!("{version:?}"));
 
         let count = assets::count();
-        self.judge("asset_count", count == 6, format!("{count} (6 packed)"));
+        self.judge("asset_count", count == 11, format!("{count} (11 packed)"));
         let names = assets::list();
         let all = [
             "data/hello.txt",
@@ -1977,6 +2044,591 @@ impl Tour {
         }
     }
 
+    /// Host API 1.19, on any screen: the mod's text in two languages, the
+    /// clip stack, the layers, the other screens, and what each function
+    /// says of a file the mod has not or cannot use.
+    fn start_1_19(&mut self) {
+        use kh2mod::Error::{Argument, Io, Limit, Missing, Unavailable};
+        use kh2mod::sys;
+        let french = text::Text::load_from("text", "fr");
+        let english = text::Text::load_from("text", "us");
+        let round = french.with("round", &[("n", "2"), ("total", "5")]);
+        self.judge(
+            "text files",
+            round == "Manche 2 sur 5"
+                && french.get("only_english") == "English only"
+                && english.get("title") == "API Tour"
+                && english.get("nothing") == "nothing",
+            format!(
+                "fr: {round:?}, {:?}; us: {:?}",
+                french.get("only_english"),
+                english.get("title")
+            ),
+        );
+        // Sixteen deep, and no deeper.
+        let pushed: Vec<_> = (0..17)
+            .map(|i| hud::clip_push(i as f32, i as f32, 600., 400.))
+            .collect();
+        self.judge(
+            "hud_clip_push",
+            pushed[..16].iter().all(Result::is_ok) && pushed[16] == Err(Limit),
+            format!("16 deep, the 17th {:?}", pushed[16]),
+        );
+        let popped: Vec<_> = (0..17).map(|_| hud::clip_pop()).collect();
+        self.judge(
+            "hud_clip_pop",
+            popped[..16].iter().all(Result::is_ok) && popped[16] == Err(Unavailable),
+            format!("16 popped, one more {:?}", popped[16]),
+        );
+        let layers = [
+            hud::layer(hud::Layer::Under),
+            hud::layer(hud::Layer::Top),
+            hud::layer(hud::Layer::Over),
+        ];
+        let far = sys::hud_layer(3);
+        self.judge(
+            "hud_layer",
+            layers.iter().all(Result::is_ok) && far == -1,
+            format!("{layers:?}, layer 3 {far}"),
+        );
+        let screens = hud::screens(hud::ON_CUTSCENE | hud::ON_ENDING | hud::ON_GUMMI_SHIP);
+        let far = sys::hud_screens(8);
+        self.judge(
+            "hud_screens",
+            screens.is_ok() && far == -1,
+            format!("{screens:?}, screen 8 {far}"),
+        );
+        let none = music::stream("sounds/none.ogg", 1., 0, false);
+        let other = music::stream("data/hello.txt", 1., 0, false);
+        if none != Err(Missing) || other != Err(Io) {
+            self.judge(
+                "music_stream",
+                false,
+                format!("no file {none:?}, a text file {other:?}"),
+            );
+        }
+        let none = video::Video::open("videos/none.mp4", 1.).err();
+        let other = video::Video::open("data/hello.txt", 1.).err();
+        if none != Some(Missing) || other != Some(Io) {
+            self.judge(
+                "video_open",
+                false,
+                format!("no file {none:?}, a text file {other:?}"),
+            );
+        }
+        let bad = video::Video::open_game("a/b", 1.).err();
+        if bad != Some(Argument) {
+            self.judge("video_open_game", false, format!("the name a/b {bad:?}"));
+        }
+        let flag = model::Asset::load("models/flag.glb");
+        if flag.is_err() {
+            self.judge("model_asset_clip", false, format!("flag.glb {flag:?}"));
+        }
+        self.shows.flag = flag.ok();
+        model::shadows(true);
+        self.note(
+            "model_shadows",
+            Verdict::Seen,
+            "asked: the game's model beside Sora casts its shadow where it has one".into(),
+        );
+    }
+
+    /// Host API 1.19, every tick: the player's language and volumes once
+    /// the game has them, the video in its corner, and a box under the
+    /// game's gauge with a word over everything.
+    fn every_tick_1_19(&mut self) {
+        if !self.done("language")
+            && let Some(code) = text::language()
+        {
+            let known = ["us", "fr", "gr", "it", "sp", "jp"].contains(&code.as_str());
+            self.judge("language", known, code);
+        }
+        if !self.done("volume_get")
+            && let Some(v) = sound::volumes()
+        {
+            let far = kh2mod::sys::volume_get(4);
+            self.judge("volume_get", far == -1, format!("{v:?}, volume 4 {far}"));
+        }
+        let [left, _, right, bottom] = hud::canvas();
+        for (video, corner) in [(self.shows.video, 0.), (self.shows.game_video, 200.)] {
+            let Some(video) = video else { continue };
+            if matches!(
+                video.state(),
+                video::State::Playing { .. } | video::State::Ended { .. }
+            ) {
+                hud::image(
+                    video.texture(),
+                    right - 208. - corner,
+                    bottom - 124.,
+                    192.,
+                    108.,
+                    Color::WHITE,
+                );
+            }
+        }
+        if self.shown
+            && let Ok(Some([x, y, w, h])) = hud::part_rect(hud::Part::Gauge)
+        {
+            let under = hud::layer(hud::Layer::Under);
+            hud::rect(x - 6., y - 6., w + 12., h + 12., Color(40, 90, 200, 110));
+            let top = hud::layer(hud::Layer::Top);
+            hud::text(
+                left + 16.,
+                bottom - 22.,
+                13.,
+                Color::WHITE,
+                "API tour: top layer",
+            );
+            let over = hud::layer(hud::Layer::Over);
+            if !self.shows.layers {
+                self.shows.layers = true;
+                log::info(&format!("tour: layers drawn: {under:?} {top:?} {over:?}"));
+            }
+        }
+    }
+
+    /// Host API 1.19 in the field: one of the game's spell effects beside
+    /// Sora and on him, moved, tinted and stopped; the camera shaken, the
+    /// screen flashed and dimmed; marks on the map; a video and a music
+    /// file of the tour's own; where the game's HUD parts are; whether a
+    /// sound still plays; the strip's animation.
+    fn shows_1_19(&mut self, at: Vec3) {
+        use kh2mod::Error::{Argument, Io, Limit, Missing, Unavailable};
+        use kh2mod::sys;
+        if let Some(flag) = self.shows.flag {
+            // (Turning, so its sway is seen from any side.)
+            let turn = self.field as f32 * 0.02;
+            let place = model::place([at[0] + 150., at[1], at[2] + 150.], turn, 1.);
+            let drawn = flag.animate(&place, 0, self.field as f32, model::LOOP);
+            if self.waiting("model_asset_clip") || drawn.is_err() {
+                let far = flag.animate(&place, 999, 0., 0);
+                self.judge(
+                    "model_asset_clip",
+                    drawn.is_ok() && far == Err(Argument),
+                    format!("{drawn:?}, clip 999 {far:?}"),
+                );
+            }
+            if !self.shows.clips_read {
+                match (flag.clips(), self.gem.map(model::Asset::clips)) {
+                    (Ok(Some(clips)), Some(Ok(Some(gem)))) => {
+                        self.shows.clips_read = true;
+                        self.judge(
+                            "model_asset_clip_count",
+                            clips.len() == 1 && gem.is_empty(),
+                            format!("flag.glb {}, gem.glb {}", clips.len(), gem.len()),
+                        );
+                        self.judge(
+                            "model_asset_clip_ticks",
+                            clips.first() == Some(&60),
+                            format!("{clips:?} (a second: 60)"),
+                        );
+                    }
+                    (Err(e), _) | (_, Some(Err(e))) => {
+                        self.shows.clips_read = true;
+                        self.judge("model_asset_clip_count", false, format!("{e}"));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let Some(tick) = self.field.checked_sub(SHOW_AT) else {
+            return;
+        };
+        if tick == 0 {
+            // Where the game's HUD parts are.
+            let parts = [
+                hud::Part::Gauge,
+                hud::Part::CommandMenu,
+                hud::Part::Map,
+                hud::Part::Info,
+                hud::Part::Target,
+                hud::Part::Member1,
+                hud::Part::Member2,
+            ]
+            .map(hud::part_rect);
+            let [l, t, r, b] = hud::canvas();
+            // (A part sliding in or out may stick out of the canvas.)
+            let inside = |p: &Result<Option<[f32; 4]>, kh2mod::Error>| match p {
+                Ok(Some([x, y, w, h])) => {
+                    *w > 0. && *h > 0. && x + w > l && *x < r && y + h > t && *y < b
+                }
+                Ok(None) => true,
+                Err(_) => false,
+            };
+            let far = {
+                let mut o = [0f32; 4];
+                // SAFETY: four writable floats.
+                unsafe { sys::hud_part_rect(7, o.as_mut_ptr()) }
+            };
+            self.judge(
+                "hud_part_rect",
+                matches!(parts[0], Ok(Some(_))) && parts.iter().all(inside) && far == -1,
+                format!(
+                    "gauge {:.0?}, menu {:.0?}, map {:.0?}, info {:.0?}, target {:.0?}, members {:.0?} {:.0?}; part 7 {far}",
+                    parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], parts[6]
+                ),
+            );
+            // Two marks on the map, and no more than 32.
+            let here = hud::map_marker(1, at, Color::rgb(255, 220, 60));
+            let north = hud::map_marker(2, [at[0], at[1], at[2] + 400.], Color::rgb(255, 60, 60));
+            let more: Vec<_> = (100..131)
+                .map(|k| hud::map_marker(k, at, Color::WHITE))
+                .collect();
+            let cleared = (100..130).all(|k| hud::map_marker_clear(k).is_ok());
+            self.judge(
+                "map_marker",
+                here.is_ok()
+                    && north.is_ok()
+                    && more[..30].iter().all(Result::is_ok)
+                    && more[30] == Err(Limit)
+                    && cleared,
+                format!("{here:?} {north:?}, the 33rd {:?}", more[30]),
+            );
+            let shaken = camera::shake(12., 40);
+            let far = camera::shake(1000., 40);
+            self.judge(
+                "camera_shake",
+                shaken.is_ok() && far == Err(Argument),
+                format!("{shaken:?}, strength 1000 {far:?}"),
+            );
+            let flashed = hud::flash(Color::WHITE.with_alpha(170), 24);
+            let far = hud::flash(Color::WHITE, 601);
+            self.judge(
+                "screen_flash",
+                flashed.is_ok() && far == Err(Argument),
+                format!("{flashed:?}, 601 ticks {far:?}"),
+            );
+            // The game's effect file, and files that are none.
+            let file = effect::File::game(GAME_EFFECTS);
+            let again = effect::File::game(GAME_EFFECTS);
+            let bad = effect::File::game("magic/../x");
+            self.note(
+                "effect_file",
+                if file.is_ok() && file == again && bad == Err(Argument) {
+                    Verdict::Wait
+                } else {
+                    Verdict::Fail
+                },
+                format!("{file:?}, again {again:?}, a path with .. {bad:?}"),
+            );
+            self.shows.file = file.ok();
+            let none = effect::File::asset("effects/none.pax");
+            let other = effect::File::asset("data/hello.txt");
+            self.judge(
+                "effect_asset",
+                none == Err(Missing) && other == Err(Io),
+                format!("no file {none:?}, a text file {other:?}"),
+            );
+            // The tour's video and one of the game's movies; no third.
+            let video = video::Video::open("videos/bars.mp4", 0.4);
+            let game = video::Video::open_game(GAME_MOVIE, 0.);
+            let third = video::Video::open("videos/bars.mp4", 0.4).err();
+            match video {
+                Ok(v) => {
+                    self.shows.video = Some(v);
+                    let texture = v.texture();
+                    self.judge("video_texture", texture.0 > 0, format!("{texture:?}"));
+                    if !self.done("video_open") {
+                        self.note(
+                            "video_open",
+                            if game.is_err() || third == Some(Limit) {
+                                Verdict::Wait
+                            } else {
+                                Verdict::Fail
+                            },
+                            format!("{v:?}, a third {third:?}"),
+                        );
+                    }
+                }
+                Err(e) => self.judge("video_open", false, format!("{e}")),
+            }
+            match game {
+                Ok(v) => self.shows.game_video = Some(v),
+                Err(e) => self.judge("video_open_game", false, format!("{GAME_MOVIE}: {e}")),
+            }
+            // A short sound: it plays now and is over in two seconds.
+            self.shows.beep = self.beep.map(|b| b.play(0.3, 1., 0.));
+            let voices = [
+                sound::voice_of(sound::Speaker::Sora, 8, 0, 0.4, 1., 0.),
+                sound::voice_of(sound::Speaker::Member(0), 8, 0, 0.4, 1., 0.),
+                sound::voice_of(sound::Speaker::Member(1), 8, 0, 0.4, 1., 0.),
+            ];
+            let far = sound::voice_of(sound::Speaker::Member(7), 8, 0, 0.4, 1., 0.);
+            self.note(
+                "sound_voice_of",
+                if far.is_none() {
+                    Verdict::Seen
+                } else {
+                    Verdict::Fail
+                },
+                format!(
+                    "Sora {:?}, members {:?} {:?}, member 8 {far:?}",
+                    voices[0], voices[1], voices[2]
+                ),
+            );
+        }
+        if tick == 1 {
+            let now = self.shows.beep.map(sound::Voice::playing);
+            if now != Some(true) {
+                self.judge(
+                    "sound_playing",
+                    false,
+                    format!("a tick after it was played: {now:?}"),
+                );
+            }
+        }
+        if tick == 120 && !self.done("sound_playing") {
+            let now = self.shows.beep.map(sound::Voice::playing);
+            self.judge(
+                "sound_playing",
+                now == Some(false),
+                format!("true as it played, two seconds on {now:?}"),
+            );
+        }
+        // The effect file once it is read: its elements, and two effects.
+        if let (Some(file), None) = (self.shows.file, &self.shows.elements) {
+            match file.elements() {
+                Ok(Some(elements)) => {
+                    self.judge("effect_file", true, format!("{GAME_EFFECTS} is {file:?}"));
+                    self.judge(
+                        "effect_file_state",
+                        !elements.is_empty(),
+                        format!("{} elements", elements.len()),
+                    );
+                    // (The tour's first effect file: number 1.)
+                    let first = sys::effect_element(1, 0);
+                    let far = sys::effect_element(1, elements.len() as i32);
+                    self.judge(
+                        "effect_element",
+                        elements.first().map(|e| i32::from(*e)) == Some(first) && far == -1,
+                        format!(
+                            "{:?}; past the last {far}",
+                            &elements[..elements.len().min(8)]
+                        ),
+                    );
+                    if let Some(&element) = elements.first() {
+                        let here = file.start(element, [at[0], at[1] + 100., at[2] + 150.], 0.);
+                        let none = (0..=u16::MAX).find(|e| !elements.contains(e));
+                        let missing = none.map(|e| file.start(e, at, 0.));
+                        self.judge(
+                            "effect_start",
+                            here.is_ok() && missing.is_none_or(|m| m == Err(Missing)),
+                            format!("element {element}: {here:?}; one it has not {missing:?}"),
+                        );
+                        let on = file.start_on(element, effect::On::Sora, None);
+                        let nobody = file.start_on(element, effect::On::Enemy(0x0fff_ffff), None);
+                        self.judge(
+                            "effect_start_on",
+                            on.is_ok() && nobody == Err(Missing),
+                            format!("on Sora {on:?}, on no enemy {nobody:?}"),
+                        );
+                        if let (Ok(here), Ok(on)) = (here, on) {
+                            self.shows.effects = Some((here, on, self.field));
+                        }
+                    }
+                    self.shows.elements = Some(elements);
+                }
+                Ok(None) if tick > 300 => {
+                    self.shows.elements = Some(Vec::new());
+                    self.judge(
+                        "effect_file_state",
+                        false,
+                        "still being read after 5 s".into(),
+                    );
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    self.shows.elements = Some(Vec::new());
+                    for name in [
+                        "effect_file",
+                        "effect_file_state",
+                        "effect_element",
+                        "effect_start",
+                        "effect_start_on",
+                        "effect_move",
+                        "effect_face",
+                        "effect_scale",
+                        "effect_colour",
+                        "effect_stop",
+                        "effect_alive",
+                    ] {
+                        self.note(
+                            name,
+                            Verdict::Seen,
+                            format!("this game has no {GAME_EFFECTS}: {e}"),
+                        );
+                    }
+                }
+            }
+        }
+        if let Some((here, on, since)) = self.shows.effects {
+            match self.field - since {
+                2 => {
+                    let alive = (here.alive(), on.alive());
+                    if alive != (true, true) {
+                        self.judge("effect_alive", false, format!("two ticks in: {alive:?}"));
+                    }
+                    let moved = here.move_to([at[0] + 100., at[1] + 100., at[2] + 150.]);
+                    let faced = here.face([1., 0., 0.]);
+                    let scaled = here.scale([1.5; 3]);
+                    let tinted = here.color(Color(120, 160, 255, 255));
+                    let none = [
+                        sys::effect_move(0, 0., 0., 0.),
+                        sys::effect_face(0, 1., 0., 0.),
+                        sys::effect_scale(0, 1., 1., 1.),
+                        sys::effect_colour(0, -1),
+                    ];
+                    self.judge(
+                        "effect_move",
+                        moved.is_ok() && none[0] == -4,
+                        format!("{moved:?}, no effect {}", none[0]),
+                    );
+                    let flat = here.face([0.; 3]);
+                    self.judge(
+                        "effect_face",
+                        faced.is_ok() && none[1] == -4 && flat == Err(Argument),
+                        format!("{faced:?}, no effect {}, no direction {flat:?}", none[1]),
+                    );
+                    let huge = here.scale([1000.; 3]);
+                    self.judge(
+                        "effect_scale",
+                        scaled.is_ok() && none[2] == -4 && huge == Err(Argument),
+                        format!("{scaled:?}, no effect {}, 1000 times {huge:?}", none[2]),
+                    );
+                    self.judge(
+                        "effect_colour",
+                        tinted.is_ok() && none[3] == -4,
+                        format!("{tinted:?}, no effect {}", none[3]),
+                    );
+                }
+                // (One on Sora ends with his next motion, as the game's own
+                // do: it is stopped while it surely runs.)
+                10 => {
+                    let stopped = on.stop();
+                    let none = sys::effect_stop(0, 0);
+                    self.note(
+                        "effect_stop",
+                        if stopped.is_ok() && none == -4 {
+                            Verdict::Wait
+                        } else {
+                            Verdict::Fail
+                        },
+                        format!("on Sora {stopped:?}, no effect {none}"),
+                    );
+                }
+                50 => {
+                    let faded = here.fade_out(20);
+                    let far = sys::effect_stop(1, 601);
+                    self.judge(
+                        "effect_stop",
+                        faded.is_ok() && far == -1,
+                        format!("stopped on Sora, faded out {faded:?}, over 601 ticks {far}"),
+                    );
+                }
+                110 if !self.done("effect_alive") => {
+                    let alive = (here.alive(), on.alive());
+                    self.judge(
+                        "effect_alive",
+                        alive == (false, false),
+                        format!("true as they ran; a second after their end {alive:?}"),
+                    );
+                }
+                _ => {}
+            }
+        }
+        // The video: it plays at its size and comes to its end.
+        if let Some(v) = self.shows.video {
+            let state = v.state();
+            match state {
+                video::State::Playing { width, height, .. } if !self.shows.played => {
+                    self.shows.played = true;
+                    self.judge("video_open", true, format!("{v:?} plays"));
+                    self.note(
+                        "video_state",
+                        if (width, height) == (128, 72) {
+                            Verdict::Wait
+                        } else {
+                            Verdict::Fail
+                        },
+                        format!("{state:?}"),
+                    );
+                }
+                video::State::Ended { .. } | video::State::Failed => {
+                    let ended = matches!(state, video::State::Ended { .. });
+                    self.judge("video_open", ended, format!("{state:?}"));
+                    self.judge(
+                        "video_state",
+                        ended && self.shows.played,
+                        format!("128 x 72 as it played, then {state:?}"),
+                    );
+                    v.close();
+                    let after = v.state();
+                    let texture = v.texture();
+                    self.judge(
+                        "video_close",
+                        after == video::State::Failed && texture.0 < 0,
+                        format!("after it: {after:?}, {texture:?}"),
+                    );
+                    self.shows.video = None;
+                }
+                _ if tick > 600 => {
+                    self.judge("video_state", false, format!("ten seconds on: {state:?}"));
+                    v.close();
+                    self.shows.video = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some(v) = self.shows.game_video {
+            let state = v.state();
+            if state != video::State::Opening && self.waiting("video_open_game") {
+                self.note(
+                    "video_open_game",
+                    Verdict::Seen,
+                    format!("{GAME_MOVIE}: {state:?}"),
+                );
+            }
+            // (Two seconds of it in its corner.)
+            if state == video::State::Failed || tick > 240 {
+                v.close();
+                self.shows.game_video = None;
+            }
+        }
+        match tick {
+            // (After the tour's other music has stopped, at 480.)
+            140 if !self.done("music_stream") => {
+                let played = music::stream("sounds/tune.ogg", 0.6, 10, false);
+                self.judge(
+                    "music_stream",
+                    played.is_ok(),
+                    format!("tune.ogg {played:?}"),
+                );
+            }
+            200 => {
+                let dimmed = hud::fade(Color::BLACK.with_alpha(150), 20);
+                let far = hud::fade(Color::BLACK, 601);
+                self.judge(
+                    "screen_fade",
+                    dimmed.is_ok() && far == Err(Argument),
+                    format!("{dimmed:?}, 601 ticks {far:?}"),
+                );
+            }
+            250 => {
+                let _ = hud::fade(Color::BLACK.with_alpha(0), 20);
+            }
+            300 => {
+                let cleared = [hud::map_marker_clear(1), hud::map_marker_clear(2)];
+                let none = hud::map_marker_clear(1);
+                self.judge(
+                    "map_marker_clear",
+                    cleared.iter().all(Result::is_ok) && none == Err(Unavailable),
+                    format!("{cleared:?}, again {none:?}"),
+                );
+            }
+            _ => {}
+        }
+    }
+
     /// The events host API 1.17 added.
     /// Host API 1.18: the room's exits read and one shut, its fog, tint
     /// and lights changed and put back, a person and a chest hidden, a
@@ -3178,14 +3830,17 @@ impl Mod for Tour {
             acts: Acts::default(),
             progress: Progress::default(),
             room: Room::default(),
+            shows: Shows::default(),
         };
         tour.at_start();
+        tour.start_1_19();
         Ok(tour)
     }
 
     fn tick(&mut self) {
         self.hear();
         self.every_tick();
+        self.every_tick_1_19();
         let now = Field::now();
         if now.event() {
             self.note(
@@ -3231,6 +3886,9 @@ impl Mod for Tour {
             }
             if (ROOM_AT..=ROOM_AT + 200).contains(&self.field) {
                 self.room_1_18(at);
+            }
+            if self.field >= 30 {
+                self.shows_1_19(at);
             }
             if self.field > 40 && !self.enemy_done {
                 self.with_enemy(at);
@@ -3292,8 +3950,9 @@ impl Mod for Tour {
         if self.toggle.pressed() {
             self.shown = !self.shown;
         }
-        // (Out of the way for two seconds, so its models can be seen.)
-        if self.shown && !(280..400).contains(&self.field) {
+        // (Out of the way for four seconds, so its models, effects, marks
+        // and video can be seen.)
+        if self.shown && !(280..520).contains(&self.field) {
             self.draw();
         }
     }

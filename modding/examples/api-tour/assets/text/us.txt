@@ -1,0 +1,4 @@
+# The tour's own words (host API 1.19).
+title = API Tour
+round = Round {n} of {total}
+only_english = English only

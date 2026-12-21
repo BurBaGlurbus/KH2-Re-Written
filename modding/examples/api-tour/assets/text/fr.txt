@@ -1,0 +1,2 @@
+title = Visite de l'API
+round = Manche {n} sur {total}
