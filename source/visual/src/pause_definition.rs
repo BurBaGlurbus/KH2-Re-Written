@@ -124,6 +124,21 @@ impl Menu {
         self.cursor
     }
 
+    /// The listed rows' results, top to bottom.
+    pub fn results(&self) -> &[u16] {
+        &self.results
+    }
+
+    /// [Test aid] The keys of an unattended run that wants `row`: Up or
+    /// Down toward it, Decide on it.
+    pub fn press_toward(&self, row: usize) -> u64 {
+        match self.cursor.cmp(&row) {
+            std::cmp::Ordering::Less => DOWN,
+            std::cmp::Ordering::Greater => UP,
+            std::cmp::Ordering::Equal => DECIDE,
+        }
+    }
+
     /// A row's text changes in place (another menu's value that Left and
     /// Right step; the game-over list never changes its own).
     pub fn set_text(&mut self, i: usize, text: Vec<u8>) {

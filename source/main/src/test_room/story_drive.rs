@@ -205,6 +205,13 @@ static TAKEN: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 /// for.
 static WAITING: std::sync::Mutex<Option<(usize, i32)>> = std::sync::Mutex::new(None);
 
+/// The signal the drive's step without a flag waits for (the mission end
+/// list's row, `mission_choice`).
+pub fn waits_for() -> Option<i32> {
+    let waiting = *WAITING.lock().unwrap_or_else(|e| e.into_inner());
+    waiting.filter(|_| enabled()).map(|(_, signal)| signal)
+}
+
 /// An entry of the room answered `signal` (`story_events`): a step without
 /// a flag that waited for it is taken, whoever raised the signal. The
 /// drive's own raise marks it too; a talk, a gate, a door or a screen's

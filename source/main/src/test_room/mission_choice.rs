@@ -191,6 +191,23 @@ pub fn tick(
     // unattended press is both.
     let (pressed, repeat) = match (game.unattended.autoplay.is_some(), autoplay_choice(tick)) {
         (true, Some(p)) => (p, p),
+        // [Test aid] The story drive takes the row whose signal its step
+        // waits for (a Struggle match's "again" is a step of the walk, its
+        // leaving the next), and the leaving row when no row is waited for.
+        // Without it the list stayed up until the room's run ended.
+        (true, None) if super::story_drive::enabled() && tick.is_multiple_of(10) => {
+            let results = open.menu.results();
+            let wanted = super::story_drive::waits_for();
+            let row = results
+                .iter()
+                .position(|&r| wanted.is_some() && result_signal(r) == wanted)
+                .or_else(|| results.iter().position(|&r| r == 4))
+                .unwrap_or(0);
+            let p = open.menu.press_toward(row);
+            game.event(serde_json::json!({"event":"story_drive_choice","tick":tick,
+                "wanted":wanted,"row":row,"results":results,"press":p}));
+            (p, p)
+        }
         _ => camp
             .as_ref()
             .map_or((0, 0), |c| (c.pad.pressed, c.pad.repeat)),
