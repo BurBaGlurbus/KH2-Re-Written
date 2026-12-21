@@ -2,19 +2,20 @@
   "name": "API Tour",
   "author": "KH2 Re:Written examples",
   "version": "1.0",
-  "description": "Calls every function host API 1.13 and 1.14 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. F8 hides it.",
+  "description": "Calls every function host API 1.13, 1.14 and 1.15 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. F8 hides it.",
   "code": "mod.wasm",
-  "api": "1.14",
+  "api": "1.15",
   "license": "Apache-2.0",
   "source": "modding/examples/api-tour in the Kingdom Hearts II Re:Written repository",
-  "permissions": ["input", "player", "hud", "sound", "enemies", "spawn", "save", "settings", "models", "party", "world", "players"],
+  "permissions": ["input", "player", "control", "hud", "sound", "enemies", "spawn", "save", "settings", "models", "party", "world", "players", "attack", "cache", "session"],
   "settings": [
     {
       "id": "tour",
       "title": "API Tour",
       "help": "The tour sets Number itself to check settings_set.",
       "options": [
-        { "id": "number", "title": "Number", "kind": "number", "min": -5, "max": 5, "step": 1, "default": 0 }
+        { "id": "number", "title": "Number", "kind": "number", "min": -5, "max": 5, "step": 1, "default": 0 },
+        { "id": "scene", "title": "Cutscene", "help": "Above 0: the tour plays that event of the room once, twelve seconds in, and the room comes back after it.", "kind": "number", "min": 0, "max": 999, "step": 1, "default": 0 }
       ]
     }
   ]

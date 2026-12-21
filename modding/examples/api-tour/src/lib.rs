@@ -1,13 +1,18 @@
-//! API tour: calls every function host API 1.13 and 1.14 added and listens
-//! for every event that came with them, and says what each gave, one line a
-//! function, on the
+//! API tour: calls every function host API 1.13, 1.14 and 1.15 added and
+//! listens for every event that came with them, and says what each gave,
+//! one line a function, on the
 //! HUD and in the game's log (`tour: <function>: PASS | FAIL | SEEN | WAIT`).
 //! It is a check of the game, for mod makers and for the game's own tests.
 //!
 //! What it changes while it runs: one enemy's HP (down by one) and place
 //! (a little to the side), one enemy brought in and taken out again, the
 //! Drive gauge (one part of a bar more), and its own setting; for a few
-//! seconds the field's music is held and the tour's own plays. F8 hides it.
+//! seconds the field's music is held and the tour's own plays. With 1.15
+//! it opens two talk windows, puts a line on the information bar and one
+//! among the "Obtained" lines, places a Triangle prompt beside Sora and
+//! strikes him once as an enemy would; the bytes it keeps with the save
+//! are put back as they were. With its setting "Cutscene" above 0 it
+//! plays that event of the room once. F8 hides it.
 //!
 //! Its picture, sounds, text, model and font are its own, in `assets/`,
 //! made by `make_assets.py`.
@@ -46,16 +51,43 @@ struct Line {
 
 /// A change asked for, looked at again a few ticks later.
 enum Later {
-    EnemyHp { id: u32, want: i32 },
-    EnemyAt { id: u32, want: Vec3 },
-    Brought { since: u64 },
-    Gone { id: u32 },
-    Setting { want: i32, back: i32 },
-    Drive { want: (u8, u8) },
-    Magic { want: u8, back: u8 },
-    MemberHp { character: u8, want: i32 },
-    Prizes { before: usize },
-    Stop { voice: kh2mod::sound::Voice },
+    EnemyHp {
+        id: u32,
+        want: i32,
+    },
+    EnemyAt {
+        id: u32,
+        want: Vec3,
+    },
+    Brought {
+        since: u64,
+    },
+    Gone {
+        id: u32,
+    },
+    Setting {
+        want: i32,
+        back: i32,
+    },
+    Drive {
+        want: (u8, u8),
+    },
+    Magic {
+        want: u8,
+        back: u8,
+    },
+    MemberHp {
+        character: u8,
+        want: i32,
+    },
+    Prizes {
+        before: usize,
+    },
+    Stop {
+        voice: kh2mod::sound::Voice,
+    },
+    /// Host API 1.15: the tour closes its own talk window.
+    CloseTalk,
 }
 
 struct Tour {
@@ -74,7 +106,23 @@ struct Tour {
     spawn_asked: bool,
     typed: String,
     summary_at: u64,
+    /// Host API 1.15: the talk windows, the bar's line and the cutscene
+    /// asked for, by the numbers the game gave them.
+    choice: Option<u32>,
+    window: Option<u32>,
+    line: Option<u32>,
+    refused: [Option<u32>; 2],
+    scene: Option<u32>,
+    scene_asked: bool,
+    /// Sora was struck by the tour's own enemy-side sphere.
+    struck: bool,
+    /// The tour's prompt stands (until it is taken, or the tour is over).
+    prompt: bool,
 }
+
+/// The tour's prompt's key and its enemy-side sphere's.
+const PROMPT: u32 = 7;
+const CLAW: u32 = 9;
 
 const NAMES: &[&str] = &[
     "api_minor",
@@ -148,6 +196,25 @@ const NAMES: &[&str] = &[
     "event 23 save made",
     "event 24 talk started",
     "event 25 menu",
+    "save_data_size",
+    "save_data_write",
+    "save_data_read",
+    "info_show",
+    "info_show (obtained)",
+    "prompt_set",
+    "prompt_clear",
+    "talk_choice",
+    "talk_show",
+    "talk_close",
+    "enemy_attack_sphere",
+    "cutscene_play",
+    "cutscene_play_made",
+    "event 26 talk closed",
+    "event 27 info closed",
+    "event 28 prompt taken",
+    "event 29 save loaded",
+    "event 30 new game",
+    "event 31 cutscene",
 ];
 
 impl Tour {
@@ -613,6 +680,318 @@ impl Tour {
         );
     }
 
+    /// Host API 1.15, once the field has run a second: the mod's own bytes
+    /// in the save, a line on the information bar and one among the
+    /// "Obtained" lines, a Triangle prompt beside Sora, and two cutscenes
+    /// the game has not got, which it must refuse.
+    fn start_1_15(&mut self, at: Vec3) {
+        // The bytes kept with the save: written, read back, put back.
+        let before = save_data::read();
+        let wrote = save_data::write(&[1, 2, 3, 4, 5]);
+        let (size, now) = (save_data::size(), save_data::read());
+        let big = save_data::write(&vec![0; save_data::LIMIT + 1]);
+        self.judge(
+            "save_data_write",
+            wrote.is_ok() && big == Err(kh2mod::Error::Limit),
+            format!("5 bytes {wrote:?}, one past the limit {big:?}"),
+        );
+        self.judge("save_data_size", size == 5, format!("{size} (5 written)"));
+        self.judge(
+            "save_data_read",
+            now == [1, 2, 3, 4, 5],
+            format!("{now:?}; {} bytes were there before", before.len()),
+        );
+        let _ = save_data::write(&before);
+
+        // A line on the bar; `InfoClosed` passes it when it has gone.
+        let empty = hud::info_bar("");
+        match hud::info_bar("API tour: a line on the information bar") {
+            Ok(line) if empty == Err(kh2mod::Error::Argument) => {
+                self.line = Some(line);
+                self.note("info_show", Verdict::Seen, format!("line {line} asked for"));
+            }
+            Err(kh2mod::Error::Unavailable) => self.note(
+                "info_show",
+                Verdict::Seen,
+                "this room has no information bar".into(),
+            ),
+            r => self.judge("info_show", false, format!("{r:?}, no text {empty:?}")),
+        }
+        let obtained = hud::obtained(0, "API tour");
+        match obtained {
+            Err(kh2mod::Error::Unavailable) => self.note(
+                "info_show (obtained)",
+                Verdict::Seen,
+                "this room has no HUD for it".into(),
+            ),
+            r => self.judge("info_show (obtained)", r.is_ok(), format!("{r:?}")),
+        }
+
+        // A prompt on Sora, and one more set and taken away again.
+        let on_sora = [at[0], at[1] + 80., at[2]];
+        let set = prompt::set(PROMPT, "API tour", on_sora, 250.);
+        let none = prompt::set(PROMPT + 1, "", on_sora, 250.);
+        match set {
+            Err(kh2mod::Error::Unavailable) => self.note(
+                "prompt_set",
+                Verdict::Seen,
+                "this room has no reaction commands".into(),
+            ),
+            r => {
+                self.prompt = r.is_ok();
+                self.judge(
+                    "prompt_set",
+                    r.is_ok() && none == Err(kh2mod::Error::Argument),
+                    format!("{r:?}, no label {none:?}"),
+                );
+            }
+        }
+        if self.prompt {
+            let other = prompt::set(PROMPT + 1, "Other", on_sora, 100.);
+            let (gone, again) = (prompt::clear(PROMPT + 1), prompt::clear(PROMPT + 1));
+            self.judge(
+                "prompt_clear",
+                other.is_ok() && gone && !again,
+                format!("set {other:?}, cleared {gone}, cleared again {again}"),
+            );
+        } else {
+            self.note("prompt_clear", Verdict::Seen, "no prompt to clear".into());
+        }
+
+        // Two scenes the game has not got: each must come back refused.
+        let (world, area) = world::area().unwrap_or((2, 0));
+        let bad = cutscene::play(world, area, "none");
+        let long = cutscene::play(world, area, "12345");
+        let made = cutscene::play_made("no_such_scene");
+        let odd = cutscene::play_made("../odd");
+        match bad {
+            Ok(ask) => self.refused[0] = Some(ask),
+            Err(kh2mod::Error::Unavailable) => self.note(
+                "cutscene_play",
+                Verdict::Seen,
+                "this run cannot leave the room for a cutscene".into(),
+            ),
+            Err(e) => self.judge("cutscene_play", false, format!("{e}")),
+        }
+        if long != Err(kh2mod::Error::Argument) {
+            self.judge("cutscene_play", false, format!("a name of five: {long:?}"));
+        }
+        // (One ask a tick: the second waits for `later_1_15`.)
+        let second = matches!(made, Err(kh2mod::Error::Limit)) || made.is_ok();
+        if let Ok(ask) = made {
+            self.refused[1] = Some(ask);
+        }
+        if odd != Err(kh2mod::Error::Argument) || !(second || bad.is_err()) {
+            self.judge(
+                "cutscene_play_made",
+                false,
+                format!("{made:?}, a name with dots {odd:?}"),
+            );
+        }
+    }
+
+    /// Host API 1.15 as the field goes on: the windows, the sphere that
+    /// strikes Sora, the made scene asked for again and the room's own
+    /// cutscene, when the tour's setting names one.
+    fn later_1_15(&mut self, at: Vec3) {
+        let tick = self.field;
+        if tick == 62 && self.refused[1].is_none() && self.waiting("cutscene_play_made") {
+            match cutscene::play_made("no_such_scene") {
+                Ok(ask) => self.refused[1] = Some(ask),
+                Err(kh2mod::Error::Unavailable) => self.note(
+                    "cutscene_play_made",
+                    Verdict::Seen,
+                    "this run cannot leave the room for a cutscene".into(),
+                ),
+                Err(e) => self.judge("cutscene_play_made", false, format!("{e}")),
+            }
+        }
+        // A window with two rows; a second one is refused while it is up.
+        if tick == 120 {
+            match talk::choice("API tour:\nis the talk window up?", &["Yes", "No"]) {
+                Ok(window) => {
+                    let second = talk::show("A second window");
+                    self.choice = Some(window);
+                    if second == Err(kh2mod::Error::Limit) {
+                        self.note("talk_choice", Verdict::Seen, format!("window {window} up"));
+                    } else {
+                        self.judge("talk_choice", false, format!("a second window: {second:?}"));
+                    }
+                }
+                Err(kh2mod::Error::Unavailable) => {
+                    for name in ["talk_choice", "talk_show", "talk_close"] {
+                        self.note(name, Verdict::Seen, "this room has no talk window".into());
+                    }
+                }
+                Err(e) => self.judge("talk_choice", false, format!("{e}")),
+            }
+        }
+        // The sphere on Sora for two seconds, until it has struck him.
+        if (500..620).contains(&tick) && !self.struck {
+            let r = attack::enemy_sphere(
+                CLAW,
+                attack::ENEMY_DEFAULT,
+                [at[0], at[1] + 60., at[2]],
+                60.,
+                1,
+            );
+            match r {
+                Ok(()) => {}
+                Err(kh2mod::Error::Unavailable) => self.note(
+                    "enemy_attack_sphere",
+                    Verdict::Seen,
+                    "this room has no battle".into(),
+                ),
+                Err(e) => self.judge("enemy_attack_sphere", false, format!("{e}")),
+            }
+        }
+        if tick == 620 && !self.struck && self.waiting("enemy_attack_sphere") {
+            self.judge(
+                "enemy_attack_sphere",
+                false,
+                "two seconds on Sora and no hit of the mod's reached him".into(),
+            );
+        }
+        // The prompt keeps a step ahead of Sora until it is taken (or the
+        // tour's twelve seconds are over), so Triangle can take it.
+        if self.prompt {
+            if tick >= 700 {
+                self.prompt = !prompt::clear(PROMPT);
+            } else {
+                let yaw = player::yaw();
+                let ahead = [
+                    at[0] + yaw.sin() * 60.,
+                    at[1] + 80.,
+                    at[2] + yaw.cos() * 60.,
+                ];
+                let _ = prompt::set(PROMPT, "API tour", ahead, 250.);
+            }
+        }
+        // The room's own cutscene, once, when the setting names one.
+        let event = settings::value("tour.scene").unwrap_or(0);
+        if tick >= 720 && event > 0 && !self.scene_asked {
+            self.scene_asked = true;
+            if let Some((world, area)) = world::area() {
+                let r = cutscene::play(world, area, &event.to_string());
+                self.scene = r.ok();
+                log::info(&format!(
+                    "tour: cutscene {event} of this room asked for: {r:?}"
+                ));
+            }
+        }
+    }
+
+    /// What 1.15's events say of the tour's own asks.
+    fn hear_1_15(&mut self, e: &Event) {
+        use kh2mod::events::{Answer, SceneState, Who};
+        match *e {
+            Event::TalkClosed { window, answer } => {
+                self.note(
+                    "event 26 talk closed",
+                    Verdict::Seen,
+                    format!("window {window}: {answer:?}"),
+                );
+                if self.choice == Some(window) {
+                    self.choice = None;
+                    self.judge(
+                        "talk_choice",
+                        matches!(answer, Answer::Row(0 | 1)),
+                        format!("window {window}: {answer:?}"),
+                    );
+                    // Then a plain window, closed by the tour itself.
+                    match talk::show("API tour: this window closes itself.") {
+                        Ok(w) => {
+                            self.window = Some(w);
+                            self.later.push((self.field + 20, Later::CloseTalk));
+                            self.judge("talk_show", true, format!("window {w} up"));
+                        }
+                        Err(e) => self.judge("talk_show", false, format!("{e}")),
+                    }
+                } else if self.window == Some(window) {
+                    self.window = None;
+                    self.judge(
+                        "talk_close",
+                        answer == Answer::Dropped,
+                        format!("window {window}: {answer:?}"),
+                    );
+                }
+            }
+            Event::InfoClosed { line, replaced } => {
+                self.note(
+                    "event 27 info closed",
+                    Verdict::Seen,
+                    format!("line {line}, replaced {replaced}"),
+                );
+                if self.line == Some(line) {
+                    self.judge("info_show", true, format!("line {line} shown and gone"));
+                }
+            }
+            Event::PromptTaken { key } => {
+                self.note("event 28 prompt taken", Verdict::Seen, format!("key {key}"));
+                if key == PROMPT {
+                    self.prompt = !prompt::clear(PROMPT);
+                }
+            }
+            Event::SaveLoaded => self.note(
+                "event 29 save loaded",
+                Verdict::Seen,
+                format!("{} bytes of the tour's in it", save_data::size()),
+            ),
+            Event::NewGame => self.note(
+                "event 30 new game",
+                Verdict::Seen,
+                format!("{} bytes of the tour's", save_data::size()),
+            ),
+            Event::Cutscene { state, ask, scene } => {
+                self.note(
+                    "event 31 cutscene",
+                    Verdict::Seen,
+                    format!(
+                        "{state:?}, ask {ask:?}, scene {:?}",
+                        scene.map(|s| (s.world, s.area, s.event().to_owned()))
+                    ),
+                );
+                let refused = state == SceneState::Refused;
+                if ask.is_some() && ask == self.refused[0] {
+                    self.judge(
+                        "cutscene_play",
+                        refused && scene.is_some_and(|s| s.event() == "none"),
+                        format!(
+                            "an event this room has not got: {state:?} {:?}",
+                            scene.map(|s| (s.world, s.area, s.event().to_owned()))
+                        ),
+                    );
+                } else if ask.is_some() && ask == self.refused[1] {
+                    self.judge(
+                        "cutscene_play_made",
+                        refused && scene.is_none(),
+                        format!("a scene the tour has not got: {state:?}"),
+                    );
+                } else if ask.is_some() && ask == self.scene {
+                    log::info(&format!(
+                        "tour: the room's cutscene: {state:?} {:?}",
+                        scene.map(|s| s.event().to_owned())
+                    ));
+                }
+            }
+            Event::Hit {
+                damage,
+                target: Who::Sora,
+                attacker: Who::Mod,
+                guarded,
+                ..
+            } if (500..=620).contains(&self.field) => {
+                self.struck = true;
+                self.judge(
+                    "enemy_attack_sphere",
+                    true,
+                    format!("struck Sora for {damage}, guarded {guarded}"),
+                );
+            }
+            _ => {}
+        }
+    }
+
     /// Read on every screen: the pads and what was typed.
     fn every_tick(&mut self) {
         let pads = input::pad_count();
@@ -651,6 +1030,7 @@ impl Tour {
 
     fn hear(&mut self) {
         for e in events::all() {
+            self.hear_1_15(&e);
             match e {
                 Event::Scene { began, talk, event } => self.note(
                     "event 15 scene",
@@ -891,6 +1271,16 @@ impl Tour {
                     );
                 }
                 Later::Stop { voice } => voice.stop(),
+                Later::CloseTalk => {
+                    let closed = talk::close();
+                    if !closed {
+                        self.judge(
+                            "talk_close",
+                            false,
+                            "no window of the tour's to close".into(),
+                        );
+                    }
+                }
                 Later::EnemyAt { id, want } => {
                     let now = enemies::all()
                         .into_iter()
@@ -1047,6 +1437,14 @@ impl Mod for Tour {
             spawn_asked: false,
             typed: String::new(),
             summary_at: 0,
+            choice: None,
+            window: None,
+            line: None,
+            refused: [None; 2],
+            scene: None,
+            scene_asked: false,
+            struck: false,
+            prompt: false,
         };
         tour.at_start();
         Ok(tour)
@@ -1080,6 +1478,12 @@ impl Mod for Tour {
             }
             if self.field == 45 {
                 self.state_1_14(at);
+            }
+            if self.field == 60 {
+                self.start_1_15(at);
+            }
+            if self.field > 60 {
+                self.later_1_15(at);
             }
             if self.field > 40 && !self.enemy_done {
                 self.with_enemy(at);
