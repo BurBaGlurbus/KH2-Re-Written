@@ -712,6 +712,30 @@ pub fn tick(
         &pooh,
         &minigames,
     );
+    // [Test aid] What the search is given of the talk the story drive
+    // stands Sora at, for a talk that is never offered.
+    if super::story_drive::wants_talk(tick) && tick.is_multiple_of(60) {
+        let shapes: Vec<_> = inputs
+            .shapes
+            .iter()
+            .filter(|s| s.owner == TALK)
+            .map(|s| {
+                let row = commands.rows.get(&s.command);
+                serde_json::json!({"command":s.command,"centre":s.centre,
+                    "radius":s.radius,"height":s.height,
+                    "row":row.map(|r| (r.exec, r.flags, r.chain, r.priority))})
+            })
+            .collect();
+        let t = talk.as_deref();
+        let talking = game.talking;
+        game.event(
+            serde_json::json!({"event":"story_drive_talk_shape","tick":tick,
+            "shapes":shapes,"talker":t.map(|t| t.position.to_array()),
+            "active":t.map(|t| t.active.is_some()),"talking":talking,
+            "battle":inputs.sora.battle,"sora":inputs.sora.centre,
+            "state":inputs.sora.state}),
+        );
+    }
     // The area's save points (REACTION entries of SAVE_POINT, command 0x37).
     for (k, &(at, e)) in save_points.iter().enumerate() {
         inputs.shapes.push(rc::Shape {
@@ -1095,8 +1119,13 @@ pub fn tick(
     enemy_battle_tour::set_offer_shown(shown.is_some_and(|c| {
         c.target.owner < SORA && !matches!(c.source, rc::Source::Hold | rc::Source::Auto(_))
     }));
-    let triangle =
-        std::mem::take(&mut game.input_queues.rc_queued) || tour_press(&game, shown, tick);
+    let triangle = std::mem::take(&mut game.input_queues.rc_queued)
+        || tour_press(
+            &game,
+            shown,
+            tick,
+            talk.as_deref().map(|t| t.position.to_array()),
+        );
     let row = shown.and_then(|c| commands.rows.get(&c.command).copied());
     let mut sora = sora_actor(&game, state.captor);
     // [I] The gun (NMPLAYER) runs its own reload (FUN_140404410); the
@@ -1162,6 +1191,7 @@ pub fn tick(
             if let Some(&counter) = commands.counters.get(&command) {
                 game.hit_state.command_presses.push(counter);
             }
+            super::story_drive::took();
             game.event(serde_json::json!({"event":"reaction_taken","tick":tick,
                 "command":command,"command_name":crate::dev_names::command(command),
                 "source":format!("{:?}", c.source),"owner":c.target.owner}));
@@ -1187,6 +1217,10 @@ pub fn tick(
             game.sound_requests.sound_queue.push((5, "menu_denied"));
             // [Run log] What dims a shown command (FUN_140402130's locks).
             let action = format!("{:?}", game.sora.player.action);
+            if inputs.sora.battle {
+                // [Test aid] The story drive fights first, then asks again.
+                super::story_drive::refused_in_battle();
+            }
             game.event(serde_json::json!({"event":"reaction_refused","tick":tick,
                 "command":shown.map(|c| c.command),"flags":row.map(|r| r.flags),
                 "no_control":inputs.sora.no_control,"won":inputs.sora.won,
@@ -1710,10 +1744,15 @@ fn rc_shape_commands() -> Option<Vec<u16>> {
 }
 
 /// The tours' Triangle presses, each on its own source's offer as before.
-fn tour_press(game: &Game, shown: Option<rc::Candidate>, tick: u64) -> bool {
+fn tour_press(
+    game: &Game,
+    shown: Option<rc::Candidate>,
+    tick: u64,
+    talker: Option<[f32; 3]>,
+) -> bool {
     let Some(c) = shown else { return false };
     // The story drive takes the talk or gate it stood Sora at.
-    if super::story_drive::takes(c.target.owner, tick) {
+    if super::story_drive::takes(c.target.owner, tick, talker, game.mission.is_none()) {
         return true;
     }
     // The crowd tour's sweep aid takes the crowd's enemies' commands.
