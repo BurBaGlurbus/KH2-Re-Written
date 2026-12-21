@@ -19,8 +19,8 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | Colours | `u32` `0xRRGGBBAA`, straight alpha, gamma space (as authored). |
 | Time | Ticks, 60 a second. No wall clock. |
 | Sound | 48,000 Hz out. Streams are stereo interleaved `f32` −1..1. |
-| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
-| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. |
+| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
+| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. From 1.17: `mission_start`, `mission_stop`, `shop_open` and the `save` group's new changes (`world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set`). |
 | HUD list | Replaced by each tick's draws: draw every tick. |
 
 ## What the mod exports
@@ -124,6 +124,10 @@ version 1, so list the group the function is in:
 | `deck_rows`, `deck_attack` (1.16) | `control`, where `deck_party` is | `hud` |
 | `damage_scale`, `player_invulnerable`, `enemy_invulnerable` (1.16) | `attack` (what a hit does) | `enemies` or `spawn` |
 | `equip` (1.16) | `save` (a later save keeps it) | `control` |
+| `mission_state`, `mission_name`, `shop_count`, `shop_signal`, `shop_goods`, `chest_bit` (1.17) | `world` (reads of the room and the game's tables) | `save`, which changes things |
+| `mission_start`, `mission_stop` (1.17) | `session` (they change what the room is for, as `cutscene_play` does) | `world`, `control` |
+| `shop_open` (1.17) | `control`, where `talk_show` is (it puts a screen over the field) | `session` |
+| `shop_stock`, `world_state`, `world_state_set`, `menu_flag`, `menu_flag_set`, `chest_opened`, `chest_opened_set`, `puzzle_piece`, `puzzle_piece_set`, `synthesis_state`, `synthesis_stock`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set` (1.17) | `save` (the game's progress; a later save keeps all but `shop_stock`, which is in it because it changes what the player can buy) | `world`, `control` |
 | `texture_load`, `texture_asset` (1.13) | `hud`, where `texture_create` is | |
 | `sound_asset` (1.13) | `sound`, where `sound_load` is | |
 
@@ -267,6 +271,18 @@ field makes them, so they come with field ticks (and kind 12 on the title).
 | 30 | a new game was started on the title (1.15) | — | — |
 | 31 | a cutscene that takes the room away began, ended or was refused (1.15) | 1 began, 0 ended, 2 refused (to the asking mod alone) | the number `cutscene_play` or `cutscene_play_made` gave the mod that asked for it; 0 for every other mod and for a scene the game started itself. For one of the game's own scenes c = its event's name (up to four ASCII bytes, the first in the lowest byte), x = its world, y = its area; c = 0 for a mod's made scene |
 | 32 | the player decided one of the mod's own rows in the command menu (1.16; to that mod alone) | the list: 0 the Attack row (`deck_attack`), 1 Magic, 2 Items (`deck_rows`) | the row's place among the rows that mod gave, from 0 (0 for Attack) |
+| 33 | an enemy came into the room (1.17): the room's own as it starts, a wave, one a mod brought | — | its id; x y z = where it stands |
+| 34 | a prize orb was picked up (1.17) | the orb's kind (`prize_state`'s numbers) | who took it: 0 Sora, n the party member in slot n |
+| 35 | Sora's EXP rose (1.17) | how much | his EXP in all now |
+| 36 | the munny changed (1.17) | by how much (below 0 when spent) | the munny now |
+| 37 | a party member fell or stood up again (1.17) | the character (`party_member`'s numbers) | 1 down, 0 up again |
+| 38 | the game over began, or the player chose Continue on it (1.17) | 0 it began, 1 Continue: the room starts again | — |
+| 39 | the room is about to be left: the screen starts to fade for a door, a warp or a world's exit (1.17). Kind 1 follows when the next room starts | the world it leads to | the area; c = the entrance |
+| 40 | a summon was called or left (1.17) | 1 called, 0 left | its command, as `deck_command_get` lists it |
+| 41 | a party limit began or ended (1.17) | 1 began, 0 ended | its command |
+| 42 | Sora has an ability his slots did not hold (1.17) | the ability's item number (`item_name` names it) | — |
+| 43 | an item was obtained (1.17) | the item | how: 0 a chest, 1 a prize's box picked up, 2 the story's gift, 3 bought or made in a shop |
+| 44 | the room's mission started, was cleared or failed, or the mission a mod asked for does not exist (1.17) | 0 started, 1 cleared, 2 failed, 3 not found (to the asking mod alone) | its number in the room's setup, 0 for one a mod started; c = the end's code when cleared |
 
 The menus of a kind-25 event: 0 none, 1 the camp menu, 2 the save and load screen, 3 a
 shop, 4 Jiminy's Journal, 5 one of the worlds' own screens (a reaction command or a talk
@@ -281,7 +297,18 @@ ask it was; kinds 29 and 30 and a cutscene's start and end go to every mod. Kind
 30 are told on the title, as the load or New Game is chosen (before the first room
 starts), and kind 31 as the room is left and in the first tick of the room that follows:
 a mod hears them in whichever of its ticks comes next, on any screen. Kind 32 (1.16)
-goes to the mod whose row it was: SDK `Event::DeckListRow { list, row }`. SDK (1.15):
+goes to the mod whose row it was: SDK `Event::DeckListRow { list, row }`. Kinds 33 to
+44 (1.17) go to every mod, but for a kind-44 "not found". Kinds 35, 36, 37, 39, 40, 41,
+42 and 44 are worked out by comparing one field tick with the last, so they also tell
+what a mod or the debug menu changed (a `munny_set` is a kind 36, `player_exp_add` a kind
+35, `ability_slot_set` a kind 42), and a save loaded in between is not a change: its
+numbers are where the events start from. SDK (1.17): `Event::EnemyAppeared { enemy, at }`,
+`PrizeTaken { kind, by }`, `ExpGained { gained, total }`, `MunnyChanged { change, now }`,
+`PartyDown { character, down }`, `GameOver { retry }`, `Door { world, area, entrance }`,
+`Summon { began, command }`, `Limit { began, command }`, `AbilityLearned { ability }`,
+`ItemObtained { item, from }` with `events::Obtained::{Chest, Prize, Story, Shop, Other}`,
+`Mission { state, id, code }` with `events::MissionEvent::{Started, Cleared, Failed,
+NotFound}`. SDK (1.15):
 `Event::TalkClosed { window, answer }` with `events::Answer::{Row(n), Read, Dropped}`,
 `InfoClosed { line, replaced }`, `PromptTaken { key }`, `SaveLoaded`, `NewGame`,
 `Cutscene { state, ask, scene }` with `events::SceneState::{Began, Ended, Refused}` and
@@ -739,6 +766,16 @@ space. 0; `-1` another list, an empty row, or a label with a line feed; `-3` mor
 
 SDK: `deck::magic_rows(&["Row"])`, `deck::item_rows(&[..])`, `deck::attack_label(Some("Label")
 | None)`; `Event::DeckListRow { list: deck::List::{Attack, Magic, Items}, row }`.
+
+### `shop_open(signal) -> i32` — 1.17
+Opens one of the game's shops over the field, as talking to its shopkeeper does: the shop
+screen with what that shop sells now (`shop_goods`, World), the player's munny and stock,
+and its Buy, Sell and (for a Moogle) Synthesize pages. `signal` is a shop's number from
+`shop_signal`. 0 asked, `-4` no shop has that number, `-2` while a menu, a talk or an
+event holds the field, while it loads, or off it. The screen is the game's: it closes
+when the player leaves it, kind-25 events tell both (menu 3), and what was bought is told
+by kind 43 and kind 36. One shop a tick for all mods (the first mod in the order that
+asks). SDK: `control::shop_open(shop)`.
 
 ### `player_set_hp(hp: i32)`, `player_set_mp(mp: i32)`
 Sets HP / MP this tick, before Sora moves (kept to 0..max). At 0 HP the game's own
@@ -1229,9 +1266,50 @@ munny, 5 small MP, 6 big MP, 7 small Drive, 8 big Drive, 100 an item's box. 1, o
 the last. The order changes as prizes are taken: read the whole list each tick you need
 it. SDK: `world::prizes() -> Option<Vec<Prize>>` (`kind: PrizeKind`, `position`).
 
+### `chest_bit(index) -> i32` — 1.17
+The bit a chest has among the save's opened chests, for the chest at `index` of
+`chest_state`'s list: what `chest_opened` and `chest_opened_set` (Save) take. 0 for a
+chest the game keeps no bit for, `-1` past the last, `-2` off the field. SDK:
+`world::chest_bits() -> Vec<u16>`, in `world::chests()`' order.
+
 Placing or taking away a person or a chest is not offered: the room's script, the story's
 flags and the save's chest bits each hold a part of them, and no one call keeps the three
 in step. Prize orbs can be dropped (`prize_drop`, Spawn).
+
+### The room's mission — 1.17
+A mission is the script a room runs for a fight or a minigame with a goal: it counts,
+keeps a timer, draws its gauges and ends cleared or failed. The room's setup starts its
+own; a mod can read whichever runs, and start one in a room that has none
+(`mission_start`, Session).
+
+### `mission_state(out, cap) -> i32` — 1.17
+Writes up to `cap` (at most 10) × `i32` at `out` and returns how many: 0 the state (0 no
+mission, 1 running, 2 cleared, 3 failed), 1 its number in the room's setup (0 for one a
+mod started), 2 the timer's readout in frames, 60 a second (−1: no timer on the screen),
+3 whether the timer counts down (1) or up (0), 4 to 6 the mission's three counts (−1: it
+has not got that one), 7 the combo counter (−1: none), 8 the stopwatch in frames (−1:
+none), 9 the end's code once it is cleared (0 before). What a count counts is the
+mission's own business (enemies left, orbs gathered, hits taken): read a mission you know.
+`-2` off the field. A cleared or failed mission stays readable until the room changes.
+SDK: `world::mission() -> Option<Mission>` (`state: MissionState`, `id`, `name`, `timer:
+Option<(i32, bool)>`, `counts: [Option<i32>; 3]`, `combo`, `watch`, `end`); `None` with
+no mission.
+
+### `mission_name(out, cap) -> i32` — 1.17
+The mission's file name (`"HB02_KINOKO_ROX"`, `"TT14_MS109"`) as up to `cap` bytes at
+`out`; returns its whole length, 0 with no mission. It is the name `mission_start` takes.
+
+### The shops — 1.17
+### `shop_count() -> i32`, `shop_signal(index) -> i32`, `shop_goods(signal, out, cap) -> i32` — 1.17
+The game's shops, from its shop table: `shop_count` says how many (0 until the camp
+menu's files are read, which a room of a world has done by its first second),
+`shop_signal(index)` gives a shop's number (the signal its shopkeeper's talk sends; `-1`
+past the last), and `shop_goods` writes up to `cap` × `i32`, the item numbers the shop
+would sell if it were opened now, in its list's order, and returns how many there are
+(`-4`: no such shop). The goods follow the story (a shop gains rows as flags are set, and
+a town's shop also sells what the visited worlds' shops do) and every mod's `shop_stock`
+changes. Prices are the item table's and are not read here. SDK: `world::shops() ->
+Vec<i16>`, `world::shop_goods(shop) -> Option<Vec<u16>>`.
 
 ---
 
@@ -2045,9 +2123,12 @@ What a mod that plays with others asks of the game as a whole.
 | `travel_world_map() -> i32` | from a field to the world map, as a world point's World Map; 0. It replaces a `travel` not yet taken (and the other way round) |
 | `debug_menu_allow(on)` | whether F3 opens the debug menu; an open one shuts when it is locked. One lock for all mods: the last call wins. Back to allowed when the mod that last set it stops (a trap, turned off, a reload of the mods) |
 | `area_entrance() -> i32` | the field's place, read together: world × 65536 + area × 256 + the entrance it came in by (the third number `travel` takes); `-2` off the field — 1.7 |
+| `mission_start(name_ptr, len) -> i32` | 1.17. Starts one of the game's missions in this room by its file's name (1 to 32 bytes of letters, digits, `_` and `-`), as the room's setup starts its own: its script runs, its counts, timer and gauges show, its objective goes on the information bar, and it ends cleared or failed as the script decides. 0 asked; `-1` a bad name; `-2` off the field, while it is held, or while a mission is in the room (running, cleared or failed: `mission_state`); `-3` a second ask in one tick. The start is told by kind 44 (0, with number 0), within a few ticks; a name the game has no mission for by kind 44 with 3, to the asking mod. A mission's script is written for its own room: it looks for that room's enemies, objects and zones, and in another room it finds none of them (its counts stay 0 and it may never end). An ask made while the room's own mission is still to start (the room's first moments) is dropped |
+| `mission_stop() -> i32` | 1.17. Drops the mission **this mod** started, as a room change drops a room's: its script stops and its widgets go; what the script already changed in the room stays, and no kind-44 event follows. 0 asked, `-2` when no mod's mission runs or off the field. Another mod's mission, and the room's own, are left alone |
 
 SDK: `session::title_continue()`, `session::travel(world, area, entrance)`,
-`session::travel_world_map()`, `session::allow_debug_menu(on)`, `session::entrance()`, `session::place()` (world, area, entrance).
+`session::travel_world_map()`, `session::allow_debug_menu(on)`, `session::entrance()`, `session::place()` (world, area, entrance),
+and from 1.17 `session::mission_start(name)`, `session::mission_stop() -> bool`.
 
 ### Cutscenes — 1.15
 
@@ -2221,6 +2302,17 @@ off the field), applied after the mod's tick in the order asked, and written to 
 | `form_state(form, out) -> i32` | 1.14. A Drive form's own level: 3 × `i32` at `out`, its level (1 up), its EXP as the game keeps it, and 1 when Sora has the form, 0 when not. `form` 1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final, 6 Antiform (the game gives it no levels: it reads level 1). Returns 1, `-1` another form, `-2` off the field. Read only |
 | `summon_state(out) -> i32` | 1.14. The summons' level, which they share (1 up), and its EXP: 2 × `i32`. Returns 1, `-2` off the field. Read only |
 | `equip(kind, slot, item) -> i32` | 1.16. Sora wears `item` there, as the camp's Equip does it: `kind` 0 his Keyblade (`slot` 0), 1 an armor slot, 2 an accessory slot (slots from 0, as `equipment` lists them). The item comes **out of the stock** and the one worn goes back to it; his abilities and stats follow at once and a Keyblade changes in his hand. `item` 0 empties an armor or accessory slot. 0 (also when he wears it already); `-1` no such slot, an item of another kind (a Keyblade is kind 2, armor 14, an accessory 15: `item_kind`), or no Keyblade; `-2` off the field or before the item names are read; `-4` an item the game has not got, or none in the stock |
+| `world_state(world) -> i32` | 1.17. A world's state on the world map, by the game's world number (`area_id`'s): 0 hidden, 1 seen (drawn, closed), 2 open, 3 and up as the game counts later visits. `-1` a number that is no world, `-2` off the field |
+| `world_state_set(world, state) -> i32` | 1.17. Hides (0), shows closed (1) or opens (2) a world. The world map shows it the next time it is entered. Nothing else of the story moves: a world opened before the story reaches it has its rooms in whatever state the story flags leave them. 0, `-1` out of range, `-2` off the field, `-3` past the group's 256 changes a tick |
+| `menu_flag(flag) -> i32`, `menu_flag_set(flag, on) -> i32` | 1.17. The save's menu flags (224 of them): the bits Jiminy's Journal reads for which characters, chapters and records it lists, and which the game sets as the story goes. 1 set, 0 not; the set returns 0. `-1` past the last flag, `-2` off the field. Numbers are the game's own and have no names here |
+| `chest_opened(bit) -> i32`, `chest_opened_set(bit, on) -> i32` | 1.17. Whether the chest with that bit (`chest_bit`, World) has been opened, and marking it so or not: the Journal's treasure count follows. A chest standing in the room keeps its look until the room is entered again; clearing a bit gives the chest and its item back on the next visit. `-1` bit 0 or past the last (512), `-2` off the field |
+| `puzzle_piece(puzzle, piece) -> i32`, `puzzle_piece_set(puzzle, piece, on) -> i32` | 1.17. Whether a puzzle piece is owned (`puzzle` 0 to 9, `piece` its number in that puzzle, below 64), and giving or taking one: the Journal's Puzzle page has it at once. 1 owned, 0 not; `-1` out of range, `-2` in a room with no camp menu, and off the field |
+| `synthesis_state(out, cap) -> i32` | 1.17. The Moogle workshop: up to 4 × `i32`, the Moogle's level (0 to 8), its EXP, how many results the list knows and how many were made at least once. Returns how many it wrote, `-2` off the field. Read only |
+| `synthesis_stock(item) -> i32`, `synthesis_stock_set(item, count) -> i32` | 1.17. How many of a material (its item number) the Moogle holds: what was handed over at a workshop, kept apart from the stock Sora carries (`item_count`). The set takes 0 to 999. `-4` an item that is no material, `-1` a count out of range, `-2` off the field |
+| `shop_stock(signal, item, how) -> i32` | 1.17. Changes what a shop sells while the mod is on: `how` 1 the shop sells `item` too (after its own goods), 2 it does not sell it, 0 lets the mod's change for that item go. The shop screen prices an added item as the game's price table does (an item with no price there costs 0). Not kept in the save: the change holds while the mod asks for it, like `damage_scale`. 0, `-1` a bad `how`, or an item of a kind the shop screen has no page for (an ability, a key item, a recipe), `-2` before the shops and the item names are read, `-4` no such shop or item, `-3` past 64 changes a mod |
+| `player_exp_add(exp) -> i32` | 1.17. EXP for Sora (1 to 9,999,999), given as an enemy's is: every level it brings comes with its stats, its ability and the level-up panel, and kind 17 and kind 35 tell it. 0, `-1` out of range, `-2` off the field and in a room that keeps no EXP (`player_stats` reads −1 there) |
+| `form_level_set(form, level) -> i32` | 1.17. Raises a Drive form (1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final) to `level` (up to 7) by giving it the EXP that takes through the game's own level-up, so each level brings what the game gives with it: the form's growth, Sora's movement ability, the longer gauge, the panel. 0 asked (and 0 for the level it already has), `-4` a form Sora has not got, `-1` out of range or **below** its level (levels only go up), `-3` above the game's cap (2, and one more for each form owned), `-2` off the field |
+| `summon_level_set(level) -> i32` | 1.17. Raises the summons' shared level (up to 7) in the same way, through the game's own EXP step; it stops at the game's cap for the charms owned. 0, `-1` out of range or below the level now, `-2` off the field |
 | `story_flag(flag) -> i32` | 1 set, 0 not, `-2` without an area |
 | `story_flag_set(flag, on) -> i32` | sets a story flag (its script runs, as when the game sets it) or clears it (nothing runs) |
 
@@ -2236,12 +2328,25 @@ n)`, `save::ability_slots()`, `save::set_ability_slot(i, v)`, `save::EQUIPPED`,
 from 1.14 `save::magic_level(Magic::Fire) -> Option<u8>`, `save::set_magic_level(magic,
 level)`, `save::form(form) -> Option<FormState>` (`level`, `exp`, `owned`),
 `save::summon_level() -> Option<(u8, i32)>`, and from 1.16 `save::equip(Slot::Keyblade |
-Slot::Armor(n) | Slot::Accessory(n), item)`.
+Slot::Armor(n) | Slot::Accessory(n), item)`, and from 1.17 `save::world_state(world)`,
+`save::set_world_state(world, state)`, `save::menu_flag(f)`, `save::set_menu_flag(f, on)`,
+`save::chest_opened(bit)`, `save::set_chest_opened(bit, on)`, `save::puzzle_piece(puzzle,
+piece)`, `save::set_puzzle_piece(puzzle, piece, on)`, `save::synthesis() ->
+Option<Synthesis>` (`level`, `exp`, `known`, `made`), `save::synthesis_stock(item)`,
+`save::set_synthesis_stock(item, n)`, `save::shop_add(shop, item)`,
+`save::shop_remove(shop, item)`, `save::shop_reset(shop, item)`, `save::add_exp(n)`,
+`save::set_form_level(form, level)`, `save::set_summon_level(level)`.
 
-A Drive form's level and the summons' level can be read but not set: a level carries what
-the game gave with it (a form's movement ability and its growth, the gauge's length), and
-no one call of the rewrite sets a level with all of that. The party members' numbers are
-in Party (`party_stats`).
+From 1.17 a Drive form's level and the summons' level can be raised, through the game's
+own EXP and level-up code, so that a level comes with everything the game gives with it.
+They cannot be lowered: taking a level back would mean taking back the abilities and the
+growth it gave, and the game has no step for that. A party member's level is not set at
+all: in the rewrite a member's level is a number in the save's record that the field does
+not yet turn into stats or abilities (members fight on their first row), so a call that
+"set" it would change nothing the player could see. The party members' numbers are in
+Party (`party_stats`). Jiminy's Journal has no entries of its own to set: each page is
+worked out from the story flags, the menu flags, the chests, the puzzle pieces and the
+records, and those are what a mod changes.
 
 ---
 
@@ -2274,6 +2379,13 @@ two ask for the same thing:
 | `deck_rows` (1.16) | Every mod's rows show, in the mods' order, after the game's own; each mod hears only its own row |
 | `deck_attack` (1.16) | The **first** mod in the order that asks has the row |
 | `equip` (1.16) | All are carried out, in the mods' order: two mods that fill one slot leave the later mod's item there (the earlier one's goes back to the stock) |
+| `mission_start` (1.17) | One mission in a room: the **first** mod in the order that asks while none is there starts its; the others get `-2` from then on |
+| `mission_stop` (1.17) | Only the mod that started the mission can drop it |
+| `shop_open` (1.17) | The **first** mod in the order that asks in a tick has its shop opened |
+| `shop_stock` (1.17) | Every mod's changes are applied to a shop in the mods' order: an item one mod adds and a later mod takes out is not sold; taken out and then added, it is |
+| `world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set` (1.17) | All are carried out, in the mods' order: two mods that set one of them leave the later mod's value |
+| `player_exp_add` (1.17) | They add up |
+| `form_level_set`, `summon_level_set` (1.17) | The highest level asked is reached (a level never goes down) |
 | `session`: `travel`, `travel_world_map`, `title_continue`, `debug_menu_allow` | One state for all mods; the last call wins. The debug menu's lock is cleared when the mod that last set it stops |
 | `players` and its duels: the slots (`other_show`, `other_ship`, `other_pose`), `enemies_show`, `players_seat`, `duel_set`, `duel_speed`, `duel_take`, `duel_refill`, `duel_effect` | One state for all mods; the last call wins, and every mod reads the same (`other_at`, `duel_hits`, `duel_tally`). It is cleared when the mod that last changed it stops, or when no running mod with the `players` permission is left |
 
@@ -2347,6 +2459,12 @@ Counts, each for one mod unless said:
 | `player_invulnerable`, `enemy_invulnerable` (1.16) | 600 ticks a call; 16 enemies a tick | `-1`; `-3` |
 | `field_speed` (1.16) | 600 ticks of slow motion (10 to 100 percent), 60 ticks of a stop | `-1` |
 | `deck_rows`, `deck_attack` (1.16) | 4 rows a list a mod, 40 bytes a row or label | `-3` |
+| `mission_start` (1.17) | one ask a tick; a name of 32 bytes | `-3`; `-1` |
+| `shop_stock` (1.17) | 64 changes held a mod | `-3` |
+| `synthesis_stock_set` (1.17) | 0 to 999 | `-1` |
+| `player_exp_add` (1.17) | 1 to 9,999,999 a call | `-1` |
+| `form_level_set`, `summon_level_set` (1.17) | level 1 to 7 | `-1` |
+| The `save` group's changes of 1.17 | counted with the group's 256 changes a tick | `-3` |
 | One of the mod's own files (`assets/`, 1.13) | 64 MiB, and no more than the mod's memory limit; a path of 260 bytes | `asset_read` returns `-3`; `-1` |
 | A picture file (`texture_load`, `texture_asset`, 1.13) | 16 MiB and 2048 a side | `-3` (`-1` from `texture_load` for a `len` over 16 MiB) |
 | One cache or needs call | 64 MiB | `-1` |
@@ -2427,6 +2545,17 @@ version (the marks on this page say what has come so far):
   stock count and no dimmed state; they are not put on the L1 shortcuts; the rows of
   Drive, of the second deck's Summon and Limit lists and of Limit Form's list are the
   game's own (the Party row is `deck_party`).
+- **More of the missions (1.17).** A mod starts one of the game's missions by name and
+  reads its counts and timer; it cannot write a mission of its own, set a count or the
+  timer, or end the room's own mission. A mission in a room it was not written for runs
+  its script but finds none of its enemies and objects. Missions are not started on the
+  world map or in the Gummi Ship.
+- **More of the progress (1.17).** Not in: lowering a Drive form's or the summons' level;
+  a party member's level (the rewrite's field does not yet read it); the workshop's EXP,
+  level and recipe list (read only: the game works them out from what was made); Journal
+  entries of a mod's own; prices of a shop's goods (the game's price table is used); an
+  item on a shop page it has no page for. A room's chest follows a changed bit when the
+  room is next entered, not at once.
 - **Off the field.** Models, meshes and control work in the field only, and nothing of a
   mod is drawn or played in cutscenes, the ending, the Gummi Ship and the launcher (the
   title screen and the world map draw a mod's HUD and play its sound).

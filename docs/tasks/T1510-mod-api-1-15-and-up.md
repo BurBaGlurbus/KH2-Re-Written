@@ -116,6 +116,59 @@ Not seen in any run: a summon or a party limit started by `deck_command`, a Keyb
 | What the "Not seen" paragraph lists | NOT RUN |
 | The full test suite | NOT RUN (the project's rule) |
 
+## Stage 3 — host API 1.17: missions, shops, the world map's worlds, the Journal's flags, chests, puzzle pieces, the workshop, EXP and levels, and the events of progress
+
+Twenty-four functions and twelve events.
+
+| Group | Added |
+| --- | --- |
+| `world` | `mission_state`, `mission_name` (the room's mission: state, timer, counts, combo, stopwatch, end code, file name); `shop_count`, `shop_signal`, `shop_goods` (the game's shops and what each would sell now); `chest_bit` (a room chest's bit in the save) |
+| `session` | `mission_start` (one of the game's missions by its file's name, in a room that has none), `mission_stop` (the mod's own) |
+| `control` | `shop_open` (a shop's screen over the field) |
+| `save` | `shop_stock` (an item added to or taken from a shop while the mod is on); `world_state`, `world_state_set`; `menu_flag`, `menu_flag_set`; `chest_opened`, `chest_opened_set`; `puzzle_piece`, `puzzle_piece_set`; `synthesis_state`, `synthesis_stock`, `synthesis_stock_set`; `player_exp_add`; `form_level_set`, `summon_level_set` |
+| events | 33 an enemy appeared, 34 a prize orb taken, 35 EXP gained, 36 munny changed, 37 a party member down or up, 38 game over began or Continue chosen, 39 the room about to be left, 40 a summon called or gone, 41 a party limit begun or ended, 42 an ability learned, 43 an item obtained (chest, prize box, story gift, shop), 44 a mission started, cleared, failed or not found |
+
+How each is carried out (`test_room/mod_progress.rs` holds the game's side; the host's is `code_mods/src/api/v1_17.rs`):
+
+- **Mission read.** A view built each tick from the room's mission and the mission script's shared readouts (timer, three counts, combo, stopwatch), with the mod that started it when one did.
+- **Mission start.** The ask is taken in `boss::mission_tick`, where the room's own mission starts, and goes through the same load and the same start block; it is refused while a mission is in the room and dropped while the room's own is still to come. A name the game has no file for is told to the asking mod (event 44, 3). `mission_stop` drops only the asking mod's mission, as a room change drops a room's.
+- **Shops.** The goods come from the shop table by the same routine the shop screen uses (the story's flags and the town rule counted), then every mod's changes in the mods' order; the shop screen applies the same changes when it opens. `shop_open` sets the request a shopkeeper's talk sets.
+- **Worlds, flags, chests, pieces, the workshop.** Eight more save changes, each validated in the host against the snapshot and applied to the same state the game's own code reads: the world record's state, the menu flag words, the chest bits (the save block and the Journal's copy), the camp's puzzle pieces, the workshop's store in the save block.
+- **EXP and levels.** `player_exp_add` calls the routine an enemy's EXP goes through, so levels come with their stats, abilities and panel. `form_level_set` and `summon_level_set` give the EXP a level takes through the Drive form's and the summons' own EXP steps, level by level; they never lower a level and stop at the game's caps.
+- **Events.** Item, prize and game over events are noted where the game does the thing (chest, prize pickup, story gift, shop, game over start, Continue); enemy appearances come from the enemy list the mods are already given; munny, EXP, party members down, a door, a summon, a limit, an ability and the mission are worked out by comparing a tick with the last. A loaded save's numbers are where those start from, not a change.
+
+## What the game runs showed (stage 3)
+
+Unattended `--autoplay` runs of the API Tour mod.
+
+| Function or event | Seen |
+| --- | --- |
+| `world_state`, `world_state_set` | Twilight Town's record read (2), set to 1, read back two ticks later, put back |
+| `menu_flag`, `menu_flag_set`; `chest_opened`, `chest_opened_set`; `puzzle_piece`, `puzzle_piece_set` | one of each turned over, read back, put back |
+| `chest_bit` | the list matches the room's chests (the rooms run had none) |
+| `synthesis_state`, `synthesis_stock`, `synthesis_stock_set` | the workshop's numbers read; a material's held count raised by three, read back, put back; a non-material and 1000 refused |
+| `shop_count`, `shop_signal`, `shop_goods`, `shop_stock` | 21 shops; the first shop's two goods; an item added shows last in its goods, taken out it is gone |
+| `shop_open` | with the tour's Shop option: the shop screen opened for that shop (the log's shop event); a number that is no shop refused |
+| `mission_state`, `mission_name` | in a room with its own mission (a Hollow Bastion room): running, its name, event 44 "started" with the mission's number; in a room with none: no mission |
+| `mission_start`, `mission_stop`, event 44 | a name the game has not got: told "not found"; with the tour's Mission option a Twilight Town mission started in another Twilight Town room, was read as running (one count) and dropped three seconds later. Its script faulted every tick there, as a mission outside its own room does |
+| `player_exp_add` | one EXP: the total rose by one (event 35) |
+| `form_level_set`, `summon_level_set` | the level a form has is taken, level 8 and level 0 refused; with the tour's Levels option Valor Form and the summons each rose from 1 to 2 (the log has the form's level-up with its ability) |
+| events 33, 34, 35, 36, 42 | enemies as the room starts and as waves come, orbs taken by Sora and by members, EXP from kills, munny from orbs and from the tour's own change, an ability the tour put in a slot |
+
+Not seen in any run: events 37 to 41 and 43 (a member falling, a game over and its Continue, a door, a summon, a party limit, an item from a chest, a prize box, a gift or a shop); a mission started by a mod in the room it was written for, and one cleared or failed while a mod reads it; a purchase in a shop a mod opened or stocked; the world map after `world_state_set`; the Journal after a flag, chest or piece change; a save made after any of the changes and loaded again; two mods at once; anything by hand.
+
+## Checks (stage 3)
+
+| Check | Result |
+| --- | --- |
+| `cargo test -p code_mods --locked -- sdk_matches_host_api the_asks_of_1_17` | PASS (2) |
+| `cargo build -p main --locked`; `cargo fmt --all --check` names only `summon.rs`, which this change does not touch | PASS |
+| `cargo clippy -p code_mods -p main --all-targets --locked --no-deps -- -D warnings` | stops on the same four lints as stages 1 and 2, none in the new code |
+| The kit: `cargo clippy --all-targets --locked -- -D warnings` in `modding/`, `pack.ps1 examples/api-tour` | PASS |
+| The game runs in the table above (the battle-room run: 103 lines pass, none fail, 28 seen, 13 waiting on events no unattended run reaches) | PASS for what the table lists |
+| What the "Not seen" paragraph lists | NOT RUN |
+| The full test suite | NOT RUN (the project's rule) |
+
 ## Evidence
 
 Run logs and the scratch mods are outside the checkout, in the session's scratch folder (not kept). The tour's lines can be made again with the recipe in `docs/modding/testing.md` ("The API tour").
@@ -129,6 +182,10 @@ Run logs and the scratch mods are outside the checkout, in the session's scratch
 - Stage 2: `player_attack` starts the swing without counting the combo on, as the game's scripts start one; how a chain of asks reads next to the player's own combo was not looked at.
 - Stage 2: a mod's ask and the player's own press on one tick: the player's cast or item wins by the order of the code; not exercised.
 - Stage 2: `damage_scale` is applied at each site that works damage out. A site missed would not be scaled; the ones found are listed above, and the arena's Soldier is knowingly left.
+- Stage 3: a mission started outside its own room runs its script against a room that has none of its objects; the one tried faulted every tick and logged each fault. Whether any mission does harm that way (a script that warps Sora, or holds the game over off) was not surveyed; `mission_stop` and a room change drop it.
+- Stage 3: the events worked out by comparison cannot tell who made a change, so a mod hears its own `munny_set` and the debug menu's edits as events 36, 35 and 42. The autoplay harness sets a starting EXP in its first tick, which shows as one event 35.
+- Stage 3: `world_state_set` writes the world record's state alone. The world map reads it when it is next built; what a world opened ahead of the story looks like inside was not looked at.
+- Stage 3: `form_level_set` and `summon_level_set` were seen for one level each; a jump of several levels runs the same step in a loop and was not run.
 - The default row of `enemy_attack_sphere` is read from the kept enemy's clips (its smallest attack row), not from a table of the original's that says "default".
 
 ## Verdict
@@ -137,6 +194,8 @@ Stage 1: **PASS** at the level of the checks above (functions answer, the game c
 
 Stage 2: **PASS** at the same level. Left out and said so in the reference's "Not in v1": one hit changed or cancelled as it lands (rates and times set ahead instead), gravity, a forced command, Limit Form's own limits, rows with a cost or a dimmed state.
 
+Stage 3: **PASS** at the same level. Left out and said so in the reference: a party member's level (the field does not read it yet), lowering a form's or the summons' level, the workshop's EXP, level and recipe list as changes, Journal entries of a mod's own (the pages are worked out from the flags a mod can now set), a mission of a mod's own writing, setting a mission's counts or timer, ending the room's own mission.
+
 ## Next
 
-Stage 3: missions, the world map's worlds, shops, synthesis, the Journal, puzzle pieces, chests, levels, and the events of progress.
+Stage 4: an enemy's acts, target and freeze from code, a mod's own collision, the room's doors, lighting and fog, and placing people and chests if it can be kept in step with the story and the save.

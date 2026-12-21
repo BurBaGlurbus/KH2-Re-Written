@@ -46,7 +46,7 @@ you publish one.
 The SDK, a template and three working examples are in [`modding/`](../../modding/):
 `modding/sdk` (the `kh2mod` Rust crate), `modding/template/code-mod`,
 `modding/examples/hud-counter`, `modding/examples/stamina` and
-`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.16 function and says
+`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.17 function and says
 what each gave; see [testing.md](testing.md#the-api-tour)).
 
 ### Using an AI assistant

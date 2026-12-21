@@ -95,7 +95,7 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ## The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13 to 1.16, listens for every event that came
+every function that came with host API 1.13 to 1.17, listens for every event that came
 with them, and reads a picture, two sounds, a text, a model and a font from its own
 `assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
@@ -163,8 +163,21 @@ and a Potion in his slots; lines the room cannot serve say why. The tour asks fo
 tick in its mod.json (`"limits"`), since it does a whole session's checks in one tick
 here and there.
 
+The 1.17 checks run in second seven, before those. The tour turns over a menu flag, a
+chest's bit, a puzzle piece, this world's state on the world map and three of one
+material in the workshop, reads each back two ticks later and puts it back; adds one item
+to the first shop's goods and takes it out again; gives Sora one EXP, one munny (taken
+back) and one ability in an empty slot (taken back), which the new events tell; and asks
+for a mission the game has not got, to hear that it was not found. Three options (camp
+menu, Settings, the mod's page) go further: **Mission** starts a mission of this world
+in the room you stand in (the mission's area × 1000 + its number: 14109 in Twilight Town
+asks for `TT14_MS109`), reads it after a second and drops it after three; **Shop** opens
+the first shop's screen; **Levels** raises Valor Form and the summons a level each, which
+cannot be undone. Events 37 to 41 and 43 need the player: a party member falling, a game
+over, a door, a summon, a party limit, a chest or a shop.
+
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13 to 1.16 functions and of `assets/`.
+1.13 to 1.17 functions and of `assets/`.
 
 ## Scripted runs (for the game's own developers)
 

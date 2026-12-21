@@ -875,6 +875,56 @@ if self.power > 0 {
 
 All of it ends by itself when the mod is turned off; none of it reaches a save.
 
+## A reward for a cleared mission (`world`, `save`, `"api": "1.17"`)
+
+```rust
+use kh2mod::events::{Event, MissionEvent};
+use kh2mod::{events, save, world};
+
+for e in events::all() {
+    match e {
+        // The room's mission ended well: EXP as an enemy gives it, and a
+        // level for Valor Form if the game's cap lets it rise.
+        Event::Mission { state: MissionEvent::Cleared, .. } => {
+            save::add_exp(500)?;
+            if let Some(valor) = save::form(1).filter(|f| f.owned) {
+                let _ = save::set_form_level(1, valor.level + 1);
+            }
+        }
+        Event::MunnyChanged { change, .. } if change > 0 => self.earned += change,
+        Event::ItemObtained { item, .. } => self.found.push(item),
+        _ => {}
+    }
+}
+// While it runs: the timer in seconds and the first count.
+if let Some(m) = world::mission() {
+    let seconds = m.timer.map(|(frames, _)| frames / 60);
+    let left = m.counts[0];
+}
+```
+
+## A shop that sells the mod's item (`world`, `save`, `control`, `"api": "1.17"`)
+
+```rust
+use kh2mod::{control, names, save, world};
+
+// Once the shops are read (a room of a world, after its first second).
+if !self.stocked
+    && let (Some(&shop), Some(elixir)) = (world::shops().first(), names::find("Elixir"))
+{
+    save::shop_add(shop, elixir)?;        // sold while the mod is on
+    self.shop = Some(shop);
+    self.stocked = true;
+}
+// On the mod's own Triangle prompt: the shop's screen, wherever Sora stands.
+if let Some(shop) = self.shop {
+    control::shop_open(shop)?;
+}
+```
+
+`save::set_world_state(world, 2)` opens a world on the world map in the same way a
+change to the save does; see the reference for what it leaves alone.
+
 ## Who stands beside Sora (`party`)
 
 Needs `"api": "1.4"` or later. With `party::manage(true)` the game stops changing the

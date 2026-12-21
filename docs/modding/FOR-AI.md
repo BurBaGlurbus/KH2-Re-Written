@@ -108,7 +108,7 @@ you publish one.
 The SDK, a template and three working examples are in [`modding/`](../../modding/):
 `modding/sdk` (the `kh2mod` Rust crate), `modding/template/code-mod`,
 `modding/examples/hud-counter`, `modding/examples/stamina` and
-`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.16 function and says
+`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.17 function and says
 what each gave; see [testing.md](testing.md#the-api-tour)).
 
 #### Using an AI assistant
@@ -439,8 +439,8 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | Colours | `u32` `0xRRGGBBAA`, straight alpha, gamma space (as authored). |
 | Time | Ticks, 60 a second. No wall clock. |
 | Sound | 48,000 Hz out. Streams are stereo interleaved `f32` −1..1. |
-| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
-| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. |
+| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
+| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. From 1.17: `mission_start`, `mission_stop`, `shop_open` and the `save` group's new changes (`world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set`). |
 | HUD list | Replaced by each tick's draws: draw every tick. |
 
 ### What the mod exports
@@ -544,6 +544,10 @@ version 1, so list the group the function is in:
 | `deck_rows`, `deck_attack` (1.16) | `control`, where `deck_party` is | `hud` |
 | `damage_scale`, `player_invulnerable`, `enemy_invulnerable` (1.16) | `attack` (what a hit does) | `enemies` or `spawn` |
 | `equip` (1.16) | `save` (a later save keeps it) | `control` |
+| `mission_state`, `mission_name`, `shop_count`, `shop_signal`, `shop_goods`, `chest_bit` (1.17) | `world` (reads of the room and the game's tables) | `save`, which changes things |
+| `mission_start`, `mission_stop` (1.17) | `session` (they change what the room is for, as `cutscene_play` does) | `world`, `control` |
+| `shop_open` (1.17) | `control`, where `talk_show` is (it puts a screen over the field) | `session` |
+| `shop_stock`, `world_state`, `world_state_set`, `menu_flag`, `menu_flag_set`, `chest_opened`, `chest_opened_set`, `puzzle_piece`, `puzzle_piece_set`, `synthesis_state`, `synthesis_stock`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set` (1.17) | `save` (the game's progress; a later save keeps all but `shop_stock`, which is in it because it changes what the player can buy) | `world`, `control` |
 | `texture_load`, `texture_asset` (1.13) | `hud`, where `texture_create` is | |
 | `sound_asset` (1.13) | `sound`, where `sound_load` is | |
 
@@ -687,6 +691,18 @@ field makes them, so they come with field ticks (and kind 12 on the title).
 | 30 | a new game was started on the title (1.15) | — | — |
 | 31 | a cutscene that takes the room away began, ended or was refused (1.15) | 1 began, 0 ended, 2 refused (to the asking mod alone) | the number `cutscene_play` or `cutscene_play_made` gave the mod that asked for it; 0 for every other mod and for a scene the game started itself. For one of the game's own scenes c = its event's name (up to four ASCII bytes, the first in the lowest byte), x = its world, y = its area; c = 0 for a mod's made scene |
 | 32 | the player decided one of the mod's own rows in the command menu (1.16; to that mod alone) | the list: 0 the Attack row (`deck_attack`), 1 Magic, 2 Items (`deck_rows`) | the row's place among the rows that mod gave, from 0 (0 for Attack) |
+| 33 | an enemy came into the room (1.17): the room's own as it starts, a wave, one a mod brought | — | its id; x y z = where it stands |
+| 34 | a prize orb was picked up (1.17) | the orb's kind (`prize_state`'s numbers) | who took it: 0 Sora, n the party member in slot n |
+| 35 | Sora's EXP rose (1.17) | how much | his EXP in all now |
+| 36 | the munny changed (1.17) | by how much (below 0 when spent) | the munny now |
+| 37 | a party member fell or stood up again (1.17) | the character (`party_member`'s numbers) | 1 down, 0 up again |
+| 38 | the game over began, or the player chose Continue on it (1.17) | 0 it began, 1 Continue: the room starts again | — |
+| 39 | the room is about to be left: the screen starts to fade for a door, a warp or a world's exit (1.17). Kind 1 follows when the next room starts | the world it leads to | the area; c = the entrance |
+| 40 | a summon was called or left (1.17) | 1 called, 0 left | its command, as `deck_command_get` lists it |
+| 41 | a party limit began or ended (1.17) | 1 began, 0 ended | its command |
+| 42 | Sora has an ability his slots did not hold (1.17) | the ability's item number (`item_name` names it) | — |
+| 43 | an item was obtained (1.17) | the item | how: 0 a chest, 1 a prize's box picked up, 2 the story's gift, 3 bought or made in a shop |
+| 44 | the room's mission started, was cleared or failed, or the mission a mod asked for does not exist (1.17) | 0 started, 1 cleared, 2 failed, 3 not found (to the asking mod alone) | its number in the room's setup, 0 for one a mod started; c = the end's code when cleared |
 
 The menus of a kind-25 event: 0 none, 1 the camp menu, 2 the save and load screen, 3 a
 shop, 4 Jiminy's Journal, 5 one of the worlds' own screens (a reaction command or a talk
@@ -701,7 +717,18 @@ ask it was; kinds 29 and 30 and a cutscene's start and end go to every mod. Kind
 30 are told on the title, as the load or New Game is chosen (before the first room
 starts), and kind 31 as the room is left and in the first tick of the room that follows:
 a mod hears them in whichever of its ticks comes next, on any screen. Kind 32 (1.16)
-goes to the mod whose row it was: SDK `Event::DeckListRow { list, row }`. SDK (1.15):
+goes to the mod whose row it was: SDK `Event::DeckListRow { list, row }`. Kinds 33 to
+44 (1.17) go to every mod, but for a kind-44 "not found". Kinds 35, 36, 37, 39, 40, 41,
+42 and 44 are worked out by comparing one field tick with the last, so they also tell
+what a mod or the debug menu changed (a `munny_set` is a kind 36, `player_exp_add` a kind
+35, `ability_slot_set` a kind 42), and a save loaded in between is not a change: its
+numbers are where the events start from. SDK (1.17): `Event::EnemyAppeared { enemy, at }`,
+`PrizeTaken { kind, by }`, `ExpGained { gained, total }`, `MunnyChanged { change, now }`,
+`PartyDown { character, down }`, `GameOver { retry }`, `Door { world, area, entrance }`,
+`Summon { began, command }`, `Limit { began, command }`, `AbilityLearned { ability }`,
+`ItemObtained { item, from }` with `events::Obtained::{Chest, Prize, Story, Shop, Other}`,
+`Mission { state, id, code }` with `events::MissionEvent::{Started, Cleared, Failed,
+NotFound}`. SDK (1.15):
 `Event::TalkClosed { window, answer }` with `events::Answer::{Row(n), Read, Dropped}`,
 `InfoClosed { line, replaced }`, `PromptTaken { key }`, `SaveLoaded`, `NewGame`,
 `Cutscene { state, ask, scene }` with `events::SceneState::{Began, Ended, Refused}` and
@@ -1159,6 +1186,16 @@ space. 0; `-1` another list, an empty row, or a label with a line feed; `-3` mor
 
 SDK: `deck::magic_rows(&["Row"])`, `deck::item_rows(&[..])`, `deck::attack_label(Some("Label")
 | None)`; `Event::DeckListRow { list: deck::List::{Attack, Magic, Items}, row }`.
+
+#### `shop_open(signal) -> i32` — 1.17
+Opens one of the game's shops over the field, as talking to its shopkeeper does: the shop
+screen with what that shop sells now (`shop_goods`, World), the player's munny and stock,
+and its Buy, Sell and (for a Moogle) Synthesize pages. `signal` is a shop's number from
+`shop_signal`. 0 asked, `-4` no shop has that number, `-2` while a menu, a talk or an
+event holds the field, while it loads, or off it. The screen is the game's: it closes
+when the player leaves it, kind-25 events tell both (menu 3), and what was bought is told
+by kind 43 and kind 36. One shop a tick for all mods (the first mod in the order that
+asks). SDK: `control::shop_open(shop)`.
 
 #### `player_set_hp(hp: i32)`, `player_set_mp(mp: i32)`
 Sets HP / MP this tick, before Sora moves (kept to 0..max). At 0 HP the game's own
@@ -1649,9 +1686,50 @@ munny, 5 small MP, 6 big MP, 7 small Drive, 8 big Drive, 100 an item's box. 1, o
 the last. The order changes as prizes are taken: read the whole list each tick you need
 it. SDK: `world::prizes() -> Option<Vec<Prize>>` (`kind: PrizeKind`, `position`).
 
+#### `chest_bit(index) -> i32` — 1.17
+The bit a chest has among the save's opened chests, for the chest at `index` of
+`chest_state`'s list: what `chest_opened` and `chest_opened_set` (Save) take. 0 for a
+chest the game keeps no bit for, `-1` past the last, `-2` off the field. SDK:
+`world::chest_bits() -> Vec<u16>`, in `world::chests()`' order.
+
 Placing or taking away a person or a chest is not offered: the room's script, the story's
 flags and the save's chest bits each hold a part of them, and no one call keeps the three
 in step. Prize orbs can be dropped (`prize_drop`, Spawn).
+
+#### The room's mission — 1.17
+A mission is the script a room runs for a fight or a minigame with a goal: it counts,
+keeps a timer, draws its gauges and ends cleared or failed. The room's setup starts its
+own; a mod can read whichever runs, and start one in a room that has none
+(`mission_start`, Session).
+
+#### `mission_state(out, cap) -> i32` — 1.17
+Writes up to `cap` (at most 10) × `i32` at `out` and returns how many: 0 the state (0 no
+mission, 1 running, 2 cleared, 3 failed), 1 its number in the room's setup (0 for one a
+mod started), 2 the timer's readout in frames, 60 a second (−1: no timer on the screen),
+3 whether the timer counts down (1) or up (0), 4 to 6 the mission's three counts (−1: it
+has not got that one), 7 the combo counter (−1: none), 8 the stopwatch in frames (−1:
+none), 9 the end's code once it is cleared (0 before). What a count counts is the
+mission's own business (enemies left, orbs gathered, hits taken): read a mission you know.
+`-2` off the field. A cleared or failed mission stays readable until the room changes.
+SDK: `world::mission() -> Option<Mission>` (`state: MissionState`, `id`, `name`, `timer:
+Option<(i32, bool)>`, `counts: [Option<i32>; 3]`, `combo`, `watch`, `end`); `None` with
+no mission.
+
+#### `mission_name(out, cap) -> i32` — 1.17
+The mission's file name (`"HB02_KINOKO_ROX"`, `"TT14_MS109"`) as up to `cap` bytes at
+`out`; returns its whole length, 0 with no mission. It is the name `mission_start` takes.
+
+#### The shops — 1.17
+#### `shop_count() -> i32`, `shop_signal(index) -> i32`, `shop_goods(signal, out, cap) -> i32` — 1.17
+The game's shops, from its shop table: `shop_count` says how many (0 until the camp
+menu's files are read, which a room of a world has done by its first second),
+`shop_signal(index)` gives a shop's number (the signal its shopkeeper's talk sends; `-1`
+past the last), and `shop_goods` writes up to `cap` × `i32`, the item numbers the shop
+would sell if it were opened now, in its list's order, and returns how many there are
+(`-4`: no such shop). The goods follow the story (a shop gains rows as flags are set, and
+a town's shop also sells what the visited worlds' shops do) and every mod's `shop_stock`
+changes. Prices are the item table's and are not read here. SDK: `world::shops() ->
+Vec<i16>`, `world::shop_goods(shop) -> Option<Vec<u16>>`.
 
 ---
 
@@ -2465,9 +2543,12 @@ What a mod that plays with others asks of the game as a whole.
 | `travel_world_map() -> i32` | from a field to the world map, as a world point's World Map; 0. It replaces a `travel` not yet taken (and the other way round) |
 | `debug_menu_allow(on)` | whether F3 opens the debug menu; an open one shuts when it is locked. One lock for all mods: the last call wins. Back to allowed when the mod that last set it stops (a trap, turned off, a reload of the mods) |
 | `area_entrance() -> i32` | the field's place, read together: world × 65536 + area × 256 + the entrance it came in by (the third number `travel` takes); `-2` off the field — 1.7 |
+| `mission_start(name_ptr, len) -> i32` | 1.17. Starts one of the game's missions in this room by its file's name (1 to 32 bytes of letters, digits, `_` and `-`), as the room's setup starts its own: its script runs, its counts, timer and gauges show, its objective goes on the information bar, and it ends cleared or failed as the script decides. 0 asked; `-1` a bad name; `-2` off the field, while it is held, or while a mission is in the room (running, cleared or failed: `mission_state`); `-3` a second ask in one tick. The start is told by kind 44 (0, with number 0), within a few ticks; a name the game has no mission for by kind 44 with 3, to the asking mod. A mission's script is written for its own room: it looks for that room's enemies, objects and zones, and in another room it finds none of them (its counts stay 0 and it may never end). An ask made while the room's own mission is still to start (the room's first moments) is dropped |
+| `mission_stop() -> i32` | 1.17. Drops the mission **this mod** started, as a room change drops a room's: its script stops and its widgets go; what the script already changed in the room stays, and no kind-44 event follows. 0 asked, `-2` when no mod's mission runs or off the field. Another mod's mission, and the room's own, are left alone |
 
 SDK: `session::title_continue()`, `session::travel(world, area, entrance)`,
-`session::travel_world_map()`, `session::allow_debug_menu(on)`, `session::entrance()`, `session::place()` (world, area, entrance).
+`session::travel_world_map()`, `session::allow_debug_menu(on)`, `session::entrance()`, `session::place()` (world, area, entrance),
+and from 1.17 `session::mission_start(name)`, `session::mission_stop() -> bool`.
 
 #### Cutscenes — 1.15
 
@@ -2641,6 +2722,17 @@ off the field), applied after the mod's tick in the order asked, and written to 
 | `form_state(form, out) -> i32` | 1.14. A Drive form's own level: 3 × `i32` at `out`, its level (1 up), its EXP as the game keeps it, and 1 when Sora has the form, 0 when not. `form` 1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final, 6 Antiform (the game gives it no levels: it reads level 1). Returns 1, `-1` another form, `-2` off the field. Read only |
 | `summon_state(out) -> i32` | 1.14. The summons' level, which they share (1 up), and its EXP: 2 × `i32`. Returns 1, `-2` off the field. Read only |
 | `equip(kind, slot, item) -> i32` | 1.16. Sora wears `item` there, as the camp's Equip does it: `kind` 0 his Keyblade (`slot` 0), 1 an armor slot, 2 an accessory slot (slots from 0, as `equipment` lists them). The item comes **out of the stock** and the one worn goes back to it; his abilities and stats follow at once and a Keyblade changes in his hand. `item` 0 empties an armor or accessory slot. 0 (also when he wears it already); `-1` no such slot, an item of another kind (a Keyblade is kind 2, armor 14, an accessory 15: `item_kind`), or no Keyblade; `-2` off the field or before the item names are read; `-4` an item the game has not got, or none in the stock |
+| `world_state(world) -> i32` | 1.17. A world's state on the world map, by the game's world number (`area_id`'s): 0 hidden, 1 seen (drawn, closed), 2 open, 3 and up as the game counts later visits. `-1` a number that is no world, `-2` off the field |
+| `world_state_set(world, state) -> i32` | 1.17. Hides (0), shows closed (1) or opens (2) a world. The world map shows it the next time it is entered. Nothing else of the story moves: a world opened before the story reaches it has its rooms in whatever state the story flags leave them. 0, `-1` out of range, `-2` off the field, `-3` past the group's 256 changes a tick |
+| `menu_flag(flag) -> i32`, `menu_flag_set(flag, on) -> i32` | 1.17. The save's menu flags (224 of them): the bits Jiminy's Journal reads for which characters, chapters and records it lists, and which the game sets as the story goes. 1 set, 0 not; the set returns 0. `-1` past the last flag, `-2` off the field. Numbers are the game's own and have no names here |
+| `chest_opened(bit) -> i32`, `chest_opened_set(bit, on) -> i32` | 1.17. Whether the chest with that bit (`chest_bit`, World) has been opened, and marking it so or not: the Journal's treasure count follows. A chest standing in the room keeps its look until the room is entered again; clearing a bit gives the chest and its item back on the next visit. `-1` bit 0 or past the last (512), `-2` off the field |
+| `puzzle_piece(puzzle, piece) -> i32`, `puzzle_piece_set(puzzle, piece, on) -> i32` | 1.17. Whether a puzzle piece is owned (`puzzle` 0 to 9, `piece` its number in that puzzle, below 64), and giving or taking one: the Journal's Puzzle page has it at once. 1 owned, 0 not; `-1` out of range, `-2` in a room with no camp menu, and off the field |
+| `synthesis_state(out, cap) -> i32` | 1.17. The Moogle workshop: up to 4 × `i32`, the Moogle's level (0 to 8), its EXP, how many results the list knows and how many were made at least once. Returns how many it wrote, `-2` off the field. Read only |
+| `synthesis_stock(item) -> i32`, `synthesis_stock_set(item, count) -> i32` | 1.17. How many of a material (its item number) the Moogle holds: what was handed over at a workshop, kept apart from the stock Sora carries (`item_count`). The set takes 0 to 999. `-4` an item that is no material, `-1` a count out of range, `-2` off the field |
+| `shop_stock(signal, item, how) -> i32` | 1.17. Changes what a shop sells while the mod is on: `how` 1 the shop sells `item` too (after its own goods), 2 it does not sell it, 0 lets the mod's change for that item go. The shop screen prices an added item as the game's price table does (an item with no price there costs 0). Not kept in the save: the change holds while the mod asks for it, like `damage_scale`. 0, `-1` a bad `how`, or an item of a kind the shop screen has no page for (an ability, a key item, a recipe), `-2` before the shops and the item names are read, `-4` no such shop or item, `-3` past 64 changes a mod |
+| `player_exp_add(exp) -> i32` | 1.17. EXP for Sora (1 to 9,999,999), given as an enemy's is: every level it brings comes with its stats, its ability and the level-up panel, and kind 17 and kind 35 tell it. 0, `-1` out of range, `-2` off the field and in a room that keeps no EXP (`player_stats` reads −1 there) |
+| `form_level_set(form, level) -> i32` | 1.17. Raises a Drive form (1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final) to `level` (up to 7) by giving it the EXP that takes through the game's own level-up, so each level brings what the game gives with it: the form's growth, Sora's movement ability, the longer gauge, the panel. 0 asked (and 0 for the level it already has), `-4` a form Sora has not got, `-1` out of range or **below** its level (levels only go up), `-3` above the game's cap (2, and one more for each form owned), `-2` off the field |
+| `summon_level_set(level) -> i32` | 1.17. Raises the summons' shared level (up to 7) in the same way, through the game's own EXP step; it stops at the game's cap for the charms owned. 0, `-1` out of range or below the level now, `-2` off the field |
 | `story_flag(flag) -> i32` | 1 set, 0 not, `-2` without an area |
 | `story_flag_set(flag, on) -> i32` | sets a story flag (its script runs, as when the game sets it) or clears it (nothing runs) |
 
@@ -2656,12 +2748,25 @@ n)`, `save::ability_slots()`, `save::set_ability_slot(i, v)`, `save::EQUIPPED`,
 from 1.14 `save::magic_level(Magic::Fire) -> Option<u8>`, `save::set_magic_level(magic,
 level)`, `save::form(form) -> Option<FormState>` (`level`, `exp`, `owned`),
 `save::summon_level() -> Option<(u8, i32)>`, and from 1.16 `save::equip(Slot::Keyblade |
-Slot::Armor(n) | Slot::Accessory(n), item)`.
+Slot::Armor(n) | Slot::Accessory(n), item)`, and from 1.17 `save::world_state(world)`,
+`save::set_world_state(world, state)`, `save::menu_flag(f)`, `save::set_menu_flag(f, on)`,
+`save::chest_opened(bit)`, `save::set_chest_opened(bit, on)`, `save::puzzle_piece(puzzle,
+piece)`, `save::set_puzzle_piece(puzzle, piece, on)`, `save::synthesis() ->
+Option<Synthesis>` (`level`, `exp`, `known`, `made`), `save::synthesis_stock(item)`,
+`save::set_synthesis_stock(item, n)`, `save::shop_add(shop, item)`,
+`save::shop_remove(shop, item)`, `save::shop_reset(shop, item)`, `save::add_exp(n)`,
+`save::set_form_level(form, level)`, `save::set_summon_level(level)`.
 
-A Drive form's level and the summons' level can be read but not set: a level carries what
-the game gave with it (a form's movement ability and its growth, the gauge's length), and
-no one call of the rewrite sets a level with all of that. The party members' numbers are
-in Party (`party_stats`).
+From 1.17 a Drive form's level and the summons' level can be raised, through the game's
+own EXP and level-up code, so that a level comes with everything the game gives with it.
+They cannot be lowered: taking a level back would mean taking back the abilities and the
+growth it gave, and the game has no step for that. A party member's level is not set at
+all: in the rewrite a member's level is a number in the save's record that the field does
+not yet turn into stats or abilities (members fight on their first row), so a call that
+"set" it would change nothing the player could see. The party members' numbers are in
+Party (`party_stats`). Jiminy's Journal has no entries of its own to set: each page is
+worked out from the story flags, the menu flags, the chests, the puzzle pieces and the
+records, and those are what a mod changes.
 
 ---
 
@@ -2694,6 +2799,13 @@ two ask for the same thing:
 | `deck_rows` (1.16) | Every mod's rows show, in the mods' order, after the game's own; each mod hears only its own row |
 | `deck_attack` (1.16) | The **first** mod in the order that asks has the row |
 | `equip` (1.16) | All are carried out, in the mods' order: two mods that fill one slot leave the later mod's item there (the earlier one's goes back to the stock) |
+| `mission_start` (1.17) | One mission in a room: the **first** mod in the order that asks while none is there starts its; the others get `-2` from then on |
+| `mission_stop` (1.17) | Only the mod that started the mission can drop it |
+| `shop_open` (1.17) | The **first** mod in the order that asks in a tick has its shop opened |
+| `shop_stock` (1.17) | Every mod's changes are applied to a shop in the mods' order: an item one mod adds and a later mod takes out is not sold; taken out and then added, it is |
+| `world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set` (1.17) | All are carried out, in the mods' order: two mods that set one of them leave the later mod's value |
+| `player_exp_add` (1.17) | They add up |
+| `form_level_set`, `summon_level_set` (1.17) | The highest level asked is reached (a level never goes down) |
 | `session`: `travel`, `travel_world_map`, `title_continue`, `debug_menu_allow` | One state for all mods; the last call wins. The debug menu's lock is cleared when the mod that last set it stops |
 | `players` and its duels: the slots (`other_show`, `other_ship`, `other_pose`), `enemies_show`, `players_seat`, `duel_set`, `duel_speed`, `duel_take`, `duel_refill`, `duel_effect` | One state for all mods; the last call wins, and every mod reads the same (`other_at`, `duel_hits`, `duel_tally`). It is cleared when the mod that last changed it stops, or when no running mod with the `players` permission is left |
 
@@ -2767,6 +2879,12 @@ Counts, each for one mod unless said:
 | `player_invulnerable`, `enemy_invulnerable` (1.16) | 600 ticks a call; 16 enemies a tick | `-1`; `-3` |
 | `field_speed` (1.16) | 600 ticks of slow motion (10 to 100 percent), 60 ticks of a stop | `-1` |
 | `deck_rows`, `deck_attack` (1.16) | 4 rows a list a mod, 40 bytes a row or label | `-3` |
+| `mission_start` (1.17) | one ask a tick; a name of 32 bytes | `-3`; `-1` |
+| `shop_stock` (1.17) | 64 changes held a mod | `-3` |
+| `synthesis_stock_set` (1.17) | 0 to 999 | `-1` |
+| `player_exp_add` (1.17) | 1 to 9,999,999 a call | `-1` |
+| `form_level_set`, `summon_level_set` (1.17) | level 1 to 7 | `-1` |
+| The `save` group's changes of 1.17 | counted with the group's 256 changes a tick | `-3` |
 | One of the mod's own files (`assets/`, 1.13) | 64 MiB, and no more than the mod's memory limit; a path of 260 bytes | `asset_read` returns `-3`; `-1` |
 | A picture file (`texture_load`, `texture_asset`, 1.13) | 16 MiB and 2048 a side | `-3` (`-1` from `texture_load` for a `len` over 16 MiB) |
 | One cache or needs call | 64 MiB | `-1` |
@@ -2847,6 +2965,17 @@ version (the marks on this page say what has come so far):
   stock count and no dimmed state; they are not put on the L1 shortcuts; the rows of
   Drive, of the second deck's Summon and Limit lists and of Limit Form's list are the
   game's own (the Party row is `deck_party`).
+- **More of the missions (1.17).** A mod starts one of the game's missions by name and
+  reads its counts and timer; it cannot write a mission of its own, set a count or the
+  timer, or end the room's own mission. A mission in a room it was not written for runs
+  its script but finds none of its enemies and objects. Missions are not started on the
+  world map or in the Gummi Ship.
+- **More of the progress (1.17).** Not in: lowering a Drive form's or the summons' level;
+  a party member's level (the rewrite's field does not yet read it); the workshop's EXP,
+  level and recipe list (read only: the game works them out from what was made); Journal
+  entries of a mod's own; prices of a shop's goods (the game's price table is used); an
+  item on a shop page it has no page for. A room's chest follows a changed bit when the
+  room is next entered, not at once.
 - **Off the field.** Models, meshes and control work in the field only, and nothing of a
   mod is drawn or played in cutscenes, the ending, the Gummi Ship and the launcher (the
   title screen and the world map draw a mod's HUD and play its sound).
@@ -3734,6 +3863,56 @@ if self.power > 0 {
 
 All of it ends by itself when the mod is turned off; none of it reaches a save.
 
+### A reward for a cleared mission (`world`, `save`, `"api": "1.17"`)
+
+```rust
+use kh2mod::events::{Event, MissionEvent};
+use kh2mod::{events, save, world};
+
+for e in events::all() {
+    match e {
+        // The room's mission ended well: EXP as an enemy gives it, and a
+        // level for Valor Form if the game's cap lets it rise.
+        Event::Mission { state: MissionEvent::Cleared, .. } => {
+            save::add_exp(500)?;
+            if let Some(valor) = save::form(1).filter(|f| f.owned) {
+                let _ = save::set_form_level(1, valor.level + 1);
+            }
+        }
+        Event::MunnyChanged { change, .. } if change > 0 => self.earned += change,
+        Event::ItemObtained { item, .. } => self.found.push(item),
+        _ => {}
+    }
+}
+// While it runs: the timer in seconds and the first count.
+if let Some(m) = world::mission() {
+    let seconds = m.timer.map(|(frames, _)| frames / 60);
+    let left = m.counts[0];
+}
+```
+
+### A shop that sells the mod's item (`world`, `save`, `control`, `"api": "1.17"`)
+
+```rust
+use kh2mod::{control, names, save, world};
+
+// Once the shops are read (a room of a world, after its first second).
+if !self.stocked
+    && let (Some(&shop), Some(elixir)) = (world::shops().first(), names::find("Elixir"))
+{
+    save::shop_add(shop, elixir)?;        // sold while the mod is on
+    self.shop = Some(shop);
+    self.stocked = true;
+}
+// On the mod's own Triangle prompt: the shop's screen, wherever Sora stands.
+if let Some(shop) = self.shop {
+    control::shop_open(shop)?;
+}
+```
+
+`save::set_world_state(world, 2)` opens a world on the world map in the same way a
+change to the save does; see the reference for what it leaves alone.
+
 ### Who stands beside Sora (`party`)
 
 Needs `"api": "1.4"` or later. With `party::manage(true)` the game stops changing the
@@ -4162,7 +4341,7 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ### The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13 to 1.16, listens for every event that came
+every function that came with host API 1.13 to 1.17, listens for every event that came
 with them, and reads a picture, two sounds, a text, a model and a font from its own
 `assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
@@ -4230,8 +4409,21 @@ and a Potion in his slots; lines the room cannot serve say why. The tour asks fo
 tick in its mod.json (`"limits"`), since it does a whole session's checks in one tick
 here and there.
 
+The 1.17 checks run in second seven, before those. The tour turns over a menu flag, a
+chest's bit, a puzzle piece, this world's state on the world map and three of one
+material in the workshop, reads each back two ticks later and puts it back; adds one item
+to the first shop's goods and takes it out again; gives Sora one EXP, one munny (taken
+back) and one ability in an empty slot (taken back), which the new events tell; and asks
+for a mission the game has not got, to hear that it was not found. Three options (camp
+menu, Settings, the mod's page) go further: **Mission** starts a mission of this world
+in the room you stand in (the mission's area × 1000 + its number: 14109 in Twilight Town
+asks for `TT14_MS109`), reads it after a second and drops it after three; **Shop** opens
+the first shop's screen; **Levels** raises Valor Form and the summons a level each, which
+cannot be undone. Events 37 to 41 and 43 need the player: a party member falling, a game
+over, a door, a summon, a party limit, a chest or a shop.
+
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13 to 1.16 functions and of `assets/`.
+1.13 to 1.17 functions and of `assets/`.
 
 ### Scripted runs (for the game's own developers)
 
@@ -4679,7 +4871,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/`, `assets/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.16** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.17** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -4823,7 +5015,17 @@ added Sora's own commands asked from code (`player_attack`, `player_cast`,
 held for a time without the save (`player_tune`, `ability_grant`), slow motion and hit
 stops in the field (`field_speed`), a mod's rows in the command menu's Magic and Items
 lists and its label on the Attack row (`deck_rows`, `deck_attack`), and event 32 (one of
-those rows decided)). A mod says the version it was
+those rows decided); 1.17 added the room's mission read, started and dropped
+(`mission_state`, `mission_name`, `mission_start`, `mission_stop`), the shops read,
+opened and their goods changed (`shop_count`, `shop_signal`, `shop_goods`, `shop_open`,
+`shop_stock`), the world map's worlds (`world_state`, `world_state_set`), the Journal's
+menu flags (`menu_flag`, `menu_flag_set`), chests (`chest_bit`, `chest_opened`,
+`chest_opened_set`), puzzle pieces (`puzzle_piece`, `puzzle_piece_set`), the Moogle
+workshop (`synthesis_state`, `synthesis_stock`, `synthesis_stock_set`), EXP and levels
+through the game's own level-up (`player_exp_add`, `form_level_set`, `summon_level_set`),
+and events 33 to 44 (an enemy appeared, a prize taken, EXP, munny, a party member down,
+game over, a door, a summon, a limit, an ability learned, an item obtained, a mission)).
+A mod says the version it was
 made for in `mod.json`:
 
 ```json
@@ -4835,7 +5037,7 @@ made for in `mod.json`:
 [API reference](api-reference.md) marks each function, event and `mod.json` key added
 after 1.0 with its version, and `kh2mod::API` is the newest the SDK knows. `1` is right
 only for a mod that uses nothing newer than 1.0 (the template and the `hud-counter` and `stamina`
-examples are such mods; `api-tour` says `"1.16"`). Naming too low a version does not stop a mod on this game, since the game runs
+examples are such mods; `api-tour` says `"1.17"`). Naming too low a version does not stop a mod on this game, since the game runs
 any mod whose functions it has, but:
 
 - `mod_compat_check` (below) warns, naming each function newer than the `"api"` written;
@@ -4860,7 +5062,7 @@ not run, and the Mods screen says why:
 
 - a function it uses that the game lacks (below).
 - made for a newer major version: *"This mod needs a newer Kingdom Hearts II
-  Re:Written: it was made for host API 2.0, and this build has 1.16. Update the game."*
+  Re:Written: it was made for host API 2.0, and this build has 1.17. Update the game."*
   (the last number is the game's own)
 - made for an older major version: the mod must be rebuilt with the newer SDK.
 
@@ -4870,7 +5072,7 @@ warning, as other unknown keys are.
 Before a module is started, every import is checked:
 
 - a function the game does not have is named: *"It uses the host function
-  "some_new_function" (and 2 more: ...), which this game's host API 1.16 does not have.
+  "some_new_function" (and 2 more: ...), which this game's host API 1.17 does not have.
   The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the
   name is misspelt."* This is never a WebAssembly link error.
 - a function imported with other arguments or results than the game's is named, with both
@@ -5488,9 +5690,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 16;
+pub const API_MINOR: u32 = 17;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.16";
+pub const API: &str = "1.17";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -5850,6 +6052,77 @@ pub mod events {
             list: crate::deck::List,
             row: usize,
         },
+        /// An enemy came into the room (host API 1.17): the room's own as
+        /// it starts, a wave, one a mod brought.
+        EnemyAppeared {
+            enemy: u32,
+            at: crate::Vec3,
+        },
+        /// A prize orb was picked up (host API 1.17): its kind
+        /// ([`crate::world::Prize`]'s numbers) and who took it (0 Sora, n
+        /// the party member in slot n).
+        PrizeTaken {
+            kind: u8,
+            by: u8,
+        },
+        /// Sora's EXP rose (host API 1.17).
+        ExpGained {
+            gained: i32,
+            total: i32,
+        },
+        /// The munny changed (host API 1.17): by how much (below 0 when
+        /// spent) and what it is now.
+        MunnyChanged {
+            change: i32,
+            now: i32,
+        },
+        /// A party member fell (`down`) or stood up again (host API 1.17).
+        PartyDown {
+            character: u8,
+            down: bool,
+        },
+        /// The game over began, or with `retry` the player chose Continue
+        /// on it and the room starts again (host API 1.17).
+        GameOver {
+            retry: bool,
+        },
+        /// The room is about to be left, as the screen starts to fade
+        /// (host API 1.17): where it leads. `AreaChanged` follows.
+        Door {
+            world: u8,
+            area: u8,
+            entrance: u8,
+        },
+        /// A summon was called or left (host API 1.17): its command, as
+        /// [`crate::act::deck_commands`] lists it.
+        Summon {
+            began: bool,
+            command: u16,
+        },
+        /// A party limit began or ended (host API 1.17): its command.
+        Limit {
+            began: bool,
+            command: u16,
+        },
+        /// Sora has an ability he had not (host API 1.17): its item
+        /// number ([`crate::names::item`] names it).
+        AbilityLearned {
+            ability: u16,
+        },
+        /// An item was obtained (host API 1.17).
+        ItemObtained {
+            item: u16,
+            from: Obtained,
+        },
+        /// The room's mission started, ended or failed, or the mission
+        /// this mod asked for does not exist (host API 1.17): its number
+        /// in the room's setup (0 for a mod's) and, cleared, its end's
+        /// code.
+        Mission {
+            state: MissionEvent,
+            id: u32,
+            code: i32,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -5892,6 +6165,29 @@ pub mod events {
         /// It never showed, or was closed early (`talk::close`, the room
         /// ending).
         Dropped,
+    }
+
+    /// How an item came ([`Event::ItemObtained`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Obtained {
+        Chest,
+        /// A prize's box picked up.
+        Prize,
+        /// The story's gift.
+        Story,
+        /// Bought or made in a shop.
+        Shop,
+        Other,
+    }
+
+    /// What happened to a mission ([`Event::Mission`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum MissionEvent {
+        Started,
+        Cleared,
+        Failed,
+        /// The game has no mission of the name this mod asked for.
+        NotFound,
     }
 
     /// Where a cutscene is ([`Event::Cutscene`]).
@@ -6060,6 +6356,58 @@ pub mod events {
                     _ => crate::deck::List::Attack,
                 },
                 row: bb.max(0) as usize,
+            },
+            33 => Event::EnemyAppeared {
+                enemy: bb as u32,
+                at: [f(16), f(20), f(24)],
+            },
+            34 => Event::PrizeTaken {
+                kind: a as u8,
+                by: bb as u8,
+            },
+            35 => Event::ExpGained {
+                gained: a,
+                total: bb,
+            },
+            36 => Event::MunnyChanged { change: a, now: bb },
+            37 => Event::PartyDown {
+                character: a as u8,
+                down: bb != 0,
+            },
+            38 => Event::GameOver { retry: a != 0 },
+            39 => Event::Door {
+                world: a as u8,
+                area: bb as u8,
+                entrance: c as u8,
+            },
+            40 => Event::Summon {
+                began: a != 0,
+                command: bb as u16,
+            },
+            41 => Event::Limit {
+                began: a != 0,
+                command: bb as u16,
+            },
+            42 => Event::AbilityLearned { ability: a as u16 },
+            43 => Event::ItemObtained {
+                item: a as u16,
+                from: match bb {
+                    0 => Obtained::Chest,
+                    1 => Obtained::Prize,
+                    2 => Obtained::Story,
+                    3 => Obtained::Shop,
+                    _ => Obtained::Other,
+                },
+            },
+            44 => Event::Mission {
+                state: match a {
+                    0 => MissionEvent::Started,
+                    1 => MissionEvent::Cleared,
+                    2 => MissionEvent::Failed,
+                    _ => MissionEvent::NotFound,
+                },
+                id: bb as u32,
+                code: c,
             },
             _ => Event::Other {
                 kind,
@@ -6580,6 +6928,17 @@ pub mod control {
     pub const REACTION: u32 = 32;
     pub const ALL: u32 = 63;
 
+    /// Opens one of the game's shops (a signal from
+    /// [`crate::world::shops`]) as its shopkeeper does: the shop screen
+    /// comes up over the field with what the shop sells now. Refused while
+    /// a menu, a talk or an event holds the field. Host API 1.17.
+    pub fn shop_open(shop: i16) -> Result<(), crate::Error> {
+        match crate::sys::shop_open(i32::from(shop)) {
+            r if r < 0 => Err(crate::Error::of(r as i64)),
+            _ => Ok(()),
+        }
+    }
+
     /// No stick or button reaches Sora until `lock(false)`.
     pub fn lock(on: bool) {
         crate::sys::control_lock(on as i32)
@@ -6895,7 +7254,10 @@ pub mod act {
     /// several mods' the slowest holds. `Err(Unavailable)` in a duel
     /// ([`crate::duel::speed`] is its own).
     pub fn slow_motion(percent: u8, ticks: u16) -> Result<(), Error> {
-        done(crate::sys::field_speed(i32::from(percent), i32::from(ticks)))
+        done(crate::sys::field_speed(
+            i32::from(percent),
+            i32::from(ticks),
+        ))
     }
 
     /// The field stands still for `ticks` ticks (at most 60), as a hit
@@ -7843,6 +8205,93 @@ pub mod world {
         Closed,
         Opening,
         Opened,
+    }
+
+    /// The save's bit of each of the room's chests, in [`chests`]' order
+    /// (0: the chest has none): what [`crate::save::chest_opened`] takes.
+    /// Host API 1.17.
+    pub fn chest_bits() -> Vec<u16> {
+        (0..crate::sys::chest_count().max(0))
+            .map(|i| crate::sys::chest_bit(i).max(0) as u16)
+            .collect()
+    }
+
+    /// The room's mission ([`mission`], host API 1.17).
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Mission {
+        pub state: MissionState,
+        /// Its number in the room's setup; 0 for one a mod started.
+        pub id: u32,
+        /// Its file's name.
+        pub name: String,
+        /// The timer's readout in frames (60 a second) and whether it
+        /// counts down; None with no timer on the screen.
+        pub timer: Option<(i32, bool)>,
+        /// The mission's three counts (None: it has not got that one).
+        pub counts: [Option<i32>; 3],
+        pub combo: Option<i32>,
+        /// The stopwatch, in frames.
+        pub watch: Option<i32>,
+        /// The end's code once it has ended (0 before).
+        pub end: i32,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum MissionState {
+        Running,
+        Cleared,
+        Failed,
+    }
+
+    /// The mission the room runs. None with none, and off the field. Host
+    /// API 1.17. Read-only.
+    pub fn mission() -> Option<Mission> {
+        let mut v = [0i32; 10];
+        // SAFETY: ten writable i32.
+        if unsafe { crate::sys::mission_state(v.as_mut_ptr(), 10) } < 10 || v[0] == 0 {
+            return None;
+        }
+        let mut name = vec![0u8; 32];
+        // SAFETY: 32 writable bytes.
+        let n = unsafe { crate::sys::mission_name(name.as_mut_ptr(), 32) };
+        name.truncate(n.clamp(0, 32) as usize);
+        let some = |n: i32| (n >= 0).then_some(n);
+        Some(Mission {
+            state: match v[0] {
+                2 => MissionState::Cleared,
+                3 => MissionState::Failed,
+                _ => MissionState::Running,
+            },
+            id: v[1] as u32,
+            name: String::from_utf8_lossy(&name).into_owned(),
+            timer: (v[2] >= 0).then_some((v[2], v[3] != 0)),
+            counts: [some(v[4]), some(v[5]), some(v[6])],
+            combo: some(v[7]),
+            watch: some(v[8]),
+            end: v[9],
+        })
+    }
+
+    /// The game's shops, each by the signal that opens it (host API
+    /// 1.17). Empty until the camp menu's files are read.
+    pub fn shops() -> Vec<i16> {
+        (0..crate::sys::shop_count().max(0))
+            .map(|i| crate::sys::shop_signal(i) as i16)
+            .collect()
+    }
+
+    /// The items a shop would sell now (the story's progress and the
+    /// mods' changes counted), in the order of its list. None for a
+    /// signal that is no shop. Host API 1.17.
+    pub fn shop_goods(shop: i16) -> Option<Vec<u16>> {
+        let mut v = vec![0i32; 128];
+        // SAFETY: 128 writable i32.
+        let n = unsafe { crate::sys::shop_goods(i32::from(shop), v.as_mut_ptr(), 128) };
+        if n < 0 {
+            return None;
+        }
+        v.truncate((n as usize).min(128));
+        Some(v.into_iter().map(|i| i as u16).collect())
     }
 
     /// The room's chests (host API 1.14). None off the field. Read-only.
@@ -9438,6 +9887,153 @@ pub mod save {
         (r == 1).then_some((v[0] as u8, v[1]))
     }
 
+    fn read(r: i32) -> Option<i32> {
+        (r >= 0).then_some(r)
+    }
+
+    /// A world's state on the world map, by the game's world number: 0
+    /// hidden, 1 seen (drawn, closed), 2 open, 3 and up visited again.
+    /// None off the field or for a number that is no world. Host API 1.17.
+    pub fn world_state(world: u8) -> Option<u8> {
+        read(crate::sys::world_state(i32::from(world))).map(|s| s as u8)
+    }
+
+    /// Hides (0), shows closed (1) or opens (2) a world on the world map.
+    /// The map shows it the next time it is entered. Opening a world the
+    /// story has not reached lands the player in whatever state its rooms
+    /// are in then. Host API 1.17.
+    pub fn set_world_state(world: u8, state: u8) -> Result<(), Error> {
+        done(crate::sys::world_state_set(
+            i32::from(world),
+            i32::from(state),
+        ))
+    }
+
+    /// One of the save's menu flags: the bits that open the Journal's
+    /// entries (characters, the story's chapters, records). Numbers are
+    /// the game's own. Host API 1.17.
+    pub fn menu_flag(flag: u32) -> Option<bool> {
+        read(crate::sys::menu_flag(flag as i32)).map(|n| n != 0)
+    }
+
+    /// Sets or clears a menu flag. Host API 1.17.
+    pub fn set_menu_flag(flag: u32, on: bool) -> Result<(), Error> {
+        done(crate::sys::menu_flag_set(flag as i32, on as i32))
+    }
+
+    /// Whether the chest with this save bit ([`crate::world::chest_bits`])
+    /// has been opened. Host API 1.17.
+    pub fn chest_opened(bit: u16) -> Option<bool> {
+        read(crate::sys::chest_opened(i32::from(bit))).map(|n| n != 0)
+    }
+
+    /// Marks a chest opened or not in the save. A chest standing in the
+    /// room keeps its look until the room is entered again. Host API 1.17.
+    pub fn set_chest_opened(bit: u16, on: bool) -> Result<(), Error> {
+        done(crate::sys::chest_opened_set(i32::from(bit), on as i32))
+    }
+
+    /// Whether a puzzle piece is owned: the puzzle (0 to 9) and the piece
+    /// in it. Host API 1.17.
+    pub fn puzzle_piece(puzzle: u8, piece: u8) -> Option<bool> {
+        read(crate::sys::puzzle_piece(
+            i32::from(puzzle),
+            i32::from(piece),
+        ))
+        .map(|n| n != 0)
+    }
+
+    /// Gives or takes a puzzle piece, as picking one up gives it: the
+    /// Journal's Puzzle page has it. Host API 1.17.
+    pub fn set_puzzle_piece(puzzle: u8, piece: u8, on: bool) -> Result<(), Error> {
+        done(crate::sys::puzzle_piece_set(
+            i32::from(puzzle),
+            i32::from(piece),
+            on as i32,
+        ))
+    }
+
+    /// The Moogle workshop ([`synthesis`], host API 1.17).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Synthesis {
+        /// The Moogle's level, 0 to 8.
+        pub level: u8,
+        pub exp: u32,
+        /// Results the list knows, and results made at least once.
+        pub known: u32,
+        pub made: u32,
+    }
+
+    /// The workshop's numbers. None off the field. Read-only.
+    pub fn synthesis() -> Option<Synthesis> {
+        let mut v = [0i32; 4];
+        // SAFETY: four writable i32.
+        let n = unsafe { crate::sys::synthesis_state(v.as_mut_ptr(), 4) };
+        (n == 4).then_some(Synthesis {
+            level: v[0] as u8,
+            exp: v[1] as u32,
+            known: v[2] as u32,
+            made: v[3] as u32,
+        })
+    }
+
+    /// How many of a material (its item number) the Moogle holds: what
+    /// was handed over at a workshop, apart from the stock Sora carries.
+    /// None for an item that is no material. Host API 1.17.
+    pub fn synthesis_stock(item: u16) -> Option<u16> {
+        read(crate::sys::synthesis_stock(i32::from(item))).map(|n| n as u16)
+    }
+
+    /// Sets what the Moogle holds of a material (0 to 999). Host API 1.17.
+    pub fn set_synthesis_stock(item: u16, count: u16) -> Result<(), Error> {
+        done(crate::sys::synthesis_stock_set(
+            i32::from(item),
+            i32::from(count),
+        ))
+    }
+
+    /// A shop sells `item` too (after its own goods), while the mod is on;
+    /// the shop screen prices it as the game's item table does (an item
+    /// the game never sells is free). Host API 1.17.
+    pub fn shop_add(shop: i16, item: u16) -> Result<(), Error> {
+        done(crate::sys::shop_stock(i32::from(shop), i32::from(item), 1))
+    }
+
+    /// A shop does not sell `item` while the mod is on. Host API 1.17.
+    pub fn shop_remove(shop: i16, item: u16) -> Result<(), Error> {
+        done(crate::sys::shop_stock(i32::from(shop), i32::from(item), 2))
+    }
+
+    /// Lets go of this mod's change for `item` in a shop. Host API 1.17.
+    pub fn shop_reset(shop: i16, item: u16) -> Result<(), Error> {
+        done(crate::sys::shop_stock(i32::from(shop), i32::from(item), 0))
+    }
+
+    /// EXP for Sora, as an enemy's gives it: the levels it brings come
+    /// with their stats, their abilities and the level-up panel. Host API
+    /// 1.17.
+    pub fn add_exp(exp: u32) -> Result<(), Error> {
+        done(crate::sys::player_exp_add(exp.min(i32::MAX as u32) as i32))
+    }
+
+    /// Raises a Drive form (1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final)
+    /// to `level` by giving it the EXP that takes, so each level brings
+    /// what the game gives with it (the form's growth, Sora's ability,
+    /// the panel). Levels only go up, and no higher than the game's cap (2
+    /// and one more for each form owned). Host API 1.17.
+    pub fn set_form_level(form: u8, level: u8) -> Result<(), Error> {
+        done(crate::sys::form_level_set(
+            i32::from(form),
+            i32::from(level),
+        ))
+    }
+
+    /// Raises the summons' level in the same way (it stops at the game's
+    /// cap for the charms owned). Host API 1.17.
+    pub fn set_summon_level(level: u8) -> Result<(), Error> {
+        done(crate::sys::summon_level_set(i32::from(level)))
+    }
+
     /// A story flag (the game's flag number); None without an area.
     pub fn story_flag(flag: u32) -> Option<bool> {
         match crate::sys::story_flag(flag as i32) {
@@ -9775,6 +10371,27 @@ pub mod session {
         } else {
             Ok(())
         }
+    }
+
+    /// Starts one of the game's missions in this room, by its file's name
+    /// (`"TT07_MS101"`), as the room's own setup would: its script, its
+    /// counts, timer and gauges, its objective on the information bar.
+    /// Only while the room runs no mission (see [`crate::world::mission`]).
+    /// [`crate::events::Event::Mission`] tells the start, or that the game
+    /// has no such mission. A mission is written for its own room and its
+    /// enemies: in another room its script finds none of them. Host API
+    /// 1.17.
+    pub fn mission_start(name: &str) -> Result<(), Error> {
+        // SAFETY: `name` is a live str for the call.
+        done(unsafe { crate::sys::mission_start(name.as_ptr(), name.len() as i32) })
+    }
+
+    /// Drops the mission this mod started, as a room change drops a
+    /// room's: its script stops and its widgets go. What the script
+    /// changed in the room stays. False when no mod's mission runs. Host
+    /// API 1.17.
+    pub fn mission_stop() -> bool {
+        crate::sys::mission_stop() == 0
     }
 
     /// While the mod holds the title (its title row's menu): the title
@@ -10388,9 +11005,10 @@ pub mod prelude {
     pub use crate::events::{self, Event, Who};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
-        Color, Field, Mat4, Mod, Screen, Vec3, assets, attack, cache, camera, control, cutscene,
-        act, deck, duel, enemies, export_mod, hud, log, mesh, model, names, needs, net, party, player,
-        players, prompt, save, save_data, session, settings, sound, spawn, talk, title, world,
+        Color, Field, Mat4, Mod, Screen, Vec3, act, assets, attack, cache, camera, control,
+        cutscene, deck, duel, enemies, export_mod, hud, log, mesh, model, names, needs, net, party,
+        player, players, prompt, save, save_data, session, settings, sound, spawn, talk, title,
+        world,
     };
 }
 ```
@@ -10995,6 +11613,54 @@ unsafe extern "C" {
     pub fn deck_rows(list: i32, rows: *const u8, len: i32) -> i32;
     /// 1.16
     pub fn deck_attack(label: *const u8, len: i32) -> i32;
+    /// 1.17
+    pub fn mission_state(out: *mut i32, cap: i32) -> i32;
+    /// 1.17
+    pub fn mission_name(out: *mut u8, cap: i32) -> i32;
+    /// 1.17
+    pub fn mission_start(name: *const u8, len: i32) -> i32;
+    /// 1.17
+    pub safe fn mission_stop() -> i32;
+    /// 1.17
+    pub safe fn shop_count() -> i32;
+    /// 1.17
+    pub safe fn shop_signal(index: i32) -> i32;
+    /// 1.17
+    pub fn shop_goods(signal: i32, out: *mut i32, cap: i32) -> i32;
+    /// 1.17
+    pub safe fn shop_open(signal: i32) -> i32;
+    /// 1.17
+    pub safe fn shop_stock(signal: i32, item: i32, how: i32) -> i32;
+    /// 1.17
+    pub safe fn chest_bit(index: i32) -> i32;
+    /// 1.17
+    pub safe fn world_state(world: i32) -> i32;
+    /// 1.17
+    pub safe fn world_state_set(world: i32, state: i32) -> i32;
+    /// 1.17
+    pub safe fn menu_flag(flag: i32) -> i32;
+    /// 1.17
+    pub safe fn menu_flag_set(flag: i32, on: i32) -> i32;
+    /// 1.17
+    pub safe fn chest_opened(bit: i32) -> i32;
+    /// 1.17
+    pub safe fn chest_opened_set(bit: i32, on: i32) -> i32;
+    /// 1.17
+    pub safe fn puzzle_piece(puzzle: i32, piece: i32) -> i32;
+    /// 1.17
+    pub safe fn puzzle_piece_set(puzzle: i32, piece: i32, on: i32) -> i32;
+    /// 1.17
+    pub fn synthesis_state(out: *mut i32, cap: i32) -> i32;
+    /// 1.17
+    pub safe fn synthesis_stock(item: i32) -> i32;
+    /// 1.17
+    pub safe fn synthesis_stock_set(item: i32, count: i32) -> i32;
+    /// 1.17
+    pub safe fn player_exp_add(exp: i32) -> i32;
+    /// 1.17
+    pub safe fn form_level_set(form: i32, level: i32) -> i32;
+    /// 1.17
+    pub safe fn summon_level_set(level: i32) -> i32;
 }
 ```
 
@@ -11337,9 +12003,9 @@ export_mod!(Stamina);
   "name": "API Tour",
   "author": "KH2 Re:Written examples",
   "version": "1.0",
-  "description": "Calls every function host API 1.13 to 1.16 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. With 1.16 it strikes Sora twice more, holds his speed and an ability for two seconds, slows and stops the field for a moment, wears an accessory and takes it off, puts its own rows in the command menu for three seconds and has Sora cast Fire, use an item, swing an attack and change into Valor Form and back. F8 hides it.",
+  "description": "Calls every function host API 1.13 to 1.17 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. With 1.16 it strikes Sora twice more, holds his speed and an ability for two seconds, slows and stops the field for a moment, wears an accessory and takes it off, puts its own rows in the command menu for three seconds and has Sora cast Fire, use an item, swing an attack and change into Valor Form and back. With 1.17 it turns a menu flag, a chest bit, a puzzle piece, this world's state on the world map and a material in the workshop over and puts each back, adds one item to a shop for a moment, and gives Sora one EXP. With its options it starts a mission, opens a shop, or raises Valor Form and the summons a level. F8 hides it.",
   "code": "mod.wasm",
-  "api": "1.16",
+  "api": "1.17",
   "license": "Apache-2.0",
   "source": "modding/examples/api-tour in the Kingdom Hearts II Re:Written repository",
   "limits": { "tick_ms": 50 },
@@ -11351,7 +12017,10 @@ export_mod!(Stamina);
       "help": "The tour sets Number itself to check settings_set.",
       "options": [
         { "id": "number", "title": "Number", "kind": "number", "min": -5, "max": 5, "step": 1, "default": 0 },
-        { "id": "scene", "title": "Cutscene", "help": "Above 0: the tour plays that event of the room once, twelve seconds in, and the room comes back after it.", "kind": "number", "min": 0, "max": 999, "step": 1, "default": 0 }
+        { "id": "scene", "title": "Cutscene", "help": "Above 0: the tour plays that event of the room once, twelve seconds in, and the room comes back after it.", "kind": "number", "min": 0, "max": 999, "step": 1, "default": 0 },
+        { "id": "mission", "title": "Mission", "help": "Above 0: the tour starts a mission of this world in the room, reads it for three seconds and drops it. The number is the mission's area times 1000 plus its number (7101 in Twilight Town asks for TT07_MS101).", "kind": "number", "min": 0, "max": 99999, "step": 1, "default": 0 },
+        { "id": "shop", "title": "Shop", "help": "1: the tour opens the game's first shop seven seconds in.", "kind": "number", "min": 0, "max": 1, "step": 1, "default": 0 },
+        { "id": "levels", "title": "Levels", "help": "1: the tour raises Valor Form and the summons one level each. This cannot be undone.", "kind": "number", "min": 0, "max": 1, "step": 1, "default": 0 }
       ]
     }
   ]
@@ -11476,6 +12145,29 @@ enum Later {
     },
 }
 
+/// Host API 1.17: what the tour changed of the game's progress, to put it
+/// back.
+#[derive(Default)]
+struct Progress {
+    world: Option<(u8, u8)>,
+    flag: Option<bool>,
+    chest: Option<bool>,
+    piece: Option<bool>,
+    material: Option<(u16, u16)>,
+    shop: Option<(i16, u16)>,
+    slot: Option<(u8, u16)>,
+    exp: Option<i32>,
+    munny: Option<u32>,
+    /// A mission the tour started, and when.
+    mission: Option<u64>,
+}
+
+/// A menu flag, a chest bit and a puzzle piece the tour turns over and
+/// back.
+const FLAG: u32 = 200;
+const CHEST: u16 = 500;
+const PIECE: (u8, u8) = (9, 40);
+
 /// Host API 1.16: what the tour keeps of its own asks.
 #[derive(Default)]
 struct Acts {
@@ -11530,6 +12222,7 @@ struct Tour {
     /// The tour's prompt stands (until it is taken, or the tour is over).
     prompt: bool,
     acts: Acts,
+    progress: Progress,
 }
 
 /// The tour's prompt's key and its enemy-side sphere's.
@@ -11649,6 +12342,42 @@ const NAMES: &[&str] = &[
     "deck_command",
     "reaction_take",
     "drive_change",
+    "world_state",
+    "world_state_set",
+    "menu_flag",
+    "menu_flag_set",
+    "chest_bit",
+    "chest_opened",
+    "chest_opened_set",
+    "puzzle_piece",
+    "puzzle_piece_set",
+    "synthesis_state",
+    "synthesis_stock",
+    "synthesis_stock_set",
+    "shop_count",
+    "shop_signal",
+    "shop_goods",
+    "shop_stock",
+    "shop_open",
+    "mission_state",
+    "mission_name",
+    "mission_start",
+    "mission_stop",
+    "player_exp_add",
+    "form_level_set",
+    "summon_level_set",
+    "event 33 enemy appeared",
+    "event 34 prize taken",
+    "event 35 exp gained",
+    "event 36 munny changed",
+    "event 37 party down",
+    "event 38 game over",
+    "event 39 door",
+    "event 40 summon",
+    "event 41 limit",
+    "event 42 ability learned",
+    "event 43 item obtained",
+    "event 44 mission",
 ];
 
 impl Tour {
@@ -12350,10 +13079,16 @@ impl Tour {
             if none.is_ok() && over == Err(Argument) {
                 self.note("damage_scale", Verdict::Seen, "Sora's at 0 %".into());
             } else {
-                self.judge("damage_scale", false, format!("0 % {none:?}, 1001 % {over:?}"));
+                self.judge(
+                    "damage_scale",
+                    false,
+                    format!("0 % {none:?}, 1001 % {over:?}"),
+                );
             }
         }
-        if (765..870).contains(&tick) && self.acts.zero.is_none() && self.claw(at) == Err(Unavailable)
+        if (765..870).contains(&tick)
+            && self.acts.zero.is_none()
+            && self.claw(at) == Err(Unavailable)
         {
             self.note(
                 "damage_scale",
@@ -12380,7 +13115,11 @@ impl Tour {
             let asked = attack::player_invulnerable(120);
             let none = attack::player_invulnerable(0);
             if asked.is_ok() && none == Err(Argument) {
-                self.note("player_invulnerable", Verdict::Seen, "120 ticks asked".into());
+                self.note(
+                    "player_invulnerable",
+                    Verdict::Seen,
+                    "120 ticks asked".into(),
+                );
             } else {
                 self.judge(
                     "player_invulnerable",
@@ -12398,7 +13137,16 @@ impl Tour {
                 "asked; this room has no battle to strike Sora in".into(),
             );
         }
-        if tick == 1160 && !matches!(self.acts, Acts { shielded: false, after: true, .. }) {
+        if tick == 1160
+            && !matches!(
+                self.acts,
+                Acts {
+                    shielded: false,
+                    after: true,
+                    ..
+                }
+            )
+        {
             let (shielded, after) = (self.acts.shielded, self.acts.after);
             if self.waiting("player_invulnerable") || shielded {
                 self.judge(
@@ -12425,7 +13173,11 @@ impl Tour {
             match ability.map(|a| (a, act::grant_ability(a), act::grant_ability(a))) {
                 Some((a, Ok(()), Ok(()))) if none == Err(Argument) => {
                     self.acts.held = Some(a);
-                    self.note("ability_grant", Verdict::Seen, format!("ability {a} ({:?}) held", names::item(a)));
+                    self.note(
+                        "ability_grant",
+                        Verdict::Seen,
+                        format!("ability {a} ({:?}) held", names::item(a)),
+                    );
                 }
                 r => self.judge("ability_grant", false, format!("{r:?}, ability 0 {none:?}")),
             }
@@ -12483,7 +13235,11 @@ impl Tour {
             let long = act::slow_motion(50, 601);
             let stop = act::hit_stop(61);
             if half.is_ok() && [slow, long, stop].iter().all(|r| *r == Err(Argument)) {
-                self.note("field_speed", Verdict::Seen, "half speed for 60 ticks".into());
+                self.note(
+                    "field_speed",
+                    Verdict::Seen,
+                    "half speed for 60 ticks".into(),
+                );
             } else {
                 self.judge(
                     "field_speed",
@@ -12522,7 +13278,11 @@ impl Tour {
             );
             self.note(
                 "deck_attack",
-                if label.is_ok() { Verdict::Seen } else { Verdict::Fail },
+                if label.is_ok() {
+                    Verdict::Seen
+                } else {
+                    Verdict::Fail
+                },
                 format!("the Attack row is the tour's: {label:?}"),
             );
         }
@@ -12540,10 +13300,14 @@ impl Tour {
                     self.acts.cast.get_or_insert(tick);
                     self.note("player_cast", Verdict::Seen, "Fire asked for".into());
                 }
-                Err(Missing) => self.note("player_cast", Verdict::Seen, "Fire is not learnt".into()),
-                Err(Unavailable) => {
-                    self.note("player_cast", Verdict::Seen, "Sora takes no command now".into())
+                Err(Missing) => {
+                    self.note("player_cast", Verdict::Seen, "Fire is not learnt".into())
                 }
+                Err(Unavailable) => self.note(
+                    "player_cast",
+                    Verdict::Seen,
+                    "Sora takes no command now".into(),
+                ),
                 Err(e) => self.judge("player_cast", false, format!("{e}")),
             }
         }
@@ -12553,7 +13317,11 @@ impl Tour {
                 Some(item) => match act::use_item(item) {
                     Ok(()) => {
                         self.acts.item = Some((tick, item));
-                        self.note("player_use_item", Verdict::Seen, format!("item {item} asked for"));
+                        self.note(
+                            "player_use_item",
+                            Verdict::Seen,
+                            format!("item {item} asked for"),
+                        );
                     }
                     Err(Unavailable) => self.note(
                         "player_use_item",
@@ -12566,7 +13334,11 @@ impl Tour {
                     let none = act::use_item(1);
                     self.note(
                         "player_use_item",
-                        if none == Err(Missing) { Verdict::Seen } else { Verdict::Fail },
+                        if none == Err(Missing) {
+                            Verdict::Seen
+                        } else {
+                            Verdict::Fail
+                        },
                         format!("no item in his slots: {none:?}"),
                     );
                 }
@@ -12586,7 +13358,10 @@ impl Tour {
                     self.judge(
                         "player_attack",
                         true,
-                        format!("record {r}: he swings it {} ticks after the ask", tick - since),
+                        format!(
+                            "record {r}: he swings it {} ticks after the ask",
+                            tick - since
+                        ),
                     );
                 }
                 (player::Action::Attack(_) | player::Action::AirAttack(_), None) => {}
@@ -12624,7 +13399,11 @@ impl Tour {
             let none = act::deck_command(0xffff);
             self.note(
                 "deck_command",
-                if none == Err(Missing) { Verdict::Seen } else { Verdict::Fail },
+                if none == Err(Missing) {
+                    Verdict::Seen
+                } else {
+                    Verdict::Fail
+                },
                 format!("a command the deck has not got: {none:?} (none of its own is decided)"),
             );
         }
@@ -12650,7 +13429,11 @@ impl Tour {
         if tick == 1600 {
             prompt::clear(PROMPT_TAKEN);
             if self.waiting("reaction_take") {
-                self.note("reaction_take", Verdict::Seen, "no command was offered".into());
+                self.note(
+                    "reaction_take",
+                    Verdict::Seen,
+                    "no command was offered".into(),
+                );
             }
         }
         // Valor Form and back, with three bars lent to the gauge for it.
@@ -12667,9 +13450,11 @@ impl Tour {
                     self.acts.drive = Some(tick);
                     self.note("drive_change", Verdict::Seen, "Valor Form asked for".into());
                 }
-                Err(Unavailable) if none == Err(Argument) => {
-                    self.note("drive_change", Verdict::Seen, "Sora takes no command now".into())
-                }
+                Err(Unavailable) if none == Err(Argument) => self.note(
+                    "drive_change",
+                    Verdict::Seen,
+                    "Sora takes no command now".into(),
+                ),
                 r => self.judge("drive_change", false, format!("{r:?}, form 6 {none:?}")),
             }
         }
@@ -12723,8 +13508,14 @@ impl Tour {
                 }
                 None => self.note(
                     "enemy_invulnerable",
-                    if far == Err(Missing) { Verdict::Seen } else { Verdict::Fail },
-                    format!("no dummy could be brought in here; an enemy that is not there {far:?}"),
+                    if far == Err(Missing) {
+                        Verdict::Seen
+                    } else {
+                        Verdict::Fail
+                    },
+                    format!(
+                        "no dummy could be brought in here; an enemy that is not there {far:?}"
+                    ),
                 ),
             }
         }
@@ -12732,7 +13523,12 @@ impl Tour {
             && ((645..750).contains(&tick) || (780..880).contains(&tick))
             && let Some(e) = enemies::all().iter().find(|e| e.id == id)
         {
-            let _ = attack::sphere(STRIKE + (tick >= 780) as u32, attack::DEFAULT, e.position, 90.);
+            let _ = attack::sphere(
+                STRIKE + (tick >= 780) as u32,
+                attack::DEFAULT,
+                e.position,
+                90.,
+            );
         }
         if tick == 885
             && let Some(id) = self.acts.enemy.take()
@@ -12744,6 +13540,509 @@ impl Tour {
                 format!("dummy {id}: {during} hits in its two seconds, {after} after"),
             );
             let _ = spawn::remove(id);
+        }
+    }
+
+    /// Host API 1.17: the game's progress read, changed and put back.
+    fn progress_1_17(&mut self) {
+        use kh2mod::Error::{Argument, Limit, Missing, Unavailable};
+        let tick = self.field;
+        let world = world::area().map_or(0, |a| a.0);
+        if tick == 430 {
+            // The world map's record of this world: shown closed, then back.
+            let before = save::world_state(world);
+            let none = save::world_state(200);
+            self.judge(
+                "world_state",
+                before.is_some() && none.is_none(),
+                format!("world {world}: {before:?}; world 200 {none:?}"),
+            );
+            if let Some(b) = before {
+                let to = if b == 1 { 2 } else { 1 };
+                let set = save::set_world_state(world, to);
+                let bad = save::set_world_state(world, 3);
+                if set.is_ok() && bad == Err(Argument) {
+                    self.progress.world = Some((b, to));
+                } else {
+                    self.judge(
+                        "world_state_set",
+                        false,
+                        format!("{set:?}, state 3 {bad:?}"),
+                    );
+                }
+            }
+            // A menu flag, a chest's bit and a puzzle piece turned over.
+            let flag = save::menu_flag(FLAG);
+            self.judge(
+                "menu_flag",
+                flag.is_some() && save::menu_flag(100_000).is_none(),
+                format!("flag {FLAG}: {flag:?}"),
+            );
+            if let Some(on) = flag
+                && save::set_menu_flag(FLAG, !on).is_ok()
+            {
+                self.progress.flag = Some(on);
+            }
+            let bits = world::chest_bits();
+            self.judge(
+                "chest_bit",
+                world::chests().is_some_and(|c| c.len() == bits.len()),
+                format!("the room's chests: {bits:?}"),
+            );
+            let chest = save::chest_opened(CHEST);
+            self.judge(
+                "chest_opened",
+                chest.is_some() && save::chest_opened(0).is_none(),
+                format!("bit {CHEST}: {chest:?}; bit 0 is no chest"),
+            );
+            if let Some(on) = chest
+                && save::set_chest_opened(CHEST, !on).is_ok()
+            {
+                self.progress.chest = Some(on);
+            }
+            let piece = save::puzzle_piece(PIECE.0, PIECE.1);
+            match piece {
+                Some(on) => {
+                    self.note("puzzle_piece", Verdict::Seen, format!("{PIECE:?}: {on}"));
+                    if save::set_puzzle_piece(PIECE.0, PIECE.1, !on).is_ok() {
+                        self.progress.piece = Some(on);
+                    }
+                }
+                None => {
+                    let text = "this room has no camp menu to keep pieces".to_string();
+                    self.note("puzzle_piece", Verdict::Seen, text.clone());
+                    self.note("puzzle_piece_set", Verdict::Seen, text);
+                }
+            }
+            // The workshop: its numbers, and three more of one material.
+            let state = save::synthesis();
+            self.judge("synthesis_state", state.is_some(), format!("{state:?}"));
+            let material = (1..700u16).find(|&i| names::kind(i) == Some(0x10));
+            let held = material.and_then(save::synthesis_stock);
+            self.judge(
+                "synthesis_stock",
+                held.is_some() && save::synthesis_stock(1).is_none(),
+                format!("material {material:?}: the Moogle holds {held:?}; item 1 is no material"),
+            );
+            if let (Some(m), Some(n)) = (material, held) {
+                let set = save::set_synthesis_stock(m, n + 3);
+                let over = save::set_synthesis_stock(m, 1000);
+                let not = save::set_synthesis_stock(1, 1);
+                if set.is_ok() && over == Err(Argument) && not == Err(Missing) {
+                    self.progress.material = Some((m, n));
+                } else {
+                    self.judge(
+                        "synthesis_stock_set",
+                        false,
+                        format!("{set:?}, 1000 {over:?}, no material {not:?}"),
+                    );
+                }
+            }
+            // The shops: what the first sells, and one item more.
+            let shops = world::shops();
+            self.judge("shop_count", true, format!("{} shops", shops.len()));
+            match shops.first().copied() {
+                Some(shop) => {
+                    self.judge(
+                        "shop_signal",
+                        true,
+                        format!("the first opens on signal {shop}"),
+                    );
+                    let goods = world::shop_goods(shop).unwrap_or_default();
+                    let extra =
+                        (1..700u16).find(|i| names::kind(*i) == Some(0) && !goods.contains(i));
+                    self.note(
+                        "shop_goods",
+                        Verdict::Seen,
+                        format!("shop {shop} sells {} items", goods.len()),
+                    );
+                    if let Some(item) = extra {
+                        let add = save::shop_add(shop, item);
+                        let not = save::shop_add(shop, 60_000);
+                        if add.is_ok() && not == Err(Missing) {
+                            self.progress.shop = Some((shop, item));
+                        } else {
+                            self.judge("shop_stock", false, format!("{add:?}, no item {not:?}"));
+                        }
+                    }
+                }
+                None => {
+                    let text = "the room has no shop table (no camp menu)".to_string();
+                    for name in ["shop_signal", "shop_goods", "shop_stock", "shop_open"] {
+                        self.note(name, Verdict::Seen, text.clone());
+                    }
+                }
+            }
+            // An ability Sora has not, in an empty slot; one EXP; one munny.
+            if let Some(slots) = save::ability_slots() {
+                let free = slots.iter().position(|&s| s == 0);
+                let new = (1..700u16).find(|&i| {
+                    names::kind(i) == Some(names::ABILITY) && !slots.iter().any(|s| s & 0x7fff == i)
+                });
+                if let (Some(k), Some(a)) = (free, new)
+                    && save::set_ability_slot(k as u8, a).is_ok()
+                {
+                    self.progress.slot = Some((k as u8, a));
+                }
+            }
+            let exp = save::stats().map(|s| s.exp);
+            let add = save::add_exp(1);
+            let none = save::add_exp(0);
+            match (add, exp) {
+                (Ok(()), Some(e)) if none == Err(Argument) => self.progress.exp = Some(e),
+                (Err(Unavailable), _) => self.note(
+                    "player_exp_add",
+                    Verdict::Seen,
+                    "this room keeps no EXP".into(),
+                ),
+                _ => self.judge("player_exp_add", false, format!("{add:?}, 0 EXP {none:?}")),
+            }
+            if let Some(m) = save::munny()
+                && save::set_munny(m + 1).is_ok()
+            {
+                self.progress.munny = Some(m);
+            }
+            // The mission: none here, and one the game has not got.
+            let mission = world::mission();
+            self.judge(
+                "mission_state",
+                true,
+                match &mission {
+                    Some(m) => format!("{:?}, timer {:?}, counts {:?}", m.state, m.timer, m.counts),
+                    None => "the room runs no mission".into(),
+                },
+            );
+            self.judge(
+                "mission_name",
+                mission.as_ref().is_none_or(|m| !m.name.is_empty()),
+                format!("{:?}", mission.as_ref().map(|m| m.name.as_str())),
+            );
+            let bad = session::mission_start("no mission!");
+            let ask = session::mission_start("NO_SUCH_MISSION");
+            let twice = session::mission_start("NO_SUCH_MISSION");
+            match (mission.is_some(), ask) {
+                (true, Err(Unavailable)) => self.note(
+                    "mission_start",
+                    Verdict::Seen,
+                    "refused while the room's own mission runs".into(),
+                ),
+                (false, Ok(())) if bad == Err(Argument) && twice == Err(Limit) => self.note(
+                    "mission_start",
+                    Verdict::Seen,
+                    "a mission the game has not got asked for".into(),
+                ),
+                _ => self.judge(
+                    "mission_start",
+                    false,
+                    format!("{ask:?}, a bad name {bad:?}, twice {twice:?}"),
+                ),
+            }
+            self.judge(
+                "mission_stop",
+                !session::mission_stop(),
+                "no mod's mission to drop".into(),
+            );
+            // Levels only go up: the level a form has is taken, one below
+            // it and one past the top are not.
+            let form = save::form(1);
+            let (same, top) = (
+                form.map(|f| save::set_form_level(1, f.level)),
+                save::set_form_level(1, 8),
+            );
+            let fair = match (form, same) {
+                (Some(f), Some(r)) if f.owned => r.is_ok(),
+                (Some(_), Some(r)) => r == Err(Missing),
+                _ => true,
+            };
+            let raise = settings::value("tour.levels").unwrap_or(0) > 0;
+            let raised = form
+                .filter(|f| raise && f.owned)
+                .map(|f| save::set_form_level(1, f.level + 1));
+            self.judge(
+                "form_level_set",
+                fair && top == Err(Argument),
+                format!(
+                    "Valor {form:?}: its own level {same:?}, level 8 {top:?}, one more {raised:?}"
+                ),
+            );
+            let summon = save::summon_level();
+            let (same, top) = (
+                summon.map(|s| save::set_summon_level(s.0)),
+                save::set_summon_level(0),
+            );
+            let raised = summon
+                .filter(|_| raise)
+                .map(|s| save::set_summon_level(s.0 + 1));
+            self.judge(
+                "summon_level_set",
+                same.is_none_or(|r| r.is_ok()) && top == Err(Argument),
+                format!("the summons {summon:?}: their own level {same:?}, level 0 {top:?}, one more {raised:?}"),
+            );
+        }
+        // With the option, one of the game's missions started here.
+        if tick == 432 {
+            let number = settings::value("tour.mission").unwrap_or(0);
+            if number > 0 && world::mission().is_none() {
+                let prefix: String = world::area_name().chars().take(2).collect();
+                let name = format!(
+                    "{}{:02}_MS{}",
+                    prefix.to_uppercase(),
+                    number / 1000,
+                    number % 1000
+                );
+                let r = session::mission_start(&name);
+                if r.is_ok() {
+                    self.progress.mission = Some(tick);
+                }
+                self.note(
+                    "mission_start",
+                    Verdict::Seen,
+                    format!("{name} asked for: {r:?}"),
+                );
+            }
+        }
+        if tick == 434 {
+            let p = std::mem::take(&mut self.progress);
+            if let Some((before, to)) = p.world {
+                let now = save::world_state(world);
+                let back = save::set_world_state(world, before);
+                self.judge(
+                    "world_state_set",
+                    now == Some(to) && back.is_ok(),
+                    format!("world {world} from {before} to {to}: now {now:?}; put back"),
+                );
+            }
+            if let Some(was) = p.flag {
+                let now = save::menu_flag(FLAG);
+                let back = save::set_menu_flag(FLAG, was);
+                self.judge(
+                    "menu_flag_set",
+                    now == Some(!was) && back.is_ok(),
+                    format!("flag {FLAG} from {was} to {now:?}; put back"),
+                );
+            }
+            if let Some(was) = p.chest {
+                let now = save::chest_opened(CHEST);
+                let back = save::set_chest_opened(CHEST, was);
+                self.judge(
+                    "chest_opened_set",
+                    now == Some(!was) && back.is_ok(),
+                    format!("bit {CHEST} from {was} to {now:?}; put back"),
+                );
+            }
+            if let Some(was) = p.piece {
+                let now = save::puzzle_piece(PIECE.0, PIECE.1);
+                let back = save::set_puzzle_piece(PIECE.0, PIECE.1, was);
+                self.judge(
+                    "puzzle_piece",
+                    now == Some(!was),
+                    format!("{PIECE:?} was {was}, now {now:?}"),
+                );
+                self.judge(
+                    "puzzle_piece_set",
+                    now == Some(!was) && back.is_ok(),
+                    "turned over and put back".into(),
+                );
+            }
+            if let Some((m, n)) = p.material {
+                let now = save::synthesis_stock(m);
+                let back = save::set_synthesis_stock(m, n);
+                self.judge(
+                    "synthesis_stock_set",
+                    now == Some(n + 3) && back.is_ok(),
+                    format!("material {m} from {n} to {now:?}; put back"),
+                );
+            }
+            if let Some((shop, item)) = p.shop {
+                let goods = world::shop_goods(shop).unwrap_or_default();
+                let last = goods.last().copied();
+                let out = save::shop_remove(shop, item);
+                self.note(
+                    "shop_goods",
+                    if last == Some(item) {
+                        Verdict::Pass
+                    } else {
+                        Verdict::Fail
+                    },
+                    format!(
+                        "shop {shop} sells {} items, the tour's item {item} last: {last:?}",
+                        goods.len()
+                    ),
+                );
+                self.progress.shop = Some((shop, item));
+                if out.is_err() {
+                    self.judge("shop_stock", false, format!("taking it out {out:?}"));
+                }
+            }
+            if let Some((k, _)) = p.slot {
+                let _ = save::set_ability_slot(k, 0);
+            }
+            if let Some(before) = p.exp {
+                let now = save::stats().map(|s| s.exp);
+                self.judge(
+                    "player_exp_add",
+                    now == Some(before + 1),
+                    format!("EXP {before}, one added: {now:?}"),
+                );
+            }
+            if let Some(m) = p.munny {
+                let _ = save::set_munny(m);
+            }
+            self.progress.mission = p.mission;
+        }
+        if tick == 500 && settings::value("tour.levels").unwrap_or(0) > 0 {
+            log::info(&format!(
+                "tour: levels after the raise: Valor {:?}, the summons {:?}",
+                save::form(1),
+                save::summon_level()
+            ));
+        }
+        if tick == 436
+            && let Some((shop, item)) = self.progress.shop.take()
+        {
+            let gone = world::shop_goods(shop).is_some_and(|g| !g.contains(&item));
+            let back = save::shop_reset(shop, item);
+            self.judge(
+                "shop_stock",
+                gone && back.is_ok(),
+                format!(
+                    "item {item} added to shop {shop}, then taken out: gone {gone}; let go {back:?}"
+                ),
+            );
+            // With the option, the shop's screen (it holds the field: the
+            // tour's later checks wait until it is closed).
+            if settings::value("tour.shop").unwrap_or(0) > 0 {
+                let r = control::shop_open(shop);
+                self.judge("shop_open", r.is_ok(), format!("shop {shop}: {r:?}"));
+            } else {
+                let none = control::shop_open(-5);
+                self.note(
+                    "shop_open",
+                    if none == Err(Missing) {
+                        Verdict::Seen
+                    } else {
+                        Verdict::Fail
+                    },
+                    format!(
+                        "a shop that is none {none:?}; set the tour's Shop option to see one open"
+                    ),
+                );
+            }
+        }
+        // A mission the tour started: read for three seconds, then dropped.
+        if let Some(since) = self.progress.mission {
+            if tick == since + 60 {
+                let m = world::mission();
+                log::info(&format!("tour: the mission the tour started: {m:?}"));
+                self.note(
+                    "mission_state",
+                    if m.is_some() {
+                        Verdict::Pass
+                    } else {
+                        Verdict::Fail
+                    },
+                    format!("{m:?}"),
+                );
+            }
+            if tick == since + 180 {
+                let stopped = session::mission_stop();
+                log::info(&format!("tour: the tour's mission dropped: {stopped}"));
+                self.judge(
+                    "mission_stop",
+                    stopped,
+                    format!("the tour's mission dropped: {stopped}"),
+                );
+            }
+            if tick >= since + 184 {
+                let gone = world::mission().is_none();
+                self.judge(
+                    "mission_start",
+                    gone,
+                    format!("started, read and dropped; gone {gone}"),
+                );
+                self.progress.mission = None;
+            }
+        }
+    }
+
+    /// The events host API 1.17 added.
+    fn hear_1_17(&mut self, e: &Event) {
+        use kh2mod::events::MissionEvent;
+        match *e {
+            Event::EnemyAppeared { enemy, at } => self.note(
+                "event 33 enemy appeared",
+                Verdict::Seen,
+                format!("enemy {enemy} at {:.0?}", at),
+            ),
+            Event::PrizeTaken { kind, by } => self.note(
+                "event 34 prize taken",
+                Verdict::Seen,
+                format!("kind {kind} by {by}"),
+            ),
+            Event::ExpGained { gained, total } => self.note(
+                "event 35 exp gained",
+                Verdict::Seen,
+                format!("{gained} more, {total} in all"),
+            ),
+            Event::MunnyChanged { change, now } => self.note(
+                "event 36 munny changed",
+                Verdict::Seen,
+                format!("{change:+}, now {now}"),
+            ),
+            Event::PartyDown { character, down } => self.note(
+                "event 37 party down",
+                Verdict::Seen,
+                format!("character {character} down {down}"),
+            ),
+            Event::GameOver { retry } => self.note(
+                "event 38 game over",
+                Verdict::Seen,
+                format!("retry {retry}"),
+            ),
+            Event::Door {
+                world,
+                area,
+                entrance,
+            } => self.note(
+                "event 39 door",
+                Verdict::Seen,
+                format!("to world {world} area {area} entrance {entrance}"),
+            ),
+            Event::Summon { began, command } => self.note(
+                "event 40 summon",
+                Verdict::Seen,
+                format!("command {command} began {began}"),
+            ),
+            Event::Limit { began, command } => self.note(
+                "event 41 limit",
+                Verdict::Seen,
+                format!("command {command} began {began}"),
+            ),
+            Event::AbilityLearned { ability } => self.note(
+                "event 42 ability learned",
+                Verdict::Seen,
+                format!("{ability} ({:?})", names::item(ability)),
+            ),
+            Event::ItemObtained { item, from } => self.note(
+                "event 43 item obtained",
+                Verdict::Seen,
+                format!("{item} ({:?}) from {from:?}", names::item(item)),
+            ),
+            Event::Mission { state, id, code } => {
+                self.note(
+                    "event 44 mission",
+                    Verdict::Seen,
+                    format!("{state:?}, id {id}, code {code}"),
+                );
+                if state == MissionEvent::NotFound {
+                    self.judge(
+                        "mission_start",
+                        true,
+                        "the game has no such mission: told so".into(),
+                    );
+                }
+            }
+            _ => {}
         }
     }
 
@@ -12768,7 +14067,10 @@ impl Tour {
                     self.judge(
                         "player_invulnerable",
                         !shielded,
-                        format!("no hit in its two seconds: {}; struck again after", !shielded),
+                        format!(
+                            "no hit in its two seconds: {}; struck again after",
+                            !shielded
+                        ),
                     );
                 }
             }
@@ -12786,10 +14088,16 @@ impl Tour {
                     format!("{list:?} row {row}"),
                 );
                 match list {
-                    deck::List::Attack => {
-                        self.judge("deck_attack", row == 0, "the tour's Attack row decided".into())
-                    }
-                    _ => self.judge("deck_rows", row == 0, format!("{list:?}: the tour's row decided")),
+                    deck::List::Attack => self.judge(
+                        "deck_attack",
+                        row == 0,
+                        "the tour's Attack row decided".into(),
+                    ),
+                    _ => self.judge(
+                        "deck_rows",
+                        row == 0,
+                        format!("{list:?}: the tour's row decided"),
+                    ),
                 }
             }
             Event::MagicCast { magic: 0, level } if self.acts.cast.is_some() => {
@@ -12975,6 +14283,7 @@ impl Tour {
         for e in events::all() {
             self.hear_1_15(&e);
             self.hear_1_16(&e);
+            self.hear_1_17(&e);
             match e {
                 Event::Scene { began, talk, event } => self.note(
                     "event 15 scene",
@@ -13243,8 +14552,8 @@ impl Tour {
                     stock,
                     had,
                 } => {
-                    let now = save::equipment(save::Worn::Accessories)
-                        .and_then(|a| a.first().copied());
+                    let now =
+                        save::equipment(save::Worn::Accessories).and_then(|a| a.first().copied());
                     let left = save::item_count(item).unwrap_or(0);
                     self.judge(
                         "equip",
@@ -13433,6 +14742,7 @@ impl Mod for Tour {
             struck: false,
             prompt: false,
             acts: Acts::default(),
+            progress: Progress::default(),
         };
         tour.at_start();
         Ok(tour)
@@ -13480,6 +14790,9 @@ impl Mod for Tour {
             }
             if self.field >= 560 {
                 self.acts_1_16(at);
+            }
+            if (430..=520).contains(&self.field) || self.progress.mission.is_some() {
+                self.progress_1_17();
             }
             if self.field > 40 && !self.enemy_done {
                 self.with_enemy(at);
