@@ -142,7 +142,7 @@ fn tour_records(records: &mut [(u8, u32)]) {
 }
 
 /// The row screen for a name; the job board follows the area.
-fn row_spec(name: &str, area: Option<&AreaRes>) -> Option<&'static world_menu::Spec> {
+pub(super) fn row_spec(name: &str, area: Option<&AreaRes>) -> Option<&'static world_menu::Spec> {
     if name == "tt_pt" {
         return Some(world_menu::job_board(area.map_or(6, |a| a.current.area)));
     }
@@ -377,16 +377,23 @@ fn tour_keys(frame: u64) -> u64 {
         .fold(0, |acc, b| acc | b)
 }
 
-/// [Test aid] The story drive backs out of a screen it did not choose a row
-/// on (the walk has no rows): a talk to Port Royal's helmsman opens the
-/// sailing screen (`ca_na`, signal 118) and held the chain there. Cancel
-/// (0x8) every 30 frames from frame 60, unless the tour's own keys choose.
-fn drive_back(frame: u64) -> u64 {
+/// [Test aid] The story drive on a world screen, every 30 frames from
+/// frame 60 unless the tour's own keys choose. On the screen it opened for
+/// a step's signal it chooses the row that answers with that signal and
+/// says Yes (`RowMenu::press_toward`). It backs out of any other with
+/// Cancel (0x8): a talk to Port Royal's helmsman opens the sailing screen
+/// (`ca_na`, signal 118) and held the chain there.
+fn drive_keys(screen: &mut world_menu::Screen, frame: u64) -> u64 {
     let on = super::story_drive::enabled()
         && visual::env::var("KH2RW_TOUR_WORLD_MENU_KEYS").is_none()
         && frame >= 60
         && frame.is_multiple_of(30);
-    if on { 0x8 } else { 0 }
+    if !on {
+        return 0;
+    }
+    super::story_drive::row()
+        .and_then(|answer| screen.rows_mut()?.press_toward(answer))
+        .unwrap_or(0x8)
 }
 
 /// The screen's frame while it's up. Returns true while it holds the pad.
@@ -399,7 +406,7 @@ pub fn tick(c: &mut CampRes, game: &mut Game, audio: &mut Audio) -> bool {
     let (pressed, repeat) = if c.curtain.is_some() {
         (0, 0)
     } else {
-        let tour = tour_keys(up.frames) | drive_back(up.frames);
+        let tour = tour_keys(up.frames) | drive_keys(&mut up.screen, up.frames);
         (c.pad.pressed | tour, c.pad.repeat | tour)
     };
     up.frames += 1;

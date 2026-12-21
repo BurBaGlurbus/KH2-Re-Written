@@ -230,6 +230,7 @@ pub fn part_start() {
     *STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
     take(None);
     WANT.store(-1, std::sync::atomic::Ordering::Relaxed);
+    ROW.store(-1, std::sync::atomic::Ordering::Relaxed);
     HOLD.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -253,6 +254,33 @@ fn take(owner: Option<(u32, u64)>) {
 /// Whether the drive presses Triangle at `tick` on the command `owner`
 /// offers (`reaction_command::tour_press`): the one it stood Sora at for the
 /// step's signal, every 10 ticks.
+/// The answer signal the drive wants from the world screen it opened (a
+/// job board's row, a terminal's), or -1.
+static ROW: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// The row answer the drive wants on the open world screen
+/// (`world_menu_room`'s presses), if any.
+pub fn row() -> Option<i32> {
+    let row = ROW.load(std::sync::atomic::Ordering::Relaxed);
+    (enabled() && row >= 0).then_some(row)
+}
+
+/// The signals that open a row screen one of whose rows answers with
+/// `signal` in this room (the job board's rows follow the area). Several
+/// screens answer with the same numbers; the room holds one of them.
+fn screens_for(area: &AreaRes, signal: i32) -> impl Iterator<Item = i32> + '_ {
+    [0x4f, 0x57, 0x58, 0x46, 0x59, 0x16, 0x62, 0x64]
+        .into_iter()
+        .filter(move |&open| {
+            let Some(visual::world_menu::Kind::Rows(name)) = visual::world_menu::for_signal(open)
+            else {
+                return false;
+            };
+            super::world_menu_room::row_spec(name, Some(area))
+                .is_some_and(|spec| spec.answers().contains(&signal))
+        })
+}
+
 /// Whether a reaction command is still being asked for.
 fn taking(tick: u64) -> bool {
     TAKE.lock()
@@ -454,6 +482,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         DEFEAT.store(false, std::sync::atomic::Ordering::Relaxed);
         take(None);
         WANT.store(-1, std::sync::atomic::Ordering::Relaxed);
+        ROW.store(-1, std::sync::atomic::Ordering::Relaxed);
     }
     if area.pending.is_some() || area.transition.is_some() {
         return;
@@ -506,6 +535,9 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         drive.locked = false;
         DEFEAT.store(false, std::sync::atomic::Ordering::Relaxed);
         take(None);
+        // The wanted row lasts for its step: the screen may still be up
+        // when the step's next period comes.
+        ROW.store(-1, std::sync::atomic::Ordering::Relaxed);
     }
     let job = game
         .mission
@@ -592,6 +624,22 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 drive.tried.push(id);
                 game.sora.player.position = on_floor(game, [x, -y, -z]);
                 log(game, "zone", serde_json::json!({"point":id}));
+            } else if let Some((open, (id, how, owner, at, out))) = screens_for(area, signal)
+                .find_map(|open| reaction_for(area, &drive.tried, open).map(|r| (open, r)))
+            {
+                // A world screen's row answers with the signal: the talk or
+                // gate that opens the screen is taken, and the screen's
+                // presses choose the row (`world_menu_room::drive_keys`).
+                drive.tried.push(id);
+                let to = stand_at(game, at, out);
+                take(Some((owner, tick + 2 * EVERY - 20)));
+                WANT.store(open, std::sync::atomic::Ordering::Relaxed);
+                ROW.store(signal, std::sync::atomic::Ordering::Relaxed);
+                log(
+                    game,
+                    how,
+                    serde_json::json!({"try":id,"at":at.to_array(),"to":to,"screen":open}),
+                );
             } else if let Some((id, how, owner, at, out)) = reaction_for(area, &drive.tried, signal)
             {
                 // Its reaction command, taken while it is offered until the
