@@ -43,15 +43,18 @@ Logs are private, outside the checkout.
 | The leaving row for step 1031, a match won by play twice | NOT RUN (the match's second end was raised by the stand-in in `mc1`) |
 | Other missions that end in this list (kinds 2, 25, 32, a repeat clear) | NOT RUN |
 | `rustfmt --check` on the three files | PASS |
-| `cargo clippy` after this change | see the round's last clippy run |
+| `cargo clippy -p main -p visual --locked` after this change | PASS for this change (12 older warnings, none in the three files) |
+| The exe's entry for the list's result | PASS (decompiled: the first entry of the signal whose argument is -1, which is what the rewrite's search returns for -1) |
 | Tests | NOT RUN (owner's rule: covering tests only; no kept test covers this path) |
 
 ## Uncertainty
 
 - Whether a match ends by play before the stand-in raises its signal depends on where the hits
   land; both paths now go on.
-- The list's own signal is raised with argument -1 as before; the exe's argument at that call was
-  not read.
+- The exe's list result does not go through the common signal raiser: it looks the entry up
+  itself and jumps by it. The rewrite sends the signal through its story signals with -1, which
+  picks the same entry; whether the common raiser's other effects (the mission's trigger, the
+  objects' signal) are rightly left out there was not compared.
 
 ## Verdict
 
