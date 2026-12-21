@@ -3375,9 +3375,9 @@ fn end_mission(game: &mut Game, area: Option<&AreaRes>, code: i32, arg: i32) {
     // FUN_1403a3ec0 → FUN_1403ab4a0: the mission's end lets go of the
     // battle state it held (its record's bit 0, FUN_1403a3cf0 →
     // FUN_1403ab690, or its script's cage): DAT_142a11404 = 0, and the
-    // enemies decide it again. Held on, no field-only command (a notice, a
-    // chest, a save point's own) was offered again until the room was left
-    // for another program, and the battle music stayed.
+    // enemies decide it again. Held on, no field-only command (a notice's
+    // Examine) was offered again until the room was left for another
+    // program.
     game.battle_rules.battle_style = 0;
     game.mission_state.command_cage = false;
     if sound != 0 {

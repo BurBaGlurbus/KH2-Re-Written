@@ -21,8 +21,8 @@ Two faults of the game.
 - A mission whose record has bit 0 set holds the battle state for as long as it runs. [O] The
   rewrite kept that hold in `battle_style` and never let go of it: after the mission's end the
   state stayed on until the room was left for another program. A command whose row has flag bit
-  4 clear is not offered in a battle [O, traced before], so the notices' "Examine", chests and
-  other field-only commands stayed away, and the battle music stayed.
+  4 clear is not offered in a battle [O, traced before], so the notices' "Examine" and any
+  other field-only command stayed away. [I] The battle music reads the same state.
 - The reactions' search took the battle state as on whenever the test room's own Shadow existed,
   switched off or not. A loaded game has it switched off, so every story room counted as a
   battle for that search.
