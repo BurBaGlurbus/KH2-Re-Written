@@ -1972,6 +1972,14 @@ pub fn tick(
     super::shared_enemies::choose_chase(&mut game, &mut gallery.actors, tick);
     drop_older_player_hooks(&mut gallery.actors);
     let mut rivals = std::mem::take(&mut game.rivals);
+    // The spells that hold enemies (Magnet): this Sora's, and those the other
+    // players' games say theirs are (`shared_fight`), whichever of them an
+    // actor is after.
+    let mut held = game
+        .magic
+        .as_ref()
+        .map_or_else(Vec::new, |m| m.volumes.clone());
+    held.extend(super::shared_fight::holds());
     for k in 0..gallery.actors.len() {
         let (before, rest) = gallery.actors.split_at_mut(k);
         let Some((actor, after)) = rest.split_first_mut() else {
@@ -2047,9 +2055,7 @@ pub fn tick(
             || super::summon::stops_enemies(&game)
             // (A code mod holds it, `enemy_freeze`.)
             || game.mod_ui.room.frozen(actor.id as u32);
-        battle
-            .brain
-            .follow_capture(game.magic.as_ref().map_or(&[], |m| m.volumes.as_slice()));
+        battle.brain.follow_capture(&held);
         if let Brain::Script(a) = &mut battle.brain {
             // The crowd's lists as its effects' last draws left them.
             if let Some(looks) = game

@@ -113,6 +113,9 @@ pub struct GalleryActor {
     /// enemies: the shapes the host's game lets a Sora lock onto and its
     /// HP, from the host's newest message (`shared_enemies::follow`).
     pub drawn_lock: Option<super::shared_enemies::DrawnLock>,
+    /// [Rewrite design] The same copy as this game's Sora's blows meet it
+    /// (`enemy_battle_hits::drawn_takes_hit`).
+    pub drawn_fight: Option<super::shared_fight::DrawnFight>,
     /// The spawn record's arguments 1 and 2 (entity +0x20, +0x24), which the
     /// object's unit arguments 1 and 2 hold (FUN_1403b3080).
     pub spawn_args: [i32; 2],
@@ -1255,6 +1258,7 @@ fn summon(
         spawn_serial: 0,
         chase_slot: None,
         drawn_lock: None,
+        drawn_fight: None,
         spawn_args: [0; 2],
         spawn_carried: Default::default(),
         made: None,

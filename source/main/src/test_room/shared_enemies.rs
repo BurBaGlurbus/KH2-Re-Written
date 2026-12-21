@@ -4,38 +4,46 @@
 //! places none of its own and draws the host's where his newest message puts
 //! them, in their motion at its frame, with no AI here (Kingdom Hearts:
 //! Connected's `split_arena::replica`, KHC-066). Their fights are the
-//! host's: the guests' blows reach them through their Soras in the host's
-//! game (`enemy_battle_hits::friend_volumes`). Each carries the shapes a Sora
-//! may lock onto and its HP, so a guest locks onto the drawn copy as the host
-//! does onto his (`enemy_target`). [rewrite design: the original has one
-//! player]
+//! host's, but each player's own game says what hits him and what he hits
+//! (`shared_fight.rs`): with each enemy go the shapes his blows meet, and with
+//! them all their attacks on him. Each carries the shapes a Sora may lock onto
+//! and its HP too, so a guest locks onto the drawn copy as the host does onto
+//! his (`enemy_target`). [rewrite design: the original has one player]
 
+use super::enemy_battle::HitGate;
+use super::enemy_combat::WorldShape;
 use super::enemy_gallery::{EnemyGallery, GalleryActor};
 use super::room_area::AreaRes;
+use super::room_effects::{EffectRequest, HitContainer};
 use super::room_state::Game;
+use super::{duel_hits, shared_fight};
 use bevy::prelude::*;
 use code_mods::players::{self, EnemiesAsk};
-use player::combat;
+use enemy::sysobj::class_flag;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Bumped when the bytes change shape.
-pub(super) const FORMAT: u8 = 4;
+pub(super) const FORMAT: u8 = 5;
 /// Enemies a message holds at most (the gallery holds 32 actors).
 pub const MAX: usize = 32;
-/// Bytes of one enemy, before its lock shapes.
-const ONE: usize = 43;
+/// Bytes of one enemy, before its lock and body shapes.
+const ONE: usize = HEAD + 3;
+/// The part of it before the lock shapes; its fight bits follow them.
+const HEAD: usize = 43;
 /// Lock shapes one enemy carries at most, and the bytes of one.
 pub const MAX_LOCKS: usize = 4;
 const ONE_LOCK: usize = 11;
-/// Hits on the guests a message holds at most, and the bytes of one.
-pub const MAX_HITS: usize = 10;
-const ONE_HIT: usize = 84;
+/// Body shapes one enemy carries at most, and the bytes of one.
+const MAX_BODY: usize = 32;
+const ONE_BODY: usize = 12;
+/// Bytes of a message its enemies' attacks on the guests take at most.
+const ATTACK_BYTES: usize = 2048;
 /// Hits on the enemies a message holds at most, and the bytes of one.
 pub const MAX_STRUCK: usize = 24;
-const ONE_STRUCK: usize = 51;
-/// Host ticks a hit on a guest is sent again for (a message may be lost
+const ONE_STRUCK: usize = 52;
+/// Host ticks a hit on an enemy is sent again for (a message may be lost
 /// or passed over for a newer one; the guest takes each once).
 const HIT_RESENT: u64 = 12;
 /// Spawn serials of the drawn enemies: a range of their own past the
@@ -50,9 +58,6 @@ const CARRY: f32 = 6.;
 const ASK_AGAIN: u64 = 60;
 
 static FOLLOWING: AtomicBool = AtomicBool::new(false);
-/// The host's hits on the guests lately, by its tick, and the next serial.
-static HITS: Mutex<VecDeque<(u64, RemoteHit)>> = Mutex::new(VecDeque::new());
-static HIT_SERIAL: AtomicU32 = AtomicU32::new(1);
 /// The hits on the host's enemies lately, by its tick.
 static STRUCK: Mutex<VecDeque<(u64, Struck)>> = Mutex::new(VecDeque::new());
 
@@ -62,7 +67,7 @@ pub fn following() -> bool {
 }
 
 /// One enemy as the guests draw it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Shown {
     /// The host's actor id (low bits).
     pub id: u32,
@@ -85,6 +90,36 @@ pub struct Shown {
     /// onto), the first `locks` of them.
     pub lock: [Lock; MAX_LOCKS],
     pub locks: u8,
+    /// How it takes a blow now ([`fight`]'s bits), and the elements (and, the
+    /// seventh, the general resist) that do nothing to it.
+    pub fight: u8,
+    pub immune: u8,
+    /// The shapes a blow can strike now (none: no blow reaches it).
+    pub body: Vec<Body>,
+}
+
+/// [`Shown::fight`]'s bits: `HitGate`'s three, and its class's ENEMY and ZAKO
+/// (the Drive a hit on it gives).
+mod fight {
+    pub const IGNORES: u8 = 1;
+    pub const INVULNERABLE: u8 = 2;
+    pub const NO_EFFECT: u8 = 4;
+    pub const ENEMY: u8 = 8;
+    pub const ZAKO: u8 = 16;
+    pub const ALL: u8 = 31;
+}
+
+/// One HIT shape of an enemy that is on, its centre from where it stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Body {
+    /// The shape's kind (`player::body_push`), its HP pool, and whether it is
+    /// a high one.
+    pub kind: u8,
+    pub high: bool,
+    pub parts: u8,
+    pub offset: [i16; 3],
+    pub radius: u16,
+    pub height: u16,
 }
 
 /// One TARGET shape a Sora may lock onto (`enemy_target::lock_shapes`): the
@@ -113,38 +148,15 @@ impl Shown {
     }
 }
 
-/// One of the host's enemies' blows on a guest's Sora, as the host's game
-/// found it on him there (his seat is the host's slot for him): the guest's
-/// game takes it on its own Sora, with its own numbers.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RemoteHit {
-    pub serial: u32,
-    pub seat: u8,
-    /// The hit counted (else only its spark and sound, as on an
-    /// invulnerable Sora).
-    pub counted: bool,
-    pub hit: player::Hit,
-    /// The attacker's objentry id and its ATKP row.
-    pub object: u32,
-    pub atkp: u16,
-    pub params: combat::AttackParams,
-    pub attacker: combat::AttackerStats,
-    pub hit_sound: i32,
-    pub hit_effect: u8,
-    pub hit_effect_random: u8,
-    /// Where the attack's sphere and the body sphere it met were, from
-    /// where he stood in the host's game, and that sphere's radius.
-    pub claw: [f32; 3],
-    pub body: [f32; 3],
-    pub radius: f32,
-}
-
 /// A blow that landed on one of the host's enemies, whoever struck it: the
 /// guests' games play its sound, spark and damage effect on the enemy as
 /// they draw it (what `enemy_battle_hits::hit_feedback` plays).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Struck {
     pub serial: u32,
+    /// The player whose own game landed it (the host's slot for him): he has
+    /// seen and heard it already.
+    pub by: Option<u8>,
     /// The host's actor id (low bits).
     pub id: u32,
     /// The contact, from where the enemy stood, and the blow's direction.
@@ -167,24 +179,42 @@ pub struct Struck {
     pub damage: i32,
 }
 
-/// One message: the host's room, its enemies, its enemies' hits on the
-/// guests and the hits on its enemies.
+/// One message: the host's room, its enemies, their attacks on the guests and
+/// the hits on them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
     pub place: (u8, u8),
     pub list: Vec<Shown>,
-    pub hits: Vec<RemoteHit>,
+    pub attacks: Vec<shared_fight::Aimed>,
     pub struck: Vec<Struck>,
 }
 
+/// No player's slot (`Struck::by`).
+const NOBODY: u8 = u8::MAX;
+
 pub fn encode(m: &Message) -> Vec<u8> {
     let list = &m.list[..m.list.len().min(MAX)];
-    let hits = &m.hits[..m.hits.len().min(MAX_HITS)];
     let struck = &m.struck[..m.struck.len().min(MAX_STRUCK)];
-    // The lock shapes take what room the rest leaves, enemy by enemy.
-    let fixed = 6 + list.len() * ONE + hits.len() * ONE_HIT + struck.len() * ONE_STRUCK;
-    let mut room = code_mods::players::ENEMY_BYTES.saturating_sub(fixed) / ONE_LOCK;
-    let mut w = Vec::with_capacity(fixed + room.min(list.len() * MAX_LOCKS) * ONE_LOCK);
+    // The attacks as they fit their share, the newest first.
+    let mut attacks = duel_hits::Writer::default();
+    let mut attacks_n = 0u8;
+    for a in &m.attacks {
+        let mut one = duel_hits::Writer::default();
+        a.put(&mut one);
+        if attacks.len() + one.len() <= ATTACK_BYTES && attacks_n < u8::MAX {
+            attacks.append(one);
+            attacks_n += 1;
+        }
+    }
+    let attacks = attacks.into_bytes();
+    // The lock shapes take what room the rest leaves, enemy by enemy, then
+    // the body shapes.
+    let fixed = 6 + list.len() * ONE + attacks.len() + struck.len() * ONE_STRUCK;
+    let left = players::ENEMY_BYTES.saturating_sub(fixed);
+    let locks_all: usize = list.iter().map(|s| s.locks().len()).sum();
+    let mut room = left / ONE_LOCK;
+    let mut body_room = left.saturating_sub(locks_all * ONE_LOCK) / ONE_BODY;
+    let mut w = Vec::with_capacity(players::ENEMY_BYTES);
     w.extend([FORMAT, m.place.0, m.place.1, list.len() as u8]);
     for s in list {
         w.extend(s.id.to_le_bytes());
@@ -210,36 +240,20 @@ pub fn encode(m: &Message) -> Vec<u8> {
             w.extend(l.radius.to_le_bytes());
             w.extend(l.height.to_le_bytes());
         }
-    }
-    w.push(hits.len() as u8);
-    for h in hits {
-        let (p, a) = (&h.params, &h.attacker);
-        w.extend(h.serial.to_le_bytes());
-        w.extend([
-            h.seat,
-            u8::from(h.counted),
-            h.hit.reaction,
-            h.hit.original,
-            u8::from(h.hit.high),
-        ]);
-        for v in h.hit.direction {
-            w.extend(v.to_le_bytes());
-        }
-        for v in h.hit.knockback {
-            w.extend(v.to_le_bytes());
-        }
-        w.extend(h.object.to_le_bytes());
-        w.extend(h.atkp.to_le_bytes());
-        w.extend(p.power.to_le_bytes());
-        w.extend([p.stat, p.element, p.attack_type, p.combo_kind, p.flags]);
-        for v in [a.strength, a.magic, a.max, a.min, h.hit_sound] {
-            w.extend(v.to_le_bytes());
-        }
-        w.extend([h.hit_effect, h.hit_effect_random]);
-        for v in h.claw.iter().chain(&h.body).chain([&h.radius]) {
-            w.extend(v.to_le_bytes());
+        let body = &s.body[..s.body.len().min(MAX_BODY).min(body_room)];
+        body_room -= body.len();
+        w.extend([s.fight, s.immune, body.len() as u8]);
+        for b in body {
+            w.extend([b.kind | u8::from(b.high) << 7, b.parts]);
+            for v in b.offset {
+                w.extend(v.to_le_bytes());
+            }
+            w.extend(b.radius.to_le_bytes());
+            w.extend(b.height.to_le_bytes());
         }
     }
+    w.push(attacks_n);
+    w.extend(attacks);
     w.push(struck.len() as u8);
     for k in struck {
         w.extend(k.serial.to_le_bytes());
@@ -259,6 +273,7 @@ pub fn encode(m: &Message) -> Vec<u8> {
         w.extend(k.hit_sound.to_le_bytes());
         w.extend(k.object.to_le_bytes());
         w.extend(k.damage.to_le_bytes());
+        w.push(k.by.unwrap_or(NOBODY));
     }
     w
 }
@@ -277,7 +292,7 @@ pub fn decode(b: &[u8]) -> Option<Message> {
     let mut list = Vec::with_capacity(n);
     let mut tail = rest;
     for _ in 0..n {
-        let (c, after) = tail.split_first_chunk::<ONE>()?;
+        let (c, after) = tail.split_first_chunk::<HEAD>()?;
         let s = Shown {
             id: u32_at(c, 0),
             entry: u16_at(c, 4),
@@ -296,6 +311,9 @@ pub fn decode(b: &[u8]) -> Option<Message> {
             max_hp: i32_at(c, 38),
             lock: [Lock::default(); MAX_LOCKS],
             locks: c[42],
+            fight: 0,
+            immune: 0,
+            body: Vec::new(),
         };
         if !s.at.iter().chain([&s.yaw, &s.key]).all(|v| v.is_finite())
             || usize::from(s.locks) > MAX_LOCKS
@@ -312,16 +330,35 @@ pub fn decode(b: &[u8]) -> Option<Message> {
                 height: u16_at(c, 9),
             };
         }
+        let (&[fight, immune, body_n], after) = after.split_first_chunk::<3>()?;
+        let body_n = usize::from(body_n);
+        if fight & !fight::ALL != 0 || body_n > MAX_BODY {
+            return None;
+        }
+        (s.fight, s.immune) = (fight, immune);
+        let (shapes, after) = after.split_at_checked(body_n * ONE_BODY)?;
+        s.body = shapes
+            .as_chunks::<ONE_BODY>()
+            .0
+            .iter()
+            .map(|c| Body {
+                kind: c[0] & 0x7f,
+                high: c[0] & 0x80 != 0,
+                parts: c[1],
+                offset: [i16_at(c, 2), i16_at(c, 4), i16_at(c, 6)],
+                radius: u16_at(c, 8),
+                height: u16_at(c, 10),
+            })
+            .collect();
         list.push(s);
         tail = after;
     }
-    let (&hits_n, tail) = tail.split_first()?;
-    let hits_n = usize::from(hits_n);
-    if hits_n > MAX_HITS || tail.len() < hits_n * ONE_HIT + 1 {
-        return None;
-    }
-    let (tail, after) = tail.split_at(hits_n * ONE_HIT);
-    let (&struck_n, after) = after.split_first()?;
+    let (&attacks_n, tail) = tail.split_first()?;
+    let mut r = duel_hits::Reader::new(tail);
+    let attacks = (0..attacks_n)
+        .map(|_| shared_fight::Aimed::get(&mut r))
+        .collect::<Option<Vec<_>>>()?;
+    let (&struck_n, after) = r.rest().split_first()?;
     let struck_n = usize::from(struck_n);
     if struck_n > MAX_STRUCK || after.len() != struck_n * ONE_STRUCK {
         return None;
@@ -331,52 +368,6 @@ pub fn decode(b: &[u8]) -> Option<Message> {
         1 => Some(true),
         _ => None,
     };
-    let mut hits = Vec::with_capacity(hits_n);
-    for c in tail.as_chunks::<ONE_HIT>().0 {
-        let reaction = c[6];
-        let h = RemoteHit {
-            serial: u32_at(c, 0),
-            seat: c[4],
-            counted: flag(c[5])?,
-            hit: player::Hit {
-                reaction,
-                original: c[7],
-                high: flag(c[8])?,
-                direction: [f32_at(c, 9), f32_at(c, 13)],
-                knockback: [i16_at(c, 17), i16_at(c, 19)],
-            },
-            object: u32_at(c, 21),
-            atkp: u16_at(c, 25),
-            params: combat::AttackParams {
-                power: u16_at(c, 27),
-                stat: c[29],
-                element: c[30],
-                reaction,
-                knockback: [i16_at(c, 17), i16_at(c, 19)],
-                attack_type: c[31],
-                combo_kind: c[32],
-                flags: c[33],
-            },
-            attacker: combat::AttackerStats {
-                strength: i32_at(c, 34),
-                magic: i32_at(c, 38),
-                max: i32_at(c, 42),
-                min: i32_at(c, 46),
-                ..Default::default()
-            },
-            hit_sound: i32_at(c, 50),
-            hit_effect: c[54],
-            hit_effect_random: c[55],
-            claw: [f32_at(c, 56), f32_at(c, 60), f32_at(c, 64)],
-            body: [f32_at(c, 68), f32_at(c, 72), f32_at(c, 76)],
-            radius: f32_at(c, 80),
-        };
-        let numbers = h.hit.direction.iter().chain(&h.claw).chain(&h.body);
-        if !numbers.chain([&h.radius]).all(|v| v.is_finite()) {
-            return None;
-        }
-        hits.push(h);
-    }
     let mut struck = Vec::with_capacity(struck_n);
     for c in after.as_chunks::<ONE_STRUCK>().0 {
         let k = Struck {
@@ -394,6 +385,7 @@ pub fn decode(b: &[u8]) -> Option<Message> {
             hit_sound: i32_at(c, 39),
             object: u32_at(c, 43),
             damage: i32_at(c, 47),
+            by: Some(c[51]).filter(|&s| s != NOBODY),
         };
         if k.container > 2 || !k.contact.iter().chain(&k.direction).all(|v| v.is_finite()) {
             return None;
@@ -403,27 +395,15 @@ pub fn decode(b: &[u8]) -> Option<Message> {
     Some(Message {
         place: (world, area),
         list,
-        hits,
+        attacks,
         struck,
     })
-}
-
-/// The host's side: one of its enemies' blows on another player's Sora
-/// (`enemy_battle_hits`), to send to his game.
-pub fn note_hit(tick: u64, mut h: RemoteHit) {
-    h.serial = HIT_SERIAL.fetch_add(1, Ordering::Relaxed);
-    if let Ok(mut q) = HITS.lock() {
-        q.push_back((tick, h));
-        while q.len() > MAX_HITS {
-            q.pop_front();
-        }
-    }
 }
 
 /// The host's side: a blow that landed on one of its enemies
 /// (`enemy_battle_hits`), to show in the other players' games.
 pub fn note_struck(tick: u64, mut k: Struck) {
-    k.serial = HIT_SERIAL.fetch_add(1, Ordering::Relaxed);
+    k.serial = shared_fight::next_serial();
     if let Ok(mut q) = STRUCK.lock() {
         q.push_back((tick, k));
         while q.len() > MAX_STRUCK {
@@ -441,15 +421,6 @@ fn recent_struck(tick: u64) -> Vec<Struck> {
     q.iter().map(|(_, k)| *k).collect()
 }
 
-/// The hits of the last `HIT_RESENT` ticks.
-fn recent_hits(tick: u64) -> Vec<RemoteHit> {
-    let Ok(mut q) = HITS.lock() else {
-        return Vec::new();
-    };
-    q.retain(|(at, _)| at + HIT_RESENT > tick);
-    q.iter().map(|(_, h)| *h).collect()
-}
-
 /// A drawn enemy's spawn serial for the host's actor id.
 fn serial_of(id: u32) -> u16 {
     SERIAL | (id & 0x0fff) as u16
@@ -462,7 +433,8 @@ pub fn is_drawn(a: &GalleryActor) -> bool {
 
 /// The host's side: one of the room's enemies as the guests draw it (a
 /// fighter still standing, or an object one of them made).
-fn shown_of(gallery: &EnemyGallery, a: &GalleryActor) -> Option<Shown> {
+/// (`untouchable`: a mod keeps it from harm, so no blow reaches it).
+fn shown_of(gallery: &EnemyGallery, a: &GalleryActor, untouchable: bool) -> Option<Shown> {
     let (alpha, hidden) = match (&a.battle, a.made) {
         (Some(b), _) if b.error.is_none() && !b.brain.gone() => b.brain.shown(),
         (None, Some(_)) => a.made_shown,
@@ -471,6 +443,9 @@ fn shown_of(gallery: &EnemyGallery, a: &GalleryActor) -> Option<Shown> {
     let (mut hp, mut max_hp) = (0, 0);
     let mut lock = [Lock::default(); MAX_LOCKS];
     let mut locks = 0;
+    let (mut bits, mut immune, mut body) = (0, 0, Vec::new());
+    let small = |v: f32| v.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+    let size = |v: f32| v.round().clamp(0., u16::MAX as f32) as u16;
     if let Some(b) = &a.battle {
         hp = b.brain.hp();
         max_hp = b.assets.stats.max_hp;
@@ -482,8 +457,6 @@ fn shown_of(gallery: &EnemyGallery, a: &GalleryActor) -> Option<Shown> {
                 |g| b.brain.group_on(g, groups),
                 &b.assets.unlockable_targets,
             );
-            let small = |v: f32| v.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-            let size = |v: f32| v.round().clamp(0., u16::MAX as f32) as u16;
             for (key, shape) in live {
                 let (Ok(key), Some(l)) = (u8::try_from(key), lock.get_mut(locks)) else {
                     continue;
@@ -497,6 +470,39 @@ fn shown_of(gallery: &EnemyGallery, a: &GalleryActor) -> Option<Shown> {
                 };
                 locks += 1;
             }
+            // What `enemy_battle_hits::outgoing_contact` tests here.
+            if !untouchable {
+                body = b
+                    .pose
+                    .body
+                    .iter()
+                    .filter(|s| b.brain.group_on(s.group, groups))
+                    .take(MAX_BODY)
+                    .map(|s| Body {
+                        kind: s.shape,
+                        high: s.high,
+                        parts: s.parts,
+                        offset: (s.centre - a.position).to_array().map(small),
+                        radius: size(s.radius),
+                        height: size(s.height),
+                    })
+                    .collect();
+            }
+        }
+        let (gate, class) = (b.brain.hit_gate(), b.brain.class_flags());
+        for (on, bit) in [
+            (gate.ignores, fight::IGNORES),
+            (gate.invulnerable, fight::INVULNERABLE),
+            (gate.no_damage_effect, fight::NO_EFFECT),
+            (class & class_flag::ENEMY != 0, fight::ENEMY),
+            (class & class_flag::ZAKO != 0, fight::ZAKO),
+        ] {
+            if on {
+                bits |= bit;
+            }
+        }
+        for (n, &w) in gate.weakness.iter().enumerate() {
+            immune |= u8::from(w == 0) << n;
         }
     }
     Some(Shown {
@@ -513,6 +519,9 @@ fn shown_of(gallery: &EnemyGallery, a: &GalleryActor) -> Option<Shown> {
         max_hp,
         lock,
         locks: locks as u8,
+        fight: bits,
+        immune,
+        body,
     })
 }
 
@@ -523,16 +532,22 @@ pub fn publish(game: Res<Game>, gallery: Res<EnemyGallery>, area: Option<Res<Are
         players::set_enemies(None);
         return;
     };
+    let untouchable = |id: u64| {
+        game.enemy
+            .as_ref()
+            .is_some_and(|rt| rt.mod_untouchable.contains(&id))
+    };
     let list = gallery
         .actors
         .iter()
-        .filter_map(|a| shown_of(&gallery, a))
+        .filter_map(|a| shown_of(&gallery, a, untouchable(a.id)))
         .take(MAX)
         .collect();
     players::set_enemies(Some(encode(&Message {
         place: (area.current.world, area.current.area),
         list,
-        hits: recent_hits(game.tick),
+        // (Noted on the tick before the one the game now counts.)
+        attacks: shared_fight::attacks(game.tick.saturating_sub(1) as u32),
         struck: recent_struck(game.tick),
     })));
 }
@@ -554,11 +569,12 @@ pub struct SharedEnemies {
     quiet: u32,
     /// Summons asked, by serial, and when.
     asked: HashMap<u16, u64>,
-    /// The host's hits on this Sora and on its enemies taken lately, by
-    /// serial.
+    /// The hits on the host's enemies shown lately, by serial.
     taken: VecDeque<u32>,
-    /// The hits on the enemies heard, to show once their actors stand.
+    /// The hits on the enemies heard, to show once their actors stand, and
+    /// the host's slot for this player.
     struck: Vec<Struck>,
+    me: u8,
 }
 
 impl SharedEnemies {
@@ -568,7 +584,7 @@ impl SharedEnemies {
             return false;
         }
         self.taken.push_back(serial);
-        while self.taken.len() > 4 * (MAX_HITS + MAX_STRUCK) {
+        while self.taken.len() > 4 * MAX_STRUCK {
             self.taken.pop_front();
         }
         true
@@ -639,160 +655,26 @@ pub fn choose_chase(game: &mut Game, actors: &mut [GalleryActor], tick: u64) {
     }
 }
 
-/// One of the host's enemies' blows on this game's Sora: what
-/// `enemy_battle_hits::sora_takes_hit` does on him, with this game's own
-/// numbers (his defence, abilities, HP floor, invulnerability) on the host's
-/// contact, record and attack.
-fn take_hit(game: &mut Game, h: &RemoteHit, tick: u64) -> String {
-    use super::enemy_battle_hits::{Spark, sora_hit_feedback};
-    let difficulty = game.enemy.as_ref().map(|rt| rt.difficulty);
-    let sstm = game.enemy.as_ref().map(|rt| rt.enemy.sstm);
-    let (Some(difficulty), Some(sstm)) = (difficulty, sstm) else {
-        return "no enemy runtime".into();
-    };
-    let Game {
-        sora: super::Fighter { player, vitals, .. },
-        clips,
-        hit_state,
-        fx_state,
-        sound_requests,
-        unattended,
-        battle_rules,
-        ..
-    } = game;
-    if vitals.hp <= 0 || player::debug_config::on(&player::debug_config::ENEMIES_IGNORE) {
-        return "down or ignored".into();
-    }
-    let at = Vec3::from_array(player.position);
-    let place = (
-        at + Vec3::from_array(h.claw),
-        at + Vec3::from_array(h.body),
-        h.radius,
-    );
-    let direction = Vec3::new(h.hit.direction[0], 0., h.hit.direction[1]);
-    let spark = Spark {
-        element: h.params.element,
-        hit_sound: h.hit_sound,
-        hit_effect: h.hit_effect,
-        hit_effect_random: h.hit_effect_random,
-    };
-    let unhurt = !h.counted
-        || vitals.invulnerable > 0.
-        || player.range_invulnerable(clips)
-        || unattended.cheats.invincible
-        || battle_rules.battle_won;
-    let context = if unhurt { 4 } else { 1 };
-    sora_hit_feedback(
-        spark,
-        h.object,
-        place,
-        direction,
-        (context, vitals.target.weakness),
-        (&mut sound_requests.sound_at, player.position),
-        &mut fx_state.effect_queue,
-    );
-    if unhurt {
-        return if !h.counted {
-            "not counted".into()
-        } else if vitals.invulnerable > 0. {
-            format!(
-                "invulnerable {:.0} {:?} range {} own {:.0} cheat {} won {}",
-                vitals.invulnerable,
-                player.action,
-                player.range_invulnerable(clips),
-                player.invulnerable,
-                unattended.cheats.invincible,
-                battle_rules.battle_won
-            )
-        } else if player.range_invulnerable(clips) {
-            format!("move invulnerable {:?}", player.action)
-        } else if unattended.cheats.invincible {
-            "invincible".into()
-        } else {
-            "battle won".into()
-        };
-    }
-    let ab = &player.abilities;
-    let state = combat::TargetState {
-        hp: vitals.hp,
-        player_type: true,
-        defender: ab.defender as i32,
-        damage_control: ab.damage_control,
-        damage_control_ratio: 50,
-        difficulty,
-        antiform: player.drive.antiform(),
-        leader: true,
-        battle_scale: super::boss::battle_scale(),
-    };
-    let damage = combat::damage_with(&h.attacker, &h.params, &vitals.target, &state);
-    let damage = player::debug_config::scale(damage, &player::debug_config::ENEMY_DAMAGE);
-    let damage = player::mod_rules::scale(damage, &player::mod_rules::SORA_TAKES);
-    let damage_motion = (10..=39).contains(&player.motion_id(clips));
-    let floor = super::boss::player_floor();
-    let veto = combat::kill_veto(ab.has(127), ab.has(128), vitals.hp, floor, damage_motion);
-    let hp_before = vitals.hp;
-    vitals.hp = combat::apply_damage(vitals.hp, floor, vitals.target.max_hp, damage, veto);
-    if vitals.hp < hp_before {
-        hit_state.enemy_incoming_hits += 1;
-    }
-    if hit_state.sora_damages.len() < 32 {
-        hit_state.sora_damages.push((damage, h.params.attack_type));
-    }
-    super::carpet_room::blown(&h.hit, &sstm);
-    if player.react(&h.hit, &sstm, clips).is_some() {
-        hit_state.action_started = tick;
-    }
-    player.drive.damaged(
-        damage,
-        vitals.target.max_hp,
-        player.abilities.damage_drive,
-        player.mp.charging(),
-        player.abilities.drive_boost,
-    );
-    if damage > 0 && !player.mp.charging() && player.abilities.mp_rage > 0. {
-        let gain = (damage as f32 / vitals.target.max_hp as f32 * player.abilities.mp_rage) as i32;
-        if gain > 0 {
-            player.mp.add(gain);
-        }
-    }
-    if vitals.hp == 0 && player.die(clips).is_some() {
-        hit_state.action_started = tick;
-    }
-    super::debug_menu::overlay::note_damage(
-        at + Vec3::Y * super::debug_menu::overlay::SORA_LABEL_HEIGHT,
-        damage,
-        true,
-    );
-    crate::mods::code::note_hit(crate::mods::code::HitNote {
-        damage,
-        target: code_mods::frame::event::who::SORA,
-        attacker: -1,
-        at: place.0.to_array(),
-        guarded: false,
-    });
-    let hp = vitals.hp;
-    game.event(serde_json::json!({"event":"shared_enemies_hit","tick":tick,
-        "atkp":h.atkp,"damage":damage,"hp":hp,"reaction":h.hit.reaction}));
-    "hurt".into()
-}
-
-/// A blow on one of the host's enemies, on the actor that draws it here:
-/// the ATKP sound and the victim's, the spark (from this game's Keyblade or
-/// kit for a player's container) and the victim's damage effect.
-fn show_struck(game: &mut Game, k: &Struck, actor: &GalleryActor) {
-    use super::room_effects::{EffectRequest, HitContainer};
-    let target_at = actor.position.to_array();
-    let contact = actor.position + Vec3::from_array(k.contact);
-    let fx = &mut game.fx_state.effect_queue;
+/// What a blow on an enemy looks and sounds like on the actor that is it here
+/// (its id and where it stands): the ATKP sound and the victim's, the spark
+/// (from this game's Keyblade or kit for a player's container) and the
+/// victim's damage effect.
+pub(super) fn strike_shown(
+    k: &Struck,
+    (id, at): (u64, Vec3),
+    sound_at: &mut super::PlacedSounds,
+    fx: &mut Vec<EffectRequest>,
+) {
+    let contact = at + Vec3::from_array(k.contact);
     if !k.zero {
         if k.hit_sound >= 0 {
-            let (id, at) = super::object_sound(k.hit_sound as u32, target_at, None);
-            game.sound_requests.sound_at.push((id, "hit", at));
+            let (id, at) = super::object_sound(k.hit_sound as u32, at.to_array(), None);
+            sound_at.push((id, "hit", at));
         }
         fx.push(EffectRequest::VictimSound {
             object: k.object,
             reaction: k.reaction,
-            key: actor.id,
+            key: id,
         });
     }
     if k.effect != 0 {
@@ -817,9 +699,61 @@ fn show_struck(game: &mut Game, k: &Struck, actor: &GalleryActor) {
             at: contact,
         });
     }
-    if k.damage >= 0 {
-        super::debug_menu::overlay::note_damage(contact, k.damage, false);
+}
+
+/// A blow on one of the host's enemies, on the actor that draws it here: how
+/// it looks and sounds, but for one this game landed itself (it showed it as
+/// it landed), whose damage the mods hear now.
+fn show_struck(game: &mut Game, k: &Struck, actor: &GalleryActor, me: u8) {
+    if k.by != Some(me) {
+        strike_shown(
+            k,
+            (actor.id, actor.position),
+            &mut game.sound_requests.sound_at,
+            &mut game.fx_state.effect_queue,
+        );
     }
+    if k.damage >= 0 {
+        let contact = actor.position + Vec3::from_array(k.contact);
+        super::debug_menu::overlay::note_damage(contact, k.damage, false);
+        if k.by == Some(me) {
+            crate::mods::code::note_hit(crate::mods::code::HitNote {
+                damage: k.damage,
+                target: actor.id as u32 as i32,
+                attacker: code_mods::frame::event::who::SORA,
+                at: contact.to_array(),
+                guarded: false,
+            });
+        }
+    }
+}
+
+/// A drawn enemy standing at `here` as this game's Sora's blows meet it.
+fn drawn_fight(f: &mut shared_fight::DrawnFight, s: &Shown, here: Vec3) {
+    let on = |bit: u8| s.fight & bit != 0;
+    f.host = s.id;
+    f.object = s.object;
+    f.class = (u32::from(on(fight::ENEMY)) * class_flag::ENEMY)
+        | (u32::from(on(fight::ZAKO)) * class_flag::ZAKO);
+    f.targetable = !s.body.is_empty();
+    f.gate = HitGate {
+        ignores: on(fight::IGNORES),
+        invulnerable: on(fight::INVULNERABLE),
+        weakness: std::array::from_fn(|n| if s.immune >> n & 1 != 0 { 0 } else { 100 }),
+        no_damage_effect: on(fight::NO_EFFECT),
+    };
+    f.shapes.clear();
+    f.shapes
+        .extend(s.body.iter().enumerate().map(|(ordinal, b)| WorldShape {
+            ordinal,
+            group: 0,
+            centre: here + Vec3::from_array(b.offset.map(f32::from)),
+            radius: f32::from(b.radius),
+            height: f32::from(b.height),
+            shape: b.kind,
+            parts: b.parts,
+            high: b.high,
+        }));
 }
 
 /// The actor to draw an enemy with: its catalog row when it holds that
@@ -878,17 +812,8 @@ pub fn follow(
                 }
                 shared.newest = Some(sent);
                 shared.quiet = 0;
-                // The hits on this Sora, each once (a message carries the
-                // host's lately, and one may be lost).
-                for h in m.hits.iter().filter(|h| h.seat == me) {
-                    if shared.first(h.serial) {
-                        let taken = take_hit(&mut game, h, tick);
-                        game.event(
-                            serde_json::json!({"event":"shared_enemies_blow","tick":tick,
-                            "serial":h.serial,"counted":h.counted,"taken":taken}),
-                        );
-                    }
-                }
+                shared.me = me;
+                shared_fight::hear_attacks(me, m.attacks, tick);
                 for k in &m.struck {
                     if shared.first(k.serial) {
                         shared.struck.push(*k);
@@ -898,16 +823,17 @@ pub fn follow(
                     shared.drawn.clear();
                 }
                 shared.place = Some(m.place);
-                let before: HashMap<u32, (u32, Shown)> = std::mem::take(&mut shared.drawn)
+                let mut before: HashMap<u32, (u32, Shown)> = std::mem::take(&mut shared.drawn)
                     .into_iter()
                     .map(|(id, d)| (id, d.newest))
                     .collect();
                 for s in m.list {
+                    let was = before.remove(&s.id);
                     shared.drawn.insert(
                         s.id,
                         Drawn {
                             newest: (sent, s),
-                            before: before.get(&s.id).copied(),
+                            before: was,
                         },
                     );
                 }
@@ -921,6 +847,7 @@ pub fn follow(
                     "tick":tick,"removed":removed}));
             }
             *shared = SharedEnemies::default();
+            shared_fight::forget();
         }
         None => shared.quiet = shared.quiet.saturating_add(1),
     }
@@ -935,6 +862,7 @@ pub fn follow(
             "removed":removed,"quiet":shared.quiet}),
         );
         *shared = SharedEnemies::default();
+        shared_fight::forget();
         return;
     }
     // This game's own fighters do not fight here (one made before the host's
@@ -942,6 +870,7 @@ pub fn follow(
     clear_own(&mut gallery);
     let here = area.map(|a| (a.current.world, a.current.area));
     if here.is_none() || shared.place != here {
+        shared_fight::forget();
         if gallery.actors.iter().any(is_drawn) {
             clear(&mut gallery, false);
         }
@@ -968,11 +897,11 @@ pub fn follow(
     let mut asked = std::mem::take(&mut shared.asked);
     asked.retain(|_, &mut at| tick < at + ASK_AGAIN);
     for d in shared.drawn.values() {
-        let (sent, s) = d.newest;
+        let (sent, s) = (d.newest.0, &d.newest.1);
         let serial = serial_of(s.id);
         let Some(actor) = gallery.actors.iter().find(|a| a.spawn_serial == serial) else {
             if !asked.contains_key(&serial)
-                && let Some(entry) = entry_for(&gallery, &s)
+                && let Some(entry) = entry_for(&gallery, s)
             {
                 asked.insert(serial, tick);
                 gallery.queue_spawn(entry, Vec3::from_array(s.at), s.yaw, serial);
@@ -981,10 +910,10 @@ pub fn follow(
         };
         let id = actor.id;
         // Carried on at the pace of its last two showings, a few ticks at
-        // most (the host sends every other tick).
+        // most.
         let (mut at, mut key) = (s.at, s.key);
-        if let Some((t0, b)) = d.before
-            && sent > t0
+        if let Some((t0, b)) = &d.before
+            && sent > *t0
             && since > 0.
         {
             let span = (sent - t0) as f32;
@@ -997,9 +926,10 @@ pub fn follow(
             }
         }
         let shown = (f32::from(s.alpha) / 255., s.hidden);
-        // What this game's Sora may lock onto, where it is drawn.
+        // What this game's Sora may lock onto and strike, where it is drawn.
         if let Some(actor) = gallery.actors.iter_mut().find(|a| a.id == id) {
             let here = Vec3::from_array(at);
+            drawn_fight(actor.drawn_fight.get_or_insert_default(), s, here);
             actor.drawn_lock = Some(DrawnLock {
                 hp: s.hp,
                 max_hp: s.max_hp,
@@ -1037,7 +967,7 @@ pub fn follow(
     for k in std::mem::take(&mut shared.struck) {
         let serial = serial_of(k.id);
         if let Some(actor) = gallery.actors.iter().find(|a| a.spawn_serial == serial) {
-            show_struck(&mut game, &k, actor);
+            show_struck(&mut game, &k, actor, shared.me);
         }
     }
     if tick.is_multiple_of(120) {
@@ -1082,6 +1012,7 @@ pub fn add(app: &mut crate::host::PartApp) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::shared_fight::{Aimed, tests::aimed};
     use super::*;
 
     fn one(id: u32) -> Shown {
@@ -1114,52 +1045,33 @@ mod tests {
                 Lock::default(),
             ],
             locks: 2,
-        }
-    }
-
-    fn blow(serial: u32) -> RemoteHit {
-        RemoteHit {
-            serial,
-            seat: 2,
-            counted: true,
-            hit: player::Hit {
-                reaction: 3,
-                original: 3,
-                direction: [0.6, -0.8],
-                high: true,
-                knockback: [-20, 35],
-            },
-            object: 0x2a,
-            atkp: 1234,
-            params: combat::AttackParams {
-                power: 40,
-                stat: 0,
-                element: 2,
-                reaction: 3,
-                knockback: [-20, 35],
-                attack_type: 1,
-                combo_kind: 0,
-                flags: 9,
-            },
-            attacker: combat::AttackerStats {
-                strength: 21,
-                magic: 21,
-                max: 99999,
-                min: 1,
-                ..Default::default()
-            },
-            hit_sound: -1,
-            hit_effect: 4,
-            hit_effect_random: 1,
-            claw: [0.5, 80., -3.],
-            body: [0., 75., 0.],
-            radius: 30.,
+            fight: fight::ENEMY | fight::NO_EFFECT,
+            immune: 0b100,
+            body: vec![
+                Body {
+                    kind: 1,
+                    high: false,
+                    parts: 0,
+                    offset: [0, 40, 0],
+                    radius: 50,
+                    height: 90,
+                },
+                Body {
+                    kind: 3,
+                    high: true,
+                    parts: 2,
+                    offset: [-7, 160, 12],
+                    radius: 30,
+                    height: 30,
+                },
+            ],
         }
     }
 
     fn struck(serial: u32) -> Struck {
         Struck {
             serial,
+            by: None,
             id: 9,
             contact: [3., 90., -4.],
             direction: [0., 0., 1.],
@@ -1176,11 +1088,11 @@ mod tests {
         }
     }
 
-    fn message(list: Vec<Shown>, hits: Vec<RemoteHit>, struck: Vec<Struck>) -> Message {
+    fn message(list: Vec<Shown>, attacks: Vec<Aimed>, struck: Vec<Struck>) -> Message {
         Message {
             place: (2, 4),
             list,
-            hits,
+            attacks,
             struck,
         }
     }
@@ -1191,24 +1103,26 @@ mod tests {
             hidden: true,
             ..one(6)
         };
-        let uncounted = RemoteHit {
-            counted: false,
-            ..blow(8)
-        };
         let unhurt = Struck {
             damage: -1,
             zero: true,
+            by: Some(3),
             ..struck(11)
         };
         let m = message(
             vec![one(5), hidden],
-            vec![blow(7), uncounted],
+            vec![aimed(7), aimed(8)],
             vec![struck(10), unhurt],
         );
         let b = encode(&m);
+        let one_attack = {
+            let mut w = duel_hits::Writer::default();
+            aimed(7).put(&mut w);
+            w.len()
+        };
         assert_eq!(
             b.len(),
-            4 + 2 * ONE + 4 * ONE_LOCK + 1 + 2 * ONE_HIT + 1 + 2 * ONE_STRUCK
+            4 + 2 * (ONE + 2 * ONE_LOCK + 2 * ONE_BODY) + 1 + 2 * one_attack + 1 + 2 * ONE_STRUCK
         );
         assert_eq!(decode(&b), Some(m.clone()));
         assert_eq!(decode(&b[..b.len() - 1]), None);
@@ -1217,9 +1131,9 @@ mod tests {
             ..one(1)
         };
         assert_eq!(decode(&encode(&message(vec![nan], vec![], vec![]))), None);
-        let endless = RemoteHit {
-            radius: f32::INFINITY,
-            ..blow(1)
+        let endless = Aimed {
+            yaw: f32::INFINITY,
+            ..aimed(1)
         };
         assert_eq!(
             decode(&encode(&message(vec![], vec![endless], vec![]))),
@@ -1240,33 +1154,34 @@ mod tests {
         };
         let m = message(vec![unlockable], vec![], vec![]);
         assert_eq!(decode(&encode(&m)), Some(m));
-        let too_many = Shown {
-            locks: MAX_LOCKS as u8 + 1,
-            ..one(3)
-        };
         let mut b = encode(&message(vec![one(3)], vec![], vec![]));
-        b[4 + ONE - 1] = too_many.locks;
+        b[4 + HEAD - 1] = MAX_LOCKS as u8 + 1;
         assert_eq!(decode(&b), None);
         let empty = message(vec![], vec![], vec![]);
         assert_eq!(decode(&encode(&empty)), Some(empty));
-        // A full message fits: the lock shapes past the room left are
-        // dropped, enemy by enemy.
+        // A full message fits: the attacks past their share are dropped, and
+        // the body shapes past the room left, enemy by enemy.
         let full = message(
             (0..MAX as u32)
                 .map(|id| Shown {
                     locks: MAX_LOCKS as u8,
+                    body: vec![one(id).body[0]; MAX_BODY],
                     ..one(id)
                 })
                 .collect(),
-            (0..MAX_HITS as u32).map(blow).collect(),
+            (0..60).map(aimed).collect(),
             (0..MAX_STRUCK as u32).map(struck).collect(),
         );
         let b = encode(&full);
-        assert!(b.len() <= code_mods::players::ENEMY_BYTES);
+        assert!(b.len() <= players::ENEMY_BYTES);
         let back = decode(&b).unwrap();
         assert_eq!(back.list[0], full.list[0]);
-        assert!(back.list.last().unwrap().locks < MAX_LOCKS as u8);
-        assert_eq!((back.hits, back.struck), (full.hits, full.struck));
+        let last = back.list.last().unwrap();
+        assert_eq!(last.locks, MAX_LOCKS as u8);
+        assert!(last.body.len() < MAX_BODY);
+        assert!(back.attacks.len() >= 16);
+        assert_eq!(back.attacks, full.attacks[..back.attacks.len()]);
+        assert_eq!(back.struck, full.struck);
     }
 
     #[test]

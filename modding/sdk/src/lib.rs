@@ -6317,9 +6317,9 @@ pub mod players {
     use crate::{Error, Vec3};
 
     /// The most bytes a state has.
-    pub const STATE_BYTES: usize = 512;
+    pub const STATE_BYTES: usize = 2048;
     /// The most bytes of a room's enemies.
-    pub const ENEMY_BYTES: usize = 4096;
+    pub const ENEMY_BYTES: usize = 7168;
 
     fn done(r: i32) -> Result<(), Error> {
         if r < 0 {
@@ -6479,7 +6479,9 @@ pub mod players {
     /// tick: this game places none of its own and shows those, where that
     /// game has them, while they keep coming (in the same room; none in
     /// another). `me` is the slot that game shows this game's Sora in: its
-    /// enemies' hits on him come with them, and this game's Sora takes them.
+    /// enemies' attacks on him come with them, and this game tests them on
+    /// him; what he lands on them goes back in his [`state`]. Send both every
+    /// tick, as each waits for the next one.
     pub fn show_enemies(me: u8, tick: u32, bytes: &[u8]) -> Result<(), Error> {
         // SAFETY: `bytes` is a live slice of `bytes.len()` bytes.
         done(unsafe {

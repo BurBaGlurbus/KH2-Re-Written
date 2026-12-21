@@ -30,10 +30,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 /// KHC's snapshot queue: states held back before one is shown, so a late
 /// one still has a newer to glide to (`SNAPSHOT_DELAY`, in the sender's
-/// ticks), and how far behind the newest the playhead may fall before it
-/// jumps.
-const DELAY: f64 = 4.;
+/// ticks: 2 here, as his game sends one a tick), and how far behind the
+/// newest the playhead may fall before it jumps. Nearer than that it catches
+/// up a share of the way a tick, so a hitch does not leave him late.
+const DELAY: f64 = 2.;
 const BEHIND: f64 = 30.;
+const CATCH_UP: f64 = 0.125;
 /// A Sora who moves further than this a tick between two states was put
 /// there: he does not glide (KHC `PUT_THERE`).
 const PUT_THERE: f32 = 200.;
@@ -43,7 +45,7 @@ const KEPT: usize = 32;
 /// kit has none).
 const BODY: f32 = 40.;
 /// The state's bytes' first byte: their version.
-pub(super) const FORMAT: u8 = 6;
+pub(super) const FORMAT: u8 = 7;
 /// How long a state carries a cast after it started (sender's ticks).
 const CASTS_KEPT: u64 = 30;
 /// Item slots a state carries (KHC `MAX_ITEM_SLOTS`).
@@ -87,6 +89,9 @@ pub struct State {
     /// His Wisdom bullets: key (his game's serial), position, direction
     /// (KHC `FighterState::bullets`).
     pub bullets: Vec<(u64, [f32; 3], [f32; 3])>,
+    /// What his game has to say of the fight with this one's enemies
+    /// (`shared_fight::outgoing`).
+    pub fight: Vec<u8>,
 }
 
 /// KHC `duel_wire::action_code`.
@@ -228,6 +233,7 @@ impl State {
                 w.extend_from_slice(&v.to_le_bytes());
             }
         }
+        w.extend_from_slice(&self.fight);
         w
     }
 
@@ -275,6 +281,7 @@ impl State {
             };
             bullets.push((key, pos, [x, y, z]));
         }
+        let fight = r.b[r.at..].to_vec();
         position.iter().all(|v| v.is_finite()).then_some(State {
             position,
             yaw,
@@ -295,6 +302,7 @@ impl State {
             uses,
             ground,
             bullets,
+            fight,
         })
     }
 }
@@ -377,6 +385,7 @@ pub fn state_of(game: &Game, begun: &VecDeque<(u64, bool, u8)>) -> State {
             .as_ref()
             .map(|d| d.bullets.iter().map(|b| (b.key, b.pos, b.dir)).collect())
             .unwrap_or_default(),
+        fight: super::shared_fight::outgoing(),
     }
 }
 
@@ -555,6 +564,7 @@ fn leave(game: &mut Game, slot: u8) {
         game.event(serde_json::json!({"event":"other_player_leave","tick":tick,"slot":slot}));
     }
     players::set_shown(slot, None);
+    super::shared_fight::gone(slot);
 }
 
 /// A state's whole showing on a rival (KHC `duel_sync::show_snapshot`, the
@@ -611,6 +621,25 @@ fn show(game: &mut Game, slot: u8, s: &State, at: [f32; 3], yaw: f32, frame: u32
     game.rivals.sort_by_key(|r| r.slot);
 }
 
+/// The playhead this tick, in his ticks: a tick on from the last, a little
+/// behind his newest and never past it. One that fell further behind (his
+/// states came in late, or a game hitched) catches up, and one that is nearer
+/// than its delay waits a little for it.
+fn playhead(last: Option<f64>, newest: u64) -> f64 {
+    let newest = newest as f64;
+    let aim = newest - DELAY;
+    match last {
+        Some(p) if newest - p <= BEHIND && p <= newest => {
+            let next = p + 1.;
+            // (Within a tick of its place it keeps its even pace.)
+            let off = aim - next;
+            let by = (off.abs() - 1.).max(0.) * CATCH_UP;
+            (next + by.copysign(off)).min(newest)
+        }
+        _ => aim,
+    }
+}
+
 /// Before the field's tick: what the mods asked (others in and out, their
 /// states), then each other player at his playhead, gliding between his
 /// states.
@@ -632,9 +661,12 @@ pub fn take(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>, area: Opti
     for a in asks {
         match a {
             Ask::Show { slot, tick, state } => {
-                let Some(s) = State::decode(&state) else {
+                let Some(mut s) = State::decode(&state) else {
                     continue;
                 };
+                // His blows on this game's enemies land now, not when he is
+                // shown at this state.
+                super::shared_fight::hear(slot, &std::mem::take(&mut s.fight));
                 let remote = others.remotes.entry(slot).or_default();
                 let tick = u64::from(tick);
                 // A game that started again counts from 0: start over.
@@ -657,11 +689,7 @@ pub fn take(mut others: ResMut<OtherPlayers>, mut game: ResMut<Game>, area: Opti
         let Some(&newest) = remote.states.keys().next_back() else {
             continue;
         };
-        // The playhead: a little behind his newest, a tick a tick.
-        let play = match remote.play {
-            Some(p) if (newest as f64 - p) <= BEHIND && p <= newest as f64 => p + 1.,
-            _ => newest as f64 - DELAY,
-        };
+        let play = playhead(remote.play, newest);
         remote.play = Some(play);
         let mut begin = Vec::new();
         // States at or before the playhead become the one shown.
@@ -1487,6 +1515,7 @@ mod tests {
             uses: vec![(5, 0)],
             ground: 7,
             bullets: vec![((3 << 40) | 9, [1., 2., 3.], [0., 0.6, 0.8])],
+            fight: vec![2, 0, 9],
         }
     }
 
@@ -1498,6 +1527,7 @@ mod tests {
         assert_eq!(back.action, s.action);
         assert_eq!(back.frame, 17);
         assert_eq!(back.items, s.items);
+        assert_eq!(back.fight, s.fight);
         // A bullet keeps its game's serial (not the slot bits) and its way.
         let (key, pos, dir) = back.bullets[0];
         assert_eq!((key, pos), (9, [1., 2., 3.]));
@@ -1508,6 +1538,36 @@ mod tests {
         );
         assert!((back.yaw - 0.5).abs() < 1e-3);
         assert!(State::decode(&s.encode()[..10]).is_none());
+    }
+
+    /// Another player is shown two ticks behind his newest state; after a
+    /// hitch he is back there in half a second, never going back, and he
+    /// waits at his last state while no newer one comes.
+    #[test]
+    fn a_late_playhead_catches_up() {
+        let mut p = playhead(None, 100);
+        assert_eq!(p, 98.);
+        for n in 101..110 {
+            p = playhead(Some(p), n);
+            assert_eq!(p, n as f64 - DELAY);
+        }
+        // His next 25 states come at once.
+        let mut n = 109 + 25;
+        for _ in 0..30 {
+            n += 1;
+            let next = playhead(Some(p), n);
+            assert!(next >= p + 1. && next <= n as f64);
+            p = next;
+        }
+        assert!(n as f64 - p < DELAY + 1.5, "{}", n as f64 - p);
+        for _ in 0..40 {
+            let next = playhead(Some(p), n);
+            assert!(next >= p && next <= n as f64);
+            p = next;
+        }
+        assert_eq!(p, n as f64);
+        // (Too far behind, it jumps.)
+        assert_eq!(playhead(Some(p), n + 200), (n + 200) as f64 - DELAY);
     }
 
     #[test]

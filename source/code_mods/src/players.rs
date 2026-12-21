@@ -12,16 +12,16 @@ use std::sync::Mutex;
 /// The other players' places: slots 1 to 3 (0 is the game's own Sora).
 pub const SLOTS: usize = 4;
 /// The most bytes a state may have.
-pub const STATE_BYTES: usize = 512;
+pub const STATE_BYTES: usize = 2048;
 /// The most bytes of a room's enemies (`enemies_state`).
-pub const ENEMY_BYTES: usize = 4096;
+pub const ENEMY_BYTES: usize = 7168;
 
 /// What a mod asked about the host's enemies: the newest ask wins.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EnemiesAsk {
     /// Another game's enemies (`enemies_state`'s bytes from the host's
     /// game), stamped with its tick: this game shows them in place of its
-    /// own, and takes their hits on the Sora that game calls `me`.
+    /// own, and tests their attacks on the Sora that game calls `me`.
     Show { me: u8, tick: u32, bytes: Vec<u8> },
     /// This game runs its own enemies again.
     Hide,

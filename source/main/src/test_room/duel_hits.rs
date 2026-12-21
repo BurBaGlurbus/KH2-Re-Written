@@ -80,57 +80,142 @@ pub struct Blow {
 /// three bytes, direction, knockback; three places; sound, spark.)
 const ONE: usize = 4 + 3 + 2 + (2 + 6 + 4) + (14 * 4 + 1) + (3 + 8 + 4) + 36 + 4 + 2;
 
-struct Writer(Vec<u8>);
+/// (`shared_fight` writes and reads its blows with these two as well.)
+#[derive(Default)]
+pub(super) struct Writer(Vec<u8>);
 
 impl Writer {
-    fn u8(&mut self, v: u8) {
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.0
+    }
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    pub fn append(&mut self, other: Writer) {
+        self.0.extend(other.0);
+    }
+    pub fn u32(&mut self, v: u32) {
+        self.0.extend(v.to_le_bytes());
+    }
+    pub fn u8(&mut self, v: u8) {
         self.0.push(v);
     }
-    fn u16(&mut self, v: u16) {
+    pub fn u16(&mut self, v: u16) {
         self.0.extend(v.to_le_bytes());
     }
-    fn i16(&mut self, v: i16) {
+    pub fn i16(&mut self, v: i16) {
         self.0.extend(v.to_le_bytes());
     }
-    fn i32(&mut self, v: i32) {
+    pub fn i32(&mut self, v: i32) {
         self.0.extend(v.to_le_bytes());
     }
-    fn f32(&mut self, v: f32) {
+    pub fn f32(&mut self, v: f32) {
         self.0.extend(v.to_le_bytes());
     }
 }
 
-struct Reader<'a> {
+pub(super) struct Reader<'a> {
     b: &'a [u8],
     at: usize,
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    pub fn new(b: &'a [u8]) -> Reader<'a> {
+        Reader { b, at: 0 }
+    }
+    /// What was not read yet.
+    pub fn rest(&self) -> &'a [u8] {
+        &self.b[self.at..]
+    }
+    /// Everything was read.
+    pub fn done(&self) -> bool {
+        self.at == self.b.len()
+    }
+    pub fn u32(&mut self) -> Option<u32> {
+        Some(self.i32()? as u32)
+    }
     fn take(&mut self, n: usize) -> Option<&[u8]> {
         let s = self.b.get(self.at..self.at + n)?;
         self.at += n;
         Some(s)
     }
-    fn u8(&mut self) -> Option<u8> {
+    pub fn u8(&mut self) -> Option<u8> {
         Some(self.take(1)?[0])
     }
-    fn u16(&mut self) -> Option<u16> {
+    pub fn u16(&mut self) -> Option<u16> {
         let s = self.take(2)?;
         Some(u16::from_le_bytes([s[0], s[1]]))
     }
-    fn i16(&mut self) -> Option<i16> {
+    pub fn i16(&mut self) -> Option<i16> {
         Some(self.u16()? as i16)
     }
-    fn i32(&mut self) -> Option<i32> {
+    pub fn i32(&mut self) -> Option<i32> {
         let s = self.take(4)?;
         Some(i32::from_le_bytes([s[0], s[1], s[2], s[3]]))
     }
-    fn f32(&mut self) -> Option<f32> {
+    pub fn f32(&mut self) -> Option<f32> {
         Some(f32::from_bits(self.i32()? as u32)).filter(|v| v.is_finite())
     }
-    fn v3(&mut self) -> Option<[f32; 3]> {
+    pub fn v3(&mut self) -> Option<[f32; 3]> {
         Some([self.f32()?, self.f32()?, self.f32()?])
     }
+}
+
+/// A striker's numbers: fourteen, and his bits.
+pub(super) fn put_stats(w: &mut Writer, a: &combat::AttackerStats) {
+    let m = &a.mods;
+    for v in [
+        a.strength,
+        a.magic,
+        a.max,
+        a.min,
+        m.berserk_strength,
+        m.element_percent[0],
+        m.element_percent[1],
+        m.element_percent[2],
+        m.combo_step,
+        m.ground_limit,
+        m.air_limit,
+        m.combo_boost,
+        m.air_combo_boost,
+        m.reaction_boost,
+    ] {
+        w.i32(v);
+    }
+    w.u8(u8::from(m.player_type)
+        | u8::from(m.mp_charging) << 1
+        | u8::from(m.combo_boost_enabled) << 2
+        | u8::from(m.air_combo_boost_enabled) << 3
+        | u8::from(m.reaction_boost_enabled) << 4);
+}
+
+pub(super) fn get_stats(r: &mut Reader) -> Option<combat::AttackerStats> {
+    let mut n = [0i32; 14];
+    for v in &mut n {
+        *v = r.i32()?;
+    }
+    let bits = r.u8()?;
+    Some(combat::AttackerStats {
+        strength: n[0],
+        magic: n[1],
+        max: n[2],
+        min: n[3],
+        mods: combat::AttackerMods {
+            player_type: bits & 1 != 0,
+            mp_charging: bits & 2 != 0,
+            berserk_strength: n[4],
+            element_percent: [n[5], n[6], n[7]],
+            combo_step: n[8],
+            ground_limit: n[9],
+            air_limit: n[10],
+            combo_boost: n[11],
+            air_combo_boost: n[12],
+            reaction_boost: n[13],
+            combo_boost_enabled: bits & 4 != 0,
+            air_combo_boost_enabled: bits & 8 != 0,
+            reaction_boost_enabled: bits & 16 != 0,
+        },
+    })
 }
 
 impl Blow {
@@ -154,31 +239,7 @@ impl Blow {
         }
         w.i16(p.knockback[0]);
         w.i16(p.knockback[1]);
-        let a = &self.attacker;
-        let m = &a.mods;
-        for v in [
-            a.strength,
-            a.magic,
-            a.max,
-            a.min,
-            m.berserk_strength,
-            m.element_percent[0],
-            m.element_percent[1],
-            m.element_percent[2],
-            m.combo_step,
-            m.ground_limit,
-            m.air_limit,
-            m.combo_boost,
-            m.air_combo_boost,
-            m.reaction_boost,
-        ] {
-            w.i32(v);
-        }
-        w.u8(u8::from(m.player_type)
-            | u8::from(m.mp_charging) << 1
-            | u8::from(m.combo_boost_enabled) << 2
-            | u8::from(m.air_combo_boost_enabled) << 3
-            | u8::from(m.reaction_boost_enabled) << 4);
+        put_stats(w, &self.attacker);
         let h = &self.hit;
         w.u8(h.reaction);
         w.u8(h.original);
@@ -218,32 +279,7 @@ impl Blow {
             combo_kind: combo_kind?,
             flags: flags_row?,
         };
-        let mut n = [0i32; 14];
-        for v in &mut n {
-            *v = r.i32()?;
-        }
-        let bits = r.u8()?;
-        let attacker = combat::AttackerStats {
-            strength: n[0],
-            magic: n[1],
-            max: n[2],
-            min: n[3],
-            mods: combat::AttackerMods {
-                player_type: bits & 1 != 0,
-                mp_charging: bits & 2 != 0,
-                berserk_strength: n[4],
-                element_percent: [n[5], n[6], n[7]],
-                combo_step: n[8],
-                ground_limit: n[9],
-                air_limit: n[10],
-                combo_boost: n[11],
-                air_combo_boost: n[12],
-                reaction_boost: n[13],
-                combo_boost_enabled: bits & 4 != 0,
-                air_combo_boost_enabled: bits & 8 != 0,
-                reaction_boost_enabled: bits & 16 != 0,
-            },
-        };
+        let attacker = get_stats(r)?;
         let hit = player::Hit {
             reaction: r.u8()?,
             original: r.u8()?,

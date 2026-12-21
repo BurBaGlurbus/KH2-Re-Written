@@ -2075,7 +2075,7 @@ fn players_seat_slots_and_duel() {
               (i32.const -1)) (then unreachable))
             (if (i32.ne (call $show (i32.const 2) (i32.const 7) (i32.const 0) (i32.const 0))
               (i32.const -1)) (then unreachable))
-            (if (i32.ne (call $show (i32.const 2) (i32.const 7) (i32.const 0) (i32.const 513))
+            (if (i32.ne (call $show (i32.const 2) (i32.const 7) (i32.const 0) (i32.const 2049))
               (i32.const -1)) (then unreachable))
             (if (call $show (i32.const 2) (i32.const 7) (i32.const 0) (i32.const 10))
               (then unreachable))
