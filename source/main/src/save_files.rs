@@ -348,6 +348,97 @@ impl MadePlaces {
     }
 }
 
+/// The code mods' own data each save holds (host API 1.15,
+/// `code_mods::save_data`), by slot and mod id, in a file of its own
+/// beside the saves: a slot's file is the original's exact image and has
+/// no room for it. A save loaded without this file, or without a mod,
+/// opens as it always did.
+/// [rewrite design: the original has no mods]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ModData {
+    slots: std::collections::BTreeMap<usize, ModBytes>,
+}
+
+/// One save's data: each mod's bytes by the mod's id.
+type ModBytes = std::collections::BTreeMap<String, Vec<u8>>;
+
+/// The mods' data file's name beside the saves.
+pub const MOD_DATA_FILE: &str = "mod-data.json";
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let t = text.as_bytes();
+    if !t.len().is_multiple_of(2) {
+        return None;
+    }
+    t.chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect()
+}
+
+impl ModData {
+    pub fn read(path: &Path) -> Self {
+        let mut out = Self::default();
+        let Some(v) = std::fs::read(path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        else {
+            return out;
+        };
+        for (slot, mods) in v
+            .get("slots")
+            .and_then(|s| s.as_object())
+            .into_iter()
+            .flatten()
+        {
+            let (Ok(slot), Some(mods)) = (slot.parse::<usize>(), mods.as_object()) else {
+                continue;
+            };
+            let bytes: ModBytes = mods
+                .iter()
+                .filter_map(|(id, text)| Some((id.clone(), unhex(text.as_str()?)?)))
+                .filter(|(_, b)| !b.is_empty() && b.len() <= code_mods::save_data::LIMIT)
+                .collect();
+            if !bytes.is_empty() {
+                out.slots.insert(slot, bytes);
+            }
+        }
+        out
+    }
+
+    pub fn write(&self, path: &Path) -> std::io::Result<()> {
+        let slots: serde_json::Map<String, serde_json::Value> = self
+            .slots
+            .iter()
+            .map(|(slot, mods)| {
+                let mods: serde_json::Map<String, serde_json::Value> = mods
+                    .iter()
+                    .map(|(id, bytes)| (id.clone(), serde_json::Value::String(hex(bytes))))
+                    .collect();
+                (slot.to_string(), serde_json::Value::Object(mods))
+            })
+            .collect();
+        let text = serde_json::to_vec(&serde_json::json!({ "slots": slots }))?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        write_atomic(path, &text)
+    }
+
+    /// The store of the game in progress kept as `slot`'s (none left:
+    /// the slot's entry goes). True when the slot's data changed.
+    fn keep(&mut self, slot: usize, now: ModBytes) -> bool {
+        if now.is_empty() {
+            self.slots.remove(&slot).is_some()
+        } else {
+            self.slots.insert(slot, now.clone()) != Some(now)
+        }
+    }
+}
+
 /// A room of the game to stand in when nothing else is known: Twilight
 /// Town's start.
 pub fn safe_place() -> (u8, u8, u8) {
@@ -596,6 +687,10 @@ pub struct FileBackend {
     /// memory with the container).
     made: MadePlaces,
     made_file: Option<PathBuf>,
+    /// The code mods' own data of each save, and its file (none: kept in
+    /// memory with the container).
+    mod_data: ModData,
+    mod_data_file: Option<PathBuf>,
 }
 
 impl FileBackend {
@@ -608,6 +703,8 @@ impl FileBackend {
             snapshot: None,
             made: MadePlaces::default(),
             made_file: None,
+            mod_data: ModData::default(),
+            mod_data_file: None,
         }
     }
 
@@ -627,7 +724,10 @@ impl FileBackend {
         let dir = test_save_dir().unwrap_or_else(|| data_dir.join("saves"));
         prepare_save_folder(&dir);
         let made_file = dir.join(MADE_PLACES_FILE);
+        let mod_data_file = dir.join(MOD_DATA_FILE);
         Ok(Self {
+            mod_data: ModData::read(&mod_data_file),
+            mod_data_file: Some(mod_data_file),
             container: read_slot_files(&dir),
             dir: Some(dir),
             read_at: FOLDER_CHANGES.load(std::sync::atomic::Ordering::Relaxed),
@@ -680,6 +780,15 @@ impl FileBackend {
             .as_ref()
             .is_none_or(|f| self.made.write(f).is_ok())
     }
+
+    fn persist_mod_data(&self) -> bool {
+        self.mod_data_file.as_ref().is_none_or(|f| {
+            self.mod_data
+                .write(f)
+                .inspect_err(|e| eprintln!("{}: {e}", f.display()))
+                .is_ok()
+        })
+    }
 }
 
 fn now() -> i64 {
@@ -718,6 +827,10 @@ impl Backend for FileBackend {
             );
             keep_made_flags();
         }
+        // The code mods' own data the save holds, in place of the game in
+        // progress's (host API 1.15); every mod is told a save was loaded.
+        code_mods::save_data::replace(self.mod_data.slots.get(&slot).cloned().unwrap_or_default());
+        crate::mods::code::tell_all(code_mods::frame::event::SAVE_LOADED, slot as i32, 0, 0);
         Some(image_from_slot(image, self.made.slots.get(&slot)))
     }
 
@@ -737,14 +850,21 @@ impl Backend for FileBackend {
         } else {
             self.made.flags.remove(&slot).is_some()
         };
-        self.persist(slot) && (!changed || self.persist_made())
+        // The code mods' own data goes with the save too.
+        let mods = self.mod_data.keep(slot, code_mods::save_data::all());
+        self.persist(slot)
+            && (!changed || self.persist_made())
+            && (!mods || self.persist_mod_data())
     }
 
     fn delete(&mut self, slot: usize) -> bool {
         slots::delete(&mut self.container, slot);
         let changed =
             self.made.slots.remove(&slot).is_some() | self.made.flags.remove(&slot).is_some();
-        self.persist(slot) && (!changed || self.persist_made())
+        let mods = self.mod_data.slots.remove(&slot).is_some();
+        self.persist(slot)
+            && (!changed || self.persist_made())
+            && (!mods || self.persist_mod_data())
     }
 
     fn capture(&mut self) -> SaveData {
@@ -1020,5 +1140,41 @@ mod tests {
         image.seal();
         assert!(backend.save(1, &image));
         assert!(backend.made.slots.is_empty());
+    }
+
+    /// A code mod's own data goes with the save made and comes back with
+    /// the save loaded; a save made with none holds none, and the data's
+    /// file reads back as written.
+    #[test]
+    fn a_save_keeps_each_mods_own_data() {
+        let key = save::cipher::key_from_steam_id(1);
+        let mut backend = FileBackend::in_memory(Container::empty(&key));
+        let mut image = SaveData::blank();
+        image.seal();
+        code_mods::save_data::replace(Default::default());
+        assert!(code_mods::save_data::write("save_test_mod", vec![1, 2, 3]));
+        assert!(backend.save(0, &image));
+        // The game goes on and the mod stores something else; slot 1 is
+        // saved with nothing stored.
+        code_mods::save_data::replace(Default::default());
+        assert!(backend.save(1, &image));
+        assert!(code_mods::save_data::write("save_test_mod", vec![9]));
+        // Loading brings each save's own back.
+        assert!(backend.load(0).is_some());
+        assert_eq!(
+            code_mods::save_data::read("save_test_mod", 0, 16),
+            [1, 2, 3]
+        );
+        assert!(backend.load(1).is_some());
+        assert_eq!(code_mods::save_data::len("save_test_mod"), 0);
+
+        let file = std::env::temp_dir().join(format!("kh2rw-mod-data-{}.json", std::process::id()));
+        backend.mod_data.write(&file).unwrap();
+        assert_eq!(ModData::read(&file), backend.mod_data);
+        let _ = std::fs::remove_file(&file);
+
+        // A deleted save's data goes with it.
+        assert!(backend.delete(0));
+        assert!(backend.mod_data.slots.is_empty());
     }
 }

@@ -804,6 +804,10 @@ fn new_game_dialog(s: &mut Session, t: &mut Title, events: &mut Vec<Event>) {
                     // from, and story events on (crate::story). The
                     // sandbox title's New Game leaves the sandbox.
                     crate::sandbox::disable();
+                    // For code mods (host API 1.15): a new game holds none
+                    // of their own data, and each is told it began.
+                    code_mods::save_data::replace(Default::default());
+                    crate::mods::code::tell_all(code_mods::frame::event::NEW_GAME, 0, 0, 0);
                     s.loaded_image = Some(Box::new(crate::story::new_game(crate::story::Choice {
                         difficulty: values[0] as u8,
                         vibration: values[1] == 0,
