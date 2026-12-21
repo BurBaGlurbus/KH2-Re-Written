@@ -919,7 +919,9 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
     let rc = game.reaction.pressed_on(reaction_command::TALK).is_some();
     // The townspeople's tour pages on through longer talks, as does a run
     // that names its Talk presses (`KH2RW_TALK_PRESS`, reaction_command.rs).
-    let pages = game.tours.npc || autoplay && visual::env::is_set("KH2RW_TALK_PRESS");
+    let pages = game.tours.npc
+        || autoplay && visual::env::is_set("KH2RW_TALK_PRESS")
+        || super::story_drive::pages();
     let advance = std::mem::take(&mut game.input_queues.advance_queued)
         || (autoplay && AUTOPLAY_ADVANCE.contains(&tick))
         || (pages && tick > AUTOPLAY_ADVANCE[0] && tick.is_multiple_of(60));
@@ -1078,8 +1080,11 @@ pub fn talk_tick(mut game: ResMut<Game>, talk: Option<ResMut<Talk>>) {
             // that row and decides it (else the first row), pressing into
             // the queues for the next tick as the pad does (room_input.rs),
             // so its presses take a person's way through `simulate`.
+            // The story drive decides the row that raises its step's
+            // signal.
             let row = visual::env::var("KH2RW_TALK_CHOICE")
                 .and_then(|v| v.trim().parse::<usize>().ok())
+                .or_else(|| super::story_drive::choice_row(&w.page_choices()))
                 .unwrap_or(0);
             let at = w.choice_row().unwrap_or(0);
             let q = &mut game.input_queues;

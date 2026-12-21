@@ -747,6 +747,11 @@ impl TalkWindow {
         self.choice.as_ref().is_some_and(|c| !c.decided)
     }
 
+    /// The signals of the choice rows on the page shown, in row order.
+    pub fn page_choices(&self) -> Vec<i32> {
+        self.text.page_choices()
+    }
+
     /// The selected choice row, while the rows show.
     pub fn choice_row(&self) -> Option<usize> {
         self.choice.as_ref().map(|c| c.selected)
