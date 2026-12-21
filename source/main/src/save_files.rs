@@ -59,23 +59,56 @@ pub fn chain_test() -> bool {
     visual::env::is_set("KH2RW_CHAIN")
 }
 
-/// [Test aid] The room config the last room of a chain test was started
-/// on, for a part that starts a room without one of its own (the ending's
-/// clear loaded again, `crate::ending`).
-static CHAIN_ROOM: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+/// [Test aid] The paths (Steam root, manifest, room config) the last room
+/// of a chain test was started on, for a part that starts a room without a
+/// config of its own (the clear loaded again: `crate::ending`, `chain_flow`).
+static CHAIN_ROOM: std::sync::Mutex<Option<[PathBuf; 3]>> = std::sync::Mutex::new(None);
 
-/// Keeps `config` as the chain test's room config (`chain_room`).
-pub fn keep_chain_room(config: &Path) {
+/// Keeps `paths` as the chain test's room paths (`chain_room`).
+pub fn keep_chain_room(paths: &[PathBuf]) {
     if chain_test()
+        && let [root, manifest, config, ..] = paths
         && let Ok(mut kept) = CHAIN_ROOM.lock()
     {
-        *kept = Some(config.to_path_buf());
+        *kept = Some([root.clone(), manifest.clone(), config.clone()]);
     }
 }
 
 /// The room config `keep_chain_room` kept.
 pub fn chain_room() -> Option<PathBuf> {
-    CHAIN_ROOM.lock().ok().and_then(|kept| kept.clone())
+    CHAIN_ROOM
+        .lock()
+        .ok()
+        .and_then(|kept| kept.as_ref().map(|[_, _, config]| config.clone()))
+}
+
+/// [Test aid] The title config a story chain test goes on to after the
+/// ending's Save (`KH2RW_CHAIN_TITLE`, with `KH2RW_CHAIN` and
+/// `KH2RW_STORY_DRIVE`): the run then saves the clear in the save menu and
+/// loads it from the title's Load list, as a person does.
+pub fn chain_title() -> Option<PathBuf> {
+    (chain_test() && visual::env::is_set("KH2RW_STORY_DRIVE"))
+        .then(|| visual::env::var_os("KH2RW_CHAIN_TITLE").map(PathBuf::from))
+        .flatten()
+}
+
+/// [Test aid] A story chain test's hand-overs where the launcher's flow is
+/// not set (the run was started on a room): what `launcher::game_flow`
+/// starts for the same actions. "Title" is the title on `chain_title`'s
+/// config; "Load" is the last room's sources at the loaded file's place.
+pub fn chain_flow(action: &str) -> Option<crate::host::Request> {
+    let title = chain_title()?;
+    let [root, manifest, config] = CHAIN_ROOM.lock().ok()?.clone()?;
+    match action {
+        "Title" => Some(crate::host::Request::Title(
+            crate::title::TitleOptions::new(root, manifest, title),
+        )),
+        "Load" => Some(crate::host::Request::Room(
+            crate::host::RoomKind::Room,
+            crate::test_room::RoomOptions::on_save([root, manifest, config], handoff_path()),
+        )),
+        _ => None,
+    }
 }
 
 /// What such a test adds to the next run of `program`

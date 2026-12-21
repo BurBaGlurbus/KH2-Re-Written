@@ -235,6 +235,8 @@ fn flow(action: &str) -> Option<Request> {
     FLOW.lock()
         .ok()
         .and_then(|f| f.as_ref().and_then(|f| f(action)))
+        // [Test aid] A story chain test started on a room has no flow.
+        .or_else(|| crate::save_files::chain_flow(action))
 }
 
 /// The action a part that could not load hands over, then its reason.

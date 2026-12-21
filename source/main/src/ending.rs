@@ -1007,12 +1007,39 @@ impl Question {
 /// `chain_reload`.
 const CHAIN_RELOAD_TICK: u32 = 300;
 
+/// [Test aid] A story chain test with a title to go on to
+/// (`save_files::chain_title`) saves the clear as a person does: Decide on
+/// the hint, OK on the question, then in the save menu the slot under the
+/// cursor, and Yes when it asks to overwrite. One press every 40 ticks from
+/// `CHAIN_RELOAD_TICK`; the saved game goes to the title (`to_title`).
+fn chain_press(e: &Ending) -> u64 {
+    if e.autoplay.is_some()
+        || e.ticks < CHAIN_RELOAD_TICK
+        || !e.ticks.is_multiple_of(40)
+        || crate::save_files::chain_title().is_none()
+    {
+        return 0;
+    }
+    let asking =
+        e.files
+            .as_ref()
+            .and_then(|f| f.ui.as_ref())
+            .and_then(|ui| match ui.menu.view().dialog {
+                Some(save::menu::Dialog::Ask { cursor, .. }) => Some(cursor),
+                _ => None,
+            });
+    // The question opens on No (row 0); Yes is to its left.
+    if asking == Some(0) { LEFT } else { DECIDE }
+}
+
 /// [Test aid] A story chain test (`KH2RW_CHAIN` with `KH2RW_STORY_DRIVE`,
-/// no autoplay) does what Save and then the title's Continue would: the
-/// clear is kept and the field starts on it at its place, eh18 entrance 99,
-/// with the last room's config for its sources. True when that started.
+/// no autoplay) with no title to go on to does what Save and then the
+/// title's Continue would: the clear is kept and the field starts on it at
+/// its place, eh18 entrance 99, with the last room's config for its
+/// sources. True when that started. (`chain_press` is the real way.)
 fn chain_reload(e: &mut Ending) -> bool {
     if e.autoplay.is_some()
+        || crate::save_files::chain_title().is_some()
         || e.left.is_some()
         || !crate::save_files::chain_test()
         || !visual::env::is_set("KH2RW_STORY_DRIVE")
@@ -1084,7 +1111,7 @@ fn tick(
         keys.any_pressed(k.iter().copied()) || pads.iter().any(|p| p.pressed(b))
     };
     // An autoplay key is held for its one tick.
-    let mut bits = e.autoplay.as_ref().map_or(0, |a| a.press(e.ticks));
+    let mut bits = e.autoplay.as_ref().map_or(0, |a| a.press(e.ticks)) | chain_press(e);
     for (bit, k, b) in [
         (
             UP,
