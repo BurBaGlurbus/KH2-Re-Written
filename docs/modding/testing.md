@@ -95,9 +95,9 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ## The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13 to 1.18, listens for every event that came
-with them, and reads a picture, two sounds, a text, a model and a font from its own
-`assets/` folder. Each function gets one
+every function that came with host API 1.13 to 1.19, listens for every event that came
+with them, and reads a picture, two sounds, a text, a model, a font, two language
+files, an animated model, a music file and a video from its own `assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
 
 ```text
@@ -187,8 +187,22 @@ then starts one of its acts and one of its motions and takes it out. It needs a 
 a world (the bare test arena takes no boxes) with a battle part for the enemy; lines the
 room cannot serve say why.
 
+The 1.19 checks run from second six to second eleven, and some of them are for the eye
+and the ear. The tour reads the player's language and volumes and its own two language
+files; shows its animated flag (a `.glb` with one clip) beside Sora and asks for shadows
+under its models; draws a blue box on the layer under the game's HUD around Sora's gauge
+(found with `hud_part_rect`) and a line on the top layer in the bottom left corner; puts
+two marks on the navigation map and takes one away; shakes the camera, flashes the
+screen white and dims it for half a second; reads the game's Fire effects file, starts
+one of its elements beside Sora and one on him, moves, turns, sizes and tints the first
+and stops both; plays its own two second video in the bottom right corner and the game's
+opening movie beside it for two seconds; plays one of Sora's voice lines and one of each
+party member's that the room has loaded; and changes its music to the streamed file.
+Look for the box under the gauge, the two videos, the marks and the fire; the lines in
+the log say what the game answered.
+
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13 to 1.18 functions and of `assets/`.
+1.13 to 1.19 functions and of `assets/`.
 
 ## Scripted runs (for the game's own developers)
 

@@ -108,7 +108,7 @@ you publish one.
 The SDK, a template and three working examples are in [`modding/`](../../modding/):
 `modding/sdk` (the `kh2mod` Rust crate), `modding/template/code-mod`,
 `modding/examples/hud-counter`, `modding/examples/stamina` and
-`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.18 function and says
+`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.19 function and says
 what each gave; see [testing.md](testing.md#the-api-tour)).
 
 #### Using an AI assistant
@@ -439,8 +439,8 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | Colours | `u32` `0xRRGGBBAA`, straight alpha, gamma space (as authored). |
 | Time | Ticks, 60 a second. No wall clock. |
 | Sound | 48,000 Hz out. Streams are stereo interleaved `f32` −1..1. |
-| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`), and from 1.18, until the room changes, the party member an enemy is turned on (`enemy_target`) and everything of the `room` group (`solid_box`, `exit_block`, `room_fog_set`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
-| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. From 1.17: `mission_start`, `mission_stop`, `shop_open` and the `save` group's new changes (`world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set`). From 1.18: `enemy_act`, `enemy_motion`, and, asked once and running for its own number of ticks, `enemy_freeze`. |
+| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`), and from 1.18, until the room changes, the party member an enemy is turned on (`enemy_target`) and everything of the `room` group (`solid_box`, `exit_block`, `room_fog_set`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide`)., and from 1.19 the other screens its HUD and sound go to (`hud_screens`), whether its models cast shadows (`model_shadows`), its marks on the navigation map (`map_marker`, until the room changes) and its streamed music (`music_stream`, until it ends or is stopped). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
+| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. From 1.17: `mission_start`, `mission_stop`, `shop_open` and the `save` group's new changes (`world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set`). From 1.18: `enemy_act`, `enemy_motion`, and, asked once and running for its own number of ticks, `enemy_freeze`. From 1.19: `camera_shake`, the changes to a running effect (`effect_move`, `effect_face`, `effect_scale`, `effect_colour`, `effect_stop`), and, asked once and running on their own, the screen's cover (`screen_fade`, `screen_flash`), an effect (`effect_start`, `effect_start_on`) and a video (`video_open`, `video_open_game`). The clip stack and the layer (`hud_clip_push`, `hud_layer`) start again each tick. |
 | HUD list | Replaced by each tick's draws: draw every tick. |
 
 ### What the mod exports
@@ -552,6 +552,13 @@ version 1, so list the group the function is in:
 | `enemy_act`, `enemy_motion`, `enemy_freeze`, `enemy_target` (1.18) | `spawn` (the group that changes the room's enemies, as `enemy_set_hp` does) | `enemies`, which only reads; `attack` |
 | `exit_count`, `exit_state`, `room_fog_get`, `room_light_get` (1.18) | `world` (reads of the room) | `room`, which changes it |
 | `solid_box`, `solid_clear`, `exit_block`, `room_fog_set`, `room_fog_reset`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide` (1.18) | `room`, a group of its own: what changes the room Sora is in for the visit | `world`, which only reads; `control`; `models` |
+| `language` (1.19) | core, no permission (it is how the mod picks its own text) | `settings` |
+| `volume_get`, `sound_playing`, `sound_voice_of`, `music_stream` (1.19) | `sound` | `settings` (the volumes are the player's, read only); `party` |
+| `screen_fade`, `screen_flash`, `hud_clip_push`, `hud_clip_pop`, `hud_layer`, `hud_screens`, `hud_part_rect`, `map_marker`, `map_marker_clear` (1.19) | `hud` (all of it is drawn on the screen) | `camera`; `world` |
+| `video_open`, `video_open_game`, `video_texture`, `video_state`, `video_close` (1.19) | `hud` (a video is a texture the mod draws; its sound comes with it) | `sound`; a group of its own |
+| `camera_shake` (1.19) | `camera` | `control` |
+| `model_shadows`, `model_asset_clip_count`, `model_asset_clip_ticks`, `model_asset_clip` (1.19) | `models` | |
+| `effect_file`, `effect_asset`, `effect_file_state`, `effect_element`, `effect_start`, `effect_start_on`, `effect_move`, `effect_face`, `effect_scale`, `effect_colour`, `effect_stop`, `effect_alive` (1.19) | `models`, where `effect_play` is (an effect is drawn in the room and hits nothing) | `attack`; a group of its own |
 | `texture_load`, `texture_asset` (1.13) | `hud`, where `texture_create` is | |
 | `sound_asset` (1.13) | `sound`, where `sound_load` is | |
 
@@ -780,6 +787,21 @@ Returns 0, `-1` for a time out of range, `-3` when asked again too soon.
 SDK: `kh2mod::tick_budget(ms) -> bool`.
 
 ---
+
+#### `language(out, cap) -> i32` — 1.19
+The player's text language as the game's own short code: `us` English, `fr` French, `gr`
+German, `it` Italian, `sp` Spanish, `jp` Japanese. Writes up to `cap` bytes and returns
+the code's length; 0 for a moment at the start, before the game has read the player's
+settings. It changes when the player changes the language in the settings: read it when
+a text is made, not once at `init`.
+
+SDK: `text::language() -> Option<String>` (None until it is known). The SDK also reads the mod's own texts by it:
+`text::Text::load()` reads `assets/text/<code>.txt` for the player's language, and
+`assets/text/us.txt` for every line that file does not have
+(`Text::load_from(folder, code)` for another folder and a language the mod picks). A file is lines of `key = text`; a line that starts with `#` is a
+note; `\n` in a text is a new line. `texts.get("greeting")` gives the line (the key
+itself when no file has it), `texts.with("found", &[("item", name)])` puts `name` in
+place of `{item}`.
 
 ### Input (`input`)
 
@@ -1234,6 +1256,11 @@ keeps following Sora underneath and takes over cleanly on release.
 
 ---
 
+#### `camera_shake(strength: f32, ticks) -> i32` — 1.19
+Shakes the camera as the game's own hits and landings do: `strength` in field units (0 to
+100) dying away over `ticks` (1 to 600). 0; `-1` a strength or a time out of
+range; `-2` unless the field runs. SDK: `camera::shake(strength, ticks)`.
+
 ### HUD (`hud`)
 
 The mod's drawing lies over the 3D scene and the game's HUD, under the game's menus. Its
@@ -1443,6 +1470,95 @@ SDK: `hud::hide(hud::COMMAND_MENU)`, `hud::GAUGES`, `hud::OTHER`, `hud::ALL`.
 
 ---
 
+#### Layers, clips, covers and the game's HUD parts — 1.19
+
+#### `hud_layer(layer) -> i32` — 1.19
+Chooses where the draws that follow it this tick go: 0 **over** the game's HUD and under
+its menus (where every draw went before 1.19, and where each tick starts), 1 **under**
+the game's HUD and over the scene (a marker in the world that the gauges cover), 2 on
+**top** of everything, menus and the pause screen too. On the screens outside the field
+layer 1 is over the screen's own picture and under what the game draws on it. 0; `-1` a
+layer that is not 0, 1 or 2; `-3` past 256 changes of layer a tick. SDK:
+`hud::layer(hud::Layer::Under)`.
+
+#### `hud_screens(mask) -> i32` — 1.19
+Asks for the mod's HUD draws and sounds on screens where mods are otherwise not drawn:
+bit 1 a cutscene, 2 the ending, 4 the Gummi Ship. Held until changed (0 takes it back).
+The mod's `tick` runs on those screens whatever this is; this only says its draws are
+shown there. The field, the title screen and the world map always show them. 0; `-1` a
+bit that is none of these. SDK: `hud::screens(hud::ON_CUTSCENE | hud::ON_GUMMI_SHIP)`.
+
+#### `hud_clip_push(x, y, width, height: f32) -> i32`, `hud_clip_pop() -> i32` — 1.19
+A clip rectangle on a stack: `hud_clip_push` cuts the draws that follow to the rectangle
+**and** to the one pushed before it, so a scrolling list inside a window stays inside
+both. `hud_clip_pop` goes back to the one under it (or to no clip). The stack is empty at
+the start of each tick. `hud_clip` and `hud_clip_clear` (1.14) set and clear one
+rectangle without a stack; use one pair or the other in a tick. Push: 0; `-1` a number
+that is not finite or a size under 0; `-3` past 16 deep, or past 256 clips a tick. Pop: 0;
+`-2` with nothing pushed. SDK: `hud::clip_push(x, y, w, h)`, `hud::clip_pop()`.
+
+#### `screen_fade(rgba, ticks) -> i32`, `screen_flash(rgba, ticks) -> i32` — 1.19
+A cover over the whole screen. `screen_fade` moves it from what it shows now to `rgba`
+(`0xRRGGBBAA`) over `ticks` (0 to 600) and **leaves it there**: `0x000000ff` goes to
+black, alpha 0 takes the cover away again. `screen_flash` shows `rgba` at once and fades
+it away over `ticks`. One cover a mod; a new call starts from where the cover is. It is
+drawn on layer 0 under the mod's own draws of the tick, so the game's menus and layer 2
+stay readable over it, and on the screens the mod draws on. The mod does not have to draw
+it each tick. 0; `-1` a time out of range. SDK: `hud::fade(color, ticks)`,
+`hud::flash(color, ticks)`.
+
+#### `hud_part_rect(part, out) -> i32` — 1.19
+Where one of the game's own HUD parts is drawn this tick, so a mod can put its own beside
+it at any window shape: `out` takes four `f32` (x, y, width, height in canvas units).
+`part`: 0 Sora's gauges with his face, 1 the command menu, 2 the navigation map, 3 the
+information bar, 4 the locked enemy's HP bar, 5 and 6 the first and second party
+member's gauge. 1 with the rectangle; 0 while the part is not on the screen (hidden, or
+nothing to show); `-1` a part past 6; `-2` off the field. A part that slides in is where
+it is this tick, which can be partly off the canvas. SDK:
+`hud::part_rect(hud::Part::Gauge) -> Result<Option<[f32; 4]>, Error>`.
+
+#### `map_marker(key, x, y, z: f32, rgba) -> i32`, `map_marker_clear(key) -> i32` — 1.19
+A mark of the mod's on the navigation map at a place in the room (field units), in its
+colour; calling again with the same `key` moves it. It is drawn as a small square over
+the map's picture and is cut off where the map's is. It stays until cleared or until the
+room is left. 0; `-1` a number that is not finite; `-2` outside a room; `-3` past 32
+marks for one mod. Clear: 0, or `-2` when the mod has no mark under that key. SDK:
+`hud::map_marker(key, at, color)`, `hud::map_marker_clear(key)`.
+
+#### Video — 1.19
+
+A video plays onto a texture of the mod's, which the mod draws like any other
+(`hud_triangles`, a mesh, `model_texture`): full screen, in a window, on a wall. Its
+sound plays with it at the player's Sound Effects volume. The files are MP4 with H.264
+pictures and AAC sound, the game's own movie format, decoded by Windows' own decoders:
+**on other systems a video opens as failed** (state `-4`), so a mod should carry on
+without it. Two videos a mod at once.
+
+#### `video_open(path_ptr, len, gain: f32) -> i32` — 1.19
+Opens a video of the mod's `assets/` folder (`"videos/intro.mp4"`, at most 64 MiB) and
+starts it. `gain` 0 to 4 is its sound's level (0 for none). It works on every screen.
+Returns the video's number; `-1` a bad path or gain; `-3` two are open or the mod's 64
+textures are used; `-4` no such file; `-5` not an MP4 file.
+
+#### `video_open_game(name_ptr, len, gain: f32) -> i32` — 1.19
+Opens one of the game's own movies by its name in the player's install (the file's name
+without its ending: letters, digits and `_`, at most 32), read as the game reads it and
+never copied. Only in the field (`-2` elsewhere). A name the game has no movie for gives
+state `-4` a moment later. Otherwise as `video_open`.
+
+#### `video_texture(id) -> i32`, `video_state(id, out) -> i32`, `video_close(id) -> i32` — 1.19
+`video_texture` gives the texture the pictures are put on (nothing is drawn with it until
+the first picture; `texture_update` on it is refused; it goes with the video).
+`video_state` writes four `i32` to `out`: the state (0 being opened, 1 playing, 2 played
+to its end with the last picture left on the texture, `-4` could not be opened or
+decoded), the width and height in pixels, and the milliseconds played; it returns 1.
+`video_close` ends the video and frees its texture. All three give `-4` for a number that
+is not an open video of the mod's. A video ends with the mod.
+
+SDK: `video::Video::open(path, gain)`, `Video::open_game(name, gain)`, `.texture()`,
+`.state() -> video::State` (`Opening`, `Playing { width, height, ms }`,
+`Ended { width, height }`, `Failed`), `.close()`.
+
 ### Sound (`sound`)
 
 #### `sound_create(channels, rate, samples_ptr, frames, loop_start, loop_end) -> i32`
@@ -1627,6 +1743,38 @@ SDK: `sound::music::play(sound, gain, fade)`, `music::play_game(track, gain, fad
 `music::stop(fade)`, `music::pause(on)`, `music::hold_game(hold, fade)`.
 
 ---
+
+#### `volume_get(which) -> i32` — 1.19
+The player's volume settings, each 0 to 10: `which` 0 master, 1 music, 2 sound effects,
+3 voices. The game already applies them to everything a mod plays; this is for a mod that
+shows them or mixes its own stream by them. `-1` past 3; `-2` for a moment at the start,
+before the settings are read. SDK: `sound::volumes() -> Option<Volumes>`.
+
+#### `sound_playing(voice) -> i32` — 1.19
+1 while a voice the mod started (`sound_play`, `sound_game`, `sound_voice` and the rest)
+still sounds, 0 once it has ended or was stopped, and for a number that is no voice of
+the mod's. A voice counts as sounding from the call that started it. SDK:
+`voice.playing() -> bool`.
+
+#### `sound_voice_of(member, kind, line, gain, pitch, pan) -> i32` — 1.19
+`sound_voice` for the party: `member` 0 is Sora (the same as `sound_voice`), 1 to 3 the
+party member in that place of `party_get`. `kind` and `line` as in `sound_voice`, from
+the member's own voice rows and the bank the field has loaded for them. Returns its
+voice; `-1` a bad member, kind or line; `-2` with no party, or a member whose voices the
+field has not loaded (a guest in some rooms); `-4` no member in that place, or no such
+line in the row. SDK: `sound::voice_of(sound::Speaker::Member(0), kind, line, gain,
+pitch, pan) -> Option<Voice>` (the SDK counts members from 0, as `party::get` does).
+
+#### `music_stream(path_ptr, len, gain: f32, fade, looped) -> i32` — 1.19
+Plays an Ogg Vorbis file of the mod's `assets/` folder as the mod's music, **decoded as
+it plays** instead of whole in memory: a long track costs its file's size (at most
+64 MiB) and not the 32 MiB of samples `music_play` counts. It takes the place of the
+mod's other music, fades in over `fade` ticks (0 to 600), and with `looped` 1 starts
+again from its beginning when it ends. `music_stop`, `music_pause` and a later
+`music_play` act on it as on the mod's other music, and like it, it does not carry over
+between the field and the screens outside it. Mono or stereo, 8,000 to 96,000 Hz. 0;
+`-1` a bad path, gain or fade; `-4` no such file; `-5` not an Ogg Vorbis file the game
+can decode (the log says why). SDK: `sound::music::stream(path, gain, fade, looped)`.
 
 ### World (`world`)
 
@@ -2292,6 +2440,80 @@ for any two matrices), and the result is what `model_show`, `mesh_show` and `eff
 (its last column) take.
 
 ---
+
+#### `model_shadows(on: i32)` — 1.19
+Says whether the models the mod shows cast the game's shadow on the ground (1) or not
+(0, as before 1.19); held until changed. The shadow is the model's **own shadow model**,
+as the game's characters cast theirs, so it follows the motion or pose the mod plays. It
+is there for the game's `obj/` models and for a mod's own `.mdlx` file that has a shadow
+model; a `.glb` model and a mesh have none and cast nothing (the log says so once for
+each model). The game fades a shadow with height and draws none over a floor it cannot
+find. SDK: `model::shadows(on)`.
+
+#### `model_asset_clip_count(id) -> i32`, `model_asset_clip_ticks(id, clip) -> i32`, `model_asset_clip(id, matrix_ptr, clip, time: f32, flags) -> i32` — 1.19
+The animation clips inside a mod's own `.glb` or `.gltf` model (`model_asset`), so its
+animation need not be a second file in the game's format. `model_asset_clip_count` is
+how many clips the file has (0 while it is read, and for a model that is not a glTF);
+`model_asset_clip_ticks` a clip's length in ticks (0 while it is read; `-1` past the last
+clip). `model_asset_clip` shows the model this tick posed by clip `clip` at `time` ticks,
+going round with flag 1, held on the last pose without it; it returns what
+`model_asset_show` returns, `-1` for a clip past 255 or a time that is not finite. A clip
+moves the model's **skin** (its joints): a file with no skin, or one whose clips move
+whole nodes only, is drawn in its rest pose.
+
+SDK: `asset.clips() -> Result<Option<Vec<u32>>, Error>` (each clip's ticks; None while
+the file is read), `asset.animate(&matrix, clip, time, model::LOOP)`.
+
+#### Effects from files — 1.19
+
+The game's effects (a spell's fire, a hit's spark, a door's glow) are programs inside
+effect files; each program is an **element** with a number. A mod names a file, waits a
+moment while it is read, and starts any of its elements at a place or on a character.
+Nothing an effect draws hits anything: pair it with the `attack` group for damage.
+
+#### `effect_file(name_ptr, len) -> i32`, `effect_asset(path_ptr, len) -> i32` — 1.19
+`effect_file` names one of the game's own files by its path in the player's install as
+the game names it (`"magic/FIRE_1.mag"`, an object's `obj/…` file with effects in it):
+letters, digits and `_ - . /`, at most 64 bytes, **capitals as the game has them**. It
+is read from the install on a worker thread and never copied. `effect_asset` names a file
+of the mod's own `assets/` folder in the game's effect format (an effect container, or an
+archive that holds one; at most 16 MiB). Both return the file's number (1 and up; the
+same name gives the same number); `-1` a bad name; `-2` off the field; `-3` past 16 files
+for one mod; `effect_asset` also `-4` no such file and `-5` not an effect file.
+
+#### `effect_file_state(file, out) -> i32`, `effect_element(file, index) -> i32` — 1.19
+`effect_file_state` is 0 while the file is read, 1 once it can be used (`out` takes one
+`i32`, how many elements it has), `-4` when the game has no such file or it holds no
+effects, `-1` for a number the mod was not given. `effect_element` gives the element
+number at `index` of the file's list (`-1` past the end; `-2` while it is read).
+
+#### `effect_start(file, element, x, y, z, yaw: f32) -> i32`, `effect_start_on(file, element, who, id, bone) -> i32` — 1.19
+Start an element and return a handle (above 0). `effect_start` puts it at a place in the
+room turned by `yaw`. `effect_start_on` binds it to a character so it follows them:
+`who` 0 Sora, 1 the party member in place `id` (1 to 3), 2 the enemy `id`; `bone` is the
+bone it follows, or `-1` for the character itself. An effect bound to a character lives
+by **the game's own rules for bound effects**: many of the game's elements end when the
+character's motion changes, as they do in the game. `-1` a number that is not finite, a
+bad `who` or bone; `-2` unless the field runs, and while the file is still read; `-3`
+past 32 effects running for one mod or 16 started in a tick; `-4` a file that failed, an
+element the file does not have, or a member or enemy that is not there.
+
+#### `effect_move(handle, x, y, z: f32) -> i32`, `effect_face(handle, x, y, z: f32) -> i32`, `effect_scale(handle, x, y, z: f32) -> i32`, `effect_colour(handle, rgba) -> i32`, `effect_stop(handle, how) -> i32`, `effect_alive(handle) -> i32` — 1.19
+Change a running effect. `effect_move` puts it at a place; `effect_face` turns it along a direction;
+`effect_scale` sizes it on each axis (0.01 to 100); `effect_colour` multiplies its
+colours by `rgba` (`0xRRGGBBAA`; `0xffffffff` is its own). `effect_stop` ends it: `how`
+0 at once, 1 to 600 fading over that many ticks, `-1` by ending its loops so it plays
+out as the game ends a spell's. Each gives 0; `-1` a bad number; `-3` past 256 changes a
+tick; `-4` a handle that is not a running effect of the mod's. `effect_alive` is 1 while
+the effect runs and 0 after it ended by itself or was stopped. Effects end when the room
+is left and with the mod.
+
+SDK: `effect::File::game(name)`, `File::asset(path)`, `file.elements() ->
+Result<Option<Vec<u16>>, Error>` (None while it is read; `Err(Missing)` when it failed),
+`file.start(element, at, yaw) -> Result<Effect, Error>`, `file.start_on(element,
+effect::On::Sora, None)` (`On::Member(0)` is the first party member, `On::Enemy(id)` an
+enemy; `Some(bone)` a bone), and on `Effect`: `move_to`, `face`, `scale`, `color`,
+`stop()`, `fade_out(ticks)`, `finish()`, `alive()`.
 
 ### Settings (`settings`) — 1.1
 
@@ -2983,6 +3205,15 @@ two ask for the same thing:
 | `room_fog_set` (1.18) | The **first** mod in the order that holds a fog has its fog shown |
 | `room_tint` (1.18) | The mods' tints multiply |
 | `room_light_set` (1.18) | For each row, the **first** mod in the order that holds it |
+| `screen_fade`, `screen_flash` (1.19) | Each mod has its own cover; they are drawn one over the other in the mods' order |
+| `camera_shake` (1.19) | The **strongest** shake asked in a tick is the one started |
+| `hud_layer`, `hud_clip_push` (1.19) | Each mod's own: one mod's layer or clip never cuts or moves another's draws. Within a layer the mods draw in their order |
+| `hud_screens` (1.19) | Each mod's own: on a cutscene only the mods that asked are drawn |
+| `map_marker` (1.19) | Each mod has its own keys; 64 marks are drawn for all mods together, in the mods' order |
+| `model_shadows` (1.19) | Each mod's own models |
+| `effect_start`, `effect_start_on` and the changes (1.19) | Each mod has its own files, effects and handles; a mod cannot change another's |
+| `video_open` (1.19) | Each mod has its own two videos; their sounds mix |
+| `music_stream` (1.19) | As `music_play`: each mod has its own music voice, and they mix |
 | `session`: `travel`, `travel_world_map`, `title_continue`, `debug_menu_allow` | One state for all mods; the last call wins. The debug menu's lock is cleared when the mod that last set it stops |
 | `players` and its duels: the slots (`other_show`, `other_ship`, `other_pose`), `enemies_show`, `players_seat`, `duel_set`, `duel_speed`, `duel_take`, `duel_refill`, `duel_effect` | One state for all mods; the last call wins, and every mod reads the same (`other_at`, `duel_hits`, `duel_tally`). It is cleared when the mod that last changed it stops, or when no running mod with the `players` permission is left |
 
@@ -3068,6 +3299,17 @@ Counts, each for one mod unless said:
 | `solid_box` (1.18) | 16 boxes a mod; half sizes 1 to 5000 | `-3`; `-1` |
 | `exit_block` (1.18) | 16 places shut a mod | `-3` |
 | `npc_hide`, `chest_hide` (1.18) | 64 of each a mod | `-3` |
+| `screen_fade`, `screen_flash` (1.19) | 600 ticks | `-1` |
+| `camera_shake` (1.19) | strength 0 to 100; 1 to 600 ticks | `-1` |
+| `hud_clip_push` (1.19) | 16 deep; counted with the 256 clips a tick | `-3` |
+| `hud_layer` (1.19) | 256 changes a tick | `-3` |
+| `map_marker` (1.19) | 32 marks a mod; 64 drawn for all mods | `-3`; the rest are not drawn |
+| `effect_file`, `effect_asset` (1.19) | 16 files a mod; a name of 64 bytes; a file of the mod's 16 MiB | `-3`; `-1`; `-5` |
+| `effect_start`, `effect_start_on` (1.19) | 32 effects running a mod; 16 started a tick | `-3` |
+| `effect_move` and the other changes (1.19) | 256 a tick; scale 0.01 to 100; a fade of 600 ticks | `-3`; `-1` |
+| `video_open`, `video_open_game` (1.19) | 2 videos a mod; a file of 64 MiB; a game movie's name 32 bytes | `-3`; `-5`; `-1` |
+| `music_stream` (1.19) | a file of 64 MiB; a fade of 600 ticks | `-5`; `-1` |
+| `model_asset_clip` (1.19) | clips 0 to 255 | `-1` |
 | One of the mod's own files (`assets/`, 1.13) | 64 MiB, and no more than the mod's memory limit; a path of 260 bytes | `asset_read` returns `-3`; `-1` |
 | A picture file (`texture_load`, `texture_asset`, 1.13) | 16 MiB and 2048 a side | `-3` (`-1` from `texture_load` for a `len` over 16 MiB) |
 | One cache or needs call | 64 MiB | `-1` |
@@ -3174,6 +3416,22 @@ version (the marks on this page say what has come so far):
   lights of a mod's own to place, the map's baked colours and its point lights are not
   changed, and a room without fog cannot be given one. The sky and the clear colour are
   not changed.
+- **More of pictures and sound (1.19).** A shadow is cast only by a model that has the
+  game's shadow model: a `.glb` model and a mesh cast none, and no shadow is made from a
+  model's own shape. A glTF clip moves a skin only (no node-only animation, no morph
+  targets). The game's own font and icons (`hud_game_text`,
+  `hud_icon`) are still drawn in the field only: the title screen and the other screens
+  do not load them, so use the mod's own font there. A video is MP4 with H.264 and AAC
+  on Windows; on other systems it opens as failed, and there is no seeking, pausing or
+  speed. A video's sound is not placed in the room. The screen's cover is under the
+  game's menus, not over them (layer 2 draws there). `sound_voice_of` speaks for Sora and
+  the party in the room; an enemy's, a boss's or a townsperson's lines are not opened by
+  it (`sound_game_id` plays what the field has loaded). An effect is started from a file
+  by its element number: there is no table of names for the game's elements, and an
+  effect bound to a character ends by the game's rules for it. Effects are not played on
+  the screens outside the field. Streamed music is Ogg Vorbis only (no MP3, no loop
+  points inside the file: it loops whole). A mod cannot move or hide single pieces of
+  the game's HUD beyond `hud_hide`'s parts; `hud_part_rect` only says where they are.
 - **Off the field.** Models, meshes and control work in the field only, and nothing of a
   mod is drawn or played in cutscenes, the ending, the Gummi Ship and the launcher (the
   title screen and the world map draw a mod's HUD and play its sound).
@@ -4231,6 +4489,103 @@ Act names are each enemy kind's own: log `enemies::acts(id)` once to see them. T
 script carries on from the act a mod starts, so an attack asked far from its target may
 end at once.
 
+### A spell's fire where you want it (`models`, `"api": "1.19"`)
+
+```rust
+use kh2mod::effect::{self, On};
+
+// Once (in the field): name the game's file. It is read in the background.
+self.fire = effect::File::game("magic/FIRE_1.mag").ok();
+
+// Later, in tick:
+if let Some(file) = self.fire
+    && let Ok(Some(elements)) = file.elements()   // None while it is read
+    && self.cast
+{
+    // At a place, turned to Sora's facing...
+    let ball = file.start(elements[0], [at[0], at[1] + 80., at[2]], yaw)?;
+    ball.scale([2., 2., 2.])?;
+    ball.color(Color(120, 160, 255, 255))?;        // a blue fire
+    self.ball = Some(ball);
+    // ...or on a character, following them.
+    let _ = file.start_on(elements[0], On::Sora, None);
+}
+// Fade it out after a second and a half.
+if let Some(ball) = self.ball && self.age == 90 {
+    ball.fade_out(20)?;
+}
+```
+
+A file's elements have numbers and no names: start them one at a time in a test room to
+learn which is which (`modding/examples/api-tour` logs a file's list). An effect draws
+and hits nothing; add `attack::sphere` where it should hurt. Names keep the game's
+capitals. An effect on a character ends by the game's own rules, often with the
+character's next motion.
+
+### A video, a fade and a shake (`hud`, `camera`, `"api": "1.19"`)
+
+```rust
+use kh2mod::video::{State, Video};
+
+// assets/videos/intro.mp4 (H.264 + AAC). Two can be open at once.
+self.intro = Video::open("videos/intro.mp4", 1.0).ok();
+hud::screens(hud::ON_CUTSCENE)?;                 // draw during cutscenes too
+
+// in tick
+if let Some(v) = self.intro {
+    match v.state() {
+        State::Playing { .. } => {
+            let [l, t, r, b] = hud::canvas();
+            hud::layer(hud::Layer::Top)?;        // over the menus
+            hud::image(v.texture(), l, t, r - l, b - t, Color::WHITE);
+            hud::layer(hud::Layer::Over)?;
+        }
+        State::Ended { .. } | State::Failed => { // Failed: not Windows, or a bad file
+            v.close();
+            self.intro = None;
+            hud::flash(Color(255, 255, 255, 255), 20)?;
+            let _ = camera::shake(12., 30);
+        }
+        State::Opening => {}
+    }
+}
+// To black in half a second, and back.
+hud::fade(Color(0, 0, 0, 255), 30)?;
+hud::fade(Color(0, 0, 0, 0), 30)?;
+```
+
+`hud::Layer::Under` draws over the scene and under the game's HUD: a health bar over an
+enemy's head that the command menu covers. `hud::part_rect(hud::Part::Gauge)` says where
+Sora's gauge is at this window shape, to put a meter of your own beside it.
+
+### Text in the player's language (no permission, `"api": "1.19"`)
+
+```text
+# assets/text/us.txt            # assets/text/fr.txt
+title = Boss Rush               title = Ruée de boss
+round = Round {n} of {total}    round = Manche {n} sur {total}
+```
+
+```rust
+use kh2mod::text::{self, Text};
+
+// At init, and again when text::language() changes.
+self.texts = Text::load();
+let line = self.texts.with("round", &[("n", "2"), ("total", "5")]);
+hud::text(x, y, 24., Color::WHITE, &line);
+```
+
+A key the player's language lacks shows in English (`us.txt`); the codes are the
+game's own (`us`, `fr`, `gr`, `it`, `sp`, `jp`).
+
+### Long music from a file (`sound`, `"api": "1.19"`)
+
+```rust
+// assets/music/theme.ogg (Ogg Vorbis). Decoded as it plays: no 32 MiB limit.
+sound::music::stream("music/theme.ogg", 1.0, 60, true)?;
+sound::music::hold_game(true, 60)?;              // the field's own music waits
+```
+
 ### Who stands beside Sora (`party`)
 
 Needs `"api": "1.4"` or later. With `party::manage(true)` the game stops changing the
@@ -4659,9 +5014,9 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ### The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13 to 1.18, listens for every event that came
-with them, and reads a picture, two sounds, a text, a model and a font from its own
-`assets/` folder. Each function gets one
+every function that came with host API 1.13 to 1.19, listens for every event that came
+with them, and reads a picture, two sounds, a text, a model, a font, two language
+files, an animated model, a music file and a video from its own `assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
 
 ```text
@@ -4751,8 +5106,22 @@ then starts one of its acts and one of its motions and takes it out. It needs a 
 a world (the bare test arena takes no boxes) with a battle part for the enemy; lines the
 room cannot serve say why.
 
+The 1.19 checks run from second six to second eleven, and some of them are for the eye
+and the ear. The tour reads the player's language and volumes and its own two language
+files; shows its animated flag (a `.glb` with one clip) beside Sora and asks for shadows
+under its models; draws a blue box on the layer under the game's HUD around Sora's gauge
+(found with `hud_part_rect`) and a line on the top layer in the bottom left corner; puts
+two marks on the navigation map and takes one away; shakes the camera, flashes the
+screen white and dims it for half a second; reads the game's Fire effects file, starts
+one of its elements beside Sora and one on him, moves, turns, sizes and tints the first
+and stops both; plays its own two second video in the bottom right corner and the game's
+opening movie beside it for two seconds; plays one of Sora's voice lines and one of each
+party member's that the room has loaded; and changes its music to the streamed file.
+Look for the box under the gauge, the two videos, the marks and the fire; the lines in
+the log say what the game answered.
+
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13 to 1.18 functions and of `assets/`.
+1.13 to 1.19 functions and of `assets/`.
 
 ### Scripted runs (for the game's own developers)
 
@@ -4983,15 +5352,15 @@ which can also be written by hand.
 | `input` | keys, mouse buttons, motion, pointer and wheel, pad buttons and sticks, named bindings; `title_release` (1.5); each gamepad on its own, rumble and typed text (1.13); the fingers on a touch screen (1.14) |
 | `player` | read Sora's position, facing, speed, HP, MP, action, bones, level, the Keyblade in his hand |
 | `control` | lock Sora's control, block game buttons, hide his weapon, set his position, facing and bone pose, set HP and MP; the mod's own command in the deck's Party row (`deck_party`, 1.10) |
-| `camera` | read and override the camera |
-| `hud` | textures, textured quads and triangles, text, hiding the game's HUD; a text's size before it is drawn, and a texture of a picture file (1.13); the mod's own fonts, the game's font and icons, a clip rectangle (1.14) |
-| `sound` | sound clips, sound files (1.3), a streamed output, the game's own sounds by name (1.3) and by id, and Sora's voice lines (1.12); a clip played at a place in the room (1.13); music of its own or the game's in place of the field's, a playing sound moved or following Sora, an enemy or a party member (1.14) |
+| `camera` | read and override the camera; shake it (1.19) |
+| `hud` | textures, textured quads and triangles, text, hiding the game's HUD; a text's size before it is drawn, and a texture of a picture file (1.13); the mod's own fonts, the game's font and icons, a clip rectangle (1.14); layers under the game's HUD and over its menus, a clip stack, a cover over the screen, the mod's HUD on cutscenes, the ending and the Gummi Ship, where the game's HUD parts are, marks on the navigation map, and video on a texture (1.19) |
+| `sound` | sound clips, sound files (1.3), a streamed output, the game's own sounds by name (1.3) and by id, and Sora's voice lines (1.12); a clip played at a place in the room (1.13); music of its own or the game's in place of the field's, a playing sound moved or following Sora, an enemy or a party member (1.14); the player's volumes, whether a voice still sounds, the party's voice lines, and music streamed from a file (1.19) |
 | `world` | the area's id and name, its collision triangles and ray casts; a world's number by its name (`world_find`, 1.8); the room's people, chests and prizes, read only (1.14); the room's mission and the shops (1.17); its exits, fog and light table (1.18) |
 | `enemies` | the room's enemies: position, HP, name; each one's motion and state, and the lock-on target (1.13); the names of its script's acts (1.18) |
 | `needs` | read the files the player chose |
 | `cache` | the mod's private cache folder |
 | `attack` | attack spheres that strike enemies as Sora's own hits (one hit per key) |
-| `models` | draw the game's own `obj/` models in the field, read their bounds, play their motions (1.3), pose them (1.6) and read a motion's bones (1.12); make and draw meshes of the mod's own (1.2); play one of the game's system effects at a place (1.13); show the mod's own model files and put its textures on a model (1.14) |
+| `models` | draw the game's own `obj/` models in the field, read their bounds, play their motions (1.3), pose them (1.6) and read a motion's bones (1.12); make and draw meshes of the mod's own (1.2); play one of the game's system effects at a place (1.13); show the mod's own model files and put its textures on a model (1.14); shadows under them, the clips inside a glTF model, and effects started from the game's effect files or the mod's own (1.19) |
 | `settings` | read the values of its own settings pages (`mod.json` `"settings"`), which the player changes in the camp menu's Abilities screen (1.1); set one of them itself (1.13) |
 | `save` | read and change the game's progress: munny, items, ability slots, the Drive gauge and story flags (1.3); read Sora's numbers and what he wears, fill the Drive gauge (1.13); read each spell's level, the Drive forms' and the summons' levels, set a spell's level (1.14). The Mods screen warns about it |
 | `spawn` | bring the game's own enemies into the room, as fighters or as practice dummies (1.3, 1.8); set an enemy's HP, move it, take out one a mod brought (1.13); drop prize orbs (1.14); start one of an enemy's acts or motions, hold it still, turn it on a party member (1.18) |
@@ -5201,7 +5570,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/`, `assets/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.18** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.19** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -5361,7 +5730,20 @@ turned on a party member (`enemy_act_count`, `enemy_act_name`, `enemy_act`,
 read (`exit_count`, `exit_state`, `room_fog_get`, `room_light_get`), a new permission
 group `room` for what changes the room during a visit (`solid_box`, `solid_clear`,
 `exit_block`, `room_fog_set`, `room_fog_reset`, `room_tint`, `room_light_set`,
-`npc_hide`, `chest_hide`), and event 45 (Sora at an exit a mod keeps shut)).
+`npc_hide`, `chest_hide`), and event 45 (Sora at an exit a mod keeps shut);
+1.19 added the player's language and volumes (`language`, `volume_get`), a voice still
+sounding and the party's voice lines (`sound_playing`, `sound_voice_of`), music streamed
+from an Ogg Vorbis file (`music_stream`), a cover over the screen and a camera shake
+(`screen_fade`, `screen_flash`, `camera_shake`), HUD layers, a clip stack, the mod's HUD
+on cutscenes, the ending and the Gummi Ship, where the game's HUD parts are, and marks on
+the navigation map (`hud_layer`, `hud_clip_push`, `hud_clip_pop`, `hud_screens`,
+`hud_part_rect`, `map_marker`, `map_marker_clear`), video on a texture (`video_open`,
+`video_open_game`, `video_texture`, `video_state`, `video_close`), shadows under the
+models a mod shows and the clips inside its glTF models (`model_shadows`,
+`model_asset_clip_count`, `model_asset_clip_ticks`, `model_asset_clip`), and effects
+started from the game's effect files or the mod's own (`effect_file`, `effect_asset`,
+`effect_file_state`, `effect_element`, `effect_start`, `effect_start_on`, `effect_move`,
+`effect_face`, `effect_scale`, `effect_colour`, `effect_stop`, `effect_alive`)).
 A mod says the version it was
 made for in `mod.json`:
 
@@ -5374,7 +5756,7 @@ made for in `mod.json`:
 [API reference](api-reference.md) marks each function, event and `mod.json` key added
 after 1.0 with its version, and `kh2mod::API` is the newest the SDK knows. `1` is right
 only for a mod that uses nothing newer than 1.0 (the template and the `hud-counter` and `stamina`
-examples are such mods; `api-tour` says `"1.18"`). Naming too low a version does not stop a mod on this game, since the game runs
+examples are such mods; `api-tour` says `"1.19"`). Naming too low a version does not stop a mod on this game, since the game runs
 any mod whose functions it has, but:
 
 - `mod_compat_check` (below) warns, naming each function newer than the `"api"` written;
@@ -5399,7 +5781,7 @@ not run, and the Mods screen says why:
 
 - a function it uses that the game lacks (below).
 - made for a newer major version: *"This mod needs a newer Kingdom Hearts II
-  Re:Written: it was made for host API 2.0, and this build has 1.18. Update the game."*
+  Re:Written: it was made for host API 2.0, and this build has 1.19. Update the game."*
   (the last number is the game's own)
 - made for an older major version: the mod must be rebuilt with the newer SDK.
 
@@ -5409,7 +5791,7 @@ warning, as other unknown keys are.
 Before a module is started, every import is checked:
 
 - a function the game does not have is named: *"It uses the host function
-  "some_new_function" (and 2 more: ...), which this game's host API 1.18 does not have.
+  "some_new_function" (and 2 more: ...), which this game's host API 1.19 does not have.
   The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the
   name is misspelt."* This is never a WebAssembly link error.
 - a function imported with other arguments or results than the game's is named, with both
@@ -6028,9 +6410,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 18;
+pub const API_MINOR: u32 = 19;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.18";
+pub const API: &str = "1.19";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -7647,6 +8029,19 @@ pub mod camera {
     pub fn release() {
         crate::sys::camera_release()
     }
+
+    /// Shakes the game's camera as a heavy hit does (host API 1.19):
+    /// `strength` in the field's units (a strong hit is about 10; 0 to
+    /// 100), dying away over `ticks` (1 to 600). The strongest shake asked
+    /// in a tick is the one started; shakes add up. `Err(Unavailable)`
+    /// while the field does not run. A camera the mod holds
+    /// ([`look_at`], [`set_matrix`]) is not shaken.
+    pub fn shake(strength: f32, ticks: u32) -> Result<(), crate::Error> {
+        match crate::sys::camera_shake(strength, ticks.min(i32::MAX as u32) as i32) {
+            0 => Ok(()),
+            e => Err(crate::Error::of(e as i64)),
+        }
+    }
 }
 
 /// A colour, 0..255 a channel, straight alpha.
@@ -8147,6 +8542,521 @@ pub mod hud {
     pub fn hide(parts: u32) {
         crate::sys::hud_hide(parts as i32)
     }
+
+    fn done(r: i32) -> Result<(), crate::Error> {
+        if r < 0 {
+            Err(crate::Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// A clip rectangle inside the one before it (host API 1.19): what
+    /// this mod draws next is cut to `x, y, width, height` and to every
+    /// rectangle pushed and not yet popped, so a list inside a window
+    /// inside a panel needs no arithmetic. [`clip_pop`] goes back to the
+    /// one before. They nest 16 deep (`Err(Limit)` past that, and past the
+    /// 256 clips of a tick); the stack is empty again at each tick's
+    /// start. Do not mix with [`clip`] and [`clip_clear`] in one tick:
+    /// those set and end one rectangle and know nothing of the stack.
+    pub fn clip_push(x: f32, y: f32, width: f32, height: f32) -> Result<(), crate::Error> {
+        done(crate::sys::hud_clip_push(x, y, width, height))
+    }
+
+    /// Ends the last [`clip_push`]. `Err(Unavailable)` with none pushed.
+    pub fn clip_pop() -> Result<(), crate::Error> {
+        done(crate::sys::hud_clip_pop())
+    }
+
+    /// Where the mod's draws go (host API 1.19), for [`layer`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Layer {
+        /// Over the game's HUD; not drawn while a menu is up. Where every
+        /// tick starts.
+        Over = 0,
+        /// Under the game's HUD (its gauges and command menu draw over
+        /// it), over the scene.
+        Under = 1,
+        /// Over everything, and drawn while a menu is up too (the camp
+        /// menu, a shop, the Game Settings).
+        Top = 2,
+    }
+
+    /// What this mod draws next, to the end of the tick or the next call,
+    /// goes on `layer` (host API 1.19). Within a layer draws keep the
+    /// order they were made in. `Err(Limit)` past 256 changes a tick.
+    pub fn layer(layer: Layer) -> Result<(), crate::Error> {
+        done(crate::sys::hud_layer(layer as i32))
+    }
+
+    /// Screens for [`screens`]: a cutscene played on its own, the ending,
+    /// the Gummi Ship.
+    pub const ON_CUTSCENE: u32 = 1;
+    pub const ON_ENDING: u32 = 2;
+    pub const ON_GUMMI_SHIP: u32 = 4;
+
+    /// Asks for the mod's HUD and sound on screens that show none of the
+    /// mods by themselves (host API 1.19): any of [`ON_CUTSCENE`],
+    /// [`ON_ENDING`] and [`ON_GUMMI_SHIP`], added together; 0 (as it
+    /// starts) for none. Held until changed. The mod's own text and
+    /// textures draw there; the game's font and icons ([`game_text`],
+    /// [`icon`]) are the field's and draw nothing. A cutscene the field
+    /// itself plays is the field: the mod's HUD is there already.
+    pub fn screens(mask: u32) -> Result<(), crate::Error> {
+        done(crate::sys::hud_screens(mask as i32))
+    }
+
+    /// Covers the screen in `color` over `ticks` (host API 1.19; 0 at
+    /// once, up to 600): a fade to black is `fade(Color::BLACK, 30)`, and
+    /// back in `fade(Color::BLACK.with_alpha(0), 30)`. It stays until
+    /// faded to a colour with no alpha. The cover is the mod's own and
+    /// lies under what the mod draws, on [`Layer::Over`]: over the scene
+    /// and the game's HUD, not over a menu, and the game's own fades know
+    /// nothing of it. It works on every screen the mod draws on.
+    pub fn fade(color: Color, ticks: u32) -> Result<(), crate::Error> {
+        done(crate::sys::screen_fade(
+            color.packed() as i32,
+            ticks.min(i32::MAX as u32) as i32,
+        ))
+    }
+
+    /// Flashes the screen `color` and lets it clear over `ticks` (host API
+    /// 1.19): a hit's white flash is `flash(Color::WHITE.with_alpha(160),
+    /// 12)`. It replaces the mod's [`fade`] cover.
+    pub fn flash(color: Color, ticks: u32) -> Result<(), crate::Error> {
+        done(crate::sys::screen_flash(
+            color.packed() as i32,
+            ticks.min(i32::MAX as u32) as i32,
+        ))
+    }
+
+    /// The game's HUD parts [`part_rect`] measures (host API 1.19).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Part {
+        /// Sora's gauges (HP, MP, Drive) with his face.
+        Gauge = 0,
+        CommandMenu = 1,
+        /// The navigation map's square.
+        Map = 2,
+        /// The information bar's line.
+        Info = 3,
+        /// The locked enemy's HP bar.
+        Target = 4,
+        /// The first and the second party member's gauge.
+        Member1 = 5,
+        Member2 = 6,
+    }
+
+    /// Where the game draws one of its HUD parts now, on the mod's canvas
+    /// as `[x, y, width, height]` (host API 1.19), so a mod's own readout
+    /// can sit beside it at any window shape. `Ok(None)` for a part not
+    /// drawn now (hidden, or none: no target, no member);
+    /// `Err(Unavailable)` off the field. It is the bounds of what the part
+    /// drew on the last frame, so it follows the part's slide-in and is a
+    /// frame behind.
+    pub fn part_rect(part: Part) -> Result<Option<[f32; 4]>, crate::Error> {
+        let mut r = [0f32; 4];
+        // SAFETY: four writable floats.
+        match unsafe { crate::sys::hud_part_rect(part as i32, r.as_mut_ptr()) } {
+            1 => Ok(Some(r)),
+            0 => Ok(None),
+            e => Err(crate::Error::of(e as i64)),
+        }
+    }
+
+    /// Puts a mark on the navigation map at a place of the room (host API
+    /// 1.19): a small square of `color` where `at` is on the map's
+    /// picture, kept until [`map_marker_clear`] or the room is left. `key`
+    /// names it: the same key again moves or recolours it. Up to 32 a mod.
+    /// A mark off the map's square is not drawn; rooms with no map draw
+    /// none. `Err(Unavailable)` off the field.
+    pub fn map_marker(key: u32, at: crate::Vec3, color: Color) -> Result<(), crate::Error> {
+        done(crate::sys::map_marker(
+            key as i32,
+            at[0],
+            at[1],
+            at[2],
+            color.packed() as i32,
+        ))
+    }
+
+    /// Takes a mark off the map. `Err(Unavailable)`: no such mark.
+    pub fn map_marker_clear(key: u32) -> Result<(), crate::Error> {
+        done(crate::sys::map_marker_clear(key as i32))
+    }
+}
+
+/// Videos of the mod's own and the game's movies, on a texture the mod
+/// draws like any other (host API 1.19). Permission `hud`.
+///
+/// A video is decoded by the game on a thread of its own and plays at its
+/// own rate from the moment it opens; its sound plays at the Sound Effects
+/// volume times `gain` (0 to 4). Draw [`Video::texture`] with
+/// [`crate::hud::triangles`] wherever it should show: full screen, in a
+/// window, on a panel. Up to 2 a mod.
+///
+/// Files: MP4 with H.264 video (and AAC sound), which is what the game's
+/// own movies are, decoded by Windows; other formats and other systems
+/// give [`State::Failed`]. A file of the mod's may be up to 64 MiB.
+pub mod video {
+    use crate::Error;
+
+    /// A video the mod opened.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Video(i32);
+
+    /// How a video stands.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum State {
+        /// Being opened: nothing to draw yet.
+        Opening,
+        /// Playing: its size in pixels and the milliseconds played.
+        Playing { width: u32, height: u32, ms: u32 },
+        /// Played to its end; its last picture stays on the texture.
+        Ended { width: u32, height: u32 },
+        /// Not a video the game can play here.
+        Failed,
+    }
+
+    fn opened(id: i32) -> Result<Video, Error> {
+        if id > 0 {
+            Ok(Video(id))
+        } else {
+            Err(Error::of(id as i64))
+        }
+    }
+
+    impl Video {
+        /// Opens a video of the mod's `assets/` folder
+        /// (`"videos/intro.mp4"`). It works on every screen.
+        /// `Err(Missing)`: no such file; `Err(Io)`: not an MP4;
+        /// `Err(Limit)`: two are open, or the mod's 64 textures are used.
+        pub fn open(path: &str, gain: f32) -> Result<Video, Error> {
+            // SAFETY: a valid UTF-8 slice.
+            opened(unsafe { crate::sys::video_open(path.as_ptr(), path.len() as i32, gain) })
+        }
+
+        /// Opens one of the game's own movies by its name in the install
+        /// (the file names under the game's movie folder without the
+        /// ending, letters, digits and `_`), read from the player's
+        /// install as the game reads it. Only in the field
+        /// (`Err(Unavailable)` elsewhere). A name the game has no movie
+        /// for gives [`State::Failed`] a moment later.
+        pub fn open_game(name: &str, gain: f32) -> Result<Video, Error> {
+            // SAFETY: a valid UTF-8 slice.
+            opened(unsafe { crate::sys::video_open_game(name.as_ptr(), name.len() as i32, gain) })
+        }
+
+        /// The texture its pictures are put on: draw it as any texture.
+        /// It draws nothing until the first picture. It is the video's:
+        /// [`crate::hud::Texture::update`] on it fails, and it goes with
+        /// [`Video::close`].
+        pub fn texture(self) -> crate::hud::Texture {
+            crate::hud::Texture(crate::sys::video_texture(self.0))
+        }
+
+        pub fn state(self) -> State {
+            let mut v = [0i32; 4];
+            // SAFETY: four writable i32.
+            if unsafe { crate::sys::video_state(self.0, v.as_mut_ptr()) } != 1 {
+                return State::Failed;
+            }
+            let (width, height) = (v[1] as u32, v[2] as u32);
+            match v[0] {
+                0 => State::Opening,
+                1 => State::Playing {
+                    width,
+                    height,
+                    ms: v[3] as u32,
+                },
+                2 => State::Ended { width, height },
+                _ => State::Failed,
+            }
+        }
+
+        /// Ends it and frees its texture.
+        pub fn close(self) {
+            crate::sys::video_close(self.0);
+        }
+    }
+}
+
+/// The player's language, and text of the mod's own in several languages
+/// (host API 1.19). No permission.
+pub mod text {
+    use std::collections::HashMap;
+
+    /// The language the player set for the game's text: `us` (English),
+    /// `fr`, `gr` (German), `it`, `sp` or `jp`; the codes of the game's
+    /// own text folders. None until the game has read its settings (the
+    /// very first ticks).
+    pub fn language() -> Option<String> {
+        let mut buf = [0u8; 8];
+        // SAFETY: a writable buffer of its length.
+        let n = unsafe { crate::sys::language(buf.as_mut_ptr(), buf.len() as i32) };
+        (n > 0).then(|| String::from_utf8_lossy(&buf[..(n as usize).min(buf.len())]).into_owned())
+    }
+
+    /// A mod's text in the player's language: `assets/text/<code>.txt`
+    /// files of `key = value` lines.
+    ///
+    /// ```text
+    /// # assets/text/us.txt
+    /// title = Boss Rush
+    /// round = Round {n} of {total}
+    /// ```
+    ///
+    /// Lines that are empty or start with `#` are skipped; `\n` in a value
+    /// is a line break. [`Text::load`] reads the player's language over
+    /// English (`us`), so a key a translation lacks shows in English, and
+    /// one no file has shows as the key itself.
+    #[derive(Clone, Debug, Default)]
+    pub struct Text {
+        language: String,
+        lines: HashMap<String, String>,
+    }
+
+    fn parse(into: &mut HashMap<String, String>, file: &str) {
+        for line in file.lines() {
+            let line = line.trim_start_matches('\u{feff}').trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some((key, value)) = line.split_once('=') {
+                into.insert(key.trim().to_owned(), value.trim().replace("\\n", "\n"));
+            }
+        }
+    }
+
+    impl Text {
+        /// Reads `assets/text/us.txt` and, over it, the player's
+        /// language's file when the mod has one. Call it again when
+        /// [`language`] changes (the player can change it in the menu).
+        pub fn load() -> Text {
+            Text::load_from("text", &language().unwrap_or_else(|| "us".into()))
+        }
+
+        /// As [`Text::load`], from another folder of `assets/` and for a
+        /// language the mod chooses.
+        pub fn load_from(folder: &str, language: &str) -> Text {
+            let mut lines = HashMap::new();
+            for code in ["us", language] {
+                if let Ok(file) = crate::assets::text(&format!("{folder}/{code}.txt")) {
+                    parse(&mut lines, &file);
+                }
+            }
+            Text {
+                language: language.to_owned(),
+                lines,
+            }
+        }
+
+        /// The language it was loaded for.
+        pub fn language(&self) -> &str {
+            &self.language
+        }
+
+        /// The text of `key`; the key itself when no file has it.
+        pub fn get<'a>(&'a self, key: &'a str) -> &'a str {
+            self.lines.get(key).map_or(key, String::as_str)
+        }
+
+        /// The text of `key` with each `{name}` replaced by its value:
+        /// `t.with("round", &[("n", "2"), ("total", "5")])`.
+        pub fn with(&self, key: &str, values: &[(&str, &str)]) -> String {
+            let mut out = self.get(key).to_owned();
+            for (name, value) in values {
+                out = out.replace(&format!("{{{name}}}"), value);
+            }
+            out
+        }
+    }
+}
+
+/// The game's effect files and a mod's own, played by name (host API
+/// 1.19). Permission `models`.
+///
+/// An effect file holds numbered elements (a spell's burst, its trail, a
+/// hit spark); [`File::elements`] lists the numbers and [`File::start`]
+/// plays one. The game plays them with its own effect code, so they look
+/// as they do in the game. Only in the field.
+pub mod effect {
+    use crate::{Color, Error, Vec3};
+
+    /// An effect file the mod asked for.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct File(i32);
+
+    /// A running effect.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Effect(i32);
+
+    /// Who an effect is started on ([`File::start_on`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum On {
+        Sora,
+        /// A party member by its place in [`crate::party::members`] (0 the
+        /// first).
+        Member(u8),
+        /// An enemy by its id ([`crate::enemies::Enemy::id`]).
+        Enemy(u32),
+    }
+
+    fn done(r: i32) -> Result<(), Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    impl File {
+        /// One of the game's own files by its path in the install, as the
+        /// game names it, capitals and all: a spell's
+        /// (`"magic/FIRE_1.mag"`), an object's effects
+        /// (`"obj/P_EX100.a.us"`, a model's `.mdlx`), an effect file of
+        /// its own (`"event/effect/<name>.pax"`). Read from the player's
+        /// install on a worker thread; [`File::elements`] says when it is
+        /// there. Asking again gives the same file. Up to 16 files a mod.
+        /// Letters, digits, `_ - . /`, at most 64 bytes.
+        /// `Err(Unavailable)` off the field.
+        pub fn game(name: &str) -> Result<File, Error> {
+            // SAFETY: a valid UTF-8 slice.
+            let id = unsafe { crate::sys::effect_file(name.as_ptr(), name.len() as i32) };
+            if id > 0 {
+                Ok(File(id))
+            } else {
+                Err(Error::of(id as i64))
+            }
+        }
+
+        /// An effect file of the mod's `assets/` folder
+        /// (`"effects/burst.pax"`): the game's own effect container, or an
+        /// archive that holds one (as mod makers' tools write them), up to
+        /// 16 MiB. `Err(Missing)`: no such file; `Err(Io)`: not such a
+        /// file; `Err(Unavailable)` off the field.
+        pub fn asset(path: &str) -> Result<File, Error> {
+            // SAFETY: a valid UTF-8 slice.
+            let id = unsafe { crate::sys::effect_asset(path.as_ptr(), path.len() as i32) };
+            if id > 0 {
+                Ok(File(id))
+            } else {
+                Err(Error::of(id as i64))
+            }
+        }
+
+        /// The numbers of its elements, in the file's order: `Ok(None)`
+        /// while it is being read; `Err(Missing)` when it is not an effect
+        /// file the game can read (the log says so).
+        pub fn elements(self) -> Result<Option<Vec<u16>>, Error> {
+            let mut n = 0i32;
+            // SAFETY: one writable i32.
+            match unsafe { crate::sys::effect_file_state(self.0, &mut n) } {
+                1 => Ok(Some(
+                    (0..n)
+                        .map(|i| crate::sys::effect_element(self.0, i))
+                        .filter(|e| *e >= 0)
+                        .map(|e| e as u16)
+                        .collect(),
+                )),
+                0 => Ok(None),
+                e => Err(Error::of(e as i64)),
+            }
+        }
+
+        /// Plays element `element` at a place of the room, facing `yaw`
+        /// (radians about the up axis). Up to 32 running and 16 starts a
+        /// tick a mod. `Err(Unavailable)` while the file is being read or
+        /// the field does not run; `Err(Missing)` for an element the file
+        /// has not.
+        pub fn start(self, element: u16, at: Vec3, yaw: f32) -> Result<Effect, Error> {
+            let h = crate::sys::effect_start(self.0, i32::from(element), at[0], at[1], at[2], yaw);
+            if h > 0 {
+                Ok(Effect(h))
+            } else {
+                Err(Error::of(h as i64))
+            }
+        }
+
+        /// Plays element `element` on a character, following one of its
+        /// bones: `bone` is the bone's number in its model, or None for
+        /// the bone the file gives the element (the game's own choice: a
+        /// hand for a spell's charge, the body for an aura). It ends as
+        /// the game ends an effect bound to an object, and with the
+        /// character. `Err(Missing)`: no such member or enemy in the
+        /// field now.
+        pub fn start_on(self, element: u16, on: On, bone: Option<u16>) -> Result<Effect, Error> {
+            let (who, id) = match on {
+                On::Sora => (0, 0),
+                On::Member(index) => (1, i32::from(index) + 1),
+                On::Enemy(id) => (2, id as i32),
+            };
+            let h = crate::sys::effect_start_on(
+                self.0,
+                i32::from(element),
+                who,
+                id,
+                bone.map_or(-1, i32::from),
+            );
+            if h > 0 {
+                Ok(Effect(h))
+            } else {
+                Err(Error::of(h as i64))
+            }
+        }
+    }
+
+    impl Effect {
+        /// Moves it (one started at a place; one on a bone follows its
+        /// bone). `Err(Missing)` once it has ended, as the rest do.
+        pub fn move_to(self, at: Vec3) -> Result<(), Error> {
+            done(crate::sys::effect_move(self.0, at[0], at[1], at[2]))
+        }
+
+        /// Turns it to face along `direction` (any length but 0).
+        pub fn face(self, direction: Vec3) -> Result<(), Error> {
+            done(crate::sys::effect_face(
+                self.0,
+                direction[0],
+                direction[1],
+                direction[2],
+            ))
+        }
+
+        /// Its size on each axis, 1 as made (0.01 to 100).
+        pub fn scale(self, scale: Vec3) -> Result<(), Error> {
+            done(crate::sys::effect_scale(
+                self.0, scale[0], scale[1], scale[2],
+            ))
+        }
+
+        /// Tints it: each of `color`'s channels scales the effect's own
+        /// (white leaves it as made; alpha fades it).
+        pub fn color(self, color: Color) -> Result<(), Error> {
+            done(crate::sys::effect_colour(self.0, color.packed() as i32))
+        }
+
+        /// Ends it at once.
+        pub fn stop(self) -> Result<(), Error> {
+            done(crate::sys::effect_stop(self.0, 0))
+        }
+
+        /// Fades it out over `ticks` (up to 600) and ends it.
+        pub fn fade_out(self, ticks: u32) -> Result<(), Error> {
+            done(crate::sys::effect_stop(self.0, ticks.min(600) as i32))
+        }
+
+        /// Lets a looping effect play out its end as the game does when a
+        /// spell is over (one that does not loop just plays on).
+        pub fn finish(self) -> Result<(), Error> {
+            done(crate::sys::effect_stop(self.0, -1))
+        }
+
+        /// It still runs. An effect that plays once ends by itself.
+        pub fn alive(self) -> bool {
+            crate::sys::effect_alive(self.0) == 1
+        }
+    }
 }
 
 /// Sounds the mod brings. Permission `sound`. 48 kHz output.
@@ -8386,6 +9296,31 @@ pub mod sound {
         pub fn hold_game(hold: bool, fade: u32) -> Result<(), Error> {
             done(crate::sys::game_music_hold(i32::from(hold), fade as i32))
         }
+
+        /// Plays an Ogg Vorbis file of the mod's `assets/` folder as its
+        /// music without decoding it whole first (host API 1.19): the file
+        /// stays packed and is decoded a quarter second ahead, so a long
+        /// track costs its file's size in memory and not its samples'
+        /// (a 3 minute track about 3 MiB, not 60). In place of what the
+        /// mod played before, faded in over `fade` ticks, at the Music
+        /// volume; `looped` starts it again from the beginning at its end
+        /// (loop points need [`play`]). [`stop`] and [`pause`] work on it
+        /// as on [`play`]'s. Mono or stereo, 8 to 96 kHz, up to 64 MiB.
+        /// It goes on across the field and the screens outside it.
+        /// `Err(Missing)`: no such file; `Err(Io)`: not an Ogg Vorbis file
+        /// (the log says why).
+        pub fn stream(path: &str, gain: f32, fade: u32, looped: bool) -> Result<(), Error> {
+            // SAFETY: a valid UTF-8 slice.
+            done(unsafe {
+                crate::sys::music_stream(
+                    path.as_ptr(),
+                    path.len() as i32,
+                    gain,
+                    fade as i32,
+                    i32::from(looped),
+                )
+            })
+        }
     }
 
     /// The names [`play_game`] takes, in the game's order.
@@ -8414,6 +9349,71 @@ pub mod sound {
     /// Frames waiting to play.
     pub fn stream_queued() -> usize {
         crate::sys::stream_queued().max(0) as usize
+    }
+
+    impl Voice {
+        /// It still sounds (host API 1.19): true from the call that played
+        /// it until the mixer has played it out or it was stopped. A voice
+        /// number is reused after 4096 more of the mod's plays, so ask of
+        /// a recent one. Always false where the mod's sound does not play
+        /// (a screen it has no sound on).
+        pub fn playing(self) -> bool {
+            crate::sys::sound_playing(self.0) == 1
+        }
+    }
+
+    /// Whose battle voice [`voice_of`] plays.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Speaker {
+        Sora,
+        /// A party member by its place in [`crate::party::members`] (0 the
+        /// first): Donald, Goofy or the world's guest.
+        Member(u8),
+    }
+
+    /// Host API 1.19: one of a party member's own battle voice lines, as
+    /// [`voice`] plays Sora's: the same `kind` numbers (the game's voice
+    /// table has a row a kind for each character) and `line` 0 to 4. None
+    /// where the member has no such line, is not in the party or no field
+    /// has loaded its voices.
+    pub fn voice_of(
+        who: Speaker,
+        kind: u8,
+        line: u8,
+        gain: f32,
+        pitch: f32,
+        pan: f32,
+    ) -> Option<Voice> {
+        let member = match who {
+            Speaker::Sora => 0,
+            Speaker::Member(index) => i32::from(index) + 1,
+        };
+        let v =
+            crate::sys::sound_voice_of(member, i32::from(kind), i32::from(line), gain, pitch, pan);
+        (v > 0).then_some(Voice(v))
+    }
+
+    /// The player's volume settings (host API 1.19), each 0 to 10.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Volumes {
+        pub master: u8,
+        pub music: u8,
+        pub effects: u8,
+        pub voices: u8,
+    }
+
+    /// The player's volume settings. The game already plays the mod's
+    /// sounds at them (clips at Sound Effects, music at Music), so this is
+    /// for a mod that shows them or mixes its own stream. None until the
+    /// game has read its settings.
+    pub fn volumes() -> Option<Volumes> {
+        let v: [i32; 4] = std::array::from_fn(|i| crate::sys::volume_get(i as i32));
+        v.iter().all(|x| (0..=10).contains(x)).then(|| Volumes {
+            master: v[0] as u8,
+            music: v[1] as u8,
+            effects: v[2] as u8,
+            voices: v[3] as u8,
+        })
     }
 }
 
@@ -9816,6 +10816,15 @@ pub mod model {
         })
     }
 
+    /// With `true` the models this mod shows cast a shadow on the ground
+    /// as the game's characters do (host API 1.19), until `false`. The
+    /// game's shadow is the model's own shadow model seen from above, so
+    /// only models in the game's format that have one cast it (the game's
+    /// characters do): a `.glb` and a mesh ([`crate::mesh`]) cast none.
+    pub fn shadows(on: bool) {
+        crate::sys::model_shadows(i32::from(on))
+    }
+
     /// One of the mod's own models ([`Asset::load`], host API 1.14).
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Asset(i32);
@@ -9900,6 +10909,45 @@ pub mod model {
                     bones.len() as i32,
                     flags,
                 )
+            })
+        }
+
+        /// The animations a `.glb` holds, each its length in ticks (host
+        /// API 1.19), in the file's order: `Ok(None)` while it is being
+        /// read; an empty list for a file with none (and for the game's
+        /// format, whose motions are [`Asset::play`]'s).
+        pub fn clips(self) -> Result<Option<Vec<u32>>, Error> {
+            if self.bounds()?.is_none() {
+                return Ok(None);
+            }
+            let n = crate::sys::model_asset_clip_count(self.0);
+            if n < 0 {
+                return Err(Error::of(n as i64));
+            }
+            Ok(Some(
+                (0..n)
+                    .map(|i| crate::sys::model_asset_clip_ticks(self.0, i).max(0) as u32)
+                    .collect(),
+            ))
+        }
+
+        /// Draws a `.glb` this tick in one of its own animations (host API
+        /// 1.19): `clip` is its place in [`Asset::clips`], `time` ticks in
+        /// (60 a second); with [`LOOP`] it goes round, else it holds its
+        /// last frame. The file's skin (its armature) is what moves: an
+        /// animation that only moves nodes of a file with no skin draws
+        /// the rest pose, as a clip the file has not and a model with no
+        /// clips do. One of the 4 model draws of a tick.
+        pub fn animate(
+            self,
+            transform: &Mat4,
+            clip: u32,
+            time: f32,
+            flags: i32,
+        ) -> Result<(), Error> {
+            // SAFETY: 16 readable floats.
+            done(unsafe {
+                crate::sys::model_asset_clip(self.0, transform.as_ptr(), clip as i32, time, flags)
             })
         }
 
@@ -11676,9 +12724,9 @@ pub mod prelude {
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, act, assets, attack, cache, camera, control,
-        cutscene, deck, duel, enemies, export_mod, hud, log, mesh, model, names, needs, net, party,
-        player, players, prompt, room, save, save_data, session, settings, sound, spawn, talk,
-        title, world,
+        cutscene, deck, duel, effect, enemies, export_mod, hud, log, mesh, model, names, needs,
+        net, party, player, players, prompt, room, save, save_data, session, settings, sound,
+        spawn, talk, text, title, video, world,
     };
 }
 ```
@@ -12386,6 +13434,85 @@ unsafe extern "C" {
     pub safe fn npc_hide(index: i32, on: i32) -> i32;
     /// 1.18
     pub safe fn chest_hide(index: i32, on: i32) -> i32;
+    /// 1.19
+    pub fn language(out: *mut u8, cap: i32) -> i32;
+    /// 1.19
+    pub safe fn volume_get(which: i32) -> i32;
+    /// 1.19
+    pub safe fn sound_playing(voice: i32) -> i32;
+    /// 1.19
+    pub safe fn sound_voice_of(
+        member: i32,
+        kind: i32,
+        line: i32,
+        gain: f32,
+        pitch: f32,
+        pan: f32,
+    ) -> i32;
+    /// 1.19
+    pub fn music_stream(path: *const u8, len: i32, gain: f32, fade: i32, looped: i32) -> i32;
+    /// 1.19
+    pub safe fn screen_fade(rgba: i32, ticks: i32) -> i32;
+    /// 1.19
+    pub safe fn screen_flash(rgba: i32, ticks: i32) -> i32;
+    /// 1.19
+    pub safe fn camera_shake(strength: f32, ticks: i32) -> i32;
+    /// 1.19
+    pub safe fn hud_clip_push(x: f32, y: f32, w: f32, h: f32) -> i32;
+    /// 1.19
+    pub safe fn hud_clip_pop() -> i32;
+    /// 1.19
+    pub safe fn hud_layer(layer: i32) -> i32;
+    /// 1.19
+    pub safe fn hud_screens(mask: i32) -> i32;
+    /// 1.19
+    pub fn hud_part_rect(part: i32, out: *mut f32) -> i32;
+    /// 1.19
+    pub safe fn map_marker(key: i32, x: f32, y: f32, z: f32, rgba: i32) -> i32;
+    /// 1.19
+    pub safe fn map_marker_clear(key: i32) -> i32;
+    /// 1.19
+    pub safe fn model_shadows(on: i32);
+    /// 1.19
+    pub safe fn model_asset_clip_count(id: i32) -> i32;
+    /// 1.19
+    pub safe fn model_asset_clip_ticks(id: i32, clip: i32) -> i32;
+    /// 1.19
+    pub fn model_asset_clip(id: i32, matrix: *const f32, clip: i32, time: f32, flags: i32) -> i32;
+    /// 1.19
+    pub fn effect_file(name: *const u8, len: i32) -> i32;
+    /// 1.19
+    pub fn effect_asset(path: *const u8, len: i32) -> i32;
+    /// 1.19
+    pub fn effect_file_state(file: i32, out: *mut i32) -> i32;
+    /// 1.19
+    pub safe fn effect_element(file: i32, index: i32) -> i32;
+    /// 1.19
+    pub safe fn effect_start(file: i32, element: i32, x: f32, y: f32, z: f32, yaw: f32) -> i32;
+    /// 1.19
+    pub safe fn effect_start_on(file: i32, element: i32, who: i32, id: i32, bone: i32) -> i32;
+    /// 1.19
+    pub safe fn effect_move(handle: i32, x: f32, y: f32, z: f32) -> i32;
+    /// 1.19
+    pub safe fn effect_face(handle: i32, x: f32, y: f32, z: f32) -> i32;
+    /// 1.19
+    pub safe fn effect_scale(handle: i32, x: f32, y: f32, z: f32) -> i32;
+    /// 1.19
+    pub safe fn effect_colour(handle: i32, rgba: i32) -> i32;
+    /// 1.19
+    pub safe fn effect_stop(handle: i32, how: i32) -> i32;
+    /// 1.19
+    pub safe fn effect_alive(handle: i32) -> i32;
+    /// 1.19
+    pub fn video_open(path: *const u8, len: i32, gain: f32) -> i32;
+    /// 1.19
+    pub fn video_open_game(name: *const u8, len: i32, gain: f32) -> i32;
+    /// 1.19
+    pub safe fn video_texture(id: i32) -> i32;
+    /// 1.19
+    pub fn video_state(id: i32, out: *mut i32) -> i32;
+    /// 1.19
+    pub safe fn video_close(id: i32) -> i32;
 }
 ```
 
@@ -12728,13 +13855,13 @@ export_mod!(Stamina);
   "name": "API Tour",
   "author": "KH2 Re:Written examples",
   "version": "1.0",
-  "description": "Calls every function host API 1.13 to 1.18 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. With 1.16 it strikes Sora twice more, holds his speed and an ability for two seconds, slows and stops the field for a moment, wears an accessory and takes it off, puts its own rows in the command menu for three seconds and has Sora cast Fire, use an item, swing an attack and change into Valor Form and back. With 1.17 it turns a menu flag, a chest bit, a puzzle piece, this world's state on the world map and a material in the workshop over and puts each back, adds one item to a shop for a moment, and gives Sora one EXP. With its options it starts a mission, opens a shop, or raises Valor Form and the summons a level. With 1.18 it shuts the room's first exit for a moment and stands Sora in it, turns the fog red and the scene cold for three seconds, hides the first person and chest, drops Sora on a solid box of its own, and holds one enemy still, then starts one of its acts and a motion. F8 hides it.",
+  "description": "Calls every function host API 1.13 to 1.19 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. With 1.16 it strikes Sora twice more, holds his speed and an ability for two seconds, slows and stops the field for a moment, wears an accessory and takes it off, puts its own rows in the command menu for three seconds and has Sora cast Fire, use an item, swing an attack and change into Valor Form and back. With 1.17 it turns a menu flag, a chest bit, a puzzle piece, this world's state on the world map and a material in the workshop over and puts each back, adds one item to a shop for a moment, and gives Sora one EXP. With its options it starts a mission, opens a shop, or raises Valor Form and the summons a level. With 1.18 it shuts the room's first exit for a moment and stands Sora in it, turns the fog red and the scene cold for three seconds, hides the first person and chest, drops Sora on a solid box of its own, and holds one enemy still, then starts one of its acts and a motion. With 1.19 it plays one of the game's spell effects beside Sora and on him, shakes the camera, flashes and dims the screen, puts two marks on the map, plays a two-second video of its own and its own music file, and stands a swaying strip beside him. F8 hides it.",
   "code": "mod.wasm",
-  "api": "1.18",
+  "api": "1.19",
   "license": "Apache-2.0",
   "source": "modding/examples/api-tour in the Kingdom Hearts II Re:Written repository",
   "limits": { "tick_ms": 50 },
-  "permissions": ["input", "player", "control", "hud", "sound", "enemies", "spawn", "save", "settings", "models", "party", "world", "players", "attack", "cache", "session", "room"],
+  "permissions": ["input", "player", "control", "camera", "hud", "sound", "enemies", "spawn", "save", "settings", "models", "party", "world", "players", "attack", "cache", "session", "room"],
   "settings": [
     {
       "id": "tour",
@@ -12776,8 +13903,14 @@ export_mod!(Stamina);
 //! command menu for three seconds, and has Sora cast Fire, use an item,
 //! swing an attack and change into Valor Form and back. F8 hides it.
 //!
-//! Its picture, sounds, text, model and font are its own, in `assets/`,
-//! made by `make_assets.py`.
+//! With 1.19 it plays one of the game's spell effects beside Sora and on
+//! him, shakes the camera, flashes and dims the screen, puts two marks on
+//! the map, plays a two-second video of its own in a corner and its own
+//! music from an Ogg file, and stands a swaying strip (a `.glb` with an
+//! animation) beside him.
+//!
+//! Its picture, sounds, text, models, font, music and video are its own,
+//! in `assets/`, made by `make_assets.py`.
 //!
 //! Example code mod for Kingdom Hearts II Re:Written (Apache-2.0). Terms for every
 //! code mod: docs/modding/MOD-TERMS.md (open source, always free).
@@ -12906,6 +14039,29 @@ struct Room {
     act: Option<usize>,
 }
 
+/// Host API 1.19: what the tour keeps of its asks.
+#[derive(Default)]
+struct Shows {
+    flag: Option<model::Asset>,
+    clips_read: bool,
+    file: Option<effect::File>,
+    elements: Option<Vec<u16>>,
+    /// The effects started (at a place, on Sora) and the tick they were.
+    effects: Option<(effect::Effect, effect::Effect, u64)>,
+    video: Option<video::Video>,
+    played: bool,
+    game_video: Option<video::Video>,
+    beep: Option<sound::Voice>,
+    layers: bool,
+}
+
+/// When the 1.19 checks begin, in field ticks.
+const SHOW_AT: u64 = 360;
+/// One of the game's spell files and one of its movies, by the names the
+/// game gives them.
+const GAME_EFFECTS: &str = "magic/FIRE_1.mag";
+const GAME_MOVIE: &str = "opn";
+
 /// When the 1.18 checks begin, in field ticks, and the box's key.
 const ROOM_AT: u64 = 150;
 const BOX: u32 = 7;
@@ -12972,6 +14128,7 @@ struct Tour {
     acts: Acts,
     progress: Progress,
     room: Room,
+    shows: Shows,
 }
 
 /// The tour's prompt's key and its enemy-side sphere's.
@@ -13138,6 +14295,43 @@ const NAMES: &[&str] = &[
     "room_tint",
     "npc_hide",
     "chest_hide",
+    "language",
+    "text files",
+    "volume_get",
+    "sound_playing",
+    "sound_voice_of",
+    "music_stream",
+    "screen_fade",
+    "screen_flash",
+    "camera_shake",
+    "hud_clip_push",
+    "hud_clip_pop",
+    "hud_layer",
+    "hud_screens",
+    "hud_part_rect",
+    "map_marker",
+    "map_marker_clear",
+    "video_open",
+    "video_open_game",
+    "video_texture",
+    "video_state",
+    "video_close",
+    "model_shadows",
+    "model_asset_clip_count",
+    "model_asset_clip_ticks",
+    "model_asset_clip",
+    "effect_file",
+    "effect_asset",
+    "effect_file_state",
+    "effect_element",
+    "effect_start",
+    "effect_start_on",
+    "effect_move",
+    "effect_face",
+    "effect_scale",
+    "effect_colour",
+    "effect_stop",
+    "effect_alive",
     "solid_box",
     "solid_clear",
     "enemy_act_count",
@@ -13198,7 +14392,7 @@ impl Tour {
         self.judge("game_version", version != (0, 0, 0), format!("{version:?}"));
 
         let count = assets::count();
-        self.judge("asset_count", count == 6, format!("{count} (6 packed)"));
+        self.judge("asset_count", count == 11, format!("{count} (11 packed)"));
         let names = assets::list();
         let all = [
             "data/hello.txt",
@@ -14734,6 +15928,591 @@ impl Tour {
         }
     }
 
+    /// Host API 1.19, on any screen: the mod's text in two languages, the
+    /// clip stack, the layers, the other screens, and what each function
+    /// says of a file the mod has not or cannot use.
+    fn start_1_19(&mut self) {
+        use kh2mod::Error::{Argument, Io, Limit, Missing, Unavailable};
+        use kh2mod::sys;
+        let french = text::Text::load_from("text", "fr");
+        let english = text::Text::load_from("text", "us");
+        let round = french.with("round", &[("n", "2"), ("total", "5")]);
+        self.judge(
+            "text files",
+            round == "Manche 2 sur 5"
+                && french.get("only_english") == "English only"
+                && english.get("title") == "API Tour"
+                && english.get("nothing") == "nothing",
+            format!(
+                "fr: {round:?}, {:?}; us: {:?}",
+                french.get("only_english"),
+                english.get("title")
+            ),
+        );
+        // Sixteen deep, and no deeper.
+        let pushed: Vec<_> = (0..17)
+            .map(|i| hud::clip_push(i as f32, i as f32, 600., 400.))
+            .collect();
+        self.judge(
+            "hud_clip_push",
+            pushed[..16].iter().all(Result::is_ok) && pushed[16] == Err(Limit),
+            format!("16 deep, the 17th {:?}", pushed[16]),
+        );
+        let popped: Vec<_> = (0..17).map(|_| hud::clip_pop()).collect();
+        self.judge(
+            "hud_clip_pop",
+            popped[..16].iter().all(Result::is_ok) && popped[16] == Err(Unavailable),
+            format!("16 popped, one more {:?}", popped[16]),
+        );
+        let layers = [
+            hud::layer(hud::Layer::Under),
+            hud::layer(hud::Layer::Top),
+            hud::layer(hud::Layer::Over),
+        ];
+        let far = sys::hud_layer(3);
+        self.judge(
+            "hud_layer",
+            layers.iter().all(Result::is_ok) && far == -1,
+            format!("{layers:?}, layer 3 {far}"),
+        );
+        let screens = hud::screens(hud::ON_CUTSCENE | hud::ON_ENDING | hud::ON_GUMMI_SHIP);
+        let far = sys::hud_screens(8);
+        self.judge(
+            "hud_screens",
+            screens.is_ok() && far == -1,
+            format!("{screens:?}, screen 8 {far}"),
+        );
+        let none = music::stream("sounds/none.ogg", 1., 0, false);
+        let other = music::stream("data/hello.txt", 1., 0, false);
+        if none != Err(Missing) || other != Err(Io) {
+            self.judge(
+                "music_stream",
+                false,
+                format!("no file {none:?}, a text file {other:?}"),
+            );
+        }
+        let none = video::Video::open("videos/none.mp4", 1.).err();
+        let other = video::Video::open("data/hello.txt", 1.).err();
+        if none != Some(Missing) || other != Some(Io) {
+            self.judge(
+                "video_open",
+                false,
+                format!("no file {none:?}, a text file {other:?}"),
+            );
+        }
+        let bad = video::Video::open_game("a/b", 1.).err();
+        if bad != Some(Argument) {
+            self.judge("video_open_game", false, format!("the name a/b {bad:?}"));
+        }
+        let flag = model::Asset::load("models/flag.glb");
+        if flag.is_err() {
+            self.judge("model_asset_clip", false, format!("flag.glb {flag:?}"));
+        }
+        self.shows.flag = flag.ok();
+        model::shadows(true);
+        self.note(
+            "model_shadows",
+            Verdict::Seen,
+            "asked: the game's model beside Sora casts its shadow where it has one".into(),
+        );
+    }
+
+    /// Host API 1.19, every tick: the player's language and volumes once
+    /// the game has them, the video in its corner, and a box under the
+    /// game's gauge with a word over everything.
+    fn every_tick_1_19(&mut self) {
+        if !self.done("language")
+            && let Some(code) = text::language()
+        {
+            let known = ["us", "fr", "gr", "it", "sp", "jp"].contains(&code.as_str());
+            self.judge("language", known, code);
+        }
+        if !self.done("volume_get")
+            && let Some(v) = sound::volumes()
+        {
+            let far = kh2mod::sys::volume_get(4);
+            self.judge("volume_get", far == -1, format!("{v:?}, volume 4 {far}"));
+        }
+        let [left, _, right, bottom] = hud::canvas();
+        for (video, corner) in [(self.shows.video, 0.), (self.shows.game_video, 200.)] {
+            let Some(video) = video else { continue };
+            if matches!(
+                video.state(),
+                video::State::Playing { .. } | video::State::Ended { .. }
+            ) {
+                hud::image(
+                    video.texture(),
+                    right - 208. - corner,
+                    bottom - 124.,
+                    192.,
+                    108.,
+                    Color::WHITE,
+                );
+            }
+        }
+        if self.shown
+            && let Ok(Some([x, y, w, h])) = hud::part_rect(hud::Part::Gauge)
+        {
+            let under = hud::layer(hud::Layer::Under);
+            hud::rect(x - 6., y - 6., w + 12., h + 12., Color(40, 90, 200, 110));
+            let top = hud::layer(hud::Layer::Top);
+            hud::text(
+                left + 16.,
+                bottom - 22.,
+                13.,
+                Color::WHITE,
+                "API tour: top layer",
+            );
+            let over = hud::layer(hud::Layer::Over);
+            if !self.shows.layers {
+                self.shows.layers = true;
+                log::info(&format!("tour: layers drawn: {under:?} {top:?} {over:?}"));
+            }
+        }
+    }
+
+    /// Host API 1.19 in the field: one of the game's spell effects beside
+    /// Sora and on him, moved, tinted and stopped; the camera shaken, the
+    /// screen flashed and dimmed; marks on the map; a video and a music
+    /// file of the tour's own; where the game's HUD parts are; whether a
+    /// sound still plays; the strip's animation.
+    fn shows_1_19(&mut self, at: Vec3) {
+        use kh2mod::Error::{Argument, Io, Limit, Missing, Unavailable};
+        use kh2mod::sys;
+        if let Some(flag) = self.shows.flag {
+            // (Turning, so its sway is seen from any side.)
+            let turn = self.field as f32 * 0.02;
+            let place = model::place([at[0] + 150., at[1], at[2] + 150.], turn, 1.);
+            let drawn = flag.animate(&place, 0, self.field as f32, model::LOOP);
+            if self.waiting("model_asset_clip") || drawn.is_err() {
+                let far = flag.animate(&place, 999, 0., 0);
+                self.judge(
+                    "model_asset_clip",
+                    drawn.is_ok() && far == Err(Argument),
+                    format!("{drawn:?}, clip 999 {far:?}"),
+                );
+            }
+            if !self.shows.clips_read {
+                match (flag.clips(), self.gem.map(model::Asset::clips)) {
+                    (Ok(Some(clips)), Some(Ok(Some(gem)))) => {
+                        self.shows.clips_read = true;
+                        self.judge(
+                            "model_asset_clip_count",
+                            clips.len() == 1 && gem.is_empty(),
+                            format!("flag.glb {}, gem.glb {}", clips.len(), gem.len()),
+                        );
+                        self.judge(
+                            "model_asset_clip_ticks",
+                            clips.first() == Some(&60),
+                            format!("{clips:?} (a second: 60)"),
+                        );
+                    }
+                    (Err(e), _) | (_, Some(Err(e))) => {
+                        self.shows.clips_read = true;
+                        self.judge("model_asset_clip_count", false, format!("{e}"));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let Some(tick) = self.field.checked_sub(SHOW_AT) else {
+            return;
+        };
+        if tick == 0 {
+            // Where the game's HUD parts are.
+            let parts = [
+                hud::Part::Gauge,
+                hud::Part::CommandMenu,
+                hud::Part::Map,
+                hud::Part::Info,
+                hud::Part::Target,
+                hud::Part::Member1,
+                hud::Part::Member2,
+            ]
+            .map(hud::part_rect);
+            let [l, t, r, b] = hud::canvas();
+            // (A part sliding in or out may stick out of the canvas.)
+            let inside = |p: &Result<Option<[f32; 4]>, kh2mod::Error>| match p {
+                Ok(Some([x, y, w, h])) => {
+                    *w > 0. && *h > 0. && x + w > l && *x < r && y + h > t && *y < b
+                }
+                Ok(None) => true,
+                Err(_) => false,
+            };
+            let far = {
+                let mut o = [0f32; 4];
+                // SAFETY: four writable floats.
+                unsafe { sys::hud_part_rect(7, o.as_mut_ptr()) }
+            };
+            self.judge(
+                "hud_part_rect",
+                matches!(parts[0], Ok(Some(_))) && parts.iter().all(inside) && far == -1,
+                format!(
+                    "gauge {:.0?}, menu {:.0?}, map {:.0?}, info {:.0?}, target {:.0?}, members {:.0?} {:.0?}; part 7 {far}",
+                    parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], parts[6]
+                ),
+            );
+            // Two marks on the map, and no more than 32.
+            let here = hud::map_marker(1, at, Color::rgb(255, 220, 60));
+            let north = hud::map_marker(2, [at[0], at[1], at[2] + 400.], Color::rgb(255, 60, 60));
+            let more: Vec<_> = (100..131)
+                .map(|k| hud::map_marker(k, at, Color::WHITE))
+                .collect();
+            let cleared = (100..130).all(|k| hud::map_marker_clear(k).is_ok());
+            self.judge(
+                "map_marker",
+                here.is_ok()
+                    && north.is_ok()
+                    && more[..30].iter().all(Result::is_ok)
+                    && more[30] == Err(Limit)
+                    && cleared,
+                format!("{here:?} {north:?}, the 33rd {:?}", more[30]),
+            );
+            let shaken = camera::shake(12., 40);
+            let far = camera::shake(1000., 40);
+            self.judge(
+                "camera_shake",
+                shaken.is_ok() && far == Err(Argument),
+                format!("{shaken:?}, strength 1000 {far:?}"),
+            );
+            let flashed = hud::flash(Color::WHITE.with_alpha(170), 24);
+            let far = hud::flash(Color::WHITE, 601);
+            self.judge(
+                "screen_flash",
+                flashed.is_ok() && far == Err(Argument),
+                format!("{flashed:?}, 601 ticks {far:?}"),
+            );
+            // The game's effect file, and files that are none.
+            let file = effect::File::game(GAME_EFFECTS);
+            let again = effect::File::game(GAME_EFFECTS);
+            let bad = effect::File::game("magic/../x");
+            self.note(
+                "effect_file",
+                if file.is_ok() && file == again && bad == Err(Argument) {
+                    Verdict::Wait
+                } else {
+                    Verdict::Fail
+                },
+                format!("{file:?}, again {again:?}, a path with .. {bad:?}"),
+            );
+            self.shows.file = file.ok();
+            let none = effect::File::asset("effects/none.pax");
+            let other = effect::File::asset("data/hello.txt");
+            self.judge(
+                "effect_asset",
+                none == Err(Missing) && other == Err(Io),
+                format!("no file {none:?}, a text file {other:?}"),
+            );
+            // The tour's video and one of the game's movies; no third.
+            let video = video::Video::open("videos/bars.mp4", 0.4);
+            let game = video::Video::open_game(GAME_MOVIE, 0.);
+            let third = video::Video::open("videos/bars.mp4", 0.4).err();
+            match video {
+                Ok(v) => {
+                    self.shows.video = Some(v);
+                    let texture = v.texture();
+                    self.judge("video_texture", texture.0 > 0, format!("{texture:?}"));
+                    if !self.done("video_open") {
+                        self.note(
+                            "video_open",
+                            if game.is_err() || third == Some(Limit) {
+                                Verdict::Wait
+                            } else {
+                                Verdict::Fail
+                            },
+                            format!("{v:?}, a third {third:?}"),
+                        );
+                    }
+                }
+                Err(e) => self.judge("video_open", false, format!("{e}")),
+            }
+            match game {
+                Ok(v) => self.shows.game_video = Some(v),
+                Err(e) => self.judge("video_open_game", false, format!("{GAME_MOVIE}: {e}")),
+            }
+            // A short sound: it plays now and is over in two seconds.
+            self.shows.beep = self.beep.map(|b| b.play(0.3, 1., 0.));
+            let voices = [
+                sound::voice_of(sound::Speaker::Sora, 8, 0, 0.4, 1., 0.),
+                sound::voice_of(sound::Speaker::Member(0), 8, 0, 0.4, 1., 0.),
+                sound::voice_of(sound::Speaker::Member(1), 8, 0, 0.4, 1., 0.),
+            ];
+            let far = sound::voice_of(sound::Speaker::Member(7), 8, 0, 0.4, 1., 0.);
+            self.note(
+                "sound_voice_of",
+                if far.is_none() {
+                    Verdict::Seen
+                } else {
+                    Verdict::Fail
+                },
+                format!(
+                    "Sora {:?}, members {:?} {:?}, member 8 {far:?}",
+                    voices[0], voices[1], voices[2]
+                ),
+            );
+        }
+        if tick == 1 {
+            let now = self.shows.beep.map(sound::Voice::playing);
+            if now != Some(true) {
+                self.judge(
+                    "sound_playing",
+                    false,
+                    format!("a tick after it was played: {now:?}"),
+                );
+            }
+        }
+        if tick == 120 && !self.done("sound_playing") {
+            let now = self.shows.beep.map(sound::Voice::playing);
+            self.judge(
+                "sound_playing",
+                now == Some(false),
+                format!("true as it played, two seconds on {now:?}"),
+            );
+        }
+        // The effect file once it is read: its elements, and two effects.
+        if let (Some(file), None) = (self.shows.file, &self.shows.elements) {
+            match file.elements() {
+                Ok(Some(elements)) => {
+                    self.judge("effect_file", true, format!("{GAME_EFFECTS} is {file:?}"));
+                    self.judge(
+                        "effect_file_state",
+                        !elements.is_empty(),
+                        format!("{} elements", elements.len()),
+                    );
+                    // (The tour's first effect file: number 1.)
+                    let first = sys::effect_element(1, 0);
+                    let far = sys::effect_element(1, elements.len() as i32);
+                    self.judge(
+                        "effect_element",
+                        elements.first().map(|e| i32::from(*e)) == Some(first) && far == -1,
+                        format!(
+                            "{:?}; past the last {far}",
+                            &elements[..elements.len().min(8)]
+                        ),
+                    );
+                    if let Some(&element) = elements.first() {
+                        let here = file.start(element, [at[0], at[1] + 100., at[2] + 150.], 0.);
+                        let none = (0..=u16::MAX).find(|e| !elements.contains(e));
+                        let missing = none.map(|e| file.start(e, at, 0.));
+                        self.judge(
+                            "effect_start",
+                            here.is_ok() && missing.is_none_or(|m| m == Err(Missing)),
+                            format!("element {element}: {here:?}; one it has not {missing:?}"),
+                        );
+                        let on = file.start_on(element, effect::On::Sora, None);
+                        let nobody = file.start_on(element, effect::On::Enemy(0x0fff_ffff), None);
+                        self.judge(
+                            "effect_start_on",
+                            on.is_ok() && nobody == Err(Missing),
+                            format!("on Sora {on:?}, on no enemy {nobody:?}"),
+                        );
+                        if let (Ok(here), Ok(on)) = (here, on) {
+                            self.shows.effects = Some((here, on, self.field));
+                        }
+                    }
+                    self.shows.elements = Some(elements);
+                }
+                Ok(None) if tick > 300 => {
+                    self.shows.elements = Some(Vec::new());
+                    self.judge(
+                        "effect_file_state",
+                        false,
+                        "still being read after 5 s".into(),
+                    );
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    self.shows.elements = Some(Vec::new());
+                    for name in [
+                        "effect_file",
+                        "effect_file_state",
+                        "effect_element",
+                        "effect_start",
+                        "effect_start_on",
+                        "effect_move",
+                        "effect_face",
+                        "effect_scale",
+                        "effect_colour",
+                        "effect_stop",
+                        "effect_alive",
+                    ] {
+                        self.note(
+                            name,
+                            Verdict::Seen,
+                            format!("this game has no {GAME_EFFECTS}: {e}"),
+                        );
+                    }
+                }
+            }
+        }
+        if let Some((here, on, since)) = self.shows.effects {
+            match self.field - since {
+                2 => {
+                    let alive = (here.alive(), on.alive());
+                    if alive != (true, true) {
+                        self.judge("effect_alive", false, format!("two ticks in: {alive:?}"));
+                    }
+                    let moved = here.move_to([at[0] + 100., at[1] + 100., at[2] + 150.]);
+                    let faced = here.face([1., 0., 0.]);
+                    let scaled = here.scale([1.5; 3]);
+                    let tinted = here.color(Color(120, 160, 255, 255));
+                    let none = [
+                        sys::effect_move(0, 0., 0., 0.),
+                        sys::effect_face(0, 1., 0., 0.),
+                        sys::effect_scale(0, 1., 1., 1.),
+                        sys::effect_colour(0, -1),
+                    ];
+                    self.judge(
+                        "effect_move",
+                        moved.is_ok() && none[0] == -4,
+                        format!("{moved:?}, no effect {}", none[0]),
+                    );
+                    let flat = here.face([0.; 3]);
+                    self.judge(
+                        "effect_face",
+                        faced.is_ok() && none[1] == -4 && flat == Err(Argument),
+                        format!("{faced:?}, no effect {}, no direction {flat:?}", none[1]),
+                    );
+                    let huge = here.scale([1000.; 3]);
+                    self.judge(
+                        "effect_scale",
+                        scaled.is_ok() && none[2] == -4 && huge == Err(Argument),
+                        format!("{scaled:?}, no effect {}, 1000 times {huge:?}", none[2]),
+                    );
+                    self.judge(
+                        "effect_colour",
+                        tinted.is_ok() && none[3] == -4,
+                        format!("{tinted:?}, no effect {}", none[3]),
+                    );
+                }
+                // (One on Sora ends with his next motion, as the game's own
+                // do: it is stopped while it surely runs.)
+                10 => {
+                    let stopped = on.stop();
+                    let none = sys::effect_stop(0, 0);
+                    self.note(
+                        "effect_stop",
+                        if stopped.is_ok() && none == -4 {
+                            Verdict::Wait
+                        } else {
+                            Verdict::Fail
+                        },
+                        format!("on Sora {stopped:?}, no effect {none}"),
+                    );
+                }
+                50 => {
+                    let faded = here.fade_out(20);
+                    let far = sys::effect_stop(1, 601);
+                    self.judge(
+                        "effect_stop",
+                        faded.is_ok() && far == -1,
+                        format!("stopped on Sora, faded out {faded:?}, over 601 ticks {far}"),
+                    );
+                }
+                110 if !self.done("effect_alive") => {
+                    let alive = (here.alive(), on.alive());
+                    self.judge(
+                        "effect_alive",
+                        alive == (false, false),
+                        format!("true as they ran; a second after their end {alive:?}"),
+                    );
+                }
+                _ => {}
+            }
+        }
+        // The video: it plays at its size and comes to its end.
+        if let Some(v) = self.shows.video {
+            let state = v.state();
+            match state {
+                video::State::Playing { width, height, .. } if !self.shows.played => {
+                    self.shows.played = true;
+                    self.judge("video_open", true, format!("{v:?} plays"));
+                    self.note(
+                        "video_state",
+                        if (width, height) == (128, 72) {
+                            Verdict::Wait
+                        } else {
+                            Verdict::Fail
+                        },
+                        format!("{state:?}"),
+                    );
+                }
+                video::State::Ended { .. } | video::State::Failed => {
+                    let ended = matches!(state, video::State::Ended { .. });
+                    self.judge("video_open", ended, format!("{state:?}"));
+                    self.judge(
+                        "video_state",
+                        ended && self.shows.played,
+                        format!("128 x 72 as it played, then {state:?}"),
+                    );
+                    v.close();
+                    let after = v.state();
+                    let texture = v.texture();
+                    self.judge(
+                        "video_close",
+                        after == video::State::Failed && texture.0 < 0,
+                        format!("after it: {after:?}, {texture:?}"),
+                    );
+                    self.shows.video = None;
+                }
+                _ if tick > 600 => {
+                    self.judge("video_state", false, format!("ten seconds on: {state:?}"));
+                    v.close();
+                    self.shows.video = None;
+                }
+                _ => {}
+            }
+        }
+        if let Some(v) = self.shows.game_video {
+            let state = v.state();
+            if state != video::State::Opening && self.waiting("video_open_game") {
+                self.note(
+                    "video_open_game",
+                    Verdict::Seen,
+                    format!("{GAME_MOVIE}: {state:?}"),
+                );
+            }
+            // (Two seconds of it in its corner.)
+            if state == video::State::Failed || tick > 240 {
+                v.close();
+                self.shows.game_video = None;
+            }
+        }
+        match tick {
+            // (After the tour's other music has stopped, at 480.)
+            140 if !self.done("music_stream") => {
+                let played = music::stream("sounds/tune.ogg", 0.6, 10, false);
+                self.judge(
+                    "music_stream",
+                    played.is_ok(),
+                    format!("tune.ogg {played:?}"),
+                );
+            }
+            200 => {
+                let dimmed = hud::fade(Color::BLACK.with_alpha(150), 20);
+                let far = hud::fade(Color::BLACK, 601);
+                self.judge(
+                    "screen_fade",
+                    dimmed.is_ok() && far == Err(Argument),
+                    format!("{dimmed:?}, 601 ticks {far:?}"),
+                );
+            }
+            250 => {
+                let _ = hud::fade(Color::BLACK.with_alpha(0), 20);
+            }
+            300 => {
+                let cleared = [hud::map_marker_clear(1), hud::map_marker_clear(2)];
+                let none = hud::map_marker_clear(1);
+                self.judge(
+                    "map_marker_clear",
+                    cleared.iter().all(Result::is_ok) && none == Err(Unavailable),
+                    format!("{cleared:?}, again {none:?}"),
+                );
+            }
+            _ => {}
+        }
+    }
+
     /// The events host API 1.17 added.
     /// Host API 1.18: the room's exits read and one shut, its fog, tint
     /// and lights changed and put back, a person and a chest hidden, a
@@ -15935,14 +17714,17 @@ impl Mod for Tour {
             acts: Acts::default(),
             progress: Progress::default(),
             room: Room::default(),
+            shows: Shows::default(),
         };
         tour.at_start();
+        tour.start_1_19();
         Ok(tour)
     }
 
     fn tick(&mut self) {
         self.hear();
         self.every_tick();
+        self.every_tick_1_19();
         let now = Field::now();
         if now.event() {
             self.note(
@@ -15988,6 +17770,9 @@ impl Mod for Tour {
             }
             if (ROOM_AT..=ROOM_AT + 200).contains(&self.field) {
                 self.room_1_18(at);
+            }
+            if self.field >= 30 {
+                self.shows_1_19(at);
             }
             if self.field > 40 && !self.enemy_done {
                 self.with_enemy(at);
@@ -16049,8 +17834,9 @@ impl Mod for Tour {
         if self.toggle.pressed() {
             self.shown = !self.shown;
         }
-        // (Out of the way for two seconds, so its models can be seen.)
-        if self.shown && !(280..400).contains(&self.field) {
+        // (Out of the way for four seconds, so its models, effects, marks
+        // and video can be seen.)
+        if self.shown && !(280..520).contains(&self.field) {
             self.draw();
         }
     }

@@ -19,8 +19,8 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | Colours | `u32` `0xRRGGBBAA`, straight alpha, gamma space (as authored). |
 | Time | Ticks, 60 a second. No wall clock. |
 | Sound | 48,000 Hz out. Streams are stereo interleaved `f32` −1..1. |
-| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`), and from 1.18, until the room changes, the party member an enemy is turned on (`enemy_target`) and everything of the `room` group (`solid_box`, `exit_block`, `room_fog_set`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
-| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. From 1.17: `mission_start`, `mission_stop`, `shop_open` and the `save` group's new changes (`world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set`). From 1.18: `enemy_act`, `enemy_motion`, and, asked once and running for its own number of ticks, `enemy_freeze`. |
+| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`), and from 1.18, until the room changes, the party member an enemy is turned on (`enemy_target`) and everything of the `room` group (`solid_box`, `exit_block`, `room_fog_set`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide`)., and from 1.19 the other screens its HUD and sound go to (`hud_screens`), whether its models cast shadows (`model_shadows`), its marks on the navigation map (`map_marker`, until the room changes) and its streamed music (`music_stream`, until it ends or is stopped). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
+| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. From 1.17: `mission_start`, `mission_stop`, `shop_open` and the `save` group's new changes (`world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set`). From 1.18: `enemy_act`, `enemy_motion`, and, asked once and running for its own number of ticks, `enemy_freeze`. From 1.19: `camera_shake`, the changes to a running effect (`effect_move`, `effect_face`, `effect_scale`, `effect_colour`, `effect_stop`), and, asked once and running on their own, the screen's cover (`screen_fade`, `screen_flash`), an effect (`effect_start`, `effect_start_on`) and a video (`video_open`, `video_open_game`). The clip stack and the layer (`hud_clip_push`, `hud_layer`) start again each tick. |
 | HUD list | Replaced by each tick's draws: draw every tick. |
 
 ## What the mod exports
@@ -132,6 +132,13 @@ version 1, so list the group the function is in:
 | `enemy_act`, `enemy_motion`, `enemy_freeze`, `enemy_target` (1.18) | `spawn` (the group that changes the room's enemies, as `enemy_set_hp` does) | `enemies`, which only reads; `attack` |
 | `exit_count`, `exit_state`, `room_fog_get`, `room_light_get` (1.18) | `world` (reads of the room) | `room`, which changes it |
 | `solid_box`, `solid_clear`, `exit_block`, `room_fog_set`, `room_fog_reset`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide` (1.18) | `room`, a group of its own: what changes the room Sora is in for the visit | `world`, which only reads; `control`; `models` |
+| `language` (1.19) | core, no permission (it is how the mod picks its own text) | `settings` |
+| `volume_get`, `sound_playing`, `sound_voice_of`, `music_stream` (1.19) | `sound` | `settings` (the volumes are the player's, read only); `party` |
+| `screen_fade`, `screen_flash`, `hud_clip_push`, `hud_clip_pop`, `hud_layer`, `hud_screens`, `hud_part_rect`, `map_marker`, `map_marker_clear` (1.19) | `hud` (all of it is drawn on the screen) | `camera`; `world` |
+| `video_open`, `video_open_game`, `video_texture`, `video_state`, `video_close` (1.19) | `hud` (a video is a texture the mod draws; its sound comes with it) | `sound`; a group of its own |
+| `camera_shake` (1.19) | `camera` | `control` |
+| `model_shadows`, `model_asset_clip_count`, `model_asset_clip_ticks`, `model_asset_clip` (1.19) | `models` | |
+| `effect_file`, `effect_asset`, `effect_file_state`, `effect_element`, `effect_start`, `effect_start_on`, `effect_move`, `effect_face`, `effect_scale`, `effect_colour`, `effect_stop`, `effect_alive` (1.19) | `models`, where `effect_play` is (an effect is drawn in the room and hits nothing) | `attack`; a group of its own |
 | `texture_load`, `texture_asset` (1.13) | `hud`, where `texture_create` is | |
 | `sound_asset` (1.13) | `sound`, where `sound_load` is | |
 
@@ -360,6 +367,21 @@ Returns 0, `-1` for a time out of range, `-3` when asked again too soon.
 SDK: `kh2mod::tick_budget(ms) -> bool`.
 
 ---
+
+### `language(out, cap) -> i32` — 1.19
+The player's text language as the game's own short code: `us` English, `fr` French, `gr`
+German, `it` Italian, `sp` Spanish, `jp` Japanese. Writes up to `cap` bytes and returns
+the code's length; 0 for a moment at the start, before the game has read the player's
+settings. It changes when the player changes the language in the settings: read it when
+a text is made, not once at `init`.
+
+SDK: `text::language() -> Option<String>` (None until it is known). The SDK also reads the mod's own texts by it:
+`text::Text::load()` reads `assets/text/<code>.txt` for the player's language, and
+`assets/text/us.txt` for every line that file does not have
+(`Text::load_from(folder, code)` for another folder and a language the mod picks). A file is lines of `key = text`; a line that starts with `#` is a
+note; `\n` in a text is a new line. `texts.get("greeting")` gives the line (the key
+itself when no file has it), `texts.with("found", &[("item", name)])` puts `name` in
+place of `{item}`.
 
 ## Input (`input`)
 
@@ -814,6 +836,11 @@ keeps following Sora underneath and takes over cleanly on release.
 
 ---
 
+### `camera_shake(strength: f32, ticks) -> i32` — 1.19
+Shakes the camera as the game's own hits and landings do: `strength` in field units (0 to
+100) dying away over `ticks` (1 to 600). 0; `-1` a strength or a time out of
+range; `-2` unless the field runs. SDK: `camera::shake(strength, ticks)`.
+
 ## HUD (`hud`)
 
 The mod's drawing lies over the 3D scene and the game's HUD, under the game's menus. Its
@@ -1023,6 +1050,95 @@ SDK: `hud::hide(hud::COMMAND_MENU)`, `hud::GAUGES`, `hud::OTHER`, `hud::ALL`.
 
 ---
 
+### Layers, clips, covers and the game's HUD parts — 1.19
+
+### `hud_layer(layer) -> i32` — 1.19
+Chooses where the draws that follow it this tick go: 0 **over** the game's HUD and under
+its menus (where every draw went before 1.19, and where each tick starts), 1 **under**
+the game's HUD and over the scene (a marker in the world that the gauges cover), 2 on
+**top** of everything, menus and the pause screen too. On the screens outside the field
+layer 1 is over the screen's own picture and under what the game draws on it. 0; `-1` a
+layer that is not 0, 1 or 2; `-3` past 256 changes of layer a tick. SDK:
+`hud::layer(hud::Layer::Under)`.
+
+### `hud_screens(mask) -> i32` — 1.19
+Asks for the mod's HUD draws and sounds on screens where mods are otherwise not drawn:
+bit 1 a cutscene, 2 the ending, 4 the Gummi Ship. Held until changed (0 takes it back).
+The mod's `tick` runs on those screens whatever this is; this only says its draws are
+shown there. The field, the title screen and the world map always show them. 0; `-1` a
+bit that is none of these. SDK: `hud::screens(hud::ON_CUTSCENE | hud::ON_GUMMI_SHIP)`.
+
+### `hud_clip_push(x, y, width, height: f32) -> i32`, `hud_clip_pop() -> i32` — 1.19
+A clip rectangle on a stack: `hud_clip_push` cuts the draws that follow to the rectangle
+**and** to the one pushed before it, so a scrolling list inside a window stays inside
+both. `hud_clip_pop` goes back to the one under it (or to no clip). The stack is empty at
+the start of each tick. `hud_clip` and `hud_clip_clear` (1.14) set and clear one
+rectangle without a stack; use one pair or the other in a tick. Push: 0; `-1` a number
+that is not finite or a size under 0; `-3` past 16 deep, or past 256 clips a tick. Pop: 0;
+`-2` with nothing pushed. SDK: `hud::clip_push(x, y, w, h)`, `hud::clip_pop()`.
+
+### `screen_fade(rgba, ticks) -> i32`, `screen_flash(rgba, ticks) -> i32` — 1.19
+A cover over the whole screen. `screen_fade` moves it from what it shows now to `rgba`
+(`0xRRGGBBAA`) over `ticks` (0 to 600) and **leaves it there**: `0x000000ff` goes to
+black, alpha 0 takes the cover away again. `screen_flash` shows `rgba` at once and fades
+it away over `ticks`. One cover a mod; a new call starts from where the cover is. It is
+drawn on layer 0 under the mod's own draws of the tick, so the game's menus and layer 2
+stay readable over it, and on the screens the mod draws on. The mod does not have to draw
+it each tick. 0; `-1` a time out of range. SDK: `hud::fade(color, ticks)`,
+`hud::flash(color, ticks)`.
+
+### `hud_part_rect(part, out) -> i32` — 1.19
+Where one of the game's own HUD parts is drawn this tick, so a mod can put its own beside
+it at any window shape: `out` takes four `f32` (x, y, width, height in canvas units).
+`part`: 0 Sora's gauges with his face, 1 the command menu, 2 the navigation map, 3 the
+information bar, 4 the locked enemy's HP bar, 5 and 6 the first and second party
+member's gauge. 1 with the rectangle; 0 while the part is not on the screen (hidden, or
+nothing to show); `-1` a part past 6; `-2` off the field. A part that slides in is where
+it is this tick, which can be partly off the canvas. SDK:
+`hud::part_rect(hud::Part::Gauge) -> Result<Option<[f32; 4]>, Error>`.
+
+### `map_marker(key, x, y, z: f32, rgba) -> i32`, `map_marker_clear(key) -> i32` — 1.19
+A mark of the mod's on the navigation map at a place in the room (field units), in its
+colour; calling again with the same `key` moves it. It is drawn as a small square over
+the map's picture and is cut off where the map's is. It stays until cleared or until the
+room is left. 0; `-1` a number that is not finite; `-2` outside a room; `-3` past 32
+marks for one mod. Clear: 0, or `-2` when the mod has no mark under that key. SDK:
+`hud::map_marker(key, at, color)`, `hud::map_marker_clear(key)`.
+
+### Video — 1.19
+
+A video plays onto a texture of the mod's, which the mod draws like any other
+(`hud_triangles`, a mesh, `model_texture`): full screen, in a window, on a wall. Its
+sound plays with it at the player's Sound Effects volume. The files are MP4 with H.264
+pictures and AAC sound, the game's own movie format, decoded by Windows' own decoders:
+**on other systems a video opens as failed** (state `-4`), so a mod should carry on
+without it. Two videos a mod at once.
+
+### `video_open(path_ptr, len, gain: f32) -> i32` — 1.19
+Opens a video of the mod's `assets/` folder (`"videos/intro.mp4"`, at most 64 MiB) and
+starts it. `gain` 0 to 4 is its sound's level (0 for none). It works on every screen.
+Returns the video's number; `-1` a bad path or gain; `-3` two are open or the mod's 64
+textures are used; `-4` no such file; `-5` not an MP4 file.
+
+### `video_open_game(name_ptr, len, gain: f32) -> i32` — 1.19
+Opens one of the game's own movies by its name in the player's install (the file's name
+without its ending: letters, digits and `_`, at most 32), read as the game reads it and
+never copied. Only in the field (`-2` elsewhere). A name the game has no movie for gives
+state `-4` a moment later. Otherwise as `video_open`.
+
+### `video_texture(id) -> i32`, `video_state(id, out) -> i32`, `video_close(id) -> i32` — 1.19
+`video_texture` gives the texture the pictures are put on (nothing is drawn with it until
+the first picture; `texture_update` on it is refused; it goes with the video).
+`video_state` writes four `i32` to `out`: the state (0 being opened, 1 playing, 2 played
+to its end with the last picture left on the texture, `-4` could not be opened or
+decoded), the width and height in pixels, and the milliseconds played; it returns 1.
+`video_close` ends the video and frees its texture. All three give `-4` for a number that
+is not an open video of the mod's. A video ends with the mod.
+
+SDK: `video::Video::open(path, gain)`, `Video::open_game(name, gain)`, `.texture()`,
+`.state() -> video::State` (`Opening`, `Playing { width, height, ms }`,
+`Ended { width, height }`, `Failed`), `.close()`.
+
 ## Sound (`sound`)
 
 ### `sound_create(channels, rate, samples_ptr, frames, loop_start, loop_end) -> i32`
@@ -1207,6 +1323,38 @@ SDK: `sound::music::play(sound, gain, fade)`, `music::play_game(track, gain, fad
 `music::stop(fade)`, `music::pause(on)`, `music::hold_game(hold, fade)`.
 
 ---
+
+### `volume_get(which) -> i32` — 1.19
+The player's volume settings, each 0 to 10: `which` 0 master, 1 music, 2 sound effects,
+3 voices. The game already applies them to everything a mod plays; this is for a mod that
+shows them or mixes its own stream by them. `-1` past 3; `-2` for a moment at the start,
+before the settings are read. SDK: `sound::volumes() -> Option<Volumes>`.
+
+### `sound_playing(voice) -> i32` — 1.19
+1 while a voice the mod started (`sound_play`, `sound_game`, `sound_voice` and the rest)
+still sounds, 0 once it has ended or was stopped, and for a number that is no voice of
+the mod's. A voice counts as sounding from the call that started it. SDK:
+`voice.playing() -> bool`.
+
+### `sound_voice_of(member, kind, line, gain, pitch, pan) -> i32` — 1.19
+`sound_voice` for the party: `member` 0 is Sora (the same as `sound_voice`), 1 to 3 the
+party member in that place of `party_get`. `kind` and `line` as in `sound_voice`, from
+the member's own voice rows and the bank the field has loaded for them. Returns its
+voice; `-1` a bad member, kind or line; `-2` with no party, or a member whose voices the
+field has not loaded (a guest in some rooms); `-4` no member in that place, or no such
+line in the row. SDK: `sound::voice_of(sound::Speaker::Member(0), kind, line, gain,
+pitch, pan) -> Option<Voice>` (the SDK counts members from 0, as `party::get` does).
+
+### `music_stream(path_ptr, len, gain: f32, fade, looped) -> i32` — 1.19
+Plays an Ogg Vorbis file of the mod's `assets/` folder as the mod's music, **decoded as
+it plays** instead of whole in memory: a long track costs its file's size (at most
+64 MiB) and not the 32 MiB of samples `music_play` counts. It takes the place of the
+mod's other music, fades in over `fade` ticks (0 to 600), and with `looped` 1 starts
+again from its beginning when it ends. `music_stop`, `music_pause` and a later
+`music_play` act on it as on the mod's other music, and like it, it does not carry over
+between the field and the screens outside it. Mono or stereo, 8,000 to 96,000 Hz. 0;
+`-1` a bad path, gain or fade; `-4` no such file; `-5` not an Ogg Vorbis file the game
+can decode (the log says why). SDK: `sound::music::stream(path, gain, fade, looped)`.
 
 ## World (`world`)
 
@@ -1872,6 +2020,80 @@ for any two matrices), and the result is what `model_show`, `mesh_show` and `eff
 (its last column) take.
 
 ---
+
+### `model_shadows(on: i32)` — 1.19
+Says whether the models the mod shows cast the game's shadow on the ground (1) or not
+(0, as before 1.19); held until changed. The shadow is the model's **own shadow model**,
+as the game's characters cast theirs, so it follows the motion or pose the mod plays. It
+is there for the game's `obj/` models and for a mod's own `.mdlx` file that has a shadow
+model; a `.glb` model and a mesh have none and cast nothing (the log says so once for
+each model). The game fades a shadow with height and draws none over a floor it cannot
+find. SDK: `model::shadows(on)`.
+
+### `model_asset_clip_count(id) -> i32`, `model_asset_clip_ticks(id, clip) -> i32`, `model_asset_clip(id, matrix_ptr, clip, time: f32, flags) -> i32` — 1.19
+The animation clips inside a mod's own `.glb` or `.gltf` model (`model_asset`), so its
+animation need not be a second file in the game's format. `model_asset_clip_count` is
+how many clips the file has (0 while it is read, and for a model that is not a glTF);
+`model_asset_clip_ticks` a clip's length in ticks (0 while it is read; `-1` past the last
+clip). `model_asset_clip` shows the model this tick posed by clip `clip` at `time` ticks,
+going round with flag 1, held on the last pose without it; it returns what
+`model_asset_show` returns, `-1` for a clip past 255 or a time that is not finite. A clip
+moves the model's **skin** (its joints): a file with no skin, or one whose clips move
+whole nodes only, is drawn in its rest pose.
+
+SDK: `asset.clips() -> Result<Option<Vec<u32>>, Error>` (each clip's ticks; None while
+the file is read), `asset.animate(&matrix, clip, time, model::LOOP)`.
+
+### Effects from files — 1.19
+
+The game's effects (a spell's fire, a hit's spark, a door's glow) are programs inside
+effect files; each program is an **element** with a number. A mod names a file, waits a
+moment while it is read, and starts any of its elements at a place or on a character.
+Nothing an effect draws hits anything: pair it with the `attack` group for damage.
+
+### `effect_file(name_ptr, len) -> i32`, `effect_asset(path_ptr, len) -> i32` — 1.19
+`effect_file` names one of the game's own files by its path in the player's install as
+the game names it (`"magic/FIRE_1.mag"`, an object's `obj/…` file with effects in it):
+letters, digits and `_ - . /`, at most 64 bytes, **capitals as the game has them**. It
+is read from the install on a worker thread and never copied. `effect_asset` names a file
+of the mod's own `assets/` folder in the game's effect format (an effect container, or an
+archive that holds one; at most 16 MiB). Both return the file's number (1 and up; the
+same name gives the same number); `-1` a bad name; `-2` off the field; `-3` past 16 files
+for one mod; `effect_asset` also `-4` no such file and `-5` not an effect file.
+
+### `effect_file_state(file, out) -> i32`, `effect_element(file, index) -> i32` — 1.19
+`effect_file_state` is 0 while the file is read, 1 once it can be used (`out` takes one
+`i32`, how many elements it has), `-4` when the game has no such file or it holds no
+effects, `-1` for a number the mod was not given. `effect_element` gives the element
+number at `index` of the file's list (`-1` past the end; `-2` while it is read).
+
+### `effect_start(file, element, x, y, z, yaw: f32) -> i32`, `effect_start_on(file, element, who, id, bone) -> i32` — 1.19
+Start an element and return a handle (above 0). `effect_start` puts it at a place in the
+room turned by `yaw`. `effect_start_on` binds it to a character so it follows them:
+`who` 0 Sora, 1 the party member in place `id` (1 to 3), 2 the enemy `id`; `bone` is the
+bone it follows, or `-1` for the character itself. An effect bound to a character lives
+by **the game's own rules for bound effects**: many of the game's elements end when the
+character's motion changes, as they do in the game. `-1` a number that is not finite, a
+bad `who` or bone; `-2` unless the field runs, and while the file is still read; `-3`
+past 32 effects running for one mod or 16 started in a tick; `-4` a file that failed, an
+element the file does not have, or a member or enemy that is not there.
+
+### `effect_move(handle, x, y, z: f32) -> i32`, `effect_face(handle, x, y, z: f32) -> i32`, `effect_scale(handle, x, y, z: f32) -> i32`, `effect_colour(handle, rgba) -> i32`, `effect_stop(handle, how) -> i32`, `effect_alive(handle) -> i32` — 1.19
+Change a running effect. `effect_move` puts it at a place; `effect_face` turns it along a direction;
+`effect_scale` sizes it on each axis (0.01 to 100); `effect_colour` multiplies its
+colours by `rgba` (`0xRRGGBBAA`; `0xffffffff` is its own). `effect_stop` ends it: `how`
+0 at once, 1 to 600 fading over that many ticks, `-1` by ending its loops so it plays
+out as the game ends a spell's. Each gives 0; `-1` a bad number; `-3` past 256 changes a
+tick; `-4` a handle that is not a running effect of the mod's. `effect_alive` is 1 while
+the effect runs and 0 after it ended by itself or was stopped. Effects end when the room
+is left and with the mod.
+
+SDK: `effect::File::game(name)`, `File::asset(path)`, `file.elements() ->
+Result<Option<Vec<u16>>, Error>` (None while it is read; `Err(Missing)` when it failed),
+`file.start(element, at, yaw) -> Result<Effect, Error>`, `file.start_on(element,
+effect::On::Sora, None)` (`On::Member(0)` is the first party member, `On::Enemy(id)` an
+enemy; `Some(bone)` a bone), and on `Effect`: `move_to`, `face`, `scale`, `color`,
+`stop()`, `fade_out(ticks)`, `finish()`, `alive()`.
 
 ## Settings (`settings`) — 1.1
 
@@ -2563,6 +2785,15 @@ two ask for the same thing:
 | `room_fog_set` (1.18) | The **first** mod in the order that holds a fog has its fog shown |
 | `room_tint` (1.18) | The mods' tints multiply |
 | `room_light_set` (1.18) | For each row, the **first** mod in the order that holds it |
+| `screen_fade`, `screen_flash` (1.19) | Each mod has its own cover; they are drawn one over the other in the mods' order |
+| `camera_shake` (1.19) | The **strongest** shake asked in a tick is the one started |
+| `hud_layer`, `hud_clip_push` (1.19) | Each mod's own: one mod's layer or clip never cuts or moves another's draws. Within a layer the mods draw in their order |
+| `hud_screens` (1.19) | Each mod's own: on a cutscene only the mods that asked are drawn |
+| `map_marker` (1.19) | Each mod has its own keys; 64 marks are drawn for all mods together, in the mods' order |
+| `model_shadows` (1.19) | Each mod's own models |
+| `effect_start`, `effect_start_on` and the changes (1.19) | Each mod has its own files, effects and handles; a mod cannot change another's |
+| `video_open` (1.19) | Each mod has its own two videos; their sounds mix |
+| `music_stream` (1.19) | As `music_play`: each mod has its own music voice, and they mix |
 | `session`: `travel`, `travel_world_map`, `title_continue`, `debug_menu_allow` | One state for all mods; the last call wins. The debug menu's lock is cleared when the mod that last set it stops |
 | `players` and its duels: the slots (`other_show`, `other_ship`, `other_pose`), `enemies_show`, `players_seat`, `duel_set`, `duel_speed`, `duel_take`, `duel_refill`, `duel_effect` | One state for all mods; the last call wins, and every mod reads the same (`other_at`, `duel_hits`, `duel_tally`). It is cleared when the mod that last changed it stops, or when no running mod with the `players` permission is left |
 
@@ -2648,6 +2879,17 @@ Counts, each for one mod unless said:
 | `solid_box` (1.18) | 16 boxes a mod; half sizes 1 to 5000 | `-3`; `-1` |
 | `exit_block` (1.18) | 16 places shut a mod | `-3` |
 | `npc_hide`, `chest_hide` (1.18) | 64 of each a mod | `-3` |
+| `screen_fade`, `screen_flash` (1.19) | 600 ticks | `-1` |
+| `camera_shake` (1.19) | strength 0 to 100; 1 to 600 ticks | `-1` |
+| `hud_clip_push` (1.19) | 16 deep; counted with the 256 clips a tick | `-3` |
+| `hud_layer` (1.19) | 256 changes a tick | `-3` |
+| `map_marker` (1.19) | 32 marks a mod; 64 drawn for all mods | `-3`; the rest are not drawn |
+| `effect_file`, `effect_asset` (1.19) | 16 files a mod; a name of 64 bytes; a file of the mod's 16 MiB | `-3`; `-1`; `-5` |
+| `effect_start`, `effect_start_on` (1.19) | 32 effects running a mod; 16 started a tick | `-3` |
+| `effect_move` and the other changes (1.19) | 256 a tick; scale 0.01 to 100; a fade of 600 ticks | `-3`; `-1` |
+| `video_open`, `video_open_game` (1.19) | 2 videos a mod; a file of 64 MiB; a game movie's name 32 bytes | `-3`; `-5`; `-1` |
+| `music_stream` (1.19) | a file of 64 MiB; a fade of 600 ticks | `-5`; `-1` |
+| `model_asset_clip` (1.19) | clips 0 to 255 | `-1` |
 | One of the mod's own files (`assets/`, 1.13) | 64 MiB, and no more than the mod's memory limit; a path of 260 bytes | `asset_read` returns `-3`; `-1` |
 | A picture file (`texture_load`, `texture_asset`, 1.13) | 16 MiB and 2048 a side | `-3` (`-1` from `texture_load` for a `len` over 16 MiB) |
 | One cache or needs call | 64 MiB | `-1` |
@@ -2754,6 +2996,22 @@ version (the marks on this page say what has come so far):
   lights of a mod's own to place, the map's baked colours and its point lights are not
   changed, and a room without fog cannot be given one. The sky and the clear colour are
   not changed.
+- **More of pictures and sound (1.19).** A shadow is cast only by a model that has the
+  game's shadow model: a `.glb` model and a mesh cast none, and no shadow is made from a
+  model's own shape. A glTF clip moves a skin only (no node-only animation, no morph
+  targets). The game's own font and icons (`hud_game_text`,
+  `hud_icon`) are still drawn in the field only: the title screen and the other screens
+  do not load them, so use the mod's own font there. A video is MP4 with H.264 and AAC
+  on Windows; on other systems it opens as failed, and there is no seeking, pausing or
+  speed. A video's sound is not placed in the room. The screen's cover is under the
+  game's menus, not over them (layer 2 draws there). `sound_voice_of` speaks for Sora and
+  the party in the room; an enemy's, a boss's or a townsperson's lines are not opened by
+  it (`sound_game_id` plays what the field has loaded). An effect is started from a file
+  by its element number: there is no table of names for the game's elements, and an
+  effect bound to a character ends by the game's rules for it. Effects are not played on
+  the screens outside the field. Streamed music is Ogg Vorbis only (no MP3, no loop
+  points inside the file: it loops whole). A mod cannot move or hide single pieces of
+  the game's HUD beyond `hud_hide`'s parts; `hud_part_rect` only says where they are.
 - **Off the field.** Models, meshes and control work in the field only, and nothing of a
   mod is drawn or played in cutscenes, the ending, the Gummi Ship and the launcher (the
   title screen and the world map draw a mod's HUD and play its sound).

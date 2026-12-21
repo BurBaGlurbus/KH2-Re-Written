@@ -1045,6 +1045,103 @@ Act names are each enemy kind's own: log `enemies::acts(id)` once to see them. T
 script carries on from the act a mod starts, so an attack asked far from its target may
 end at once.
 
+## A spell's fire where you want it (`models`, `"api": "1.19"`)
+
+```rust
+use kh2mod::effect::{self, On};
+
+// Once (in the field): name the game's file. It is read in the background.
+self.fire = effect::File::game("magic/FIRE_1.mag").ok();
+
+// Later, in tick:
+if let Some(file) = self.fire
+    && let Ok(Some(elements)) = file.elements()   // None while it is read
+    && self.cast
+{
+    // At a place, turned to Sora's facing...
+    let ball = file.start(elements[0], [at[0], at[1] + 80., at[2]], yaw)?;
+    ball.scale([2., 2., 2.])?;
+    ball.color(Color(120, 160, 255, 255))?;        // a blue fire
+    self.ball = Some(ball);
+    // ...or on a character, following them.
+    let _ = file.start_on(elements[0], On::Sora, None);
+}
+// Fade it out after a second and a half.
+if let Some(ball) = self.ball && self.age == 90 {
+    ball.fade_out(20)?;
+}
+```
+
+A file's elements have numbers and no names: start them one at a time in a test room to
+learn which is which (`modding/examples/api-tour` logs a file's list). An effect draws
+and hits nothing; add `attack::sphere` where it should hurt. Names keep the game's
+capitals. An effect on a character ends by the game's own rules, often with the
+character's next motion.
+
+## A video, a fade and a shake (`hud`, `camera`, `"api": "1.19"`)
+
+```rust
+use kh2mod::video::{State, Video};
+
+// assets/videos/intro.mp4 (H.264 + AAC). Two can be open at once.
+self.intro = Video::open("videos/intro.mp4", 1.0).ok();
+hud::screens(hud::ON_CUTSCENE)?;                 // draw during cutscenes too
+
+// in tick
+if let Some(v) = self.intro {
+    match v.state() {
+        State::Playing { .. } => {
+            let [l, t, r, b] = hud::canvas();
+            hud::layer(hud::Layer::Top)?;        // over the menus
+            hud::image(v.texture(), l, t, r - l, b - t, Color::WHITE);
+            hud::layer(hud::Layer::Over)?;
+        }
+        State::Ended { .. } | State::Failed => { // Failed: not Windows, or a bad file
+            v.close();
+            self.intro = None;
+            hud::flash(Color(255, 255, 255, 255), 20)?;
+            let _ = camera::shake(12., 30);
+        }
+        State::Opening => {}
+    }
+}
+// To black in half a second, and back.
+hud::fade(Color(0, 0, 0, 255), 30)?;
+hud::fade(Color(0, 0, 0, 0), 30)?;
+```
+
+`hud::Layer::Under` draws over the scene and under the game's HUD: a health bar over an
+enemy's head that the command menu covers. `hud::part_rect(hud::Part::Gauge)` says where
+Sora's gauge is at this window shape, to put a meter of your own beside it.
+
+## Text in the player's language (no permission, `"api": "1.19"`)
+
+```text
+# assets/text/us.txt            # assets/text/fr.txt
+title = Boss Rush               title = Ruée de boss
+round = Round {n} of {total}    round = Manche {n} sur {total}
+```
+
+```rust
+use kh2mod::text::{self, Text};
+
+// At init, and again when text::language() changes.
+self.texts = Text::load();
+let line = self.texts.with("round", &[("n", "2"), ("total", "5")]);
+hud::text(x, y, 24., Color::WHITE, &line);
+```
+
+A key the player's language lacks shows in English (`us.txt`); the codes are the
+game's own (`us`, `fr`, `gr`, `it`, `sp`, `jp`).
+
+## Long music from a file (`sound`, `"api": "1.19"`)
+
+```rust
+// assets/music/theme.ogg (Ogg Vorbis). Decoded as it plays: no 32 MiB limit.
+sound::music::stream("music/theme.ogg", 1.0, 60, true)?;
+sound::music::hold_game(true, 60)?;              // the field's own music waits
+```
+
 ## Who stands beside Sora (`party`)
 
 Needs `"api": "1.4"` or later. With `party::manage(true)` the game stops changing the

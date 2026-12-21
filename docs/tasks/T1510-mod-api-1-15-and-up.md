@@ -227,6 +227,72 @@ One finding along the way: a frozen enemy can still be struck, and a blow change
 | What the "Not seen" paragraph lists | NOT RUN |
 | The full test suite | NOT RUN (the project's rule) |
 
+## Stage 5 — host API 1.19: pictures, sound and new kinds of files
+
+Thirty-six functions, no new event and no new permission group.
+
+| Group | Added |
+| --- | --- |
+| core | `language` (the player's text language; the SDK reads a mod's `assets/text/<code>.txt` by it) |
+| `sound` | `volume_get`, `sound_playing`, `sound_voice_of` (a party member's voice lines), `music_stream` (Ogg Vorbis decoded as it plays) |
+| `hud` | `screen_fade`, `screen_flash`; `hud_clip_push`, `hud_clip_pop`; `hud_layer` (under the game's HUD, over it, over the menus); `hud_screens` (a mod's HUD on cutscenes, the ending and the Gummi Ship); `hud_part_rect`; `map_marker`, `map_marker_clear`; `video_open`, `video_open_game`, `video_texture`, `video_state`, `video_close` |
+| `camera` | `camera_shake` |
+| `models` | `model_shadows`; `model_asset_clip_count`, `model_asset_clip_ticks`, `model_asset_clip` (the clips inside a mod's glTF model); `effect_file`, `effect_asset`, `effect_file_state`, `effect_element`, `effect_start`, `effect_start_on`, `effect_move`, `effect_face`, `effect_scale`, `effect_colour`, `effect_stop`, `effect_alive` |
+
+How each is carried out (the host's side is `code_mods/src/api/v1_19.rs` and `music_stream.rs`; the game's `test_room/mod_fx.rs`, `mods/video.rs` and `test_room/mod_hooks.rs`):
+
+- **Effects from files.** A file named by a mod is read from the player's install on a worker thread, through the same reader the spells use, and its element numbers are handed to the mod. A started element goes through the effect calls the game's spells make (start at a place, or bound to Sora, a party member or an enemy and a bone), under a key of the mod's own, and the changes (place, direction, scale, colour, stop at once, fade, loop end) are the same calls a spell's script makes. Nothing of a file is copied or kept.
+- **Video.** The game's movie player (the one cutscene movies use) decodes onto an image the mod draws as a texture; a mod's own file is played from its bytes, a game movie from the install by name. The player's clock now carries on by the wall clock once a file's sound has ended, so a video whose sound is shorter than its pictures plays to its end; that is a change to shared game code (`source/movie`).
+- **Layers and screens.** A mod's draws were one layer over the game's HUD; they are now sorted into three, the new ones just over the scene's picture and over everything. A cutscene, the ending and the Gummi Ship draw and sound the mods that asked.
+- **The cover** is one rectangle a mod, moved a step a tick by the host and drawn before the mod's own draws.
+- **HUD parts.** Each part's rectangle is measured from the draws the game made for it this frame, only while a mod runs.
+- **Map marks** are drawn by the navigation map itself, after its picture and under its cursor, clipped as the picture is.
+- **Shake** joins the list of shakes the game's hits start.
+- **Shadows.** A shown model that has the game's shadow model gets the same shadow caster the game's characters have.
+- **glTF clips.** The importer that reads a mod's glTF model already read its skin and clips for the scene tools; a posed copy's vertices are written each time its clip or tick changes.
+- **Voices.** The party's voice rows are the ones the field keeps for each member; the line is played as `sound_voice` plays Sora's.
+- **Streamed music.** An Ogg Vorbis decoder in the host fills the mod's music stream a little ahead of the mixer and resamples to the mixer's rate.
+- **Language and volumes** are the player's settings, told to the host when they change.
+
+Left out, and said so in the reference's "Not in v1": shadows for `.glb` models and meshes (they have no shadow model, and none is made from a model's shape); glTF animation of whole nodes and morph targets; the game's own font and icons on the screens outside the field (those screens do not load them); video on systems other than Windows, and seeking or pausing one; other characters' voice lines than Sora's and the party's; names for a file's elements (the game has none); effects on the screens outside the field; music formats other than Ogg Vorbis.
+
+## What the game runs showed (stage 5)
+
+Unattended `--autoplay` runs of the API Tour mod in a Twilight Town room and a Hollow Bastion room, with captures looked at.
+
+| Function | Seen |
+| --- | --- |
+| `language`, `volume_get`, the SDK's text files | `us` and four volumes read; the tour's English and French files read, and a key the French file lacks comes from the English one |
+| `hud_layer`, `hud_part_rect` | a blue box drawn on the under layer around Sora's gauge: in the capture the gauge is over the box and the box over the scene; a line on the top layer shows in the corner |
+| `hud_clip_push`, `hud_clip_pop`, `hud_screens` | answers read (16 pushed and the 17th refused, 16 popped and one more refused; the mask taken and a bit that is no screen refused) |
+| `map_marker`, `map_marker_clear` | two marks drawn on the navigation map in the capture (one at Sora, one beside); the 33rd refused; both cleared, a second clear refused |
+| `camera_shake`, `screen_flash`, `screen_fade` | asked and taken, and each refuses a number out of range; the game's log has the shake; the captures do not fall on the half second the flash and the dim last |
+| `effect_file`, `effect_file_state`, `effect_element` | the game's Fire file read: 13 elements |
+| `effect_start`, `effect_start_on`, `effect_move`, `effect_face`, `effect_scale`, `effect_colour`, `effect_stop`, `effect_alive` | one element started beside Sora and one on him; both read as running; the captures show the fire's ring and sparks around Sora; moved, turned, sized, tinted; one stopped at once and one faded, and both then read as ended |
+| `effect_asset` | a file that is not an effect file refused; a missing one refused |
+| `video_open`, `video_texture`, `video_state`, `video_close` | the tour's two second video plays (128 by 72) and reaches its end; its colour bars are in the capture, in the corner |
+| `video_open_game` | the game's opening movie opens from the install (1280 by 720) and its first pictures are in the capture beside the tour's |
+| `model_asset_clip_count`, `model_asset_clip_ticks`, `model_asset_clip` | the tour's flag has one clip of 60 ticks; the captures show the strip bent differently from tick to tick |
+| `model_shadows` | asked; with a game character's model shown in place of the tour's small prop, the capture shows the shadow under it |
+| `sound_playing`, `sound_voice_of` | a voice reads as sounding and later as ended; one of Sora's lines played; the members' rows were not loaded in the rooms run |
+| `music_stream` | the tour's Ogg file opens as the mod's music (the host test decodes the same file to its known length) |
+
+Not seen in any run: any of it heard (streamed music, a video's sound, a voice line); a party member's voice line played (the rooms run had none loaded); the flash, the dim and the shake on the screen; a mod's HUD on a cutscene, the ending or the Gummi Ship; the clip stack cutting a draw on the screen; an effect on a party member or an enemy; an effect file of a mod's own that is a real effect file (no synthetic one was made; the refusals were read); a video off Windows; two mods at once; anything by hand.
+
+Two things found along the way. A video's picture was created so that only its first frame reached the screen; it is now kept where its bytes can change. The tour's first shadow check used a small prop whose shadow could not be told from the floor; the shadow was confirmed with a character's model instead.
+
+## Checks (stage 5)
+
+| Check | Result |
+| --- | --- |
+| `cargo test -p code_mods --locked -- sdk_matches_host_api the_asks_of_1_19` | PASS (2) |
+| `cargo build -p main --locked`; `cargo fmt --all --check` names only `summon.rs`, which this change does not touch | PASS |
+| `cargo clippy -p code_mods -p main --all-targets --locked --no-deps -- -D warnings` | stops on the same four lints as stages 1 to 4, none in the new code |
+| The kit: `cargo clippy --all-targets --locked -- -D warnings` in `modding/`, `pack.ps1 examples/api-tour` | PASS |
+| The game runs in the table above (the Twilight Town run: 152 lines pass, none fail, 36 seen, 13 waiting on events no unattended run reaches) | PASS for what the table lists |
+| What the "Not seen" paragraph lists | NOT RUN |
+| The full test suite | NOT RUN (the project's rule) |
+
 ## Evidence
 
 Run logs and the scratch mods are outside the checkout, in the session's scratch folder (not kept). The tour's lines can be made again with the recipe in `docs/modding/testing.md` ("The API tour").
@@ -251,6 +317,13 @@ Run logs and the scratch mods are outside the checkout, in the session's scratch
 - Stage 4: an exit read while its point is off gets the zone its record would make; whether every room's records give the zone the game would give was checked in two rooms only.
 - Stage 4: the fog override writes the drawn room's materials that carry fog. A room that swaps its drawn layers during a visit (an event's set) would bring layers with the room's own fog until the next tick's write; not looked for.
 
+- Stage 5: an effect bound to a character ends by the game's rules for bound effects; which of a file's elements those are is not told to the mod, so a mod learns it by trying.
+- Stage 5: the under layer sits just over the scene's picture. On the screens outside the field what "the scene's picture" is differs by screen; only the field was looked at.
+- Stage 5: `hud_part_rect` measures what the game drew this frame, so a part that is sliding in reports where it is now. A mod that lays out once from it can be a frame's slide off.
+- Stage 5: a video's sound goes through the sound effects output at the player's setting; whether it stays in step with the pictures over a long file was not measured (the test file is two seconds).
+- Stage 5: the streamed music's resampling is linear; fine for music at 44.1 or 48 kHz, audibly dull for a file at a low rate.
+- Stage 5: the change to the movie clock also reaches the game's own cutscene movies. Their sound runs as long as their pictures, so nothing should differ, but no cutscene movie was run again after it.
+
 ## Verdict
 
 Stage 1: **PASS** at the level of the checks above (functions answer, the game carries each out in an unattended run); not looked at by a person.
@@ -261,6 +334,8 @@ Stage 3: **PASS** at the same level. Left out and said so in the reference: a pa
 
 Stage 4: **PASS** at the same level. Left out and said so in the reference: placing, moving or removing the game's people and chests (hidden instead, and a recipe for a mod's own), collision shapes other than boxes, acts for enemies with no script, lights of a mod's own and fog in a room that has none.
 
+Stage 5: **PASS** at the same level. Left out and said so in the reference: shadows for glTF models and meshes, glTF node and morph animation, the game's font and icons off the field, video off Windows, other characters' voice lines, names for effect elements, effects off the field, music that is not Ogg Vorbis.
+
 ## Next
 
-Stage 5: the game's effect files by name and a mod's own, video, text in several languages, screen fades and camera shake, more of sound and of the HUD.
+Stage 6: the game's own actions read whatever the device, a wall clock, a screen to rebind a mod's `bind` names, a camp menu page of a mod's own, `dependencies` in `mod.json`, other players as characters other than Sora, a C header for mods not written in Rust, and data-mod recipes for the tables that have readers.

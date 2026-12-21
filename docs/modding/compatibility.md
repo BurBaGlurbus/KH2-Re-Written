@@ -7,7 +7,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/`, `assets/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.18** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.19** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -167,7 +167,20 @@ turned on a party member (`enemy_act_count`, `enemy_act_name`, `enemy_act`,
 read (`exit_count`, `exit_state`, `room_fog_get`, `room_light_get`), a new permission
 group `room` for what changes the room during a visit (`solid_box`, `solid_clear`,
 `exit_block`, `room_fog_set`, `room_fog_reset`, `room_tint`, `room_light_set`,
-`npc_hide`, `chest_hide`), and event 45 (Sora at an exit a mod keeps shut)).
+`npc_hide`, `chest_hide`), and event 45 (Sora at an exit a mod keeps shut);
+1.19 added the player's language and volumes (`language`, `volume_get`), a voice still
+sounding and the party's voice lines (`sound_playing`, `sound_voice_of`), music streamed
+from an Ogg Vorbis file (`music_stream`), a cover over the screen and a camera shake
+(`screen_fade`, `screen_flash`, `camera_shake`), HUD layers, a clip stack, the mod's HUD
+on cutscenes, the ending and the Gummi Ship, where the game's HUD parts are, and marks on
+the navigation map (`hud_layer`, `hud_clip_push`, `hud_clip_pop`, `hud_screens`,
+`hud_part_rect`, `map_marker`, `map_marker_clear`), video on a texture (`video_open`,
+`video_open_game`, `video_texture`, `video_state`, `video_close`), shadows under the
+models a mod shows and the clips inside its glTF models (`model_shadows`,
+`model_asset_clip_count`, `model_asset_clip_ticks`, `model_asset_clip`), and effects
+started from the game's effect files or the mod's own (`effect_file`, `effect_asset`,
+`effect_file_state`, `effect_element`, `effect_start`, `effect_start_on`, `effect_move`,
+`effect_face`, `effect_scale`, `effect_colour`, `effect_stop`, `effect_alive`)).
 A mod says the version it was
 made for in `mod.json`:
 
@@ -180,7 +193,7 @@ made for in `mod.json`:
 [API reference](api-reference.md) marks each function, event and `mod.json` key added
 after 1.0 with its version, and `kh2mod::API` is the newest the SDK knows. `1` is right
 only for a mod that uses nothing newer than 1.0 (the template and the `hud-counter` and `stamina`
-examples are such mods; `api-tour` says `"1.18"`). Naming too low a version does not stop a mod on this game, since the game runs
+examples are such mods; `api-tour` says `"1.19"`). Naming too low a version does not stop a mod on this game, since the game runs
 any mod whose functions it has, but:
 
 - `mod_compat_check` (below) warns, naming each function newer than the `"api"` written;
@@ -205,7 +218,7 @@ not run, and the Mods screen says why:
 
 - a function it uses that the game lacks (below).
 - made for a newer major version: *"This mod needs a newer Kingdom Hearts II
-  Re:Written: it was made for host API 2.0, and this build has 1.18. Update the game."*
+  Re:Written: it was made for host API 2.0, and this build has 1.19. Update the game."*
   (the last number is the game's own)
 - made for an older major version: the mod must be rebuilt with the newer SDK.
 
@@ -215,7 +228,7 @@ warning, as other unknown keys are.
 Before a module is started, every import is checked:
 
 - a function the game does not have is named: *"It uses the host function
-  "some_new_function" (and 2 more: ...), which this game's host API 1.18 does not have.
+  "some_new_function" (and 2 more: ...), which this game's host API 1.19 does not have.
   The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the
   name is misspelt."* This is never a WebAssembly link error.
 - a function imported with other arguments or results than the game's is named, with both
