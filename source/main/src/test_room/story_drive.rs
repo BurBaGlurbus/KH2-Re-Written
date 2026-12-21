@@ -201,6 +201,31 @@ pub fn floor() -> usize {
 /// signals 10, 0xb and 0xc).
 static TAKEN: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
 
+/// The step without a flag the drive works toward, and the signal it waits
+/// for.
+static WAITING: std::sync::Mutex<Option<(usize, i32)>> = std::sync::Mutex::new(None);
+
+/// An entry of the room answered `signal` (`story_events`): a step without
+/// a flag that waited for it is taken, whoever raised the signal. The
+/// drive's own raise marks it too; a talk, a gate, a door or a screen's
+/// row the drive played raises it from the game's side, and without this
+/// the room came back to the same step for ever (tt27's first recap,
+/// step 193, was asked for seventy times).
+pub fn answered(signal: i32) {
+    if !enabled() {
+        return;
+    }
+    let waiting = *WAITING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((index, want)) = waiting
+        && want == signal
+    {
+        let mut taken = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
+        if !taken.contains(&index) {
+            taken.push(index);
+        }
+    }
+}
+
 /// Sora is in the room of a step that is raised there: the unattended
 /// stick stays centred, so its wandering does not walk him out through
 /// another exit before the step is reached (`hold`).
@@ -509,6 +534,10 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
     open_chests(game, area, &walk.hops[..index], tick);
     {
         let hop = &walk.hops[index];
+        *WAITING.lock().unwrap_or_else(|e| e.into_inner()) = match hop.reach {
+            Reach::Raised(signal, _) if hop.flag.is_none_or(|f| f < 0) => Some((index, signal)),
+            _ => None,
+        };
         HOLD.store(
             (hop.world, hop.area) == (area.current.world, area.current.area)
                 && matches!(hop.reach, Reach::Raised(..)),
@@ -668,7 +697,10 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
             } else if !drive.raised {
                 drive.raised = true;
                 if hop.flag.is_none_or(|f| f < 0) {
-                    TAKEN.lock().unwrap_or_else(|e| e.into_inner()).push(index);
+                    let mut taken = TAKEN.lock().unwrap_or_else(|e| e.into_inner());
+                    if !taken.contains(&index) {
+                        taken.push(index);
+                    }
                 }
                 game.world_signals
                     .mission_signals
