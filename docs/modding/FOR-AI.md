@@ -108,7 +108,7 @@ you publish one.
 The SDK, a template and three working examples are in [`modding/`](../../modding/):
 `modding/sdk` (the `kh2mod` Rust crate), `modding/template/code-mod`,
 `modding/examples/hud-counter`, `modding/examples/stamina` and
-`modding/examples/api-tour` (a check of the game: it calls every 1.13, 1.14 and 1.15 function and says
+`modding/examples/api-tour` (a check of the game: it calls every 1.13 to 1.16 function and says
 what each gave; see [testing.md](testing.md#the-api-tour)).
 
 #### Using an AI assistant
@@ -439,8 +439,8 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | Colours | `u32` `0xRRGGBBAA`, straight alpha, gamma space (as authored). |
 | Time | Ticks, 60 a second. No wall clock. |
 | Sound | 48,000 Hz out. Streams are stereo interleaved `f32` −1..1. |
-| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
-| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`). |
+| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
+| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. |
 | HUD list | Replaced by each tick's draws: draw every tick. |
 
 ### What the mod exports
@@ -539,6 +539,11 @@ version 1, so list the group the function is in:
 | `enemy_attack_sphere` (1.15) | `attack`, where `attack_sphere` is | `enemies` or `spawn` |
 | `save_data_size`, `save_data_read`, `save_data_write` (1.15) | `cache` (the mod's own bytes, kept for it) | `save`, which is the game's progress |
 | `cutscene_play`, `cutscene_play_made` (1.15) | `session` (they take the game from the room, as `travel` does) | `world` |
+| `player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command_count`, `deck_command_get`, `deck_command`, `reaction_take` (1.16) | `control` (they move Sora, as `control_lock` holds him) | `player`, which only reads |
+| `player_tune`, `ability_grant`, `field_speed` (1.16) | `control` (how Sora and the field move, while the mod holds it; the save is not touched) | `save` |
+| `deck_rows`, `deck_attack` (1.16) | `control`, where `deck_party` is | `hud` |
+| `damage_scale`, `player_invulnerable`, `enemy_invulnerable` (1.16) | `attack` (what a hit does) | `enemies` or `spawn` |
+| `equip` (1.16) | `save` (a later save keeps it) | `control` |
 | `texture_load`, `texture_asset` (1.13) | `hud`, where `texture_create` is | |
 | `sound_asset` (1.13) | `sound`, where `sound_load` is | |
 
@@ -681,6 +686,7 @@ field makes them, so they come with field ticks (and kind 12 on the title).
 | 29 | a save was loaded (1.15) | the slot | — |
 | 30 | a new game was started on the title (1.15) | — | — |
 | 31 | a cutscene that takes the room away began, ended or was refused (1.15) | 1 began, 0 ended, 2 refused (to the asking mod alone) | the number `cutscene_play` or `cutscene_play_made` gave the mod that asked for it; 0 for every other mod and for a scene the game started itself. For one of the game's own scenes c = its event's name (up to four ASCII bytes, the first in the lowest byte), x = its world, y = its area; c = 0 for a mod's made scene |
+| 32 | the player decided one of the mod's own rows in the command menu (1.16; to that mod alone) | the list: 0 the Attack row (`deck_attack`), 1 Magic, 2 Items (`deck_rows`) | the row's place among the rows that mod gave, from 0 (0 for Attack) |
 
 The menus of a kind-25 event: 0 none, 1 the camp menu, 2 the save and load screen, 3 a
 shop, 4 Jiminy's Journal, 5 one of the worlds' own screens (a reaction command or a talk
@@ -694,7 +700,8 @@ Kinds 26 to 28 and a kind-31 refusal go to one mod, the one whose window, line, 
 ask it was; kinds 29 and 30 and a cutscene's start and end go to every mod. Kinds 29 and
 30 are told on the title, as the load or New Game is chosen (before the first room
 starts), and kind 31 as the room is left and in the first tick of the room that follows:
-a mod hears them in whichever of its ticks comes next, on any screen. SDK (1.15):
+a mod hears them in whichever of its ticks comes next, on any screen. Kind 32 (1.16)
+goes to the mod whose row it was: SDK `Event::DeckListRow { list, row }`. SDK (1.15):
 `Event::TalkClosed { window, answer }` with `events::Answer::{Row(n), Read, Dropped}`,
 `InfoClosed { line, replaced }`, `PromptTaken { key }`, `SaveLoaded`, `NewGame`,
 `Cutscene { state, ask, scene }` with `events::SceneState::{Began, Ended, Refused}` and
@@ -1032,6 +1039,126 @@ Takes the prompt away. 0, or `-2` when the mod has no prompt of that key.
 SDK: `prompt::set(key, label, centre, radius) -> Result<(), Error>`,
 `prompt::set_tall(key, label, centre, radius, height)`, `prompt::clear(key) -> bool`;
 `Event::PromptTaken { key }`.
+
+#### Sora's commands from code — 1.16
+
+A mod can have Sora take the game's own commands: an attack, a spell, an item, a Drive
+form, a summon, a party limit, the reaction command on offer. Each is an **ask for this
+tick**. The field takes it where the player's own press would be taken, and the game's
+own checks then decide: a spell needs its MP and a moment Sora can cast in, an item its
+slot and the ground, a Drive its gauge and the party, and a Drive form that greys Magic
+or Items refuses those from a mod too. **A return of 0 means the ask was taken, not that
+Sora did it.** What he did comes as the game's own events (19 a spell cast, 20 an item
+used, 16 the Drive form, 22 a reaction command used) and in `player_action`; an ask the
+game leaves is gone, so ask again on a later tick, as a player presses again.
+
+All of them return `-2` while Sora takes no command: a menu, a load, a talk or an event
+holds the field, he is down, or the room is another player's. `control_lock` and a block
+of the commands (`control_block` bit 16) hold a mod's asks as they hold the player's.
+When the player's own command and a mod's come on one tick, the player's goes first.
+
+#### `player_attack(record) -> i32` — 1.16
+Sora starts attack `record` of his set: the number `player_action_detail` gives while he
+swings one (`Attack(n)`, `AirAttack(n)`; they change with his Keyblade's set and his
+Drive form). It starts **at once**, as the game's scripts start one, with its hop toward
+the target, when he could take a command (not out of a hurt motion or in the middle of
+another swing's locked frames), and it does not count the combo on. A number his set has
+not got does nothing. 0; `-1` a negative number; `-2`.
+
+#### `player_cast(magic, target) -> i32` — 1.16
+Sora casts `magic` (0 Fire, 1 Blizzard, 2 Thunder, 3 Cure, 4 Magnet, 5 Reflect) at the
+level he has it. `target` is for Cure: 0 Sora, 1 the first party member in the field, 2
+the second, 3 the third (a member who is down or away leaves the cast out); other spells
+take the lock-on as always. 0; `-1` another magic or target; `-2`; `-4` the spell is not
+learnt.
+
+#### `player_use_item(item) -> i32` — 1.16
+Sora uses `item` (the game's item number) from the first of his battle item slots that
+holds it, on himself. 0; `-1` not a number of an item; `-2`; `-4` none of his slots
+holds it (`equipment(3, ..)` lists them).
+
+#### `drive_change(form) -> i32` — 1.16
+Sora changes into Drive form `form` (1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final) as
+the Drive list's row does, or with 0 reverts. The game refuses what its list would show
+dimmed (no gauge, no party member to give, a form not owned, a battle that bars it).
+Antiform is the game's own chance, never asked for. 0; `-1` another number; `-2`.
+
+#### `deck_command_count() -> i32`, `deck_command_get(index, out) -> i32`, `deck_command(command) -> i32` — 1.16
+The second deck's commands as the game lists them now: the summons the save has charms
+for, the party limits the party, the world and Sora's abilities allow, and Dismiss while
+a summon is out (then no summon is listed). `deck_command_get` writes 4 × `i32` for
+entry `index`: the game's command number, its kind (1 a summon, 2 a party limit, 3
+Dismiss), 1 when the list would let the player decide it now and 0 when it shows dimmed,
+and a summon's cost in Drive bars; it returns 1, or 0 past the end. `deck_command` has
+Sora decide one: the summon is called, the limit starts, the summon is dismissed. 0;
+`-1` not a command number; `-2` listed but dimmed, or Sora takes no command; `-4` not
+listed now. A room with no second deck lists nothing.
+
+#### `reaction_take() -> i32` — 1.16
+Takes the reaction command the game offers now, as a press of Triangle does: an enemy's,
+a person's Talk, a chest, a mod's own prompt (`prompt_set`). Returns the command's
+number (≥ 0) when one is on offer and can be taken, `-2` with none, with a dimmed one,
+or while the field does not run. Event 22 (or 28 for a mod's prompt) says it was used.
+
+SDK: `act::attack(record)`, `act::cast(Magic::Fire)`, `act::cast_on(Magic::Cure, target)`,
+`act::use_item(item)`, `act::drive(form)`, `act::revert()`, `act::deck_commands() ->
+Vec<DeckCommand>` (`command`, `kind: DeckKind::{Summon, PartyLimit, Dismiss}`, `usable`,
+`cost`), `act::deck_command(command)`, `act::reaction() -> Option<u16>`; all the others
+`-> Result<(), Error>`.
+
+#### `player_tune(what, percent) -> i32` — 1.16
+Holds one of Sora's movement numbers at `percent` of the game's own, 10 to 500: `what` 0
+his walking and running speed, 1 the height of his jump (High Jump's levels too), 2 his
+fastest fall. **It holds until the mod changes it or stops** (100 lets it go), it is
+never written to the save, and several mods' percents multiply. It changes this game's
+own Sora only. Gravity itself is not changed: it is one number shared by Sora, the
+party, the enemies and the prize orbs. 0; `-1` another `what` or a percent out of range.
+
+#### `ability_grant(ability, on) -> i32` — 1.16
+Sora has `ability` (its item number: `item_find("High Jump LV1")`) while the mod holds
+it, as if it were equipped in a slot at no AP: the game adds it when it builds his
+abilities (after a camp menu closes, a Drive change, an equipment change), so a growth
+ability's level, a combo's extra swing or a support ability's rate count as the game's
+own would. His ability slots, his AP and the save are not touched, and the ability is
+gone when the mod lets go (`on` 0) or stops. An ability held twice by two mods counts
+once. 0; `-1` not an ability number (1..32767); `-2` letting go of one the mod does not
+hold; `-3` past 32 held. A number that is not an ability of the game's table is held
+and adds nothing.
+
+#### `field_speed(percent, ticks) -> i32` — 1.16
+The field runs at `percent` of its speed for `ticks` ticks of real time: **10 to 100**
+is slow motion (at most 600 ticks), **0** stops it (a hit stop, at most 60 ticks). Sora,
+the party, the enemies, the effects and the room's clocks slow together, because the
+field takes fewer of the game's ticks; the HUD, the menus, the mods' own ticks and sound
+go on, and `tick_count` slows with the field. While it lasts `field_state` still says
+the field runs. A new call replaces the mod's own last one; of several mods' the slowest
+holds; under a mission's own slow motion the two multiply. 0; `-1` a percent of 1 to 9
+or over 100, or ticks out of range; `-2` while the field does not run, or in a duel
+(`duel_speed` is the duel's own).
+
+SDK: `act::tune(Tune::Speed | Tune::Jump | Tune::Fall, percent)`,
+`act::grant_ability(ability)`, `act::drop_ability(ability) -> bool`,
+`act::slow_motion(percent, ticks)`, `act::hit_stop(ticks)`.
+
+#### `deck_rows(list, rows_ptr, len) -> i32`, `deck_attack(label_ptr, len) -> i32` — 1.16
+The mod's own rows in the first deck. `deck_rows` puts up to 4 rows (one a line, each up
+to 40 bytes) **after the game's own rows** of the Magic list (`list` 1) or the Items list
+(`list` 2); no rows takes them away. They show in the game's list art the next time the
+list opens (a long list scrolls), a list with only a mod's rows still opens, and the
+game's own rows keep their places and colours. `deck_attack` puts the mod's label **in
+the Attack row's place** (an empty label gives Attack back): while it holds, a press on
+that row does not make Sora attack.
+
+Deciding one of the rows gives the mod event 32 (a = the list, b = the row among the
+mod's own) and nothing else: what the row does is the mod's to carry out (`player_cast`,
+`attack_sphere`, a talk window). Both hold until changed. Limit Form's Limit list (in
+Magic's place), a ride's or a limit's rows in Attack's place and the L1 shortcuts are the
+game's own and carry no mod rows. Text the game's font has no letter for shows as a
+space. 0; `-1` another list, an empty row, or a label with a line feed; `-3` more than
+4 rows or a row over 40 bytes.
+
+SDK: `deck::magic_rows(&["Row"])`, `deck::item_rows(&[..])`, `deck::attack_label(Some("Label")
+| None)`; `Event::DeckListRow { list: deck::List::{Attack, Magic, Items}, row }`.
 
 #### `player_set_hp(hp: i32)`, `player_set_mp(mp: i32)`
 Sets HP / MP this tick, before Sora moves (kept to 0..max). At 0 HP the game's own
@@ -1799,6 +1926,40 @@ volumes this tick.
 SDK: `attack::enemy_sphere(key, atkp, centre, radius, power)`, `attack::enemy_cylinder(key,
 atkp, centre, radius, height, power)`, `attack::ENEMY_DEFAULT` (0).
 
+#### `damage_scale(side, percent) -> i32` — 1.16
+Every hit on one side does `percent` of its damage, 0 to 1000: `side` 0 what **Sora**
+takes, 1 what the **party members** take, 2 what the **enemies** take (from Sora, the
+party and the mods' own volumes alike). The game works the hit out as always (strength,
+defence, the attack's row, the difficulty, the debug menu's own rates) and the percent
+is applied last, rounded down: at 0 the hit still lands, with its reaction, spark and
+events, and takes no HP. **It holds until the mod changes it or stops** (100 lets it
+go); several mods' percents multiply. The numbers a hit's events carry are after the
+percent. Not scaled: damage a mod sets itself (`enemy_set_hp`, `player_set_hp`), the
+duel's own hits (`duel_hits`), and the bare test arena's own Soldier, which does not
+use the battle's tables. 0; `-1` another side or percent.
+
+#### `player_invulnerable(ticks) -> i32` — 1.16
+No hit reaches Sora for `ticks` field ticks, 1 to 600: attacks pass through him as in
+the game's own moments after a knock-down (no damage, no reaction, no guard). A longer
+time already running, the game's or another mod's, is kept. 0; `-1` out of range; `-2`
+while the field does not run or with no Sora.
+
+#### `enemy_invulnerable(id, ticks) -> i32` — 1.16
+No attack volume reaches enemy `id` (as `enemy_get` gives it) for `ticks` field ticks, 1
+to 600: Sora's Keyblade, magic, the party's attacks and the mods' own volumes pass
+through it. Asked again, the longer time holds. Its own attacks go on. 0; `-1` out of
+range; `-2` while the field does not run; `-3` past 16 asks a tick; `-4` no such enemy.
+The bare test arena's own Shadow (no battle tables) is not covered.
+
+SDK: `attack::damage_scale(Side::Sora | Side::Party | Side::Enemies, percent)`,
+`attack::player_invulnerable(ticks)`, `attack::enemy_invulnerable(id, ticks)`.
+
+To **change or cancel one hit**: there is no call that stops a single hit in flight
+(see Not in v1); a mod sets the rate before the hit can land (0 for a time in which
+nothing harms, another percent for a shield or a curse) or keeps one fighter from harm
+for the ticks it chooses, and puts HP back with `player_set_hp` on the hit's event when
+it wants to undo one after the fact.
+
 ---
 
 ### Models (`models`) — 1.1
@@ -2479,6 +2640,7 @@ off the field), applied after the mod's tick in the order asked, and written to 
 | `magic_level_set(magic, level) -> i32` | 1.14. Sets it (0 to 3; 0 takes the spell away), as the debug menu's Magic page does: the Magic menu, the shortcuts and the cast follow at once. 0, `-1` out of range, `-2` off the field, `-3` past the group's 256 changes a tick |
 | `form_state(form, out) -> i32` | 1.14. A Drive form's own level: 3 × `i32` at `out`, its level (1 up), its EXP as the game keeps it, and 1 when Sora has the form, 0 when not. `form` 1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final, 6 Antiform (the game gives it no levels: it reads level 1). Returns 1, `-1` another form, `-2` off the field. Read only |
 | `summon_state(out) -> i32` | 1.14. The summons' level, which they share (1 up), and its EXP: 2 × `i32`. Returns 1, `-2` off the field. Read only |
+| `equip(kind, slot, item) -> i32` | 1.16. Sora wears `item` there, as the camp's Equip does it: `kind` 0 his Keyblade (`slot` 0), 1 an armor slot, 2 an accessory slot (slots from 0, as `equipment` lists them). The item comes **out of the stock** and the one worn goes back to it; his abilities and stats follow at once and a Keyblade changes in his hand. `item` 0 empties an armor or accessory slot. 0 (also when he wears it already); `-1` no such slot, an item of another kind (a Keyblade is kind 2, armor 14, an accessory 15: `item_kind`), or no Keyblade; `-2` off the field or before the item names are read; `-4` an item the game has not got, or none in the stock |
 | `story_flag(flag) -> i32` | 1 set, 0 not, `-2` without an area |
 | `story_flag_set(flag, on) -> i32` | sets a story flag (its script runs, as when the game sets it) or clears it (nothing runs) |
 
@@ -2493,7 +2655,8 @@ n)`, `save::ability_slots()`, `save::set_ability_slot(i, v)`, `save::EQUIPPED`,
 `save::stats() -> Option<Stats>`, `save::equipment(Worn::Armor) -> Option<Vec<u16>>`, and
 from 1.14 `save::magic_level(Magic::Fire) -> Option<u8>`, `save::set_magic_level(magic,
 level)`, `save::form(form) -> Option<FormState>` (`level`, `exp`, `owned`),
-`save::summon_level() -> Option<(u8, i32)>`.
+`save::summon_level() -> Option<(u8, i32)>`, and from 1.16 `save::equip(Slot::Keyblade |
+Slot::Armor(n) | Slot::Accessory(n), item)`.
 
 A Drive form's level and the summons' level can be read but not set: a level carries what
 the game gave with it (a form's movement ability and its growth, the gauge's length), and
@@ -2523,6 +2686,14 @@ two ask for the same thing:
 | `enemy_attack_sphere` (1.15) | Each mod's own, all are carried out; a key is the mod's own, so two mods' volumes are two attacks |
 | The save's own data (`save_data_*`, 1.15) | Each mod's own block; no mod reads another's |
 | `cutscene_play`, `cutscene_play_made` (1.15) | One scene at a time: the **first** mod in the order that asks in a tick has it, the others' asks are refused (event 31, a = 2). Every mod hears the start and the end |
+| Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, 1.16) | One of each kind a tick: the **last** mod in the order that asked has it; different kinds from different mods all go to the game, which takes what Sora can do. `reaction_take` from any mod takes the one offer |
+| `damage_scale`, `player_tune` (1.16) | They **multiply**: two mods at 50 % leave 25 % |
+| `ability_grant` (1.16) | They add up: Sora has every ability any mod holds, each once |
+| `player_invulnerable`, `enemy_invulnerable` (1.16) | The longest time asked holds |
+| `field_speed` (1.16) | The **slowest** speed any mod holds; each mod's own time runs out on its own |
+| `deck_rows` (1.16) | Every mod's rows show, in the mods' order, after the game's own; each mod hears only its own row |
+| `deck_attack` (1.16) | The **first** mod in the order that asks has the row |
+| `equip` (1.16) | All are carried out, in the mods' order: two mods that fill one slot leave the later mod's item there (the earlier one's goes back to the stock) |
 | `session`: `travel`, `travel_world_map`, `title_continue`, `debug_menu_allow` | One state for all mods; the last call wins. The debug menu's lock is cleared when the mod that last set it stops |
 | `players` and its duels: the slots (`other_show`, `other_ship`, `other_pose`), `enemies_show`, `players_seat`, `duel_set`, `duel_speed`, `duel_take`, `duel_refill`, `duel_effect` | One state for all mods; the last call wins, and every mod reads the same (`other_at`, `duel_hits`, `duel_tally`). It is cleared when the mod that last changed it stops, or when no running mod with the `players` permission is left |
 
@@ -2589,6 +2760,13 @@ Counts, each for one mod unless said:
 | `enemy_attack_sphere` (1.15) | 16 volumes a tick (a size over 5000 units, a power over 999: `-1`) | `-3` |
 | The save's own data (1.15) | 65,536 bytes a mod | `save_data_write` returns `-3` |
 | Cutscenes (1.15) | one ask a tick | `-3` |
+| Sora's commands (1.16) | one of each kind a tick | a second call of a kind replaces the first |
+| `damage_scale` (1.16) | 0 to 1000 percent | `-1` |
+| `player_tune` (1.16) | 10 to 500 percent | `-1` |
+| `ability_grant` (1.16) | 32 abilities held a mod | `-3` |
+| `player_invulnerable`, `enemy_invulnerable` (1.16) | 600 ticks a call; 16 enemies a tick | `-1`; `-3` |
+| `field_speed` (1.16) | 600 ticks of slow motion (10 to 100 percent), 60 ticks of a stop | `-1` |
+| `deck_rows`, `deck_attack` (1.16) | 4 rows a list a mod, 40 bytes a row or label | `-3` |
 | One of the mod's own files (`assets/`, 1.13) | 64 MiB, and no more than the mod's memory limit; a path of 260 bytes | `asset_read` returns `-3`; `-1` |
 | A picture file (`texture_load`, `texture_asset`, 1.13) | 16 MiB and 2048 a side | `-3` (`-1` from `texture_load` for a `len` over 16 MiB) |
 | One cache or needs call | 64 MiB | `-1` |
@@ -2648,6 +2826,27 @@ version (the marks on this page say what has come so far):
 - **More of the cutscenes (1.15).** A scene is played whole on the cutscene screen and the
   room comes back after it: a mod cannot run one over the live room, step it, or change
   it as it plays, and nothing of a mod is drawn over it.
+- **More of Sora's commands (1.16).** A mod asks and the game decides: there is no call
+  that forces a spell with no MP, a Drive with no gauge or a command in the middle of
+  another, and no call that says in the same tick whether the ask was carried out (the
+  game's events say it, some ticks later). A limit of Limit Form, a summon's own
+  commands and a party member's commands are not asked from code. `player_attack` starts
+  one swing; it does not walk a combo on by itself.
+- **One hit changed or cancelled as it lands (1.16).** The game works a hit out and
+  lands it in one step, in several places for the several kinds of fighters, and a mod's
+  tick is not run in the middle of it. A mod sets the rates and the times ahead instead
+  (`damage_scale`, `player_invulnerable`, `enemy_invulnerable`). Also not in: a rate for
+  one enemy alone, a change of a hit's reaction or element, and a hit a mod turns into a
+  miss after reading it.
+- **Gravity, and more of the movement (1.16).** `player_tune` has speed, jump height and
+  the fastest fall. Gravity is one constant inside the closed-form jump arcs the rewrite
+  takes from the game and is shared by every fighter and orb: changing it for Sora alone
+  would take a second arc and is left out rather than faked. Glide's, Aerial Dodge's and
+  the dodge roll's own speeds are the game's.
+- **More of the command menu (1.16).** A mod's rows are plain rows with no MP cost, no
+  stock count and no dimmed state; they are not put on the L1 shortcuts; the rows of
+  Drive, of the second deck's Summon and Limit lists and of Limit Form's list are the
+  game's own (the Party row is `deck_party`).
 - **Off the field.** Models, meshes and control work in the field only, and nothing of a
   mod is drawn or played in cutscenes, the ending, the Gummi Ship and the launcher (the
   title screen and the world map draw a mod's HUD and play its sound).
@@ -3454,6 +3653,87 @@ if self.sprung {
 The game lands it as an enemy's hit: Sora can guard it, his reaction is the row's, and
 `Event::Hit { target: Who::Sora, attacker: Who::Mod, .. }` says it landed.
 
+### A spell of the mod's own in the Magic list (`control`, `attack`, `"api": "1.16"`)
+
+```rust
+use kh2mod::{act, attack, deck};
+
+// once the field runs (rows hold until changed)
+deck::magic_rows(&["Quake"])?;
+
+// in tick
+for e in events::all() {
+    if let Event::DeckListRow { list: deck::List::Magic, row: 0 } = e {
+        // The player decided the row: the mod carries it out. A short stop, then
+        // a ring around Sora that strikes for a third of a second.
+        act::hit_stop(8)?;
+        self.quake = 20;
+    }
+}
+if self.quake > 0 && let Some(p) = player::get() {
+    self.quake -= 1;
+    attack::cylinder(7, attack::DEFAULT, p.position, 350., 120.)?;
+}
+```
+
+A mod's row costs no MP by itself: take it with `player::set_mp` if the spell should.
+
+### Have Sora act (`control`, `"api": "1.16"`)
+
+```rust
+use kh2mod::act::{self, Magic};
+
+// An ask lasts one tick and the game decides: keep asking until the event comes.
+if self.heal_wanted {
+    match act::cast_on(Magic::Cure, 0) {
+        Ok(()) => {}                           // asked; Event::MagicCast says it happened
+        Err(Error::Missing) => self.heal_wanted = false, // Cure is not learnt
+        Err(_) => {}                           // a menu, a talk: try again later
+    }
+}
+for e in events::all() {
+    if let Event::MagicCast { magic: 3, .. } = e {
+        self.heal_wanted = false;
+    }
+}
+
+// A summon or a party limit the game lists as usable now.
+if let Some(c) = act::deck_commands().into_iter().find(|c| c.usable) {
+    act::deck_command(c.command)?;
+}
+```
+
+### A power-up for ten seconds (`control`, `attack`, `"api": "1.16"`)
+
+```rust
+use kh2mod::{act, act::Tune, attack, attack::Side, names};
+
+// on pickup
+self.power = 600;
+act::tune(Tune::Speed, 150)?;                 // half again as fast
+attack::damage_scale(Side::Sora, 50)?;        // hits on him do half
+attack::damage_scale(Side::Enemies, 200)?;    // his do double
+if let Some(glide) = names::find("Glide LV1") {
+    act::grant_ability(glide)?;               // held, never written to the save
+    self.glide = Some(glide);
+}
+
+// in tick, while the field runs
+if self.power > 0 {
+    self.power -= 1;
+    if self.power == 0 {
+        act::tune(Tune::Speed, 100)?;
+        attack::damage_scale(Side::Sora, 100)?;
+        attack::damage_scale(Side::Enemies, 100)?;
+        if let Some(glide) = self.glide.take() {
+            act::drop_ability(glide);
+        }
+    }
+}
+```
+
+All of it ends by itself when the mod is turned off; none of it reaches a save.
+
 ### Who stands beside Sora (`party`)
 
 Needs `"api": "1.4"` or later. With `party::manage(true)` the game stops changing the
@@ -3882,7 +4162,7 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ### The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13, 1.14 and 1.15, listens for every event that came
+every function that came with host API 1.13 to 1.16, listens for every event that came
 with them, and reads a picture, two sounds, a text, a model and a font from its own
 `assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
@@ -3935,8 +4215,23 @@ page) to an event number of the room you stand in and it plays that scene once, 
 seconds in: the room comes back after it, and the log has the scene's start and end.
 Loading a save and starting a new game with the mod on give events 29 and 30.
 
+The 1.16 checks run from second nine to second thirty and take Sora over for moments, so
+leave the pad alone for them. The tour puts a row "API tour" at the end of the Magic and
+Items lists and its label on the Attack row for five seconds (decide any of them: event
+32), brings a practice dummy and keeps the tour's own volume from harming it for two
+seconds, sets the damage Sora takes to 0 % and strikes him, tunes his speed, holds High
+Jump on him and lets go, wears an accessory it adds to the stock and puts everything back,
+keeps hits off Sora for two seconds, has him cast Fire, swing the attack he last swung,
+use a Potion from his item slots and take the tour's own prompt, slows the field to half
+for a second, stops it for two thirds of a second, and last lends the Drive gauge three
+bars and changes him into Valor Form and back. It needs a room with enemies about for
+the swing (the attack line stays "seen" until Sora has swung once himself), Fire learnt
+and a Potion in his slots; lines the room cannot serve say why. The tour asks for 50 ms a
+tick in its mod.json (`"limits"`), since it does a whole session's checks in one tick
+here and there.
+
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13, 1.14 and 1.15 functions and of `assets/`.
+1.13 to 1.16 functions and of `assets/`.
 
 ### Scripted runs (for the game's own developers)
 
@@ -4384,7 +4679,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/`, `assets/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.15** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.16** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -4520,7 +4815,15 @@ places of the mod's (`prompt_set`, `prompt_clear`), volumes that strike Sora and
 as an enemy's do (`enemy_attack_sphere`), bytes of the mod's own kept with the save
 (`save_data_size`, `save_data_read`, `save_data_write`), cutscenes played from code
 (`cutscene_play`, `cutscene_play_made`), and events 26 to 31 (a talk window closed, a
-line gone, a prompt taken, a save loaded, a new game, a cutscene begun or ended)). A mod says the version it was
+line gone, a prompt taken, a save loaded, a new game, a cutscene begun or ended); 1.16
+added Sora's own commands asked from code (`player_attack`, `player_cast`,
+`player_use_item`, `drive_change`, `deck_command_count`, `deck_command_get`,
+`deck_command`, `reaction_take`), what he wears (`equip`), rates and times for hits
+(`damage_scale`, `player_invulnerable`, `enemy_invulnerable`), his movement and abilities
+held for a time without the save (`player_tune`, `ability_grant`), slow motion and hit
+stops in the field (`field_speed`), a mod's rows in the command menu's Magic and Items
+lists and its label on the Attack row (`deck_rows`, `deck_attack`), and event 32 (one of
+those rows decided)). A mod says the version it was
 made for in `mod.json`:
 
 ```json
@@ -4532,7 +4835,7 @@ made for in `mod.json`:
 [API reference](api-reference.md) marks each function, event and `mod.json` key added
 after 1.0 with its version, and `kh2mod::API` is the newest the SDK knows. `1` is right
 only for a mod that uses nothing newer than 1.0 (the template and the `hud-counter` and `stamina`
-examples are such mods; `api-tour` says `"1.15"`). Naming too low a version does not stop a mod on this game, since the game runs
+examples are such mods; `api-tour` says `"1.16"`). Naming too low a version does not stop a mod on this game, since the game runs
 any mod whose functions it has, but:
 
 - `mod_compat_check` (below) warns, naming each function newer than the `"api"` written;
@@ -4557,7 +4860,7 @@ not run, and the Mods screen says why:
 
 - a function it uses that the game lacks (below).
 - made for a newer major version: *"This mod needs a newer Kingdom Hearts II
-  Re:Written: it was made for host API 2.0, and this build has 1.15. Update the game."*
+  Re:Written: it was made for host API 2.0, and this build has 1.16. Update the game."*
   (the last number is the game's own)
 - made for an older major version: the mod must be rebuilt with the newer SDK.
 
@@ -4567,7 +4870,7 @@ warning, as other unknown keys are.
 Before a module is started, every import is checked:
 
 - a function the game does not have is named: *"It uses the host function
-  "some_new_function" (and 2 more: ...), which this game's host API 1.15 does not have.
+  "some_new_function" (and 2 more: ...), which this game's host API 1.16 does not have.
   The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the
   name is misspelt."* This is never a WebAssembly link error.
 - a function imported with other arguments or results than the game's is named, with both
@@ -5185,9 +5488,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 15;
+pub const API_MINOR: u32 = 16;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.15";
+pub const API: &str = "1.16";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -5539,6 +5842,14 @@ pub mod events {
             ask: Option<u32>,
             scene: Option<GameScene>,
         },
+        /// The player decided one of this mod's own rows in the command
+        /// menu ([`crate::deck::magic_rows`], [`crate::deck::item_rows`],
+        /// [`crate::deck::attack_label`]; host API 1.16): the list and the
+        /// row's place among the rows this mod gave (0 for Attack).
+        DeckListRow {
+            list: crate::deck::List,
+            row: usize,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -5741,6 +6052,14 @@ pub mod events {
                     area: f(20) as u8,
                     event: c.to_le_bytes(),
                 }),
+            },
+            32 => Event::DeckListRow {
+                list: match a {
+                    1 => crate::deck::List::Magic,
+                    2 => crate::deck::List::Items,
+                    _ => crate::deck::List::Attack,
+                },
+                row: bb.max(0) as usize,
             },
             _ => Event::Other {
                 kind,
@@ -6351,6 +6670,238 @@ pub mod deck {
     pub fn restore_party() {
         // SAFETY: length 0 reads nothing.
         unsafe { crate::sys::deck_party(std::ptr::null(), 0, std::ptr::null(), 0) };
+    }
+
+    /// A place of the first deck a mod can put its own rows in (host API
+    /// 1.16).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum List {
+        /// The Attack row itself ([`attack_label`]).
+        Attack = 0,
+        Magic = 1,
+        Items = 2,
+    }
+
+    /// The most rows a mod adds to one list, and the most bytes of a row.
+    pub const LIST_ROWS: usize = 4;
+    pub const LIST_TEXT: usize = 40;
+
+    fn list_rows(list: List, rows: &[&str]) -> Result<(), Error> {
+        let joined = rows.join("\n");
+        // SAFETY: a live slice of the length given.
+        let r = unsafe { crate::sys::deck_rows(list as i32, joined.as_ptr(), joined.len() as i32) };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The mod's own rows at the end of the Magic list (host API 1.16; at
+    /// most [`LIST_ROWS`], none takes them away). They hold until changed,
+    /// show the next time the list opens, and a list with only a mod's
+    /// rows still opens. The row the player decides comes as
+    /// [`crate::events::Event::DeckListRow`]; the game does nothing else
+    /// with it. Limit Form's Limit list, which takes Magic's place, has
+    /// none.
+    pub fn magic_rows(rows: &[&str]) -> Result<(), Error> {
+        list_rows(List::Magic, rows)
+    }
+
+    /// [`magic_rows`] for the Items list.
+    pub fn item_rows(rows: &[&str]) -> Result<(), Error> {
+        list_rows(List::Items, rows)
+    }
+
+    /// The mod's own command in the Attack row's place (host API 1.16):
+    /// `label` shows there and the player's press on it comes as
+    /// [`crate::events::Event::DeckListRow`] with [`List::Attack`]; Sora
+    /// does not attack from the menu while it holds. `None`: the game's
+    /// Attack again. With several mods the first in the order has the row.
+    pub fn attack_label(label: Option<&str>) -> Result<(), Error> {
+        let label = label.unwrap_or("");
+        // SAFETY: a live slice of the length given.
+        let r = unsafe { crate::sys::deck_attack(label.as_ptr(), label.len() as i32) };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Sora's own commands started from code, and what a mod holds of his
+/// movement, his abilities and the field's speed (host API 1.16).
+/// Permission `control`.
+///
+/// A command asked here is taken on the same tick where the player's own
+/// would be, with the game's own checks: a spell needs its MP and a moment
+/// Sora can cast in, an item its slot, a Drive its gauge and so on. The
+/// call's `Ok` means the game took the ask, not that Sora did it: watch the
+/// game's events ([`crate::events::Event::MagicCast`],
+/// [`crate::events::Event::ItemUsed`], [`crate::events::Event::DriveForm`],
+/// [`crate::events::Event::ReactionUsed`]) or [`crate::player::action`].
+/// `Err(Unavailable)`: Sora takes no command now (a menu, a talk, an
+/// event, he is down). The player's own command of the same tick goes
+/// first.
+pub mod act {
+    use crate::Error;
+    pub use crate::save::Magic;
+
+    fn done(r: i32) -> Result<(), Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Sora starts attack `record` of his set (the number
+    /// [`crate::player::action`] carries while he swings one: `Attack(n)`,
+    /// `AirAttack(n)`), as the game's scripts start one: at once, with its
+    /// hop toward the target, when he could take a command. A number his
+    /// set has not got does nothing.
+    pub fn attack(record: u16) -> Result<(), Error> {
+        done(crate::sys::player_attack(i32::from(record)))
+    }
+
+    /// Sora casts `magic` at the level he has it. `Err(Missing)`: not
+    /// learnt.
+    pub fn cast(magic: Magic) -> Result<(), Error> {
+        done(crate::sys::player_cast(magic as i32, 0))
+    }
+
+    /// [`cast`] for Cure with its target: 0 Sora, 1 the first party member
+    /// in the field, 2 the second and so on (a member who is down or away
+    /// leaves the cast out).
+    pub fn cast_on(magic: Magic, target: u8) -> Result<(), Error> {
+        done(crate::sys::player_cast(magic as i32, i32::from(target)))
+    }
+
+    /// Sora uses item `item` from his battle slots (the first slot holding
+    /// it). `Err(Missing)`: none of his slots holds it.
+    pub fn use_item(item: u16) -> Result<(), Error> {
+        done(crate::sys::player_use_item(i32::from(item)))
+    }
+
+    /// Sora changes into Drive form `form` (1 Valor, 2 Wisdom, 3 Limit, 4
+    /// Master, 5 Final), as the Drive list's row does: the game refuses
+    /// what the list would show dimmed.
+    pub fn drive(form: u8) -> Result<(), Error> {
+        done(crate::sys::drive_change(i32::from(form)))
+    }
+
+    /// Sora reverts from his Drive form.
+    pub fn revert() -> Result<(), Error> {
+        done(crate::sys::drive_change(0))
+    }
+
+    /// What a [`DeckCommand`] is.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum DeckKind {
+        Summon,
+        PartyLimit,
+        /// Sends the summon that is out away.
+        Dismiss,
+    }
+
+    /// One command of the second deck's lists as the game shows it now.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct DeckCommand {
+        /// The game's command number ([`crate::names`] has no table for
+        /// these; the order is the list's own).
+        pub command: u16,
+        pub kind: DeckKind,
+        /// The list would let the player decide it now.
+        pub usable: bool,
+        /// Drive bars a summon costs (0 for the others).
+        pub cost: u8,
+    }
+
+    /// The summons and party limits the second deck lists now (those the
+    /// save, the party and the world allow), and Dismiss while a summon is
+    /// out.
+    pub fn deck_commands() -> Vec<DeckCommand> {
+        (0..crate::sys::deck_command_count())
+            .filter_map(|i| {
+                let mut v = [0i32; 4];
+                // SAFETY: four i32 are written.
+                (unsafe { crate::sys::deck_command_get(i, v.as_mut_ptr()) } == 1).then(|| {
+                    DeckCommand {
+                        command: v[0] as u16,
+                        kind: match v[1] {
+                            1 => DeckKind::Summon,
+                            2 => DeckKind::PartyLimit,
+                            _ => DeckKind::Dismiss,
+                        },
+                        usable: v[2] != 0,
+                        cost: v[3] as u8,
+                    }
+                })
+            })
+            .collect()
+    }
+
+    /// Sora decides one of [`deck_commands`]: a summon is called, a party
+    /// limit starts, the summon is dismissed. `Err(Missing)`: not listed
+    /// now; `Err(Unavailable)`: listed but dimmed.
+    pub fn deck_command(command: u16) -> Result<(), Error> {
+        done(crate::sys::deck_command(i32::from(command)))
+    }
+
+    /// Takes the reaction command the game offers now, as Triangle does,
+    /// and gives its command number; `None` with nothing to take.
+    pub fn reaction() -> Option<u16> {
+        let r = crate::sys::reaction_take();
+        (r >= 0).then_some(r as u16)
+    }
+
+    /// What [`tune`] changes.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Tune {
+        /// Walking and running.
+        Speed = 0,
+        /// The height of his jump (High Jump's too).
+        Jump = 1,
+        /// His fastest fall.
+        Fall = 2,
+    }
+
+    /// Holds one of Sora's movement numbers at `percent` of the game's own
+    /// (10 to 500; 100 lets it go). It holds until changed or the mod
+    /// stops, never reaches the save, and several mods' percents multiply.
+    /// Gravity itself is the game's own for everyone.
+    pub fn tune(what: Tune, percent: u16) -> Result<(), Error> {
+        done(crate::sys::player_tune(what as i32, i32::from(percent)))
+    }
+
+    /// Sora has ability `ability` (its item number, as
+    /// [`crate::names::find`] gives it) while the mod holds it, as if
+    /// it were equipped at no AP: his save and his ability slots are not
+    /// touched, and it is gone when the mod lets go or stops. At most 32.
+    pub fn grant_ability(ability: u16) -> Result<(), Error> {
+        done(crate::sys::ability_grant(i32::from(ability), 1))
+    }
+
+    /// Lets a granted ability go. False when the mod did not hold it.
+    pub fn drop_ability(ability: u16) -> bool {
+        crate::sys::ability_grant(i32::from(ability), 0) == 0
+    }
+
+    /// The field runs at `percent` of its speed (10 to 100) for `ticks`
+    /// ticks of real time (at most 600): Sora, the party, the enemies and
+    /// the room's clocks slow together; the HUD, the menus, sound and the
+    /// mods' own ticks do not. A new call replaces the mod's last one; of
+    /// several mods' the slowest holds. `Err(Unavailable)` in a duel
+    /// ([`crate::duel::speed`] is its own).
+    pub fn slow_motion(percent: u8, ticks: u16) -> Result<(), Error> {
+        done(crate::sys::field_speed(i32::from(percent), i32::from(ticks)))
+    }
+
+    /// The field stands still for `ticks` ticks (at most 60), as a hit
+    /// stop.
+    pub fn hit_stop(ticks: u16) -> Result<(), Error> {
+        done(crate::sys::field_speed(0, i32::from(ticks)))
     }
 }
 
@@ -8022,6 +8573,54 @@ pub mod attack {
             Ok(())
         }
     }
+
+    /// Whose damage [`damage_scale`] changes.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Side {
+        /// What Sora takes.
+        Sora = 0,
+        /// What the party members take.
+        Party = 1,
+        /// What the enemies take.
+        Enemies = 2,
+    }
+
+    /// Every hit on `side` does `percent` of its damage (0 to 1000; 100
+    /// lets it go) after the game has worked it out: 0 leaves the hit's
+    /// reaction and takes no HP. It holds until changed or the mod stops,
+    /// and several mods' percents multiply. Host API 1.16.
+    pub fn damage_scale(side: Side, percent: u16) -> Result<(), Error> {
+        let r = crate::sys::damage_scale(side as i32, i32::from(percent));
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// No hit reaches Sora for `ticks` field ticks (1 to 600), as after
+    /// the game's own knock-down: attacks pass through him. A longer time
+    /// already running is kept. Host API 1.16.
+    pub fn player_invulnerable(ticks: u16) -> Result<(), Error> {
+        let r = crate::sys::player_invulnerable(i32::from(ticks));
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// No attack volume reaches enemy `id` ([`crate::enemies`]) for
+    /// `ticks` field ticks (1 to 600). `Err(Missing)`: no such enemy. Host
+    /// API 1.16.
+    pub fn enemy_invulnerable(id: u32, ticks: u16) -> Result<(), Error> {
+        let r = crate::sys::enemy_invulnerable(id as i32, i32::from(ticks));
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// The game's own models, drawn in the field. Permission `models`.
@@ -8634,6 +9233,31 @@ pub mod save {
         } else {
             Ok(())
         }
+    }
+
+    /// A place of what Sora wears, for [`equip`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Slot {
+        Keyblade,
+        /// An armor slot, from 0.
+        Armor(u8),
+        /// An accessory slot, from 0.
+        Accessory(u8),
+    }
+
+    /// Sora wears `item` there (host API 1.16), as the camp's Equip does
+    /// it: the item comes out of the stock and the one worn goes back to
+    /// it; his abilities and stats follow, and a Keyblade changes in his
+    /// hand. `item` 0 empties an armor or accessory slot. `Err(Missing)`:
+    /// not in the stock; `Err(Argument)`: not an item of that kind, or no
+    /// such slot.
+    pub fn equip(place: Slot, item: u16) -> Result<(), Error> {
+        let (kind, slot) = match place {
+            Slot::Keyblade => (0, 0),
+            Slot::Armor(n) => (1, n),
+            Slot::Accessory(n) => (2, n),
+        };
+        done(crate::sys::equip(kind, i32::from(slot), i32::from(item)))
     }
 
     /// Munny; None in a room with no battle state.
@@ -9765,7 +10389,7 @@ pub mod prelude {
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, assets, attack, cache, camera, control, cutscene,
-        deck, duel, enemies, export_mod, hud, log, mesh, model, names, needs, net, party, player,
+        act, deck, duel, enemies, export_mod, hud, log, mesh, model, names, needs, net, party, player,
         players, prompt, save, save_data, session, settings, sound, spawn, talk, title, world,
     };
 }
@@ -10337,6 +10961,40 @@ unsafe extern "C" {
     pub fn cutscene_play(world: i32, area: i32, event: *const u8, len: i32) -> i32;
     /// 1.15
     pub fn cutscene_play_made(name: *const u8, len: i32) -> i32;
+    /// 1.16
+    pub safe fn player_attack(record: i32) -> i32;
+    /// 1.16
+    pub safe fn player_cast(magic: i32, target: i32) -> i32;
+    /// 1.16
+    pub safe fn player_use_item(item: i32) -> i32;
+    /// 1.16
+    pub safe fn drive_change(form: i32) -> i32;
+    /// 1.16
+    pub safe fn deck_command_count() -> i32;
+    /// 1.16
+    pub fn deck_command_get(index: i32, out: *mut i32) -> i32;
+    /// 1.16
+    pub safe fn deck_command(command: i32) -> i32;
+    /// 1.16
+    pub safe fn reaction_take() -> i32;
+    /// 1.16
+    pub safe fn equip(kind: i32, slot: i32, item: i32) -> i32;
+    /// 1.16
+    pub safe fn damage_scale(side: i32, percent: i32) -> i32;
+    /// 1.16
+    pub safe fn player_invulnerable(ticks: i32) -> i32;
+    /// 1.16
+    pub safe fn enemy_invulnerable(id: i32, ticks: i32) -> i32;
+    /// 1.16
+    pub safe fn player_tune(what: i32, percent: i32) -> i32;
+    /// 1.16
+    pub safe fn ability_grant(ability: i32, on: i32) -> i32;
+    /// 1.16
+    pub safe fn field_speed(percent: i32, ticks: i32) -> i32;
+    /// 1.16
+    pub fn deck_rows(list: i32, rows: *const u8, len: i32) -> i32;
+    /// 1.16
+    pub fn deck_attack(label: *const u8, len: i32) -> i32;
 }
 ```
 
@@ -10679,11 +11337,12 @@ export_mod!(Stamina);
   "name": "API Tour",
   "author": "KH2 Re:Written examples",
   "version": "1.0",
-  "description": "Calls every function host API 1.13, 1.14 and 1.15 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. F8 hides it.",
+  "description": "Calls every function host API 1.13 to 1.16 added and listens for every new event, and says on the HUD and in the log what each gave. A check of the game for mod makers; it changes an enemy's HP and place, brings one enemy in and takes it out, fills the Drive gauge, raises one spell a level and puts it back, takes one HP from a party member, drops two prize orbs, and for a few seconds plays its own music in place of the field's. It opens two talk windows, puts a line on the information bar, places a Triangle prompt beside Sora and strikes him once as an enemy would. With its setting Cutscene above 0 it plays that event of the room once. With 1.16 it strikes Sora twice more, holds his speed and an ability for two seconds, slows and stops the field for a moment, wears an accessory and takes it off, puts its own rows in the command menu for three seconds and has Sora cast Fire, use an item, swing an attack and change into Valor Form and back. F8 hides it.",
   "code": "mod.wasm",
-  "api": "1.15",
+  "api": "1.16",
   "license": "Apache-2.0",
   "source": "modding/examples/api-tour in the Kingdom Hearts II Re:Written repository",
+  "limits": { "tick_ms": 50 },
   "permissions": ["input", "player", "control", "hud", "sound", "enemies", "spawn", "save", "settings", "models", "party", "world", "players", "attack", "cache", "session"],
   "settings": [
     {
@@ -10702,7 +11361,7 @@ export_mod!(Stamina);
 ## Example api-tour: src/lib.rs
 
 ```rust
-//! API tour: calls every function host API 1.13, 1.14 and 1.15 added and
+//! API tour: calls every function host API 1.13 to 1.16 added and
 //! listens for every event that came with them, and says what each gave,
 //! one line a function, on the
 //! HUD and in the game's log (`tour: <function>: PASS | FAIL | SEEN | WAIT`).
@@ -10716,7 +11375,12 @@ export_mod!(Stamina);
 //! among the "Obtained" lines, places a Triangle prompt beside Sora and
 //! strikes him once as an enemy would; the bytes it keeps with the save
 //! are put back as they were. With its setting "Cutscene" above 0 it
-//! plays that event of the room once. F8 hides it.
+//! plays that event of the room once. With 1.16 it strikes Sora twice
+//! more (once at no damage, once while no hit reaches him), holds his
+//! speed and an ability for two seconds, slows and stops the field for a
+//! moment, wears an accessory and takes it off, puts its own rows in the
+//! command menu for three seconds, and has Sora cast Fire, use an item,
+//! swing an attack and change into Valor Form and back. F8 hides it.
 //!
 //! Its picture, sounds, text, model and font are its own, in `assets/`,
 //! made by `make_assets.py`.
@@ -10792,6 +11456,49 @@ enum Later {
     },
     /// Host API 1.15: the tour closes its own talk window.
     CloseTalk,
+    /// Host API 1.16: Sora wears the tour's accessory; then it is on him
+    /// and one left the stock; then what he wore and the stock are put
+    /// back.
+    Wear {
+        item: u16,
+        before: u16,
+        stock: u8,
+    },
+    Wearing {
+        item: u16,
+        before: u16,
+        stock: u8,
+        had: u8,
+    },
+    Unworn {
+        item: u16,
+        stock: u8,
+    },
+}
+
+/// Host API 1.16: what the tour keeps of its own asks.
+#[derive(Default)]
+struct Acts {
+    /// An attack record Sora was seen to swing.
+    swing: Option<i32>,
+    /// The tour's sphere struck Sora at no damage; while no hit reaches
+    /// him; and once that time was over.
+    zero: Option<i32>,
+    shielded: bool,
+    after: bool,
+    /// The ability held, Sora's place as the field stopped, and the ticks
+    /// the tour's asks were made on.
+    held: Option<u16>,
+    stopped: Option<Vec3>,
+    cast: Option<u64>,
+    item: Option<(u64, u16)>,
+    attack: Option<(u64, i32)>,
+    drive: Option<u64>,
+    /// The Drive gauge before the tour lent it bars.
+    gauge: Option<(u8, u8, u8)>,
+    /// The enemy kept from harm, and hits on it while and after.
+    enemy: Option<u32>,
+    enemy_hits: [u32; 2],
 }
 
 struct Tour {
@@ -10822,11 +11529,16 @@ struct Tour {
     struck: bool,
     /// The tour's prompt stands (until it is taken, or the tour is over).
     prompt: bool,
+    acts: Acts,
 }
 
 /// The tour's prompt's key and its enemy-side sphere's.
 const PROMPT: u32 = 7;
 const CLAW: u32 = 9;
+/// Host API 1.16: the prompt `reaction_take` takes, and the sphere the
+/// tour puts on an enemy it keeps from harm.
+const PROMPT_TAKEN: u32 = 8;
+const STRIKE: u32 = 11;
 
 const NAMES: &[&str] = &[
     "api_minor",
@@ -10919,6 +11631,24 @@ const NAMES: &[&str] = &[
     "event 29 save loaded",
     "event 30 new game",
     "event 31 cutscene",
+    "damage_scale",
+    "player_invulnerable",
+    "enemy_invulnerable",
+    "player_tune",
+    "ability_grant",
+    "equip",
+    "field_speed",
+    "deck_rows",
+    "deck_attack",
+    "event 32 deck list row",
+    "player_cast",
+    "player_use_item",
+    "player_attack",
+    "deck_command_count",
+    "deck_command_get",
+    "deck_command",
+    "reaction_take",
+    "drive_change",
 ];
 
 impl Tour {
@@ -10947,6 +11677,13 @@ impl Tour {
 
     fn judge(&mut self, name: &'static str, ok: bool, text: String) {
         self.note(name, if ok { Verdict::Pass } else { Verdict::Fail }, text);
+    }
+
+    /// The line has its verdict (a pass or a failure).
+    fn done(&self, name: &str) -> bool {
+        self.lines
+            .iter()
+            .any(|l| l.name == name && matches!(l.verdict, Verdict::Pass | Verdict::Fail))
     }
 
     fn waiting(&self, name: &str) -> bool {
@@ -11585,6 +12322,508 @@ impl Tour {
         }
     }
 
+    /// The tour's enemy-side sphere on Sora, as 1.15's check places it.
+    fn claw(&self, at: Vec3) -> Result<(), kh2mod::Error> {
+        attack::enemy_sphere(
+            CLAW,
+            attack::ENEMY_DEFAULT,
+            [at[0], at[1] + 60., at[2]],
+            60.,
+            1,
+        )
+    }
+
+    /// Host API 1.16, from the field's tick 560 on: damage rates, hits
+    /// kept off, Sora's speed and abilities, what he wears, the field's
+    /// speed, the tour's rows in the command menu, and Sora's own commands
+    /// asked from code.
+    fn acts_1_16(&mut self, at: Vec3) {
+        use kh2mod::Error::{Argument, Limit, Missing, Unavailable};
+        use kh2mod::act::{self, Tune};
+        use kh2mod::attack::Side;
+        use kh2mod::save::{Slot, Worn};
+        let tick = self.field;
+        // Sora struck at no damage, then at the game's own again.
+        if tick == 760 {
+            let none = attack::damage_scale(Side::Sora, 0);
+            let over = attack::damage_scale(Side::Sora, 1001);
+            if none.is_ok() && over == Err(Argument) {
+                self.note("damage_scale", Verdict::Seen, "Sora's at 0 %".into());
+            } else {
+                self.judge("damage_scale", false, format!("0 % {none:?}, 1001 % {over:?}"));
+            }
+        }
+        if (765..870).contains(&tick) && self.acts.zero.is_none() && self.claw(at) == Err(Unavailable)
+        {
+            self.note(
+                "damage_scale",
+                Verdict::Seen,
+                "set and let go; this room has no battle to strike Sora in".into(),
+            );
+        }
+        if tick == 870 {
+            let back = attack::damage_scale(Side::Sora, 100);
+            match self.acts.zero {
+                Some(damage) => self.judge(
+                    "damage_scale",
+                    damage == 0 && back.is_ok(),
+                    format!("at 0 % the tour's hit on Sora did {damage}"),
+                ),
+                None if self.waiting("damage_scale") => {
+                    self.judge("damage_scale", false, "no hit reached Sora".into())
+                }
+                None => {}
+            }
+        }
+        // No hit reaches Sora for two seconds; then one does again.
+        if tick == 900 {
+            let asked = attack::player_invulnerable(120);
+            let none = attack::player_invulnerable(0);
+            if asked.is_ok() && none == Err(Argument) {
+                self.note("player_invulnerable", Verdict::Seen, "120 ticks asked".into());
+            } else {
+                self.judge(
+                    "player_invulnerable",
+                    false,
+                    format!("120 ticks {asked:?}, 0 ticks {none:?}"),
+                );
+            }
+        }
+        if ((905..1000).contains(&tick) || (1040..1160).contains(&tick) && !self.acts.after)
+            && self.claw(at) == Err(Unavailable)
+        {
+            self.note(
+                "player_invulnerable",
+                Verdict::Seen,
+                "asked; this room has no battle to strike Sora in".into(),
+            );
+        }
+        if tick == 1160 && !matches!(self.acts, Acts { shielded: false, after: true, .. }) {
+            let (shielded, after) = (self.acts.shielded, self.acts.after);
+            if self.waiting("player_invulnerable") || shielded {
+                self.judge(
+                    "player_invulnerable",
+                    false,
+                    format!("struck while kept from harm: {shielded}; struck after: {after}"),
+                );
+            }
+        }
+        // His speed held, and an ability; both let go two seconds later.
+        if tick == 760 {
+            let speed = act::tune(Tune::Speed, 150);
+            let low = act::tune(Tune::Jump, 9);
+            let high = act::tune(Tune::Fall, 501);
+            self.judge(
+                "player_tune",
+                speed.is_ok() && low == Err(Argument) && high == Err(Argument),
+                format!("speed 150 % {speed:?}, jump 9 % {low:?}, fall 501 % {high:?}"),
+            );
+            let ability = ["High Jump LV1", "High Jump", "Scan", "Guard"]
+                .into_iter()
+                .find_map(names::find);
+            let none = act::grant_ability(0);
+            match ability.map(|a| (a, act::grant_ability(a), act::grant_ability(a))) {
+                Some((a, Ok(()), Ok(()))) if none == Err(Argument) => {
+                    self.acts.held = Some(a);
+                    self.note("ability_grant", Verdict::Seen, format!("ability {a} ({:?}) held", names::item(a)));
+                }
+                r => self.judge("ability_grant", false, format!("{r:?}, ability 0 {none:?}")),
+            }
+        }
+        if tick == 900 {
+            let _ = act::tune(Tune::Speed, 100);
+            if let Some(a) = self.acts.held.take() {
+                let (gone, again) = (act::drop_ability(a), act::drop_ability(a));
+                self.judge(
+                    "ability_grant",
+                    gone && !again,
+                    format!("ability {a} held two seconds; let go {gone}, twice {again}"),
+                );
+            }
+        }
+        // An accessory worn and taken off again, the stock as it was.
+        if tick == 780 {
+            let worn = save::equipment(Worn::Accessories).unwrap_or_default();
+            let weapon = save::equipment(Worn::Weapon).and_then(|w| w.first().copied());
+            let same = weapon.map(|w| save::equip(Slot::Keyblade, w));
+            let far = save::equip(Slot::Accessory(15), 0);
+            let wrong = names::find("Potion").map(|p| save::equip(Slot::Keyblade, p));
+            let ring = (1..700u16).find(|&id| names::kind(id) == Some(15));
+            let codes = same != Some(Err(Argument))
+                && far == Err(Argument)
+                && wrong.is_none_or(|w| w == Err(Argument) || w == Err(Missing));
+            match (worn.first().copied(), ring) {
+                (Some(before), Some(item)) if codes && before != item => {
+                    let stock = save::item_count(item).unwrap_or(0);
+                    let absent = if stock == 0 {
+                        save::equip(Slot::Accessory(0), item)
+                    } else {
+                        Err(Missing)
+                    };
+                    let _ = save::set_item(item, stock.max(1));
+                    if stock != 0 || absent == Err(Missing) {
+                        self.later.push((tick + 3, Later::Wear { item, before, stock }));
+                    } else {
+                        self.judge("equip", false, format!("none in stock: {absent:?}"));
+                    }
+                }
+                _ => self.note(
+                    "equip",
+                    if codes { Verdict::Seen } else { Verdict::Fail },
+                    format!(
+                        "the Keyblade he holds {same:?}, slot 15 {far:?}, a Potion as Keyblade {wrong:?}; no accessory slot to try"
+                    ),
+                ),
+            }
+        }
+        // The field at half speed for a second, then still for 40 ticks.
+        if tick == 1290 {
+            let half = act::slow_motion(50, 60);
+            let slow = act::slow_motion(5, 10);
+            let long = act::slow_motion(50, 601);
+            let stop = act::hit_stop(61);
+            if half.is_ok() && [slow, long, stop].iter().all(|r| *r == Err(Argument)) {
+                self.note("field_speed", Verdict::Seen, "half speed for 60 ticks".into());
+            } else {
+                self.judge(
+                    "field_speed",
+                    false,
+                    format!("50 % {half:?}, 5 % {slow:?}, 601 ticks {long:?}, stop 61 {stop:?}"),
+                );
+            }
+        }
+        if tick == 1360 && act::hit_stop(40).is_err() {
+            self.judge("field_speed", false, "a stop of 40 ticks refused".into());
+        }
+        if tick == 1363 {
+            self.acts.stopped = Some(at);
+        }
+        if tick == 1396
+            && let Some(was) = self.acts.stopped.take()
+        {
+            let moved = (0..3).map(|k| (at[k] - was[k]).abs()).fold(0., f32::max);
+            self.judge(
+                "field_speed",
+                moved == 0.,
+                format!("half speed, then a stop: over 33 of its ticks Sora moved {moved}"),
+            );
+        }
+        // The tour's rows in the command menu for five seconds.
+        if tick == 565 {
+            let magic = deck::magic_rows(&["Tour spell"]);
+            let items = deck::item_rows(&["Tour item"]);
+            let many = deck::magic_rows(&["1", "2", "3", "4", "5"]);
+            let label = deck::attack_label(Some("Tour"));
+            let ok = magic.is_ok() && items.is_ok() && many == Err(Limit);
+            self.note(
+                "deck_rows",
+                if ok { Verdict::Seen } else { Verdict::Fail },
+                format!("a row in Magic {magic:?} and in Items {items:?}, five rows {many:?}"),
+            );
+            self.note(
+                "deck_attack",
+                if label.is_ok() { Verdict::Seen } else { Verdict::Fail },
+                format!("the Attack row is the tour's: {label:?}"),
+            );
+        }
+        if tick == 860 {
+            let _ = deck::magic_rows(&[]);
+            let _ = deck::item_rows(&[]);
+            let _ = deck::attack_label(None);
+        }
+        // Sora's own commands from code. Fire first.
+        // (Asked each tick for a second and a half: Sora is busy now and
+        // then, as he is for the player's own press.)
+        if (1120..1210).contains(&tick) && !self.done("player_cast") {
+            match act::cast(act::Magic::Fire) {
+                Ok(()) => {
+                    self.acts.cast.get_or_insert(tick);
+                    self.note("player_cast", Verdict::Seen, "Fire asked for".into());
+                }
+                Err(Missing) => self.note("player_cast", Verdict::Seen, "Fire is not learnt".into()),
+                Err(Unavailable) => {
+                    self.note("player_cast", Verdict::Seen, "Sora takes no command now".into())
+                }
+                Err(e) => self.judge("player_cast", false, format!("{e}")),
+            }
+        }
+        if tick == 1410 {
+            let slots = save::equipment(Worn::Items).unwrap_or_default();
+            match slots.iter().copied().find(|&i| i != 0) {
+                Some(item) => match act::use_item(item) {
+                    Ok(()) => {
+                        self.acts.item = Some((tick, item));
+                        self.note("player_use_item", Verdict::Seen, format!("item {item} asked for"));
+                    }
+                    Err(Unavailable) => self.note(
+                        "player_use_item",
+                        Verdict::Seen,
+                        "Sora takes no command now".into(),
+                    ),
+                    Err(e) => self.judge("player_use_item", false, format!("{e}")),
+                },
+                None => {
+                    let none = act::use_item(1);
+                    self.note(
+                        "player_use_item",
+                        if none == Err(Missing) { Verdict::Seen } else { Verdict::Fail },
+                        format!("no item in his slots: {none:?}"),
+                    );
+                }
+            }
+        }
+        // An attack he was seen to swing, with the Attack button held off
+        // so the swing is the tour's.
+        if tick == 1220 {
+            control::block(control::ATTACK);
+        }
+        if (1235..1285).contains(&tick) && self.waiting("player_attack") {
+            let record = self.acts.swing.unwrap_or(0);
+            match (player::action(), self.acts.attack) {
+                (player::Action::Attack(n) | player::Action::AirAttack(n), Some((since, r)))
+                    if n == r =>
+                {
+                    self.judge(
+                        "player_attack",
+                        true,
+                        format!("record {r}: he swings it {} ticks after the ask", tick - since),
+                    );
+                }
+                (player::Action::Attack(_) | player::Action::AirAttack(_), None) => {}
+                (_, None) => match act::attack(record as u16) {
+                    Ok(()) => self.acts.attack = Some((tick, record)),
+                    Err(Unavailable) => {}
+                    Err(e) => self.judge("player_attack", false, format!("{e}")),
+                },
+                _ => {}
+            }
+        }
+        if tick == 1285 {
+            control::block(0);
+            if self.waiting("player_attack") {
+                self.note(
+                    "player_attack",
+                    Verdict::Seen,
+                    format!(
+                        "record {:?} asked at {:?}; he did not swing it",
+                        self.acts.swing, self.acts.attack
+                    ),
+                );
+            }
+        }
+        // The second deck's commands as the game lists them.
+        if tick == 880 {
+            let count = kh2mod::sys::deck_command_count();
+            let list = act::deck_commands();
+            self.judge("deck_command_count", count >= 0, format!("{count}"));
+            self.judge(
+                "deck_command_get",
+                list.len() == count as usize,
+                format!("{list:?}"),
+            );
+            let none = act::deck_command(0xffff);
+            self.note(
+                "deck_command",
+                if none == Err(Missing) { Verdict::Seen } else { Verdict::Fail },
+                format!("a command the deck has not got: {none:?} (none of its own is decided)"),
+            );
+        }
+        // A prompt of the tour's, taken by the tour as Triangle would.
+        if (1470..1600).contains(&tick) && !self.done("reaction_take") {
+            let yaw = player::yaw();
+            let ahead = [
+                at[0] + yaw.sin() * 60.,
+                at[1] + 80.,
+                at[2] + yaw.cos() * 60.,
+            ];
+            let _ = prompt::set(PROMPT_TAKEN, "API tour 1.16", ahead, 250.);
+            if tick > 1480
+                && let Some(command) = act::reaction()
+            {
+                self.note(
+                    "reaction_take",
+                    Verdict::Seen,
+                    format!("command {command} taken"),
+                );
+            }
+        }
+        if tick == 1600 {
+            prompt::clear(PROMPT_TAKEN);
+            if self.waiting("reaction_take") {
+                self.note("reaction_take", Verdict::Seen, "no command was offered".into());
+            }
+        }
+        // Valor Form and back, with three bars lent to the gauge for it.
+        if tick == 1604 {
+            self.acts.gauge = save::drive_gauge();
+            if self.acts.gauge.is_some_and(|g| g.1 < 3 && g.2 >= 3) {
+                let _ = save::fill_drive_gauge(0, 3);
+            }
+        }
+        if tick == 1610 {
+            let none = act::drive(6);
+            match act::drive(1) {
+                Ok(()) if none == Err(Argument) => {
+                    self.acts.drive = Some(tick);
+                    self.note("drive_change", Verdict::Seen, "Valor Form asked for".into());
+                }
+                Err(Unavailable) if none == Err(Argument) => {
+                    self.note("drive_change", Verdict::Seen, "Sora takes no command now".into())
+                }
+                r => self.judge("drive_change", false, format!("{r:?}, form 6 {none:?}")),
+            }
+        }
+        if self.acts.drive.is_some_and(|since| tick == since + 180) {
+            let _ = act::revert();
+            if self.waiting("drive_change") | !self.done("drive_change") {
+                self.note(
+                    "drive_change",
+                    Verdict::Seen,
+                    "Valor Form asked for; the game left it, as it would the list's dimmed row"
+                        .into(),
+                );
+            }
+        }
+        if self.acts.drive.is_some_and(|since| tick == since + 186)
+            && let Some((part, level, _)) = self.acts.gauge.take()
+            && save::drive_gauge().is_some_and(|g| g.1 > level)
+        {
+            let _ = save::fill_drive_gauge(part.min(99), level);
+        }
+        // A practice dummy kept from harm for two seconds under the tour's
+        // own attack, then struck, then taken out again.
+        if tick == 600 {
+            let kinds = spawn::kinds();
+            if let Some(kind) = kinds
+                .iter()
+                .find(|k| k.as_str() == "M_EX010")
+                .or(kinds.first())
+            {
+                let _ = spawn::dummy(kind, [at[0], at[1], at[2] + 300.], 0.);
+            }
+        }
+        if tick == 640 {
+            let far = attack::enemy_invulnerable(0x7fff_fff0, 10);
+            let all = enemies::all();
+            let dummy = (0..all.len())
+                .find(|i| enemies::state(*i).is_some_and(|s| s.brought))
+                .map(|i| &all[i]);
+            match dummy {
+                Some(e) => {
+                    let asked = attack::enemy_invulnerable(e.id, 120);
+                    if asked.is_ok() && far == Err(Missing) {
+                        self.acts.enemy = Some(e.id);
+                    } else {
+                        self.judge(
+                            "enemy_invulnerable",
+                            false,
+                            format!("{asked:?}, an enemy that is not there {far:?}"),
+                        );
+                    }
+                }
+                None => self.note(
+                    "enemy_invulnerable",
+                    if far == Err(Missing) { Verdict::Seen } else { Verdict::Fail },
+                    format!("no dummy could be brought in here; an enemy that is not there {far:?}"),
+                ),
+            }
+        }
+        if let Some(id) = self.acts.enemy
+            && ((645..750).contains(&tick) || (780..880).contains(&tick))
+            && let Some(e) = enemies::all().iter().find(|e| e.id == id)
+        {
+            let _ = attack::sphere(STRIKE + (tick >= 780) as u32, attack::DEFAULT, e.position, 90.);
+        }
+        if tick == 885
+            && let Some(id) = self.acts.enemy.take()
+        {
+            let [during, after] = self.acts.enemy_hits;
+            self.judge(
+                "enemy_invulnerable",
+                during == 0 && after > 0,
+                format!("dummy {id}: {during} hits in its two seconds, {after} after"),
+            );
+            let _ = spawn::remove(id);
+        }
+    }
+
+    /// What the game's events say of the tour's 1.16 asks.
+    fn hear_1_16(&mut self, e: &Event) {
+        use kh2mod::events::Who;
+        let tick = self.field;
+        match *e {
+            Event::Hit {
+                damage,
+                target: Who::Sora,
+                attacker: Who::Mod,
+                ..
+            } => {
+                if (765..=875).contains(&tick) {
+                    self.acts.zero.get_or_insert(damage);
+                } else if (905..=1018).contains(&tick) {
+                    self.acts.shielded = true;
+                } else if (1040..=1165).contains(&tick) && !self.acts.after {
+                    self.acts.after = true;
+                    let shielded = self.acts.shielded;
+                    self.judge(
+                        "player_invulnerable",
+                        !shielded,
+                        format!("no hit in its two seconds: {}; struck again after", !shielded),
+                    );
+                }
+            }
+            Event::Hit {
+                target: Who::Enemy(id),
+                attacker: Who::Mod,
+                ..
+            } if self.acts.enemy == Some(id) => {
+                self.acts.enemy_hits[(tick >= 775) as usize] += 1;
+            }
+            Event::DeckListRow { list, row } => {
+                self.note(
+                    "event 32 deck list row",
+                    Verdict::Seen,
+                    format!("{list:?} row {row}"),
+                );
+                match list {
+                    deck::List::Attack => {
+                        self.judge("deck_attack", row == 0, "the tour's Attack row decided".into())
+                    }
+                    _ => self.judge("deck_rows", row == 0, format!("{list:?}: the tour's row decided")),
+                }
+            }
+            Event::MagicCast { magic: 0, level } if self.acts.cast.is_some() => {
+                let since = tick - self.acts.cast.take().unwrap_or(tick);
+                self.judge(
+                    "player_cast",
+                    true,
+                    format!("Fire (level {level}) cast {since} ticks after the first ask"),
+                );
+            }
+            Event::ItemUsed { item } if self.acts.item.is_some_and(|i| i.1 == item) => {
+                let since = tick - self.acts.item.take().map_or(tick, |i| i.0);
+                self.judge(
+                    "player_use_item",
+                    true,
+                    format!("item {item} used {since} ticks after the ask"),
+                );
+            }
+            Event::PromptTaken { key } if key == PROMPT_TAKEN => {
+                prompt::clear(PROMPT_TAKEN);
+                self.judge("reaction_take", true, "the tour took its own prompt".into());
+            }
+            Event::DriveForm { form: 1, before } if self.acts.drive.is_some() => {
+                let since = tick - self.acts.drive.unwrap_or(tick);
+                self.judge(
+                    "drive_change",
+                    true,
+                    format!("Valor Form from {before}, {since} ticks after the ask"),
+                );
+            }
+            _ => {}
+        }
+    }
+
     /// What 1.15's events say of the tour's own asks.
     fn hear_1_15(&mut self, e: &Event) {
         use kh2mod::events::{Answer, SceneState, Who};
@@ -11735,6 +12974,7 @@ impl Tour {
     fn hear(&mut self) {
         for e in events::all() {
             self.hear_1_15(&e);
+            self.hear_1_16(&e);
             match e {
                 Event::Scene { began, talk, event } => self.note(
                     "event 15 scene",
@@ -11975,6 +13215,49 @@ impl Tour {
                     );
                 }
                 Later::Stop { voice } => voice.stop(),
+                Later::Wear {
+                    item,
+                    before,
+                    stock,
+                } => {
+                    let had = save::item_count(item).unwrap_or(0);
+                    match save::equip(save::Slot::Accessory(0), item) {
+                        Ok(()) => self.later.push((
+                            self.field + 3,
+                            Later::Wearing {
+                                item,
+                                before,
+                                stock,
+                                had,
+                            },
+                        )),
+                        Err(e) => {
+                            let _ = save::set_item(item, stock);
+                            self.judge("equip", false, format!("accessory {item}: {e}"));
+                        }
+                    }
+                }
+                Later::Wearing {
+                    item,
+                    before,
+                    stock,
+                    had,
+                } => {
+                    let now = save::equipment(save::Worn::Accessories)
+                        .and_then(|a| a.first().copied());
+                    let left = save::item_count(item).unwrap_or(0);
+                    self.judge(
+                        "equip",
+                        now == Some(item) && left + 1 == had,
+                        format!("accessory {item}: he wears {now:?}; stock {had} then {left}"),
+                    );
+                    let _ = save::equip(save::Slot::Accessory(0), before);
+                    self.later
+                        .push((self.field + 3, Later::Unworn { item, stock }));
+                }
+                Later::Unworn { item, stock } => {
+                    let _ = save::set_item(item, stock);
+                }
                 Later::CloseTalk => {
                     let closed = talk::close();
                     if !closed {
@@ -12149,6 +13432,7 @@ impl Mod for Tour {
             scene_asked: false,
             struck: false,
             prompt: false,
+            acts: Acts::default(),
         };
         tour.at_start();
         Ok(tour)
@@ -12176,6 +13460,11 @@ impl Mod for Tour {
             if self.field == 30 {
                 self.in_field(at);
             }
+            if self.acts.swing.is_none()
+                && let player::Action::Attack(n) = player::action()
+            {
+                self.acts.swing = Some(n);
+            }
             if self.field >= 30 {
                 self.field_1_14(at);
                 self.game_hud();
@@ -12188,6 +13477,9 @@ impl Mod for Tour {
             }
             if self.field > 60 {
                 self.later_1_15(at);
+            }
+            if self.field >= 560 {
+                self.acts_1_16(at);
             }
             if self.field > 40 && !self.enemy_done {
                 self.with_enemy(at);

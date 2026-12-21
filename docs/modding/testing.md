@@ -95,7 +95,7 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ## The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13, 1.14 and 1.15, listens for every event that came
+every function that came with host API 1.13 to 1.16, listens for every event that came
 with them, and reads a picture, two sounds, a text, a model and a font from its own
 `assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
@@ -148,8 +148,23 @@ page) to an event number of the room you stand in and it plays that scene once, 
 seconds in: the room comes back after it, and the log has the scene's start and end.
 Loading a save and starting a new game with the mod on give events 29 and 30.
 
+The 1.16 checks run from second nine to second thirty and take Sora over for moments, so
+leave the pad alone for them. The tour puts a row "API tour" at the end of the Magic and
+Items lists and its label on the Attack row for five seconds (decide any of them: event
+32), brings a practice dummy and keeps the tour's own volume from harming it for two
+seconds, sets the damage Sora takes to 0 % and strikes him, tunes his speed, holds High
+Jump on him and lets go, wears an accessory it adds to the stock and puts everything back,
+keeps hits off Sora for two seconds, has him cast Fire, swing the attack he last swung,
+use a Potion from his item slots and take the tour's own prompt, slows the field to half
+for a second, stops it for two thirds of a second, and last lends the Drive gauge three
+bars and changes him into Valor Form and back. It needs a room with enemies about for
+the swing (the attack line stays "seen" until Sora has swung once himself), Fire learnt
+and a Potion in his slots; lines the room cannot serve say why. The tour asks for 50 ms a
+tick in its mod.json (`"limits"`), since it does a whole session's checks in one tick
+here and there.
+
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13, 1.14 and 1.15 functions and of `assets/`.
+1.13 to 1.16 functions and of `assets/`.
 
 ## Scripted runs (for the game's own developers)
 

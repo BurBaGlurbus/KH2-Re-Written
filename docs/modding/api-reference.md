@@ -19,8 +19,8 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | Colours | `u32` `0xRRGGBBAA`, straight alpha, gamma space (as authored). |
 | Time | Ticks, 60 a second. No wall clock. |
 | Sound | 48,000 Hz out. Streams are stereo interleaved `f32` −1..1. |
-| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
-| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`). |
+| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
+| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. |
 | HUD list | Replaced by each tick's draws: draw every tick. |
 
 ## What the mod exports
@@ -119,6 +119,11 @@ version 1, so list the group the function is in:
 | `enemy_attack_sphere` (1.15) | `attack`, where `attack_sphere` is | `enemies` or `spawn` |
 | `save_data_size`, `save_data_read`, `save_data_write` (1.15) | `cache` (the mod's own bytes, kept for it) | `save`, which is the game's progress |
 | `cutscene_play`, `cutscene_play_made` (1.15) | `session` (they take the game from the room, as `travel` does) | `world` |
+| `player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command_count`, `deck_command_get`, `deck_command`, `reaction_take` (1.16) | `control` (they move Sora, as `control_lock` holds him) | `player`, which only reads |
+| `player_tune`, `ability_grant`, `field_speed` (1.16) | `control` (how Sora and the field move, while the mod holds it; the save is not touched) | `save` |
+| `deck_rows`, `deck_attack` (1.16) | `control`, where `deck_party` is | `hud` |
+| `damage_scale`, `player_invulnerable`, `enemy_invulnerable` (1.16) | `attack` (what a hit does) | `enemies` or `spawn` |
+| `equip` (1.16) | `save` (a later save keeps it) | `control` |
 | `texture_load`, `texture_asset` (1.13) | `hud`, where `texture_create` is | |
 | `sound_asset` (1.13) | `sound`, where `sound_load` is | |
 
@@ -261,6 +266,7 @@ field makes them, so they come with field ticks (and kind 12 on the title).
 | 29 | a save was loaded (1.15) | the slot | — |
 | 30 | a new game was started on the title (1.15) | — | — |
 | 31 | a cutscene that takes the room away began, ended or was refused (1.15) | 1 began, 0 ended, 2 refused (to the asking mod alone) | the number `cutscene_play` or `cutscene_play_made` gave the mod that asked for it; 0 for every other mod and for a scene the game started itself. For one of the game's own scenes c = its event's name (up to four ASCII bytes, the first in the lowest byte), x = its world, y = its area; c = 0 for a mod's made scene |
+| 32 | the player decided one of the mod's own rows in the command menu (1.16; to that mod alone) | the list: 0 the Attack row (`deck_attack`), 1 Magic, 2 Items (`deck_rows`) | the row's place among the rows that mod gave, from 0 (0 for Attack) |
 
 The menus of a kind-25 event: 0 none, 1 the camp menu, 2 the save and load screen, 3 a
 shop, 4 Jiminy's Journal, 5 one of the worlds' own screens (a reaction command or a talk
@@ -274,7 +280,8 @@ Kinds 26 to 28 and a kind-31 refusal go to one mod, the one whose window, line, 
 ask it was; kinds 29 and 30 and a cutscene's start and end go to every mod. Kinds 29 and
 30 are told on the title, as the load or New Game is chosen (before the first room
 starts), and kind 31 as the room is left and in the first tick of the room that follows:
-a mod hears them in whichever of its ticks comes next, on any screen. SDK (1.15):
+a mod hears them in whichever of its ticks comes next, on any screen. Kind 32 (1.16)
+goes to the mod whose row it was: SDK `Event::DeckListRow { list, row }`. SDK (1.15):
 `Event::TalkClosed { window, answer }` with `events::Answer::{Row(n), Read, Dropped}`,
 `InfoClosed { line, replaced }`, `PromptTaken { key }`, `SaveLoaded`, `NewGame`,
 `Cutscene { state, ask, scene }` with `events::SceneState::{Began, Ended, Refused}` and
@@ -612,6 +619,126 @@ Takes the prompt away. 0, or `-2` when the mod has no prompt of that key.
 SDK: `prompt::set(key, label, centre, radius) -> Result<(), Error>`,
 `prompt::set_tall(key, label, centre, radius, height)`, `prompt::clear(key) -> bool`;
 `Event::PromptTaken { key }`.
+
+### Sora's commands from code — 1.16
+
+A mod can have Sora take the game's own commands: an attack, a spell, an item, a Drive
+form, a summon, a party limit, the reaction command on offer. Each is an **ask for this
+tick**. The field takes it where the player's own press would be taken, and the game's
+own checks then decide: a spell needs its MP and a moment Sora can cast in, an item its
+slot and the ground, a Drive its gauge and the party, and a Drive form that greys Magic
+or Items refuses those from a mod too. **A return of 0 means the ask was taken, not that
+Sora did it.** What he did comes as the game's own events (19 a spell cast, 20 an item
+used, 16 the Drive form, 22 a reaction command used) and in `player_action`; an ask the
+game leaves is gone, so ask again on a later tick, as a player presses again.
+
+All of them return `-2` while Sora takes no command: a menu, a load, a talk or an event
+holds the field, he is down, or the room is another player's. `control_lock` and a block
+of the commands (`control_block` bit 16) hold a mod's asks as they hold the player's.
+When the player's own command and a mod's come on one tick, the player's goes first.
+
+### `player_attack(record) -> i32` — 1.16
+Sora starts attack `record` of his set: the number `player_action_detail` gives while he
+swings one (`Attack(n)`, `AirAttack(n)`; they change with his Keyblade's set and his
+Drive form). It starts **at once**, as the game's scripts start one, with its hop toward
+the target, when he could take a command (not out of a hurt motion or in the middle of
+another swing's locked frames), and it does not count the combo on. A number his set has
+not got does nothing. 0; `-1` a negative number; `-2`.
+
+### `player_cast(magic, target) -> i32` — 1.16
+Sora casts `magic` (0 Fire, 1 Blizzard, 2 Thunder, 3 Cure, 4 Magnet, 5 Reflect) at the
+level he has it. `target` is for Cure: 0 Sora, 1 the first party member in the field, 2
+the second, 3 the third (a member who is down or away leaves the cast out); other spells
+take the lock-on as always. 0; `-1` another magic or target; `-2`; `-4` the spell is not
+learnt.
+
+### `player_use_item(item) -> i32` — 1.16
+Sora uses `item` (the game's item number) from the first of his battle item slots that
+holds it, on himself. 0; `-1` not a number of an item; `-2`; `-4` none of his slots
+holds it (`equipment(3, ..)` lists them).
+
+### `drive_change(form) -> i32` — 1.16
+Sora changes into Drive form `form` (1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final) as
+the Drive list's row does, or with 0 reverts. The game refuses what its list would show
+dimmed (no gauge, no party member to give, a form not owned, a battle that bars it).
+Antiform is the game's own chance, never asked for. 0; `-1` another number; `-2`.
+
+### `deck_command_count() -> i32`, `deck_command_get(index, out) -> i32`, `deck_command(command) -> i32` — 1.16
+The second deck's commands as the game lists them now: the summons the save has charms
+for, the party limits the party, the world and Sora's abilities allow, and Dismiss while
+a summon is out (then no summon is listed). `deck_command_get` writes 4 × `i32` for
+entry `index`: the game's command number, its kind (1 a summon, 2 a party limit, 3
+Dismiss), 1 when the list would let the player decide it now and 0 when it shows dimmed,
+and a summon's cost in Drive bars; it returns 1, or 0 past the end. `deck_command` has
+Sora decide one: the summon is called, the limit starts, the summon is dismissed. 0;
+`-1` not a command number; `-2` listed but dimmed, or Sora takes no command; `-4` not
+listed now. A room with no second deck lists nothing.
+
+### `reaction_take() -> i32` — 1.16
+Takes the reaction command the game offers now, as a press of Triangle does: an enemy's,
+a person's Talk, a chest, a mod's own prompt (`prompt_set`). Returns the command's
+number (≥ 0) when one is on offer and can be taken, `-2` with none, with a dimmed one,
+or while the field does not run. Event 22 (or 28 for a mod's prompt) says it was used.
+
+SDK: `act::attack(record)`, `act::cast(Magic::Fire)`, `act::cast_on(Magic::Cure, target)`,
+`act::use_item(item)`, `act::drive(form)`, `act::revert()`, `act::deck_commands() ->
+Vec<DeckCommand>` (`command`, `kind: DeckKind::{Summon, PartyLimit, Dismiss}`, `usable`,
+`cost`), `act::deck_command(command)`, `act::reaction() -> Option<u16>`; all the others
+`-> Result<(), Error>`.
+
+### `player_tune(what, percent) -> i32` — 1.16
+Holds one of Sora's movement numbers at `percent` of the game's own, 10 to 500: `what` 0
+his walking and running speed, 1 the height of his jump (High Jump's levels too), 2 his
+fastest fall. **It holds until the mod changes it or stops** (100 lets it go), it is
+never written to the save, and several mods' percents multiply. It changes this game's
+own Sora only. Gravity itself is not changed: it is one number shared by Sora, the
+party, the enemies and the prize orbs. 0; `-1` another `what` or a percent out of range.
+
+### `ability_grant(ability, on) -> i32` — 1.16
+Sora has `ability` (its item number: `item_find("High Jump LV1")`) while the mod holds
+it, as if it were equipped in a slot at no AP: the game adds it when it builds his
+abilities (after a camp menu closes, a Drive change, an equipment change), so a growth
+ability's level, a combo's extra swing or a support ability's rate count as the game's
+own would. His ability slots, his AP and the save are not touched, and the ability is
+gone when the mod lets go (`on` 0) or stops. An ability held twice by two mods counts
+once. 0; `-1` not an ability number (1..32767); `-2` letting go of one the mod does not
+hold; `-3` past 32 held. A number that is not an ability of the game's table is held
+and adds nothing.
+
+### `field_speed(percent, ticks) -> i32` — 1.16
+The field runs at `percent` of its speed for `ticks` ticks of real time: **10 to 100**
+is slow motion (at most 600 ticks), **0** stops it (a hit stop, at most 60 ticks). Sora,
+the party, the enemies, the effects and the room's clocks slow together, because the
+field takes fewer of the game's ticks; the HUD, the menus, the mods' own ticks and sound
+go on, and `tick_count` slows with the field. While it lasts `field_state` still says
+the field runs. A new call replaces the mod's own last one; of several mods' the slowest
+holds; under a mission's own slow motion the two multiply. 0; `-1` a percent of 1 to 9
+or over 100, or ticks out of range; `-2` while the field does not run, or in a duel
+(`duel_speed` is the duel's own).
+
+SDK: `act::tune(Tune::Speed | Tune::Jump | Tune::Fall, percent)`,
+`act::grant_ability(ability)`, `act::drop_ability(ability) -> bool`,
+`act::slow_motion(percent, ticks)`, `act::hit_stop(ticks)`.
+
+### `deck_rows(list, rows_ptr, len) -> i32`, `deck_attack(label_ptr, len) -> i32` — 1.16
+The mod's own rows in the first deck. `deck_rows` puts up to 4 rows (one a line, each up
+to 40 bytes) **after the game's own rows** of the Magic list (`list` 1) or the Items list
+(`list` 2); no rows takes them away. They show in the game's list art the next time the
+list opens (a long list scrolls), a list with only a mod's rows still opens, and the
+game's own rows keep their places and colours. `deck_attack` puts the mod's label **in
+the Attack row's place** (an empty label gives Attack back): while it holds, a press on
+that row does not make Sora attack.
+
+Deciding one of the rows gives the mod event 32 (a = the list, b = the row among the
+mod's own) and nothing else: what the row does is the mod's to carry out (`player_cast`,
+`attack_sphere`, a talk window). Both hold until changed. Limit Form's Limit list (in
+Magic's place), a ride's or a limit's rows in Attack's place and the L1 shortcuts are the
+game's own and carry no mod rows. Text the game's font has no letter for shows as a
+space. 0; `-1` another list, an empty row, or a label with a line feed; `-3` more than
+4 rows or a row over 40 bytes.
+
+SDK: `deck::magic_rows(&["Row"])`, `deck::item_rows(&[..])`, `deck::attack_label(Some("Label")
+| None)`; `Event::DeckListRow { list: deck::List::{Attack, Magic, Items}, row }`.
 
 ### `player_set_hp(hp: i32)`, `player_set_mp(mp: i32)`
 Sets HP / MP this tick, before Sora moves (kept to 0..max). At 0 HP the game's own
@@ -1379,6 +1506,40 @@ volumes this tick.
 SDK: `attack::enemy_sphere(key, atkp, centre, radius, power)`, `attack::enemy_cylinder(key,
 atkp, centre, radius, height, power)`, `attack::ENEMY_DEFAULT` (0).
 
+### `damage_scale(side, percent) -> i32` — 1.16
+Every hit on one side does `percent` of its damage, 0 to 1000: `side` 0 what **Sora**
+takes, 1 what the **party members** take, 2 what the **enemies** take (from Sora, the
+party and the mods' own volumes alike). The game works the hit out as always (strength,
+defence, the attack's row, the difficulty, the debug menu's own rates) and the percent
+is applied last, rounded down: at 0 the hit still lands, with its reaction, spark and
+events, and takes no HP. **It holds until the mod changes it or stops** (100 lets it
+go); several mods' percents multiply. The numbers a hit's events carry are after the
+percent. Not scaled: damage a mod sets itself (`enemy_set_hp`, `player_set_hp`), the
+duel's own hits (`duel_hits`), and the bare test arena's own Soldier, which does not
+use the battle's tables. 0; `-1` another side or percent.
+
+### `player_invulnerable(ticks) -> i32` — 1.16
+No hit reaches Sora for `ticks` field ticks, 1 to 600: attacks pass through him as in
+the game's own moments after a knock-down (no damage, no reaction, no guard). A longer
+time already running, the game's or another mod's, is kept. 0; `-1` out of range; `-2`
+while the field does not run or with no Sora.
+
+### `enemy_invulnerable(id, ticks) -> i32` — 1.16
+No attack volume reaches enemy `id` (as `enemy_get` gives it) for `ticks` field ticks, 1
+to 600: Sora's Keyblade, magic, the party's attacks and the mods' own volumes pass
+through it. Asked again, the longer time holds. Its own attacks go on. 0; `-1` out of
+range; `-2` while the field does not run; `-3` past 16 asks a tick; `-4` no such enemy.
+The bare test arena's own Shadow (no battle tables) is not covered.
+
+SDK: `attack::damage_scale(Side::Sora | Side::Party | Side::Enemies, percent)`,
+`attack::player_invulnerable(ticks)`, `attack::enemy_invulnerable(id, ticks)`.
+
+To **change or cancel one hit**: there is no call that stops a single hit in flight
+(see Not in v1); a mod sets the rate before the hit can land (0 for a time in which
+nothing harms, another percent for a shield or a curse) or keeps one fighter from harm
+for the ticks it chooses, and puts HP back with `player_set_hp` on the hit's event when
+it wants to undo one after the fact.
+
 ---
 
 ## Models (`models`) — 1.1
@@ -2059,6 +2220,7 @@ off the field), applied after the mod's tick in the order asked, and written to 
 | `magic_level_set(magic, level) -> i32` | 1.14. Sets it (0 to 3; 0 takes the spell away), as the debug menu's Magic page does: the Magic menu, the shortcuts and the cast follow at once. 0, `-1` out of range, `-2` off the field, `-3` past the group's 256 changes a tick |
 | `form_state(form, out) -> i32` | 1.14. A Drive form's own level: 3 × `i32` at `out`, its level (1 up), its EXP as the game keeps it, and 1 when Sora has the form, 0 when not. `form` 1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final, 6 Antiform (the game gives it no levels: it reads level 1). Returns 1, `-1` another form, `-2` off the field. Read only |
 | `summon_state(out) -> i32` | 1.14. The summons' level, which they share (1 up), and its EXP: 2 × `i32`. Returns 1, `-2` off the field. Read only |
+| `equip(kind, slot, item) -> i32` | 1.16. Sora wears `item` there, as the camp's Equip does it: `kind` 0 his Keyblade (`slot` 0), 1 an armor slot, 2 an accessory slot (slots from 0, as `equipment` lists them). The item comes **out of the stock** and the one worn goes back to it; his abilities and stats follow at once and a Keyblade changes in his hand. `item` 0 empties an armor or accessory slot. 0 (also when he wears it already); `-1` no such slot, an item of another kind (a Keyblade is kind 2, armor 14, an accessory 15: `item_kind`), or no Keyblade; `-2` off the field or before the item names are read; `-4` an item the game has not got, or none in the stock |
 | `story_flag(flag) -> i32` | 1 set, 0 not, `-2` without an area |
 | `story_flag_set(flag, on) -> i32` | sets a story flag (its script runs, as when the game sets it) or clears it (nothing runs) |
 
@@ -2073,7 +2235,8 @@ n)`, `save::ability_slots()`, `save::set_ability_slot(i, v)`, `save::EQUIPPED`,
 `save::stats() -> Option<Stats>`, `save::equipment(Worn::Armor) -> Option<Vec<u16>>`, and
 from 1.14 `save::magic_level(Magic::Fire) -> Option<u8>`, `save::set_magic_level(magic,
 level)`, `save::form(form) -> Option<FormState>` (`level`, `exp`, `owned`),
-`save::summon_level() -> Option<(u8, i32)>`.
+`save::summon_level() -> Option<(u8, i32)>`, and from 1.16 `save::equip(Slot::Keyblade |
+Slot::Armor(n) | Slot::Accessory(n), item)`.
 
 A Drive form's level and the summons' level can be read but not set: a level carries what
 the game gave with it (a form's movement ability and its growth, the gauge's length), and
@@ -2103,6 +2266,14 @@ two ask for the same thing:
 | `enemy_attack_sphere` (1.15) | Each mod's own, all are carried out; a key is the mod's own, so two mods' volumes are two attacks |
 | The save's own data (`save_data_*`, 1.15) | Each mod's own block; no mod reads another's |
 | `cutscene_play`, `cutscene_play_made` (1.15) | One scene at a time: the **first** mod in the order that asks in a tick has it, the others' asks are refused (event 31, a = 2). Every mod hears the start and the end |
+| Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, 1.16) | One of each kind a tick: the **last** mod in the order that asked has it; different kinds from different mods all go to the game, which takes what Sora can do. `reaction_take` from any mod takes the one offer |
+| `damage_scale`, `player_tune` (1.16) | They **multiply**: two mods at 50 % leave 25 % |
+| `ability_grant` (1.16) | They add up: Sora has every ability any mod holds, each once |
+| `player_invulnerable`, `enemy_invulnerable` (1.16) | The longest time asked holds |
+| `field_speed` (1.16) | The **slowest** speed any mod holds; each mod's own time runs out on its own |
+| `deck_rows` (1.16) | Every mod's rows show, in the mods' order, after the game's own; each mod hears only its own row |
+| `deck_attack` (1.16) | The **first** mod in the order that asks has the row |
+| `equip` (1.16) | All are carried out, in the mods' order: two mods that fill one slot leave the later mod's item there (the earlier one's goes back to the stock) |
 | `session`: `travel`, `travel_world_map`, `title_continue`, `debug_menu_allow` | One state for all mods; the last call wins. The debug menu's lock is cleared when the mod that last set it stops |
 | `players` and its duels: the slots (`other_show`, `other_ship`, `other_pose`), `enemies_show`, `players_seat`, `duel_set`, `duel_speed`, `duel_take`, `duel_refill`, `duel_effect` | One state for all mods; the last call wins, and every mod reads the same (`other_at`, `duel_hits`, `duel_tally`). It is cleared when the mod that last changed it stops, or when no running mod with the `players` permission is left |
 
@@ -2169,6 +2340,13 @@ Counts, each for one mod unless said:
 | `enemy_attack_sphere` (1.15) | 16 volumes a tick (a size over 5000 units, a power over 999: `-1`) | `-3` |
 | The save's own data (1.15) | 65,536 bytes a mod | `save_data_write` returns `-3` |
 | Cutscenes (1.15) | one ask a tick | `-3` |
+| Sora's commands (1.16) | one of each kind a tick | a second call of a kind replaces the first |
+| `damage_scale` (1.16) | 0 to 1000 percent | `-1` |
+| `player_tune` (1.16) | 10 to 500 percent | `-1` |
+| `ability_grant` (1.16) | 32 abilities held a mod | `-3` |
+| `player_invulnerable`, `enemy_invulnerable` (1.16) | 600 ticks a call; 16 enemies a tick | `-1`; `-3` |
+| `field_speed` (1.16) | 600 ticks of slow motion (10 to 100 percent), 60 ticks of a stop | `-1` |
+| `deck_rows`, `deck_attack` (1.16) | 4 rows a list a mod, 40 bytes a row or label | `-3` |
 | One of the mod's own files (`assets/`, 1.13) | 64 MiB, and no more than the mod's memory limit; a path of 260 bytes | `asset_read` returns `-3`; `-1` |
 | A picture file (`texture_load`, `texture_asset`, 1.13) | 16 MiB and 2048 a side | `-3` (`-1` from `texture_load` for a `len` over 16 MiB) |
 | One cache or needs call | 64 MiB | `-1` |
@@ -2228,6 +2406,27 @@ version (the marks on this page say what has come so far):
 - **More of the cutscenes (1.15).** A scene is played whole on the cutscene screen and the
   room comes back after it: a mod cannot run one over the live room, step it, or change
   it as it plays, and nothing of a mod is drawn over it.
+- **More of Sora's commands (1.16).** A mod asks and the game decides: there is no call
+  that forces a spell with no MP, a Drive with no gauge or a command in the middle of
+  another, and no call that says in the same tick whether the ask was carried out (the
+  game's events say it, some ticks later). A limit of Limit Form, a summon's own
+  commands and a party member's commands are not asked from code. `player_attack` starts
+  one swing; it does not walk a combo on by itself.
+- **One hit changed or cancelled as it lands (1.16).** The game works a hit out and
+  lands it in one step, in several places for the several kinds of fighters, and a mod's
+  tick is not run in the middle of it. A mod sets the rates and the times ahead instead
+  (`damage_scale`, `player_invulnerable`, `enemy_invulnerable`). Also not in: a rate for
+  one enemy alone, a change of a hit's reaction or element, and a hit a mod turns into a
+  miss after reading it.
+- **Gravity, and more of the movement (1.16).** `player_tune` has speed, jump height and
+  the fastest fall. Gravity is one constant inside the closed-form jump arcs the rewrite
+  takes from the game and is shared by every fighter and orb: changing it for Sora alone
+  would take a second arc and is left out rather than faked. Glide's, Aerial Dodge's and
+  the dodge roll's own speeds are the game's.
+- **More of the command menu (1.16).** A mod's rows are plain rows with no MP cost, no
+  stock count and no dimmed state; they are not put on the L1 shortcuts; the rows of
+  Drive, of the second deck's Summon and Limit lists and of Limit Form's list are the
+  game's own (the Party row is `deck_party`).
 - **Off the field.** Models, meshes and control work in the field only, and nothing of a
   mod is drawn or played in cutscenes, the ending, the Gummi Ship and the launcher (the
   title screen and the world map draw a mod's HUD and play its sound).

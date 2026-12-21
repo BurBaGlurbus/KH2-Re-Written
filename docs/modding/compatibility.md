@@ -7,7 +7,7 @@ the game (and Mythril Studio) keep so that holds.
 | Format | Where it is | Version field | Current | Oldest read | Defined in |
 | --- | --- | --- | --- | --- | --- |
 | Mod format: `mod.json` with `files/`, `create/`, `assets/` and a code mod's module. The same for a mod folder, a `.kh2mod` and a Mythril Studio `.mspproj` | `mod.json` | `"format_version"` (left out: 1) | **1** | 1 | `source/data/src/mod_format.rs` |
-| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.15** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
+| Code mod host API | `mod.json` | `"api"` (`1`, `"1.0"`, `"1.12"`) | **1.16** | 1.0 | `source/code_mods/src/spec.rs` (`HOST_API`) and `modding/sdk` (`API_MAJOR`, `API_MINOR`) |
 | OpenKH mods | `mod.yml` | none (OpenKH's own format) | OpenKH patcher, commit `41ac7b5f` | — | `source/main/src/mods/openkh.rs` |
 | KHPCPatchManager patches | `.kh2pcpatch` | none (that tool's format) | — | — | `source/main/src/mods/pcpatch.rs` |
 
@@ -143,7 +143,15 @@ places of the mod's (`prompt_set`, `prompt_clear`), volumes that strike Sora and
 as an enemy's do (`enemy_attack_sphere`), bytes of the mod's own kept with the save
 (`save_data_size`, `save_data_read`, `save_data_write`), cutscenes played from code
 (`cutscene_play`, `cutscene_play_made`), and events 26 to 31 (a talk window closed, a
-line gone, a prompt taken, a save loaded, a new game, a cutscene begun or ended)). A mod says the version it was
+line gone, a prompt taken, a save loaded, a new game, a cutscene begun or ended); 1.16
+added Sora's own commands asked from code (`player_attack`, `player_cast`,
+`player_use_item`, `drive_change`, `deck_command_count`, `deck_command_get`,
+`deck_command`, `reaction_take`), what he wears (`equip`), rates and times for hits
+(`damage_scale`, `player_invulnerable`, `enemy_invulnerable`), his movement and abilities
+held for a time without the save (`player_tune`, `ability_grant`), slow motion and hit
+stops in the field (`field_speed`), a mod's rows in the command menu's Magic and Items
+lists and its label on the Attack row (`deck_rows`, `deck_attack`), and event 32 (one of
+those rows decided)). A mod says the version it was
 made for in `mod.json`:
 
 ```json
@@ -155,7 +163,7 @@ made for in `mod.json`:
 [API reference](api-reference.md) marks each function, event and `mod.json` key added
 after 1.0 with its version, and `kh2mod::API` is the newest the SDK knows. `1` is right
 only for a mod that uses nothing newer than 1.0 (the template and the `hud-counter` and `stamina`
-examples are such mods; `api-tour` says `"1.15"`). Naming too low a version does not stop a mod on this game, since the game runs
+examples are such mods; `api-tour` says `"1.16"`). Naming too low a version does not stop a mod on this game, since the game runs
 any mod whose functions it has, but:
 
 - `mod_compat_check` (below) warns, naming each function newer than the `"api"` written;
@@ -180,7 +188,7 @@ not run, and the Mods screen says why:
 
 - a function it uses that the game lacks (below).
 - made for a newer major version: *"This mod needs a newer Kingdom Hearts II
-  Re:Written: it was made for host API 2.0, and this build has 1.15. Update the game."*
+  Re:Written: it was made for host API 2.0, and this build has 1.16. Update the game."*
   (the last number is the game's own)
 - made for an older major version: the mod must be rebuilt with the newer SDK.
 
@@ -190,7 +198,7 @@ warning, as other unknown keys are.
 Before a module is started, every import is checked:
 
 - a function the game does not have is named: *"It uses the host function
-  "some_new_function" (and 2 more: ...), which this game's host API 1.15 does not have.
+  "some_new_function" (and 2 more: ...), which this game's host API 1.16 does not have.
   The mod was made for a newer Kingdom Hearts II Re:Written (update the game), or the
   name is misspelt."* This is never a WebAssembly link error.
 - a function imported with other arguments or results than the game's is named, with both

@@ -794,6 +794,87 @@ if self.sprung {
 The game lands it as an enemy's hit: Sora can guard it, his reaction is the row's, and
 `Event::Hit { target: Who::Sora, attacker: Who::Mod, .. }` says it landed.
 
+## A spell of the mod's own in the Magic list (`control`, `attack`, `"api": "1.16"`)
+
+```rust
+use kh2mod::{act, attack, deck};
+
+// once the field runs (rows hold until changed)
+deck::magic_rows(&["Quake"])?;
+
+// in tick
+for e in events::all() {
+    if let Event::DeckListRow { list: deck::List::Magic, row: 0 } = e {
+        // The player decided the row: the mod carries it out. A short stop, then
+        // a ring around Sora that strikes for a third of a second.
+        act::hit_stop(8)?;
+        self.quake = 20;
+    }
+}
+if self.quake > 0 && let Some(p) = player::get() {
+    self.quake -= 1;
+    attack::cylinder(7, attack::DEFAULT, p.position, 350., 120.)?;
+}
+```
+
+A mod's row costs no MP by itself: take it with `player::set_mp` if the spell should.
+
+## Have Sora act (`control`, `"api": "1.16"`)
+
+```rust
+use kh2mod::act::{self, Magic};
+
+// An ask lasts one tick and the game decides: keep asking until the event comes.
+if self.heal_wanted {
+    match act::cast_on(Magic::Cure, 0) {
+        Ok(()) => {}                           // asked; Event::MagicCast says it happened
+        Err(Error::Missing) => self.heal_wanted = false, // Cure is not learnt
+        Err(_) => {}                           // a menu, a talk: try again later
+    }
+}
+for e in events::all() {
+    if let Event::MagicCast { magic: 3, .. } = e {
+        self.heal_wanted = false;
+    }
+}
+
+// A summon or a party limit the game lists as usable now.
+if let Some(c) = act::deck_commands().into_iter().find(|c| c.usable) {
+    act::deck_command(c.command)?;
+}
+```
+
+## A power-up for ten seconds (`control`, `attack`, `"api": "1.16"`)
+
+```rust
+use kh2mod::{act, act::Tune, attack, attack::Side, names};
+
+// on pickup
+self.power = 600;
+act::tune(Tune::Speed, 150)?;                 // half again as fast
+attack::damage_scale(Side::Sora, 50)?;        // hits on him do half
+attack::damage_scale(Side::Enemies, 200)?;    // his do double
+if let Some(glide) = names::find("Glide LV1") {
+    act::grant_ability(glide)?;               // held, never written to the save
+    self.glide = Some(glide);
+}
+
+// in tick, while the field runs
+if self.power > 0 {
+    self.power -= 1;
+    if self.power == 0 {
+        act::tune(Tune::Speed, 100)?;
+        attack::damage_scale(Side::Sora, 100)?;
+        attack::damage_scale(Side::Enemies, 100)?;
+        if let Some(glide) = self.glide.take() {
+            act::drop_ability(glide);
+        }
+    }
+}
+```
+
+All of it ends by itself when the mod is turned off; none of it reaches a save.
+
 ## Who stands beside Sora (`party`)
 
 Needs `"api": "1.4"` or later. With `party::manage(true)` the game stops changing the
