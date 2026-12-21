@@ -3,8 +3,9 @@
 //! lands is each player's own game's to say, at once, on what he sees, as in
 //! the game with one Sora:
 //!
-//! - an enemy's attack on a guest goes to his game as it is this tick, its
-//!   shapes and its owner's numbers ([`Aimed`]); his game tests it against his
+//! - an enemy's attack goes to the guests' games as it is this tick, its
+//!   shapes and its owner's numbers ([`Aimed`]), whichever player the enemy is
+//!   after: it hits everyone it touches. Each game tests it against its
 //!   own Sora, guards and hit record, and he takes it by the rules this
 //!   game's Sora takes his own room's by (`enemy_battle_hits`). What came of
 //!   it goes back ([`Report`]) for the enemy to hear;
@@ -54,6 +55,8 @@ const WAITING: usize = 128;
 /// A report's kind byte when his guard turned the attack (below it, the bits
 /// of one that reached him).
 const TURNED: u8 = 4;
+/// [`Aimed::seat`] of an attack that hits any player it touches.
+pub const EVERYONE: u8 = u8::MAX;
 /// No script attack slot.
 const NO_SLOT: u16 = u16::MAX;
 /// Spell volume keys of the guests' spells that hold the host's enemies.
@@ -71,7 +74,7 @@ pub struct Reach {
     pub before: Option<[f32; 3]>,
 }
 
-/// One of the host's enemies' attacks on a guest's Sora, as it is this tick.
+/// One of the host's enemies' attacks, as it is this tick.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Aimed {
     /// The attack's hit id in the host's game, told apart from the id's
@@ -84,7 +87,8 @@ pub struct Aimed {
     pub from: [f32; 3],
     pub yaw: f32,
     pub attacker: combat::AttackerStats,
-    /// The guest it goes after (the host's slot for him).
+    /// The guest a script strikes directly (the host's slot for him), or
+    /// [`EVERYONE`].
     pub seat: u8,
     /// The host's tick these shapes are of.
     pub tick: u32,
@@ -467,7 +471,7 @@ fn live(n: u32) -> bool {
     instance(n as u8) == n
 }
 
-/// One of the enemies' attacks on another player, as it is this tick.
+/// One of the enemies' attacks for the other players, as it is this tick.
 pub fn note_attack(a: Aimed) {
     let mut q = lock(&AIMED);
     q.retain(|b| b.tick + AIMED_KEPT > a.tick && (b.seat, b.instance) != (a.seat, a.instance));
@@ -605,14 +609,15 @@ pub struct Incoming {
 
 static INCOMING: Mutex<Vec<Incoming>> = Mutex::new(Vec::new());
 
-/// The attacks of a message heard on this game's `tick`: those on the Sora
-/// the host calls `me`.
+/// The attacks of a message heard on this game's `tick`: those that can hit
+/// the Sora the host calls `me`.
 pub fn hear_attacks(me: u8, attacks: Vec<Aimed>, tick: u64) {
     hear_into(&mut lock(&INCOMING), me, attacks, tick);
 }
 
 fn hear_into(q: &mut Vec<Incoming>, me: u8, attacks: Vec<Aimed>, tick: u64) {
-    for a in attacks.into_iter().filter(|a| a.seat == me) {
+    let mine = |a: &Aimed| a.seat == me || a.seat == EVERYONE;
+    for a in attacks.into_iter().filter(mine) {
         match q.iter_mut().find(|i| i.attack.instance == a.instance) {
             Some(i) => {
                 i.heard = tick;
@@ -678,9 +683,9 @@ pub fn set_holds(v: Vec<(u32, [f32; 3])>) {
     lock(&OUT).holds = v;
 }
 
-/// The next `most` to go, those sent least first; one that went in `SENDS`
-/// states is done.
-fn due<T: Copy>(q: &mut VecDeque<(u8, T)>, most: usize) -> Vec<T> {
+/// The next `most` to go, those sent least first; one that went `sends` times
+/// is done.
+pub fn due<T: Copy>(q: &mut VecDeque<(u8, T)>, most: usize, sends: u8) -> Vec<T> {
     q.make_contiguous().sort_by_key(|(sent, _)| *sent);
     let out = q
         .iter_mut()
@@ -690,7 +695,7 @@ fn due<T: Copy>(q: &mut VecDeque<(u8, T)>, most: usize) -> Vec<T> {
             *v
         })
         .collect();
-    q.retain(|(sent, _)| *sent < SENDS);
+    q.retain(|(sent, _)| *sent < sends);
     out
 }
 
@@ -706,12 +711,12 @@ pub fn outgoing() -> Vec<u8> {
 
 fn write(o: &mut Out) -> Vec<u8> {
     let mut w = Writer::default();
-    let blows = due(&mut o.blows, MAX_BLOWS);
+    let blows = due(&mut o.blows, MAX_BLOWS, SENDS);
     w.u8(blows.len() as u8);
     for b in blows {
         b.put(&mut w);
     }
-    let reports = due(&mut o.reports, MAX_REPORTS);
+    let reports = due(&mut o.reports, MAX_REPORTS, SENDS);
     w.u8(reports.len() as u8);
     for r in reports {
         r.put(&mut w);
@@ -946,7 +951,7 @@ pub mod tests {
             vec![a, other]
         };
         hear_into(&mut q, 2, at(100, 1.), 10);
-        assert_eq!(q.len(), 1, "only the attacks on this Sora");
+        assert_eq!(q.len(), 1, "not what strikes another player directly");
         assert!(q[0].fresh);
         q[0].fresh = false;
         // The same tick's shapes again, then a tick of its own.
@@ -955,6 +960,13 @@ pub mod tests {
         hear_into(&mut q, 2, at(102, 2.), 12);
         assert!(q[0].fresh);
         assert_eq!(q[0].attack.shapes[0].centre[0], 2.);
+        // A swing hits whoever it touches.
+        let swing = Aimed {
+            seat: EVERYONE,
+            ..aimed(5002)
+        };
+        hear_into(&mut q, 2, vec![swing], 12);
+        assert_eq!(q.len(), 2);
         hear_into(&mut q, 2, vec![], 12 + ATTACK_KEPT);
         assert!(q.is_empty());
     }

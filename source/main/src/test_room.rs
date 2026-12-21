@@ -55,6 +55,7 @@ mod other_players;
 pub mod party_bodies;
 mod shared_enemies;
 mod shared_fight;
+mod shared_rewards;
 pub use other_players::canvas_point;
 pub mod nav_map;
 pub mod nm_gun;

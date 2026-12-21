@@ -2621,17 +2621,19 @@ The slots, the seat, the shown enemies and the duel are one state for all mods: 
 | `ship_state(out) -> i32` | this game's Gummi ship on the world map: 4 floats (x, y, z, yaw); **0** when written (not 1), `-2` off the map |
 | `other_ship(slot, tick, ptr) -> i32` | another player's ship (4 floats as `ship_state` gives them): a copy of the ship flies there on this map; 0, `-1` a bad slot or a number that is not finite |
 | `other_ship_hide(slot) -> i32` | his ship leaves the map; 0 |
-| `enemies_state(out, cap) -> i32` | this room's fighting enemies this tick (where each stands, its motion and frame), their attacks on the other players' Soras and the blows on them lately, in `out`; its length (at most 7168; 4096 before 2026-12-21), `-2` off the field or while this game shows another's, `-3` `cap` too small |
-| `enemies_show(me, tick, ptr, len) -> i32` | another game's enemies (`enemies_state`'s bytes from its game), stamped with its tick: this game places none of its own and shows those where that game has them, in the same room (none in another). `me` is the slot that game shows this game's Sora in: its enemies' blows on him come with them, and this Sora takes each once, with this game's own defence, abilities and HP. 0, `-1` a bad slot or length |
+| `enemies_state(out, cap) -> i32` | this room's fighting enemies this tick (where each stands, its motion and frame, the shapes that push a Sora), their attacks, the blows on them lately and what the fallen ones left, in `out`; its length (at most 7168; 4096 before 2026-12-21), `-2` off the field or while this game shows another's, `-3` `cap` too small |
+| `enemies_show(me, tick, ptr, len) -> i32` | another game's enemies (`enemies_state`'s bytes from its game), stamped with its tick: this game places none of its own and shows those where that game has them, in the same room (none in another). `me` is the slot that game shows this game's Sora in: its enemies' attacks come with them, and this Sora takes each that touches him once, with this game's own defence, abilities and HP; they push him as his own room's do, and he gets the EXP and his own prizes of each that falls. 0, `-1` a bad slot or length |
 | `enemies_hide() -> i32` | this game runs its own enemies again; 0 |
 | `players_seat(seat) -> i32` | this game's seat in the party (0 the host, up to 3), or `-1` out of one: each seat's player is Sora in that seat's colours: seat 0 as the game draws him, seats 1 to 3 with his clothes recoloured (green with white trims, purple with pink, orange with slate), his Drive forms' models too; it is only a look, his moves and attacks stay his. The other players' colours follow from their slots. 0, `-1` a bad seat |
 | `players_face(seat, out, cap) -> i32` | 1.7: seat `seat`'s HUD face as the field draws it, for the mod's own screens: width and height (u16 each), its layout (0: in Sora's face sheet's places, his three faces; 1: one picture of the whole face), a zero, then straight RGBA. Set once the field has read the party's faces (in a party), and kept over a mod's restart. The byte count, `-2` none for that seat, `-3` `cap` too small, `-1` a bad seat |
 
 With other players' Soras in the room, the game whose enemies the others show sends each
 of its enemies after the nearest standing Sora, its own or another player's, and looks for
-a nearer one now and then; their blows on another player's Sora show their spark there and
-go out in `enemies_state` (as KH Connected's Divided Hearts sends each half's enemies after
-its own Sora; the original has one). Hits on the enemies count from every Sora.
+a nearer one now and then (as KH Connected's Divided Hearts sends each half's enemies after
+its own Sora; the original has one). An attack hits every Sora it touches, whichever the
+enemy is after; the attacks go out in `enemies_state` and each player's game tests them on
+its own Sora. Hits on the enemies count from every Sora. A fallen enemy's EXP and prizes are
+each player's own: every game rolls and drops them for its Sora by his abilities.
 
 When the mod that last changed them stops (a trap, turned off, a reload of the mods), or
 no running mod with the `players` permission is left, every other Sora and ship goes, the
@@ -2681,7 +2683,7 @@ blow this Sora takes, its attacker `-33`.
 ### `players_version() -> i32` — 1.14
 One number for the format of every block of bytes this group hands out for another game
 (`player_state`, `enemies_state`, `duel_hits`): `player_state`'s format × 65536 +
-`enemies_state`'s × 256 + `duel_hits`'s (this build: 6, 4 and 1, so `0x060401`). Two
+`enemies_state`'s × 256 + `duel_hits`'s (this build: 7, 6 and 1, so `0x070601`). Two
 games can exchange those bytes only when their numbers are equal: send it in the mod's
 first packet and refuse a game whose number differs, saying so on the HUD, instead of
 handing `other_show` bytes of another layout (which it refuses with `-1`, one call at a

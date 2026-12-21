@@ -1854,6 +1854,26 @@ fn pass_shouts(game: &mut Game, actors: &mut [super::enemy_gallery::GalleryActor
     }
 }
 
+/// FUN_14040ad70 between a battle actor and a Sora, by weight: the actor's
+/// part is moved here. Returns it and what the Sora's displacement loses.
+fn part_from_sora(
+    battle: &mut BattleActor,
+    mut sora: player::body_push::Body,
+) -> Option<([f32; 3], [f32; 3])> {
+    let mut other = player::body_push::Body {
+        shapes: super::actor_push::shapes(
+            &battle.assets.obj_shapes,
+            battle.brain.position(),
+            battle.brain.yaw(),
+        ),
+        weight: battle.assets.weight,
+        fixed: false,
+    };
+    let (moved, back) = player::body_push::resolve(&mut sora, &mut other, [0.; 3]);
+    battle.brain.nudge([moved[0], 0., moved[2]]);
+    (moved != [0.; 3] || back != [0.; 3]).then_some((moved, back))
+}
+
 pub fn tick(
     mut game: ResMut<Game>,
     mut gallery: ResMut<EnemyGallery>,
@@ -1971,6 +1991,7 @@ pub fn tick(
     // others are out of the list for the loop.
     super::shared_enemies::choose_chase(&mut game, &mut gallery.actors, tick);
     drop_older_player_hooks(&mut gallery.actors);
+    let party_host = !game.versus && !super::shared_enemies::following();
     let mut rivals = std::mem::take(&mut game.rivals);
     // The spells that hold enemies (Magnet): this Sora's, and those the other
     // players' games say theirs are (`shared_fight`), whichever of them an
@@ -2281,31 +2302,52 @@ pub fn tick(
                     && !game.sora.player.dead()
                     && !game.move_runner.held.contains(&actor.id)
                 {
-                    let mut sora = super::actor_push::sora(
+                    let sora = super::actor_push::sora(
                         &game.target_state.sora_obj_shapes,
                         game.sora_record.sora_weight,
                         &game.sora.player,
                         &game.clips,
                     );
-                    let mut other = player::body_push::Body {
-                        shapes: super::actor_push::shapes(
-                            &battle.assets.obj_shapes,
-                            battle.brain.position(),
-                            battle.brain.yaw(),
-                        ),
-                        weight: battle.assets.weight,
-                        fixed: false,
-                    };
-                    let (moved, back) = player::body_push::resolve(&mut sora, &mut other, [0.; 3]);
-                    battle.brain.nudge([moved[0], 0., moved[2]]);
-                    let p = &mut game.sora.player.position;
-                    p[0] -= back[0];
-                    p[2] -= back[2];
-                    if moved != [0.; 3] || back != [0.; 3] {
+                    if let Some((moved, back)) = part_from_sora(battle, sora) {
+                        let p = &mut game.sora.player.position;
+                        p[0] -= back[0];
+                        p[2] -= back[2];
                         let record = serde_json::json!({"event":"body_push","tick":tick,
                             "actor":actor.id,"moved":moved,"back":back,"weight":battle.assets.weight,
                             "shapes":battle.assets.obj_shapes.len()});
                         game.event(record);
+                    }
+                }
+                // [Rewrite design] A party's other Soras the same, whichever
+                // it is after (that one's place holds this game's Sora now).
+                // Each other player's own game moves him (`shared_enemies`);
+                // here he only parts the actor from him.
+                if party_host
+                    && battle.brain.alive()
+                    && !battle.brain.gone()
+                    && battle.brain.pushes_sora()
+                    && !game.move_runner.held.contains(&actor.id)
+                {
+                    for r in rivals
+                        .iter_mut()
+                        .filter(|r| r.control == super::rival::Control::Remote)
+                        .filter(|r| !r.fighter.player.dead())
+                    {
+                        let sora = super::actor_push::sora(
+                            &game.target_state.sora_obj_shapes,
+                            game.sora_record.sora_weight,
+                            &r.fighter.player,
+                            &r.own.clips,
+                        );
+                        if let Some((moved, back)) = part_from_sora(battle, sora) {
+                            let p = &mut r.fighter.player.position;
+                            p[0] -= back[0];
+                            p[2] -= back[2];
+                            let record = serde_json::json!({"event":"body_push_other",
+                                "tick":tick,"actor":actor.id,"slot":r.slot,"moved":moved,
+                                "back":back});
+                            game.event(record);
+                        }
                     }
                 }
                 // FUN_1403b9090 walks every other active object with push
@@ -2687,9 +2729,6 @@ pub fn tick(
         tick,
         minigames.vehicle_volumes(),
     );
-    // [KHC-066] The attacks of the actors sent after the other players, on
-    // each of them with his state swapped in.
-    super::enemy_battle_hits::attacks_on_others(&mut game, &mut gallery.actors, tick);
     super::struggle_orbs::step(&mut game, &gallery.actors, tick);
     super::enemy_battle_hits::retire(&mut game, &mut gallery.actors, tick);
     super::boss::requests(&mut game, &mut gallery.actors);
