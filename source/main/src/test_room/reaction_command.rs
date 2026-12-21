@@ -1430,7 +1430,12 @@ fn inputs(
     }
     let p = Vec3::from_array(game.sora.player.position);
     let drive = game.drive.as_ref();
-    let battle = game.enemy.is_some() || second_deck::battle(game);
+    // The battle flag (DAT_142a11404) as the room keeps it. The room's own
+    // Shadow is a battle for as long as it is in the room (a test-room
+    // choice); a loaded game has it out (`game_save::apply_game`), and
+    // counting it there kept the flag on for good: no field-only command
+    // (flag bit 4 clear) was ever offered in a story room.
+    let battle = game.enemy.as_ref().is_some_and(|rt| rt.enabled) || second_deck::battle(game);
     let sora = rc::Sora {
         centre: (p + Vec3::Y * SORA_OBJ[2]).to_array(),
         radius: SORA_OBJ[0],

@@ -1038,6 +1038,10 @@ pub fn area_transition(params: AreaTransitionParams) {
     // The old place's mission goes with it (FUN_1403a3460); the new place
     // loads its own (FUN_1403a3fa0), as a cup's next round does.
     game.mission = None;
+    // FUN_14039c860 → FUN_1403abab0: an area starts out of battle
+    // (DAT_142a11404 = 0), whatever the last one's mission held.
+    game.battle_rules.battle_style = 0;
+    game.mission_state.command_cage = false;
     // Its no-game-over status no longer scales damage.
     enemy::world::set_no_gameover(false);
     enemy::world::reset_prize_ratio();

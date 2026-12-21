@@ -2626,7 +2626,8 @@ pub fn mission_tick(
         game.mission_state.no_gameover = script.status() & enemy::world::status::NO_GAMEOVER != 0;
         enemy::world::set_no_gameover(game.mission_state.no_gameover);
         game.mission_state.pete_curtain = script.status() & enemy::world::status::PETE_CURTAIN != 0;
-        game.mission_state.command_cage = script.command_cage();
+        game.mission_state.command_cage =
+            script.command_cage() && game.mission.as_ref().is_some_and(|m| m.end.is_none());
         if let Some(fault) = script.fault.take() {
             game.event(serde_json::json!({"event":"mission_fault","tick":tick,"fault":fault}));
         }
@@ -3371,6 +3372,14 @@ fn end_mission(game: &mut Game, area: Option<&AreaRes>, code: i32, arg: i32) {
         m.complete_event = None;
     }
     game.battle_rules.battle_won = true;
+    // FUN_1403a3ec0 → FUN_1403ab4a0: the mission's end lets go of the
+    // battle state it held (its record's bit 0, FUN_1403a3cf0 →
+    // FUN_1403ab690, or its script's cage): DAT_142a11404 = 0, and the
+    // enemies decide it again. Held on, no field-only command (a notice, a
+    // chest, a save point's own) was offered again until the room was left
+    // for another program, and the battle music stayed.
+    game.battle_rules.battle_style = 0;
+    game.mission_state.command_cage = false;
     if sound != 0 {
         // FUN_1401de0c0: bank 0 sound `sound`.
         game.sound_requests
