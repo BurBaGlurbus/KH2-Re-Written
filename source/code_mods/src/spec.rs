@@ -88,7 +88,7 @@ impl ApiVersion {
 /// function its version in `api::ADDED`); raise `major` only for a change
 /// that breaks a mod made before, which the stability rules forbid unless
 /// nothing else can be done.
-pub const HOST_API: ApiVersion = ApiVersion::new(1, 16);
+pub const HOST_API: ApiVersion = ApiVersion::new(1, 17);
 
 /// The host API's major version (what `api_version` gives a mod; older code
 /// names it so).
@@ -189,12 +189,14 @@ impl Group {
             Group::Input => "read the keyboard and controller",
             Group::Player => "read Sora's position, health and pose",
             Group::Control => {
-                "take over Sora's control, move and pose him, have him use commands, change his speed and abilities, slow the field, open talk windows and add rows to the command menu"
+                "take over Sora's control, move and pose him, have him use commands, change his speed and abilities, slow the field, open talk windows and shops, and add rows to the command menu"
             }
             Group::Camera => "move the camera",
             Group::Hud => "draw on the screen and hide the game's HUD",
             Group::Sound => "play its own sounds",
-            Group::World => "read the room's walls and floors, its people, chests and prizes",
+            Group::World => {
+                "read the room's walls and floors, its people, chests and prizes, its mission and the shops' goods"
+            }
             Group::Enemies => "read the room's enemies",
             Group::Needs => "read the files you choose for it",
             Group::Cache => "keep files in its own cache folder and its own data in your saves",
@@ -204,7 +206,7 @@ impl Group {
             Group::Models => "show the game's own models in the field",
             Group::Settings => "keep its own settings, which you change in the camp menu",
             Group::Save => {
-                "change your munny, items, equipment, abilities, spells, Drive gauge and story progress"
+                "change your munny, items, equipment, abilities, spells, EXP, Drive and summon levels, Drive gauge, story progress, the world map's worlds, the Journal, chests, puzzle pieces and what the shops sell"
             }
             Group::Spawn => "bring the game's own enemies and prize orbs into the room",
             Group::Party => {
@@ -212,7 +214,7 @@ impl Group {
             }
             Group::Net => "send and receive packets on your own network (LAN only)",
             Group::Session => {
-                "start the game from the title, take you where another player went, play cutscenes, and lock the debug menu"
+                "start the game from the title, take you where another player went, play cutscenes, start missions, and lock the debug menu"
             }
             Group::Players => {
                 "show other players' Soras in the room and their Gummi ships on the world map, and duel them"

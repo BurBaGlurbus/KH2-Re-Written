@@ -513,6 +513,46 @@ pub mod event {
     /// Attack row, 1 Magic, 2 Items), b = the row's place among the rows
     /// the mod gave. To that mod alone.
     pub const DECK_LIST_ROW: u32 = 32;
+    /// Host API 1.17: an enemy came into the room (the room's own as it
+    /// starts, a wave, one a mod brought): b = its id, x y z its place.
+    pub const ENEMY_APPEARED: u32 = 33;
+    /// Host API 1.17: a prize orb was picked up: a = its kind (`prize::*`),
+    /// b = who took it (0 Sora, n the party member in slot n).
+    pub const PRIZE_TAKEN: u32 = 34;
+    /// Host API 1.17: Sora's EXP rose: a = by how much, b = his total now.
+    pub const EXP_GAINED: u32 = 35;
+    /// Host API 1.17: the munny changed: a = by how much (below 0 when
+    /// spent), b = the munny now.
+    pub const MUNNY_CHANGED: u32 = 36;
+    /// Host API 1.17: a party member fell or stood up again: a = its
+    /// character, b = 1 down, 0 up again.
+    pub const PARTY_KO: u32 = 37;
+    /// Host API 1.17: the game over began (a = 0) or the player chose
+    /// Continue on it (a = 1; the room starts again).
+    pub const GAME_OVER: u32 = 38;
+    /// Host API 1.17: the room is about to be left for another place (a
+    /// door, the story's jump, a mod's `travel`), as the screen starts to
+    /// fade: a = the world, b = the area, c = the entrance it leads to.
+    pub const DOOR: u32 = 39;
+    /// Host API 1.17: a summon was called (a = 1) or left (a = 0): b = its
+    /// command, as `deck_command_get` lists it.
+    pub const SUMMON: u32 = 40;
+    /// Host API 1.17: a party limit began (a = 1) or ended (a = 0): b =
+    /// its command.
+    pub const LIMIT: u32 = 41;
+    /// Host API 1.17: Sora has an ability he had not (a level, a bonus, a
+    /// form's or the summons' level, a growth step, a mod's or the debug
+    /// menu's change of his slots): a = the ability's item number.
+    pub const ABILITY_LEARNED: u32 = 42;
+    /// Host API 1.17: an item was obtained: a = the item, b = how (0 a
+    /// chest, 1 a prize's box, 2 the story's gift, 3 bought or made in a
+    /// shop).
+    pub const ITEM_OBTAINED: u32 = 43;
+    /// Host API 1.17: a mission started (a = 0), ended cleared (a = 1; c =
+    /// its end's code) or failed (a = 2); b = its number in the room's
+    /// setup (0 for one a mod started). a = 3, to the asking mod alone: the
+    /// game has no mission of the name `mission_start` gave.
+    pub const MISSION: u32 = 44;
 
     /// The menus of a `MENU` event.
     pub mod menu {
@@ -653,6 +693,77 @@ pub struct Snapshot {
     /// Host API 1.16 (`deck_command_count`): the summons and party limits
     /// the second deck lists now, and Dismiss while a summon is out.
     pub deck: Arc<Vec<DeckCommand>>,
+    /// Host API 1.17 (`mission_state`): the room's mission; None with
+    /// none.
+    pub mission: Option<Arc<MissionView>>,
+    /// Host API 1.17 (`shop_goods`): the game's shops and what each would
+    /// sell now.
+    pub shops: Arc<Vec<Shop>>,
+    /// Host API 1.17: more of the game's progress (worlds, menu flags,
+    /// chests, puzzle pieces, the workshop); None off the field.
+    pub progress: Option<Arc<ProgressView>>,
+}
+
+/// Host API 1.17 (`mission_state`, `mission_name`): the mission the room
+/// runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MissionView {
+    /// 1 running, 2 ended (cleared), 3 failed.
+    pub state: u8,
+    /// Its number in the room's setup; 0 for one a mod started.
+    pub id: u32,
+    /// Its file's name.
+    pub name: String,
+    /// A mod started it (`mission_start`), and which (`mission_stop`).
+    pub by_mod: Option<usize>,
+    /// The timer's readout in frames, and whether it counts down; None
+    /// with no timer.
+    pub timer: Option<(i32, bool)>,
+    /// The three counts (None: the mission has not got that one), the
+    /// combo counter and the stopwatch (frames).
+    pub counts: [Option<i32>; 3],
+    pub combo: Option<i32>,
+    pub watch: Option<i32>,
+    /// The end's code (0 while it runs).
+    pub end: i32,
+}
+
+/// Host API 1.17: one of the game's shops.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shop {
+    /// The signal that opens it (its number).
+    pub signal: i16,
+    /// The items it would sell now, the mods' changes counted.
+    pub goods: Vec<u16>,
+}
+
+/// Host API 1.17: progress the `save` group reads beside `SaveView`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProgressView {
+    /// Each world's state on the world map (0 hidden, 1 seen, 2 open, 3
+    /// and up revisited), by world number.
+    pub worlds: Vec<u8>,
+    /// The menu flags' words (the Journal's entries and records).
+    pub menu_flags: Vec<u32>,
+    /// The chests' opened bits, a byte for eight.
+    pub chests: Vec<u8>,
+    /// The puzzle pieces owned: (puzzle, piece).
+    pub pieces: std::collections::BTreeSet<(u8, u8)>,
+    /// How many puzzles the game has.
+    pub puzzles: u8,
+    /// The workshop: its level (0 to 8), EXP, how many results are known
+    /// and made, and what the Moogle holds of each material (item, count),
+    /// in the game's material order. None before the item names are read.
+    pub synthesis: Option<Synthesis>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Synthesis {
+    pub level: u8,
+    pub exp: u32,
+    pub known: u32,
+    pub made: u32,
+    pub store: Vec<(u16, u16)>,
 }
 
 /// Host API 1.15 (`Snapshot::can`): what of the game's own windows and
@@ -903,6 +1014,9 @@ pub struct RoomChest {
     pub state: u8,
     pub position: [f32; 3],
     pub yaw: f32,
+    /// Host API 1.17 (`chest_bit`): its bit among the save's opened
+    /// chests (0: it has none).
+    pub bit: u16,
 }
 
 /// A prize lying in the room: an orb, or an item's box.
@@ -1035,6 +1149,26 @@ pub enum SaveOp {
     /// armor, 2 accessory), slot, item (0: the slot emptied). The item
     /// comes out of the stock and the one worn goes back to it.
     Equip(u8, u8, u16),
+    /// Host API 1.17 (`world_state_set`): a world and its state on the
+    /// world map (0 hidden, 1 seen, 2 open).
+    World(u8, u8),
+    /// Host API 1.17 (`menu_flag_set`): a menu flag set or cleared.
+    MenuFlag(u32, bool),
+    /// Host API 1.17 (`chest_opened_set`): a chest's bit set or cleared.
+    Chest(u16, bool),
+    /// Host API 1.17 (`puzzle_piece_set`): a puzzle piece owned or not.
+    Piece(u8, u8, bool),
+    /// Host API 1.17 (`synthesis_stock_set`): a material (item number)
+    /// and how many of it the Moogle holds.
+    SynthesisStock(u16, u16),
+    /// Host API 1.17 (`player_exp_add`): EXP for Sora, with the levels it
+    /// brings.
+    Exp(u32),
+    /// Host API 1.17 (`form_level_set`): a Drive form raised to a level by
+    /// the EXP that takes.
+    FormLevel(u8, u8),
+    /// Host API 1.17 (`summon_level_set`): the summons' level raised.
+    SummonLevel(u8),
 }
 
 impl Snapshot {
@@ -1542,6 +1676,16 @@ pub struct Requests {
     /// Host API 1.16 (`enemy_invulnerable`): enemy id and ticks, asked
     /// this tick.
     pub enemy_invulnerable: Vec<(u32, u16)>,
+    /// Host API 1.17 (`mission_start`): the mission file asked for this
+    /// tick; (`mission_stop`): the mod's own mission dropped.
+    pub mission: Option<String>,
+    pub mission_stop: bool,
+    /// Host API 1.17 (`shop_open`): the shop to open this tick.
+    pub shop_open: Option<i16>,
+    /// Host API 1.17 (`shop_stock`): the mod's changes to what shops
+    /// sell, held until changed: shop signal, item, true added / false
+    /// taken out.
+    pub shop_stock: Vec<(i16, u16, bool)>,
 }
 
 impl Requests {
@@ -1625,5 +1769,8 @@ impl Requests {
         self.speed = None;
         self.invulnerable = 0;
         self.enemy_invulnerable.clear();
+        self.mission = None;
+        self.mission_stop = false;
+        self.shop_open = None;
     }
 }

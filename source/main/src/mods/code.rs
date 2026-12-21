@@ -213,6 +213,43 @@ pub fn note_hit(hit: HitNote) {
     }
 }
 
+static NOTES: Mutex<Vec<(u32, i32, i32)>> = Mutex::new(Vec::new());
+
+/// Notes something the game did for the code mods' events (host API 1.17:
+/// a prize taken, an item obtained, the game over): the event's kind and
+/// its a and b. Nothing when no mod runs.
+pub fn note(kind: u32, a: i32, b: i32) {
+    if !RUNNING.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Ok(mut n) = NOTES.lock()
+        && n.len() < HITS_KEPT
+    {
+        n.push((kind, a, b));
+    }
+}
+
+/// A save was loaded into the field since the mods last looked (host API
+/// 1.17: its munny, EXP and abilities are no `MUNNY_CHANGED`, `EXP_GAINED`
+/// or `ABILITY_LEARNED`).
+static PROGRESS_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn progress_loaded() {
+    PROGRESS_LOADED.store(true, Ordering::Relaxed);
+}
+
+pub fn take_progress_loaded() -> bool {
+    PROGRESS_LOADED.swap(false, Ordering::Relaxed)
+}
+
+/// What was noted since the last call.
+pub fn take_notes() -> Vec<(u32, i32, i32)> {
+    NOTES
+        .lock()
+        .map(|mut n| std::mem::take(&mut *n))
+        .unwrap_or_default()
+}
+
 /// The hits noted since the last call.
 pub fn take_hits() -> Vec<HitNote> {
     HITS.lock()

@@ -1257,6 +1257,8 @@ pub fn apply_game(game: &mut Game, data: &SaveData) {
     game.sora.vitals.growth_column = r.growth_column;
     let row = level_row(game, r.level);
     let g = &mut *game;
+    // A save's numbers are no gain: the mods' events start from them.
+    crate::mods::code::progress_loaded();
     if let Some(rt) = g.enemy.as_mut() {
         rt.exp_total = p.exp;
         rt.munny = p.munny;

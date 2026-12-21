@@ -76,6 +76,8 @@ pub struct ModUi {
     refused: Vec<(usize, u32, code::SceneName)>,
     /// What the mods ask of Sora and the battle (host API 1.16).
     pub acts: super::mod_acts::ModActs,
+    /// What the mods ask of the game's progress (host API 1.17).
+    pub progress: super::mod_progress::ModProgress,
 }
 
 impl ModUi {
@@ -90,6 +92,7 @@ impl ModUi {
         self.prompts.clear();
         self.enemy_attacks.clear();
         self.acts.begin();
+        self.progress.begin();
     }
 
     /// One mod's asks of this tick. `running`: the field runs (no menu,
@@ -97,6 +100,7 @@ impl ModUi {
     /// may tell a mod (`mods::code::tell` takes the runtime too).
     pub fn take(&mut self, slot: usize, r: &mut f::Requests, running: bool) {
         self.acts.take(slot, r);
+        self.progress.take(slot, r);
         if let Some(t) = r.talk.take() {
             self.talk_asks.push((slot, t));
         }

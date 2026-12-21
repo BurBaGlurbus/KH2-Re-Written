@@ -34,6 +34,7 @@ pub mod mission_choice;
 pub mod mission_readout;
 mod mod_acts;
 pub mod mod_hooks;
+mod mod_progress;
 mod mod_state;
 mod mod_ui;
 pub(crate) use mod_state::{font_load as mod_font_load, measure as mod_text_measure};

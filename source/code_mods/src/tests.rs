@@ -2592,6 +2592,7 @@ fn the_game_state_of_1_14_is_read_and_asked() {
                     state: 2,
                     position: [0.; 3],
                     yaw: 0.,
+                    bit: 0,
                 }],
                 prizes: vec![
                     frame::Prize {
@@ -2782,6 +2783,228 @@ fn the_asks_of_1_15_reach_the_game() {
     let (_, r) = rt.requests().next().expect("the mod's requests");
     assert!(r.prompts.is_empty(), "{:?}", r.prompts);
     assert!(r.enemy_attacks.is_empty(), "a volume lasts one tick");
+}
+
+/// Host API 1.17: the mission and the shops read, and the asks for a
+/// mission, a shop, worlds, flags, chests, pieces, the workshop, EXP and
+/// levels as the game gets them.
+#[test]
+fn the_asks_of_1_17_reach_the_game() {
+    let wat = r#"(module
+      (import "kh2" "tick_count" (func $tick (result i64)))
+      (import "kh2" "mission_state" (func $mission (param i32 i32) (result i32)))
+      (import "kh2" "mission_name" (func $name (param i32 i32) (result i32)))
+      (import "kh2" "mission_start" (func $start (param i32 i32) (result i32)))
+      (import "kh2" "mission_stop" (func $stop (result i32)))
+      (import "kh2" "shop_count" (func $shops (result i32)))
+      (import "kh2" "shop_signal" (func $signal (param i32) (result i32)))
+      (import "kh2" "shop_goods" (func $goods (param i32 i32 i32) (result i32)))
+      (import "kh2" "shop_open" (func $open (param i32) (result i32)))
+      (import "kh2" "shop_stock" (func $stock (param i32 i32 i32) (result i32)))
+      (import "kh2" "chest_bit" (func $bit (param i32) (result i32)))
+      (import "kh2" "world_state" (func $world (param i32) (result i32)))
+      (import "kh2" "world_state_set" (func $world_set (param i32 i32) (result i32)))
+      (import "kh2" "menu_flag" (func $flag (param i32) (result i32)))
+      (import "kh2" "menu_flag_set" (func $flag_set (param i32 i32) (result i32)))
+      (import "kh2" "chest_opened" (func $chest (param i32) (result i32)))
+      (import "kh2" "chest_opened_set" (func $chest_set (param i32 i32) (result i32)))
+      (import "kh2" "puzzle_piece" (func $piece (param i32 i32) (result i32)))
+      (import "kh2" "puzzle_piece_set" (func $piece_set (param i32 i32 i32) (result i32)))
+      (import "kh2" "synthesis_state" (func $workshop (param i32 i32) (result i32)))
+      (import "kh2" "synthesis_stock" (func $held (param i32) (result i32)))
+      (import "kh2" "synthesis_stock_set" (func $held_set (param i32 i32) (result i32)))
+      (import "kh2" "player_exp_add" (func $exp (param i32) (result i32)))
+      (import "kh2" "form_level_set" (func $form (param i32 i32) (result i32)))
+      (import "kh2" "summon_level_set" (func $summon (param i32) (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 100) "TT07_MS101")
+      (data (i32.const 120) "no name!")
+      (func $is (param i32 i32) (if (i32.ne (local.get 0) (local.get 1)) (then unreachable)))
+      (func (export "kh2_tick")
+        (if (i64.eq (call $tick) (i64.const 1)) (then
+          ;; No mission runs: one is asked for, once.
+          (call $is (call $mission (i32.const 300) (i32.const 10)) (i32.const 10))
+          (call $is (i32.load (i32.const 300)) (i32.const 0))
+          (call $is (call $name (i32.const 400) (i32.const 32)) (i32.const 0))
+          (call $is (call $stop) (i32.const -2))
+          (call $is (call $start (i32.const 120) (i32.const 8)) (i32.const -1))
+          (call $is (call $start (i32.const 100) (i32.const 10)) (i32.const 0))
+          (call $is (call $start (i32.const 100) (i32.const 10)) (i32.const -3))
+          ;; Shop 103 sells items 1 and 2; item 60 has no page in a shop.
+          (call $is (call $shops) (i32.const 1))
+          (call $is (call $signal (i32.const 0)) (i32.const 103))
+          (call $is (call $signal (i32.const 1)) (i32.const -1))
+          (call $is (call $goods (i32.const 103) (i32.const 300) (i32.const 8)) (i32.const 2))
+          (call $is (i32.load (i32.const 304)) (i32.const 2))
+          (call $is (call $goods (i32.const 9) (i32.const 300) (i32.const 8)) (i32.const -4))
+          (call $is (call $open (i32.const 103)) (i32.const 0))
+          (call $is (call $open (i32.const 9)) (i32.const -4))
+          (call $is (call $stock (i32.const 103) (i32.const 50) (i32.const 1)) (i32.const 0))
+          (call $is (call $stock (i32.const 103) (i32.const 1) (i32.const 2)) (i32.const 0))
+          (call $is (call $stock (i32.const 103) (i32.const 60) (i32.const 1)) (i32.const -1))
+          (call $is (call $stock (i32.const 103) (i32.const 77) (i32.const 1)) (i32.const -4))
+          (call $is (call $stock (i32.const 9) (i32.const 1) (i32.const 1)) (i32.const -4))
+          (call $is (call $stock (i32.const 103) (i32.const 1) (i32.const 3)) (i32.const -1))
+          ;; The room's one chest keeps bit 7, which is set.
+          (call $is (call $bit (i32.const 0)) (i32.const 7))
+          (call $is (call $bit (i32.const 1)) (i32.const -1))
+          (call $is (call $chest (i32.const 7)) (i32.const 1))
+          (call $is (call $chest (i32.const 8)) (i32.const 0))
+          (call $is (call $chest (i32.const 0)) (i32.const -1))
+          (call $is (call $chest_set (i32.const 8) (i32.const 1)) (i32.const 0))
+          (call $is (call $world (i32.const 2)) (i32.const 2))
+          (call $is (call $world (i32.const 3)) (i32.const -1))
+          (call $is (call $world_set (i32.const 1) (i32.const 2)) (i32.const 0))
+          (call $is (call $world_set (i32.const 1) (i32.const 3)) (i32.const -1))
+          (call $is (call $flag (i32.const 33)) (i32.const 1))
+          (call $is (call $flag (i32.const 32)) (i32.const 0))
+          (call $is (call $flag (i32.const 64)) (i32.const -1))
+          (call $is (call $flag_set (i32.const 32) (i32.const 1)) (i32.const 0))
+          (call $is (call $piece (i32.const 1) (i32.const 5)) (i32.const 1))
+          (call $is (call $piece (i32.const 1) (i32.const 6)) (i32.const 0))
+          (call $is (call $piece (i32.const 2) (i32.const 0)) (i32.const -1))
+          (call $is (call $piece_set (i32.const 1) (i32.const 6) (i32.const 1)) (i32.const 0))
+          (call $is (call $workshop (i32.const 300) (i32.const 4)) (i32.const 4))
+          (call $is (i32.load (i32.const 300)) (i32.const 3))
+          (call $is (i32.load (i32.const 308)) (i32.const 2))
+          (call $is (call $held (i32.const 280)) (i32.const 12))
+          (call $is (call $held (i32.const 1)) (i32.const -4))
+          (call $is (call $held_set (i32.const 280) (i32.const 999)) (i32.const 0))
+          (call $is (call $held_set (i32.const 280) (i32.const 1000)) (i32.const -1))
+          (call $is (call $held_set (i32.const 1) (i32.const 5)) (i32.const -4))
+          (call $is (call $exp (i32.const 500)) (i32.const 0))
+          (call $is (call $exp (i32.const 0)) (i32.const -1))
+          ;; Valor is at level 2 and Wisdom owned too (the cap is 4); Limit
+          ;; is not owned. The summons are at level 3.
+          (call $is (call $form (i32.const 1) (i32.const 4)) (i32.const 0))
+          (call $is (call $form (i32.const 1) (i32.const 2)) (i32.const 0))
+          (call $is (call $form (i32.const 1) (i32.const 1)) (i32.const -1))
+          (call $is (call $form (i32.const 1) (i32.const 5)) (i32.const -3))
+          (call $is (call $form (i32.const 3) (i32.const 2)) (i32.const -4))
+          (call $is (call $form (i32.const 6) (i32.const 2)) (i32.const -1))
+          (call $is (call $summon (i32.const 5)) (i32.const 0))
+          (call $is (call $summon (i32.const 2)) (i32.const -1))
+          (call $is (call $summon (i32.const 8)) (i32.const -1))))
+        (if (i64.eq (call $tick) (i64.const 2)) (then
+          ;; A mod's mission runs: read, no second one, and dropped.
+          (call $is (call $mission (i32.const 300) (i32.const 10)) (i32.const 10))
+          (call $is (i32.load (i32.const 300)) (i32.const 1))
+          (call $is (i32.load (i32.const 308)) (i32.const 600))
+          (call $is (i32.load (i32.const 312)) (i32.const 1))
+          (call $is (i32.load (i32.const 316)) (i32.const 4))
+          (call $is (i32.load (i32.const 320)) (i32.const -1))
+          (call $is (call $name (i32.const 400) (i32.const 32)) (i32.const 10))
+          (call $is (i32.load8_u (i32.const 409)) (i32.const 49))
+          (call $is (call $start (i32.const 100) (i32.const 10)) (i32.const -2))
+          (call $is (call $stop) (i32.const 0))))))"#;
+    let groups = [Group::World, Group::Session, Group::Control, Group::Save];
+    let mut rt = Runtime::start(vec![start("asks117", wat, spec(&groups, 17, 17))]);
+    started(&mut rt);
+    let item = |id: u16, kind: u8| frame::ItemName {
+        id,
+        kind,
+        name: String::new(),
+        icon: 0,
+    };
+    let save = frame::SaveView {
+        stats: Some(Default::default()),
+        forms: Some([
+            (2, 0, true),
+            (1, 0, true),
+            (1, 0, false),
+            (1, 0, false),
+            (1, 0, false),
+            (1, 0, true),
+        ]),
+        summon: Some((3, 0)),
+        ..Default::default()
+    };
+    let progress = Arc::new(frame::ProgressView {
+        worlds: vec![0, 1, 2],
+        menu_flags: vec![0, 2],
+        chests: vec![0x80, 0],
+        pieces: [(1u8, 5u8)].into_iter().collect(),
+        puzzles: 2,
+        synthesis: Some(frame::Synthesis {
+            level: 3,
+            exp: 40,
+            known: 2,
+            made: 1,
+            store: vec![(280, 12)],
+        }),
+    });
+    let room = Arc::new(frame::Room {
+        chests: vec![frame::RoomChest {
+            object: 0x600,
+            item: 1,
+            state: 2,
+            position: [0.; 3],
+            yaw: 0.,
+            bit: 7,
+        }],
+        ..Default::default()
+    });
+    let snapshot = |tick: u64, mission: Option<frame::MissionView>| {
+        Arc::new(Snapshot {
+            tick,
+            field: frame::field::RUNNING,
+            area: Some(Default::default()),
+            save: Some(save.clone()),
+            player: Some(Default::default()),
+            item_names: Arc::new(vec![item(1, 0), item(2, 0), item(50, 15), item(60, 0x13)]),
+            shops: Arc::new(vec![frame::Shop {
+                signal: 103,
+                goods: vec![1, 2],
+            }]),
+            progress: Some(progress.clone()),
+            room: Some(room.clone()),
+            mission: mission.map(Arc::new),
+            ..Default::default()
+        })
+    };
+    rt.tick(&snapshot(1, None));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    {
+        let (_, r) = rt.requests().next().expect("the mod's requests");
+        assert_eq!(r.mission.as_deref(), Some("TT07_MS101"));
+        assert_eq!(r.shop_open, Some(103));
+        assert_eq!(r.shop_stock, [(103, 50, true), (103, 1, false)]);
+        assert_eq!(
+            r.save,
+            [
+                frame::SaveOp::Chest(8, true),
+                frame::SaveOp::World(1, 2),
+                frame::SaveOp::MenuFlag(32, true),
+                frame::SaveOp::Piece(1, 6, true),
+                frame::SaveOp::SynthesisStock(280, 999),
+                frame::SaveOp::Exp(500),
+                frame::SaveOp::FormLevel(1, 4),
+                frame::SaveOp::SummonLevel(5),
+            ]
+        );
+    }
+    let mission = frame::MissionView {
+        state: 1,
+        id: 0,
+        name: "TT07_MS101".into(),
+        by_mod: Some(0),
+        timer: Some((600, true)),
+        counts: [Some(4), None, None],
+        ..Default::default()
+    };
+    rt.tick(&snapshot(2, Some(mission)));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    let (_, r) = rt.requests().next().expect("the mod's requests");
+    assert!(r.mission.is_none() && r.shop_open.is_none() && r.mission_stop);
+    assert_eq!(r.shop_stock.len(), 2, "a shop's changes hold");
 }
 
 /// Host API 1.16: Sora's commands, what he wears, damage rates, hits kept

@@ -387,6 +387,7 @@ fn open(game: &mut Game, chest: &mut Chest, camp: Option<&mut CampRes>) {
     super::shop_room::item_steps(camp.as_deref_mut(), game, &[(item, had)]);
     let Game { save, .. } = game;
     game_save::note_obtained(&mut save.base, &save.items, item);
+    crate::mods::code::note(code_mods::frame::event::ITEM_OBTAINED, i32::from(item), 0);
     if chest.bit != 0 {
         let at = state::CHESTS + chest.bit as usize / 8;
         let b = game.save.base.u8_at(at);

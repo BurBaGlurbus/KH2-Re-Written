@@ -19,8 +19,27 @@ use wasmtime::{Caller, Linker, Memory, Result, bail};
 mod v1_15;
 #[cfg(feature = "runtime")]
 mod v1_16;
+#[cfg(feature = "runtime")]
+mod v1_17;
 pub use v1_15_limits::*;
 pub use v1_16_limits::*;
+pub use v1_17_limits::*;
+
+/// Host API 1.17's limits.
+mod v1_17_limits {
+    /// `mission_start`: the most bytes of a mission's name.
+    pub const MISSION_NAME: usize = 32;
+    /// `shop_stock`: changes one mod may hold.
+    pub const SHOP_CHANGES: usize = 64;
+    /// `synthesis_stock_set`: the most the Moogle holds of a material.
+    pub const SYNTHESIS_STOCK: i32 = 999;
+    /// `player_exp_add`: the most EXP one call gives.
+    pub const EXP_ADD: i32 = 9_999_999;
+    /// `form_level_set`, `summon_level_set`: the highest level.
+    pub const FORM_LEVEL: i32 = 7;
+    /// `mission_state`: the numbers it writes.
+    pub const MISSION_VALUES: usize = 10;
+}
 
 /// Host API 1.16's limits.
 mod v1_16_limits {
@@ -340,6 +359,30 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("field_speed", Group::Control),
     ("deck_rows", Group::Control),
     ("deck_attack", Group::Control),
+    ("mission_state", Group::World),
+    ("mission_name", Group::World),
+    ("mission_start", Group::Session),
+    ("mission_stop", Group::Session),
+    ("shop_count", Group::World),
+    ("shop_signal", Group::World),
+    ("shop_goods", Group::World),
+    ("shop_open", Group::Control),
+    ("shop_stock", Group::Save),
+    ("chest_bit", Group::World),
+    ("world_state", Group::Save),
+    ("world_state_set", Group::Save),
+    ("menu_flag", Group::Save),
+    ("menu_flag_set", Group::Save),
+    ("chest_opened", Group::Save),
+    ("chest_opened_set", Group::Save),
+    ("puzzle_piece", Group::Save),
+    ("puzzle_piece_set", Group::Save),
+    ("synthesis_state", Group::Save),
+    ("synthesis_stock", Group::Save),
+    ("synthesis_stock_set", Group::Save),
+    ("player_exp_add", Group::Save),
+    ("form_level_set", Group::Save),
+    ("summon_level_set", Group::Save),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -716,6 +759,30 @@ pub const ADDED: &[(&str, u32)] = &[
     ("field_speed", 16),
     ("deck_rows", 16),
     ("deck_attack", 16),
+    ("mission_state", 17),
+    ("mission_name", 17),
+    ("mission_start", 17),
+    ("mission_stop", 17),
+    ("shop_count", 17),
+    ("shop_signal", 17),
+    ("shop_goods", 17),
+    ("shop_open", 17),
+    ("shop_stock", 17),
+    ("chest_bit", 17),
+    ("world_state", 17),
+    ("world_state_set", 17),
+    ("menu_flag", 17),
+    ("menu_flag_set", 17),
+    ("chest_opened", 17),
+    ("chest_opened_set", 17),
+    ("puzzle_piece", 17),
+    ("puzzle_piece_set", 17),
+    ("synthesis_state", 17),
+    ("synthesis_stock", 17),
+    ("synthesis_stock_set", 17),
+    ("player_exp_add", 17),
+    ("form_level_set", 17),
+    ("summon_level_set", 17),
 ];
 
 /// `sound_game_id`: ids past this are no sound (the banks are numbered
@@ -2404,6 +2471,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     added_1_14(linker, m)?;
     v1_15::link(linker, m)?;
     v1_16::link(linker, m)?;
+    v1_17::link(linker, m)?;
     // Settings: the values the player chose in the camp menu (the shared
     // values, so a change shows on the mod's next tick).
     linker.func_wrap(

@@ -279,7 +279,15 @@ pub fn open(
         }
         None => src.table.goods(signal, |_| false, kind),
     };
-    let Some(goods) = goods else { return };
+    let Some(mut goods) = goods else { return };
+    // [rewrite design] What code mods add to or take from this shop
+    // (`shop_stock`).
+    super::mod_progress::shop_changes(
+        &game.mod_ui.progress.shop_stock,
+        signal,
+        kind,
+        &mut goods.items,
+    );
     let party = members(c, &game);
     let mut seen = [0u8; 0x10];
     for (k, b) in seen.iter_mut().enumerate() {
@@ -482,6 +490,9 @@ fn obtained(c: &mut CampRes, game: &mut Game, before: &BTreeMap<u16, u8>) {
         .collect();
     if raised.is_empty() {
         return;
+    }
+    for &(id, _) in &raised {
+        crate::mods::code::note(code_mods::frame::event::ITEM_OBTAINED, i32::from(id), 3);
     }
     item_steps(Some(&mut *c), game, &raised);
     let first: Vec<u16> = (0..save::state::FIRST_CONSUMABLE_COUNT)

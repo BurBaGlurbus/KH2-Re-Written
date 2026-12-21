@@ -308,6 +308,11 @@ pub fn tick(game: &mut Game, tick: u64) {
                 i.give(drop.item);
             }
             game_save::note_obtained(&mut save.base, &save.items, drop.item);
+            crate::mods::code::note(
+                code_mods::frame::event::ITEM_OBTAINED,
+                i32::from(drop.item),
+                1,
+            );
             drop.take_off(anchor);
             // FUN_1403f8a10 → FUN_1401de150.
             sound_at.push((enemy_prizes::BOX_FLY_SOUND, "box_fly", drop.position));
@@ -418,6 +423,11 @@ pub fn tick(game: &mut Game, tick: u64) {
         };
         rt.orbs[i].take_off(to, member.map_or(0, |k| k as u8 + 1));
         let orb = rt.orbs[i];
+        crate::mods::code::note(
+            code_mods::frame::event::PRIZE_TAKEN,
+            i32::from(orb.kind),
+            member.map_or(0, |k| k as i32 + 1),
+        );
         let e = enemy_prizes::effect(orb.kind);
         if let Some(m) = member.and_then(|k| party.get_mut(k).map(|m| (k, m))) {
             let (k, m) = m;

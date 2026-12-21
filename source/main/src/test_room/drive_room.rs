@@ -2234,11 +2234,21 @@ pub fn rebuild_abilities(game: &mut Game, sora: Option<&[u16]>) {
 /// Form EXP for Sora (FUN_1403e8380), with level-ups' ability changes
 /// applied to Sora's slots.
 pub fn add_form_exp(game: &mut Game, amount: i32, sora: Option<&mut Vec<u16>>) {
-    let Some(d) = game.drive.as_mut() else { return };
-    if !d.active || amount <= 0 {
+    let Some(d) = game.drive.as_ref() else { return };
+    if !d.active {
         return;
     }
     let f = d.form;
+    form_exp(game, f, amount, sora);
+}
+
+/// EXP for form `f`, whichever form Sora is in ([`add_form_exp`] for the
+/// one he is in; a code mod's `form_level_set` for any).
+pub fn form_exp(game: &mut Game, f: u8, amount: i32, sora: Option<&mut Vec<u16>>) {
+    let Some(d) = game.drive.as_mut() else { return };
+    if amount <= 0 {
+        return;
+    }
     let slots: &mut Vec<u16> = match sora {
         Some(s) => s,
         None => &mut game.sora_record.ability_slots,

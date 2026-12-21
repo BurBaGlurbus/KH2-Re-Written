@@ -119,9 +119,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 16;
+pub const API_MINOR: u32 = 17;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.16";
+pub const API: &str = "1.17";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -481,6 +481,77 @@ pub mod events {
             list: crate::deck::List,
             row: usize,
         },
+        /// An enemy came into the room (host API 1.17): the room's own as
+        /// it starts, a wave, one a mod brought.
+        EnemyAppeared {
+            enemy: u32,
+            at: crate::Vec3,
+        },
+        /// A prize orb was picked up (host API 1.17): its kind
+        /// ([`crate::world::Prize`]'s numbers) and who took it (0 Sora, n
+        /// the party member in slot n).
+        PrizeTaken {
+            kind: u8,
+            by: u8,
+        },
+        /// Sora's EXP rose (host API 1.17).
+        ExpGained {
+            gained: i32,
+            total: i32,
+        },
+        /// The munny changed (host API 1.17): by how much (below 0 when
+        /// spent) and what it is now.
+        MunnyChanged {
+            change: i32,
+            now: i32,
+        },
+        /// A party member fell (`down`) or stood up again (host API 1.17).
+        PartyDown {
+            character: u8,
+            down: bool,
+        },
+        /// The game over began, or with `retry` the player chose Continue
+        /// on it and the room starts again (host API 1.17).
+        GameOver {
+            retry: bool,
+        },
+        /// The room is about to be left, as the screen starts to fade
+        /// (host API 1.17): where it leads. `AreaChanged` follows.
+        Door {
+            world: u8,
+            area: u8,
+            entrance: u8,
+        },
+        /// A summon was called or left (host API 1.17): its command, as
+        /// [`crate::act::deck_commands`] lists it.
+        Summon {
+            began: bool,
+            command: u16,
+        },
+        /// A party limit began or ended (host API 1.17): its command.
+        Limit {
+            began: bool,
+            command: u16,
+        },
+        /// Sora has an ability he had not (host API 1.17): its item
+        /// number ([`crate::names::item`] names it).
+        AbilityLearned {
+            ability: u16,
+        },
+        /// An item was obtained (host API 1.17).
+        ItemObtained {
+            item: u16,
+            from: Obtained,
+        },
+        /// The room's mission started, ended or failed, or the mission
+        /// this mod asked for does not exist (host API 1.17): its number
+        /// in the room's setup (0 for a mod's) and, cleared, its end's
+        /// code.
+        Mission {
+            state: MissionEvent,
+            id: u32,
+            code: i32,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -523,6 +594,29 @@ pub mod events {
         /// It never showed, or was closed early (`talk::close`, the room
         /// ending).
         Dropped,
+    }
+
+    /// How an item came ([`Event::ItemObtained`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Obtained {
+        Chest,
+        /// A prize's box picked up.
+        Prize,
+        /// The story's gift.
+        Story,
+        /// Bought or made in a shop.
+        Shop,
+        Other,
+    }
+
+    /// What happened to a mission ([`Event::Mission`]).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum MissionEvent {
+        Started,
+        Cleared,
+        Failed,
+        /// The game has no mission of the name this mod asked for.
+        NotFound,
     }
 
     /// Where a cutscene is ([`Event::Cutscene`]).
@@ -691,6 +785,58 @@ pub mod events {
                     _ => crate::deck::List::Attack,
                 },
                 row: bb.max(0) as usize,
+            },
+            33 => Event::EnemyAppeared {
+                enemy: bb as u32,
+                at: [f(16), f(20), f(24)],
+            },
+            34 => Event::PrizeTaken {
+                kind: a as u8,
+                by: bb as u8,
+            },
+            35 => Event::ExpGained {
+                gained: a,
+                total: bb,
+            },
+            36 => Event::MunnyChanged { change: a, now: bb },
+            37 => Event::PartyDown {
+                character: a as u8,
+                down: bb != 0,
+            },
+            38 => Event::GameOver { retry: a != 0 },
+            39 => Event::Door {
+                world: a as u8,
+                area: bb as u8,
+                entrance: c as u8,
+            },
+            40 => Event::Summon {
+                began: a != 0,
+                command: bb as u16,
+            },
+            41 => Event::Limit {
+                began: a != 0,
+                command: bb as u16,
+            },
+            42 => Event::AbilityLearned { ability: a as u16 },
+            43 => Event::ItemObtained {
+                item: a as u16,
+                from: match bb {
+                    0 => Obtained::Chest,
+                    1 => Obtained::Prize,
+                    2 => Obtained::Story,
+                    3 => Obtained::Shop,
+                    _ => Obtained::Other,
+                },
+            },
+            44 => Event::Mission {
+                state: match a {
+                    0 => MissionEvent::Started,
+                    1 => MissionEvent::Cleared,
+                    2 => MissionEvent::Failed,
+                    _ => MissionEvent::NotFound,
+                },
+                id: bb as u32,
+                code: c,
             },
             _ => Event::Other {
                 kind,
@@ -1211,6 +1357,17 @@ pub mod control {
     pub const REACTION: u32 = 32;
     pub const ALL: u32 = 63;
 
+    /// Opens one of the game's shops (a signal from
+    /// [`crate::world::shops`]) as its shopkeeper does: the shop screen
+    /// comes up over the field with what the shop sells now. Refused while
+    /// a menu, a talk or an event holds the field. Host API 1.17.
+    pub fn shop_open(shop: i16) -> Result<(), crate::Error> {
+        match crate::sys::shop_open(i32::from(shop)) {
+            r if r < 0 => Err(crate::Error::of(r as i64)),
+            _ => Ok(()),
+        }
+    }
+
     /// No stick or button reaches Sora until `lock(false)`.
     pub fn lock(on: bool) {
         crate::sys::control_lock(on as i32)
@@ -1526,7 +1683,10 @@ pub mod act {
     /// several mods' the slowest holds. `Err(Unavailable)` in a duel
     /// ([`crate::duel::speed`] is its own).
     pub fn slow_motion(percent: u8, ticks: u16) -> Result<(), Error> {
-        done(crate::sys::field_speed(i32::from(percent), i32::from(ticks)))
+        done(crate::sys::field_speed(
+            i32::from(percent),
+            i32::from(ticks),
+        ))
     }
 
     /// The field stands still for `ticks` ticks (at most 60), as a hit
@@ -2474,6 +2634,93 @@ pub mod world {
         Closed,
         Opening,
         Opened,
+    }
+
+    /// The save's bit of each of the room's chests, in [`chests`]' order
+    /// (0: the chest has none): what [`crate::save::chest_opened`] takes.
+    /// Host API 1.17.
+    pub fn chest_bits() -> Vec<u16> {
+        (0..crate::sys::chest_count().max(0))
+            .map(|i| crate::sys::chest_bit(i).max(0) as u16)
+            .collect()
+    }
+
+    /// The room's mission ([`mission`], host API 1.17).
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct Mission {
+        pub state: MissionState,
+        /// Its number in the room's setup; 0 for one a mod started.
+        pub id: u32,
+        /// Its file's name.
+        pub name: String,
+        /// The timer's readout in frames (60 a second) and whether it
+        /// counts down; None with no timer on the screen.
+        pub timer: Option<(i32, bool)>,
+        /// The mission's three counts (None: it has not got that one).
+        pub counts: [Option<i32>; 3],
+        pub combo: Option<i32>,
+        /// The stopwatch, in frames.
+        pub watch: Option<i32>,
+        /// The end's code once it has ended (0 before).
+        pub end: i32,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum MissionState {
+        Running,
+        Cleared,
+        Failed,
+    }
+
+    /// The mission the room runs. None with none, and off the field. Host
+    /// API 1.17. Read-only.
+    pub fn mission() -> Option<Mission> {
+        let mut v = [0i32; 10];
+        // SAFETY: ten writable i32.
+        if unsafe { crate::sys::mission_state(v.as_mut_ptr(), 10) } < 10 || v[0] == 0 {
+            return None;
+        }
+        let mut name = vec![0u8; 32];
+        // SAFETY: 32 writable bytes.
+        let n = unsafe { crate::sys::mission_name(name.as_mut_ptr(), 32) };
+        name.truncate(n.clamp(0, 32) as usize);
+        let some = |n: i32| (n >= 0).then_some(n);
+        Some(Mission {
+            state: match v[0] {
+                2 => MissionState::Cleared,
+                3 => MissionState::Failed,
+                _ => MissionState::Running,
+            },
+            id: v[1] as u32,
+            name: String::from_utf8_lossy(&name).into_owned(),
+            timer: (v[2] >= 0).then_some((v[2], v[3] != 0)),
+            counts: [some(v[4]), some(v[5]), some(v[6])],
+            combo: some(v[7]),
+            watch: some(v[8]),
+            end: v[9],
+        })
+    }
+
+    /// The game's shops, each by the signal that opens it (host API
+    /// 1.17). Empty until the camp menu's files are read.
+    pub fn shops() -> Vec<i16> {
+        (0..crate::sys::shop_count().max(0))
+            .map(|i| crate::sys::shop_signal(i) as i16)
+            .collect()
+    }
+
+    /// The items a shop would sell now (the story's progress and the
+    /// mods' changes counted), in the order of its list. None for a
+    /// signal that is no shop. Host API 1.17.
+    pub fn shop_goods(shop: i16) -> Option<Vec<u16>> {
+        let mut v = vec![0i32; 128];
+        // SAFETY: 128 writable i32.
+        let n = unsafe { crate::sys::shop_goods(i32::from(shop), v.as_mut_ptr(), 128) };
+        if n < 0 {
+            return None;
+        }
+        v.truncate((n as usize).min(128));
+        Some(v.into_iter().map(|i| i as u16).collect())
     }
 
     /// The room's chests (host API 1.14). None off the field. Read-only.
@@ -4069,6 +4316,153 @@ pub mod save {
         (r == 1).then_some((v[0] as u8, v[1]))
     }
 
+    fn read(r: i32) -> Option<i32> {
+        (r >= 0).then_some(r)
+    }
+
+    /// A world's state on the world map, by the game's world number: 0
+    /// hidden, 1 seen (drawn, closed), 2 open, 3 and up visited again.
+    /// None off the field or for a number that is no world. Host API 1.17.
+    pub fn world_state(world: u8) -> Option<u8> {
+        read(crate::sys::world_state(i32::from(world))).map(|s| s as u8)
+    }
+
+    /// Hides (0), shows closed (1) or opens (2) a world on the world map.
+    /// The map shows it the next time it is entered. Opening a world the
+    /// story has not reached lands the player in whatever state its rooms
+    /// are in then. Host API 1.17.
+    pub fn set_world_state(world: u8, state: u8) -> Result<(), Error> {
+        done(crate::sys::world_state_set(
+            i32::from(world),
+            i32::from(state),
+        ))
+    }
+
+    /// One of the save's menu flags: the bits that open the Journal's
+    /// entries (characters, the story's chapters, records). Numbers are
+    /// the game's own. Host API 1.17.
+    pub fn menu_flag(flag: u32) -> Option<bool> {
+        read(crate::sys::menu_flag(flag as i32)).map(|n| n != 0)
+    }
+
+    /// Sets or clears a menu flag. Host API 1.17.
+    pub fn set_menu_flag(flag: u32, on: bool) -> Result<(), Error> {
+        done(crate::sys::menu_flag_set(flag as i32, on as i32))
+    }
+
+    /// Whether the chest with this save bit ([`crate::world::chest_bits`])
+    /// has been opened. Host API 1.17.
+    pub fn chest_opened(bit: u16) -> Option<bool> {
+        read(crate::sys::chest_opened(i32::from(bit))).map(|n| n != 0)
+    }
+
+    /// Marks a chest opened or not in the save. A chest standing in the
+    /// room keeps its look until the room is entered again. Host API 1.17.
+    pub fn set_chest_opened(bit: u16, on: bool) -> Result<(), Error> {
+        done(crate::sys::chest_opened_set(i32::from(bit), on as i32))
+    }
+
+    /// Whether a puzzle piece is owned: the puzzle (0 to 9) and the piece
+    /// in it. Host API 1.17.
+    pub fn puzzle_piece(puzzle: u8, piece: u8) -> Option<bool> {
+        read(crate::sys::puzzle_piece(
+            i32::from(puzzle),
+            i32::from(piece),
+        ))
+        .map(|n| n != 0)
+    }
+
+    /// Gives or takes a puzzle piece, as picking one up gives it: the
+    /// Journal's Puzzle page has it. Host API 1.17.
+    pub fn set_puzzle_piece(puzzle: u8, piece: u8, on: bool) -> Result<(), Error> {
+        done(crate::sys::puzzle_piece_set(
+            i32::from(puzzle),
+            i32::from(piece),
+            on as i32,
+        ))
+    }
+
+    /// The Moogle workshop ([`synthesis`], host API 1.17).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Synthesis {
+        /// The Moogle's level, 0 to 8.
+        pub level: u8,
+        pub exp: u32,
+        /// Results the list knows, and results made at least once.
+        pub known: u32,
+        pub made: u32,
+    }
+
+    /// The workshop's numbers. None off the field. Read-only.
+    pub fn synthesis() -> Option<Synthesis> {
+        let mut v = [0i32; 4];
+        // SAFETY: four writable i32.
+        let n = unsafe { crate::sys::synthesis_state(v.as_mut_ptr(), 4) };
+        (n == 4).then_some(Synthesis {
+            level: v[0] as u8,
+            exp: v[1] as u32,
+            known: v[2] as u32,
+            made: v[3] as u32,
+        })
+    }
+
+    /// How many of a material (its item number) the Moogle holds: what
+    /// was handed over at a workshop, apart from the stock Sora carries.
+    /// None for an item that is no material. Host API 1.17.
+    pub fn synthesis_stock(item: u16) -> Option<u16> {
+        read(crate::sys::synthesis_stock(i32::from(item))).map(|n| n as u16)
+    }
+
+    /// Sets what the Moogle holds of a material (0 to 999). Host API 1.17.
+    pub fn set_synthesis_stock(item: u16, count: u16) -> Result<(), Error> {
+        done(crate::sys::synthesis_stock_set(
+            i32::from(item),
+            i32::from(count),
+        ))
+    }
+
+    /// A shop sells `item` too (after its own goods), while the mod is on;
+    /// the shop screen prices it as the game's item table does (an item
+    /// the game never sells is free). Host API 1.17.
+    pub fn shop_add(shop: i16, item: u16) -> Result<(), Error> {
+        done(crate::sys::shop_stock(i32::from(shop), i32::from(item), 1))
+    }
+
+    /// A shop does not sell `item` while the mod is on. Host API 1.17.
+    pub fn shop_remove(shop: i16, item: u16) -> Result<(), Error> {
+        done(crate::sys::shop_stock(i32::from(shop), i32::from(item), 2))
+    }
+
+    /// Lets go of this mod's change for `item` in a shop. Host API 1.17.
+    pub fn shop_reset(shop: i16, item: u16) -> Result<(), Error> {
+        done(crate::sys::shop_stock(i32::from(shop), i32::from(item), 0))
+    }
+
+    /// EXP for Sora, as an enemy's gives it: the levels it brings come
+    /// with their stats, their abilities and the level-up panel. Host API
+    /// 1.17.
+    pub fn add_exp(exp: u32) -> Result<(), Error> {
+        done(crate::sys::player_exp_add(exp.min(i32::MAX as u32) as i32))
+    }
+
+    /// Raises a Drive form (1 Valor, 2 Wisdom, 3 Limit, 4 Master, 5 Final)
+    /// to `level` by giving it the EXP that takes, so each level brings
+    /// what the game gives with it (the form's growth, Sora's ability,
+    /// the panel). Levels only go up, and no higher than the game's cap (2
+    /// and one more for each form owned). Host API 1.17.
+    pub fn set_form_level(form: u8, level: u8) -> Result<(), Error> {
+        done(crate::sys::form_level_set(
+            i32::from(form),
+            i32::from(level),
+        ))
+    }
+
+    /// Raises the summons' level in the same way (it stops at the game's
+    /// cap for the charms owned). Host API 1.17.
+    pub fn set_summon_level(level: u8) -> Result<(), Error> {
+        done(crate::sys::summon_level_set(i32::from(level)))
+    }
+
     /// A story flag (the game's flag number); None without an area.
     pub fn story_flag(flag: u32) -> Option<bool> {
         match crate::sys::story_flag(flag as i32) {
@@ -4406,6 +4800,27 @@ pub mod session {
         } else {
             Ok(())
         }
+    }
+
+    /// Starts one of the game's missions in this room, by its file's name
+    /// (`"TT07_MS101"`), as the room's own setup would: its script, its
+    /// counts, timer and gauges, its objective on the information bar.
+    /// Only while the room runs no mission (see [`crate::world::mission`]).
+    /// [`crate::events::Event::Mission`] tells the start, or that the game
+    /// has no such mission. A mission is written for its own room and its
+    /// enemies: in another room its script finds none of them. Host API
+    /// 1.17.
+    pub fn mission_start(name: &str) -> Result<(), Error> {
+        // SAFETY: `name` is a live str for the call.
+        done(unsafe { crate::sys::mission_start(name.as_ptr(), name.len() as i32) })
+    }
+
+    /// Drops the mission this mod started, as a room change drops a
+    /// room's: its script stops and its widgets go. What the script
+    /// changed in the room stays. False when no mod's mission runs. Host
+    /// API 1.17.
+    pub fn mission_stop() -> bool {
+        crate::sys::mission_stop() == 0
     }
 
     /// While the mod holds the title (its title row's menu): the title
@@ -5019,8 +5434,9 @@ pub mod prelude {
     pub use crate::events::{self, Event, Who};
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
-        Color, Field, Mat4, Mod, Screen, Vec3, assets, attack, cache, camera, control, cutscene,
-        act, deck, duel, enemies, export_mod, hud, log, mesh, model, names, needs, net, party, player,
-        players, prompt, save, save_data, session, settings, sound, spawn, talk, title, world,
+        Color, Field, Mat4, Mod, Screen, Vec3, act, assets, attack, cache, camera, control,
+        cutscene, deck, duel, enemies, export_mod, hud, log, mesh, model, names, needs, net, party,
+        player, players, prompt, save, save_data, session, settings, sound, spawn, talk, title,
+        world,
     };
 }

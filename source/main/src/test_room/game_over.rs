@@ -520,6 +520,7 @@ pub fn tick(
             res.rt = Some(r);
             let tick = game.tick;
             game.event(serde_json::json!({"event":"game_over_start","tick":tick}));
+            crate::mods::code::note(code_mods::frame::event::GAME_OVER, 0, 0);
             super::story_drive::fell();
             game.sound_requests
                 .sound_queue
@@ -672,6 +673,7 @@ fn continue_reload(
     gallery: &mut enemy_gallery::EnemyGallery,
     (position, yaw): ([f32; 3], f32),
 ) {
+    crate::mods::code::note(code_mods::frame::event::GAME_OVER, 1, 0);
     if let Some(rt) = game.enemy.as_mut() {
         let v = &mut game.sora.vitals;
         v.hp = v.target.max_hp;

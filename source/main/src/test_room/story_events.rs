@@ -179,6 +179,7 @@ pub(super) fn give_gift(game: &mut Game, g: &data::journal_table::Treasure, caus
     }
     let Game { save, .. } = &mut *game;
     game_save::note_obtained(&mut save.base, &save.items, g.item);
+    crate::mods::code::note(code_mods::frame::event::ITEM_OBTAINED, i32::from(g.item), 2);
     if g.opened != 0 {
         let at = save::state::CHESTS + g.opened as usize / 8;
         let b = game.save.base.u8_at(at);

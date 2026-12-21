@@ -2237,14 +2237,30 @@ pub fn mission_tick(
             .as_ref()
             .and_then(|a| a.current.state.setup.missions.first())
             .is_none_or(|(_, name)| mission_read(&gallery.source, name));
-    if waiting && spawns_ready && read {
-        game.mission_state.mission_tried = true;
-        if let Some((id, name)) = area
+    // [rewrite design] A mission a code mod asked for (`mission_start`),
+    // once the room's own has had its turn.
+    let room_pending = waiting
+        && area
             .as_ref()
-            .and_then(|a| a.current.state.setup.missions.first().cloned())
-        {
+            .is_some_and(|a| !a.current.state.setup.missions.is_empty());
+    let asked = super::mod_progress::mission_ask(&mut game, room_pending);
+    if (waiting && spawns_ready && read) || asked.is_some() {
+        let wanted = match &asked {
+            Some((_, name)) => Some((0, name.clone())),
+            None => {
+                game.mission_state.mission_tried = true;
+                area.as_ref()
+                    .and_then(|a| a.current.state.setup.missions.first().cloned())
+            }
+        };
+        if let Some((id, name)) = wanted {
             match mission_take(&gallery.source, &name) {
                 Some(m) => {
+                    if let Some((slot, _)) = asked {
+                        game.mod_ui.progress.mission_by = Some(slot);
+                        game.mission_state.mission_cleared = false;
+                        game.mission_state.mission_failed = false;
+                    }
                     if m.flags & 1 != 0 {
                         game.battle_rules.battle_style = 2;
                     }
@@ -2330,7 +2346,10 @@ pub fn mission_tick(
                     game.mission = Some(m);
                 }
                 None => {
-                    game.event(serde_json::json!({"event":"mission_missing","id":id,"name":name}))
+                    game.event(serde_json::json!({"event":"mission_missing","id":id,"name":name}));
+                    if let Some((slot, _)) = asked {
+                        crate::mods::code::tell(slot, code_mods::frame::event::MISSION, 3, 0, 0);
+                    }
                 }
             }
         }

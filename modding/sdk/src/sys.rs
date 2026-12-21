@@ -595,4 +595,52 @@ unsafe extern "C" {
     pub fn deck_rows(list: i32, rows: *const u8, len: i32) -> i32;
     /// 1.16
     pub fn deck_attack(label: *const u8, len: i32) -> i32;
+    /// 1.17
+    pub fn mission_state(out: *mut i32, cap: i32) -> i32;
+    /// 1.17
+    pub fn mission_name(out: *mut u8, cap: i32) -> i32;
+    /// 1.17
+    pub fn mission_start(name: *const u8, len: i32) -> i32;
+    /// 1.17
+    pub safe fn mission_stop() -> i32;
+    /// 1.17
+    pub safe fn shop_count() -> i32;
+    /// 1.17
+    pub safe fn shop_signal(index: i32) -> i32;
+    /// 1.17
+    pub fn shop_goods(signal: i32, out: *mut i32, cap: i32) -> i32;
+    /// 1.17
+    pub safe fn shop_open(signal: i32) -> i32;
+    /// 1.17
+    pub safe fn shop_stock(signal: i32, item: i32, how: i32) -> i32;
+    /// 1.17
+    pub safe fn chest_bit(index: i32) -> i32;
+    /// 1.17
+    pub safe fn world_state(world: i32) -> i32;
+    /// 1.17
+    pub safe fn world_state_set(world: i32, state: i32) -> i32;
+    /// 1.17
+    pub safe fn menu_flag(flag: i32) -> i32;
+    /// 1.17
+    pub safe fn menu_flag_set(flag: i32, on: i32) -> i32;
+    /// 1.17
+    pub safe fn chest_opened(bit: i32) -> i32;
+    /// 1.17
+    pub safe fn chest_opened_set(bit: i32, on: i32) -> i32;
+    /// 1.17
+    pub safe fn puzzle_piece(puzzle: i32, piece: i32) -> i32;
+    /// 1.17
+    pub safe fn puzzle_piece_set(puzzle: i32, piece: i32, on: i32) -> i32;
+    /// 1.17
+    pub fn synthesis_state(out: *mut i32, cap: i32) -> i32;
+    /// 1.17
+    pub safe fn synthesis_stock(item: i32) -> i32;
+    /// 1.17
+    pub safe fn synthesis_stock_set(item: i32, count: i32) -> i32;
+    /// 1.17
+    pub safe fn player_exp_add(exp: i32) -> i32;
+    /// 1.17
+    pub safe fn form_level_set(form: i32, level: i32) -> i32;
+    /// 1.17
+    pub safe fn summon_level_set(level: i32) -> i32;
 }

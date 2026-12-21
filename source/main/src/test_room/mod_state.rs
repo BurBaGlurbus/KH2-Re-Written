@@ -124,6 +124,7 @@ pub fn room(game: &Game, area: &super::room_area::AreaRes, names: &mut Vec<Arc<s
             },
             position: c.position.to_array(),
             yaw: c.yaw,
+            bit: c.bit,
         })
         .collect();
     let mut prizes = Vec::new();

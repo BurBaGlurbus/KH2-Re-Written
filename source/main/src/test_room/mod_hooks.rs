@@ -383,6 +383,9 @@ impl ModModels {
 
 /// What the code mods asked, merged, and what the field keeps between
 /// ticks to make the next snapshot.
+/// The mods' changes to the shops' goods (`shop_stock`): shop, item, added.
+type ShopChanges = Vec<(i16, u16, bool)>;
+
 #[derive(Resource, Default)]
 pub struct ModHooks {
     /// Sora's voice lines as last given to the mods (`sound_voice`).
@@ -441,6 +444,12 @@ pub struct ModHooks {
     /// equipment as last given, and the mods' changes to enemies and
     /// their system effects, with the slot that asked.
     seen: super::mod_state::Seen,
+    /// Host API 1.17: what the last tick saw of munny, EXP, the party,
+    /// doors, summons, limits, abilities and the mission, and the shops'
+    /// goods as last worked out (with the tick and the mods' changes they
+    /// were worked out with).
+    progress_seen: super::mod_progress::Seen,
+    shops: Option<(u64, ShopChanges, Arc<Vec<f::Shop>>)>,
     equipment: Arc<[Vec<u16>; 4]>,
     /// The second deck's commands the mods were last shown (host API
     /// 1.16).
@@ -935,6 +944,7 @@ pub fn tick(
             hooks.silence = true;
             // What they held of Sora and the battle is let go (1.16).
             super::mod_acts::stopped(&mut game);
+            super::mod_progress::stopped(&mut game);
         }
         return;
     }
@@ -1171,7 +1181,16 @@ pub fn tick(
                 });
             }
         }
-        h.enemies.insert(id, (hp, alive));
+        if h.enemies.insert(id, (hp, alive)).is_none() && alive {
+            events.push(f::Event {
+                kind: event::ENEMY_APPEARED,
+                b: id as i32,
+                x: position[0],
+                y: position[1],
+                z: position[2],
+                ..Default::default()
+            });
+        }
         enemies.push(f::Enemy {
             id,
             alive,
@@ -1212,6 +1231,15 @@ pub fn tick(
             ..Default::default()
         });
     }
+    // What the game noted for the mods since the last tick (host API 1.17).
+    for (kind, a, b) in crate::mods::code::take_notes() {
+        events.push(f::Event {
+            kind,
+            a,
+            b,
+            ..Default::default()
+        });
+    }
     // The party for the `party` group (host API 1.4).
     let party = area.as_ref().map(|a| {
         Arc::new(super::party_room::mod_view(
@@ -1220,6 +1248,29 @@ pub fn tick(
             a.current.world,
         ))
     });
+    // The mission, the shops and the rest of the progress (host API 1.17).
+    let mission = super::mod_progress::mission(&game, area.as_deref());
+    super::mod_progress::changes(
+        &mut h.progress_seen,
+        &game,
+        area.as_deref(),
+        party.as_deref(),
+        mission.as_deref(),
+        &mut events,
+    );
+    let tick_now = game.tick;
+    let changes = &game.mod_ui.progress.shop_stock;
+    if h.shops
+        .as_ref()
+        .is_none_or(|s| tick_now.abs_diff(s.0) >= 30 || s.1 != *changes)
+    {
+        let shops = super::mod_progress::shops(&game, area.as_deref(), camp.as_deref());
+        h.shops = Some((tick_now, changes.clone(), Arc::new(shops)));
+    }
+    let shops = h.shops.as_ref().map(|s| s.2.clone()).unwrap_or_default();
+    let progress = area
+        .as_deref()
+        .map(|a| Arc::new(super::mod_progress::view(&game, a, camp.as_deref())));
     let camera = camera.single().ok().map(|(t, proj)| f::Camera {
         matrix: cols(t.to_matrix()),
         fov: match proj {
@@ -1309,6 +1360,9 @@ pub fn tick(
             .filter(|c| c.mode != player::reaction_command::MODE_DIM && running)
             .map(|c| c.command),
         deck: deck.clone(),
+        mission,
+        shops,
+        progress,
         pads: read_pads(&devices),
         lock,
         game_text: h.game_font.as_ref().map(|f| f.2.clone()),
@@ -1510,6 +1564,7 @@ pub fn tick(
     game.mod_ui
         .end(|slot, key| prompts_kept.contains(&(slot, key)));
     super::mod_acts::end(&mut game, &deck, running);
+    super::mod_progress::end(&mut game);
     super::mod_ui::obtained(&mut game);
     h.slots = slots;
     h.hud = hud;
@@ -1719,6 +1774,16 @@ pub fn apply_save(
             }
             f::SaveOp::Equip(kind, at, item) => {
                 abilities |= equip(&mut game, camp.as_deref_mut(), kind, at as usize, item);
+            }
+            // Host API 1.17's: worlds, flags, chests, pieces, the workshop,
+            // EXP and levels.
+            op => {
+                abilities |= super::mod_progress::apply(
+                    &mut game,
+                    camp.as_deref_mut(),
+                    area.as_deref_mut(),
+                    op,
+                );
             }
         }
         let tick = game.tick;
