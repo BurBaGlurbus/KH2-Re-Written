@@ -226,6 +226,10 @@ pub enum Change {
     /// `bdscript`: an enemy script assembled, whole, from this text
     /// (`bdscript_write`).
     Bdscript(Source),
+    /// A script recipe of the Creator Kit (`creator::script`): it is an
+    /// object's model file; its script replaced, whole, by the one this
+    /// text assembles to (`bdscript_write::replace_in_model`).
+    ModelScript(Source),
     /// Mythril Studio's enemy attack pattern (`enemy_pattern`): it is an
     /// enemy's model file; the pattern this JSON gives written into its
     /// script.
@@ -402,6 +406,13 @@ pub fn apply_change(old: &[u8], change: &Change, limit: u64) -> std::io::Result<
             let name = text.describe();
             let source = String::from_utf8_lossy(&text.read(limit)?).into_owned();
             crate::bdscript_write::assemble(&source)
+                .map_err(|e| std::io::Error::new(e.kind(), format!("{name}: {e}")))
+        }
+        Change::ModelScript(text) => {
+            let name = text.describe();
+            let source = String::from_utf8_lossy(&text.read(limit)?).into_owned();
+            crate::bdscript_write::assemble(&source)
+                .and_then(|script| crate::bdscript_write::replace_in_model(old, script))
                 .map_err(|e| std::io::Error::new(e.kind(), format!("{name}: {e}")))
         }
         Change::EnemyPattern(text) => {

@@ -303,7 +303,65 @@ pub(super) fn read_edits(
             out.push(super::ModEdits { path, change });
         }
     }
+    // Row recipes (docs/modding/recipes.md): synthesis, puzzle pieces, the
+    // Journal's tables and Gummi parts, each a change to rows of one of
+    // the game's tables made as the table is read (`creator::game_rows`).
+    for folder in ::creator::game_rows::KINDS {
+        for (path, change) in read_kind(
+            mod_name,
+            contents,
+            &format!("{folder}/"),
+            &|_: &str, file: &str, text: &[u8]| {
+                let v = json_of(text)?;
+                let rows = ::creator::game_rows::read(folder, &v)?;
+                let name = if rows.name.is_empty() {
+                    file
+                } else {
+                    &rows.name
+                };
+                let kind = folder.trim_start_matches("create/");
+                Ok(rows.edit(&format!("{mod_name}: {kind} recipe {name}")))
+            },
+            warnings,
+        ) {
+            out.push(super::ModEdits { path, change });
+        }
+    }
+    // Script recipes: an object's AI script replaced by one the mod brings
+    // as text, assembled into its model file (`creator::script`).
+    for (path, change) in read_kind(
+        mod_name,
+        contents,
+        &format!("{}/", ::creator::script::SCRIPTS),
+        &|_: &str, file: &str, text: &[u8]| {
+            let v = json_of(text)?;
+            let name = v
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(file);
+            let script = ::creator::script::read(&v, &|path: &str| {
+                let (_, source) = contents
+                    .iter()
+                    .find(|(p, _)| p.eq_ignore_ascii_case(path))?;
+                Some(
+                    source
+                        .read(::creator::script::TEXT_LIMIT)
+                        .map_err(|e| e.to_string()),
+                )
+            })?;
+            Ok(script.edit(&format!("{mod_name}: script recipe {name}")))
+        },
+        warnings,
+    ) {
+        out.push(super::ModEdits { path, change });
+    }
     out
+}
+
+/// A recipe's text as JSON (a byte order mark passed over).
+fn json_of(text: &[u8]) -> Result<serde_json::Value, ::creator::recipe::Problem> {
+    serde_json::from_slice(text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text))
+        .map_err(|e| ::creator::recipe::Problem::new("", &format!("it is not JSON ({e})"), "JSON"))
 }
 
 /// The largest game cutscene file read.

@@ -89,6 +89,7 @@ pub mod shop_table;
 pub mod sklt;
 pub mod sound_file;
 pub mod sprite_sequence;
+pub mod table_rows;
 pub mod texture_footer;
 pub mod tim2;
 pub mod unencrypted_payload;

@@ -1254,9 +1254,32 @@ pub fn patch(kind: &str, old: &[u8], yaml: &Value) -> io::Result<Vec<u8>> {
         }
         "libretto" => libretto(old, yaml),
         "memt" => memt(old, yaml),
-        "recipe" => mixdata(old, yaml, RECIPE, b"MIRE", "Id"),
-        "condition" => mixdata(old, yaml, CONDITION, b"MICO", "TextId"),
-        "level" => mixdata(old, yaml, MOOGLE_LEVEL, b"MILV", "Title"),
+        "recipe" => mixdata(old, yaml, RECIPE, b"MIRE", "Id", None),
+        "condition" => mixdata(old, yaml, CONDITION, b"MICO", "TextId", None),
+        "level" => mixdata(old, yaml, MOOGLE_LEVEL, b"MILV", "Title", None),
+        // The Creator Kit's row recipes (`creator::game_rows`): a record
+        // keeps every field the recipe leaves out (`merge_given`). The
+        // Moogle's save has a bit for each result of 32 recipes
+        // (`player::synthesis::Save::known`), so the table is not grown
+        // past them.
+        "recipe_given" => mixdata(old, yaml, RECIPE, b"MIRE", "Id", Some(32)),
+        // (A puzzle piece the game does not have is not added: the save
+        // has no place for it.)
+        "jigsaw_given" => {
+            let mut table = read_table(old, JIGSAW, false, 2)?;
+            let most = table.records.len();
+            for item in items(yaml)? {
+                merge_given(&mut table.records, JIGSAW, item, &["Picture", "Part"], most)?;
+            }
+            let mut out = Vec::with_capacity(old.len());
+            write_table(&table, JIGSAW, false, &mut out);
+            out.extend(&table.rest);
+            Ok(out)
+        }
+        // The tables with no writer but rows changed in place.
+        other if crate::table_rows::KINDS.contains(&other) => {
+            crate::table_rows::patch(other, old, yaml)
+        }
         // Not a merge: the mod's YAML is the whole spawn set.
         "spawnpoint" => spawn_points(yaml),
         // Mythril Studio's room maker: the spawn set with its exits shut
@@ -1412,6 +1435,42 @@ fn set_given(fields: &[Fd], rec: &mut Rec, yaml: &Value, what: &str) -> io::Resu
         }
     }
     Ok(())
+}
+
+/// A row recipe's record merged in field by field: the first record equal
+/// to it in every one of `keys` keeps each field the YAML leaves out. With
+/// no such record it is added, its other fields zero, while the table has
+/// fewer than `most` records; after that it is refused.
+fn merge_given(
+    records: &mut Vec<Rec>,
+    fields: &[Fd],
+    item: &Value,
+    keys: &[&str],
+    most: usize,
+) -> io::Result<()> {
+    let key = typed(fields, item)?;
+    let found = records
+        .iter()
+        .position(|old| keys.iter().all(|k| int(old, k) == int(&key, k)));
+    let at = match found {
+        Some(at) => at,
+        None if records.len() < most => {
+            records.push(typed(fields, &Value::Null)?);
+            records.len() - 1
+        }
+        None => {
+            let named: Vec<String> = keys
+                .iter()
+                .map(|k| format!("{k} {}", int(&key, k)))
+                .collect();
+            return Err(invalid(format!(
+                "the table has no record with {} and takes no more than the {} it holds",
+                named.join(", "),
+                records.len()
+            )));
+        }
+    };
+    set_given(fields, &mut records[at], item, "the record")
 }
 
 /// `rec` at place `index` of `records`: in place of the one there, or
@@ -2260,13 +2319,15 @@ const MOOGLE_LEVEL: &[Fd] = &[
 /// A synthesis list (OpenKh.Kh2/Mixdata/{Reci,Cond,Leve}_LP.cs and
 /// PatchSynth): a four-letter mark, a version, a count and a blank word,
 /// then the records; a mod's record replaces the one with the same `key`
-/// or is added.
+/// or is added. With `given` (the most records the list may hold), a
+/// record is merged in field by field instead (`merge_given`).
 fn mixdata(
     old: &[u8],
     yaml: &Value,
     fields: &[Fd],
     mark: &[u8; 4],
     key: &str,
+    given: Option<usize>,
 ) -> io::Result<Vec<u8>> {
     let (version, count) = if old.is_empty() {
         (2, 0)
@@ -2286,7 +2347,10 @@ fn mixdata(
         .map(|r| read_record(fields, r))
         .collect();
     for item in items(yaml)? {
-        upsert(&mut records, typed(fields, item)?, &[key]);
+        match given {
+            Some(most) => merge_given(&mut records, fields, item, &[key], most)?,
+            None => upsert(&mut records, typed(fields, item)?, &[key]),
+        }
     }
     let mut out = Vec::with_capacity(old.len());
     out.extend(old.get(..4).unwrap_or(mark));

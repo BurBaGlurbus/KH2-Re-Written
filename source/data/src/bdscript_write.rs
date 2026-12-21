@@ -695,6 +695,28 @@ fn run_pass(
     Ok((words, bss))
 }
 
+/// A model file (`obj/<name>.mdlx`, a BAR) with `script` in place of its
+/// own: its first type-3 entry that holds one, the entry
+/// `enemy_pattern::patch_model` writes a pattern into. A model with no
+/// script is refused, and so is an empty `script`: nothing is added to a
+/// model and nothing taken from it.
+pub fn replace_in_model(model: &[u8], script: Vec<u8>) -> io::Result<Vec<u8>> {
+    use crate::bar::BarData;
+    if script.is_empty() {
+        return Err(invalid("the script is empty"));
+    }
+    let mut archive = crate::bar::parse_bar(model)?;
+    let item = archive
+        .items
+        .iter_mut()
+        .find(|i| i.entry_type == 3 && matches!(&i.data, BarData::Bytes(b) if !b.is_empty()))
+        .ok_or_else(|| invalid("this model has no script"))?;
+    item.data = BarData::Bytes(script);
+    // The entry changed size: the recorded layout no longer holds it.
+    archive.layout = None;
+    Ok(crate::bar::write_bar(&archive))
+}
+
 /// A script as text the assembler reads back to the same bytes (for
 /// checking `assemble`; not OpenKH's own decoder output): the header, then
 /// each word that is an instruction OpenKH knows as that instruction,
