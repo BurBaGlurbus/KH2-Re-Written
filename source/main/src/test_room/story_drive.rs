@@ -606,6 +606,15 @@ const ROUTE_ROOMS: u8 = 8;
 /// The step being walked to and the rooms walked through for it.
 static ROUTED: std::sync::Mutex<(usize, u8)> = std::sync::Mutex::new((usize::MAX, 0));
 
+/// Whether Sora is being walked room by room to step `index`'s room: the
+/// unattended stick is held meanwhile, since its wandering took him out
+/// another exit of each room on the way before the drive's next period
+/// (tt07 to tt08 by tt06: eight rooms to and fro, then the warp).
+fn on_the_way(index: usize) -> bool {
+    let routed = ROUTED.lock().unwrap_or_else(|e| e.into_inner());
+    routed.0 == index && routed.1 > 0
+}
+
 /// The room to walk into from `here` on the shortest way to `to` through
 /// the world's rooms: this room's open exits, then each other room's as its
 /// scripts open them for the story now (`AreaSource::area_exits`). A door
@@ -813,9 +822,9 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
             Reach::Raised(signal, _) if hop.flag.is_none_or(|f| f < 0) => Some((index, signal)),
             _ => None,
         };
+        let here = (hop.world, hop.area) == (area.current.world, area.current.area);
         HOLD.store(
-            (hop.world, hop.area) == (area.current.world, area.current.area)
-                && matches!(hop.reach, Reach::Raised(..)),
+            here && matches!(hop.reach, Reach::Raised(..)) || !here && on_the_way(index),
             std::sync::atomic::Ordering::Relaxed,
         );
     }
@@ -867,9 +876,11 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
     let fell = *FELL.lock().unwrap_or_else(|e| e.into_inner()) == Some(index);
     let first = if job_aids(game, job.as_deref(), tick) {
         JOB_WAIT
-    } else if fell {
+    } else if fell || on_the_way(index) && drive.tried.is_empty() {
         // A retry after a fall stands in for the fight soon, before the
-        // enemies catch Sora again.
+        // enemies catch Sora again. A room on the way to the step's room
+        // is walked on from soon too (once: the walk into its exit takes
+        // longer than this wait).
         FIRST / 5
     } else {
         FIRST
