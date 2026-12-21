@@ -367,6 +367,20 @@ fn exit_to(area: &AreaRes, hop: &Hop, tried: &[u16]) -> Option<(u16, [f32; 3], f
     })
 }
 
+/// The door of this room with point id `point` (a door raises signal 1 with
+/// its point id, FUN_1403ffb40), not yet walked into.
+fn door(area: &AreaRes, tried: &[u16], point: i32) -> Option<(u16, [f32; 3], f32)> {
+    area.current.state.objects.iter().find_map(|o| {
+        (o.point.kind == 1
+            && o.flags & 2 != 0
+            && o.flags & 1 == 0
+            && !tried.contains(&o.point.id)
+            && i32::from(o.point.id) == point)
+            .then(|| o.zones.first().map(|z| (o.point.id, z.center, z.rot_y)))
+            .flatten()
+    })
+}
+
 /// A zone point of this room that posts the step's signal, not yet walked into.
 fn zone(area: &AreaRes, tried: &[u16], signal: i32) -> Option<(u16, [f32; 3])> {
     area.current.state.objects.iter().find_map(|o| {
@@ -558,6 +572,22 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 drive.defeated = true;
                 DEFEAT.store(true, std::sync::atomic::Ordering::Relaxed);
                 log(game, "defeat", serde_json::json!({"after_fall":true}));
+            } else if signal == 1
+                && let Some((id, [x, y, z], rot_y)) = door(area, &drive.tried, arg)
+            {
+                // A door's own signal: Sora walks through that door, as he
+                // does to reach another room.
+                drive.tried.push(id);
+                let way = ::area::forward(-rot_y - std::f32::consts::FRAC_PI_2);
+                let to = on_floor(game, [x - way[0] * BACK, -y, -z + way[2] * BACK]);
+                game.sora.player.position = to;
+                game.sora.player.yaw = way[0].atan2(-way[2]);
+                super::area_enemies::walk_in(tick + 90, [way[0], -way[2]]);
+                log(
+                    game,
+                    "exit",
+                    serde_json::json!({"point":id,"to":to,"door":true}),
+                );
             } else if let Some((id, [x, y, z])) = zone(area, &drive.tried, signal) {
                 drive.tried.push(id);
                 game.sora.player.position = on_floor(game, [x, -y, -z]);
