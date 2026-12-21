@@ -148,12 +148,14 @@ fn next(walk: &Walk, area: &AreaRes) -> Option<usize> {
     // Paranoids' TRON_IN clears TRON_OUT, steps 609 and 607), and the walk
     // would go back to the older step for ever.
     let floor = floor();
-    let index = walk
-        .hops
-        .iter()
-        .skip(floor)
-        .position(|h| flagged(h).is_some_and(|f| !progress.test(f as u32)))?
-        + floor;
+    // A clear save has the ending behind it: the secret movies' flags stay
+    // unset when they were not earned (steps 977 and 979), and the walk
+    // does not go back to the ending's world for them.
+    let cleared = crate::ending::CLEAR_FLAGS.iter().all(|&f| progress.test(f));
+    let index = walk.hops.iter().skip(floor).position(|h| {
+        flagged(h).is_some_and(|f| !progress.test(f as u32))
+            && !(cleared && h.world == crate::ending::CHAIN_START.0)
+    })? + floor;
     FLOOR.store(index, std::sync::atomic::Ordering::Relaxed);
     let from = walk.hops[..index]
         .iter()
@@ -251,6 +253,13 @@ fn take(owner: Option<(u32, u64)>) {
 /// Whether the drive presses Triangle at `tick` on the command `owner`
 /// offers (`reaction_command::tour_press`): the one it stood Sora at for the
 /// step's signal, every 10 ticks.
+/// Whether a reaction command is still being asked for.
+fn taking(tick: u64) -> bool {
+    TAKE.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some_and(|(_, until)| tick < until)
+}
+
 pub fn takes(owner: u32, tick: u64) -> bool {
     enabled()
         && tick.is_multiple_of(10)
@@ -435,9 +444,13 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
     if area.pending.is_some() || area.transition.is_some() {
         return;
     }
-    // A talk runs to its end before the next step (for a minute at most: a
-    // talk that never ends is stood in for).
-    if game.talking {
+    // A talk the drive asked for runs to its end before the next step (for
+    // a minute at most: a talk that never ends is stood in for). A window
+    // the room opens by itself is not waited for: the unattended run walks
+    // on meanwhile, and a step that needs the room's programs would be
+    // reached by a door instead.
+    if game.talking && WANT.load(std::sync::atomic::Ordering::Relaxed) >= 0 {
+        take(None);
         let seen = *drive.talk_seen.get_or_insert(tick);
         if tick < seen + 3600 {
             drive.since = tick;
@@ -503,7 +516,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         FIRST
     };
     let idle = tick.saturating_sub(drive.since);
-    if idle < first || !(idle - first).is_multiple_of(EVERY) {
+    if idle < first || !(idle - first).is_multiple_of(EVERY) || taking(tick) {
         return;
     }
     let hop = &walk.hops[index];
@@ -516,6 +529,7 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         );
     };
     take(None);
+    WANT.store(-1, std::sync::atomic::Ordering::Relaxed);
     if (hop.world, hop.area) != here {
         if let Some((id, [x, y, z], rot_y)) = exit_to(area, hop, &drive.tried) {
             drive.tried.push(id);
@@ -554,7 +568,9 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 // next step is due.
                 drive.tried.push(id);
                 let to = stand_at(game, at, out);
-                take(Some((owner, tick + EVERY - 20)));
+                // (Two periods: a command is refused while Sora is still in
+                // his battle stance, which lasts some seconds after a blow.)
+                take(Some((owner, tick + 2 * EVERY - 20)));
                 WANT.store(signal, std::sync::atomic::Ordering::Relaxed);
                 log(
                     game,
@@ -613,6 +629,19 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
             drive.raised = true;
             area.source.progress_mut().set(flag);
             log(game, "object", serde_json::json!({"flag":flag}));
+        }
+        // The room was come into by a door, and the step's event belongs
+        // to programs only a jump asks for: the place is loaded with them.
+        Reach::Arrival(_)
+            if area.current.programs != hop.programs && hop.request != [-1; 3] && !drive.warped =>
+        {
+            drive.warped = true;
+            super::debug_menu::warp_with(area, (hop.world, hop.area, hop.entrance), hop.request);
+            log(
+                game,
+                "warp",
+                serde_json::json!({"entrance":hop.entrance,"programs":hop.request,"here":true}),
+            );
         }
         _ if !drive.stuck => {
             drive.stuck = true;
