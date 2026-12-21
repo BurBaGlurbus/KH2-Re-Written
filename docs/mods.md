@@ -33,7 +33,7 @@ The Mods screen's **Open mods folder** row shows the folder's full path.
 ### If something is wrong
 
 - A row with **!** is something the game could not use as a mod. Select it to read why: the file is not a readable archive, there is no `mod.json` in it, or the `mod.json` has a mistake (the line is given). The rest of your mods are not affected.
-- Orange lines under a mod's description are warnings: its logo could not be shown, a file of it matches nothing in the game, or another mod replaces the same file. The mod still loads.
+- Orange lines under a mod's description are warnings: its logo could not be shown, a file of it matches nothing in the game, another mod replaces the same file, or a mod it needs is not installed, is turned off or is too old. The mod still loads.
 - When a mod's file cannot be used, the game goes on with its own file where it can, and its log says which mod file was skipped ("Mod file skipped (the game's own is used): ...").
 - If the game stops with "The game could not go on" and names your mods, one of them has a file the game cannot read and could not stand in for. Turn mods off on the Mods screen, or move them out of the mods folder, until you find which.
 
@@ -121,6 +121,7 @@ Password-protected archives cannot be read, and neither can archives packed with
 | `description` | no | Up to 600 characters. `\n` starts a new line. |
 | `logo` | no | A PNG inside the mod. Left out, `logo.png` is used when it is there. |
 | `enabled_by_default` | no | `false` makes the mod start Off until the player turns it on. Default `true`. |
+| `dependencies` | no | The other mods this one needs: see [Mods that need other mods](#mods-that-need-other-mods). |
 
 Anything else in the file is ignored, so a later version of the game can add fields without breaking your mod. How the formats are versioned, and what the game keeps working: [modding/compatibility.md](modding/compatibility.md).
 
@@ -194,6 +195,37 @@ Replacing a file's original pictures alone usually shows no change, because the 
 
 Mods are listed in file-name order, and the one higher in the list keeps the file. The mod that lost it says so on the Mods screen, with the winner's name and how many files. Rename a mod's file to change the order; the game then treats it as a new mod, so it goes back to its default On or Off.
 
+There is one exception: a mod that [needs another mod](#mods-that-need-other-mods) is listed after it, and keeps the file over it.
+
+### Mods that need other mods
+
+A mod that builds on another (a patch for it, an add-on) names it in `mod.json`:
+
+```json
+{
+  "name": "Camera Patch",
+  "dependencies": [
+    "better-camera",
+    { "id": "HUD Pack", "version": "1.2" }
+  ]
+}
+```
+
+Each entry is the other mod's name as text, or `{ "id": ..., "version": ... }` where `version` is the lowest version of the other mod that will do (left out: any).
+
+- **Which mod is meant.** The other mod's file or folder name in the mods folder, with or without its ending (`better-camera`, `better-camera.kh2mod`, also `.zip` and `.kh2pcpatch`), or the name its own `mod.json` gives it (`HUD Pack`). Capitals do not count. A file or folder name is looked for first, then a mod's name.
+- **Versions.** The other mod's `version` is compared with the one asked for by the numbers each starts with, part by part: `1.10` is later than `1.9`, `1.2` is the same as `1.2.0`, and a `v` in front or words after the numbers (`1.2-beta`) do not count. Write the version as text: as a bare number, `1.10` is read as `1.1`.
+- **The order.** The mod is put after every mod it needs, in the Mods screen's list and wherever mods are taken in turn: a code mod starts and ticks after the ones it needs, and a mod's replacement files and edits stand over those of the mods it needs. Only a mod that needs one further down the list is moved, to just below it; every other mod stays in file-name order.
+- **What the Mods screen says.** The mod's details list what it needs, and an orange line names each one that is missing:
+  - `Needs "Better Camera", which is not installed.`
+  - `Needs "Better Camera", which is turned off.`
+  - `Needs "Better Camera" 1.2 or later; 1.0 is installed.`
+  - `Needs "Better Camera" 1.2 or later; the one installed has no version number to compare.`
+  - `Needs "better-camera.kh2mod", which is in the mods folder but cannot be read.`
+- **What the game does not do.** It downloads nothing, and it turns no mod on or off for another: a mod whose needs are not met still loads, as it did before, with the line above. Install and turn on the mods it names yourself.
+
+A mistake in `dependencies` never stops the mod from loading: an entry that is neither form is left out with a warning, and so is a version that is not a number. Mods that need each other in a circle (A needs B, B needs A) keep their file-name order, and each says so.
+
 ### Limits
 
 Up to 200 mods are read from the mods folder, and 20,000 files or 16 folders deep in one mod. A replacement larger than the game allows for that kind of file (32 MB for most, 160 MB for an HD picture) is skipped, and the game's own file is used. An export holds files of up to 1 GB each and 4 GB in all.
@@ -229,7 +261,7 @@ Almost everything an OpenKH mod can do for Kingdom Hearts II is applied. The Mod
 | `required: true` | Applied: the change is made only when the game has the file. For a file this install lacks it is left out, as OpenKH leaves it out, and the Mods screen says which |
 | `scripts/` (Lua) and `dlls/` | Never run, and never will be: see below. A mod with nothing else is marked **Lua** in the list |
 | `collectionOptional` parts | Off until you turn them on, as in OpenKH: select the mod and press Right to list its optional parts, then Enter to turn each On or Off (Left or Esc goes back). The choice is kept in `mods.json` |
-| `dependencies` | Named on the Mods screen; you install them yourself |
+| `dependencies` | Looked for in the mods folder and never fetched: each names a repository (`author/repo`), and a mod whose file or folder is named `repo` (or `repo-main`, `repo-master`, as GitHub names a download) is taken to be it. The mod is then put after it, as for [`mod.json`'s own](#mods-that-need-other-mods), and the Mods screen says when it is turned off. One that is not found under that name is named on the Mods screen; if you have it under another name, the line can be ignored |
 
 So a mod that swaps files (models, textures, sounds, whole archives or entries inside them), changes text, edits any of the game's tables (treasures, items, levels, bonuses, attacks, commands, shops, party and enemy stats, movement, rooms' music and more), places enemies, rewrites room or AI scripts, or replaces pictures works in full. Where OpenKH's own behaviour is odd (a float where it wants a whole number is refused, a palette's alpha is halved but a 32-bit picture's is not), the same thing happens here, so a mod comes out as OpenKH would build it.
 
@@ -286,6 +318,7 @@ The game's own settings file, `kh2fm-settings.json`, is written a moment later, 
 - A file a mod adds is a record of the first package index, after the index's own (`ProbeSource::open_index`; `open_index_installed` gives the index as installed). `mod_files::is_added` tells the readers to take its bytes and pictures from the mod, so a loader that goes by index, ordinal and name needs nothing special for it.
 - `mod_files::take_left_out` gives every mod file or change left out since the last call (unreadable, a change that could not be made, the game's own standing in).
 - `mod_files::or_installed` wraps a reader of one file: when it fails and a mod changes that file, the read is made again with every mod set aside. Use it where a screen would otherwise refuse to load over one mod file.
+- The mods' order is made in one place, `mods::scan`: file-name order, then `source/main/src/mods/dependencies.rs` puts each mod after the mods it needs (`order`). Everything that takes the mods in turn uses that list (the screen, the code mods' starts, what the mods create, Shift+R). `replacement_files` alone turns it round for a mod and the mods it needs (`dependencies::apply_order`), so the mod's files and edits stand over theirs. The same file reads `dependencies`, finds the mod each entry means and writes the screen's lines; its two tests use made-up mods in a temporary folder.
 - A `.kh2mod` is never unpacked to disk. Its directory is read when the mods folder is scanned, and each file is read out of it (and its CRC-32 checked) when the game asks for the file it replaces.
 - Which mods are on is kept in `mods.json` beside the launcher's settings (`launcher.json`), by the mod's file or folder name. An OpenKH mod's optional parts that are on are kept there too, under `options` (mod name -> the parts' asset names); a `mods.json` without it reads as before, every part off.
 - An OpenKH `raw/` file is a whole stored package record (`data::mod_files::Change::Record`, decoded by `mod_files::decode_record` as the installed records are). `required: true` paths are kept out of the files the mods add (`ModFiles::require_installed`).

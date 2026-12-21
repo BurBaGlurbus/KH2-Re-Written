@@ -105,6 +105,7 @@ pub(super) fn read(id: String, archive: &Path) -> Entry {
             .to_owned(),
         logo: None,
         enabled_by_default: true,
+        dependencies: Vec::new(),
         files,
         edits: Vec::new(),
         creations: Vec::new(),

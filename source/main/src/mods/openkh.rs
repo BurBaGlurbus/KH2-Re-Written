@@ -494,17 +494,15 @@ pub(super) fn read(
             if n == 1 { "it" } else { "them" },
         ));
     }
+    // The other mods it asks for, each by its repository's name: looked for
+    // in the mods folder as a `mod.json`'s are (`super::dependencies`),
+    // never fetched.
     let needs: Vec<&str> = list(map, "dependencies")
         .iter()
         .map(|d| text(d, "name"))
         .filter(|n| !n.is_empty())
         .collect();
-    if !needs.is_empty() {
-        warnings.push(format!(
-            "It asks for these other mods: {}.",
-            needs.join(", ")
-        ));
-    }
+    let dependencies = super::dependencies::of_openkh(&needs);
     if !complete {
         warnings.push("The mod has more files than are looked at; some may be missing.".to_owned());
     }
@@ -527,6 +525,7 @@ pub(super) fn read(
             .or_else(|| find(contents, "preview.png"))
             .cloned(),
         enabled_by_default: true,
+        dependencies,
         files,
         edits,
         creations: Vec::new(),

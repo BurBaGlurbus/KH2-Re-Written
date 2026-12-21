@@ -24,6 +24,10 @@
 //! opens their list on Right: each part On or Off with Decide, off until
 //! chosen as in OpenKH, saved in `mods.json`; Left or Esc goes back. A mod
 //! of nothing but Lua scripts or DLLs is marked "Lua" in the list.
+//!
+//! A mod that needs other mods (`super::dependencies`) lists them, and says
+//! which is not installed, is turned off or is too old. Nothing is turned
+//! on or off for it.
 use super::{Entry, Mod, State};
 use crate::game_settings::title_host::TitleHost;
 use crate::game_settings::{self, GameSettings, Host, Press};
@@ -775,7 +779,13 @@ fn details(
     if !e.description.is_empty() {
         y = paragraph(art, f, &e.description, 14., WHITE, left, y) + 6.;
     }
+    // The other mods it needs, and which of them is not there, off or too
+    // old (it loads all the same).
+    if let Some(needs) = super::dependencies::listed(&m.entries, e) {
+        y = paragraph(art, f, &needs, 12., DIM, left, y) + 2.;
+    }
     let mut warnings = e.warnings.clone();
+    warnings.extend(super::dependencies::warnings(&m.entries, &m.state, e));
     if let Some(code) = &e.code {
         y = code_details(m, e, code, art, f, left, y);
         warnings.extend(
@@ -799,8 +809,20 @@ fn details(
         });
     }
     if let Some((winner, n)) = m.lost.get(&e.id).filter(|_| on) {
+        // The winner is higher in the list, or a mod that needs this one
+        // (lower in the list, and its changes stand over this one's).
+        let winner_at = m
+            .entries
+            .iter()
+            .position(|o| matches!(o, Entry::Mod(o) if o.name == *winner));
+        let own_at = m.entries.iter().position(|o| o.id() == e.id);
+        let why = if winner_at > own_at {
+            "needs this mod, so it wins"
+        } else {
+            "is higher in the list and wins"
+        };
         warnings.push(format!(
-            "{n} of its files {} also replaced by \"{winner}\", which is higher in the list and wins.",
+            "{n} of its files {} also replaced by \"{winner}\", which {why}.",
             if *n == 1 { "is" } else { "are" }
         ));
     }

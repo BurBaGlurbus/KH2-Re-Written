@@ -41,10 +41,10 @@ pub const MANIFEST: &str = "mod.json";
 /// The game's name in messages.
 pub const GAME: &str = "Kingdom Hearts II Re:Written";
 
-/// Keys of `mod.json` that Mythril Studio writes for its Share page and
-/// that the game does not read (it ignores them, as any key it does not
-/// know): pictures, tags, other mods it needs, whether it is public, and
-/// its change notes.
+/// Keys of `mod.json` that Mythril Studio writes for its Share page. The
+/// game reads one of them, `dependencies` (`main`'s `mods::dependencies`,
+/// T1510), and ignores the rest as any key it does not know: pictures,
+/// tags, whether it is public, and its change notes.
 pub const STUDIO_KEYS: [&str; 5] = [
     "screenshots",
     "tags",

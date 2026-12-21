@@ -17,6 +17,10 @@
 //! be read as a mod is listed with what is wrong and left out; a replacement
 //! that cannot be read falls back to the game's own file.
 //!
+//! A mod may name other mods it needs (`dependencies`): it is put after them
+//! in the mods' order, and the Mods screen says which of them is not there.
+//! Nothing is fetched or turned on for it.
+//!
 //! The enabled mods are applied once, as the game starts (`apply_at_start`):
 //! parts decode and keep what they read, so a change made on the Mods screen
 //! takes effect at the next start (the screen offers to restart). Unattended
@@ -34,6 +38,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub mod code;
 pub mod creator;
+pub mod dependencies;
 pub mod hot_reload;
 pub mod openkh;
 pub mod pcpatch;
@@ -132,6 +137,9 @@ pub struct Mod {
     /// The logo picture (a PNG), when the mod has the one it names.
     pub logo: Option<Source>,
     pub enabled_by_default: bool,
+    /// The other mods it needs (`dependencies`): it stands after them in
+    /// the mods' order, and the Mods screen says which is not there.
+    pub dependencies: Vec<dependencies::Dependency>,
     pub files: Vec<ModFile>,
     pub edits: Vec<ModEdits>,
     /// What it adds to the game with the Creator Kit (`creator`).
@@ -610,9 +618,14 @@ fn migrate_recipes(from: u32, contents: &Contents) -> Contents {
         .collect()
 }
 
-/// The mods folder's contents: the mods in name order (the order that
-/// settles which mod keeps a file two of them replace), then what could not
-/// be read as one. A missing folder is empty.
+/// The mods folder's contents: the mods in the mods' order, then what could
+/// not be read as one. A missing folder is empty.
+///
+/// The mods' order is the order of their file names, but with each mod
+/// after the mods it needs (`dependencies::order`). It is the one order for
+/// everything: the Mods screen's list, the code mods' starts, what the mods
+/// create, and which mod keeps a file two of them replace
+/// (`replacement_files`).
 pub fn scan(dir: &Path) -> Vec<Entry> {
     let mut found: Vec<(String, PathBuf, bool)> = fs::read_dir(dir)
         .into_iter()
@@ -640,6 +653,7 @@ pub fn scan(dir: &Path) -> Vec<Entry> {
         .collect();
     // A stable sort: each group keeps its name order.
     entries.sort_by_key(|e| matches!(e, Entry::Broken { .. }));
+    dependencies::order(&mut entries);
     entries
 }
 
@@ -931,6 +945,7 @@ fn read_mod(
             true
         }
     };
+    let dependencies = dependencies::read(map, &id, &name, &mut warnings);
     // The logo: the one named, else `logo.png` when it is there.
     let logo = if logo_written.is_empty() {
         find(contents, "logo.png").cloned()
@@ -994,6 +1009,7 @@ fn read_mod(
         description,
         logo,
         enabled_by_default,
+        dependencies,
         files,
         edits,
         creations,
@@ -1685,7 +1701,8 @@ pub fn active_files(
 }
 
 /// The enabled mods' replacement files and their edits of the game's files
-/// in list order (the first mod in the list keeps a file two replace), and
+/// in list order (the first mod in the list keeps a file two replace, but a
+/// mod keeps it over the mods it needs: `dependencies::apply_order`), and
 /// for each mod that lost files the mod that kept them and how many: the
 /// part of `active_files` with no other effect, which a reload of the mods
 /// folder while the game runs builds again (`hot_reload`).
@@ -1696,10 +1713,17 @@ pub(crate) fn replacement_files(
     let mut files = ModFiles::default();
     let mut owner: HashMap<(bool, [u8; 16], String), &str> = HashMap::new();
     let mut lost: HashMap<String, (String, usize)> = HashMap::new();
-    for m in entries.iter().filter_map(|e| match e {
-        Entry::Mod(m) if state.on(m) => Some(m),
-        _ => None,
-    }) {
+    // The mods that are on, in the order their changes are made: each one's
+    // stand over those of the mods before it.
+    let on: Vec<&Mod> = dependencies::apply_order(entries)
+        .into_iter()
+        .filter_map(|i| match &entries[i] {
+            Entry::Mod(m) if state.on(m) => Some(&**m),
+            _ => None,
+        })
+        .collect();
+    // A file is kept by the first mod that brings it: the last of `on`.
+    for &m in on.iter().rev() {
         for path in m
             .required
             .iter()
@@ -1730,10 +1754,7 @@ pub(crate) fn replacement_files(
     }
     // Edits inside a file build on one another: the lowest mod's first, so
     // the highest mod's are made last and stand.
-    for m in entries.iter().rev().filter_map(|e| match e {
-        Entry::Mod(m) if state.on(m) => Some(m),
-        _ => None,
-    }) {
+    for &m in &on {
         for e in m
             .edits
             .iter()
@@ -1883,7 +1904,8 @@ pub fn apply_at_start(unattended: bool, launcher: bool) {
             }
             // What the Mods screen says about a mod that is on, in the log too.
             Entry::Mod(m) if state.on(m) => {
-                for warning in &m.warnings {
+                let needs = dependencies::warnings(&entries, &state, m);
+                for warning in m.warnings.iter().chain(&needs) {
                     eprintln!("Mod \"{}\": {warning}", m.name);
                 }
             }

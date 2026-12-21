@@ -346,7 +346,12 @@ fn look(entry: &Entry, state: &State) -> Look {
     let parts: Vec<_> = state.parts_on(m).collect();
     let edits: Vec<_> = m.edits.iter().filter(|e| !made(&e.change)).collect();
     let mut t = Digest::new();
-    let _ = write!(t, "{:?}{edits:?}{:?}{parts:?}", m.files, m.required);
+    // (The mods it needs too: they settle whose changes stand.)
+    let _ = write!(
+        t,
+        "{:?}{edits:?}{:?}{parts:?}{:?}",
+        m.files, m.required, m.dependencies
+    );
     for (path, at) in files
         .iter()
         .filter(|(p, _)| table_file(p, code_path) && (recipes || !asset(p)))
@@ -388,11 +393,13 @@ fn look(entry: &Entry, state: &State) -> Look {
                 (path, at)
             })
             .collect();
+        // (The mods it needs settle which code starts first.)
         Digest::of(&(
             format!("{:?}", c.spec),
             module,
             format!("{:?}", c.module),
             format!("{assets:?}"),
+            format!("{:?}", m.dependencies),
         ))
     });
     Look {
@@ -566,6 +573,7 @@ pub fn reload() -> Outcome {
             carrier.files.clear();
             carrier.optional.clear();
             carrier.required.clear();
+            carrier.dependencies.clear();
             carrier.code = None;
             carrier.edits.retain(|e| made(&e.change));
             table_state.enabled.insert(carrier.id.clone(), true);

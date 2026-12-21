@@ -321,9 +321,33 @@
     "dependencies": {
       "type": "array",
       "items": {
-        "type": "string"
+        "oneOf": [
+          {
+            "type": "string",
+            "description": "The other mod: its file or folder name in the mods folder, with or without .kh2mod (or .zip, .kh2pcpatch), or the name its own mod.json gives it. Capitals do not count."
+          },
+          {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The other mod, as for the text form."
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "number"
+                ],
+                "description": "The lowest version of the other mod that will do, compared with its \"version\" by the numbers each starts with (1.10 is later than 1.9; 1.2 is the same as 1.2.0). Write it as text: as a number, 1.10 reads as 1.1. Left out: any version."
+              }
+            }
+          }
+        ]
       },
-      "description": "Mythril Studio's Share page: other mods this one needs. The game does not read it: it neither checks that they are there nor fetches them."
+      "description": "Other mods this one needs (Mythril Studio's Share page writes it too). The game fetches none and turns none on or off: it puts this mod after them in the mods' order (its code starts after theirs, and its files stand over theirs), and the Mods screen says which of them is not installed, is turned off or is older than asked for. An entry that is neither form is left out with a warning; mods that need each other in a circle keep their order, with a warning. docs/mods.md, \"Mods that need other mods\"."
     },
     "visibility": {
       "enum": [
