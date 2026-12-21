@@ -5,8 +5,9 @@
 //! (`story_drive`) with what kind of stand-in it was:
 //!
 //! - the next step is in another room: Sora walks into the exit to it
-//!   (`exit`); a room no exit of this one reaches is warped to (`warp`,
-//!   scripted);
+//!   (`exit`), or into the exit toward it when the room is farther off in
+//!   the same world (`exit` with `via`, room by room); a room no open way
+//!   reaches is warped to (`warp`, scripted);
 //! - the next step waits on a signal: Sora walks into each zone of the room
 //!   that posts one (`zone`); he takes the reaction command of what raises
 //!   it, a townsperson's or an examine point's talk (`talk`) or a gate
@@ -571,10 +572,15 @@ fn stand_at(
 
 /// The exit point of this room that leads to `hop`'s room.
 fn exit_to(area: &AreaRes, hop: &Hop, tried: &[u16]) -> Option<(u16, [f32; 3], f32)> {
+    exit_to_room(area, (hop.world, hop.area), tried)
+}
+
+/// The exit points of this room, the open ones or all of them: each one's
+/// id, the room it leads to and its zone.
+fn exits(area: &AreaRes, open: bool) -> impl Iterator<Item = (u16, (u8, u8), [f32; 3], f32)> + '_ {
     let world = area.current.world;
-    area.current.state.objects.iter().find_map(|o| {
-        if o.point.kind != 1 || o.flags & 2 == 0 || o.flags & 1 != 0 || tried.contains(&o.point.id)
-        {
+    area.current.state.objects.iter().filter_map(move |o| {
+        if o.point.kind != 1 || open && (o.flags & 2 == 0 || o.flags & 1 != 0) {
             return None;
         }
         let to = match o.point.exit_area() {
@@ -582,10 +588,61 @@ fn exit_to(area: &AreaRes, hop: &Hop, tried: &[u16]) -> Option<(u16, [f32; 3], f
             101 => (2, 40),
             a => (world, a),
         };
-        (to == (hop.world, hop.area))
-            .then(|| o.zones.first().map(|z| (o.point.id, z.center, z.rot_y)))
-            .flatten()
+        o.zones.first().map(|z| (o.point.id, to, z.center, z.rot_y))
     })
+}
+
+/// The exit point of this room that leads to `room`, not yet walked into.
+fn exit_to_room(area: &AreaRes, room: (u8, u8), tried: &[u16]) -> Option<(u16, [f32; 3], f32)> {
+    exits(area, true)
+        .find(|&(id, to, ..)| to == room && !tried.contains(&id))
+        .map(|(id, _, at, rot_y)| (id, at, rot_y))
+}
+
+/// The most rooms walked through toward one step before the warp.
+const ROUTE_ROOMS: u8 = 8;
+
+/// The step being walked to and the rooms walked through for it.
+static ROUTED: std::sync::Mutex<(usize, u8)> = std::sync::Mutex::new((usize::MAX, 0));
+
+/// The room to walk into from `here` on the shortest way to `to` through
+/// the world's rooms: this room's open exits, then each other room's as its
+/// scripts open them for the story now (`AreaSource::area_exits`). A door
+/// the game opens only once the room is come into is not known here.
+fn route(area: &mut AreaRes, here: (u8, u8), to: (u8, u8)) -> Option<(u8, u8)> {
+    if here.0 != to.0 {
+        return None;
+    }
+    let world = here.0;
+    let from_here: Vec<u8> = exits(area, true)
+        .filter(|&(_, room, ..)| room.0 == world)
+        .map(|(_, room, ..)| room.1)
+        .collect();
+    // Breadth first; each room remembers the first step taken and how far
+    // it is.
+    let mut seen = vec![here.1];
+    let mut queue: std::collections::VecDeque<(u8, Option<u8>, u8)> =
+        std::collections::VecDeque::from([(here.1, None, 0)]);
+    while let Some((room, first, far)) = queue.pop_front() {
+        if room == to.1 {
+            return first.map(|a| (world, a));
+        }
+        if far >= ROUTE_ROOMS {
+            continue;
+        }
+        let next = if room == here.1 {
+            from_here.clone()
+        } else {
+            area.source.area_exits(world, room).unwrap_or_default()
+        };
+        for n in next {
+            if n < 100 && !seen.contains(&n) {
+                seen.push(n);
+                queue.push_back((n, first.or(Some(n)), far + 1));
+            }
+        }
+    }
+    None
 }
 
 /// The door of this room with point id `point` (a door raises signal 1 with
@@ -842,6 +899,32 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
             game.sora.player.yaw = way[0].atan2(-way[2]);
             super::area_enemies::walk_in(tick + 90, [way[0], -way[2]]);
             log(game, "exit", serde_json::json!({"point":id,"to":to}));
+        } else if hop.request == [-1; 3]
+            && let Some(via) = route(area, here, (hop.world, hop.area))
+            && let Some((id, [x, y, z], rot_y)) = exit_to_room(area, via, &drive.tried)
+            && {
+                let mut routed = ROUTED.lock().unwrap_or_else(|e| e.into_inner());
+                if routed.0 != index {
+                    *routed = (index, 0);
+                }
+                routed.1 += 1;
+                routed.1 <= ROUTE_ROOMS
+            }
+        {
+            // The step's room is not next door: Sora walks toward it room
+            // by room, through rooms the run has been in, as a player
+            // walks back through a world.
+            drive.tried.push(id);
+            let way = ::area::forward(-rot_y - std::f32::consts::FRAC_PI_2);
+            let to = on_floor(game, [x - way[0] * BACK, -y, -z + way[2] * BACK]);
+            game.sora.player.position = to;
+            game.sora.player.yaw = way[0].atan2(-way[2]);
+            super::area_enemies::walk_in(tick + 90, [way[0], -way[2]]);
+            log(
+                game,
+                "exit",
+                serde_json::json!({"point":id,"to":to,"via":[via.0, via.1]}),
+            );
         } else if !drive.warped {
             drive.warped = true;
             super::debug_menu::warp_with(area, (hop.world, hop.area, hop.entrance), hop.request);

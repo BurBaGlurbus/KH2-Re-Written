@@ -375,6 +375,42 @@ impl AreaSource {
     /// read ahead the areas next door (`boss::area_captures`); the door
     /// may choose other programs, which the area's own load then adds.
     pub fn area_objects(&mut self, world: u8, area: u8) -> Result<Vec<u32>> {
+        let (state, spawns) = self.scripted_state(world, area)?;
+        let mut objects: Vec<u32> = spawns
+            .iter()
+            .map(|s| s.entity.object)
+            .chain(
+                state
+                    .objects
+                    .iter()
+                    .flat_map(|o| o.point.entities.iter().map(|e| e.object)),
+            )
+            .collect();
+        objects.sort_unstable();
+        objects.dedup();
+        Ok(objects)
+    }
+
+    /// [Rewrite] The areas an area's open exits lead to under the save
+    /// table's programs for the story state now, read from the scripts
+    /// alone as `area_objects`. For the story drive's way through a world
+    /// (`story_drive::route`).
+    pub fn area_exits(&mut self, world: u8, area: u8) -> Result<Vec<u8>> {
+        let (state, _) = self.scripted_state(world, area)?;
+        let mut exits: Vec<u8> = state
+            .objects
+            .iter()
+            .filter(|o| o.point.kind == 1 && o.flags & 2 != 0 && o.flags & 1 == 0)
+            .map(|o| o.point.exit_area())
+            .collect();
+        exits.sort_unstable();
+        exits.dedup();
+        Ok(exits)
+    }
+
+    /// An area's state as its scripts make it under the save table's
+    /// programs, and the spawns it starts with: no map, no models.
+    fn scripted_state(&mut self, world: u8, area: u8) -> Result<(Area, Vec<Spawn>)> {
         let code = progress::world_code(world).ok_or("world index outside the world table")?;
         let name = format!("{code}{area:02}");
         let ard_bytes = self
@@ -410,19 +446,7 @@ impl AreaSource {
             entry(12, n).and_then(|d| spawn_set_now(d, world, area, &self.progress))
         });
         let spawns = state.activate(|id| types.get(&id).copied()).to_vec();
-        let mut objects: Vec<u32> = spawns
-            .iter()
-            .map(|s| s.entity.object)
-            .chain(
-                state
-                    .objects
-                    .iter()
-                    .flat_map(|o| o.point.entities.iter().map(|e| e.object)),
-            )
-            .collect();
-        objects.sort_unstable();
-        objects.dedup();
-        Ok(objects)
+        Ok((state, spawns))
     }
 
     /// FUN_140152be0 (programs from the save table) then the area loader.
