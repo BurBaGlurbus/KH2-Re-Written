@@ -1,16 +1,16 @@
-# T1503: What the exe does for an event voice clip or subtitle text the install lacks (#221's open questions)
+# T1503: What the exe does for an event voice clip, subtitle text or music track the install lacks (#221's open questions)
 
 - ID: T1503
 - Gate: P11 story progression (#221, item 5: open questions against the exe)
 - Owner: Claude for burba (story thread, worktree story-221a)
-- Prerequisites: T1432 (missing subtitle text), T1447 (missing voice clip)
+- Prerequisites: T1432 (missing subtitle text), T1439 (missing music track), T1447 (missing voice clip)
 - Build/source identity: KH2FM Steam PC, the validated install (source manifest 02); the exe read
   with plain headless Ghidra (decompiled routines and notes are private, outside the checkout)
 
 ## Question
 
 Some events name a piece the install does not have. The rewrite plays those events without the
-piece (T1432, T1439, T1445, T1447, T1451). What does the exe do? Two of the five were traced here.
+piece (T1432, T1439, T1445, T1447, T1451). What does the exe do? Three of the five were traced here.
 
 ## Finding
 
@@ -30,6 +30,12 @@ piece (T1432, T1439, T1445, T1447, T1451). What does the exe do? Two of the five
    rewrite draws nothing. Whether tt08's event 297 reaches that line on screen in the installed
    game was not watched. [U]
 
+3. **A music track whose file is absent (T1439).** The music loader builds the track's file name
+   and asks for its size before anything else. With size 0 it returns at once: no buffer, no load
+   request, nothing handed to the sound layer, no wait and no error. [O] So that slot gets no new
+   music and the event runs on, as in the rewrite. The loader calls one routine on the slot before
+   the size check; that it stops the slot's earlier track is inferred, not read. [I]
+
 ## Difference left
 
 The rewrite leaves a missing text out; by its lookup the exe shows the placeholder. No change was
@@ -43,8 +49,9 @@ event's subtitles should follow the exe here.
 | --- | --- |
 | Voice: the load path for an absent file, from the request to the clip's release | PASS (decompiled; sound layer's part NOT RUN) |
 | Text: the lookup's fallback and the message it names | PASS (decompiled; the message read from the install) |
-| Either case watched in the installed game | NOT RUN |
-| Missing music track (T1439), archive without texture (T1445), archive without model (T1451) | NOT RUN |
+| Music: the loader's path for an absent track file | PASS (decompiled; the call before the size check NOT RUN) |
+| Any of the three watched in the installed game | NOT RUN |
+| Archive without texture (T1445), archive without model (T1451) | NOT RUN |
 
 ## Uncertainty
 
@@ -54,8 +61,9 @@ event's subtitles should follow the exe here.
 
 ## Verdict
 
-PASS for two of five cases answered from the exe's code; three NOT RUN. No code change.
+PASS for three of five cases answered from the exe's code; two NOT RUN. No code change.
 
 ## Next
 
-The three untraced cases, and the six story flags with no setter.
+The two untraced cases (both are an archive that exists but lacks an entry), and the six story
+flags with no setter.
