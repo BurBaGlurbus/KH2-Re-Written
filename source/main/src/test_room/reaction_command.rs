@@ -1851,6 +1851,19 @@ fn carry_out(
             // target holder (`enemy_target`). Its +4 is the object whose
             // TARGET point is held: the holder's actor.
             let selected = held.filter(|&id| actors.iter().any(|a| a.id == id));
+            // FUN_1403a8b10 case 0x7f: a command whose row executes 0x7f
+            // raises the signal of the target's record and nothing else,
+            // whatever the target is. An object the area lists as a gate
+            // is made as an actor too where it has a script, and its own
+            // shape wins the slot from the gate's: the press then went to
+            // the actor's script and nothing came of it (Space Paranoids'
+            // tournament terminal, "Go To The Tournament").
+            if row.is_some_and(|r| r.exec == 0x7f)
+                && let Some(a) = actors.iter().find(|a| a.id as u32 == c.target.owner)
+            {
+                game.world_signals.gate_object_wanted = Some((c.command, a.position));
+                return;
+            }
             if let Some(k) = actors
                 .iter()
                 .position(|a| a.id as u32 == c.target.owner && a.battle.is_some())

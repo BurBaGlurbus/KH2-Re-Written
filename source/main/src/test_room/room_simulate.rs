@@ -1157,6 +1157,20 @@ fn field_after_step(
             let k = game.world_signals.gate_wanted.take()?;
             let gate = area.as_deref()?.current.gates.get(k).copied()?;
             Some((gate.signal, gate.command, false))
+        })
+        .or_else(|| {
+            // The gate that is this object: the one with its command
+            // nearest where it stands.
+            let (command, at) = game.world_signals.gate_object_wanted.take()?;
+            let gate = area
+                .as_deref()?
+                .current
+                .gates
+                .iter()
+                .filter(|g| g.command == command && g.position.distance(at) < 100.)
+                .min_by(|a, b| a.position.distance(at).total_cmp(&b.position.distance(at)))
+                .copied()?;
+            Some((gate.signal, gate.command, false))
         });
     if let (Some(a), Some((signal, command, answer))) = (area, raised)
         && a.transition.is_none()

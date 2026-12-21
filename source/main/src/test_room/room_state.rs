@@ -266,6 +266,10 @@ pub enum WarpCall {
 pub struct WorldSignals {
     /// A gate's reaction was taken: `LoadedArea::gates` index.
     pub gate_wanted: Option<usize>,
+    /// The same for an object that is made as an actor too and whose own
+    /// shape won the slot: its command and where it stands (the gate is
+    /// looked up by them, `room_simulate`).
+    pub gate_object_wanted: Option<(u16, Vec3)>,
     /// A world screen's open signal (FUN_1402e4570), and the answer it
     /// raised on close (FUN_1402f5e50).
     pub world_menu_wanted: Option<i32>,
