@@ -3,6 +3,58 @@
 
 use super::*;
 
+/// A progress with the installed flag scripts and tables and no flag set:
+/// 00progress.bin's scripts and `dsa`, 00battle.bin's `btlv` and the world
+/// map tables. `AreaSource::open` sets the story's flags on it; the ending
+/// sets the clear's on a save's state (`ending::write_clear`).
+pub(crate) fn story_progress(library: &mut Library) -> Result<Progress> {
+    let progress_bytes = library.read("00progress.bin")?;
+    let table = bar::read_bar(&progress_bytes)?;
+    let scripts = progress::WORLDS
+        .iter()
+        .map(|code| {
+            let mut name = [0u8; 4];
+            name[..2].copy_from_slice(code.as_bytes());
+            table
+                .entries
+                .iter()
+                .find(|e| e.name_bytes == name)
+                .and_then(|e| {
+                    progress_bytes
+                        .get(e.offset as usize..e.offset as usize + e.size as usize)
+                        .map(<[u8]>::to_vec)
+                })
+        })
+        .collect();
+    let mut progress = Progress::new(scripts);
+    if let Some(e) = table.entries.iter().find(|e| e.name_bytes[..3] == *b"dsa")
+        && let Some(b) = progress_bytes.get(e.offset as usize..e.offset as usize + e.size as usize)
+    {
+        progress.set_dsa(b);
+    }
+    // 00battle.bin 'btlv': what the story adds to each world's enemy level.
+    if let Some(rows) = library.read("00battle.bin").ok().and_then(|b| {
+        let table = data::bar::read_bar(&b).ok()?;
+        let e = table.entries.iter().find(|e| e.name_bytes == *b"btlv")?;
+        let bytes = b.get(e.offset as usize..e.offset as usize + e.size as usize)?;
+        progress::read_battle_rows(bytes)
+    }) {
+        progress.set_battle_rows(rows);
+    }
+    // The world map tables (FUN_14039acd0, FUN_1403f1470, FUN_1403f2250):
+    // with them a flag set also runs the link table and marks world
+    // events, and a new game first runs world event 0 (FUN_1403df060).
+    if let (Ok(landing), Ok(points)) = (
+        library.read("70landing.bar"),
+        library.read("00worldpoint.bin"),
+    ) && let Ok(tables) = WorldTables::read(&progress_bytes, &landing, &points)
+    {
+        progress.set_world_tables(Arc::new(tables));
+        progress.start_world_events();
+    }
+    Ok(progress)
+}
+
 impl AreaSource {
     /// Opens the indexes and sets story flags `first..=last` of the world in
     /// ascending order (FUN_14039afc0 each), which fixes every area's
@@ -11,51 +63,7 @@ impl AreaSource {
         let mut library = Library::open(&source)?;
         // The developers' names, for the debug menu and the logs.
         crate::dev_names::load(&mut library);
-        let progress_bytes = library.read("00progress.bin")?;
-        let table = bar::read_bar(&progress_bytes)?;
-        let scripts = progress::WORLDS
-            .iter()
-            .map(|code| {
-                let mut name = [0u8; 4];
-                name[..2].copy_from_slice(code.as_bytes());
-                table
-                    .entries
-                    .iter()
-                    .find(|e| e.name_bytes == name)
-                    .and_then(|e| {
-                        progress_bytes
-                            .get(e.offset as usize..e.offset as usize + e.size as usize)
-                            .map(<[u8]>::to_vec)
-                    })
-            })
-            .collect();
-        let mut progress = Progress::new(scripts);
-        if let Some(e) = table.entries.iter().find(|e| e.name_bytes[..3] == *b"dsa")
-            && let Some(b) =
-                progress_bytes.get(e.offset as usize..e.offset as usize + e.size as usize)
-        {
-            progress.set_dsa(b);
-        }
-        // 00battle.bin 'btlv': what the story adds to each world's enemy level.
-        if let Some(rows) = library.read("00battle.bin").ok().and_then(|b| {
-            let table = data::bar::read_bar(&b).ok()?;
-            let e = table.entries.iter().find(|e| e.name_bytes == *b"btlv")?;
-            let bytes = b.get(e.offset as usize..e.offset as usize + e.size as usize)?;
-            progress::read_battle_rows(bytes)
-        }) {
-            progress.set_battle_rows(rows);
-        }
-        // The world map tables (FUN_14039acd0, FUN_1403f1470, FUN_1403f2250):
-        // with them a flag set also runs the link table and marks world
-        // events, and a new game first runs world event 0 (FUN_1403df060).
-        if let (Ok(landing), Ok(points)) = (
-            library.read("70landing.bar"),
-            library.read("00worldpoint.bin"),
-        ) && let Ok(tables) = WorldTables::read(&progress_bytes, &landing, &points)
-        {
-            progress.set_world_tables(Arc::new(tables));
-            progress.start_world_events();
-        }
+        let mut progress = story_progress(&mut library)?;
         // The sandbox sets no story flag (crate::sandbox).
         let story = if crate::sandbox::on() { &[] } else { story };
         for &(first, last) in story {

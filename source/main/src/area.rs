@@ -28,6 +28,7 @@ use visual::{
 };
 
 mod loading;
+pub(crate) use loading::story_progress;
 mod places;
 pub mod read_ahead;
 mod story_walk;

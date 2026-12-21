@@ -56,19 +56,28 @@ pub fn picture_scenes(diff: u8, journal_complete: bool) -> (usize, usize) {
     (3 * picture, 3 * picture + 1)
 }
 
-/// FUN_14039afc0's bit for a flag in the 0x260-byte block at save +0x1c90.
-fn set_flag(image: &mut save::data::SaveData, flag: u32) {
-    let word = ((flag >> 10) * 8 + ((flag & 0x3ff) >> 5)) as usize;
-    let at = save::state::FLAGS + 4 * word;
-    let v = image.u32_at(at) | 1 << (flag & 31);
-    image.set_u32(at, v);
-}
-
-/// FUN_14039ac40: the clear written into the live image.
-pub fn write_clear(image: &mut save::data::SaveData) {
+/// FUN_14039ac40: the clear written into the live image. Its two flags are
+/// set as every story flag is (FUN_14039afc0, `Progress::set`: the flag's
+/// own script and tail run), then the place. The scripts are what a clear
+/// save's story stands on: with the bits alone the last fights' flags
+/// stayed set and the walk through them from the clear save's place found
+/// nothing to fire.
+pub fn write_clear(progress: &mut ::area::progress::Progress, image: &mut save::data::SaveData) {
+    crate::test_room::game_save::apply_progress(progress, image);
+    let before = progress.flag_words().to_vec();
     for f in CLEAR_FLAGS {
-        set_flag(image, f);
+        progress.set(f);
     }
+    let cleared: u32 = before
+        .iter()
+        .zip(progress.flag_words())
+        .map(|(b, a)| (b & !a).count_ones())
+        .sum();
+    eprintln!(
+        "Clear written: its flags' scripts cleared {cleared} story flags; the clear flags stand {:?}.",
+        CLEAR_FLAGS.map(|f| progress.test(f))
+    );
+    *image = crate::test_room::game_save::story_image(progress, image);
     let (w, a, e) = CLEAR_PLACE;
     image.set_u8(save::slots::field::WORLD, w);
     image.set_u8(save::slots::field::AREA, a);
@@ -1351,8 +1360,9 @@ pub fn prepare(options: EndingOptions) -> Result<crate::host::Part, Box<dyn std:
     };
     // FUN_14031b960 on the story path (not wiped): the clear is written as
     // the screen opens; End Game leaves it in memory only.
-    write_clear(&mut image);
     let mut library = Library::open(&source)?;
+    let mut progress = crate::area::story_progress(&mut library)?;
+    write_clear(&mut progress, &mut image);
     let layout = ["menu/us/ending.2ld", "menu/ending.2ld"]
         .into_iter()
         .find_map(|n| locate(&library, n).ok())

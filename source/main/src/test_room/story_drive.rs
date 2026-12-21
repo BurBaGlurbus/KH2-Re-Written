@@ -189,8 +189,9 @@ fn next(walk: &Walk, area: &AreaRes) -> Option<usize> {
     let floor = floor();
     // A clear save has the ending behind it: the secret movies' flags stay
     // unset when they were not earned (steps 977 and 979), and the walk
-    // does not go back to the ending's world for them.
-    let cleared = crate::ending::CLEAR_FLAGS.iter().all(|&f| progress.test(f));
+    // does not go back to the ending's world for them. (The second clear
+    // flag's own script clears it again: the first is the mark.)
+    let cleared = crate::ending::CLEAR_FLAGS.iter().any(|&f| progress.test(f));
     let index = walk.hops.iter().skip(floor).position(|h| {
         flagged(h).is_some_and(|f| !progress.test(f as u32))
             && !(cleared && h.world == crate::ending::CHAIN_START.0)
