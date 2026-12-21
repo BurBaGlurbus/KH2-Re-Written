@@ -116,6 +116,10 @@ struct Drive {
     stand: Option<Places>,
     /// The periods waited for a window the room opened by itself.
     window_waits: u8,
+    /// The periods a running fight was left to the defeat stand-in.
+    fight_waits: u8,
+    /// The doors walked into for an entry any door answers.
+    doors: u8,
     defeated: bool,
     raised: bool,
     warped: bool,
@@ -362,6 +366,23 @@ fn taking(tick: u64) -> bool {
         .is_some_and(|(_, until)| tick < until)
 }
 
+/// The most periods a running fight is left to the defeat stand-in before
+/// the step's signal is raised for it.
+const FIGHT_WAITS: u8 = 4;
+
+/// The enemies the defeat stand-in put down since the drive last looked.
+static DOWN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The defeat stand-in put `n` enemies down (`area_enemies`).
+pub fn downed(n: usize) {
+    DOWN.fetch_add(n as u32, std::sync::atomic::Ordering::Relaxed);
+    DOWN_LATELY.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Enemies went down since the drive last thought of a door: the fight is
+/// not over.
+static DOWN_LATELY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Whether the drive is asking for a talk now (the search's log of it).
 pub fn wants_talk(tick: u64) -> bool {
     enabled()
@@ -568,16 +589,46 @@ fn exit_to(area: &AreaRes, hop: &Hop, tried: &[u16]) -> Option<(u16, [f32; 3], f
 }
 
 /// The door of this room with point id `point` (a door raises signal 1 with
-/// its point id, FUN_1403ffb40), not yet walked into.
-fn door(area: &AreaRes, tried: &[u16], point: i32) -> Option<(u16, [f32; 3], f32)> {
+/// its point id, FUN_1403ffb40), not yet walked into. A negative `point` is
+/// an entry any door answers: the first door that has no entry of its own
+/// (an entry whose argument is the door's id answers before it,
+/// `area::script::find_entry`).
+fn door(
+    area: &AreaRes,
+    tried: &[u16],
+    point: i32,
+    onward: Option<&Hop>,
+) -> Option<(u16, [f32; 3], f32)> {
+    let own = |id: u16| {
+        area.current
+            .state
+            .setup
+            .events
+            .iter()
+            .any(|e| e.signal == 1 && e.spawn_id == i32::from(id))
+    };
+    // Where the entry jumps nowhere the door's own way stands: the door to
+    // the walk's next room first.
+    if point < 0
+        && let Some(found) = onward
+            .filter(|h| (h.world, h.area) != (area.current.world, area.current.area))
+            .and_then(|h| exit_to(area, h, tried))
+            .filter(|&(id, ..)| !own(id))
+    {
+        return Some(found);
+    }
     area.current.state.objects.iter().find_map(|o| {
         (o.point.kind == 1
             && o.flags & 2 != 0
             && o.flags & 1 == 0
             && !tried.contains(&o.point.id)
-            && i32::from(o.point.id) == point)
-            .then(|| o.zones.first().map(|z| (o.point.id, z.center, z.rot_y)))
-            .flatten()
+            && if point < 0 {
+                !own(o.point.id)
+            } else {
+                i32::from(o.point.id) == point
+            })
+        .then(|| o.zones.first().map(|z| (o.point.id, z.center, z.rot_y)))
+        .flatten()
     })
 }
 
@@ -726,6 +777,10 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
         drive.reactions.clear();
         drive.stand = None;
         drive.window_waits = 0;
+        drive.fight_waits = 0;
+        drive.doors = 0;
+        DOWN_LATELY.store(false, std::sync::atomic::Ordering::Relaxed);
+        DOWN.store(0, std::sync::atomic::Ordering::Relaxed);
         drive.defeated = false;
         drive.raised = false;
         drive.flagged = false;
@@ -818,8 +873,17 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                 drive.window_waits += 1;
                 WANT.store(signal, std::sync::atomic::Ordering::Relaxed);
             } else if signal == 1
-                && let Some((id, [x, y, z], rot_y)) = door(area, &drive.tried, arg)
+                // (An entry any door answers comes after the room's fight:
+                // a mission's doors are shut while it runs.)
+                && (arg >= 0
+                    || drive.doors < 3
+                        && (drive.defeated || game.mission.is_none())
+                        && game.mission.as_ref().is_none_or(|m| m.end.is_some())
+                        && !DOWN_LATELY.swap(false, std::sync::atomic::Ordering::Relaxed))
+                && let Some((id, [x, y, z], rot_y)) =
+                    door(area, &drive.tried, arg, walk.hops.get(index + 1))
             {
+                drive.doors += 1;
                 // A door's own signal: Sora walks through that door, as he
                 // does to reach another room.
                 drive.tried.push(id);
@@ -899,6 +963,24 @@ pub fn tick(game: &mut Game, area: &mut AreaRes, tick: u64) {
                     } else {
                         serde_json::Value::Null
                     },
+                );
+            } else if !drive.raised
+                && drive.fight_waits < FIGHT_WAITS
+                && let Some(m) = game.mission.as_ref()
+                && let down = DOWN.swap(0, std::sync::atomic::Ordering::Relaxed)
+                && (down > 0 || m.end.is_some() && drive.fight_waits < 2)
+            {
+                // The fight goes on: the stand-in put enemies down in this
+                // period (a mission's next wave comes when the last is
+                // down), or the mission has ended and is closing. Its
+                // script ends it and the area answers the end, as after a
+                // fight won; the signal was raised for it before the
+                // second wave had come.
+                drive.fight_waits += 1;
+                log(
+                    game,
+                    "fight",
+                    serde_json::json!({"down":down,"ended":m.end.is_some()}),
                 );
             } else if !drive.raised {
                 drive.raised = true;

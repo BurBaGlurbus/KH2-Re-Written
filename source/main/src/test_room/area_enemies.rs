@@ -1250,6 +1250,7 @@ pub fn tick(
                 defeated.push(a.spawn_serial);
             }
             if !defeated.is_empty() {
+                super::story_drive::downed(defeated.len());
                 game.event(serde_json::json!({"event":"tour_defeat","tick":tick,
                     "serials":defeated}));
             }
