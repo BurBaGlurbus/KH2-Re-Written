@@ -442,6 +442,9 @@ pub struct ModHooks {
     /// their system effects, with the slot that asked.
     seen: super::mod_state::Seen,
     equipment: Arc<[Vec<u16>; 4]>,
+    /// The second deck's commands the mods were last shown (host API
+    /// 1.16).
+    deck: Arc<Vec<f::DeckCommand>>,
     pub(super) enemy_ops: Vec<(usize, f::EnemyOp)>,
     pub(super) effects: Vec<(usize, u16, [f32; 3])>,
     /// Host API 1.14 (`game_music_hold`): a mod holds the field's music
@@ -653,7 +656,8 @@ impl FieldMenus<'_> {
 
     fn up(&self, game: &Game) -> bool {
         // A duel's slowed field (host API 1.11) skips steps: no menu is up.
-        !((game.battle_rules.field_step || game.versus)
+        // Nor under a mod's own slow motion or stop (`field_speed`, 1.16).
+        !((game.battle_rules.field_step || game.versus || game.mod_ui.acts.speed() < 1.)
             && (game.versus
                 || self.camp.as_ref().is_none_or(|c| !c.menu_up())
                     && self.tutorial.as_ref().is_none_or(|p| !p.up())
@@ -929,6 +933,8 @@ pub fn tick(
             hooks.music_reads.clear();
             hooks.model_textures.clear();
             hooks.silence = true;
+            // What they held of Sora and the battle is let go (1.16).
+            super::mod_acts::stopped(&mut game);
         }
         return;
     }
@@ -1294,8 +1300,15 @@ pub fn tick(
         running,
         scene,
     );
+    let deck = super::mod_acts::deck(&mut h.deck, &game, area.as_deref().map(|a| a.current.world));
     let snapshot = Arc::new(Snapshot {
         can,
+        reaction: game
+            .reaction
+            .shown()
+            .filter(|c| c.mode != player::reaction_command::MODE_DIM && running)
+            .map(|c| c.command),
+        deck: deck.clone(),
         pads: read_pads(&devices),
         lock,
         game_text: h.game_font.as_ref().map(|f| f.2.clone()),
@@ -1496,6 +1509,7 @@ pub fn tick(
     });
     game.mod_ui
         .end(|slot, key| prompts_kept.contains(&(slot, key)));
+    super::mod_acts::end(&mut game, &deck, running);
     super::mod_ui::obtained(&mut game);
     h.slots = slots;
     h.hud = hud;
@@ -1703,6 +1717,9 @@ pub fn apply_save(
             f::SaveOp::Magic(magic, level) => {
                 super::debug_menu::set_spell_tier(&mut game, camp.as_deref_mut(), magic, level);
             }
+            f::SaveOp::Equip(kind, at, item) => {
+                abilities |= equip(&mut game, camp.as_deref_mut(), kind, at as usize, item);
+            }
         }
         let tick = game.tick;
         let name = names.get(slot).cloned().unwrap_or_default();
@@ -1715,6 +1732,69 @@ pub fn apply_save(
         let slots = game.sora_record.ability_slots.clone();
         super::drive_room::rebuild_abilities(&mut game, Some(&slots));
     }
+}
+
+/// `equip` (host API 1.16): Sora wears `item` in a slot (kind 0 the
+/// Keyblade, 1 an armor slot, 2 an accessory slot; 0: the slot emptied),
+/// as the camp's Equip does it (FUN_140354ea0): the item worn goes back to
+/// the stock and the new one comes out of it. A Keyblade replaces the
+/// weapon in his hand. True when something changed.
+fn equip(game: &mut Game, camp: Option<&mut CampRes>, kind: u8, at: usize, item: u16) -> bool {
+    // (The stock may have changed since the mod asked.)
+    let stock = game
+        .items
+        .as_ref()
+        .map_or(0, |i| i.stock.get(&item).copied().unwrap_or(0));
+    let e = &mut game.sora_record.equipment;
+    let place = match kind {
+        0 => Some(&mut e.weapon),
+        1 => e.armor.get_mut(at),
+        _ => e.accessories.get_mut(at),
+    };
+    let Some(place) = place else {
+        return false;
+    };
+    let old = *place;
+    if old == item || (item != 0 && stock == 0) {
+        return false;
+    }
+    *place = item;
+    let moved = |stock: &mut std::collections::BTreeMap<u16, u8>| {
+        if old != 0 {
+            let n = stock.entry(old).or_insert(0);
+            *n = (*n + 1).min(99);
+        }
+        if item != 0
+            && let Some(n) = stock.get_mut(&item)
+        {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                stock.remove(&item);
+            }
+        }
+    };
+    if let Some(i) = game.items.as_mut() {
+        moved(&mut i.stock);
+    }
+    if let Some(c) = camp {
+        moved(&mut c.stock);
+        c.equipment = game.sora_record.equipment.clone();
+        if kind == 0 {
+            c.source.weapon_ability = game
+                .sora_record
+                .ability_source
+                .equipment_abilities
+                .get(&item)
+                .copied()
+                .unwrap_or(0);
+        }
+    }
+    if kind == 0
+        && let Some(d) = game.drive.as_mut()
+    {
+        d.keyblades_changed(item);
+    }
+    true
 }
 
 /// Each frame: the mouse's motion for the next tick, and the window holding

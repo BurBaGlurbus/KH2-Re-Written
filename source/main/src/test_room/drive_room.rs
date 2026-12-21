@@ -2225,6 +2225,8 @@ pub fn rebuild_abilities(game: &mut Game, sora: Option<&[u16]>) {
     );
     // [Rewrite debug] The debug menu's Free ability, in every form.
     player::debug_config::free_ability(&mut game.sora.player.abilities, &player::abilities::GROWTH);
+    // [rewrite design] The abilities code mods hold on him (`ability_grant`).
+    super::mod_acts::grant(game);
     // FUN_1403c1d90 rebuilds the stat totals and the abilities together.
     game.refresh_gear();
 }

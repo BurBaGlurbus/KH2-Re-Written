@@ -561,4 +561,38 @@ unsafe extern "C" {
     pub fn cutscene_play(world: i32, area: i32, event: *const u8, len: i32) -> i32;
     /// 1.15
     pub fn cutscene_play_made(name: *const u8, len: i32) -> i32;
+    /// 1.16
+    pub safe fn player_attack(record: i32) -> i32;
+    /// 1.16
+    pub safe fn player_cast(magic: i32, target: i32) -> i32;
+    /// 1.16
+    pub safe fn player_use_item(item: i32) -> i32;
+    /// 1.16
+    pub safe fn drive_change(form: i32) -> i32;
+    /// 1.16
+    pub safe fn deck_command_count() -> i32;
+    /// 1.16
+    pub fn deck_command_get(index: i32, out: *mut i32) -> i32;
+    /// 1.16
+    pub safe fn deck_command(command: i32) -> i32;
+    /// 1.16
+    pub safe fn reaction_take() -> i32;
+    /// 1.16
+    pub safe fn equip(kind: i32, slot: i32, item: i32) -> i32;
+    /// 1.16
+    pub safe fn damage_scale(side: i32, percent: i32) -> i32;
+    /// 1.16
+    pub safe fn player_invulnerable(ticks: i32) -> i32;
+    /// 1.16
+    pub safe fn enemy_invulnerable(id: i32, ticks: i32) -> i32;
+    /// 1.16
+    pub safe fn player_tune(what: i32, percent: i32) -> i32;
+    /// 1.16
+    pub safe fn ability_grant(ability: i32, on: i32) -> i32;
+    /// 1.16
+    pub safe fn field_speed(percent: i32, ticks: i32) -> i32;
+    /// 1.16
+    pub fn deck_rows(list: i32, rows: *const u8, len: i32) -> i32;
+    /// 1.16
+    pub fn deck_attack(label: *const u8, len: i32) -> i32;
 }

@@ -107,8 +107,8 @@ impl Player {
     /// height and JUMP.
     pub(crate) fn jump_height(&self, p: &Params) -> (f32, Action) {
         match self.growth_row(growth::HIGH_JUMP) {
-            Some(r) => (r.high_jump, Action::HighJump),
-            None => (p.jump_height, Action::Jump),
+            Some(r) => (r.high_jump * self.jump_scale, Action::HighJump),
+            None => (p.jump_height * self.jump_scale, Action::Jump),
         }
     }
 

@@ -508,6 +508,11 @@ pub mod event {
     /// for a mod's made scene. a = 2, to the asking mod alone: the scene
     /// could not start (the game has no such scene).
     pub const CUTSCENE: u32 = 31;
+    /// Host API 1.16: the player decided one of the mod's own rows in the
+    /// command menu (`deck_rows`, `deck_attack`): a = the list (0 the
+    /// Attack row, 1 Magic, 2 Items), b = the row's place among the rows
+    /// the mod gave. To that mod alone.
+    pub const DECK_LIST_ROW: u32 = 32;
 
     /// The menus of a `MENU` event.
     pub mod menu {
@@ -642,6 +647,12 @@ pub struct Snapshot {
     pub sound_range: f32,
     /// Host API 1.15: what the room can do for a mod now (`can::*`).
     pub can: u32,
+    /// Host API 1.16 (`reaction_take`): the reaction command the game
+    /// offers now and can be taken (None: none, or a dimmed one).
+    pub reaction: Option<u16>,
+    /// Host API 1.16 (`deck_command_count`): the summons and party limits
+    /// the second deck lists now, and Dismiss while a summon is out.
+    pub deck: Arc<Vec<DeckCommand>>,
 }
 
 /// Host API 1.15 (`Snapshot::can`): what of the game's own windows and
@@ -659,6 +670,49 @@ pub mod can {
     /// The room can hand over to a cutscene and come back
     /// (`cutscene_play`).
     pub const CUTSCENE: u32 = 16;
+    /// Host API 1.16: Sora takes commands here (`player_cast`,
+    /// `player_use_item`, `drive_change`, `deck_command`, `player_attack`).
+    pub const ACT: u32 = 32;
+}
+
+/// Host API 1.16 (`deck_command_get`): one command of the second deck's
+/// lists as the game would show it now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DeckCommand {
+    /// The game's command number.
+    pub command: u16,
+    /// 1 a summon, 2 a party limit, 3 Dismiss (a summon is out).
+    pub kind: u8,
+    /// The deck would let the player decide it now.
+    pub usable: bool,
+    /// Its cost: Drive bars for a summon, 0 else.
+    pub cost: u8,
+}
+
+/// Host API 1.16: the commands a mod has Sora take this tick, each as the
+/// player's own command would be taken (and refused where his would be).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Acts {
+    /// `player_attack`: an attack record of Sora's set, by the number
+    /// `player_action_detail` gives while he swings it.
+    pub attack: Option<u16>,
+    /// `player_cast`: the magic (0 Fire to 5 Reflect) and Cure's target (0
+    /// Sora, 1 + n party member n).
+    pub cast: Option<(u8, u8)>,
+    /// `player_use_item`: an item of his battle slots, by item number.
+    pub item: Option<u16>,
+    /// `drive_change`: a form (1 to 5), or 0 to revert.
+    pub drive: Option<u8>,
+    /// `deck_command`: a summon, a party limit or Dismiss, by command.
+    pub deck: Option<u16>,
+    /// `reaction_take`: Triangle's press.
+    pub reaction: bool,
+}
+
+impl Acts {
+    pub fn any(&self) -> bool {
+        *self != Self::default()
+    }
 }
 
 /// Host API 1.15 (`talk_show`, `talk_choice`): a talk window with a mod's
@@ -977,6 +1031,10 @@ pub enum SaveOp {
     /// Host API 1.14 (`magic_level_set`): a spell (0 Fire to 5 Reflect)
     /// and its level (0 takes it away, 3 the most).
     Magic(u8, u8),
+    /// Host API 1.16 (`equip`): what Sora wears: kind (0 Keyblade, 1
+    /// armor, 2 accessory), slot, item (0: the slot emptied). The item
+    /// comes out of the stock and the one worn goes back to it.
+    Equip(u8, u8, u16),
 }
 
 impl Snapshot {
@@ -1458,6 +1516,32 @@ pub struct Requests {
     pub infos: Vec<InfoAsk>,
     /// Host API 1.15 (`cutscene_play`): a scene asked for this tick.
     pub cutscene: Option<CutsceneAsk>,
+    /// Host API 1.16: the commands Sora is to take this tick.
+    pub acts: Acts,
+    /// Host API 1.16 (`player_tune`): Sora's speed, jump height and fastest
+    /// fall in percent, held until changed (0: not set, the game's own).
+    pub tune: [u16; 3],
+    /// Host API 1.16 (`ability_grant`): abilities Sora has while the mod
+    /// holds them, on top of his own; the save is not touched.
+    pub grants: Vec<u16>,
+    /// Host API 1.16 (`field_speed`): the field's speed in percent (0: it
+    /// stands still) and for how many ticks, asked this tick.
+    pub speed: Option<(u8, u16)>,
+    /// Host API 1.16 (`deck_rows`): the mod's rows at the end of the Magic
+    /// list and of the Items list, held until changed.
+    pub deck_rows: [Vec<String>; 2],
+    /// Host API 1.16 (`deck_attack`): the mod's label in the Attack row's
+    /// place, held until cleared.
+    pub deck_attack: Option<String>,
+    /// Host API 1.16 (`damage_scale`): percent of the damage Sora takes,
+    /// the party members take and the enemies take, held until changed
+    /// (None: not set).
+    pub damage: [Option<u16>; 3],
+    /// Host API 1.16 (`player_invulnerable`): ticks asked this tick.
+    pub invulnerable: u16,
+    /// Host API 1.16 (`enemy_invulnerable`): enemy id and ticks, asked
+    /// this tick.
+    pub enemy_invulnerable: Vec<(u32, u16)>,
 }
 
 impl Requests {
@@ -1537,5 +1621,9 @@ impl Requests {
         self.rumble.clear();
         self.enemy_attacks.clear();
         self.cutscene = None;
+        self.acts = Acts::default();
+        self.speed = None;
+        self.invulnerable = 0;
+        self.enemy_invulnerable.clear();
     }
 }

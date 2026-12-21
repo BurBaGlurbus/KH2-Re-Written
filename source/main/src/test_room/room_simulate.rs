@@ -128,10 +128,14 @@ fn command_menu(
     {
         // Magic row colour (command-01 section 0.6: 5 without spells, 1
         // when every entry is unusable) and the open submenu's rows.
+        // (A code mod's own rows, host API 1.16, keep a list open.)
+        let mod_rows = [0, 1].map(|k| !game.mod_ui.acts.rows[k].is_empty());
         if let Some(mg) = game.magic.as_ref() {
             let list = mg.menu_list(&game.sora.player.mp);
             if let Some(row) = m.menu.items.get_mut(1) {
-                row.colour = if list.is_empty() {
+                row.colour = if mod_rows[0] {
+                    0
+                } else if list.is_empty() {
                     5
                 } else if list.iter().all(|c| c.1 >= 4) {
                     1
@@ -151,7 +155,9 @@ fn command_menu(
         if let Some(it) = game.items.as_ref() {
             let list = it.menu_list(game.sora.player.in_air());
             if let Some(row) = m.menu.items.get_mut(2) {
-                row.colour = if list.is_empty() {
+                row.colour = if mod_rows[1] {
+                    0
+                } else if list.is_empty() {
                     5
                 } else if list.iter().all(|c| c.1 >= 4) {
                     1
@@ -192,6 +198,13 @@ fn command_menu(
                 }
             }
         }
+        // [rewrite design] A code mod's own command in the Attack row's
+        // place (`deck_attack`, host API 1.16).
+        let mod_attack = m
+            .menu
+            .items
+            .get_mut(0)
+            .is_some_and(|row| game.mod_ui.acts.attack_row(row));
         // The Drive row: "Drive" opening the forms (submenu 3), or "Revert"
         // in a form (FUN_1403f36c0), and the open submenu's colours.
         if let Some((label, colour, opens)) = drive_room::menu_row(game) {
@@ -606,6 +619,11 @@ fn command_menu(
             && !super::nm_gun::riding()
             && !object_deck::on(game)
             && m.menu.rows().first().is_some_and(|i| i.icon == 1);
+        // The press on a mod's own command there goes to the mod.
+        if attack && mod_attack && m.menu.kind != field_command_menu::SECOND_DECK {
+            attack = false;
+            game.mod_ui.acts.attack_press();
+        }
         // A row a limit's command took runs that command, not the row's own.
         let mut took_offer = false;
         if let Decision::Execute(row) = decision
@@ -717,6 +735,7 @@ fn command_menu(
                                 colour,
                             }
                         })
+                        .chain(game.mod_ui.acts.list_rows(1))
                         .collect();
                     mg.menu_types = list.iter().map(|l| l.0).collect();
                     m.menu.open_sub(1, items);
@@ -725,7 +744,7 @@ fn command_menu(
             Decision::Open(2) => {
                 let air = game.sora.player.in_air();
                 let g = &mut *game;
-                let (items, magic) = (&mut g.items, &g.magic);
+                let (items, magic, mods) = (&mut g.items, &g.magic, &mut g.mod_ui.acts);
                 if let (Some(it), Some(mg)) = (items.as_mut(), magic.as_ref()) {
                     let list = it.menu_list(air);
                     let items = list
@@ -738,11 +757,25 @@ fn command_menu(
                                 colour,
                             }
                         })
+                        .chain(mods.list_rows(2))
                         .collect();
                     it.menu_slots = list.iter().map(|l| l.0).collect();
                     m.menu.open_sub(2, items);
                 }
             }
+            // A code mod's own row of the Items or the Magic list.
+            Decision::ExecuteSub { row: 2, index }
+                if game.mod_ui.acts.press(
+                    2,
+                    index,
+                    game.items.as_ref().map_or(0, |it| it.menu_slots.len()),
+                ) => {}
+            Decision::ExecuteSub { row: 1, index }
+                if game.mod_ui.acts.press(
+                    1,
+                    index,
+                    game.magic.as_ref().map_or(0, |mg| mg.menu_types.len()),
+                ) => {}
             Decision::ExecuteSub { row: 2, index } => {
                 menu_item = game
                     .items
@@ -812,6 +845,7 @@ fn command_menu(
                                 colour,
                             }
                         })
+                        .chain(game.mod_ui.acts.list_rows(1))
                         .collect();
                     mg.menu_types = list.iter().map(|l| l.0).collect();
                     m.menu.open_sub(1, items);
@@ -1297,6 +1331,7 @@ fn sora_own_step(game: &mut Game, input: &Input, tick: u64) -> player::Step {
         params,
         clips,
         world,
+        mod_ui,
         ..
     } = &mut *game;
     // FUN_1403b89a0 -> FUN_14040a0a0: standing on an object's mesh,
@@ -1318,15 +1353,20 @@ fn sora_own_step(game: &mut Game, input: &Input, tick: u64) -> player::Step {
         sora.player.yaw += turn;
         rode = Some((carry, turn));
     }
-    // [Rewrite debug] The debug menu's move speed (100 % by default).
+    // [Rewrite debug] The debug menu's move speed (100 % by default), and
+    // what code mods hold of his speed, jump and fastest fall
+    // (`player_tune`, host API 1.16).
+    let [speed, jump, fall] = mod_ui.acts.tune;
+    sora.player.jump_scale = jump;
     let scaled;
     let params = match player::debug_config::percent(&player::debug_config::MOVE_SPEED) {
-        100 => &*params,
+        100 if speed == 1. && fall == 1. => &*params,
         p => {
-            let k = p as f32 / 100.;
+            let k = p as f32 / 100. * speed;
             scaled = player::Params {
                 walk_speed: params.walk_speed * k,
                 run_speed: params.run_speed * k,
+                fall_max: params.fall_max * fall,
                 ..*params
             };
             &scaled
@@ -2107,6 +2147,13 @@ pub fn simulate(
     let (mut cast, mut menu_item) = shortcut_command(&mut game, talking, menu_item);
     // The tours' and the autoplay's spells and items (tour_input.rs).
     (cast, menu_item) = tour_input::casts(&mut game, tick, (cast, menu_item), room_hooks.layer_on);
+    // A code mod's commands for Sora (host API 1.16): each is taken where
+    // the player's own would be, and passes the same checks below.
+    (cast, menu_item) = super::mod_acts::commands(
+        &mut game,
+        (cast, menu_item),
+        frozen || talking || crate::mods::code::blocked(code_mods::frame::block::COMMANDS),
+    );
     // The bench's spells, item and Drive, and no others (the unattended
     // script's would take their turns).
     let (cast, menu_item) = if drive.commands_only {
@@ -2158,6 +2205,7 @@ pub fn simulate(
             "command":cmd,"error":e}),
         );
     }
+    super::mod_acts::attack(&mut game, &input, talking);
     move_runner::push(&mut game);
     let step = sora_step(
         &mut game,

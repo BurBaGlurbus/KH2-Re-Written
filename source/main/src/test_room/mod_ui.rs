@@ -74,6 +74,8 @@ pub struct ModUi {
     /// Cutscene asks that cannot start, told once the mods' tick is over
     /// (the mods' runtime is held while `take` runs): slot, number, scene.
     refused: Vec<(usize, u32, code::SceneName)>,
+    /// What the mods ask of Sora and the battle (host API 1.16).
+    pub acts: super::mod_acts::ModActs,
 }
 
 impl ModUi {
@@ -87,12 +89,14 @@ impl ModUi {
         }
         self.prompts.clear();
         self.enemy_attacks.clear();
+        self.acts.begin();
     }
 
     /// One mod's asks of this tick. `running`: the field runs (no menu,
     /// no area change). Called with the mods' runtime held: nothing here
     /// may tell a mod (`mods::code::tell` takes the runtime too).
     pub fn take(&mut self, slot: usize, r: &mut f::Requests, running: bool) {
+        self.acts.take(slot, r);
         if let Some(t) = r.talk.take() {
             self.talk_asks.push((slot, t));
         }
@@ -188,6 +192,11 @@ pub fn can(game: &Game, talk_art: bool, hud: bool, scenes: bool, running: bool, 
             0
         })
         | (if scenes && free { can::CUTSCENE } else { 0 })
+        | (if free && !game.sora.player.dead() {
+            can::ACT
+        } else {
+            0
+        })
 }
 
 /// A talk window's message from a mod's text: its lines (a form feed

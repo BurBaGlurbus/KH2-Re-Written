@@ -417,6 +417,7 @@ impl Dusk {
             ..combat::TargetState::full(self.stats.max_hp)
         };
         let damage = combat::damage_with(attacker, attack, &self.stats, &state);
+        let damage = crate::mod_rules::scale(damage, &crate::mod_rules::ENEMIES_TAKE);
         self.hp = (self.hp - damage).max(0);
         let back = self.yaw.sin() * direction[0] + self.yaw.cos() * direction[2] >= 0.;
         let class = combat::reaction_class(attack.reaction);

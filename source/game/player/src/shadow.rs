@@ -455,6 +455,7 @@ impl Shadow {
         let dmg = combat::damage_with(attacker, attack, &self.stats, &state);
         // [Rewrite debug] The debug menu's damage rate (100 % by default).
         let dmg = crate::debug_config::damage(dmg, by_player, !by_player);
+        let dmg = crate::mod_rules::scale(dmg, &crate::mod_rules::ENEMIES_TAKE);
         self.take_damage(dmg, direction, high, attack, by_player)
     }
 

@@ -2783,3 +2783,179 @@ fn the_asks_of_1_15_reach_the_game() {
     assert!(r.prompts.is_empty(), "{:?}", r.prompts);
     assert!(r.enemy_attacks.is_empty(), "a volume lasts one tick");
 }
+
+/// Host API 1.16: Sora's commands, what he wears, damage rates, hits kept
+/// off, his speed and abilities, the field's speed and the mod's menu rows
+/// reach the game as asks while he can take them, and are refused when he
+/// cannot or when the save has not got what they name.
+#[test]
+fn the_asks_of_1_16_reach_the_game() {
+    let wat = r#"(module
+      (import "kh2" "tick_count" (func $tick (result i64)))
+      (import "kh2" "player_attack" (func $attack (param i32) (result i32)))
+      (import "kh2" "player_cast" (func $cast (param i32 i32) (result i32)))
+      (import "kh2" "player_use_item" (func $item (param i32) (result i32)))
+      (import "kh2" "drive_change" (func $drive (param i32) (result i32)))
+      (import "kh2" "deck_command_count" (func $count (result i32)))
+      (import "kh2" "deck_command_get" (func $get (param i32 i32) (result i32)))
+      (import "kh2" "deck_command" (func $deck (param i32) (result i32)))
+      (import "kh2" "reaction_take" (func $take (result i32)))
+      (import "kh2" "equip" (func $equip (param i32 i32 i32) (result i32)))
+      (import "kh2" "damage_scale" (func $scale (param i32 i32) (result i32)))
+      (import "kh2" "player_invulnerable" (func $safe (param i32) (result i32)))
+      (import "kh2" "enemy_invulnerable" (func $shield (param i32 i32) (result i32)))
+      (import "kh2" "player_tune" (func $tune (param i32 i32) (result i32)))
+      (import "kh2" "ability_grant" (func $grant (param i32 i32) (result i32)))
+      (import "kh2" "field_speed" (func $speed (param i32 i32) (result i32)))
+      (import "kh2" "deck_rows" (func $rows (param i32 i32 i32) (result i32)))
+      (import "kh2" "deck_attack" (func $label (param i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 100) "One\nTwo")
+      (data (i32.const 120) "1\n2\n3\n4\n5")
+      (func $is (param i32 i32) (if (i32.ne (local.get 0) (local.get 1)) (then unreachable)))
+      (func (export "kh2_tick")
+        (if (i64.eq (call $tick) (i64.const 1)) (then
+          (call $is (call $attack (i32.const 21)) (i32.const 0))
+          (call $is (call $cast (i32.const 0) (i32.const 0)) (i32.const 0))
+          (call $is (call $cast (i32.const 1) (i32.const 0)) (i32.const -4))
+          (call $is (call $cast (i32.const 6) (i32.const 0)) (i32.const -1))
+          (call $is (call $item (i32.const 1)) (i32.const 0))
+          (call $is (call $item (i32.const 2)) (i32.const -4))
+          (call $is (call $drive (i32.const 1)) (i32.const 0))
+          (call $is (call $drive (i32.const 6)) (i32.const -1))
+          (call $is (call $count) (i32.const 2))
+          (call $is (call $get (i32.const 1) (i32.const 300)) (i32.const 1))
+          (call $is (i32.load (i32.const 300)) (i32.const 700))
+          (call $is (i32.load (i32.const 304)) (i32.const 2))
+          (call $is (i32.load (i32.const 308)) (i32.const 0))
+          (call $is (call $get (i32.const 2) (i32.const 300)) (i32.const 0))
+          (call $is (call $deck (i32.const 600)) (i32.const 0))
+          (call $is (call $deck (i32.const 700)) (i32.const -2))
+          (call $is (call $deck (i32.const 9)) (i32.const -4))
+          (call $is (call $take) (i32.const 31))
+          ;; Item 50 is an accessory in stock, 41 the Keyblade he holds,
+          ;; 51 an accessory he has none of, 1 no accessory at all.
+          (call $is (call $equip (i32.const 2) (i32.const 0) (i32.const 50)) (i32.const 0))
+          (call $is (call $equip (i32.const 0) (i32.const 0) (i32.const 41)) (i32.const 0))
+          (call $is (call $equip (i32.const 2) (i32.const 0) (i32.const 51)) (i32.const -4))
+          (call $is (call $equip (i32.const 2) (i32.const 0) (i32.const 1)) (i32.const -1))
+          (call $is (call $equip (i32.const 2) (i32.const 4) (i32.const 0)) (i32.const -1))
+          (call $is (call $equip (i32.const 0) (i32.const 0) (i32.const 0)) (i32.const -1))
+          (call $is (call $scale (i32.const 0) (i32.const 50)) (i32.const 0))
+          (call $is (call $scale (i32.const 3) (i32.const 50)) (i32.const -1))
+          (call $is (call $scale (i32.const 2) (i32.const 1001)) (i32.const -1))
+          (call $is (call $safe (i32.const 30)) (i32.const 0))
+          (call $is (call $safe (i32.const 90)) (i32.const 0))
+          (call $is (call $safe (i32.const 601)) (i32.const -1))
+          (call $is (call $shield (i32.const 7) (i32.const 60)) (i32.const 0))
+          (call $is (call $shield (i32.const 8) (i32.const 60)) (i32.const -4))
+          (call $is (call $tune (i32.const 0) (i32.const 150)) (i32.const 0))
+          (call $is (call $tune (i32.const 1) (i32.const 9)) (i32.const -1))
+          (call $is (call $grant (i32.const 94) (i32.const 1)) (i32.const 0))
+          (call $is (call $grant (i32.const 94) (i32.const 1)) (i32.const 0))
+          (call $is (call $grant (i32.const 95) (i32.const 0)) (i32.const -2))
+          (call $is (call $speed (i32.const 50) (i32.const 60)) (i32.const 0))
+          (call $is (call $speed (i32.const 5) (i32.const 60)) (i32.const -1))
+          (call $is (call $speed (i32.const 0) (i32.const 61)) (i32.const -1))
+          (call $is (call $rows (i32.const 1) (i32.const 100) (i32.const 7)) (i32.const 0))
+          (call $is (call $rows (i32.const 2) (i32.const 120) (i32.const 9)) (i32.const -3))
+          (call $is (call $rows (i32.const 0) (i32.const 100) (i32.const 3)) (i32.const -1))
+          (call $is (call $label (i32.const 100) (i32.const 3)) (i32.const 0))))
+        (if (i64.eq (call $tick) (i64.const 2)) (then
+          ;; Sora takes no command now; what is held stays held.
+          (call $is (call $attack (i32.const 21)) (i32.const -2))
+          (call $is (call $cast (i32.const 0) (i32.const 0)) (i32.const -2))
+          (call $is (call $drive (i32.const 0)) (i32.const -2))
+          (call $is (call $take) (i32.const -2))
+          (call $is (call $tune (i32.const 0) (i32.const 100)) (i32.const 0))
+          (call $is (call $grant (i32.const 94) (i32.const 0)) (i32.const 0))
+          (call $is (call $label (i32.const 0) (i32.const 0)) (i32.const 0))))))"#;
+    let groups = [Group::Control, Group::Attack, Group::Save];
+    let mut rt = Runtime::start(vec![start("asks116", wat, spec(&groups, 16, 16))]);
+    started(&mut rt);
+    let item = |id: u16, kind: u8| frame::ItemName {
+        id,
+        kind,
+        name: String::new(),
+        icon: 0,
+    };
+    let save = frame::SaveView {
+        magic: Some([3, 0, 0, 0, 0, 0]),
+        equipment: Arc::new([vec![41], vec![0], vec![0, 0], vec![1, 0]]),
+        items: Arc::new([(50u16, 1u8)].into_iter().collect()),
+        ..Default::default()
+    };
+    let snapshot = |tick: u64, can: u32| {
+        Arc::new(Snapshot {
+            tick,
+            field: frame::field::RUNNING,
+            can,
+            save: Some(save.clone()),
+            player: Some(Default::default()),
+            item_names: Arc::new(vec![item(1, 0), item(41, 2), item(50, 15), item(51, 15)]),
+            enemies: vec![frame::Enemy {
+                id: 7,
+                alive: true,
+                ..Default::default()
+            }],
+            reaction: (can != 0).then_some(31),
+            deck: Arc::new(vec![
+                frame::DeckCommand {
+                    command: 600,
+                    kind: 1,
+                    usable: true,
+                    cost: 3,
+                },
+                frame::DeckCommand {
+                    command: 700,
+                    kind: 2,
+                    usable: false,
+                    cost: 0,
+                },
+            ]),
+            ..Default::default()
+        })
+    };
+    rt.tick(&snapshot(1, u32::MAX));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    {
+        let (_, r) = rt.requests().next().expect("the mod's requests");
+        assert_eq!(
+            r.acts,
+            frame::Acts {
+                attack: Some(21),
+                cast: Some((0, 0)),
+                item: Some(1),
+                drive: Some(1),
+                deck: Some(600),
+                reaction: true,
+            }
+        );
+        assert_eq!(r.save, [frame::SaveOp::Equip(2, 0, 50)]);
+        assert_eq!(r.damage, [Some(50), None, None]);
+        assert_eq!(r.invulnerable, 90, "the longest asked");
+        assert_eq!(r.enemy_invulnerable, [(7, 60)]);
+        assert_eq!(r.tune, [150, 0, 0]);
+        assert_eq!(r.grants, [94], "an ability is held once");
+        assert_eq!(r.speed, Some((50, 60)));
+        assert_eq!(r.deck_rows[0], ["One", "Two"]);
+        assert!(r.deck_rows[1].is_empty());
+        assert_eq!(r.deck_attack.as_deref(), Some("One"));
+    }
+    rt.tick(&snapshot(2, 0));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    let (_, r) = rt.requests().next().expect("the mod's requests");
+    assert!(!r.acts.any(), "a command lasts one tick: {:?}", r.acts);
+    assert_eq!(r.damage, [Some(50), None, None], "a rate holds");
+    assert_eq!((r.tune, r.grants.len()), ([0, 0, 0], 0));
+    assert!(r.speed.is_none() && r.deck_attack.is_none());
+    assert_eq!(r.deck_rows[0].len(), 2, "rows hold until changed");
+}

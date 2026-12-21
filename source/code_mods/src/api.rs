@@ -17,7 +17,35 @@ use wasmtime::{Caller, Linker, Memory, Result, bail};
 
 #[cfg(feature = "runtime")]
 mod v1_15;
+#[cfg(feature = "runtime")]
+mod v1_16;
 pub use v1_15_limits::*;
+pub use v1_16_limits::*;
+
+/// Host API 1.16's limits.
+mod v1_16_limits {
+    /// `player_cast`: the most a Cure's target is (0 Sora, 1 + n a member).
+    pub const PARTY_TARGETS: i32 = 3;
+    /// `damage_scale`: the most percent.
+    pub const DAMAGE_PERCENT: i32 = 1000;
+    /// `player_invulnerable`, `enemy_invulnerable`: the most ticks one call
+    /// gives (ten seconds).
+    pub const INVULNERABLE_TICKS: i32 = 600;
+    /// `player_tune`: the least and most percent.
+    pub const TUNE_PERCENT: (i32, i32) = (10, 500);
+    /// `ability_grant`: abilities one mod may hold.
+    pub const GRANTS: usize = 32;
+    /// `field_speed`: the most ticks of a slowed field, and of a stopped
+    /// one.
+    pub const SPEED_TICKS: i32 = 600;
+    pub const STOP_TICKS: i32 = 60;
+    /// `deck_rows`, `deck_attack`: the most rows a list takes from one mod
+    /// and the most bytes of a row.
+    pub const LIST_ROWS: usize = 4;
+    pub const LIST_ROW: usize = 40;
+    /// `equip`: the item kinds a Keyblade, an armor and an accessory are.
+    pub const EQUIP_KINDS: [u8; 3] = [2, 14, 15];
+}
 
 /// Host API 1.15's limits.
 mod v1_15_limits {
@@ -295,6 +323,23 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("save_data_write", Group::Cache),
     ("cutscene_play", Group::Session),
     ("cutscene_play_made", Group::Session),
+    ("player_attack", Group::Control),
+    ("player_cast", Group::Control),
+    ("player_use_item", Group::Control),
+    ("drive_change", Group::Control),
+    ("deck_command_count", Group::Control),
+    ("deck_command_get", Group::Control),
+    ("deck_command", Group::Control),
+    ("reaction_take", Group::Control),
+    ("equip", Group::Save),
+    ("damage_scale", Group::Attack),
+    ("player_invulnerable", Group::Attack),
+    ("enemy_invulnerable", Group::Attack),
+    ("player_tune", Group::Control),
+    ("ability_grant", Group::Control),
+    ("field_speed", Group::Control),
+    ("deck_rows", Group::Control),
+    ("deck_attack", Group::Control),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -654,6 +699,23 @@ pub const ADDED: &[(&str, u32)] = &[
     ("save_data_write", 15),
     ("cutscene_play", 15),
     ("cutscene_play_made", 15),
+    ("player_attack", 16),
+    ("player_cast", 16),
+    ("player_use_item", 16),
+    ("drive_change", 16),
+    ("deck_command_count", 16),
+    ("deck_command_get", 16),
+    ("deck_command", 16),
+    ("reaction_take", 16),
+    ("equip", 16),
+    ("damage_scale", 16),
+    ("player_invulnerable", 16),
+    ("enemy_invulnerable", 16),
+    ("player_tune", 16),
+    ("ability_grant", 16),
+    ("field_speed", 16),
+    ("deck_rows", 16),
+    ("deck_attack", 16),
 ];
 
 /// `sound_game_id`: ids past this are no sound (the banks are numbered
@@ -2341,6 +2403,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     added_1_13(linker, m)?;
     added_1_14(linker, m)?;
     v1_15::link(linker, m)?;
+    v1_16::link(linker, m)?;
     // Settings: the values the player chose in the camp menu (the shared
     // values, so a change shows on the mod's next tick).
     linker.func_wrap(

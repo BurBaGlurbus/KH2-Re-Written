@@ -132,6 +132,9 @@ pub struct EnemyRuntime {
     /// (`enemy_attack_sphere`, host API 1.15), each with its attacker's
     /// numbers. [rewrite design: the original has no mods]
     pub mod_claws: Vec<(party_room::ClawSample, combat::AttackerStats)>,
+    /// Enemies a code mod keeps from harm (`enemy_invulnerable`, host API
+    /// 1.16). [rewrite design]
+    pub mod_untouchable: Vec<u64>,
     /// The last player-side attacker of the Shadow (obj+0xd40,
     /// FUN_140411300): the revenge target.
     pub last_attacker: party_room::Attacker,
@@ -1538,7 +1541,9 @@ fn sora_takes_claw(
         }
         let damage = if counted {
             let d = combat::damage_with(&owner.stats, &attack, &vitals.target, &state);
-            player::debug_config::scale(d, &player::debug_config::ENEMY_DAMAGE)
+            let d = player::debug_config::scale(d, &player::debug_config::ENEMY_DAMAGE);
+            // [rewrite design] A code mod's rate (`damage_scale`).
+            player::mod_rules::scale(d, &player::mod_rules::SORA_TAKES)
         } else {
             0
         };

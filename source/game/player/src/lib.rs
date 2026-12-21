@@ -29,6 +29,7 @@ pub mod lion;
 pub mod magic;
 pub mod merman;
 pub mod mickey;
+pub mod mod_rules;
 pub mod party_hit;
 pub mod party_members;
 pub mod party_motion;
@@ -710,6 +711,10 @@ pub struct Player {
     square_held: bool,
     /// obj+0xd70: invulnerability frames left (FUN_1403d7e40).
     pub invulnerable: f32,
+    /// [rewrite design] A code mod's scale of the jump's height
+    /// (`player_tune`, host API 1.16), High Jump's rows included; 1 is the
+    /// game's own.
+    pub jump_scale: f32,
     /// A no-gravity ANB range was active last tick (obj+0x120 bits 23 / 24).
     was_floating: bool,
     /// A ground attack whose root climbed off the floor: in the jump mode
@@ -950,6 +955,7 @@ impl Player {
             dodge_ready: false,
             square_held: false,
             invulnerable: 0.,
+            jump_scale: 1.,
             was_floating: false,
             lifted: false,
             jump_reach_height: 0.,

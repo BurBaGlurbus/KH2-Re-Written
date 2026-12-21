@@ -2938,7 +2938,9 @@ pub fn mission_tick(
         game.event(serde_json::json!({"event":"mission_clear","tick":tick,"end":end}));
     }
     // A slowed field steps once its accumulated speed reaches a whole step.
-    game.battle_rules.speed_carry += game.battle_rules.game_speed;
+    // [rewrite design] A code mod's slow motion or stop (`field_speed`)
+    // slows it further.
+    game.battle_rules.speed_carry += game.battle_rules.game_speed * game.mod_ui.acts.speed();
     game.battle_rules.field_step = game.battle_rules.speed_carry >= 1.;
     if game.battle_rules.field_step {
         game.battle_rules.speed_carry -= 1.;

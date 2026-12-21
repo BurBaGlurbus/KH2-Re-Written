@@ -20,6 +20,19 @@ impl Player {
         true
     }
 
+    /// [rewrite design] Attack record `i` of the set (the number
+    /// `Action::Attack` carries) at once, as [`Self::ptya_attack`] starts
+    /// one by its id: a code mod's `player_attack` (host API 1.16).
+    pub fn attack_record(&mut self, i: usize, input: &Input, clips: &Clips) -> bool {
+        if clips.attacks.len() <= i || clips.records.len() <= i {
+            return false;
+        }
+        let mut step = Step::default();
+        let combo = self.combo;
+        self.execute(i, combo, input, clips, &mut step);
+        true
+    }
+
     /// An ANB range 0, 1 or 2 covers the motion frame (obj+0x18c & 0x1c),
     /// the test FUN_1403bfb30 makes of the camera's followed object.
     pub fn in_command_range(&self, clips: &Clips) -> bool {

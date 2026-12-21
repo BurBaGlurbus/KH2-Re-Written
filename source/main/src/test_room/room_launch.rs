@@ -2657,6 +2657,7 @@ fn enemy_setup(
         target_reach: e.target_reach,
         claws_now: Vec::new(),
         mod_claws: Vec::new(),
+        mod_untouchable: Vec::new(),
         last_attacker: party_room::Attacker::Sora,
         hits_landed: 0,
         obj_shapes: e.obj_shapes,

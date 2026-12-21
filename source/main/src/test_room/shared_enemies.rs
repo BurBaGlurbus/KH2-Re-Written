@@ -726,6 +726,7 @@ fn take_hit(game: &mut Game, h: &RemoteHit, tick: u64) -> String {
     };
     let damage = combat::damage_with(&h.attacker, &h.params, &vitals.target, &state);
     let damage = player::debug_config::scale(damage, &player::debug_config::ENEMY_DAMAGE);
+    let damage = player::mod_rules::scale(damage, &player::mod_rules::SORA_TAKES);
     let damage_motion = (10..=39).contains(&player.motion_id(clips));
     let floor = super::boss::player_floor();
     let veto = combat::kill_veto(ab.has(127), ab.has(128), vitals.hp, floor, damage_motion);

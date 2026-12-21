@@ -382,6 +382,8 @@ impl Object {
         }
         // [Rewrite debug] The debug menu's damage rates (100 % by default).
         d = player::debug_config::damage(d, hit.by_leader, hit.by_party);
+        // [rewrite design] A code mod's rate (`damage_scale`).
+        d = player::mod_rules::scale(d, &player::mod_rules::ENEMIES_TAKE);
         if p.hp - d <= p.min && self.kill_veto(hit) {
             d = (p.hp - p.min - 1).max(0);
         }

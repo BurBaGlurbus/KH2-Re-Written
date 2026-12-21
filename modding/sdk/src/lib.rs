@@ -119,9 +119,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 15;
+pub const API_MINOR: u32 = 16;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.15";
+pub const API: &str = "1.16";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -473,6 +473,14 @@ pub mod events {
             ask: Option<u32>,
             scene: Option<GameScene>,
         },
+        /// The player decided one of this mod's own rows in the command
+        /// menu ([`crate::deck::magic_rows`], [`crate::deck::item_rows`],
+        /// [`crate::deck::attack_label`]; host API 1.16): the list and the
+        /// row's place among the rows this mod gave (0 for Attack).
+        DeckListRow {
+            list: crate::deck::List,
+            row: usize,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -675,6 +683,14 @@ pub mod events {
                     area: f(20) as u8,
                     event: c.to_le_bytes(),
                 }),
+            },
+            32 => Event::DeckListRow {
+                list: match a {
+                    1 => crate::deck::List::Magic,
+                    2 => crate::deck::List::Items,
+                    _ => crate::deck::List::Attack,
+                },
+                row: bb.max(0) as usize,
             },
             _ => Event::Other {
                 kind,
@@ -1285,6 +1301,238 @@ pub mod deck {
     pub fn restore_party() {
         // SAFETY: length 0 reads nothing.
         unsafe { crate::sys::deck_party(std::ptr::null(), 0, std::ptr::null(), 0) };
+    }
+
+    /// A place of the first deck a mod can put its own rows in (host API
+    /// 1.16).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum List {
+        /// The Attack row itself ([`attack_label`]).
+        Attack = 0,
+        Magic = 1,
+        Items = 2,
+    }
+
+    /// The most rows a mod adds to one list, and the most bytes of a row.
+    pub const LIST_ROWS: usize = 4;
+    pub const LIST_TEXT: usize = 40;
+
+    fn list_rows(list: List, rows: &[&str]) -> Result<(), Error> {
+        let joined = rows.join("\n");
+        // SAFETY: a live slice of the length given.
+        let r = unsafe { crate::sys::deck_rows(list as i32, joined.as_ptr(), joined.len() as i32) };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The mod's own rows at the end of the Magic list (host API 1.16; at
+    /// most [`LIST_ROWS`], none takes them away). They hold until changed,
+    /// show the next time the list opens, and a list with only a mod's
+    /// rows still opens. The row the player decides comes as
+    /// [`crate::events::Event::DeckListRow`]; the game does nothing else
+    /// with it. Limit Form's Limit list, which takes Magic's place, has
+    /// none.
+    pub fn magic_rows(rows: &[&str]) -> Result<(), Error> {
+        list_rows(List::Magic, rows)
+    }
+
+    /// [`magic_rows`] for the Items list.
+    pub fn item_rows(rows: &[&str]) -> Result<(), Error> {
+        list_rows(List::Items, rows)
+    }
+
+    /// The mod's own command in the Attack row's place (host API 1.16):
+    /// `label` shows there and the player's press on it comes as
+    /// [`crate::events::Event::DeckListRow`] with [`List::Attack`]; Sora
+    /// does not attack from the menu while it holds. `None`: the game's
+    /// Attack again. With several mods the first in the order has the row.
+    pub fn attack_label(label: Option<&str>) -> Result<(), Error> {
+        let label = label.unwrap_or("");
+        // SAFETY: a live slice of the length given.
+        let r = unsafe { crate::sys::deck_attack(label.as_ptr(), label.len() as i32) };
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Sora's own commands started from code, and what a mod holds of his
+/// movement, his abilities and the field's speed (host API 1.16).
+/// Permission `control`.
+///
+/// A command asked here is taken on the same tick where the player's own
+/// would be, with the game's own checks: a spell needs its MP and a moment
+/// Sora can cast in, an item its slot, a Drive its gauge and so on. The
+/// call's `Ok` means the game took the ask, not that Sora did it: watch the
+/// game's events ([`crate::events::Event::MagicCast`],
+/// [`crate::events::Event::ItemUsed`], [`crate::events::Event::DriveForm`],
+/// [`crate::events::Event::ReactionUsed`]) or [`crate::player::action`].
+/// `Err(Unavailable)`: Sora takes no command now (a menu, a talk, an
+/// event, he is down). The player's own command of the same tick goes
+/// first.
+pub mod act {
+    use crate::Error;
+    pub use crate::save::Magic;
+
+    fn done(r: i32) -> Result<(), Error> {
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Sora starts attack `record` of his set (the number
+    /// [`crate::player::action`] carries while he swings one: `Attack(n)`,
+    /// `AirAttack(n)`), as the game's scripts start one: at once, with its
+    /// hop toward the target, when he could take a command. A number his
+    /// set has not got does nothing.
+    pub fn attack(record: u16) -> Result<(), Error> {
+        done(crate::sys::player_attack(i32::from(record)))
+    }
+
+    /// Sora casts `magic` at the level he has it. `Err(Missing)`: not
+    /// learnt.
+    pub fn cast(magic: Magic) -> Result<(), Error> {
+        done(crate::sys::player_cast(magic as i32, 0))
+    }
+
+    /// [`cast`] for Cure with its target: 0 Sora, 1 the first party member
+    /// in the field, 2 the second and so on (a member who is down or away
+    /// leaves the cast out).
+    pub fn cast_on(magic: Magic, target: u8) -> Result<(), Error> {
+        done(crate::sys::player_cast(magic as i32, i32::from(target)))
+    }
+
+    /// Sora uses item `item` from his battle slots (the first slot holding
+    /// it). `Err(Missing)`: none of his slots holds it.
+    pub fn use_item(item: u16) -> Result<(), Error> {
+        done(crate::sys::player_use_item(i32::from(item)))
+    }
+
+    /// Sora changes into Drive form `form` (1 Valor, 2 Wisdom, 3 Limit, 4
+    /// Master, 5 Final), as the Drive list's row does: the game refuses
+    /// what the list would show dimmed.
+    pub fn drive(form: u8) -> Result<(), Error> {
+        done(crate::sys::drive_change(i32::from(form)))
+    }
+
+    /// Sora reverts from his Drive form.
+    pub fn revert() -> Result<(), Error> {
+        done(crate::sys::drive_change(0))
+    }
+
+    /// What a [`DeckCommand`] is.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum DeckKind {
+        Summon,
+        PartyLimit,
+        /// Sends the summon that is out away.
+        Dismiss,
+    }
+
+    /// One command of the second deck's lists as the game shows it now.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct DeckCommand {
+        /// The game's command number ([`crate::names`] has no table for
+        /// these; the order is the list's own).
+        pub command: u16,
+        pub kind: DeckKind,
+        /// The list would let the player decide it now.
+        pub usable: bool,
+        /// Drive bars a summon costs (0 for the others).
+        pub cost: u8,
+    }
+
+    /// The summons and party limits the second deck lists now (those the
+    /// save, the party and the world allow), and Dismiss while a summon is
+    /// out.
+    pub fn deck_commands() -> Vec<DeckCommand> {
+        (0..crate::sys::deck_command_count())
+            .filter_map(|i| {
+                let mut v = [0i32; 4];
+                // SAFETY: four i32 are written.
+                (unsafe { crate::sys::deck_command_get(i, v.as_mut_ptr()) } == 1).then(|| {
+                    DeckCommand {
+                        command: v[0] as u16,
+                        kind: match v[1] {
+                            1 => DeckKind::Summon,
+                            2 => DeckKind::PartyLimit,
+                            _ => DeckKind::Dismiss,
+                        },
+                        usable: v[2] != 0,
+                        cost: v[3] as u8,
+                    }
+                })
+            })
+            .collect()
+    }
+
+    /// Sora decides one of [`deck_commands`]: a summon is called, a party
+    /// limit starts, the summon is dismissed. `Err(Missing)`: not listed
+    /// now; `Err(Unavailable)`: listed but dimmed.
+    pub fn deck_command(command: u16) -> Result<(), Error> {
+        done(crate::sys::deck_command(i32::from(command)))
+    }
+
+    /// Takes the reaction command the game offers now, as Triangle does,
+    /// and gives its command number; `None` with nothing to take.
+    pub fn reaction() -> Option<u16> {
+        let r = crate::sys::reaction_take();
+        (r >= 0).then_some(r as u16)
+    }
+
+    /// What [`tune`] changes.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Tune {
+        /// Walking and running.
+        Speed = 0,
+        /// The height of his jump (High Jump's too).
+        Jump = 1,
+        /// His fastest fall.
+        Fall = 2,
+    }
+
+    /// Holds one of Sora's movement numbers at `percent` of the game's own
+    /// (10 to 500; 100 lets it go). It holds until changed or the mod
+    /// stops, never reaches the save, and several mods' percents multiply.
+    /// Gravity itself is the game's own for everyone.
+    pub fn tune(what: Tune, percent: u16) -> Result<(), Error> {
+        done(crate::sys::player_tune(what as i32, i32::from(percent)))
+    }
+
+    /// Sora has ability `ability` (its item number, as
+    /// [`crate::names::find`] gives it) while the mod holds it, as if
+    /// it were equipped at no AP: his save and his ability slots are not
+    /// touched, and it is gone when the mod lets go or stops. At most 32.
+    pub fn grant_ability(ability: u16) -> Result<(), Error> {
+        done(crate::sys::ability_grant(i32::from(ability), 1))
+    }
+
+    /// Lets a granted ability go. False when the mod did not hold it.
+    pub fn drop_ability(ability: u16) -> bool {
+        crate::sys::ability_grant(i32::from(ability), 0) == 0
+    }
+
+    /// The field runs at `percent` of its speed (10 to 100) for `ticks`
+    /// ticks of real time (at most 600): Sora, the party, the enemies and
+    /// the room's clocks slow together; the HUD, the menus, sound and the
+    /// mods' own ticks do not. A new call replaces the mod's last one; of
+    /// several mods' the slowest holds. `Err(Unavailable)` in a duel
+    /// ([`crate::duel::speed`] is its own).
+    pub fn slow_motion(percent: u8, ticks: u16) -> Result<(), Error> {
+        done(crate::sys::field_speed(i32::from(percent), i32::from(ticks)))
+    }
+
+    /// The field stands still for `ticks` ticks (at most 60), as a hit
+    /// stop.
+    pub fn hit_stop(ticks: u16) -> Result<(), Error> {
+        done(crate::sys::field_speed(0, i32::from(ticks)))
     }
 }
 
@@ -2956,6 +3204,54 @@ pub mod attack {
             Ok(())
         }
     }
+
+    /// Whose damage [`damage_scale`] changes.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Side {
+        /// What Sora takes.
+        Sora = 0,
+        /// What the party members take.
+        Party = 1,
+        /// What the enemies take.
+        Enemies = 2,
+    }
+
+    /// Every hit on `side` does `percent` of its damage (0 to 1000; 100
+    /// lets it go) after the game has worked it out: 0 leaves the hit's
+    /// reaction and takes no HP. It holds until changed or the mod stops,
+    /// and several mods' percents multiply. Host API 1.16.
+    pub fn damage_scale(side: Side, percent: u16) -> Result<(), Error> {
+        let r = crate::sys::damage_scale(side as i32, i32::from(percent));
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// No hit reaches Sora for `ticks` field ticks (1 to 600), as after
+    /// the game's own knock-down: attacks pass through him. A longer time
+    /// already running is kept. Host API 1.16.
+    pub fn player_invulnerable(ticks: u16) -> Result<(), Error> {
+        let r = crate::sys::player_invulnerable(i32::from(ticks));
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// No attack volume reaches enemy `id` ([`crate::enemies`]) for
+    /// `ticks` field ticks (1 to 600). `Err(Missing)`: no such enemy. Host
+    /// API 1.16.
+    pub fn enemy_invulnerable(id: u32, ticks: u16) -> Result<(), Error> {
+        let r = crate::sys::enemy_invulnerable(id as i32, i32::from(ticks));
+        if r < 0 {
+            Err(Error::of(r as i64))
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// The game's own models, drawn in the field. Permission `models`.
@@ -3568,6 +3864,31 @@ pub mod save {
         } else {
             Ok(())
         }
+    }
+
+    /// A place of what Sora wears, for [`equip`].
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Slot {
+        Keyblade,
+        /// An armor slot, from 0.
+        Armor(u8),
+        /// An accessory slot, from 0.
+        Accessory(u8),
+    }
+
+    /// Sora wears `item` there (host API 1.16), as the camp's Equip does
+    /// it: the item comes out of the stock and the one worn goes back to
+    /// it; his abilities and stats follow, and a Keyblade changes in his
+    /// hand. `item` 0 empties an armor or accessory slot. `Err(Missing)`:
+    /// not in the stock; `Err(Argument)`: not an item of that kind, or no
+    /// such slot.
+    pub fn equip(place: Slot, item: u16) -> Result<(), Error> {
+        let (kind, slot) = match place {
+            Slot::Keyblade => (0, 0),
+            Slot::Armor(n) => (1, n),
+            Slot::Accessory(n) => (2, n),
+        };
+        done(crate::sys::equip(kind, i32::from(slot), i32::from(item)))
     }
 
     /// Munny; None in a room with no battle state.
@@ -4699,7 +5020,7 @@ pub mod prelude {
     pub use crate::input::{self, Axis, Binding, Button, Key};
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, assets, attack, cache, camera, control, cutscene,
-        deck, duel, enemies, export_mod, hud, log, mesh, model, names, needs, net, party, player,
+        act, deck, duel, enemies, export_mod, hud, log, mesh, model, names, needs, net, party, player,
         players, prompt, save, save_data, session, settings, sound, spawn, talk, title, world,
     };
 }

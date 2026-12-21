@@ -2067,7 +2067,9 @@ fn sora_takes_hit(
         };
         let damage = if counted {
             let d = combat::damage_with(&battle.assets.attacker, &attack, &vitals.target, &state);
-            player::debug_config::scale(d, &player::debug_config::ENEMY_DAMAGE)
+            let d = player::debug_config::scale(d, &player::debug_config::ENEMY_DAMAGE);
+            // [rewrite design] A code mod's rate (`damage_scale`).
+            player::mod_rules::scale(d, &player::mod_rules::SORA_TAKES)
         } else {
             0
         };
@@ -2496,6 +2498,9 @@ fn run(
             }
             actor_aim_and_prizes(&mut cx, &mut actor, battle);
             let (at, outgoing) = outgoing_contact(&mut cx, actor.id, battle);
+            // [rewrite design] An enemy a code mod keeps from harm
+            // (`enemy_invulnerable`): no volume reaches it.
+            let outgoing = outgoing.filter(|_| !cx.rt.mod_untouchable.contains(&actor.id));
             actor_takes_hit(&mut cx, &mut actor, battle, [before, after], at, outgoing);
             script_objects_take_hits(&mut cx, &mut actor, battle);
             at

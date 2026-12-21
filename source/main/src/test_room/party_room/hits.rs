@@ -104,6 +104,8 @@ pub(super) fn take_hit<W: player::World>(
     let damage = combat::damage_with(src.attacker, &attack, &m.target(), &state);
     // [Rewrite debug] The debug menu's enemy damage rate (100 % by default).
     let damage = player::debug_config::scale(damage, &player::debug_config::ENEMY_DAMAGE);
+    // [rewrite design] A code mod's rate (`damage_scale`).
+    let damage = player::mod_rules::scale(damage, &player::mod_rules::PARTY_TAKES);
     let before = m.hp;
     // FUN_1403d5e50, before the HP change: MP Rage. Damage taken outside MP
     // Charge gives MP by its share of the maximum HP times the member's own
