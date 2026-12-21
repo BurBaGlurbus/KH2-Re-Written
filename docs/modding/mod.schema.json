@@ -101,7 +101,8 @@
           "party",
           "net",
           "session",
-          "players"
+          "players",
+          "room"
         ]
       }
     },

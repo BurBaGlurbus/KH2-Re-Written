@@ -95,7 +95,7 @@ from ordinary `#[test]`s built for your PC (`cargo test --target x86_64-pc-windo
 ## The API tour
 
 `modding/examples/api-tour` is a mod that checks the game instead of adding to it. It calls
-every function that came with host API 1.13 to 1.17, listens for every event that came
+every function that came with host API 1.13 to 1.18, listens for every event that came
 with them, and reads a picture, two sounds, a text, a model and a font from its own
 `assets/` folder. Each function gets one
 line, on the HUD (top left; F8 hides it) and in the log:
@@ -176,8 +176,19 @@ the first shop's screen; **Levels** raises Valor Form and the summons a level ea
 cannot be undone. Events 37 to 41 and 43 need the player: a party member falling, a game
 over, a door, a summon, a party limit, a chest or a shop.
 
+The 1.18 checks run from second two and a half to second six. The tour reads the room's
+exits, shuts the first one that has a zone, stands Sora in it for a few ticks (he stays
+in the room and event 45 comes) and opens it again; turns the fog red, the scene cold
+and one row of the light table red for three seconds, then gives each back; hides the
+room's first person and first chest for those three seconds; puts a solid box three
+metres over Sora, drops him on it and takes it away again; and brings in one enemy, reads
+its acts, holds it still and from harm for a second, turns it on the first party member,
+then starts one of its acts and one of its motions and takes it out. It needs a room of
+a world (the bare test arena takes no boxes) with a battle part for the enemy; lines the
+room cannot serve say why.
+
 Use it after a change to the game's side of the API, and as a worked example of the
-1.13 to 1.17 functions and of `assets/`.
+1.13 to 1.18 functions and of `assets/`.
 
 ## Scripted runs (for the game's own developers)
 

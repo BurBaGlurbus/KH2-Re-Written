@@ -169,6 +169,64 @@ Not seen in any run: events 37 to 41 and 43 (a member falling, a game over and i
 | What the "Not seen" paragraph lists | NOT RUN |
 | The full test suite | NOT RUN (the project's rule) |
 
+## Stage 4 — host API 1.18: the room's enemies directed, a mod's own solid shapes, exits, fog, tint and light, people and chests hidden
+
+Nineteen functions, one event and one new permission group.
+
+| Group | Added |
+| --- | --- |
+| `enemies` | `enemy_act_count`, `enemy_act_name` (the names of an enemy's script acts, in the order `enemy_state` numbers them) |
+| `spawn` | `enemy_act` (start one of its acts), `enemy_motion` (play one of its motions), `enemy_freeze` (hold it still for up to ten seconds), `enemy_target` (turn it on a party member, or give it back) |
+| `world` | `exit_count`, `exit_state` (the room's exits: where each leads, whether it is open, its zone); `room_fog_get`; `room_light_get` |
+| `room` (new) | `solid_box`, `solid_clear`; `exit_block`; `room_fog_set`, `room_fog_reset`; `room_tint`; `room_light_set`; `npc_hide`, `chest_hide` |
+| events | 45 Sora stands at an exit a mod keeps shut |
+
+How each is carried out (`test_room/mod_room.rs` holds the game's side; the host's is `code_mods/src/api/v1_18.rs`):
+
+- **Acts and motions.** The enemy's script already keeps a table of its acts by name; the names are given to the mods once the script has made the table. `enemy_act` goes through the step the script itself uses to change act, `enemy_motion` through the step that starts a motion by slot. Both ride the list of enemy changes that `enemy_set_hp` uses, applied after the mods' tick.
+- **Freeze.** A count of ticks kept per mod and enemy; while any runs the enemy's tick is paused where the game pauses enemies for a summon's entrance. The test arena's own Shadow is held the same way.
+- **Target.** Where the enemy's script is handed Sora's place, it is handed the chosen member's while that member stands in the field and is not down.
+- **Solid boxes.** A one-node collision mesh built from the box's half sizes (synthetic, eight corners and six faces) is added to the room's collision world through the path the game's own moving platforms and doors use, under an owner key of the mod's, and placed by a matrix each tick; riders are carried as on a platform.
+- **Exits.** Read from the room's setup points that lead to another room, with the zone the point has (or the one its record would make while the point is off). A shut exit is refused where the game refuses the story's own closed destinations; event 45 is told once a second while Sora stands in it.
+- **Fog, tint, light.** The room's fog parameters and the sixteen-row light table are overridden on the drawn room and the room's own are remembered and given back; the tint is folded into the scene tint the game already has for a boss's dimming.
+- **Hidden people and chests.** A flag on the room's person or chest: not drawn, no talk or open prompt, no push shape. Nothing of the story or the save is touched.
+- **Leaving the room** clears every hold of this stage, as it clears prompts.
+
+Left out, and said so in the reference's "Not in v1": placing, moving or removing a person or a chest as an object of the game's (the room's script, the story's flags and the save's chest bits each hold a part, and no one call keeps them in step; the cookbook shows a mod's own made from a model, a prompt and its save data); shapes other than boxes and a mod's boxes inside `raycast` / `floor_y` / `collision_triangles`; acts and motions for enemies with no script; lights of a mod's own, the map's baked colours, fog in a room that has none; opening an exit the story keeps shut.
+
+## What the game runs showed (stage 4)
+
+Unattended `--autoplay` runs of the API Tour mod in four rooms.
+
+| Function or event | Seen |
+| --- | --- |
+| `exit_count`, `exit_state` | a Twilight Town room lists 15 exits; a Pride Lands room's too; a room with no exit that has a zone says so |
+| `exit_block`, event 45 | the first exit with a zone shut; Sora stood in its zone for seven ticks and stayed in the room; event 45 came; opened again. Seen in two rooms |
+| `room_fog_get`, `room_fog_set`, `room_fog_reset` | the room's fog read, set red for three seconds and given back (the log has both; captures show the change); a room with no fog reads none and refuses a set; the game's "no fog" setting is refused |
+| `room_tint`, `room_light_get`, `room_light_set` | a cold tint and one red light row for three seconds, then given back; the captures show the scene cold and then as before |
+| `npc_hide`, `chest_hide` | the first person and the first chest hidden and shown again (a room with five chests for the chest); the person reads hidden; past the last is refused |
+| `solid_box`, `solid_clear` | a box three metres over Sora: Sora, stood above it, lands and stays on its top (the log has him riding the mod's shape), and falls to the floor once it is cleared. Seen in four rooms |
+| `enemy_act_count`, `enemy_act_name` | a Soldier the tour brought has 26 named acts |
+| `enemy_freeze` | held for a second: it moved 0 and its motion clock did not advance over 46 ticks; flag 4 read |
+| `enemy_target` | the first member taken; a fourth refused |
+| `enemy_act`, `enemy_motion` | its "idle" act started and read back as the running act; motion slot 0 asked and then read as the motion it plays |
+
+Not seen in any run: a hidden person or chest looked at on the screen (the flags and the refusals were read); an enemy turned on a party member actually going for that member (the ask was taken and held); a hand-made enemy's refusal in the game (the host test has it); a box moved with a rider on it; an enemy or a party member against a box; the camera against a box; an attack act started in reach of its target; two mods at once; anything by hand.
+
+One finding along the way: a frozen enemy can still be struck, and a blow changes its act once it is let go. The reference says so and the tour holds its enemy from harm while it is frozen.
+
+## Checks (stage 4)
+
+| Check | Result |
+| --- | --- |
+| `cargo test -p code_mods --locked -- sdk_matches_host_api the_asks_of_1_18` | PASS (2) |
+| `cargo build -p main --locked`; `cargo fmt --all --check` names only `summon.rs`, which this change does not touch | PASS |
+| `cargo clippy -p code_mods -p main --all-targets --locked --no-deps -- -D warnings` | stops on the same four lints as stages 1 to 3, none in the new code |
+| The kit: `cargo clippy --all-targets --locked -- -D warnings` in `modding/`, `pack.ps1 examples/api-tour` | PASS |
+| The game runs in the table above (the battle-room run: 118 lines pass, none fail, 33 seen, 13 waiting on events no unattended run reaches) | PASS for what the table lists |
+| What the "Not seen" paragraph lists | NOT RUN |
+| The full test suite | NOT RUN (the project's rule) |
+
 ## Evidence
 
 Run logs and the scratch mods are outside the checkout, in the session's scratch folder (not kept). The tour's lines can be made again with the recipe in `docs/modding/testing.md` ("The API tour").
@@ -187,6 +245,11 @@ Run logs and the scratch mods are outside the checkout, in the session's scratch
 - Stage 3: `world_state_set` writes the world record's state alone. The world map reads it when it is next built; what a world opened ahead of the story looks like inside was not looked at.
 - Stage 3: `form_level_set` and `summon_level_set` were seen for one level each; a jump of several levels runs the same step in a loop and was not run.
 - The default row of `enemy_attack_sphere` is read from the kept enemy's clips (its smallest attack row), not from a table of the original's that says "default".
+- Stage 4: `enemy_target` hands the script a member's place where it would have Sora's. Scripts that find Sora another way (a search of their own, a reaction command's partner) are not turned; which enemies those are was not surveyed.
+- Stage 4: an act started by a mod runs under the script's own rules from its first tick. Acts named for a death, a leave or an event do what the script wrote for them; a mod that starts one out of place can end a fight or leave an enemy standing. The reference says the names are the script's.
+- Stage 4: a mod's box is checked like a moving platform. Sora set down on one was seen; pressed between a moving box and a wall was not, and the game's own squeeze handling is all there is.
+- Stage 4: an exit read while its point is off gets the zone its record would make; whether every room's records give the zone the game would give was checked in two rooms only.
+- Stage 4: the fog override writes the drawn room's materials that carry fog. A room that swaps its drawn layers during a visit (an event's set) would bring layers with the room's own fog until the next tick's write; not looked for.
 
 ## Verdict
 
@@ -196,6 +259,8 @@ Stage 2: **PASS** at the same level. Left out and said so in the reference's "No
 
 Stage 3: **PASS** at the same level. Left out and said so in the reference: a party member's level (the field does not read it yet), lowering a form's or the summons' level, the workshop's EXP, level and recipe list as changes, Journal entries of a mod's own (the pages are worked out from the flags a mod can now set), a mission of a mod's own writing, setting a mission's counts or timer, ending the room's own mission.
 
+Stage 4: **PASS** at the same level. Left out and said so in the reference: placing, moving or removing the game's people and chests (hidden instead, and a recipe for a mod's own), collision shapes other than boxes, acts for enemies with no script, lights of a mod's own and fog in a room that has none.
+
 ## Next
 
-Stage 4: an enemy's acts, target and freeze from code, a mod's own collision, the room's doors, lighting and fog, and placing people and chests if it can be kept in step with the story and the save.
+Stage 5: the game's effect files by name and a mod's own, video, text in several languages, screen fades and camera shake, more of sound and of the HUD.

@@ -19,8 +19,8 @@ with the Rust SDK (`kh2mod`) wrapper beside it. The game's side is
 | Colours | `u32` `0xRRGGBBAA`, straight alpha, gamma space (as authored). |
 | Time | Ticks, 60 a second. No wall clock. |
 | Sound | 48,000 Hz out. Streams are stereo interleaved `f32` −1..1. |
-| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
-| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. From 1.17: `mission_start`, `mission_stop`, `shop_open` and the `save` group's new changes (`world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set`). |
+| Sticky requests | Hold until the mod changes them (or stops): control lock (`control_lock`), blocked buttons (`control_block`), hidden HUD parts (`hud_hide`, `hud_hide_game`), the hidden Keyblade (`player_hide_weapon`), the held mouse (`mouse_capture`), the camera override, Sora's bone pose (`player_set_pose`), the managed party (`party_manage`), the mod's command in the Party row (`deck_party`), and from 1.15 its Triangle prompts (`prompt_set`, until the room changes), and from 1.16 its damage rates (`damage_scale`), Sora's tuned movement (`player_tune`), the abilities it holds on him (`ability_grant`) and its rows in the command menu (`deck_rows`, `deck_attack`), and from 1.17 its changes to what the shops sell (`shop_stock`), and from 1.18, until the room changes, the party member an enemy is turned on (`enemy_target`) and everything of the `room` group (`solid_box`, `exit_block`, `room_fog_set`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide`). Held for all mods together until changed: another player's Sora, ship and pose (`other_show`, `other_ship`, `other_pose`), another game's enemies (`enemies_show`), this game's seat (`players_seat`), the duel and its speed (`duel_set`, `duel_speed`), the debug menu's lock (`debug_menu_allow`). See [Several mods at once](#several-mods-at-once). |
+| One-tick requests | Applied once, this tick: position, facing, HP, MP, attack volumes, shown models and meshes (`model_show`, `model_play`, `model_pose`, `mesh_show`), spawns, `save` and `party` changes, `title_release`, and from 1.13 changes to enemies (`enemy_set_hp`, `enemy_move`, `enemy_remove`), `effect_play`, `pad_rumble` and `settings_set`; from 1.15 the enemies' side's volumes (`enemy_attack_sphere`); from 1.16 Sora's commands (`player_attack`, `player_cast`, `player_use_item`, `drive_change`, `deck_command`, `reaction_take`) and `equip`. Asked once and running for their own number of ticks (1.16): `field_speed`, `player_invulnerable`, `enemy_invulnerable`. From 1.17: `mission_start`, `mission_stop`, `shop_open` and the `save` group's new changes (`world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set`). From 1.18: `enemy_act`, `enemy_motion`, and, asked once and running for its own number of ticks, `enemy_freeze`. |
 | HUD list | Replaced by each tick's draws: draw every tick. |
 
 ## What the mod exports
@@ -128,6 +128,10 @@ version 1, so list the group the function is in:
 | `mission_start`, `mission_stop` (1.17) | `session` (they change what the room is for, as `cutscene_play` does) | `world`, `control` |
 | `shop_open` (1.17) | `control`, where `talk_show` is (it puts a screen over the field) | `session` |
 | `shop_stock`, `world_state`, `world_state_set`, `menu_flag`, `menu_flag_set`, `chest_opened`, `chest_opened_set`, `puzzle_piece`, `puzzle_piece_set`, `synthesis_state`, `synthesis_stock`, `synthesis_stock_set`, `player_exp_add`, `form_level_set`, `summon_level_set` (1.17) | `save` (the game's progress; a later save keeps all but `shop_stock`, which is in it because it changes what the player can buy) | `world`, `control` |
+| `enemy_act_count`, `enemy_act_name` (1.18) | `enemies`, which reads | `spawn` |
+| `enemy_act`, `enemy_motion`, `enemy_freeze`, `enemy_target` (1.18) | `spawn` (the group that changes the room's enemies, as `enemy_set_hp` does) | `enemies`, which only reads; `attack` |
+| `exit_count`, `exit_state`, `room_fog_get`, `room_light_get` (1.18) | `world` (reads of the room) | `room`, which changes it |
+| `solid_box`, `solid_clear`, `exit_block`, `room_fog_set`, `room_fog_reset`, `room_tint`, `room_light_set`, `npc_hide`, `chest_hide` (1.18) | `room`, a group of its own: what changes the room Sora is in for the visit | `world`, which only reads; `control`; `models` |
 | `texture_load`, `texture_asset` (1.13) | `hud`, where `texture_create` is | |
 | `sound_asset` (1.13) | `sound`, where `sound_load` is | |
 
@@ -283,6 +287,7 @@ field makes them, so they come with field ticks (and kind 12 on the title).
 | 42 | Sora has an ability his slots did not hold (1.17) | the ability's item number (`item_name` names it) | — |
 | 43 | an item was obtained (1.17) | the item | how: 0 a chest, 1 a prize's box picked up, 2 the story's gift, 3 bought or made in a shop |
 | 44 | the room's mission started, was cleared or failed, or the mission a mod asked for does not exist (1.17) | 0 started, 1 cleared, 2 failed, 3 not found (to the asking mod alone) | its number in the room's setup, 0 for one a mod started; c = the end's code when cleared |
+| 45 | Sora stands at an exit a mod keeps shut (1.18, `exit_block`); told once a second while he stays | the world it leads to | the area |
 
 The menus of a kind-25 event: 0 none, 1 the camp menu, 2 the save and load screen, 3 a
 shop, 4 Jiminy's Journal, 5 one of the worlds' own screens (a reaction command or a talk
@@ -308,7 +313,8 @@ numbers are where the events start from. SDK (1.17): `Event::EnemyAppeared { ene
 `Summon { began, command }`, `Limit { began, command }`, `AbilityLearned { ability }`,
 `ItemObtained { item, from }` with `events::Obtained::{Chest, Prize, Story, Shop, Other}`,
 `Mission { state, id, code }` with `events::MissionEvent::{Started, Cleared, Failed,
-NotFound}`. SDK (1.15):
+NotFound}`. Kind 45 (1.18) goes to every mod, whichever shut the exit: SDK
+`Event::ExitShut { world, area }`. SDK (1.15):
 `Event::TalkClosed { window, answer }` with `events::Answer::{Row(n), Read, Dropped}`,
 `InfoClosed { line, replaced }`, `PromptTaken { key }`, `SaveLoaded`, `NewGame`,
 `Cutscene { state, ask, scene }` with `events::SceneState::{Began, Ended, Refused}` and
@@ -1272,9 +1278,49 @@ The bit a chest has among the save's opened chests, for the chest at `index` of
 chest the game keeps no bit for, `-1` past the last, `-2` off the field. SDK:
 `world::chest_bits() -> Vec<u16>`, in `world::chests()`' order.
 
-Placing or taking away a person or a chest is not offered: the room's script, the story's
+A person or a chest can be hidden for the visit (`npc_hide`, `chest_hide`, Room, 1.18).
+Placing one, or taking one out for good, is not offered: the room's script, the story's
 flags and the save's chest bits each hold a part of them, and no one call keeps the three
-in step. Prize orbs can be dropped (`prize_drop`, Spawn).
+in step. A mod makes a person or a chest of its own from parts it already has (a model, a
+Triangle prompt, a talk window or an item, and its own save data; the cookbook has the
+recipe). Prize orbs can be dropped (`prize_drop`, Spawn).
+
+### `exit_count() -> i32`, `exit_state(index, out) -> i32` — 1.18
+The room's exits: the points of its setup that take Sora to another room when he walks
+into their zone. `exit_count` says how many (0 in a room with none, `-2` off the field).
+`exit_state` writes 52 bytes at `out`:
+
+| Offset | Field |
+| --- | --- |
+| 0 | the point's id in the room's setup (`i32`) |
+| 4, 8, 12 | where it leads: world, area, and the entrance Sora arrives at (3 × `i32`) |
+| 16 | flags (`i32`): 1 its point is on in the room now and it has not been taken, 2 the story keeps it shut, 4 a mod keeps it shut (`exit_block`) |
+| 20 | its zone's shape (`i32`): 0 a box, 1 a cylinder, 2 the whole room |
+| 24 | the zone's centre, x y z (3 × `f32`, field units) |
+| 36 | the zone's half sizes (3 × `f32`; a cylinder's radius is in x and z) |
+| 48 | the zone's turn about the up axis (`f32`, as a model's yaw) |
+
+1, or 0 past the last. A room's setup lists the exits of every state of the story: one
+whose point is not on now reads flag 1 clear, and its zone is what its record would make.
+Half sizes of 0 mean the record gives it no zone. The list's order does not change during
+a visit. Kind-39 events say when Sora goes through one. SDK: `world::exits() ->
+Option<Vec<Exit>>` (`point`, `world`, `area`, `entrance`, `open`, `story_shut`,
+`mod_shut`, `shape: ExitShape`, `centre`, `half`, `yaw`).
+
+### `room_fog_get(out) -> i32` — 1.18
+The room's own fog as its files give it, whatever a mod has changed: 8 × `f32` at `out`,
+1 when the room has fog (0: it has none, and the rest are 0), the colour's red, green and
+blue (0 to 255), where the fog starts and where it is full (field units from the camera),
+and the least and the most of it (0 to 255). 1; `-2` before a room is drawn (and in the
+bare test arena). SDK: `world::room_fog() -> Result<Option<Fog>, ()>` (`colour`, `near`,
+`far`, `min`, `max`).
+
+### `room_light_get(index, out) -> i32` — 1.18
+One of the room's sixteen colours that light its characters (the map's floor says which
+row lights a character where it stands): 4 bytes at `out`, red, green, blue and a fourth
+byte as the room's file has them, 128 being 1. The room's own, whatever a mod has
+changed. 1; `-1` a row outside 0 to 15; `-2` before a room is drawn. SDK:
+`world::room_lights() -> Option<[[u8; 4]; 16]>`.
 
 ### The room's mission — 1.17
 A mission is the script a room runs for a fight or a minigame with a goal: it counts,
@@ -1342,8 +1388,21 @@ What the enemy at `index` (as `enemy_get`'s) is doing: 4 × `i32` at `out`.
 
 1, or 0 for an index past the end. The numbers are the game's own for that kind of enemy:
 motion 3 of one kind is not motion 3 of another, and the game has no names for them. Watch
-an enemy in the log to learn its numbers. SDK: `enemies::state(index) -> Option<State>`
-(`motion`, `act`, `elapsed`, `targetable`, `brought`).
+an enemy in the log to learn its numbers. From 1.18 flag 4 says a mod holds it frozen
+(`enemy_freeze`), and `enemy_act_name` gives the acts their names. SDK:
+`enemies::state(index) -> Option<State>` (`motion`, `act`, `elapsed`, `targetable`,
+`brought`, `frozen`).
+
+### `enemy_act_count(id) -> i32`, `enemy_act_name(id, index, out, cap) -> i32` — 1.18
+An enemy's acts, by its **id** (as `enemy_get` gives it): the routines of its AI script
+(`"idle"`, `"move_target"`, `"atk_kick"`, `"dead"`), in the order of its script's act
+table, which is the number `enemy_state` gives for the running act and the number
+`enemy_act` (Spawn) takes. `enemy_act_count` says how many: 0 for an enemy with no script
+(the test room's own Shadow, and a few hand-made stand-ins), and for a script's enemy in
+its first tick, before the script has made its table; `-4` when no living enemy has that
+id. `enemy_act_name` writes up to `cap` bytes of a name at `out` and returns its whole
+length; `-1` past the last act. The names are the script's own: one kind of enemy's are
+not another's. SDK: `enemies::acts(id) -> Vec<String>`.
 
 ### `lock_target(out) -> i32` — 1.13
 What the lock-on is on: 3 × `i32` at `out`, the target's id (an enemy's, as `enemy_get`
@@ -1975,9 +2034,47 @@ of the game; `-3` past 32 a tick. With 256 orbs lying in the room no more are ad
 call still answers 0). Each is written to the log (`mod_prize`). A room started with no
 battle part keeps no prizes: nothing is dropped there. SDK: `spawn::drop_prize(PrizeKind::BigHp, at)`.
 
+### `enemy_act(id, index) -> i32` — 1.18
+Starts one of an enemy's own acts, by its place in `enemy_act_name`'s list (Enemies): the
+running act and whatever it had queued end first, as when the script changes act itself.
+From there the script goes on by its own rules: an act whose conditions do not hold may
+hand over to another within a tick or two, and `"dead"`, `"leave"` and the like do what
+their names say. 0; `-1` past the last act; `-2` for an enemy with no script, and while
+the field does not run; `-4` no living enemy has that id; `-3` past 16 changes to enemies
+a tick (counted with `enemy_set_hp`'s).
+
+### `enemy_motion(id, slot) -> i32` — 1.18
+Plays one of an enemy's motions, by its slot in the enemy's motion set (0 to 255; the
+number `enemy_state` gives). Its script is not told: the running act starts its own next
+motion when it comes to one, so this is for a moment's pose or for an enemy whose act is
+waiting. A slot the enemy has no motion in changes nothing. The same returns as
+`enemy_act`; `-1` for a slot outside 0 to 255.
+
+### `enemy_freeze(id, ticks) -> i32` — 1.18
+Holds an enemy still for `ticks` field ticks (1 to 600, ten seconds; 0 lets it go): it
+does not think, move, animate or strike, as the game stops enemies while a summon is
+called. Ask again before the time is up to keep it held. It can still be struck, and a
+blow's reaction plays once it is let go; `enemy_invulnerable` (Attack) keeps it from harm
+too. The time does not run under a menu. `enemy_state` shows flag 4 while it is held. 0;
+`-1` ticks outside 0 to 600; `-2` while the field does not run; `-4` no living enemy has
+that id; `-3` past 16 enemies asked about in a tick.
+
+### `enemy_target(id, who) -> i32` — 1.18
+Turns an enemy on a party member: `who` 1 to 3 is the member in that place of
+`party_member`'s list (1 the first), 0 gives the enemy back to the game's own choice. The
+enemy's script is given that member's place wherever it would be given Sora's, so it
+walks to the member and aims its attacks there; while the member is out of the field or
+down it is given Sora's again. It holds until changed, until the enemy is gone or until
+the room is left. What an attack then hits is still decided by where its volumes land. 0;
+`-1` a `who` outside 0 to 3; `-4` no living enemy has that id, or no member stands in
+that place now; `-2` while the field does not run; `-3` past 16 enemies directed by one
+mod.
+
 SDK: `spawn::kinds() -> Vec<String>`, `spawn::enemy(kind, at, yaw)`,
 `spawn::dummy(kind, at, yaw)` (1.8), `spawn::set_hp(id, hp)`, `spawn::move_to(id, at)`,
-`spawn::remove(id)` (1.13).
+`spawn::remove(id)` (1.13), and from 1.18 `spawn::act(id, index)`,
+`spawn::act_named(id, name)`, `spawn::motion(id, slot)`, `spawn::freeze(id, ticks)`,
+`spawn::target(id, Some(member) | None)`.
 
 ---
 
@@ -2350,6 +2447,78 @@ records, and those are what a mod changes.
 
 ---
 
+## Room (`room`) — 1.18
+
+Changes to the room Sora is in, for this visit: solid shapes of the mod's own, exits shut,
+the room's fog, tint and light, its people and chests hidden. Everything here ends when
+Sora leaves the room and when the mod stops, and none of it reaches the story or the
+save: ask again on a kind-1 event (the area changed) to keep something from room to room.
+The reads that go with them are in World (`exit_state`, `room_fog_get`,
+`room_light_get`, `npc_state`, `chest_state`).
+
+### `solid_box(key, x, y, z, hx, hy, hz, yaw: f32) -> i32`, `solid_clear(key) -> i32` — 1.18
+`solid_box` puts a solid box in the room, or moves the one the mod already has under that
+`key`: its centre (field units), its half sizes (1 to 5000 each) and its turn about the up
+axis. It joins the room's own collision as the game's moving platforms and doors do:
+Sora, the party and the enemies stand on it and are stopped by it, attacks strike it, the
+camera stays out of it. A box that is moved carries whoever stands on it. It is **not
+drawn**: show a model or a mesh where it is. `raycast`, `floor_y` and
+`collision_triangles` do not see it (they read the map's own triangles). 0; `-1` a half
+size outside 1 to 5000 or a number that is not finite; `-2` off the field and in the bare
+test arena, whose collision takes no shapes (every room of a world does); `-3` past 16
+boxes for one mod. `solid_clear` takes a box away: 0, or `-2` when the mod has none under
+that key. Each box made and taken away is in the log (`mod_solid_box`,
+`mod_solid_clear`). SDK: `room::solid_box(key, centre, half, yaw)`,
+`room::solid_clear(key) -> bool`.
+
+### `exit_block(index, on) -> i32` — 1.18
+Shuts (`on` 1) or opens again (0) the exit at `index` of `exit_state`'s list, **and every
+other exit of the room that leads to the same world and area**: the game shuts exits by
+where they lead, as it does for the story's own closed doors. Sora walks into a shut exit
+and stays in the room. The game shows no line of its own for it; a kind-45 event says he
+is there, once a second, so the mod can show one (`info_show`). An exit the story keeps
+shut stays shut whatever a mod asks. 0; `-1` past the last exit; `-2` off the field; `-3`
+past 16 places shut by one mod. SDK: `room::block_exit(index, on)`.
+
+### `room_fog_set(r, g, b: i32, near, far, min, max: f32) -> i32`, `room_fog_reset()` — 1.18
+Changes the room's fog until `room_fog_reset` (or the room is left): its colour (each 0
+to 255), where it starts and where it is full (field units from the camera, `far` past
+`near`), and the least and the most of it (0 to 255, `max` not below `min`).
+`room_fog_get` (World) gives the room's own to start from. 0; `-1` a number out of range,
+or least 0 with most 255 and the colour 128 128 128, which the game reads as "no fog" (to
+take a room's fog away, put `near` and `far` past everything in view); `-2` in a room
+that has no fog of its own: its surfaces were made without fog and take none. A room's
+sky and its unfogged layers stay as they are. Each change is in the log
+(`mod_room_fog`). SDK: `room::set_fog(world::Fog { .. })`, `room::reset_fog()`.
+
+### `room_tint(r, g, b) -> i32` — 1.18
+Tints the whole scene, as the game's own dimming does when a boss darkens the room: the
+map, the characters and the fog's colour are each multiplied, red, green and blue from 0
+to 255 where 128 leaves it as it is, less darkens and more brightens. `128, 128, 128`
+ends it. It multiplies with the game's own tint when one is on. The sky's and effects' own
+colours follow the game's rules for its tint. 0; `-1` a number outside 0 to 255; `-2` off
+the field. SDK: `room::tint([r, g, b])`.
+
+### `room_light_set(index, rgba, on) -> i32` — 1.18
+Changes (`on` 1) one of the sixteen colours that light the room's characters, or gives
+the row its own back (`on` 0): `rgba` is the four bytes as `room_light_get` gives them,
+red in the lowest byte, 128 being 1. The map itself keeps its baked colours; this is the
+light on Sora, the party, the enemies and the people. 0; `-1` a row outside 0 to 15; `-2`
+before a room is drawn. SDK: `room::set_light(row, [r, g, b, a])`,
+`room::reset_light(row)`.
+
+### `npc_hide(index, on) -> i32`, `chest_hide(index, on) -> i32` — 1.18
+Hides (`on` 1) or shows again (0) the person at `index` of `npc_state`'s list, or the
+chest at `index` of `chest_state`'s. A hidden person is not drawn, cannot be talked to
+and pushes nobody; its own routine goes on unseen (it still walks its route and a zone
+still brings it and takes it away), and `npc_state` shows flag 4. A hidden chest is not
+drawn and cannot be opened; what it holds and whether the save has it opened do not
+change, and it is back at the next visit. 0; `-1` past the last; `-2` off the field;
+`-3` past 64 of each for one mod. SDK: `room::hide_npc(index, on)`,
+`room::hide_chest(index, on)`.
+
+---
+
 ## Several mods at once
 
 Mods run in the order of the Mods screen's list, each in its own sandbox. No mod can call
@@ -2386,6 +2555,14 @@ two ask for the same thing:
 | `world_state_set`, `menu_flag_set`, `chest_opened_set`, `puzzle_piece_set`, `synthesis_stock_set` (1.17) | All are carried out, in the mods' order: two mods that set one of them leave the later mod's value |
 | `player_exp_add` (1.17) | They add up |
 | `form_level_set`, `summon_level_set` (1.17) | The highest level asked is reached (a level never goes down) |
+| `enemy_act`, `enemy_motion` (1.18) | All are carried out in the mods' order: the last act or motion asked of an enemy in a tick is the one it is left in |
+| `enemy_freeze` (1.18) | An enemy is held while **any** mod's hold on it runs; a mod's 0 lets go only its own |
+| `enemy_target` (1.18) | The **first** mod in the order that directs an enemy keeps it |
+| `solid_box` (1.18) | Each mod has its own keys and its own boxes; all of them stand in the room together |
+| `exit_block`, `npc_hide`, `chest_hide` (1.18) | Shut or hidden while **any** mod asks for it |
+| `room_fog_set` (1.18) | The **first** mod in the order that holds a fog has its fog shown |
+| `room_tint` (1.18) | The mods' tints multiply |
+| `room_light_set` (1.18) | For each row, the **first** mod in the order that holds it |
 | `session`: `travel`, `travel_world_map`, `title_continue`, `debug_menu_allow` | One state for all mods; the last call wins. The debug menu's lock is cleared when the mod that last set it stops |
 | `players` and its duels: the slots (`other_show`, `other_ship`, `other_pose`), `enemies_show`, `players_seat`, `duel_set`, `duel_speed`, `duel_take`, `duel_refill`, `duel_effect` | One state for all mods; the last call wins, and every mod reads the same (`other_at`, `duel_hits`, `duel_tally`). It is cleared when the mod that last changed it stops, or when no running mod with the `players` permission is left |
 
@@ -2465,6 +2642,12 @@ Counts, each for one mod unless said:
 | `player_exp_add` (1.17) | 1 to 9,999,999 a call | `-1` |
 | `form_level_set`, `summon_level_set` (1.17) | level 1 to 7 | `-1` |
 | The `save` group's changes of 1.17 | counted with the group's 256 changes a tick | `-3` |
+| `enemy_act`, `enemy_motion` (1.18) | counted with the 16 changes to enemies a tick | `-3` |
+| `enemy_freeze` (1.18) | 600 ticks a call; 16 enemies asked about a tick | `-1`; `-3` |
+| `enemy_target` (1.18) | 16 enemies directed a mod | `-3` |
+| `solid_box` (1.18) | 16 boxes a mod; half sizes 1 to 5000 | `-3`; `-1` |
+| `exit_block` (1.18) | 16 places shut a mod | `-3` |
+| `npc_hide`, `chest_hide` (1.18) | 64 of each a mod | `-3` |
 | One of the mod's own files (`assets/`, 1.13) | 64 MiB, and no more than the mod's memory limit; a path of 260 bytes | `asset_read` returns `-3`; `-1` |
 | A picture file (`texture_load`, `texture_asset`, 1.13) | 16 MiB and 2048 a side | `-3` (`-1` from `texture_load` for a `len` over 16 MiB) |
 | One cache or needs call | 64 MiB | `-1` |
@@ -2556,6 +2739,21 @@ version (the marks on this page say what has come so far):
   entries of a mod's own; prices of a shop's goods (the game's price table is used); an
   item on a shop page it has no page for. A room's chest follows a changed bit when the
   room is next entered, not at once.
+- **More of the room and its enemies (1.18).** A mod's solid shapes are boxes: no mesh
+  of its own as collision, no slopes but a turned box's, and the map-reading calls
+  (`raycast`, `floor_y`, `collision_triangles`) do not see them. The map's own collision
+  is not changed or switched off. A person or a chest is hidden, not placed, moved or
+  removed: the room's script, the story's flags and the save's chest bits each hold a
+  part of one, so a mod builds its own from a model, a prompt and its save data instead.
+  A hidden person still walks its route. An exit is shut by where it leads, not one
+  doorway of two to the same place, and a mod cannot open an exit the story keeps shut or
+  add an exit (`travel`, Session, takes the game to a room). Enemies with no script (the
+  test room's Shadow, the hand-made stand-ins) take no `enemy_act` or `enemy_motion`.
+  An enemy is turned on a party member or left to the game, not on another enemy or a
+  point. The room's light is its sixteen-colour table, its fog and one tint: there are no
+  lights of a mod's own to place, the map's baked colours and its point lights are not
+  changed, and a room without fog cannot be given one. The sky and the clear colour are
+  not changed.
 - **Off the field.** Models, meshes and control work in the field only, and nothing of a
   mod is drawn or played in cutscenes, the ending, the Gummi Ship and the launcher (the
   title screen and the world map draw a mod's HUD and play its sound).

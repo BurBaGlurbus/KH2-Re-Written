@@ -925,6 +925,126 @@ if let Some(shop) = self.shop {
 `save::set_world_state(world, 2)` opens a world on the world map in the same way a
 change to the save does; see the reference for what it leaves alone.
 
+## A wall, a locked door and a dark room (`room`, `world`, `"api": "1.18"`)
+
+A platform that carries Sora, a door that stays shut until the mod says so, and the room
+gone cold while it is. All of it is of this visit: ask again when the room changes.
+
+```rust
+use kh2mod::events::Event;
+use kh2mod::{hud, model, room, world};
+
+const LIFT: u32 = 1;
+
+for e in kh2mod::events::all() {
+    match e {
+        // A new room has none of the last room's changes.
+        Event::AreaChanged { .. } => self.locked = None,
+        // Sora stands at the door the mod keeps shut (once a second).
+        Event::ExitShut { .. } => hud::info_bar("The door will not move."),
+        _ => {}
+    }
+}
+// Shut the first open exit, and tint the room while it is shut.
+if self.locked.is_none()
+    && let Some(i) = world::exits().and_then(|e| e.iter().position(|e| e.open))
+{
+    room::block_exit(i, true)?;
+    room::tint([96, 96, 150])?;
+    self.locked = Some(i);
+}
+if self.key_found && let Some(i) = self.locked.take() {
+    room::block_exit(i, false)?;
+    room::tint([128; 3])?;
+}
+// A lift: a box 2 m square that rises and falls, and something to see where it is.
+let y = 100. + 80. * (self.ticks as f32 / 120.).sin();
+let at = [self.lift[0], y, self.lift[2]];
+room::solid_box(LIFT, at, [100., 10., 100.], 0.)?;   // every tick it moves
+let _ = model::show("F_TT010", &model::place(at, 0., 4.));
+```
+
+A box is not drawn and `world::raycast` does not see it; the room's own walls and floor
+stay as they are. `room::set_fog(world::Fog { colour: [20, 30, 60], ..own })` with `own`
+from `world::room_fog()` changes the fog of a room that has one.
+
+## A person or a chest of the mod's own (`models`, `control`, `save`, `room`, `"api": "1.18"`)
+
+The game's own people and chests can be hidden (`room::hide_npc`, `room::hide_chest`) but
+not placed: the room's script, the story's flags and the save each hold a part of them.
+A mod's own is made of parts it already has, and its "opened" bit lives in the mod's save
+data:
+
+```rust
+use kh2mod::events::Event;
+use kh2mod::{model, names, prompt, save, save_data, hud};
+
+const CHEST: u32 = 1;
+
+// Each tick in the room it stands in: the game's small chest, and a prompt on it
+// until it has been opened.
+let at = [120., 0., -340.];
+let _ = model::show("F_EX030", &model::place(at, 0., 1.));
+if !self.opened && !self.prompted {
+    prompt::set(CHEST, "Open", [at[0], at[1] + 40., at[2]], 120.)?;
+    self.prompted = true;
+}
+for e in kh2mod::events::all() {
+    match e {
+        Event::PromptTaken { key: CHEST } => {
+            if let Some(potion) = names::find("Potion") {
+                let have = save::item_count(potion).unwrap_or(0);
+                save::set_item(potion, have.saturating_add(1))?;
+                hud::obtained(potion, "Obtained a Potion!");
+            }
+            prompt::clear(CHEST);
+            save_data::write(&[1])?;          // kept with the player's save
+            self.opened = true;
+        }
+        Event::SaveLoaded | Event::NewGame => self.opened = save_data::read() == [1],
+        Event::AreaChanged { .. } => self.prompted = false,
+        _ => {}
+    }
+}
+// Make room for it: the game's own chest that stood there, hidden for the visit.
+let _ = room::hide_chest(0, true);
+```
+
+The model's name is whichever of the game's `obj/` models suits (the names are in the
+install's object table; `world::chests()` gives the object numbers of a room's own
+chests). A person is the same with a character's model played on a motion
+(`model::play`), a prompt labelled "Talk" and `talk::show`.
+
+## Direct an enemy (`enemies`, `spawn`, `attack`, `"api": "1.18"`)
+
+```rust
+use kh2mod::{attack, enemies, spawn};
+
+for (i, e) in enemies::all().iter().enumerate() {
+    if !e.alive {
+        continue;
+    }
+    let acts = enemies::acts(e.id);           // empty for an enemy with no script
+    // Hold every enemy for two seconds, and keep them from harm meanwhile.
+    if self.stop_time {
+        spawn::freeze(e.id, 120)?;
+        attack::enemy_invulnerable(e.id, 120)?;
+    }
+    // Send the first one after Donald instead of Sora.
+    if i == 0 {
+        let _ = spawn::target(e.id, Some(0));
+    }
+    // Make an idle Soldier kick.
+    if acts.iter().any(|a| a == "atk_kick") && enemies::state(i).is_some_and(|s| !s.frozen) {
+        let _ = spawn::act_named(e.id, "atk_kick");
+    }
+}
+```
+
+Act names are each enemy kind's own: log `enemies::acts(id)` once to see them. The
+script carries on from the act a mod starts, so an attack asked far from its target may
+end at once.
+
 ## Who stands beside Sora (`party`)
 
 Needs `"api": "1.4"` or later. With `party::manage(true)` the game stops changing the
