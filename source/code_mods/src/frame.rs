@@ -291,10 +291,16 @@ pub struct Enemy {
     pub act: i32,
     pub elapsed: i32,
     pub flags: u32,
+    /// Host API 1.18 (`enemy_act_count`, `enemy_act_name`): the names of
+    /// its script's acts, in the act table's order; empty for a hand-made
+    /// enemy.
+    pub acts: Arc<Vec<String>>,
 }
 
 /// `Enemy::flags` (`enemy_state`, host API 1.13).
 pub mod enemy_flag {
+    /// Host API 1.18: a mod holds it frozen (`enemy_freeze`).
+    pub const FROZEN: u32 = 4;
     /// The lock-on can take it.
     pub const TARGETABLE: u32 = 1;
     /// A code mod brought it in (`enemy_spawn`, `enemy_spawn_dummy`).
@@ -358,6 +364,11 @@ pub enum EnemyOp {
     Move(u32, [f32; 3]),
     /// Taken out of the room at once, with no prize.
     Remove(u32),
+    /// Host API 1.18 (`enemy_act`): its script starts the act at this
+    /// place of its act table.
+    Act(u32, u16),
+    /// Host API 1.18 (`enemy_motion`): it plays this motion slot.
+    Motion(u32, u16),
 }
 
 /// A controller's motors (`pad_rumble`, host API 1.13).
@@ -553,6 +564,10 @@ pub mod event {
     /// setup (0 for one a mod started). a = 3, to the asking mod alone: the
     /// game has no mission of the name `mission_start` gave.
     pub const MISSION: u32 = 44;
+    /// Host API 1.18: Sora stands at an exit a mod keeps shut
+    /// (`exit_block`): a = the world it leads to, b = the area. Told once a
+    /// second while he stays.
+    pub const EXIT_SHUT: u32 = 45;
 
     /// The menus of a `MENU` event.
     pub mod menu {
@@ -702,6 +717,10 @@ pub struct Snapshot {
     /// Host API 1.17: more of the game's progress (worlds, menu flags,
     /// chests, puzzle pieces, the workshop); None off the field.
     pub progress: Option<Arc<ProgressView>>,
+    /// Host API 1.18: the room's exits, and its own fog and lights (None
+    /// until the room is drawn).
+    pub exits: Arc<Vec<Exit>>,
+    pub look: Option<RoomLook>,
 }
 
 /// Host API 1.17 (`mission_state`, `mission_name`): the mission the room
@@ -726,6 +745,66 @@ pub struct MissionView {
     pub watch: Option<i32>,
     /// The end's code (0 while it runs).
     pub end: i32,
+}
+
+/// Host API 1.18: one of the room's exits (`exit_state`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Exit {
+    /// Its spawn point's id in the room's setup.
+    pub point: u32,
+    /// Where it leads.
+    pub world: u8,
+    pub area: u8,
+    pub entrance: u8,
+    /// `exit_flag` bits.
+    pub flags: u32,
+    /// Its trigger zone: 0 a box, 1 a cylinder, 2 the whole room; the
+    /// centre, the half sizes and the turn about the up axis.
+    pub shape: u8,
+    pub centre: [f32; 3],
+    pub half: [f32; 3],
+    pub yaw: f32,
+}
+
+pub mod exit_flag {
+    /// Its point is on in the room now and it has not been taken (a point
+    /// of another of the room's setups, or one the room's script switched
+    /// off, is not).
+    pub const OPEN: u32 = 1;
+    /// The story keeps it shut.
+    pub const STORY_SHUT: u32 = 2;
+    /// A mod keeps it shut (`exit_block`).
+    pub const MOD_SHUT: u32 = 4;
+}
+
+/// Host API 1.18: a room's fog (`room_fog_get`, `room_fog_set`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Fog {
+    pub colour: [u8; 3],
+    /// Where it starts and where it is full, from the camera.
+    pub near: f32,
+    pub far: f32,
+    /// The least and the most of it, 0 to 255.
+    pub min: f32,
+    pub max: f32,
+}
+
+/// Host API 1.18: the room's own fog and light table, as its files give
+/// them (a mod's changes not counted).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RoomLook {
+    pub fog: Option<Fog>,
+    /// The sixteen colours that light the characters (RGBA, 0x80 = 1).
+    pub lights: [[u8; 4]; 16],
+}
+
+/// Host API 1.18 (`solid_box`): a solid box of a mod's own in the room.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Solid {
+    pub key: u32,
+    pub centre: [f32; 3],
+    pub half: [f32; 3],
+    pub yaw: f32,
 }
 
 /// Host API 1.17: one of the game's shops.
@@ -784,6 +863,9 @@ pub mod can {
     /// Host API 1.16: Sora takes commands here (`player_cast`,
     /// `player_use_item`, `drive_change`, `deck_command`, `player_attack`).
     pub const ACT: u32 = 32;
+    /// Host API 1.18: the room's collision takes shapes of a mod's own
+    /// (`solid_box`): a room of a world, not the bare test arena.
+    pub const SOLIDS: u32 = 64;
 }
 
 /// Host API 1.16 (`deck_command_get`): one command of the second deck's
@@ -1002,6 +1084,8 @@ pub mod npc_flag {
     pub const HERE: u32 = 1;
     /// Sora can talk to it now.
     pub const TALKS: u32 = 2;
+    /// Host API 1.18: a mod hides it (`npc_hide`).
+    pub const HIDDEN: u32 = 4;
 }
 
 /// One of the room's chests.
@@ -1686,6 +1770,23 @@ pub struct Requests {
     /// sell, held until changed: shop signal, item, true added / false
     /// taken out.
     pub shop_stock: Vec<(i16, u16, bool)>,
+    /// Host API 1.18 (`enemy_freeze`): this tick's asks, enemy and ticks
+    /// (0 lets it go).
+    pub enemy_freeze: Vec<(u32, u16)>,
+    /// Host API 1.18 (`enemy_target`): the party member (1 + its slot)
+    /// each enemy is turned on while the mod holds it. Of this room.
+    pub enemy_targets: Vec<(u32, u8)>,
+    /// Host API 1.18, of this room (the game empties them as it is left):
+    /// the mod's solid boxes, the destinations whose exits it shuts, its
+    /// fog, its tint (0x80 = 1), its rows of the light table, and the
+    /// people and chests it hides (their places in the room's lists).
+    pub solids: Vec<Solid>,
+    pub exits_shut: Vec<(u8, u8)>,
+    pub fog: Option<Fog>,
+    pub tint: Option<[u8; 3]>,
+    pub lights: Vec<(u8, [u8; 4])>,
+    pub npcs_hidden: Vec<u16>,
+    pub chests_hidden: Vec<u16>,
 }
 
 impl Requests {
@@ -1772,5 +1873,20 @@ impl Requests {
         self.mission = None;
         self.mission_stop = false;
         self.shop_open = None;
+        self.enemy_freeze.clear();
+    }
+
+    /// The room was left: what a mod asked of that room is over (host API
+    /// 1.18's room changes; the prompts of 1.15 go the same way).
+    pub fn room_left(&mut self) {
+        self.prompts.clear();
+        self.enemy_targets.clear();
+        self.solids.clear();
+        self.exits_shut.clear();
+        self.fog = None;
+        self.tint = None;
+        self.lights.clear();
+        self.npcs_hidden.clear();
+        self.chests_hidden.clear();
     }
 }

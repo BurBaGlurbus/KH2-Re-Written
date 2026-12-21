@@ -398,6 +398,8 @@ pub struct ModHooks {
     collision: Arc<Collision>,
     hp: Option<i32>,
     position: Option<[f32; 3]>,
+    /// Each script enemy's act names as first read (host API 1.18).
+    enemy_acts: HashMap<u32, Arc<Vec<String>>>,
     /// Each enemy's HP and whether it lived last tick (what the hit and
     /// defeat events compare against).
     pub(super) enemies: HashMap<u32, (i32, bool)>,
@@ -945,6 +947,7 @@ pub fn tick(
             // What they held of Sora and the battle is let go (1.16).
             super::mod_acts::stopped(&mut game);
             super::mod_progress::stopped(&mut game);
+            game.mod_ui.room.clear();
         }
         return;
     }
@@ -1163,6 +1166,21 @@ pub fn tick(
             super::mod_state::enemy_state(&b.brain, a.spawn_serial),
         ))
     });
+    // Each script enemy's act names, kept once its script has made its
+    // table (its first tick; host API 1.18).
+    for a in &gallery.actors {
+        if let Some(b) = a.battle.as_ref()
+            && h.enemy_acts
+                .get(&(a.id as u32))
+                .is_none_or(|n| n.is_empty())
+        {
+            let names = b.brain.mod_act_names();
+            if !names.is_empty() {
+                h.enemy_acts.insert(a.id as u32, Arc::new(names));
+            }
+        }
+    }
+    let no_acts = Arc::new(Vec::new());
     for (id, hp, alive, max_hp, position, yaw, name, more) in own.into_iter().chain(area_enemies) {
         if let Some(&(before, was_alive)) = h.enemies.get(&id) {
             if hp < before {
@@ -1202,12 +1220,19 @@ pub fn tick(
             motion: more.0,
             act: more.1,
             elapsed: more.2,
-            flags: more.3,
+            flags: more.3
+                | if game.mod_ui.room.frozen(id) {
+                    f::enemy_flag::FROZEN
+                } else {
+                    0
+                },
+            acts: h.enemy_acts.get(&id).unwrap_or(&no_acts).clone(),
         });
     }
     if h.enemies.len() > enemies.len() * 2 + 64 {
         let live: std::collections::HashSet<u32> = enemies.iter().map(|e| e.id).collect();
         h.enemies.retain(|id, _| live.contains(id));
+        h.enemy_acts.retain(|id, _| live.contains(id));
     }
     // Each hit as it landed since the last tick (host API 1.3).
     for hit in crate::mods::code::take_hits() {
@@ -1352,8 +1377,22 @@ pub fn tick(
         scene,
     );
     let deck = super::mod_acts::deck(&mut h.deck, &game, area.as_deref().map(|a| a.current.world));
+    // The room's exits, and its own fog and lights (host API 1.18).
+    let exits = Arc::new(
+        area.as_deref()
+            .map(|a| super::mod_room::exits(&game, a))
+            .unwrap_or_default(),
+    );
+    let can = can
+        | if matches!(game.world, super::room_area::RoomWorld::Map(_)) {
+            f::can::SOLIDS
+        } else {
+            0
+        };
     let snapshot = Arc::new(Snapshot {
         can,
+        exits,
+        look: game.mod_ui.room.look(),
         reaction: game
             .reaction
             .shown()
@@ -1415,7 +1454,7 @@ pub fn tick(
         // starts with none.
         if area_changed {
             for (_, r) in rt.requests() {
-                r.prompts.clear();
+                r.room_left();
             }
         }
         rt.tick(&snapshot);
@@ -1565,6 +1604,7 @@ pub fn tick(
         .end(|slot, key| prompts_kept.contains(&(slot, key)));
     super::mod_acts::end(&mut game, &deck, running);
     super::mod_progress::end(&mut game);
+    game.mod_ui.room.end(running);
     super::mod_ui::obtained(&mut game);
     h.slots = slots;
     h.hud = hud;
@@ -3575,6 +3615,7 @@ pub fn add(app: &mut crate::host::PartApp) {
                 super::mod_state::apply
                     .after(tick)
                     .before(RoomSet::CampTick),
+                super::mod_room::apply.after(tick).before(RoomSet::CampTick),
                 super::mod_travel::travel
                     .after(apply_save)
                     .before(RoomSet::CampTick),

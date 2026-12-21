@@ -197,6 +197,9 @@ pub struct Chest {
     pub item: Option<u16>,
     pub bit: u16,
     pub state: ChestState,
+    /// [rewrite design] A code mod hides it (host API 1.18 `chest_hide`):
+    /// not drawn and not to be opened.
+    pub hidden: bool,
 }
 
 impl Chest {

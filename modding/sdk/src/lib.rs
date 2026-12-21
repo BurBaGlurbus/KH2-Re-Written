@@ -119,9 +119,9 @@ impl Screen {
 /// something added in 1.N. A game whose host API has the same major version
 /// and the same or a higher minor runs the mod.
 pub const API_MAJOR: u32 = 1;
-pub const API_MINOR: u32 = 17;
+pub const API_MINOR: u32 = 18;
 /// `API_MAJOR.API_MINOR` as `mod.json` takes it.
-pub const API: &str = "1.17";
+pub const API: &str = "1.18";
 
 /// Makes `$t` the mod: exports `kh2_init`, `kh2_tick` and `kh2_stop`, and
 /// logs any panic before the mod stops. It also exports `kh2_api`, the
@@ -552,6 +552,13 @@ pub mod events {
             id: u32,
             code: i32,
         },
+        /// Sora stands at an exit a mod keeps shut ([`crate::room::block_exit`],
+        /// host API 1.18): the world and area it leads to. Told once a
+        /// second while he stays there.
+        ExitShut {
+            world: u8,
+            area: u8,
+        },
         /// A kind this SDK does not know (a newer game).
         Other {
             kind: u32,
@@ -837,6 +844,10 @@ pub mod events {
                 },
                 id: bb as u32,
                 code: c,
+            },
+            45 => Event::ExitShut {
+                world: a as u8,
+                area: bb as u8,
             },
             _ => Event::Other {
                 kind,
@@ -2580,6 +2591,8 @@ pub mod world {
         pub here: bool,
         /// It is here and has a talk.
         pub talks: bool,
+        /// A mod hides it ([`crate::room::hide_npc`], host API 1.18).
+        pub hidden: bool,
         pub position: Vec3,
         pub yaw: f32,
     }
@@ -2610,6 +2623,7 @@ pub mod world {
                 talk: int(4) as u16,
                 here: int(8) & 1 != 0,
                 talks: int(8) & 2 != 0,
+                hidden: int(8) & 4 != 0,
                 position: [f(12), f(16), f(20)],
                 yaw: f(24),
             });
@@ -2832,6 +2846,123 @@ pub mod world {
         }
         Some(out)
     }
+
+    /// One of the room's exits ([`exits`], host API 1.18).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Exit {
+        /// Its point's id in the room's setup.
+        pub point: u32,
+        /// Where it leads: world, area and the entrance Sora arrives at.
+        pub world: u8,
+        pub area: u8,
+        pub entrance: u8,
+        /// Its point is on in the room now and it has not been taken: an
+        /// exit of another of the room's setups, or one the room's
+        /// script switched off, is listed but not open.
+        pub open: bool,
+        /// The story keeps it shut.
+        pub story_shut: bool,
+        /// A mod keeps it shut ([`crate::room::block_exit`]).
+        pub mod_shut: bool,
+        /// The zone that takes Sora through.
+        pub shape: ExitShape,
+        pub centre: Vec3,
+        /// The zone's half sizes (a cylinder's radius in x and z).
+        pub half: Vec3,
+        /// Its turn about the up axis, as a model's `yaw`.
+        pub yaw: f32,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum ExitShape {
+        Box,
+        Cylinder,
+        /// The whole room.
+        Everywhere,
+    }
+
+    /// The room's exits, in the room's order (host API 1.18). None off
+    /// the field; empty in a room with none.
+    pub fn exits() -> Option<Vec<Exit>> {
+        let n = crate::sys::exit_count();
+        if n < 0 {
+            return None;
+        }
+        let mut out = Vec::with_capacity(n as usize);
+        for i in 0..n {
+            let mut b = [0u8; 52];
+            // SAFETY: 52 writable bytes.
+            if unsafe { crate::sys::exit_state(i, b.as_mut_ptr()) } != 1 {
+                break;
+            }
+            let int = |k: usize| i32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            let f = |k: usize| f32::from_le_bytes([b[k], b[k + 1], b[k + 2], b[k + 3]]);
+            out.push(Exit {
+                point: int(0) as u32,
+                world: int(4) as u8,
+                area: int(8) as u8,
+                entrance: int(12) as u8,
+                open: int(16) & 1 != 0,
+                story_shut: int(16) & 2 != 0,
+                mod_shut: int(16) & 4 != 0,
+                shape: match int(20) {
+                    0 => ExitShape::Box,
+                    1 => ExitShape::Cylinder,
+                    _ => ExitShape::Everywhere,
+                },
+                centre: [f(24), f(28), f(32)],
+                half: [f(36), f(40), f(44)],
+                yaw: f(48),
+            });
+        }
+        Some(out)
+    }
+
+    /// A room's fog ([`room_fog`], [`crate::room::set_fog`]).
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Fog {
+        pub colour: [u8; 3],
+        /// Where it starts and where it is full, from the camera, in
+        /// field units.
+        pub near: f32,
+        pub far: f32,
+        /// The least and the most of it, 0 to 255.
+        pub min: f32,
+        pub max: f32,
+    }
+
+    /// The room's own fog as its files give it, a mod's change not
+    /// counted (host API 1.18). `Err(())` before a room is drawn;
+    /// `Ok(None)` for a room with no fog.
+    #[allow(clippy::result_unit_err)]
+    pub fn room_fog() -> Result<Option<Fog>, ()> {
+        let mut v = [0f32; 8];
+        // SAFETY: eight writable f32.
+        if unsafe { crate::sys::room_fog_get(v.as_mut_ptr()) } != 1 {
+            return Err(());
+        }
+        Ok((v[0] != 0.).then_some(Fog {
+            colour: [v[1] as u8, v[2] as u8, v[3] as u8],
+            near: v[4],
+            far: v[5],
+            min: v[6],
+            max: v[7],
+        }))
+    }
+
+    /// The room's own sixteen colours that light its characters (red,
+    /// green, blue and a fourth byte, 128 being 1), a mod's change not
+    /// counted (host API 1.18). None before a room is drawn.
+    pub fn room_lights() -> Option<[[u8; 4]; 16]> {
+        let mut out = [[0u8; 4]; 16];
+        for (i, row) in out.iter_mut().enumerate() {
+            // SAFETY: four writable bytes.
+            if unsafe { crate::sys::room_light_get(i as i32, row.as_mut_ptr()) } != 1 {
+                return None;
+            }
+        }
+        Some(out)
+    }
 }
 
 /// The room's enemies, read-only. Permission `enemies`.
@@ -2895,6 +3026,9 @@ pub mod enemies {
         pub targetable: bool,
         /// A code mod brought it in ([`crate::spawn`]).
         pub brought: bool,
+        /// A code mod holds it frozen ([`crate::spawn::freeze`], host API
+        /// 1.18).
+        pub frozen: bool,
     }
 
     /// The state of the enemy at `index` in [`all`]'s order (host API
@@ -2912,7 +3046,28 @@ pub mod enemies {
             elapsed: b[2].max(0) as u32,
             targetable: b[3] & 1 != 0,
             brought: b[3] & 2 != 0,
+            frozen: b[3] & 4 != 0,
         })
+    }
+
+    /// The names of an enemy's acts, in its script's act table's order
+    /// (host API 1.18): what [`State::act`] counts in and what
+    /// [`crate::spawn::act`] starts. Empty for an enemy with no script
+    /// (the test room's Shadow and the other hand-made ones) and for an
+    /// id that is not in the room.
+    pub fn acts(id: u32) -> Vec<String> {
+        let n = crate::sys::enemy_act_count(id as i32).max(0);
+        (0..n)
+            .map(|i| {
+                let mut name = [0u8; 64];
+                // SAFETY: a writable buffer of its length.
+                let len = unsafe {
+                    crate::sys::enemy_act_name(id as i32, i, name.as_mut_ptr(), name.len() as i32)
+                };
+                let len = len.clamp(0, name.len() as i32) as usize;
+                String::from_utf8_lossy(&name[..len]).into_owned()
+            })
+            .collect()
     }
 
     /// What the lock-on is on ([`lock_target`]).
@@ -4093,6 +4248,183 @@ pub mod spawn {
             return Err(Error::Argument);
         };
         done(crate::sys::prize_drop(i32::from(kind), at[0], at[1], at[2]))
+    }
+
+    /// Starts one of an enemy's own acts, by its place in
+    /// [`crate::enemies::acts`] (host API 1.18): the running act and what
+    /// it had queued end first, as when its script changes act itself.
+    /// The script goes on from there and may leave the act at once when
+    /// its own conditions say so. `Error::Unavailable` for an enemy with
+    /// no script; `Error::Argument` past its last act.
+    pub fn act(id: u32, index: usize) -> Result<(), Error> {
+        done(crate::sys::enemy_act(
+            id as i32,
+            index.min(i32::MAX as usize) as i32,
+        ))
+    }
+
+    /// [`act`] by the act's name; `Error::Argument` when the enemy has no
+    /// act of that name.
+    pub fn act_named(id: u32, name: &str) -> Result<(), Error> {
+        match crate::enemies::acts(id).iter().position(|a| a == name) {
+            Some(i) => act(id, i),
+            None => Err(Error::Argument),
+        }
+    }
+
+    /// Plays one of an enemy's motions, by its slot in the enemy's motion
+    /// set (host API 1.18). The running act may start another motion on
+    /// its next step: freeze the enemy's thinking with an act of its own
+    /// that waits, or use this for a moment's pose. A slot the enemy has
+    /// no motion in does nothing. `Error::Unavailable` for an enemy with
+    /// no script.
+    pub fn motion(id: u32, slot: u16) -> Result<(), Error> {
+        done(crate::sys::enemy_motion(id as i32, i32::from(slot)))
+    }
+
+    /// Holds an enemy still for `ticks` field ticks, at most 600 (host API
+    /// 1.18): it does not think, move, animate or strike, as while a
+    /// summon is called. 0 lets it go. Ask again before the time is up to
+    /// keep it held. It can still be struck, and a blow's reaction plays
+    /// once it is let go: keep it from harm as well with
+    /// [`crate::attack::enemy_invulnerable`].
+    pub fn freeze(id: u32, ticks: u16) -> Result<(), Error> {
+        done(crate::sys::enemy_freeze(id as i32, i32::from(ticks)))
+    }
+
+    /// Turns an enemy on a party member (host API 1.18): `Some(slot)` is
+    /// the member in that place of [`crate::party::members`], whose
+    /// position the enemy's script is given where Sora's would be, for as
+    /// long as the member stands in the field; `None` gives it back Sora.
+    /// It holds until changed or the room is left. `Error::Missing` when
+    /// no member stands in that place now.
+    pub fn target(id: u32, member: Option<usize>) -> Result<(), Error> {
+        let who = member.map_or(0, |m| m.min(8) as i32 + 1);
+        done(crate::sys::enemy_target(id as i32, who))
+    }
+}
+
+/// Changes to the room Sora is in (permission `room`, host API 1.18):
+/// solid boxes of the mod's own, exits shut, the room's fog, tint and
+/// light, and its people and chests hidden. All of it is of this visit:
+/// it ends when Sora leaves the room or the mod stops, and nothing of the
+/// story or the save changes. Ask again on
+/// [`crate::events::Event::AreaChanged`] to keep something across rooms.
+pub mod room {
+    use crate::{Error, Vec3};
+
+    fn done(r: i32) -> Result<(), Error> {
+        if r >= 0 {
+            Ok(())
+        } else {
+            Err(Error::of(r as i64))
+        }
+    }
+
+    /// Puts a solid box in the room, or moves the one with this `key`:
+    /// its centre and half sizes in field units, turned by `yaw` about
+    /// the up axis. Sora, the party and the enemies stand on it and are
+    /// stopped by it, attacks and the camera meet it. Moving it carries
+    /// whoever stands on it. It is not drawn: draw something where it is
+    /// ([`crate::model`], [`crate::mesh`]). Up to 16 for one mod; half
+    /// sizes from 1 to 5000. `Error::Unavailable` off the field and in the
+    /// bare test arena, whose collision takes no shapes (a room of a
+    /// world does).
+    pub fn solid_box(key: u32, centre: Vec3, half: Vec3, yaw: f32) -> Result<(), Error> {
+        done(crate::sys::solid_box(
+            key as i32, centre[0], centre[1], centre[2], half[0], half[1], half[2], yaw,
+        ))
+    }
+
+    /// Takes the box with this `key` away; false when there was none.
+    pub fn solid_clear(key: u32) -> bool {
+        crate::sys::solid_clear(key as i32) == 0
+    }
+
+    /// Shuts (or opens again) the exit at `index` of
+    /// [`crate::world::exits`], and every other exit of the room that
+    /// leads to the same place: Sora walks into it and stays. The game
+    /// shows no line for it; [`crate::events::Event::ExitShut`] says when
+    /// he is there, so the mod can show its own. An exit the story keeps
+    /// shut stays shut whatever a mod asks.
+    pub fn block_exit(index: usize, on: bool) -> Result<(), Error> {
+        done(crate::sys::exit_block(
+            index.min(i32::MAX as usize) as i32,
+            on as i32,
+        ))
+    }
+
+    /// Changes the room's fog to `fog` until [`reset_fog`].
+    /// `Error::Unavailable` in a room with no fog of its own (its
+    /// surfaces take none); `Error::Argument` for `far` not past `near`,
+    /// amounts outside 0 to 255, or the one setting the game reads as "no
+    /// fog" (least 0, most 255, colour 128 128 128): to take a room's fog
+    /// away, put `near` and `far` past everything in view.
+    pub fn set_fog(fog: crate::world::Fog) -> Result<(), Error> {
+        let [r, g, b] = fog.colour;
+        done(crate::sys::room_fog_set(
+            i32::from(r),
+            i32::from(g),
+            i32::from(b),
+            fog.near,
+            fog.far,
+            fog.min,
+            fog.max,
+        ))
+    }
+
+    /// Gives the room its own fog back.
+    pub fn reset_fog() {
+        crate::sys::room_fog_reset()
+    }
+
+    /// Tints the whole scene (the map, the characters and the fog), as
+    /// the game's own dimming lights do: each of red, green and blue from
+    /// 0 to 255 where 128 leaves it as it is, less darkens and more
+    /// brightens. `[128, 128, 128]` ends it.
+    pub fn tint(rgb: [u8; 3]) -> Result<(), Error> {
+        done(crate::sys::room_tint(
+            i32::from(rgb[0]),
+            i32::from(rgb[1]),
+            i32::from(rgb[2]),
+        ))
+    }
+
+    /// Changes one of the sixteen colours that light the room's
+    /// characters ([`crate::world::room_lights`]): red, green, blue and
+    /// the fourth byte as the room's file has it, 128 being 1.
+    pub fn set_light(row: usize, rgba: [u8; 4]) -> Result<(), Error> {
+        done(crate::sys::room_light_set(
+            row.min(255) as i32,
+            i32::from_le_bytes(rgba),
+            1,
+        ))
+    }
+
+    /// Gives a row of the light table its own colour back.
+    pub fn reset_light(row: usize) -> Result<(), Error> {
+        done(crate::sys::room_light_set(row.min(255) as i32, 0, 0))
+    }
+
+    /// Hides (or shows again) the person at `index` of
+    /// [`crate::world::npcs`]: not drawn, not talked to, pushing nobody.
+    /// Its own routine goes on unseen. Up to 64 for one mod.
+    pub fn hide_npc(index: usize, on: bool) -> Result<(), Error> {
+        done(crate::sys::npc_hide(
+            index.min(i32::MAX as usize) as i32,
+            on as i32,
+        ))
+    }
+
+    /// Hides (or shows again) the chest at `index` of
+    /// [`crate::world::chests`]: not drawn and not to be opened. What is
+    /// inside and whether the save has it opened do not change. Up to 64
+    /// for one mod.
+    pub fn hide_chest(index: usize, on: bool) -> Result<(), Error> {
+        done(crate::sys::chest_hide(
+            index.min(i32::MAX as usize) as i32,
+            on as i32,
+        ))
     }
 }
 
@@ -5436,7 +5768,7 @@ pub mod prelude {
     pub use crate::{
         Color, Field, Mat4, Mod, Screen, Vec3, act, assets, attack, cache, camera, control,
         cutscene, deck, duel, enemies, export_mod, hud, log, mesh, model, names, needs, net, party,
-        player, players, prompt, save, save_data, session, settings, sound, spawn, talk, title,
-        world,
+        player, players, prompt, room, save, save_data, session, settings, sound, spawn, talk,
+        title, world,
     };
 }

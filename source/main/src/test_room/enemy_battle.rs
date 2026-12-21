@@ -256,6 +256,38 @@ impl Brain {
             Self::Soldier(a) => a.position = at,
         }
     }
+    /// [Rewrite] A code mod starts the act at a place of the script's act
+    /// table (host API 1.18 `enemy_act`); a hand-made enemy has none.
+    pub fn mod_act(&mut self, index: usize) -> bool {
+        let Self::Script(a) = self else {
+            return false;
+        };
+        let Some(name) = a.act_names().into_iter().nth(index) else {
+            return false;
+        };
+        a.start_act(&name);
+        true
+    }
+    /// [Rewrite] A code mod plays a motion slot on a script's enemy (host
+    /// API 1.18 `enemy_motion`); false when it has no such motion.
+    pub fn mod_motion(&mut self, slot: usize) -> bool {
+        match self {
+            Self::Script(a) => a.play_motion(slot),
+            _ => false,
+        }
+    }
+    /// The names of the script's acts in table order, for the mods (none
+    /// for a hand-made enemy).
+    pub fn mod_act_names(&self) -> Vec<String> {
+        match self {
+            Self::Script(a) => a
+                .act_names()
+                .iter()
+                .map(|n| String::from_utf8_lossy(n).into_owned())
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
     /// The script engine's boss state for logs (null for the hand ports).
     pub fn boss_state(&self) -> serde_json::Value {
         match self {
@@ -1926,10 +1958,12 @@ pub fn tick(
     // solve.
     if let RoomWorld::Map(map) = &game.world {
         map.retain_colliders(|owner| {
-            gallery
-                .actors
-                .iter()
-                .any(|a| a.id == owner && a.battle.as_ref().is_some_and(|b| !b.brain.gone()))
+            // (A code mod's solid boxes are no actor's.)
+            super::mod_room::solid_owner(owner)
+                || gallery
+                    .actors
+                    .iter()
+                    .any(|a| a.id == owner && a.battle.as_ref().is_some_and(|b| !b.brain.gone()))
         });
     }
     // [KHC-066] An actor sent after another player runs with his Sora
@@ -2010,7 +2044,9 @@ pub fn tick(
         // (FUN_1403b4320 from FUN_1403de460, FUN_1403baad0).
         battle.paused = actor.paused
             || game.unattended.cheats.enemy_frozen
-            || super::summon::stops_enemies(&game);
+            || super::summon::stops_enemies(&game)
+            // (A code mod holds it, `enemy_freeze`.)
+            || game.mod_ui.room.frozen(actor.id as u32);
         battle
             .brain
             .follow_capture(game.magic.as_ref().map_or(&[], |m| m.volumes.as_slice()));
@@ -2180,8 +2216,18 @@ pub fn tick(
         // [Rewrite debug] Enemies ignore Sora (and an enemy the debug menu
         // spawned with Doesn't attack back): their AI is given a place far
         // above itself for him, out of every reach and search.
+        // (A code mod turns it on a party member, `enemy_target`: the
+        // member's place is given where Sora's would be while the member
+        // stands in the field.)
+        let aimed_at = game
+            .mod_ui
+            .room
+            .target(actor.id as u32)
+            .and_then(|n| game.party.get(n))
+            .filter(|m| !m.away && !m.stored && m.hp > 0 && m.follower.down.is_none())
+            .map_or(game.sora.player.position, |m| m.follower.position);
         let sora_for_ai = battle.rules.sora_for_ai(
-            game.sora.player.position,
+            aimed_at,
             battle.brain.position(),
             player::debug_config::on(&player::debug_config::ENEMIES_IGNORE),
         );

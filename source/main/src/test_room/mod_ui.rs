@@ -78,6 +78,8 @@ pub struct ModUi {
     pub acts: super::mod_acts::ModActs,
     /// What the mods ask of the game's progress (host API 1.17).
     pub progress: super::mod_progress::ModProgress,
+    /// What the mods hold in the room (host API 1.18).
+    pub room: super::mod_room::ModRoom,
 }
 
 impl ModUi {
@@ -101,6 +103,7 @@ impl ModUi {
     pub fn take(&mut self, slot: usize, r: &mut f::Requests, running: bool) {
         self.acts.take(slot, r);
         self.progress.take(slot, r);
+        self.room.take(slot, r);
         if let Some(t) = r.talk.take() {
             self.talk_asks.push((slot, t));
         }

@@ -730,7 +730,7 @@ pub fn tick(
     // centre is carried in `position` y (game +y is down).
     if let Some(a) = area.as_deref() {
         for (k, c) in a.current.chests.iter().enumerate() {
-            if c.state != crate::chests::ChestState::Closed {
+            if c.state != crate::chests::ChestState::Closed || c.hidden {
                 continue;
             }
             let e = c.kind.reaction;
@@ -757,7 +757,7 @@ pub fn tick(
         for (k, n) in a.current.npcs.iter().enumerate() {
             let Some(e) = a.source.kinds[n.kind]
                 .reaction
-                .filter(|e| n.alive && e.argument as u16 == DELIVER)
+                .filter(|e| n.alive && !n.hidden && e.argument as u16 == DELIVER)
             else {
                 continue;
             };

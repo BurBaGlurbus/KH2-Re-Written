@@ -1827,6 +1827,7 @@ fn enemy_state_and_changes() {
         act: -1,
         elapsed: 3,
         flags,
+        acts: Default::default(),
     };
     rt.tick(&Arc::new(Snapshot {
         field: frame::field::RUNNING,
@@ -2538,6 +2539,7 @@ fn the_game_state_of_1_14_is_read_and_asked() {
         act: -1,
         elapsed: 0,
         flags: 0,
+        acts: Default::default(),
     };
     let mut identity = [0f32; 16];
     for k in [0, 5, 10, 15] {
@@ -2783,6 +2785,241 @@ fn the_asks_of_1_15_reach_the_game() {
     let (_, r) = rt.requests().next().expect("the mod's requests");
     assert!(r.prompts.is_empty(), "{:?}", r.prompts);
     assert!(r.enemy_attacks.is_empty(), "a volume lasts one tick");
+}
+
+/// Host API 1.18: an enemy's acts read, and the asks to start one, play a
+/// motion, hold it and turn it on a party member; the room's exits, fog
+/// and lights read, and the asks to shut an exit, place a box, change the
+/// fog, tint and lights and hide a person and a chest as the game gets
+/// them; a room's asks ending as it is left.
+#[test]
+fn the_asks_of_1_18_reach_the_game() {
+    let wat = r#"(module
+      (import "kh2" "tick_count" (func $tick (result i64)))
+      (import "kh2" "enemy_act_count" (func $acts (param i32) (result i32)))
+      (import "kh2" "enemy_act_name" (func $act_name (param i32 i32 i32 i32) (result i32)))
+      (import "kh2" "enemy_act" (func $act (param i32 i32) (result i32)))
+      (import "kh2" "enemy_motion" (func $motion (param i32 i32) (result i32)))
+      (import "kh2" "enemy_freeze" (func $freeze (param i32 i32) (result i32)))
+      (import "kh2" "enemy_target" (func $target (param i32 i32) (result i32)))
+      (import "kh2" "exit_count" (func $exits (result i32)))
+      (import "kh2" "exit_state" (func $exit (param i32 i32) (result i32)))
+      (import "kh2" "exit_block" (func $block (param i32 i32) (result i32)))
+      (import "kh2" "room_fog_get" (func $fog (param i32) (result i32)))
+      (import "kh2" "room_fog_set"
+        (func $fog_set (param i32 i32 i32 f32 f32 f32 f32) (result i32)))
+      (import "kh2" "room_fog_reset" (func $fog_reset))
+      (import "kh2" "room_tint" (func $tint (param i32 i32 i32) (result i32)))
+      (import "kh2" "room_light_get" (func $light (param i32 i32) (result i32)))
+      (import "kh2" "room_light_set" (func $light_set (param i32 i32 i32) (result i32)))
+      (import "kh2" "solid_box"
+        (func $box (param i32 f32 f32 f32 f32 f32 f32 f32) (result i32)))
+      (import "kh2" "solid_clear" (func $unbox (param i32) (result i32)))
+      (import "kh2" "npc_hide" (func $npc (param i32 i32) (result i32)))
+      (import "kh2" "chest_hide" (func $chest (param i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (func $is (param i32 i32) (if (i32.ne (local.get 0) (local.get 1)) (then unreachable)))
+      (func (export "kh2_tick")
+        (if (i64.eq (call $tick) (i64.const 1)) (then
+          ;; Enemy 5 has two acts; enemy 6 is hand-made; 7 is not there.
+          (call $is (call $acts (i32.const 5)) (i32.const 2))
+          (call $is (call $acts (i32.const 6)) (i32.const 0))
+          (call $is (call $acts (i32.const 7)) (i32.const -4))
+          (call $is (call $act_name (i32.const 5) (i32.const 1) (i32.const 300) (i32.const 16))
+                    (i32.const 5))
+          (call $is (i32.load8_u (i32.const 300)) (i32.const 102))
+          (call $is (call $act_name (i32.const 5) (i32.const 2) (i32.const 300) (i32.const 16))
+                    (i32.const -1))
+          (call $is (call $act (i32.const 5) (i32.const 1)) (i32.const 0))
+          (call $is (call $act (i32.const 5) (i32.const 2)) (i32.const -1))
+          (call $is (call $act (i32.const 6) (i32.const 0)) (i32.const -2))
+          (call $is (call $motion (i32.const 5) (i32.const 3)) (i32.const 0))
+          (call $is (call $motion (i32.const 5) (i32.const 256)) (i32.const -1))
+          (call $is (call $freeze (i32.const 5) (i32.const 90)) (i32.const 0))
+          (call $is (call $freeze (i32.const 5) (i32.const 30)) (i32.const 0))
+          (call $is (call $freeze (i32.const 5) (i32.const 601)) (i32.const -1))
+          (call $is (call $freeze (i32.const 7) (i32.const 10)) (i32.const -4))
+          ;; The party has one member standing: its place is 1.
+          (call $is (call $target (i32.const 5) (i32.const 1)) (i32.const 0))
+          (call $is (call $target (i32.const 6) (i32.const 2)) (i32.const -4))
+          (call $is (call $target (i32.const 5) (i32.const 4)) (i32.const -1))
+          ;; One exit, to world 2 area 3.
+          (call $is (call $exits) (i32.const 1))
+          (call $is (call $exit (i32.const 0) (i32.const 400)) (i32.const 1))
+          (call $is (i32.load (i32.const 400)) (i32.const 59))
+          (call $is (i32.load (i32.const 408)) (i32.const 3))
+          (call $is (i32.load (i32.const 416)) (i32.const 1))
+          (call $is (call $exit (i32.const 1) (i32.const 400)) (i32.const 0))
+          (call $is (call $block (i32.const 0) (i32.const 1)) (i32.const 0))
+          (call $is (call $block (i32.const 0) (i32.const 1)) (i32.const 0))
+          (call $is (call $block (i32.const 1) (i32.const 1)) (i32.const -1))
+          ;; The room's fog and its light table.
+          (call $is (call $fog (i32.const 500)) (i32.const 1))
+          (call $is (i32.trunc_f32_s (f32.load (i32.const 504))) (i32.const 165))
+          (call $is (call $fog_set (i32.const 220) (i32.const 40) (i32.const 40)
+                      (f32.const 0) (f32.const 9000) (f32.const 10) (f32.const 200))
+                    (i32.const 0))
+          (call $is (call $fog_set (i32.const 128) (i32.const 128) (i32.const 128)
+                      (f32.const 0) (f32.const 9000) (f32.const 0) (f32.const 255))
+                    (i32.const -1))
+          (call $is (call $fog_set (i32.const 256) (i32.const 0) (i32.const 0)
+                      (f32.const 0) (f32.const 9000) (f32.const 0) (f32.const 200))
+                    (i32.const -1))
+          (call $is (call $fog_set (i32.const 1) (i32.const 2) (i32.const 3)
+                      (f32.const 500) (f32.const 500) (f32.const 0) (f32.const 200))
+                    (i32.const -1))
+          (call $is (call $tint (i32.const 96) (i32.const 96) (i32.const 176)) (i32.const 0))
+          (call $is (call $tint (i32.const 300) (i32.const 0) (i32.const 0)) (i32.const -1))
+          (call $is (call $light (i32.const 2) (i32.const 600)) (i32.const 1))
+          (call $is (i32.load8_u (i32.const 600)) (i32.const 9))
+          (call $is (call $light (i32.const 16) (i32.const 600)) (i32.const -1))
+          (call $is (call $light_set (i32.const 2) (i32.const 0x80402010) (i32.const 1))
+                    (i32.const 0))
+          (call $is (call $light_set (i32.const 16) (i32.const 0) (i32.const 1)) (i32.const -1))
+          ;; A box, moved by its key; a second key; one too thin.
+          (call $is (call $box (i32.const 7) (f32.const 1) (f32.const 2) (f32.const 3)
+                      (f32.const 50) (f32.const 10) (f32.const 50) (f32.const 0))
+                    (i32.const 0))
+          (call $is (call $box (i32.const 7) (f32.const 9) (f32.const 2) (f32.const 3)
+                      (f32.const 50) (f32.const 10) (f32.const 50) (f32.const 0))
+                    (i32.const 0))
+          (call $is (call $box (i32.const 8) (f32.const 0) (f32.const 0) (f32.const 0)
+                      (f32.const 5) (f32.const 5) (f32.const 5) (f32.const 1))
+                    (i32.const 0))
+          (call $is (call $box (i32.const 9) (f32.const 0) (f32.const 0) (f32.const 0)
+                      (f32.const 0.5) (f32.const 5) (f32.const 5) (f32.const 0))
+                    (i32.const -1))
+          (call $is (call $unbox (i32.const 8)) (i32.const 0))
+          (call $is (call $unbox (i32.const 8)) (i32.const -2))
+          ;; One person and one chest.
+          (call $is (call $npc (i32.const 0) (i32.const 1)) (i32.const 0))
+          (call $is (call $npc (i32.const 1) (i32.const 1)) (i32.const -1))
+          (call $is (call $chest (i32.const 0) (i32.const 1)) (i32.const 0))
+          (call $is (call $chest (i32.const 0) (i32.const 0)) (i32.const 0))
+          (call $is (call $chest (i32.const 1) (i32.const 1)) (i32.const -1))))
+        (if (i64.eq (call $tick) (i64.const 2)) (then
+          ;; The room's holds stand; the fog is given back, the target too.
+          (call $fog_reset)
+          (call $is (call $tint (i32.const 128) (i32.const 128) (i32.const 128)) (i32.const 0))
+          (call $is (call $light_set (i32.const 2) (i32.const 0) (i32.const 0)) (i32.const 0))
+          (call $is (call $target (i32.const 5) (i32.const 0)) (i32.const 0))
+          (call $is (call $block (i32.const 0) (i32.const 0)) (i32.const 0))))))"#;
+    let groups = [Group::World, Group::Enemies, Group::Spawn, Group::Room];
+    let mut rt = Runtime::start(vec![start("asks118", wat, spec(&groups, 18, 18))]);
+    started(&mut rt);
+    let enemy = |id: u32, acts: &[&str]| frame::Enemy {
+        id,
+        alive: true,
+        hp: 10,
+        acts: Arc::new(acts.iter().map(|a| a.to_string()).collect()),
+        ..Default::default()
+    };
+    let room = Arc::new(frame::Room {
+        npcs: vec![frame::Npc {
+            object: 1,
+            talk: 0,
+            flags: frame::npc_flag::HERE,
+            position: [0.; 3],
+            yaw: 0.,
+            name: Arc::from("N_EX"),
+        }],
+        chests: vec![frame::RoomChest {
+            object: 0x600,
+            item: 1,
+            state: 0,
+            position: [0.; 3],
+            yaw: 0.,
+            bit: 7,
+        }],
+        ..Default::default()
+    });
+    let mut lights = [[0x80u8; 4]; 16];
+    lights[2] = [9, 8, 7, 6];
+    let snapshot = |tick: u64| {
+        Arc::new(Snapshot {
+            tick,
+            field: frame::field::RUNNING,
+            can: frame::can::SOLIDS,
+            area: Some(Default::default()),
+            player: Some(Default::default()),
+            enemies: vec![enemy(5, &["idle", "fight"]), enemy(6, &[])],
+            party: Some(Arc::new(frame::PartyView {
+                members: vec![frame::PartyMember {
+                    hp: 10,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })),
+            room: Some(room.clone()),
+            exits: Arc::new(vec![frame::Exit {
+                point: 59,
+                world: 2,
+                area: 3,
+                entrance: 2,
+                flags: frame::exit_flag::OPEN,
+                ..Default::default()
+            }]),
+            look: Some(frame::RoomLook {
+                fog: Some(frame::Fog {
+                    colour: [165, 140, 101],
+                    near: 0.,
+                    far: 30000.,
+                    min: 190.,
+                    max: 255.,
+                }),
+                lights,
+            }),
+            ..Default::default()
+        })
+    };
+    rt.tick(&snapshot(1));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    {
+        let (_, r) = rt.requests().next().expect("the mod's requests");
+        assert_eq!(
+            r.enemy_ops,
+            [frame::EnemyOp::Act(5, 1), frame::EnemyOp::Motion(5, 3)]
+        );
+        assert_eq!(r.enemy_freeze, [(5, 30)], "the last ask of a tick holds");
+        assert_eq!(r.enemy_targets, [(5, 1)]);
+        assert_eq!(r.exits_shut, [(2, 3)]);
+        assert_eq!(
+            r.fog.map(|f| (f.colour, f.far)),
+            Some(([220, 40, 40], 9000.))
+        );
+        assert_eq!(r.tint, Some([96, 96, 176]));
+        assert_eq!(r.lights, [(2, [0x10, 0x20, 0x40, 0x80])]);
+        assert_eq!(r.solids.len(), 1, "one key is one box");
+        assert_eq!((r.solids[0].key, r.solids[0].centre[0]), (7, 9.));
+        assert_eq!(
+            (&r.npcs_hidden[..], &r.chests_hidden[..]),
+            (&[0u16][..], &[][..])
+        );
+    }
+    rt.tick(&snapshot(2));
+    assert!(
+        matches!(rt.slots[0].status, Status::Running { .. }),
+        "{:?}",
+        rt.slots[0].status
+    );
+    {
+        let (_, r) = rt.requests().next().expect("the mod's requests");
+        assert!(r.enemy_ops.is_empty() && r.enemy_freeze.is_empty());
+        assert!(r.fog.is_none() && r.tint.is_none() && r.lights.is_empty());
+        assert!(r.enemy_targets.is_empty() && r.exits_shut.is_empty());
+        assert_eq!(
+            (r.solids.len(), r.npcs_hidden.len()),
+            (1, 1),
+            "a room's holds stand"
+        );
+        // The room is left: what was asked of it is over.
+        r.room_left();
+        assert!(r.solids.is_empty() && r.npcs_hidden.is_empty());
+    }
 }
 
 /// Host API 1.17: the mission and the shops read, and the asks for a

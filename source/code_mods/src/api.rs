@@ -21,9 +21,31 @@ mod v1_15;
 mod v1_16;
 #[cfg(feature = "runtime")]
 mod v1_17;
+mod v1_18;
 pub use v1_15_limits::*;
 pub use v1_16_limits::*;
 pub use v1_17_limits::*;
+pub use v1_18_limits::*;
+
+/// Host API 1.18's limits.
+mod v1_18_limits {
+    /// `enemy_freeze`: the most ticks one call holds an enemy (ten
+    /// seconds), and how many enemies a mod may ask about in a tick.
+    pub const FREEZE_TICKS: i32 = 600;
+    pub const FREEZES: usize = 16;
+    /// `enemy_target`: the enemies one mod may direct at once.
+    pub const TARGETS: usize = 16;
+    /// `solid_box`: the boxes one mod may have, and the least and the most
+    /// of a half size.
+    pub const SOLIDS: usize = 16;
+    pub const SOLID_HALF: (f32, f32) = (1., 5000.);
+    /// `exit_block`: the destinations one mod may shut.
+    pub const EXITS_SHUT: usize = 16;
+    /// `npc_hide`, `chest_hide`: how many of each one mod may hide.
+    pub const HIDDEN: usize = 64;
+    /// `exit_state`: the bytes it writes.
+    pub const EXIT_BYTES: usize = 52;
+}
 
 /// Host API 1.17's limits.
 mod v1_17_limits {
@@ -383,6 +405,25 @@ pub const FUNCTIONS: &[(&str, Group)] = &[
     ("player_exp_add", Group::Save),
     ("form_level_set", Group::Save),
     ("summon_level_set", Group::Save),
+    ("enemy_act_count", Group::Enemies),
+    ("enemy_act_name", Group::Enemies),
+    ("enemy_act", Group::Spawn),
+    ("enemy_motion", Group::Spawn),
+    ("enemy_freeze", Group::Spawn),
+    ("enemy_target", Group::Spawn),
+    ("exit_count", Group::World),
+    ("exit_state", Group::World),
+    ("room_fog_get", Group::World),
+    ("room_light_get", Group::World),
+    ("solid_box", Group::Room),
+    ("solid_clear", Group::Room),
+    ("exit_block", Group::Room),
+    ("room_fog_set", Group::Room),
+    ("room_fog_reset", Group::Room),
+    ("room_tint", Group::Room),
+    ("room_light_set", Group::Room),
+    ("npc_hide", Group::Room),
+    ("chest_hide", Group::Room),
 ];
 
 /// Enemies one mod may bring in a tick.
@@ -783,6 +824,25 @@ pub const ADDED: &[(&str, u32)] = &[
     ("player_exp_add", 17),
     ("form_level_set", 17),
     ("summon_level_set", 17),
+    ("enemy_act_count", 18),
+    ("enemy_act_name", 18),
+    ("enemy_act", 18),
+    ("enemy_motion", 18),
+    ("enemy_freeze", 18),
+    ("enemy_target", 18),
+    ("exit_count", 18),
+    ("exit_state", 18),
+    ("room_fog_get", 18),
+    ("room_light_get", 18),
+    ("solid_box", 18),
+    ("solid_clear", 18),
+    ("exit_block", 18),
+    ("room_fog_set", 18),
+    ("room_fog_reset", 18),
+    ("room_tint", 18),
+    ("room_light_set", 18),
+    ("npc_hide", 18),
+    ("chest_hide", 18),
 ];
 
 /// `sound_game_id`: ids past this are no sound (the banks are numbered
@@ -2472,6 +2532,7 @@ pub fn link(linker: &mut Linker<Host>) -> Result<()> {
     v1_15::link(linker, m)?;
     v1_16::link(linker, m)?;
     v1_17::link(linker, m)?;
+    v1_18::link(linker, m)?;
     // Settings: the values the player chose in the camp menu (the shared
     // values, so a change shows on the mod's next tick).
     linker.func_wrap(

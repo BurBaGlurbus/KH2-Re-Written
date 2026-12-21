@@ -643,4 +643,59 @@ unsafe extern "C" {
     pub safe fn form_level_set(form: i32, level: i32) -> i32;
     /// 1.17
     pub safe fn summon_level_set(level: i32) -> i32;
+    /// 1.18
+    pub safe fn enemy_act_count(id: i32) -> i32;
+    /// 1.18
+    pub fn enemy_act_name(id: i32, index: i32, out: *mut u8, cap: i32) -> i32;
+    /// 1.18
+    pub safe fn enemy_act(id: i32, index: i32) -> i32;
+    /// 1.18
+    pub safe fn enemy_motion(id: i32, slot: i32) -> i32;
+    /// 1.18
+    pub safe fn enemy_freeze(id: i32, ticks: i32) -> i32;
+    /// 1.18
+    pub safe fn enemy_target(id: i32, who: i32) -> i32;
+    /// 1.18
+    pub safe fn exit_count() -> i32;
+    /// 1.18
+    pub fn exit_state(index: i32, out: *mut u8) -> i32;
+    /// 1.18
+    pub fn room_fog_get(out: *mut f32) -> i32;
+    /// 1.18
+    pub fn room_light_get(index: i32, out: *mut u8) -> i32;
+    /// 1.18
+    pub safe fn solid_box(
+        key: i32,
+        x: f32,
+        y: f32,
+        z: f32,
+        hx: f32,
+        hy: f32,
+        hz: f32,
+        yaw: f32,
+    ) -> i32;
+    /// 1.18
+    pub safe fn solid_clear(key: i32) -> i32;
+    /// 1.18
+    pub safe fn exit_block(index: i32, on: i32) -> i32;
+    /// 1.18
+    pub safe fn room_fog_set(
+        r: i32,
+        g: i32,
+        b: i32,
+        near: f32,
+        far: f32,
+        min: f32,
+        max: f32,
+    ) -> i32;
+    /// 1.18
+    pub safe fn room_fog_reset();
+    /// 1.18
+    pub safe fn room_tint(r: i32, g: i32, b: i32) -> i32;
+    /// 1.18
+    pub safe fn room_light_set(index: i32, rgba: i32, on: i32) -> i32;
+    /// 1.18
+    pub safe fn npc_hide(index: i32, on: i32) -> i32;
+    /// 1.18
+    pub safe fn chest_hide(index: i32, on: i32) -> i32;
 }

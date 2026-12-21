@@ -1007,8 +1007,16 @@ fn field_after_step(
         let shut_door = std::cell::RefCell::new(None::<String>);
         let here = (a.current.world, a.current.area);
         let source = &a.source;
+        // (An exit a code mod keeps shut, `exit_block`: shut as the
+        // story's are, with no line of the game's.)
+        let mod_shut = std::cell::Cell::new(None::<(u8, u8)>);
+        let mod_room = &game.mod_ui.room;
         let is_blocked = |w: u8, d: u8| {
             if blocked.contains(&(w, d)) {
+                return true;
+            }
+            if mod_room.exit_shut(w, d) {
+                mod_shut.set(Some((w, d)));
                 return true;
             }
             let shut =
@@ -1033,8 +1041,23 @@ fn field_after_step(
         if let Some(words) = shut_door.into_inner() {
             made_door_shut(game, a, &words, tick);
         }
+        let mod_shut = mod_shut.into_inner();
+        if let Some(to) = mod_shut
+            && game.mod_ui.room.shut_reached(to, tick)
+        {
+            crate::mods::code::note(
+                code_mods::frame::event::EXIT_SHUT,
+                i32::from(to.0),
+                i32::from(to.1),
+            );
+            game.event(
+                serde_json::json!({"event":"mod_exit_shut","tick":tick,"world":to.0,"area":to.1}),
+            );
+        }
         for request in requests {
-            if let ::area::Request::Blocked { world, area: dest } = &request {
+            if let ::area::Request::Blocked { world, area: dest } = &request
+                && mod_shut != Some((*world, *dest))
+            {
                 a.guide = a.source.blocked_text(*world, *dest);
                 a.guide_hold = 360;
             }

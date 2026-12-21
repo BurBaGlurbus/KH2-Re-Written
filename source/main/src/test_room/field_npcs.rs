@@ -194,6 +194,7 @@ pub fn field_npc_tick(
         let mut best: Option<(f32, usize)> = None;
         for (i, n) in current.npcs.iter().enumerate() {
             if !n.alive
+                || n.hidden
                 || n.talk == 0
                 || !talks(n.reaction)
                 || !current.scripts.contains_key(&n.talk)
@@ -559,7 +560,7 @@ pub fn field_npc_present(
         if let Some(n) = npcs.get(root.0) {
             t.translation = n.position;
             t.rotation = Quat::from_rotation_y(n.yaw);
-            *v = if n.alive {
+            *v = if n.alive && !n.hidden {
                 Visibility::Inherited
             } else {
                 Visibility::Hidden

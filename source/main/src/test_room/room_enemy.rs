@@ -1622,6 +1622,8 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
     // A summon's call stops the enemies until it is out (FUN_1403b4320 from
     // FUN_1403de460, FUN_1403baad0).
     let summon_stop = summon::stops_enemies(game);
+    // (A code mod holds the arena's Shadow, `enemy_freeze`.)
+    let mod_frozen = game.mod_ui.room.frozen(super::mod_hooks::OWN_SHADOW);
     let Game {
         sora: Fighter { player, vitals, .. },
         fx_state:
@@ -1929,7 +1931,7 @@ pub fn combat_tick(game: &mut Game, tick: u64) {
             .filter(|m| !m.stored && m.follower.down.is_none())
             .map(|m| m.follower.position),
     };
-    if rt.enabled && !cheats.enemy_frozen && !summon_stop {
+    if rt.enabled && !cheats.enemy_frozen && !summon_stop && !mod_frozen {
         rt.enemy.tick(
             &mut rt.rng,
             &rt.clips,

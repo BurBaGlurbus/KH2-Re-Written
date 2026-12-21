@@ -1070,6 +1070,13 @@ pub fn requests(game: &mut Game, actors: &mut [enemy_gallery::GalleryActor]) {
             }
         }
     }
+    // [rewrite design] A code mod's tint of the room is one more filter
+    // (host API 1.18 `room_tint`).
+    if let Some(t) = game.mod_ui.room.tint() {
+        for k in 0..3 {
+            tint[k] = (tint[k] * u32::from(t[k])) >> 7;
+        }
+    }
     game.screen_state.scene_tint = tint.map(|v| v.min(255) as u8);
     game.screen_state.screen_fade.update(1.0);
 }

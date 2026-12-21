@@ -75,6 +75,7 @@ impl AreaSource {
                 item: row.map(|r| r.item),
                 bit: row.map_or(0, |r| r.opened),
                 state: ChestState::Unread,
+                hidden: false,
             });
         }
         out

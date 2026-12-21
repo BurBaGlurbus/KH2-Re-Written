@@ -88,7 +88,7 @@ impl ApiVersion {
 /// function its version in `api::ADDED`); raise `major` only for a change
 /// that breaks a mod made before, which the stability rules forbid unless
 /// nothing else can be done.
-pub const HOST_API: ApiVersion = ApiVersion::new(1, 17);
+pub const HOST_API: ApiVersion = ApiVersion::new(1, 18);
 
 /// The host API's major version (what `api_version` gives a mod; older code
 /// names it so).
@@ -132,10 +132,14 @@ pub enum Group {
     /// Show other players' Soras in the room and their Gummi ships on the
     /// world map, from what their games send (host API 1.7).
     Players,
+    /// Change the room Sora is in for the visit: solid shapes of the mod's
+    /// own, exits shut, people and chests hidden, light and fog (host API
+    /// 1.18).
+    Room,
 }
 
 impl Group {
-    pub const LISTED: [Group; 19] = [
+    pub const LISTED: [Group; 20] = [
         Group::Input,
         Group::Player,
         Group::Control,
@@ -155,6 +159,7 @@ impl Group {
         Group::Net,
         Group::Session,
         Group::Players,
+        Group::Room,
     ];
 
     pub fn name(self) -> &'static str {
@@ -179,6 +184,7 @@ impl Group {
             Group::Net => "net",
             Group::Session => "session",
             Group::Players => "players",
+            Group::Room => "room",
         }
     }
 
@@ -208,7 +214,9 @@ impl Group {
             Group::Save => {
                 "change your munny, items, equipment, abilities, spells, EXP, Drive and summon levels, Drive gauge, story progress, the world map's worlds, the Journal, chests, puzzle pieces and what the shops sell"
             }
-            Group::Spawn => "bring the game's own enemies and prize orbs into the room",
+            Group::Spawn => {
+                "bring the game's own enemies and prize orbs into the room, and move, freeze and direct the room's enemies"
+            }
             Group::Party => {
                 "keep every party member of a world in the field and set their HP and MP"
             }
@@ -218,6 +226,9 @@ impl Group {
             }
             Group::Players => {
                 "show other players' Soras in the room and their Gummi ships on the world map, and duel them"
+            }
+            Group::Room => {
+                "change the room you are in: add solid shapes, shut its exits, hide its people and chests, and change its light and fog"
             }
         }
     }

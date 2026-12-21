@@ -880,6 +880,9 @@ pub struct FieldNpc {
     pub reaction: u16,
     pub serial: u16,
     pub entity: usize,
+    /// [rewrite design] A code mod hides it (host API 1.18 `npc_hide`):
+    /// not drawn, not talked to, pushing nothing; its own life goes on.
+    pub hidden: bool,
     /// false while a zone-spawned NPC is away (hidden).
     pub alive: bool,
     /// The alpha factor (sys+0xa08) and its rate per tick (+0xa0c), and
@@ -1101,6 +1104,7 @@ impl FieldNpc {
             reaction: entity.reaction,
             serial: entity.serial,
             entity: entity_index,
+            hidden: false,
             alive: true,
             fade: 1.,
             fade_rate: 0.,

@@ -74,7 +74,7 @@ pub fn move_townspeople(
     sora_push: &mut Vec3,
 ) -> Vec<serde_json::Value> {
     let mut log = Vec::new();
-    let pushes = |n: &FieldNpc| n.alive && !kinds[n.kind].push_shapes.is_empty();
+    let pushes = |n: &FieldNpc| n.alive && !n.hidden && !kinds[n.kind].push_shapes.is_empty();
     // Sora's move (he is first in the object list): his a48 and his own
     // pair loop against the townspeople as they stood after their moves.
     let mut acc = std::mem::take(sora_push);

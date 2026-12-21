@@ -458,7 +458,7 @@ fn tour(game: &mut Game, area: &AreaRes, tick: u64) {
 pub fn present(
     game: Res<Game>,
     area: Option<Res<AreaRes>>,
-    parts: Query<(&ChestPart, &Mesh3d)>,
+    mut parts: Query<(&ChestPart, &Mesh3d, &mut Visibility)>,
     added: Query<(), Added<ChestPart>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut shown: Local<Option<u64>>,
@@ -468,10 +468,19 @@ pub fn present(
         return;
     }
     *shown = Some(game.tick);
-    for (part, handle) in &parts {
+    for (part, handle, mut visible) in &mut parts {
         let Some(c) = area.current.chests.get(part.chest) else {
             continue;
         };
+        // (A code mod hides a chest, `chest_hide`.)
+        let want = if c.hidden {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+        if *visible != want {
+            *visible = want;
+        }
         let frame = c.pose();
         let positions = c.kind.model.parts[part.ordinal]
             .indices

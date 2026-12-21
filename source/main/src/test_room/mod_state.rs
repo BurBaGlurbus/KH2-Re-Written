@@ -99,12 +99,14 @@ pub fn room(game: &Game, area: &super::room_area::AreaRes, names: &mut Vec<Arc<s
         .npcs
         .iter()
         .map(|n| {
-            let talks = n.alive && n.talk != 0 && current.scripts.contains_key(&n.talk);
+            let talks =
+                n.alive && !n.hidden && n.talk != 0 && current.scripts.contains_key(&n.talk);
             f::Npc {
                 object: n.object,
                 talk: n.talk,
                 flags: if n.alive { f::npc_flag::HERE } else { 0 }
-                    | if talks { f::npc_flag::TALKS } else { 0 },
+                    | if talks { f::npc_flag::TALKS } else { 0 }
+                    | if n.hidden { f::npc_flag::HIDDEN } else { 0 },
                 position: n.position.to_array(),
                 yaw: n.yaw,
                 name: names.get(n.kind).cloned().unwrap_or_else(|| Arc::from("")),
@@ -343,6 +345,12 @@ pub fn apply(
                 .map(|rt| rt.enemy.position = at)
                 .is_some(),
             f::EnemyOp::Remove(OWN_SHADOW) => false,
+            f::EnemyOp::Act(id, index) => brain_of(&mut gallery, id)
+                .filter(|b| b.alive())
+                .is_some_and(|b| b.mod_act(usize::from(index))),
+            f::EnemyOp::Motion(id, slot) => brain_of(&mut gallery, id)
+                .filter(|b| b.alive())
+                .is_some_and(|b| b.mod_motion(usize::from(slot))),
             f::EnemyOp::SetHp(id, hp) => brain_of(&mut gallery, id)
                 .filter(|b| b.alive())
                 .map(|b| {
